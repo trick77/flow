@@ -58,7 +58,17 @@ export interface Profile {
   configSync: ConfigSync;
   /** Claude Code adds its attribution to commits and pull requests; off by default. New sessions get it. */
   claudeAttribution: boolean;
+  agentLanguage: AgentLanguage;
 }
+
+/**
+ * The language agents talk to the owner in, independent of the UI language. auto: no preference, the
+ * agent answers in the language of the request. de-CH: German as written in Switzerland, ss instead of
+ * the sharp s. Only what the agent says to the owner: code, comments, commits, pull requests and
+ * everything written to GitHub keep the repository's language. New sessions get it.
+ */
+export type AgentLanguage = "auto" | "en" | "de" | "de-CH";
+export const AGENT_LANGUAGE_VALUES: readonly AgentLanguage[] = ["auto", "en", "de", "de-CH"];
 
 export interface ProfileUpdate {
   gitName?: string;
@@ -70,6 +80,7 @@ export interface ProfileUpdate {
   /** Empty string clears it. */
   configRepo?: string;
   claudeAttribution?: boolean;
+  agentLanguage?: AgentLanguage;
 }
 
 /**

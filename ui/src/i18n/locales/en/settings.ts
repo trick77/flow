@@ -23,9 +23,17 @@ export const settings = {
   agent: "Agent",
   agentHint:
     "How agents work with you, in every project. New sessions get it; running ones keep what they started with.",
+  agentLanguage: "Agent language",
+  agentLanguageHint:
+    "What agents talk to you in, whatever the interface language; with no preference, the language you write in. Code, comments, commits, pull requests and everything on GitHub stay in the repository's language.",
+  langAuto: "No preference",
+  langEn: "English",
+  // Proper names of the languages: they stay as each names itself.
+  langDe: "Deutsch",
+  langDeCh: "Deutsch (Schweiz)",
   attribution: "Add Claude attribution to commits and pull requests",
   attributionHint:
-    "Off: commits and pull requests carry no Co-Authored-By trailer or Claude line.",
+    "When off, commits and pull requests carry no Co-Authored-By trailer or Claude line.",
   // Connections.
   connections: "Connections",
   connectionsHint:

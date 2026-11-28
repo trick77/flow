@@ -860,8 +860,9 @@ func TestStartSpec_worktreeLayout(t *testing.T) {
 }
 
 // The session's settings layer is the shared base plus empty attribution texts, unless the owner kept Claude's
-// attribution: then the key is absent and Claude Code's default applies. Same bytes at every start.
-func TestSettingsLayer_attribution(t *testing.T) {
+// attribution: then the key is absent and Claude Code's default applies; and Claude Code's language setting when the
+// owner chose a language. Same bytes at every start.
+func TestSettingsLayer(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		s    claude.Session
@@ -869,6 +870,14 @@ func TestSettingsLayer_attribution(t *testing.T) {
 	}{
 		{"default: off", claude.Session{}, `{"attribution":{"commit":"","pr":""},"sandbox":{"enabled":false}}`},
 		{"kept by the owner", claude.Session{Attribution: true}, `{"sandbox":{"enabled":false}}`},
+		{"German", claude.Session{Language: "de"},
+			`{"attribution":{"commit":"","pr":""},"language":"German","sandbox":{"enabled":false}}`},
+		{"Swiss German, attribution kept", claude.Session{Attribution: true, Language: "de-CH"},
+			`{"language":"Swiss Standard German","sandbox":{"enabled":false}}`},
+		{"English", claude.Session{Language: "en"},
+			`{"attribution":{"commit":"","pr":""},"language":"English","sandbox":{"enabled":false}}`},
+		{"a language Flow does not offer", claude.Session{Language: "fr"},
+			`{"attribution":{"commit":"","pr":""},"sandbox":{"enabled":false}}`},
 	} {
 		got := claude.SettingsLayer(tc.s)
 		if string(got) != tc.want {
@@ -877,6 +886,22 @@ func TestSettingsLayer_attribution(t *testing.T) {
 		if again := claude.NewStartSpec(tc.s, claude.State{}).Settings; string(again) != string(got) {
 			t.Errorf("%s: start spec carries %s", tc.name, again)
 		}
+	}
+}
+
+// The owner's text travels in its own field beside the environment note, never merged into it.
+func TestStartSpec_ownerPromptBesideTheNote(t *testing.T) {
+	const dir = "/home/flow/work/.sessions/fix"
+	wts := []event.WorktreeAdded{{Repo: "acme/api", Branch: "flow/fix", Path: dir + "/api", BaseRef: "origin/main"},
+		{Repo: "acme/web", Branch: "flow/fix", Path: dir + "/web", BaseRef: "origin/main"}}
+	owner := "# The owner's preferences\n\nTalk to the owner in German."
+	s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: dir, OwnerPrompt: owner}, claude.State{Worktrees: wts})
+	if s.OwnerPrompt != owner || s.AppendSystemPrompt == "" || strings.Contains(s.AppendSystemPrompt, "owner") {
+		t.Errorf("note %q, owner %q", s.AppendSystemPrompt, s.OwnerPrompt)
+	}
+	if s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: dir + "/api"},
+		claude.State{Worktrees: wts[:1]}); s.OwnerPrompt != "" || s.AppendSystemPrompt != "" {
+		t.Errorf("nothing set: note %q, owner %q", s.AppendSystemPrompt, s.OwnerPrompt)
 	}
 }
 

@@ -17,11 +17,13 @@ import {
   getProfile,
   updateProfile,
 } from "../api";
-import type {
-  ApiKey,
-  ErrorCode,
-  GitHubConnection,
-  Profile,
+import {
+  AGENT_LANGUAGE_VALUES,
+  type AgentLanguage,
+  type ApiKey,
+  type ErrorCode,
+  type GitHubConnection,
+  type Profile,
 } from "../api/types.gen";
 import { formatDateTime, formatNumber } from "../i18n/format";
 import { Icon, type IconName } from "../shell";
@@ -277,38 +279,81 @@ function ProfileForm({ initial }: { initial: Profile }) {
   );
 }
 
-// AgentForm edits how the agents of new sessions work with the owner: whether
-// Claude adds its attribution to commits and pull requests (off unless turned
-// on here).
+// The agent languages offered, labelled as each names itself.
+const languageKeys: Record<
+  AgentLanguage,
+  "langAuto" | "langEn" | "langDe" | "langDeCh"
+> = {
+  auto: "langAuto",
+  en: "langEn",
+  de: "langDe",
+  "de-CH": "langDeCh",
+};
+
+// AgentForm edits how the agents of new sessions work with the owner: the
+// language they talk in (independent of the UI's), and whether Claude adds
+// its attribution to commits and pull requests (off unless turned on here).
 function AgentForm({ initial }: { initial: Profile }) {
   const { t } = useTranslation("settings");
   const [saved, setSaved] = useState(initial);
+  const [language, setLanguage] = useState(initial.agentLanguage);
   const [attribution, setAttribution] = useState(initial.claudeAttribution);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
-  const [failure, setFailure] = useState<ErrorCode>();
+  const [failure, setFailure] = useState<{ field?: string; code: ErrorCode }>();
 
-  const dirty = attribution !== saved.claudeAttribution;
+  const dirty =
+    language !== saved.agentLanguage || attribution !== saved.claudeAttribution;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setDone(false);
     setFailure(undefined);
-    updateProfile({ claudeAttribution: attribution }).then(
+    updateProfile({
+      agentLanguage: language,
+      claudeAttribution: attribution,
+    }).then(
       (p) => {
         setSaved(p);
+        setLanguage(p.agentLanguage);
         setAttribution(p.claudeAttribution);
         setBusy(false);
         setDone(true);
       },
       (err: unknown) => {
-        setFailure(errorCode(err));
+        setFailure({
+          field: err instanceof ApiError ? err.field : undefined,
+          code: errorCode(err),
+        });
         setBusy(false);
       },
     );
   };
+  const edited = () => setDone(false);
   return (
     <form onSubmit={submit} aria-label={t("agent")}>
+      <div className="field">
+        <label htmlFor="agent-language">{t("agentLanguage")}</label>
+        <select
+          id="agent-language"
+          className="input select"
+          value={language}
+          aria-describedby="agent-language-hint"
+          onChange={(e) => {
+            setLanguage(e.target.value as AgentLanguage);
+            edited();
+          }}
+        >
+          {AGENT_LANGUAGE_VALUES.map((l) => (
+            <option key={l} value={l}>
+              {t(languageKeys[l])}
+            </option>
+          ))}
+        </select>
+        <span className="hint" id="agent-language-hint">
+          {t("agentLanguageHint")}
+        </span>
+      </div>
       <div className="field">
         <label className="check">
           <input
@@ -316,7 +361,7 @@ function AgentForm({ initial }: { initial: Profile }) {
             checked={attribution}
             onChange={(e) => {
               setAttribution(e.target.checked);
-              setDone(false);
+              edited();
             }}
           />
           <span className="box" aria-hidden="true">
@@ -330,7 +375,7 @@ function AgentForm({ initial }: { initial: Profile }) {
       </div>
       {failure && (
         <p className="page-error" role="alert">
-          {t(failure, { ns: "errors" })}
+          {t(failure.code, { ns: "errors" })}
         </p>
       )}
       <div className="row-inline">

@@ -249,7 +249,17 @@ type Preferences struct {
 	// Attribution: the agent adds its own attribution to commits and pull requests (Claude Code's Co-Authored-By
 	// trailer and PR line). Off by default.
 	Attribution bool `json:"attribution,omitempty"`
+	// Language the agent talks to the owner in: en, de or de-CH (German as written in Switzerland). Empty: no
+	// preference, the agent answers in the language of the request.
+	Language string `json:"language,omitempty"`
 }
+
+// Preference languages (Preferences.Language).
+const (
+	LanguageEnglish     = "en"
+	LanguageGerman      = "de"
+	LanguageSwissGerman = "de-CH"
+)
 
 // SessionState is a session's host as flowd sees it.
 type SessionState struct {

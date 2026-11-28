@@ -126,8 +126,26 @@ type Profile struct {
 	ConfigRepo string     `json:"configRepo,omitempty"`
 	ConfigSync ConfigSync `json:"configSync"`
 	// Claude Code adds its attribution to commits and pull requests; off by default. New sessions get it.
-	ClaudeAttribution bool `json:"claudeAttribution"`
+	ClaudeAttribution bool          `json:"claudeAttribution"`
+	AgentLanguage     AgentLanguage `json:"agentLanguage"`
 }
+
+// AgentLanguage: The language agents talk to the owner in, independent of the UI language. auto: no preference,
+// the agent answers in the language of the request. de-CH: German as written in Switzerland, ss instead of the
+// sharp s. Only what the agent says to the owner: code, comments, commits, pull requests and everything written
+// to GitHub keep the repository's language. New sessions get it.
+type AgentLanguage string
+
+// AgentLanguage values.
+const (
+	AgentLanguageAuto AgentLanguage = "auto"
+	AgentLanguageEn   AgentLanguage = "en"
+	AgentLanguageDe   AgentLanguage = "de"
+	AgentLanguageDeCh AgentLanguage = "de-CH"
+)
+
+// AgentLanguageValues lists every AgentLanguage.
+var AgentLanguageValues = []AgentLanguage{AgentLanguageAuto, AgentLanguageEn, AgentLanguageDe, AgentLanguageDeCh}
 
 // ProfileUpdate is part of the contract.
 type ProfileUpdate struct {
@@ -138,8 +156,9 @@ type ProfileUpdate struct {
 	TimeZone        string          `json:"timeZone,omitempty"`
 	SidebarGrouping SidebarGrouping `json:"sidebarGrouping,omitempty"`
 	// Empty string clears it.
-	ConfigRepo        string `json:"configRepo,omitempty"`
-	ClaudeAttribution bool   `json:"claudeAttribution,omitempty"`
+	ConfigRepo        string        `json:"configRepo,omitempty"`
+	ClaudeAttribution bool          `json:"claudeAttribution,omitempty"`
+	AgentLanguage     AgentLanguage `json:"agentLanguage,omitempty"`
 }
 
 // GitHubState: disconnected: no connection (in a poll answer: the owner denied the code on GitHub; with noCode:
