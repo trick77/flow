@@ -26,6 +26,7 @@ import (
 	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/github"
+	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/profile"
@@ -164,6 +165,14 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.Limits = flowdproto.Limits{MemoryMaxBytes: cfg.Session.MemoryBytes, CPUQuotaPercent: cfg.Session.CPUPercent,
 		TasksMax: cfg.Session.Tasks}
 	svc.Replay = cfg.SessionReplay
+	titles, err := helper.New(cfg.Helper.APIKey, cfg.Helper.Model, meter, slog.Default())
+	if err != nil {
+		return fmt.Errorf("BACKEND_HELPER_MODEL: %w", err)
+	}
+	if titles != nil { // a nil *helper.Service would be a Titler that is not nil
+		svc.Titles = titles
+		slog.Info("helper model", "model", titles.Model, "provider", titles.Provider)
+	}
 	if cfg.SessionReplay {
 		slog.Warn("BACKEND_SESSION_REPLAY: sessions play the recorded demo turn, no agent runs")
 	}

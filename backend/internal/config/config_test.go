@@ -99,6 +99,31 @@ func TestLoad_defaults(t *testing.T) {
 	}
 }
 
+// The helper model is optional as a group: none set is no provider, the key alone takes the default model, a model
+// without a key fails the start and names the key.
+func TestLoad_helper(t *testing.T) {
+	cfg, err := Load(lookup(oidcVars(nil)))
+	if err != nil || cfg.Helper != (Helper{}) {
+		t.Errorf("none set: %+v, %v", cfg.Helper, err)
+	}
+	cfg, err = Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_API_KEY": "key"})))
+	if err != nil || cfg.Helper != (Helper{APIKey: "key", Model: DefaultHelperModel}) {
+		t.Errorf("key only: %+v, %v", cfg.Helper, err)
+	}
+	cfg, err = Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_API_KEY": "key", "BACKEND_HELPER_MODEL": "m"})))
+	if err != nil || cfg.Helper != (Helper{APIKey: "key", Model: "m"}) {
+		t.Errorf("all set: %+v, %v", cfg.Helper, err)
+	}
+	for name, extra := range map[string]map[string]string{
+		"model only":       {"BACKEND_HELPER_MODEL": DefaultHelperModel},
+		"model, blank key": {"BACKEND_HELPER_MODEL": "m", "BACKEND_HELPER_API_KEY": " "},
+	} {
+		if _, err := Load(lookup(oidcVars(extra))); err == nil || !strings.Contains(err.Error(), "BACKEND_HELPER_API_KEY") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // The session keeps the groups of its sign-in, so its lifetime is how long a removal at the provider takes to reach
 // Flow: at most a day by default.
 func TestDefaultSessionTTL_boundsStaleAdmission(t *testing.T) {

@@ -589,6 +589,15 @@ or move its instance, or it is cut off from its bridge or on another address. Ar
 whatever starts the session's host or terminal hold one per-session lock, so a send in flight cannot recreate them
 after an archive. A stopped host restarts on the next message with resume and logs `session.resumed`.
 
+**Session title (helper model).** Without an owner's title it is the first message's first line (`title_source`
+derived), and name, branch and worktree directories are made from it at creation. With a helper provider
+(`BACKEND_HELPER_*`, `internal/helper` over llmwire, never Anthropic) Flow then asks it once in the background for a
+short title from the message's first 2000 characters (20 s, no retry); the answer passes the owner's title rule and
+replaces the title only while `title_source` is still derived, in the UPDATE's own guard (an owner's rename in the
+meantime wins), published as `session.updated`. Name, branch and directories are not renamed: the host, the
+worktrees and maybe a pushed branch use them by then. Failure or no provider: the derived title stays, creation never
+waits. Each call is a `metering_helper_calls` row.
+
 ## Owner operations on projects and the profile
 
 - **Project delete** (`DELETE /api/projects/{id}`). Refused with `project_has_sessions` while a session of the project

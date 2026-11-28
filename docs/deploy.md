@@ -185,6 +185,22 @@ the code on github.com/login/device. The authorization lasts six months from the
 every 8 hours while it runs. Disconnecting in Flow forgets the tokens; to revoke the authorization on GitHub too:
 Settings → Applications → Authorized GitHub Apps.
 
+## Helper model
+
+Optional. Flow names a new session with a short title from a small model through llmwire
+(`github.com/trick77/toolkit/llmwire`), never through Anthropic. Without a key a session's title stays its first
+message's first line.
+
+| Setting | Value |
+|---|---|
+| `BACKEND_HELPER_API_KEY` | the provider's API key; empty: no helper model |
+| `BACKEND_HELPER_MODEL` | an llmwire profile id; empty: `glm-5.3-flash` (Z.ai, general pay-as-you-go host) |
+
+No URL: the model's llmwire profile names its provider and host. A model without a key, or one llmwire does not
+know, fails the start. What leaves the server: the first 2000 characters of each new session's first message, to
+that provider, once per session (one attempt, 20 s). No repository content, no credential, nothing else of the
+session. Every call is a row in `metering_helper_calls` (tokens; cost at llmwire's list rate where it has one).
+
 ## Update
 
 ```sh
