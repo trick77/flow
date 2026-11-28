@@ -46,6 +46,12 @@ type Meter interface {
 	Forget(sessionID string)
 }
 
+// Titler names a session from its first message's text (*helper.Service is one): ok false keeps the derived
+// title. It bounds its own call.
+type Titler interface {
+	Title(ctx context.Context, sessionID, projectID, text string) (title string, ok bool)
+}
+
 // Service is the sessions area's core: creation with worktrees, the host of a session, and following every
 // session's log to mirror its status into the database and onto the app event stream.
 type Service struct {
@@ -67,6 +73,12 @@ type Service struct {
 	// CloseTerminals closes a session's terminals in its sandbox (the terminals area's ids) when the session is
 	// stopped or archived: a shell left running would keep the session's credential. nil closes none.
 	CloseTerminals func(ctx context.Context, api flowdproto.API, sessionID string) error
+	// Titles, when set, names a session created with a first message and no title of the owner's after that
+	// message, in the background (internal/helper); nil keeps the title derived from the message.
+	Titles Titler
+
+	// titling holds the background title calls (tests wait for them).
+	titling sync.WaitGroup
 
 	mu      sync.Mutex
 	base    context.Context
@@ -233,6 +245,11 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 	if len(chosen) == 0 {
 		return apitypes.Session{}, invalid("repoIds")
 	}
+	// Only a derived title may be replaced by the helper model's (HelperTitle).
+	source := "derived"
+	if title != "" {
+		source = "owner"
+	}
 	if title == "" && in.Message != nil {
 		// Derived from the message's first line, which may hold a tab or a CR: never refused for it.
 		title, _, _ = strings.Cut(strings.TrimSpace(in.Message.Text), "\n")
@@ -243,7 +260,7 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 	if err != nil {
 		return apitypes.Session{}, err
 	}
-	se := Session{ID: store.NewID(), ProjectID: in.ProjectID, Title: title, Provider: string(in.Provider),
+	se := Session{ID: store.NewID(), ProjectID: in.ProjectID, Title: title, TitleSource: source, Provider: string(in.Provider),
 		Model: in.Model, Effort: effort, Mode: string(in.Mode), Status: string(event.SessionStatusIdle)}
 	if in.Message != nil {
 		se.ClientID = in.Message.ClientID
@@ -306,11 +323,49 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 		}
 	}
 	s.Follow(se.ID)
+	if source == "derived" && in.Message != nil {
+		s.retitle(se.ID, se.ProjectID, in.Message.Text)
+	}
 	se, err = s.Store.Get(ctx, se.ID)
 	if err != nil {
 		return apitypes.Session{}, err
 	}
 	return s.Describe(ctx, se)
+}
+
+// retitle asks Titles for a better title than the derived one, in the background: creation never waits for it or
+// fails with it. The answer passes the owner's title rule (80 bytes, no control character) and replaces the title
+// only while it is still the derived one; open browsers learn it as they learn a rename (session.updated). The name,
+// branch and worktree directories stay those of the derived title: they are made at creation and in use by then.
+func (s *Service) retitle(id, projectID, text string) {
+	if s.Titles == nil {
+		return
+	}
+	s.mu.Lock()
+	ctx := s.base
+	s.mu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.titling.Go(func() {
+		title, ok := s.Titles.Title(ctx, id, projectID, text)
+		if !ok {
+			return
+		}
+		if title, ok = ownerTitle(title); !ok {
+			return
+		}
+		applied, err := s.Store.HelperTitle(ctx, id, title)
+		if err != nil {
+			if ctx.Err() == nil {
+				s.Log.Warn("storing the helper title", "session", id, "err", err)
+			}
+			return
+		}
+		if applied {
+			s.Publish(ctx, id)
+		}
+	})
 }
 
 // modeRank orders the modes from least to most permissive (the contract's order).

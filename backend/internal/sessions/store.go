@@ -60,6 +60,9 @@ type Store interface {
 	Create(ctx context.Context, s Session, worktrees []Worktree) error
 	// Update writes only the patch's fields, so it cannot undo a mirror written meanwhile.
 	Update(ctx context.Context, id string, p Patch) error
+	// HelperTitle replaces a derived title with the helper model's (title_source helper), in the statement's own
+	// guard: a title the owner gave or changed meanwhile, or an archived session, stays as it is (applied false).
+	HelperTitle(ctx context.Context, id, title string) (applied bool, err error)
 	// ApplyMirror records progress through the log; it never moves LastSeq backwards.
 	ApplyMirror(ctx context.Context, id string, m Mirror) error
 	MarkSeen(ctx context.Context, id string, seq int64) error

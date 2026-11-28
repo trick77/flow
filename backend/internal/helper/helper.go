@@ -1,0 +1,154 @@
+package helper
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"time"
+
+	"github.com/trick77/toolkit/llmwire"
+
+	"github.com/trick77/flow/internal/metering"
+)
+
+// Chatter is the part of *llmwire.Client a task needs; tests put a fake behind it.
+type Chatter interface {
+	Chat(ctx context.Context, req llmwire.ChatRequest) (*llmwire.ChatResponse, []llmwire.Warning, error)
+}
+
+// Meter records each call; *metering.Recorder is one.
+type Meter interface {
+	RecordHelperCall(ctx context.Context, c metering.HelperCall) error
+}
+
+// Service runs the helper-model tasks on one provider.
+type Service struct {
+	Client Chatter
+	// Provider and Model name what runs, for the metering rows.
+	Provider, Model string
+	Meter           Meter
+	Log             *slog.Logger
+	// Timeout bounds each call, the wait for its answer included (default CallTimeout).
+	Timeout time.Duration
+	Now     func() time.Time
+}
+
+// CallTimeout bounds one helper call: a title that comes later than this is not worth the wait, and the session
+// keeps its derived one. One attempt, never a retry.
+const CallTimeout = 20 * time.Second
+
+// meterTimeout bounds the metering write after a call, on a context of its own: a call that ran into its timeout
+// leaves a dead one.
+const meterTimeout = 5 * time.Second
+
+// New builds the service for model with apiKey, or nil without a key (no provider configured: every task is
+// derived without a model). The host is the model's provider's as llmwire's profiles name it, never configured
+// here; an unknown model is an error. log takes llmwire's own line per call.
+func New(apiKey, model string, meter Meter, log *slog.Logger) (*Service, error) {
+	if apiKey == "" {
+		return nil, nil
+	}
+	if log == nil {
+		log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	// Lookup answers nothing: the key comes from Flow's own setting, and no LLMWIRE_* variable of the process (a
+	// gateway route, a host) changes where the text goes.
+	c, err := llmwire.FromEnv(model, llmwire.Config{APIKey: apiKey, Logger: log,
+		Lookup:        func(string) (string, bool) { return "", false },
+		HeaderTimeout: CallTimeout, IdleTimeout: CallTimeout, CallTimeout: CallTimeout})
+	if err != nil {
+		return nil, err
+	}
+	p, err := c.Registry().Lookup(model)
+	if err != nil {
+		return nil, err
+	}
+	return &Service{Client: c, Provider: p.Provider, Model: model, Meter: meter, Log: log}, nil
+}
+
+// call sends one request: text is the answer's content, row its metering row, which the task records once it has
+// judged the answer (record).
+func (s *Service) call(ctx context.Context, task, sessionID, projectID string,
+	req llmwire.ChatRequest) (string, metering.HelperCall, error) {
+	timeout := s.Timeout
+	if timeout <= 0 {
+		timeout = CallTimeout
+	}
+	now := time.Now
+	if s.Now != nil {
+		now = s.Now
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req.Model = s.Model
+	start := now()
+	resp, _, err := s.Client.Chat(cctx, req)
+	row := metering.HelperCall{Task: task, ProjectID: projectID, Provider: s.Provider, Model: s.Model,
+		StartedAt: start, DurationMs: now().Sub(start).Milliseconds(), Outcome: metering.HelperOK}
+	if sessionID != "" {
+		row.SessionID = &sessionID
+	}
+	text := ""
+	if err != nil {
+		row.Outcome, row.ErrorClass = metering.HelperError, errorClass(cctx, err)
+	} else if resp != nil {
+		text = resp.Content
+		row.InputTokens, row.OutputTokens = deref(resp.Usage.Input.Total), deref(resp.Usage.Output.Total)
+		// The vendor's list rate as llmwire prices it, not an invoice; absent when llmwire has no rate.
+		if resp.Usage.Cost.Provenance != llmwire.Unpriced {
+			usd := float64(resp.Usage.Cost.NanoUSD) / 1e9
+			row.CostUSD = &usd
+		}
+	}
+	return text, row, err
+}
+
+// record writes a call's row, on a context of its own.
+func (s *Service) record(ctx context.Context, row metering.HelperCall) {
+	if s.Meter == nil {
+		return
+	}
+	mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), meterTimeout)
+	defer cancel()
+	if err := s.Meter.RecordHelperCall(mctx, row); err != nil {
+		s.logger().Warn("metering a helper call", "task", row.Task, "err", err)
+	}
+}
+
+func (s *Service) logger() *slog.Logger {
+	if s.Log == nil {
+		return slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	return s.Log
+}
+
+func deref(n *int64) int64 {
+	if n == nil {
+		return 0
+	}
+	return *n
+}
+
+// errorClass is a metering code for a failed call: the bound that ended it, or llmwire's class of the answer.
+func errorClass(ctx context.Context, err error) string {
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, llmwire.ErrNoResponseHeaders) || errors.Is(err, llmwire.ErrStreamIdle) ||
+		errors.Is(err, llmwire.ErrCallCap):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.Is(err, llmwire.ErrRateLimited):
+		return "rate_limited"
+	case errors.Is(err, llmwire.ErrAuth):
+		return "auth"
+	case errors.Is(err, llmwire.ErrBadRequest):
+		return "bad_request"
+	case errors.Is(err, llmwire.ErrUpstream):
+		return "upstream"
+	case errors.Is(err, llmwire.ErrMalformedResponse) || errors.Is(err, llmwire.ErrResponseShape):
+		return "malformed_response"
+	}
+	return "error"
+}

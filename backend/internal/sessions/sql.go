@@ -142,6 +142,17 @@ func (s SQL) Update(ctx context.Context, id string, p Patch) error {
 	return affected(res, err, "session "+id)
 }
 
+// HelperTitle implements Store.
+func (s SQL) HelperTitle(ctx context.Context, id, title string) (bool, error) {
+	res, err := s.DB.ExecContext(ctx, `UPDATE sessions SET title = ?, title_source = 'helper', updated_at = ?
+		WHERE id = ? AND title_source = 'derived' AND archived_at IS NULL`, title, store.Format(time.Now()), id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 func affected(res sql.Result, err error, what string) error {
 	if err != nil {
 		return err

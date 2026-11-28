@@ -65,7 +65,22 @@ type Config struct {
 	// renewal need only it, no client secret (docs/deploy.md, "GitHub App"). Empty: the GitHub connection is
 	// reported unavailable and repositories are reached anonymously.
 	GitHubClientID string
+	// Helper is the helper-model provider (internal/helper): session titles. Zero: no provider, titles stay
+	// derived from the first message.
+	Helper Helper
 }
+
+// Helper configures the helper model, through llmwire. Only the key and the model: the host is the model's
+// provider's as llmwire's profiles ship it (an application carrying its own copy of the URL is what llmwire refuses).
+type Helper struct {
+	// APIKey is the provider's key; empty: no provider configured.
+	APIKey string
+	// Model is an llmwire profile id; its profile names the provider and its host.
+	Model string
+}
+
+// DefaultHelperModel is the helper model when BACKEND_HELPER_MODEL is unset: Z.ai's, on its general host.
+const DefaultHelperModel = "glm-5.3-flash"
 
 // OIDC configures sign-in through the owner's identity provider (docs/auth.md).
 type OIDC struct {
@@ -160,10 +175,24 @@ func Load(getenv func(string) string) (Config, error) {
 			r.Fail("BACKEND_INCUS_URL needs BACKEND_INCUS_CERT, BACKEND_INCUS_KEY and BACKEND_INCUS_SERVER_CERT")
 		}
 	}
+	cfg.Helper = loadHelper(r, getenv)
 	if err := r.Err(); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+// loadHelper reads the helper-model settings, optional as a group: a model without a key is a fault, so a
+// half-made configuration fails the start rather than run without the helper unnoticed.
+func loadHelper(r *env.Reader, getenv func(string) string) Helper {
+	h := Helper{APIKey: r.String("BACKEND_HELPER_API_KEY", ""), Model: r.String("BACKEND_HELPER_MODEL", DefaultHelperModel)}
+	if h.APIKey == "" {
+		if strings.TrimSpace(getenv("BACKEND_HELPER_MODEL")) != "" {
+			r.Fail("BACKEND_HELPER_MODEL needs BACKEND_HELPER_API_KEY")
+		}
+		return Helper{}
+	}
+	return h
 }
 
 // loadOIDC reads the oidc mode's settings; every one but the TTL and one of subject and group is required.

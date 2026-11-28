@@ -1,0 +1,198 @@
+package helper
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/trick77/toolkit/llmwire"
+	"github.com/trick77/toolkit/llmwire/llmwiretest"
+
+	"github.com/trick77/flow/internal/metering"
+)
+
+// fakeChat answers every call with content or err; block holds a call until its context ends.
+type fakeChat struct {
+	content string
+	err     error
+	block   bool
+	mu      sync.Mutex
+	reqs    []llmwire.ChatRequest
+}
+
+func (f *fakeChat) Chat(ctx context.Context, req llmwire.ChatRequest) (*llmwire.ChatResponse, []llmwire.Warning, error) {
+	f.mu.Lock()
+	f.reqs = append(f.reqs, req)
+	f.mu.Unlock()
+	if f.block {
+		<-ctx.Done()
+		return nil, nil, ctx.Err()
+	}
+	if f.err != nil {
+		return nil, nil, f.err
+	}
+	in, out := int64(120), int64(1100)
+	return &llmwire.ChatResponse{Content: f.content, Usage: llmwire.Usage{Input: llmwire.InputTokens{Total: &in},
+		Output: llmwire.OutputTokens{Total: &out}}}, nil, nil
+}
+
+type fakeMeter struct {
+	mu   sync.Mutex
+	rows []metering.HelperCall
+}
+
+func (m *fakeMeter) RecordHelperCall(ctx context.Context, c metering.HelperCall) error {
+	if ctx.Err() != nil {
+		return ctx.Err() // a dead context would lose the row in the real store
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.rows = append(m.rows, c)
+	return nil
+}
+
+func (m *fakeMeter) only(t *testing.T) metering.HelperCall {
+	t.Helper()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.rows) != 1 {
+		t.Fatalf("metering rows %+v, want one", m.rows)
+	}
+	return m.rows[0]
+}
+
+func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+func service(c Chatter, m *fakeMeter) *Service {
+	return &Service{Client: c, Provider: "zai", Model: "glm-5.3-flash", Meter: m, Log: discard()}
+}
+
+func TestTitle_normalisedAndMetered(t *testing.T) {
+	chat, m := &fakeChat{content: "\n  \"Flow-Projekt umbenennen.\"\nweil der Name"}, &fakeMeter{}
+	title, ok := service(chat, m).Title(t.Context(), "s1", "p1", strings.Repeat("ä", 3000))
+	if !ok || title != "Flow-Projekt umbenennen" {
+		t.Fatalf("title %q, %v", title, ok)
+	}
+	row := m.only(t)
+	if row.Task != TaskTitle || row.Provider != "zai" || row.Model != "glm-5.3-flash" || row.ProjectID != "p1" ||
+		row.SessionID == nil || *row.SessionID != "s1" || row.Outcome != metering.HelperOK || row.InputTokens != 120 ||
+		row.OutputTokens != 1100 || row.CostUSD != nil || row.StartedAt.IsZero() {
+		t.Errorf("row %+v", row)
+	}
+	// Only the message's first 2000 characters leave the server.
+	req := chat.reqs[0]
+	if req.Model != "glm-5.3-flash" || len(req.Messages) != 2 || req.Messages[1].Text != strings.Repeat("ä", 2000) ||
+		req.MaxAnswerTokens == nil || *req.MaxAnswerTokens != titleAnswerTokens || req.MaxTokens != nil {
+		t.Errorf("request %+v", req)
+	}
+}
+
+func TestTitle_failures(t *testing.T) {
+	for name, tc := range map[string]struct {
+		chat  *fakeChat
+		class string
+	}{
+		"error":       {&fakeChat{err: errors.New("dial: refused")}, "error"},
+		"rate limit":  {&fakeChat{err: &llmwire.APIError{StatusCode: 429, Class: llmwire.ErrRateLimited}}, "rate_limited"},
+		"auth":        {&fakeChat{err: &llmwire.APIError{StatusCode: 401, Class: llmwire.ErrAuth}}, "auth"},
+		"timeout":     {&fakeChat{block: true}, "timeout"},
+		"empty":       {&fakeChat{content: "  \n\n"}, "unusable_answer"},
+		"only quotes": {&fakeChat{content: `"..."`}, "unusable_answer"},
+		"control":     {&fakeChat{content: "a\x01b"}, "unusable_answer"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := &fakeMeter{}
+			s := service(tc.chat, m)
+			s.Timeout = 20 * time.Millisecond
+			if title, ok := s.Title(t.Context(), "s1", "p1", "rename the project"); ok {
+				t.Fatalf("title %q", title)
+			}
+			if row := m.only(t); row.Outcome != metering.HelperError || row.ErrorClass != tc.class {
+				t.Errorf("row %+v, want class %s", row, tc.class)
+			}
+		})
+	}
+}
+
+func TestNormalizeTitle(t *testing.T) {
+	long := strings.Repeat("word ", 30)
+	for in, want := range map[string]string{
+		"Rename a project in Flow":            "Rename a project in Flow",
+		"  «Projekt umbenennen»  ":            "Projekt umbenennen",
+		"Title: Fix the sidebar width.":       "Fix the sidebar width",
+		"**Titel:** Seitenleiste reparieren!": "Seitenleiste reparieren",
+		"# Persist   the\twidth":              "Persist the width",
+		"'Fix it?'":                           "Fix it",
+		"first line\nsecond line":             "first line",
+		"\n\nafter blank lines":               "after blank lines",
+		"Ein Wort: zwei":                      "Ein Wort: zwei",
+		long:                                  strings.TrimSpace(strings.Repeat("word ", 16)),
+		strings.Repeat("é", 50):               strings.Repeat("é", 40),
+		"`code_name`":                         "code_name",
+		"Projekt in Flow umbenennen。":         "Projekt in Flow umbenennen",
+		"Fix \"quoted\" word":                 "Fix \"quoted\" word",
+		"…":                                   "",
+		"":                                    "",
+		"bad \x7f char":                       "",
+		strings.Repeat("x", 81):               strings.Repeat("x", 80),
+		"a " + strings.Repeat("x", 90):        "a",
+		"Session title: Umbenennen":           "Umbenennen",
+	} {
+		got, ok := NormalizeTitle(in)
+		if got != want || ok != (want != "") {
+			t.Errorf("NormalizeTitle(%q) = %q, %v; want %q", in, got, ok, want)
+		}
+		if len(got) > TitleMaxBytes {
+			t.Errorf("NormalizeTitle(%q): %d bytes", in, len(got))
+		}
+	}
+}
+
+// What goes on the wire, through llmwire against a local fake: the least thinking the model allows and an output
+// cap with room for it.
+func TestTitle_request(t *testing.T) {
+	srv := llmwiretest.NewServer(t)
+	srv.SetReply("Rename the project")
+	m := &fakeMeter{}
+	s := &Service{Client: srv.Client(), Provider: "llmwiretest", Model: llmwiretest.ChatModel, Meter: m, Log: discard()}
+	if title, ok := s.Title(t.Context(), "s1", "p1", "ich möchte ein projekt in flow renamen"); !ok ||
+		title != "Rename the project" {
+		t.Fatalf("title %q, %v", title, ok)
+	}
+	last := srv.Last()
+	if n, ok := last.MaxTokens(); !ok || n != titleAnswerTokens+llmwiretest.MinimalOverhead ||
+		last.Reasoning() != llmwiretest.MinimalSent {
+		t.Errorf("cap %d %v, reasoning %q", n, ok, last.Reasoning())
+	}
+	if row := m.only(t); row.CostUSD == nil || *row.CostUSD <= 0 || row.InputTokens != 10 || row.OutputTokens != 5 {
+		t.Errorf("row %+v", row)
+	}
+
+	// glm-5.3-flash cannot switch thinking off: its lowest level, and 1024 tokens for it on top of the answer.
+	glm := llmwire.New(llmwire.Config{BaseURL: srv.URL, Logger: discard()})
+	s = &Service{Client: glm, Provider: "zai", Model: "glm-5.3-flash", Log: discard()}
+	if _, ok := s.Title(t.Context(), "", "p1", "rename"); !ok {
+		t.Fatal("no title")
+	}
+	if n, _ := srv.Last().MaxTokens(); n != titleAnswerTokens+1024 || srv.Last().Reasoning() != "low" {
+		t.Errorf("glm cap %d, reasoning %q", n, srv.Last().Reasoning())
+	}
+}
+
+func TestNew(t *testing.T) {
+	if s, err := New("", "glm-5.3-flash", nil, nil); s != nil || err != nil {
+		t.Errorf("no key: %v, %v", s, err)
+	}
+	if _, err := New("fake", "no-such-model", nil, discard()); err == nil {
+		t.Error("unknown model accepted")
+	}
+	s, err := New("fake", "glm-5.3-flash", nil, discard())
+	if err != nil || s.Provider != "zai" || s.Model != "glm-5.3-flash" {
+		t.Errorf("service %+v, %v", s, err)
+	}
+}
