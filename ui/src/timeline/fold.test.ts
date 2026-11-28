@@ -7,6 +7,8 @@ import {
   type PermissionItem,
   type PlanItem,
   type QuestionItem,
+  TASK_NOTIFICATION,
+  TASK_STARTED,
   THINKING_TOKENS as THINKING,
   type ToolRow,
 } from "./fold";
@@ -169,7 +171,16 @@ describe("foldEvents on the kind fixtures", () => {
   });
 
   it("nests subagent tools and pairs queued, started and finished gates", () => {
-    const fold = folded.items.find((i) => i.key === "turn:t-0001") as FoldItem;
+    // The turn's text splits its activity: the steps before it, then the
+    // subagent and the gate after it.
+    const first = folded.items.find((i) => i.key === "turn:t-0001") as FoldItem;
+    const fold = folded.items.find(
+      (i) => i.key === "turn:t-0001:2",
+    ) as FoldItem;
+    expect(first.latest).toBe(false);
+    expect(fold.latest).toBe(true);
+    expect(fold.durationMs).toBe(400000);
+    expect(first.durationMs).toBeUndefined();
     const nested = fold.rows.find((r) => r.key === "tool:toolu_06") as ToolRow;
     expect(nested.nested).toBe(true);
     const gates = fold.rows.filter((r) => r.type === "gate");
@@ -180,7 +191,7 @@ describe("foldEvents on the kind fixtures", () => {
       aheadRepo: "dev/toolkit",
       exitCode: 0,
     });
-    const bash = fold.rows.find((r) => r.key === "tool:toolu_03") as ToolRow;
+    const bash = first.rows.find((r) => r.key === "tool:toolu_03") as ToolRow;
     expect(bash.finished?.status).toBe("error");
   });
 
@@ -567,5 +578,234 @@ describe("provider messages the timeline does not show", () => {
         live: [{ blockId: "b", text: "Here" }],
       }).thinking,
     ).toBeUndefined();
+  });
+
+  describe("task bookends", () => {
+    const agent = mk(
+      "tool.started",
+      { toolId: "ag", name: "Agent", kind: "subagent", description: "review" },
+      { seq: 2, turn: t },
+    );
+    const bash = mk(
+      "tool.started",
+      { toolId: "bg", name: "Bash", kind: "bash", command: "make watch" },
+      { seq: 2, turn: t },
+    );
+    const task = (name: string, raw: object, seq: number, parent?: string) =>
+      mk(
+        "provider.passthrough",
+        { provider: "claude", name, raw: { type: "system", ...raw } },
+        { seq, turn: t, ...(parent && { parentTool: parent }) },
+      );
+    const startedOf = (tool: string, seq: number, extra: object = {}) =>
+      task(
+        TASK_STARTED,
+        {
+          subtype: "task_started",
+          task_id: `k-${tool}`,
+          tool_use_id: tool,
+          description: "review",
+          ...extra,
+        },
+        seq,
+        tool,
+      );
+    const endOf = (tool: string, seq: number, status = "completed") =>
+      task(
+        TASK_NOTIFICATION,
+        {
+          subtype: "task_notification",
+          task_id: `k-${tool}`,
+          tool_use_id: tool,
+          status,
+          summary: `Task ${status}`,
+          output_file: "/tmp/x",
+        },
+        seq,
+        tool,
+      );
+
+    it("puts them on the row of the call that started the task", () => {
+      const f = foldRaw([started, agent, startedOf("ag", 3), endOf("ag", 4)]);
+      expect(rows(f).map((r) => r.key)).toEqual(["tool:ag"]);
+      expect((rows(f)[0] as ToolRow).task).toEqual({
+        background: false,
+        status: "completed",
+        summary: "Task completed",
+      });
+    });
+
+    it("marks a background task and its late end in the group open then", () => {
+      const f = foldRaw([
+        started,
+        bash,
+        startedOf("bg", 3, { is_backgrounded: true }),
+        mk(
+          "tool.finished",
+          { toolId: "bg", status: "ok" },
+          { seq: 4, turn: t },
+        ),
+        mk(
+          "assistant.text",
+          { blockId: "x:0", text: "Meanwhile" },
+          {
+            seq: 5,
+            turn: t,
+          },
+        ),
+        endOf("bg", 6, "failed"),
+      ]);
+      const [first, , second] = f.items as FoldItem[];
+      expect(first.rows).toHaveLength(1);
+      expect((first.rows[0] as ToolRow).task).toMatchObject({
+        background: true,
+        status: "failed",
+      });
+      expect(second.key).toBe("turn:t-1:2");
+      expect(second.rows).toEqual([
+        {
+          type: "task",
+          key: "task:k-bg:6",
+          description: "review",
+          background: true,
+          status: "failed",
+          summary: "Task failed",
+          nested: false,
+        },
+      ]);
+    });
+
+    it("gives a task without a tool row a quiet row, one per task", () => {
+      const f = foldRaw([
+        started,
+        task(
+          TASK_STARTED,
+          { subtype: "task_started", task_id: "w", description: "watch" },
+          2,
+        ),
+        task(
+          TASK_NOTIFICATION,
+          { subtype: "task_notification", task_id: "w", status: "stopped" },
+          3,
+        ),
+      ]);
+      expect(rows(f)).toEqual([
+        {
+          type: "task",
+          key: "task:w:2",
+          description: "watch",
+          background: false,
+          status: "stopped",
+          nested: false,
+        },
+      ]);
+    });
+
+    it("hides housekeeping tasks, keeps odd shapes as generic rows", () => {
+      const f = foldRaw([
+        started,
+        task(
+          TASK_STARTED,
+          { subtype: "task_started", task_id: "h", skip_transcript: true },
+          2,
+        ),
+        task(TASK_STARTED, { subtype: "task_started" }, 3),
+        task(
+          TASK_NOTIFICATION,
+          { subtype: "task_notification", task_id: "w", status: "paused" },
+          4,
+        ),
+        pt(TASK_STARTED, '{"type":"system","subtype":"task_started"', 5, true),
+      ]);
+      expect(rows(f).map((r) => r.key)).toEqual(["raw:3", "raw:4", "raw:5"]);
+    });
+  });
+});
+
+describe("groups of a turn's activity", () => {
+  const t = "t";
+  const tool = (id: string, seq: number, extra: object = {}) =>
+    mk(
+      "tool.started",
+      { toolId: id, name: "Read", kind: "read", path: `${id}.go` },
+      { seq, turn: t, ...extra },
+    );
+  const text = (id: string, seq: number, extra: object = {}) =>
+    mk("assistant.text", { blockId: id, text: id }, { seq, turn: t, ...extra });
+  const events = [
+    mk("turn.started", { messageId: "m" }, { seq: 1, turn: t }),
+    text("intro", 2),
+    tool("a", 3),
+    tool("b", 4),
+    text("mid", 5),
+    // A subagent's text stays inside the activity.
+    text("sub", 6, { parentTool: "b" }),
+    tool("c", 7),
+    mk(
+      "permission.requested",
+      {
+        requestId: "r",
+        tool: "Bash",
+        kind: "command",
+        command: "make",
+        mode: "ask",
+        canAlwaysAllow: false,
+      },
+      { seq: 8, turn: t },
+    ),
+    tool("d", 9),
+  ];
+
+  it("splits at the agent's texts, so steps land below the newest one", () => {
+    const f = foldRaw(events);
+    expect(f.items.map((i) => i.key)).toEqual([
+      "text:intro",
+      "turn:t",
+      "text:mid",
+      "text:sub",
+      "turn:t:2",
+      "perm:r",
+    ]);
+    const [, first, , , second] = f.items as FoldItem[];
+    expect(first.rows.map((r) => r.key)).toEqual(["tool:a", "tool:b"]);
+    // A card is not a split: one step per approval would make one group each.
+    expect(second.rows.map((r) => r.key)).toEqual(["tool:c", "tool:d"]);
+    expect([first.running, second.running]).toEqual([true, true]);
+    expect([first.latest, second.latest]).toEqual([false, true]);
+    expect(first.startedAt).toBeUndefined();
+    expect(second.startedAt).toBe(events[0].ts);
+    expect(f.openTool?.toolId).toBe("d");
+  });
+
+  it("keeps the clock on the latest group once the turn ends", () => {
+    const f = foldRaw([
+      ...events,
+      text("done", 10),
+      mk(
+        "turn.ended",
+        { outcome: "completed", durationMs: 5000 },
+        { seq: 11, turn: t },
+      ),
+    ]);
+    const folds = f.items.filter((i) => i.type === "fold");
+    expect(folds.map((g) => [g.key, g.running, g.durationMs])).toEqual([
+      ["turn:t", false, undefined],
+      ["turn:t:2", false, 5000],
+    ]);
+    expect(f.items[f.items.length - 1].key).toBe("text:done");
+  });
+
+  it("gives a turn without steps its empty group where it ended", () => {
+    const f = foldRaw([
+      mk("turn.started", { messageId: "m" }, { seq: 1, turn: t }),
+      text("only", 2),
+      mk(
+        "turn.ended",
+        { outcome: "completed", durationMs: 41000 },
+        { seq: 3, turn: t },
+      ),
+    ]);
+    expect(f.items.map((i) => i.key)).toEqual(["text:only", "turn:t"]);
+    expect(f.items[1]).toMatchObject({ rows: [], durationMs: 41000 });
   });
 });

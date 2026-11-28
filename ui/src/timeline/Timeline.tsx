@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type MouseEvent,
+  type UIEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PermissionMode, Provider } from "../contract/events.gen";
@@ -12,7 +19,7 @@ import {
   UserMessage,
   WorkingIndicator,
 } from "./Cards";
-import type { Folded, TimelineItem } from "./fold";
+import type { Folded, Thinking, TimelineItem } from "./fold";
 import { PermissionCard } from "./PermissionCard";
 import { PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
@@ -32,11 +39,13 @@ function Item({
   item,
   sessionId,
   provider,
+  thinking,
   ctx,
 }: {
   item: TimelineItem;
   sessionId: string;
   provider?: Provider;
+  thinking?: Thinking;
   ctx: CardContext;
 }) {
   switch (item.type) {
@@ -62,7 +71,7 @@ function Item({
     case "user":
       return <UserMessage item={item} />;
     case "fold":
-      return <ActivityFold fold={item} />;
+      return <ActivityFold fold={item} thinking={thinking} />;
     case "text":
       return <AssistantText item={item} />;
     case "todo":
@@ -80,8 +89,65 @@ function Item({
   }
 }
 
-// Near the bottom: new content keeps the view pinned to it.
-const STICK_PX = 80;
+// At the bottom, give or take rounding (fractional pixels, zoom).
+const BOTTOM_PX = 4;
+
+const OPENS =
+  '.fold-btn[aria-expanded="false"], .files-toggle[aria-expanded="false"]';
+
+function atBottom(el: HTMLElement): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_PX;
+}
+
+// useFollow keeps the view at the bottom while the owner is there and leaves
+// it alone once they scroll up: any scroll upwards stops following, reaching
+// the bottom again resumes it. Opening a group or row is the owner reading:
+// it stops following too, so what they opened stays where they clicked.
+function useFollow() {
+  const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const lastTop = useRef(0);
+
+  const follow = useCallback(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (stick.current) el.scrollTop = el.scrollHeight;
+    lastTop.current = el.scrollTop;
+  }, []);
+
+  // Every render: new events, live text.
+  useLayoutEffect(follow);
+  // Size changes no render of this component sees: a row's own state,
+  // fonts. A group closed again at the bottom moves no scroll position, so
+  // no scroll event says the owner is back there: the resize does.
+  useEffect(() => {
+    const el = content.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      const sc = scroller.current;
+      if (sc && atBottom(sc)) stick.current = true;
+      follow();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [follow]);
+
+  const onScroll = useCallback((e: UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (atBottom(el)) stick.current = true;
+    else if (el.scrollTop < lastTop.current) stick.current = false;
+    lastTop.current = el.scrollTop;
+  }, []);
+
+  const onClickCapture = useCallback((e: MouseEvent<HTMLDivElement>) => {
+    const target = e.target as Element;
+    // Toggles that open content in the flow; a picker's popover does not.
+    if (target.closest(OPENS)) stick.current = false;
+  }, []);
+
+  return { scroller, content, onScroll, onClickCapture };
+}
 
 // Timeline renders a folded session; it follows new content while the owner
 // is at the bottom and leaves the scroll alone when they read further up.
@@ -98,35 +164,32 @@ export function Timeline({
   provider?: Provider;
 } & CardContext) {
   const { t } = useTranslation("timeline");
-  const scroller = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
-
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  });
+  const { scroller, content, onScroll, onClickCapture } = useFollow();
+  // The running turn's latest group, when it is the last item: its line is
+  // the working indicator, with the step or the thinking estimate.
+  const last = folded.items[folded.items.length - 1];
+  const tail =
+    last?.type === "fold" && last.running && last.latest ? last : undefined;
 
   return (
     <div
       className="timeline"
       ref={scroller}
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        stick.current =
-          el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
-      }}
+      onScroll={onScroll}
+      onClickCapture={onClickCapture}
     >
-      <div className="tl" role="log" aria-label={t("label")}>
+      <div className="tl" role="log" aria-label={t("label")} ref={content}>
         {folded.items.map((item) => (
           <Item
             key={item.key}
             item={item}
             sessionId={sessionId}
             provider={provider ?? folded.provider}
+            thinking={item === tail ? folded.thinking : undefined}
             ctx={ctx}
           />
         ))}
-        {working && (
+        {working && !tail && (
           <WorkingIndicator tool={folded.openTool} thinking={folded.thinking} />
         )}
       </div>

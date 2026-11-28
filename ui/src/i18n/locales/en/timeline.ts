@@ -5,6 +5,19 @@ export const timeline = {
   worked: "Worked for {{duration}}",
   working: "Working for {{duration}}",
   activity: "Activity",
+  // A group's size and its failed steps, on its folded line.
+  steps_one: "{{n}} step",
+  steps_other: "{{n}} steps",
+  stepsFailed_one: "{{n}} failed",
+  stepsFailed_other: "{{n}} failed",
+  // Subagent and background tasks (Claude's task bookends).
+  taskBackground: "Background task",
+  taskRunning: "running in background",
+  taskStatus: {
+    completed: "finished",
+    failed: "failed",
+    stopped: "stopped",
+  },
   outcome: {
     interrupted: "interrupted",
     error: "ended with an error",

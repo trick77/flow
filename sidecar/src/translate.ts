@@ -345,8 +345,9 @@ export class Translator {
             break;
           case "task_started":
           case "task_notification":
-            // Subagent and background task bookends: shown generically on the
-            // tool row they belong to until Flow maps them.
+            // Subagent and background task bookends, under the call that
+            // started the task: the UI's fold shows them on that call's row
+            // (docs/events.md, pass-through exceptions).
             return {
               drafts: [passthrough(messageName(m), m, m.tool_use_id)],
               endsTurn: false,
