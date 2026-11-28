@@ -1,0 +1,152 @@
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+
+import type { AgentCatalog, Profile } from "../api/types.gen";
+import { resources } from "../i18n/resources";
+import { resetCatalog } from "./catalog";
+import { identityMissing } from "./identity";
+import { NewSession } from "./NewSession";
+
+const en = resources.en.composer;
+
+const catalog: AgentCatalog = {
+  providers: [
+    {
+      provider: "claude",
+      available: true,
+      claudeAuths: ["subscription_token"],
+      models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }],
+      defaultModel: "claude-opus-5-5",
+    },
+  ],
+  modes: ["plan", "ask"],
+};
+
+const profile: Profile = {
+  gitName: "Jan",
+  gitEmail: "jan@example.com",
+  language: "en",
+  formatLocale: "en-CH",
+  timeZone: "Europe/Zurich",
+  sidebarGrouping: "status",
+  configSync: { state: "never" },
+  claudeAttribution: false,
+  agentLanguage: "auto",
+  agentInstructions: "",
+};
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status });
+
+describe("identityMissing", () => {
+  it("is true when name or email is empty, false before the profile is known", () => {
+    expect(identityMissing(undefined)).toBe(false);
+    expect(identityMissing(profile)).toBe(false);
+    expect(identityMissing({ gitName: "", gitEmail: "" })).toBe(true);
+    expect(identityMissing({ gitName: "Jan", gitEmail: "" })).toBe(true);
+    expect(identityMissing({ gitName: " ", gitEmail: "jan@example.com" })).toBe(
+      true,
+    );
+  });
+});
+
+describe("NewSession without a git identity", () => {
+  const fetchMock = vi.fn<typeof fetch>();
+  let answer: () => Response;
+
+  beforeEach(() => {
+    resetCatalog();
+    window.localStorage.clear();
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/agents") return json(200, catalog);
+      if (url === "/api/profile") return answer();
+      if (url === "/api/sessions" && init?.method === "POST") {
+        return json(201, {
+          summary: { id: "s-new", projectId: "p1" },
+          worktrees: [],
+          dir: "/w",
+          lastSeq: 0,
+        });
+      }
+      return json(404, { code: "not_found" });
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function view(hidden = false) {
+    const props = {
+      projects: [
+        {
+          id: "p1",
+          name: "riptide",
+          repos: [
+            { id: "r1", fullName: "dev/riptide", defaultBranch: "master" },
+          ],
+          sandbox: { state: "warm" as const },
+          createdAt: "2026-11-01T00:00:00Z",
+        },
+      ],
+      onCreated: vi.fn(),
+      onOpenSettings: vi.fn(),
+      onOpenProjects: vi.fn(),
+      hidden,
+    };
+    const r = render(<NewSession {...props} />);
+    return {
+      props,
+      rerender: (h: boolean) =>
+        r.rerender(<NewSession {...props} hidden={h} />),
+    };
+  }
+
+  it("says commits will fail, links to the profile, and still starts", async () => {
+    answer = () => json(200, { ...profile, gitEmail: "" });
+    const { props } = view();
+    const notice = await screen.findByText(en.noIdentity);
+    expect(notice.closest(".start-notice")).toHaveAttribute("role", "status");
+    fireEvent.click(screen.getByRole("button", { name: en.openProfile }));
+    expect(props.onOpenSettings).toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(en.startPlaceholder), {
+      target: { value: "Fix it" },
+    });
+    await act(async () => {
+      fireEvent.keyDown(screen.getByLabelText(en.startPlaceholder), {
+        key: "Enter",
+      });
+    });
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+  });
+
+  it("says nothing with both set, or when the profile cannot be read", async () => {
+    answer = () => json(200, profile);
+    view();
+    await screen.findByLabelText(en.startPlaceholder);
+    await act(async () => {});
+    expect(screen.queryByText(en.noIdentity)).toBeNull();
+    answer = () => json(503, { code: "internal" });
+    view();
+    await act(async () => {});
+    expect(screen.queryByText(en.noIdentity)).toBeNull();
+  });
+
+  it("reads the profile again when it shows again: an identity set meanwhile clears the notice", async () => {
+    answer = () => json(200, { ...profile, gitName: "" });
+    const { rerender } = view();
+    await screen.findByText(en.noIdentity);
+    rerender(true);
+    answer = () => json(200, profile);
+    rerender(false);
+    await waitFor(() => expect(screen.queryByText(en.noIdentity)).toBeNull());
+  });
+});

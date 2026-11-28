@@ -454,6 +454,16 @@ button.picker:disabled:hover {
 .start-notice p {
   margin: 0;
 }
+/* A hint above the composer that does not stop a start (no git identity):
+   the notice, quieter, with room to the composer below. */
+.start-notice.quiet {
+  margin-bottom: 10px;
+  padding: 8px 8px 8px 14px;
+  border-color: var(--color-border);
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
 
 @media (max-width: 760px) {
   .queued {

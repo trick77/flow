@@ -76,6 +76,9 @@ export const composer = {
   noAgent:
     "No agent can run yet: store a Claude token or an Anthropic API key in Settings.",
   openSettings: "Open Settings",
+  noIdentity:
+    "No git identity: the agent's commits will fail until git name and email are both set.",
+  openProfile: "Settings → Profile",
   noProject:
     "Create a project first: a session works in a project's repositories.",
   projectsLoading: "Loading projects…",

@@ -39,6 +39,7 @@ import {
 import "./composer.css";
 import { authKeys, effortKeys, modeKeys } from "./modes";
 import { Picker, type PickerOption } from "./Picker";
+import { useIdentityMissing } from "./identity";
 import { loadPrefs, savePrefs } from "./prefs";
 import { RepoChoice } from "./RepoChoice";
 
@@ -94,6 +95,7 @@ export function NewSession({
   const { t } = useTranslation("composer");
   const agentName = useAgentName();
   const [catalogState, retry] = useCatalog(true);
+  const noIdentity = useIdentityMissing(hidden);
   const [prefs] = useState(() => loadPrefs());
   const [projectId, setProjectId] = useState<string | undefined>(
     pick?.projectId,
@@ -357,6 +359,14 @@ export function NewSession({
   } else {
     dock = (
       <>
+        {noIdentity && (
+          <div className="start-notice quiet" role="status">
+            <p>{t("noIdentity")}</p>
+            <button type="button" className="btn sm" onClick={onOpenSettings}>
+              {t("openProfile")}
+            </button>
+          </div>
+        )}
         <form
           className="composer"
           onSubmit={onSubmit}
