@@ -150,9 +150,9 @@
       },
       "patch": {
         "tags": ["projects"], "operationId": "updateProject", "x-flow-area": "projects",
-        "summary": "Rename a project", "description": "Absent fields stay as they are.",
+        "summary": "Rename a project", "description": "Absent fields stay as they are. The name is trimmed: invalid_request (field name) when empty or longer than 64 characters, conflict (field name) when another project has it, sandbox_busy while the project is being deleted.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectUpdate" } } } },
-        "responses": { "200": { "$ref": "#/components/responses/Project" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+        "responses": { "200": { "$ref": "#/components/responses/Project" }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       },
       "delete": {
         "tags": ["projects"], "operationId": "deleteProject", "x-flow-area": "projects",
