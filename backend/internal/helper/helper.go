@@ -88,10 +88,19 @@ func Check(model string) error {
 	return nil
 }
 
-// call sends one request: text is the answer's content, row its metering row, which the task records once it has
-// judged the answer (record).
+// answer is what a call brought back: the content and llmwire's finish reason.
+type answer struct {
+	text, finish string
+}
+
+// finishLength is llmwire's finish reason for an answer cut by the output cap: Chat Completions' own, and llmwire's
+// mapping of Messages' max_tokens and Responses' max_output_tokens (messagesFinish, responses.go's incomplete case).
+const finishLength = "length"
+
+// call sends one request: the answer, and its metering row, which the task records once it has judged the answer
+// (record).
 func (s *Service) call(ctx context.Context, task, sessionID, projectID string,
-	req llmwire.ChatRequest) (string, metering.HelperCall, error) {
+	req llmwire.ChatRequest) (answer, metering.HelperCall, error) {
 	timeout := s.Timeout
 	if timeout <= 0 {
 		timeout = CallTimeout
@@ -110,11 +119,11 @@ func (s *Service) call(ctx context.Context, task, sessionID, projectID string,
 	if sessionID != "" {
 		row.SessionID = &sessionID
 	}
-	text := ""
+	var a answer
 	if err != nil {
 		row.Outcome, row.ErrorClass = metering.HelperError, errorClass(cctx, err)
 	} else if resp != nil {
-		text = resp.Content
+		a = answer{text: resp.Content, finish: resp.FinishReason}
 		row.InputTokens, row.OutputTokens = deref(resp.Usage.Input.Total), deref(resp.Usage.Output.Total)
 		// The vendor's list rate as llmwire prices it, not an invoice; absent when llmwire has no rate.
 		if resp.Usage.Cost.Provenance != llmwire.Unpriced {
@@ -122,7 +131,7 @@ func (s *Service) call(ctx context.Context, task, sessionID, projectID string,
 			row.CostUSD = &usd
 		}
 	}
-	return text, row, err
+	return a, row, err
 }
 
 // record writes a call's row, on a context of its own.

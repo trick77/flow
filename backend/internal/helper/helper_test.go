@@ -20,9 +20,11 @@ import (
 	"github.com/trick77/flow/internal/store"
 )
 
-// fakeChat answers every call with content or err; block holds a call until its context ends.
+// fakeChat answers every call with content (finish its finish reason, default stop) or err; block holds a call until
+// its context ends.
 type fakeChat struct {
 	content string
+	finish  string
 	err     error
 	block   bool
 	mu      sync.Mutex
@@ -41,8 +43,12 @@ func (f *fakeChat) Chat(ctx context.Context, req llmwire.ChatRequest) (*llmwire.
 		return nil, nil, f.err
 	}
 	in, out := int64(120), int64(1100)
-	return &llmwire.ChatResponse{Content: f.content, Usage: llmwire.Usage{Input: llmwire.InputTokens{Total: &in},
-		Output: llmwire.OutputTokens{Total: &out}}}, nil, nil
+	finish := f.finish
+	if finish == "" {
+		finish = "stop"
+	}
+	return &llmwire.ChatResponse{Content: f.content, FinishReason: finish, Usage: llmwire.Usage{
+		Input: llmwire.InputTokens{Total: &in}, Output: llmwire.OutputTokens{Total: &out}}}, nil, nil
 }
 
 type fakeMeter struct {
@@ -108,6 +114,8 @@ func TestTitle_failures(t *testing.T) {
 		"empty":       {&fakeChat{content: "  \n\n"}, "unusable_answer"},
 		"only quotes": {&fakeChat{content: `"..."`}, "unusable_answer"},
 		"control":     {&fakeChat{content: "a\x01b"}, "unusable_answer"},
+		// llmwire reports an answer cut by the output cap as "length", whichever protocol answered.
+		"cut by the cap": {&fakeChat{content: "Projekt in Flow umbe", finish: "length"}, "unusable_answer"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := &fakeMeter{}
@@ -116,8 +124,13 @@ func TestTitle_failures(t *testing.T) {
 			if title, ok := s.Title(t.Context(), "s1", "p1", "rename the project"); ok {
 				t.Fatalf("title %q", title)
 			}
-			if row := m.only(t); row.Outcome != metering.HelperError || row.ErrorClass != tc.class {
+			row := m.only(t)
+			if row.Outcome != metering.HelperError || row.ErrorClass != tc.class {
 				t.Errorf("row %+v, want class %s", row, tc.class)
+			}
+			// An answer that came is paid for: its tokens stay on the row.
+			if answered := tc.chat.err == nil && !tc.chat.block; answered != (row.OutputTokens == 1100) {
+				t.Errorf("row %+v: tokens", row)
 			}
 		})
 	}
