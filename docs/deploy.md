@@ -197,8 +197,8 @@ message's first line.
 | `BACKEND_HELPER_MODEL` | an llmwire profile id; empty: `glm-5.3-flash` (Z.ai, general pay-as-you-go host) |
 
 No URL: the model's llmwire profile names its provider and host (for `glm-5.3-flash` a general Z.ai key; the
-Coding Plan host refuses other clients). A model without a key, one llmwire does not know, or one on Anthropic
-fails the start. What leaves the server: the first 2000 characters of each new session's first message, to
+Coding Plan host refuses other clients). A model without a key, one llmwire does not know, one that is not a chat
+model (an embeddings model), or one on Anthropic fails the start, naming `BACKEND_HELPER_MODEL`. What leaves the server: the first 2000 characters of each new session's first message, to
 that provider, once per session (one attempt, 20 s). No repository content, no credential, nothing else of the
 session. Every call is a row in `metering_helper_calls` (tokens; cost at llmwire's list rate where it has one).
 

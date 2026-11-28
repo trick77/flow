@@ -236,6 +236,9 @@ func TestNew(t *testing.T) {
 	if _, err := New("fake", "claude-opus-5-5", nil, discard()); err == nil {
 		t.Error("a model on Anthropic accepted")
 	}
+	if err := Check("text-embedding-3-small"); err == nil || !strings.Contains(err.Error(), "not a chat model") {
+		t.Errorf("an embeddings model: %v", err)
+	}
 	s, err := New("fake", "glm-5.3-flash", nil, discard())
 	if err != nil || s.Provider != "zai" || s.Model != "glm-5.3-flash" {
 		t.Errorf("service %+v, %v", s, err)
