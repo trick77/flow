@@ -626,15 +626,25 @@ svg.i {
 [aria-expanded="true"] > .chev {
   transform: rotate(45deg);
 }
-/* A group's line: one line whatever its step says; the step gives way with
-   an ellipsis, the clock, the failures and the chevron stay. */
+/* The live line: one line whatever its step says; the step gives way with
+   an ellipsis, the clock, the failures and the chevron stay. Any other line
+   says nothing that changes while it shows: it wraps where it is too long. */
 .fold-head {
   gap: 0;
   max-width: 100%;
   min-width: 0;
+  flex-wrap: wrap;
+  text-align: left;
+}
+.fold-head.live {
+  flex-wrap: nowrap;
   white-space: nowrap;
 }
 .fold-head > * {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.fold-head.live > * {
   flex: 0 0 auto;
 }
 .fold-head > .spin {
