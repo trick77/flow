@@ -412,3 +412,63 @@ func TestAPI(t *testing.T) {
 		}
 	}
 }
+
+func TestAPI_UpdateProject(t *testing.T) {
+	s := open(t)
+	ctx := t.Context()
+	for _, p := range []Project{{ID: "p1", Name: "demo"}, {ID: "p2", Name: "other"}} {
+		if err := s.Create(ctx, p, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var events []apitypes.AppEvent
+	a := &API{Store: s, Sandboxes: &fakeSandboxes{}, Publish: func(e apitypes.AppEvent) { events = append(events, e) }}
+	patch := func(id, body string) *httptest.ResponseRecorder {
+		return call(t, a.UpdateProject, "PATCH", "/", body, map[string]string{"projectId": id})
+	}
+	w := patch("p1", `{"name":"  renamed  "}`)
+	var p apitypes.Project
+	_ = json.Unmarshal(w.Body.Bytes(), &p)
+	if w.Code != http.StatusOK || p.Name != "renamed" {
+		t.Errorf("rename: %d %s", w.Code, w.Body)
+	}
+	if len(events) != 1 || events[0].Kind != apitypes.AppEventKindProjectUpdated || events[0].Project == nil ||
+		events[0].Project.Name != "renamed" {
+		t.Errorf("events %+v", events)
+	}
+	if got, _ := s.Get(ctx, "p1"); got.Name != "renamed" {
+		t.Errorf("stored name %q", got.Name)
+	}
+	events = nil
+	if w := patch("p1", `{}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"renamed"`) || len(events) != 0 {
+		t.Errorf("absent name: %d %s, events %+v", w.Code, w.Body, events)
+	}
+	for body, code := range map[string]int{
+		`{"name":""}`:    http.StatusBadRequest,
+		`{"name":"   "}`: http.StatusBadRequest,
+		`{"name":"` + strings.Repeat("ä", 65) + `"}`: http.StatusBadRequest,
+		`{"name":"other"}`:                           http.StatusConflict,
+		`{"name":"x","extra":true}`:                  http.StatusBadRequest,
+		`{"name":"` + strings.Repeat("ä", 64) + `"}`: http.StatusOK,
+	} {
+		w := patch("p1", body)
+		if w.Code != code {
+			t.Errorf("%s: %d %s, want %d", body, w.Code, w.Body, code)
+		}
+		if code != http.StatusOK && !strings.Contains(w.Body.String(), "extra") && !strings.Contains(w.Body.String(), `"name"`) {
+			t.Errorf("%s: no field name in %s", body, w.Body)
+		}
+	}
+	a.Sandboxes = &orderedSandboxes{state: apitypes.SandboxStateDeleting}
+	if w := patch("p1", `{"name":"late"}`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "sandbox_busy") {
+		t.Errorf("rename while deleting: %d %s", w.Code, w.Body)
+	}
+	a.Sandboxes = &fakeSandboxes{}
+	if w := patch("nope", `{"name":"x"}`); w.Code != http.StatusNotFound {
+		t.Errorf("missing project: %d", w.Code)
+	}
+	_ = s.DB.Close()
+	if w := patch("p1", `{"name":"x"}`); w.Code != 500 {
+		t.Errorf("closed database: %d", w.Code)
+	}
+}
