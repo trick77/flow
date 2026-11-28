@@ -2,6 +2,7 @@ import type {
   FileChange,
   MessageOrigin,
   NoticeLevel,
+  OpenBlock,
   PermissionDecision,
   PermissionRequested,
   PlanProposed,
@@ -74,23 +75,28 @@ export interface GateRow {
   durationMs?: number;
 }
 
-// How a task ended (Claude's task_notification status).
-export type TaskStatus = "completed" | "failed" | "stopped";
+// Where a task stands: absent while it runs; how it ended (Claude's
+// task_notification status), or paused (task_updated).
+export type TaskStatus = "completed" | "failed" | "stopped" | "paused";
 
 export interface ToolTask {
   // Runs in the background: the call returned at once, the task goes on.
   background: boolean;
+  // Not activity (the SDK's ambient: watchers, housekeeping): no spinner, no
+  // step, not running work.
+  ambient: boolean;
   status?: TaskStatus;
   summary?: string;
 }
 
-// A task whose bookend has no tool row to sit on: no tool call announced it,
-// or the call sits in an earlier group (a background task that ended later).
+// A task no tool call of its turn announced: what it was asked and how it
+// stands. Its later bookends update this row wherever it sits.
 export interface TaskRow {
   type: "task";
   key: string;
   description?: string;
   background: boolean;
+  ambient: boolean;
   status?: TaskStatus;
   summary?: string;
   nested: boolean;
@@ -108,7 +114,8 @@ export interface UserItem {
 
 // A group of a turn's activity: the tool, gate and task rows between two of
 // the agent's texts. A turn's text splits its activity, so a step always lands
-// below the newest text and never pushes it down. The turn's latest group
+// below the newest text and never pushes it down; a subagent's step lands
+// under its subagent's row, in that row's group. The turn's latest group
 // carries its clock, "Working for ..." / "Worked for ...".
 export interface FoldItem {
   type: "fold";
@@ -227,6 +234,8 @@ export interface Folded {
   status?: SessionStatus;
   // A turn.started without its turn.ended.
   turnOpen: boolean;
+  // The running turn's turn.started time, for the working indicator's clock.
+  turnStartedAt?: string;
   // The tool the open turn runs right now, for the working indicator.
   openTool?: ToolRow;
   provider?: Provider;
@@ -308,30 +317,52 @@ function thinkingTokens(raw: unknown): number | undefined {
     : undefined;
 }
 
-// Claude's bookends of a subagent or background task. The sidecar passes them
-// through with parentTool set to the call that started the task; the fold puts
-// them on that call's row instead of rows of their own.
+// Claude's task messages: the bookends of a subagent or background task and
+// the patches in between. The sidecar passes them through with parentTool set
+// to the call that started the task (task_updated names none); the fold puts
+// them on that call's row, or on one quiet row per task.
 export const TASK_STARTED = "system/task_started";
 export const TASK_NOTIFICATION = "system/task_notification";
+export const TASK_UPDATED = "system/task_updated";
 
-const TASK_STATUSES = new Set<string>(["completed", "failed", "stopped"]);
+const TASK_MESSAGES = new Set([TASK_STARTED, TASK_NOTIFICATION, TASK_UPDATED]);
+
+// task_notification's end states.
+const TASK_ENDS = new Set<string>(["completed", "failed", "stopped"]);
+
+// task_updated's patch statuses as a row shows them: running clears the
+// status, killed is the notification's stopped.
+const PATCH_STATUSES = new Map<string, TaskStatus | "running">([
+  ["pending", "running"],
+  ["running", "running"],
+  ["completed", "completed"],
+  ["failed", "failed"],
+  ["killed", "stopped"],
+  ["paused", "paused"],
+]);
 
 interface TaskMessage {
   taskId: string;
+  // One run of the task: a resumed task keeps its id and gets a new run.
+  runId?: string;
   toolUseId?: string;
   description?: string;
-  background: boolean;
-  status?: TaskStatus;
-  summary?: string;
-  // Housekeeping the SDK asks hosts to keep out of the transcript.
+  // Only when the message says so: task_started, a patch's is_backgrounded.
+  background?: boolean;
+  // Not activity; skip: housekeeping the SDK asks hosts to keep out of the
+  // transcript (always ambient too).
+  ambient: boolean;
   skip: boolean;
+  // running: it runs (again); absent: no change.
+  status?: TaskStatus | "running";
+  summary?: string;
 }
 
 const str = (v: unknown): string | undefined =>
   typeof v === "string" && v !== "" ? v : undefined;
 
-// taskMessage reads a task bookend, or nothing when it does not have the shape
-// the SDK documents: such a message keeps its generic row.
+// taskMessage reads a task message, or nothing when it does not have the
+// shape the SDK documents: such a message keeps its generic row.
 function taskMessage(name: string, raw: unknown): TaskMessage | undefined {
   if (raw === null || typeof raw !== "object") return undefined;
   const m = raw as Record<string, unknown>;
@@ -339,19 +370,61 @@ function taskMessage(name: string, raw: unknown): TaskMessage | undefined {
   if (taskId === undefined) return undefined;
   const out: TaskMessage = {
     taskId,
+    runId: str(m.run_id),
     toolUseId: str(m.tool_use_id),
-    description: str(m.description),
-    background: m.is_backgrounded === true,
+    ambient: m.ambient === true || m.skip_transcript === true,
     skip: m.skip_transcript === true,
   };
-  if (name === TASK_NOTIFICATION) {
-    if (typeof m.status !== "string" || !TASK_STATUSES.has(m.status)) {
-      return undefined;
+  switch (name) {
+    case TASK_STARTED:
+      out.description = str(m.description);
+      // Absent on some task types: a resumed run keeps what the task was.
+      if (typeof m.is_backgrounded === "boolean") {
+        out.background = m.is_backgrounded;
+      }
+      out.status = "running";
+      return out;
+    case TASK_NOTIFICATION:
+      if (typeof m.status !== "string" || !TASK_ENDS.has(m.status)) {
+        return undefined;
+      }
+      out.status = m.status as TaskStatus;
+      out.summary = str(m.summary);
+      return out;
+    default: {
+      // task_updated: the patch fields the SDK defines that a row shows.
+      const p = m.patch;
+      if (p === null || typeof p !== "object" || Array.isArray(p)) {
+        return undefined;
+      }
+      const patch = p as Record<string, unknown>;
+      if (patch.status !== undefined) {
+        const s =
+          typeof patch.status === "string"
+            ? PATCH_STATUSES.get(patch.status)
+            : undefined;
+        if (s === undefined) return undefined;
+        out.status = s;
+      }
+      if (typeof patch.is_backgrounded === "boolean") {
+        out.background = patch.is_backgrounded;
+      }
+      out.description = str(patch.description);
+      out.summary = str(patch.error);
+      return out;
     }
-    out.status = m.status as TaskStatus;
-    out.summary = str(m.summary);
   }
-  return out;
+}
+
+// What the fold knows of one task across its messages and groups.
+interface TaskRecord {
+  runId?: string;
+  // The row it shows on: its call's, or its own quiet one.
+  row?: ToolRow | TaskRow;
+  description?: string;
+  background: boolean;
+  ambient: boolean;
+  skip: boolean;
 }
 
 // Kinds that show the agent doing something else than thinking: an estimate
@@ -367,31 +440,37 @@ const ACTIVITY_KINDS = new Set<string>([
   "turn.ended",
 ]);
 
-// foldEvents turns a session's stream into timeline items. Pure: the same
-// state gives the same items, with keys stable across calls (turn, toolId,
-// requestId, blockId or seq), so React keeps each row's local state.
-export function foldEvents(state: StreamState): Folded {
+interface TurnInfo {
+  running: boolean;
+  startedAt?: string;
+  durationMs?: number;
+  outcome?: TurnOutcome;
+}
+
+interface Folder {
+  apply(e: TypedEvent): void;
+  snapshot(live: OpenBlock[]): Folded;
+}
+
+// createFolder folds a log event by event. Each snapshot hands out new
+// objects only for the items and rows an event changed since the last one;
+// the rest are the same objects as before, so the view skips them.
+function createFolder(): Folder {
   const items: TimelineItem[] = [];
   // Each turn's groups in order, and its clock: turn.started, turn.ended.
   const groups = new Map<string, FoldItem[]>();
-  const turns = new Map<
-    string,
-    {
-      running: boolean;
-      startedAt?: string;
-      durationMs?: number;
-      outcome?: TurnOutcome;
-    }
-  >();
+  const turns = new Map<string, TurnInfo>();
+  const foldTurn = new Map<FoldItem, string>();
   // Groups an assistant text of their turn followed: closed, the turn's next
   // row opens a new group below that text.
   const closed = new Set<FoldItem>();
   const tools = new Map<string, ToolRow>();
-  const toolFold = new Map<ToolRow, FoldItem>();
-  // Rows of tasks no tool row carries, and every task's description.
-  const taskRows = new Map<string, TaskRow>();
-  const taskDescriptions = new Map<string, string>();
-  const toolOrder: ToolRow[] = [];
+  const rowFold = new Map<ActivityRow, FoldItem>();
+  // A row's subagent call (parentTool), when that call has a row.
+  const rowParent = new Map<ActivityRow, string>();
+  // Calls not returned yet, for the working indicator.
+  const openTools = new Set<ToolRow>();
+  const tasks = new Map<string, TaskRecord>();
   const perms = new Map<string, PermissionItem>();
   const todos = new Map<string, TodoListItem>();
   const texts = new Map<string, TextItem>();
@@ -402,7 +481,51 @@ export function foldEvents(state: StreamState): Folded {
   // The queue by message id, in insertion order; the head is moved to the
   // front by rebuilding.
   let queue: QueuedMessage[] = [];
-  const out: Folded = { items, turnOpen: false, queue };
+  let status: SessionStatus | undefined;
+  let provider: Provider | undefined;
+  let turnOpen = false;
+  let openTurn: string | undefined;
+  // The latest thinking estimate, until the agent does something else.
+  let thinking: { turn?: string; tokens?: number } | undefined;
+
+  // Items and rows changed since the last snapshot, and what each snapshot
+  // handed out.
+  const dirty = new Set<object>();
+  const snaps = new Map<object, TimelineItem | ActivityRow>();
+  let liveSnaps = new Map<string, TextItem>();
+
+  const touchRow = (row: ActivityRow) => {
+    dirty.add(row);
+    const f = rowFold.get(row);
+    if (f) dirty.add(f);
+  };
+
+  // syncTurn gives every group of a turn its running state and the latest
+  // one the clock.
+  const syncTurn = (turn: string) => {
+    const info = turns.get(turn);
+    const gs = groups.get(turn) ?? [];
+    gs.forEach((f, i) => {
+      const latest = i === gs.length - 1;
+      const next = {
+        running: info?.running === true,
+        latest,
+        startedAt: latest ? info?.startedAt : undefined,
+        durationMs: latest ? info?.durationMs : undefined,
+        outcome: latest ? info?.outcome : undefined,
+      };
+      if (
+        f.running !== next.running ||
+        f.latest !== next.latest ||
+        f.startedAt !== next.startedAt ||
+        f.durationMs !== next.durationMs ||
+        f.outcome !== next.outcome
+      ) {
+        Object.assign(f, next);
+        dirty.add(f);
+      }
+    });
+  };
 
   // openFold is the group the event's next row goes into, if there is one
   // yet: its turn's latest group unless a text of the turn followed it.
@@ -432,37 +555,53 @@ export function foldEvents(state: StreamState): Folded {
       latest: true,
       rows: [],
     };
+    items.push(f);
     if (e.turn !== undefined) {
       const gs = groups.get(e.turn) ?? [];
       f.key =
         gs.length === 0 ? `turn:${e.turn}` : `turn:${e.turn}:${gs.length + 1}`;
       gs.push(f);
       groups.set(e.turn, gs);
+      foldTurn.set(f, e.turn);
+      syncTurn(e.turn);
     }
-    items.push(f);
     return f;
   };
 
-  // taskRow is the quiet row of a task no tool row in the open group
-  // carries: one per task and group, updated by its later bookends.
-  const taskRow = (
-    e: TypedEvent,
-    m: TaskMessage,
-    description?: string,
-  ): TaskRow => {
-    const f = foldFor(e);
-    const prev = taskRows.get(m.taskId);
-    if (prev && f.rows.includes(prev)) return prev;
-    const row: TaskRow = {
-      type: "task",
-      key: `task:${m.taskId}:${e.seq ?? f.rows.length}`,
-      description: description ?? taskDescriptions.get(m.taskId),
-      background: m.background,
-      nested: false,
-    };
-    f.rows.push(row);
-    taskRows.set(m.taskId, row);
-    return row;
+  // descends: the row was called, at any depth, by the subagent call id.
+  const descends = (row: ActivityRow, id: string): boolean => {
+    for (let p = rowParent.get(row); p !== undefined;) {
+      if (p === id) return true;
+      const pr = tools.get(p);
+      p = pr ? rowParent.get(pr) : undefined;
+    }
+    return false;
+  };
+
+  // addRow puts the event's row where it belongs: a subagent's step right
+  // under its subagent's row and the steps already there, in that row's
+  // group wherever it is; any other row at the end of the open group.
+  const addRow = (e: TypedEvent, row: ActivityRow) => {
+    const parent =
+      e.parentTool !== undefined ? tools.get(e.parentTool) : undefined;
+    const pf = parent && rowFold.get(parent);
+    let f: FoldItem;
+    let at: number;
+    if (parent && pf) {
+      f = pf;
+      at = f.rows.indexOf(parent) + 1;
+      while (at < f.rows.length && descends(f.rows[at], parent.toolId)) at++;
+      rowParent.set(row, parent.toolId);
+    } else {
+      f = foldFor(e);
+      at = f.rows.length;
+    }
+    if (row.key === "") {
+      row.key = `${row.type}:${e.seq ?? `${f.key}:${f.rows.length}`}`;
+    }
+    f.rows.splice(at, 0, row);
+    rowFold.set(row, f);
+    dirty.add(f);
   };
 
   // openGate is the latest gate row of repo that has not finished.
@@ -481,56 +620,109 @@ export function foldEvents(state: StreamState): Folded {
       state: "queued",
     };
     gates.push(g);
-    foldFor(e).rows.push(g);
+    const f = foldFor(e);
+    f.rows.push(g);
+    rowFold.set(g, f);
+    dirty.add(f);
     return g;
   };
 
-  // foldTask puts a task bookend on the row of the call that started the
-  // task, when that row is in the group rows go into now; else on a quiet
-  // task row there (a late end would be invisible in a folded group above).
-  const foldTask = (e: TypedEvent, name: string, m: TaskMessage) => {
-    const id = e.parentTool ?? m.toolUseId;
-    const tool = id !== undefined ? tools.get(id) : undefined;
-    if (m.description !== undefined) {
-      taskDescriptions.set(m.taskId, m.description);
-    }
-    if (name === TASK_STARTED) {
-      if (tool) {
-        tool.task = { ...tool.task, background: m.background };
-        return;
-      }
-      taskRow(e, m, m.description);
-      return;
-    }
-    if (tool) {
-      tool.task = {
-        background: tool.task?.background ?? false,
-        status: m.status,
-        summary: m.summary,
-      };
-      const f = toolFold.get(tool);
-      if (f !== undefined && f === openFold(e)) return;
-    }
-    const row = taskRow(
-      e,
-      { ...m, background: m.background || tool?.task?.background === true },
-      tool ? (tool.description ?? taskDescriptions.get(m.taskId)) : undefined,
-    );
-    row.status = m.status;
-    row.summary = m.summary;
+  const rowTurn = (row: ActivityRow): string | undefined => {
+    const f = rowFold.get(row);
+    return f ? foldTurn.get(f) : undefined;
   };
 
-  // The latest thinking estimate, until the agent does something else.
-  let thinking: { turn?: string; tokens?: number } | undefined;
+  // foldTask puts a task message on the task's row: the row of the call
+  // that started it, else the task's quiet row, wherever either sits. A
+  // start without a call opens a quiet row once per turn; an end without any
+  // row opens one too. A patch never opens a row and is not a step. A
+  // message of an earlier run than the one shown is late and changes
+  // nothing. false: the fold has no task to apply it to (a patch of a task
+  // it never saw), the caller shows it as it is.
+  const foldTask = (e: TypedEvent, name: string, m: TaskMessage): boolean => {
+    let rec = tasks.get(m.taskId);
+    // The SDK's run ids sort in the order the runs opened.
+    if (rec?.runId !== undefined && m.runId !== undefined) {
+      if (m.runId < rec.runId) return true;
+    }
+    if (rec === undefined) {
+      if (name === TASK_UPDATED) return false;
+      rec = { background: false, ambient: false, skip: false };
+      tasks.set(m.taskId, rec);
+    }
+    if (m.runId !== undefined) rec.runId = m.runId;
+    if (name === TASK_STARTED) {
+      rec.skip = m.skip;
+      rec.ambient = m.ambient;
+    } else {
+      rec.skip ||= m.skip;
+      rec.ambient ||= m.ambient;
+    }
+    if (m.background !== undefined) rec.background = m.background;
+    if (m.description !== undefined) rec.description = m.description;
+    if (rec.skip) return true;
 
-  for (const e of state.events) {
+    const id = e.parentTool ?? m.toolUseId;
+    const tool = id !== undefined ? tools.get(id) : undefined;
+    let row: ToolRow | TaskRow | undefined = tool ?? rec.row;
+    // A run started in a later turn shows there, not on last turn's row.
+    if (name === TASK_STARTED && !tool && row && rowTurn(row) !== e.turn) {
+      row = undefined;
+    }
+    if (row === undefined) {
+      if (name === TASK_UPDATED) return true;
+      const f = foldFor(e);
+      row = {
+        type: "task",
+        key: `task:${m.taskId}:${e.seq ?? f.rows.length}`,
+        background: rec.background,
+        ambient: rec.ambient,
+        nested: false,
+      };
+      if (rec.description !== undefined) row.description = rec.description;
+      f.rows.push(row);
+      rowFold.set(row, f);
+    }
+    rec.row = row;
+    const cur = row.type === "tool" ? row.task : row;
+    const next: ToolTask = {
+      background: rec.background,
+      ambient: rec.ambient,
+      status:
+        m.status === undefined
+          ? cur?.status
+          : m.status === "running"
+            ? undefined
+            : m.status,
+      summary:
+        name === TASK_UPDATED
+          ? (m.summary ?? cur?.summary)
+          : name === TASK_STARTED
+            ? undefined
+            : m.summary,
+    };
+    if (next.status === undefined) delete next.status;
+    if (next.summary === undefined) delete next.summary;
+    if (row.type === "tool") {
+      row.task = next;
+    } else {
+      delete row.status;
+      delete row.summary;
+      Object.assign(row, next);
+      if (rec.description !== undefined) row.description = rec.description;
+    }
+    touchRow(row);
+    return true;
+  };
+
+  const apply = (e: TypedEvent) => {
     if (thinking && ACTIVITY_KINDS.has(e.kind)) thinking = undefined;
     switch (e.kind) {
       case "session.started":
-        out.provider = e.data.provider;
+        provider = e.data.provider;
         break;
       case "session.status":
-        out.status = e.data.status;
+        status = e.data.status;
         break;
       case "message.queued": {
         // The queue holds each id once, where its last message.queued put
@@ -549,7 +741,9 @@ export function foldEvents(state: StreamState): Folded {
         break;
       case "message.user":
         // Delivered: no longer waiting, whatever the dequeue said.
-        queue = queue.filter((q) => q.messageId !== e.data.messageId);
+        if (queue.some((q) => q.messageId === e.data.messageId)) {
+          queue = queue.filter((q) => q.messageId !== e.data.messageId);
+        }
         items.push({
           type: "user",
           key: `msg:${e.data.messageId}:${e.seq}`,
@@ -565,8 +759,10 @@ export function foldEvents(state: StreamState): Folded {
             running: true,
             startedAt: e.ts,
           });
+          syncTurn(e.turn);
+          openTurn = e.turn;
         }
-        out.turnOpen = true;
+        turnOpen = true;
         break;
       }
       case "turn.ended": {
@@ -580,15 +776,24 @@ export function foldEvents(state: StreamState): Folded {
             durationMs: e.data.durationMs,
             outcome: e.data.outcome,
           });
+          syncTurn(e.turn);
           ended.add(e.turn);
+          if (openTurn === e.turn) openTurn = undefined;
+          for (const q of [...questions.values(), ...plans.values()]) {
+            if (q.turn === e.turn && q.open) {
+              q.open = false;
+              dirty.add(q);
+            }
+          }
         }
-        out.turnOpen = false;
+        turnOpen = false;
         break;
       }
       case "assistant.text": {
         const prev = texts.get(e.data.blockId);
         if (prev) {
           prev.text = e.data.text;
+          dirty.add(prev);
           break;
         }
         const t: TextItem = {
@@ -625,11 +830,9 @@ export function foldEvents(state: StreamState): Folded {
           inputTruncated: d.inputTruncated,
           nested: e.parentTool !== undefined,
         };
-        const f = foldFor(e);
-        f.rows.push(row);
+        addRow(e, row);
         tools.set(d.toolId, row);
-        toolFold.set(row, f);
-        toolOrder.push(row);
+        openTools.add(row);
         break;
       }
       case "tool.finished": {
@@ -644,6 +847,8 @@ export function foldEvents(state: StreamState): Folded {
             rawResult: e.data.rawResult,
             rawResultTruncated: e.data.rawResultTruncated,
           };
+          touchRow(row);
+          openTools.delete(row);
         }
         break;
       }
@@ -657,29 +862,26 @@ export function foldEvents(state: StreamState): Folded {
           thinking = { turn: e.turn, tokens: thinkingTokens(d.raw) };
           break;
         }
-        // Checked before foldFor: a hidden message makes no empty fold.
+        // Checked before a group is found: a hidden message makes no empty
+        // fold.
         if (hiddenPassthrough(d.provider, d.name, d.raw)) break;
         if (
           d.provider === "claude" &&
-          (d.name === TASK_STARTED || d.name === TASK_NOTIFICATION) &&
+          TASK_MESSAGES.has(d.name) &&
           d.rawTruncated !== true
         ) {
           const m = taskMessage(d.name, d.raw);
-          if (m !== undefined) {
-            if (m.skip) break;
-            foldTask(e, d.name, m);
-            break;
-          }
+          if (m !== undefined && foldTask(e, d.name, m)) break;
         }
         thinking = undefined;
-        const f = foldFor(e);
-        f.rows.push({
+        addRow(e, {
           type: "raw",
-          key: `raw:${e.seq ?? `${f.key}:${f.rows.length}`}`,
-          provider: e.data.provider,
-          name: e.data.name,
-          raw: e.data.raw,
-          rawTruncated: e.data.rawTruncated === true,
+          // Set by addRow from the seq, else the row's place.
+          key: "",
+          provider: d.provider,
+          name: d.name,
+          raw: d.raw,
+          rawTruncated: d.rawTruncated === true,
           nested: e.parentTool !== undefined,
         });
         break;
@@ -700,6 +902,7 @@ export function foldEvents(state: StreamState): Folded {
         if (p) {
           p.decision = e.data.decision;
           if (e.data.remembered === true) p.remembered = true;
+          dirty.add(p);
         }
         break;
       }
@@ -712,13 +915,18 @@ export function foldEvents(state: StreamState): Folded {
           turn: e.turn,
           open: true,
         };
+        q.open = stillOpen(q, ended);
         questions.set(e.data.requestId, q);
         items.push(q);
         break;
       }
       case "question.resolved": {
         const q = questions.get(e.data.requestId);
-        if (q) q.resolved = e.data;
+        if (q) {
+          q.resolved = e.data;
+          q.open = false;
+          dirty.add(q);
+        }
         break;
       }
       case "plan.proposed": {
@@ -730,13 +938,18 @@ export function foldEvents(state: StreamState): Folded {
           turn: e.turn,
           open: true,
         };
+        p.open = stillOpen(p, ended);
         plans.set(e.data.requestId, p);
         items.push(p);
         break;
       }
       case "plan.resolved": {
         const p = plans.get(e.data.requestId);
-        if (p) p.resolved = e.data;
+        if (p) {
+          p.resolved = e.data;
+          p.open = false;
+          dirty.add(p);
+        }
         break;
       }
       case "todo.updated": {
@@ -744,6 +957,7 @@ export function foldEvents(state: StreamState): Folded {
         const prev = todos.get(k);
         if (prev) {
           prev.items = e.data.items;
+          dirty.add(prev);
           break;
         }
         const t: TodoListItem = {
@@ -783,11 +997,13 @@ export function foldEvents(state: StreamState): Folded {
         g.state = "queued";
         g.position = e.data.position;
         g.aheadRepo = e.data.aheadRepo;
+        touchRow(g);
         break;
       }
       case "gate.started": {
         const g = openGate(e.data.repo) ?? addGate(e, e.data.repo);
         g.state = "started";
+        touchRow(g);
         break;
       }
       case "gate.finished": {
@@ -795,6 +1011,7 @@ export function foldEvents(state: StreamState): Folded {
         g.state = "finished";
         g.exitCode = e.data.exitCode;
         g.durationMs = e.data.durationMs;
+        touchRow(g);
         break;
       }
       default:
@@ -802,55 +1019,117 @@ export function foldEvents(state: StreamState): Folded {
         // requests (later areas).
         break;
     }
-  }
+  };
 
-  out.queue = queue;
-  for (const q of questions.values()) {
-    q.open = stillOpen(q, ended);
-    if (q.open) out.pendingQuestion = q;
-  }
-  for (const p of plans.values()) p.open = stillOpen(p, ended);
+  const emitRow = (r: ActivityRow): ActivityRow => {
+    const prev = snaps.get(r) as ActivityRow | undefined;
+    if (prev && !dirty.has(r)) return prev;
+    const next = { ...r };
+    snaps.set(r, next);
+    return next;
+  };
+  const emit = (i: TimelineItem): TimelineItem => {
+    const prev = snaps.get(i) as TimelineItem | undefined;
+    if (prev && !dirty.has(i)) return prev;
+    const next: TimelineItem =
+      i.type === "fold" ? { ...i, rows: i.rows.map(emitRow) } : { ...i };
+    snaps.set(i, next);
+    return next;
+  };
 
-  for (const b of state.live) {
-    if (texts.has(b.blockId)) continue;
-    items.push({
-      type: "text",
-      key: `text:${b.blockId}`,
-      text: b.text,
-      live: true,
-    });
-  }
-
-  // Every group of a turn runs with it; the latest carries its clock.
-  for (const [turn, gs] of groups) {
-    const info = turns.get(turn);
-    gs.forEach((f, i) => {
-      f.running = info?.running === true;
-      f.latest = i === gs.length - 1;
-      if (f.latest && info) {
-        f.startedAt = info.startedAt;
-        f.durationMs = info.durationMs;
-        f.outcome = info.outcome;
+  const snapshot = (live: OpenBlock[]): Folded => {
+    const out: Folded = {
+      items: items.map(emit),
+      turnOpen,
+      queue,
+      status,
+      provider,
+    };
+    const nextLive = new Map<string, TextItem>();
+    for (const b of live) {
+      if (texts.has(b.blockId)) continue;
+      let t = liveSnaps.get(b.blockId);
+      if (t?.text !== b.text) {
+        t = {
+          type: "text",
+          key: `text:${b.blockId}`,
+          text: b.text,
+          live: true,
+        };
       }
-    });
-  }
-
-  // Only for the running turn, and not while its answer streams already.
-  if (
-    thinking?.turn !== undefined &&
-    turns.get(thinking.turn)?.running === true &&
-    state.live.length === 0
-  ) {
-    out.thinking =
-      thinking.tokens === undefined ? {} : { tokens: thinking.tokens };
-  }
-
-  for (let i = toolOrder.length - 1; i >= 0; i--) {
-    const row = toolOrder[i];
-    if (toolFold.get(row)?.running === true && !row.finished) {
-      out.openTool = row;
-      break;
+      nextLive.set(b.blockId, t);
+      out.items.push(t);
     }
+    liveSnaps = nextLive;
+    dirty.clear();
+
+    for (const q of questions.values()) {
+      if (q.open) out.pendingQuestion = snaps.get(q) as QuestionItem;
+    }
+    if (openTurn !== undefined && turns.get(openTurn)?.running === true) {
+      out.turnStartedAt = turns.get(openTurn)?.startedAt;
+    }
+    // Only for the running turn, and not while its answer streams already.
+    if (
+      thinking?.turn !== undefined &&
+      turns.get(thinking.turn)?.running === true &&
+      live.length === 0
+    ) {
+      out.thinking =
+        thinking.tokens === undefined ? {} : { tokens: thinking.tokens };
+    }
+    for (const row of openTools) {
+      const turn = rowTurn(row);
+      if (turn === undefined || ended.has(turn)) {
+        openTools.delete(row);
+        continue;
+      }
+      if (rowFold.get(row)?.running === true) {
+        out.openTool = snaps.get(row) as ToolRow;
+      }
+    }
+    return out;
+  };
+
+  return { apply, snapshot };
+}
+
+// The folder of each log seen, by its first event: a stream's next state
+// appends to the same events, so only the new ones are folded.
+const folders = new WeakMap<
+  TypedEvent,
+  { folder: Folder; events: readonly TypedEvent[] }
+>();
+
+// extendsLog: events starts with exactly the events folded before.
+function extendsLog(
+  events: readonly TypedEvent[],
+  seen: readonly TypedEvent[],
+): boolean {
+  if (events.length < seen.length) return false;
+  for (let i = seen.length - 1; i >= 0; i--) {
+    if (events[i] !== seen[i]) return false;
   }
-  return out;
+  return true;
+}
+
+// foldEvents turns a session's stream into timeline items, with keys stable
+// across calls (turn, toolId, requestId, blockId or seq), so React keeps each
+// row's local state. The same state gives equal items; a state that extends
+// the last one folded only its new events, and items no new event touched
+// are the very objects of the call before.
+export function foldEvents(state: StreamState): Folded {
+  const { events } = state;
+  const first = events[0];
+  if (first === undefined) return createFolder().snapshot(state.live);
+  let c = folders.get(first);
+  if (c === undefined || !extendsLog(events, c.events)) {
+    c = { folder: createFolder(), events: [] };
+    folders.set(first, c);
+  }
+  for (let i = c.events.length; i < events.length; i++) {
+    c.folder.apply(events[i]);
+  }
+  c.events = events;
+  return c.folder.snapshot(state.live);
 }

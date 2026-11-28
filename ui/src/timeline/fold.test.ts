@@ -9,6 +9,8 @@ import {
   type QuestionItem,
   TASK_NOTIFICATION,
   TASK_STARTED,
+  TASK_UPDATED,
+  type TaskRow,
   THINKING_TOKENS as THINKING,
   type ToolRow,
 } from "./fold";
@@ -630,12 +632,13 @@ describe("provider messages the timeline does not show", () => {
       expect(rows(f).map((r) => r.key)).toEqual(["tool:ag"]);
       expect((rows(f)[0] as ToolRow).task).toEqual({
         background: false,
+        ambient: false,
         status: "completed",
         summary: "Task completed",
       });
     });
 
-    it("marks a background task and its late end in the group open then", () => {
+    it("ends a background task on its call's row in an earlier group", () => {
       const f = foldRaw([
         started,
         bash,
@@ -655,24 +658,14 @@ describe("provider messages the timeline does not show", () => {
         ),
         endOf("bg", 6, "failed"),
       ]);
-      const [first, , second] = f.items as FoldItem[];
+      // No second row and no new group: the call's row ends wherever it is.
+      expect(f.items.map((i) => i.key)).toEqual(["turn:t-1", "text:x:0"]);
+      const first = f.items[0] as FoldItem;
       expect(first.rows).toHaveLength(1);
       expect((first.rows[0] as ToolRow).task).toMatchObject({
         background: true,
         status: "failed",
       });
-      expect(second.key).toBe("turn:t-1:2");
-      expect(second.rows).toEqual([
-        {
-          type: "task",
-          key: "task:k-bg:6",
-          description: "review",
-          background: true,
-          status: "failed",
-          summary: "Task failed",
-          nested: false,
-        },
-      ]);
     });
 
     it("gives a task without a tool row a quiet row, one per task", () => {
@@ -695,6 +688,7 @@ describe("provider messages the timeline does not show", () => {
           key: "task:w:2",
           description: "watch",
           background: false,
+          ambient: false,
           status: "stopped",
           nested: false,
         },
@@ -719,6 +713,279 @@ describe("provider messages the timeline does not show", () => {
       ]);
       expect(rows(f).map((r) => r.key)).toEqual(["raw:3", "raw:4", "raw:5"]);
     });
+
+    const text = (id: string, seq: number) =>
+      mk("assistant.text", { blockId: id, text: id }, { seq, turn: t });
+
+    it("updates a lone task's row in an earlier group, keeping its background", () => {
+      const f = foldRaw([
+        started,
+        task(
+          TASK_STARTED,
+          {
+            subtype: "task_started",
+            task_id: "w",
+            description: "watch the logs",
+            is_backgrounded: true,
+          },
+          2,
+        ),
+        text("x:0", 3),
+        task(
+          TASK_NOTIFICATION,
+          { subtype: "task_notification", task_id: "w", status: "completed" },
+          4,
+        ),
+      ]);
+      expect(f.items.map((i) => i.key)).toEqual(["turn:t-1", "text:x:0"]);
+      expect(rows(f)).toEqual([
+        {
+          type: "task",
+          key: "task:w:2",
+          description: "watch the logs",
+          background: true,
+          ambient: false,
+          status: "completed",
+          nested: false,
+        },
+      ]);
+    });
+
+    it("gives an end without any row one quiet row, background as started", () => {
+      // The start was skipped by nothing but sat in another turn's row: an
+      // end with no row at all still shows once.
+      const f = foldRaw([
+        started,
+        task(
+          TASK_NOTIFICATION,
+          { subtype: "task_notification", task_id: "z", status: "failed" },
+          2,
+        ),
+      ]);
+      expect(rows(f).map((r) => [r.key, (r as TaskRow).status])).toEqual([
+        ["task:z:2", "failed"],
+      ]);
+    });
+
+    it("runs a resumed task again and ignores the old run's late end", () => {
+      const run = (status: string | null, runId: string, seq: number) =>
+        task(
+          status === null ? TASK_STARTED : TASK_NOTIFICATION,
+          {
+            subtype: status === null ? "task_started" : "task_notification",
+            task_id: "k-ag",
+            run_id: runId,
+            ...(status !== null && { status }),
+          },
+          seq,
+        );
+      const head = [
+        started,
+        agent,
+        startedOf("ag", 3, { run_id: "r1", is_backgrounded: true }),
+        mk(
+          "tool.finished",
+          { toolId: "ag", status: "ok" },
+          { seq: 4, turn: t },
+        ),
+        run("completed", "r1", 5),
+        // Resumed: same task, a new run, no call of its own.
+        run(null, "r2", 6),
+      ];
+      const status = (evs: TypedEvent[]) =>
+        (rows(foldRaw(evs))[0] as ToolRow).task?.status;
+      expect(status(head.slice(0, 5))).toBe("completed");
+      expect(status(head)).toBeUndefined();
+      // A late end of the first run changes nothing.
+      expect(status([...head, run("completed", "r1", 7)])).toBeUndefined();
+      expect(status([...head, run("failed", "r2", 7)])).toBe("failed");
+      expect(rows(foldRaw(head))).toHaveLength(1);
+      // The resumed start says nothing of the background: it still is.
+      expect((rows(foldRaw(head))[0] as ToolRow).task?.background).toBe(true);
+    });
+
+    it("applies task_updated patches to the task's row, never as a row", () => {
+      const update = (patch: unknown, seq: number, id = "k-ag") =>
+        task(
+          TASK_UPDATED,
+          { subtype: "task_updated", task_id: id, patch },
+          seq,
+        );
+      const head = [
+        started,
+        agent,
+        startedOf("ag", 3, { is_backgrounded: false }),
+        // Moved to the background: the call returns, the task goes on.
+        update({ is_backgrounded: true }, 4),
+        mk(
+          "tool.finished",
+          { toolId: "ag", status: "ok" },
+          { seq: 5, turn: t },
+        ),
+      ];
+      const f = foldRaw(head);
+      expect(rows(f).map((r) => r.key)).toEqual(["tool:ag"]);
+      expect((rows(f)[0] as ToolRow).task).toEqual({
+        background: true,
+        ambient: false,
+      });
+      const taskOf = (evs: TypedEvent[]) =>
+        (rows(foldRaw(evs))[0] as ToolRow).task;
+      expect(taskOf([...head, update({ status: "killed" }, 6)])?.status).toBe(
+        "stopped",
+      );
+      expect(
+        taskOf([...head, update({ status: "failed", error: "boom" }, 6)]),
+      ).toMatchObject({ status: "failed", summary: "boom" });
+      expect(
+        taskOf([
+          ...head,
+          update({ status: "completed" }, 6),
+          update({ status: "running" }, 7),
+        ])?.status,
+      ).toBeUndefined();
+      // A patch of a task the fold never saw, or one it cannot read, keeps
+      // its generic row.
+      const odd = foldRaw([
+        ...head,
+        update({ status: "running" }, 6, "unknown"),
+        update({ status: "exploded" }, 7),
+        update("not a patch", 8),
+      ]);
+      expect(rows(odd).map((r) => r.key)).toEqual([
+        "tool:ag",
+        "raw:6",
+        "raw:7",
+        "raw:8",
+      ]);
+    });
+
+    it("hides a housekeeping task's later messages too", () => {
+      const f = foldRaw([
+        started,
+        task(
+          TASK_STARTED,
+          { subtype: "task_started", task_id: "h", skip_transcript: true },
+          2,
+        ),
+        task(
+          TASK_UPDATED,
+          {
+            subtype: "task_updated",
+            task_id: "h",
+            patch: { status: "running" },
+          },
+          3,
+        ),
+        task(
+          TASK_NOTIFICATION,
+          { subtype: "task_notification", task_id: "h", status: "completed" },
+          4,
+        ),
+      ]);
+      expect(rows(f)).toEqual([]);
+    });
+
+    it("marks ambient tasks, on a call's row and on their own", () => {
+      const f = foldRaw([
+        started,
+        bash,
+        startedOf("bg", 3, { is_backgrounded: true, ambient: true }),
+        task(
+          TASK_STARTED,
+          {
+            subtype: "task_started",
+            task_id: "m",
+            description: "watch CI",
+            ambient: true,
+          },
+          4,
+        ),
+      ]);
+      expect((rows(f)[0] as ToolRow).task).toEqual({
+        background: true,
+        ambient: true,
+      });
+      expect(rows(f)[1]).toMatchObject({ type: "task", ambient: true });
+    });
+  });
+});
+
+describe("subagent steps after the agent's text", () => {
+  const t = "t";
+  const started = mk("turn.started", { messageId: "m" }, { seq: 1, turn: t });
+  const tool = (id: string, seq: number, parent?: string) =>
+    mk(
+      "tool.started",
+      { toolId: id, name: "Read", kind: "read", path: `${id}.go` },
+      { seq, turn: t, ...(parent && { parentTool: parent }) },
+    );
+
+  it("go under their subagent's row, in its group", () => {
+    const f = foldRaw([
+      started,
+      mk(
+        "tool.started",
+        { toolId: "ag", name: "Agent", kind: "subagent", description: "dig" },
+        { seq: 2, turn: t },
+      ),
+      tool("n1", 3, "ag"),
+      tool("r1", 4),
+      mk("assistant.text", { blockId: "x", text: "x" }, { seq: 5, turn: t }),
+      tool("c", 6),
+      // The background subagent goes on: its next step and a raw message.
+      tool("n2", 7, "ag"),
+      mk(
+        "provider.passthrough",
+        { provider: "claude", name: "system/brand_new", raw: {} },
+        { seq: 8, turn: t, parentTool: "ag" },
+      ),
+      tool("n3", 9, "n2"),
+    ]);
+    const [first, , second] = f.items as FoldItem[];
+    expect(first.rows.map((r) => [r.key, "nested" in r && r.nested])).toEqual([
+      ["tool:ag", false],
+      ["tool:n1", true],
+      ["tool:n2", true],
+      ["tool:n3", true],
+      ["raw:8", true],
+      ["tool:r1", false],
+    ]);
+    expect(second.rows.map((r) => r.key)).toEqual(["tool:c"]);
+  });
+});
+
+describe("folding a log as it grows", () => {
+  const demo = fixtureEvents("demo.jsonl");
+
+  it("hands out the same objects for what a new event did not touch", () => {
+    let s = stateOf(demo.slice(0, 20));
+    const a = foldEvents(s);
+    s = reduceStream(s, { type: "event", event: demo[20] });
+    const b = foldEvents(s);
+    // demo[20] starts a step in the turn's group: that group is new, the
+    // other items and the group's earlier rows are the objects of before.
+    const changed = b.items.filter((item, i) => item !== a.items[i]);
+    expect(changed.map((i) => i.key)).toEqual(["turn:t-1"]);
+    const [fa, fb] = [a.items[1], b.items[1]] as FoldItem[];
+    expect(fb.rows).toHaveLength(fa.rows.length + 1);
+    fa.rows.forEach((r, i) => expect(fb.rows[i]).toBe(r));
+    // Folding the same state again changes nothing.
+    expect(foldEvents(s).items).toEqual(b.items);
+  });
+
+  it("gives a log re-read from the start the same items and keys", () => {
+    const reread = (evs: TypedEvent[]) =>
+      evs.map((e) => JSON.parse(JSON.stringify(e)) as TypedEvent);
+    const grown = foldEvents(stateOf(demo));
+    const again = foldEvents(stateOf(reread(demo)));
+    expect(again.items).toEqual(grown.items);
+    // A shorter state after a longer one, from the same objects: no stale
+    // rows from the longer one.
+    const part = foldEvents(stateOf(demo.slice(0, 10)));
+    expect(part.items.map((i) => i.key)).toEqual(
+      foldEvents(stateOf(reread(demo.slice(0, 10)))).items.map((i) => i.key),
+    );
   });
 });
 

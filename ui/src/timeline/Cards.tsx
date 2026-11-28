@@ -15,6 +15,7 @@ import type {
   UserItem,
 } from "./fold";
 import { Markdown } from "./Markdown";
+import { useFormatDuration, useNow } from "./time";
 
 export function UserMessage({ item }: { item: UserItem }) {
   const { t } = useTranslation("timeline");
@@ -157,27 +158,49 @@ export function NoticeRow({ item }: { item: NoticeItem }) {
   );
 }
 
-// WorkingIndicator: bouncing dots and what the open tool does, or, while the
-// agent thinks, "Thinking" and its running token estimate.
+// WorkingClock is "Working for 2m 14s" since the turn started.
+function WorkingClock({ startedAt }: { startedAt: string }) {
+  const { t } = useTranslation("timeline");
+  const duration = useFormatDuration();
+  const now = useNow(true);
+  return (
+    <>{t("working", { duration: duration(now - Date.parse(startedAt)) })}</>
+  );
+}
+
+// WorkingIndicator: bouncing dots, the turn's clock and what the open tool
+// does, or, while the agent thinks, "Thinking" and its running token
+// estimate. The turn's one live indication whenever its latest group is not
+// the last item (a text, a card below it).
 export function WorkingIndicator({
   tool,
   thinking,
+  startedAt,
 }: {
   tool?: ToolRow;
   thinking?: Thinking;
+  startedAt?: string;
 }) {
   const { t } = useTranslation("timeline");
   const verb = useToolVerb();
   const showThinking = thinking !== undefined && tool === undefined;
   return (
-    <div className="working" role="status">
+    <div className="working">
       <div className="dots" aria-hidden="true">
         <span />
         <span />
         <span />
       </div>
       <span>
-        {showThinking ? t("thinkingNow") : t("workingNow")}
+        {startedAt !== undefined && (
+          <>
+            <WorkingClock startedAt={startedAt} />
+            {showThinking && t("separator")}
+          </>
+        )}
+        {showThinking
+          ? t("thinkingNow")
+          : startedAt === undefined && t("workingNow")}
         {showThinking && thinking.tokens !== undefined && (
           <span className="faint">
             {t("separator")}
