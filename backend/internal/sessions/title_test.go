@@ -132,6 +132,7 @@ func TestHelperTitle_keepsTheTitle(t *testing.T) {
 		"no answer":         {&fakeTitler{ok: false}, "rename the project"},
 		"control character": {&fakeTitler{title: "a\x01b", ok: true}, "rename the project"},
 		"blank":             {&fakeTitler{title: "  ", ok: true}, "rename the project"},
+		"bidi override":     {&fakeTitler{title: "Rename " + string(rune(0x202e)) + "eman", ok: true}, "rename the project"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
@@ -225,6 +226,29 @@ func TestHelperTitle_flushAtShutdown(t *testing.T) {
 	r.svc.titling.Wait()
 	if n := calls.Load(); n != 1 {
 		t.Errorf("%d title calls, want 1", n)
+	}
+}
+
+// The owner's title and the helper's pass one rule: no control, bidi or zero-width character, not blank.
+func TestOwnerTitle(t *testing.T) {
+	r := func(c rune) string { return string(c) }
+	for in, want := range map[string]bool{
+		"Projekt umbenennen":              true,
+		"Grüezi 🚀":                        true,
+		"":                                false,
+		"a\tb":                            false,
+		"a" + r(0x85) + "b":               false, // C1 control
+		"Rename " + r(0x202e) + "eman":    false,
+		"a" + r(0x2066) + "b" + r(0x2069): false,
+		"a" + r(0x200e) + "b":             false,
+		"a" + r(0x200b) + "b":             false,
+		"a" + r(0x2060) + "b":             false,
+		r(0xfeff) + "Title":               false,
+		r(0x200b) + r(0x200d):             false,
+	} {
+		if _, ok := ownerTitle(in); ok != want {
+			t.Errorf("ownerTitle(%q) ok %v, want %v", in, ok, want)
+		}
 	}
 }
 

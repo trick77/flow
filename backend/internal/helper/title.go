@@ -97,10 +97,19 @@ func NormalizeTitle(answer string) (string, bool) {
 		}
 		line = strings.TrimRight(line[:cut], trailing+" ")
 	}
-	if line == "" || strings.ContainsFunc(line, func(r rune) bool { return r < 0x20 || r == 0x7f || r == utf8.RuneError }) {
+	if line == "" || strings.ContainsFunc(line, unfit) {
 		return "", false
 	}
 	return line, true
+}
+
+// unfit: a character no title holds. Control characters (C1 included) and invalid UTF-8, and those that make a title
+// read other than it is stored: the bidi controls (embeddings, overrides, isolates, marks) and the zero-width
+// characters. The sessions area's title rule refuses the same.
+func unfit(r rune) bool {
+	return r < 0x20 || (r >= 0x7f && r <= 0x9f) || r == utf8.RuneError ||
+		(r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) || r == 0x200e || r == 0x200f ||
+		(r >= 0x200b && r <= 0x200d) || r == 0x2060 || r == 0xfeff
 }
 
 // stripMarkers strips leading markdown line markers ("# ", "## ", "> ", "- "), each only before a space.
