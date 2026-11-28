@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
+  ApiError,
   deleteProject,
   errorCode,
   sandboxAction,
@@ -9,6 +10,7 @@ import {
   sandboxStale,
   sandboxStartable,
   type SandboxAction,
+  updateProject,
 } from "../api";
 import type {
   AppEvent,
@@ -23,8 +25,8 @@ import { AddProject } from "./AddProject";
 import { Page } from "./Page";
 import { SetupLog } from "./SetupLog";
 
-// ProjectsPage lists the projects with their sandboxes and creates, starts,
-// stops, rebuilds and deletes them. The list is the app's (kept by the app
+// ProjectsPage lists the projects with their sandboxes and creates, renames,
+// starts, stops, rebuilds and deletes them. The list is the app's (kept by the app
 // event stream). A creation's and a deletion's answer go to onEvent at once;
 // a sandbox's state comes from the stream alone (an answer may be older than
 // an event the stream has shown already).
@@ -158,7 +160,8 @@ function stateLabel(sb: Sandbox): Label {
 type Pending = "rebuild" | "delete" | null;
 
 // ProjectCard is one project: its repositories, its sandbox's state and what
-// can be done with it now. Rebuild and delete ask first.
+// can be done with it now. Rebuild and delete ask first. The name is renamed
+// in place, while the sandbox is busy too (a rename does not touch it).
 function ProjectCard({
   project,
   open,
@@ -188,6 +191,9 @@ function ProjectCard({
   // A failed setup script: its log says why.
   const setupFailed = sb.errorCode === "sandbox_setup_failed";
   const [showLog, setShowLog] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  // A rename form open when the delete starts goes (the server refuses it).
+  if (renaming && state === "deleting") setRenaming(false);
   // A setup or stopping state left behind (nothing runs) is offered start,
   // rebuild and delete. Stop never: the sandbox is not known to run. A
   // project left in deleting (its rows failed to go) offers the delete again.
@@ -231,10 +237,31 @@ function ProjectCard({
             })}
           </div>
         </div>
+        {!renaming && state !== "deleting" && (
+          <button
+            type="button"
+            className="btn sm ghost"
+            aria-label={t("rename", { name: project.name })}
+            title={t("rename", { name: project.name })}
+            onClick={() => setRenaming(true)}
+          >
+            <Icon name="edit" />
+          </button>
+        )}
         <span className={`sbx ${label.tone}`} role="status">
           {t(label.key)}
         </span>
       </div>
+      {renaming && (
+        <RenameForm
+          project={project}
+          onDone={(p) => {
+            if (p)
+              onEvent({ kind: "project.updated", project: p, projectId: p.id });
+            setRenaming(false);
+          }}
+        />
+      )}
       <ul className="prepos" aria-label={t("reposIn", { name: project.name })}>
         {project.repos.map((r) => (
           <li key={r.id} className="chip">
@@ -352,5 +379,91 @@ function ProjectCard({
         </div>
       )}
     </article>
+  );
+}
+
+type RenameFailure = "invalidName" | "nameTaken" | { code: ErrorCode };
+
+// RenameForm asks for a project's new name: Enter or Save sends it, Escape or
+// Cancel leaves the name as it is. An unchanged name sends nothing. onDone
+// gets the renamed project, or nothing when the owner leaves.
+function RenameForm({
+  project,
+  onDone,
+}: {
+  project: Project;
+  onDone: (p?: Project) => void;
+}) {
+  const { t } = useTranslation("projects");
+  const [name, setName] = useState(project.name);
+  const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState<RenameFailure | null>(null);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const next = name.trim();
+    if (next === project.name) {
+      onDone();
+      return;
+    }
+    if (next === "") {
+      setFailed("invalidName");
+      return;
+    }
+    setSending(true);
+    setFailed(null);
+    updateProject(project.id, { name: next }).then(onDone, (err: unknown) => {
+      setSending(false);
+      if (err instanceof ApiError && err.field === "name") {
+        setFailed(err.code === "conflict" ? "nameTaken" : "invalidName");
+      } else {
+        setFailed({ code: errorCode(err) });
+      }
+    });
+  };
+  return (
+    <form
+      className="pcard-rename"
+      aria-label={t("renameLabel", { name: project.name })}
+      onSubmit={submit}
+    >
+      <div className="row-inline">
+        <input
+          className="input"
+          type="text"
+          autoComplete="off"
+          autoFocus
+          maxLength={64}
+          aria-label={t("renameLabel", { name: project.name })}
+          aria-invalid={failed !== null || undefined}
+          value={name}
+          disabled={sending}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              onDone();
+            }
+          }}
+        />
+        <button type="submit" className="btn sm primary" disabled={sending}>
+          {sending ? t("saving") : t("save")}
+        </button>
+        <button
+          type="button"
+          className="btn sm ghost"
+          disabled={sending}
+          onClick={() => onDone()}
+        >
+          {t("cancel")}
+        </button>
+      </div>
+      {failed && (
+        <p className="pcard-err" role="alert">
+          {typeof failed === "string"
+            ? t(failed)
+            : t(failed.code, { ns: "errors" })}
+        </p>
+      )}
+    </form>
   );
 }

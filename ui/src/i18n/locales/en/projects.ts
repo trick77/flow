@@ -111,6 +111,11 @@ export const projects = {
   setupLogEarlier: "Load earlier lines",
   setupLogEarlierLoading: "Loading earlier lines…",
   delete: "Delete",
+  // Renaming from the card's header.
+  rename: "Rename {{name}}",
+  renameLabel: "New name of {{name}}",
+  save: "Save",
+  saving: "Saving…",
   // Confirmations: what goes, in plain words.
   confirmRebuild:
     "Rebuild the sandbox of {{name}} from the base image? Everything on its disk goes: checkouts are cloned again, archived sessions' logs and kept worktrees are lost.",
