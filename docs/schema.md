@@ -377,6 +377,7 @@ Go types:
 | `updated_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
 | `claude_attribution` | INTEGER | no | `0` |  |
 | `agent_language` | TEXT | no | `'auto'` |  |
+| `agent_instructions` | TEXT | no | `''` |  |
 
 Checks:
 
@@ -385,6 +386,7 @@ Checks:
 - `CHECK (config_sync_state IN ('never', 'syncing', 'synced', 'failed'))`
 - `CHECK (claude_attribution IN (0, 1))`
 - `CHECK (agent_language IN ('auto', 'en', 'de', 'de-CH'))`
+- `CHECK (length(CAST(agent_instructions AS BLOB)) <= 4000)`
 
 ## project_repos
 
@@ -767,6 +769,7 @@ erDiagram
         TEXT updated_at
         INTEGER claude_attribution
         TEXT agent_language
+        TEXT agent_instructions
     }
     project_repos {
         TEXT id PK

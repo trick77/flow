@@ -22,5 +22,7 @@ type Profile struct {
 	ClaudeAttribution bool
 	// AgentLanguage is what agents talk to the owner in (apitypes.AgentLanguage; auto: the request's language).
 	AgentLanguage string
-	UpdatedAt     time.Time
+	// AgentInstructions are the owner's standing instructions for every new session (at most MaxInstructions bytes).
+	AgentInstructions string
+	UpdatedAt         time.Time
 }

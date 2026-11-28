@@ -514,7 +514,7 @@
         }
       },
       "Profile": {
-        "type": "object", "required": ["gitName", "gitEmail", "language", "formatLocale", "timeZone", "sidebarGrouping", "configSync", "claudeAttribution", "agentLanguage"],
+        "type": "object", "required": ["gitName", "gitEmail", "language", "formatLocale", "timeZone", "sidebarGrouping", "configSync", "claudeAttribution", "agentLanguage", "agentInstructions"],
         "properties": {
           "gitName": { "type": "string" },
           "gitEmail": { "type": "string" },
@@ -525,7 +525,8 @@
           "configRepo": { "type": "string", "description": "owner/name of the agent config repository." },
           "configSync": { "$ref": "#/components/schemas/ConfigSync" },
           "claudeAttribution": { "type": "boolean", "description": "Claude Code adds its attribution to commits and pull requests; off by default. New sessions get it." },
-          "agentLanguage": { "$ref": "#/components/schemas/AgentLanguage" }
+          "agentLanguage": { "$ref": "#/components/schemas/AgentLanguage" },
+          "agentInstructions": { "type": "string", "description": "The owner's standing instructions, appended to the system prompt of every new session in every project. Empty: none." }
         }
       },
       "AgentLanguage": {
@@ -544,7 +545,8 @@
           "sidebarGrouping": { "$ref": "#/components/schemas/SidebarGrouping" },
           "configRepo": { "type": "string", "description": "Empty string clears it." },
           "claudeAttribution": { "type": "boolean" },
-          "agentLanguage": { "$ref": "#/components/schemas/AgentLanguage" }
+          "agentLanguage": { "$ref": "#/components/schemas/AgentLanguage" },
+          "agentInstructions": { "type": "string", "description": "At most 4000 bytes of UTF-8 after trimming; line breaks allowed (CRLF taken as LF), other control characters refused. Empty string clears it." }
         }
       },
       "GitHubState": {

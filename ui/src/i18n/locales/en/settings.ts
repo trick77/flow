@@ -31,6 +31,15 @@ export const settings = {
   // Proper names of the languages: they stay as each names itself.
   langDe: "Deutsch",
   langDeCh: "Deutsch (Schweiz)",
+  instructions: "Instructions for every session",
+  instructionsPlaceholder: "For example: Run the tests before every commit.",
+  instructionsHint:
+    "Your standing instructions, added to the system prompt of every new session in every project.",
+  instructionsCount: "{{used}} / {{max}} bytes",
+  instructionsTooLong:
+    "Too long: at most {{max}} bytes, this is {{over}} over. Shorten it to save.",
+  invalidInstructions:
+    "Use at most {{max}} bytes, without control characters other than line breaks.",
   attribution: "Add Claude attribution to commits and pull requests",
   attributionHint:
     "When off, commits and pull requests carry no Co-Authored-By trailer or Claude line.",

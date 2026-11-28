@@ -98,3 +98,32 @@ func TestNewAdapter_selection(t *testing.T) {
 		t.Error("kept attribution did not reach the session")
 	}
 }
+
+// A resumed session starts with the same owner text and settings layer as its first start, whatever Flow sends now:
+// each host start (a restart, a resume) builds them from the kept preferences.
+func TestNewAdapter_resumeKeepsTheOwnersText(t *testing.T) {
+	paths := Paths{Node: layout.NodeBin, Claude: layout.ClaudeCLI, Settings: layout.Settings}
+	kept := flowdproto.Preferences{Language: flowdproto.LanguageGerman, Instructions: "Commit in small steps."}
+	start := func(now flowdproto.Preferences, resume bool) claude.StartSpec {
+		t.Helper()
+		s := spec()
+		s.Session.Replay = false
+		s.Session.Preferences = now
+		s.Preferences = &kept
+		a, err := newAdapter(s, Pace{}, paths, filepath.Join(t.TempDir(), "events.jsonl"), "1.2.3", nil,
+			func() AgentState { return AgentState{} }, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return claude.NewStartSpec(a.(*claude.Adapter).Config().Session, claude.State{Resume: resume})
+	}
+	first := start(kept, false)
+	if first.OwnerPrompt != OwnerPrompt(kept) || first.OwnerPrompt == "" {
+		t.Fatalf("first start: %q", first.OwnerPrompt)
+	}
+	again := start(flowdproto.Preferences{Language: flowdproto.LanguageEnglish, Attribution: true}, true)
+	if again.OwnerPrompt != first.OwnerPrompt || string(again.Settings) != string(first.Settings) {
+		t.Errorf("resume after the owner changed the preferences:\n%q %s\nwant\n%q %s", again.OwnerPrompt,
+			again.Settings, first.OwnerPrompt, first.Settings)
+	}
+}

@@ -22,13 +22,16 @@ const languageScope = "This applies only to how you talk to the owner: your answ
 	"repository's language and conventions, whatever language the owner writes in."
 
 // OwnerPrompt is the owner's part of the text appended to the agent's system prompt, from the preferences the
-// session keeps: a section only when it has content, empty when nothing is set. It holds nothing about the
+// session keeps: the language, then the standing instructions, each only when set, empty when nothing is. It holds nothing about the
 // environment (that is the adapter's own note) and depends on the preferences alone, so it is the same at every start
 // of a session. Every adapter appends it after its own note.
 func OwnerPrompt(p flowdproto.Preferences) string {
 	var sections []string
 	if name, ok := languageNames[p.Language]; ok {
 		sections = append(sections, "Talk to the owner in "+name+". "+languageScope)
+	}
+	if text := strings.TrimSpace(p.Instructions); text != "" {
+		sections = append(sections, "The owner's standing instructions for every session:\n\n"+text)
 	}
 	if len(sections) == 0 {
 		return ""

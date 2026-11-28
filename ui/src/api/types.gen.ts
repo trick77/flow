@@ -59,6 +59,11 @@ export interface Profile {
   /** Claude Code adds its attribution to commits and pull requests; off by default. New sessions get it. */
   claudeAttribution: boolean;
   agentLanguage: AgentLanguage;
+  /**
+   * The owner's standing instructions, appended to the system prompt of every new session in every
+   * project. Empty: none.
+   */
+  agentInstructions: string;
 }
 
 /**
@@ -81,6 +86,11 @@ export interface ProfileUpdate {
   configRepo?: string;
   claudeAttribution?: boolean;
   agentLanguage?: AgentLanguage;
+  /**
+   * At most 4000 bytes of UTF-8 after trimming; line breaks allowed (CRLF taken as LF), other control
+   * characters refused. Empty string clears it.
+   */
+  agentInstructions?: string;
 }
 
 /**

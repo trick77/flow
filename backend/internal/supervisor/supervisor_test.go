@@ -745,7 +745,8 @@ func TestEnsureSession_keepsTheFirstPreferences(t *testing.T) {
 		}
 		return sp.Preferences
 	}
-	first := flowdproto.Preferences{Attribution: true}
+	first := flowdproto.Preferences{Attribution: true, Language: flowdproto.LanguageSwissGerman,
+		Instructions: "Commit in small steps."}
 	if _, err := r.api.EnsureSession(ctx, spec("s1", "one", first)); err != nil {
 		t.Fatal(err)
 	}
@@ -755,7 +756,8 @@ func TestEnsureSession_keepsTheFirstPreferences(t *testing.T) {
 	if err := r.api.StopSession(ctx, "s1", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.api.EnsureSession(ctx, spec("s1", "one", flowdproto.Preferences{})); err != nil {
+	if _, err := r.api.EnsureSession(ctx, spec("s1", "one", flowdproto.Preferences{Language: "en",
+		Instructions: "changed"})); err != nil {
 		t.Fatal(err)
 	}
 	if got := kept("s1"); got == nil || *got != first {
