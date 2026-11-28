@@ -941,6 +941,30 @@ describe("App", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows a title the server changed (the helper model's) in the header and the sidebar", async () => {
+    serve({ sessions: [summary({})], projects: [project], calls: [] });
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", { level: 2, name: summary({}).title });
+    const app = FakeEventSource.forUrl("/api/events")[0];
+    act(() => {
+      app.open();
+      app.emit("app", {
+        kind: "session.updated",
+        sessionId: "s-done",
+        session: summary({ title: "Seitenleiste merken" }),
+      });
+    });
+    expect(
+      await screen.findByRole("heading", {
+        level: 2,
+        name: "Seitenleiste merken",
+      }),
+    ).toBeInTheDocument();
+    const list = screen.getByRole("navigation", { name: en.sidebar.listLabel });
+    expect(within(list).getByText("Seitenleiste merken")).toBeInTheDocument();
+    expect(screen.queryByText(summary({}).title)).toBeNull();
+  });
+
   it("puts the old title back when a rename is refused", async () => {
     serve({
       sessions: [summary({})],
