@@ -72,6 +72,12 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	// Also without Incus: a wrong model fails the start where the setting is made, not first when sessions work.
+	if cfg.Helper.APIKey != "" {
+		if err := helper.Check(cfg.Helper.Model); err != nil {
+			return fmt.Errorf("BACKEND_HELPER_MODEL: %w", err)
+		}
+	}
 	// Streams (SSE) end with this context when the server shuts down, instead of holding the drain.
 	base, cancel := context.WithCancel(context.Background())
 	defer cancel()
