@@ -146,6 +146,27 @@ func TestNormalizeTitle(t *testing.T) {
 		strings.Repeat("x", 81):               strings.Repeat("x", 80),
 		"a " + strings.Repeat("x", 90):        "a",
 		"Session title: Umbenennen":           "Umbenennen",
+		// Marks belong to the title unless they wrap all of it as a pair, or are a marker before a space.
+		`Umbenennen in "Flow"`:   `Umbenennen in "Flow"`,
+		`"Flow" in "Flux"`:       `"Flow" in "Flux"`,
+		"__init__ aufräumen":     "__init__ aufräumen",
+		"--force Flag entfernen": "--force Flag entfernen",
+		"_alt_ und _neu_":        "_alt_ und _neu_",
+		"**a** und **b**":        "**a** und **b**",
+		"#42 schliessen":         "#42 schliessen",
+		`"Rename projects"`:      "Rename projects",
+		"**Rename projects**":    "Rename projects",
+		"_Rename projects_":      "Rename projects",
+		"# Rename projects":      "Rename projects",
+		"## Rename projects":     "Rename projects",
+		"- Rename projects":      "Rename projects",
+		"> Rename projects":      "Rename projects",
+		"Title: Rename projects": "Rename projects",
+		"**Title**: Rename":      "Rename",
+		"„Projekt umbenennen“":   "Projekt umbenennen",
+		"»Projekt umbenennen«":   "Projekt umbenennen",
+		`"**Rename projects.**"`: "Rename projects",
+		`"Rename projects".`:     "Rename projects",
 	} {
 		got, ok := NormalizeTitle(in)
 		if got != want || ok != (want != "") {
