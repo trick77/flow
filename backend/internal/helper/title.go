@@ -50,15 +50,25 @@ func (s *Service) Title(ctx context.Context, sessionID, projectID, text string) 
 	return title, ok
 }
 
-// quotes are the marks a model wraps a title in.
-const quotes = "\"'`“”„‟‘’‚‛«»‹›「」『』"
+// wrappers are the pairs a model wraps a whole title in: quotes (an opener and its closers, „…“ and »…« included)
+// and markdown emphasis or code.
+var wrappers = []struct{ open, close string }{
+	{"**", "**"}, {"__", "__"}, {"~~", "~~"}, {"*", "*"}, {"_", "_"}, {"`", "`"},
+	{`"`, `"`}, {"'", "'"}, {"“", "”"}, {"“", "“"}, {"”", "”"}, {"„", "“"}, {"„", "”"}, {"‚", "‘"}, {"‚", "’"},
+	{"‘", "’"}, {"’", "’"}, {"«", "»"}, {"»", "«"}, {"‹", "›"}, {"›", "‹"}, {"「", "」"}, {"『", "』"},
+}
+
+// markers are markdown line markers (heading, quote, list item), stripped only when a space follows them: "--force"
+// and "#42" are words.
+var markers = []string{"#", ">", "-", "*", "+"}
 
 // trailing is punctuation a title does not end in.
 const trailing = ".!?,;:…。！？、，；："
 
-// NormalizeTitle makes a model's answer a title: its first non-blank line without a "Title:" label, markdown marks,
-// surrounding quotes or trailing punctuation, runs of white space as one space, cut on a word boundary to
-// TitleMaxBytes. ok false for nothing left or a control character in it.
+// NormalizeTitle makes a model's answer a title: its first non-blank line without markdown line markers, a
+// "Title:" label, a pair of quotes or emphasis around all of it, or trailing punctuation, runs of white space as one
+// space, cut on a word boundary to TitleMaxBytes. Marks inside the title stay. ok false for nothing left or a
+// control character in it.
 func NormalizeTitle(answer string) (string, bool) {
 	line := ""
 	for l := range strings.Lines(answer) {
@@ -66,15 +76,10 @@ func NormalizeTitle(answer string) (string, bool) {
 			break
 		}
 	}
-	line = strings.TrimLeft(line, "#*>-_ ")
-	if label, rest, ok := strings.Cut(line, ":"); ok {
-		switch strings.ToLower(strings.TrimSpace(strings.Trim(label, "*_ "))) {
-		case "title", "titel", "titre", "session title":
-			line = rest
-		}
-	}
+	line = stripMarkers(line)
+	line = stripLabel(line)
 	line = strings.Join(strings.Fields(line), " ")
-	line = trim(line)
+	line = unwrap(line)
 	if len(line) > TitleMaxBytes {
 		cut := TitleMaxBytes
 		for cut > 0 && !utf8.RuneStart(line[cut]) {
@@ -85,7 +90,7 @@ func NormalizeTitle(answer string) (string, bool) {
 				cut = i
 			}
 		}
-		line = trim(line[:cut])
+		line = strings.TrimRight(line[:cut], trailing+" ")
 	}
 	if line == "" || strings.ContainsFunc(line, func(r rune) bool { return r < 0x20 || r == 0x7f || r == utf8.RuneError }) {
 		return "", false
@@ -93,10 +98,69 @@ func NormalizeTitle(answer string) (string, bool) {
 	return line, true
 }
 
-// trim strips quotes, markdown emphasis and trailing punctuation, as often as they nest.
-func trim(s string) string {
+// stripMarkers strips leading markdown line markers ("# ", "## ", "> ", "- "), each only before a space.
+func stripMarkers(s string) string {
 	for {
-		t := strings.TrimRight(strings.Trim(s, quotes+"*_ "), trailing+" ")
+		t := s
+		for _, m := range markers {
+			run := strings.TrimLeft(t, m)
+			if len(run) < len(t) && strings.HasPrefix(run, " ") && (m == "#" || len(t)-len(run) == len(m)) {
+				t = strings.TrimLeft(run, " ")
+				break
+			}
+		}
+		if t == s {
+			return s
+		}
+		s = t
+	}
+}
+
+// stripLabel strips a "Title:" label, also one in emphasis ("**Titel:**", "**Title**:").
+func stripLabel(s string) string {
+	for _, w := range []string{"**", "__", "*", "_", ""} {
+		rest, ok := strings.CutPrefix(s, w)
+		if !ok {
+			continue
+		}
+		label, after, ok := strings.Cut(rest, ":")
+		if !ok {
+			continue
+		}
+		if w != "" {
+			if l, found := strings.CutSuffix(label, w); found {
+				label = l
+			} else if a, found := strings.CutPrefix(after, w); found {
+				after = a
+			} else {
+				continue
+			}
+		}
+		switch strings.ToLower(strings.TrimSpace(label)) {
+		case "title", "titel", "titre", "session title":
+			return strings.TrimSpace(after)
+		}
+	}
+	return s
+}
+
+// unwrap strips trailing punctuation and pairs of quotes or emphasis around the whole of s, as often as they nest.
+// A pair is one only when its marks appear nowhere inside: `"Flow" in "Flux"` and "**a** und **b**" stay.
+func unwrap(s string) string {
+	for {
+		t := strings.TrimSpace(strings.TrimRight(s, trailing+" "))
+		for _, w := range wrappers {
+			inner, ok := strings.CutPrefix(t, w.open)
+			if !ok {
+				continue
+			}
+			if inner, ok = strings.CutSuffix(inner, w.close); !ok || strings.Contains(inner, w.open) ||
+				strings.Contains(inner, w.close) {
+				continue
+			}
+			t = strings.TrimSpace(inner)
+			break
+		}
 		if t == s {
 			return s
 		}
