@@ -28,8 +28,9 @@ const titlePrompt = "Name a coding session after the request that follows. Reply
 	"(at most eight) in the language of the request, on one line, without quotes and without trailing punctuation."
 
 // Title asks the model for a session title from the session's first message: the text normalised by NormalizeTitle,
-// ok false when the call failed or the answer is no usable title (the session keeps its derived title). Every call
-// is metered; failures are logged at debug level (llmwire logs its own warning per failed call).
+// ok false when the call failed, the output cap cut the answer, or it is no usable title (the session keeps its
+// derived title). Every call is metered; failures are logged at debug level (llmwire logs its own warning per failed
+// call).
 func (s *Service) Title(ctx context.Context, sessionID, projectID, text string) (string, bool) {
 	n := titleAnswerTokens
 	answer, row, err := s.call(ctx, TaskTitle, sessionID, projectID, llmwire.ChatRequest{
@@ -39,7 +40,11 @@ func (s *Service) Title(ctx context.Context, sessionID, projectID, text string) 
 	})
 	title, ok := "", false
 	if err == nil {
-		if title, ok = NormalizeTitle(answer); !ok {
+		// An answer the output cap cut is a title cut mid-word, whatever it reads like.
+		if answer.finish != finishLength {
+			title, ok = NormalizeTitle(answer.text)
+		}
+		if !ok {
 			row.Outcome, row.ErrorClass = metering.HelperError, "unusable_answer"
 		}
 	}
