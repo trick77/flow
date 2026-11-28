@@ -2,6 +2,7 @@ package profile
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/trick77/flow/internal/store"
@@ -63,5 +64,22 @@ func TestSQL_AgentLanguage(t *testing.T) {
 	}
 	if _, err := s.Update(ctx, Patch{AgentLanguage: ptr("fr")}); err == nil {
 		t.Error("the table's check accepted a language it does not know")
+	}
+}
+
+// The standing instructions are stored as given and reach the agent; the table holds them to 4000 bytes too.
+func TestSQL_AgentInstructions(t *testing.T) {
+	s := openSQL(t)
+	ctx := t.Context()
+	if p, err := s.Get(ctx); err != nil || p.AgentInstructions != "" || Agent(p).Instructions != "" {
+		t.Fatalf("seeded row %+v, %v", p, err)
+	}
+	text := "Commit in small steps.\nRun the tests first."
+	if p, err := s.Update(ctx, Patch{AgentInstructions: &text}); err != nil || p.AgentInstructions != text ||
+		Agent(p).Instructions != text {
+		t.Fatalf("stored %+v, %v", p, err)
+	}
+	if _, err := s.Update(ctx, Patch{AgentInstructions: ptr(strings.Repeat("ä", MaxInstructions/2+1))}); err == nil {
+		t.Error("the table's check accepted more than 4000 bytes")
 	}
 }

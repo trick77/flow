@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { ApiKey, Profile } from "../api/types.gen";
 import { resources } from "../i18n/resources";
-import { SettingsPage } from "./SettingsPage";
+import { instructionBytes, SettingsPage } from "./SettingsPage";
 
 const en = resources.en.settings;
 const errors = resources.en.errors;
@@ -17,6 +17,7 @@ const profile: Profile = {
   configSync: { state: "never" },
   claudeAttribution: false,
   agentLanguage: "auto",
+  agentInstructions: "",
 };
 
 const token: ApiKey = {
@@ -200,7 +201,11 @@ describe("SettingsPage", () => {
     expect(calls[calls.length - 1]).toEqual({
       method: "PATCH",
       url: "/api/profile",
-      body: { agentLanguage: "auto", claudeAttribution: true },
+      body: {
+        agentLanguage: "auto",
+        agentInstructions: "",
+        claudeAttribution: true,
+      },
     });
     expect(box).toBeChecked();
     expect(agent.getByText(en.saved)).toBeInTheDocument();
@@ -228,10 +233,64 @@ describe("SettingsPage", () => {
     });
     expect(calls[calls.length - 1].body).toEqual({
       agentLanguage: "de-CH",
+      agentInstructions: "",
       claudeAttribution: false,
     });
     expect(select).toHaveValue("de-CH");
     expect(agent.getByText(en.saved)).toBeInTheDocument();
+  });
+
+  it("counts like the backend: CRLF as LF, trimmed, bytes of UTF-8", () => {
+    expect(instructionBytes("")).toBe(0);
+    expect(instructionBytes("  a\r\nb\rc \n")).toBe(5);
+    expect(instructionBytes("ä")).toBe(2);
+    expect(instructionBytes("🙂")).toBe(4);
+  });
+
+  it("counts the standing instructions in bytes and refuses to save past the limit", async () => {
+    const calls = serve(
+      profile,
+      [],
+      [
+        json(400, { code: "invalid_request", field: "agentInstructions" }),
+        json(200, { ...profile, agentInstructions: "Line one\nLine two" }),
+      ],
+    );
+    await renderPage();
+    const agent = form(en.agent);
+    const area = agent.getByLabelText(en.instructions);
+    const save = agent.getByRole("button", { name: en.save });
+    expect(agent.getByText("0 / 4'000 bytes")).toBeInTheDocument();
+    // Umlauts are two bytes each: 2001 of them are 4002 bytes.
+    fireEvent.change(area, { target: { value: "ä".repeat(2001) } });
+    expect(agent.getByText("4'002 / 4'000 bytes")).toHaveClass("over");
+    expect(agent.getByRole("alert")).toHaveTextContent(
+      "at most 4'000 bytes, this is 2 over",
+    );
+    expect(area).toHaveAttribute("aria-invalid", "true");
+    expect(save).toBeDisabled();
+    // Exactly the limit is fine; the server's refusal lands at the field.
+    fireEvent.change(area, { target: { value: "ä".repeat(2000) } });
+    expect(agent.queryByRole("alert")).toBeNull();
+    expect(save).toBeEnabled();
+    await act(async () => {
+      fireEvent.click(save);
+    });
+    expect(agent.getByRole("alert")).toHaveTextContent(
+      "without control characters other than line breaks",
+    );
+    // Line breaks stay; the count is of the text as stored (trimmed).
+    fireEvent.change(area, { target: { value: "Line one\nLine two\n" } });
+    expect(agent.getByText("17 / 4'000 bytes")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(save);
+    });
+    expect(calls[calls.length - 1].body).toMatchObject({
+      agentInstructions: "Line one\nLine two\n",
+    });
+    expect(area).toHaveValue("Line one\nLine two");
+    expect(agent.getByText(en.saved)).toBeInTheDocument();
+    expect(save).toBeDisabled();
   });
 
   it("stores a token from a blank password field and clears it after", async () => {

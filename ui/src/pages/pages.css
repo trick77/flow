@@ -619,6 +619,28 @@ textarea.input {
 select.input {
   cursor: pointer;
 }
+/* Text for a person to read (the standing instructions), not code. */
+textarea.input.prose {
+  min-height: 120px;
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+}
+/* The hint under a field with a count at its right. */
+.field-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.field-foot .count {
+  flex: 0 0 auto;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.field-foot .count.over {
+  color: var(--color-danger);
+}
 /* A checkbox with its text: the box of the question options, the text
    beside it. */
 .field label.check {

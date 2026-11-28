@@ -279,6 +279,32 @@ function ProfileForm({ initial }: { initial: Profile }) {
   );
 }
 
+// MAX_INSTRUCTIONS is the backend's bound on the standing instructions, in
+// bytes of UTF-8 (profile.MaxInstructions).
+export const MAX_INSTRUCTIONS = 4000;
+
+const encoder = new TextEncoder();
+
+// instructionBytes counts the standing instructions as the backend does:
+// line ends as \n, surrounding space trimmed, bytes of UTF-8.
+export function instructionBytes(text: string): number {
+  return encoder.encode(text.replace(/\r\n?/g, "\n").trim()).length;
+}
+
+type AgentFields = Pick<
+  Profile,
+  "agentLanguage" | "agentInstructions" | "claudeAttribution"
+>;
+
+// agentDefaults is the agent part of a profile, defaults for what it lacks.
+function agentDefaults(p: Partial<AgentFields>): AgentFields {
+  return {
+    agentLanguage: p.agentLanguage ?? "auto",
+    agentInstructions: p.agentInstructions ?? "",
+    claudeAttribution: p.claudeAttribution ?? false,
+  };
+}
+
 // The agent languages offered, labelled as each names itself.
 const languageKeys: Record<
   AgentLanguage,
@@ -291,32 +317,43 @@ const languageKeys: Record<
 };
 
 // AgentForm edits how the agents of new sessions work with the owner: the
-// language they talk in (independent of the UI's), and whether Claude adds
-// its attribution to commits and pull requests (off unless turned on here).
+// language they talk in (independent of the UI's), the owner's standing
+// instructions, and whether Claude adds its attribution to commits and pull
+// requests (off unless turned on here).
 function AgentForm({ initial }: { initial: Profile }) {
   const { t } = useTranslation("settings");
-  const [saved, setSaved] = useState(initial);
-  const [language, setLanguage] = useState(initial.agentLanguage);
-  const [attribution, setAttribution] = useState(initial.claudeAttribution);
+  // A profile from a server before these fields lacks them: the defaults.
+  const [saved, setSaved] = useState(() => agentDefaults(initial));
+  const [language, setLanguage] = useState(saved.agentLanguage);
+  const [text, setText] = useState(saved.agentInstructions);
+  const [attribution, setAttribution] = useState(saved.claudeAttribution);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [failure, setFailure] = useState<{ field?: string; code: ErrorCode }>();
 
+  const bytes = instructionBytes(text);
+  const over = bytes > MAX_INSTRUCTIONS;
   const dirty =
-    language !== saved.agentLanguage || attribution !== saved.claudeAttribution;
+    language !== saved.agentLanguage ||
+    text.replace(/\r\n?/g, "\n").trim() !== saved.agentInstructions ||
+    attribution !== saved.claudeAttribution;
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (over) return;
     setBusy(true);
     setDone(false);
     setFailure(undefined);
     updateProfile({
       agentLanguage: language,
+      agentInstructions: text,
       claudeAttribution: attribution,
     }).then(
       (p) => {
-        setSaved(p);
-        setLanguage(p.agentLanguage);
-        setAttribution(p.claudeAttribution);
+        const a = agentDefaults(p);
+        setSaved(a);
+        setLanguage(a.agentLanguage);
+        setText(a.agentInstructions);
+        setAttribution(a.claudeAttribution);
         setBusy(false);
         setDone(true);
       },
@@ -355,6 +392,53 @@ function AgentForm({ initial }: { initial: Profile }) {
         </span>
       </div>
       <div className="field">
+        <label htmlFor="agent-instructions">{t("instructions")}</label>
+        <textarea
+          id="agent-instructions"
+          className="input prose"
+          rows={6}
+          spellCheck
+          placeholder={t("instructionsPlaceholder")}
+          value={text}
+          aria-describedby="agent-instructions-hint agent-instructions-count"
+          aria-invalid={
+            over || failure?.field === "agentInstructions" || undefined
+          }
+          onChange={(e) => {
+            setText(e.target.value);
+            if (failure?.field === "agentInstructions") setFailure(undefined);
+            edited();
+          }}
+        />
+        <div className="field-foot">
+          <span className="hint" id="agent-instructions-hint">
+            {t("instructionsHint")}
+          </span>
+          <span
+            className={`count${over ? " over" : ""}`}
+            id="agent-instructions-count"
+          >
+            {t("instructionsCount", {
+              used: formatNumber(bytes),
+              max: formatNumber(MAX_INSTRUCTIONS),
+            })}
+          </span>
+        </div>
+        {over && (
+          <span className="err" role="alert">
+            {t("instructionsTooLong", {
+              max: formatNumber(MAX_INSTRUCTIONS),
+              over: formatNumber(bytes - MAX_INSTRUCTIONS),
+            })}
+          </span>
+        )}
+        {!over && failure?.field === "agentInstructions" && (
+          <span className="err" role="alert">
+            {t("invalidInstructions", { max: formatNumber(MAX_INSTRUCTIONS) })}
+          </span>
+        )}
+      </div>
+      <div className="field">
         <label className="check">
           <input
             type="checkbox"
@@ -373,13 +457,13 @@ function AgentForm({ initial }: { initial: Profile }) {
           </span>
         </label>
       </div>
-      {failure && (
+      {failure && failure.field !== "agentInstructions" && (
         <p className="page-error" role="alert">
           {t(failure.code, { ns: "errors" })}
         </p>
       )}
       <div className="row-inline">
-        <button type="submit" className="btn" disabled={busy || !dirty}>
+        <button type="submit" className="btn" disabled={busy || !dirty || over}>
           {busy ? t("saving") : t("save")}
         </button>
         {done && !dirty && (

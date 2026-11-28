@@ -252,6 +252,9 @@ type Preferences struct {
 	// Language the agent talks to the owner in: en, de or de-CH (German as written in Switzerland). Empty: no
 	// preference, the agent answers in the language of the request.
 	Language string `json:"language,omitempty"`
+	// Instructions are the owner's standing instructions for every session, as the owner wrote them (one text, line
+	// breaks allowed, at most 4000 bytes; empty: none).
+	Instructions string `json:"instructions,omitempty"`
 }
 
 // Preference languages (Preferences.Language).

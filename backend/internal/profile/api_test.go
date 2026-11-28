@@ -122,6 +122,21 @@ func TestAPI(t *testing.T) {
 			t.Errorf("agent language %s: %d %s, changed %d", l, w.Code, w.Body, changed)
 		}
 	}
+	// Standing instructions: line breaks kept (CRLF as LF), surrounding space trimmed, exactly the limit in bytes taken.
+	for _, tc := range [][2]string{
+		{`{"agentInstructions":"  Commit in small steps.\r\nRun the tests first.\n\n- never force-push\n "}`,
+			"Commit in small steps.\nRun the tests first.\n\n- never force-push"},
+		{`{"agentInstructions":"` + strings.Repeat("ä", MaxInstructions/2) + `"}`, strings.Repeat("ä", MaxInstructions/2)},
+		{`{"agentInstructions":""}`, ""},
+	} {
+		body, want := tc[0], tc[1]
+		w = call(t, a.UpdateProfile, "PATCH", body)
+		p = apitypes.Profile{}
+		if err := json.Unmarshal(w.Body.Bytes(), &p); w.Code != 200 || err != nil || p.AgentInstructions != want ||
+			changed != 1 {
+			t.Errorf("instructions %.40s: %d %.80s, changed %d", body, w.Code, w.Body, changed)
+		}
+	}
 	// An empty value clears.
 	w = call(t, a.UpdateProfile, "PATCH", `{"gitEmail":"","configRepo":""}`)
 	p = apitypes.Profile{}
@@ -144,6 +159,13 @@ func TestAPI(t *testing.T) {
 		`{"agentLanguage":"fr"}`:                         "agentLanguage",
 		`{"agentLanguage":""}`:                           "agentLanguage",
 		`{"agentLanguage":"de-ch"}`:                      "agentLanguage",
+		`{"agentInstructions":"` + strings.Repeat("x", MaxInstructions+1) + `"}`: "agentInstructions",
+		// 2001 two-byte characters: under 4000 characters, over 4000 bytes.
+		`{"agentInstructions":"` + strings.Repeat("ä", MaxInstructions/2+1) + `"}`: "agentInstructions",
+		`{"agentInstructions":"a\tb"}`:         "agentInstructions",
+		`{"agentInstructions":"a\u001b[31mb"}`: "agentInstructions",
+		`{"agentInstructions":"a\u0000b"}`:     "agentInstructions",
+		`{"agentInstructions":"a\u0085b"}`:     "agentInstructions",
 	} {
 		w := call(t, a.UpdateProfile, "PATCH", body)
 		var e apitypes.Error

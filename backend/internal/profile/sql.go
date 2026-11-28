@@ -24,10 +24,10 @@ func (s SQL) Get(ctx context.Context) (Profile, error) {
 	var updated string
 	err := s.DB.QueryRowContext(ctx, `SELECT git_name, git_email, language, format_locale, time_zone,
 		sidebar_grouping, config_repo, config_sync_state, config_synced_at, config_commit, config_files,
-		config_error_code, claude_attribution, agent_language, updated_at FROM owner_profile WHERE id = 1`).Scan(
-		&p.GitName, &p.GitEmail, &p.Language, &p.FormatLocale, &p.TimeZone, &p.SidebarGrouping, &p.ConfigRepo,
-		&p.ConfigSyncState, &synced, &p.ConfigCommit, &p.ConfigFiles, &p.ConfigErrorCode, &p.ClaudeAttribution,
-		&p.AgentLanguage, &updated)
+		config_error_code, claude_attribution, agent_language, agent_instructions, updated_at FROM owner_profile
+		WHERE id = 1`).Scan(&p.GitName, &p.GitEmail, &p.Language, &p.FormatLocale, &p.TimeZone, &p.SidebarGrouping,
+		&p.ConfigRepo, &p.ConfigSyncState, &synced, &p.ConfigCommit, &p.ConfigFiles, &p.ConfigErrorCode,
+		&p.ClaudeAttribution, &p.AgentLanguage, &p.AgentInstructions, &updated)
 	p.ConfigSyncedAt, p.UpdatedAt = store.ParseNull(synced), store.Parse(updated)
 	return p, err
 }
@@ -41,7 +41,8 @@ func (s SQL) Update(ctx context.Context, p Patch) (Profile, error) {
 		v   *string
 	}{{"git_name", p.GitName}, {"git_email", p.GitEmail}, {"language", p.Language},
 		{"format_locale", p.FormatLocale}, {"time_zone", p.TimeZone}, {"sidebar_grouping", p.SidebarGrouping},
-		{"config_repo", p.ConfigRepo}, {"agent_language", p.AgentLanguage}} {
+		{"config_repo", p.ConfigRepo}, {"agent_language", p.AgentLanguage},
+		{"agent_instructions", p.AgentInstructions}} {
 		if f.v != nil {
 			sets, args = append(sets, f.col+" = ?"), append(args, *f.v)
 		}

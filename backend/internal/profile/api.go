@@ -35,6 +35,25 @@ const (
 	maxGitEmail = 254
 )
 
+// MaxInstructions bounds the owner's standing instructions, in bytes of UTF-8: they go into every session's system
+// prompt (and its start line), so a size the owner can see counted, not characters.
+const MaxInstructions = 4000
+
+// instructions canonicalises and checks the standing instructions: line ends to \n, surrounding space trimmed, at
+// most MaxInstructions bytes, valid UTF-8, no control character but the line break (a tab or an escape sequence
+// pasted from a terminal is refused, as in the other fields).
+func instructions(v *string) (*string, error) {
+	if v == nil {
+		return nil, nil
+	}
+	s := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(*v, "\r\n", "\n"), "\r", "\n"))
+	if len(s) > MaxInstructions || !utf8.ValidString(s) ||
+		strings.IndexFunc(s, func(r rune) bool { return r != '\n' && unicode.IsControl(r) }) >= 0 {
+		return nil, invalid("agentInstructions")
+	}
+	return &s, nil
+}
+
 var (
 	// emailRE is an address as git takes it: one @, no spaces or angle brackets (git's own delimiters).
 	emailRE    = regexp.MustCompile(`^[^@\s<>]+@[^@\s<>]+$`)
@@ -55,6 +74,7 @@ type update struct {
 	// ClaudeAttribution is a pointer for the same reason: absent keeps it, false turns it off.
 	ClaudeAttribution *bool   `json:"claudeAttribution"`
 	AgentLanguage     *string `json:"agentLanguage"`
+	AgentInstructions *string `json:"agentInstructions"`
 }
 
 func invalid(field string) error {
@@ -132,6 +152,9 @@ func (u update) patch() (Patch, error) {
 		}
 		p.AgentLanguage = u.AgentLanguage
 	}
+	if p.AgentInstructions, err = instructions(u.AgentInstructions); err != nil {
+		return p, err
+	}
 	return p, nil
 }
 
@@ -142,12 +165,12 @@ func View(p Profile) apitypes.Profile {
 		ConfigRepo: p.ConfigRepo, ConfigSync: apitypes.ConfigSync{State: apitypes.ConfigSyncState(p.ConfigSyncState),
 			SyncedAt: p.ConfigSyncedAt, Commit: p.ConfigCommit, Files: p.ConfigFiles,
 			ErrorCode: apitypes.ErrorCode(p.ConfigErrorCode)}, ClaudeAttribution: p.ClaudeAttribution,
-		AgentLanguage: apitypes.AgentLanguage(p.AgentLanguage)}
+		AgentLanguage: apitypes.AgentLanguage(p.AgentLanguage), AgentInstructions: p.AgentInstructions}
 }
 
 // Agent is what of the profile reaches a session's agent (flowdproto.SessionSpec.Preferences).
 func Agent(p Profile) flowdproto.Preferences {
-	a := flowdproto.Preferences{Attribution: p.ClaudeAttribution}
+	a := flowdproto.Preferences{Attribution: p.ClaudeAttribution, Instructions: p.AgentInstructions}
 	if p.AgentLanguage != string(apitypes.AgentLanguageAuto) {
 		a.Language = p.AgentLanguage
 	}

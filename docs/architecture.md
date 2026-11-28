@@ -95,7 +95,7 @@ sandbox (Incus system container, one per project)
   different append on a later start (sdk.d.ts, `systemPrompt`). **Provisional:** that a resumed session already
   recorded honours the new append is not verified. Single-repo sessions now read project settings and `.mcp.json`
   from the worktree.
-- **Owner preferences** (profile: `claudeAttribution`, `agentLanguage`). Flow sends the current ones with every `SessionSpec`
+- **Owner preferences** (profile: `claudeAttribution`, `agentLanguage`, `agentInstructions`). Flow sends the current ones with every `SessionSpec`
   (`preferences`, read synchronously from the profile, so a session made right after a change gets it); flowd keeps
   the ones of the session's first start in `host.Spec.preferences`, as it keeps `cwd`, and ignores later ones. Rule:
   **a session keeps the preferences it started with**, through sidecar restarts, host restarts and resumes; a change
@@ -115,7 +115,8 @@ sandbox (Incus system container, one per project)
   model writes a trailer on its own when not told to is not verified.
 - **System prompt append, two layers kept apart.** (a) Flow's note on the environment (`appendSystemPrompt`, the
   worktree note above; nothing about the agent's behaviour), (b) the owner's preferences (`ownerPrompt`,
-  `host.OwnerPrompt`: a `# The owner's preferences` section with the language instruction). Separate fields on the
+  `host.OwnerPrompt`: a `# The owner's preferences` section with the language instruction, then the owner's
+  standing instructions, `agentInstructions`, as written). Separate fields on the
   start line; the sidecar joins the non-empty ones in that order with a blank line. Neither set: the plain preset,
   exactly as before (recorded, no `snapshot: false`). (b) depends only on the kept preferences, so it is the same at
   every start of the session; (a) still changes when a worktree is added.
@@ -709,8 +710,10 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   identity pushes the credential set to warm sandboxes at once; session hosts started afterwards carry it (measured:
   `GIT_AUTHOR_*`/`GIT_COMMITTER_*` in the new host's environment file and process), running hosts keep theirs. Only
   both name and email reach sessions; the Settings page says so when one is empty. The agent preferences
-  (`claudeAttribution`, `agentLanguage`) push nothing: each spec carries them, and a session keeps those of its first start ("Owner
-  preferences").
+  (`claudeAttribution`, `agentLanguage`, `agentInstructions`) push nothing: each spec carries them, and a session
+  keeps those of its first start ("Owner preferences"). The standing instructions are one text of at most 4000 bytes
+  of UTF-8 (bytes, not characters: they go into every start line and system prompt; the page counts the same way),
+  CRLF taken as LF, trimmed, every control character but the line break refused, as the other fields.
 
 ## Failures
 

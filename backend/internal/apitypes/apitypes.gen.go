@@ -128,6 +128,9 @@ type Profile struct {
 	// Claude Code adds its attribution to commits and pull requests; off by default. New sessions get it.
 	ClaudeAttribution bool          `json:"claudeAttribution"`
 	AgentLanguage     AgentLanguage `json:"agentLanguage"`
+	// The owner's standing instructions, appended to the system prompt of every new session in every project. Empty:
+	// none.
+	AgentInstructions string `json:"agentInstructions"`
 }
 
 // AgentLanguage: The language agents talk to the owner in, independent of the UI language. auto: no preference,
@@ -159,6 +162,9 @@ type ProfileUpdate struct {
 	ConfigRepo        string        `json:"configRepo,omitempty"`
 	ClaudeAttribution bool          `json:"claudeAttribution,omitempty"`
 	AgentLanguage     AgentLanguage `json:"agentLanguage,omitempty"`
+	// At most 4000 bytes of UTF-8 after trimming; line breaks allowed (CRLF taken as LF), other control characters
+	// refused. Empty string clears it.
+	AgentInstructions string `json:"agentInstructions,omitempty"`
 }
 
 // GitHubState: disconnected: no connection (in a poll answer: the owner denied the code on GitHub; with noCode:
