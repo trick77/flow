@@ -726,6 +726,62 @@ func TestEnsureSession_agentCwd(t *testing.T) {
 	}
 }
 
+// The owner's preferences are kept from a session's first start: a restart with other ones (the owner changed them
+// meanwhile) keeps the first, and a session whose log exists without kept ones (from before) gets the defaults, not
+// the current ones.
+func TestEnsureSession_keepsTheFirstPreferences(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	sv := New(Options{Root: r.root})
+	spec := func(id, name string, p flowdproto.Preferences) flowdproto.SessionSpec {
+		return flowdproto.SessionSpec{ID: id, Name: name, Provider: event.ProviderClaude, Model: "m", Mode: "ask",
+			Replay: true, Preferences: p}
+	}
+	kept := func(id string) *flowdproto.Preferences {
+		t.Helper()
+		sp, err := sv.readSpec(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sp.Preferences
+	}
+	first := flowdproto.Preferences{Attribution: true}
+	if _, err := r.api.EnsureSession(ctx, spec("s1", "one", first)); err != nil {
+		t.Fatal(err)
+	}
+	if got := kept("s1"); got == nil || *got != first {
+		t.Fatalf("first start kept %+v, want %+v", got, first)
+	}
+	if err := r.api.StopSession(ctx, "s1", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.api.EnsureSession(ctx, spec("s1", "one", flowdproto.Preferences{})); err != nil {
+		t.Fatal(err)
+	}
+	if got := kept("s1"); got == nil || *got != first {
+		t.Errorf("after a restart with changed preferences: %+v, want the first %+v", got, first)
+	}
+
+	// A session from before: a log, a spec without preferences.
+	if err := r.api.StopSession(ctx, "s1", false); err != nil {
+		t.Fatal(err)
+	}
+	sp, err := sv.readSpec("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp.Preferences = nil
+	if err := sv.writeSpec(sp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.api.EnsureSession(ctx, spec("s1", "one", first)); err != nil {
+		t.Fatal(err)
+	}
+	if got := kept("s1"); got == nil || *got != (flowdproto.Preferences{}) {
+		t.Errorf("session from before: %+v, want the defaults", got)
+	}
+}
+
 // lingerUnits keeps an ending unit loaded (deactivating) until it is stopped, and refuses to start a loaded name,
 // as systemd-run does.
 type lingerUnits struct {

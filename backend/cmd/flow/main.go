@@ -193,6 +193,10 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		svc.Titles = titles
 		slog.Info("helper model", "model", titles.Model, "provider", titles.Provider)
 	}
+	svc.Preferences = func(ctx context.Context) (flowdproto.Preferences, error) {
+		p, err := profile.SQL{DB: db}.Get(ctx)
+		return profile.Agent(p), err
+	}
 	if cfg.SessionReplay {
 		slog.Warn("BACKEND_SESSION_REPLAY: sessions play the recorded demo turn, no agent runs")
 	}

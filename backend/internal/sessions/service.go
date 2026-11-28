@@ -70,6 +70,9 @@ type Service struct {
 	// Replay has every host start play the recorded demo turn instead of the agent (BACKEND_SESSION_REPLAY):
 	// read at each host start, so a session that ran replayed turns runs its agent once the setting is off.
 	Replay bool
+	// Preferences reads the owner's agent preferences (the profile), sent with each spec; flowd keeps the ones of a
+	// session's first start. nil: the defaults.
+	Preferences func(ctx context.Context) (flowdproto.Preferences, error)
 	// CloseTerminals closes a session's terminals in its sandbox (the terminals area's ids) when the session is
 	// stopped or archived: a shell left running would keep the session's credential. nil closes none.
 	CloseTerminals func(ctx context.Context, api flowdproto.API, sessionID string) error
@@ -572,6 +575,11 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 		Worktrees: []flowdproto.WorktreeSpec{}, Limits: s.Limits, Replay: s.Replay}
 	if se.ParentID != nil {
 		spec.ParentID = *se.ParentID
+	}
+	if s.Preferences != nil {
+		if spec.Preferences, err = s.Preferences(ctx); err != nil {
+			return spec, err
+		}
 	}
 	for _, w := range wts {
 		r, err := s.Projects.Repo(ctx, w.RepoID)

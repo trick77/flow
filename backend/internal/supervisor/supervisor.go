@@ -577,6 +577,18 @@ func (s *Supervisor) agentCwd(spec host.Spec, logged bool) string {
 	return spec.Dir
 }
 
+// agentPreferences are the preferences a session keeps from now on (host.Spec.Preferences), chosen once as the
+// working directory is: Flow's current ones for a new session, the defaults for one whose log exists without them
+// (a session from before they were kept ran without any; giving it the current ones would change its system prompt
+// under the resumed conversation).
+func agentPreferences(sp flowdproto.SessionSpec, logged bool) *flowdproto.Preferences {
+	p := sp.Preferences
+	if logged {
+		p = flowdproto.Preferences{}
+	}
+	return &p
+}
+
 // EnsureSession implements flowdproto.API: worktrees are created as needed, the spec is written beside the log and
 // the host unit is started unless it runs.
 func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpec) (flowdproto.SessionState, error) {
@@ -610,7 +622,7 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	}
 	spec := host.Spec{Session: sp, Dir: layout.SessionDir(sp.Name)}
 	if old, err := s.readSpec(sp.ID); err == nil {
-		spec.Worktrees, spec.Cwd = old.Worktrees, old.Cwd
+		spec.Worktrees, spec.Cwd, spec.Preferences = old.Worktrees, old.Cwd, old.Preferences
 	}
 	for _, dir := range []string{s.p(layout.SessionDir(sp.Name)), filepath.Dir(s.p(layout.EventLog(sp.ID))),
 		filepath.Dir(s.p(layout.HostSocket(sp.ID)))} {
@@ -645,8 +657,13 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 			return flowdproto.SessionState{}, err
 		}
 	}
-	if spec.Cwd == "" {
-		spec.Cwd = s.agentCwd(spec, resumed)
+	if spec.Cwd == "" || spec.Preferences == nil {
+		if spec.Cwd == "" {
+			spec.Cwd = s.agentCwd(spec, resumed)
+		}
+		if spec.Preferences == nil {
+			spec.Preferences = agentPreferences(sp, resumed)
+		}
 		if err := s.writeSpec(spec); err != nil {
 			return flowdproto.SessionState{}, err
 		}

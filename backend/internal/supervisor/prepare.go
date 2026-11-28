@@ -13,13 +13,14 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/layout"
 )
 
-// SettingsLayer is the Flow settings layer for Claude Code (layout.Settings, the SDK's settings option): Claude
-// Code's own sandbox off, since the Flow sandbox is the boundary, and nothing that changes per session (a stable
-// layer keeps the prompt cache). docs/architecture.md, "Sandbox layout".
-const SettingsLayer = `{"sandbox": {"enabled": false}}` + "\n"
+// SettingsLayer is the shared part of the Flow settings layer for Claude Code (layout.Settings), claude.BaseSettings:
+// nothing that changes per session. A session's start sends claude.SettingsLayer, this plus its preferences, inline.
+// docs/architecture.md, "Sandbox layout".
+const SettingsLayer = claude.BaseSettings + "\n"
 
 // Bounds on an unpacked sidecar bundle: the real one is about 66 MB in a few thousand files.
 const (

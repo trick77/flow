@@ -514,7 +514,7 @@
         }
       },
       "Profile": {
-        "type": "object", "required": ["gitName", "gitEmail", "language", "formatLocale", "timeZone", "sidebarGrouping", "configSync"],
+        "type": "object", "required": ["gitName", "gitEmail", "language", "formatLocale", "timeZone", "sidebarGrouping", "configSync", "claudeAttribution"],
         "properties": {
           "gitName": { "type": "string" },
           "gitEmail": { "type": "string" },
@@ -523,7 +523,8 @@
           "timeZone": { "type": "string", "description": "IANA zone, default Europe/Zurich." },
           "sidebarGrouping": { "$ref": "#/components/schemas/SidebarGrouping" },
           "configRepo": { "type": "string", "description": "owner/name of the agent config repository." },
-          "configSync": { "$ref": "#/components/schemas/ConfigSync" }
+          "configSync": { "$ref": "#/components/schemas/ConfigSync" },
+          "claudeAttribution": { "type": "boolean", "description": "Claude Code adds its attribution to commits and pull requests; off by default. New sessions get it." }
         }
       },
       "ProfileUpdate": {
@@ -535,7 +536,8 @@
           "formatLocale": { "type": "string" },
           "timeZone": { "type": "string" },
           "sidebarGrouping": { "$ref": "#/components/schemas/SidebarGrouping" },
-          "configRepo": { "type": "string", "description": "Empty string clears it." }
+          "configRepo": { "type": "string", "description": "Empty string clears it." },
+          "claudeAttribution": { "type": "boolean" }
         }
       },
       "GitHubState": {

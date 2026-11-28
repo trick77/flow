@@ -28,11 +28,14 @@ type StartSpec struct {
 	ModeCap event.PermissionMode `json:"modeCap,omitempty"`
 	Model   string               `json:"model,omitempty"`
 	// Effort: the session's effort; default (or absent) has the sidecar pass none, so Claude Code uses its own.
-	Effort           event.Effort         `json:"effort,omitempty"`
-	ClaudeAuth       event.ClaudeAuth     `json:"claudeAuth,omitempty"`
-	ClaudeExecutable string               `json:"claudeExecutable"`
-	SettingsPath     string               `json:"settingsPath"`
-	MCPServers       map[string]MCPServer `json:"mcpServers,omitempty"`
+	Effort           event.Effort     `json:"effort,omitempty"`
+	ClaudeAuth       event.ClaudeAuth `json:"claudeAuth,omitempty"`
+	ClaudeExecutable string           `json:"claudeExecutable"`
+	SettingsPath     string           `json:"settingsPath"`
+	// Settings is the Flow settings layer of this session (SettingsLayer), passed to the SDK inline in place of
+	// SettingsPath, which holds only BaseSettings.
+	Settings   json.RawMessage      `json:"settings,omitempty"`
+	MCPServers map[string]MCPServer `json:"mcpServers,omitempty"`
 	// AdditionalDirectories are the worktrees outside Cwd (a repository added to a session that works in its first
 	// one), so Claude Code's file tools reach them without asking.
 	AdditionalDirectories []string `json:"additionalDirectories,omitempty"`
@@ -68,6 +71,36 @@ type Session struct {
 	// MCPCommand is the flowd binary serving "flowd mcp"; MCPToken identifies the session to it (MCPTokenVar).
 	MCPCommand string
 	MCPToken   string
+	// Attribution keeps Claude Code's own attribution in commits and pull requests (the owner's preference as the
+	// session started with it, flowdproto.Preferences); off by default.
+	Attribution bool
+}
+
+// BaseSettings is the part of the Flow settings layer every session shares, also written to layout.Settings by flowd:
+// Claude Code's own sandbox off, since the Flow sandbox is the boundary. docs/architecture.md, "Sandbox layout".
+const BaseSettings = `{"sandbox": {"enabled": false}}`
+
+// noAttribution empties both attribution texts. Both, since Claude Code 2.1.332 takes a text it finds unset from its
+// default; the object form, not false, since the type definitions say older versions reject a boolean.
+var noAttribution = map[string]string{"commit": "", "pr": ""}
+
+// SettingsLayer is the Flow settings layer one session starts with: BaseSettings plus what the session's
+// preferences set. It is the flag-settings layer (the SDK's settings option), above the owner's user settings and a
+// repository's project settings, below managed settings, so neither a synced config nor a repository can turn the
+// attribution back on. The same at every start of the session: the preferences are kept from its first start.
+func SettingsLayer(s Session) json.RawMessage {
+	layer := map[string]any{}
+	if err := json.Unmarshal([]byte(BaseSettings), &layer); err != nil {
+		panic(err) // a constant
+	}
+	if !s.Attribution {
+		layer["attribution"] = noAttribution
+	}
+	b, err := json.Marshal(layer)
+	if err != nil {
+		panic(err) // strings and maps only
+	}
+	return b
 }
 
 // State is what the host's log says now (host.AgentState).
@@ -109,7 +142,8 @@ func NewStartSpec(s Session, st State) StartSpec {
 		mode = event.PermissionModeAsk // the sidecar refuses a start without a mode
 	}
 	spec := StartSpec{SessionID: s.ID, Resume: st.Resume, Cwd: s.Cwd, Mode: mode, ModeCap: st.ModeCap, Model: st.Model,
-		Effort: st.Effort, ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: s.ClaudeExecutable, SettingsPath: s.SettingsPath, Version: s.Version}
+		Effort: st.Effort, ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: s.ClaudeExecutable, SettingsPath: s.SettingsPath,
+		Settings: SettingsLayer(s), Version: s.Version}
 	spec.AdditionalDirectories, spec.AppendSystemPrompt = worktreeLayout(s.Cwd, st.Worktrees)
 	if s.MCPCommand != "" {
 		srv := MCPServer{Type: "stdio", Command: s.MCPCommand, Args: []string{"mcp"}}

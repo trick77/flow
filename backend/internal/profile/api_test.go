@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -97,6 +98,18 @@ func TestAPI(t *testing.T) {
 		p.GitName != "Jan Muster" || changed != 1 {
 		t.Errorf("other fields: %d %s, changed %d", w.Code, w.Body, changed)
 	}
+	// The attribution switch: off by default, on and off again, no push (sessions read it at their start).
+	if p.ClaudeAttribution {
+		t.Errorf("attribution on by default: %s", w.Body)
+	}
+	for _, v := range []bool{true, false} {
+		w = call(t, a.UpdateProfile, "PATCH", fmt.Sprintf(`{"claudeAttribution":%t}`, v))
+		p = apitypes.Profile{}
+		if err := json.Unmarshal(w.Body.Bytes(), &p); w.Code != 200 || err != nil || p.ClaudeAttribution != v ||
+			changed != 1 {
+			t.Errorf("attribution %t: %d %s, changed %d", v, w.Code, w.Body, changed)
+		}
+	}
 	// An empty value clears.
 	w = call(t, a.UpdateProfile, "PATCH", `{"gitEmail":"","configRepo":""}`)
 	p = apitypes.Profile{}
@@ -122,6 +135,9 @@ func TestAPI(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &e); w.Code != 400 || err != nil || e.Field != field {
 			t.Errorf("%s: %d %s, want field %s", body, w.Code, w.Body, field)
 		}
+	}
+	if w := call(t, a.UpdateProfile, "PATCH", `{"claudeAttribution":"yes"}`); w.Code != 400 {
+		t.Errorf("attribution as a string: %d", w.Code)
 	}
 	if w := call(t, a.UpdateProfile, "PATCH", `{"unknown":1}`); w.Code != 400 {
 		t.Errorf("unknown field: %d", w.Code)
