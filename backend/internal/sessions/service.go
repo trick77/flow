@@ -77,13 +77,15 @@ type Service struct {
 	// message, in the background (internal/helper); nil keeps the title derived from the message.
 	Titles Titler
 
-	// titling holds the background title calls (tests wait for them).
+	// titling holds the background title calls (FlushTitles and tests wait for them).
 	titling sync.WaitGroup
 
 	mu      sync.Mutex
 	base    context.Context
 	follows map[string]*follower
 	locks   map[string]*sessionLock
+	// flushing: FlushTitles began, no title call starts any more (guarded by mu, as titling.Go is).
+	flushing bool
 }
 
 // follower is one session's running follow; cancel ends it (Archive).
@@ -342,14 +344,18 @@ func (s *Service) retitle(id, projectID, text string) {
 		return
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.flushing {
+		return
+	}
 	ctx := s.base
-	s.mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	s.titling.Go(func() {
 		title, ok := s.Titles.Title(ctx, id, projectID, text)
-		if !ok {
+		// The base context ends at shutdown, before the database closes: nothing is stored after it.
+		if !ok || ctx.Err() != nil {
 			return
 		}
 		if title, ok = ownerTitle(title); !ok {
@@ -366,6 +372,23 @@ func (s *Service) retitle(id, projectID, text string) {
 			s.Publish(ctx, id)
 		}
 	})
+}
+
+// FlushTitles waits up to d for the background title calls, at shutdown after the base context ended and before
+// the database closes: a call ends with that context and stores nothing after it. Creations from now on ask for no
+// title, so no call is counted after the wait began. false when d ran out first.
+func (s *Service) FlushTitles(d time.Duration) bool {
+	s.mu.Lock()
+	s.flushing = true
+	s.mu.Unlock()
+	ch := make(chan struct{})
+	go func() { s.titling.Wait(); close(ch) }()
+	select {
+	case <-ch:
+		return true
+	case <-time.After(d):
+		return false
+	}
 }
 
 // modeRank orders the modes from least to most permissive (the contract's order).

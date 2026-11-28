@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -185,6 +186,46 @@ func TestHelperTitle_keepsTheTitle(t *testing.T) {
 			t.Errorf("row %+v", se)
 		}
 	})
+}
+
+// titlerFunc is a Titler from a function.
+type titlerFunc func(ctx context.Context, sessionID, projectID, text string) (string, bool)
+
+func (f titlerFunc) Title(ctx context.Context, sessionID, projectID, text string) (string, bool) {
+	return f(ctx, sessionID, projectID, text)
+}
+
+// At shutdown the base context ends and FlushTitles waits for the call in flight: an answer that comes only then is
+// not stored, and a creation after the flush asks for no title.
+func TestHelperTitle_flushAtShutdown(t *testing.T) {
+	r := newRig(t)
+	base, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := r.svc.Start(base); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	started := make(chan struct{}, 2)
+	r.svc.Titles = titlerFunc(func(ctx context.Context, _, _, _ string) (string, bool) {
+		calls.Add(1)
+		started <- struct{}{}
+		<-ctx.Done()
+		return "Late title", true
+	})
+	s := createWithMessage(t, r, "rename the project")
+	<-started
+	cancel()
+	if !r.svc.FlushTitles(5 * time.Second) {
+		t.Fatal("title call outlived the flush")
+	}
+	if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Title != "rename the project" || se.TitleSource != "derived" {
+		t.Errorf("row %+v", se)
+	}
+	createWithMessage(t, r, "another one")
+	r.svc.titling.Wait()
+	if n := calls.Load(); n != 1 {
+		t.Errorf("%d title calls, want 1", n)
+	}
 }
 
 // A long answer is held to the 80-byte rule.

@@ -29,8 +29,8 @@ const titlePrompt = "Name a coding session after the request that follows. Reply
 
 // Title asks the model for a session title from the session's first message: the text normalised by NormalizeTitle,
 // ok false when the call failed, the output cap cut the answer, or it is no usable title (the session keeps its
-// derived title). Every call is metered; failures are logged at debug level (llmwire logs its own warning per failed
-// call).
+// derived title). Every call is metered but one whose ctx ended (shutdown, record); failures are logged at debug
+// level (llmwire logs its own warning per failed call).
 func (s *Service) Title(ctx context.Context, sessionID, projectID, text string) (string, bool) {
 	n := titleAnswerTokens
 	answer, row, err := s.call(ctx, TaskTitle, sessionID, projectID, llmwire.ChatRequest{

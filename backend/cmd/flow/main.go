@@ -45,6 +45,10 @@ import (
 // shutdownTimeout lets in-flight requests finish on SIGTERM.
 const shutdownTimeout = 15 * time.Second
 
+// titleFlushTimeout bounds the wait for background title calls after the drain: they end with the base context, so
+// this is only their way out (a metering write under way ends with it too).
+const titleFlushTimeout = 5 * time.Second
+
 // discoveryTimeout bounds reading the OIDC provider's discovery document at start.
 const discoveryTimeout = 15 * time.Second
 
@@ -105,9 +109,18 @@ func serve() error {
 			return err
 		}
 		defer func() { _ = db.Close() }()
-		if err := wire(base, cfg, db, hub, &opts.Areas); err != nil {
+		svc, err := wire(base, cfg, db, hub, &opts.Areas)
+		if err != nil {
 			return err
 		}
+		// Runs before db.Close (defers run last first): background title calls end with base and are waited for,
+		// so none touches the database after it closed.
+		defer func() {
+			cancel()
+			if !svc.FlushTitles(titleFlushTimeout) {
+				slog.Warn("helper title calls still running at shutdown")
+			}
+		}()
 	} else {
 		slog.Warn("BACKEND_INCUS_URL unset: projects, sandboxes, sessions and timeline answer not_implemented")
 	}
@@ -137,19 +150,20 @@ func sealKey(cfg config.Config) ([]byte, error) {
 }
 
 // wire builds the areas of the walking skeleton: projects, sandboxes on Incus, sessions, timeline, credentials.
-func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apitypes.AppEvent], areas *httpapi.Areas) error {
+func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apitypes.AppEvent],
+	areas *httpapi.Areas) (*sessions.Service, error) {
 	key, err := sealKey(cfg)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	sealer, err := credentials.NewAESSealer(key)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	runtime, err := incus.New(incus.Config{URL: cfg.IncusURL, Project: cfg.IncusProject, Pool: cfg.IncusPool,
 		CertFile: cfg.IncusCert, KeyFile: cfg.IncusKey, ServerCertFile: cfg.IncusServerCert})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	projectStore := projects.SQL{DB: db}
 	creds := &credentials.Service{Store: credentials.SQL{DB: db}, Sealer: sealer, Log: slog.Default(),
@@ -173,7 +187,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.Replay = cfg.SessionReplay
 	titles, err := helper.New(cfg.Helper.APIKey, cfg.Helper.Model, meter, slog.Default())
 	if err != nil {
-		return fmt.Errorf("BACKEND_HELPER_MODEL: %w", err)
+		return nil, fmt.Errorf("BACKEND_HELPER_MODEL: %w", err)
 	}
 	if titles != nil { // a nil *helper.Service would be a Titler that is not nil
 		svc.Titles = titles
@@ -199,10 +213,10 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	manager.ActiveSessions = active
 	// Before the followers start: nothing runs yet, so a setup, stop or delete still recorded was cut off.
 	if err := manager.Reconcile(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	if err := svc.Start(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	// After Reconcile: a renewal due at start pushes to sandbox rows that are settled.
 	go gh.Run(ctx)
@@ -216,7 +230,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	areas.Timeline = &timeline.API{Sessions: svc, Hub: hub}
 	areas.Review = &review.API{Sessions: svc}
 	areas.Terminals = &terminals.API{Sessions: svc.Store, Projects: projectStore, Sandboxes: manager, Lock: svc.Lock}
-	return nil
+	return svc, nil
 }
 
 // githubService is the GitHub App area: the device flow and the user token, renewed by its Run loop and pushed to

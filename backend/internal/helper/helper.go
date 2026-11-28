@@ -39,8 +39,8 @@ type Service struct {
 // keeps its derived one. One attempt, never a retry.
 const CallTimeout = 20 * time.Second
 
-// meterTimeout bounds the metering write after a call, on a context of its own: a call that ran into its timeout
-// leaves a dead one.
+// meterTimeout bounds the metering write after a call, on the caller's context, not the call's: a call that ran
+// into its timeout leaves that one dead.
 const meterTimeout = 5 * time.Second
 
 // New builds the service for model with apiKey, or nil without a key (no provider configured: every task is
@@ -134,12 +134,18 @@ func (s *Service) call(ctx context.Context, task, sessionID, projectID string,
 	return a, row, err
 }
 
-// record writes a call's row, on a context of its own.
+// record writes a call's row, bounded on its own: the call's bound may have ended it. Once the caller's ctx is done
+// (the server shuts down and its database closes next) no row is written, and a write under way ends with it: such
+// a call goes unmetered.
 func (s *Service) record(ctx context.Context, row metering.HelperCall) {
 	if s.Meter == nil {
 		return
 	}
-	mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), meterTimeout)
+	if ctx.Err() != nil {
+		s.logger().Debug("helper call not metered: shutting down", "task", row.Task)
+		return
+	}
+	mctx, cancel := context.WithTimeout(ctx, meterTimeout)
 	defer cancel()
 	if err := s.Meter.RecordHelperCall(mctx, row); err != nil {
 		s.logger().Warn("metering a helper call", "task", row.Task, "err", err)
