@@ -596,7 +596,8 @@ short title from the message's first 2000 characters (20 s, no retry); the answe
 replaces the title only while `title_source` is still derived, in the UPDATE's own guard (an owner's rename in the
 meantime wins), published as `session.updated`. Name, branch and directories are not renamed: the host, the
 worktrees and maybe a pushed branch use them by then. Failure or no provider: the derived title stays, creation never
-waits. Each call is a `metering_helper_calls` row.
+waits. Each call is a `metering_helper_calls` row, except one the shutdown ends: the base context's end stops it, the
+server waits up to 5 s for it before the database closes, and it stores neither title nor row.
 
 ## Owner operations on projects and the profile
 

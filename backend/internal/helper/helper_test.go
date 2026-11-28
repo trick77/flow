@@ -136,6 +136,19 @@ func TestTitle_failures(t *testing.T) {
 	}
 }
 
+// The caller's context ends mid-call (the server shuts down, its database closes next): no title and no row.
+func TestTitle_shutdownWritesNoRow(t *testing.T) {
+	m := &fakeMeter{}
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(10*time.Millisecond, cancel)
+	if title, ok := service(&fakeChat{block: true}, m).Title(ctx, "s1", "p1", "rename the project"); ok {
+		t.Fatalf("title %q", title)
+	}
+	if len(m.rows) != 0 {
+		t.Errorf("rows %+v", m.rows)
+	}
+}
+
 func TestNormalizeTitle(t *testing.T) {
 	long := strings.Repeat("word ", 30)
 	for in, want := range map[string]string{
