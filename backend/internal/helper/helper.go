@@ -71,12 +71,16 @@ func New(apiKey, model string, meter Meter, log *slog.Logger) (*Service, error) 
 	return &Service{Client: c, Provider: p.Provider, Model: model, Meter: meter, Log: log}, nil
 }
 
-// Check refuses a model llmwire does not know, and one on Anthropic: helper tasks never run there, the agents'
-// account and its limits are the agents'. No network.
+// Check refuses a model llmwire does not know, one that is not a chat model (llmwire refuses every chat call to an
+// embeddings model), and one on Anthropic: helper tasks never run there, the agents' account and its limits are the
+// agents'. No network.
 func Check(model string) error {
 	p, err := llmwire.Default().Lookup(model)
 	if err != nil {
 		return err
+	}
+	if p.Endpoint != llmwire.EndpointChat {
+		return fmt.Errorf("helper model %q is not a chat model (endpoint %s)", model, p.Endpoint)
 	}
 	if p.Provider == "anthropic" {
 		return fmt.Errorf("helper model %q is on Anthropic; helper tasks run elsewhere", model)
