@@ -4,7 +4,15 @@ import { useTranslation } from "react-i18next";
 import { TOOL_KIND_VALUES, type ToolKind } from "../contract/events.gen";
 import { formatNumber } from "../i18n/format";
 import { Icon, type IconName } from "../shell/Icon";
-import type { ActivityRow, FoldItem, GateRow, RawRow, ToolRow } from "./fold";
+import type {
+  ActivityRow,
+  FoldItem,
+  GateRow,
+  RawRow,
+  TaskRow,
+  Thinking,
+  ToolRow,
+} from "./fold";
 import { useFormatDuration, useNow } from "./time";
 
 const kindIcons: Record<ToolKind, IconName> = {
@@ -71,6 +79,23 @@ function ToolSummary({ row }: { row: ToolRow }) {
   const { t } = useTranslation("timeline");
   const fin = row.finished;
   if (!fin) return null;
+  const task = row.task;
+  // A task that failed or was stopped says so over its call's own result; a
+  // background one says whether it still runs.
+  if (task?.status === "failed" || task?.status === "stopped") {
+    return (
+      <Summary tone={task.status === "failed" ? "bad" : undefined}>
+        {t(`taskStatus.${task.status}`)}
+      </Summary>
+    );
+  }
+  if (task?.background) {
+    return (
+      <Summary>
+        {task.status ? t("taskStatus.completed") : t("taskRunning")}
+      </Summary>
+    );
+  }
   const r = fin.result ?? {};
   if (fin.status === "denied") {
     return <Summary tone="bad">{t("toolDenied")}</Summary>;
@@ -277,7 +302,10 @@ function UnknownToolDetails({ row }: { row: ToolRow }) {
 function ToolRowView({ row, live }: { row: ToolRow; live: boolean }) {
   const verb = useToolVerb();
   const [open, setOpen] = useState(false);
+  // The verb says whether the call returned; the spinner whether its work,
+  // a background task's included, goes on.
   const running = live && !row.finished;
+  const spin = live && toolRunning(row);
   const kind = knownKind(row.kind);
   const fin = row.finished;
   // A tool the adapter does not know: name, input and result, collapsible.
@@ -295,8 +323,12 @@ function ToolRowView({ row, live }: { row: ToolRow; live: boolean }) {
     </>
   );
   return (
-    <div className={row.nested ? "trow nested" : "trow"} data-testid={row.key}>
-      <TraceIcon spin={running} name={kindIcons[kind]} />
+    <div
+      className={row.nested ? "trow nested" : "trow"}
+      data-testid={row.key}
+      title={row.task?.summary}
+    >
+      <TraceIcon spin={spin} name={kindIcons[kind]} />
       {generic || command ? (
         <div className="ttext">
           <Toggle open={open} onToggle={() => setOpen(!open)}>
@@ -382,54 +414,222 @@ function GateRowView({ row, live }: { row: GateRow; live: boolean }) {
   );
 }
 
+// TaskRowView is a subagent or background task without a tool row to sit on
+// here: what it was asked and how it ended.
+function TaskRowView({ row, live }: { row: TaskRow; live: boolean }) {
+  const { t } = useTranslation("timeline");
+  return (
+    <div
+      className={row.nested ? "trow nested" : "trow"}
+      data-testid={row.key}
+      title={row.summary}
+    >
+      <TraceIcon spin={live && !row.status} name="agent" />
+      <span className="ttext">
+        <TaskHead row={row} />
+      </span>
+      <Summary tone={row.status === "failed" ? "bad" : undefined}>
+        {row.status ? t(`taskStatus.${row.status}`) : t("taskRunning")}
+      </Summary>
+    </div>
+  );
+}
+
+function TaskHead({ row }: { row: TaskRow }) {
+  const { t } = useTranslation("timeline");
+  return (
+    <>
+      <span className="verb">
+        {row.background ? t("taskBackground") : t("verbs.subagent")}
+      </span>
+      {row.description && <span>{row.description}</span>}
+    </>
+  );
+}
+
 function Row({ row, live }: { row: ActivityRow; live: boolean }) {
   switch (row.type) {
     case "gate":
       return <GateRowView row={row} live={live} />;
     case "raw":
       return <RawRowView row={row} />;
+    case "task":
+      return <TaskRowView row={row} live={live} />;
     case "tool":
       return <ToolRowView row={row} live={live} />;
   }
 }
 
-// FoldLabel is "Worked for 2m 14s", or while the turn runs "Working for ...",
-// counting from turn.started.
-function FoldLabel({ fold }: { fold: FoldItem }) {
+// toolRunning: the call has not returned, or its background task goes on.
+function toolRunning(row: ToolRow): boolean {
+  if (!row.finished) return true;
+  return row.task?.background === true && row.task.status === undefined;
+}
+
+// rowFailed is a step whose row shows a failure: the folded line counts them,
+// so a failure is never hidden in a closed group.
+export function rowFailed(row: ActivityRow): boolean {
+  switch (row.type) {
+    case "gate":
+      return (
+        row.state === "finished" &&
+        row.exitCode !== undefined &&
+        row.exitCode !== 0
+      );
+    case "raw":
+      return false;
+    case "task":
+      return row.status === "failed";
+    case "tool": {
+      const fin = row.finished;
+      if (!fin) return false;
+      const r = fin.result ?? {};
+      return (
+        fin.status === "error" ||
+        row.task?.status === "failed" ||
+        (r.testsFailed !== undefined && r.testsFailed > 0) ||
+        (r.exitCode !== undefined && r.exitCode !== 0)
+      );
+    }
+  }
+}
+
+// StepHead is one step as its row starts: verb and target, running or done.
+function StepHead({ row, live }: { row: ActivityRow; live: boolean }) {
+  const { t } = useTranslation("timeline");
+  const verb = useToolVerb();
+  switch (row.type) {
+    case "tool":
+      return (
+        <>
+          <span className="verb">{verb(row, live && !row.finished)}</span>
+          <ToolTarget row={row} />
+        </>
+      );
+    case "gate":
+      return (
+        <>
+          <span className="verb">
+            {row.state === "queued"
+              ? t("gateWaiting")
+              : t(row.state === "finished" ? "gateRan" : "gateRunning")}
+          </span>
+          {row.repo && <span className="mono">{row.repo}</span>}
+        </>
+      );
+    case "raw":
+      return (
+        <>
+          <span className="verb">{t("passthrough")}</span>
+          <span className="mono">{row.name}</span>
+        </>
+      );
+    case "task":
+      return <TaskHead row={row} />;
+  }
+}
+
+// currentStep is what the running group shows on its line: the latest call
+// still running, else its latest row.
+function currentStep(rows: ActivityRow[]): ActivityRow | undefined {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i];
+    if (r.type === "tool" && !r.finished) return r;
+  }
+  return rows[rows.length - 1];
+}
+
+// Clock is "Working for 2m 14s" counting from turn.started, or "Worked for
+// 2m 14s" with the outcome once the turn is over.
+function Clock({ fold }: { fold: FoldItem }) {
   const { t } = useTranslation("timeline");
   const duration = useFormatDuration();
   const now = useNow(fold.running);
   if (fold.running) {
     const start = fold.startedAt ? Date.parse(fold.startedAt) : now;
-    return <span>{t("working", { duration: duration(now - start) })}</span>;
+    return <>{t("working", { duration: duration(now - start) })}</>;
   }
-  if (fold.durationMs === undefined) {
-    return <span>{t("activity")}</span>;
-  }
+  if (fold.durationMs === undefined) return <>{t("activity")}</>;
   const label = t("worked", { duration: duration(fold.durationMs) });
   const outcome =
     fold.outcome && fold.outcome !== "completed"
       ? t(`outcome.${fold.outcome}`)
       : null;
-  return <span>{outcome ? label + t("separator") + outcome : label}</span>;
+  return <>{outcome ? label + t("separator") + outcome : label}</>;
 }
 
-// ActivityFold is a turn's activity, collapsed once the turn is over unless
-// the owner opened it.
-export function ActivityFold({ fold }: { fold: FoldItem }) {
-  const [toggled, setToggled] = useState<boolean | null>(null);
-  const open = toggled ?? fold.running;
+// FoldLine is a group's one line, the same height whatever arrives: the
+// running turn's latest group shows its clock and the current step (or the
+// thinking estimate); a finished or earlier group its clock and size.
+function FoldLine({ fold, thinking }: { fold: FoldItem; thinking?: Thinking }) {
+  const { t } = useTranslation("timeline");
+  const n = fold.rows.length;
+  const failed = fold.rows.filter(rowFailed).length;
+  const live = fold.running && fold.latest;
+  const step = live ? currentStep(fold.rows) : undefined;
+  const showThinking =
+    live &&
+    thinking !== undefined &&
+    !(step?.type === "tool" && !step.finished);
+  const steps = t("steps", { count: n, n: formatNumber(n) });
+  return (
+    <>
+      {live && <span className="spin" aria-hidden="true" />}
+      <span className="fold-label">
+        {fold.latest ? <Clock fold={fold} /> : steps}
+        {!live && fold.latest && n > 0 && t("separator") + steps}
+      </span>
+      {live && (showThinking || step) && (
+        <span className="fold-step">
+          {t("separator")}
+          {showThinking ? (
+            <>
+              <span className="verb">{t("thinkingNow")}</span>
+              {thinking.tokens !== undefined &&
+                t("thinkingTokens", {
+                  count: thinking.tokens,
+                  n: formatNumber(thinking.tokens),
+                })}
+            </>
+          ) : (
+            step && <StepHead row={step} live />
+          )}
+        </span>
+      )}
+      {failed > 0 && (
+        <span className="fold-failed">
+          {t("separator")}
+          <span className="bad">
+            {t("stepsFailed", { count: failed, n: formatNumber(failed) })}
+          </span>
+        </span>
+      )}
+    </>
+  );
+}
+
+// ActivityFold is a group of a turn's activity: folded on one line while the
+// turn runs and after it ended, opened only by the owner. Their choice holds
+// as steps arrive.
+export function ActivityFold({
+  fold,
+  thinking,
+}: {
+  fold: FoldItem;
+  thinking?: Thinking;
+}) {
+  const [open, setOpen] = useState(false);
   const hasRows = fold.rows.length > 0;
   return (
-    <div className="fold">
+    <div className="fold" data-testid={fold.key}>
       <button
-        className="fold-btn"
+        className="fold-btn fold-head"
         type="button"
         aria-expanded={hasRows ? open : undefined}
         disabled={!hasRows}
-        onClick={() => setToggled(!open)}
+        onClick={() => setOpen(!open)}
       >
-        <FoldLabel fold={fold} />
+        <FoldLine fold={fold} thinking={thinking} />
         {hasRows && <span className="chev" />}
       </button>
       {open && hasRows && (

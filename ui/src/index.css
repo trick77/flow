@@ -626,6 +626,40 @@ svg.i {
 [aria-expanded="true"] > .chev {
   transform: rotate(45deg);
 }
+/* A group's line: one line whatever its step says; the step gives way with
+   an ellipsis, the clock, the failures and the chevron stay. */
+.fold-head {
+  gap: 0;
+  max-width: 100%;
+  min-width: 0;
+  white-space: nowrap;
+}
+.fold-head > * {
+  flex: 0 0 auto;
+}
+.fold-head > .spin {
+  margin-right: 10px;
+}
+.fold-head > .fold-step {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-trace-title);
+}
+.fold-step .verb {
+  color: var(--color-trace);
+  margin-right: 6px;
+}
+.fold-step .mono {
+  font-size: 0.75rem;
+}
+.fold-failed .bad {
+  color: var(--color-danger);
+}
+.fold-head > .chev {
+  margin-left: 8px;
+}
 .fold-body {
   padding: 8px 0 2px;
 }
@@ -1282,15 +1316,18 @@ svg.i {
   color: var(--color-muted);
   font-size: 0.8125rem;
 }
+/* One line, cut at the end: a long command does not change its height. */
 .working > span {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .working .faint {
   color: var(--color-faint);
 }
 .working .what {
   color: var(--color-trace-title);
-  overflow-wrap: anywhere;
 }
 .dots {
   display: flex;

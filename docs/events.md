@@ -56,8 +56,13 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   `command_lifecycle`, `rate_limit_event` (a passing check; refusals and warnings are notices) and the user message
   that is only the interrupt marker (`[Request interrupted by user…]`) get no row; `system/thinking_tokens` becomes
   one "Thinking" indicator with its `estimated_tokens` while it is the running turn's latest activity. Seen as rows
-  in a real session they were noise, one per message. Every other name, any `user` message with more content and a
-  truncated `raw` keep the generic row.
+  in a real session they were noise, one per message. `system/task_started` and `system/task_notification` (the
+  sidecar sets `parentTool` to their `tool_use_id`) go onto that tool row: background or not, then `status` and
+  `summary`. Without such a row, or when the row sits in an earlier activity group (a background task that ends
+  later), they get one quiet task row with `description` and `status`; one with `skip_transcript` (housekeeping the
+  SDK asks hosts to keep out of the transcript) gets none. Mapped in the fold, not the sidecar: logs already hold
+  them as pass-through. Every other name, any `user` message with more content, a truncated `raw` and a task
+  message without `task_id` or with an unknown `status` keep the generic row.
 - Every pass-through is counted in Flow's metering ledger (`internal/metering`, counter `passthrough`, class = name),
   so a new provider capability shows up in the numbers before anyone maps it.
 
@@ -106,7 +111,7 @@ member. The spec's "waiting" is `question`/`plan`; "needs approval" is `approval
 | Mock element | Expressed by |
 |---|---|
 | user message, "from parent session" | `message.user` (`origin`, `fromSession`) |
-| activity fold, "Worked for 2m 14s" | `turn.started`/`turn.ended` (`durationMs`) and the tool rows between |
+| activity fold, "Worked for 2m 14s" | `turn.started`/`turn.ended` (`durationMs`) and the tool rows between; the agent's `assistant.text` (no `parentTool`) splits a turn's rows into groups, so a step never lands above the newest text; the latest group carries the clock |
 | tool rows, "6 results", "+18 −4", "2 of 20 failed", "Opened draft pull request" | `tool.started` (`kind`, `path`, `command`, `pattern`) + `tool.finished.result` |
 | assistant text, code blocks, tables | `assistant.text` (Markdown), live `assistant.text_delta` |
 | changed-files card | `files.changed` per repo at turn end |

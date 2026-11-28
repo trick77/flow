@@ -416,7 +416,7 @@ describe("App", () => {
     expect(
       screen.getByText(/The sidebar width resets on every reload/),
     ).toBeInTheDocument();
-    expect(screen.getByText("Worked for 3m 41s")).toBeInTheDocument();
+    expect(screen.getByText(/^Worked for 3m 41s/)).toBeInTheDocument();
     expect(screen.getByText("Nothing is pushed yet.")).toBeInTheDocument();
     expect(screen.getByText("3 files changed")).toBeInTheDocument();
     expect(screen.getByText("Allowed once")).toBeInTheDocument();
