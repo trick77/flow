@@ -376,6 +376,7 @@ Go types:
 | `config_error_code` | TEXT | no | `''` |  |
 | `updated_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
 | `claude_attribution` | INTEGER | no | `0` |  |
+| `agent_language` | TEXT | no | `'auto'` |  |
 
 Checks:
 
@@ -383,6 +384,7 @@ Checks:
 - `CHECK (sidebar_grouping IN ('status', 'project'))`
 - `CHECK (config_sync_state IN ('never', 'syncing', 'synced', 'failed'))`
 - `CHECK (claude_attribution IN (0, 1))`
+- `CHECK (agent_language IN ('auto', 'en', 'de', 'de-CH'))`
 
 ## project_repos
 
@@ -764,6 +766,7 @@ erDiagram
         TEXT config_error_code
         TEXT updated_at
         INTEGER claude_attribution
+        TEXT agent_language
     }
     project_repos {
         TEXT id PK

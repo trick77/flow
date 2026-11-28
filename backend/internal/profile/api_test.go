@@ -110,6 +110,18 @@ func TestAPI(t *testing.T) {
 			t.Errorf("attribution %t: %d %s, changed %d", v, w.Code, w.Body, changed)
 		}
 	}
+	// The agent language: no preference by default, each offered one stored as sent, independent of the UI's.
+	if p.AgentLanguage != apitypes.AgentLanguageAuto {
+		t.Errorf("agent language by default: %q", p.AgentLanguage)
+	}
+	for _, l := range apitypes.AgentLanguageValues {
+		w = call(t, a.UpdateProfile, "PATCH", `{"agentLanguage":"`+string(l)+`"}`)
+		p = apitypes.Profile{}
+		if err := json.Unmarshal(w.Body.Bytes(), &p); w.Code != 200 || err != nil || p.AgentLanguage != l ||
+			p.Language != "en" || changed != 1 {
+			t.Errorf("agent language %s: %d %s, changed %d", l, w.Code, w.Body, changed)
+		}
+	}
 	// An empty value clears.
 	w = call(t, a.UpdateProfile, "PATCH", `{"gitEmail":"","configRepo":""}`)
 	p = apitypes.Profile{}
@@ -129,6 +141,9 @@ func TestAPI(t *testing.T) {
 		`{"timeZone":"../etc/passwd"}`:                   "timeZone",
 		`{"sidebarGrouping":"color"}`:                    "sidebarGrouping",
 		`{"configRepo":"not a repo"}`:                    "configRepo",
+		`{"agentLanguage":"fr"}`:                         "agentLanguage",
+		`{"agentLanguage":""}`:                           "agentLanguage",
+		`{"agentLanguage":"de-ch"}`:                      "agentLanguage",
 	} {
 		w := call(t, a.UpdateProfile, "PATCH", body)
 		var e apitypes.Error

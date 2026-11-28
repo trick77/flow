@@ -20,5 +20,7 @@ type Profile struct {
 	ConfigErrorCode string
 	// ClaudeAttribution: Claude Code adds its attribution to commits and pull requests (off by default).
 	ClaudeAttribution bool
-	UpdatedAt         time.Time
+	// AgentLanguage is what agents talk to the owner in (apitypes.AgentLanguage; auto: the request's language).
+	AgentLanguage string
+	UpdatedAt     time.Time
 }

@@ -95,7 +95,7 @@ sandbox (Incus system container, one per project)
   different append on a later start (sdk.d.ts, `systemPrompt`). **Provisional:** that a resumed session already
   recorded honours the new append is not verified. Single-repo sessions now read project settings and `.mcp.json`
   from the worktree.
-- **Owner preferences** (profile: `claudeAttribution`). Flow sends the current ones with every `SessionSpec`
+- **Owner preferences** (profile: `claudeAttribution`, `agentLanguage`). Flow sends the current ones with every `SessionSpec`
   (`preferences`, read synchronously from the profile, so a session made right after a change gets it); flowd keeps
   the ones of the session's first start in `host.Spec.preferences`, as it keeps `cwd`, and ignores later ones. Rule:
   **a session keeps the preferences it started with**, through sidecar restarts, host restarts and resumes; a change
@@ -113,6 +113,22 @@ sandbox (Incus system container, one per project)
   wins over it). On: the key is absent and Claude Code's default, or the owner's synced user settings, apply. The flag
   layer outranks user and project settings, so neither a synced config nor a repository turns it back on. Whether the
   model writes a trailer on its own when not told to is not verified.
+- **System prompt append, two layers kept apart.** (a) Flow's note on the environment (`appendSystemPrompt`, the
+  worktree note above; nothing about the agent's behaviour), (b) the owner's preferences (`ownerPrompt`,
+  `host.OwnerPrompt`: a `# The owner's preferences` section with the language instruction). Separate fields on the
+  start line; the sidecar joins the non-empty ones in that order with a blank line. Neither set: the plain preset,
+  exactly as before (recorded, no `snapshot: false`). (b) depends only on the kept preferences, so it is the same at
+  every start of the session; (a) still changes when a worktree is added.
+- **Agent language** (`agentLanguage`: `auto` = no preference, the agent answers in the request's language; `en`,
+  `de`, `de-CH`), independent of the UI language and stored in Flow, not in a Claude Code file, so another agent type
+  can take it from the same `Preferences`. Two carriers, both: Claude Code's `language` setting in the session's layer
+  (`English`, `German`, `Swiss Standard German`; 2.1.332 renders it as a `# Language` instruction, "Always respond in
+  X. Use X for all explanations, comments, and communications … full orthographic correctness for X", re-sent when
+  it changes), and Flow's own instruction in (b), which the key alone does not cover: it limits the language to the
+  conversation (code, code comments, docs, commits, branches, PRs, issues, review comments keep the repository's
+  language; the key's "comments" would otherwise pull code comments into German), and for `de-CH` asks for Swiss
+  Standard German, not dialect, `ss` never the sharp s, umlauts kept. "Swiss Standard German" for the key because
+  its orthography has no sharp s, so the key's "full orthographic correctness" does not contradict the rule.
 - **Sidecar environment.** Built from an allow-list of the host unit's own environment (PATH, HOME, user, shell,
   locale, TZ, TMPDIR, TERM, git identity, and the image's unit defaults GOMODCACHE, GOPATH, GOCACHE,
   npm_config_cache, PLAYWRIGHT_BROWSERS_PATH, DISABLE_AUTOUPDATER, OPENCODE_DISABLE_AUTOUPDATE; layout values fill in
@@ -308,7 +324,8 @@ sandbox (Incus system container, one per project)
   history. Mitigation option for the owner: per-project subdirectory for `claude/projects` via a symlink.
 - Flow settings layer `/etc/flow/claude-settings.json`: `{"sandbox": {"enabled": false}}` (`claude.BaseSettings`)
   and nothing that changes per session (stable tool lists keep the prompt cache). A session's start sends it inline
-  with the keys of its kept preferences added (attribution; fixed for the session, so still stable per session). flowd writes it at its start, root 0644, and keeps
+  with the keys of its kept preferences added (attribution, language; fixed for the session, so still stable per
+  session). flowd writes it at its start, root 0644, and keeps
   `/etc/flow` 0755 (a minimal image ships it 0700), while it makes `flowd.json` root 0600 whatever it arrived with. Passed as the SDK's `settings` option, which
   outranks user and project files but not managed settings
   ([settings](https://code.claude.com/docs/en/settings)). The env adds `DISABLE_AUTOUPDATER=1` and
@@ -692,7 +709,7 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   identity pushes the credential set to warm sandboxes at once; session hosts started afterwards carry it (measured:
   `GIT_AUTHOR_*`/`GIT_COMMITTER_*` in the new host's environment file and process), running hosts keep theirs. Only
   both name and email reach sessions; the Settings page says so when one is empty. The agent preferences
-  (`claudeAttribution`) push nothing: each spec carries them, and a session keeps those of its first start ("Owner
+  (`claudeAttribution`, `agentLanguage`) push nothing: each spec carries them, and a session keeps those of its first start ("Owner
   preferences").
 
 ## Failures

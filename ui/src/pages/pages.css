@@ -616,6 +616,9 @@ textarea.input {
   color: var(--color-muted);
   font-size: 0.75rem;
 }
+select.input {
+  cursor: pointer;
+}
 /* A checkbox with its text: the box of the question options, the text
    beside it. */
 .field label.check {

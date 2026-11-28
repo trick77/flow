@@ -54,8 +54,12 @@ export interface StartSpec {
   // additionalDirectories: worktrees outside cwd (a repository added later).
   additionalDirectories?: string[];
   // appendSystemPrompt: the host's note on which directory holds which
-  // repository, appended to Claude Code's own system prompt.
+  // repository, appended to Claude Code's own system prompt. Flow's note on
+  // the environment only.
   appendSystemPrompt?: string;
+  // ownerPrompt: the owner's preferences as text (language, standing
+  // instructions), appended after appendSystemPrompt.
+  ownerPrompt?: string;
   // version names the Flow release in CLAUDE_AGENT_SDK_CLIENT_APP.
   version?: string;
   // priorCostUsd: on a resume, the cost of the session's earlier turns (the
@@ -136,6 +140,9 @@ export function parseStartSpec(v: unknown): StartSpec | string {
   ) {
     return "appendSystemPrompt";
   }
+  if (s.ownerPrompt !== undefined && typeof s.ownerPrompt !== "string") {
+    return "ownerPrompt";
+  }
   if (s.version !== undefined && typeof s.version !== "string")
     return "version";
   if (s.priorCostUsd !== undefined && typeof s.priorCostUsd !== "number")
@@ -155,6 +162,16 @@ export interface QueryState {
   // exactly one); it is passed on and never logged.
   env: Record<string, string | undefined>;
   stderr: (data: string) => void;
+}
+
+// systemAppend is what goes after Claude Code's own system prompt: Flow's
+// note on the environment, then the owner's preferences, each only when it
+// has content, a blank line between. Empty when neither has any: the prompt
+// is then Claude Code's own, as before either existed.
+export function systemAppend(spec: StartSpec): string {
+  return [spec.appendSystemPrompt, spec.ownerPrompt]
+    .filter((s): s is string => s !== undefined && s !== "")
+    .join("\n\n");
 }
 
 export function buildOptions(spec: StartSpec, st: QueryState): Options {
@@ -198,7 +215,8 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
   if (spec.additionalDirectories !== undefined) {
     o.additionalDirectories = spec.additionalDirectories;
   }
-  if (spec.appendSystemPrompt !== undefined && spec.appendSystemPrompt !== "") {
+  const append = systemAppend(spec);
+  if (append !== "") {
     // snapshot false: by default Claude Code records the first request's
     // prompt and ignores a different append on a later start of the same
     // session; the note changes when a worktree is added (sdk.d.ts,
@@ -207,7 +225,7 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
     o.systemPrompt = {
       type: "preset",
       preset: "claude_code",
-      append: spec.appendSystemPrompt,
+      append,
       snapshot: false,
     };
   }

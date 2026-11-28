@@ -40,8 +40,10 @@ type StartSpec struct {
 	// one), so Claude Code's file tools reach them without asking.
 	AdditionalDirectories []string `json:"additionalDirectories,omitempty"`
 	// AppendSystemPrompt is the layout note: which directory holds which repository, when Cwd is not the session's
-	// one worktree.
+	// one worktree. Flow's note on the environment only, never the owner's preferences.
 	AppendSystemPrompt string `json:"appendSystemPrompt,omitempty"`
+	// OwnerPrompt is the owner's preferences as text (host.OwnerPrompt), appended after AppendSystemPrompt.
+	OwnerPrompt string `json:"ownerPrompt,omitempty"`
 	// Env is added over the sidecar's own environment for Claude Code; the host leaves it empty and controls the
 	// sidecar's process environment instead (Env).
 	Env map[string]string `json:"env,omitempty"`
@@ -74,6 +76,19 @@ type Session struct {
 	// Attribution keeps Claude Code's own attribution in commits and pull requests (the owner's preference as the
 	// session started with it, flowdproto.Preferences); off by default.
 	Attribution bool
+	// Language is the owner's agent language (flowdproto.Preferences.Language), empty for none.
+	Language string
+	// OwnerPrompt is the owner's preferences as text, the same at every start of the session.
+	OwnerPrompt string
+}
+
+// languages are Claude Code's language setting for each agent language: free text the CLI puts into a "# Language"
+// instruction ("Always respond in <it>…, maintain full orthographic correctness for <it>"), so the Swiss variant
+// names Swiss Standard German, whose orthography has no sharp s.
+var languages = map[string]string{
+	"en":    "English",
+	"de":    "German",
+	"de-CH": "Swiss Standard German",
 }
 
 // BaseSettings is the part of the Flow settings layer every session shares, also written to layout.Settings by flowd:
@@ -95,6 +110,9 @@ func SettingsLayer(s Session) json.RawMessage {
 	}
 	if !s.Attribution {
 		layer["attribution"] = noAttribution
+	}
+	if l, ok := languages[s.Language]; ok {
+		layer["language"] = l
 	}
 	b, err := json.Marshal(layer)
 	if err != nil {
@@ -143,7 +161,7 @@ func NewStartSpec(s Session, st State) StartSpec {
 	}
 	spec := StartSpec{SessionID: s.ID, Resume: st.Resume, Cwd: s.Cwd, Mode: mode, ModeCap: st.ModeCap, Model: st.Model,
 		Effort: st.Effort, ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: s.ClaudeExecutable, SettingsPath: s.SettingsPath,
-		Settings: SettingsLayer(s), Version: s.Version}
+		Settings: SettingsLayer(s), OwnerPrompt: s.OwnerPrompt, Version: s.Version}
 	spec.AdditionalDirectories, spec.AppendSystemPrompt = worktreeLayout(s.Cwd, st.Worktrees)
 	if s.MCPCommand != "" {
 		srv := MCPServer{Type: "stdio", Command: s.MCPCommand, Args: []string{"mcp"}}

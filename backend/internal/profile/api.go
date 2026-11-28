@@ -3,6 +3,7 @@ package profile
 import (
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -52,7 +53,8 @@ type update struct {
 	SidebarGrouping *string `json:"sidebarGrouping"`
 	ConfigRepo      *string `json:"configRepo"`
 	// ClaudeAttribution is a pointer for the same reason: absent keeps it, false turns it off.
-	ClaudeAttribution *bool `json:"claudeAttribution"`
+	ClaudeAttribution *bool   `json:"claudeAttribution"`
+	AgentLanguage     *string `json:"agentLanguage"`
 }
 
 func invalid(field string) error {
@@ -124,6 +126,12 @@ func (u update) patch() (Patch, error) {
 		p.ConfigRepo = &repo
 	}
 	p.ClaudeAttribution = u.ClaudeAttribution
+	if u.AgentLanguage != nil {
+		if !slices.Contains(apitypes.AgentLanguageValues, apitypes.AgentLanguage(*u.AgentLanguage)) {
+			return p, invalid("agentLanguage")
+		}
+		p.AgentLanguage = u.AgentLanguage
+	}
 	return p, nil
 }
 
@@ -133,12 +141,17 @@ func View(p Profile) apitypes.Profile {
 		FormatLocale: p.FormatLocale, TimeZone: p.TimeZone, SidebarGrouping: apitypes.SidebarGrouping(p.SidebarGrouping),
 		ConfigRepo: p.ConfigRepo, ConfigSync: apitypes.ConfigSync{State: apitypes.ConfigSyncState(p.ConfigSyncState),
 			SyncedAt: p.ConfigSyncedAt, Commit: p.ConfigCommit, Files: p.ConfigFiles,
-			ErrorCode: apitypes.ErrorCode(p.ConfigErrorCode)}, ClaudeAttribution: p.ClaudeAttribution}
+			ErrorCode: apitypes.ErrorCode(p.ConfigErrorCode)}, ClaudeAttribution: p.ClaudeAttribution,
+		AgentLanguage: apitypes.AgentLanguage(p.AgentLanguage)}
 }
 
 // Agent is what of the profile reaches a session's agent (flowdproto.SessionSpec.Preferences).
 func Agent(p Profile) flowdproto.Preferences {
-	return flowdproto.Preferences{Attribution: p.ClaudeAttribution}
+	a := flowdproto.Preferences{Attribution: p.ClaudeAttribution}
+	if p.AgentLanguage != string(apitypes.AgentLanguageAuto) {
+		a.Language = p.AgentLanguage
+	}
+	return a
 }
 
 // GetProfile implements httpapi.Profile.

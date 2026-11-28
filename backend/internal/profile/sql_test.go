@@ -48,3 +48,20 @@ func TestSQL_ClaudeAttribution(t *testing.T) {
 		t.Errorf("turned off: %+v, %v", p, err)
 	}
 }
+
+// The agent language is stored beside the UI language; auto reaches the agent as no preference. The table refuses
+// a value it does not know.
+func TestSQL_AgentLanguage(t *testing.T) {
+	s := openSQL(t)
+	ctx := t.Context()
+	if p, err := s.Get(ctx); err != nil || p.AgentLanguage != "auto" || Agent(p).Language != "" {
+		t.Fatalf("seeded row %+v, %v", p, err)
+	}
+	p, err := s.Update(ctx, Patch{AgentLanguage: ptr("de-CH")})
+	if err != nil || p.AgentLanguage != "de-CH" || p.Language != "en" || Agent(p).Language != "de-CH" {
+		t.Fatalf("Swiss German: %+v, %v", p, err)
+	}
+	if _, err := s.Update(ctx, Patch{AgentLanguage: ptr("fr")}); err == nil {
+		t.Error("the table's check accepted a language it does not know")
+	}
+}

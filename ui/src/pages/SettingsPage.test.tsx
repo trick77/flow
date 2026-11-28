@@ -16,6 +16,7 @@ const profile: Profile = {
   sidebarGrouping: "status",
   configSync: { state: "never" },
   claudeAttribution: false,
+  agentLanguage: "auto",
 };
 
 const token: ApiKey = {
@@ -199,11 +200,38 @@ describe("SettingsPage", () => {
     expect(calls[calls.length - 1]).toEqual({
       method: "PATCH",
       url: "/api/profile",
-      body: { claudeAttribution: true },
+      body: { agentLanguage: "auto", claudeAttribution: true },
     });
     expect(box).toBeChecked();
     expect(agent.getByText(en.saved)).toBeInTheDocument();
     expect(agent.getByRole("button", { name: en.save })).toBeDisabled();
+  });
+
+  it("offers the agent languages by their own names, no preference first, and saves the choice", async () => {
+    const calls = serve(
+      profile,
+      [],
+      [json(200, { ...profile, agentLanguage: "de-CH" })],
+    );
+    await renderPage();
+    const agent = form(en.agent);
+    const select = agent.getByLabelText(en.agentLanguage);
+    expect(select).toHaveValue("auto");
+    expect(
+      within(select)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual([en.langAuto, "English", "Deutsch", "Deutsch (Schweiz)"]);
+    fireEvent.change(select, { target: { value: "de-CH" } });
+    await act(async () => {
+      fireEvent.click(agent.getByRole("button", { name: en.save }));
+    });
+    expect(calls[calls.length - 1].body).toEqual({
+      agentLanguage: "de-CH",
+      claudeAttribution: false,
+    });
+    expect(select).toHaveValue("de-CH");
+    expect(agent.getByText(en.saved)).toBeInTheDocument();
   });
 
   it("stores a token from a blank password field and clears it after", async () => {

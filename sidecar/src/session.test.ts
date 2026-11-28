@@ -23,7 +23,7 @@ import type {
 import { describe, expect, it } from "vitest";
 
 import type { EventDraft } from "./contract/events.gen.js";
-import { parseStartSpec } from "./options.js";
+import { parseStartSpec, systemAppend, type StartSpec } from "./options.js";
 import type { QueryFn } from "./session.js";
 import { messageUUID } from "./session.js";
 import { DraftWriter, parseLine, runSidecar } from "./stdio.js";
@@ -825,6 +825,57 @@ describe("stdio loop against a stand-in SDK", () => {
     });
   });
 
+  it("appends the environment note, then the owner's preferences, each only with content", () => {
+    const base: StartSpec = {
+      sessionId: SID,
+      resume: false,
+      cwd: CWD,
+      mode: "ask",
+      claudeExecutable: "/usr/local/bin/claude",
+      settingsPath: "/etc/flow/claude-settings.json",
+    };
+    const env = "The session's repositories:\n- /w/s/api: acme/api";
+    const owner = "# The owner's preferences\n\nTalk to the owner in German.";
+    for (const [spec, want] of [
+      [{}, ""],
+      [{ appendSystemPrompt: "", ownerPrompt: "" }, ""],
+      [{ appendSystemPrompt: env }, env],
+      [{ ownerPrompt: owner }, owner],
+      [{ appendSystemPrompt: env, ownerPrompt: owner }, env + "\n\n" + owner],
+    ] as [Partial<StartSpec>, string][]) {
+      expect(systemAppend({ ...base, ...spec })).toBe(want);
+    }
+  });
+
+  it("passes the owner's preferences after the note, not recorded once; without either, Claude Code's own prompt", async () => {
+    const run = async (start: Partial<StartSpec>) => {
+      const sdk = fakeSDK([
+        async (ctx) => {
+          const u = await ctx.next();
+          ctx.emit(result(u));
+          await ctx.next();
+        },
+      ]);
+      const h = harness(sdk.query);
+      h.start(start);
+      h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+      await h.kind("turn.ended");
+      await h.close();
+      return sdk.calls[0].options.systemPrompt;
+    };
+    const owner = "# The owner's preferences\n\nTalk to the owner in English.";
+    expect(await run({ ownerPrompt: owner })).toEqual({
+      type: "preset",
+      preset: "claude_code",
+      append: owner,
+      snapshot: false,
+    });
+    expect(await run({ appendSystemPrompt: "", ownerPrompt: "" })).toEqual({
+      type: "preset",
+      preset: "claude_code",
+    });
+  });
+
   it("passes the session's settings layer inline in place of the shared file", async () => {
     const sdk = fakeSDK([
       async (ctx) => {
@@ -873,6 +924,7 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(parseStartSpec({ ...data, appendSystemPrompt: 1 })).toBe(
       "appendSystemPrompt",
     );
+    expect(parseStartSpec({ ...data, ownerPrompt: 1 })).toBe("ownerPrompt");
     expect(typeof parseStartSpec({ ...data, effort: "xhigh" })).toBe("object");
     expect(parseStartSpec({ ...data, effort: "huge" })).toBe("effort");
   });
