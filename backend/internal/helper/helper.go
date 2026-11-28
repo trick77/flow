@@ -3,6 +3,7 @@ package helper
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"time"
@@ -49,6 +50,9 @@ func New(apiKey, model string, meter Meter, log *slog.Logger) (*Service, error) 
 	if apiKey == "" {
 		return nil, nil
 	}
+	if err := Check(model); err != nil {
+		return nil, err
+	}
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
@@ -65,6 +69,19 @@ func New(apiKey, model string, meter Meter, log *slog.Logger) (*Service, error) 
 		return nil, err
 	}
 	return &Service{Client: c, Provider: p.Provider, Model: model, Meter: meter, Log: log}, nil
+}
+
+// Check refuses a model llmwire does not know, and one on Anthropic: helper tasks never run there, the agents'
+// account and its limits are the agents'. No network.
+func Check(model string) error {
+	p, err := llmwire.Default().Lookup(model)
+	if err != nil {
+		return err
+	}
+	if p.Provider == "anthropic" {
+		return fmt.Errorf("helper model %q is on Anthropic; helper tasks run elsewhere", model)
+	}
+	return nil
 }
 
 // call sends one request: text is the answer's content, row its metering row, which the task records once it has

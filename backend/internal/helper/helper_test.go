@@ -3,8 +3,11 @@ package helper
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +17,7 @@ import (
 	"github.com/trick77/toolkit/llmwire/llmwiretest"
 
 	"github.com/trick77/flow/internal/metering"
+	"github.com/trick77/flow/internal/store"
 )
 
 // fakeChat answers every call with content or err; block holds a call until its context ends.
@@ -184,12 +188,53 @@ func TestTitle_request(t *testing.T) {
 	}
 }
 
+// The rows pass the recorder's checks and the table's: one ok, one failed without cost.
+func TestTitle_meteredInTheLedger(t *testing.T) {
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	rec := &metering.Recorder{Store: metering.SQL{DB: db}}
+	s := &Service{Client: &fakeChat{content: "Rename the project"}, Provider: "zai", Model: "glm-5.3-flash",
+		Meter: rec, Log: discard()}
+	if _, ok := s.Title(t.Context(), "s1", "p1", "rename"); !ok {
+		t.Fatal("no title")
+	}
+	s.Client = &fakeChat{err: errors.New("refused")}
+	if _, ok := s.Title(t.Context(), "", "p1", "rename"); ok {
+		t.Fatal("title from a failed call")
+	}
+	rows, err := db.QueryContext(t.Context(), `SELECT task, session_id IS NULL, outcome, error_class, cost_usd IS NULL,
+		input_tokens FROM metering_helper_calls ORDER BY outcome DESC`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var got []string
+	for rows.Next() {
+		var task, outcome, class string
+		var noSession, noCost bool
+		var in int64
+		if err := rows.Scan(&task, &noSession, &outcome, &class, &noCost, &in); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, fmt.Sprintf("%s %v %s %s %v %d", task, noSession, outcome, class, noCost, in))
+	}
+	if want := []string{"title false ok  true 120", "title true error error true 0"}; !slices.Equal(got, want) {
+		t.Errorf("rows %q, want %q", got, want)
+	}
+}
+
 func TestNew(t *testing.T) {
 	if s, err := New("", "glm-5.3-flash", nil, nil); s != nil || err != nil {
 		t.Errorf("no key: %v, %v", s, err)
 	}
 	if _, err := New("fake", "no-such-model", nil, discard()); err == nil {
 		t.Error("unknown model accepted")
+	}
+	if _, err := New("fake", "claude-opus-5-5", nil, discard()); err == nil {
+		t.Error("a model on Anthropic accepted")
 	}
 	s, err := New("fake", "glm-5.3-flash", nil, discard())
 	if err != nil || s.Provider != "zai" || s.Model != "glm-5.3-flash" {
