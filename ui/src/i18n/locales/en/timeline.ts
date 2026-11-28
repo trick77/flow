@@ -10,13 +10,24 @@ export const timeline = {
   steps_other: "{{n}} steps",
   stepsFailed_one: "{{n}} failed",
   stepsFailed_other: "{{n}} failed",
-  // Subagent and background tasks (Claude's task bookends).
+  // An earlier group's steps that still run (a background subagent).
+  stepsRunning_one: "{{n}} running",
+  stepsRunning_other: "{{n}} running",
+  // The live region: the state of work, announced once per change.
+  workState: {
+    working: "Working",
+    waiting: "Waiting for you",
+    done: "Done",
+    failed: "Failed",
+  },
+  // Subagent and background tasks (Claude's task messages).
   taskBackground: "Background task",
   taskRunning: "running in background",
   taskStatus: {
     completed: "finished",
     failed: "failed",
     stopped: "stopped",
+    paused: "paused",
   },
   outcome: {
     interrupted: "interrupted",

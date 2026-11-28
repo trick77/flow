@@ -445,7 +445,7 @@ describe("App", () => {
       screen.getByRole("button", { name: en.composer.stop }),
     ).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(
-      en.timeline.workingNow,
+      en.timeline.workState.working,
     );
 
     // The app stream adds and removes sessions; a reopen reloads the lists.

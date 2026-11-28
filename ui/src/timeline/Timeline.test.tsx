@@ -128,28 +128,34 @@ describe("Timeline", () => {
     const list = document.querySelector(".flist") as HTMLElement;
     expect(within(list).getAllByRole("listitem")).toHaveLength(3);
     expect(within(list).getByText(en.timeline.fileChange.added)).toBeVisible();
-    expect(screen.queryByRole("status")).toBeNull();
+    // The live region says the turn is done, nothing else.
+    expect(screen.getByRole("status")).toHaveTextContent(/^Done$/);
+    expect(document.querySelector(".working")).toBeNull();
   });
 
-  it("shows a running turn folded on its step, with the working indicator", () => {
-    show(foldEvents(stateOf(demo.slice(0, 21))), true);
-    const fold = screen.getByRole("button", { name: /^Working for / });
+  it("shows a running turn below its cards, the indicator at the bottom", () => {
+    const { container } = show(foldEvents(stateOf(demo.slice(0, 21))), true);
+    // The todo list and the permission card sit below the group: its line
+    // reads as a group's size, the live indication is at the bottom.
+    const fold = screen.getByRole("button", {
+      name: line("6 steps", "1 running"),
+    });
     expect(fold).toHaveAttribute("aria-expanded", "false");
-    expect(fold).toHaveTextContent(/ · Runningmake check$/);
-    expect(fold.querySelector(".spin")).not.toBeNull();
+    expect(fold.querySelector(".spin")).toBeNull();
     expect(screen.queryByTestId("tool:toolu_d6")).toBeNull();
     fireEvent.click(fold);
     expect(row("tool:toolu_d6")).toHaveTextContent("Runningmake check");
     expect(row("tool:toolu_d6").querySelector(".spin")).not.toBeNull();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Working… · Run the gate",
-    );
+    const working = container.querySelector(".working") as HTMLElement;
+    expect(working).toHaveTextContent(/^Working for .* · Run the gate$/);
+    expect(container.querySelector(".tl")?.lastElementChild).toBe(working);
+    expect(screen.getByRole("status")).toHaveTextContent(/^Working$/);
     // An open card for the request that is not resolved yet.
     const asking = foldEvents(stateOf(demo.slice(0, 18)));
-    const { container } = show(asking, true);
-    expect(container.querySelector(".perm")).not.toBeNull();
-    expect(within(container).getByRole("status")).toHaveTextContent(
-      /^Working…$/,
+    const second = show(asking, true).container;
+    expect(second.querySelector(".perm")).not.toBeNull();
+    expect(second.querySelector(".working")).toHaveTextContent(
+      /^Working for [^·]+$/,
     );
   });
 
@@ -186,7 +192,7 @@ describe("Timeline", () => {
         { provider: "claude", name: "system/thinking_tokens", raw },
         { seq, turn: "t" },
       );
-    show(
+    const { container } = show(
       foldEvents(
         stateOf([
           mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t" }),
@@ -196,8 +202,8 @@ describe("Timeline", () => {
       ),
       true,
     );
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Thinking… · about 1'834 tokens",
+    expect(container.querySelector(".working")).toHaveTextContent(
+      /^Working for [^·]+ · Thinking… · about 1'834 tokens$/,
     );
     expect(screen.queryByText(en.timeline.passthrough)).toBeNull();
     // No step yet: no group, the indicator alone.
@@ -478,7 +484,8 @@ describe("Timeline while a turn runs", () => {
     expect(head()).toHaveTextContent(/ · Runningstep 4$/);
     expect(screen.queryByTestId("tool:s4")).toBeNull();
     // The line is the working indicator: no second one below it.
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(document.querySelector(".working")).toBeNull();
+    expect(document.querySelectorAll(".spin")).toHaveLength(1);
   });
 
   it("splits at the agent's text: the text stays above new steps", () => {
@@ -604,9 +611,15 @@ describe("Timeline while a turn runs", () => {
     }
     const notice = screen.getByText(en.timeline.notices.provider_error);
     expect(notice.closest(".fold")).toBeNull();
-    // The step after them went into the folded group above them.
-    expect(head()).toHaveAttribute("aria-expanded", "false");
-    expect(head()).toHaveTextContent(/ · Readinga\.go$/);
+    // The step after them went into the folded group above them; the live
+    // indication is below the cards, at the bottom.
+    const fold = screen.getByRole("button", {
+      name: line("4 steps", "2 running"),
+    });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(document.querySelector(".working")).toHaveTextContent(
+      /^Working for [^·]+ · Reading a\.go$/,
+    );
   });
 });
 
@@ -797,6 +810,64 @@ describe("Timeline scroll", () => {
     expect(el.scrollTop).toBe(2500);
   });
 
+  // The owner's input, then a render before the scroll event it causes: the
+  // render must not pull the view back down.
+  it.each([
+    ["a wheel up", (el: HTMLElement) => fireEvent.wheel(el, { deltaY: -120 })],
+    [
+      "a finger dragging down",
+      (el: HTMLElement) => {
+        fireEvent.touchStart(el, { touches: [{ clientY: 100 }] });
+        fireEvent.touchMove(el, { touches: [{ clientY: 160 }] });
+      },
+    ],
+    ["Page Up", (el: HTMLElement) => fireEvent.keyDown(el, { key: "PageUp" })],
+    [
+      "a press on the scrollbar",
+      (el: HTMLElement) => fireEvent.pointerDown(el),
+    ],
+  ])("stops following on %s, before its scroll event", (_, input) => {
+    const { container, rerender } = show(running(2), true);
+    const el = container.querySelector(".timeline") as HTMLElement;
+    const height = { scroll: 2000 };
+    layout(el, height);
+    const at = (n: number) =>
+      rerender(<Timeline sessionId="s1" folded={running(n)} working />);
+    at(3);
+    expect(el.scrollTop).toBe(1500);
+    input(el);
+    // The browser moved the view; its scroll event has not come yet.
+    el.scrollTop = 1400;
+    height.scroll = 2400;
+    at(4);
+    expect(el.scrollTop).toBe(1400);
+    // At the bottom again: following.
+    scrollTo(el, 1900);
+    height.scroll = 2600;
+    at(5);
+    expect(el.scrollTop).toBe(2100);
+  });
+
+  it("keeps following on input that cannot scroll up", () => {
+    const { container, rerender } = show(running(2), true);
+    const el = container.querySelector(".timeline") as HTMLElement;
+    const height = { scroll: 2000 };
+    layout(el, height);
+    rerender(<Timeline sessionId="s1" folded={running(3)} working />);
+    // Scrolling down, typing in a card's field: no reading up.
+    fireEvent.wheel(el, { deltaY: 120 });
+    fireEvent.keyDown(el, { key: "ArrowDown" });
+    height.scroll = 2400;
+    rerender(<Timeline sessionId="s1" folded={running(4)} working />);
+    expect(el.scrollTop).toBe(1900);
+    // A press on the scrollbar released at the bottom follows again.
+    fireEvent.pointerDown(el);
+    fireEvent.pointerUp(window);
+    height.scroll = 2600;
+    rerender(<Timeline sessionId="s1" folded={running(5)} working />);
+    expect(el.scrollTop).toBe(2100);
+  });
+
   describe("with a ResizeObserver", () => {
     let resized: (() => void)[] = [];
     beforeEach(() => {
@@ -841,6 +912,369 @@ describe("Timeline scroll", () => {
       rerender(<Timeline sessionId="s1" folded={running(3)} working />);
       expect(el.scrollTop).toBe(1800);
     });
+  });
+});
+
+describe("Timeline: one live indication, at the bottom", () => {
+  const t = "t";
+  const pt = (name: string, raw: object, seq: number, parent?: string) =>
+    mk(
+      "provider.passthrough",
+      { provider: "claude", name, raw: { type: "system", ...raw } },
+      { seq, turn: t, ...(parent && { parentTool: parent }) },
+    );
+  const tool = (id: string, seq: number, extra: object = {}) =>
+    mk(
+      "tool.started",
+      { toolId: id, name: "Bash", kind: "bash", command: id, ...extra },
+      { seq, turn: t },
+    );
+  const done = (id: string, seq: number) =>
+    mk("tool.finished", { toolId: id, status: "ok" }, { seq, turn: t });
+  const text = (id: string, seq: number) =>
+    mk("assistant.text", { blockId: id, text: `Text ${id}` }, { seq, turn: t });
+  const start = mk("turn.started", { messageId: "m" }, { seq: 1, turn: t });
+  const spinners = () => document.querySelectorAll(".spin");
+
+  it("reads a group closed by text as finished at once", () => {
+    const events = [
+      start,
+      tool("a", 2),
+      done("a", 3),
+      tool("b", 4),
+      done("b", 5),
+      text("x", 6),
+    ];
+    const { container, rerender } = show(foldEvents(stateOf(events)), true);
+    const closed = screen.getByRole("button", { name: line("2 steps") });
+    expect(closed.querySelector(".spin")).toBeNull();
+    // The clock and the spinner went to the indicator below the text.
+    expect(spinners()).toHaveLength(0);
+    const working = container.querySelector(".working") as HTMLElement;
+    expect(working).toHaveTextContent(/^Working for [^·]+$/);
+    expect(container.querySelector(".tl")?.lastElementChild).toBe(working);
+    // The next step opens the live group at the bottom; the indicator goes.
+    rerender(
+      <Timeline
+        sessionId="s1"
+        folded={foldEvents(stateOf([...events, tool("c", 7)]))}
+        working
+      />,
+    );
+    expect(container.querySelector(".working")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /^Working for .*·\s*Runningc$/ }),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: line("2 steps") })).toBeVisible();
+  });
+
+  it("hands the live line to the indicator while text streams below it", () => {
+    const events = [start, tool("a", 2), done("a", 3)];
+    const { container } = render(
+      <Timeline
+        sessionId="s1"
+        folded={foldEvents(stateOf(events, [{ blockId: "y", text: "Wri" }]))}
+        working
+      />,
+    );
+    expect(screen.getByRole("button", { name: line("1 step") })).toBeVisible();
+    expect(container.querySelector(".working")).not.toBeNull();
+  });
+
+  it("puts a background subagent's later steps under it, quietly running", () => {
+    const events = [
+      start,
+      tool("ag", 2, { name: "Agent", kind: "subagent", description: "dig" }),
+      pt(
+        "system/task_started",
+        { task_id: "k", tool_use_id: "ag", is_backgrounded: true },
+        3,
+        "ag",
+      ),
+      done("ag", 4),
+      text("x", 5),
+      tool("c", 6),
+      // The subagent's step after the text.
+      mk(
+        "tool.started",
+        { toolId: "n", name: "Read", kind: "read", path: "deep.go" },
+        { seq: 7, turn: t, parentTool: "ag" },
+      ),
+    ];
+    show(foldEvents(stateOf(events)), true);
+    // The earlier group counts it and says it runs, without a spinner.
+    const earlier = screen.getByRole("button", {
+      name: line("2 steps", "2 running"),
+    });
+    expect(earlier.querySelector(".spin")).toBeNull();
+    const live = screen.getByRole("button", {
+      name: /^Working for .*·\s*Runningc$/,
+    });
+    expect(spinners()).toHaveLength(1);
+    fireEvent.click(live);
+    expect(screen.queryByTestId("tool:n")).toBeNull();
+    fireEvent.click(earlier);
+    expect(row("tool:n")).toHaveClass("nested");
+    expect(row("tool:n").closest(".fold")).toBe(earlier.closest(".fold"));
+  });
+
+  it("ends a background task on its row above the text, labelled as such", () => {
+    const events = [
+      start,
+      pt(
+        "system/task_started",
+        { task_id: "w", description: "watch the logs", is_backgrounded: true },
+        2,
+      ),
+      text("x", 3),
+      pt("system/task_notification", { task_id: "w", status: "completed" }, 4),
+    ];
+    show(foldEvents(stateOf(events)), true);
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: line("1 step") }));
+    expect(row("task:w:2")).toHaveTextContent(
+      "Background taskwatch the logsfinished",
+    );
+    expect(spinners()).toHaveLength(0);
+  });
+
+  it("shows a task moved to the background as running, not as a step", () => {
+    const events = [
+      start,
+      tool("ag", 2, { name: "Agent", kind: "subagent", description: "dig" }),
+      pt("system/task_started", { task_id: "k", tool_use_id: "ag" }, 3, "ag"),
+      pt(
+        "system/task_updated",
+        { task_id: "k", patch: { is_backgrounded: true } },
+        4,
+      ),
+      done("ag", 5),
+      tool("b", 6),
+      done("b", 7),
+      pt(
+        "system/task_updated",
+        { task_id: "k", patch: { description: "dig deeper" } },
+        8,
+      ),
+    ];
+    show(foldEvents(stateOf(events)), true);
+    // The line's step is the last call, not the patch.
+    const head = screen.getByRole("button", {
+      name: /^Working for .*·\s*Ranb$/,
+    });
+    fireEvent.click(head);
+    expect(row("tool:ag")).toHaveTextContent(
+      "Subagentdigrunning in background",
+    );
+    expect(row("tool:ag").querySelector(".spin")).not.toBeNull();
+    expect(screen.queryByText(en.timeline.passthrough)).toBeNull();
+  });
+
+  it("keeps ambient tasks out of spinners, counts and the current step", () => {
+    const events = [
+      start,
+      tool("a", 2),
+      done("a", 3),
+      tool("bg", 4),
+      pt(
+        "system/task_started",
+        {
+          task_id: "k",
+          tool_use_id: "bg",
+          is_backgrounded: true,
+          ambient: true,
+        },
+        5,
+        "bg",
+      ),
+      done("bg", 6),
+      pt(
+        "system/task_started",
+        { task_id: "m", description: "watch CI", ambient: true },
+        7,
+      ),
+    ];
+    const { rerender } = show(foldEvents(stateOf(events)), true);
+    const head = screen.getByRole("button", {
+      name: /^Working for .*·\s*Ranbg$/,
+    });
+    fireEvent.click(head);
+    expect(row("tool:bg").querySelector(".spin")).toBeNull();
+    expect(row("tool:bg")).toHaveTextContent(/^Ranbg$/);
+    expect(row("task:m:7").querySelector(".spin")).toBeNull();
+    expect(row("task:m:7")).toHaveTextContent(/^Subagentwatch CI$/);
+    rerender(
+      <Timeline
+        sessionId="s1"
+        folded={foldEvents(
+          stateOf([
+            ...events,
+            mk(
+              "turn.ended",
+              { outcome: "completed", durationMs: 5000 },
+              { seq: 8, turn: t },
+            ),
+          ]),
+        )}
+        working={false}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: line("Worked for 5s", "2 steps") }),
+    ).toBeVisible();
+  });
+
+  it("counts a finished check without an exit code as failed, as its row says", () => {
+    const events = [
+      start,
+      mk("gate.started", { repo: "o/r" }, { seq: 2, turn: t }),
+      {
+        ...mk(
+          "gate.finished",
+          { repo: "o/r", exitCode: 0, durationMs: 1000 },
+          { seq: 3, turn: t },
+        ),
+        data: { repo: "o/r", durationMs: 1000 },
+      } as TypedEvent,
+      mk(
+        "turn.ended",
+        { outcome: "completed", durationMs: 2000 },
+        { seq: 4, turn: t },
+      ),
+    ];
+    show(foldEvents(stateOf(events)));
+    const fold = screen.getByRole("button", {
+      name: line("Worked for 2s", "1 step", "1 failed"),
+    });
+    fireEvent.click(fold);
+    expect(row("gate:2").querySelector(".tsrc.bad")).toHaveTextContent(
+      "failed",
+    );
+  });
+});
+
+describe("Timeline live region", () => {
+  it("announces the state of work, not each step", () => {
+    const { rerender } = show(running(3), true);
+    const region = screen.getByRole("status");
+    expect(region).toHaveTextContent(/^Working$/);
+    rerender(<Timeline sessionId="s1" folded={running(4)} working />);
+    expect(screen.getByRole("status")).toBe(region);
+    expect(region).toHaveTextContent(/^Working$/);
+    const waiting = running(4, [
+      mk("session.status", { status: "approval" }, { seq: 90, turn: "t" }),
+    ]);
+    rerender(<Timeline sessionId="s1" folded={waiting} working={false} />);
+    expect(region).toHaveTextContent(/^Waiting for you$/);
+    const over = running(4, [
+      mk("session.status", { status: "done" }, { seq: 90, turn: "t" }),
+    ]);
+    rerender(<Timeline sessionId="s1" folded={over} working={false} />);
+    expect(region).toHaveTextContent(/^Done$/);
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+  });
+});
+
+describe("Timeline line upkeep", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("shows the right duration at once when the tab is back in view", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    vi.setSystemTime(new Date("2026-11-26T12:00:10Z"));
+    show(running(2), true);
+    const head = screen.getByRole("button", { name: /^Working for / });
+    expect(head).toHaveTextContent(/^Working for 10s/);
+    // Hidden: the timers stall; the clock moves on.
+    vi.setSystemTime(new Date("2026-11-26T12:07:10Z"));
+    Object.defineProperty(document, "visibilityState", {
+      value: "visible",
+      configurable: true,
+    });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(head).toHaveTextContent(/^Working for 7m 10s/);
+  });
+
+  it("keeps focus, name and expanded state on the toggle as steps arrive", () => {
+    const { rerender } = show(running(3), true);
+    const head = screen.getByRole("button", { name: /^Working for .*step 3$/ });
+    head.focus();
+    expect(head).toHaveAttribute("aria-expanded", "false");
+    rerender(<Timeline sessionId="s1" folded={running(4)} working />);
+    expect(document.activeElement).toBe(head);
+    expect(head).toHaveAccessibleName(/^Working for .*step 4$/);
+    // Text closes the group under the focus: same toggle, now its size.
+    const closed = running(4, [
+      mk(
+        "tool.finished",
+        { toolId: "s4", status: "ok" },
+        { seq: 90, turn: "t" },
+      ),
+      mk(
+        "assistant.text",
+        { blockId: "z", text: "So." },
+        { seq: 91, turn: "t" },
+      ),
+    ]);
+    rerender(<Timeline sessionId="s1" folded={closed} working />);
+    expect(document.activeElement).toBe(head);
+    expect(head).toHaveAccessibleName(line("4 steps"));
+  });
+
+  it("keeps an opened group open when the log is read again from the start", () => {
+    const reread = (f: TypedEvent[]) =>
+      f.map((e) => JSON.parse(JSON.stringify(e)) as TypedEvent);
+    // Steps s1..sn, the agent's text after the third.
+    const base = (n: number) => {
+      const events: TypedEvent[] = [
+        mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t" }),
+      ];
+      for (let i = 1; i <= n; i++) {
+        const seq = 3 * i;
+        events.push(
+          mk(
+            "tool.started",
+            { toolId: `s${i}`, name: "Bash", kind: "bash", command: `s${i}` },
+            { seq, turn: "t" },
+          ),
+          mk(
+            "tool.finished",
+            { toolId: `s${i}`, status: "ok" },
+            { seq: seq + 1, turn: "t" },
+          ),
+        );
+        if (i === 3) {
+          events.push(
+            mk(
+              "assistant.text",
+              { blockId: "x", text: "x" },
+              { seq: seq + 2, turn: "t" },
+            ),
+          );
+        }
+      }
+      return events;
+    };
+    const { rerender } = show(foldEvents(stateOf(base(5))), true);
+    const first = screen.getByRole("button", { name: /^3 steps/ });
+    fireEvent.click(first);
+    expect(first).toHaveAttribute("aria-expanded", "true");
+    // A reconnect re-reads the log: new objects, the same events, and more.
+    rerender(
+      <Timeline
+        sessionId="s1"
+        folded={foldEvents(stateOf(reread(base(6))))}
+        working
+      />,
+    );
+    expect(screen.getByRole("button", { name: /^3 steps/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(
+      screen.getByRole("button", { name: /^Working for / }),
+    ).toHaveAttribute("aria-expanded", "false");
   });
 });
 

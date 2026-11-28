@@ -1,14 +1,24 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
+  type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent,
+  type TouchEvent,
   type UIEvent,
+  type WheelEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { PermissionMode, Provider } from "../contract/events.gen";
+import type {
+  PermissionMode,
+  Provider,
+  SessionStatus,
+} from "../contract/events.gen";
 import { ActivityFold } from "./Activity";
 import {
   AssistantText,
@@ -35,19 +45,26 @@ export interface CardContext {
   onAnswerInComposer?: () => void;
 }
 
-function Item({
+// Item is one timeline item. Memoized: the fold hands out the same object for
+// an item no new event changed, so an event re-renders only what it touched.
+const Item = memo(function Item({
   item,
   sessionId,
   provider,
+  live,
   thinking,
-  ctx,
+  modes,
+  modeCap,
+  mode,
+  onAnswerInComposer,
 }: {
   item: TimelineItem;
   sessionId: string;
   provider?: Provider;
+  // The running turn's latest group as the last item: the live line.
+  live: boolean;
   thinking?: Thinking;
-  ctx: CardContext;
-}) {
+} & CardContext) {
   switch (item.type) {
     case "question":
       return (
@@ -55,7 +72,7 @@ function Item({
           item={item}
           sessionId={sessionId}
           provider={provider}
-          onAnswerInComposer={ctx.onAnswerInComposer}
+          onAnswerInComposer={onAnswerInComposer}
         />
       );
     case "plan":
@@ -63,15 +80,15 @@ function Item({
         <PlanCard
           item={item}
           sessionId={sessionId}
-          modes={ctx.modes}
-          modeCap={ctx.modeCap}
-          mode={ctx.mode}
+          modes={modes}
+          modeCap={modeCap}
+          mode={mode}
         />
       );
     case "user":
       return <UserMessage item={item} />;
     case "fold":
-      return <ActivityFold fold={item} thinking={thinking} />;
+      return <ActivityFold fold={item} live={live} thinking={thinking} />;
     case "text":
       return <AssistantText item={item} />;
     case "todo":
@@ -87,7 +104,7 @@ function Item({
     case "notice":
       return <NoticeRow item={item} />;
   }
-}
+});
 
 // At the bottom, give or take rounding (fractional pixels, zoom).
 const BOTTOM_PX = 4;
@@ -99,10 +116,25 @@ function atBottom(el: HTMLElement): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_PX;
 }
 
+// Keys that scroll the view up.
+const UP_KEYS = new Set(["ArrowUp", "PageUp", "Home"]);
+
+function editable(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      target.closest("input, textarea, select") !== null)
+  );
+}
+
 // useFollow keeps the view at the bottom while the owner is there and leaves
 // it alone once they scroll up: any scroll upwards stops following, reaching
-// the bottom again resumes it. Opening a group or row is the owner reading:
-// it stops following too, so what they opened stays where they clicked.
+// the bottom again resumes it. The owner's input stops it at once (wheel or
+// keys up, a finger dragging down, a press on the scrollbar), not only the
+// scroll it causes: a render landing between the input and its scroll event
+// would pull the view back down. Opening a group or row is the owner
+// reading: it stops following too, so what they opened stays where they
+// clicked.
 function useFollow() {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -146,7 +178,94 @@ function useFollow() {
     if (target.closest(OPENS)) stick.current = false;
   }, []);
 
-  return { scroller, content, onScroll, onClickCapture };
+  // leave stops following for input that scrolls up, when there is room up.
+  const leave = useCallback(() => {
+    const el = scroller.current;
+    if (el && el.scrollTop > 0) stick.current = false;
+  }, []);
+  const touchY = useRef<number | undefined>(undefined);
+  const onWheel = useCallback(
+    (e: WheelEvent<HTMLDivElement>) => {
+      if (e.deltaY < 0) leave();
+    },
+    [leave],
+  );
+  const onTouchStart = useCallback((e: TouchEvent<HTMLDivElement>) => {
+    touchY.current = e.touches[0]?.clientY;
+  }, []);
+  const onTouchMove = useCallback(
+    (e: TouchEvent<HTMLDivElement>) => {
+      const y = e.touches[0]?.clientY;
+      // A finger moving down drags the content down: the view goes up.
+      if (
+        y !== undefined &&
+        touchY.current !== undefined &&
+        y > touchY.current
+      ) {
+        leave();
+      }
+      touchY.current = y;
+    },
+    [leave],
+  );
+  const onKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLDivElement>) => {
+      if (editable(e.target)) return;
+      if (UP_KEYS.has(e.key) || (e.key === " " && e.shiftKey)) leave();
+    },
+    [leave],
+  );
+  // A press on the scroller itself, not its content: its scrollbar. A
+  // release at the bottom (a drag back down, a click that moved nothing)
+  // follows again; it can come anywhere, so the window hears it.
+  const onPointerDown = useCallback(
+    (e: PointerEvent<HTMLDivElement>) => {
+      if (e.target !== e.currentTarget) return;
+      leave();
+      const up = () => {
+        const el = scroller.current;
+        if (el && atBottom(el)) stick.current = true;
+      };
+      window.addEventListener("pointerup", up, { once: true });
+    },
+    [leave],
+  );
+
+  return {
+    scroller,
+    content,
+    handlers: {
+      onScroll,
+      onClickCapture,
+      onWheel,
+      onTouchStart,
+      onTouchMove,
+      onKeyDown,
+      onPointerDown,
+    },
+  };
+}
+
+// WorkState is what the live region says: the state of work, not its steps.
+function workState(
+  working: boolean,
+  status?: SessionStatus,
+): "working" | "waiting" | "done" | "failed" | undefined {
+  if (working) return "working";
+  switch (status) {
+    case "queued":
+      return "working";
+    case "approval":
+    case "question":
+    case "plan":
+      return "waiting";
+    case "done":
+      return "done";
+    case "failed":
+      return "failed";
+    default:
+      return undefined;
+  }
 }
 
 // Timeline renders a folded session; it follows new content while the owner
@@ -164,20 +283,29 @@ export function Timeline({
   provider?: Provider;
 } & CardContext) {
   const { t } = useTranslation("timeline");
-  const { scroller, content, onScroll, onClickCapture } = useFollow();
+  const { scroller, content, handlers } = useFollow();
   // The running turn's latest group, when it is the last item: its line is
-  // the working indicator, with the step or the thinking estimate.
+  // the working indicator, with the clock and the step or the thinking
+  // estimate. Anything below it (the agent's text, a card) hands that to the
+  // indicator at the bottom: one live indication, always the lowest.
   const last = folded.items[folded.items.length - 1];
   const tail =
     last?.type === "fold" && last.running && last.latest ? last : undefined;
+  // The callback by reference: a new function each render of the parent
+  // would re-render every item.
+  const answer = useRef(ctx.onAnswerInComposer);
+  useLayoutEffect(() => {
+    answer.current = ctx.onAnswerInComposer;
+  });
+  const hasAnswer = ctx.onAnswerInComposer !== undefined;
+  const onAnswerInComposer = useMemo(
+    () => (hasAnswer ? () => answer.current?.() : undefined),
+    [hasAnswer],
+  );
+  const state = workState(working, folded.status);
 
   return (
-    <div
-      className="timeline"
-      ref={scroller}
-      onScroll={onScroll}
-      onClickCapture={onClickCapture}
-    >
+    <div className="timeline" ref={scroller} {...handlers}>
       <div className="tl" role="log" aria-label={t("label")} ref={content}>
         {folded.items.map((item) => (
           <Item
@@ -185,13 +313,26 @@ export function Timeline({
             item={item}
             sessionId={sessionId}
             provider={provider ?? folded.provider}
+            live={item === tail}
             thinking={item === tail ? folded.thinking : undefined}
-            ctx={ctx}
+            modes={ctx.modes}
+            modeCap={ctx.modeCap}
+            mode={ctx.mode}
+            onAnswerInComposer={onAnswerInComposer}
           />
         ))}
         {working && !tail && (
-          <WorkingIndicator tool={folded.openTool} thinking={folded.thinking} />
+          <WorkingIndicator
+            tool={folded.openTool}
+            thinking={folded.thinking}
+            startedAt={folded.turnStartedAt}
+          />
         )}
+      </div>
+      {/* The state of work for screen readers, once per change: the steps
+          stay in the log, read on demand. */}
+      <div className="sr" role="status" aria-live="polite">
+        {state && t(`workState.${state}`)}
       </div>
     </div>
   );

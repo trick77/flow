@@ -56,13 +56,20 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   `command_lifecycle`, `rate_limit_event` (a passing check; refusals and warnings are notices) and the user message
   that is only the interrupt marker (`[Request interrupted by user…]`) get no row; `system/thinking_tokens` becomes
   one "Thinking" indicator with its `estimated_tokens` while it is the running turn's latest activity. Seen as rows
-  in a real session they were noise, one per message. `system/task_started` and `system/task_notification` (the
-  sidecar sets `parentTool` to their `tool_use_id`) go onto that tool row: background or not, then `status` and
-  `summary`. Without such a row, or when the row sits in an earlier activity group (a background task that ends
-  later), they get one quiet task row with `description` and `status`; one with `skip_transcript` (housekeeping the
-  SDK asks hosts to keep out of the transcript) gets none. Mapped in the fold, not the sidecar: logs already hold
-  them as pass-through. Every other name, any `user` message with more content, a truncated `raw` and a task
-  message without `task_id` or with an unknown `status` keep the generic row.
+  in a real session they were noise, one per message. Claude's task messages are tracked by `task_id`:
+  `system/task_started` and `system/task_notification` (the sidecar sets `parentTool` to their `tool_use_id`) go
+  onto that tool row, else onto one quiet task row per task (`description`; background as `task_started` said),
+  which a start without a call opens in its turn and an end opens only when the task has no row at all. Later
+  messages update that row wherever it sits, an earlier group included. `system/task_updated` (no `tool_use_id`)
+  applies its `patch` (`status`: pending/running run, completed, failed, killed = stopped, paused; `is_backgrounded`;
+  `description`; `error` as the summary) and is never a row or a step itself. A new `run_id` (a resumed task)
+  runs again; a message whose `run_id` sorts before the shown run's is late and ignored (the SDK's order).
+  Flags: `skip_transcript` (housekeeping the SDK asks hosts to keep out of the transcript) hides the task, every
+  message of it, no row; `ambient` (not activity, the SDK asks hosts to keep it out of activity indicators) keeps
+  its row quiet: no spinner, no step count, not the line's current step, not running work. Mapped in the fold, not
+  the sidecar: logs already hold them as pass-through. Every other name, any `user` message with more content, a
+  truncated `raw`, a task message without `task_id`, with an unknown `status` or an unreadable `patch`, and a
+  `task_updated` for a task the log never started keep the generic row.
 - Every pass-through is counted in Flow's metering ledger (`internal/metering`, counter `passthrough`, class = name),
   so a new provider capability shows up in the numbers before anyone maps it.
 
@@ -111,7 +118,7 @@ member. The spec's "waiting" is `question`/`plan`; "needs approval" is `approval
 | Mock element | Expressed by |
 |---|---|
 | user message, "from parent session" | `message.user` (`origin`, `fromSession`) |
-| activity fold, "Worked for 2m 14s" | `turn.started`/`turn.ended` (`durationMs`) and the tool rows between; the agent's `assistant.text` (no `parentTool`) splits a turn's rows into groups, so a step never lands above the newest text; the latest group carries the clock |
+| activity fold, "Worked for 2m 14s" | `turn.started`/`turn.ended` (`durationMs`) and the tool rows between; the agent's `assistant.text` (no `parentTool`) splits a turn's rows into groups, so a step never lands above the newest text; a step with `parentTool` lands under its subagent's row, in that row's group; the latest group carries the clock |
 | tool rows, "6 results", "+18 −4", "2 of 20 failed", "Opened draft pull request" | `tool.started` (`kind`, `path`, `command`, `pattern`) + `tool.finished.result` |
 | assistant text, code blocks, tables | `assistant.text` (Markdown), live `assistant.text_delta` |
 | changed-files card | `files.changed` per repo at turn end |
