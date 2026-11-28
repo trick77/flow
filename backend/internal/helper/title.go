@@ -81,10 +81,15 @@ func NormalizeTitle(answer string) (string, bool) {
 			break
 		}
 	}
-	line = stripMarkers(line)
-	line = stripLabel(line)
-	line = strings.Join(strings.Fields(line), " ")
-	line = unwrap(line)
+	line = strings.Join(strings.Fields(stripMarkers(line)), " ")
+	// A label may stand inside a pair ("**Title: …**") or outside it ("Title: "…"").
+	for {
+		t := unwrap(stripLabel(line))
+		if t == line {
+			break
+		}
+		line = t
+	}
 	if len(line) > TitleMaxBytes {
 		cut := TitleMaxBytes
 		for cut > 0 && !utf8.RuneStart(line[cut]) {
