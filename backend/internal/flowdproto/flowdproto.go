@@ -238,6 +238,17 @@ type SessionSpec struct {
 	// it only to log a turn a sandbox stop cut off as lost, command only to take a held command (stop, reply, queue
 	// removal, settings): either way the host leaves queued messages queued.
 	ResumeReason event.ResumeReason `json:"resumeReason,omitempty"`
+	// Preferences are the owner's as the profile has them now. flowd keeps the ones of the session's first start
+	// (host.Spec.Preferences) and ignores later ones: a session keeps what it started with.
+	Preferences Preferences `json:"preferences,omitzero"`
+}
+
+// Preferences are the owner's agent preferences from the profile, the same for every agent type; each adapter turns
+// them into its agent's settings. The zero value is the default.
+type Preferences struct {
+	// Attribution: the agent adds its own attribution to commits and pull requests (Claude Code's Co-Authored-By
+	// trailer and PR line). Off by default.
+	Attribution bool `json:"attribution,omitempty"`
 }
 
 // SessionState is a session's host as flowd sees it.

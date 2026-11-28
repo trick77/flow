@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/layout"
 )
@@ -80,5 +81,20 @@ func TestNewAdapter_selection(t *testing.T) {
 	a, _ = mk(func(s *Spec) { s.Cwd = wt })
 	if cfg := a.(*claude.Adapter).Config(); cfg.Dir != wt || cfg.Session.Cwd != wt {
 		t.Errorf("cwd %q: dir %q, session cwd %q", wt, cfg.Dir, cfg.Session.Cwd)
+	}
+	// The kept preferences reach the agent, never Flow's current ones in the spec's session part.
+	if a.(*claude.Adapter).Config().Session.Attribution {
+		t.Error("attribution on without kept preferences")
+	}
+	a, _ = mk(func(s *Spec) {
+		s.Session.Preferences = flowdproto.Preferences{Attribution: true}
+		s.Preferences = &flowdproto.Preferences{}
+	})
+	if a.(*claude.Adapter).Config().Session.Attribution {
+		t.Error("Flow's current preferences won over the kept ones")
+	}
+	a, _ = mk(func(s *Spec) { s.Preferences = &flowdproto.Preferences{Attribution: true} })
+	if !a.(*claude.Adapter).Config().Session.Attribution {
+		t.Error("kept attribution did not reach the session")
 	}
 }

@@ -15,6 +15,7 @@ const profile: Profile = {
   timeZone: "Europe/Zurich",
   sidebarGrouping: "status",
   configSync: { state: "never" },
+  claudeAttribution: false,
 };
 
 const token: ApiKey = {
@@ -73,6 +74,7 @@ async function renderPage() {
 }
 
 const row = (name: string) => screen.getByRole("group", { name });
+const form = (name: string) => within(screen.getByRole("form", { name }));
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -98,7 +100,9 @@ describe("SettingsPage", () => {
       within(key).getByRole("button", { name: en.add }),
     ).toBeInTheDocument();
     expect(screen.queryByText(en.identityHalf)).toBeNull();
-    expect(screen.getByRole("button", { name: en.save })).toBeDisabled();
+    expect(
+      form(en.profile).getByRole("button", { name: en.save }),
+    ).toBeDisabled();
   });
 
   it("says when the page cannot load", async () => {
@@ -138,7 +142,9 @@ describe("SettingsPage", () => {
     });
     const save = () =>
       act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: en.save }));
+        fireEvent.click(
+          form(en.profile).getByRole("button", { name: en.save }),
+        );
       });
     await save();
     expect(calls[calls.length - 1]).toEqual({
@@ -161,7 +167,9 @@ describe("SettingsPage", () => {
     await save();
     expect(screen.getByText(en.saved)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("button", { name: en.save })).toBeDisabled();
+    expect(
+      form(en.profile).getByRole("button", { name: en.save }),
+    ).toBeDisabled();
     // Half an identity: sessions get none, and the page says so.
     fireEvent.change(screen.getByLabelText(en.gitEmail), {
       target: { value: "" },
@@ -169,6 +177,33 @@ describe("SettingsPage", () => {
     expect(screen.queryByText(en.saved)).toBeNull();
     await save();
     expect(screen.getByText(en.identityHalf)).toBeInTheDocument();
+  });
+
+  it("keeps Claude's attribution off until it is turned on, and saves only the switch", async () => {
+    const calls = serve(
+      profile,
+      [],
+      [json(200, { ...profile, claudeAttribution: true })],
+    );
+    await renderPage();
+    const agent = form(en.agent);
+    const box = agent.getByRole("checkbox", {
+      name: new RegExp(en.attribution),
+    });
+    expect(box).not.toBeChecked();
+    expect(agent.getByRole("button", { name: en.save })).toBeDisabled();
+    fireEvent.click(box);
+    await act(async () => {
+      fireEvent.click(agent.getByRole("button", { name: en.save }));
+    });
+    expect(calls[calls.length - 1]).toEqual({
+      method: "PATCH",
+      url: "/api/profile",
+      body: { claudeAttribution: true },
+    });
+    expect(box).toBeChecked();
+    expect(agent.getByText(en.saved)).toBeInTheDocument();
+    expect(agent.getByRole("button", { name: en.save })).toBeDisabled();
   });
 
   it("stores a token from a blank password field and clears it after", async () => {

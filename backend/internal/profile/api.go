@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/projects"
 )
@@ -50,6 +51,8 @@ type update struct {
 	TimeZone        *string `json:"timeZone"`
 	SidebarGrouping *string `json:"sidebarGrouping"`
 	ConfigRepo      *string `json:"configRepo"`
+	// ClaudeAttribution is a pointer for the same reason: absent keeps it, false turns it off.
+	ClaudeAttribution *bool `json:"claudeAttribution"`
 }
 
 func invalid(field string) error {
@@ -120,6 +123,7 @@ func (u update) patch() (Patch, error) {
 		}
 		p.ConfigRepo = &repo
 	}
+	p.ClaudeAttribution = u.ClaudeAttribution
 	return p, nil
 }
 
@@ -129,7 +133,12 @@ func View(p Profile) apitypes.Profile {
 		FormatLocale: p.FormatLocale, TimeZone: p.TimeZone, SidebarGrouping: apitypes.SidebarGrouping(p.SidebarGrouping),
 		ConfigRepo: p.ConfigRepo, ConfigSync: apitypes.ConfigSync{State: apitypes.ConfigSyncState(p.ConfigSyncState),
 			SyncedAt: p.ConfigSyncedAt, Commit: p.ConfigCommit, Files: p.ConfigFiles,
-			ErrorCode: apitypes.ErrorCode(p.ConfigErrorCode)}}
+			ErrorCode: apitypes.ErrorCode(p.ConfigErrorCode)}, ClaudeAttribution: p.ClaudeAttribution}
+}
+
+// Agent is what of the profile reaches a session's agent (flowdproto.SessionSpec.Preferences).
+func Agent(p Profile) flowdproto.Preferences {
+	return flowdproto.Preferences{Attribution: p.ClaudeAttribution}
 }
 
 // GetProfile implements httpapi.Profile.

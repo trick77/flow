@@ -825,6 +825,41 @@ describe("stdio loop against a stand-in SDK", () => {
     });
   });
 
+  it("passes the session's settings layer inline in place of the shared file", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    const layer = {
+      sandbox: { enabled: false },
+      attribution: { commit: "", pr: "" },
+    };
+    h.start({ settings: layer });
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    await h.close();
+    expect(sdk.calls[0].options.settings).toEqual(layer);
+  });
+
+  it("refuses a start whose settings are not an object", () => {
+    const data = {
+      sessionId: SID,
+      resume: false,
+      cwd: CWD,
+      mode: "ask",
+      claudeExecutable: "/usr/local/bin/claude",
+      settingsPath: "/etc/flow/claude-settings.json",
+    };
+    expect(typeof parseStartSpec({ ...data, settings: {} })).toBe("object");
+    for (const bad of [null, "x", [1]]) {
+      expect(parseStartSpec({ ...data, settings: bad })).toBe("settings");
+    }
+  });
+
   it("refuses a start whose appendSystemPrompt is not a string", () => {
     const data = {
       sessionId: SID,

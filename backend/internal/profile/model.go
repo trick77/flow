@@ -18,5 +18,7 @@ type Profile struct {
 	ConfigCommit    string
 	ConfigFiles     int
 	ConfigErrorCode string
-	UpdatedAt       time.Time
+	// ClaudeAttribution: Claude Code adds its attribution to commits and pull requests (off by default).
+	ClaudeAttribution bool
+	UpdatedAt         time.Time
 }

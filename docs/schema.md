@@ -375,12 +375,14 @@ Go types:
 | `config_files` | INTEGER | no | `0` |  |
 | `config_error_code` | TEXT | no | `''` |  |
 | `updated_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+| `claude_attribution` | INTEGER | no | `0` |  |
 
 Checks:
 
 - `CHECK (id = 1)`
 - `CHECK (sidebar_grouping IN ('status', 'project'))`
 - `CHECK (config_sync_state IN ('never', 'syncing', 'synced', 'failed'))`
+- `CHECK (claude_attribution IN (0, 1))`
 
 ## project_repos
 
@@ -761,6 +763,7 @@ erDiagram
         INTEGER config_files
         TEXT config_error_code
         TEXT updated_at
+        INTEGER claude_attribution
     }
     project_repos {
         TEXT id PK

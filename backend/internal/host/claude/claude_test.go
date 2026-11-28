@@ -306,7 +306,9 @@ func TestStartLine_firstStartAndResume(t *testing.T) {
 	dir := filepath.Dir(r.logPath)
 	want := claude.StartSpec{SessionID: sid, Resume: false, Cwd: dir, Mode: event.PermissionModeAsk,
 		ModeCap: event.PermissionModeAuto, Model: "claude-opus-5-5", Effort: event.EffortDefault,
-		ClaudeExecutable: layout.ClaudeCLI, SettingsPath: layout.Settings, Version: "1.2.3", MCPServers: map[string]claude.MCPServer{"flow": {Type: "stdio",
+		ClaudeExecutable: layout.ClaudeCLI, SettingsPath: layout.Settings,
+		Settings: json.RawMessage(`{"attribution":{"commit":"","pr":""},"sandbox":{"enabled":false}}`), Version: "1.2.3",
+		MCPServers: map[string]claude.MCPServer{"flow": {Type: "stdio",
 			Command: "/opt/flow/releases/1.2.3/flowd", Args: []string{"mcp"},
 			Env: map[string]string{claude.MCPTokenVar: "mcp-token"}}}}
 	if raw(t, starts[0]) != raw(t, want) {
@@ -853,6 +855,27 @@ func TestStartSpec_worktreeLayout(t *testing.T) {
 		if !slices.Equal(s.AdditionalDirectories, tc.outside) || s.AppendSystemPrompt != tc.note {
 			t.Errorf("%s: additional %q, note\n%s\nwant %q\n%s", tc.name, s.AdditionalDirectories,
 				s.AppendSystemPrompt, tc.outside, tc.note)
+		}
+	}
+}
+
+// The session's settings layer is the shared base plus empty attribution texts, unless the owner kept Claude's
+// attribution: then the key is absent and Claude Code's default applies. Same bytes at every start.
+func TestSettingsLayer_attribution(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		s    claude.Session
+		want string
+	}{
+		{"default: off", claude.Session{}, `{"attribution":{"commit":"","pr":""},"sandbox":{"enabled":false}}`},
+		{"kept by the owner", claude.Session{Attribution: true}, `{"sandbox":{"enabled":false}}`},
+	} {
+		got := claude.SettingsLayer(tc.s)
+		if string(got) != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
+		if again := claude.NewStartSpec(tc.s, claude.State{}).Settings; string(again) != string(got) {
+			t.Errorf("%s: start spec carries %s", tc.name, again)
 		}
 	}
 }

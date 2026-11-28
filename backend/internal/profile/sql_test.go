@@ -29,3 +29,22 @@ func TestSQL_Get(t *testing.T) {
 		t.Errorf("updated row %+v, %v", p, err)
 	}
 }
+
+// Claude's attribution is off until the owner turns it on, and a patch without the field leaves it as it is.
+func TestSQL_ClaudeAttribution(t *testing.T) {
+	s := openSQL(t)
+	ctx := t.Context()
+	if p, err := s.Get(ctx); err != nil || p.ClaudeAttribution || Agent(p).Attribution {
+		t.Fatalf("seeded row %+v, %v: attribution on", p, err)
+	}
+	on, off := true, false
+	if p, err := s.Update(ctx, Patch{ClaudeAttribution: &on}); err != nil || !p.ClaudeAttribution || !Agent(p).Attribution {
+		t.Fatalf("turned on: %+v, %v", p, err)
+	}
+	if p, err := s.Update(ctx, Patch{GitName: ptr("Jan")}); err != nil || !p.ClaudeAttribution {
+		t.Errorf("another field turned it off: %+v, %v", p, err)
+	}
+	if p, err := s.Update(ctx, Patch{ClaudeAttribution: &off}); err != nil || p.ClaudeAttribution {
+		t.Errorf("turned off: %+v, %v", p, err)
+	}
+}

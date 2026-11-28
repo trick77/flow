@@ -65,7 +65,8 @@ sandbox (Incus system container, one per project)
   [--record <log dir>/sdk.jsonl]` (`layout.NodeBin`, the bundle beside the host's resolved flowd binary, recording
   when `SessionSpec.record`), cwd = the agent's working directory (below), own process group. First stdin line `sidecar.start`
   (`StartSpec`): `sessionId`, `resume`, `cwd`, current `model`/`effort`/`mode`/`modeCap`, `claudeAuth`, `claudeExecutable` =
-  `layout.ClaudeCLI`, `settingsPath` = `layout.Settings`, `mcpServers.flow` = `{stdio, <flowd> mcp,
+  `layout.ClaudeCLI`, `settingsPath` = `layout.Settings`, `settings` = the session's settings layer (below),
+  `mcpServers.flow` = `{stdio, <flowd> mcp,
   env BACKEND_MCP_TOKEN}` once `flowd mcp` exists (none until then), `version` (the sidecar sets
   `CLAUDE_CODE_ENTRYPOINT=flow` and `CLAUDE_AGENT_SDK_CLIENT_APP=flow/<version>` from it), `priorCostUsd` on a
   resume. All of it is read from the log at each sidecar start, never from the sidecar. `resume`: the first
@@ -94,6 +95,24 @@ sandbox (Incus system container, one per project)
   different append on a later start (sdk.d.ts, `systemPrompt`). **Provisional:** that a resumed session already
   recorded honours the new append is not verified. Single-repo sessions now read project settings and `.mcp.json`
   from the worktree.
+- **Owner preferences** (profile: `claudeAttribution`). Flow sends the current ones with every `SessionSpec`
+  (`preferences`, read synchronously from the profile, so a session made right after a change gets it); flowd keeps
+  the ones of the session's first start in `host.Spec.preferences`, as it keeps `cwd`, and ignores later ones. Rule:
+  **a session keeps the preferences it started with**, through sidecar restarts, host restarts and resumes; a change
+  reaches new sessions only (the Settings page says so). Why: they shape the system prompt and settings layer, and the
+  SDK records the first request's prompt by default; whether a resumed, recorded session honours a different append is
+  the unverified point above, and a prompt changed under a running conversation discards its cache and earlier
+  reasoning. A spec without them over an existing log (a session from before) gets the zero value, not the current
+  ones: its prompt stays what it was. Zero = defaults: no attribution.
+- **Attribution.** Off unless the owner turns it on: the session's settings layer sets
+  `attribution: {"commit": "", "pr": ""}` (Claude Code's attribution texts, which it puts into its commit and PR
+  instructions and its own commit path; empty = none). The object form with both keys, not `false`: in the pinned
+  2.1.332 (read from the bundled binary, same version as `deploy/image/versions.sh`) a text left unset falls back to
+  its default `Co-Authored-By: … <noreply@anthropic.com>`; whether `attribution: false` is normalised to empty texts
+  before that path was not traced, and the type definitions say older versions reject a boolean, so the object form. The deprecated `includeCoAuthoredBy` is not set (the object
+  wins over it). On: the key is absent and Claude Code's default, or the owner's synced user settings, apply. The flag
+  layer outranks user and project settings, so neither a synced config nor a repository turns it back on. Whether the
+  model writes a trailer on its own when not told to is not verified.
 - **Sidecar environment.** Built from an allow-list of the host unit's own environment (PATH, HOME, user, shell,
   locale, TZ, TMPDIR, TERM, git identity, and the image's unit defaults GOMODCACHE, GOPATH, GOCACHE,
   npm_config_cache, PLAYWRIGHT_BROWSERS_PATH, DISABLE_AUTOUPDATER, OPENCODE_DISABLE_AUTOUPDATE; layout values fill in
@@ -128,7 +147,9 @@ sandbox (Incus system container, one per project)
   (documented as streaming-input only); `sessionId` = Flow's session UUID on first start, `resume` = the same id
   afterwards, never both (the SDK refuses the pair without `forkSession`); `pathToClaudeCodeExecutable` = the
   image's CLI; `includePartialMessages: true`; `settingSources: ["user","project","local"]` plus
-  `settings: /etc/flow/claude-settings.json` (the flag-settings layer, above user/project/local, below managed).
+  `settings` = the session's Flow settings layer inline (the flag-settings layer, above user/project/local, below
+  managed; the CLI's `--settings (inline JSON)`): `/etc/flow/claude-settings.json`'s content plus the keys of the
+  session's kept preferences (`claude.SettingsLayer`). The path is passed only by a start line without `settings`.
   `env` replaces the CLI's environment instead of adding to it, so the sidecar passes its own environment plus
   Flow's variables. Never `--bare`.
 - **SDK reporting.** `result.total_cost_usd` and `modelUsage` are cumulative over the SDK process; the sidecar
@@ -285,8 +306,9 @@ sandbox (Incus system container, one per project)
 - **Spec tension, reported:** the shared home volume makes Claude transcripts and logins of every project readable
   from every sandbox. The spec wants one volume; projects are therefore not isolated from each other's agent
   history. Mitigation option for the owner: per-project subdirectory for `claude/projects` via a symlink.
-- Flow settings layer `/etc/flow/claude-settings.json`: `{"sandbox": {"enabled": false}}` and nothing that
-  changes per session (stable tool lists keep the prompt cache). flowd writes it at its start, root 0644, and keeps
+- Flow settings layer `/etc/flow/claude-settings.json`: `{"sandbox": {"enabled": false}}` (`claude.BaseSettings`)
+  and nothing that changes per session (stable tool lists keep the prompt cache). A session's start sends it inline
+  with the keys of its kept preferences added (attribution; fixed for the session, so still stable per session). flowd writes it at its start, root 0644, and keeps
   `/etc/flow` 0755 (a minimal image ships it 0700), while it makes `flowd.json` root 0600 whatever it arrived with. Passed as the SDK's `settings` option, which
   outranks user and project files but not managed settings
   ([settings](https://code.claude.com/docs/en/settings)). The env adds `DISABLE_AUTOUPDATER=1` and
@@ -669,7 +691,9 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   refuses control characters and oversize values: git name and email end up in a unit's `EnvironmentFile`. A changed
   identity pushes the credential set to warm sandboxes at once; session hosts started afterwards carry it (measured:
   `GIT_AUTHOR_*`/`GIT_COMMITTER_*` in the new host's environment file and process), running hosts keep theirs. Only
-  both name and email reach sessions; the Settings page says so when one is empty.
+  both name and email reach sessions; the Settings page says so when one is empty. The agent preferences
+  (`claudeAttribution`) push nothing: each spec carries them, and a session keeps those of its first start ("Owner
+  preferences").
 
 ## Failures
 

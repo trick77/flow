@@ -55,12 +55,14 @@ func newAdapter(spec Spec, pace Pace, paths Paths, logPath, version string, envi
 		log.Warn("no credential for the session's Claude mode; Claude Code will report itself signed out",
 			"claudeAuth", s.ClaudeAuth, "variable", claude.CredentialVar(s.ClaudeAuth))
 	}
+	prefs := spec.AgentPreferences()
 	cfg := claude.Config{
 		Argv: []string{paths.Node, filepath.Join(paths.Sidecar, "dist", "main.js")},
 		Dir:  spec.AgentDir(),
 		Env:  env,
 		Session: claude.Session{ID: s.ID, Cwd: spec.AgentDir(), ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: paths.Claude,
-			SettingsPath: paths.Settings, Version: version, MCPCommand: mcpCommand, MCPToken: lookup(environ, claude.MCPTokenVar)},
+			SettingsPath: paths.Settings, Version: version, MCPCommand: mcpCommand, MCPToken: lookup(environ, claude.MCPTokenVar),
+			Attribution: prefs.Attribution},
 		State: func() claude.State {
 			a := state()
 			return claude.State{Resume: a.Resume, PriorCostUSD: a.PriorCostUSD, Model: a.Model, Effort: a.Effort, Mode: a.Mode,

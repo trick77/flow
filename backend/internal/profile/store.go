@@ -7,6 +7,7 @@ import "context"
 // Patch changes the fields that are set.
 type Patch struct {
 	GitName, GitEmail, Language, FormatLocale, TimeZone, SidebarGrouping, ConfigRepo *string
+	ClaudeAttribution                                                                *bool
 }
 
 // ConfigSync is the result of a config repository sync.

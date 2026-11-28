@@ -616,6 +616,57 @@ textarea.input {
   color: var(--color-muted);
   font-size: 0.75rem;
 }
+/* A checkbox with its text: the box of the question options, the text
+   beside it. */
+.field label.check {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--color-ink-warm);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.check input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  pointer-events: none;
+}
+.check .box {
+  margin-top: 1px;
+}
+.check .box svg.i {
+  opacity: 0;
+}
+.check input:checked + .box {
+  border-color: var(--color-accent-strong);
+  background: var(--color-accent-strong);
+  color: var(--color-bg);
+}
+.check input:checked + .box svg.i {
+  opacity: 1;
+}
+.check input:focus-visible + .box {
+  outline: 2px solid var(--color-accent-strong);
+  outline-offset: 2px;
+}
+.check .grow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.check .t {
+  color: var(--color-ink-bright);
+}
+.check .d {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
 .form-status.ok {
   color: var(--color-success);
 }

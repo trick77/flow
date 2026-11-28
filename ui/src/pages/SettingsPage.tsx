@@ -132,6 +132,13 @@ export function SettingsPage({
             </div>
             <ProfileForm initial={loaded.profile} />
           </section>
+          <section className="set-sec" aria-labelledby="set-agent">
+            <div>
+              <h2 id="set-agent">{t("agent")}</h2>
+              <p className="sec-hint">{t("agentHint")}</p>
+            </div>
+            <AgentForm initial={loaded.profile} />
+          </section>
           <section className="set-sec" aria-labelledby="set-connections">
             <div>
               <h2 id="set-connections">{t("connections")}</h2>
@@ -263,6 +270,76 @@ function ProfileForm({ initial }: { initial: Profile }) {
         {half && !dirty && (
           <span className="form-status" role="status">
             {t("identityHalf")}
+          </span>
+        )}
+      </div>
+    </form>
+  );
+}
+
+// AgentForm edits how the agents of new sessions work with the owner: whether
+// Claude adds its attribution to commits and pull requests (off unless turned
+// on here).
+function AgentForm({ initial }: { initial: Profile }) {
+  const { t } = useTranslation("settings");
+  const [saved, setSaved] = useState(initial);
+  const [attribution, setAttribution] = useState(initial.claudeAttribution);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const [failure, setFailure] = useState<ErrorCode>();
+
+  const dirty = attribution !== saved.claudeAttribution;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setDone(false);
+    setFailure(undefined);
+    updateProfile({ claudeAttribution: attribution }).then(
+      (p) => {
+        setSaved(p);
+        setAttribution(p.claudeAttribution);
+        setBusy(false);
+        setDone(true);
+      },
+      (err: unknown) => {
+        setFailure(errorCode(err));
+        setBusy(false);
+      },
+    );
+  };
+  return (
+    <form onSubmit={submit} aria-label={t("agent")}>
+      <div className="field">
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={attribution}
+            onChange={(e) => {
+              setAttribution(e.target.checked);
+              setDone(false);
+            }}
+          />
+          <span className="box" aria-hidden="true">
+            <Icon name="check" />
+          </span>
+          <span className="grow">
+            <span className="t">{t("attribution")}</span>
+            <span className="d">{t("attributionHint")}</span>
+          </span>
+        </label>
+      </div>
+      {failure && (
+        <p className="page-error" role="alert">
+          {t(failure, { ns: "errors" })}
+        </p>
+      )}
+      <div className="row-inline">
+        <button type="submit" className="btn" disabled={busy || !dirty}>
+          {busy ? t("saving") : t("save")}
+        </button>
+        {done && !dirty && (
+          <span className="form-status ok" role="status">
+            {t("saved")}
           </span>
         )}
       </div>

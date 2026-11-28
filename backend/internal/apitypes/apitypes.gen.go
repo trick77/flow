@@ -125,6 +125,8 @@ type Profile struct {
 	// owner/name of the agent config repository.
 	ConfigRepo string     `json:"configRepo,omitempty"`
 	ConfigSync ConfigSync `json:"configSync"`
+	// Claude Code adds its attribution to commits and pull requests; off by default. New sessions get it.
+	ClaudeAttribution bool `json:"claudeAttribution"`
 }
 
 // ProfileUpdate is part of the contract.
@@ -136,7 +138,8 @@ type ProfileUpdate struct {
 	TimeZone        string          `json:"timeZone,omitempty"`
 	SidebarGrouping SidebarGrouping `json:"sidebarGrouping,omitempty"`
 	// Empty string clears it.
-	ConfigRepo string `json:"configRepo,omitempty"`
+	ConfigRepo        string `json:"configRepo,omitempty"`
+	ClaudeAttribution bool   `json:"claudeAttribution,omitempty"`
 }
 
 // GitHubState: disconnected: no connection (in a poll answer: the owner denied the code on GitHub; with noCode:

@@ -56,6 +56,8 @@ export interface Profile {
   /** owner/name of the agent config repository. */
   configRepo?: string;
   configSync: ConfigSync;
+  /** Claude Code adds its attribution to commits and pull requests; off by default. New sessions get it. */
+  claudeAttribution: boolean;
 }
 
 export interface ProfileUpdate {
@@ -67,6 +69,7 @@ export interface ProfileUpdate {
   sidebarGrouping?: SidebarGrouping;
   /** Empty string clears it. */
   configRepo?: string;
+  claudeAttribution?: boolean;
 }
 
 /**

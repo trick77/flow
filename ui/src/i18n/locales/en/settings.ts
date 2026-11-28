@@ -19,6 +19,13 @@ export const settings = {
   invalidGitName:
     "Use at most 200 characters, without line breaks or control characters.",
   invalidGitEmail: "Enter an address like name@example.com.",
+  // Agent.
+  agent: "Agent",
+  agentHint:
+    "How agents work with you, in every project. New sessions get it; running ones keep what they started with.",
+  attribution: "Add Claude attribution to commits and pull requests",
+  attributionHint:
+    "Off: commits and pull requests carry no Co-Authored-By trailer or Claude line.",
   // Connections.
   connections: "Connections",
   connectionsHint:

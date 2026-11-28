@@ -5,6 +5,7 @@ import type {
   CanUseTool,
   McpStdioServerConfig,
   Options,
+  Settings,
 } from "@anthropic-ai/claude-agent-sdk";
 
 import {
@@ -40,8 +41,12 @@ export interface StartSpec {
   claudeAuth?: ClaudeAuth;
   // claudeExecutable is the image's Claude Code CLI.
   claudeExecutable: string;
-  // settingsPath is the Flow settings layer, /etc/flow/claude-settings.json.
+  // settingsPath is the shared Flow settings layer,
+  // /etc/flow/claude-settings.json.
   settingsPath: string;
+  // settings is this session's Flow settings layer (the shared one plus its
+  // preferences: attribution, language), passed in place of settingsPath.
+  settings?: Settings;
   // mcpServers: the flow server (flowd mcp), as the host configures it.
   mcpServers?: Record<string, McpStdioServerConfig>;
   // env is added over the sidecar's own environment for Claude Code.
@@ -91,6 +96,14 @@ export function parseStartSpec(v: unknown): StartSpec | string {
     !CLAUDE_AUTH_VALUES.includes(s.claudeAuth as ClaudeAuth)
   ) {
     return "claudeAuth";
+  }
+  if (
+    s.settings !== undefined &&
+    (s.settings === null ||
+      typeof s.settings !== "object" ||
+      Array.isArray(s.settings))
+  ) {
+    return "settings";
   }
   if (s.env !== undefined && !isStringRecord(s.env)) return "env";
   if (s.mcpServers !== undefined) {
@@ -152,7 +165,10 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
     // across turns.
     includePartialMessages: true,
     settingSources: ["user", "project", "local"],
-    settings: spec.settingsPath,
+    // The flag-settings layer: above user, project and local, below
+    // managed. The session's own when the host sends one (it always does:
+    // attribution is off unless the owner turned it on).
+    settings: spec.settings ?? spec.settingsPath,
     // Claude Code's own system prompt: the SDK's default is a minimal one.
     systemPrompt: { type: "preset", preset: "claude_code" },
     permissionMode: toSDKMode(st.mode),
