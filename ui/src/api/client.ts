@@ -18,6 +18,7 @@ import {
   type Project,
   type ProjectCreate,
   type ProjectList,
+  type ProjectUpdate,
   type QuestionAnswer,
   type ReplyDecision,
   type Sandbox,
@@ -344,6 +345,13 @@ export function listGitHubRepos(
 
 export function createProject(project: ProjectCreate): Promise<Project> {
   return request<Project>("POST", "/api/projects", project);
+}
+
+export function updateProject(
+  projectId: string,
+  update: ProjectUpdate,
+): Promise<Project> {
+  return request<Project>("PATCH", `/api/projects/${seg(projectId)}`, update);
 }
 
 export function deleteProject(projectId: string): Promise<void> {

@@ -226,6 +226,16 @@ describe("applyAnswer", () => {
     ).toBe(lists);
   });
 
+  it("takes a known project's new name, not its sandbox", () => {
+    const lists = { sessions: [], projects: [p("failed")] };
+    const renamed = applyAnswer(lists, {
+      kind: "project.updated",
+      projectId: "p1",
+      project: { ...p("setup"), name: "tools" },
+    });
+    expect(renamed.projects).toEqual([{ ...p("failed"), name: "tools" }]);
+  });
+
   it("adds a created project and applies removals", () => {
     const empty = {
       sessions: [s("a", "idle", "2026-11-26T10:00:00Z")],

@@ -122,8 +122,8 @@ describe("ProjectsPage", () => {
       expect(
         within(card)
           .getAllByRole("button")
-          .map((b) => b.textContent),
-      ).toEqual([en.start, en.rebuild, en.delete]);
+          .map((b) => b.textContent || b.getAttribute("aria-label")),
+      ).toEqual(["Rename apps", en.start, en.rebuild, en.delete]);
       view.unmount();
     }
   });
@@ -140,7 +140,12 @@ describe("ProjectsPage", () => {
       const card = screen.getByRole("article", { name: "apps" });
       expect(within(card).getByRole("status")).toHaveTextContent(text);
       expect(within(card).getByRole("status")).toHaveClass("busy");
-      expect(within(card).queryAllByRole("button")).toEqual([]);
+      // A rename does not touch the sandbox: offered unless the project goes.
+      expect(
+        within(card)
+          .queryAllByRole("button")
+          .map((b) => b.getAttribute("aria-label")),
+      ).toEqual(state === "deleting" ? [] : ["Rename apps"]);
       expect(within(card).getByText(en.busyNote)).toBeInTheDocument();
       view.unmount();
     }
@@ -342,5 +347,83 @@ describe("ProjectsPage", () => {
       { kind: "project.updated", project: created, projectId: "p9" },
     ]);
     expect(screen.queryByRole("form")).toBeNull();
+  });
+
+  it("renames a project and hands the answer on", async () => {
+    const renamed = project({ name: "tools" });
+    const calls = serve([json(200, renamed)]);
+    const { events } = renderPage([project()]);
+    fireEvent.click(screen.getByRole("button", { name: "Rename apps" }));
+    const input = screen.getByRole("textbox", { name: "New name of apps" });
+    fireEvent.change(input, { target: { value: "  tools " } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: en.save }));
+    });
+    expect(calls).toEqual([
+      { method: "PATCH", url: "/api/projects/p1", body: { name: "tools" } },
+    ]);
+    expect(events).toEqual([
+      { kind: "project.updated", project: renamed, projectId: "p1" },
+    ]);
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("leaves the name on Escape, Cancel or no change", () => {
+    const calls = serve([]);
+    renderPage([project()]);
+    const rename = () =>
+      fireEvent.click(screen.getByRole("button", { name: "Rename apps" }));
+    rename();
+    const input = screen.getByRole("textbox", { name: "New name of apps" });
+    fireEvent.change(input, { target: { value: "other" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    rename();
+    fireEvent.click(screen.getByRole("button", { name: en.cancel }));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    rename();
+    fireEvent.submit(screen.getByRole("textbox"));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it("says why a rename is refused", async () => {
+    serve([
+      json(409, { code: "conflict", field: "name" }),
+      json(500, { code: "internal" }),
+    ]);
+    renderPage([project()]);
+    fireEvent.click(screen.getByRole("button", { name: "Rename apps" }));
+    const input = screen.getByRole("textbox", { name: "New name of apps" });
+    fireEvent.change(input, { target: { value: "taken" } });
+    await act(async () => {
+      fireEvent.submit(input);
+    });
+    expect(screen.getByRole("alert").textContent).toBe(en.nameTaken);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    await act(async () => {
+      fireEvent.submit(input);
+    });
+    expect(screen.getByRole("alert").textContent).toBe(errors.internal);
+    fireEvent.change(input, { target: { value: "   " } });
+    fireEvent.submit(input);
+    expect(screen.getByRole("alert").textContent).toBe(en.invalidName);
+  });
+
+  it("offers no rename while the project is being deleted", () => {
+    const { view } = renderPage([project()]);
+    fireEvent.click(screen.getByRole("button", { name: "Rename apps" }));
+    expect(screen.getByRole("textbox")).toBeInTheDocument();
+    view.rerender(
+      <ProjectsPage
+        projects={[project({}, { state: "deleting", busy: true })]}
+        loaded
+        error={null}
+        onEvent={() => {}}
+        nav={<span>nav</span>}
+      />,
+    );
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Rename apps" })).toBeNull();
   });
 });

@@ -72,13 +72,25 @@ export function applyAppEvent(lists: Lists, e: AppEvent): Lists {
 // An answer is no event: one that comes back after the stream has shown a
 // newer state must not set it back. So a project or session already known is
 // left as the stream keeps it (a creation's answer only adds it), and removals
-// are applied as they are (they cannot be stale).
+// are applied as they are (they cannot be stale). A known project takes the
+// answer's name alone: a rename's answer shows at once, its sandbox does not.
 export function applyAnswer(lists: Lists, e: AppEvent): Lists {
   switch (e.kind) {
-    case "project.updated":
-      return lists.projects.some((p) => p.id === e.projectId)
+    case "project.updated": {
+      const name = e.project?.name;
+      if (!lists.projects.some((p) => p.id === e.projectId)) {
+        return applyAppEvent(lists, e);
+      }
+      return name === undefined ||
+        lists.projects.every((p) => p.id !== e.projectId || p.name === name)
         ? lists
-        : applyAppEvent(lists, e);
+        : {
+            ...lists,
+            projects: lists.projects.map((p) =>
+              p.id === e.projectId ? { ...p, name } : p,
+            ),
+          };
+    }
     case "session.updated":
       return !e.session || lists.sessions.some((s) => s.id === e.session?.id)
         ? lists

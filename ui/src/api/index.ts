@@ -38,6 +38,7 @@ export {
   sendQueuedNow,
   startGitHubDeviceFlow,
   updateProfile,
+  updateProject,
   updateSession,
   type SandboxAction,
 } from "./client";

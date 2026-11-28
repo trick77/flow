@@ -211,6 +211,10 @@
 .pcard dd.mono {
   font-size: 0.6875rem;
 }
+/* A card's rename, under its header. */
+.pcard-rename {
+  margin-top: 12px;
+}
 .pcard-err {
   margin: 10px 0 0;
   color: var(--color-danger);
