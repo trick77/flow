@@ -35,6 +35,16 @@ const token: ApiKey = {
   createdAt: "2026-11-26T13:05:00Z",
 };
 
+// The DeepSeek key OpenCode runs on.
+const deepseek: ApiKey = {
+  id: "k4",
+  kind: "opencode_provider",
+  provider: "deepseek",
+  label: "",
+  envName: "DEEPSEEK_API_KEY",
+  createdAt: "2026-11-28T08:00:00Z",
+};
+
 interface Call {
   method: string;
   url: string;
@@ -480,6 +490,116 @@ describe("SettingsPage", () => {
     expect(within(r).getByText(en.notStored)).toBeInTheDocument();
   });
 
+  it("stores the DeepSeek key for OpenCode", async () => {
+    const stored: ApiKey = { ...deepseek, id: "k5" };
+    const calls = serve(profile, [], [json(201, stored)]);
+    await renderPage();
+    const ds = row(en.deepseekKey);
+    expect(within(ds).getByText(en.notStored)).toBeInTheDocument();
+    expect(within(ds).getByText(en.deepseekKeyHint)).toBeInTheDocument();
+    fireEvent.click(within(ds).getByRole("button", { name: en.add }));
+    const field = within(ds).getByLabelText(en.deepseekKey);
+    expect(field).toHaveAttribute("id", "secret-opencode_provider-deepseek");
+    expect(field).toHaveAttribute("placeholder", en.deepseekKeyPlaceholder);
+    fireEvent.change(field, { target: { value: "sk-deepseek-FAKE" } });
+    await act(async () => {
+      fireEvent.click(within(ds).getByRole("button", { name: en.storeAction }));
+    });
+    expect(calls[calls.length - 1]).toEqual({
+      method: "POST",
+      url: "/api/connections/api-keys",
+      body: {
+        kind: "opencode_provider",
+        provider: "deepseek",
+        value: "sk-deepseek-FAKE",
+      },
+    });
+    expect(within(ds).getByText(en.stored)).toBeInTheDocument();
+    expect(
+      within(ds).getByText("Stored 28.11.2026, 09:00"),
+    ).toBeInTheDocument();
+    expect(within(ds).queryByLabelText(en.deepseekKey)).toBeNull();
+    expect(document.body.textContent).not.toContain("FAKE");
+  });
+
+  it("keeps a stored Claude token and a stored DeepSeek key apart", async () => {
+    const dsAgain: ApiKey = { ...deepseek, id: "k6" };
+    const tokenAgain: ApiKey = { ...token, id: "k7" };
+    const calls = serve(
+      profile,
+      [token, deepseek],
+      [json(201, dsAgain), json(201, tokenAgain), json(204), json(204)],
+    );
+    await renderPage();
+    const claude = row(en.claudeToken);
+    const ds = row(en.deepseekKey);
+    const store = async (r: HTMLElement, name: string, value: string) => {
+      fireEvent.click(within(r).getByRole("button", { name: en.replace }));
+      fireEvent.change(within(r).getByLabelText(name), {
+        target: { value },
+      });
+      await act(async () => {
+        fireEvent.click(
+          within(r).getByRole("button", { name: en.storeAction }),
+        );
+      });
+    };
+    // Replacing the DeepSeek key leaves the Claude token's row as it was.
+    await store(ds, en.deepseekKey, "deepseek-two");
+    expect(calls[calls.length - 1].body).toEqual({
+      kind: "opencode_provider",
+      provider: "deepseek",
+      value: "deepseek-two",
+    });
+    expect(
+      within(claude).getByText("Stored 26.11.2026, 14:05"),
+    ).toBeInTheDocument();
+    // And replacing the Claude token leaves the DeepSeek key's row.
+    await store(claude, en.claudeToken, "token-two");
+    expect(
+      within(ds).getByText("Stored 28.11.2026, 09:00"),
+    ).toBeInTheDocument();
+    // Deleting one keeps the other's row.
+    const remove = async (r: HTMLElement) => {
+      fireEvent.click(within(r).getByRole("button", { name: en.remove }));
+      await act(async () => {
+        fireEvent.click(
+          within(within(r).getByRole("alertdialog")).getByRole("button", {
+            name: en.remove,
+          }),
+        );
+      });
+    };
+    await remove(claude);
+    expect(within(claude).getByText(en.notStored)).toBeInTheDocument();
+    expect(within(ds).getByText(en.stored)).toBeInTheDocument();
+    await remove(ds);
+    expect(within(ds).getByText(en.notStored)).toBeInTheDocument();
+    expect(within(claude).getByText(en.notStored)).toBeInTheDocument();
+  });
+
+  it("deletes the stored DeepSeek key with its id", async () => {
+    const calls = serve(profile, [deepseek], [json(204)]);
+    await renderPage();
+    const ds = row(en.deepseekKey);
+    fireEvent.click(within(ds).getByRole("button", { name: en.remove }));
+    expect(within(ds).getByRole("alertdialog")).toHaveTextContent(
+      `Delete the stored ${en.deepseekKey}?`,
+    );
+    await act(async () => {
+      fireEvent.click(
+        within(within(ds).getByRole("alertdialog")).getByRole("button", {
+          name: en.remove,
+        }),
+      );
+    });
+    expect(calls[calls.length - 1]).toMatchObject({
+      method: "DELETE",
+      url: "/api/connections/api-keys/k4",
+    });
+    expect(within(ds).getByText(en.notStored)).toBeInTheDocument();
+  });
+
   describe("GitHub", () => {
     // serveGitHub answers the connections with whatever github holds now.
     function serveGitHub(state: { github: unknown; fail?: boolean }) {
@@ -507,13 +627,18 @@ describe("SettingsPage", () => {
       return calls;
     }
 
-    it("puts the GitHub row above the Claude rows", async () => {
+    it("puts the GitHub row above the agent rows", async () => {
       serveGitHub({ github: { state: "disconnected" } });
       await renderPage();
       const groups = screen
         .getAllByRole("group")
         .map((g) => g.getAttribute("aria-label"));
-      expect(groups).toEqual([en.github, en.claudeToken, en.anthropicKey]);
+      expect(groups).toEqual([
+        en.github,
+        en.claudeToken,
+        en.anthropicKey,
+        en.deepseekKey,
+      ]);
     });
 
     it("reads the connections again on connectionsRev and after a disconnect", async () => {

@@ -548,6 +548,98 @@ describe("NewSession", () => {
     expect(posted()).not.toHaveProperty("effort");
   });
 
+  it("names the DeepSeek key when no agent can run", async () => {
+    serve({
+      ...catalog,
+      providers: [
+        { ...catalog.providers[0], available: false, claudeAuths: [] },
+        catalog.providers[1],
+      ],
+    });
+    view();
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent(en.composer.noAgent);
+    expect(notice).toHaveTextContent("a DeepSeek API key");
+  });
+
+  it("says what an unavailable agent lacks: a sign-in for Claude, a key for OpenCode", async () => {
+    const opencode = {
+      ...catalog.providers[1],
+      models: [{ id: "deepseek/deepseek-flash", label: "DeepSeek Flash" }],
+    };
+    // Claude runs, OpenCode has no key: its model is off and says why.
+    serve({ ...catalog, providers: [catalog.providers[0], opencode] });
+    view();
+    await box();
+    fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
+    const menu = screen.getByRole("menu");
+    const flash = within(menu).getByRole("menuitemradio", {
+      name: /DeepSeek Flash/,
+    });
+    expect(flash).toBeDisabled();
+    expect(flash).toHaveTextContent(en.composer.agentNoKey);
+    const opus = within(menu).getByRole("menuitemradio", { name: /Opus 5.5/ });
+    expect(opus).toBeEnabled();
+    expect(opus).not.toHaveTextContent(en.composer.agentUnavailable);
+
+    // The other way around: Claude is not signed in, OpenCode has its key.
+    cleanup();
+    resetCatalog();
+    serve({
+      ...catalog,
+      providers: [
+        { ...catalog.providers[0], available: false, claudeAuths: [] },
+        { ...opencode, available: true },
+      ],
+    });
+    view();
+    await box();
+    fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
+    const menu2 = screen.getByRole("menu");
+    const opus2 = within(menu2).getByRole("menuitemradio", {
+      name: /Opus 5.5/,
+    });
+    expect(opus2).toBeDisabled();
+    expect(opus2).toHaveTextContent(en.composer.agentUnavailable);
+    expect(
+      within(menu2).getByRole("menuitemradio", { name: /DeepSeek Flash/ }),
+    ).toBeEnabled();
+  });
+
+  it("starts on OpenCode without an effort control", async () => {
+    serve({
+      ...catalog,
+      providers: [
+        withEfforts.providers[0],
+        {
+          provider: "opencode",
+          available: true,
+          models: [{ id: "deepseek/deepseek-flash", label: "DeepSeek Flash" }],
+        },
+      ],
+    });
+    const props = view();
+    await box();
+    // Before the switch Claude, which takes an effort, offers the control.
+    expect(
+      screen.getByRole("button", { name: /^Effort:/ }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
+    fireEvent.click(
+      screen.getByRole("menuitemradio", { name: /DeepSeek Flash/ }),
+    );
+    expect(screen.queryByRole("button", { name: /^Effort:/ })).toBeNull();
+    fireEvent.change(await box(), { target: { value: "Go" } });
+    fireEvent.click(startButton());
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+    expect(posted()).toMatchObject({
+      provider: "opencode",
+      model: "deepseek/deepseek-flash",
+    });
+    expect(posted()).not.toHaveProperty("claudeAuth");
+    expect(posted()).not.toHaveProperty("effort");
+  });
+
   it("offers the credential when more than one can be used", async () => {
     serve({
       ...catalog,
