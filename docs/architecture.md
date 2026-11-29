@@ -193,11 +193,13 @@ sandbox (Incus system container, one per project)
   OpenCode:
   plan→agent `plan` without rules (the agent decides), every other mode the session's agent (`build` when none)
   with rules per mode on session create and on every change: ask→`shell`/`edit` ask, accept_edits→`shell` ask,
-  auto→`shell` ask plus allows for read-only commands, full_access→none. OpenCode's default policy allows
-  everything, so Flow must send the ask rules, and of two matching rules the later wins, which is why auto's allows
-  follow its ask; auto has no OpenCode classifier and maps to accept_edits plus read-only shell allows
-  (**provisional**). The effort is the model's variant (low/medium→`low`, high/xhigh→`high`, max→`max`,
-  default→none; **provisional**: the variants are the model's own and deepseek-flash has no medium).
+  auto→`shell` ask plus allows for read-only commands (`ls`, `cat`, `head`, `tail`, `wc`, `pwd`, `git status`,
+  `grep`, `rg`: no option of them can write or run another command), full_access→none. OpenCode's default policy
+  allows everything, so Flow must send the ask rules, and of two matching rules the later wins, which is why auto's
+  allows follow its ask; auto has no OpenCode classifier and maps to accept_edits plus those allows (**provisional**:
+  how OpenCode matches a pattern against a chained or redirected command line is not measured). The effort is the
+  model's variant (low/medium→`low`, high/xhigh→`high`, max→`max`, default→none; **provisional**: the variants are
+  the model's own and deepseek-flash has no medium).
 
 ### 2. Event log format
 

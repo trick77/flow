@@ -646,6 +646,16 @@ func (f *fakeServe) requests() []string {
 	return slices.Clone(f.order)
 }
 
+// orderSince is the request order after the first n entries.
+func (f *fakeServe) orderSince(n int) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if n > len(f.order) {
+		n = len(f.order)
+	}
+	return slices.Clone(f.order[n:])
+}
+
 // cancelledIDs are the inbox ids cancelled with DELETE.
 func (f *fakeServe) cancelledIDs() []string {
 	f.mu.Lock()
@@ -745,6 +755,8 @@ type opts struct {
 	// mode and effort are the settings the host starts with; an empty mode is ask.
 	mode   event.PermissionMode
 	effort event.Effort
+	// defaultModel leaves the model out of the create: the session runs on the server's own.
+	defaultModel bool
 }
 
 type rig struct {
@@ -772,13 +784,17 @@ func newRig(t *testing.T, o opts) *rig {
 	if mode == "" {
 		mode = event.PermissionModeAsk
 	}
+	m := model
+	if o.defaultModel {
+		m = ""
+	}
 	a := opencode.New(opencode.Config{
 		Client:  opencode.NewClient(o.serve.URL(), password),
-		Session: sid, Dir: dir, Model: model, Title: "flow probe", Reconnect: o.reconnect, Log: log,
+		Session: sid, Dir: dir, Model: m, Title: "flow probe", Reconnect: o.reconnect, Log: log,
 		Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "probe", Provider: event.ProviderOpencode,
-		Model: model, Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort}, Dir: dir}
+		Model: m, Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort}, Dir: dir}
 	logPath := filepath.Join(dir, "events.jsonl")
 	h, err := host.New(host.Config{Spec: spec, LogPath: logPath, Adapter: a, Version: "test", Log: log})
 	if err != nil {
@@ -938,6 +954,18 @@ func settingsBy(t *testing.T, evs []event.Event, cmd string) []event.SessionSett
 		out = append(out, s)
 	}
 	return out
+}
+
+// waitSettings waits until the command has n session.settings frames in the log and returns the events then: the
+// notice of a refused change comes before the frame that puts the owner's view back.
+func (r *rig) waitSettings(cmd string, n int) []event.Event {
+	r.t.Helper()
+	var evs []event.Event
+	waitFor(r.t, "the session.settings frames", func() bool {
+		evs = r.events()
+		return len(settingsBy(r.t, evs, cmd)) >= n
+	})
+	return evs
 }
 
 func lastTurnEnded(t *testing.T, evs []event.Event) event.TurnEnded {
@@ -1161,16 +1189,16 @@ func TestFirstEnsureAppliesSettingsOnce(t *testing.T) {
 	}
 }
 
-// A mode change reaches the session: the rules follow the mode and plan switches the agent.
+// A mode change reaches the session: the rules follow the mode, and only entering plan switches the agent.
 func TestSettingsSetMode(t *testing.T) {
 	for _, tc := range []struct {
 		mode  event.PermissionMode
-		agent string
 		rules []opencode.Rule
+		// agent is set when the change also switches the agent: plan runs its own, and every other mode the session's.
+		agent string
 	}{
-		{event.PermissionModeAcceptEdits, "build",
-			[]opencode.Rule{{Action: "shell", Resource: "*", Effect: "ask"}}},
-		{event.PermissionModePlan, "plan", []opencode.Rule{}},
+		{event.PermissionModeAcceptEdits, []opencode.Rule{{Action: "shell", Resource: "*", Effect: "ask"}}, ""},
+		{event.PermissionModePlan, []opencode.Rule{}, "plan"},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
 			f := newFake(t)
@@ -1182,8 +1210,14 @@ func TestSettingsSetMode(t *testing.T) {
 			if got := f.ruleLists()[1]; !slices.Equal(got, tc.rules) {
 				t.Errorf("rules %+v, want %v", got, tc.rules)
 			}
-			if got := f.agentCalls(); len(got) != 2 || got[1] != tc.agent {
-				t.Errorf("agent calls %v, want a second one with %q", got, tc.agent)
+			// Only the create's agent call without a switch, since both modes outside plan run the same agent.
+			agents := f.agentCalls()
+			if tc.agent == "" {
+				if len(agents) != 1 {
+					t.Errorf("agent calls %v, want only the first create's", agents)
+				}
+			} else if len(agents) != 2 || agents[1] != tc.agent {
+				t.Errorf("agent calls %v, want a second one with %q", agents, tc.agent)
 			}
 			if n := len(f.modelCalls()); n != 1 {
 				t.Errorf("%d model calls, want only the first create's", n)
@@ -1219,6 +1253,64 @@ func TestSettingsSetModeRefused(t *testing.T) {
 	if got := f.ruleLists()[1]; !slices.Equal(got, []opencode.Rule{
 		{Action: "shell", Resource: "*", Effect: "ask"}}) {
 		t.Errorf("rules %+v, want accept_edits'", got)
+	}
+}
+
+// A mode change holds the stricter state between its two calls: entering plan the agent comes first, since the plan
+// agent decides what it may touch; leaving plan the rules come first, since they already narrow what the agent then
+// allows; outside plan the agent does not change at all.
+func TestSettingsModeCallOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		from, to event.PermissionMode
+		want     []string
+	}{
+		{"entering plan", event.PermissionModeAsk, event.PermissionModePlan, []string{"agent", "permissions"}},
+		{"leaving plan", event.PermissionModePlan, event.PermissionModeAsk, []string{"permissions", "agent"}},
+		{"outside plan", event.PermissionModeAsk, event.PermissionModeAcceptEdits, []string{"permissions"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			r := newRig(t, opts{serve: f, mode: tc.from})
+			r.send("m1", "one")
+			r.waitKind(event.KindTurnEnded, 1)
+			before := len(f.requests())
+			r.settings("s1", event.SettingsSet{Mode: tc.to})
+			waitFor(t, "the mode change", func() bool { return len(f.orderSince(before)) >= len(tc.want) })
+			if got := f.orderSince(before); !slices.Equal(got, tc.want) {
+				t.Errorf("requests %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A mode change whose second call fails puts the first back, so the session does not stay between two modes: the plan
+// mode's rules are sent again and the owner hears the change was refused.
+func TestSettingsModeUndone(t *testing.T) {
+	f := newFake(t)
+	// Call 0 is the first create's; call 1 the change's, which must fail.
+	f.agentStatusFor = func(n int) int {
+		if n == 1 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	r := newRig(t, opts{serve: f, mode: event.PermissionModePlan})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	r.settings("s1", event.SettingsSet{Mode: event.PermissionModeAsk})
+	evs := r.waitNotice("mode_change_failed")
+	if n := findNotice(t, evs, "mode_change_failed"); n == nil || n.Params["mode"] != "ask" {
+		t.Errorf("notice %+v, want the ask mode refused", n)
+	}
+	// The create's rules, then the refused change's, then plan's again.
+	got := f.ruleLists()
+	if len(got) != 3 || !slices.Equal(got[0], []opencode.Rule{}) || !slices.Equal(got[1], askRules) ||
+		!slices.Equal(got[2], []opencode.Rule{}) {
+		t.Errorf("rule sets %+v, want plan's, the change's and plan's again", got)
+	}
+	if settings := settingsBy(t, evs, "s1"); len(settings) == 0 || settings[len(settings)-1].Mode != event.PermissionModePlan {
+		t.Errorf("session.settings %+v, want the plan mode still in force", settings)
 	}
 }
 
@@ -1277,6 +1369,49 @@ func TestSettingsSetModelEffort(t *testing.T) {
 		want := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: "max"}
 		if got := f.modelCalls()[1]; got != want {
 			t.Errorf("model call %+v, want %+v from the still-high effort", got, want)
+		}
+	})
+}
+
+// A model the server cannot be told is a refused change, not a silent success: no call can name a model without a
+// provider, so the owner hears it and the settings in force come back.
+func TestSettingsSetModelWithoutProvider(t *testing.T) {
+	t.Run("a model without a provider", func(t *testing.T) {
+		f := newFake(t)
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "one")
+		r.waitKind(event.KindTurnEnded, 1)
+		r.settings("s1", event.SettingsSet{Model: "deepseek-flash"})
+		evs := r.waitSettings("s1", 2)
+		if n := findNotice(t, evs, "model_change_failed"); n == nil || n.Params["model"] != "deepseek-flash" {
+			t.Errorf("notice %+v, want the model refused", n)
+		}
+		if got := settingsBy(t, evs, "s1"); len(got) == 0 || got[len(got)-1].Model != model {
+			t.Errorf("session.settings %+v, want the model still in force", got)
+		}
+		if n := len(f.modelCalls()); n != 1 {
+			t.Errorf("%d model calls, want only the first create's", n)
+		}
+	})
+	// The session runs on the server's own model here: an effort is the model's variant and cannot be sent either.
+	t.Run("an effort without a provider", func(t *testing.T) {
+		f := newFake(t)
+		r := newRig(t, opts{serve: f, defaultModel: true})
+		r.send("m1", "one")
+		r.waitKind(event.KindTurnEnded, 1)
+		r.settings("s1", event.SettingsSet{Effort: event.EffortMax})
+		evs := r.waitSettings("s1", 2)
+		if n := findNotice(t, evs, "effort_change_failed"); n == nil || n.Params["effort"] != "max" {
+			t.Errorf("notice %+v, want the effort refused", n)
+		}
+		if n := findNotice(t, evs, "model_change_failed"); n != nil {
+			t.Errorf("notice %+v, want none for a model that was not to change", n)
+		}
+		if got := settingsBy(t, evs, "s1"); len(got) == 0 || got[len(got)-1].Effort != "" {
+			t.Errorf("session.settings %+v, want the effort still unset", got)
+		}
+		if n := len(f.modelCalls()); n != 0 {
+			t.Errorf("%d model calls, want none without a provider", n)
 		}
 	})
 }

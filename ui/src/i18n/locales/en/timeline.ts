@@ -205,6 +205,10 @@ export const timeline = {
       "A clone or push failed because GitHub is not connected. Connect it in Settings.",
     message_may_not_have_run:
       "The agent stopped during this message. It may not have run, or only in part. Send it again if needed.",
+    reply_failed:
+      "An answer could not be delivered to the agent. It may still be waiting: stop the turn if nothing moves.",
+    interrupt_failed:
+      "The stop did not reach the agent. It is still running: stop again.",
   },
   noticeUnknown: "Notice: {{code}}",
 };
