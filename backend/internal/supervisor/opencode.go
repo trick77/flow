@@ -1,8 +1,9 @@
-// The sandbox's one opencode serve: its key file and its password. The unit itself follows in a later change.
+// The sandbox's one opencode serve: its unit, its key file and its password.
 
 package supervisor
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -10,8 +11,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/layout"
 )
@@ -109,4 +114,120 @@ func (s *Supervisor) openCodePassword() (string, error) {
 		return "", err
 	}
 	return pw, nil
+}
+
+// syncOpenCode brings the sandbox's opencode serve in line with the provider keys flowd holds: started while there is
+// one, stopped without, and restarted on changed keys only when no OpenCode session runs a turn, which a restart would
+// cut short. It is called on a newer push and by the retry of a held-back restart, and serializes itself.
+func (s *Supervisor) syncOpenCode(ctx context.Context) error {
+	s.ocMu.Lock()
+	defer s.ocMu.Unlock()
+	if s.o.Units == nil {
+		return nil // a supervisor without units manages none
+	}
+	changed, has, err := s.writeProviders()
+	if err != nil {
+		return err
+	}
+	state, err := s.o.Units.State(ctx, layout.OpenCodeUnit)
+	if err != nil {
+		return err
+	}
+	if !has {
+		// Without keys OpenCode has no model to run, and a session would fail at its start.
+		s.ocPending = false
+		if state == flowdproto.UnitMissing {
+			return nil
+		}
+		return s.o.Units.Stop(ctx, layout.OpenCodeUnit)
+	}
+	// The file must be there before the unit starts: systemd reads its EnvironmentFiles at once and refuses the unit
+	// over a missing one.
+	if _, err := s.openCodePassword(); err != nil {
+		return err
+	}
+	running := state == flowdproto.UnitActive || state == flowdproto.UnitActivating
+	if running && !changed && !s.ocPending {
+		return nil
+	}
+	// One goroutine retries an owed restart; it is started on the change from none owed to one owed, and a call that
+	// still finds the turn running only logs.
+	if running && s.ocBusy(ctx) {
+		if !s.ocPending {
+			s.ocPending = true
+			go s.retryOpenCode()
+		}
+		s.o.Log.Info("opencode serve restart held back by a running turn")
+		return nil
+	}
+	if state != flowdproto.UnitMissing {
+		if err := s.o.Units.Stop(ctx, layout.OpenCodeUnit); err != nil {
+			return err
+		}
+	}
+	if err := s.o.Units.Start(ctx, layout.OpenCodeUnit, openCodeArgv(), s.openCodeProps()); err != nil {
+		return err
+	}
+	s.ocPending = false
+	s.o.Log.Info("opencode serve started", "restart", running)
+	return nil
+}
+
+// retryOpenCode tries an owed restart again until it went through: while a turn runs, syncOpenCode leaves the restart
+// pending. It ends with the flag cleared, and only one of them runs at a time.
+func (s *Supervisor) retryOpenCode() {
+	for {
+		time.Sleep(s.ocRetry)
+		if err := s.syncOpenCode(context.Background()); err != nil {
+			s.o.Log.Warn("bringing opencode serve in line", "err", err)
+		}
+		s.ocMu.Lock()
+		pending := s.ocPending
+		s.ocMu.Unlock()
+		if !pending {
+			return
+		}
+	}
+}
+
+// openCodeArgv is the command line of the sandbox's opencode serve: on localhost only, at the port the sandbox's
+// clients expect it (layout.OpenCodePort).
+func openCodeArgv() []string {
+	return []string{layout.OpenCodeCLI, "serve", "--hostname", "127.0.0.1", "--port", strconv.Itoa(layout.OpenCodePort)}
+}
+
+// openCodeProps are the systemd properties of that unit: the key files, the home volume's config and data
+// directories (the owner's OpenCode config, logins and caches), and the home directory to run in. Restart=on-failure
+// because, unlike a session host, nothing starts this unit again on the next message: the property overrides the
+// Restart=no every transient unit starts with.
+func (s *Supervisor) openCodeProps() []string {
+	return []string{
+		"EnvironmentFile=" + s.p(layout.ProviderEnv),
+		"EnvironmentFile=" + s.p(layout.OpenCodeEnv),
+		"Environment=XDG_CONFIG_HOME=" + layout.XDGConfig,
+		"Environment=XDG_DATA_HOME=" + layout.XDGData,
+		"WorkingDirectory=" + layout.Home,
+		"Restart=on-failure",
+		"RestartSec=2",
+	}
+}
+
+// openCodeBusy reports whether an OpenCode session runs a turn: a unit that is not there, a spec that cannot be read
+// or a host that does not answer counts as no turn (no host, no turn).
+func (s *Supervisor) openCodeBusy(ctx context.Context) bool {
+	units, err := s.o.Units.List(ctx, "flow-session-*")
+	if err != nil {
+		return false
+	}
+	for _, u := range units {
+		id := strings.TrimSuffix(strings.TrimPrefix(u, "flow-session-"), ".service")
+		sp, err := s.readSpec(id)
+		if err != nil || sp.Session.Provider != event.ProviderOpencode {
+			continue
+		}
+		if h, err := s.hostHello(ctx, id); err == nil && h.Busy {
+			return true
+		}
+	}
+	return false
 }

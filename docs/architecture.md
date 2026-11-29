@@ -394,8 +394,10 @@ sandbox (Incus system container, one per project)
   `ANTHROPIC_AUTH_TOKEN` from host environments, and an `apiKeyHelper` in the owner's synced config would win over
   a subscription token: the config sync warns about it. Neither secret rotates; a replaced one reaches a session at
   its next host start.
-- OpenCode provider keys: `providers.env` for the `opencode serve` unit; a change restarts it when no OpenCode
-  turn runs.
+- OpenCode provider keys: `providers.env`, the `EnvironmentFile` of the `opencode serve` unit, written at every
+  environment push. flowd starts the unit (transient, `flow-opencode.service`) while there are keys and stops it
+  without; changed keys restart it once no OpenCode session runs a turn. Its HTTP password is flowd's own, made once
+  per boot in `opencode.env` beside it.
 - **GitHub App, Flow side** (`internal/github`, sources:
   [user tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app),
   [refresh](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens)).

@@ -64,6 +64,14 @@ type Supervisor struct {
 	// ghMu serializes writing gh's files; notices holds when a session last got a GitHub notice of a code (mu).
 	ghMu    sync.Mutex
 	notices map[string]time.Time
+	// ocMu serializes the work on the sandbox's opencode serve unit; ocPending is a restart owed, held back by a
+	// running OpenCode turn (guarded by ocMu).
+	ocMu      sync.Mutex
+	ocPending bool
+	// ocBusy says whether an OpenCode session runs a turn now, ocRetry how often an owed restart is tried again;
+	// both are replaced by tests.
+	ocBusy  func(ctx context.Context) bool
+	ocRetry time.Duration
 	// locks serializes work on one repository's main checkout (git takes its own lock and fails instead of waiting).
 	locks sync.Map
 	// logs holds one reader per session whose log was read (guarded by mu), so its seq index and the status read
@@ -115,7 +123,9 @@ func New(o Options) *Supervisor {
 	if o.HelperWait == 0 {
 		o.HelperWait = 10 * time.Second
 	}
-	return &Supervisor{o: o, envWake: make(chan struct{}), notices: map[string]time.Time{}}
+	s := &Supervisor{o: o, envWake: make(chan struct{}), notices: map[string]time.Time{}}
+	s.ocBusy, s.ocRetry = s.openCodeBusy, 2*time.Second
+	return s
 }
 
 func (s *Supervisor) p(rel string) string { return filepath.Join(s.o.Root, rel) }
@@ -209,10 +219,11 @@ func (s *Supervisor) envReady() error {
 // PutEnv implements flowdproto.API. The set is kept in memory (a restarted flowd reports revision 0, and Flow
 // pushes again); session hosts get their part at their next start (sessionEnv), and none starts before the first
 // push (envReady). The GitHub token takes effect at once: git's helper asks for it on every use (gitToken), and
-// gh's hosts.yml is rewritten (writeGitHub).
+// gh's hosts.yml is rewritten (writeGitHub). The OpenCode provider keys take effect at once as well: the sandbox's
+// opencode serve unit is started, stopped or restarted in line with them (syncOpenCode).
 // Every push also makes the home volume's directories: Flow pushes at every bring-up, so a volume attached to a
 // running sandbox gets them without a flowd restart.
-func (s *Supervisor) PutEnv(_ context.Context, e flowdproto.Env) error {
+func (s *Supervisor) PutEnv(ctx context.Context, e flowdproto.Env) error {
 	s.homeDirs()
 	s.mu.Lock()
 	newer := e.Revision > s.env
@@ -226,6 +237,10 @@ func (s *Supervisor) PutEnv(_ context.Context, e flowdproto.Env) error {
 	if newer {
 		if err := s.writeGitHub(); err != nil {
 			s.o.Log.Error("writing gh's hosts.yml", "err", err)
+		}
+		// The push's own context ends with the request; the unit is brought in line either way.
+		if err := s.syncOpenCode(context.WithoutCancel(ctx)); err != nil {
+			s.o.Log.Error("bringing opencode serve in line", "err", err)
 		}
 	}
 	return nil

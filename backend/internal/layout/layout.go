@@ -39,6 +39,8 @@ const (
 	// NodeBin runs the sidecar (Node 26 or newer); ClaudeCLI is the image's Claude Code, never updated in place.
 	NodeBin   = "/usr/bin/node"
 	ClaudeCLI = "/usr/local/bin/claude"
+	// OpenCodeCLI is the image's OpenCode, never updated in place either: the sandbox's opencode serve runs it.
+	OpenCodeCLI = "/usr/local/bin/opencode"
 	// SidecarDir is the sidecar bundle's directory inside a release, beside its flowd: package.json, dist/main.js
 	// and the production node_modules. A host finds it next to its own (resolved) executable.
 	SidecarDir = "sidecar"
@@ -179,7 +181,8 @@ func TerminalExitFile(id string) string { return path.Join(Run, "terminals", id+
 func Release(version string) string { return path.Join(Releases, version) }
 
 // Units. Session hosts and terminals are transient units (systemd-run) named by id, so flowd finds them again
-// with systemctl list-units after its own restart.
+// with systemctl list-units after its own restart. The sandbox's one opencode serve is transient too, under the fixed
+// OpenCodeUnit: one per sandbox, so flowd looks it up rather than remembers it.
 const (
 	FlowdUnit    = "flowd.service"
 	OpenCodeUnit = "flow-opencode.service"

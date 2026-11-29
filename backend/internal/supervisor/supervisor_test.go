@@ -34,17 +34,40 @@ type procUnits struct {
 	running map[string]context.CancelFunc
 	done    map[string]chan struct{}
 	started []string
+	// props and argv are the systemd properties and the command line of each agent unit started, by unit.
+	props map[string][]string
+	argv  map[string][]string
 	// rootProps are the systemd properties of each root unit started.
 	rootProps map[string][]string
 }
 
 func newUnits() *procUnits {
-	return &procUnits{running: map[string]context.CancelFunc{}, done: map[string]chan struct{}{}}
+	return &procUnits{running: map[string]context.CancelFunc{}, done: map[string]chan struct{}{},
+		props: map[string][]string{}, argv: map[string][]string{}}
 }
 
-func (u *procUnits) Start(_ context.Context, unit string, argv, _ []string) error {
+func (u *procUnits) Start(_ context.Context, unit string, argv, props []string) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	// opencode serve runs nothing in this process: the unit is there while its context lives, which Stop ends.
+	if unit == layout.OpenCodeUnit {
+		if _, ok := u.running[unit]; ok {
+			return errors.New("unit " + unit + " already loaded")
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		u.running[unit], u.done[unit] = cancel, done
+		u.started = append(u.started, unit)
+		u.props[unit], u.argv[unit] = props, argv
+		go func() {
+			defer close(done)
+			<-ctx.Done()
+			u.mu.Lock()
+			delete(u.running, unit)
+			u.mu.Unlock()
+		}()
+		return nil
+	}
 	if argv[1] != "host" {
 		return errors.New("not a host")
 	}
