@@ -169,10 +169,13 @@ type run struct {
 	deliverFails int
 	graceC       <-chan time.Time
 	graceTimer   *time.Timer
-	// reportC is the wait for the report a child's end promised, running while a child that ended is still awaited:
-	// reportTimer holds it, since a report that never comes must not leave the turn open for good.
+	// reportC is the wait for the reports the turn is owed, running while a child that ended is still awaited:
+	// reportTimer holds it and reportFor is the set of children it was armed for, since a clock is what a report
+	// needs — a report that never comes must not leave the turn open for good — and a child that ends later gets a
+	// grace of its own instead of what the earlier one left.
 	reportC     <-chan time.Time
 	reportTimer *time.Timer
+	reportFor   []string
 
 	// catchingUp: the stream broke with this turn open, and the message list is where its missing frames come from
 	// until they are read. resyncC ends the turn when that takes too long, resyncRetryC reads the list again;
@@ -257,6 +260,9 @@ func (r *run) loop() {
 			}
 			if r.turn.live {
 				r.a.cfg.Log.Warn("opencode interrupt not confirmed", "message", r.turn.message)
+				// Anything of the turn that still works is stopped here: the turn ends now, and the next post only
+				// knows the session, so a child or grandchild the earlier stop did not reach would work on unrecorded.
+				r.interruptChildren(r.ctx)
 				if r.subs.held() {
 					// A child may still run once the turn ends here: the next post stops what may still run before
 					// it posts its message.
@@ -279,7 +285,7 @@ func (r *run) loop() {
 			r.resyncC = nil
 			r.giveUp()
 		case <-r.reportC:
-			r.reportC, r.reportTimer = nil, nil
+			r.stopReport()
 			r.reportDue()
 		case <-r.resyncRetryC:
 			r.resyncRetryC = nil
@@ -841,11 +847,18 @@ func (r *run) frame(env Envelope) {
 		}
 		return
 	}
-	if r.turn.interrupted && env.Type == "session.execution.started" {
+	if r.turn.interrupted && r.turn.live && env.Type == "session.execution.started" {
 		// The owner asked for a stop, not for the parent's comment on the report of a subagent that stop cancelled: a
-		// follow-up the server starts here of its own accord is interrupted at once.
+		// follow-up the server starts here of its own accord is interrupted at once. Only a live turn has a follow-up
+		// to interrupt; a turn whose own prompt is not delivered yet is stopped by cancelling that prompt.
 		r.interrupt()
 		return
+	}
+	if r.turn.interrupted && endsTurn(env.Type) {
+		// The stop ended the turn's business with the reports too: what a cancelled child queued, or an execution was
+		// answering when it was stopped, is no answer the turn still waits for. Only a child that still works or still
+		// owes its report holds it from here on.
+		r.subs.dropReports()
 	}
 	if !r.turn.live {
 		// The turn is not this execution's until its own prompt is delivered: what arrives before belongs to an
@@ -1041,32 +1054,50 @@ func (r *run) stopGrace() {
 	r.graceC = nil
 }
 
-// armReport starts the wait for a report while a child that ended is still awaited, and does nothing while one runs or
-// while no turn is open. A clock is what a report needs: the server promises one for every child's end, but a child
-// whose server died makes none, and the turn must not wait for good on that promise.
+// armReport starts the wait for the reports the turn is still owed, and stops it once nothing is awaited any more: the
+// wait belongs to the reports, not to the turn, so the report that came ends the timer the child that ended started,
+// and a child that ends later gets a full grace of its own instead of the rest of an earlier one's. A clock is what a
+// report needs: the server promises one for every child's end, but a child whose server died makes none, and the turn
+// must not wait for good on that promise.
 func (r *run) armReport() {
-	if r.turn == nil || r.reportTimer != nil || len(r.subs.ended()) == 0 {
+	var ended []string
+	if r.turn != nil {
+		ended = r.subs.ended()
+	}
+	if len(ended) == 0 {
+		r.stopReport()
 		return
 	}
+	if r.reportTimer != nil && slices.Equal(ended, r.reportFor) {
+		return
+	}
+	r.stopReport()
+	r.reportFor = ended
 	r.reportTimer = time.NewTimer(ReportGrace)
 	r.reportC = r.reportTimer.C
 }
 
-// stopReport ends the report wait: a turn ended, or the children it waited for are no longer awaited.
+// stopReport ends the report wait: a turn ended, the reports it awaited came, or nothing is awaited any more.
 func (r *run) stopReport() {
 	if r.reportTimer != nil {
 		r.reportTimer.Stop()
 		r.reportTimer = nil
 	}
-	r.reportC = nil
+	r.reportC, r.reportFor = nil, nil
 }
 
 // reportDue is the report wait that ran out: a child still in ended() never queues one — the server that would have
-// was gone with it — so it is given up, and when nothing else holds the turn, the turn ends with the outcome its last
-// execution ended as.
+// was gone with it — so it is given up, and when nothing else holds the turn, the turn ends. A stream that is down or
+// a catch-up still owed says nothing about a missing report: the record may already hold the report and the follow-up
+// that answers it, so the wait is armed again and the catch-up decides. A turn the owner stopped ends as interrupted,
+// with no code, as the frame and the record path end it, whatever the execution the report was owed for ended as.
 func (r *run) reportDue() {
 	t := r.turn
 	if t == nil {
+		return
+	}
+	if r.catchingUp || !r.connected {
+		r.armReport()
 		return
 	}
 	for _, child := range r.subs.ended() {
@@ -1074,6 +1105,10 @@ func (r *run) reportDue() {
 		r.subs.giveUp(child)
 	}
 	if r.subs.held() || !t.execHeld {
+		return
+	}
+	if t.interrupted {
+		r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
 		return
 	}
 	r.endTurnWithTools(t.execOutcome, t.execCode)
@@ -1508,10 +1543,11 @@ func (r *run) interrupt() {
 	}
 }
 
-// interruptChildren asks every subagent of the turn that works now to stop. A child that is gone is no failure: there
-// is nothing left of it to stop, and its report is the turn's business either way.
+// interruptChildren asks every session of the turn that works now to stop, the grandchildren among them: they run
+// under sessions of their own, so a stop that named only the children would leave them working. A session that is gone
+// is no failure: there is nothing left of it to stop, and its report is the turn's business either way.
 func (r *run) interruptChildren(ctx context.Context) {
-	for _, child := range r.subs.working() {
+	for _, child := range r.subs.running() {
 		if _, err := r.a.cfg.Client.Interrupt(ctx, child); err != nil && !IsNotFound(err) {
 			r.a.cfg.Log.Warn("opencode subagent interrupt failed", "session", child, "err", err)
 		}

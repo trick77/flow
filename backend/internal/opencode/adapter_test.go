@@ -2880,6 +2880,33 @@ func TestInterruptBeforeDelivery(t *testing.T) {
 	})
 }
 
+// A stop asked for before the turn's prompt was delivered says nothing about an execution frame that arrives in the
+// gap: that execution is an earlier one's, and this turn's stop is the cancel the grace sends.
+func TestInterruptBeforeDeliveryIgnoresAnEarlierExecution(t *testing.T) {
+	f := newFake(t)
+	f.onPrompt = func(int, string) {}
+	f.interruptReplyFor = func(n int) bool { return n >= 2 }
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "hold")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the first stop", func() bool { return f.interruptCount() >= 2 })
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	time.Sleep(150 * time.Millisecond)
+	if n := f.interruptCount(); n != 2 {
+		t.Fatalf("%d interrupts, want the pre-post one and the owner's alone", n)
+	}
+	// The turn's own prompt runs from here, and the stop asked for is asked again on it.
+	f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": "msg_m1"}))
+	waitFor(t, "the stop after delivery", func() bool { return f.interruptCount() >= 3 })
+	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid}))
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("turn.ended %+v", te)
+	}
+}
+
 // A prompt that never answers leaves a doubt whether it ran: the turn fails, and the next send stops it first.
 func TestPromptTimeoutMarksDirty(t *testing.T) {
 	old := opencode.CallTimeout
@@ -4066,9 +4093,242 @@ func TestStreamBreakSubagentReportGivenUp(t *testing.T) {
 	}
 }
 
+// A child that ends gets a grace of its own: the report wait belongs to the reports the turn is still owed, not to the
+// turn, so a second child that ends just before the first one's deadline is not given up with it.
+func TestSubagentReportGracePerChild(t *testing.T) {
+	const grace = 600 * time.Millisecond
+	old := opencode.ReportGrace
+	opencode.ReportGrace = grace
+	t.Cleanup(func() { opencode.ReportGrace = old })
+	const (
+		first, second = "ses_child_a", "ses_child_b"
+		firstInbox    = "msg_report_a"
+	)
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": first, "parentID": f.sid}))
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": second, "parentID": f.sid}))
+		// The parent's own execution ends with both children working, so the turn outlives it.
+		f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid}))
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the parent's note", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+
+	// The first child ends and reports at once: its report is answered by the parent's next execution, which ends
+	// while the second child still works.
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": first}))
+	f.push(subagentReport(f.sid, firstInbox, first))
+	f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": firstInbox}))
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+
+	// The second one ends just before the first one's deadline would have run out.
+	time.Sleep(450 * time.Millisecond)
+	ended := time.Now()
+	f.push(jsonFrame("session.execution.failed", map[string]any{"sessionID": second}))
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	// The wait that ran out is the second child's own grace: the first one's deadline gave nothing up.
+	if got := time.Since(ended); got < grace/2 {
+		t.Errorf("the turn ended %v after the second child's end, want its own grace of %v", got, grace)
+	}
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want the follow-up's completed", te)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := count(r.events(), event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+}
+
+// A turn the owner stopped ends as interrupted when the report wait gives up on a child, not with the outcome the
+// execution the report was owed for ended as: the stop is what the turn ends as.
+func TestSubagentReportGivenUpAfterStop(t *testing.T) {
+	old := opencode.ReportGrace
+	opencode.ReportGrace = 150 * time.Millisecond
+	t.Cleanup(func() { opencode.ReportGrace = old })
+	const child = "ses_child"
+	f := newFake(t)
+	f.interruptReplyFor = func(int) bool { return true }
+	f.onPrompt = func(_ int, prompt string) {
+		openSubagentTurn(f, prompt, child, "session.execution.succeeded")
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the parent's note", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	// The child ends without queueing the report the stop promised: the wait runs out with the turn stopped.
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": child}))
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("turn.ended %+v, want the stop's interrupted", te)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := count(r.events(), event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+}
+
+// The report wait gives nothing up while the stream is down: the record the reconnect reads may already hold the
+// report and the follow-up that answered it, so the catch-up ends the turn from it.
+func TestSubagentReportWaitWhileTheStreamIsDown(t *testing.T) {
+	old := opencode.ReportGrace
+	opencode.ReportGrace = 150 * time.Millisecond
+	t.Cleanup(func() { opencode.ReportGrace = old })
+	f := newFake(t)
+	// The record holds the whole turn — the child's report and the follow-up's answer — and nothing executes any more.
+	f.messageList = readSubagentList(t, "msg_m1")
+	f.active = false
+	f.onPrompt = func(_ int, prompt string) {
+		openSubagentTurn(f, prompt, subagentTurnChild, "session.execution.succeeded")
+		// The child's end, whose report never reaches this stream, and then the break.
+		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": subagentTurnChild}))
+		f.closeStreams()
+	}
+	r := newRig(t, opts{serve: f, reconnect: 600 * time.Millisecond})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+
+	// The wait ran out on a stream that is still down: the turn stays open, and the record decides once it is read.
+	time.Sleep(300 * time.Millisecond)
+	if n := count(r.events(), event.KindTurnEnded); n != 0 {
+		t.Fatalf("%d turn.ended while the stream was down, want the turn open", n)
+	}
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want the record's completed", te)
+	}
+	texts := assistantTexts(t, evs)
+	if len(texts) == 0 || !strings.HasPrefix(texts[len(texts)-1].Text, subagentFollowUp) {
+		t.Fatalf("texts %+v, want the follow-up's answer last", texts)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := count(r.events(), event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one: the record ends the turn once", n)
+	}
+}
+
+// A stop reaches every session the turn owns that works, the grandchildren too: they run under sessions of their own.
+func TestSubagentStopInterruptsTheGrandchild(t *testing.T) {
+	const (
+		child      = "ses_child"
+		grandchild = "ses_grandchild"
+	)
+	f := newFake(t)
+	f.interruptReplyFor = func(int) bool { return true }
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": grandchild, "parentID": child}))
+		f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": grandchild}))
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the child and the grandchild working", func() bool {
+		return count(r.events(), event.KindAssistantText) == 1
+	})
+
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the stop of the session, the child and the grandchild", func() bool {
+		got := f.interruptedSessions()
+		return slices.Contains(got, f.sid) && slices.Contains(got, child) && slices.Contains(got, grandchild)
+	})
+}
+
+// The grace that ends an unconfirmed stop stops what still works of the turn too: a child the first stop did not reach
+// would work on with nobody recording it.
+func TestSubagentGraceInterruptsTheChild(t *testing.T) {
+	old := opencode.InterruptGrace
+	opencode.InterruptGrace = 150 * time.Millisecond
+	t.Cleanup(func() { opencode.InterruptGrace = old })
+	const child = "ses_child"
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the parent's note", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the stop of the session", func() bool { return f.interruptCount() >= 2 })
+	// The stopped execution leaves a child behind, which the stop that ran before it never named.
+	f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
+
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("turn.ended %+v, want the stop's interrupted", te)
+	}
+	if got := f.interruptedSessions(); !slices.Contains(got, child) {
+		t.Errorf("interrupts %v, want the child the grace reached too", got)
+	}
+}
+
+// A stop ends the waiting for the reports too: a child the stop cancelled queues its report all the same, and the
+// follow-up the server starts for it is interrupted before that item is ever delivered. The turn ends with the
+// follow-up's answer, once, instead of waiting for a report it will never be sent.
+func TestSubagentStopDropsTheQueuedReport(t *testing.T) {
+	const (
+		child = "ses_child"
+		inbox = "msg_report"
+	)
+	f := newFake(t)
+	f.interruptReplyFor = func(int) bool { return true }
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the child working", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the stop of the session and of the child", func() bool {
+		got := f.interruptedSessions()
+		return slices.Contains(got, f.sid) && slices.Contains(got, child)
+	})
+	// The stopped child's cancelled run still queues its report, and the server starts the parent again for it.
+	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": child}))
+	f.push(subagentReport(f.sid, inbox, child))
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	waitFor(t, "the stop of the follow-up", func() bool { return f.interruptCount() >= 4 })
+	// The follow-up's answer arrives with no delivery of the item it was started for in between.
+	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid}))
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("turn.ended %+v, want the stop's interrupted", te)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := count(r.events(), event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+}
+
 // A turn that started no subagent takes the decisions it always took after a break: the record's end is the turn's,
 // also when the active list still names the session as one that executes.
 func TestStreamBreakWithoutSubagentsEndsWithTheRecord(t *testing.T) {
+
 	f := newFake(t)
 	f.messageList = turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1")
 	f.active = true

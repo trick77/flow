@@ -329,6 +329,46 @@ func TestSubagents_ownerPromptNeverHolds(t *testing.T) {
 	wantState(t, s, "the owner's prompt", subSnapshot{})
 }
 
+// A report the state saw queued or delivered before the break is dropped by a restore: the delivery and the
+// execution's end that would have answered it may both sit in the gap, while the record's own entry for the report and
+// the children's states say what is left of the turn.
+func TestSubagents_restoreDropsReports(t *testing.T) {
+	const inbox = "msg_1"
+	s := newSubagents(subagentParent)
+	s.observe(report(t, subagentParent, inbox, ""))
+	s.observe(inboxDelivered(t, subagentParent, inbox))
+	wantState(t, s, "a report being answered", subSnapshot{held: true})
+
+	s.restore(nil, nil, false)
+	wantState(t, s, "a restore drops the reports the break left", subSnapshot{})
+}
+
+// A grandchild works under a session of its own: it is not awaited and never holds the turn, but a stop of the turn has
+// to reach it like a child.
+func TestSubagents_grandchildWorks(t *testing.T) {
+	const (
+		child      = "ses_a"
+		grandchild = "ses_b"
+	)
+	s := newSubagents(subagentParent)
+	s.observe(childCreated(t, child, subagentParent))
+	s.observe(childCreated(t, grandchild, child))
+	if got := s.running(); !slices.Equal(got, []string{child}) {
+		t.Fatalf("running %v, want the child alone: a grandchild works from its own execution's start", got)
+	}
+	s.observe(executing(t, grandchild))
+	wantState(t, s, "the grandchild works", subSnapshot{held: true, working: []string{child}})
+	if got := s.running(); !slices.Equal(got, []string{child, grandchild}) {
+		t.Errorf("running %v, want the child and the grandchild", got)
+	}
+
+	s.observe(executionEnd(t, "session.execution.succeeded", grandchild))
+	if got := s.running(); !slices.Equal(got, []string{child}) {
+		t.Errorf("running %v, want the working child alone", got)
+	}
+	wantState(t, s, "the grandchild ended", subSnapshot{held: true, working: []string{child}})
+}
+
 // reset forgets the turn's children and its reports: the next turn starts with none of them.
 func TestSubagents_reset(t *testing.T) {
 	s := newSubagents(subagentParent)
