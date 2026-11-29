@@ -92,21 +92,21 @@ A session can change model between turns (`settings.set` → `session.settings`)
 `turn.ended` carries the `provider` and `model` the provider reports (Claude: the turn's per-model entry with the
 largest cost, the most output tokens on a tie, so subagents on a cheaper model do not take the turn; OpenCode: the
 steps' model, **provisional**). Claude's `total_cost_usd` and `modelUsage` are cumulative over the SDK process, not
-per turn: the sidecar emits the difference to the previous `result`. A restart of the totals counts every model from
-zero: either the total cost dropped (`/clear`) or any value of any model did. A model a result does not list keeps
-its earlier baseline (an interrupted result can carry an empty `modelUsage`); after a restart the baseline is the
-result's `modelUsage`. After a resume the host passes the session's earlier cost as `priorCostUsd` in the start spec
-(the sum of the reported `turn.ended.costUsd` after the `notice {provider_session}` marker), so the first turn after
-a resume reports its own cost, not the session's. Readers take `turn.ended.model`, else `turn.started.model`, else
-the last `session.settings` / `session.started` model. `usage`, `costUsd` and `durationMs` stay as they are; an
-absent `costUsd` means the provider reported none, not a free turn (the generator binds optional numbers as Go
-pointers for this).
+per turn: the sidecar emits the difference to the previous `result`, and only a clear drop of the total cost
+(`/clear`) restarts it and counts from zero. After a resume the host passes the session's earlier cost as
+`priorCostUsd` in the start spec (the sum of the reported `turn.ended.costUsd` after the `notice {provider_session}`
+marker), so the first turn after a resume reports its own cost, not the session's.
+Readers take `turn.ended.model`, else `turn.started.model`, else the last `session.settings` / `session.started`
+model. `usage`, `costUsd` and `durationMs` stay as they are; an absent `costUsd` means the provider reported none,
+not a free turn (the generator binds optional numbers as Go pointers for this).
 
 `turn.ended.models` lists the turn's work per model, one entry per model (tokens as in `usage`, `costUsd` when
-reported). Claude: the growth of each `modelUsage` entry since the previous `result`, by the same rules as the cost
-(no earlier snapshot after a resume: no list for that turn, and the turn's `model` from the totals). When the totals
-restarted, every model counts from zero, so the turn's `model` is the model that worked, not one that happens to lie
-above its old value. A numeric `costUSD` is reported even at no growth, as `0`; a missing or non-numeric one leaves
+reported). Claude: the growth of each `modelUsage` entry since the previous `result`. A session that was not resumed
+starts from an empty baseline; a resumed one starts with none, so it lists nothing until a result with a non-empty
+`modelUsage` has set the baseline, whatever `priorCostUsd` is. Only a restart of the cost total counts every model
+from zero (the turn's `model` is then the model that worked, not one that happens to lie above its old value); a
+single counter that fell is not counted, its growth is 0 for the turn, and a model a result does not list keeps its
+baseline. A numeric `costUSD` is reported even at no growth, as `0`; a missing or non-numeric one leaves
 `costUsd` out. The entries can differ from `usage`, which the SDK reports per turn on its own. OpenCode: the steps'
 tokens and cost grouped by each step's model (the model of the `session.step.started` with the same
 `assistantMessageID`), and there the entries add up to `usage` and `costUsd`. Steps of a subagent's own session are

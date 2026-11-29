@@ -183,6 +183,8 @@ export class Translator {
   private readonly openTools = new Map<string, OpenTool>();
   private readonly todos: TodoList;
   private costTotal: number | undefined;
+  // modelTotals is the cumulative modelUsage as of the last result that set
+  // it; undefined until one has.
   private modelTotals: Record<string, SDKModelUsage> | undefined;
   // echoes: Claude Code stamps frames with the uuid of the user message
   // they answer (user_message_uuid); once seen, a result without the stamp
@@ -196,7 +198,12 @@ export class Translator {
     this.now = cfg.now ?? Date.now;
     this.todos = new TodoList(cfg.resumed !== true);
     this.costTotal = cfg.priorCostUsd;
-    this.modelTotals = cfg.priorCostUsd === 0 ? {} : undefined;
+    // A session that was not resumed has done nothing yet, so its baseline is
+    // empty. A resumed one may run in a fresh SDK process whose modelUsage
+    // still holds the earlier turns: it has no baseline until a result sets
+    // one, whatever priorCostUsd says (a resume whose earlier turns reported
+    // no cost sends 0).
+    this.modelTotals = cfg.resumed === true ? undefined : {};
   }
 
   // seedStreamMessage sets the open stream message as a message_start would
@@ -657,32 +664,47 @@ export class Translator {
     const zero = zeroed(m);
     const spend = zero ? undefined : this.costDelta(m.total_cost_usd);
     const cost = spend?.costUsd;
-    // The cumulative modelUsage before this result: the turn's model and its
-    // per-model entries both read it, and only then is it extended.
-    const prev = this.modelTotals;
-    const snapshot =
-      zero || m.modelUsage === null || typeof m.modelUsage !== "object"
+    // snap is this result's cumulative modelUsage; an empty object is none: an
+    // interrupted result can carry one, and adopting it would read as "the
+    // session did nothing so far" for every turn after it.
+    const snap =
+      zero ||
+      m.modelUsage === null ||
+      typeof m.modelUsage !== "object" ||
+      Object.keys(m.modelUsage).length === 0
         ? undefined
         : m.modelUsage;
+    // Only the cost total's restart (see costDelta) is one. The SDK may
+    // recount a single counter of a model; treating that as a restart
+    // reported the session's lifetime usage a second time.
+    const reset = spend?.reset === true;
+    // The baseline before this result: the turn's model reads it, and only
+    // then is it extended.
+    const prev = this.modelTotals;
     let model: string | undefined;
     let models: ModelUsage[] = [];
-    if (snapshot !== undefined) {
-      if (prev === undefined) {
-        // No earlier snapshot (a resume): nothing to difference, so the
-        // totals stand for the turn.
-        model = turnModel(snapshot);
-        this.modelTotals = snapshot;
-      } else {
-        // One decision for the whole result: the SDK restarted its totals
-        // (the total cost dropped, or any model's value did), so every model
-        // counts from zero; otherwise each entry is a difference to the
-        // snapshot. The snapshot is merged, not replaced: a model this result
-        // does not list keeps its baseline for the next turn.
-        const reset = spend?.reset === true || restarted(prev, snapshot);
-        models = modelUsageDelta(prev, snapshot, reset);
-        model = entryModel(models);
-        this.modelTotals = reset ? snapshot : { ...prev, ...snapshot };
-      }
+    if (snap === undefined) {
+      // No models this turn, and the baseline stays exactly as it is. After a
+      // restart of the cost total its entries belong to totals that no longer
+      // exist, so they go.
+      if (reset) this.modelTotals = {};
+    } else if (prev === undefined) {
+      // No baseline yet (a resumed session): this result's totals hold the
+      // session's earlier work, so they only become the baseline.
+      model = turnModel(snap);
+      this.modelTotals = snap;
+    } else if (reset) {
+      // The cost total restarted (/clear): every model counts from zero, and
+      // this result's totals are the new baseline.
+      models = modelUsageDelta(prev, snap, true);
+      model = entryModel(models);
+      this.modelTotals = snap;
+    } else {
+      // Differences to the baseline. The baseline is merged, not replaced: a
+      // model this result does not list keeps its entry for the next turn.
+      models = modelUsageDelta(prev, snap, false);
+      model = entryModel(models);
+      this.modelTotals = { ...prev, ...snap };
     }
     const t: TurnEnded = { outcome: "completed", durationMs: m.duration_ms };
     if (m.subtype === "success") {
@@ -753,33 +775,9 @@ function counters(u: SDKModelUsage) {
   };
 }
 
-// restarted: the SDK restarted its cumulative modelUsage before this result,
-// i.e. one of a model's counters lies below its snapshot (they only grow
-// otherwise).
-function restarted(
-  prev: Record<string, SDKModelUsage>,
-  usage: Record<string, SDKModelUsage>,
-): boolean {
-  for (const [model, u] of Object.entries(usage)) {
-    const p = prev[model];
-    if (p === undefined) continue;
-    const now = counters(u);
-    const before = counters(p);
-    if (
-      now.inputTokens < before.inputTokens ||
-      now.outputTokens < before.outputTokens ||
-      now.cacheRead < before.cacheRead ||
-      now.cacheWrite < before.cacheWrite ||
-      now.cost < before.cost - COST_TOLERANCE
-    )
-      return true;
-  }
-  return false;
-}
-
 // turnModel is the model with the largest cumulative cost in the totals, and
-// the most output tokens on a tie; without an earlier snapshot the totals
-// stand for the turn.
+// the most output tokens on a tie; the baseline a result adopts stands for the
+// session, so its totals name that turn's model.
 function turnModel(usage: Record<string, SDKModelUsage>): string | undefined {
   let best: string | undefined;
   let bestCost = -1;
@@ -813,27 +811,25 @@ function entryModel(models: ModelUsage[]): string | undefined {
 }
 
 // modelUsageDelta is what each model did in this result: the difference
-// between the cumulative modelUsage and the snapshot before it. When the
-// result restarted the totals (see restarted), every model counts from zero
-// and its current values are the turn's. A model with no growth in any field
-// did nothing in the turn and gets no entry. Without an earlier snapshot there
-// is nothing to difference, as with the cost: the totals stand for the whole
-// session. The entries need not add up to usage: the SDK reports that per turn
-// on its own.
+// between the cumulative modelUsage and the baseline before it. When the cost
+// total restarted (see costDelta), every model counts from zero and its
+// current values are the turn's. A counter below the baseline without such a
+// restart is 0 for the turn, never negative and never its full value: the SDK
+// may recount one counter of a model. A model with no growth in any field did
+// nothing in the turn and gets no entry. The entries need not add up to usage:
+// the SDK reports that per turn on its own.
 function modelUsageDelta(
-  prev: Record<string, SDKModelUsage> | undefined,
+  prev: Record<string, SDKModelUsage>,
   usage: Record<string, SDKModelUsage>,
   reset: boolean,
 ): ModelUsage[] {
-  if (prev === undefined) return [];
   const out: ModelUsage[] = [];
   for (const [model, u] of Object.entries(usage)) {
     const p = prev[model];
     const now = counters(u);
     const before = p === undefined ? undefined : counters(p);
-    // The turn's value of one field: the current value when the result
-    // restarted the totals or the snapshot had no entry for it, else the
-    // difference.
+    // The turn's value of one field: the current value when the cost total
+    // restarted or the baseline had no entry for it, else the difference.
     const turn = (value: number, previous: number | undefined): number =>
       reset || previous === undefined ? value : Math.max(0, value - previous);
     const inputTokens = turn(now.inputTokens, before?.inputTokens);
