@@ -306,8 +306,8 @@ func TestStartLine_firstStartAndResume(t *testing.T) {
 	dir := filepath.Dir(r.logPath)
 	want := claude.StartSpec{SessionID: sid, Resume: false, Cwd: dir, Mode: event.PermissionModeAsk,
 		ModeCap: event.PermissionModeAuto, Model: "claude-opus-5-5", Effort: event.EffortDefault,
-		ClaudeExecutable: layout.ClaudeCLI, SettingsPath: layout.Settings,
-		Settings: json.RawMessage(`{"attribution":{"commit":"","pr":""},"sandbox":{"enabled":false}}`), Version: "1.2.3",
+		ClaudeExecutable: layout.ClaudeCLI, SettingsPath: layout.Settings, Version: "1.2.3",
+		Settings: json.RawMessage(`{"attribution":{"commit":"","pr":"","sessionUrl":false},"sandbox":{"enabled":false}}`),
 		MCPServers: map[string]claude.MCPServer{"flow": {Type: "stdio",
 			Command: "/opt/flow/releases/1.2.3/flowd", Args: []string{"mcp"},
 			Env: map[string]string{claude.MCPTokenVar: "mcp-token"}}}}
@@ -868,10 +868,11 @@ func TestSettingsLayer(t *testing.T) {
 		s    claude.Session
 		want string
 	}{
-		{"default: off", claude.Session{}, `{"attribution":{"commit":"","pr":""},"sandbox":{"enabled":false}}`},
+		{"default: off", claude.Session{},
+			`{"attribution":{"commit":"","pr":"","sessionUrl":false},"sandbox":{"enabled":false}}`},
 		{"kept by the owner", claude.Session{Attribution: true}, `{"sandbox":{"enabled":false}}`},
 		{"with owner text", claude.Session{OwnerPrompt: "# The owner's preferences\n\nTalk to the owner in German."},
-			`{"attribution":{"commit":"","pr":""},"sandbox":{"enabled":false}}`},
+			`{"attribution":{"commit":"","pr":"","sessionUrl":false},"sandbox":{"enabled":false}}`},
 	} {
 		got := claude.SettingsLayer(tc.s)
 		if string(got) != tc.want {

@@ -171,7 +171,8 @@ func TestNewAdapter_sessionFromBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := claude.NewStartSpec(a.(*claude.Adapter).Config().Session, claude.State{Resume: true})
-	if want := `{"attribution":{"commit":"","pr":""},"sandbox":{"enabled":false}}`; string(st.Settings) != want {
+	want := `{"attribution":{"commit":"","pr":"","sessionUrl":false},"sandbox":{"enabled":false}}`
+	if string(st.Settings) != want {
 		t.Errorf("settings %s, want %s", st.Settings, want)
 	}
 	if st.OwnerPrompt != "" {

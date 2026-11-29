@@ -887,7 +887,7 @@ describe("stdio loop against a stand-in SDK", () => {
     const h = harness(sdk.query);
     const layer = {
       sandbox: { enabled: false },
-      attribution: { commit: "", pr: "" },
+      attribution: { commit: "", pr: "", sessionUrl: false },
     };
     h.start({ settings: layer });
     h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
@@ -916,7 +916,7 @@ describe("stdio loop against a stand-in SDK", () => {
       "x",
       [1],
       {},
-      { attribution: { commit: "", pr: "" } },
+      { attribution: { commit: "", pr: "", sessionUrl: false } },
       { sandbox: null },
       { sandbox: {} },
       { sandbox: { enabled: true } },

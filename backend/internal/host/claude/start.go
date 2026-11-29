@@ -85,9 +85,10 @@ type Session struct {
 // Claude Code's own sandbox off, since the Flow sandbox is the boundary. docs/architecture.md, "Sandbox layout".
 const BaseSettings = `{"sandbox": {"enabled": false}}`
 
-// noAttribution empties both attribution texts. Both, since Claude Code 2.1.332 takes a text it finds unset from its
-// default; the object form, not false, since the type definitions say older versions reject a boolean.
-var noAttribution = map[string]string{"commit": "", "pr": ""}
+// noAttribution empties both attribution texts and drops the claude.ai session link, what the type definitions say
+// false means. All keys, since Claude Code 2.1.332 takes a text it finds unset from its default (and sessionUrl
+// defaults to true); the object form, not false, since the type definitions say older versions reject a boolean.
+var noAttribution = map[string]any{"commit": "", "pr": "", "sessionUrl": false}
 
 // SettingsLayer is the Flow settings layer one session starts with: BaseSettings plus the attribution-off object
 // unless the session's preferences keep the attribution. It is the flag-settings layer (the SDK's settings option),
@@ -105,7 +106,7 @@ func SettingsLayer(s Session) json.RawMessage {
 	}
 	b, err := json.Marshal(layer)
 	if err != nil {
-		panic(err) // strings and maps only
+		panic(err) // strings, booleans and maps only
 	}
 	return b
 }
