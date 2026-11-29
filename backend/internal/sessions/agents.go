@@ -26,6 +26,38 @@ const claudeDefaultModel = "claude-opus-5-5"
 var claudeEfforts = []apitypes.Effort{apitypes.EffortLow, apitypes.EffortMedium, apitypes.EffortHigh,
 	apitypes.EffortXhigh, apitypes.EffortMax}
 
+// opencodeProvider is an OpenCode provider Flow offers models of, under its OpenCode provider id.
+type opencodeProvider struct {
+	ID     string
+	Models []apitypes.ModelInfo
+}
+
+// opencodeProviders are the OpenCode models the composer offers, kept by hand like claudeModels: OpenCode takes any
+// model id and Flow asks no API for a list. A model's id is "<providerID>/<modelID>" as the OpenCode adapter takes it,
+// and Via names the provider whose key runs it. A provider missing here adds no model, even with a stored key.
+var opencodeProviders = []opencodeProvider{
+	{ID: "deepseek", Models: []apitypes.ModelInfo{
+		{ID: "deepseek/deepseek-flash", Label: "DeepSeek Flash", Via: "deepseek"},
+	}},
+}
+
+// opencodeInfo is OpenCode's entry in the catalog: the models of every provider keyed says a provider key is stored
+// for, in the table's order. A provider the table does not know adds none. No efforts: the adapter runs the provider
+// at its own fixed reasoning level, and a provider without levels makes the UI hide the effort picker.
+func opencodeInfo(keyed map[string]bool) apitypes.ProviderInfo {
+	out := apitypes.ProviderInfo{Provider: apitypes.ProviderOpencode, Models: []apitypes.ModelInfo{}}
+	for _, p := range opencodeProviders {
+		if keyed[p.ID] {
+			out.Models = append(out.Models, p.Models...)
+		}
+	}
+	out.Available = len(out.Models) > 0
+	if out.Available {
+		out.DefaultModel = out.Models[0].ID
+	}
+	return out
+}
+
 // catalogModes are the permission modes, least to most permissive (the contract's order).
 var catalogModes = []apitypes.PermissionMode{apitypes.PermissionModePlan, apitypes.PermissionModeAsk,
 	apitypes.PermissionModeAcceptEdits, apitypes.PermissionModeAuto, apitypes.PermissionModeFullAccess}
@@ -36,12 +68,13 @@ type Keys interface {
 }
 
 // Catalog is the agent catalog: Claude with the credential modes the stored keys allow, and subscription_login when
-// signedIn says the home volume holds a login (flowd's Hello; nil: not known). OpenCode is left out until its
-// adapter exists (flowd refuses its sessions with not_implemented); the contract's available=false means "no key",
+// signedIn says the home volume holds a login (flowd's Hello; nil: not known); then OpenCode with the models of every
+// provider a stored provider key names, unavailable without one. The contract's available=false means "no key",
 // not "not built".
 func Catalog(ctx context.Context, keys Keys, signedIn func(context.Context) bool) (apitypes.AgentCatalog, error) {
 	claude := apitypes.ProviderInfo{Provider: apitypes.ProviderClaude, Models: claudeModels,
 		DefaultModel: claudeDefaultModel, Efforts: claudeEfforts, DefaultEffort: apitypes.EffortDefault}
+	keyed := map[string]bool{}
 	if keys != nil {
 		list, err := keys.Keys(ctx)
 		if err != nil {
@@ -51,6 +84,9 @@ func Catalog(ctx context.Context, keys Keys, signedIn func(context.Context) bool
 		for _, k := range list {
 			token = token || k.Kind == apitypes.ApiKeyKindClaudeToken
 			apiKey = apiKey || k.Kind == apitypes.ApiKeyKindAnthropic
+			if k.Kind == apitypes.ApiKeyKindOpencodeProvider {
+				keyed[k.Provider] = true
+			}
 		}
 		if token {
 			claude.ClaudeAuths = append(claude.ClaudeAuths, apitypes.ClaudeAuthSubscriptionToken)
@@ -63,7 +99,7 @@ func Catalog(ctx context.Context, keys Keys, signedIn func(context.Context) bool
 		claude.ClaudeAuths = append(claude.ClaudeAuths, apitypes.ClaudeAuthSubscriptionLogin)
 	}
 	claude.Available = len(claude.ClaudeAuths) > 0
-	return apitypes.AgentCatalog{Providers: []apitypes.ProviderInfo{claude}, Modes: catalogModes}, nil
+	return apitypes.AgentCatalog{Providers: []apitypes.ProviderInfo{claude, opencodeInfo(keyed)}, Modes: catalogModes}, nil
 }
 
 // ListAgents implements httpapi.Sessions.
