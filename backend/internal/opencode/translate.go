@@ -36,7 +36,10 @@ type turn struct {
 	// finished is the tool calls whose end the log holds. A call leaves tools once it closes, so without this set a
 	// resync could not tell a call it started and ended from one it never saw.
 	finished map[string]bool
-	cwd      string
+	// counted is the assistant message of every step whose usage the turn took from the message list: that step's
+	// own end frame must not count the same tokens again.
+	counted map[string]bool
+	cwd     string
 }
 
 // openTool is one tool call of the turn: the name from the frame that carries it, the input the call was made with,
@@ -111,10 +114,16 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		return nil, false
 	case "session.step.ended":
 		var d struct {
-			Tokens Tokens  `json:"tokens"`
-			Cost   float64 `json:"cost"`
+			AssistantMessageID string  `json:"assistantMessageID"`
+			Tokens             Tokens  `json:"tokens"`
+			Cost               float64 `json:"cost"`
 		}
 		if json.Unmarshal(e.Data, &d) != nil {
+			return nil, false
+		}
+		if t.counted[d.AssistantMessageID] {
+			// The list already summed this step: a frame the new stream buffered while the list was read would
+			// count its step twice.
 			return nil, false
 		}
 		// tokens.input excludes the cache reads (the recorded cost only adds up that way); output and reasoning are
@@ -169,7 +178,10 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		tool := t.tool(d.ID)
 		if tool.started {
 			// The call's start is in the log: a resync brought it, or the frame came twice, and a row must not open
-			// twice.
+			// twice. Its input is still kept: a permission prompt that names this call shows it to the owner.
+			if len(d.Input) > 0 {
+				tool.input = d.Input
+			}
 			return nil, false
 		}
 		t.started(d.ID, tool, e.Created)
