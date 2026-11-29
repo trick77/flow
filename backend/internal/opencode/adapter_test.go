@@ -3657,6 +3657,22 @@ func firstExecution(list []map[string]any) []map[string]any {
 	return list[at:]
 }
 
+// laterTurn puts a turn after the recorded one in a list the fake serves, newest first: its end, a step with sums of
+// its own and its prompt. A record read past the recorded turn's end finds them.
+func laterTurn(list []map[string]any) []map[string]any {
+	return append([]map[string]any{
+		{"id": "msg_later_end", "type": "idle", "outcome": "failed"},
+		{"id": "msg_later_step", "type": "assistant", "time": map[string]any{"created": 30, "completed": 40},
+			"model": map[string]any{"id": "deepseek-flash", "providerID": "deepseek"},
+			"tokens": map[string]any{"input": 999, "output": 99, "reasoning": 0,
+				"cache": map[string]any{"read": 0, "write": 0}},
+			"cost": 1.5,
+			"content": []any{map[string]any{"type": "text", "text": "the later turn's answer",
+				"time": map[string]any{"created": 30, "completed": 40}}}},
+		{"id": "msg_later_prompt", "type": "user", "text": "later"},
+	}, list...)
+}
+
 // subagentReport is the synthetic inbox item the server queues when a child's execution ended.
 func subagentReport(sid, inbox, child string) string {
 	return jsonFrame("session.inbox.enqueued", map[string]any{
@@ -4066,6 +4082,41 @@ func TestStreamBreakSubagentTurnFromTheRecord(t *testing.T) {
 	}
 }
 
+// A subagent turn's record may hold a later turn's entries behind its own: they are not the turn's, so neither their
+// rows nor their sums reach it, and it ends with its own outcome.
+func TestStreamBreakSubagentTurnRecordCutAtTheNextTurn(t *testing.T) {
+	f := newFake(t)
+	frames := readFrames(t, subagentTurnFixture)
+	f.messageList = laterTurn(readSubagentList(t, "msg_m1"))
+	f.active = false
+	f.onPrompt = func(int, string) {}
+	s := &script{t: t, f: f, frames: frames, inbox: "msg_m1", session: subagentTurnParent}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	s.upTo("session.execution.started")
+	f.closeStreams()
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	wantUsage := event.Usage{InputTokens: 5412, OutputTokens: 561, CacheReadTokens: 52480}
+	if te.Outcome != event.TurnOutcomeCompleted || te.Usage == nil || *te.Usage != wantUsage {
+		t.Errorf("turn.ended %+v, want the record's own sums %+v", te, wantUsage)
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+	// The later turn's answer and its failed end are not this turn's.
+	for _, text := range assistantTexts(t, evs) {
+		if strings.Contains(text.Text, "the later turn's answer") {
+			t.Errorf("text %q, want nothing of the turn that follows", text.Text)
+		}
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n != nil {
+		t.Errorf("a %s notice, want none: the record held the whole turn", adapterkit.NoticeNotRun)
+	}
+}
+
 // A child that neither runs nor reported when the stream comes back never will: the report wait gives it up after its
 // grace, and the turn ends with the end the record holds.
 func TestStreamBreakSubagentReportGivenUp(t *testing.T) {
@@ -4378,6 +4429,128 @@ func TestStreamBreakWithoutSubagentsListFails(t *testing.T) {
 	}
 	if n := f.activeCallCount(); n != 0 {
 		t.Errorf("the active list was asked %d times, want the record's end decided before it", n)
+	}
+}
+
+// A plain turn's record may hold a later turn's entries behind its own end: only this turn's rows come, its usage
+// only, and it ends with its own outcome — the turn that follows is read once its own prompt is where the catch-up
+// starts.
+func TestStreamBreakPlainTurnRecordCutAtTheNextTurn(t *testing.T) {
+	f := newFake(t)
+	frames := readFrames(t, toolTurn)
+	list := withPrompt(readMessageList(t), "msg_m1")
+	// The later turn's step reports sums of its own: a record read past this turn's end would add them.
+	for _, m := range list {
+		if m["id"] != "msg_227808c66001SLX3Rx2j57Y3yf" {
+			continue
+		}
+		m["tokens"] = map[string]any{"input": 999, "output": 99, "reasoning": 0,
+			"cache": map[string]any{"read": 0, "write": 0}}
+		m["cost"] = 1.5
+	}
+	f.messageList = list
+	f.onPrompt = func(int, string) {}
+	s := &script{t: t, f: f, frames: frames, inbox: "msg_m1", session: toolTurnSID}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	s.upTo("session.tool.success")
+	f.closeStreams()
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	wantUsage := event.Usage{InputTokens: 5214, OutputTokens: 100, CacheReadTokens: 36992}
+	if te.Outcome != event.TurnOutcomeCompleted || te.Usage == nil || *te.Usage != wantUsage {
+		t.Errorf("turn.ended %+v, want this turn's sums %+v", te, wantUsage)
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+	// The later turn's blocks are not this turn's rows: its thinking and its half-written answer stay out.
+	if texts := assistantTexts(t, evs); len(texts) != 1 ||
+		texts[0].BlockID != "msg_2278083d6001UwsQ8FqE1MzyrY:0" {
+		t.Errorf("texts %+v, want this turn's answer as one block", texts)
+	}
+	if n := count(evs, event.KindAssistantThinking); n != 0 {
+		t.Errorf("%d thinking blocks, want none: they are the later turn's", n)
+	}
+	for _, e := range evs {
+		var id string
+		switch e.Kind {
+		case event.KindToolStarted:
+			var ts event.ToolStarted
+			_ = json.Unmarshal(e.Data, &ts)
+			id = ts.ToolID
+		case event.KindToolFinished:
+			var tf event.ToolFinished
+			_ = json.Unmarshal(e.Data, &tf)
+			id = tf.ToolID
+		default:
+			continue
+		}
+		if id != toolShell && id != toolRead {
+			t.Errorf("%s of %s, want this turn's two calls only", e.Kind, id)
+		}
+	}
+}
+
+// An end frame that arrives during the catch-up of a plain turn's record that has no end yet ends the turn from the
+// frame, once, whatever the active list still says about the session — the record brought its rows and nothing that
+// would hold the turn.
+func TestStreamBreakPlainTurnEndFrameWhileCatchingUp(t *testing.T) {
+	f := newFake(t)
+	frames := readFrames(t, toolTurn)
+	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1"))
+	// The session itself still executes: nothing but the frame says how the turn ended.
+	f.active = true
+	// The read the reconnect starts with fails, so the turn is still catching up when the end frame arrives; the reads
+	// that follow succeed.
+	f.messageStatusFor = func(n int) int {
+		if n == 0 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+	}
+	s := &script{t: t, f: f, frames: frames, inbox: "msg_m1", session: toolTurnSID}
+	r := newRig(t, opts{serve: f, reconnect: 500 * time.Millisecond})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	s.upTo("session.tool.success")
+	f.closeStreams()
+	waitFor(t, "the failed read of the catch-up", func() bool { return f.messageCallCount() >= 1 })
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want the frame's completed", te)
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+	// The record's rows came with the frame's end: the call the stream never showed is in the log once.
+	reads := 0
+	for _, e := range evs {
+		if e.Kind != event.KindToolFinished {
+			continue
+		}
+		var tf event.ToolFinished
+		_ = json.Unmarshal(e.Data, &tf)
+		if tf.ToolID == toolRead {
+			reads++
+		}
+	}
+	if reads != 1 {
+		t.Errorf("%d rows of %s, want the record's one", reads, toolRead)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := count(r.events(), event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended after the wait, want one: the frame ended the turn once", n)
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n != nil {
+		t.Errorf("a %s notice, want none: the frame ended the turn", adapterkit.NoticeNotRun)
 	}
 }
 
