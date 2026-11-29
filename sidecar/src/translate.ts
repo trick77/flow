@@ -655,9 +655,10 @@ export class Translator {
     // A zeroed result (crash, startup failure) says nothing about the spend:
     // the totals stay, and the turn reports no cost.
     const zero = zeroed(m);
-    const cost = zero ? undefined : this.costDelta(m.total_cost_usd);
+    const spend = zero ? undefined : this.costDelta(m.total_cost_usd);
+    const cost = spend?.costUsd;
     // The cumulative modelUsage before this result: the turn's model and its
-    // per-model entries both read it, and only then is it replaced.
+    // per-model entries both read it, and only then is it extended.
     const prev = this.modelTotals;
     const snapshot =
       zero || m.modelUsage === null || typeof m.modelUsage !== "object"
@@ -666,9 +667,22 @@ export class Translator {
     let model: string | undefined;
     let models: ModelUsage[] = [];
     if (snapshot !== undefined) {
-      model = turnModel(prev, snapshot);
-      models = modelUsageDelta(prev, snapshot);
-      this.modelTotals = snapshot;
+      if (prev === undefined) {
+        // No earlier snapshot (a resume): nothing to difference, so the
+        // totals stand for the turn.
+        model = turnModel(snapshot);
+        this.modelTotals = snapshot;
+      } else {
+        // One decision for the whole result: the SDK restarted its totals
+        // (the total cost dropped, or any model's value did), so every model
+        // counts from zero; otherwise each entry is a difference to the
+        // snapshot. The snapshot is merged, not replaced: a model this result
+        // does not list keeps its baseline for the next turn.
+        const reset = spend?.reset === true || restarted(prev, snapshot);
+        models = modelUsageDelta(prev, snapshot, reset);
+        model = entryModel(models);
+        this.modelTotals = reset ? snapshot : { ...prev, ...snapshot };
+      }
     }
     const t: TurnEnded = { outcome: "completed", durationMs: m.duration_ms };
     if (m.subtype === "success") {
@@ -703,31 +717,76 @@ export class Translator {
   // costDelta is this result's share of the SDK's cumulative total_cost_usd.
   // Only a clear drop below the last total is a reset (/clear) and counts from
   // zero: a total a hair below it (the host's rounded sum after a resume, or
-  // float noise) is no spend, never the whole session billed again.
-  private costDelta(total: unknown): number | undefined {
-    if (typeof total !== "number") return undefined;
+  // float noise) is no spend, never the whole session billed again. A reset
+  // restarted the totals the modelUsage lives in, so it is reported as well.
+  private costDelta(total: unknown): { costUsd?: number; reset: boolean } {
+    if (typeof total !== "number") return { reset: false };
     const prev = this.costTotal;
     this.costTotal = total;
-    if (prev === undefined) return undefined;
-    if (total < prev - COST_TOLERANCE) return round(total);
-    return round(Math.max(0, total - prev));
+    if (prev === undefined) return { reset: false };
+    if (total < prev - COST_TOLERANCE)
+      return { costUsd: round(total), reset: true };
+    return { costUsd: round(Math.max(0, total - prev)), reset: false };
   }
 }
 
-// turnModel is the model that carried most of this result's cost, from the
-// cumulative modelUsage; without an earlier snapshot the totals stand for
-// the turn.
-function turnModel(
-  prev: Record<string, SDKModelUsage> | undefined,
+// numOf is an SDK number field, or undefined when it is missing or not finite.
+function numOf(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
+}
+
+// num is an SDK number field: missing or not finite reads as 0, so a field the
+// SDK leaves out is no NaN, null or absent value downstream.
+function num(v: unknown): number {
+  return numOf(v) ?? 0;
+}
+
+// counters are the fields of a cumulative modelUsage entry the turn's numbers
+// rest on.
+function counters(u: SDKModelUsage) {
+  return {
+    inputTokens: num(u.inputTokens),
+    outputTokens: num(u.outputTokens),
+    cacheRead: num(u.cacheReadInputTokens),
+    cacheWrite: num(u.cacheCreationInputTokens),
+    cost: num(u.costUSD),
+  };
+}
+
+// restarted: the SDK restarted its cumulative modelUsage before this result,
+// i.e. one of a model's counters lies below its snapshot (they only grow
+// otherwise).
+function restarted(
+  prev: Record<string, SDKModelUsage>,
   usage: Record<string, SDKModelUsage>,
-): string | undefined {
+): boolean {
+  for (const [model, u] of Object.entries(usage)) {
+    const p = prev[model];
+    if (p === undefined) continue;
+    const now = counters(u);
+    const before = counters(p);
+    if (
+      now.inputTokens < before.inputTokens ||
+      now.outputTokens < before.outputTokens ||
+      now.cacheRead < before.cacheRead ||
+      now.cacheWrite < before.cacheWrite ||
+      now.cost < before.cost - COST_TOLERANCE
+    )
+      return true;
+  }
+  return false;
+}
+
+// turnModel is the model with the largest cumulative cost in the totals, and
+// the most output tokens on a tie; without an earlier snapshot the totals
+// stand for the turn.
+function turnModel(usage: Record<string, SDKModelUsage>): string | undefined {
   let best: string | undefined;
   let bestCost = -1;
   let bestOut = -1;
   for (const [name, u] of Object.entries(usage)) {
-    const p = prev?.[name];
-    const cost = (u.costUSD ?? 0) - (p?.costUSD ?? 0);
-    const out = (u.outputTokens ?? 0) - (p?.outputTokens ?? 0);
+    const cost = num(u.costUSD);
+    const out = num(u.outputTokens);
     if (cost > bestCost || (cost === bestCost && out > bestOut)) {
       best = name;
       bestCost = cost;
@@ -737,41 +796,51 @@ function turnModel(
   return bestCost > 0 || bestOut > 0 ? best : undefined;
 }
 
+// entryModel is the turn's model among its per-model entries: the largest
+// cost, and the most output tokens on a tie.
+function entryModel(models: ModelUsage[]): string | undefined {
+  let best: ModelUsage | undefined;
+  for (const e of models) {
+    const cost = e.costUsd ?? 0;
+    if (
+      best === undefined ||
+      cost > (best.costUsd ?? 0) ||
+      (cost === (best.costUsd ?? 0) && e.outputTokens > best.outputTokens)
+    )
+      best = e;
+  }
+  return best?.model;
+}
+
 // modelUsageDelta is what each model did in this result: the difference
-// between the cumulative modelUsage and the snapshot before it, by the same
-// cases as costDelta. A field below its snapshot is a reset (/clear): that
-// model counts from zero and its current values are the turn's. A model with
-// no growth in any field did nothing in the turn and gets no entry. Without
-// an earlier snapshot there is nothing to difference, as with the cost: the
-// totals stand for the whole session. The entries need not add up to usage:
-// the SDK reports that per turn on its own.
+// between the cumulative modelUsage and the snapshot before it. When the
+// result restarted the totals (see restarted), every model counts from zero
+// and its current values are the turn's. A model with no growth in any field
+// did nothing in the turn and gets no entry. Without an earlier snapshot there
+// is nothing to difference, as with the cost: the totals stand for the whole
+// session. The entries need not add up to usage: the SDK reports that per turn
+// on its own.
 function modelUsageDelta(
   prev: Record<string, SDKModelUsage> | undefined,
   usage: Record<string, SDKModelUsage>,
+  reset: boolean,
 ): ModelUsage[] {
   if (prev === undefined) return [];
   const out: ModelUsage[] = [];
   for (const [model, u] of Object.entries(usage)) {
     const p = prev[model];
-    const reset =
-      p !== undefined &&
-      (u.inputTokens < p.inputTokens ||
-        u.outputTokens < p.outputTokens ||
-        u.cacheReadInputTokens < p.cacheReadInputTokens ||
-        u.cacheCreationInputTokens < p.cacheCreationInputTokens ||
-        (u.costUSD ?? 0) < (p.costUSD ?? 0) - COST_TOLERANCE);
-    // The turn's value of one field: the current value when the model counts
-    // from zero or the snapshot had no entry for it, else the difference.
-    const turn = (now: number, before: number | undefined): number =>
-      reset || before === undefined ? now : Math.max(0, now - before);
-    const inputTokens = turn(u.inputTokens, p?.inputTokens);
-    const outputTokens = turn(u.outputTokens, p?.outputTokens);
-    const readTokens = turn(u.cacheReadInputTokens, p?.cacheReadInputTokens);
-    const writeTokens = turn(
-      u.cacheCreationInputTokens,
-      p?.cacheCreationInputTokens,
-    );
-    const costUsd = round(turn(u.costUSD ?? 0, p?.costUSD));
+    const now = counters(u);
+    const before = p === undefined ? undefined : counters(p);
+    // The turn's value of one field: the current value when the result
+    // restarted the totals or the snapshot had no entry for it, else the
+    // difference.
+    const turn = (value: number, previous: number | undefined): number =>
+      reset || previous === undefined ? value : Math.max(0, value - previous);
+    const inputTokens = turn(now.inputTokens, before?.inputTokens);
+    const outputTokens = turn(now.outputTokens, before?.outputTokens);
+    const readTokens = turn(now.cacheRead, before?.cacheRead);
+    const writeTokens = turn(now.cacheWrite, before?.cacheWrite);
+    const costUsd = round(turn(now.cost, before?.cost));
     if (
       inputTokens === 0 &&
       outputTokens === 0 &&
@@ -783,7 +852,9 @@ function modelUsageDelta(
     const e: ModelUsage = { model, inputTokens, outputTokens };
     if (readTokens > 0) e.cacheReadTokens = readTokens;
     if (writeTokens > 0) e.cacheWriteTokens = writeTokens;
-    if (costUsd > 0) e.costUsd = costUsd;
+    // A numeric costUSD is reported even when it did not grow (costUsd 0);
+    // absent means the provider reported no cost, which is not 0.
+    if (numOf(u.costUSD) !== undefined) e.costUsd = costUsd;
     out.push(e);
   }
   return out;
