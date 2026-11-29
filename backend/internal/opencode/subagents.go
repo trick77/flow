@@ -21,6 +21,10 @@ type subagents struct {
 	// reports are the synthetic items this session was sent that no execution has finished answering, by their inbox
 	// id: one waits to be delivered, then the execution that was delivered it answers it.
 	reports map[string]*subagentReport
+	// queued is a report the record holds that no execution has answered yet: a catch-up knows it is there without its
+	// inbox id, so it is kept apart from reports. It is given up when an execution of this session ends, which is the
+	// one that answered it.
+	queued bool
 }
 
 // subagent is one session created under the followed one, or under a session that was: direct tells the two apart,
@@ -110,6 +114,8 @@ func (s *subagents) executionEnded(sid string) {
 				delete(s.reports, id)
 			}
 		}
+		// The execution that ended took what the record held queued: it was the one that answered it.
+		s.queued = false
 		return
 	}
 	if k := s.kids[sid]; k != nil && k.direct {
@@ -162,14 +168,62 @@ func (s *subagents) delivered(e Envelope) {
 }
 
 // held reports whether the turn must stay open: a direct child still works or ended and waits for its report to be
-// queued, or a synthetic report this session was sent is queued or being answered.
+// queued, a report the record holds is not answered yet, or a synthetic report this session was sent is queued or being
+// answered.
 func (s *subagents) held() bool {
 	for _, k := range s.kids {
 		if k.direct && (k.running || k.ended) {
 			return true
 		}
 	}
-	return len(s.reports) > 0
+	return s.queued || len(s.reports) > 0
+}
+
+// restore sets the state from what a break left of it, once the record and the active list have been read: working are
+// the direct children that execute now, ended those whose execution is over with no report in the record, and report is
+// true when the record holds a report no execution has answered. Every direct child the caller asked is in one of the
+// three, so a child that is in none works no longer and waits for nothing: its report was in the record. Children the
+// state already knew stay known, and a child it did not know — its creation frame was in the gap — is one of this
+// session's from here on.
+func (s *subagents) restore(working, ended []string, report bool) {
+	for _, k := range s.kids {
+		k.running, k.ended = false, false
+	}
+	for _, id := range working {
+		k := s.kid(id)
+		k.running = true
+	}
+	for _, id := range ended {
+		k := s.kid(id)
+		k.ended = true
+	}
+	s.queued = report
+}
+
+// kid is the direct child with this id, recorded when the state did not hold it yet.
+func (s *subagents) kid(id string) *subagent {
+	if s.kids == nil {
+		s.kids = map[string]*subagent{}
+	}
+	k, ok := s.kids[id]
+	if !ok {
+		k = &subagent{}
+		s.kids[id] = k
+	}
+	k.direct = true
+	return k
+}
+
+// children lists the direct children this state holds, sorted: the sessions a catch-up asks the active list about.
+func (s *subagents) children() []string {
+	var ids []string
+	for id, k := range s.kids {
+		if k.direct {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // working lists the direct children that work now, sorted: the ones a stop must interrupt.
@@ -214,4 +268,5 @@ func (s *subagents) owns(id string) bool {
 // reset forgets everything: the turn ended, and the next one starts with no subagent of its own.
 func (s *subagents) reset() {
 	s.kids, s.reports = nil, nil
+	s.queued = false
 }

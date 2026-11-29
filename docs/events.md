@@ -23,8 +23,11 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   contract tests replace them with recorded real streams (`opencode/text-turn.sse` is one recorded OpenCode turn;
   `opencode/tool-turn.sse` a tool turn and a reasoning turn that is interrupted; `opencode/denied-turn.sse` one with a
   failed read, a rule-allowed command and a rejected permission; `opencode/request-turn.sse` two writes asking for
-  permission at once, a failing shell command and a question answered through the form API; and
-  `opencode/tool-turn.messages.json` the message list of that tool turn).
+  permission at once, a failing shell command and a question answered through the form API;
+  `opencode/tool-turn.messages.json` the message list of that tool turn; `opencode/subagent-turn.sse` a turn whose
+  `subagent` works in a child session, the turn ending with the follow-up answer the report started, and
+  `opencode/subagent-stopped.sse` one the owner stopped while the child worked; each of the two with its message list
+  (`opencode/subagent-turn.messages.json`, `opencode/subagent-stopped.messages.json`)).
 
 ## Envelope, ids, ordering
 
@@ -109,8 +112,9 @@ single counter that fell is not counted, its growth is 0 for the turn, and a mod
 baseline. A numeric `costUSD` is reported even at no growth, as `0`; a missing or non-numeric one leaves
 `costUsd` out. The entries can differ from `usage`, which the SDK reports per turn on its own. OpenCode: the steps'
 tokens and cost grouped by each step's model (the model of the `session.step.started` with the same
-`assistantMessageID`), and there the entries add up to `usage` and `costUsd`. Steps of a subagent's own session are
-not counted yet (a `task` subagent runs in a child session, in the background).
+`assistantMessageID`), and there the entries add up to `usage` and `costUsd`. Steps of a subagent's own session count
+too, under the model that ran them: a `subagent` works in a child session, in the background, and its steps are the
+turn's.
 
 The effort goes the same way (`effort`, `Effort`): `turn.started` always carries it, `default` included, so a turn
 back on the agent's own effort is never read as the last turn's level; an absent one (logs from before) reads as
@@ -281,6 +285,7 @@ to the session's `sessionID`; envelope `{id, type, location, data}`.
 | `session.tool.progress` | `tool.progress` |
 | `session.tool.success` (`content`, `metadata`) | `tool.finished` ok, or error with `result.exitCode` when `metadata.exit` is non-zero |
 | `session.tool.failed` (`error.type`) | `tool.finished` denied when `error.type` is `permission.rejected`, else error |
+| tool `subagent` (and `task`) | `tool.started` kind `subagent`, `agentType` from the call's `input.agent`, `background: true`; its `tool.finished` says the launch worked, not how the work ended |
 | `permission.asked` (`id`, `action`, `resources`, `save`, `source.id`) | `permission.requested`; reply `POST /api/session/{id}/permission/{requestID}/reply {decision: once\|always\|reject}` |
 | `form.created` with `metadata.kind = question` | `question.asked`; reply `POST /api/session/{id}/form/{formID}/reply {answer}`, withdraw `DELETE /api/session/{id}/form/{formID}` |
 | `todowrite` tool calls | `todo.updated` — opencode serve 2.4.1 has no such tool and no todo event, so this adapter does not produce it |
@@ -290,7 +295,7 @@ to the session's `sessionID`; envelope `{id, type, location, data}`.
 | `session.step.ended` (`cost`, `tokens`) | summed into `turn.ended.usage`, `costUsd`, and per model into `models` |
 | `session.retry.scheduled`, `session.compaction.ended` | no mapping yet: neither was seen in a recording, so they travel like any other `session.*` frame (`provider.passthrough`) |
 | any other event type | `provider.passthrough` (`name` = `type`, `raw` = the whole envelope) |
-| reconnect | the turn stays open; `GET /api/session/{id}/message`, paged by cursor, read from the turn's prompt on: drafts for what the stream missed, the turn's usage and cost from the list, and its end when an idle entry is there |
+| reconnect | the turn stays open; `GET /api/session/{id}/message`, paged by cursor, read from the turn's prompt on: drafts for what the stream missed, the turn's usage and cost from the list, and its end when the list's last entry is an idle, no report follows it, nothing the turn started still runs and the session itself does not execute |
 
 A tool call arrives in pieces: `session.tool.input.started` names it, `session.tool.input.ended` carries the input as
 written, `session.tool.called` the parsed input, `session.tool.progress` optional metadata, and
@@ -336,14 +341,31 @@ These frames carry nothing for the log and produce no draft: `session.created`, 
 `session.reasoning.started`, `session.reasoning.delta`, `session.tool.input.started`, `session.tool.input.ended`,
 `session.usage.updated`, `session.permissions`, `session.agent.selected`, `session.model.selected`.
 
+**Background subagents** (measured with opencode serve 2.4.1, provisional for other versions): the `subagent` tool
+returns at once, with the child's session id, and the subagent works in a session of its own (`session.created` with
+`parentID`). When that child's execution ends, the server queues a synthetic inbox item for the parent
+(`item.type: synthetic`, `payload.metadata.childID`) and runs the parent again, which is the execution that answers the
+owner. The adapter follows the children from the first one the turn starts until every one of them has reported and the
+execution of the parent that took the last report has ended, so the follow-up answer belongs to the turn: the turn's
+outcome is the last execution's, and a stop by the owner ends it interrupted. The children's steps count in `usage`,
+`costUsd` and `models`; their text and tool calls are not translated, as they are the child's own answer to the parent.
+A stop interrupts the session and its working children, and the follow-up the server starts for a cancelled child is
+interrupted at once. A child whose execution ended without a report within 15 s is given up, so a server that died with
+the child cannot hold the turn for good.
+
+What that does not cover: a synthetic item that arrives when no turn is open is dropped with its execution — a report
+after its turn was given up, or a background result of another kind. Steps a child ran while the stream was down are not
+counted, since only the parent's record is read. And the owner cannot send a normal message while a subagent works: it
+queues, or it stops the turn.
+
 The event stream (`GET /api/event`) has no replay, so the adapter opens it and waits for its `server.connected`
 frame before it posts the prompt; no frame of the turn can be lost that way. A stream that breaks mid-turn leaves
 the turn open: once it is back the adapter reads the message list from the turn's prompt on, emits the parts and
 calls the log does not hold yet (no deltas, no progress), takes the turn's usage and cost from the list and ends the
-turn if the list shows its end. Without that list for two minutes the turn ends with
-`notice {message_may_not_have_run}` and `turn.ended {error, adapter_exited}`. `tokens.input` excludes the cache
-reads (the recorded cost only adds up that way), so it maps to `usage.inputTokens` and `cache.read` to
-`usage.cacheReadTokens` as they are; the reasoning tokens count as output, since Flow's `Usage` has no field of
+turn if the list shows its end and nothing the turn started still runs (see above). Without that list for two minutes
+the turn ends with `notice {message_may_not_have_run}` and `turn.ended {error, adapter_exited}`. `tokens.input`
+excludes the cache reads (the recorded cost only adds up that way), so it maps to `usage.inputTokens` and `cache.read`
+to `usage.cacheReadTokens` as they are; the reasoning tokens count as output, since Flow's `Usage` has no field of
 their own. `turn.ended.provider` is `opencode`, and `turn.ended.model` is `<providerID>/<modelID>` of the turn's
 last step. The OpenCode session id is `ses_` + Flow's session id, and creating it again under that id returns the
 one already there, which is how a host that restarted finds its session.

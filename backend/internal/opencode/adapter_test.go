@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -154,9 +155,10 @@ type fakeServe struct {
 	messageStatus    int
 	messageStatusFor func(n int) int
 	messageCalls     int
-	// active is what GET /api/session/active answers for this session; activeStatus and activeStatusFor refuse that
-	// call, activeCalls counts the calls.
+	// active is what GET /api/session/active answers for this session, and running are the other sessions it names as
+	// executing; activeStatus and activeStatusFor refuse that call, activeCalls counts the calls.
 	active          bool
+	running         map[string]bool
 	activeStatus    int
 	activeStatusFor func(n int) int
 	activeCalls     int
@@ -693,7 +695,8 @@ func (f *fakeServe) messageCallCount() int {
 	return f.messageCalls
 }
 
-// activeList answers the sessions that execute now: this one while the test says it runs.
+// activeList answers the sessions that execute now: this one while the test says it runs, and the ones it names in
+// running.
 func (f *fakeServe) activeList(w http.ResponseWriter) {
 	f.mu.Lock()
 	n := f.activeCalls
@@ -702,6 +705,7 @@ func (f *fakeServe) activeList(w http.ResponseWriter) {
 	if f.activeStatusFor != nil {
 		status = f.activeStatusFor(n)
 	}
+	running := slices.Collect(maps.Keys(f.running))
 	f.mu.Unlock()
 	if status != 0 {
 		w.WriteHeader(status)
@@ -711,6 +715,9 @@ func (f *fakeServe) activeList(w http.ResponseWriter) {
 	data := map[string]any{}
 	if active {
 		data[f.sid] = map[string]any{"type": "running"}
+	}
+	for _, id := range running {
+		data[id] = map[string]any{"type": "running"}
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
 }
@@ -3573,9 +3580,13 @@ func TestSubagentSecondRequestShown(t *testing.T) {
 const (
 	subagentTurnFixture    = "../../../contract/fixtures/opencode/subagent-turn.sse"
 	subagentStoppedFixture = "../../../contract/fixtures/opencode/subagent-stopped.sse"
+	// subagentTurnMessages is the same turn as the message list serves it: the parent's two executions and the report
+	// the server queued in between, newest first.
+	subagentTurnMessages = "../../../contract/fixtures/opencode/subagent-turn.messages.json"
 	// The recorded streams' two sessions and the owner's prompt, as the recordings carry them: the first pair is the
 	// turn that runs to its answer, the second the one the owner stopped while the child worked.
 	subagentTurnParent    = "ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a67"
+	subagentTurnChild     = "ses_dd723b71cffeDHJgULobDSOa0p"
 	subagentTurnInbox     = "msg_0193a1b2-0000-7000-8000-000000000024"
 	subagentStoppedParent = "ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68"
 	subagentStoppedChild  = "ses_dd721d97effeZhn4tvLI8TYXJl"
@@ -3583,6 +3594,41 @@ const (
 	// subagentFollowUp is the answer only the parent's second execution gives: the text the owner reads last.
 	subagentFollowUp = "The subagent found that `words.txt` contains 3 words"
 )
+
+// readSubagentList reads the recorded subagent turn's message list, newest first, with the owner's prompt under the id
+// the rig posted it under: that is the entry the record starts at.
+func readSubagentList(t *testing.T, prompt string) []map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Clean(subagentTurnMessages))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(b, &page); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range page.Data {
+		if m["type"] == "user" {
+			m["id"] = prompt
+		}
+	}
+	return page.Data
+}
+
+// firstExecution cuts the recorded list at the parent's first execution's end: the record as it stands while the child
+// works, with no report in it yet.
+func firstExecution(list []map[string]any) []map[string]any {
+	at := len(list)
+	for i := len(list) - 1; i >= 0; i-- {
+		if list[i]["type"] == "idle" {
+			at = i
+			break
+		}
+	}
+	return list[at:]
+}
 
 // subagentReport is the synthetic inbox item the server queues when a child's execution ended.
 func subagentReport(sid, inbox, child string) string {
@@ -3892,5 +3938,156 @@ func TestSubagentStopInterruptsTheChild(t *testing.T) {
 	r.stop()
 	if got := f.interruptedSessions(); !slices.Contains(got, child) {
 		t.Errorf("interrupts %v, want the working child too", got)
+	}
+}
+
+// A break after the parent's first execution ended, while its child still works: the record's end is no end of the
+// turn, since the child runs on and the parent runs again for its report. The turn stays open after the catch-up, and
+// the follow-up's frames on the next stream end it once.
+func TestStreamBreakSubagentKeepsWorking(t *testing.T) {
+	f := newFake(t)
+	frames := readFrames(t, subagentTurnFixture)
+	f.messageList = firstExecution(readSubagentList(t, "msg_m1"))
+	f.active = false
+	f.running = map[string]bool{subagentTurnChild: true}
+	f.onPrompt = func(int, string) {}
+	s := &script{t: t, f: f, frames: frames, inbox: "msg_m1", session: subagentTurnParent}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	// The break: the parent's own execution has ended, and the child's work is all that is left of the turn.
+	s.upTo("session.execution.succeeded")
+	f.closeStreams()
+
+	// The catch-up reads the record and asks the active list about the session and about the child.
+	waitFor(t, "the catch-up's two checks", func() bool {
+		return f.messageCallCount() >= 1 && f.activeCallCount() >= 2
+	})
+	if n := count(r.events(), event.KindTurnEnded); n != 0 {
+		t.Fatalf("%d turn.ended while the child works, want the turn open", n)
+	}
+	// The child's end, its report and the parent's follow-up all happen on the new stream.
+	f.playRange(frames, s.at, len(frames), subagentTurnParent, subagentTurnInbox, "msg_m1")
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want the follow-up's completed", te)
+	}
+	texts := assistantTexts(t, evs)
+	if len(texts) == 0 || !strings.HasPrefix(texts[len(texts)-1].Text, subagentFollowUp) {
+		t.Fatalf("texts %+v, want the follow-up's answer last", texts)
+	}
+	// The child's steps are the turn's, counted once: the stream counted them, and the record did not add them again.
+	want := fixtureStepCost(t, frames)
+	if te := lastTurnEnded(t, evs); te.CostUSD == nil || math.Abs(*te.CostUSD-want) > 1e-12 {
+		t.Errorf("cost %v, want the recording's steps summing to %v", te.CostUSD, want)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := count(r.events(), event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one for the whole turn", n)
+	}
+}
+
+// A break before the parent's first step, with the whole rest of the turn in the gap: the record holds both executions,
+// so the turn ends from it once, with the follow-up's answer and the sums over everything the parent ran.
+func TestStreamBreakSubagentTurnFromTheRecord(t *testing.T) {
+	f := newFake(t)
+	frames := readFrames(t, subagentTurnFixture)
+	f.messageList = readSubagentList(t, "msg_m1")
+	f.active = false
+	f.onPrompt = func(int, string) {}
+	s := &script{t: t, f: f, frames: frames, inbox: "msg_m1", session: subagentTurnParent}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	// The break before the prompt's delivery frame: nothing of the turn's rows ever reached the log.
+	s.upTo("session.execution.started")
+	f.closeStreams()
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	wantUsage := event.Usage{InputTokens: 5412, OutputTokens: 561, CacheReadTokens: 52480}
+	if te.Outcome != event.TurnOutcomeCompleted || te.Usage == nil || *te.Usage != wantUsage {
+		t.Errorf("turn.ended %+v, want the record's sums over both executions %+v", te, wantUsage)
+	}
+	if te.CostUSD == nil || math.Abs(*te.CostUSD-0.00130584) > 1e-12 {
+		t.Errorf("cost %v, want both executions' 0.00130584", te.CostUSD)
+	}
+	texts := assistantTexts(t, evs)
+	if len(texts) != 2 || !strings.HasPrefix(texts[1].Text, subagentFollowUp) {
+		t.Fatalf("texts %+v, want one block per execution, the follow-up's last", texts)
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n != nil {
+		t.Errorf("a %s notice, want none: the record held the whole turn", adapterkit.NoticeNotRun)
+	}
+	// The launch is a row of its own: the record's subagent call, with the type it asked for.
+	var launch *event.ToolStarted
+	for _, e := range evs {
+		if e.Kind != event.KindToolStarted {
+			continue
+		}
+		var ts event.ToolStarted
+		_ = json.Unmarshal(e.Data, &ts)
+		if ts.Kind == event.ToolKindSubagent {
+			launch = &ts
+		}
+	}
+	if launch == nil || !launch.Background || launch.AgentType != "general" {
+		t.Errorf("the launch's row %+v, want the background subagent call", launch)
+	}
+}
+
+// A child that neither runs nor reported when the stream comes back never will: the report wait gives it up after its
+// grace, and the turn ends with the end the record holds.
+func TestStreamBreakSubagentReportGivenUp(t *testing.T) {
+	old := opencode.ReportGrace
+	opencode.ReportGrace = 100 * time.Millisecond
+	t.Cleanup(func() { opencode.ReportGrace = old })
+	f := newFake(t)
+	f.messageList = firstExecution(readSubagentList(t, "msg_m1"))
+	f.active = false
+	f.onPrompt = func(int, string) {}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	f.closeStreams()
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want the record's end", te)
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+	if journal := r.journal.String(); !strings.Contains(journal, subagentTurnChild) {
+		t.Errorf("the journal does not name the child whose report was given up:\n%s", journal)
+	}
+}
+
+// A turn that started no subagent takes the decisions it always took after a break: the record's end is the turn's,
+// also when the active list still names the session as one that executes.
+func TestStreamBreakWithoutSubagentsEndsWithTheRecord(t *testing.T) {
+	f := newFake(t)
+	f.messageList = turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1")
+	f.active = true
+	f.onPrompt = func(int, string) {}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	f.closeStreams()
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	wantUsage := event.Usage{InputTokens: 5214, OutputTokens: 100, CacheReadTokens: 36992}
+	if te.Outcome != event.TurnOutcomeCompleted || te.Usage == nil || *te.Usage != wantUsage {
+		t.Errorf("turn.ended %+v, want the record's sums %+v", te, wantUsage)
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n != nil {
+		t.Errorf("a %s notice, want none: the record held the turn's end", adapterkit.NoticeNotRun)
 	}
 }
