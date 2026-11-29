@@ -395,6 +395,48 @@ func TestSubagents_reset(t *testing.T) {
 	}
 }
 
+// A restore resets the running flag of every session it is told about, a grandchild's too: one whose end frame the break
+// swallowed does not work on for good.
+func TestSubagents_restoreStopsEveryRunningSession(t *testing.T) {
+	const (
+		child      = "ses_a"
+		grandchild = "ses_b"
+	)
+	s := newSubagents(subagentParent)
+	s.observe(childCreated(t, child, subagentParent))
+	s.observe(childCreated(t, grandchild, child))
+	s.observe(executing(t, grandchild))
+	if got := s.running(); !slices.Equal(got, []string{child, grandchild}) {
+		t.Fatalf("running %v, want the child and the grandchild", got)
+	}
+
+	// The active list names neither of them: the grandchild's lost end is not what the state keeps.
+	s.restore(nil, nil, false)
+	if got := s.running(); len(got) != 0 {
+		t.Errorf("running %v, want nothing at work once neither session runs", got)
+	}
+	// The grandchild is still one of the turn's, so a stop can reach it.
+	if !s.owns(grandchild) {
+		t.Error("a restore forgets the grandchild")
+	}
+}
+
+// A report the state saw queued is known by its inbox id: a stop cancels that one, and not one an execution already took
+// out of the inbox.
+func TestSubagents_queuedReports(t *testing.T) {
+	const (
+		queued    = "msg_1"
+		delivered = "msg_2"
+	)
+	s := newSubagents(subagentParent)
+	s.observe(report(t, subagentParent, queued, ""))
+	s.observe(report(t, subagentParent, delivered, ""))
+	s.observe(inboxDelivered(t, subagentParent, delivered))
+	if got := s.queuedReports(); !slices.Equal(got, []string{queued}) {
+		t.Errorf("queued reports %v, want the one no execution took", got)
+	}
+}
+
 // After a break the state is set from what the record and the active list say. Children it knew stay known, a child
 // that runs works, one whose execution is over with no report in the record is awaited (the grace gives it up), one
 // whose report the record holds is done, and a child the frames never showed is recorded from the record.

@@ -4679,19 +4679,21 @@ func TestSubagentStopFailureReachesTheNextPost(t *testing.T) {
 	mark := len(f.requests())
 	r.send("m2", "again")
 	waitFor(t, "the second prompt", func() bool { return f.promptCount() == 2 })
-	// The session's stop and the child's come before the prompt goes out.
+	// The child's stop and then the session's come before the prompt goes out: a cancelled child queues its report
+	// and makes the server run the session again, so the session is stopped last.
 	if got, want := f.orderSince(mark), []string{"interrupt", "interrupt", "prompt"}; !slices.Equal(got, want) {
 		t.Errorf("requests after the stop %v, want %v", got, want)
 	}
 	got := f.interruptedSessions()
-	if len(got) == 0 || got[len(got)-1] != child {
-		t.Errorf("interrupts %v, want the child's session last, before the second post", got)
+	if len(got) < 2 || got[len(got)-2] != child || got[len(got)-1] != f.sid {
+		t.Errorf("interrupts %v, want the child and then the session, before the second post", got)
 	}
 }
 
-// subagentCallRecord is a turn's record with one step that launched a background child and no end after it: the turn
-// ran up to its subagent call, and nothing of the record says how its execution went on.
-func subagentCallRecord(prompt, child string) []map[string]any {
+// subagentCallRecord is a turn's record with one step that launched a child and no end after it: the turn ran up to its
+// subagent call, and nothing of the record says how its execution went on. status is what the call's result names the
+// child as: "running" for a launch in the background, "completed" for a call that waited for its subagent.
+func subagentCallRecord(prompt, child, status string) []map[string]any {
 	return []map[string]any{
 		{"id": "msg_call", "type": "assistant", "time": map[string]any{"created": 10, "completed": 20},
 			"model": map[string]any{"id": "deepseek-flash", "providerID": "deepseek"},
@@ -4702,7 +4704,7 @@ func subagentCallRecord(prompt, child string) []map[string]any {
 					"status":   "completed",
 					"input":    map[string]any{"agent": "general", "description": "probe", "prompt": "probe"},
 					"content":  []any{map[string]any{"type": "text", "text": "The subagent works in the background."}},
-					"metadata": map[string]any{"sessionID": child, "status": "running"},
+					"metadata": map[string]any{"sessionID": child, "status": status},
 				},
 			}}},
 		{"id": prompt, "type": "user", "text": "probe"},
@@ -4718,7 +4720,7 @@ func TestHoldCheckEndsAnUncaughtTurn(t *testing.T) {
 	t.Cleanup(func() { opencode.HoldCheck, opencode.ReportGrace = oldHold, oldGrace })
 	const child = "ses_child"
 	f := newFake(t)
-	f.messageList = subagentCallRecord("msg_m1", child)
+	f.messageList = subagentCallRecord("msg_m1", child, "running")
 	f.active = false
 	f.onPrompt = func(_ int, prompt string) {
 		openSubagentTurn(f, prompt, child, "")
@@ -4757,7 +4759,7 @@ func TestHoldCheckKeepsAWorkingChild(t *testing.T) {
 		report = "msg_report"
 	)
 	f := newFake(t)
-	f.messageList = subagentCallRecord("msg_m1", child)
+	f.messageList = subagentCallRecord("msg_m1", child, "running")
 	f.active = false
 	f.running = map[string]bool{child: true}
 	f.onPrompt = func(_ int, prompt string) {
@@ -4915,7 +4917,7 @@ func TestHoldCheckEndsATurnTheRecordNoLongerHolds(t *testing.T) {
 	const child = "ses_child"
 	f := newFake(t)
 	// The record holds the launch and no end, and the child works: the catch-up leaves the turn to the checks.
-	f.messageList = subagentCallRecord("msg_m1", child)
+	f.messageList = subagentCallRecord("msg_m1", child, "running")
 	f.active = false
 	f.running = map[string]bool{child: true}
 	f.onPrompt = func(_ int, prompt string) {
@@ -5158,8 +5160,8 @@ func TestSubagentStrandedRetriedAcrossPosts(t *testing.T) {
 	if got, want := f.orderSince(mark), []string{"interrupt", "interrupt", "prompt"}; !slices.Equal(got, want) {
 		t.Errorf("requests before the second post %v, want %v", got, want)
 	}
-	if got := f.interruptedSessions(); got[len(got)-1] != child {
-		t.Errorf("interrupts %v, want the child's session last", got)
+	if got := f.interruptedSessions(); len(got) < 2 || got[len(got)-2] != child || got[len(got)-1] != f.sid {
+		t.Errorf("interrupts %v, want the child's session and then this one", got)
 	}
 
 	// The next one tries it again, since the failed attempt kept it.
@@ -5169,8 +5171,8 @@ func TestSubagentStrandedRetriedAcrossPosts(t *testing.T) {
 	if got, want := f.orderSince(mark), []string{"interrupt", "interrupt", "prompt"}; !slices.Equal(got, want) {
 		t.Errorf("requests before the third post %v, want %v", got, want)
 	}
-	if got := f.interruptedSessions(); got[len(got)-1] != child {
-		t.Errorf("interrupts %v, want the child's session last", got)
+	if got := f.interruptedSessions(); len(got) < 2 || got[len(got)-2] != child || got[len(got)-1] != f.sid {
+		t.Errorf("interrupts %v, want the child's session and then this one", got)
 	}
 
 	// That attempt was answered, so nothing is left to stop: the post after it goes out with no stop of its own.
@@ -5571,4 +5573,344 @@ func TestUndecodableEndFrameLogged(t *testing.T) {
 	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeCompleted {
 		t.Errorf("turn.ended %+v, want the turn's own end", te)
 	}
+}
+
+// deliveredFrame is the session taking an item out of its inbox: the turn's own prompt, or a report a child queued.
+func deliveredFrame(sid, inbox string) string {
+	return jsonFrame("session.inbox.delivered", map[string]any{"sessionID": sid, "inboxID": inbox})
+}
+
+// createdFrame is a session created under another one.
+func createdFrame(sid, parent string) string {
+	return jsonFrame("session.created", map[string]any{"sessionID": sid, "parentID": parent})
+}
+
+// noteFrame is a text block of the session: its row in the log is what says every frame before it was processed.
+func noteFrame(sid string) string {
+	return jsonFrame("session.text.ended", map[string]any{"sessionID": sid, "assistantMessageID": "msg_a",
+		"ordinal": 0, "text": "hi"})
+}
+
+// startedFrame and endedFrame are one execution's start and end of a session.
+func startedFrame(sid string) string {
+	return jsonFrame("session.execution.started", map[string]any{"sessionID": sid})
+}
+
+func endedFrame(typ, sid string) string {
+	return jsonFrame(typ, map[string]any{"sessionID": sid})
+}
+
+// answeredReportRecord is a turn's record whose tail is a report nothing answered: the parent's execution ended, the
+// server queued a child's report, and the step of the follow-up that answers it was written and never finished. That is
+// the record a server that restarts while the parent answers a report leaves behind.
+func answeredReportRecord(prompt, child string) []map[string]any {
+	return []map[string]any{
+		{"id": "msg_half_step", "type": "assistant", "time": map[string]any{"created": 40},
+			"model": map[string]any{"id": "deepseek-flash", "providerID": "deepseek"},
+			"content": []any{map[string]any{"type": "text", "text": "half",
+				"time": map[string]any{"created": 40}}}},
+		{"id": "msg_report", "type": "synthetic", "text": "done",
+			"metadata": map[string]any{"source": "subagent", "childID": child}},
+		{"id": "msg_idle", "type": "idle", "outcome": "succeeded"},
+		{"id": "msg_launch", "type": "assistant", "time": map[string]any{"created": 10, "completed": 20},
+			"model": map[string]any{"id": "deepseek-flash", "providerID": "deepseek"},
+			"content": []any{map[string]any{
+				"type": "tool", "id": "call_sub", "name": "subagent",
+				"time": map[string]any{"created": 10, "ran": 10, "completed": 20},
+				"state": map[string]any{
+					"status":   "completed",
+					"input":    map[string]any{"agent": "general", "description": "probe", "prompt": "probe"},
+					"content":  []any{map[string]any{"type": "text", "text": "The subagent works in the background."}},
+					"metadata": map[string]any{"sessionID": child, "status": "running"},
+				},
+			}}},
+		{"id": prompt, "type": "user", "text": "probe"},
+	}
+}
+
+// A report the record shows unanswered does not hold a turn nothing will answer: a server restarted while the parent
+// answered one leaves exactly this record, and no frame will ever come. The first check that finds nothing running takes
+// the report as queued once; the next one finds the same tail and drops it, and the turn ends as one whose execution ran
+// unseen instead of being re-armed for good.
+func TestHoldCheckDropsAnUnansweredReport(t *testing.T) {
+	old := opencode.HoldCheck
+	opencode.HoldCheck = 250 * time.Millisecond
+	t.Cleanup(func() { opencode.HoldCheck = old })
+	const child = "ses_child"
+	f := newFake(t)
+	f.messageList = answeredReportRecord("msg_m1", child)
+	f.active = false
+	// The catch-up finds the child the record names working: the report is the server's to answer then.
+	f.running = map[string]bool{child: true}
+	f.onPrompt = func(int, string) {}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	f.closeStreams()
+	waitFor(t, "the catch-up and its two checks of the active list", func() bool {
+		return f.messageCallCount() >= 1 && f.activeCallCount() >= 2
+	})
+
+	// The child no longer runs: the first check takes the report as queued once, and the turn stays open on it.
+	f.setRunning()
+	waitFor(t, "the first hold check", func() bool { return f.messageCallCount() >= 2 })
+	if n := count(r.events(), event.KindTurnEnded); n != 0 {
+		t.Fatalf("%d turn.ended after the first check, want the turn held once on the report", n)
+	}
+
+	// The next check finds the same record tail and still nothing running: the report is dropped and the turn ends as
+	// one whose execution ran unseen.
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	if te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeExited {
+		t.Errorf("turn.ended %+v, want the not-run end", te)
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n == nil || n.Params["messageId"] != "m1" {
+		t.Errorf("notices %+v, want the not-run one for m1", notices(t, evs))
+	}
+	reads := f.messageCallCount()
+	time.Sleep(2 * opencode.HoldCheck)
+	if n := count(r.events(), event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+	if n := f.messageCallCount(); n != reads {
+		t.Errorf("the message list was read %d more times after the turn ended, want none", n-reads)
+	}
+}
+
+// A grandchild whose end frame the break swallowed does not work for good: the catch-up asks the active list about every
+// session the turn owns, the grandchild included, and one that no longer runs holds nothing.
+func TestStreamBreakGrandchildNotRunning(t *testing.T) {
+	const (
+		child      = "ses_child"
+		grandchild = "ses_grandchild"
+	)
+	f := newFake(t)
+	// The call waited for its child, so that child owes no report: the grandchild's work is all that is left of the turn.
+	f.messageList = subagentCallRecord("msg_m1", child, "completed")
+	f.active = false
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(deliveredFrame(f.sid, prompt))
+		f.push(createdFrame(child, f.sid))
+		f.push(createdFrame(grandchild, child))
+		f.push(startedFrame(grandchild))
+		f.push(subagentLaunch(f.sid, child, "completed"))
+		f.push(endedFrame("session.execution.succeeded", f.sid))
+		f.push(noteFrame(f.sid))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the parent's note", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+	// The break hides the grandchild's end: only the active list says it no longer works.
+	f.closeStreams()
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want the record's completed end", te)
+	}
+	if n := f.activeCallCount(); n < 3 {
+		t.Errorf("the active list was asked %d times, want the session, the child and the grandchild", n)
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+}
+
+// A new execution of the session clears the end the one before it left: a turn whose follow-up execution is gone ends as
+// one whose execution ran unseen, not as completed with the first execution's outcome.
+func TestStreamBreakFollowUpLostEndsNotRun(t *testing.T) {
+	const (
+		child = "ses_child"
+		inbox = "msg_report"
+	)
+	f := newFake(t)
+	// The server comes back without the turn's prompt and runs nothing.
+	f.messageList = nil
+	f.active = false
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(deliveredFrame(f.sid, prompt))
+		f.push(createdFrame(child, f.sid))
+		f.push(subagentLaunch(f.sid, child, "running"))
+		// The first execution ends completed, the child ends and reports, and the follow-up that answers it starts.
+		f.push(endedFrame("session.execution.succeeded", f.sid))
+		f.push(endedFrame("session.execution.succeeded", child))
+		f.push(subagentReport(f.sid, inbox, child))
+		f.push(deliveredFrame(f.sid, inbox))
+		f.push(startedFrame(f.sid))
+		f.push(noteFrame(f.sid))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the parent's note", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+	f.closeStreams()
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	if te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeExited {
+		t.Errorf("turn.ended %+v, want the not-run end rather than the first execution's completed", te)
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n == nil || n.Params["messageId"] != "m1" {
+		t.Errorf("notices %+v, want the not-run one for m1", notices(t, evs))
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+}
+
+// A held turn whose session does not execute is decided by the frame that takes its last hold, here the end of a child
+// a call waited for: the turn ends with that frame rather than at the hold check.
+func TestSubagentLastChildEndEndsAtTheFrame(t *testing.T) {
+	old := opencode.HoldCheck
+	opencode.HoldCheck = time.Minute
+	t.Cleanup(func() { opencode.HoldCheck = old })
+	const child = "ses_child"
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(deliveredFrame(f.sid, prompt))
+		f.push(createdFrame(child, f.sid))
+		// The call waited for its child: the child holds the turn while it works and owes nothing when it ends.
+		f.push(subagentLaunch(f.sid, child, "completed"))
+		f.push(endedFrame("session.execution.succeeded", f.sid))
+		f.push(noteFrame(f.sid))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the parent's note", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+	if n := count(r.events(), event.KindTurnEnded); n != 0 {
+		t.Fatalf("%d turn.ended while the child works, want the turn held", n)
+	}
+
+	ended := time.Now()
+	f.push(endedFrame("session.execution.succeeded", child))
+	te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1))
+	if took := time.Since(ended); took > 5*time.Second {
+		t.Errorf("the turn ended %v after the child's end, want that frame to decide it rather than the hold check", took)
+	}
+	if te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want the parent's completed end", te)
+	}
+}
+
+// An end frame that arrives during a subagent turn's catch-up is decided with the child state the record and the active
+// list give, not with what the frames left before the break: a child the state still held as working holds nothing once
+// the server names it no longer running.
+func TestStreamBreakSubagentEndFrameRefreshesChildren(t *testing.T) {
+	const child = "ses_child"
+	f := newFake(t)
+	f.messageList = subagentCallRecord("msg_m1", child, "completed")
+	f.active = false
+	// The catch-up's first read fails, so the end frame arrives while the turn is still catching up.
+	f.messageStatusFor = func(n int) int {
+		if n == 0 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(deliveredFrame(f.sid, prompt))
+		f.push(createdFrame(child, f.sid))
+		f.push(subagentLaunch(f.sid, child, "completed"))
+		f.push(noteFrame(f.sid))
+	}
+	r := newRig(t, opts{serve: f, reconnect: 120 * time.Millisecond})
+	r.send("m1", "probe")
+	waitFor(t, "the parent's note", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+	f.closeStreams()
+	waitFor(t, "the failed read of the catch-up", func() bool { return f.messageCallCount() >= 1 })
+	f.push(endedFrame("session.execution.succeeded", f.sid))
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want the frame's completed end", te)
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n != nil {
+		t.Errorf("notices %+v, want none: the frame ended the turn", notices(t, evs))
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+}
+
+// A stop of a turn's sessions names the ones it started first and the session last: a cancelled child queues its report
+// and makes the server run the session again, and the session's own stop is what takes that follow-up.
+func TestSubagentStopOrder(t *testing.T) {
+	const child = "ses_child"
+	// childThenSession fails when the last two stops are not the child's and then the session's.
+	childThenSession := func(t *testing.T, f *fakeServe, what string) {
+		t.Helper()
+		got := f.interruptedSessions()
+		if len(got) < 2 || got[len(got)-2] != child || got[len(got)-1] != f.sid {
+			t.Errorf("%s: interrupts %v, want the child's session and then this one", what, got)
+		}
+	}
+
+	t.Run("interrupt", func(t *testing.T) {
+		f := newFake(t)
+		f.onPrompt = func(_ int, prompt string) {
+			f.push(deliveredFrame(f.sid, prompt))
+			f.push(createdFrame(child, f.sid))
+			f.push(subagentLaunch(f.sid, child, "running"))
+			f.push(noteFrame(f.sid))
+		}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "probe")
+		waitFor(t, "the child working", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the stop of the child and of the session", func() bool {
+			got := f.interruptedSessions()
+			return slices.Contains(got, child) && slices.Contains(got, f.sid)
+		})
+		childThenSession(t, f, "the owner's stop")
+	})
+
+	t.Run("host going away", func(t *testing.T) {
+		const inbox = "msg_report"
+		f := newFake(t)
+		f.onPrompt = func(_ int, prompt string) {
+			f.push(deliveredFrame(f.sid, prompt))
+			f.push(createdFrame(child, f.sid))
+			f.push(subagentLaunch(f.sid, child, "running"))
+			// The child's report is queued and not delivered: nothing answers it once the host is gone.
+			f.push(subagentReport(f.sid, inbox, child))
+			f.push(noteFrame(f.sid))
+		}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "probe")
+		waitFor(t, "the report queued", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+		r.stop()
+		childThenSession(t, f, "the stop on the way out")
+		if got := f.cancelledIDs(); !slices.Contains(got, inbox) {
+			t.Errorf("cancelled %v, want the report the host's stop left queued", got)
+		}
+	})
+
+	t.Run("before a post", func(t *testing.T) {
+		old := opencode.InterruptGrace
+		opencode.InterruptGrace = 100 * time.Millisecond
+		t.Cleanup(func() { opencode.InterruptGrace = old })
+		f := newFake(t)
+		f.onPrompt = func(_ int, prompt string) {
+			f.push(deliveredFrame(f.sid, prompt))
+			f.push(createdFrame(child, f.sid))
+			f.push(subagentLaunch(f.sid, child, "running"))
+			f.push(noteFrame(f.sid))
+		}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "probe")
+		waitFor(t, "the child working", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+			t.Fatal(err)
+		}
+		// The turn ends at the grace with the child it never stopped still running, which is the next post's stop.
+		r.waitKind(event.KindTurnEnded, 1)
+		mark := len(f.requests())
+		r.send("m2", "again")
+		waitFor(t, "the second prompt", func() bool { return f.promptCount() == 2 })
+		if got, want := f.orderSince(mark), []string{"interrupt", "interrupt", "prompt"}; !slices.Equal(got, want) {
+			t.Errorf("requests before the second post %v, want %v", got, want)
+		}
+		childThenSession(t, f, "the stop before the second post")
+	})
 }

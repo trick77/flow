@@ -38,6 +38,10 @@ type subagent struct {
 	// the child works on in the background and its end owes a report. A tool that waits for its subagent returns only
 	// once the child is done and names it not running: such a child never holds the turn past its own end.
 	background bool
+	// named: a tool result of the parent's session named this child, with the status its call left it in. A child the
+	// state holds from its creation alone was not: the call that started it may have returned at once, so its end may
+	// owe a report the state does not know of.
+	named bool
 	// ended: the child's execution ended and the report it queues has not been queued since, so it is still awaited.
 	// Only a direct child launched in the background is ever awaited: a grandchild's report goes to its own parent.
 	ended bool
@@ -110,7 +114,7 @@ func (s *subagents) executionStarted(sid string) {
 // launched reads a tool result of this session that names a child as still running: the call returned while the child
 // works on in a session of its own, so the child's end is a report the server queues later. A result that does not name
 // such a child is a call that waited for its subagent, and its child owes nothing when its execution ends: the answer
-// the parent reads is the call's own result.
+// the parent reads is the call's own result. A result naming a child is that child's launch, whatever status it carries.
 func (s *subagents) launched(e Envelope) {
 	if e.SessionID != s.sid {
 		return
@@ -121,10 +125,15 @@ func (s *subagents) launched(e Envelope) {
 			Status    string `json:"status"`
 		} `json:"metadata"`
 	}
-	if json.Unmarshal(e.Data, &d) != nil || d.Metadata.SessionID == "" || d.Metadata.Status != "running" {
+	if json.Unmarshal(e.Data, &d) != nil || d.Metadata.SessionID == "" {
 		return
 	}
-	if k := s.kids[d.Metadata.SessionID]; k != nil && k.direct {
+	k := s.kids[d.Metadata.SessionID]
+	if k == nil || !k.direct {
+		return
+	}
+	k.named = true
+	if d.Metadata.Status == "running" {
 		k.background = true
 	}
 }
@@ -242,14 +251,14 @@ func (s *subagents) held() bool {
 }
 
 // restore sets the state from what a break left of it, once the record and the active list have been read: working are
-// the direct children that execute now, ended those whose execution is over with no report in the record, and report is
-// true when the record holds a report no execution has answered. Every direct child the caller asked is in one of the
-// three, so a child that is in none works no longer and waits for nothing: its report was in the record. Children the
-// state already knew stay known, and a child it did not know — its creation frame was in the gap — is one of this
-// session's from here on. The reports it held are dropped: one seen queued or delivered before the break waits for a
-// delivery and an execution's end that may both have been in the gap, while the record's own entry for it and the
-// children's states stand in for them. A grandchild keeps what its own frames said of it: the record and the active
-// list say nothing about it.
+// the sessions that execute now, ended the direct children whose execution is over with no report in the record, and
+// report is true when the record holds a report no execution has answered. Every owned session the caller asked is
+// answered by one of the three, so a session that is in none works no longer and waits for nothing: a child's report was
+// in the record, and a grandchild whose end frame the break swallowed does not work on for good. Children the state
+// already knew stay known, and a child it did not know — its creation frame was in the gap — is one of this session's
+// from here on. The reports it held are dropped: one seen queued or delivered before the break waits for a delivery and
+// an execution's end that may both have been in the gap, while the record's own entry for it and the children's states
+// stand in for them.
 //
 // Only a child launched in the background is owed a report, which is what the record and the frames say of it: a child
 // the state never saw comes from the record, which names a child only when its launch left it running in the background,
@@ -257,8 +266,9 @@ func (s *subagents) held() bool {
 // active list but is owed nothing when its execution is over.
 func (s *subagents) restore(working, ended []string, report bool) {
 	for _, k := range s.kids {
+		k.running = false
 		if k.direct {
-			k.running, k.ended, k.givenUp = false, false, false
+			k.ended, k.givenUp = false, false
 		}
 	}
 	for _, id := range working {
@@ -283,27 +293,38 @@ func (s *subagents) restore(working, ended []string, report bool) {
 	s.queued = report
 }
 
-// kid is the direct child with this id, recorded when the state did not hold it yet.
+// kid is the direct child with this id, recorded when the state did not hold it yet: the record named its launch, so the
+// call that started it left it in the background.
 func (s *subagents) kid(id string) *subagent {
 	if s.kids == nil {
 		s.kids = map[string]*subagent{}
 	}
 	k, ok := s.kids[id]
 	if !ok {
-		k = &subagent{}
+		k = &subagent{named: true}
 		s.kids[id] = k
 	}
 	k.direct = true
 	return k
 }
 
-// children lists the direct children this state holds, sorted: the sessions a catch-up asks the active list about.
-func (s *subagents) children() []string {
-	var ids []string
-	for id, k := range s.kids {
-		if k.direct {
-			ids = append(ids, id)
+// launchUnknown reports whether a direct child that no longer runs was never named by a tool result: the call that
+// started it may have returned at once, and the report its end owes may still be on its way.
+func (s *subagents) launchUnknown() bool {
+	for _, k := range s.kids {
+		if k.direct && !k.named && !k.running {
+			return true
 		}
+	}
+	return false
+}
+
+// sessions lists every session this state holds, sorted: the sessions a catch-up asks the active list about, the
+// grandchildren among them, since a session at any depth runs under one of its own.
+func (s *subagents) sessions() []string {
+	ids := make([]string, 0, len(s.kids))
+	for id := range s.kids {
+		ids = append(ids, id)
 	}
 	slices.Sort(ids)
 	return ids
@@ -355,6 +376,19 @@ func (s *subagents) owed() []string {
 	var ids []string
 	for id, k := range s.kids {
 		if k.direct && (k.ended || k.givenUp) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// queuedReports lists the reports this session was sent that no execution has taken out of its inbox yet, sorted: the
+// items a stop drops, since the session that would have answered them stops with them.
+func (s *subagents) queuedReports() []string {
+	var ids []string
+	for id, r := range s.reports {
+		if !r.answering {
 			ids = append(ids, id)
 		}
 	}

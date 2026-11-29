@@ -353,14 +353,18 @@ subagent of its own keeps the turn open until that one's work is over too. The a
 first one the turn starts until every one of them has reported and the execution of the parent that took the last
 report has ended, so the follow-up answer belongs to the turn: the turn's outcome is the last execution's, and a stop
 by the owner ends it interrupted. The children's steps count in `usage`, `costUsd` and `models`; their text and tool
-calls are not translated, as they are the child's own answer to the parent. A stop interrupts the session and its
-working children, and the follow-up the server starts for a cancelled child is interrupted at once. A child whose
-execution ended without a report within 15 s is given up, so a server that died with the child cannot hold the turn for
-good; that wait runs only while the report is all the turn waits for, so no grace runs out under a subagent that still
-works. A held turn is checked against the server's message list and active list every 30 s while the session itself
-does not execute, so a promise the server missed or never made cannot keep it open. Subagents still running or still
-owing a report when the adapter ended a turn itself are stopped before the next message is posted, and one whose stop
-failed is tried again with the post after that.
+calls are not translated, as they are the child's own answer to the parent. A stop interrupts the children that work
+first and the session last, since a cancelled child queues its report and makes the server run the parent again; the
+follow-up that starts later is interrupted at once, and the stop on the host's way out waits a moment for it before it
+stops the session and cancels the reports still queued. A child whose execution ended without a report within 15 s is
+given up, so a server that died with the child cannot hold the turn for good; that wait runs only while the report is
+all the turn waits for, so no grace runs out under a subagent that still works. A held turn is checked against the
+server's message list and active list every 30 s while the session itself does not execute — every session the turn
+owns asked, the grandchildren included — so a promise the server missed or never made cannot keep it open: an execution
+that starts clears the end the one before it left, and a report the record still shows unanswered is taken once and
+dropped at the next check, so neither a lost follow-up nor a server restarted while the parent answered one leaves the
+turn open. Subagents still running or still owing a report when the adapter ended a turn itself are stopped before the
+next message is posted, and one whose stop failed is tried again with the post after that.
 
 What that does not cover: a synthetic item that arrives when no turn is open is dropped with its execution — a report
 after its turn was given up, or a background result of another kind. The state follows it, but the turn that opens next
