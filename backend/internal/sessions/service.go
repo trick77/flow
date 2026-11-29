@@ -336,7 +336,7 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 }
 
 // retitle asks Titles for a better title than the derived one, in the background: creation never waits for it or
-// fails with it. The answer passes the owner's title rule (80 bytes, no control character) and replaces the title
+// fails with it. The answer passes the owner's title rule (80 bytes, clean) and replaces the title
 // only while it is still the derived one; open browsers learn it as they learn a rename (session.updated). The name,
 // branch and worktree directories stay those of the derived title: they are made at creation and in use by then.
 func (s *Service) retitle(id, projectID, text string) {
@@ -408,8 +408,8 @@ func invisible(r rune) bool {
 		(r >= 0x200b && r <= 0x200d) || r == 0x2060 || r == 0xfeff
 }
 
-// ownerTitle is a title the owner gave, as stored (trimmed, at most 80 bytes); ok false for a blank one or one with a
-// control character. Create and Update share it.
+// ownerTitle is a title the owner gave, as stored (trimmed, at most 80 bytes); ok false for a blank or unclean one.
+// Create and Update share it.
 func ownerTitle(in string) (title string, ok bool) {
 	title = cut(strings.TrimSpace(in), 80)
 	return title, title != "" && clean(title)
