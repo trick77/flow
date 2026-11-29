@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/trick77/toolkit/llmwire"
@@ -78,18 +79,38 @@ func New(apiKey, model string, meter Meter, log *slog.Logger) (*Service, error) 
 func Check(model string) (*llmwire.Profile, error) {
 	p, err := llmwire.Default().Lookup(model)
 	if err != nil {
+		// Never the value (llmwire's error quotes it): a key pasted into the model's variable would be logged.
+		return nil, fmt.Errorf("unknown helper model; the models it takes: %s", strings.Join(Models(), ", "))
+	}
+	if err := refuse(model, p); err != nil {
 		return nil, err
 	}
-	if p.Endpoint != llmwire.EndpointChat {
-		return nil, fmt.Errorf("helper model %q is not a chat model (endpoint %s)", model, p.Endpoint)
-	}
-	if p.Provider == "anthropic" {
-		return nil, fmt.Errorf("helper model %q is on Anthropic; helper tasks run elsewhere", model)
-	}
-	if p.Provider == "" {
-		return nil, fmt.Errorf("helper model %q names no provider", model)
-	}
 	return p, nil
+}
+
+// refuse is Check's judgement of a known model; model is a registry id, so the message may name it.
+func refuse(model string, p *llmwire.Profile) error {
+	switch {
+	case p.Endpoint != llmwire.EndpointChat:
+		return fmt.Errorf("helper model %q is not a chat model (endpoint %s)", model, p.Endpoint)
+	case p.Provider == "anthropic":
+		return fmt.Errorf("helper model %q is on Anthropic; helper tasks run elsewhere", model)
+	case p.Provider == "":
+		return fmt.Errorf("helper model %q names no provider", model)
+	}
+	return nil
+}
+
+// Models lists the ids Check takes, sorted.
+func Models() []string {
+	r := llmwire.Default()
+	var out []string
+	for _, id := range r.ChatModels(llmwire.Needs{}) {
+		if p, err := r.Lookup(id); err == nil && refuse(id, p) == nil {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // answer is what a call brought back: the content and llmwire's finish reason.

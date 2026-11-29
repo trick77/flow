@@ -138,16 +138,18 @@ func TestLoad_helper(t *testing.T) {
 	if want := (Helper{Model: "mimo-v2.6-flash", Provider: "mimo", APIKey: "key"}); err != nil || cfg.Helper != want {
 		t.Errorf("mimo: %+v, %v", cfg.Helper, err)
 	}
-	// The helper's own refusals, before any key is asked for (never Anthropic's).
+	// The helper's own refusals, before any key is asked for (never Anthropic's). An unknown value is never echoed: it
+	// may be a key pasted into the wrong variable.
 	for model, want := range map[string]string{
-		"no-such-model":          "BACKEND_HELPER_MODEL: ",
+		"pasted-key-sentinel":    "unknown helper model; the models it takes: ",
 		"claude-opus-5-5":        "is on Anthropic",
 		"text-embedding-3-small": "not a chat model",
 	} {
 		_, err := Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_MODEL": model, "BACKEND_ANTHROPIC_API_KEY": "k",
 			"BACKEND_OPENAI_API_KEY": "k"})))
 		if err == nil || !strings.HasPrefix(err.Error(), "BACKEND_HELPER_MODEL: ") || !strings.Contains(err.Error(), want) ||
-			strings.Contains(err.Error(), "_API_KEY") {
+			strings.Contains(err.Error(), "_API_KEY") ||
+			(model == "pasted-key-sentinel" && strings.Contains(err.Error(), model)) {
 			t.Errorf("%s: %v", model, err)
 		}
 	}

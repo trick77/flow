@@ -301,8 +301,8 @@ func TestNew(t *testing.T) {
 	if s, err := New("fake", "", nil, nil); s != nil || err != nil {
 		t.Errorf("no model: %v, %v", s, err)
 	}
-	if _, err := New("fake", "no-such-model", nil, discard()); err == nil {
-		t.Error("unknown model accepted")
+	if _, err := New("fake", "no-such-model", nil, discard()); err == nil || strings.Contains(err.Error(), "no-such-model") {
+		t.Errorf("unknown model: %v", err)
 	}
 	if _, err := New("fake", "claude-opus-5-5", nil, discard()); err == nil {
 		t.Error("a model on Anthropic accepted")
@@ -316,5 +316,32 @@ func TestNew(t *testing.T) {
 	s, err := New("fake", "glm-5.3-flash", nil, discard())
 	if err != nil || s.Provider != "zai" || s.Model != "glm-5.3-flash" {
 		t.Errorf("service %+v, %v", s, err)
+	}
+}
+
+// An unknown model's value never reaches the error (it may be a key pasted into the wrong variable); the error lists
+// the models the helper takes, and only those.
+func TestCheck_unknownModelNotEchoed(t *testing.T) {
+	const value = "pasted-key-sentinel"
+	_, err := Check(value)
+	if err == nil || strings.Contains(err.Error(), value) {
+		t.Fatalf("%v", err)
+	}
+	if !strings.Contains(err.Error(), "glm-5.3-flash") {
+		t.Errorf("no model listed: %v", err)
+	}
+	for _, refused := range []string{"claude-opus-5-5", "text-embedding-3-small"} {
+		if strings.Contains(err.Error(), refused) {
+			t.Errorf("lists %s, which the helper refuses: %v", refused, err)
+		}
+	}
+	models := Models()
+	if len(models) == 0 || !slices.IsSorted(models) {
+		t.Errorf("Models() = %q", models)
+	}
+	for _, id := range models {
+		if _, err := Check(id); err != nil {
+			t.Errorf("%s listed but refused: %v", id, err)
+		}
 	}
 }
