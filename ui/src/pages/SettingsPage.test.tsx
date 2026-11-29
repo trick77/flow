@@ -276,8 +276,9 @@ describe("SettingsPage", () => {
     await act(async () => {
       fireEvent.click(save);
     });
+    // The refusal names what is refused, and that tabs are not.
     expect(agent.getByRole("alert")).toHaveTextContent(
-      "without control characters other than line breaks",
+      "the text holds a control character, such as a terminal escape sequence. Line breaks and tabs are fine",
     );
     // Line breaks stay; the count is of the text as stored (trimmed).
     fireEvent.change(area, { target: { value: "Line one\nLine two\n" } });
