@@ -9,15 +9,10 @@ import (
 	"strconv"
 
 	"github.com/trick77/flow/internal/event"
-	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/opencode"
 )
-
-// ErrNotImplemented is kept, and still says flowdproto.CodeNotImplemented, for callers that match on it; every
-// provider this host knows has an adapter now, so no branch returns it.
-var ErrNotImplemented = errors.New("host: " + flowdproto.CodeNotImplemented)
 
 // mcpCommand is the binary serving the flow MCP server ("<it> mcp"), empty while flowd has no mcp subcommand: the
 // start line then names no MCP server, and the sidecar configures none. Set it to the host's own executable once
