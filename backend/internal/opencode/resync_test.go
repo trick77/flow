@@ -354,7 +354,7 @@ func TestResync_usageReplaced(t *testing.T) {
 	var msgs []Message
 	for i, cost := range costs {
 		c := cost
-		msgs = append(msgs, Message{ID: "msg_" + string(rune('a'+i)), Type: "assistant",
+		msgs = append(msgs, Message{ID: "msg_" + string(rune('a'+i)), Type: "assistant", Done: true,
 			Model:  Model{ID: "deepseek-flash", ProviderID: "deepseek"},
 			Cost:   &c,
 			Tokens: &Tokens{Input: int64(10 * (i + 1)), Output: 1}})
@@ -501,5 +501,45 @@ func TestResync_stepNotCountedTwice(t *testing.T) {
 	}
 	if tr.steps != 2 || tr.usage.InputTokens != 14 || tr.usage.OutputTokens != 3 || tr.cost != 0.25 {
 		t.Errorf("sums %d %+v %v", tr.steps, tr.usage, tr.cost)
+	}
+}
+
+// An entry's tokens reach the sums from the list only once the entry is finished: one still streaming is left to its
+// session.step.ended frame, which brings the step whole and counts it exactly once. A finished entry is counted from
+// the list, and its own frame adds nothing.
+func TestResync_unfinishedStep(t *testing.T) {
+	streaming := Message{ID: "msg_streaming", Type: "assistant",
+		Model: Model{ID: "deepseek-flash", ProviderID: "deepseek"}, Tokens: &Tokens{Input: 10, Output: 2}}
+	var tr turn
+	if drafts, ended := tr.resync([]Message{streaming}); ended || len(drafts) != 0 {
+		t.Fatalf("an entry still streaming: %v, ended %v", kinds(drafts), ended)
+	}
+	if tr.steps != 0 || tr.usage != (event.Usage{}) {
+		t.Errorf("an unfinished step summed: %d steps, %+v", tr.steps, tr.usage)
+	}
+	if drafts, _ := through(t, &tr, envOf(t, "session.step.ended",
+		`{"assistantMessageID":"msg_streaming","tokens":{"input":10,"output":2,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":0.5}`)); len(drafts) != 0 {
+		t.Errorf("the step's frame: %v", kinds(drafts))
+	}
+	if tr.steps != 1 || tr.usage.InputTokens != 10 || tr.usage.OutputTokens != 2 || tr.cost != 0.5 {
+		t.Errorf("sums %d %+v %v", tr.steps, tr.usage, tr.cost)
+	}
+
+	streaming.Done = true
+	var done turn
+	if _, ended := done.resync([]Message{streaming}); ended {
+		t.Fatal("a finished entry ended the turn")
+	}
+	if done.steps != 1 || done.usage.InputTokens != 10 {
+		t.Errorf("a finished step not summed: %d steps, %+v", done.steps, done.usage)
+	}
+	if drafts, _ := through(t, &done, envOf(t, "session.step.ended",
+		`{"assistantMessageID":"msg_streaming","tokens":{"input":10,"output":2,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":0.5}`)); len(drafts) != 0 {
+		t.Errorf("the frame of a counted step: %v", kinds(drafts))
+	}
+	if done.steps != 1 || done.usage.InputTokens != 10 || done.cost != 0 {
+		t.Errorf("sums after the frame %d %+v %v", done.steps, done.usage, done.cost)
 	}
 }

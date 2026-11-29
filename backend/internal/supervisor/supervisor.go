@@ -709,8 +709,10 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 		return flowdproto.SessionState{}, err
 	}
 	// Before anything is written or started: an OpenCode host connects to opencode serve at once, so the session must
-	// learn here, not from a first failed turn, whether its provider can run.
-	if sp.Provider == event.ProviderOpencode && !sp.Replay {
+	// learn here, not from a first failed turn, whether its provider can run. A host started only to close a turn a
+	// sandbox stop cut (resume reason sandbox_start) logs that turn lost without running an agent: it needs neither a
+	// provider key nor opencode serve, and refusing it would leave the turn open.
+	if sp.Provider == event.ProviderOpencode && !sp.Replay && sp.ResumeReason != event.ResumeReasonSandboxStart {
 		if err := s.ensureOpenCode(ctx); err != nil {
 			return flowdproto.SessionState{}, err
 		}

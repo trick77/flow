@@ -126,17 +126,34 @@ func (s *Supervisor) openCodeEnvPlan(path string) (content string, differs bool,
 }
 
 // openCodePassword is the password opencode serve answers with, from the first line of opencode.env: what a session
-// host gets as opencode.PasswordVar. It never writes: flowd's sync keeps the file (openCodeEnvPlan makes a password
-// when the file is missing), so a file that is absent or not the one flowd writes is an error, not a new password,
-// and a password the running unit already uses must not change under it.
+// host gets as opencode.PasswordVar. The password is flowd's own and does not depend on provider keys, so a host of an
+// OpenCode session gets one even when opencode serve never ran in this boot. A file that is missing, or whose first
+// line is not the one flowd writes (a hand edit, a truncated write), is made here through the sync's own plan and
+// apply, under the same lock, so the unit a later sync starts reads the very same file. A file that cannot be read for
+// any other reason is an error, never a reason to replace it: EIO or EACCES is not a lost password.
 func (s *Supervisor) openCodePassword() (string, error) {
 	s.ocMu.Lock()
 	defer s.ocMu.Unlock()
-	b, err := os.ReadFile(s.p(layout.OpenCodeEnv)) //nolint:gosec // layout path
-	if err != nil {
+	path := s.p(layout.OpenCodeEnv)
+	b, err := os.ReadFile(path) //nolint:gosec // layout path
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
 	first, _, _ := strings.Cut(string(b), "\n")
+	if m := passwordLineRE.FindStringSubmatch(first); m != nil {
+		return m[1], nil
+	}
+	if _, err := s.rootDir(layout.Credentials, 0o711); err != nil {
+		return "", err
+	}
+	content, _, err := s.openCodeEnvPlan(path)
+	if err != nil {
+		return "", err
+	}
+	if err := applyFile(path, content); err != nil {
+		return "", err
+	}
+	first, _, _ = strings.Cut(content, "\n")
 	if m := passwordLineRE.FindStringSubmatch(first); m != nil {
 		return m[1], nil
 	}

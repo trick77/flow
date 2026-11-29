@@ -33,8 +33,9 @@ func (t *turn) resync(msgs []Message) (drafts []event.EventDraft, ended bool) {
 // sumUp replaces the turn's sums with the message list's: its assistant entries are the steps the turn ran, so its
 // usage, cost, step count and model are read off them whole. What frames summed before the break is a subset of the
 // same steps and must not be counted again. A step the turn's interrupt cut off reports no tokens: it counts for
-// nothing, as on the stream. The sums stop at the execution's end, as the drafts do: a later turn's entries in the
-// list belong to that turn, not to this one.
+// nothing, as on the stream. An entry the list has not finished still streams its tokens: it is left to its own
+// session.step.ended frame, which brings the step whole once it ends. The sums stop at the execution's end, as the
+// drafts do: a later turn's entries in the list belong to that turn, not to this one.
 func (t *turn) sumUp(msgs []Message) {
 	var usage event.Usage
 	var cost float64
@@ -50,7 +51,7 @@ func (t *turn) sumUp(msgs []Message) {
 		if m.Model.ID != "" || m.Model.ProviderID != "" {
 			model = m.Model.ProviderID + "/" + m.Model.ID
 		}
-		if m.Tokens == nil {
+		if !m.Done || m.Tokens == nil {
 			continue
 		}
 		// The same sum the step frames make: input excludes the cache reads, output and reasoning are both tokens

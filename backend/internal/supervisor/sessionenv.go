@@ -53,8 +53,9 @@ func (s *Supervisor) writeSessionEnv(sp flowdproto.SessionSpec) (string, error) 
 	case name != "":
 		s.o.Log.Warn("no credential for the session's Claude mode", "session", sp.ID, "claudeAuth", sp.ClaudeAuth)
 	}
-	// The host's adapter talks to the sandbox's opencode serve, which answers only with this password. A replay
-	// session plays a recording and never reaches the server.
+	// The host's adapter talks to the sandbox's opencode serve, which answers only with this password; flowd makes it
+	// when no sync wrote it yet, so a host started before opencode serve ever ran gets one too. A replay session plays
+	// a recording and never reaches the server.
 	if sp.Provider == event.ProviderOpencode && !sp.Replay {
 		pw, err := s.openCodePassword()
 		if err != nil {

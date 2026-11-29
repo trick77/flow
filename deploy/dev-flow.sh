@@ -46,8 +46,10 @@ if [ -f "$STAGE/sidecar/package.json" ]; then
 fi
 
 # Asked before the restart, from the Flow still running: is a Claude or OpenCode credential stored? An OpenCode
-# provider key runs real sessions too, as an Anthropic key or the subscription token does. A Flow that does not answer
-# (stopped, crashed, not installed yet) tells nothing: the installed unit's setting is kept, replay on a first install.
+# provider key runs real sessions too, as an Anthropic key or the subscription token does. The switch is one for all
+# sessions: with only one provider's credential stored, the other provider's sessions run for real as well and fail for
+# want of a credential, so set BACKEND_SESSION_REPLAY by hand when that matters. A Flow that does not answer (stopped,
+# crashed, not installed yet) tells nothing: the installed unit's setting is kept, replay on a first install.
 if [ -z "${BACKEND_SESSION_REPLAY:-}" ]; then
 	if command -v curl >/dev/null &&
 		CONNECTIONS=$(curl -fsS --max-time 5 http://127.0.0.1:8080/api/connections 2>/dev/null); then
