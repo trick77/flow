@@ -482,7 +482,9 @@ sandbox (Incus system container, one per project)
   microseconds, taken before the store is read: it grows across Flow restarts and a push from an older read never
   wins. A value with a control character or past 4 KiB is refused without echo; values reach no log, error, event
   log, spec file or command line (tests scan the logs of a push; measured in the lab: only the session's
-  `EnvironmentFile` and its host's environment hold it).
+  `EnvironmentFile` and its host's environment hold it). The agent catalog (`GET /api/agents`, `internal/sessions`)
+  offers OpenCode's models per stored provider key: its hand-kept table knows `deepseek` (DeepSeek Flash) today, and
+  a key of another provider adds no model.
 - Encryption at rest: `kit/secret` only compares secrets in constant time; it has no encryption. Flow seals with
   AES-256-GCM (standard library) behind `credentials.Sealer`, key from `BACKEND_SEAL_KEY` (32 bytes, base64),
   required in oidc mode; dev mode without it makes a key per start and says so loudly (stored credentials are lost
