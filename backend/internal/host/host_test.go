@@ -391,6 +391,38 @@ func TestOtherCommandsAndDrafts(t *testing.T) {
 	}
 }
 
+// A subagent's open block is not the agent's text: a subscription's snapshot leaves it out, as the browser drops its
+// deltas, so a reconnect never shows it as the agent writing.
+func TestSubscribe_snapshotLeavesOutSubagentBlocks(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	frames, cancel := r.h.Subscribe()
+	defer cancel()
+	<-frames
+	sub := draft(event.KindAssistantTextDelta, event.AssistantTextDelta{BlockID: "s", Text: "Look"})
+	sub.ParentTool = "ag"
+	f.out <- sub
+	f.out <- draft(event.KindAssistantTextDelta, event.AssistantTextDelta{BlockID: "b", Text: "Hel"})
+	for n := 0; n < 2; {
+		if fr := <-frames; fr.Live != nil && fr.Live.Kind == event.KindAssistantTextDelta {
+			n++
+		}
+	}
+	again, cancelAgain := r.h.Subscribe()
+	defer cancelAgain()
+	fr := <-again
+	if fr.Live == nil || fr.Live.Kind != event.KindLiveSnapshot {
+		t.Fatalf("first frame %+v", fr)
+	}
+	var snap event.LiveSnapshot
+	if err := json.Unmarshal(fr.Live.Data, &snap); err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Blocks) != 1 || snap.Blocks[0] != (event.OpenBlock{BlockID: "b", Text: "Hel"}) {
+		t.Errorf("snapshot %+v", snap.Blocks)
+	}
+}
+
 // Status after check runs follows docs/events.md: a run finished while the turn waited in the queue puts it back to
 // working, and a turn whose last run failed ends failed although the turn itself completed.
 func TestGate_statusFollowsTheDocs(t *testing.T) {

@@ -885,7 +885,8 @@ func (h *Host) Draft(d event.EventDraft) {
 	switch d.Kind {
 	case event.KindAssistantTextDelta:
 		var p event.AssistantTextDelta
-		if json.Unmarshal(d.Data, &p) == nil {
+		// A subagent's text is not the agent's: the browser shows it once written, so no snapshot carries it.
+		if d.ParentTool == "" && json.Unmarshal(d.Data, &p) == nil {
 			if _, ok := h.blocks[p.BlockID]; !ok {
 				h.blockOrder = append(h.blockOrder, p.BlockID)
 			}
