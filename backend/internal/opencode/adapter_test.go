@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -140,9 +141,11 @@ type fakeServe struct {
 	connected             int
 	promptBeforeConnected bool
 	interruptCalls        int
-	eventCalls            int
-	streams               map[*fakeStream]struct{}
-	frames                []fixtureFrame
+	// interruptPaths are the session ids the interrupts named, in order.
+	interruptPaths []string
+	eventCalls     int
+	streams        map[*fakeStream]struct{}
+	frames         []fixtureFrame
 	// messageList is what GET /api/session/{sid}/message answers: one page, newest first, as the server serves it.
 	// messageListFor, when set, answers the n-th call with its own entries; messageStatus and messageStatusFor refuse
 	// that call, messageCalls counts the calls.
@@ -766,11 +769,12 @@ func (f *fakeServe) cancel(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(status)
 }
 
-func (f *fakeServe) interrupt(w http.ResponseWriter, _ *http.Request) {
+func (f *fakeServe) interrupt(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	n := f.interruptCalls
 	f.interruptCalls++
 	f.order = append(f.order, "interrupt")
+	f.interruptPaths = append(f.interruptPaths, strings.Split(strings.TrimPrefix(r.URL.Path, "/api/session/"), "/")[0])
 	status := 0
 	if f.interruptStatusFor != nil {
 		status = f.interruptStatusFor(n)
@@ -871,6 +875,18 @@ func (f *fakeServe) replay(frames []fixtureFrame, sessionID, oldInbox, inboxID, 
 		if through != "" && fr.typ == through {
 			return
 		}
+	}
+}
+
+// playRange pushes a recorded stream's frames from a cursor up to the next one, every session's, rewritten to this
+// rig's session id and the prompt's inbox id: a subagent turn is recorded whole, its child sessions' frames included.
+func (f *fakeServe) playRange(frames []fixtureFrame, from, to int, parent, oldInbox, inboxID string) {
+	for _, fr := range frames[from:to] {
+		raw := strings.ReplaceAll(fr.raw, parent, f.sid)
+		if oldInbox != "" {
+			raw = strings.ReplaceAll(raw, oldInbox, inboxID)
+		}
+		f.push(raw)
 	}
 }
 
@@ -995,6 +1011,13 @@ func (f *fakeServe) interruptCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.interruptCalls
+}
+
+// interruptedSessions are the sessions the interrupts named, in the order they arrived.
+func (f *fakeServe) interruptedSessions() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.interruptPaths)
 }
 
 func (f *fakeServe) streamCount() int {
@@ -3544,5 +3567,330 @@ func TestSubagentSecondRequestShown(t *testing.T) {
 	}
 	if !slices.Equal(ids, []string{"per_child1", "per_child2"}) {
 		t.Errorf("requests %v, want the child's two prompts one after the other", ids)
+	}
+}
+
+const (
+	subagentTurnFixture    = "../../../contract/fixtures/opencode/subagent-turn.sse"
+	subagentStoppedFixture = "../../../contract/fixtures/opencode/subagent-stopped.sse"
+	// The recorded streams' two sessions and the owner's prompt, as the recordings carry them: the first pair is the
+	// turn that runs to its answer, the second the one the owner stopped while the child worked.
+	subagentTurnParent    = "ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a67"
+	subagentTurnInbox     = "msg_0193a1b2-0000-7000-8000-000000000024"
+	subagentStoppedParent = "ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68"
+	subagentStoppedChild  = "ses_dd721d97effeZhn4tvLI8TYXJl"
+	subagentStoppedInbox  = "msg_0193a1b2-0000-7000-8000-000000000025"
+	// subagentFollowUp is the answer only the parent's second execution gives: the text the owner reads last.
+	subagentFollowUp = "The subagent found that `words.txt` contains 3 words"
+)
+
+// subagentReport is the synthetic inbox item the server queues when a child's execution ended.
+func subagentReport(sid, inbox, child string) string {
+	return jsonFrame("session.inbox.enqueued", map[string]any{
+		"inboxID": inbox, "sessionID": sid, "delivery": "steer",
+		"item": map[string]any{"type": "synthetic", "delivery": "steer", "payload": map[string]any{
+			"text": "<background-result kind=\"subagent\" sessionID=\"" + child + "\">done</background-result>",
+			"metadata": map[string]any{"source": "subagent", "childID": child, "agent": "General",
+				"state": "completed"},
+		}},
+	})
+}
+
+// openSubagentTurn pushes what a turn that starts a subagent begins with: the delivery of the prompt and the child
+// the tool created under it. parentEnd, when set, is the frame type the parent's own execution ends as, sent while
+// the child still works.
+func openSubagentTurn(f *fakeServe, prompt, child, parentEnd string) {
+	f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+	f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
+	if parentEnd != "" {
+		f.push(jsonFrame(parentEnd, map[string]any{"sessionID": f.sid}))
+	}
+}
+
+// fixtureStepCost is the sum of every cost the recorded stream's steps reported, the parent's and the child's alike.
+func fixtureStepCost(t *testing.T, frames []fixtureFrame) float64 {
+	t.Helper()
+	var sum float64
+	for _, fr := range frames {
+		var probe struct {
+			Type string `json:"type"`
+			Data struct {
+				Cost *float64 `json:"cost"`
+			} `json:"data"`
+		}
+		if json.Unmarshal([]byte(fr.raw), &probe) != nil || probe.Type != "session.step.ended" ||
+			probe.Data.Cost == nil {
+			continue
+		}
+		sum += *probe.Data.Cost
+	}
+	return sum
+}
+
+// lastIndex is the position of the last event of the kind in the log, -1 without one.
+func lastIndex(evs []event.Event, kind event.EventKind) int {
+	at := -1
+	for i, e := range evs {
+		if e.Kind == kind {
+			at = i
+		}
+	}
+	return at
+}
+
+// The recorded subagent turn through a real host: the parent's first execution ends while the child works, the server
+// queues the child's report and starts the parent again, and only that follow-up's answer ends the turn.
+func TestSubagentTurn(t *testing.T) {
+	f := newFake(t)
+	frames := readFrames(t, subagentTurnFixture)
+	f.onPrompt = func(_ int, prompt string) {
+		f.playRange(frames, 0, len(frames), subagentTurnParent, subagentTurnInbox, prompt)
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	if te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want the follow-up's completed", te)
+	}
+	texts := assistantTexts(t, evs)
+	if len(texts) == 0 || !strings.HasPrefix(texts[len(texts)-1].Text, subagentFollowUp) {
+		t.Fatalf("texts %+v, want the follow-up's answer last", texts)
+	}
+	endAt, textAt := lastIndex(evs, event.KindTurnEnded), lastIndex(evs, event.KindAssistantText)
+	if endAt < textAt {
+		t.Errorf("turn.ended at %d, before the follow-up's text at %d", endAt, textAt)
+	}
+	// The child's steps are the turn's, so its cost adds to the parent's.
+	want := fixtureStepCost(t, frames)
+	if te.CostUSD == nil || math.Abs(*te.CostUSD-want) > 1e-12 {
+		t.Errorf("cost %v, want the fixture's steps summing to %v", te.CostUSD, want)
+	}
+	var row *event.ToolStarted
+	for _, e := range evs {
+		if e.Kind != event.KindToolStarted {
+			continue
+		}
+		var ts event.ToolStarted
+		_ = json.Unmarshal(e.Data, &ts)
+		if ts.Name == "subagent" {
+			row = &ts
+		}
+	}
+	if row == nil || row.Kind != event.ToolKindSubagent {
+		t.Errorf("tool row %+v, want the subagent call as kind %s", row, event.ToolKindSubagent)
+	}
+	// Neither the synthetic item nor its text reaches the log: it repeats the child's whole answer.
+	if n := count(evs, event.KindProviderPassthrough); n != 0 {
+		t.Errorf("%d passthrough frames in the log", n)
+	}
+	logged, err := os.ReadFile(filepath.Clean(r.logPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(logged), "Word count: 3") {
+		t.Error("the synthetic report's text travelled as a frame")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := count(r.events(), event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one for the whole turn", n)
+	}
+}
+
+// The recorded stop: the owner stops the turn while the child works, so the child is interrupted with the session, and
+// the follow-up the server starts for the cancelled child's report is interrupted at once. The turn ends once, as
+// interrupted.
+func TestSubagentTurnStopped(t *testing.T) {
+	f := newFake(t)
+	frames := readFrames(t, subagentStoppedFixture)
+	// The recording carries the server's answer to a stop as its own frames: the test cuts it where the child's shell
+	// started, which is where the owner stopped it, and plays the rest once it asked.
+	cut := 0
+	for i, fr := range frames {
+		if fr.typ == "shell.created" {
+			cut = i + 1
+			break
+		}
+	}
+	if cut == 0 {
+		t.Fatal("the recording has no shell.created")
+	}
+	f.onPrompt = func(_ int, prompt string) {
+		f.playRange(frames, 0, cut, subagentStoppedParent, subagentStoppedInbox, prompt)
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the parent's note", func() bool { return count(r.events(), event.KindAssistantText) >= 1 })
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the stop of the session and of the child", func() bool {
+		got := f.interruptedSessions()
+		return slices.Contains(got, f.sid) && slices.Contains(got, subagentStoppedChild)
+	})
+	f.playRange(frames, cut, len(frames), subagentStoppedParent, subagentStoppedInbox, "msg_m1")
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("turn.ended %+v, want interrupted", te)
+	}
+	// The session's own stop before the post, the owner's, and the one on the follow-up; the child's once.
+	var sessionStops, childStops int
+	for _, id := range f.interruptedSessions() {
+		switch id {
+		case f.sid:
+			sessionStops++
+		case subagentStoppedChild:
+			childStops++
+		}
+	}
+	if sessionStops != 3 || childStops != 1 {
+		t.Errorf("interrupts %v, want three for the session and one for the child", f.interruptedSessions())
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := count(r.events(), event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one for the whole turn", n)
+	}
+}
+
+// Two children that end at different times: the first report is answered while the second still works, and the turn
+// ends only with the second's.
+func TestSubagentTwoChildren(t *testing.T) {
+	const (
+		first, second = "ses_child_a", "ses_child_b"
+		firstInbox    = "msg_report_a"
+		secondInbox   = "msg_report_b"
+	)
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		openSubagentTurn(f, prompt, first, "")
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": second, "parentID": f.sid}))
+		// The parent's own execution ends with both children working.
+		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": first}))
+		f.push(subagentReport(f.sid, firstInbox, first))
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": firstInbox}))
+		f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": second}))
+		f.push(subagentReport(f.sid, secondInbox, second))
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": secondInbox}))
+		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want completed", te)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := count(r.events(), event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one after the last report", n)
+	}
+}
+
+// A parent execution that fails while a child works leaves the turn open: the failure's notice is shown, and the
+// follow-up's completed end is the turn's.
+func TestSubagentParentFails(t *testing.T) {
+	const child = "ses_child"
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
+		f.push(jsonFrame("session.execution.failed", map[string]any{"sessionID": f.sid,
+			"error": map[string]any{"type": "provider", "message": "upstream is down"}}))
+		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": child}))
+		f.push(subagentReport(f.sid, "msg_report", child))
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": "msg_report"}))
+		f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want the follow-up's completed", te)
+	}
+	if n := count(evs, event.KindNotice); n != 2 {
+		t.Errorf("%d notices, want the session's own and the failure's: %+v", n, notices(t, evs))
+	}
+	if n := findNotice(t, evs, "provider_error"); n == nil || n.Params["message"] != "upstream is down" {
+		t.Errorf("notices %+v, want the failed execution's", notices(t, evs))
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want the one the follow-up gave", n)
+	}
+}
+
+// A child that ended and whose report never comes does not hold the turn for good: once the grace ran out the turn
+// ends with the outcome its own execution ended as.
+func TestSubagentReportNeverComes(t *testing.T) {
+	old := opencode.ReportGrace
+	opencode.ReportGrace = 100 * time.Millisecond
+	t.Cleanup(func() { opencode.ReportGrace = old })
+	const child = "ses_child"
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		openSubagentTurn(f, prompt, child, "session.execution.interrupted")
+		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": child}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("turn.ended %+v, want the execution's own outcome", te)
+	}
+	if journal := r.journal.String(); !strings.Contains(journal, child) {
+		t.Errorf("the journal does not name the child whose report was given up:\n%s", journal)
+	}
+}
+
+// A child's permission prompt that arrives after the parent's own execution ended is still the owner's to answer: the
+// turn is open for it.
+func TestSubagentRequestAfterTheEnd(t *testing.T) {
+	const child = "ses_child"
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		openSubagentTurn(f, prompt, child, "session.execution.succeeded")
+		f.push(jsonFrame("permission.asked", map[string]any{"id": "per_child", "sessionID": child,
+			"action": "shell", "resources": []string{"ls -la"}, "save": []string{"*"},
+			"source": map[string]any{"type": "tool", "messageID": "msg_c", "id": "call_child"}}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	evs := r.waitKind(event.KindPermissionRequested, 1)
+	var asked event.PermissionRequested
+	turnEvent(t, evs, event.KindPermissionRequested, &asked)
+	if asked.RequestID != "per_child" || asked.Command != "ls -la" {
+		t.Errorf("request %+v, want the child's prompt shown", asked)
+	}
+	if n := count(evs, event.KindTurnEnded); n != 0 {
+		t.Fatalf("the turn ended with the child's prompt still to answer: %v", kinds(evs))
+	}
+	if _, err := r.h.Command(command(t, "r1", event.CmdPermissionReply, event.PermissionReply{
+		RequestID: asked.RequestID, Decision: event.ReplyDecisionAllowOnce})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the child's reply", func() bool { return len(f.permissionPaths()) == 1 })
+	if got, want := f.permissionPaths()[0], "/api/session/"+child+"/permission/per_child/reply"; got != want {
+		t.Errorf("path %q, want %q", got, want)
+	}
+}
+
+// A host that goes away stops the child of the open turn too: it runs under a session of its own.
+func TestSubagentStopInterruptsTheChild(t *testing.T) {
+	const child = "ses_child"
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		openSubagentTurn(f, prompt, child, "")
+		// A frame of this session after the create: processed in order, it says the child is known.
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the child known", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+	r.stop()
+	if got := f.interruptedSessions(); !slices.Contains(got, child) {
+		t.Errorf("interrupts %v, want the working child too", got)
 	}
 }
