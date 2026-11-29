@@ -3,8 +3,10 @@
 //
 // Both sides of the comparison are tree objects, not a commit against a work tree: a turn's change is "tree at start
 // vs tree at end", and both include the uncommitted and untracked files the turn left behind. A tree is not what a
-// worktree is, though. So each snapshot seeds a temporary index from the worktree's own, adds the work tree to that
-// index and writes the index out as a tree (`git write-tree`). The agent's own index is never the one git writes.
+// worktree is, though. So each snapshot seeds a temporary index from the worktree's own, has git add the work tree to
+// that index and writes the index out as a tree (`git write-tree`). The agent's own index is never the one git writes,
+// and what a snapshot leaves out is a pathspec git is given, not a list of paths this package builds: git decides what
+// is a change, the package only tells it what to skip.
 package turnfacts
 
 import (
@@ -42,9 +44,9 @@ const (
 	MaxFiles = 500
 	// MaxListBytes caps the JSON bytes of that list: it gives way from its end until the event fits.
 	MaxListBytes = 256 << 10
-	// maxPaths caps Snapshot.Skipped and Snapshot.Untracked. Past it the paths are not recorded, and the corrections
-	// that read them are simply not applied: the turn then reports an oversized file as changed.
-	maxPaths = 5000
+	// maxSkipped caps Snapshot.Skipped. Past it the snapshot fails instead of correcting a cut list: a comparison that
+	// leaves out the wrong files reports changes the turn did not make, and no tree is better than a wrong one.
+	maxSkipped = 1000
 )
 
 // diffLimit bounds the bytes of a diff listing this package reads. A longer output counts as cut, and git's shortstat
@@ -55,180 +57,135 @@ var diffLimit = 2 * gitdiff.MaxListBytes
 type Snapshot struct {
 	Head string // the commit HEAD names, "" in a repository without commits
 	Tree string // the tree of the work tree as it stood
-	// Skipped names the paths left out for their size, tracked or untracked, at most maxPaths of them. A path left out
+	// Branch is the branch HEAD names, "" when HEAD is detached.
+	Branch string
+	// Skipped names the paths left out for their size, tracked or untracked, at most maxSkipped of them. A path left out
 	// at either end of a turn is not part of its comparison.
 	Skipped []string
-	// Untracked names the untracked paths the snapshot took in, at most maxPaths of them: a later snapshot adds those
-	// back even when an ignore rule written meanwhile covers them.
-	Untracked []string
 }
 
 // Base is the worktree's base: the ref (origin/<default>) and the commit it named when the worktree was made.
 type Base struct{ Ref, SHA string }
 
-// Take snapshots the work tree in dir. The index it builds is a temporary one beside the worktree's real index, seeded
-// from it, so the agent's staging is not touched: the real index is only read.
+// store is the side store of one worktree: the objects of its snapshot trees and the temporary indexes they are built
+// in. It sits under the worktree's admin directory (`git rev-parse --absolute-git-dir`), so it goes with the worktree
+// (`git worktree remove` deletes that directory with everything in it) and the repository itself stays as it was.
+// Unreachable objects in the agent's own store would pile up with every turn, start its auto gc and make it warn about
+// them.
+type store struct {
+	dir string   // <admin dir>/flow-turn: the temporary indexes live here, objects/ below it
+	env []string // GIT_OBJECT_DIRECTORY and GIT_ALTERNATE_OBJECT_DIRECTORIES, both absolute
+}
+
+// openStore names the side store of the worktree in dir and creates it. The repository's own objects directory is read
+// before GIT_OBJECT_DIRECTORY is set: with it set, git answers --git-path objects with the side directory.
+func openStore(ctx context.Context, dir string) (store, error) {
+	admin, err := gitPath(ctx, dir, "--absolute-git-dir")
+	if err != nil {
+		return store{}, err
+	}
+	objects, err := gitPath(ctx, dir, "--git-path", "objects")
+	if err != nil {
+		return store{}, err
+	}
+	sd := filepath.Join(admin, "flow-turn")
+	so := filepath.Join(sd, "objects")
+	if err := os.MkdirAll(so, 0o700); err != nil {
+		return store{}, err
+	}
+	return store{dir: sd, env: []string{
+		"GIT_OBJECT_DIRECTORY=" + so,
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES=" + objects, // the repository's own commits and trees stay readable
+	}}, nil
+}
+
+// Take snapshots the work tree in dir. The index it builds is a temporary one in the worktree's side store, seeded
+// from the real index, so the agent's staging is not touched: the real index is only read.
 func Take(ctx context.Context, dir string) (Snapshot, error) {
-	return takeFrom(ctx, dir, Snapshot{})
+	st, err := openStore(ctx, dir)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return takeFrom(ctx, dir, st, Snapshot{})
 }
 
 // takeFrom is Take with the start snapshot's lists applied. The end of a turn leaves out every path the start left
-// out for its size, even one that is small again, so such a path is part of neither tree; and it takes the start's
-// untracked files back in, so a change of ignore rules moves no file between the two trees.
-func takeFrom(ctx context.Context, dir string, start Snapshot) (Snapshot, error) {
-	var s Snapshot
+// out for its size, even one that is small again, so such a path is part of neither tree; and a path the start tree
+// held stays in the end tree while it is on disk, so a change of ignore rules or an unstaged removal moves no file
+// between the two trees.
+func takeFrom(ctx context.Context, dir string, st store, start Snapshot) (Snapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, err
 	}
-	leaveOut := make(map[string]bool, len(start.Skipped))
-	for _, p := range start.Skipped {
-		leaveOut[p] = true
-	}
-	leftOut := func(p string) {
-		if len(s.Skipped) < maxPaths { // see maxPaths: past the cap the correction is not applied
-			s.Skipped = append(s.Skipped, p)
-		}
-	}
-	head, err := runGit(ctx, gitCall{dir: dir, limit: 1 << 10, args: []string{"rev-parse", "--verify", "HEAD^{commit}"}})
-	if err != nil {
-		// A repository without a commit is a work tree like any other: its files are all new, and the index starts
-		// empty. Anything else (no repository, no git) is the caller's error.
-		if _, dirErr := runGit(ctx, gitCall{dir: dir, limit: 1 << 10, args: []string{"rev-parse", "--git-dir"}}); dirErr != nil {
-			return Snapshot{}, err
-		}
-	} else {
-		s.Head = strings.TrimSpace(string(head))
-	}
-	index, err := indexPath(ctx, dir)
+	s, err := heads(ctx, dir)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	tmp := filepath.Join(filepath.Dir(index), "flow-turn-"+randomHex()+".index")
+	index, err := gitPath(ctx, dir, "--git-path", "index")
+	if err != nil {
+		return Snapshot{}, err
+	}
+	tmp := filepath.Join(st.dir, "index-"+randomHex())
 	defer func() { _ = os.Remove(tmp); _ = os.Remove(tmp + ".lock") }()
-	env := []string{"GIT_INDEX_FILE=" + tmp}
+	env := append(append(make([]string, 0, len(st.env)+1), st.env...), "GIT_INDEX_FILE="+tmp)
 	// A copy of the real index keeps its stat cache: only the files the turn touched are hashed again. Without one,
 	// HEAD's tree stands in for it, and with no commit at all the index stays empty.
-	seeded := false
-	switch b, err := os.ReadFile(index); { //nolint:gosec // the worktree's own index, from git rev-parse --git-path
+	switch err := copyIndex(tmp, index); {
 	case err == nil:
-		if err := os.WriteFile(tmp, b, 0o600); err != nil { //nolint:gosec // beside that index, a name this package made
-			return Snapshot{}, err
+	case errors.Is(err, fs.ErrNotExist):
+		if s.Head == "" {
+			break
 		}
-		seeded = true
-	case !errors.Is(err, fs.ErrNotExist):
-		return Snapshot{}, err
-	case s.Head != "":
 		if _, err := runGit(ctx, gitCall{dir: dir, env: env, limit: 1 << 10, args: []string{"read-tree", "HEAD"}}); err != nil {
 			return Snapshot{}, err
 		}
-		seeded = true
+	default:
+		return Snapshot{}, err
 	}
-	// Tracked changes. Only the paths that differ from the index: a repository without a commit tracks nothing yet,
-	// and a file past MaxFile stays at its index version in the tree.
-	if seeded {
-		mod, err := runGit(ctx, gitCall{dir: dir, env: env, limit: 2 * gitdiff.MaxListBytes,
-			args: []string{"ls-files", "--modified", "--deleted", "-z"}})
-		if err != nil {
-			return Snapshot{}, err
-		}
-		var tracked []string
-		for _, p := range splitNUL(mod) {
-			if leaveOut[p] {
-				leftOut(p) // see Snapshot.Skipped: left out at the other end too
-				continue
-			}
-			fi, err := os.Lstat(filepath.Join(dir, p))
-			if err != nil {
-				tracked = append(tracked, p) // gone from the work tree: the deletion is the turn's
-				continue
-			}
-			switch m := fi.Mode(); {
-			case m.IsRegular():
-			case m&fs.ModeSymlink != 0:
-			default: // a file replaced by a directory: the index version stays in the tree
-				continue
-			}
-			if fi.Size() > MaxFile {
-				leftOut(p)
-				continue
-			}
-			tracked = append(tracked, p)
-		}
-		if err := addPaths(ctx, dir, env, false, tracked); err != nil {
-			return Snapshot{}, err
-		}
-	}
-	// Ignored files are the agent's own build output, never the turn's change. The list is read generously: a path
-	// beyond the bound is one the Lstat below does not find, so it is left out like any other file that is not there.
-	others, err := runGit(ctx, gitCall{dir: dir, env: env, limit: 2 * gitdiff.MaxListBytes,
-		args: []string{"ls-files", "--others", "--exclude-standard", "-z"}})
+	// What the snapshot leaves out: the paths past MaxFile. One add over the whole work tree takes in the rest. A list
+	// of the paths to add was the wrong way round: a directory replaced by a symlink, an unmerged path, an edit git's
+	// stat cache missed, a project with its own ignore rules beyond a hand-made cap each broke it. The listing below is
+	// what git itself calls changed or new; past its read bound a path is simply not measured and the add takes it in.
+	skipped, over, err := tooLarge(ctx, dir, env, start)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	var batch []string
-	for _, p := range splitNUL(others) {
-		if leaveOut[p] {
-			leftOut(p)
-			continue
-		}
-		fi, err := os.Lstat(filepath.Join(dir, p))
-		if err != nil {
-			continue
-		}
-		switch m := fi.Mode(); {
-		case m.IsRegular():
-		case m&fs.ModeSymlink != 0:
-		default: // a directory (a submodule), a socket, a device: nothing git would take in as a file
-			continue
-		}
-		if fi.Size() > MaxFile {
-			leftOut(p) // see MaxFile: left out at both ends, so never part of the turn's change
-			continue
-		}
-		batch = append(batch, p)
+	if len(skipped) > maxSkipped {
+		return Snapshot{}, fmt.Errorf("turnfacts: %d paths are too large to snapshot, over the %d a snapshot records",
+			len(skipped), maxSkipped)
 	}
-	if err := addPaths(ctx, dir, env, false, batch); err != nil {
+	s.Skipped = skipped
+	if err := addAll(ctx, dir, env, over, skipped); err != nil {
 		return Snapshot{}, err
 	}
-	s.Untracked = append(s.Untracked, batch...)
-	// A change of ignore rules moves no file: every path the start had untracked stays in the end tree while it is on
-	// disk and within the cap, even when a rule written during the turn now covers it. The other direction (a rule
-	// removed in the turn makes long-ignored files appear as added) is not corrected.
-	inBatch := make(map[string]bool, len(batch))
-	for _, p := range batch {
-		inBatch[p] = true
-	}
-	var back []string
-	for _, p := range start.Untracked {
-		if leaveOut[p] {
-			continue
-		}
-		fi, err := os.Lstat(filepath.Join(dir, p))
+	// A path the start tree held and that is still on disk stays in the end tree. An ignore rule written during the
+	// turn, or a `git rm --cached`, otherwise read as a deletion of a file the agent never touched. The paths come from
+	// the two trees themselves, so there is no list to cap: only a walk of the work tree decides which are still there.
+	if start.Tree != "" {
+		lost, err := runGit(ctx, gitCall{dir: dir, env: env, limit: 2 * gitdiff.MaxListBytes,
+			args: []string{"diff-index", "--cached", "--name-only", "--diff-filter=D", "-z", start.Tree}})
 		if err != nil {
-			continue
+			return Snapshot{}, err
 		}
-		switch m := fi.Mode(); {
-		case m.IsRegular():
-		case m&fs.ModeSymlink != 0:
-		default:
-			continue
+		var back []string
+		for _, p := range splitNUL(lost) {
+			if !over[p] && onDisk(dir, p) {
+				back = append(back, p)
+			}
 		}
-		if fi.Size() > MaxFile {
-			leftOut(p)
-			continue
-		}
-		if len(back) < maxPaths {
-			back = append(back, p)
-		}
-		if !inBatch[p] {
-			s.Untracked = append(s.Untracked, p)
+		if err := addBack(ctx, dir, env, over, back); err != nil {
+			return Snapshot{}, err
 		}
 	}
-	if err := addPaths(ctx, dir, env, true, back); err != nil {
+	// An unmerged entry the add left behind (a conflicted path it skipped for its size) would make the tree a
+	// conflicted one.
+	unmerged, err := runGit(ctx, gitCall{dir: dir, env: env, limit: 2 * gitdiff.MaxListBytes,
+		args: []string{"ls-files", "--unmerged", "-z"}})
+	if err != nil {
 		return Snapshot{}, err
 	}
-	if len(s.Untracked) > maxPaths {
-		s.Untracked = s.Untracked[:maxPaths]
+	if left := splitNUL(unmerged); len(left) > 0 {
+		return Snapshot{}, fmt.Errorf("turnfacts: %d unmerged index entries in the work tree", len(left))
 	}
 	tree, err := runGit(ctx, gitCall{dir: dir, env: env, limit: 1 << 10, args: []string{"write-tree"}})
 	if err != nil {
@@ -238,46 +195,185 @@ func takeFrom(ctx context.Context, dir string, start Snapshot) (Snapshot, error)
 	return s, nil
 }
 
-// addPaths stages paths into the temporary index. A path git cannot take in (one it may not read, one that vanished
-// between the listing and the add) costs no snapshot: the call ignores those errors, a failure is retried once without
-// the paths that are gone, and what is left out is simply not in the tree. Only a call the context ended is an error.
-// force: the paths the start tree held are added even when an ignore rule now covers them.
-func addPaths(ctx context.Context, dir string, env []string, force bool, paths []string) error {
+// copyIndex writes the worktree's real index to tmp and gives tmp that index's modification time. The time is the
+// copy's own stat timestamp: git trusts the stat data of an entry whose file was older than the index when it was
+// written, and looks again at one that is not older. A copy stamped with the moment it was written therefore misses an
+// edit of the same size made in the same second as the index write (measured with git 2.54: `git ls-files -m` lists it
+// on a copy with the original's time and not on a freshly stamped one).
+func copyIndex(tmp, index string) error {
+	b, err := os.ReadFile(index) //nolint:gosec // the worktree's own index, from git rev-parse --git-path
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(tmp, b, 0o600); err != nil { //nolint:gosec // the side store, a name this package made
+		return err
+	}
+	fi, err := os.Stat(index)
+	if err != nil {
+		return err
+	}
+	return os.Chtimes(tmp, fi.ModTime(), fi.ModTime())
+}
+
+// heads reads the commit and the branch HEAD names: what the commits part of Facts needs, with or without a tree. A
+// repository without a commit has no HEAD to name, and a detached HEAD names no branch: both are answers, not
+// failures.
+func heads(ctx context.Context, dir string) (Snapshot, error) {
+	var s Snapshot
+	var err error
+	if s.Head, err = answer(ctx, gitCall{dir: dir, limit: 1 << 10, args: []string{"rev-parse", "--verify", "HEAD^{commit}"}}); err != nil {
+		return Snapshot{}, err
+	}
+	if s.Branch, err = answer(ctx, gitCall{dir: dir, limit: 1 << 10, args: []string{"symbolic-ref", "-q", "--short", "HEAD"}}); err != nil {
+		return Snapshot{}, err
+	}
+	return s, nil
+}
+
+// tooLarge names the paths a snapshot leaves out for their size: the ones the start left out (still too large, or
+// large again) and the ones that are past MaxFile now. It returns them in order and as a set.
+func tooLarge(ctx context.Context, dir string, env []string, start Snapshot) (skipped []string, set map[string]bool, err error) {
+	set = make(map[string]bool, len(start.Skipped))
+	for _, p := range start.Skipped {
+		if !set[p] {
+			set[p] = true
+			skipped = append(skipped, p)
+		}
+	}
+	// Tracked changes and untracked files at once: -m is what the index sees as changed, -o what no rule ignores. A
+	// deleted file has no size to measure; the Lstat below passes over it.
+	out, err := runGit(ctx, gitCall{dir: dir, env: env, limit: 2 * gitdiff.MaxListBytes,
+		args: []string{"ls-files", "--modified", "--others", "--exclude-standard", "-z"}})
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, p := range splitNUL(out) {
+		if set[p] {
+			continue
+		}
+		fi, err := os.Lstat(filepath.Join(dir, p))
+		if err != nil || !fi.Mode().IsRegular() || fi.Size() <= MaxFile {
+			continue
+		}
+		set[p] = true
+		skipped = append(skipped, p)
+	}
+	return skipped, set, nil
+}
+
+// answer is a git call whose non-zero exit is an answer rather than a failure: a repository without a commit has no
+// HEAD to name, a detached HEAD names no branch. Only a call the context ended is an error.
+func answer(ctx context.Context, c gitCall) (string, error) {
+	out, err := runGit(ctx, c)
+	if err == nil {
+		return strings.TrimSpace(string(out)), nil
+	}
+	if cerr := ctx.Err(); cerr != nil {
+		return "", err
+	}
+	return "", nil
+}
+
+// onDisk reports whether p is still there as a file a snapshot takes in: a regular file within MaxFile or a symlink,
+// with no symlink among its parent directories. A path under a directory that became a symlink is not the file the
+// start tree holds: the symlink is the change, and the files below it are gone.
+func onDisk(dir, p string) bool {
+	parts := strings.Split(p, "/")
+	cur := dir
+	for i, part := range parts {
+		cur = filepath.Join(cur, part)
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			return false
+		}
+		if i < len(parts)-1 {
+			if !fi.IsDir() { // Lstat: a symlink to a directory is not one
+				return false
+			}
+			continue
+		}
+		switch m := fi.Mode(); {
+		case m.IsRegular():
+			return fi.Size() <= MaxFile
+		case m&fs.ModeSymlink != 0:
+			return true
+		}
+	}
+	return false
+}
+
+// addAll stages the whole work tree into the temporary index, minus the paths in leaveOut. --ignore-errors: a path git
+// may not read costs no snapshot, it stays as it was; addRun tells that status apart from an add that failed. No
+// --literal-pathspecs: it would switch the exclude magic off.
+func addAll(ctx context.Context, dir string, env []string, skipped map[string]bool, leaveOut []string) error {
+	in := make([]byte, 0, 32*len(leaveOut)+2)
+	for _, p := range leaveOut {
+		in = append(append(in, ":(exclude,literal)"...), p...)
+		in = append(in, 0)
+	}
+	in = append(in, '.', 0)
+	return addRun(ctx, dir, env, skipped, in, "add", "--all", "--ignore-errors",
+		"--pathspec-from-file=-", "--pathspec-file-nul")
+}
+
+// addBack stages the paths the start tree held that the add above left out: --force, since an ignore rule written
+// during the turn must not remove a file from the comparison. --literal-pathspecs: a name from a tree is a name, never
+// a pattern an agent could have written.
+func addBack(ctx context.Context, dir string, env []string, skipped map[string]bool, paths []string) error {
 	if len(paths) == 0 {
 		return nil
 	}
-	add := func(paths []string) error {
-		var batch []byte
-		for _, p := range paths {
-			batch = append(append(batch, p...), 0)
-		}
-		args := []string{"--literal-pathspecs", "add", "--all", "--ignore-errors"}
-		if force {
-			args = append(args, "--force")
-		}
-		// --literal-pathspecs: a name from the work tree is a name, never a pattern an agent could have written.
-		args = append(args, "--pathspec-from-file=-", "--pathspec-file-nul")
-		_, err := runGit(ctx, gitCall{dir: dir, env: env, stdin: batch, limit: 64 << 10, args: args})
-		return err
-	}
-	err := add(paths)
-	if err == nil || ctx.Err() != nil {
-		return err
-	}
-	// Git can refuse the whole pathspec file for one path that is not there: the snapshot keeps the paths that are.
-	var live []string
+	in := make([]byte, 0, 32*len(paths))
 	for _, p := range paths {
-		if _, err := os.Lstat(filepath.Join(dir, p)); err == nil {
-			live = append(live, p)
-		}
+		in = append(append(in, p...), 0)
 	}
-	if len(live) == len(paths) || len(live) == 0 {
+	return addRun(ctx, dir, env, skipped, in, "--literal-pathspecs", "add", "--force", "--ignore-errors",
+		"--pathspec-from-file=-", "--pathspec-file-nul")
+}
+
+// addRun runs one add and tells its statuses apart. 0 is a plain success. 1 is --ignore-errors' "a path or an object
+// could not be taken in", which is not yet a success: git exits 1 both for a file it may not read (that path stays as
+// it was, the rest is staged) and for an object store it cannot write — an unwritable or full one (measured). The
+// second stages nothing, and write-tree may then still succeed on the unchanged index and hand out a tree without the
+// turn's change, which the host would read as facts about a turn that made none of them. So after a status 1 the index
+// is compared with the work tree: what still differs or is still untracked has to be a path no snapshot could take in
+// anyway (unreadable, or gone since the listing). Anything else means the add failed for its own reason.
+func addRun(ctx context.Context, dir string, env []string, skipped map[string]bool, in []byte, args ...string) error {
+	_, err := runGit(ctx, gitCall{dir: dir, env: env, stdin: in, limit: 64 << 10, args: args})
+	var ge *gitError
+	switch {
+	case err == nil:
 		return nil
-	}
-	if err := add(live); err != nil && ctx.Err() != nil {
+	case ctx.Err() != nil:
+		return err // a call the context ended keeps its cause
+	case !errors.As(err, &ge) || ge.code != 1:
 		return err
+	}
+	left, err := runGit(ctx, gitCall{dir: dir, env: env, limit: 2 * gitdiff.MaxListBytes,
+		args: []string{"ls-files", "--modified", "--others", "--exclude-standard", "-z"}})
+	if err != nil {
+		return err
+	}
+	for _, p := range splitNUL(left) {
+		if skipped[p] {
+			continue
+		}
+		f, err := os.Open(filepath.Join(dir, p)) //nolint:gosec // a path of the work tree, from git
+		if err != nil {
+			continue // a file git may not read, or one that vanished: the status 1 is about this path
+		}
+		_ = f.Close()
+		return fmt.Errorf("turnfacts: %s left out of the tree although git may read it: %s", p, firstLine(ge.msg))
 	}
 	return nil
+}
+
+// firstLine is git's first line of complaint: the rest of a multi-path error is a list of the paths it names.
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
 }
 
 // splitNUL splits a -z listing into its paths.
@@ -293,26 +389,35 @@ func splitNUL(b []byte) []string {
 
 // Facts names what one turn did in the work tree of repo (owner/name): the files it changed since start, and the
 // commits it added to the branch, counted against the base. It takes the end snapshot itself, so a turn that changed
-// nothing gives two nils. The two answers are independent where they can be: a failed commit part still comes with
-// the files part, and the caller logs the error and writes no event.
+// nothing gives two nils. The two answers are independent where they can be: the commits part runs also when the work
+// tree cannot be compared, and both results come with the errors joined.
 func Facts(ctx context.Context, dir, repo string, start Snapshot, base Base) (*event.FilesChanged, *event.CommitsAdded, error) {
-	end, err := takeFrom(ctx, dir, start)
+	st, err := openStore(ctx, dir)
 	if err != nil {
 		return nil, nil, err
 	}
-	files, err := changedFiles(ctx, dir, repo, start, end)
+	end, err := takeFrom(ctx, dir, st, start)
 	if err != nil {
-		return nil, nil, err
+		// The commits part needs neither a tree nor an index: only HEAD and the branch it names. A work tree that
+		// cannot be snapshotted may still have committed on its branch.
+		if h, herr := heads(ctx, dir); herr == nil {
+			end = h
+		}
 	}
-	commits, err := addedCommits(ctx, dir, repo, start, end, base)
-	return files, commits, err
+	var files *event.FilesChanged
+	if err == nil {
+		files, err = changedFiles(ctx, dir, st.env, repo, start, end)
+	}
+	commits, cerr := addedCommits(ctx, dir, repo, start, end, base)
+	return files, commits, errors.Join(err, cerr)
 }
 
-// changedFiles compares the two trees. No index, no patch: the names, the kinds and the line counts.
-func changedFiles(ctx context.Context, dir, repo string, start, end Snapshot) (*event.FilesChanged, error) {
+// changedFiles compares the two trees. No index, no patch: the names, the kinds and the line counts. Both trees are in
+// the worktree's side store, so the comparison runs with its object environment.
+func changedFiles(ctx context.Context, dir string, env []string, repo string, start, end Snapshot) (*event.FilesChanged, error) {
 	limit := diffLimit
-	raw, err := runGit(ctx, gitCall{dir: dir, limit: limit, args: []string{"diff", "-M", "--no-color", "--no-ext-diff",
-		"--no-textconv", "--raw", "--numstat", "-z", start.Tree, end.Tree, "--"}})
+	raw, err := runGit(ctx, gitCall{dir: dir, env: env, limit: limit, args: []string{"diff", "-M", "--no-color",
+		"--no-ext-diff", "--no-textconv", "--raw", "--numstat", "-z", start.Tree, end.Tree, "--"}})
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +453,7 @@ func changedFiles(ctx context.Context, dir, repo string, start, end Snapshot) (*
 	if cut {
 		// Git's own list ended at the read bound: how many files it would have named is unknown, so the shortstat of
 		// the same comparison speaks for the whole of it.
-		if total, added, removed, err = shortstat(ctx, dir, start.Tree, end.Tree); err != nil {
+		if total, added, removed, err = shortstat(ctx, dir, env, start.Tree, end.Tree); err != nil {
 			return nil, err
 		}
 		added, removed = added-droppedAdded, removed-droppedRemoved
@@ -367,7 +472,7 @@ func changedFiles(ctx context.Context, dir, repo string, start, end Snapshot) (*
 	if cut && len(list) > 0 {
 		// The read bound cut git's output before or inside the numstat section: the listed files take their counts from
 		// a second call over just their paths, so no listed file reads +0 −0 while the totals say otherwise.
-		if err := numstatFor(ctx, dir, start.Tree, end.Tree, list); err != nil {
+		if err := numstatFor(ctx, dir, env, start.Tree, end.Tree, list); err != nil {
 			return nil, err
 		}
 	}
@@ -405,7 +510,7 @@ var (
 // numstatFor fills in the line counts of the files one event lists, from a second call over just their paths: the
 // first call's output was cut, and a listed file must not read +0 −0 while the totals say otherwise. Literal
 // pathspecs, since a name from a tree is a name, and a rename's old path is named too so git still sees both sides.
-func numstatFor(ctx context.Context, dir, from, to string, files []apitypes.DiffFile) error {
+func numstatFor(ctx context.Context, dir string, env []string, from, to string, files []apitypes.DiffFile) error {
 	args := []string{"--literal-pathspecs", "diff", "-M", "--no-ext-diff", "--no-textconv", "--numstat", "-z",
 		from, to, "--"}
 	for _, f := range files {
@@ -414,7 +519,7 @@ func numstatFor(ctx context.Context, dir, from, to string, files []apitypes.Diff
 			args = append(args, f.OldPath)
 		}
 	}
-	raw, err := runGit(ctx, gitCall{dir: dir, limit: diffLimit, args: args})
+	raw, err := runGit(ctx, gitCall{dir: dir, env: env, limit: diffLimit, args: args})
 	if err != nil {
 		return err
 	}
@@ -467,8 +572,8 @@ func numstatCounts(b []byte) map[string]numstatCount {
 // shortstat reads git's one-line summary of a comparison: the files, insertions and deletions over all of them. The
 // flags are the ones the listed diff runs with, so the summary speaks for the same comparison, and LC_ALL=C keeps its
 // words English.
-func shortstat(ctx context.Context, dir, from, to string) (files int, added, removed int64, err error) {
-	out, err := runGit(ctx, gitCall{dir: dir, limit: 1 << 10, args: []string{"diff", "-M", "--no-ext-diff",
+func shortstat(ctx context.Context, dir string, env []string, from, to string) (files int, added, removed int64, err error) {
+	out, err := runGit(ctx, gitCall{dir: dir, env: env, limit: 1 << 10, args: []string{"diff", "-M", "--no-ext-diff",
 		"--no-textconv", "--shortstat", from, to, "--"}})
 	if err != nil {
 		return 0, 0, 0, err
@@ -487,6 +592,11 @@ func shortstat(ctx context.Context, dir, from, to string) (files int, added, rem
 // whatever the turn committed is the branch's first, and there is no commit the turn added on top of another.
 func addedCommits(ctx context.Context, dir, repo string, start, end Snapshot, base Base) (*event.CommitsAdded, error) {
 	if start.Head == "" || end.Head == "" || end.Head == start.Head {
+		return nil, nil
+	}
+	// A turn that switched branches added no commit to this one: the other branch's commits are not the turn's, and
+	// the counts would speak for a branch the caller did not ask about.
+	if start.Branch != end.Branch {
 		return nil, nil
 	}
 	// The two base strings reach git as arguments: one that begins with a dash would be read as its option.
@@ -535,10 +645,10 @@ func revCount(ctx context.Context, dir string, args ...string) (int, error) {
 	return n, nil
 }
 
-// indexPath is the path of the worktree's real index, absolute against dir: in a worktree made by `git worktree add` it
-// sits under the main repository's .git/worktrees/<name>, not in the worktree.
-func indexPath(ctx context.Context, dir string) (string, error) {
-	out, err := runGit(ctx, gitCall{dir: dir, limit: 1 << 10, args: []string{"rev-parse", "--git-path", "index"}})
+// gitPath is one `git rev-parse --git-path`-style path, absolute against dir: in a worktree made by `git worktree add`
+// the index sits under the main repository's .git/worktrees/<name>, not in the worktree.
+func gitPath(ctx context.Context, dir string, args ...string) (string, error) {
+	out, err := runGit(ctx, gitCall{dir: dir, limit: 1 << 10, args: append([]string{"rev-parse"}, args...)})
 	if err != nil {
 		return "", err
 	}
@@ -552,11 +662,26 @@ func indexPath(ctx context.Context, dir string) (string, error) {
 // gitCall is one git invocation: fixed words, never a shell.
 type gitCall struct {
 	dir   string
-	env   []string // GIT_INDEX_FILE when the call works on a temporary index
+	env   []string // the side store's object and index variables, when the call works on a snapshot
 	stdin []byte
 	limit int // stdout bytes kept, at most limit+1: a longer result was cut
 	args  []string
 }
+
+// gitError is git running and failing: its exit status and its own words. A caller tells a status it tolerates
+// (--ignore-errors' partial add) from a call the context ended, and can report git's first line as the reason.
+type gitError struct {
+	code int // the exit status, -1 when git never exited on its own
+	args []string
+	msg  string // git's stderr, trimmed
+	err  error
+}
+
+func (e *gitError) Error() string {
+	return "git " + strings.Join(e.args, " ") + ": " + e.err.Error() + ": " + e.msg
+}
+
+func (e *gitError) Unwrap() error { return e.err }
 
 // runGit runs one git command and returns its stdout, at most limit+1 bytes of it. A killed git must not hold the
 // call: WaitDelay closes its pipes when it outlives the kill.
@@ -579,15 +704,20 @@ func runGit(ctx context.Context, c gitCall) ([]byte, error) {
 			return out.buf.Bytes(), fmt.Errorf("git %s: %w: %s", strings.Join(c.args, " "), cerr,
 				strings.TrimSpace(errOut.buf.String()))
 		}
-		return out.buf.Bytes(), fmt.Errorf("git %s: %w: %s", strings.Join(c.args, " "), err,
-			strings.TrimSpace(errOut.buf.String()))
+		e := &gitError{code: -1, args: c.args, msg: strings.TrimSpace(errOut.buf.String()), err: err}
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			e.code = ee.ExitCode()
+		}
+		return out.buf.Bytes(), e
 	}
 	return out.buf.Bytes(), nil
 }
 
 // environ is the process environment plus the given variables. The keys this package sets are dropped from the
-// process's own first: git reads the first of two of the same name, and an inherited GIT_INDEX_FILE must never win
-// over the temporary index a call names. LC_ALL=C keeps git's output English: shortstat's words are parsed.
+// process's own first: git reads the first of two of the same name, and an inherited GIT_INDEX_FILE or
+// GIT_OBJECT_DIRECTORY must never win over the ones a call names. LC_ALL=C keeps git's output English: shortstat's
+// words are parsed.
 func environ(vars ...string) []string {
 	drop := map[string]bool{"GIT_INDEX_FILE": true, "GIT_OPTIONAL_LOCKS": true, "GIT_TERMINAL_PROMPT": true, "LC_ALL": true}
 	for _, v := range vars {

@@ -3,6 +3,8 @@ package turnfacts
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -43,6 +45,20 @@ func git(t *testing.T, dir string, args ...string) string {
 	return string(out)
 }
 
+// gitFails runs git in dir and fails the test when it exits 0: a merge that must conflict, a command whose failure is
+// the setup.
+func gitFails(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = os.Environ()
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("git %s succeeded: %s", strings.Join(args, " "), out)
+	}
+	return string(out)
+}
+
 func write(t *testing.T, dir, name string, content []byte) {
 	t.Helper()
 	p := filepath.Join(dir, name)
@@ -72,9 +88,11 @@ func baseAt(t *testing.T, dir string) Base {
 	return Base{Ref: "refs/heads/base", SHA: head(t, dir)}
 }
 
-func take(t *testing.T, dir string) Snapshot {
+// takeWithin and factsWithin are take and facts with a deadline of their own: a test that makes thousands of files
+// takes longer than a turn is allowed to, on a slow machine.
+func takeWithin(t *testing.T, dir string, d time.Duration) Snapshot {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
 	s, err := Take(ctx, dir)
 	if err != nil {
@@ -83,9 +101,14 @@ func take(t *testing.T, dir string) Snapshot {
 	return s
 }
 
-func facts(t *testing.T, dir string, start Snapshot, base Base) (*event.FilesChanged, *event.CommitsAdded) {
+func take(t *testing.T, dir string) Snapshot {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
+	return takeWithin(t, dir, Timeout)
+}
+
+func factsWithin(t *testing.T, dir string, start Snapshot, base Base, d time.Duration) (*event.FilesChanged, *event.CommitsAdded) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
 	files, commits, err := Facts(ctx, dir, "owner/repo", start, base)
 	if err != nil {
@@ -94,18 +117,37 @@ func facts(t *testing.T, dir string, start Snapshot, base Base) (*event.FilesCha
 	return files, commits
 }
 
-// leftBehind reports the temporary indexes a call left in the repository's git directory.
+func facts(t *testing.T, dir string, start Snapshot, base Base) (*event.FilesChanged, *event.CommitsAdded) {
+	t.Helper()
+	return factsWithin(t, dir, start, base, Timeout)
+}
+
+// leftBehind reports the temporary indexes a call left in the worktree's side store.
 func leftBehind(t *testing.T, dir string) []string {
 	t.Helper()
-	gitDir := strings.TrimSpace(git(t, dir, "rev-parse", "--git-dir"))
-	if !filepath.IsAbs(gitDir) {
-		gitDir = filepath.Join(dir, gitDir)
-	}
-	matches, err := filepath.Glob(filepath.Join(gitDir, "flow-turn-*"))
+	gitDir := strings.TrimSpace(git(t, dir, "rev-parse", "--absolute-git-dir"))
+	matches, err := filepath.Glob(filepath.Join(gitDir, "flow-turn", "index-*"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return matches
+}
+
+// blob reads one path out of a snapshot tree, from the side store the tree lives in.
+func blob(t *testing.T, dir, tree, path string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
+	defer cancel()
+	st, err := openStore(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := runGit(ctx, gitCall{dir: dir, env: st.env, limit: 1 << 10,
+		args: []string{"cat-file", "-p", tree + ":" + path}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
 }
 
 func TestFacts_noChange(t *testing.T) {
@@ -113,7 +155,7 @@ func TestFacts_noChange(t *testing.T) {
 	write(t, dir, "a.txt", []byte("one\n"))
 	commit(t, dir, "one")
 	s := take(t, dir)
-	if s.Head == "" || s.Tree == "" {
+	if s.Head == "" || s.Tree == "" || s.Branch != "main" {
 		t.Fatalf("snapshot %+v", s)
 	}
 	files, commits := facts(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head})
@@ -224,8 +266,8 @@ func TestFacts_largeUntracked(t *testing.T) {
 	write(t, dir, "build.bin", noise(MaxFile+1))
 	before := objectsSize(t, dir)
 	s := take(t, dir)
-	if len(s.Skipped) != 1 || s.Skipped[0] != "build.bin" || len(s.Untracked) != 0 {
-		t.Fatalf("skipped %v untracked %v", s.Skipped, s.Untracked)
+	if len(s.Skipped) != 1 || s.Skipped[0] != "build.bin" {
+		t.Fatalf("skipped %v", s.Skipped)
 	}
 	files, _ := facts(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head})
 	if files != nil {
@@ -244,8 +286,8 @@ func TestFacts_untrackedGrowsPastCap(t *testing.T) {
 	commit(t, dir, "one")
 	write(t, dir, "build.bin", noise(MaxFile/10*9))
 	s := take(t, dir)
-	if len(s.Skipped) != 0 || len(s.Untracked) != 1 {
-		t.Fatalf("skipped %v untracked %v", s.Skipped, s.Untracked)
+	if len(s.Skipped) != 0 {
+		t.Fatalf("skipped %v", s.Skipped)
 	}
 	write(t, dir, "build.bin", noise(MaxFile/10*11))
 	files, _ := facts(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head})
@@ -302,9 +344,6 @@ func TestFacts_ignoreRuleAdded(t *testing.T) {
 	write(t, dir, "dist/a.txt", []byte("a\n"))
 	write(t, dir, "dist/b.txt", []byte("b\n"))
 	s := take(t, dir)
-	if len(s.Untracked) != 2 {
-		t.Fatalf("untracked %v", s.Untracked)
-	}
 	write(t, dir, ".gitignore", []byte("*.log\ndist/\n"))
 
 	files, _ := facts(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head})
@@ -313,6 +352,48 @@ func TestFacts_ignoreRuleAdded(t *testing.T) {
 	}
 	if files.Added != 1 || files.Removed != 0 {
 		t.Errorf("totals +%d -%d, want +1 -0", files.Added, files.Removed)
+	}
+}
+
+// A rule written during the turn over more files than any list of the package ever held: the start tree's files come
+// back from the trees themselves, so none of them reads as deleted and only the .gitignore is the turn's change.
+func TestFacts_ignoreRuleOverManyFiles(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, ".gitignore", []byte("*.log\n"))
+	commit(t, dir, "one")
+	const n = 6000
+	for i := range n {
+		write(t, dir, filepath.Join("dist", fmt.Sprintf("f%04d.txt", i)), []byte("x\n"))
+	}
+	s := takeWithin(t, dir, 2*time.Minute)
+	write(t, dir, ".gitignore", []byte("*.log\ndist/\n"))
+
+	files, _ := factsWithin(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head}, 2*time.Minute)
+	if files == nil || len(files.Files) != 1 || files.Files[0].Path != ".gitignore" {
+		t.Fatalf("%+v", files)
+	}
+	if files.TotalFiles != 0 || files.Removed != 0 {
+		t.Errorf("total %d -%d, want 1 and 0", files.TotalFiles, files.Removed)
+	}
+}
+
+// A tracked file removed from the index while it stays on disk is not the turn's change, whether or not a rule covers
+// it: the file the start tree held is still there.
+func TestFacts_removeFromIndex(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, ".gitignore", []byte("*.bin\n"))
+	write(t, dir, "a.txt", []byte("one\n"))
+	write(t, dir, "data.bin", []byte("x\n"))
+	commit(t, dir, "one")
+	git(t, dir, "add", "-f", "data.bin")
+	git(t, dir, "commit", "-qm", "the ignored file is tracked")
+	s := take(t, dir)
+	git(t, dir, "rm", "-q", "--cached", "a.txt")
+	git(t, dir, "rm", "-q", "--cached", "data.bin")
+
+	files, _ := facts(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head})
+	if files != nil {
+		t.Fatalf("a file that is still on disk is not deleted: %+v", files)
 	}
 }
 
@@ -337,7 +418,69 @@ func TestFacts_beforeTake(t *testing.T) {
 	}
 }
 
-// The agent's staging survives a snapshot: the real index is only read, and no temporary one stays behind.
+// An edit of the same size within the same second as the index write is still a change: the index copy keeps the real
+// index's time, so git checks the entry again instead of trusting its stat data.
+func TestFacts_editInSameSecond(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("aaaa\n"))
+	commit(t, dir, "one")
+	write(t, dir, "staged.txt", []byte("s\n"))
+	git(t, dir, "add", "staged.txt") // the index is written now
+	index := filepath.Join(dir, ".git", "index")
+	fi, err := os.Stat(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "a.txt", []byte("bbbb\n"))
+	// The same second, and no difference in size left: the state a copy stamped with its own time would not look at.
+	if err := os.Chtimes(filepath.Join(dir, "a.txt"), fi.ModTime(), fi.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+
+	s := take(t, dir)
+	if got := blob(t, dir, s.Tree, "a.txt"); got != "bbbb\n" {
+		t.Fatalf("the start tree holds %q, want the edit", got)
+	}
+	write(t, dir, "a.txt", []byte("cccc\n"))
+	files, _ := facts(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head})
+	if files == nil || len(files.Files) != 1 || files.Files[0].Added != 1 || files.Files[0].Removed != 1 {
+		t.Fatalf("%+v", files)
+	}
+}
+
+// The copy carries the real index's modification time: that is the time git weighs an entry's stat data against, and
+// the moment the copy was written would not be it.
+func TestCopyIndex_keepsMtime(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	index := filepath.Join(dir, ".git", "index")
+	real := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(index, real, real); err != nil {
+		t.Fatal(err)
+	}
+	tmp := filepath.Join(t.TempDir(), "index")
+	if err := copyIndex(tmp, index); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fi.ModTime().Equal(real) {
+		t.Errorf("the copy is stamped %v, want the index's %v", fi.ModTime(), real)
+	}
+	want, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(tmp); err != nil || !bytes.Equal(got, want) {
+		t.Errorf("the copy is not the index: %v", err)
+	}
+}
+
+// The agent's staging survives a snapshot: the real index is only read, and no temporary one stays behind. Nothing of
+// a snapshot is written into the repository: the objects go to the side store beside its admin directory.
 func TestTake_leavesIndex(t *testing.T) {
 	dir := repo(t)
 	write(t, dir, "a.txt", []byte("one\n"))
@@ -392,6 +535,85 @@ func TestFacts_manyFiles(t *testing.T) {
 	}
 }
 
+// A tracked directory the turn replaces with a symlink is one change git records whole: the link is added and the
+// files below it are gone, with no path list to get either wrong.
+func TestFacts_dirReplacedBySymlink(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	write(t, dir, "dir/file.txt", []byte("x\n"))
+	commit(t, dir, "a directory")
+	s := take(t, dir)
+
+	outside := t.TempDir()
+	write(t, outside, "elsewhere.txt", []byte("y\n"))
+	if err := os.RemoveAll(filepath.Join(dir, "dir")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "dir")); err != nil {
+		t.Fatal(err)
+	}
+
+	files, _ := facts(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head})
+	if files == nil {
+		t.Fatal("no files event")
+	}
+	want := map[string]event.FileChangeKind{
+		"dir":          event.FileChangeKindAdded,
+		"dir/file.txt": event.FileChangeKindDeleted,
+	}
+	if len(files.Files) != len(want) {
+		t.Fatalf("%+v", files.Files)
+	}
+	for _, f := range files.Files {
+		if w, ok := want[f.Path]; !ok || f.Change != w {
+			t.Errorf("%s: %+v, want %v", f.Path, f, w)
+		}
+	}
+}
+
+// A merge conflict the turn leaves unresolved is no special case: git resolves the entries with the add, so the end
+// tree is a tree, and the conflicted file is the turn's change.
+func TestFacts_unresolvedConflict(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "shared.txt", []byte("base\n"))
+	commit(t, dir, "one")
+	s := take(t, dir)
+	git(t, dir, "checkout", "-q", "-b", "other")
+	write(t, dir, "shared.txt", []byte("other\n"))
+	commit(t, dir, "other")
+	git(t, dir, "checkout", "-q", "main")
+	write(t, dir, "shared.txt", []byte("main\n"))
+	commit(t, dir, "main")
+	gitFails(t, dir, "merge", "other")
+	if out := git(t, dir, "ls-files", "-u"); out == "" {
+		t.Fatal("the merge left no conflict")
+	}
+
+	files, _ := facts(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head})
+	if files == nil || len(files.Files) != 1 || files.Files[0].Path != "shared.txt" {
+		t.Fatalf("%+v", files)
+	}
+}
+
+// The same conflict at the turn's start: the snapshot resolves the entries it reads, so the agent gets its turn.
+func TestTake_conflictedIndex(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "shared.txt", []byte("base\n"))
+	commit(t, dir, "one")
+	git(t, dir, "checkout", "-q", "-b", "other")
+	write(t, dir, "shared.txt", []byte("other\n"))
+	commit(t, dir, "other")
+	git(t, dir, "checkout", "-q", "main")
+	write(t, dir, "shared.txt", []byte("main\n"))
+	commit(t, dir, "main")
+	gitFails(t, dir, "merge", "other")
+
+	s := take(t, dir)
+	if s.Tree == "" || s.Branch != "main" {
+		t.Fatalf("snapshot %+v", s)
+	}
+}
+
 func TestFacts_commits(t *testing.T) {
 	dir := repo(t)
 	write(t, dir, "a.txt", []byte("one\n"))
@@ -412,6 +634,22 @@ func TestFacts_commits(t *testing.T) {
 	}
 	if commits.Count != 2 || commits.Ahead != 2 || commits.Head != head(t, dir) || commits.Repo != "owner/repo" {
 		t.Errorf("%+v", commits)
+	}
+}
+
+// One commit on the branch the turn began on is one commit added.
+func TestFacts_oneCommit(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	base := baseAt(t, dir)
+	s := take(t, dir)
+	write(t, dir, "b.txt", []byte("b\n"))
+	commit(t, dir, "two")
+
+	_, commits := facts(t, dir, s, base)
+	if commits == nil || commits.Count != 1 || commits.Ahead != 1 {
+		t.Fatalf("%+v", commits)
 	}
 }
 
@@ -473,6 +711,77 @@ func TestFacts_rebased(t *testing.T) {
 	_, commits := facts(t, dir, s, base)
 	if commits == nil || commits.Count != 1 || commits.Ahead != 1 {
 		t.Fatalf("%+v", commits)
+	}
+}
+
+// A turn that switches branches added no commit to the branch it began on: the commits the other branch already had
+// are not the turn's.
+func TestFacts_branchSwitch(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	base := baseAt(t, dir)
+	git(t, dir, "checkout", "-q", "-b", "feature")
+	write(t, dir, "b.txt", []byte("b\n"))
+	commit(t, dir, "feature")
+	git(t, dir, "checkout", "-q", "main")
+	s := take(t, dir)
+	git(t, dir, "checkout", "-q", "feature")
+
+	files, commits := facts(t, dir, s, base)
+	if commits != nil {
+		t.Errorf("a branch switch added no commit: %+v", commits)
+	}
+	if files == nil {
+		t.Error("the branch's file is still the turn's change")
+	}
+}
+
+// A HEAD detached at both ends of the turn has no branch to leave, so the commit the turn made counts.
+func TestFacts_detached(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	write(t, dir, "b.txt", []byte("b\n"))
+	commit(t, dir, "two")
+	base := baseAt(t, dir)
+	git(t, dir, "checkout", "-q", "--detach")
+	s := take(t, dir)
+	if s.Branch != "" || s.Head == "" {
+		t.Fatalf("snapshot %+v", s)
+	}
+	write(t, dir, "c.txt", []byte("c\n"))
+	commit(t, dir, "three")
+
+	_, commits := facts(t, dir, s, base)
+	if commits == nil || commits.Count != 1 || commits.Ahead != 1 {
+		t.Fatalf("%+v", commits)
+	}
+}
+
+// The two answers are independent: a work tree whose start tree git does not know gives no files, but the commits the
+// turn added are still counted, and the error comes along.
+func TestFacts_filesFailCommitsStill(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	base := baseAt(t, dir)
+	s := take(t, dir)
+	s.Tree = "1234567890abcdef1234567890abcdef12345678" // no such tree here
+	write(t, dir, "b.txt", []byte("b\n"))
+	commit(t, dir, "two")
+
+	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
+	defer cancel()
+	files, commits, err := Facts(ctx, dir, "owner/repo", s, base)
+	if err == nil {
+		t.Fatal("an unknown start tree gave no error")
+	}
+	if files != nil {
+		t.Errorf("files %+v", files)
+	}
+	if commits == nil || commits.Count != 1 || commits.Head != head(t, dir) {
+		t.Fatalf("commits %+v", commits)
 	}
 }
 
@@ -563,7 +872,7 @@ func TestTake_deadline(t *testing.T) {
 	}
 }
 
-// A path git cannot read costs no snapshot: it stays out of the end tree and the turn's other change is still reported.
+// A path git cannot read costs no snapshot: it stays as it was, and the turn's other change is still reported.
 func TestFacts_unreadableFile(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("a root process reads a file with mode 000")
@@ -586,21 +895,74 @@ func TestFacts_unreadableFile(t *testing.T) {
 	}
 }
 
-// A listed path that is gone before the add costs no snapshot: the call is retried without it and the rest is indexed.
-func TestAddPaths_vanished(t *testing.T) {
+// An add that exits 1 for a reason of its own is no snapshot. --ignore-errors exits 1 for an unreadable file and just
+// as well for an object store it cannot write; only the first is a success. The second stages nothing, and the tree
+// write-tree would hand back is the one before the turn: a turn's files without the turn's change.
+func TestTake_fatalAdd(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("a root process writes into a read-only directory")
+	}
 	dir := repo(t)
 	write(t, dir, "a.txt", []byte("one\n"))
-	idx := filepath.Join(t.TempDir(), "index")
-	env := []string{"GIT_INDEX_FILE=" + idx}
-	if err := addPaths(context.Background(), dir, env, false, []string{"a.txt", "gone.txt"}); err != nil {
-		t.Fatalf("addPaths: %v", err)
-	}
-	out, err := runGit(context.Background(), gitCall{dir: dir, env: env, limit: 1 << 10, args: []string{"ls-files", "--cached"}})
+	commit(t, dir, "one")
+	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
+	st, err := openStore(ctx, dir)
+	cancel()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.TrimSpace(string(out)); got != "a.txt" {
-		t.Errorf("indexed %q, want a.txt", got)
+	objects := filepath.Join(st.dir, "objects")
+	if err := os.Chmod(objects, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(objects, 0o700) })
+	// A modified file: its new blob has nowhere to go, and the index stays the one before the turn.
+	write(t, dir, "a.txt", []byte("one\ntwo\n"))
+
+	ctx, cancel = context.WithTimeout(context.Background(), Timeout)
+	defer cancel()
+	if _, err := Take(ctx, dir); err == nil {
+		t.Fatal("an add that could not write its objects gave a tree")
+	}
+}
+
+// A work tree with more files past MaxFile than a snapshot records fails instead of comparing a list it cut: no tree is
+// better than one that leaves out the wrong files. As many as it records is still a snapshot.
+func TestTake_tooManySkipped(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	// Sparse: the snapshot never reads these, only measures them.
+	big := func(n int) {
+		t.Helper()
+		p := filepath.Join(dir, "big", fmt.Sprintf("f%04d.bin", n))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(MaxFile + 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range maxSkipped {
+		big(i)
+	}
+	if s := takeWithin(t, dir, 2*time.Minute); len(s.Skipped) != maxSkipped {
+		t.Fatalf("%d paths skipped, want %d", len(s.Skipped), maxSkipped)
+	}
+	big(maxSkipped)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	_, err := Take(ctx, dir)
+	if err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("Take: %v", err)
 	}
 }
 
@@ -648,16 +1010,127 @@ func TestFacts_worktree(t *testing.T) {
 		t.Fatalf(".git is not a file: %v %v", fi, err)
 	}
 	s := take(t, wt)
-	if s.Head == "" {
-		t.Fatal("no head")
+	if s.Head == "" || s.Branch != "turn" {
+		t.Fatalf("snapshot %+v", s)
 	}
 	write(t, wt, "a.txt", []byte("one\ntwo\n"))
 	files, _ := facts(t, wt, s, Base{Ref: "refs/heads/main", SHA: s.Head})
 	if files == nil || len(files.Files) != 1 || files.Files[0].Added != 1 {
 		t.Fatalf("%+v", files)
 	}
-	matches, err := filepath.Glob(filepath.Join(dir, ".git", "worktrees", "wt", "flow-turn-*"))
-	if err != nil || len(matches) != 0 {
-		t.Errorf("left behind %v %v", matches, err)
+	if left := leftBehind(t, wt); len(left) != 0 {
+		t.Errorf("left behind %v", left)
+	}
+}
+
+// A plain clone has its index in its own .git: snapshots work there as they do in a linked worktree.
+func TestFacts_clone(t *testing.T) {
+	src := repo(t)
+	write(t, src, "a.txt", []byte("one\n"))
+	commit(t, src, "one")
+	dir := filepath.Join(t.TempDir(), "clone")
+	git(t, t.TempDir(), "clone", "-q", src, dir)
+
+	s := take(t, dir)
+	if s.Head == "" || s.Branch != "main" {
+		t.Fatalf("snapshot %+v", s)
+	}
+	write(t, dir, "a.txt", []byte("one\ntwo\n"))
+	files, _ := facts(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head})
+	if files == nil || len(files.Files) != 1 || files.Files[0].Added != 1 {
+		t.Fatalf("%+v", files)
+	}
+	if left := leftBehind(t, dir); len(left) != 0 {
+		t.Errorf("left behind %v", left)
+	}
+}
+
+// repoFiles hashes every file under root, the worktree's side store aside: a snapshot may write there and nowhere
+// else.
+func repoFiles(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := make(map[string]string)
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == "flow-turn" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		b, err := os.ReadFile(p) //nolint:gosec // the test's own repository
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(b)
+		out[rel] = hex.EncodeToString(sum[:])
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// looseCount is the number of loose objects git reports for the repository itself.
+func looseCount(t *testing.T, dir string) string {
+	t.Helper()
+	for _, line := range strings.Split(git(t, dir, "count-objects", "-v"), "\n") {
+		if v, ok := strings.CutPrefix(line, "count: "); ok {
+			return v
+		}
+	}
+	t.Fatal("count-objects named no count")
+	return ""
+}
+
+// A snapshot writes nothing into the repository: across Take and Facts every file of the main repository's git
+// directory is the one it was, and no object of the turn's trees is among its loose ones.
+func TestTake_repositoryUntouched(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	wt := filepath.Join(t.TempDir(), "wt")
+	git(t, dir, "worktree", "add", "-q", "-b", "turn", wt)
+	gitDir := strings.TrimSpace(git(t, dir, "rev-parse", "--absolute-git-dir"))
+	before, objects := repoFiles(t, gitDir), looseCount(t, dir)
+
+	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
+	s, err := Take(ctx, wt)
+	cancel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, wt, "a.txt", []byte("one\ntwo\n"))
+	write(t, wt, "fresh.txt", []byte("hello\n"))
+	ctx, cancel = context.WithTimeout(context.Background(), Timeout)
+	_, _, err = Facts(ctx, wt, "owner/repo", s, Base{Ref: "refs/heads/main", SHA: s.Head})
+	cancel()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	after := repoFiles(t, gitDir)
+	for p, h := range after {
+		if old, ok := before[p]; !ok || old != h {
+			t.Errorf("%s is not what it was", p)
+		}
+	}
+	for p := range before {
+		if _, ok := after[p]; !ok {
+			t.Errorf("%s is gone", p)
+		}
+	}
+	if got := looseCount(t, dir); got != objects {
+		t.Errorf("%s loose objects, was %s", got, objects)
+	}
+	if left := leftBehind(t, wt); len(left) != 0 {
+		t.Errorf("left behind %v", left)
 	}
 }

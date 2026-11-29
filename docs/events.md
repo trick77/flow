@@ -166,18 +166,21 @@ member. The spec's "waiting" is `question`/`plan`; "needs approval" is `approval
 | generic row for anything not mapped yet | `provider.passthrough`; `tool.started` kind `other` + `tool.finished.rawResult` |
 
 `commits.added` has no timeline row yet. The host writes it and `files.changed` itself, at a turn's end, per
-worktree and before `turn.ended`: `count`, `ahead` and `head` of that worktree's branch when the branch moved, and
-the turn's changed files with the totals (`totalFiles`, `added`, `removed`) over all of them. Both come from a
-snapshot the host took before the agent got the turn's message. The changed-files card and metering take the totals
-when the event carries them, the list's sums otherwise.
+worktree and before `turn.ended`: `count`, `ahead` and `head` of that worktree's branch when the branch moved and it
+is the branch the turn began on (a turn that switched branches gets no `commits.added`: the other branch's commits
+are not its), and the turn's changed files with the totals (`totalFiles`, `added`, `removed`) over all of them. Both
+come from a snapshot the host took before the agent got the turn's message. The changed-files card and metering take
+the totals when the event carries them, the list's sums otherwise.
 
 A turn ends without these facts when the host ended it itself (a lost turn after a crash, an adapter that exited,
 a host that stopped: no adapter left to wait for, or the host is going), when the session is a replay session (its
-recording plays `files.changed` already), when git failed or took longer than 5 s, when a worktree was added during
-the turn (it has no snapshot to compare against), or when the change is only a file over 1 MiB: a file that size,
-tracked or untracked, is left out of a snapshot at either end of the turn and counts at neither. A file that only
-became ignored during the turn is not reported as deleted: one the start tree held stays in the end tree while it is
-on disk.
+recording plays `files.changed` already), when a worktree was added during the turn (it has no snapshot to compare
+against), or when the change is only a file over 1 MiB: a file that size, tracked or untracked, is left out of a
+snapshot at either end of the turn and counts at neither, and more than 1000 such files fail the snapshot instead of
+comparing a list it cut. A git that failed or took longer than 5 s ends the turn's files, not its commits: the two
+answers are read apart. A file that only became ignored during the turn, or that the turn took out of the index
+(`git rm --cached`) while it stayed on disk, is not reported as deleted: one the start tree held stays in the end
+tree while it is on disk.
 
 A `tool.started` of kind `subagent` carries the type the call asked for (`agentType`: general-purpose, Explore, cut to
 100 bytes; the adapter reads it from the uncut `input`) and, where the provider reports one, `background` for a call
