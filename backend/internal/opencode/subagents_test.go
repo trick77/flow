@@ -341,3 +341,34 @@ func TestSubagents_reset(t *testing.T) {
 		t.Error("a reset keeps the child")
 	}
 }
+
+// After a break the state is set from what the record and the active list say. Children it knew stay known, a child
+// that runs works, one whose execution is over with no report in the record is awaited (the grace gives it up), one
+// whose report the record holds is done, and a child the frames never showed is recorded from the record.
+func TestSubagents_restore(t *testing.T) {
+	const (
+		known   = "ses_known"
+		working = "ses_working"
+		unfound = "ses_unfound"
+	)
+	s := newSubagents(subagentParent)
+	s.observe(childCreated(t, known, subagentParent))
+	s.observe(childCreated(t, working, subagentParent))
+	wantState(t, s, "two children created", subSnapshot{held: true, working: []string{known, working}})
+
+	// The break hid everything after the creation: known reported, working works on, and the record names a child the
+	// state never saw created.
+	s.restore([]string{working}, []string{unfound}, false)
+	wantState(t, s, "restored from the record and the active list",
+		subSnapshot{held: true, working: []string{working}, ended: []string{unfound}})
+	if !s.owns(known) || !s.owns(unfound) {
+		t.Errorf("owns %v %v, want every child the restore named or knew", s.owns(known), s.owns(unfound))
+	}
+
+	// A report the record holds that no execution answered holds the turn by itself.
+	s.restore(nil, nil, true)
+	wantState(t, s, "a record holding an unanswered report", subSnapshot{held: true})
+	// The execution it waits for takes it out of the queue, and with it the hold.
+	s.observe(executionEnd(t, "session.execution.succeeded", subagentParent))
+	wantState(t, s, "the execution that answered it", subSnapshot{})
+}

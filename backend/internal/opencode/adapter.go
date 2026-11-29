@@ -410,6 +410,12 @@ func (r *run) catchUp() {
 			return
 		}
 		if !runs {
+			if r.subs.held() {
+				// A child works on or its report waits: the execution that answers it writes on with this turn, so
+				// nothing says the message ran unseen.
+				r.handToStream(t, turnRecord{}, t.live)
+				return
+			}
 			r.endUncaught()
 			return
 		}
@@ -424,9 +430,9 @@ func (r *run) catchUp() {
 }
 
 // fromRecord takes the open turn's entries from the message list: the prompt is in the list, so the turn ran and is
-// live from here; the entries bring the rows the stream lost, and when the record already shows the execution's end,
-// the turn ends the way a frame's end ends it. A record without an end is a turn still running, or one the server
-// restarted over, and the active list is what tells the two apart.
+// live from here; the entries bring the rows the stream lost, and when the record shows the end and nothing the turn
+// started still runs, the turn ends the way a frame's end ends it. A record without an end is a turn still running, or
+// one the server restarted over, and the active list is what tells the two apart.
 func (r *run) fromRecord(msgs []Message) {
 	t := r.turn
 	if t == nil {
@@ -437,65 +443,193 @@ func (r *run) fromRecord(msgs []Message) {
 		t.live = true
 		r.stopDelivery()
 	}
-	if r.applyRecord(msgs) {
-		// The record holds the end: the turn ends here, whatever the stream still holds for it.
-		r.endTurnNow()
-		return
-	}
-	runs, ok := r.executeRunning(t)
-	if !ok {
+	res := r.decideRecord(msgs)
+	if !res.answered {
 		// The active list answered nothing, so neither does the turn: it stays in its catch-up, which the bound armed
 		// at the break ends, and the record is read again after the reconnect.
 		r.stayCatchingUp()
 		return
 	}
-	if !runs {
-		// Nothing executes: either the server restarted over this turn, which never gets its end entry, or the
-		// execution ended between the record read and this check. Only the second of the two has an end to end the
-		// turn from, so the list is read once more.
-		again, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.prompt)
-		if err != nil {
-			r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
+	if res.over {
+		// The record holds the end and nothing it started still runs: the turn ends here, whatever the stream still
+		// holds for it.
+		r.endFromRecord(res)
+		return
+	}
+	if res.runs {
+		r.handToStream(t, res.record, live)
+		return
+	}
+	// Nothing of the session executes: either the server restarted over this turn, which never gets its end entry,
+	// or the execution ended between the record read and this check. Only the second of the two has an end to end the
+	// turn from, so the list is read once more.
+	again, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.prompt)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
+		r.stayCatchingUp()
+		return
+	}
+	if found {
+		res = r.decideRecord(again)
+		if !res.answered {
 			r.stayCatchingUp()
 			return
 		}
-		if found && r.applyRecord(again) {
-			r.endTurnNow()
+		if res.over {
+			r.endFromRecord(res)
 			return
 		}
-		r.endUncaught()
-		return
+		if res.runs || r.subs.held() {
+			// A child works on or its report waits for the execution that answers it: the turn outlives this
+			// execution of it, and the stream says how the next one ends.
+			r.handToStream(t, res.record, live)
+			return
+		}
 	}
-	// Still executing: the record was read, so its bound stops here and the stream decides how this turn ends.
+	r.endUncaught()
+}
+
+// catchUpResult is the catch-up's answer about the open turn: the record it read, whether the session itself still
+// executes, whether the turn is over, and whether the calls that had to answer did. answered false means a call said
+// nothing, so nothing can tell how the turn stands.
+type catchUpResult struct {
+	record   turnRecord
+	runs     bool
+	over     bool
+	answered bool
+}
+
+// decideRecord reads the open turn's record, emits the rows the break hid and restores the subagent state from the
+// record and the active list. The turn is over when the record's last entry is an execution's end, no report follows
+// it, nothing the turn started holds it, and the session itself does not execute: what comes after an execution's end
+// is the next execution of the same turn, whose own end is the one the turn reads. A turn that never started a
+// subagent is the exception: every entry of its record is its own execution's, so the record's last end is the turn's
+// as it always was, whatever the active list has still to say about it.
+func (r *run) decideRecord(msgs []Message) catchUpResult {
+	t := r.turn
+	if t == nil {
+		return catchUpResult{}
+	}
+	drafts, rec := t.readRecord(msgs)
+	for _, d := range drafts {
+		if !r.emit(d) {
+			return catchUpResult{record: rec}
+		}
+	}
+	// A child the record names is one of this session's from here on, even when the break swallowed its creation
+	// frame: its prompts are the owner's to answer, like any child's.
+	for _, id := range rec.launched {
+		if r.children == nil {
+			r.children = map[string]bool{}
+		}
+		r.children[id] = true
+	}
+	res := catchUpResult{record: rec}
+	if !r.askChildren(t, rec) {
+		return res
+	}
+	runs, ok := r.executeRunning(t)
+	if !ok {
+		return res
+	}
+	res.runs, res.answered = runs, true
+	if !rec.over() || r.subs.held() {
+		return res
+	}
+	res.over = !runs || !r.hasSubagents(rec)
+	return res
+}
+
+// askChildren asks the active list about every child the turn holds or its record names, and restores the state from
+// what it and the record say: a child that runs works, one that no longer runs and whose report the record holds has
+// reported, and one that neither runs nor reported ended without its report, which the report wait then gives up on.
+// False when a call failed: it then says nothing about any child, and the turn must not end on that.
+func (r *run) askChildren(t *turn, rec turnRecord) bool {
+	var working, ended []string
+	for _, id := range r.subagentSessions(rec) {
+		runs, err := r.a.cfg.Client.Running(r.ctx, id)
+		if err != nil {
+			r.a.cfg.Log.Warn("opencode active list not read", "session", id, "message", t.message, "err", err)
+			return false
+		}
+		switch {
+		case runs:
+			working = append(working, id)
+		case !slices.Contains(rec.reported, id):
+			ended = append(ended, id)
+		}
+	}
+	r.subs.restore(working, ended, rec.queued)
+	return true
+}
+
+// subagentSessions are the child sessions the catch-up asks the active list about, sorted: the direct children the
+// state holds and the ones the record names, each once.
+func (r *run) subagentSessions(rec turnRecord) []string {
+	ids := r.subs.children()
+	for _, id := range rec.launched {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// hasSubagents reports whether anything of a subagent belongs to the turn: a child it started, or a report the record
+// holds or still queues.
+func (r *run) hasSubagents(rec turnRecord) bool {
+	return len(rec.launched) > 0 || len(rec.reported) > 0 || rec.queued || len(r.subs.children()) > 0
+}
+
+// handToStream leaves a turn the record did not end to the frames. The record was read, so the catch-up's bound stops
+// here; the end the record's last entry shows, if any, is kept as the one the turn ends with once nothing holds it, as
+// an execution's end on the stream does. A child that ended without a report gets the report wait, since what it
+// promised may never come.
+func (r *run) handToStream(t *turn, rec turnRecord, live bool) {
 	r.catchingUp = false
 	r.stopGiveUp()
+	if rec.over() {
+		t.execHeld, t.execOutcome, t.execCode = true, rec.outcome, rec.code
+	}
 	if !live && t.interrupted {
 		// The first stop may have found nothing yet; now that the prompt runs, ask again, since the server's answer
 		// and the end frame are what the turn waits for.
 		r.interrupt()
 	}
+	r.armReport()
 	r.pendingRequests(true)
 }
 
-// applyRecord hands the record to the turn and emits the rows the log lost in the break; ended reports whether the
-// record holds the execution's end, which the caller ends the turn with. The turn and the frame path share it, so both
-// close a turn on the record's rows.
-func (r *run) applyRecord(msgs []Message) bool {
-	if r.turn == nil {
-		return false
+// endFromRecord ends the open turn from its record's last execution's end: the tools the turn still holds finish as
+// interrupted first, since the frames that would have finished them will not come, and the turn.ended is that end's —
+// a stop the owner asked for on a turn whose execution was held is interrupted, as on the stream. The idle entry
+// carries no time the turn can measure from, so an open call's duration stays unknown rather than counted from zero.
+func (r *run) endFromRecord(res catchUpResult) {
+	t := r.turn
+	if t == nil {
+		return
 	}
-	drafts, ended := r.turn.resync(msgs)
-	for _, d := range drafts {
+	outcome, code := res.record.outcome, res.record.code
+	if t.interrupted && t.execHeld {
+		// An earlier execution of this turn was held for its subagents and the owner stopped the turn since: the stop
+		// is what the turn ends as, whatever the last execution's own end says.
+		outcome, code = event.TurnOutcomeInterrupted, ""
+	}
+	for _, d := range t.endDrafts(outcome, code, 0) {
 		if !r.emit(d) {
-			break
+			return
 		}
 	}
-	return ended
+	r.endTurnNow()
 }
 
-// endFromFrame ends a turn whose end frame arrived while its catch-up is still owed the rows the break hid: the record
-// is read and the turn ends from it, which holds the end and those rows. False when the record cannot be read or holds
-// no end either: the caller then ends from its frame, since an end with gaps beats a turn left open.
+// endFromFrame answers for an execution's end frame that arrived while the catch-up is still owed the rows the break
+// hid: the record is read and the turn ends from it, which holds the end and those rows. True once the catch-up
+// answered for the frame — the turn ended from the record, or the frame's end was held because the record shows the
+// turn going on (a child still works, its report waits) — and false when the record cannot be read, when a call that
+// had to answer said nothing, or when nothing ends the turn: the caller then ends from its frame, since an end with
+// gaps beats a turn left open.
 func (r *run) endFromFrame() bool {
 	t := r.turn
 	if t == nil {
@@ -505,10 +639,23 @@ func (r *run) endFromFrame() bool {
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
 	}
-	if err != nil || !found || !r.applyRecord(msgs) {
+	if err != nil || !found {
 		return false
 	}
-	r.endTurnNow()
+	res := r.decideRecord(msgs)
+	if !res.answered {
+		return false
+	}
+	if !res.over {
+		if res.runs || r.subs.held() {
+			// The turn goes on past this execution, as it does on the stream: its end is held, and the frames that come
+			// with the child's report end the turn.
+			r.handToStream(t, res.record, t.live)
+			return true
+		}
+		return false
+	}
+	r.endFromRecord(res)
 	return true
 }
 
