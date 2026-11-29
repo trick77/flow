@@ -203,6 +203,61 @@ type FileChange struct {
 	RecordedAt   time.Time
 }
 
+// SubagentStart is a subagent tool call as it started: the opening row its finished call is matched with.
+//
+// Table: metering_subagent_starts
+type SubagentStart struct {
+	ID        string
+	SessionID string
+	ProjectID string
+	Seq       int64
+	Turn      string
+	ToolID    string
+	// AgentType is the type the call asked for, a category (general-purpose, Explore), cut to 100 bytes.
+	AgentType  string
+	At         time.Time
+	RecordedAt time.Time
+}
+
+// Subagent is one finished subagent tool call: its type, how long it ran and how it ended.
+//
+// Table: metering_subagents
+type Subagent struct {
+	ID              string
+	SessionID       string
+	ProjectID       string
+	ParentSessionID *string
+	// Seq is the tool.finished event's position in the session's log.
+	Seq        int64
+	Turn       string
+	ToolID     string
+	AgentType  string
+	StartedAt  time.Time
+	EndedAt    time.Time
+	DurationMs int64
+	// Status is the tool's: ok, error, denied or interrupted.
+	Status     string
+	RecordedAt time.Time
+}
+
+// Commits is the commits a turn added to one worktree's branch, as counts.
+//
+// Table: metering_commits
+type Commits struct {
+	ID              string
+	SessionID       string
+	ProjectID       string
+	ParentSessionID *string
+	Seq             int64
+	Turn            string
+	Repo            string
+	Commits         int64
+	// Ahead is the commits on the branch its base ref does not have, when the turn ended.
+	Ahead      int64
+	At         time.Time
+	RecordedAt time.Time
+}
+
 // SandboxSample is a coarse sample of a sandbox, or of one session's unit in it. The counters (CPU, pressure-stall
 // totals, OOM kills) are cumulative since the unit started, as the kernel reports them.
 //

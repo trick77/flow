@@ -101,7 +101,8 @@ func (r *rig) count(t *testing.T, table string) int {
 
 var ledgerTables = []string{"metering_turn_starts", "metering_turns", "metering_status_changes", "metering_waits",
 	"metering_check_runs", "metering_helper_calls", "metering_permission_requests", "metering_permission_decisions",
-	"metering_pull_requests", "metering_file_changes", "metering_sandbox_samples", "metering_counters"}
+	"metering_pull_requests", "metering_file_changes", "metering_subagent_starts", "metering_subagents",
+	"metering_commits", "metering_sandbox_samples", "metering_counters"}
 
 func (r *rig) counts(t *testing.T) map[string]int {
 	t.Helper()
@@ -370,6 +371,203 @@ func TestObserve_effortPerTurn(t *testing.T) {
 	}
 }
 
+// mustTurnEvent is mustEvent with the turn set, as a log's events carry it.
+func mustTurnEvent(t *testing.T, seq int64, kind event.EventKind, payload any) event.Event {
+	t.Helper()
+	e := mustEvent(t, demoSession, seq, kind, payload)
+	e.Turn = "t-1"
+	return e
+}
+
+// A subagent call is two rows, its start and its finish; the finish finds the start by tool id below its own seq,
+// and handing either on again adds nothing.
+func TestObserve_subagentCall(t *testing.T) {
+	r := newRig(t, demoSession, "claude", "subscription_token")
+	start := mustTurnEvent(t, 10, event.KindToolStarted, event.ToolStarted{ToolID: "toolu_s1", Name: "Agent",
+		Kind: event.ToolKindSubagent, Input: json.RawMessage(`{"subagent_type":"general-purpose","description":` +
+			`"review migrations","prompt":"Check migrations 0040 to 0043 for non-idempotent DDL."}`)})
+	finish := mustTurnEvent(t, 20, event.KindToolFinished, event.ToolFinished{ToolID: "toolu_s1",
+		Status: event.ToolStatusOk, DurationMs: 41000})
+	r.feed(t, r.rec(), []event.Event{start, finish})
+	r.feed(t, r.rec(), []event.Event{start, finish})
+	r.feed(t, r.rec(), []event.Event{start, finish}) // and a full re-follow through a fresh recorder
+
+	var startType, startTool string
+	if err := r.db.QueryRowContext(t.Context(), `SELECT agent_type, tool_id FROM metering_subagent_starts`).
+		Scan(&startType, &startTool); err != nil {
+		t.Fatal(err)
+	}
+	if startType != "general-purpose" || startTool != "toolu_s1" {
+		t.Errorf("subagent start %s %s", startType, startTool)
+	}
+	var typ, tool, status, turn, from, to string
+	var dur int64
+	if err := r.db.QueryRowContext(t.Context(), `SELECT agent_type, tool_id, status, turn, started_at, ended_at,
+		duration_ms FROM metering_subagents`).Scan(&typ, &tool, &status, &turn, &from, &to, &dur); err != nil {
+		t.Fatal(err)
+	}
+	if typ != "general-purpose" || tool != "toolu_s1" || status != string(event.ToolStatusOk) || turn != "t-1" ||
+		dur != 41000 {
+		t.Errorf("subagent %s %s %s %s %d", typ, tool, status, turn, dur)
+	}
+	if !store.Parse(from).Equal(start.TS) || !store.Parse(to).Equal(finish.TS) {
+		t.Errorf("subagent from %s to %s", from, to)
+	}
+	for _, tb := range []string{"metering_subagent_starts", "metering_subagents"} {
+		if n := r.count(t, tb); n != 1 {
+			t.Errorf("%s: %d rows after a re-read, want 1", tb, n)
+		}
+	}
+
+	// Without a duration on the finish the time between the two events is the call's.
+	r = newRig(t, demoSession, "claude", "subscription_token")
+	r.feed(t, r.rec(), []event.Event{
+		mustTurnEvent(t, 10, event.KindToolStarted, event.ToolStarted{ToolID: "toolu_s1", Name: "Agent",
+			Kind: event.ToolKindSubagent}),
+		mustTurnEvent(t, 13, event.KindToolFinished, event.ToolFinished{ToolID: "toolu_s1",
+			Status: event.ToolStatusError}),
+	})
+	if err := r.db.QueryRowContext(t.Context(), `SELECT agent_type, duration_ms FROM metering_subagents`).
+		Scan(&typ, &dur); err != nil {
+		t.Fatal(err)
+	}
+	if typ != "" || dur != 3000 {
+		t.Errorf("subagent without a duration: type %q, %d ms, want an empty type and 3000", typ, dur)
+	}
+}
+
+// Only a subagent call opens a start row: another tool kind, a finish without a start and an input that is no JSON
+// object name no type.
+func TestObserve_subagentStartOnlyForSubagentCalls(t *testing.T) {
+	r := newRig(t, demoSession, "claude", "subscription_token")
+	r.feed(t, r.rec(), []event.Event{mustTurnEvent(t, 3, event.KindToolFinished,
+		event.ToolFinished{ToolID: "toolu_x", Status: event.ToolStatusOk})})
+	if n := r.count(t, "metering_subagents"); n != 0 {
+		t.Errorf("a finish without a start wrote %d subagent rows", n)
+	}
+
+	r = newRig(t, demoSession, "claude", "subscription_token")
+	r.feed(t, r.rec(), []event.Event{
+		mustTurnEvent(t, 3, event.KindToolStarted, event.ToolStarted{ToolID: "toolu_r", Name: "Read",
+			Kind: event.ToolKindRead, Input: json.RawMessage(`{"subagent_type":"general-purpose"}`)}),
+		mustTurnEvent(t, 4, event.KindToolFinished, event.ToolFinished{ToolID: "toolu_r", Status: event.ToolStatusOk}),
+	})
+	for _, tb := range []string{"metering_subagent_starts", "metering_subagents"} {
+		if n := r.count(t, tb); n != 0 {
+			t.Errorf("%s: %d rows for a Read, want none", tb, n)
+		}
+	}
+
+	// An input cut to a string names no type; one over 100 bytes is cut there, on a rune boundary.
+	r = newRig(t, demoSession, "claude", "subscription_token")
+	long := strings.Repeat("é", 60)
+	r.feed(t, r.rec(), []event.Event{
+		mustTurnEvent(t, 3, event.KindToolStarted, event.ToolStarted{ToolID: "toolu_a", Name: "Agent",
+			Kind: event.ToolKindSubagent, Input: json.RawMessage(`"{\"subagent_type\":\"general-purpose\""`)}),
+		mustTurnEvent(t, 4, event.KindToolFinished, event.ToolFinished{ToolID: "toolu_a", Status: event.ToolStatusOk}),
+		mustTurnEvent(t, 5, event.KindToolStarted, event.ToolStarted{ToolID: "toolu_b", Name: "Agent",
+			Kind: event.ToolKindSubagent, Input: json.RawMessage(`{"subagent_type":"` + long + `"}`)}),
+	})
+	rows, err := r.db.QueryContext(t.Context(), `SELECT agent_type FROM metering_subagent_starts ORDER BY seq`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var types []string
+	for rows.Next() {
+		var typ string
+		if err := rows.Scan(&typ); err != nil {
+			t.Fatal(err)
+		}
+		types = append(types, typ)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"", strings.Repeat("é", 50)}; !slices.Equal(types, want) {
+		t.Errorf("types %q, want %q", types, want)
+	}
+}
+
+// The commits a turn added are one row per event; the same event again adds nothing.
+func TestObserve_commitsAdded(t *testing.T) {
+	r := newRig(t, demoSession, "claude", "subscription_token")
+	e := mustTurnEvent(t, 12, event.KindCommitsAdded, event.CommitsAdded{Repo: "dev/scener", Count: 2, Ahead: 5,
+		Head: "3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345"})
+	r.feed(t, r.rec(), []event.Event{e})
+	r.feed(t, r.rec(), []event.Event{e})
+	if n := r.count(t, "metering_commits"); n != 1 {
+		t.Fatalf("%d commit rows after a re-read, want 1", n)
+	}
+	var repo string
+	var commits, ahead int64
+	var at string
+	if err := r.db.QueryRowContext(t.Context(), `SELECT repo, commits, ahead, at FROM metering_commits`).
+		Scan(&repo, &commits, &ahead, &at); err != nil {
+		t.Fatal(err)
+	}
+	if repo != "dev/scener" || commits != 2 || ahead != 5 || !store.Parse(at).Equal(e.TS) {
+		t.Errorf("commits %s %d ahead %d at %s", repo, commits, ahead, at)
+	}
+}
+
+// A tool result that names a pull request records it as opened, once; one without a number records none.
+func TestObserve_pullRequestFromAToolResult(t *testing.T) {
+	r := newRig(t, demoSession, "claude", "subscription_token")
+	e := mustTurnEvent(t, 30, event.KindToolFinished, event.ToolFinished{ToolID: "toolu_pr", Status: event.ToolStatusOk,
+		Result: &event.ToolResult{PullRequest: &event.PullRequestRef{Repo: "dev/scener", Number: 212}}})
+	r.feed(t, r.rec(), []event.Event{e})
+	r.feed(t, r.rec(), []event.Event{e})
+	if n := r.count(t, "metering_pull_requests"); n != 1 {
+		t.Fatalf("%d pull request rows after a re-read, want 1", n)
+	}
+	var repo, action string
+	var number, seq int64
+	if err := r.db.QueryRowContext(t.Context(), `SELECT repo, number, action, seq FROM metering_pull_requests`).
+		Scan(&repo, &number, &action, &seq); err != nil {
+		t.Fatal(err)
+	}
+	if repo != "dev/scener" || number != 212 || action != PullRequestOpened || seq != 30 {
+		t.Errorf("pull request %s %d %s seq %d", repo, number, action, seq)
+	}
+	r.feed(t, r.rec(), []event.Event{mustTurnEvent(t, 31, event.KindToolFinished, event.ToolFinished{
+		ToolID: "toolu_bare", Status: event.ToolStatusOk,
+		Result: &event.ToolResult{PullRequest: &event.PullRequestRef{Repo: "dev/scener"}}})})
+	if n := r.count(t, "metering_pull_requests"); n != 1 {
+		t.Errorf("a pull request without a number wrote %d rows", n)
+	}
+}
+
+// files.changed takes the turn's totals when the event carries them (its list may be cut short); else it counts the
+// list.
+func TestObserve_filesChangedTotals(t *testing.T) {
+	read := func(t *testing.T, r *rig) (files, added, removed int64) {
+		t.Helper()
+		if err := r.db.QueryRowContext(t.Context(), `SELECT files, lines_added, lines_removed FROM metering_file_changes`).
+			Scan(&files, &added, &removed); err != nil {
+			t.Fatal(err)
+		}
+		return files, added, removed
+	}
+
+	r := newRig(t, demoSession, "claude", "subscription_token")
+	r.feed(t, r.rec(), []event.Event{mustEvent(t, demoSession, 5, event.KindFilesChanged, event.FilesChanged{
+		Repo: "dev/scener", Files: []event.FileChange{{Path: "a.go", Change: event.FileChangeKindModified,
+			Added: 1, Removed: 2}}, TotalFiles: 40, Added: 300, Removed: 90})})
+	if files, added, removed := read(t, r); files != 40 || added != 300 || removed != 90 {
+		t.Errorf("totals: %d files +%d -%d, want 40 +300 -90", files, added, removed)
+	}
+
+	r = newRig(t, demoSession, "claude", "subscription_token")
+	counted := mustEvent(t, demoSession, 5, event.KindFilesChanged, event.FilesChanged{Repo: "dev/scener",
+		Files: []event.FileChange{{Path: "a.go", Change: event.FileChangeKindModified, Added: 5, Removed: 1},
+			{Path: "b.go", Change: event.FileChangeKindAdded, Added: 2}}})
+	r.feed(t, r.rec(), []event.Event{counted})
+	if files, added, removed := read(t, r); files != 2 || added != 7 || removed != 1 {
+		t.Errorf("counted list: %d files +%d -%d, want 2 +7 -1", files, added, removed)
+	}
+}
+
 // events.jsonl has every kind: pass-through, an unknown tool, a child's report; plus an unknown kind and a failed
 // turn of an API-key session.
 func TestObserve_countersAndCredentialModes(t *testing.T) {
@@ -448,6 +646,21 @@ func TestObserve_countersAndCredentialModes(t *testing.T) {
 	}
 }
 
+// withoutKey is m without its top-level member key: a subagent's type is a category the ledger keeps on purpose, so
+// contentOf must not count its value as content. Nothing else is excluded.
+func withoutKey(m json.RawMessage, key string) json.RawMessage {
+	var v map[string]any
+	if json.Unmarshal(m, &v) != nil {
+		return m
+	}
+	delete(v, key)
+	out, err := json.Marshal(v)
+	if err != nil {
+		return m
+	}
+	return out
+}
+
 // contentOf collects the strings of a fixture that are prompt, message, command, path or code content.
 func contentOf(t *testing.T, events []event.Event) []string {
 	t.Helper()
@@ -496,7 +709,8 @@ func contentOf(t *testing.T, events []event.Event) []string {
 			add(p.Text)
 		case *event.ToolStarted:
 			add(p.Path, p.Command, p.Pattern, p.Description, p.URL)
-			raw(p.Input)
+			// A subagent's type is a category the ledger keeps on purpose; its input's prompt is not.
+			raw(withoutKey(p.Input, "subagent_type"))
 		case *event.ToolFinished:
 			add(p.Output)
 			raw(p.RawResult)

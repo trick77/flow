@@ -204,6 +204,47 @@ func (s SQL) RecordFileChange(ctx context.Context, c FileChange) error {
 		c.ID, c.SessionID, c.ProjectID, c.Seq, c.Turn, c.Repo, c.Files, c.LinesAdded, c.LinesRemoved, store.Format(c.At))
 }
 
+// RecordSubagentStart implements Store.
+func (s SQL) RecordSubagentStart(ctx context.Context, x SubagentStart) error {
+	return s.insert(ctx, `INSERT INTO metering_subagent_starts (id, session_id, project_id, seq, turn, tool_id,
+		agent_type, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, x.ID, x.SessionID, x.ProjectID, x.Seq, x.Turn, x.ToolID,
+		x.AgentType, store.Format(x.At))
+}
+
+const subagentStartCols = `id, session_id, project_id, seq, turn, tool_id, agent_type, at, recorded_at`
+
+// SubagentStart implements Store.
+func (s SQL) SubagentStart(ctx context.Context, sessionID, toolID string, beforeSeq int64) (SubagentStart, bool, error) {
+	var x SubagentStart
+	var at, recorded string
+	err := s.DB.QueryRowContext(ctx, `SELECT `+subagentStartCols+` FROM metering_subagent_starts
+		WHERE session_id = ? AND tool_id = ? AND seq < ? ORDER BY seq DESC LIMIT 1`, sessionID, toolID, beforeSeq).
+		Scan(&x.ID, &x.SessionID, &x.ProjectID, &x.Seq, &x.Turn, &x.ToolID, &x.AgentType, &at, &recorded)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SubagentStart{}, false, nil
+	}
+	if err != nil {
+		return SubagentStart{}, false, err
+	}
+	x.At, x.RecordedAt = store.Parse(at), store.Parse(recorded)
+	return x, true, nil
+}
+
+// RecordSubagent implements Store.
+func (s SQL) RecordSubagent(ctx context.Context, x Subagent) error {
+	return s.insert(ctx, `INSERT INTO metering_subagents (id, session_id, project_id, parent_session_id, seq, turn,
+		tool_id, agent_type, started_at, ended_at, duration_ms, status)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, x.ID, x.SessionID, x.ProjectID, x.ParentSessionID, x.Seq,
+		x.Turn, x.ToolID, x.AgentType, store.Format(x.StartedAt), store.Format(x.EndedAt), x.DurationMs, x.Status)
+}
+
+// RecordCommits implements Store.
+func (s SQL) RecordCommits(ctx context.Context, c Commits) error {
+	return s.insert(ctx, `INSERT INTO metering_commits (id, session_id, project_id, parent_session_id, seq, turn, repo,
+		commits, ahead, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, c.SessionID, c.ProjectID,
+		c.ParentSessionID, c.Seq, c.Turn, c.Repo, c.Commits, c.Ahead, store.Format(c.At))
+}
+
 // RecordSandboxSample implements Store.
 func (s SQL) RecordSandboxSample(ctx context.Context, x SandboxSample) error {
 	return s.insert(ctx, `INSERT INTO metering_sandbox_samples (id, sandbox_id, project_id, session_id, at, state,

@@ -27,6 +27,12 @@ type Store interface {
 	RecordPermissionDecision(ctx context.Context, d PermissionDecision) error
 	RecordPullRequest(ctx context.Context, p PullRequest) error
 	RecordFileChange(ctx context.Context, c FileChange) error
+	RecordSubagentStart(ctx context.Context, s SubagentStart) error
+	// SubagentStart is the session's latest start of toolID before seq (the id is the provider's and can come
+	// again); ok is false when metering never saw the call start.
+	SubagentStart(ctx context.Context, sessionID, toolID string, beforeSeq int64) (s SubagentStart, ok bool, err error)
+	RecordSubagent(ctx context.Context, s Subagent) error
+	RecordCommits(ctx context.Context, c Commits) error
 	RecordSandboxSample(ctx context.Context, s SandboxSample) error
 	RecordCounter(ctx context.Context, c Counter) error
 }
