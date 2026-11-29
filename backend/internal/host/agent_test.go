@@ -323,13 +323,16 @@ func TestShutdown_isForwarded(t *testing.T) {
 		_, _ = r.h.Command(send(t, "m1", "go"))
 		<-f.got
 		_, _ = r.h.Command(cmd(t, "sd", event.CmdHostShutdown, event.HostShutdown{Reason: "stop", WhenIdle: whenIdle}))
+		// The host queues the command; it reaches the adapter after the interrupt, and nothing follows it.
 		var got []event.CommandKind
-		for len(f.got) > 0 {
-			got = append(got, (<-f.got).Kind)
-		}
-		last := got[len(got)-1]
-		if last != event.CmdHostShutdown {
-			t.Errorf("whenIdle=%v: adapter got %v", whenIdle, got)
+		deadline := time.After(5 * time.Second)
+		for len(got) == 0 || got[len(got)-1] != event.CmdHostShutdown {
+			select {
+			case c := <-f.got:
+				got = append(got, c.Kind)
+			case <-deadline:
+				t.Fatalf("whenIdle=%v: adapter got %v", whenIdle, got)
+			}
 		}
 		r.stop()
 	}

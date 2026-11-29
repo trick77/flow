@@ -88,6 +88,9 @@ func Run(ctx context.Context, args []string, version string, log *slog.Logger) e
 		select {
 		case <-h.Stopped():
 			h.waitReplies()
+			// Before the adapter's context ends: the interrupt and the host.shutdown the host decided last are on
+			// their way to it, and only after them does the adapter stop hearing anything.
+			h.flushForward()
 			cancel()
 		case <-ctx.Done():
 		}
