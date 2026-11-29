@@ -132,6 +132,20 @@ type Host struct {
 	// replying counts command replies not yet written: a stop waits for them, so a host.shutdown's own reply is
 	// not cut off by the connection closing.
 	replying atomic.Int64
+	// jobs queue the commands for the adapter (forward.go): one goroutine sends them in this order, so no caller
+	// waits for the adapter and no slow step holds the lock. jobsPending counts those the adapter does not have
+	// yet: a stop waits for it to reach zero.
+	jobs        []job
+	jobsMu      sync.Mutex
+	jobsPending int
+	jobsWake    chan struct{}
+	jobsEnd     chan struct{}
+	jobsDone    chan struct{}
+	jobsClosed  bool
+	// jobsCtx is the context of a step the forwarder runs before sending its command: the host cancels it when it
+	// stops, so a step never outlives the host it works for.
+	jobsCtx    context.Context
+	jobsCancel context.CancelFunc
 }
 
 // beginReply marks a command reply as in flight; call the result once it is written.
@@ -166,8 +180,13 @@ func New(cfg Config) (*Host, error) {
 	}
 	h := &Host{cfg: cfg, w: w, seen: map[string]bool{}, allowed: map[string]bool{}, status: event.SessionStatusIdle,
 		blocks: map[string]string{}, subs: map[chan hostproto.Frame]struct{}{}, stop: make(chan struct{}),
-		model:  cfg.Spec.Session.Model,
-		effort: cfg.Spec.Session.Effort, mode: cfg.Spec.Session.Mode, modeCap: cfg.Spec.Session.ModeCap}
+		jobsWake: make(chan struct{}, 1), jobsEnd: make(chan struct{}), jobsDone: make(chan struct{}),
+		model: cfg.Spec.Session.Model, effort: cfg.Spec.Session.Effort,
+		mode: cfg.Spec.Session.Mode, modeCap: cfg.Spec.Session.ModeCap}
+	// Every host sends commands to its adapter, also one started without Pump (a startup drain, a test): the
+	// forwarder belongs to the host, not to the adapter's run.
+	h.jobsCtx, h.jobsCancel = context.WithCancel(context.Background())
+	go h.forward()
 	if h.effort == "" {
 		h.effort = event.EffortDefault // a spec from a Flow before efforts
 	}
@@ -250,8 +269,10 @@ func (h *Host) recover(events []event.Event) {
 	}
 }
 
-// Close syncs and closes the log and ends every subscription.
+// Close syncs and closes the log and ends every subscription. The forwarder ends first: a step it runs may take the
+// host's lock, which Close takes itself.
 func (h *Host) Close() error {
+	h.endForward()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c := range h.subs {
@@ -267,6 +288,7 @@ func (h *Host) Stopped() <-chan struct{} { return h.stop }
 func (h *Host) requestStop() {
 	if !h.stopped {
 		h.stopped = true
+		h.jobsCancel() // a step running now returns: the host is going and needs no slow work done for it
 		close(h.stop)
 	}
 }
@@ -779,12 +801,6 @@ func (h *Host) interrupt(cmd string) {
 	c, err := event.NewCommand(cmd, h.cfg.Spec.Session.ID, event.CmdTurnInterrupt, event.TurnInterrupt{})
 	if err == nil {
 		h.send(c)
-	}
-}
-
-func (h *Host) send(c event.Command) {
-	if err := h.cfg.Adapter.Send(c); err != nil {
-		h.cfg.Log.Error("adapter send", "kind", c.Kind, "err", err)
 	}
 }
 
