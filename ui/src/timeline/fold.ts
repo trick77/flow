@@ -707,10 +707,8 @@ function createFolder(): Folder {
     const id = e.parentTool ?? m.toolUseId;
     const tool = id !== undefined ? tools.get(id) : undefined;
     let row: ToolRow | TaskRow | undefined = tool ?? rec.row;
-    // A run started in a later turn shows there, not on last turn's row,
-    // which says so.
+    // A run started in a later turn shows there, not on last turn's row.
     if (name === TASK_STARTED && !tool && row && rowTurn(row) !== e.turn) {
-      endTask(row, "continued");
       row = undefined;
     }
     if (row === undefined) {
@@ -729,6 +727,9 @@ function createFolder(): Folder {
       f.rows.push(row);
       rowFold.set(row, f);
     }
+    // The task moved on to another row (a later turn's, a later call's):
+    // the one it leaves says so.
+    if (rec.row !== undefined && rec.row !== row) endTask(rec.row, "continued");
     rec.row = row;
     const cur = row.type === "tool" ? row.task : row;
     const next: ToolTask = {

@@ -60,8 +60,8 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   `system/task_started` and `system/task_notification` (the sidecar sets `parentTool` to their `tool_use_id`) go
   onto that tool row, else onto one quiet task row per task (`description`; background as `task_started` said),
   which a start without a call opens in its turn and an end opens only when the task has no row at all. Later
-  messages update that row wherever it sits, an earlier group included; a start in a later turn opens a row there
-  and ends the earlier row as "continued below" unless it shows an end. `system/task_updated` (no `tool_use_id`)
+  messages update that row wherever it sits, an earlier group included; a start in a later turn opens a row there,
+  a start on another call moves to that call's row, and the row left ends as "continued below" unless it shows an end. `system/task_updated` (no `tool_use_id`)
   applies its `patch` (`status`: pending/running run, completed, failed, killed = stopped, paused; `is_backgrounded`;
   `description`; `error` as the summary) and is never a row or a step itself. A new `run_id` (a resumed task)
   runs again; a message whose `run_id` sorts before the shown run's is late and ignored (the SDK promises plain
