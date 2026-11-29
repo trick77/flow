@@ -76,6 +76,7 @@ the sessions service (one per server):
 | `RecordPullRequest` `opened` from a tool result's `pullRequest` (repo and number) | the follower | a `tool.finished` of a call that opened one; dropped when the pull request list's owner recorded it first |
 | subagent calls: `metering_subagent_starts` (type and background from the `tool.started` fields) and `metering_subagents` (times, duration, status, background copied from the start) | the follower | a `tool.started` of kind `subagent`, and the `tool.finished` that closes it |
 | `metering_commits` (the commits the turn added, ahead of the base ref); nothing produces it yet: the host will, at a turn's end | the follower | `commits.added` |
+| `metering_turn_models` (one row per model that worked in the turn; the same model's entries summed into one) | the follower | a `turn.ended` with `models` |
 | `RecordSandboxSample` (memory, swap, disk, CPU, PSI totals, OOM kills) | sandboxes and Incus, flowd runtime (per unit) | every sampling interval |
 | `RecordCounter` `flowd_restart`, `flow_restart`, `reconnect` | sandboxes / `cmd/flow` / flowdclient | on each occurrence |
 

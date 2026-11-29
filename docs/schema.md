@@ -2,7 +2,7 @@
 
 # Database schema
 
-22 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+23 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## credentials
 
@@ -337,6 +337,37 @@ Indexes:
 
 - `metering_subagents_time` (`started_at`)
 - `sqlite_autoindex_metering_subagents_2` (`session_id`, `seq`) unique
+
+## metering_turn_models
+
+Go types:
+
+- `metering.TurnModel` (internal/metering): TurnModel is one model's share of a turn, as turn.ended.models lists it: its tokens and, when the provider reports one, its cost. The turn's own totals stay in Turn and need not equal the sum of these rows.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | no |  | 1 |
+| `session_id` | TEXT | no |  |  |
+| `project_id` | TEXT | no |  |  |
+| `parent_session_id` | TEXT | yes |  |  |
+| `seq` | INTEGER | no |  |  |
+| `turn` | TEXT | no | `''` |  |
+| `provider` | TEXT | no |  |  |
+| `model` | TEXT | no |  |  |
+| `credential_mode` | TEXT | no | `''` |  |
+| `input_tokens` | INTEGER | no | `0` |  |
+| `output_tokens` | INTEGER | no | `0` |  |
+| `cache_read_tokens` | INTEGER | no | `0` |  |
+| `cache_write_tokens` | INTEGER | no | `0` |  |
+| `cost_usd` | REAL | yes |  |  |
+| `api_equivalent_usd` | REAL | yes |  |  |
+| `ended_at` | TEXT | no |  |  |
+| `recorded_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+
+Indexes:
+
+- `metering_turn_models_time` (`ended_at`)
+- `sqlite_autoindex_metering_turn_models_2` (`session_id`, `seq`, `model`) unique
 
 ## metering_turn_starts
 
@@ -816,6 +847,25 @@ erDiagram
         TEXT ended_at
         INTEGER duration_ms
         TEXT status
+        TEXT recorded_at
+    }
+    metering_turn_models {
+        TEXT id PK
+        TEXT session_id
+        TEXT project_id
+        TEXT parent_session_id
+        INTEGER seq
+        TEXT turn
+        TEXT provider
+        TEXT model
+        TEXT credential_mode
+        INTEGER input_tokens
+        INTEGER output_tokens
+        INTEGER cache_read_tokens
+        INTEGER cache_write_tokens
+        REAL cost_usd
+        REAL api_equivalent_usd
+        TEXT ended_at
         TEXT recorded_at
     }
     metering_turn_starts {

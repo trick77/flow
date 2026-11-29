@@ -399,6 +399,9 @@ func (r *Recorder) turn(ctx context.Context, se Session, e event.Event, p *event
 	if err := r.Store.RecordTurn(ctx, t); err != nil {
 		return err
 	}
+	if err := r.turnModels(ctx, se, e, t, p); err != nil {
+		return err
+	}
 	switch p.Outcome {
 	case event.TurnOutcomeError:
 		cls := firstOf(p.ErrorCode, "unknown")
@@ -410,6 +413,53 @@ func (r *Recorder) turn(ctx context.Context, se Session, e event.Event, p *event
 		}
 	case event.TurnOutcomeLost:
 		return r.counter(ctx, se, e, CounterTurnLost, "")
+	}
+	return nil
+}
+
+// turnModels records one row per model that worked in the turn. Entries of the same model are summed into one row,
+// never dropped: the rows are unique per model, so the insert would silence a second entry without a trace. No row
+// when the event carries no breakdown: the ledger does not invent one from the turn's totals, which would bake a
+// guess into an insert-only table, and metering_turns already holds them. A failing insert is returned like any
+// other: the turn row is already there, and a re-read adds only the model rows still missing.
+func (r *Recorder) turnModels(ctx context.Context, se Session, e event.Event, t Turn, p *event.TurnEnded) error {
+	rows := make([]TurnModel, 0, len(p.Models))
+	at := map[string]int{}
+	for _, m := range p.Models {
+		if m.Model == "" {
+			continue
+		}
+		i, ok := at[m.Model]
+		if !ok {
+			i = len(rows)
+			at[m.Model] = i
+			rows = append(rows, TurnModel{ID: store.NewID(), SessionID: se.ID, ProjectID: se.ProjectID,
+				ParentSessionID: se.ParentID, Seq: e.Seq, Turn: e.Turn, Provider: t.Provider, Model: m.Model,
+				CredentialMode: t.CredentialMode, EndedAt: e.TS})
+		}
+		row := &rows[i]
+		row.InputTokens += m.InputTokens
+		row.OutputTokens += m.OutputTokens
+		row.CacheReadTokens += m.CacheReadTokens
+		row.CacheWriteTokens += m.CacheWriteTokens
+		if m.CostUSD != nil {
+			if row.CostUSD == nil {
+				row.CostUSD = new(float64)
+			}
+			*row.CostUSD += *m.CostUSD
+		}
+	}
+	for i := range rows {
+		// The same rule as the turn's own: on a Claude subscription the reported cost is what the model would
+		// have cost at API prices, not a charge.
+		if rows[i].CostUSD != nil && rows[i].Provider == string(event.ProviderClaude) &&
+			(rows[i].CredentialMode == CredentialSubscriptionToken ||
+				rows[i].CredentialMode == CredentialSubscriptionLogin) {
+			rows[i].APIEquivalentUSD = rows[i].CostUSD
+		}
+		if err := r.Store.RecordTurnModel(ctx, rows[i]); err != nil {
+			return err
+		}
 	}
 	return nil
 }
