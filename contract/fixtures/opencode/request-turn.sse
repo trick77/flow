@@ -1,0 +1,198 @@
+: recorded from opencode serve 2.4.1 (macOS), paths and ids rewritten: two file writes asking for permission at once (answered "always"), a failing shell command, a question to the user answered through the form API
+
+data: {"id":"evt_2279eabc50012eLgw4oqlUIiO1","type":"server.connected","data":{}}
+
+: heartbeat
+
+data: {"id":"evt_2279eafb4001VUjTU8RXsQSBRI","created":1795961040820,"type":"session.created","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","slug":"eager-lagoon","version":"2.4.1","projectID":"5a982cd5d28c6aae35d8c2e1993c1f0751347f79","location":{"directory":"/home/flow/work/.sessions/wal"},"subpath":"","agent":"build","permissions":[{"action":"edit","resource":"*","effect":"ask"}],"model":{"id":"deepseek-flash","providerID":"deepseek"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":0,"version":1}}
+
+data: {"id":"evt_2279eafc0001mcbrkrkIPAQCsT","created":1795961040832,"type":"project.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"id":"5a982cd5d28c6aae35d8c2e1993c1f0751347f79","canonical":"/home/flow/work/.sessions/wal","time":{"created":1795961040819,"updated":1795961040819,"active":1795961040832},"sandboxes":[]}}
+
+data: {"id":"evt_2279eb09a0012ZMzbue3pGPVJJ","created":1795961041050,"type":"mcp.status.changed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"server":"docs"}}
+
+data: {"id":"evt_2279eb09a002DCySabNS60sw2e","created":1795961041050,"type":"integration.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_2279eb09c001OIJ8gzKOVlETbh","created":1795961041052,"type":"provider.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_2279eb09f001DevEimakfRNapP","created":1795961041055,"type":"model.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_2279eb0a00010OiYhgW3Fite4a","created":1795961041056,"type":"agent.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_2279eb0a0002RMaosIqDEvFd9K","created":1795961041056,"type":"command.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_2279eb0a1001EiJC0rUll3fKDF","created":1795961041057,"type":"skill.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_2279eb0ab0015POV37RNheeQj5","created":1795961041067,"type":"artifact.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_2279eb0b0001o4i7p4MmoDvKNT","created":1795961041072,"type":"websearch.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_2279eb0b0003dhW1xMUbXB51In","created":1795961041072,"type":"reference.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_2279eb0b400172bFSMZfdo8L6V","created":1795961041076,"type":"plugin.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_2279eb0b5001jMsnMdkSxXewoS","created":1795961041077,"type":"session.inbox.enqueued","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"inboxID":"msg_0193a1b2-0000-7000-8000-000000000001","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","item":{"type":"user","payload":{"text":"Do exactly this, in this order, and nothing else: 1. Write a todo list with two items: \"create file\" and \"run check\". 2. Create the file hello.txt with the single line: hello. 3. Run the shell command `ls no-such-file`. 4. Ask me, using your question tool, which checkpoint mode I want, with the options TRUNCATE and PASSIVE. 5. Answer in one sentence naming my choice."},"delivery":"steer"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":1,"version":1}}
+
+data: {"id":"evt_2279eb0bc001lMXkvpfslfkXyp","created":1795961041084,"type":"session.execution.started","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":2,"version":1}}
+
+data: {"id":"evt_2279eb2c9002FwQZjqR3a4abyF","created":1795961041609,"type":"mcp.resources.changed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"server":"docs"}}
+
+data: {"id":"evt_2279eb2c9004YTsumt38LeSA9V","created":1795961041609,"type":"mcp.status.changed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"server":"docs"}}
+
+data: {"id":"evt_2279eb2d3001NOvi8AwohXU04i","created":1795961041619,"metadata":{"instructions":{"initial":true}},"type":"session.instructions.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","delta":{"core/codemode":"300c710165567fb186d87507c95087390a0dc504df31348f6913a82529a5c6ca","core/skill-guidance":"2d6a32a6b1cdf90dcd0462dcaa0b55cd622213ce8a93cd9124d3bfe417db9f47","core/instructions":"807e48d7f370f1dd22df1480ef2d919290d0c9796b4419efc070f457269a0d23","core/date":"f79e47dc25c1cc1181d1ac5e65dfdf62ae740d7b77fdca5b2d4604690c098b50","core/environment":"1d1b1a4cb3286ce96bacbb0201554c38dcf604c690aeb4438306e39fb772fb68"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":3,"version":2}}
+
+data: {"id":"evt_2279eb2d4001lAhrggrJ2a2h59","created":1795961041620,"type":"session.inbox.delivered","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","inboxID":"msg_0193a1b2-0000-7000-8000-000000000001"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":4,"version":1}}
+
+data: {"id":"evt_2279eb569001KeumSIOoQz0WdC","created":1795961042281,"type":"session.step.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","agent":"build","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},"assistantMessageID":"msg_2279eb2da001Pnxfd2idqdlj0p","started":1795961041627},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":5,"version":1}}
+
+data: {"id":"evt_2279eb56a001kjyG4AQMgG0drv","created":1795961042282,"type":"session.step.first-token","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb2da001Pnxfd2idqdlj0p"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":6,"version":1}}
+
+data: {"id":"evt_2279eb56b001SZW1trijM6N7Cl","created":1795961042283,"type":"session.reasoning.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb2da001Pnxfd2idqdlj0p","ordinal":0,"native":{"reasoningField":"reasoning_content"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":7,"version":1}}
+
+data: {"id":"evt_2279eb5d1001UBXtlL5RxdZ2la","created":1795961042386,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb2da001Pnxfd2idqdlj0p","ordinal":0,"delta":"The"}}
+
+data: {"id":"evt_2279eb5db0014PLWVJMsY1Ns65","created":1795961042395,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","cost":0.000028002000000000004,"tokens":{"input":155,"output":6,"reasoning":0,"cache":{"read":384,"write":0}}}}
+
+data: {"id":"evt_2279eb5dc001MKMquQCAQ51NxY","created":1795961042396,"type":"session.renamed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","title":"Todo list with failing ls check"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":9,"version":1}}
+
+data: {"id":"evt_2279eb646001G8T3cWddiakIac","created":1795961042502,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb2da001Pnxfd2idqdlj0p","ordinal":0,"delta":" user wants me to write a todo list with two items... They want a todo list. Let me see what tools I"}}
+
+data: {"id":"evt_2279eb6af001O3RoZCn1GOAOru","created":1795961042607,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb2da001Pnxfd2idqdlj0p","ordinal":0,"delta":" have. There's no dedicated todo tool. Hmm, \"Write a todo list\" — I can use write tool to create a todo file? Or there"}}
+
+data: {"id":"evt_2279eb715001I6J0CkyO1pwVom","created":1795961042709,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb2da001Pnxfd2idqdlj0p","ordinal":0,"delta":" might be a todo tool. Let me search.\n\nSteps:\n1. Todo list with two items.\n2. Create hello"}}
+
+data: {"id":"evt_2279eb77e001bnqQS22RSipx3P","created":1795961042814,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb2da001Pnxfd2idqdlj0p","ordinal":0,"delta":".txt with \"hello\".\n3. Run `ls no-such-file`.\n4. Ask question.\n5. Answer naming choice.\n\nLet me search"}}
+
+data: {"id":"evt_2279eb7b0001VlZShLNUFLyGcV","created":1795961042864,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb2da001Pnxfd2idqdlj0p","ordinal":0,"delta":" for a todo tool first."}}
+
+data: {"id":"evt_2279eb7b0002x2Y4ObQCjsnHUH","created":1795961042864,"type":"session.tool.input.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb2da001Pnxfd2idqdlj0p","id":"call_00_RDZb9Ci7wPePSisNaZPB1127","name":"execute"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":10,"version":1}}
+
+data: {"id":"evt_2279eb81d001Gjk6suRkHk0LLm","created":1795961042973,"type":"session.reasoning.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb2da001Pnxfd2idqdlj0p","ordinal":0,"text":"The user wants me to write a todo list with two items... They want a todo list. Let me see what tools I have. There's no dedicated todo tool. Hmm, \"Write a todo list\" — I can use write tool to create a todo file? Or there might be a todo tool. Let me search.\n\nSteps:\n1. Todo list with two items.\n2. Create hello.txt with \"hello\".\n3. Run `ls no-such-file`.\n4. Ask question.\n5. Answer naming choice.\n\nLet me search for a todo tool first.","native":{"reasoningField":"reasoning_content"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":11,"version":1}}
+
+data: {"id":"evt_2279eb81f001w24I2ISw5zhr2a","created":1795961042976,"type":"session.tool.input.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb2da001Pnxfd2idqdlj0p","id":"call_00_RDZb9Ci7wPePSisNaZPB1127","text":"{\"code\": \"const r = await search({query: \\\"todo list\\\"});\\nreturn r;\"}"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":12,"version":1}}
+
+data: {"id":"evt_2279eb82100136RdGz2OeQVKcK","created":1795961042977,"type":"session.tool.called","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb2da001Pnxfd2idqdlj0p","id":"call_00_RDZb9Ci7wPePSisNaZPB1127","input":{"code":"const r = await search({query: \"todo list\"});\nreturn r;"},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":13,"version":1}}
+
+data: {"id":"evt_2279eb823001Z76ZazzmuRFgxx","created":1795961042979,"type":"session.step.streamed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb2da001Pnxfd2idqdlj0p"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":14,"version":1}}
+
+data: {"id":"evt_2279eb836001likTIhWHfi1gSp","created":1795961042998,"type":"session.tool.progress","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb2da001Pnxfd2idqdlj0p","id":"call_00_RDZb9Ci7wPePSisNaZPB1127","metadata":{"toolCalls":[{"tool":"search","status":"running","input":{"query":"todo list"}}]}}}
+
+data: {"id":"evt_2279eb838001ghvOLlV5fN9vQm","created":1795961043000,"type":"session.tool.success","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb2da001Pnxfd2idqdlj0p","id":"call_00_RDZb9Ci7wPePSisNaZPB1127","content":[{"type":"text","text":"{\"items\":[]}"}],"metadata":{"toolCalls":[{"tool":"search","status":"completed","input":{"query":"todo list"}}],"truncated":false},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":15,"version":2}}
+
+data: {"id":"evt_2279eb83a001MVS7nwG0xTPllT","created":1795961043002,"type":"session.step.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb2da001Pnxfd2idqdlj0p","finish":"tool-calls","rawFinish":"tool_calls","tokens":{"input":4841,"output":51,"reasoning":116,"cache":{"read":9216,"write":0}},"cost":0.000853998},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":16,"version":1}}
+
+data: {"id":"evt_2279eb83a002Cbhwfj63QlP3NG","created":1795961043002,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","cost":0.000882,"tokens":{"input":4996,"output":57,"reasoning":116,"cache":{"read":9600,"write":0}}}}
+
+data: {"id":"evt_2279ebb09001GZLIpqF3yfu7tk","created":1795961043721,"type":"session.step.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","agent":"build","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},"assistantMessageID":"msg_2279eb8410011KXxTmOUEIsH1u","started":1795961043010},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":17,"version":1}}
+
+data: {"id":"evt_2279ebb0c001JplHRzISOlNGSR","created":1795961043724,"type":"session.step.first-token","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb8410011KXxTmOUEIsH1u"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":18,"version":1}}
+
+data: {"id":"evt_2279ebb0e001BI0NpzLpIFeGvJ","created":1795961043726,"type":"session.reasoning.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb8410011KXxTmOUEIsH1u","ordinal":0,"native":{"reasoningField":"reasoning_content"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":19,"version":1}}
+
+data: {"id":"evt_2279ebb730017hp29Ey2noYFsQ","created":1795961043827,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb8410011KXxTmOUEIsH1u","ordinal":0,"delta":"There is"}}
+
+data: {"id":"evt_2279ebbe9001BcH89cWCSsGL1B","created":1795961043945,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb8410011KXxTmOUEIsH1u","ordinal":0,"delta":" no todo tool. So \"write a todo list\" — I'll write a todo file in the working directory. That seems"}}
+
+data: {"id":"evt_2279ebc4f001zmG2qy62STtdR6","created":1795961044047,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb8410011KXxTmOUEIsH1u","ordinal":0,"delta":" reasonable. I'll create a file like todo.md with two items.\n\nThen create hello.txt, then run"}}
+
+data: {"id":"evt_2279ebcb500173woOO63dSSuFi","created":1795961044149,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb8410011KXxTmOUEIsH1u","ordinal":0,"delta":" `ls no-such-file`, then ask question, then answer.\n\nLet me do steps 1 and 2 with write"}}
+
+data: {"id":"evt_2279ebcd80010NfmcgvLW6x16q","created":1795961044184,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb8410011KXxTmOUEIsH1u","ordinal":0,"delta":" tool."}}
+
+data: {"id":"evt_2279ebcd8002IaYOgEsE4cVecq","created":1795961044184,"type":"session.tool.input.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb8410011KXxTmOUEIsH1u","id":"call_00_xdkvEW0c3vMtEaEuqaY32971","name":"write"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":20,"version":1}}
+
+data: {"id":"evt_2279ebd7b001BOGPdLv5PK62GO","created":1795961044347,"type":"session.tool.input.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb8410011KXxTmOUEIsH1u","id":"call_01_ONfRObWB2HikOhyyO3X29937","name":"write"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":21,"version":1}}
+
+data: {"id":"evt_2279ebde4001yK0RUQRsn6EzAG","created":1795961044452,"type":"session.reasoning.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb8410011KXxTmOUEIsH1u","ordinal":0,"text":"There is no todo tool. So \"write a todo list\" — I'll write a todo file in the working directory. That seems reasonable. I'll create a file like todo.md with two items.\n\nThen create hello.txt, then run `ls no-such-file`, then ask question, then answer.\n\nLet me do steps 1 and 2 with write tool.","native":{"reasoningField":"reasoning_content"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":22,"version":1}}
+
+data: {"id":"evt_2279ebde6001kj1pVl6fRO0YTA","created":1795961044454,"type":"session.tool.input.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb8410011KXxTmOUEIsH1u","id":"call_00_xdkvEW0c3vMtEaEuqaY32971","text":"{\"path\": \"todo.md\", \"content\": \"# Todo\\n\\n- [ ] create file\\n- [ ] run check\\n\"}"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":23,"version":1}}
+
+data: {"id":"evt_2279ebde7001w1Cb43MlggUfT3","created":1795961044455,"type":"session.tool.called","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb8410011KXxTmOUEIsH1u","id":"call_00_xdkvEW0c3vMtEaEuqaY32971","input":{"path":"todo.md","content":"# Todo\n\n- [ ] create file\n- [ ] run check\n"},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":24,"version":1}}
+
+data: {"id":"evt_2279ebde700253kzOHhpwKWlig","created":1795961044455,"type":"session.tool.input.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb8410011KXxTmOUEIsH1u","id":"call_01_ONfRObWB2HikOhyyO3X29937","text":"{\"path\": \"hello.txt\", \"content\": \"hello\\n\"}"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":25,"version":1}}
+
+data: {"id":"evt_2279ebde8001RimlWv5towPmyW","created":1795961044456,"type":"session.tool.called","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb8410011KXxTmOUEIsH1u","id":"call_01_ONfRObWB2HikOhyyO3X29937","input":{"path":"hello.txt","content":"hello\n"},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":26,"version":1}}
+
+data: {"id":"evt_2279ebde90011QOjmG4Aukr1S0","created":1795961044457,"type":"session.step.streamed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb8410011KXxTmOUEIsH1u"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":27,"version":1}}
+
+data: {"id":"evt_2279ebded002AYzIKti43LHd2t","created":1795961044461,"type":"permission.asked","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"id":"per_2279ebded001VegWriCHdtQi6v","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","action":"edit","resources":["todo.md"],"save":["*"],"metadata":{"files":[{"file":"todo.md","patch":"Index: todo.md\n===================================================================\n--- todo.md\n+++ todo.md\n@@ -0,0 +1,4 @@\n+# Todo\n+\n+- [ ] create file\n+- [ ] run check\n","status":"added","additions":4,"deletions":0}]},"source":{"type":"tool","messageID":"msg_2279eb8410011KXxTmOUEIsH1u","id":"call_00_xdkvEW0c3vMtEaEuqaY32971"}}}
+
+data: {"id":"evt_2279ebdee002jrh0aT96lOOAfY","created":1795961044462,"type":"permission.asked","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"id":"per_2279ebdee001nFQ0qwKVDIuNUs","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","action":"edit","resources":["hello.txt"],"save":["*"],"metadata":{"files":[{"file":"hello.txt","patch":"Index: hello.txt\n===================================================================\n--- hello.txt\n+++ hello.txt\n@@ -0,0 +1,1 @@\n+hello\n","status":"added","additions":1,"deletions":0}]},"source":{"type":"tool","messageID":"msg_2279eb8410011KXxTmOUEIsH1u","id":"call_01_ONfRObWB2HikOhyyO3X29937"}}}
+
+data: {"id":"evt_2279ec0b2001ljIrDDuZ9666ZN","created":1795961045170,"type":"permission.replied","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","requestID":"per_2279ebded001VegWriCHdtQi6v","reply":"always"}}
+
+data: {"id":"evt_2279ec0b20031M4sLWV0Bj8uaU","created":1795961045170,"type":"permission.replied","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","requestID":"per_2279ebdee001nFQ0qwKVDIuNUs","reply":"always"}}
+
+data: {"id":"evt_2279ec0b3001kp17IOwOfktn6Y","created":1795961045171,"type":"session.tool.success","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb8410011KXxTmOUEIsH1u","id":"call_00_xdkvEW0c3vMtEaEuqaY32971","content":[{"type":"text","text":"Created file successfully: todo.md"}],"metadata":{"truncated":false},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":28,"version":2}}
+
+data: {"id":"evt_2279ec0b4001DtlTf926MmTzBy","created":1795961045172,"type":"session.tool.success","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb8410011KXxTmOUEIsH1u","id":"call_01_ONfRObWB2HikOhyyO3X29937","content":[{"type":"text","text":"Created file successfully: hello.txt"}],"metadata":{"truncated":false},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":29,"version":2}}
+
+data: {"id":"evt_2279ec0b40020flK414H4zWzyb","created":1795961045172,"type":"session.step.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eb8410011KXxTmOUEIsH1u","finish":"tool-calls","rawFinish":"tool_calls","tokens":{"input":1879,"output":113,"reasoning":75,"cache":{"read":14208,"write":0}},"cost":0.000437274},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":30,"version":1}}
+
+data: {"id":"evt_2279ec0b5001agpvpTq4t8Vshu","created":1795961045173,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","cost":0.001319274,"tokens":{"input":6875,"output":170,"reasoning":191,"cache":{"read":23808,"write":0}}}}
+
+data: {"id":"evt_2279ec594001yFr4clyJ93z533","created":1795961046420,"type":"session.step.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","agent":"build","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},"assistantMessageID":"msg_2279ec0b8001wUXUiDTvDF0OWC","started":1795961045178},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":31,"version":1}}
+
+data: {"id":"evt_2279ec59800109Uvy4Mez4ZCK6","created":1795961046424,"type":"session.step.first-token","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279ec0b8001wUXUiDTvDF0OWC"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":32,"version":1}}
+
+data: {"id":"evt_2279ec599001p78w9qF4pZBXVk","created":1795961046425,"type":"session.tool.input.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279ec0b8001wUXUiDTvDF0OWC","id":"call_00_ET_lcPIVyywk5IPWKOSJWOo9820","name":"shell"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":33,"version":1}}
+
+data: {"id":"evt_2279ec5cc0016LSntagMrhbkrs","created":1795961046476,"type":"session.tool.input.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279ec0b8001wUXUiDTvDF0OWC","id":"call_00_ET_lcPIVyywk5IPWKOSJWOo9820","text":"{\"command\": \"ls no-such-file\"}"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":34,"version":1}}
+
+data: {"id":"evt_2279ec5ce0019Ybdm5pd2oD7zy","created":1795961046478,"type":"session.tool.called","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279ec0b8001wUXUiDTvDF0OWC","id":"call_00_ET_lcPIVyywk5IPWKOSJWOo9820","input":{"command":"ls no-such-file"},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":35,"version":1}}
+
+data: {"id":"evt_2279ec5cf0012WcElgzN4N67qQ","created":1795961046479,"type":"session.step.streamed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279ec0b8001wUXUiDTvDF0OWC"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":36,"version":1}}
+
+data: {"id":"evt_2279ec620001p4YJx34nM9fpj8","created":1795961046560,"type":"shell.created","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"info":{"id":"sh_2279ec5e3001qL3uFsqVW4seaR","status":"running","command":"ls no-such-file","cwd":"/home/flow/work/.sessions/wal","shell":"/bin/bash","file":"/srv/flow-home/data/opencode/shell/5a982cd5d28c6aae35d8c2e1993c1f0751347f79/sh_2279ec5e3001qL3uFsqVW4seaR.out","metadata":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e"},"time":{"started":1795961046559},"pid":42443}}}
+
+data: {"id":"evt_2279ec620002Cii4ojEmBkmK9x","created":1795961046560,"type":"session.tool.progress","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279ec0b8001wUXUiDTvDF0OWC","id":"call_00_ET_lcPIVyywk5IPWKOSJWOo9820","metadata":{"shellID":"sh_2279ec5e3001qL3uFsqVW4seaR"}}}
+
+data: {"id":"evt_2279ec6280018ol4IQhK1rWGP5","created":1795961046568,"type":"shell.exited","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"id":"sh_2279ec5e3001qL3uFsqVW4seaR","exit":1,"status":"exited"}}
+
+data: {"id":"evt_2279ec629001T8uKwpumUVVi5z","created":1795961046569,"type":"session.tool.success","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279ec0b8001wUXUiDTvDF0OWC","id":"call_00_ET_lcPIVyywk5IPWKOSJWOo9820","content":[{"type":"text","text":"ls: no-such-file: No such file or directory\n"},{"type":"text","text":"Exit code: 1"}],"metadata":{"status":"completed","truncated":false,"exit":1},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":37,"version":2}}
+
+data: {"id":"evt_2279ec62a001oCTI2HdRhBym0b","created":1795961046570,"type":"session.step.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279ec0b8001wUXUiDTvDF0OWC","finish":"tool-calls","rawFinish":"tool_calls","tokens":{"input":179,"output":41,"reasoning":0,"cache":{"read":16128,"write":0}},"cost":0.000099834},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":38,"version":1}}
+
+data: {"id":"evt_2279ec62b001B7IyfTXu5tF6IH","created":1795961046571,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","cost":0.001419108,"tokens":{"input":7054,"output":211,"reasoning":191,"cache":{"read":39936,"write":0}}}}
+
+data: {"id":"evt_2279ec62f001JuNyBPN15jK2KK","created":1795961046575,"type":"experimental.job.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"info":{"kind":"shell","id":"sh_2279ec5e3001qL3uFsqVW4seaR","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","status":"completed","title":"ls no-such-file","time":{"started":1795961046560,"completed":1795961046569},"shellID":"sh_2279ec5e3001qL3uFsqVW4seaR","command":"ls no-such-file"}}}
+
+data: {"id":"evt_2279eca66001mfTp9q2geYBQGW","created":1795961047654,"type":"session.step.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","agent":"build","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},"assistantMessageID":"msg_2279ec630001hAuJU251voVQQp","started":1795961046578},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":39,"version":1}}
+
+data: {"id":"evt_2279eca6a001T32RMEBtbg2vDa","created":1795961047658,"type":"session.step.first-token","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279ec630001hAuJU251voVQQp"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":40,"version":1}}
+
+data: {"id":"evt_2279eca6b001bucRssvhtkmCU2","created":1795961047659,"type":"session.tool.input.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279ec630001hAuJU251voVQQp","id":"call_00_ET_9YvB17FetVkoEOpSlF0A2936","name":"question"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":41,"version":1}}
+
+data: {"id":"evt_2279ecb5b001a2MfIS1Sb6BiF4","created":1795961047899,"type":"session.tool.input.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279ec630001hAuJU251voVQQp","id":"call_00_ET_9YvB17FetVkoEOpSlF0A2936","text":"{\"questions\": [{\"question\": \"Which checkpoint mode do you want?\", \"header\": \"Checkpoint mode\", \"options\": [{\"label\": \"TRUNCATE\", \"description\": \"Use the TRUNCATE checkpoint mode.\"}, {\"label\": \"PASSIVE\", \"description\": \"Use the PASSIVE checkpoint mode.\"}]}]}"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":42,"version":1}}
+
+data: {"id":"evt_2279ecb5c001HpZ1g8TQ3iFvAO","created":1795961047900,"type":"session.tool.called","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279ec630001hAuJU251voVQQp","id":"call_00_ET_9YvB17FetVkoEOpSlF0A2936","input":{"questions":[{"question":"Which checkpoint mode do you want?","header":"Checkpoint mode","options":[{"label":"TRUNCATE","description":"Use the TRUNCATE checkpoint mode."},{"label":"PASSIVE","description":"Use the PASSIVE checkpoint mode."}]}]},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":43,"version":1}}
+
+data: {"id":"evt_2279ecb5c0023xAeDfYMYOxjqT","created":1795961047900,"type":"session.step.streamed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279ec630001hAuJU251voVQQp"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":44,"version":1}}
+
+data: {"id":"evt_2279ecb5e0013Z41PxbCqN62yv","created":1795961047902,"type":"form.created","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"form":{"id":"frm_2279ecb5d001xiD3UTUfjWjJsI","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","title":"Questions","metadata":{"kind":"question","tool":{"messageID":"msg_2279ec630001hAuJU251voVQQp","id":"call_00_ET_9YvB17FetVkoEOpSlF0A2936"}},"fields":[{"key":"q0","title":"Checkpoint mode","description":"Which checkpoint mode do you want?","type":"string","options":[{"value":"TRUNCATE","label":"TRUNCATE","description":"Use the TRUNCATE checkpoint mode."},{"value":"PASSIVE","label":"PASSIVE","description":"Use the PASSIVE checkpoint mode."}],"custom":true}]}}}
+
+data: {"id":"evt_2279eccc5001Dtc8mC6QO90eZT","created":1795961048261,"type":"form.replied","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"id":"frm_2279ecb5d001xiD3UTUfjWjJsI","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","answer":{"q0":"PASSIVE"}}}
+
+data: {"id":"evt_2279eccc6001juNyV2A7v3bQST","created":1795961048262,"type":"session.tool.success","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279ec630001hAuJU251voVQQp","id":"call_00_ET_9YvB17FetVkoEOpSlF0A2936","content":[{"type":"text","text":"User has answered your questions: \"Which checkpoint mode do you want?\"=\"PASSIVE\". You can now continue with the user's answers in mind."}],"metadata":{"answers":[["PASSIVE"]],"truncated":false},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":45,"version":2}}
+
+data: {"id":"evt_2279eccc6002He0jdXHt7V65CW","created":1795961048262,"type":"session.step.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279ec630001hAuJU251voVQQp","finish":"tool-calls","rawFinish":"tool_calls","tokens":{"input":250,"output":102,"reasoning":0,"cache":{"read":16128,"write":0}},"cost":0.000147084},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":46,"version":1}}
+
+data: {"id":"evt_2279eccc70011c30BerbJO3L9T","created":1795961048263,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","cost":0.001566192,"tokens":{"input":7304,"output":313,"reasoning":191,"cache":{"read":56064,"write":0}}}}
+
+data: {"id":"evt_2279ecffd001nH6Q7Dw11WnJ3t","created":1795961049085,"type":"session.step.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","agent":"build","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},"assistantMessageID":"msg_2279eccca001h3r7x5T5KqXXQY","started":1795961048267},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":47,"version":1}}
+
+data: {"id":"evt_2279ed000001fRv4aIYRnTI31M","created":1795961049088,"type":"session.step.first-token","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eccca001h3r7x5T5KqXXQY"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":48,"version":1}}
+
+data: {"id":"evt_2279ed001001Y4dkAdA1tYKr0A","created":1795961049089,"type":"session.text.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eccca001h3r7x5T5KqXXQY","ordinal":0},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":49,"version":1}}
+
+data: {"id":"evt_2279ed01c0016vKWfZcnuz61Jo","created":1795961049116,"type":"session.text.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eccca001h3r7x5T5KqXXQY","ordinal":0,"delta":"You chose PASSIVE."}}
+
+data: {"id":"evt_2279ed01c002agOwbkL6Xg6bMs","created":1795961049116,"type":"session.text.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eccca001h3r7x5T5KqXXQY","ordinal":0,"text":"You chose PASSIVE."},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":50,"version":1}}
+
+data: {"id":"evt_2279ed01d001v6cQFUKOfGoqTe","created":1795961049117,"type":"session.step.streamed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eccca001h3r7x5T5KqXXQY"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":51,"version":1}}
+
+data: {"id":"evt_2279ed01e001BvzjlyM4EOKb4Q","created":1795961049118,"type":"session.step.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","assistantMessageID":"msg_2279eccca001h3r7x5T5KqXXQY","finish":"stop","rawFinish":"stop","tokens":{"input":138,"output":6,"reasoning":0,"cache":{"read":16384,"write":0}},"cost":0.000073452},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":52,"version":1}}
+
+data: {"id":"evt_2279ed020001R7Fpk6467K3NUY","created":1795961049120,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","cost":0.001639644,"tokens":{"input":7442,"output":319,"reasoning":191,"cache":{"read":72448,"write":0}}}}
+
+data: {"id":"evt_2279ed0230016xqOyOkVgM4s4O","created":1795961049123,"type":"session.execution.succeeded","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e","seq":53,"version":1}}
+

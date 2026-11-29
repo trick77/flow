@@ -192,6 +192,75 @@ func TestSetModel(t *testing.T) {
 	wantBody(t, got.Body, `{"model":{"id":"deepseek-flash","providerID":"deepseek","variant":"high"}}`)
 }
 
+func TestReplyPermission(t *testing.T) {
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if err := c.ReplyPermission(t.Context(), "ses_1", "per_9", "reject", "not now"); err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodPost || got.URI != "/api/session/ses_1/permission/per_9/reply" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	if got.User != "opencode" || got.Password != "s3cret" {
+		t.Errorf("auth %q/%q", got.User, got.Password)
+	}
+	wantBody(t, got.Body, `{"decision":"reject","message":"not now"}`)
+	if err := c.ReplyPermission(t.Context(), "ses_1", "per_9", "once", ""); err != nil {
+		t.Fatal(err)
+	}
+	// An empty message is left out: the server reads a message as the agent's note.
+	wantBody(t, got.Body, `{"decision":"once"}`)
+}
+
+func TestReplyForm(t *testing.T) {
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if err := c.ReplyForm(t.Context(), "ses_1", "frm_9", map[string]any{"q0": "PASSIVE", "q1": []string{"a", "b"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodPost || got.URI != "/api/session/ses_1/form/frm_9/reply" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	if got.User != "opencode" || got.Password != "s3cret" {
+		t.Errorf("auth %q/%q", got.User, got.Password)
+	}
+	wantBody(t, got.Body, `{"answer":{"q0":"PASSIVE","q1":["a","b"]}}`)
+}
+
+func TestWithdrawForm(t *testing.T) {
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if err := c.WithdrawForm(t.Context(), "ses_1", "frm_9"); err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodDelete || got.URI != "/api/session/ses_1/form/frm_9" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	if got.User != "opencode" || got.Password != "s3cret" {
+		t.Errorf("auth %q/%q", got.User, got.Password)
+	}
+	if len(got.Body) != 0 {
+		t.Errorf("body = %s", got.Body)
+	}
+	// A form the server no longer has is already gone.
+	c = testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"_tag":"NotFound"}`)
+	})
+	if err := c.WithdrawForm(t.Context(), "ses_1", "frm_9"); err != nil {
+		t.Errorf("a form already gone: %v", err)
+	}
+}
+
 func TestPrompt(t *testing.T) {
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {

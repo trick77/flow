@@ -239,6 +239,38 @@ func (c *Client) SetModel(ctx context.Context, sessionID string, m Model) error 
 	return c.call(ctx, http.MethodPost, "/api/session/"+url.PathEscape(sessionID)+"/model", body, nil)
 }
 
+// ReplyPermission answers a permission prompt: decision is OpenCode's own "once", "always" or "reject", and a
+// message goes to the agent with a rejection.
+func (c *Client) ReplyPermission(ctx context.Context, sessionID, requestID, decision, message string) error {
+	body := struct {
+		Decision string `json:"decision"`
+		Message  string `json:"message,omitempty"`
+	}{Decision: decision, Message: message}
+	return c.call(ctx, http.MethodPost,
+		"/api/session/"+url.PathEscape(sessionID)+"/permission/"+url.PathEscape(requestID)+"/reply", body, nil)
+}
+
+// ReplyForm answers a question form: the answer maps each field's key to the chosen value, its option ids or free
+// text.
+func (c *Client) ReplyForm(ctx context.Context, sessionID, formID string, answer map[string]any) error {
+	body := struct {
+		Answer map[string]any `json:"answer"`
+	}{Answer: answer}
+	return c.call(ctx, http.MethodPost,
+		"/api/session/"+url.PathEscape(sessionID)+"/form/"+url.PathEscape(formID)+"/reply", body, nil)
+}
+
+// WithdrawForm takes a form away unanswered, so the agent stops waiting for one nobody can answer. A form the
+// server no longer has is already gone, so a 404 is no error.
+func (c *Client) WithdrawForm(ctx context.Context, sessionID, formID string) error {
+	err := c.call(ctx, http.MethodDelete, "/api/session/"+url.PathEscape(sessionID)+"/form/"+url.PathEscape(formID),
+		nil, nil)
+	if IsNotFound(err) {
+		return nil
+	}
+	return err
+}
+
 // Prompt enqueues a user message and returns its inbox id, which the session's inbox events carry.
 func (c *Client) Prompt(ctx context.Context, sessionID, messageID, text string) (string, error) {
 	body := struct {
