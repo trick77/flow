@@ -532,14 +532,13 @@ func (s *Supervisor) readSpec(id string) (host.Spec, error) {
 		return sp, err
 	}
 	if err := json.Unmarshal(b, &sp); err != nil {
-		return host.Spec{}, fmt.Errorf("%w: %w", errBadSpec, err)
+		return host.Spec{}, badSpec(id, "not JSON")
 	}
 	// The file lies in a directory the agent user owns: flowd (root) removes its Dir and claim by these fields, so
 	// they must be what flowd wrote.
 	if sp.Session.ID != id || !layout.ValidName(sp.Session.Name) || sp.Dir != layout.SessionDir(sp.Session.Name) ||
 		!validCwd(sp) {
-		return host.Spec{}, invalid("%w: spec of session %s: id %q, name %q, dir %q or cwd %q not flowd's", errBadSpec,
-			id, sp.Session.ID, sp.Session.Name, sp.Dir, sp.Cwd)
+		return host.Spec{}, badSpec(id, "not this session's spec")
 	}
 	return sp, nil
 }
@@ -547,6 +546,12 @@ func (s *Supervisor) readSpec(id string) (host.Spec, error) {
 // errBadSpec marks a spec file that was read but is not one flowd wrote, the case EnsureSession sets aside. Any
 // other read error (EIO, EMFILE, EACCES) may pass: the start fails and is retried, the kept spec untouched.
 var errBadSpec = errors.New("not a valid spec")
+
+// badSpec is errBadSpec for session id with a fixed class, never text from the file (a JSON error quotes a byte, a
+// field its value): the agent can write the file, and the error is logged and returned to Flow.
+func badSpec(id, class string) error {
+	return &codeError{code: flowdproto.CodeInvalid, err: fmt.Errorf("spec of session %s: %w: %s", id, errBadSpec, class)}
+}
 
 // validCwd: the agent works in its session directory or in one repository's worktree there (a terminal starts in
 // it, so the field must not point anywhere else).
@@ -587,8 +592,8 @@ func (s *Supervisor) agentCwd(spec host.Spec, logged bool) string {
 // stop-with-remove all refuse it too, and only a start rewrites it. The start then rebuilds what it can, as for a
 // lost spec: the worktrees from Flow's list (an existing one is adopted), the working directory from the log's
 // session.started; the preferences are the defaults (a log exists) or Flow's current ones (none), since the kept
-// ones were only in the file. Renamed, never read or copied as root; the warning names the session and the error,
-// never the content.
+// ones were only in the file. Renamed, never copied as root; the warning names the session and the error, badSpec's
+// fixed class, never the content.
 func (s *Supervisor) setSpecAside(id string, readErr error) error {
 	from := s.p(layout.SessionSpecFile(id))
 	to := fmt.Sprintf("%s.unreadable-%s", from, time.Now().UTC().Format("20060102T150405.000000000Z"))
