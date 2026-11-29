@@ -192,20 +192,8 @@ func TestOpenCodeUnit(t *testing.T) {
 	s.ocBusy = func(context.Context) bool { return busy.Load() }
 	ctx := context.Background()
 
-	starts := func() (n int) {
-		units.mu.Lock()
-		defer units.mu.Unlock()
-		for _, u := range units.started {
-			if u == layout.OpenCodeUnit {
-				n++
-			}
-		}
-		return n
-	}
-	active := func() bool {
-		st, err := units.State(ctx, layout.OpenCodeUnit)
-		return err == nil && st == flowdproto.UnitActive
-	}
+	starts := func() int { return openCodeStarts(units) }
+	active := func() bool { return openCodeActive(units) }
 	providers, password := s.p(layout.ProviderEnv), s.p(layout.OpenCodeEnv)
 
 	// Without keys OpenCode has no model to run: no unit, no key file.
@@ -353,5 +341,84 @@ func TestOpenCodeBusy(t *testing.T) {
 	}
 	if s.openCodeBusy(ctx) {
 		t.Error("busy after the hosts stopped")
+	}
+}
+
+// openCodeStarts counts how often the sandbox's opencode serve unit was started in this process.
+func openCodeStarts(units *procUnits) (n int) {
+	units.mu.Lock()
+	defer units.mu.Unlock()
+	for _, u := range units.started {
+		if u == layout.OpenCodeUnit {
+			n++
+		}
+	}
+	return n
+}
+
+// openCodeActive reports whether the sandbox's opencode serve unit runs.
+func openCodeActive(units *procUnits) bool {
+	st, err := units.State(context.Background(), layout.OpenCodeUnit)
+	return err == nil && st == flowdproto.UnitActive
+}
+
+// A restart of opencode serve held back by a running turn is owed in a file, not in flowd's memory: the flowd that
+// takes over after a restart of its own finds the marker and carries the restart out once the turn ended.
+func TestOpenCodeRestartOwedSurvivesFlowd(t *testing.T) {
+	root, err := os.MkdirTemp("", "oc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	units := newUnits()
+	t.Cleanup(units.stopAll)
+	ctx := context.Background()
+	discard := slog.New(slog.DiscardHandler)
+	keys := func(value string) map[string]string { return map[string]string{"OPENROUTER_API_KEY": value} }
+
+	// A holds the restart back for the whole test and never carries it out itself: were it to run, it would put the
+	// marker back the moment B cleared it. Its retry goroutine is parked and ends with the test binary.
+	a := New(Options{Root: root, Units: units, Run: ExecRunner{}, Exe: "flowd", Log: discard})
+	a.ocRetry = time.Hour
+	a.ocBusy = func(context.Context) bool { return true }
+	_ = a.PutEnv(ctx, flowdproto.Env{Revision: 1, ProviderKeys: keys("sk-or-one")})
+	_ = a.PutEnv(ctx, flowdproto.Env{Revision: 2, ProviderKeys: keys("sk-or-two")})
+	marker := root + layout.OpenCodeRestart
+	if n := openCodeStarts(units); n != 1 || !openCodeActive(units) {
+		t.Fatalf("held back: %d starts, active %v", n, openCodeActive(units))
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("no marker for the owed restart: %v", err)
+	}
+
+	// flowd restarted: the unit still runs, and the push brings the same keys the held-back restart was owed for.
+	var busy atomic.Bool
+	b := New(Options{Root: root, Units: units, Run: ExecRunner{}, Exe: "flowd", Log: discard})
+	b.ocRetry = 10 * time.Millisecond
+	b.ocBusy = func(context.Context) bool { return busy.Load() }
+	busy.Store(true)
+	_ = b.PutEnv(ctx, flowdproto.Env{Revision: 1, ProviderKeys: keys("sk-or-two")})
+	if n := openCodeStarts(units); n != 1 {
+		t.Errorf("while the turn runs: %d starts", n)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Errorf("marker gone during the turn: %v", err)
+	}
+
+	busy.Store(false)
+	deadline := time.Now().Add(2 * time.Second)
+	for openCodeStarts(units) != 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := openCodeStarts(units); n != 2 || !openCodeActive(units) {
+		t.Fatalf("after the turn: %d starts, active %v", n, openCodeActive(units))
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Errorf("marker left after the restart: %v", err)
+	}
+	// The parked flowd reaches no unit of its own.
+	time.Sleep(50 * time.Millisecond)
+	if n := openCodeStarts(units); n != 2 {
+		t.Errorf("a start by the parked flowd: %d starts", n)
 	}
 }

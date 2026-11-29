@@ -116,9 +116,32 @@ func (s *Supervisor) openCodePassword() (string, error) {
 	return pw, nil
 }
 
+// restartOwed reports whether the marker of an owed restart of opencode serve is there. Callers hold ocMu.
+func (s *Supervisor) restartOwed() bool {
+	_, err := os.Lstat(s.p(layout.OpenCodeRestart))
+	return err == nil
+}
+
+// setRestartOwed writes or removes that marker, empty either way: the file's existence is the record, not a flag in
+// memory, so a restarted flowd owes the unit the same restart. Callers hold ocMu.
+func (s *Supervisor) setRestartOwed(owed bool) error {
+	if !owed {
+		if err := os.Remove(s.p(layout.OpenCodeRestart)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	dir, err := s.rootDir(layout.Credentials, 0o711)
+	if err != nil {
+		return err
+	}
+	return writeRootFile(filepath.Join(dir, filepath.Base(layout.OpenCodeRestart)), "", 0o600)
+}
+
 // syncOpenCode brings the sandbox's opencode serve in line with the provider keys flowd holds: started while there is
 // one, stopped without, and restarted on changed keys only when no OpenCode session runs a turn, which a restart would
-// cut short. It is called on a newer push and by the retry of a held-back restart, and serializes itself.
+// cut short. A restart held back by a turn is owed through the marker layout.OpenCodeRestart, so it survives a flowd
+// restart. It is called on a newer push and by the retry of an owed restart, and serializes itself.
 func (s *Supervisor) syncOpenCode(ctx context.Context) error {
 	s.ocMu.Lock()
 	defer s.ocMu.Unlock()
@@ -129,13 +152,16 @@ func (s *Supervisor) syncOpenCode(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	owed := s.restartOwed()
 	state, err := s.o.Units.State(ctx, layout.OpenCodeUnit)
 	if err != nil {
 		return err
 	}
 	if !has {
 		// Without keys OpenCode has no model to run, and a session would fail at its start.
-		s.ocPending = false
+		if err := s.setRestartOwed(false); err != nil {
+			return err
+		}
 		if state == flowdproto.UnitMissing {
 			return nil
 		}
@@ -147,19 +173,23 @@ func (s *Supervisor) syncOpenCode(ctx context.Context) error {
 		return err
 	}
 	running := state == flowdproto.UnitActive || state == flowdproto.UnitActivating
-	if running && !changed && !s.ocPending {
+	if running && !changed && !owed {
 		return nil
 	}
-	// One goroutine retries an owed restart; it is started on the change from none owed to one owed, and a call that
-	// still finds the turn running only logs.
+	// One goroutine retries an owed restart, and this also starts it in a flowd that restarted: it finds the marker
+	// where a running turn left it.
 	if running && s.ocBusy(ctx) {
-		if !s.ocPending {
-			s.ocPending = true
-			go s.retryOpenCode()
+		if err := s.setRestartOwed(true); err != nil {
+			return err
+		}
+		if !s.ocRetrying {
+			s.ocRetrying = true
+			go s.retryOpenCode() //nolint:gosec // G118: the retry outlives the push that found the turn running
 		}
 		s.o.Log.Info("opencode serve restart held back by a running turn")
 		return nil
 	}
+	// A unit that is not running, with the marker there or not, is started here: that is the restart it owes.
 	if state != flowdproto.UnitMissing {
 		if err := s.o.Units.Stop(ctx, layout.OpenCodeUnit); err != nil {
 			return err
@@ -168,13 +198,15 @@ func (s *Supervisor) syncOpenCode(ctx context.Context) error {
 	if err := s.o.Units.Start(ctx, layout.OpenCodeUnit, openCodeArgv(), s.openCodeProps()); err != nil {
 		return err
 	}
-	s.ocPending = false
+	if err := s.setRestartOwed(false); err != nil {
+		return err
+	}
 	s.o.Log.Info("opencode serve started", "restart", running)
 	return nil
 }
 
 // retryOpenCode tries an owed restart again until it went through: while a turn runs, syncOpenCode leaves the restart
-// pending. It ends with the flag cleared, and only one of them runs at a time.
+// owed to the marker. It ends once that marker is gone, and only one of them runs at a time.
 func (s *Supervisor) retryOpenCode() {
 	for {
 		time.Sleep(s.ocRetry)
@@ -182,9 +214,12 @@ func (s *Supervisor) retryOpenCode() {
 			s.o.Log.Warn("bringing opencode serve in line", "err", err)
 		}
 		s.ocMu.Lock()
-		pending := s.ocPending
+		owed := s.restartOwed()
+		if !owed {
+			s.ocRetrying = false
+		}
 		s.ocMu.Unlock()
-		if !pending {
+		if !owed {
 			return
 		}
 	}

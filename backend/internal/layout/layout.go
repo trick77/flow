@@ -99,6 +99,10 @@ const (
 	// Basic auth takes with the user opencode. flowd makes it once per boot (tmpfs, so gone at reboot) and keeps it
 	// across its own restarts, so a running opencode serve and a restarted flowd agree on the password.
 	OpenCodeEnv = Credentials + "/opencode.env"
+	// OpenCodeRestart is the marker of a restart opencode serve is owed: its keys changed while a turn ran, which a
+	// restart would cut short. Empty, its existence is the record, on tmpfs like the unit itself, so a restarted flowd
+	// finds the restart it still owes; flowd removes the marker when the unit starts.
+	OpenCodeRestart = Credentials + "/opencode.restart"
 	// SessionEnvDir (root 0700, so not below Credentials, which is the agent user's) holds one EnvironmentFile per
 	// session host unit (SessionEnvFile), root 0600, rewritten on every host start: the one Claude credential of the
 	// session's mode, the git identity, the MCP token. systemd reads it as root.
