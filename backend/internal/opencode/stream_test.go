@@ -150,15 +150,22 @@ func TestStream_frameOverMaxFrame(t *testing.T) {
 	}
 }
 
-func TestStream_notAJSONObject(t *testing.T) {
-	s := openStream(t, "data: [1,2,3]\n\n")
+// A frame whose envelope does not decode is reported and skipped: the stream keeps its next frames, and the error
+// never quotes the frame.
+func TestStream_badFrameKeepsStream(t *testing.T) {
+	const marker = "MARKER-frame-bytes"
+	s := openStream(t, "data: {\"type\":\"a\",\"created\":\"x\",\"marker\":\""+marker+"\"}\n\n"+
+		"data: {\"id\":\"evt_2\",\"type\":\"b\"}\n\n")
 	_, err := s.Next()
-	if err == nil || errors.Is(err, io.EOF) || !strings.Contains(err.Error(), "[1,2,3]") {
-		t.Fatalf("non-object frame: %v", err)
+	if err == nil || !errors.Is(err, ErrBadFrame) || errors.Is(err, io.EOF) {
+		t.Fatalf("bad frame: %v", err)
 	}
-	s = openStream(t, "data: {\"type\":\n\n")
-	if _, err := s.Next(); err == nil || errors.Is(err, io.EOF) {
-		t.Fatalf("garbage frame: %v", err)
+	if strings.Contains(err.Error(), marker) || strings.Contains(err.Error(), "created") {
+		t.Errorf("the error carries frame bytes: %v", err)
+	}
+	env, err := s.Next()
+	if err != nil || env.Type != "b" {
+		t.Fatalf("frame after the bad one: %+v %v", env, err)
 	}
 }
 

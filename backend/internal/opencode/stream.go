@@ -16,6 +16,10 @@ import (
 // without bound. A var for tests.
 var MaxFrame = 8 << 20
 
+// ErrBadFrame is a frame whose envelope does not decode. Next returns it and the stream stays usable: one bad frame
+// from the server must not end the session's stream. It carries the frame's length, never any of its bytes.
+var ErrBadFrame = errors.New("opencode: event frame is not a JSON object")
+
 // Envelope is one /api/event frame, its fields lifted out of the JSON so a caller can route on them without
 // decoding the frame twice. Data and Raw are the frame's own bytes.
 type Envelope struct {
@@ -71,7 +75,8 @@ func (c *Client) Events(ctx context.Context) (*Stream, error) {
 }
 
 // Next returns the next frame with data, skipping the heartbeats and the frames that carry none. It ends with
-// io.EOF once the server closed the stream.
+// io.EOF once the server closed the stream. A frame whose envelope does not decode returns ErrBadFrame; the stream
+// stays usable for the frames after it.
 func (s *Stream) Next() (Envelope, error) {
 	for {
 		env, ok, err := s.frame()
@@ -148,11 +153,7 @@ func (s *Stream) envelope(data []byte) (Envelope, bool, error) {
 		} `json:"durable"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
-		head := data
-		if len(head) > 100 {
-			head = head[:100]
-		}
-		return Envelope{}, false, fmt.Errorf("opencode: event frame is not a JSON object: %q", head)
+		return Envelope{}, false, fmt.Errorf("%w: %d bytes", ErrBadFrame, len(data))
 	}
 	env := Envelope{
 		ID:      wire.ID,
