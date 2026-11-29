@@ -76,7 +76,9 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	logHelper(slog.Default(), cfg.Helper)
+	if cfg.Helper.Model == "" {
+		logHelperOff(slog.Default())
+	}
 	// Streams (SSE) end with this context when the server shuts down, instead of holding the drain.
 	base, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -118,6 +120,9 @@ func serve() error {
 		}()
 	} else {
 		slog.Warn("BACKEND_INCUS_URL unset: projects, sandboxes, sessions and timeline answer not_implemented")
+		if cfg.Helper.Model != "" {
+			slog.Info("helper model not used: BACKEND_INCUS_URL unset, no sessions to title", "model", cfg.Helper.Model)
+		}
 	}
 	srv := httpx.NewServer(cfg.Addr, handler(cfg, opts))
 	srv.BaseContext = func(net.Listener) context.Context { return base }
@@ -128,14 +133,29 @@ func serve() error {
 	return httpx.Serve(context.Background(), srv, shutdownTimeout)
 }
 
-// logHelper says at start whether the helper model is on, and which model on which provider and the key's variable
-// (none for a provider that takes no key: it is not read); never the key. Logged without Incus too, where titles are
-// not made: the configuration is read and checked there all the same.
-func logHelper(log *slog.Logger, h config.Helper) {
-	if h.Model == "" {
-		log.Info("helper model off: BACKEND_HELPER_MODEL unset, session titles are the first message's first line")
-		return
+// logHelperOff says at start that no helper model is configured; logged with or without Incus.
+func logHelperOff(log *slog.Logger) {
+	log.Info("helper model off: BACKEND_HELPER_MODEL unset, session titles are the first message's first line")
+}
+
+// attachHelper builds the helper service for h and hands it the session titles; without a model it does nothing.
+// The "on" line comes once the helper is attached, so it never shows for one that failed to build or is not used.
+func attachHelper(svc *sessions.Service, h config.Helper, meter helper.Meter, log *slog.Logger) error {
+	titles, err := helper.New(h.APIKey, h.Model, meter, log)
+	if err != nil {
+		return fmt.Errorf("BACKEND_HELPER_MODEL: %w", err)
 	}
+	if titles == nil { // a nil *helper.Service would be a Titler that is not nil
+		return nil
+	}
+	svc.Titles = titles
+	logHelperOn(log, h)
+	return nil
+}
+
+// logHelperOn names the attached helper's model, its provider and the key's variable (none for a provider that takes
+// no key: it is not read); never the key.
+func logHelperOn(log *slog.Logger, h config.Helper) {
 	attrs := []any{"model", h.Model, "provider", h.Provider}
 	if !h.NoAPIKey {
 		attrs = append(attrs, "key_env", config.ProviderKeyEnv(h.Provider))
@@ -195,12 +215,8 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.Limits = flowdproto.Limits{MemoryMaxBytes: cfg.Session.MemoryBytes, CPUQuotaPercent: cfg.Session.CPUPercent,
 		TasksMax: cfg.Session.Tasks}
 	svc.Replay = cfg.SessionReplay
-	titles, err := helper.New(cfg.Helper.APIKey, cfg.Helper.Model, meter, slog.Default())
-	if err != nil {
-		return nil, fmt.Errorf("BACKEND_HELPER_MODEL: %w", err)
-	}
-	if titles != nil { // a nil *helper.Service would be a Titler that is not nil
-		svc.Titles = titles
+	if err := attachHelper(svc, cfg.Helper, meter, slog.Default()); err != nil {
+		return nil, err
 	}
 	svc.Preferences = func(ctx context.Context) (flowdproto.Preferences, error) {
 		p, err := profile.SQL{DB: db}.Get(ctx)

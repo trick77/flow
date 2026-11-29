@@ -202,7 +202,9 @@ same provider uses the same key, and a key set without a model is no fault. A mo
 that is not a chat model (an embeddings model), or one on Anthropic fails the start, naming `BACKEND_HELPER_MODEL`; a
 model without its provider's key fails it naming that variable. The old `BACKEND_HELPER_API_KEY` is refused, not
 read: the start fails naming the variable to set instead. The start-up log says `helper model on` with model,
-provider and the key's variable (never the key), or `helper model off`. What leaves the server: the first 2000 characters of each new session's first message, with
+provider and the key's variable (never the key) once the helper is attached to the sessions, `helper model off`
+without a model, or `helper model not used` without Incus. What leaves the server: the first 2000 characters of each
+new session's first message, with
 Flow's fixed instruction to name it, to that provider, once per session (one attempt, 20 s). No repository content,
 no credential, nothing else of the session. Every call is a row in `metering_helper_calls` (tokens; cost at
 llmwire's list rate where it has one), except one still running when the server shuts down: Flow ends it, waits up
