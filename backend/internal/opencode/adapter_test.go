@@ -131,6 +131,7 @@ type fakeServe struct {
 
 	// Knobs, all set before the rig starts (the server has no request yet). The *For knobs are per call, from zero.
 	createStatus       int
+	createStatusFor    func(n int) int
 	eventStatus        int
 	promptStatusFor    func(n int) int
 	holdPromptFor      func(n int) bool
@@ -239,6 +240,9 @@ func (f *fakeServe) create(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.creates++
 	status := f.createStatus
+	if f.createStatusFor != nil {
+		status = f.createStatusFor(f.creates - 1)
+	}
 	if status == 0 {
 		f.bodies = append(f.bodies, body)
 	}
@@ -1393,7 +1397,8 @@ func TestSettingsSetModelWithoutProvider(t *testing.T) {
 			t.Errorf("%d model calls, want only the first create's", n)
 		}
 	})
-	// The session runs on the server's own model here: an effort is the model's variant and cannot be sent either.
+	// The session runs on the server's own model here, and it started without an effort: the frame that puts the
+	// owner's view back still names the effort in force, which is the model's default.
 	t.Run("an effort without a provider", func(t *testing.T) {
 		f := newFake(t)
 		r := newRig(t, opts{serve: f, defaultModel: true})
@@ -1407,8 +1412,8 @@ func TestSettingsSetModelWithoutProvider(t *testing.T) {
 		if n := findNotice(t, evs, "model_change_failed"); n != nil {
 			t.Errorf("notice %+v, want none for a model that was not to change", n)
 		}
-		if got := settingsBy(t, evs, "s1"); len(got) == 0 || got[len(got)-1].Effort != "" {
-			t.Errorf("session.settings %+v, want the effort still unset", got)
+		if got := settingsBy(t, evs, "s1"); len(got) == 0 || got[len(got)-1].Effort != event.EffortDefault {
+			t.Errorf("session.settings %+v, want the effort in force named as default", got)
 		}
 		if n := len(f.modelCalls()); n != 0 {
 			t.Errorf("%d model calls, want none without a provider", n)
@@ -1487,6 +1492,48 @@ func TestPromptNotFoundRecreates(t *testing.T) {
 	}
 	if n := f.createCount(); n != 2 {
 		t.Errorf("%d creates, want the first and the one after the 404", n)
+	}
+}
+
+// A re-create that fails leaves the session's agent, rules and model unknown: the next turn's ensure applies them
+// again instead of trusting a create that may have half finished.
+func TestPromptNotFoundThenFailedRecreate(t *testing.T) {
+	f := newFake(t)
+	// Call 0 is the first create, call 1 the re-create after the 404, which fails.
+	f.createStatusFor = func(n int) int {
+		if n == 1 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	f.promptStatusFor = func(n int) int {
+		if n == 0 {
+			return http.StatusNotFound
+		}
+		return 0
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "one")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeError ||
+		te.ErrorCode != adapterkit.CodeStart {
+		t.Errorf("first turn.ended %+v", te)
+	}
+	// The next turn creates again, and the settings go with that life: agent, rules and model a second time.
+	r.send("m2", "two")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 2)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("second turn.ended %+v", te)
+	}
+	if got := f.agentCalls(); !slices.Equal(got, []string{"build", "build"}) {
+		t.Errorf("agent calls %v, want one per create", got)
+	}
+	if got := f.ruleLists(); len(got) != 2 || !slices.Equal(got[0], askRules) || !slices.Equal(got[1], askRules) {
+		t.Errorf("rule sets %+v, want the ask rules once per create", got)
+	}
+	if got := f.modelCalls(); len(got) != 2 || got[1].ID != "deepseek-flash" {
+		t.Errorf("model calls %+v, want the session's model once per create", got)
+	}
+	if n := f.createCount(); n != 3 {
+		t.Errorf("%d creates, want the first, the failed re-create and the next turn's", n)
 	}
 }
 
@@ -2422,5 +2469,52 @@ func TestSubagentRequestAnswered(t *testing.T) {
 	waitFor(t, "the child's reply", func() bool { return len(f.permissionPaths()) == 1 })
 	if got, want := f.permissionPaths()[0], "/api/session/"+child+"/permission/per_child/reply"; got != want {
 		t.Errorf("path %q, want %q", got, want)
+	}
+}
+
+// A subagent's prompts wait one behind the other like this session's: the frames that follow its reply carry the
+// subagent's id, so they are what ends the wait and shows the prompt it asked next.
+func TestSubagentSecondRequestShown(t *testing.T) {
+	const child = "ses_child"
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
+		// Both prompts ask at once: one is shown, the other waits behind it.
+		for _, id := range []string{"per_child1", "per_child2"} {
+			f.push(jsonFrame("permission.asked", map[string]any{"id": id, "sessionID": child,
+				"action": "shell", "resources": []string{"ls -la"}, "save": []string{"*"},
+				"source": map[string]any{"type": "tool", "messageID": "msg_c", "id": "call_" + id}}))
+		}
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	evs := r.waitKind(event.KindPermissionRequested, 1)
+	var first event.PermissionRequested
+	turnEvent(t, evs, event.KindPermissionRequested, &first)
+	if first.RequestID != "per_child1" {
+		t.Fatalf("first request %+v, want the child's first prompt", first)
+	}
+	if _, err := r.h.Command(command(t, "r1", event.CmdPermissionReply, event.PermissionReply{
+		RequestID: first.RequestID, Decision: event.ReplyDecisionAllowOnce})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the child's reply", func() bool { return len(f.permissionPaths()) == 1 })
+	// A frame of the child's own follows the reply: the server answered before it, so the prompt the reply left
+	// waiting is shown there.
+	f.push(jsonFrame("session.tool.called", map[string]any{"sessionID": child, "id": "call_child",
+		"input": map[string]any{"command": "ls -la"}}))
+	evs = r.waitKind(event.KindPermissionRequested, 2)
+	var ids []string
+	for _, e := range evs {
+		if e.Kind != event.KindPermissionRequested {
+			continue
+		}
+		var p event.PermissionRequested
+		_ = json.Unmarshal(e.Data, &p)
+		ids = append(ids, p.RequestID)
+	}
+	if !slices.Equal(ids, []string{"per_child1", "per_child2"}) {
+		t.Errorf("requests %v, want the child's two prompts one after the other", ids)
 	}
 }

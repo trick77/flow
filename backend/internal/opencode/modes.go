@@ -17,8 +17,9 @@ func agentFor(mode event.PermissionMode, agent string) string {
 // rulesFor translates a mode into OpenCode's rules. OpenCode's default allows everything, so Flow has to send the
 // ask rules; of two rules that match the later one wins, which is why the auto mode's allows follow its ask. auto has
 // no classifier in OpenCode and is accept_edits plus read-only shell commands (provisional, docs/architecture.md);
-// read-only means no option of the command can write or run another command, and how OpenCode matches a pattern
-// against a chained or redirected command line is not measured (provisional).
+// read-only means no option of the command can write or run another command, which is why rg stays out (its --pre
+// runs a program per file), and why every pattern has a space before its *: "ls*" would allow lsblk too. How
+// OpenCode matches a pattern against a chained or redirected command line is not measured (provisional).
 func rulesFor(mode event.PermissionMode) []Rule {
 	rules := []Rule{}
 	switch mode {
@@ -30,8 +31,8 @@ func rulesFor(mode event.PermissionMode) []Rule {
 		rules = append(rules, ask("shell"))
 	case event.PermissionModeAuto:
 		rules = append(rules, ask("shell"))
-		for _, cmd := range []string{"ls *", "cat *", "head *", "tail *", "wc *", "pwd", "git status*", "grep *",
-			"rg *"} {
+		for _, cmd := range []string{"ls", "ls *", "cat *", "head *", "tail *", "wc *", "pwd", "git status",
+			"git status *", "grep *"} {
 			rules = append(rules, Rule{Action: "shell", Resource: cmd, Effect: "allow"})
 		}
 	case event.PermissionModeFullAccess:

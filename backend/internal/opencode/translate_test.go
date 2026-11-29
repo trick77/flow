@@ -566,6 +566,26 @@ func TestTurn_toolExitCode(t *testing.T) {
 	}
 }
 
+// A result the turn holds no started call for has nothing to attach to in the timeline: no row opens for it, so its
+// result must not close one.
+func TestTurn_resultWithoutStart(t *testing.T) {
+	for _, typ := range []string{"session.tool.success", "session.tool.failed"} {
+		drafts, ended := through(t, &turn{}, envAt(t, typ, 9, `{"id":"c",`+
+			`"content":[{"type":"text","text":"boom"}],"error":{"type":"boom","message":"it broke"}}`))
+		if len(drafts) != 0 || ended {
+			t.Errorf("%s without a start: drafts %v ended %v", typ, drafts, ended)
+		}
+	}
+	// The call the turn holds still finishes.
+	drafts, _ := through(t, &turn{},
+		envAt(t, "session.tool.called", 1, `{"id":"c","input":{"command":"true"}}`),
+		envAt(t, "session.tool.success", 9, `{"id":"c","content":[{"type":"text","text":"ok"}]}`),
+	)
+	if len(drafts) != 2 || drafts[1].Kind != event.KindToolFinished {
+		t.Fatalf("drafts %v, want the call and its finish", drafts)
+	}
+}
+
 // Tool output and input over the cap are shortened the same way: head, the mark and tail, with the flag set.
 func TestTurn_toolCaps(t *testing.T) {
 	long := strings.Repeat("x", adapterkit.Cap+100)

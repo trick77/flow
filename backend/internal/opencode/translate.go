@@ -177,16 +177,19 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		if json.Unmarshal(e.Data, &d) != nil || d.ID == "" {
 			return nil, false
 		}
-		tf := event.ToolFinished{ToolID: d.ID, Status: event.ToolStatusOk}
+		// A result the turn holds no started call for has nothing to attach to in the timeline: its row would finish
+		// something nobody saw start, so it produces no draft, as a progress frame already does.
+		tool, ok := t.tools[d.ID]
+		if !ok || !tool.started {
+			return nil, false
+		}
+		tf := event.ToolFinished{ToolID: d.ID, Status: event.ToolStatusOk, DurationMs: since(e.Created, tool.startedMs)}
 		if d.Metadata.Exit != nil && *d.Metadata.Exit != 0 {
 			// A command that ran and exited non-zero is a success frame with the code in its metadata.
 			tf.Status = event.ToolStatusError
 			tf.Result = &event.ToolResult{ExitCode: int(*d.Metadata.Exit)}
 		}
 		tf.Output, tf.OutputTruncated = adapterkit.CutHeadTail(outputText(d.Content), adapterkit.Cap)
-		if tool, ok := t.tools[d.ID]; ok && tool.started {
-			tf.DurationMs = since(e.Created, tool.startedMs)
-		}
 		t.close(d.ID)
 		return []event.EventDraft{adapterkit.Draft(event.KindToolFinished, tf)}, false
 	case "session.tool.failed":
@@ -197,15 +200,17 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		if json.Unmarshal(e.Data, &d) != nil || d.ID == "" {
 			return nil, false
 		}
+		// Same as a success: a failure of a call this turn does not hold has no start row to close.
+		tool, ok := t.tools[d.ID]
+		if !ok || !tool.started {
+			return nil, false
+		}
 		status := event.ToolStatusError
 		if d.Error.Type == "permission.rejected" {
 			status = event.ToolStatusDenied
 		}
-		tf := event.ToolFinished{ToolID: d.ID, Status: status}
+		tf := event.ToolFinished{ToolID: d.ID, Status: status, DurationMs: since(e.Created, tool.startedMs)}
 		tf.Output, tf.OutputTruncated = adapterkit.CutHeadTail(d.Error.Message, adapterkit.Cap)
-		if tool, ok := t.tools[d.ID]; ok && tool.started {
-			tf.DurationMs = since(e.Created, tool.startedMs)
-		}
 		t.close(d.ID)
 		return []event.EventDraft{adapterkit.Draft(event.KindToolFinished, tf)}, false
 	case "session.created", "session.renamed", "session.inbox.enqueued", "session.inbox.delivered",
