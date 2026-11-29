@@ -26,6 +26,9 @@ var (
 	DeliverTimeout = 2 * time.Minute
 	// InterruptGrace is how long a turn waits for its own end frame after an interrupt answered that nothing runs.
 	InterruptGrace = 10 * time.Second
+	// ResyncTimeout bounds the catch-up a broken stream leaves a turn in: how long its record may take to show up
+	// in the message list before the turn ends as one whose execution ran unseen.
+	ResyncTimeout = 2 * time.Minute
 )
 
 // PasswordVar is the variable holding the password opencode serve answers with, set in the host's environment by
@@ -135,8 +138,8 @@ type run struct {
 	requests *requests
 	// children are the subagent sessions this one created, by their ids; nil until one is seen (childCreated).
 	children map[string]bool
-	// dirty: the previous turn ended here while its execution may still run (a stream break, an unconfirmed
-	// interrupt): the next post stops it first, so its tail cannot arrive as the new turn's frames.
+	// dirty: the previous turn ended here while its execution may still run (a catch-up that gave out, an
+	// unconfirmed interrupt): the next post stops it first, so its tail cannot arrive as the new turn's frames.
 	dirty bool
 	// turn is the open turn, nil while none runs. deliverC and graceC are the two waits it may be in.
 	turn         *turn
@@ -144,6 +147,12 @@ type run struct {
 	deliverTimer *time.Timer
 	graceC       <-chan time.Time
 	graceTimer   *time.Timer
+	// catchingUp: the stream broke with this turn open, and the message list is where its missing frames come from
+	// until they are read. resyncC ends the turn when that takes too long, resyncRetryC reads the list again.
+	catchingUp   bool
+	resyncC      <-chan time.Time
+	resyncTimer  *time.Timer
+	resyncRetryC <-chan time.Time
 }
 
 // Run relays commands and the event stream, and returns only once ctx ends.
@@ -209,11 +218,7 @@ func (r *run) loop() {
 		case <-r.deliverC:
 			r.deliverC = nil
 			if r.turn != nil && !r.turn.live {
-				if err := r.a.cfg.Client.CancelPrompt(r.ctx, r.sid, r.turn.prompt); err != nil {
-					r.a.cfg.Log.Warn("opencode prompt not cancelled", "err", err)
-				}
-				r.a.cfg.Log.Warn("opencode prompt not delivered", "message", r.turn.message)
-				r.endTurnWithTools(event.TurnOutcomeError, adapterkit.CodeStart)
+				r.deliveryTimeout()
 			}
 		case <-r.graceC:
 			r.graceC = nil
@@ -235,6 +240,16 @@ func (r *run) loop() {
 			}
 			r.a.cfg.Log.Warn("opencode interrupt not confirmed", "message", r.turn.message)
 			r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
+		case <-r.resyncC:
+			r.resyncC = nil
+			r.giveUp()
+		case <-r.resyncRetryC:
+			r.resyncRetryC = nil
+			// The stream is what a catch-up starts from, so a read tried while it is still down waits for the
+			// server.connected that starts it.
+			if r.turn != nil && r.catchingUp && r.connected {
+				r.catchUp()
+			}
 		}
 	}
 }
@@ -306,26 +321,122 @@ func (r *run) scheduleRetry() {
 	}
 }
 
-// broke handles a stream that ended. A live turn ends here with what it summed up: the frames since the break are
-// lost (the stream has no replay; reading them back from the message list follows), so its own end never arrives.
-// The turn may have started work that goes on unseen, so the next post stops it first.
+// broke handles a stream that ended. A turn open at the break stays open: the stream has no replay, but the server's
+// message list holds what the stream lost, so the turn catches up from it once the stream is back. Until then nothing
+// says how the execution went, so the catch-up has a bound (ResyncTimeout); when it gives out the turn ends then. A
+// stop the owner asked for stays asked: the turn ends interrupted whatever the catch-up finds.
 func (r *run) broke(err error) {
 	r.closeStream()
 	if r.ctx.Err() != nil {
 		return
 	}
 	r.a.cfg.Log.Warn("opencode event stream ended", "err", err)
-	if r.turn != nil {
-		if r.turn.interrupted {
-			r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
-		} else {
-			// A posted prompt may run whether or not its delivery was seen, so the owner hears it may not have
-			// run either way.
-			r.emit(adapterkit.NotRun(r.turn.message))
-			r.endTurnWithTools(event.TurnOutcomeError, adapterkit.CodeExited)
-		}
+	if r.turn != nil && !r.catchingUp {
+		// The turn keeps its open tools and its sums: its missing frames come from the record from here on. The bound
+		// runs from this break; a later break of the same catch-up does not restart it.
+		r.catchingUp = true
+		r.armGiveUp()
 	}
 	r.scheduleRetry()
+}
+
+// catchUp reads the open turn's record from the message list and emits what the stream lost before the break. The
+// prompt being in the list is what says the turn ran, whether or not its delivery frame was seen; a list that does
+// not hold it yet means the server still has it queued. A failed read is tried again after the reconnect wait, while
+// the catch-up's bound runs.
+func (r *run) catchUp() {
+	if r.turn == nil {
+		return
+	}
+	t := r.turn
+	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.prompt)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
+		r.resyncRetryC = time.After(r.a.cfg.Reconnect)
+		return
+	}
+	if !found {
+		// The prompt is not in the list yet: its delivery frame is what starts the turn still, as on a stream that
+		// never broke. Reading again is the delivery timeout's job from here.
+		r.catchingUp = false
+		if !t.live {
+			r.armDelivery()
+		}
+		return
+	}
+	r.fromRecord(msgs)
+}
+
+// fromRecord takes the open turn's entries from the message list: the prompt is in the list, so the turn ran and is
+// live from here; the entries bring the rows the stream lost, and when the record already shows the execution's end,
+// the turn ends the way a frame's end ends it.
+func (r *run) fromRecord(msgs []Message) {
+	t := r.turn
+	if t == nil {
+		return
+	}
+	r.catchingUp = false
+	live := t.live
+	if !live {
+		t.live = true
+		r.stopDelivery()
+	}
+	drafts, ended := t.resync(msgs)
+	for _, d := range drafts {
+		if !r.emit(d) {
+			return
+		}
+	}
+	if ended {
+		r.endTurnNow()
+		return
+	}
+	if !live && t.interrupted {
+		// The first stop may have found nothing yet; now that the prompt runs, ask again, since the server's answer
+		// and the end frame are what the turn waits for.
+		r.interrupt()
+	}
+}
+
+// deliveryTimeout is a turn whose prompt was never seen delivered. A prompt id the server already knew is answered
+// without a second run, so no delivered frame was ever going to come: the message list is what tells that case from a
+// prompt still waiting. Only a prompt that is not in the list at all is cancelled and the turn failed as not started.
+func (r *run) deliveryTimeout() {
+	t := r.turn
+	if r.catchingUp {
+		// The catch-up's own bound decides how this turn ends.
+		return
+	}
+	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.prompt)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
+	}
+	if err == nil && found {
+		r.fromRecord(msgs)
+		return
+	}
+	if err := r.a.cfg.Client.CancelPrompt(r.ctx, r.sid, t.prompt); err != nil {
+		r.a.cfg.Log.Warn("opencode prompt not cancelled", "err", err)
+	}
+	r.a.cfg.Log.Warn("opencode prompt not delivered", "message", t.message)
+	r.endTurnWithTools(event.TurnOutcomeError, adapterkit.CodeStart)
+}
+
+// giveUp ends a turn whose catch-up went on too long: no record of it, so nothing can tell what its execution did. The
+// next post stops whatever of it may still run.
+func (r *run) giveUp() {
+	if r.turn == nil {
+		return
+	}
+	r.catchingUp = false
+	if r.turn.interrupted {
+		r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
+		return
+	}
+	// A posted prompt may run whether or not its delivery was seen, so the owner hears it may not have run either
+	// way.
+	r.emit(adapterkit.NotRun(r.turn.message))
+	r.endTurnWithTools(event.TurnOutcomeError, adapterkit.CodeExited)
 }
 
 // frame routes one frame: server.connected makes the stream usable; inside a turn, a frame of this session or of a
@@ -336,6 +447,10 @@ func (r *run) frame(env Envelope) {
 	if env.Type == "server.connected" {
 		r.connected = true
 		r.delay = r.a.cfg.Reconnect
+		if r.turn != nil && r.catchingUp {
+			// The stream is back: the turn's record is what its missing frames come from.
+			r.catchUp()
+		}
 		return
 	}
 	if env.Type == "session.created" && r.childCreated(env) {
@@ -391,10 +506,7 @@ func (r *run) frame(env Envelope) {
 		}
 	}
 	if ended {
-		r.stopDelivery()
-		r.stopGrace()
-		r.turn = nil
-		r.requests.clear()
+		r.endTurnNow()
 	}
 }
 
@@ -503,15 +615,43 @@ func (r *run) stopGrace() {
 	r.graceC = nil
 }
 
+func (r *run) armGiveUp() {
+	r.stopGiveUp()
+	r.resyncTimer = time.NewTimer(ResyncTimeout)
+	r.resyncC = r.resyncTimer.C
+}
+
+// stopGiveUp ends the catch-up's two waits: the turn ended, or a read found its record.
+func (r *run) stopGiveUp() {
+	if r.resyncTimer != nil {
+		r.resyncTimer.Stop()
+		r.resyncTimer = nil
+	}
+	r.resyncC, r.resyncRetryC = nil, nil
+}
+
 // endTurn closes the open turn with d and emits it. Its execution may still run, so the next post stops it first.
 func (r *run) endTurn(d event.EventDraft) {
 	r.stopDelivery()
 	r.stopGrace()
+	r.stopGiveUp()
+	r.catchingUp = false
 	r.dirty = true
 	r.turn = nil
 	// The host expires the request the turn showed when its end reaches it; nothing is left for this code to answer.
 	r.requests.clear()
 	r.emit(d)
+}
+
+// endTurnNow closes a turn whose own end arrived — from the stream or from the message list: nothing about it runs
+// unseen any more, so the next post needs no stop first.
+func (r *run) endTurnNow() {
+	r.stopDelivery()
+	r.stopGrace()
+	r.stopGiveUp()
+	r.catchingUp = false
+	r.turn = nil
+	r.requests.clear()
 }
 
 // endTurnWithTools ends the open turn the way an end frame would: the tools it still holds finish as interrupted
@@ -726,9 +866,8 @@ func (r *run) send(c event.Command) {
 		r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
 		return
 	}
-	// A message id the server already knows is answered without a second run, so no delivered frame follows and the
-	// turn ends by the delivery timeout; telling that case apart needs the message list, which comes with the
-	// resync.
+	// A message id the server already knows is answered without a second run, so no delivered frame follows; the
+	// delivery timeout reads the message list and takes the turn on from there.
 	if id == "" {
 		id = posted
 	}
