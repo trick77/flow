@@ -229,7 +229,8 @@ func TestHelperTitle_flushAtShutdown(t *testing.T) {
 	}
 }
 
-// The owner's title and the helper's pass one rule: no control, bidi or zero-width character, not blank.
+// The owner's title and the helper's pass one rule: no control, bidi or invisible formatting character but the
+// joiners, not blank.
 func TestOwnerTitle(t *testing.T) {
 	r := func(c rune) string { return string(c) }
 	for in, want := range map[string]bool{
@@ -245,6 +246,9 @@ func TestOwnerTitle(t *testing.T) {
 		"a" + r(0x2060) + "b":             false,
 		r(0xfeff) + "Title":               false,
 		r(0x200b) + r(0x200d):             false,
+
+		"Fix 👩" + r(0x200d) + "💻 onboarding": true, // emoji sequence
+		"می" + r(0x200c) + "خواهم":           true, // Persian
 	} {
 		if _, ok := ownerTitle(in); ok != want {
 			t.Errorf("ownerTitle(%q) ok %v, want %v", in, ok, want)

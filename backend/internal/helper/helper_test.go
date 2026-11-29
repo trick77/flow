@@ -199,10 +199,13 @@ func TestNormalizeTitle(t *testing.T) {
 		"Rename " + string(rune(0x202e)) + "eman":         "",
 		"a" + string(rune(0x2067)) + "b":                  "",
 		"a" + string(rune(0x200f)) + "b":                  "",
-		"a" + string(rune(0x200c)) + "b":                  "",
+		"a" + string(rune(0x200b)) + "b":                  "",
 		string(rune(0xfeff)) + "Rename":                   "",
 		"a" + string(rune(0x9b)) + "b":                    "",
 		string(rune(0x200b)) + " " + string(rune(0x2060)): "",
+		// The joiners are text: emoji sequences, Persian or Indic script.
+		"Fix 👩" + string(rune(0x200d)) + "💻 onboarding": "Fix 👩" + string(rune(0x200d)) + "💻 onboarding",
+		"می" + string(rune(0x200c)) + "خواهم":           "می" + string(rune(0x200c)) + "خواهم",
 	} {
 		got, ok := NormalizeTitle(in)
 		if got != want || ok != (want != "") {
