@@ -81,6 +81,14 @@ type promptPost struct {
 	id, text string
 }
 
+// createBody is a session create as the fake read it; a nil Permissions means the body carried no list.
+type createBody struct {
+	ID          string           `json:"id"`
+	Agent       string           `json:"agent"`
+	Model       *opencode.Model  `json:"model"`
+	Permissions *[]opencode.Rule `json:"permissions"`
+}
+
 // fakeServe stands in for opencode serve: it answers the session create, records the prompts and keeps event
 // streams open until the test pushes frames or closes them.
 type fakeServe struct {
@@ -90,13 +98,19 @@ type fakeServe struct {
 
 	mu      sync.Mutex
 	creates int
-	created []string
+	bodies  []createBody
 	prompts []promptPost
 	seen    map[string]bool
-	// order is the requests as they arrived ("interrupt", "prompt", "cancel"), for the tests that assert their order.
+	// order is the requests as they arrived ("interrupt", "prompt", "cancel", "permissions", "agent", "model"),
+	// for the tests that assert their order.
 	order []string
 	// cancels are the inbox ids cancelled with DELETE.
 	cancels []string
+	// ruleSets are the rule lists the PATCHes carried, agents and models the values the two POSTs set, all in the
+	// order they arrived.
+	ruleSets [][]opencode.Rule
+	agents   []string
+	models   []opencode.Model
 	// connected counts the server.connected frames written; a prompt before the first is a bug.
 	connected             int
 	promptBeforeConnected bool
@@ -113,10 +127,18 @@ type fakeServe struct {
 	cancelStatus       int
 	interruptStatusFor func(n int) int
 	interruptReplyFor  func(n int) bool
-	onInterrupt        func(n int)
-	onPrompt           func(n int, prompt string)
-	assistantID        func(n int) string
-	gate               chan struct{}
+	// permissionsStatus, agentStatus and modelStatus refuse the rules PATCH and the two setting POSTs; the counts
+	// are the requests seen, refused ones included.
+	permissionsStatusFor func(n int) int
+	agentStatusFor       func(n int) int
+	modelStatusFor       func(n int) int
+	permissionRequests   int
+	agentRequests        int
+	modelRequests        int
+	onInterrupt          func(n int)
+	onPrompt             func(n int, prompt string)
+	assistantID          func(n int) string
+	gate                 chan struct{}
 }
 
 func newFake(t *testing.T) *fakeServe {
@@ -181,6 +203,12 @@ func (f *fakeServe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.prompt(w, r)
 	case strings.HasSuffix(r.URL.Path, "/interrupt"):
 		f.interrupt(w, r)
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/agent"):
+		f.agent(w, r)
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/model"):
+		f.model(w, r)
+	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/session/"):
+		f.permissions(w, r)
 	case r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/inbox/"):
 		f.cancel(w, r)
 	default:
@@ -189,15 +217,13 @@ func (f *fakeServe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *fakeServe) create(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		ID string `json:"id"`
-	}
+	var body createBody
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	f.mu.Lock()
 	f.creates++
 	status := f.createStatus
 	if status == 0 {
-		f.created = append(f.created, body.ID)
+		f.bodies = append(f.bodies, body)
 	}
 	f.mu.Unlock()
 	if status != 0 {
@@ -206,6 +232,81 @@ func (f *fakeServe) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"id": body.ID}})
+}
+
+// permissions answers the rules PATCH, agent and model the two POSTs that switch the session's agent and its model;
+// the knobs refuse each of them.
+func (f *fakeServe) permissions(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Permissions []opencode.Rule `json:"permissions"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	f.mu.Lock()
+	f.order = append(f.order, "permissions")
+	n := f.permissionRequests
+	f.permissionRequests++
+	status := 0
+	if f.permissionsStatusFor != nil {
+		status = f.permissionsStatusFor(n)
+	}
+	if status == 0 {
+		f.ruleSets = append(f.ruleSets, body.Permissions)
+	}
+	f.mu.Unlock()
+	answer(w, status)
+}
+
+func (f *fakeServe) agent(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Agent string `json:"agent"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	f.mu.Lock()
+	f.order = append(f.order, "agent")
+	n := f.agentRequests
+	f.agentRequests++
+	status := 0
+	if f.agentStatusFor != nil {
+		status = f.agentStatusFor(n)
+	}
+	if status == 0 {
+		f.agents = append(f.agents, body.Agent)
+	}
+	f.mu.Unlock()
+	answer(w, status)
+}
+
+func (f *fakeServe) model(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Model opencode.Model `json:"model"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	f.mu.Lock()
+	f.order = append(f.order, "model")
+	n := f.modelRequests
+	f.modelRequests++
+	status := 0
+	if f.modelStatusFor != nil {
+		status = f.modelStatusFor(n)
+	}
+	if status == 0 {
+		f.models = append(f.models, body.Model)
+	}
+	f.mu.Unlock()
+	answer(w, status)
+}
+
+// answer writes a setting call's 204, or the server's error shape for a refused one.
+func answer(w http.ResponseWriter, status int) {
+	if status == 0 {
+		status = http.StatusNoContent
+	}
+	if status/100 != 2 {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, `{"_tag":"InternalError","message":"no"}`)
+		return
+	}
+	w.WriteHeader(status)
 }
 
 func (f *fakeServe) events(w http.ResponseWriter, r *http.Request) {
@@ -488,6 +589,34 @@ func (f *fakeServe) createCount() int {
 	return f.creates
 }
 
+// createdBodies are the session creates' bodies, in order.
+func (f *fakeServe) createdBodies() []createBody {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.bodies)
+}
+
+// ruleLists are the rule lists the PATCHes carried.
+func (f *fakeServe) ruleLists() [][]opencode.Rule {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.ruleSets)
+}
+
+// agentCalls are the agents the POSTs set.
+func (f *fakeServe) agentCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.agents)
+}
+
+// modelCalls are the models the POSTs set.
+func (f *fakeServe) modelCalls() []opencode.Model {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.models)
+}
+
 func (f *fakeServe) interruptCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -515,6 +644,9 @@ func (f *fakeServe) postedBeforeConnected() bool {
 type opts struct {
 	serve     *fakeServe
 	reconnect time.Duration
+	// mode and effort are the settings the host starts with; an empty mode is ask.
+	mode   event.PermissionMode
+	effort event.Effort
 }
 
 type rig struct {
@@ -538,12 +670,17 @@ func newRig(t *testing.T, o opts) *rig {
 	}
 	journal := &syncBuffer{}
 	log := slog.New(slog.NewTextHandler(journal, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	mode := o.mode
+	if mode == "" {
+		mode = event.PermissionModeAsk
+	}
 	a := opencode.New(opencode.Config{
 		Client:  opencode.NewClient(o.serve.URL(), password),
 		Session: sid, Dir: dir, Model: model, Title: "flow probe", Reconnect: o.reconnect, Log: log,
+		Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "probe", Provider: event.ProviderOpencode,
-		Model: model, Mode: event.PermissionModeAsk, ModeCap: event.PermissionModeAuto}, Dir: dir}
+		Model: model, Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort}, Dir: dir}
 	logPath := filepath.Join(dir, "events.jsonl")
 	h, err := host.New(host.Config{Spec: spec, LogPath: logPath, Adapter: a, Version: "test", Log: log})
 	if err != nil {
@@ -660,6 +797,49 @@ func (r *rig) send(id, text string) {
 		Origin: event.MessageOriginUser})); err != nil {
 		r.t.Fatal(err)
 	}
+}
+
+func (r *rig) settings(id string, s event.SettingsSet) {
+	r.t.Helper()
+	if _, err := r.h.Command(command(r.t, id, event.CmdSettingsSet, s)); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// askRules is what the ask mode asks for: shell and edit, the whole resource.
+var askRules = []opencode.Rule{
+	{Action: "shell", Resource: "*", Effect: "ask"},
+	{Action: "edit", Resource: "*", Effect: "ask"},
+}
+
+// findNotice is the first notice with the code, nil without one.
+func findNotice(t *testing.T, evs []event.Event, code string) *event.Notice {
+	t.Helper()
+	for _, n := range notices(t, evs) {
+		if n.Code == code {
+			n := n
+			return &n
+		}
+	}
+	return nil
+}
+
+// settingsBy are the session.settings frames the command with that id logged, in order: the host's own, then what
+// the adapter corrected.
+func settingsBy(t *testing.T, evs []event.Event, cmd string) []event.SessionSettings {
+	t.Helper()
+	var out []event.SessionSettings
+	for _, e := range evs {
+		if e.Kind != event.KindSessionSettings || e.Cmd != cmd {
+			continue
+		}
+		var s event.SessionSettings
+		if err := json.Unmarshal(e.Data, &s); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 func lastTurnEnded(t *testing.T, evs []event.Event) event.TurnEnded {
@@ -781,6 +961,226 @@ func TestSecondTurn(t *testing.T) {
 		texts[0].BlockID != fixtureMessage+":0" || texts[1].BlockID != "msg_second:0" {
 		t.Errorf("blocks %+v", texts)
 	}
+}
+
+// A settings.set before the first turn has no session to apply to: the create carries it.
+func TestSettingsBeforeTheFirstTurn(t *testing.T) {
+	f := newFake(t)
+	r := newRig(t, opts{serve: f})
+	r.settings("s1", event.SettingsSet{Mode: event.PermissionModePlan, Effort: event.EffortMax})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	bodies := f.createdBodies()
+	if len(bodies) != 1 {
+		t.Fatalf("%d creates, want one", len(bodies))
+	}
+	b := bodies[0]
+	if b.Agent != "plan" {
+		t.Errorf("agent %q, want plan", b.Agent)
+	}
+	if b.Permissions == nil || len(*b.Permissions) != 0 {
+		t.Errorf("rules %+v, want none for the plan agent", b.Permissions)
+	}
+	if b.Model == nil || b.Model.Variant != "max" {
+		t.Errorf("model %+v, want deepseek-flash at max", b.Model)
+	}
+}
+
+// The create carries the mode's agent and rules and the model with the effort as its variant.
+func TestCreateCarriesSettings(t *testing.T) {
+	wantModel := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek"}
+	for _, tc := range []struct {
+		name    string
+		mode    event.PermissionMode
+		effort  event.Effort
+		agent   string
+		rules   []opencode.Rule
+		variant string
+	}{
+		{"plan runs the plan agent without rules", event.PermissionModePlan, event.EffortDefault, "plan",
+			[]opencode.Rule{}, ""},
+		{"ask runs build and asks for shell and edit", event.PermissionModeAsk, event.EffortDefault, "build",
+			askRules, ""},
+		{"high effort is the model's high variant", event.PermissionModeAsk, event.EffortHigh, "build",
+			askRules, "high"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, opts{mode: tc.mode, effort: tc.effort})
+			r.send("m1", "hello")
+			r.waitKind(event.KindTurnEnded, 1)
+			bodies := r.f.createdBodies()
+			if len(bodies) != 1 {
+				t.Fatalf("%d creates, want one", len(bodies))
+			}
+			b := bodies[0]
+			if b.Agent != tc.agent {
+				t.Errorf("agent %q, want %q", b.Agent, tc.agent)
+			}
+			if b.Permissions == nil || !slices.Equal(*b.Permissions, tc.rules) {
+				t.Errorf("rules %+v, want %v", b.Permissions, tc.rules)
+			}
+			want := wantModel
+			want.Variant = tc.variant
+			if b.Model == nil || *b.Model != want {
+				t.Errorf("model %+v, want %+v", b.Model, want)
+			}
+		})
+	}
+}
+
+// A session found again holds the settings of its last life, so the first create also sets agent, rules and model;
+// the second turn sets nothing.
+func TestFirstEnsureAppliesSettingsOnce(t *testing.T) {
+	f := newFake(t)
+	f.assistantID = func(n int) string {
+		if n == 0 {
+			return fixtureMessage
+		}
+		return "msg_second"
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	if got := f.agentCalls(); !slices.Equal(got, []string{"build"}) {
+		t.Errorf("agent calls %v, want one build", got)
+	}
+	if got := f.ruleLists(); len(got) != 1 || !slices.Equal(got[0], askRules) {
+		t.Errorf("rule sets %+v, want the ask rules once", got)
+	}
+	if got := f.modelCalls(); len(got) != 1 || got[0].ID != "deepseek-flash" {
+		t.Errorf("model calls %+v, want the session's model once", got)
+	}
+	r.send("m2", "two")
+	r.waitKind(event.KindTurnEnded, 2)
+	if n := len(f.agentCalls()); n != 1 {
+		t.Errorf("%d agent calls after the second turn, want one", n)
+	}
+	if n := len(f.ruleLists()); n != 1 {
+		t.Errorf("%d rule sets after the second turn, want one", n)
+	}
+	if n := len(f.modelCalls()); n != 1 {
+		t.Errorf("%d model calls after the second turn, want one", n)
+	}
+}
+
+// A mode change reaches the session: the rules follow the mode and plan switches the agent.
+func TestSettingsSetMode(t *testing.T) {
+	for _, tc := range []struct {
+		mode  event.PermissionMode
+		agent string
+		rules []opencode.Rule
+	}{
+		{event.PermissionModeAcceptEdits, "build",
+			[]opencode.Rule{{Action: "shell", Resource: "*", Effect: "ask"}}},
+		{event.PermissionModePlan, "plan", []opencode.Rule{}},
+	} {
+		t.Run(string(tc.mode), func(t *testing.T) {
+			f := newFake(t)
+			r := newRig(t, opts{serve: f})
+			r.send("m1", "one")
+			r.waitKind(event.KindTurnEnded, 1)
+			r.settings("s1", event.SettingsSet{Mode: tc.mode})
+			waitFor(t, "the mode's rules", func() bool { return len(f.ruleLists()) == 2 })
+			if got := f.ruleLists()[1]; !slices.Equal(got, tc.rules) {
+				t.Errorf("rules %+v, want %v", got, tc.rules)
+			}
+			if got := f.agentCalls(); len(got) != 2 || got[1] != tc.agent {
+				t.Errorf("agent calls %v, want a second one with %q", got, tc.agent)
+			}
+			if n := len(f.modelCalls()); n != 1 {
+				t.Errorf("%d model calls, want only the first create's", n)
+			}
+		})
+	}
+}
+
+// A rules PATCH the server refuses leaves the mode in force: the log says so and the next change still starts from
+// the old mode.
+func TestSettingsSetModeRefused(t *testing.T) {
+	f := newFake(t)
+	// Call 0 is the first create's, call 1 the change's.
+	f.permissionsStatusFor = func(n int) int {
+		if n == 1 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	r.settings("s1", event.SettingsSet{Mode: event.PermissionModeAcceptEdits})
+	evs := r.waitNotice("mode_change_failed")
+	if n := findNotice(t, evs, "mode_change_failed"); n == nil || n.Params["mode"] != "accept_edits" {
+		t.Errorf("notice %+v, want accept_edits refused", n)
+	}
+	if got := settingsBy(t, evs, "s1"); len(got) == 0 || got[len(got)-1].Mode != event.PermissionModeAsk {
+		t.Errorf("session.settings %+v, want the ask mode still in force", got)
+	}
+	r.settings("s2", event.SettingsSet{Mode: event.PermissionModeAcceptEdits})
+	waitFor(t, "the second rules patch", func() bool { return len(f.ruleLists()) == 2 })
+	if got := f.ruleLists()[1]; !slices.Equal(got, []opencode.Rule{
+		{Action: "shell", Resource: "*", Effect: "ask"}}) {
+		t.Errorf("rules %+v, want accept_edits'", got)
+	}
+}
+
+// A model and an effort change are one call, the effort as the model's variant.
+func TestSettingsSetModelEffort(t *testing.T) {
+	t.Run("model and effort together", func(t *testing.T) {
+		f := newFake(t)
+		r := newRig(t, opts{serve: f, effort: event.EffortHigh})
+		r.send("m1", "one")
+		r.waitKind(event.KindTurnEnded, 1)
+		r.settings("s1", event.SettingsSet{Model: "anthropic/claude-sonnet-4-5", Effort: event.EffortMax})
+		waitFor(t, "the model call", func() bool { return len(f.modelCalls()) == 2 })
+		want := opencode.Model{ID: "claude-sonnet-4-5", ProviderID: "anthropic", Variant: "max"}
+		if got := f.modelCalls()[1]; got != want {
+			t.Errorf("model call %+v, want %+v", got, want)
+		}
+	})
+	t.Run("effort alone keeps the model", func(t *testing.T) {
+		f := newFake(t)
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "one")
+		r.waitKind(event.KindTurnEnded, 1)
+		r.settings("s1", event.SettingsSet{Effort: event.EffortMax})
+		waitFor(t, "the model call", func() bool { return len(f.modelCalls()) == 2 })
+		want := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: "max"}
+		if got := f.modelCalls()[1]; got != want {
+			t.Errorf("model call %+v, want %+v", got, want)
+		}
+	})
+	// A refusal is reported per setting that was to change, and the pair in force stays the old one.
+	t.Run("a refusal keeps the old pair", func(t *testing.T) {
+		f := newFake(t)
+		f.modelStatusFor = func(n int) int {
+			if n == 1 {
+				return http.StatusBadGateway
+			}
+			return 0
+		}
+		r := newRig(t, opts{serve: f, effort: event.EffortHigh})
+		r.send("m1", "one")
+		r.waitKind(event.KindTurnEnded, 1)
+		r.settings("s1", event.SettingsSet{Model: "anthropic/claude-x", Effort: event.EffortMax})
+		evs := r.waitNotice("effort_change_failed")
+		if n := findNotice(t, evs, "model_change_failed"); n == nil || n.Params["model"] != "anthropic/claude-x" {
+			t.Errorf("notice %+v, want the model refused", n)
+		}
+		if n := findNotice(t, evs, "effort_change_failed"); n == nil || n.Params["effort"] != "max" {
+			t.Errorf("notice %+v, want the effort refused", n)
+		}
+		got := settingsBy(t, evs, "s1")
+		if len(got) != 3 || got[1].Model != model || got[2].Effort != event.EffortHigh {
+			t.Errorf("session.settings %+v, want the old model and effort in force", got)
+		}
+		r.settings("s2", event.SettingsSet{Effort: event.EffortMax})
+		waitFor(t, "the second model call", func() bool { return len(f.modelCalls()) == 2 })
+		want := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: "max"}
+		if got := f.modelCalls()[1]; got != want {
+			t.Errorf("model call %+v, want %+v from the still-high effort", got, want)
+		}
+	})
 }
 
 // The prompt waits for server.connected: a stream that has its headers but not its first frame never sees it

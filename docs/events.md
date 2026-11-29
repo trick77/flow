@@ -201,8 +201,8 @@ no sentence depends on them. Codes in use:
 | `api_retry` | warning | sidecar | the CLI retries a failed API call (`attempt`, `maxRetries`, `retryDelayMs`, `errorStatus`, `error`) |
 | `auth_required` | error | sidecar | Claude Code is not signed in or its credential was refused (`error`) |
 | `provider_error` | error | sidecar, host (OpenCode adapter) | any other assistant message error (Claude: `error`); a failed step or execution (OpenCode: `type`, `message`) |
-| `mode_change_failed`, `model_change_failed` | error | sidecar | `setPermissionMode` / `setModel` failed; a `session.settings` with the mode or model in force follows (`mode` / `model`) |
-| `effort_change_failed` | error | sidecar | `applyFlagSettings` refused the effort; a `session.settings` with the effort in force follows, `default` included (`effort`) |
+| `mode_change_failed`, `model_change_failed` | error | sidecar, host (OpenCode adapter) | `setPermissionMode` / `setModel` failed; a `session.settings` with the mode or model in force follows (`mode` / `model`) |
+| `effort_change_failed` | error | sidecar, host (OpenCode adapter) | `applyFlagSettings` refused the effort; a `session.settings` with the effort in force follows, `default` included (`effort`) |
 | `draft_too_large` | warning | sidecar, host (OpenCode adapter) | a draft stayed over the line limit even shortened and was replaced by this notice (`kind`) |
 | `request_too_large` | error | sidecar | a permission, question or plan request too large to show; the agent was answered no (`requestId`, `tool`) |
 | `sidecar_translate_failed` | warning | sidecar | the mapping failed on a message; it follows as `provider.passthrough` (`name`) |

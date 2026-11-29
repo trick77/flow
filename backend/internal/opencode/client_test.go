@@ -103,6 +103,95 @@ func TestEnsureSession_leavesEmptyFieldsOut(t *testing.T) {
 	wantBody(t, got.Body, `{"id":"ses_1"}`)
 }
 
+// A create may bring the session's rules along; an empty list is "no rules" and must go out as [].
+func TestEnsureSession_permissions(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		rules []Rule
+		want  string
+	}{
+		{"none sent", nil, `{"id":"ses_1"}`},
+		{"empty list", []Rule{}, `{"id":"ses_1","permissions":[]}`},
+		{"rules", []Rule{{Action: "shell", Resource: "*", Effect: "ask"}},
+			`{"id":"ses_1","permissions":[{"action":"shell","resource":"*","effect":"ask"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got request
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				got = record(t, r)
+				_, _ = io.WriteString(w, `{"data":{"id":"ses_1"}}`)
+			})
+			if _, err := c.EnsureSession(t.Context(), NewSession{ID: "ses_1", Permissions: tc.rules}); err != nil {
+				t.Fatal(err)
+			}
+			wantBody(t, got.Body, tc.want)
+		})
+	}
+}
+
+// The rules are replaced wholesale through the session PATCH; a nil list still goes out as [].
+func TestSetPermissions(t *testing.T) {
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	rules := []Rule{{Action: "shell", Resource: "*", Effect: "ask"},
+		{Action: "shell", Resource: "git status*", Effect: "allow"}}
+	if err := c.SetPermissions(t.Context(), "ses_1", rules); err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodPatch || got.URI != "/api/session/ses_1" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	if got.User != "opencode" || got.Password != "s3cret" {
+		t.Errorf("auth %q/%q", got.User, got.Password)
+	}
+	wantBody(t, got.Body, `{"permissions":[{"action":"shell","resource":"*","effect":"ask"},`+
+		`{"action":"shell","resource":"git status*","effect":"allow"}]}`)
+	if err := c.SetPermissions(t.Context(), "ses_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, got.Body, `{"permissions":[]}`)
+}
+
+func TestSetAgent(t *testing.T) {
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if err := c.SetAgent(t.Context(), "ses_1", "plan"); err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodPost || got.URI != "/api/session/ses_1/agent" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	if got.User != "opencode" || got.Password != "s3cret" {
+		t.Errorf("auth %q/%q", got.User, got.Password)
+	}
+	wantBody(t, got.Body, `{"agent":"plan"}`)
+}
+
+func TestSetModel(t *testing.T) {
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if err := c.SetModel(t.Context(), "ses_1", Model{ID: "deepseek-flash", ProviderID: "deepseek",
+		Variant: "high"}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodPost || got.URI != "/api/session/ses_1/model" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	if got.User != "opencode" || got.Password != "s3cret" {
+		t.Errorf("auth %q/%q", got.User, got.Password)
+	}
+	wantBody(t, got.Body, `{"model":{"id":"deepseek-flash","providerID":"deepseek","variant":"high"}}`)
+}
+
 func TestPrompt(t *testing.T) {
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {

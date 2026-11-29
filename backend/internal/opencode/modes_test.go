@@ -1,0 +1,102 @@
+package opencode
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/trick77/flow/internal/event"
+)
+
+func TestAgentFor(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		mode  event.PermissionMode
+		agent string
+		want  string
+	}{
+		{"plan runs the plan agent", event.PermissionModePlan, "", "plan"},
+		{"plan ignores the session's agent", event.PermissionModePlan, "build", "plan"},
+		{"ask runs the session's agent", event.PermissionModeAsk, "build", "build"},
+		{"no agent falls back to build", event.PermissionModeAcceptEdits, "", "build"},
+		{"a session agent is kept", event.PermissionModeFullAccess, "oracle", "oracle"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := agentFor(tc.mode, tc.agent); got != tc.want {
+				t.Errorf("agentFor(%s, %q) = %q, want %q", tc.mode, tc.agent, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRulesFor(t *testing.T) {
+	askRules := []Rule{{Action: "shell", Resource: "*", Effect: "ask"}}
+	for _, tc := range []struct {
+		mode event.PermissionMode
+		want []Rule
+	}{
+		{event.PermissionModePlan, []Rule{}},
+		{event.PermissionModeAsk, []Rule{
+			{Action: "shell", Resource: "*", Effect: "ask"},
+			{Action: "edit", Resource: "*", Effect: "ask"},
+		}},
+		{event.PermissionModeAcceptEdits, askRules},
+		{event.PermissionModeAuto, append(slices.Clone(askRules),
+			Rule{Action: "shell", Resource: "ls *", Effect: "allow"},
+			Rule{Action: "shell", Resource: "cat *", Effect: "allow"},
+			Rule{Action: "shell", Resource: "head *", Effect: "allow"},
+			Rule{Action: "shell", Resource: "tail *", Effect: "allow"},
+			Rule{Action: "shell", Resource: "wc *", Effect: "allow"},
+			Rule{Action: "shell", Resource: "pwd", Effect: "allow"},
+			Rule{Action: "shell", Resource: "git status*", Effect: "allow"},
+			Rule{Action: "shell", Resource: "git diff*", Effect: "allow"},
+			Rule{Action: "shell", Resource: "git log*", Effect: "allow"},
+			Rule{Action: "shell", Resource: "git show*", Effect: "allow"},
+			Rule{Action: "shell", Resource: "grep *", Effect: "allow"},
+			Rule{Action: "shell", Resource: "rg *", Effect: "allow"},
+			Rule{Action: "shell", Resource: "find *", Effect: "allow"},
+		)},
+		{event.PermissionModeFullAccess, []Rule{}},
+		{"", []Rule{}},
+	} {
+		t.Run(string(tc.mode), func(t *testing.T) {
+			got := rulesFor(tc.mode)
+			if got == nil {
+				t.Fatal("rules are nil; the create needs a list")
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("rulesFor(%q) = %v, want %v", tc.mode, got, tc.want)
+			}
+		})
+	}
+	// Of two rules that match, OpenCode applies the later one, so the auto mode's allows must come after the ask.
+	auto := rulesFor(event.PermissionModeAuto)
+	if auto[0].Effect != "ask" {
+		t.Errorf("auto's first rule is %v, want the ask", auto[0])
+	}
+	for _, r := range auto[1:] {
+		if r.Effect != "allow" {
+			t.Errorf("auto's rule %v is not an allow after the ask", r)
+		}
+	}
+}
+
+func TestVariantFor(t *testing.T) {
+	for _, tc := range []struct {
+		effort event.Effort
+		want   string
+	}{
+		{event.EffortDefault, ""},
+		{"", ""},
+		{event.EffortLow, "low"},
+		{event.EffortMedium, "low"}, // deepseek-flash has no medium
+		{event.EffortHigh, "high"},
+		{event.EffortXhigh, "high"},
+		{event.EffortMax, "max"},
+	} {
+		t.Run(string(tc.effort), func(t *testing.T) {
+			if got := variantFor(tc.effort); got != tc.want {
+				t.Errorf("variantFor(%q) = %q, want %q", tc.effort, got, tc.want)
+			}
+		})
+	}
+}

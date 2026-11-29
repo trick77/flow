@@ -29,6 +29,14 @@ type Model struct {
 	Variant    string `json:"variant,omitempty"`
 }
 
+// Rule is one permission decision for the session's tools: Action is what the agent does ("shell", "edit", "read"),
+// Resource the pattern it matches, and Effect "allow", "deny" or "ask". Without rules everything is allowed.
+type Rule struct {
+	Action   string `json:"action"`
+	Resource string `json:"resource"`
+	Effect   string `json:"effect"`
+}
+
 // Tokens is a session's token count, as opencode serves it.
 type Tokens struct {
 	Input     int64 `json:"input"`
@@ -54,11 +62,13 @@ type Session struct {
 // NewSession asks for a session under the caller's own id: opencode serve answers a second create with the same id
 // with the session it already has, which is how a restarted flowd finds its session again.
 type NewSession struct {
-	ID        string
-	Title     string
-	Agent     string
-	Model     *Model
-	Directory string
+	ID    string
+	Title string
+	Agent string
+	Model *Model
+	// Permissions replaces the session's rules when non-nil; an empty slice sends none, which allows everything.
+	Permissions []Rule
+	Directory   string
 }
 
 // location is where opencode serve runs things; only the workdir is of use here.
@@ -167,12 +177,17 @@ func (c *Client) call(ctx context.Context, method, path string, body, out any) e
 // EnsureSession creates the session, or returns the one already under that id.
 func (c *Client) EnsureSession(ctx context.Context, s NewSession) (Session, error) {
 	body := struct {
-		ID       string    `json:"id"`
-		Title    string    `json:"title,omitempty"`
-		Agent    string    `json:"agent,omitempty"`
-		Model    *Model    `json:"model,omitempty"`
-		Location *location `json:"location,omitempty"`
+		ID          string    `json:"id"`
+		Title       string    `json:"title,omitempty"`
+		Agent       string    `json:"agent,omitempty"`
+		Model       *Model    `json:"model,omitempty"`
+		Permissions *[]Rule   `json:"permissions,omitempty"`
+		Location    *location `json:"location,omitempty"`
 	}{ID: s.ID, Title: s.Title, Agent: s.Agent, Model: s.Model}
+	if s.Permissions != nil {
+		// Through a pointer: an empty slice is "no rules" and must go out as [], not be left out.
+		body.Permissions = &s.Permissions
+	}
 	if s.Directory != "" {
 		body.Location = &location{Directory: s.Directory}
 	}
@@ -192,6 +207,36 @@ func (c *Client) EnsureSession(ctx context.Context, s NewSession) (Session, erro
 		Tokens:    d.Tokens,
 		Directory: d.Location.Directory,
 	}, nil
+}
+
+// SetPermissions replaces the session's rules. OpenCode has no separate update call for them: the session PATCH
+// carries the whole list, and of two rules that match the later one wins.
+func (c *Client) SetPermissions(ctx context.Context, sessionID string, rules []Rule) error {
+	if rules == nil {
+		// Null is not the same list as []: the server takes an empty list as "no rules", its default of allowing
+		// everything.
+		rules = []Rule{}
+	}
+	body := struct {
+		Permissions []Rule `json:"permissions"`
+	}{Permissions: rules}
+	return c.call(ctx, http.MethodPatch, "/api/session/"+url.PathEscape(sessionID), body, nil)
+}
+
+// SetAgent switches the session to another agent ("plan", "build").
+func (c *Client) SetAgent(ctx context.Context, sessionID, agent string) error {
+	body := struct {
+		Agent string `json:"agent"`
+	}{Agent: agent}
+	return c.call(ctx, http.MethodPost, "/api/session/"+url.PathEscape(sessionID)+"/agent", body, nil)
+}
+
+// SetModel switches the session's model; its variant is the reasoning effort the model runs at.
+func (c *Client) SetModel(ctx context.Context, sessionID string, m Model) error {
+	body := struct {
+		Model Model `json:"model"`
+	}{Model: m}
+	return c.call(ctx, http.MethodPost, "/api/session/"+url.PathEscape(sessionID)+"/model", body, nil)
 }
 
 // Prompt enqueues a user message and returns its inbox id, which the session's inbox events carry.
