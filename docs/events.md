@@ -285,7 +285,7 @@ to the session's `sessionID`; envelope `{id, type, location, data}`.
 | `session.tool.progress` | `tool.progress` |
 | `session.tool.success` (`content`, `metadata`) | `tool.finished` ok, or error with `result.exitCode` when `metadata.exit` is non-zero |
 | `session.tool.failed` (`error.type`) | `tool.finished` denied when `error.type` is `permission.rejected`, else error |
-| tool `subagent` (and `task`) | `tool.started` kind `subagent`, `agentType` from the call's `input.agent`, `background: true`; its `tool.finished` says the launch worked, not how the work ended |
+| tool `subagent`, and `task` | `tool.started` kind `subagent`, `agentType` from the call's `input.agent`; `background: true` only for `subagent`, whose call returns at once, so its `tool.finished` says the launch worked rather than how the work ended — `task` waits for its subagent and keeps a blocking `tool.finished` |
 | `permission.asked` (`id`, `action`, `resources`, `save`, `source.id`) | `permission.requested`; reply `POST /api/session/{id}/permission/{requestID}/reply {decision: once\|always\|reject}` |
 | `form.created` with `metadata.kind = question` | `question.asked`; reply `POST /api/session/{id}/form/{formID}/reply {answer}`, withdraw `DELETE /api/session/{id}/form/{formID}` |
 | `todowrite` tool calls | `todo.updated` — opencode serve 2.4.1 has no such tool and no todo event, so this adapter does not produce it |
@@ -345,20 +345,28 @@ These frames carry nothing for the log and produce no draft: `session.created`, 
 returns at once, with the child's session id, and the subagent works in a session of its own (`session.created` with
 `parentID`). When that child's execution ends, the server queues a synthetic inbox item for the parent
 (`item.type: synthetic`, `payload.metadata.childID`) and runs the parent again, which is the execution that answers the
-owner. The adapter follows the children from the first one the turn starts until every one of them has reported and the
-execution of the parent that took the last report has ended, so the follow-up answer belongs to the turn: the turn's
-outcome is the last execution's, and a stop by the owner ends it interrupted. The children's steps count in `usage`,
-`costUsd` and `models`; their text and tool calls are not translated, as they are the child's own answer to the parent.
-A stop interrupts the session and its working children, and the follow-up the server starts for a cancelled child is
-interrupted at once. A child whose execution ended without a report within 15 s is given up, so a server that died with
-the child cannot hold the turn for good. A held turn is checked against the server's message list and active list every
-30 s while the session itself does not execute, so a promise the server missed or never made cannot keep it open.
-Subagents still running when the adapter ended a turn itself are stopped before the next message is posted.
+owner. A child holds the turn only once its parent's tool result named it as running (`session.tool.success` with
+`metadata.sessionID` naming the child and `metadata.status: running`): a tool that waits for its subagent — the older
+`task` — returns only when the child is done and names nothing of the sort, so its child holds nothing past its own
+end. The turn is held while a subagent at any depth executes, so a child whose own execution ended because it started a
+subagent of its own keeps the turn open until that one's work is over too. The adapter follows the children from the
+first one the turn starts until every one of them has reported and the execution of the parent that took the last
+report has ended, so the follow-up answer belongs to the turn: the turn's outcome is the last execution's, and a stop
+by the owner ends it interrupted. The children's steps count in `usage`, `costUsd` and `models`; their text and tool
+calls are not translated, as they are the child's own answer to the parent. A stop interrupts the session and its
+working children, and the follow-up the server starts for a cancelled child is interrupted at once. A child whose
+execution ended without a report within 15 s is given up, so a server that died with the child cannot hold the turn for
+good; that wait runs only while the report is all the turn waits for, so no grace runs out under a subagent that still
+works. A held turn is checked against the server's message list and active list every 30 s while the session itself
+does not execute, so a promise the server missed or never made cannot keep it open. Subagents still running or still
+owing a report when the adapter ended a turn itself are stopped before the next message is posted, and one whose stop
+failed is tried again with the post after that.
 
 What that does not cover: a synthetic item that arrives when no turn is open is dropped with its execution — a report
-after its turn was given up, or a background result of another kind. Steps a child ran while the stream was down are not
-counted, since only the parent's record is read. And the owner cannot send a normal message while a subagent works: it
-queues, or it stops the turn.
+after its turn was given up, or a background result of another kind. The state follows it, but the turn that opens next
+starts with no subagent of its own, so nothing of it holds that turn. Steps a child ran while the stream was down are
+not counted, since only the parent's record is read. And the owner cannot send a normal message while a subagent works:
+it queues, or it stops the turn.
 
 The event stream (`GET /api/event`) has no replay, so the adapter opens it and waits for its `server.connected`
 frame before it posts the prompt; no frame of the turn can be lost that way. A stream that breaks mid-turn leaves
