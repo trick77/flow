@@ -90,15 +90,17 @@ func newOpenCodeAdapter(spec Spec, environ []string, state func() AgentState, lo
 	if password == "" {
 		return nil, errors.New("host: no " + opencode.PasswordVar + " in the environment")
 	}
+	prefs := spec.AgentPreferences()
 	return opencode.New(opencode.Config{
-		Client:  opencode.NewClient("http://127.0.0.1:"+strconv.Itoa(layout.OpenCodePort), password),
-		Session: s.ID,
-		Dir:     spec.AgentDir(),
-		Title:   s.Name,
-		Model:   s.Model,
-		Effort:  s.Effort,
-		Mode:    s.Mode,
-		ModeCap: s.ModeCap,
+		Client:      opencode.NewClient("http://127.0.0.1:"+strconv.Itoa(layout.OpenCodePort), password),
+		Session:     s.ID,
+		Dir:         spec.AgentDir(),
+		Title:       s.Name,
+		Model:       s.Model,
+		Effort:      s.Effort,
+		Mode:        s.Mode,
+		ModeCap:     s.ModeCap,
+		OwnerPrompt: OwnerPrompt(prefs),
 		State: func() opencode.State {
 			a := state()
 			return opencode.State{Model: a.Model, Effort: a.Effort, Mode: a.Mode, ModeCap: a.ModeCap}

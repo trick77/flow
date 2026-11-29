@@ -46,17 +46,11 @@ func ask(action string) Rule {
 	return Rule{Action: action, Resource: "*", Effect: "ask"}
 }
 
-// variantFor is the model variant an effort runs at. The variants are the model's own and deepseek-flash has no
-// medium, so medium runs as low (provisional, docs/architecture.md); "" is the model's default.
-func variantFor(e event.Effort) string {
-	switch e {
-	case event.EffortLow, event.EffortMedium:
-		return "low"
-	case event.EffortHigh, event.EffortXhigh:
+// variantFor is the variant a model runs at. DeepSeek always reasons at "high" (the owner's decision); every other
+// OpenCode provider runs at its default, "" here, since its variants are not known here.
+func variantFor(m Model) string {
+	if m.ProviderID == "deepseek" {
 		return "high"
-	case event.EffortMax:
-		return "max"
-	default:
-		return ""
 	}
+	return ""
 }

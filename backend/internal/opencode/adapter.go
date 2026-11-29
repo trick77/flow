@@ -64,9 +64,13 @@ type Config struct {
 	Mode event.PermissionMode
 	// ModeCap is the most permissive mode the session may take.
 	ModeCap event.PermissionMode
-	// Effort is the reasoning effort in force; default or "" leaves the model at its own.
+	// Effort is the reasoning effort Flow holds for the session. It reaches no call: the variant follows the provider
+	// (variantFor), and the effort is tracked so the log and the drafts name what Flow's owner view shows.
 	Effort event.Effort
 	Title  string
+	// OwnerPrompt is the owner's preferences as text (host.OwnerPrompt), empty when none are set: the adapter attaches
+	// it to the session as an instruction entry, so the agent knows them like a Claude session does.
+	OwnerPrompt string
 	// State, when set, is the session's settings in force: Run calls it once, at its start, and takes model, effort,
 	// mode and cap from it, with Model, Effort, Mode and ModeCap above as the fallback without it. The host has
 	// replayed its log by the time Run starts, so a restarted host continues with the settings the session had, not
@@ -97,6 +101,9 @@ func New(cfg Config) *Adapter {
 	}
 	return &Adapter{cfg: cfg, q: adapterkit.NewQueue()}
 }
+
+// Config is how the adapter was built, defaults filled in.
+func (a *Adapter) Config() Config { return a.cfg }
 
 // Send hands the command to the queue, which never blocks.
 func (a *Adapter) Send(c event.Command) error {
@@ -925,10 +932,10 @@ func (r *run) questionReply(c event.Command) {
 	}
 }
 
-// settings applies a settings.set: the host logged the change already and leaves out what did not change. Mode,
-// model and effort are each applied on their own, so one refusal does not hold the others back; a call that fails is
-// reported with a notice and the `session.settings` frame that puts the owner's view back to the value in force.
-// Before the first create there is nothing to apply to: the values are tracked and the create carries them.
+// settings applies a settings.set: the host logged the change already and leaves out what did not change. Mode and model
+// are each applied on their own, so one refusal does not hold the other back; a call that fails is reported with a
+// notice and the `session.settings` frame that puts the owner's view back to the value in force. Before the first
+// create there is nothing to apply to: the values are tracked and the create carries them.
 func (r *run) settings(c event.Command) {
 	var s event.SettingsSet
 	if err := json.Unmarshal(c.Data, &s); err != nil {
@@ -948,36 +955,29 @@ func (r *run) settings(c event.Command) {
 			r.mode = s.Mode
 		}
 	}
-	model, effort := r.model, r.effort
-	if s.Model != "" {
-		model = s.Model
-	}
+	// The effort is tracked but reaches no call: the variant follows the provider, not the effort, so a change to it
+	// alone is nothing the session could be told. Tracking it keeps the log's owner view and the drafts that name it
+	// consistent with what Flow holds.
 	if s.Effort != "" {
-		effort = s.Effort
+		r.effort = s.Effort
 	}
-	if model == r.model && effort == r.effort {
+	if s.Model == "" || s.Model == r.model {
 		return
 	}
-	// One call: OpenCode takes the model and its reasoning effort together, the effort as the model's variant.
-	if err := r.applyModel(model, effort); err != nil {
-		r.a.cfg.Log.Error("opencode model not set", "model", model, "effort", effort, "err", err)
-		if model != r.model {
-			// A session on the server's own model has no model to name: there the notice alone says the change was
-			// refused, since a frame without a model would leave the owner's view on the one they tried.
-			var back *event.SessionSettings
-			if r.model != "" {
-				back = &event.SessionSettings{Model: r.model}
-			}
-			r.refused(c, event.Notice{Code: "model_change_failed", Level: event.NoticeLevelError,
-				Params: map[string]string{"model": model}}, back)
+	// One call: OpenCode takes the model with the variant its provider runs at.
+	if err := r.applyModel(s.Model); err != nil {
+		r.a.cfg.Log.Error("opencode model not set", "model", s.Model, "err", err)
+		// A session on the server's own model has no model to name: there the notice alone says the change was
+		// refused, since a frame without a model would leave the owner's view on the one they tried.
+		var back *event.SessionSettings
+		if r.model != "" {
+			back = &event.SessionSettings{Model: r.model}
 		}
-		if effort != r.effort {
-			r.refused(c, event.Notice{Code: "effort_change_failed", Level: event.NoticeLevelError,
-				Params: map[string]string{"effort": string(effort)}}, &event.SessionSettings{Effort: r.effort})
-		}
+		r.refused(c, event.Notice{Code: "model_change_failed", Level: event.NoticeLevelError,
+			Params: map[string]string{"model": s.Model}}, back)
 		return
 	}
-	r.model, r.effort = model, effort
+	r.model = s.Model
 }
 
 // refused reports a change the server did not take, both frames carrying the command's id so the log ties them to it.
@@ -1087,7 +1087,7 @@ func refused(err error) bool {
 func (r *run) ensure() error {
 	ns := NewSession{ID: r.sid, Title: r.a.cfg.Title, Agent: agentFor(r.mode, r.a.cfg.Agent),
 		Permissions: rulesFor(r.mode), Directory: r.a.cfg.Dir}
-	if m, ok := modelValue(r.model, r.effort); ok {
+	if m, ok := modelValue(r.model); ok {
 		ns.Model = &m
 	}
 	if _, err := r.a.cfg.Client.EnsureSession(r.ctx, ns); err != nil {
@@ -1096,9 +1096,9 @@ func (r *run) ensure() error {
 	if r.applied {
 		return nil
 	}
-	// A create under an id the server knows answers with the session as its last life left it, agent, rules and
-	// model included, so the setters make these settings the session's. A refusal here fails the turn like a
-	// refused create.
+	// A create under an id the server knows answers with the session as its last life left it, agent, rules, model
+	// and instructions included, so the setters make these settings the session's. A refusal here fails the turn like
+	// a refused create.
 	if err := r.adopt(); err != nil {
 		return err
 	}
@@ -1106,7 +1106,7 @@ func (r *run) ensure() error {
 	return nil
 }
 
-// adopt applies this life's agent, rules and model to a session that may have been found again.
+// adopt applies this life's agent, rules, model and owner preferences to a session that may have been found again.
 func (r *run) adopt() error {
 	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, agentFor(r.mode, r.a.cfg.Agent)); err != nil {
 		return err
@@ -1114,12 +1114,27 @@ func (r *run) adopt() error {
 	if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, rulesFor(r.mode)); err != nil {
 		return err
 	}
-	if m, ok := modelValue(r.model, r.effort); ok {
+	if m, ok := modelValue(r.model); ok {
 		if err := r.a.cfg.Client.SetModel(r.ctx, r.sid, m); err != nil {
 			return err
 		}
 	}
-	return nil
+	// A session found again must not keep the owner text of an earlier life: with no preferences here, the entry goes.
+	if r.a.cfg.OwnerPrompt == "" {
+		return r.a.cfg.Client.RemoveInstruction(r.ctx, r.sid, ownerInstructionKey)
+	}
+	return r.a.cfg.Client.SetInstruction(r.ctx, r.sid, ownerInstructionKey, ownerInstruction(r.a.cfg.OwnerPrompt))
+}
+
+// ownerInstructionKey is the key of the session instruction entry carrying the owner's preferences.
+const ownerInstructionKey = "flow-owner"
+
+// ownerInstruction is the owner's preferences as the text of the session's instruction entry. The sentence in front
+// says who the owner is: measured against deepseek-flash, "Talk to the owner in German …" changed nothing until the text
+// first named that person; with it, the model answered in German. What follows that sentence is exactly what a Claude
+// session gets (host.OwnerPrompt).
+func ownerInstruction(prompt string) string {
+	return "The owner is the person whose messages you answer in this session.\n\n" + prompt
 }
 
 // applyMode switches the session's agent and rules; before the first create the create carries both, so there is
@@ -1170,28 +1185,28 @@ func (r *run) undoRules(mode event.PermissionMode) {
 	}
 }
 
-// applyModel sets the model with the effort as its variant. A model with no provider part is the server's own and no
-// call can name it, so a change to one the server cannot be told is a failure the caller reports; only the first
+// applyModel sets the model, with the variant its provider runs at. A model with no provider part is the server's own
+// and no call can name it, so a change to one the server cannot be told is a failure the caller reports; only the first
 // create may leave the model out and run on the server's default.
-func (r *run) applyModel(model string, effort event.Effort) error {
+func (r *run) applyModel(model string) error {
 	if !r.ensured {
 		return nil
 	}
-	m, ok := modelValue(model, effort)
+	m, ok := modelValue(model)
 	if !ok {
 		return fmt.Errorf("opencode: model %q names no provider", model)
 	}
 	return r.a.cfg.Client.SetModel(r.ctx, r.sid, m)
 }
 
-// modelValue is a session's model as OpenCode takes it, the effort as its variant; false when Flow's "provider/id"
-// names no provider.
-func modelValue(model string, effort event.Effort) (Model, bool) {
+// modelValue is a session's model as OpenCode takes it, with the variant its provider runs at; false when Flow's
+// "provider/id" names no provider.
+func modelValue(model string) (Model, bool) {
 	m, ok := splitModel(model)
 	if !ok {
 		return Model{}, false
 	}
-	m.Variant = variantFor(effort)
+	m.Variant = variantFor(m)
 	return m, true
 }
 

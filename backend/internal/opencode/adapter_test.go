@@ -88,6 +88,11 @@ type promptPost struct {
 	id, text string
 }
 
+// instructionPost is one instruction entry the fake took: its key and the value it carries.
+type instructionPost struct {
+	key, value string
+}
+
 // createBody is a session create as the fake read it; a nil Permissions means the body carried no list.
 type createBody struct {
 	ID          string           `json:"id"`
@@ -118,6 +123,10 @@ type fakeServe struct {
 	ruleSets [][]opencode.Rule
 	agents   []string
 	models   []opencode.Model
+	// instructions are the instruction entries the PUTs attached or replaced, instructionRemovals the keys the DELETEs
+	// removed, both in the order they arrived.
+	instructions        []instructionPost
+	instructionRemovals []string
 	// decisions, messages, answers and withdraws are the request calls, in order; replyPaths are the paths the
 	// permission replies were posted to; hold is what a replayed turn waits on at a request until the reply that
 	// answers it arrives.
@@ -174,6 +183,9 @@ type fakeServe struct {
 	permissionRequests   int
 	agentRequests        int
 	modelRequests        int
+	// instructionStatusFor refuses an instruction call, the count across both kinds from zero.
+	instructionStatusFor func(n int) int
+	instructionRequests  int
 	onInterrupt          func(n int)
 	onPrompt             func(n int, prompt string)
 	assistantID          func(n int) string
@@ -321,6 +333,10 @@ func (f *fakeServe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.agent(w, r)
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/model"):
 		f.model(w, r)
+	case r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/instructions/entries/"):
+		f.instruction(w, r)
+	case r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/instructions/entries/"):
+		f.instructionDelete(w, r)
 	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/session/"):
 		f.permissions(w, r)
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/message"):
@@ -414,6 +430,48 @@ func (f *fakeServe) model(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	answer(w, status)
 }
+
+// instruction records an instruction entry the PUT attaches or replaces, instructionDelete the key a DELETE removed;
+// the knob refuses both.
+func (f *fakeServe) instruction(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Value string `json:"value"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	f.mu.Lock()
+	f.order = append(f.order, "instruction")
+	status := f.instructionAnswer()
+	if status == 0 {
+		f.instructions = append(f.instructions, instructionPost{key: pathKey(r.URL.Path), value: body.Value})
+	}
+	f.mu.Unlock()
+	answer(w, status)
+}
+
+func (f *fakeServe) instructionDelete(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.order = append(f.order, "instruction delete")
+	status := f.instructionAnswer()
+	if status == 0 {
+		f.instructionRemovals = append(f.instructionRemovals, pathKey(r.URL.Path))
+	}
+	f.mu.Unlock()
+	answer(w, status)
+}
+
+// instructionAnswer is the status an instruction call gets, counted across both kinds from zero; called with the
+// lock held.
+func (f *fakeServe) instructionAnswer() int {
+	n := f.instructionRequests
+	f.instructionRequests++
+	if f.instructionStatusFor != nil {
+		return f.instructionStatusFor(n)
+	}
+	return 0
+}
+
+// pathKey is the last segment of a path: an instruction entry's key.
+func pathKey(path string) string { return path[strings.LastIndex(path, "/")+1:] }
 
 // permissionReply answers the owner's decision, formReply the answer to a question form and formWithdraw the DELETE
 // that takes a form away; each records what it was told and releases whatever the replayed turn holds.
@@ -891,6 +949,20 @@ func (f *fakeServe) modelCalls() []opencode.Model {
 	return slices.Clone(f.models)
 }
 
+// instructionSets are the instruction entries the PUTs attached or replaced, in order.
+func (f *fakeServe) instructionSets() []instructionPost {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.instructions)
+}
+
+// instructionDeleteKeys are the keys the DELETEs removed, in order.
+func (f *fakeServe) instructionDeleteKeys() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.instructionRemovals)
+}
+
 // permissionReplies are the decisions the owner's answers sent, the messages beside them.
 func (f *fakeServe) permissionReplies() (decisions, messages []string) {
 	f.mu.Lock()
@@ -956,6 +1028,8 @@ type opts struct {
 	// state, when set, is what the adapter reads the settings in force from; the static settings stay what the
 	// spec holds.
 	state func() opencode.State
+	// ownerPrompt is the owner's preferences as text the adapter gets; "" for none.
+	ownerPrompt string
 }
 
 type rig struct {
@@ -994,6 +1068,7 @@ func newRig(t *testing.T, o opts) *rig {
 		Client:  opencode.NewClient(o.serve.URL(), password),
 		Session: sid, Dir: dir, Model: m, Title: "flow probe", Reconnect: o.reconnect, Log: log,
 		Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort, State: o.state,
+		OwnerPrompt: o.ownerPrompt,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "probe", Provider: event.ProviderOpencode,
 		Model: m, Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort}, Dir: dir}
@@ -1309,28 +1384,26 @@ func TestSettingsBeforeTheFirstTurn(t *testing.T) {
 	if b.Permissions == nil || len(*b.Permissions) != 0 {
 		t.Errorf("rules %+v, want none for the plan agent", b.Permissions)
 	}
-	if b.Model == nil || b.Model.Variant != "max" {
-		t.Errorf("model %+v, want deepseek-flash at max", b.Model)
+	if b.Model == nil || b.Model.Variant != "high" {
+		t.Errorf("model %+v, want deepseek-flash at high, whatever the effort", b.Model)
 	}
 }
 
-// The create carries the mode's agent and rules and the model with the effort as its variant.
+// The create carries the mode's agent and rules and the model with the variant its provider runs at.
 func TestCreateCarriesSettings(t *testing.T) {
-	wantModel := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek"}
+	wantModel := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: "high"}
 	for _, tc := range []struct {
-		name    string
-		mode    event.PermissionMode
-		effort  event.Effort
-		agent   string
-		rules   []opencode.Rule
-		variant string
+		name   string
+		mode   event.PermissionMode
+		effort event.Effort
+		agent  string
+		rules  []opencode.Rule
 	}{
 		{"plan runs the plan agent without rules", event.PermissionModePlan, event.EffortDefault, "plan",
-			[]opencode.Rule{}, ""},
+			[]opencode.Rule{}},
 		{"ask runs build and asks for shell and edit", event.PermissionModeAsk, event.EffortDefault, "build",
-			askRules, ""},
-		{"high effort is the model's high variant", event.PermissionModeAsk, event.EffortHigh, "build",
-			askRules, "high"},
+			askRules},
+		{"max effort changes no variant", event.PermissionModeAsk, event.EffortMax, "build", askRules},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, opts{mode: tc.mode, effort: tc.effort})
@@ -1347,13 +1420,44 @@ func TestCreateCarriesSettings(t *testing.T) {
 			if b.Permissions == nil || !slices.Equal(*b.Permissions, tc.rules) {
 				t.Errorf("rules %+v, want %v", b.Permissions, tc.rules)
 			}
-			want := wantModel
-			want.Variant = tc.variant
-			if b.Model == nil || *b.Model != want {
-				t.Errorf("model %+v, want %+v", b.Model, want)
+			if b.Model == nil || *b.Model != wantModel {
+				t.Errorf("model %+v, want %+v", b.Model, wantModel)
 			}
 		})
 	}
+}
+
+// DeepSeek runs at high whatever effort Flow holds, and another provider at its own default: both the create and the
+// model setter carry that.
+func TestModelVariant(t *testing.T) {
+	wantDeepSeek := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: "high"}
+	for _, effort := range []event.Effort{event.EffortDefault, event.EffortLow, event.EffortXhigh, event.EffortMax} {
+		t.Run("deepseek at "+string(effort), func(t *testing.T) {
+			f := newFake(t)
+			r := newRig(t, opts{serve: f, effort: effort})
+			r.send("m1", "hello")
+			r.waitKind(event.KindTurnEnded, 1)
+			if b := f.createdBodies(); len(b) != 1 || b[0].Model == nil || *b[0].Model != wantDeepSeek {
+				t.Fatalf("create model %+v, want %+v", b, wantDeepSeek)
+			}
+			if got := f.modelCalls(); len(got) != 1 || got[0] != wantDeepSeek {
+				t.Errorf("model calls %+v, want %+v", got, wantDeepSeek)
+			}
+		})
+	}
+	t.Run("another provider at its own default", func(t *testing.T) {
+		f := newFake(t)
+		r := newRig(t, opts{serve: f, staticModel: "anthropic/claude-sonnet-4-5", effort: event.EffortMax})
+		r.send("m1", "hello")
+		r.waitKind(event.KindTurnEnded, 1)
+		want := opencode.Model{ID: "claude-sonnet-4-5", ProviderID: "anthropic"}
+		if b := f.createdBodies(); len(b) != 1 || b[0].Model == nil || *b[0].Model != want {
+			t.Fatalf("create model %+v, want %+v", b, want)
+		}
+		if got := f.modelCalls(); len(got) != 1 || got[0] != want {
+			t.Errorf("model calls %+v, want %+v", got, want)
+		}
+	})
 }
 
 // The settings in force come from the host when the run starts, not from what the adapter was built with: the create
@@ -1430,6 +1534,78 @@ func TestFirstEnsureAppliesSettingsOnce(t *testing.T) {
 	}
 	if n := len(f.modelCalls()); n != 1 {
 		t.Errorf("%d model calls after the second turn, want one", n)
+	}
+}
+
+// ownerPromptText is the owner's preferences as text, in the shape host.OwnerPrompt hands them over.
+const ownerPromptText = "# The owner's preferences\n\nTalk to the owner in German, with correct spelling, grammar " +
+	"and punctuation."
+
+// ownerInstructionText is what the entry carries: the sentence naming the owner, then the text as it came.
+func ownerInstructionText(prompt string) string {
+	return "The owner is the person whose messages you answer in this session.\n\n" + prompt
+}
+
+// The owner's preferences reach the session as one instruction entry at the first ensure, with the sentence in front
+// that says who the owner is; a second turn sets nothing.
+func TestOwnerInstruction(t *testing.T) {
+	f := newFake(t)
+	f.assistantID = func(n int) string {
+		if n == 0 {
+			return fixtureMessage
+		}
+		return "msg_second"
+	}
+	r := newRig(t, opts{serve: f, ownerPrompt: ownerPromptText})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	got := f.instructionSets()
+	if len(got) != 1 || got[0].key != "flow-owner" {
+		t.Fatalf("instruction sets %+v, want flow-owner once", got)
+	}
+	if want := ownerInstructionText(ownerPromptText); got[0].value != want {
+		t.Errorf("instruction %q, want %q", got[0].value, want)
+	}
+	if n := len(f.instructionDeleteKeys()); n != 0 {
+		t.Errorf("%d removals, want none with a prompt", n)
+	}
+	r.send("m2", "two")
+	r.waitKind(event.KindTurnEnded, 2)
+	if n := len(f.instructionSets()); n != 1 {
+		t.Errorf("%d instruction sets after the second turn, want one", n)
+	}
+	if n := len(f.instructionDeleteKeys()); n != 0 {
+		t.Errorf("%d removals after the second turn, want none", n)
+	}
+}
+
+// Without preferences the entry goes at the first ensure: a session found again must not keep an earlier life's text.
+func TestOwnerInstructionRemoved(t *testing.T) {
+	f := newFake(t)
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	if got := f.instructionDeleteKeys(); !slices.Equal(got, []string{"flow-owner"}) {
+		t.Errorf("removals %v, want flow-owner once", got)
+	}
+	if n := len(f.instructionSets()); n != 0 {
+		t.Errorf("%d instruction sets, want none without a prompt", n)
+	}
+}
+
+// An instruction entry the server refuses fails the turn before the prompt, like the other setters that make a
+// session's settings its own.
+func TestOwnerInstructionFailure(t *testing.T) {
+	f := newFake(t)
+	f.instructionStatusFor = func(int) int { return http.StatusInternalServerError }
+	r := newRig(t, opts{serve: f, ownerPrompt: ownerPromptText})
+	r.send("m1", "hello")
+	te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1))
+	if te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeStart {
+		t.Errorf("turn.ended %+v", te)
+	}
+	if n := f.promptCount(); n != 0 {
+		t.Errorf("%d prompts, want none without the owner's text", n)
 	}
 }
 
@@ -1558,34 +1734,46 @@ func TestSettingsModeUndone(t *testing.T) {
 	}
 }
 
-// A model and an effort change are one call, the effort as the model's variant.
-func TestSettingsSetModelEffort(t *testing.T) {
-	t.Run("model and effort together", func(t *testing.T) {
-		f := newFake(t)
-		r := newRig(t, opts{serve: f, effort: event.EffortHigh})
-		r.send("m1", "one")
-		r.waitKind(event.KindTurnEnded, 1)
-		r.settings("s1", event.SettingsSet{Model: "anthropic/claude-sonnet-4-5", Effort: event.EffortMax})
-		waitFor(t, "the model call", func() bool { return len(f.modelCalls()) == 2 })
-		want := opencode.Model{ID: "claude-sonnet-4-5", ProviderID: "anthropic", Variant: "max"}
-		if got := f.modelCalls()[1]; got != want {
-			t.Errorf("model call %+v, want %+v", got, want)
-		}
-	})
-	t.Run("effort alone keeps the model", func(t *testing.T) {
+// A model change is one call, with the variant its provider runs at; a change to the effort alone reaches no call, so
+// it makes none.
+func TestSettingsSetModel(t *testing.T) {
+	t.Run("another provider's model", func(t *testing.T) {
 		f := newFake(t)
 		r := newRig(t, opts{serve: f})
 		r.send("m1", "one")
 		r.waitKind(event.KindTurnEnded, 1)
-		r.settings("s1", event.SettingsSet{Effort: event.EffortMax})
+		r.settings("s1", event.SettingsSet{Model: "anthropic/claude-sonnet-4-5", Effort: event.EffortMax})
 		waitFor(t, "the model call", func() bool { return len(f.modelCalls()) == 2 })
-		want := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: "max"}
+		want := opencode.Model{ID: "claude-sonnet-4-5", ProviderID: "anthropic"}
 		if got := f.modelCalls()[1]; got != want {
 			t.Errorf("model call %+v, want %+v", got, want)
 		}
 	})
-	// A refusal is reported per setting that was to change, and the pair in force stays the old one.
-	t.Run("a refusal keeps the old pair", func(t *testing.T) {
+	t.Run("effort alone makes no call", func(t *testing.T) {
+		f := newFake(t)
+		f.assistantID = func(n int) string {
+			if n == 0 {
+				return fixtureMessage
+			}
+			return "msg_second"
+		}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "one")
+		r.waitKind(event.KindTurnEnded, 1)
+		r.settings("s1", event.SettingsSet{Effort: event.EffortMax})
+		// The second turn's prompt goes through the queue behind the settings command, so its end says the change was
+		// handled.
+		r.send("m2", "two")
+		evs := r.waitKind(event.KindTurnEnded, 2)
+		if n := len(f.modelCalls()); n != 1 {
+			t.Errorf("%d model calls, want only the first create's", n)
+		}
+		if n := findNotice(t, evs, "effort_change_failed"); n != nil {
+			t.Errorf("notice %+v, want none for an effort", n)
+		}
+	})
+	// A refused model change is reported once, and the model in force stays the old one.
+	t.Run("a refusal keeps the old model", func(t *testing.T) {
 		f := newFake(t)
 		f.modelStatusFor = func(n int) int {
 			if n == 1 {
@@ -1593,26 +1781,20 @@ func TestSettingsSetModelEffort(t *testing.T) {
 			}
 			return 0
 		}
-		r := newRig(t, opts{serve: f, effort: event.EffortHigh})
+		r := newRig(t, opts{serve: f})
 		r.send("m1", "one")
 		r.waitKind(event.KindTurnEnded, 1)
 		r.settings("s1", event.SettingsSet{Model: "anthropic/claude-x", Effort: event.EffortMax})
-		evs := r.waitNotice("effort_change_failed")
+		evs := r.waitSettings("s1", 2)
 		if n := findNotice(t, evs, "model_change_failed"); n == nil || n.Params["model"] != "anthropic/claude-x" {
 			t.Errorf("notice %+v, want the model refused", n)
 		}
-		if n := findNotice(t, evs, "effort_change_failed"); n == nil || n.Params["effort"] != "max" {
-			t.Errorf("notice %+v, want the effort refused", n)
+		if n := findNotice(t, evs, "effort_change_failed"); n != nil {
+			t.Errorf("notice %+v, want none: the effort is no call", n)
 		}
 		got := settingsBy(t, evs, "s1")
-		if len(got) != 3 || got[1].Model != model || got[2].Effort != event.EffortHigh {
-			t.Errorf("session.settings %+v, want the old model and effort in force", got)
-		}
-		r.settings("s2", event.SettingsSet{Effort: event.EffortMax})
-		waitFor(t, "the second model call", func() bool { return len(f.modelCalls()) == 2 })
-		want := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: "max"}
-		if got := f.modelCalls()[1]; got != want {
-			t.Errorf("model call %+v, want %+v from the still-high effort", got, want)
+		if len(got) != 2 || got[1].Model != model {
+			t.Errorf("session.settings %+v, want the old model in force", got)
 		}
 	})
 }
@@ -1637,23 +1819,28 @@ func TestSettingsSetModelWithoutProvider(t *testing.T) {
 			t.Errorf("%d model calls, want only the first create's", n)
 		}
 	})
-	// The session runs on the server's own model here, and it started without an effort: the frame that puts the
-	// owner's view back still names the effort in force, which is the model's default.
+	// The effort reaches no call here either: the log's own frame says what Flow holds, and the adapter adds nothing.
 	t.Run("an effort without a provider", func(t *testing.T) {
 		f := newFake(t)
+		f.assistantID = func(n int) string {
+			if n == 0 {
+				return fixtureMessage
+			}
+			return "msg_second"
+		}
 		r := newRig(t, opts{serve: f, defaultModel: true})
 		r.send("m1", "one")
 		r.waitKind(event.KindTurnEnded, 1)
 		r.settings("s1", event.SettingsSet{Effort: event.EffortMax})
-		evs := r.waitSettings("s1", 2)
-		if n := findNotice(t, evs, "effort_change_failed"); n == nil || n.Params["effort"] != "max" {
-			t.Errorf("notice %+v, want the effort refused", n)
+		// The second turn's prompt goes through the queue behind the settings command, so its end says the change was
+		// handled.
+		r.send("m2", "two")
+		evs := r.waitKind(event.KindTurnEnded, 2)
+		if n := findNotice(t, evs, "effort_change_failed"); n != nil {
+			t.Errorf("notice %+v, want none for an effort", n)
 		}
-		if n := findNotice(t, evs, "model_change_failed"); n != nil {
-			t.Errorf("notice %+v, want none for a model that was not to change", n)
-		}
-		if got := settingsBy(t, evs, "s1"); len(got) == 0 || got[len(got)-1].Effort != event.EffortDefault {
-			t.Errorf("session.settings %+v, want the effort in force named as default", got)
+		if got := settingsBy(t, evs, "s1"); len(got) != 1 || got[0].Effort != event.EffortMax {
+			t.Errorf("session.settings %+v, want the host's own frame only", got)
 		}
 		if n := len(f.modelCalls()); n != 0 {
 			t.Errorf("%d model calls, want none without a provider", n)

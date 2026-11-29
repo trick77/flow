@@ -99,22 +99,22 @@ func TestRulesFor(t *testing.T) {
 	}
 }
 
+// A DeepSeek model always runs at high, whatever Flow's effort holds; any other provider at its own default.
 func TestVariantFor(t *testing.T) {
 	for _, tc := range []struct {
-		effort event.Effort
-		want   string
+		name  string
+		model Model
+		want  string
 	}{
-		{event.EffortDefault, ""},
-		{"", ""},
-		{event.EffortLow, "low"},
-		{event.EffortMedium, "low"}, // deepseek-flash has no medium
-		{event.EffortHigh, "high"},
-		{event.EffortXhigh, "high"},
-		{event.EffortMax, "max"},
+		{"deepseek-flash", Model{ID: "deepseek-flash", ProviderID: "deepseek"}, "high"},
+		{"another deepseek model", Model{ID: "deepseek-pro", ProviderID: "deepseek"}, "high"},
+		{"another provider", Model{ID: "claude-sonnet-4-5", ProviderID: "anthropic"}, ""},
+		{"a deepseek id under another provider", Model{ID: "deepseek-flash", ProviderID: "other"}, ""},
+		{"no provider", Model{}, ""},
 	} {
-		t.Run(string(tc.effort), func(t *testing.T) {
-			if got := variantFor(tc.effort); got != tc.want {
-				t.Errorf("variantFor(%q) = %q, want %q", tc.effort, got, tc.want)
+		t.Run(tc.name, func(t *testing.T) {
+			if got := variantFor(tc.model); got != tc.want {
+				t.Errorf("variantFor(%+v) = %q, want %q", tc.model, got, tc.want)
 			}
 		})
 	}
