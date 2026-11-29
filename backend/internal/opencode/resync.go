@@ -31,15 +31,13 @@ func (t *turn) resync(msgs []Message) (drafts []event.EventDraft, ended bool) {
 }
 
 // sumUp replaces the turn's sums with the message list's: its assistant entries are the steps the turn ran, so its
-// usage, cost, step count and model are read off them whole. What frames summed before the break is a subset of the
-// same steps and must not be counted again. A step the turn's interrupt cut off reports no tokens: it counts for
-// nothing, as on the stream. An entry the list has not finished still streams its tokens: it is left to its own
-// session.step.ended frame, which brings the step whole once it ends. The sums stop at the execution's end, as the
-// drafts do: a later turn's entries in the list belong to that turn, not to this one.
+// usage, cost, step count, model and sums per model are read off them whole. What frames summed before the break is a
+// subset of the same steps and must not be counted again. A step the turn's interrupt cut off reports no tokens: it
+// counts for nothing, as on the stream. An entry the list has not finished still streams its tokens: it is left to
+// its own session.step.ended frame, which brings the step whole once it ends. The sums stop at the execution's end, as
+// the drafts do: a later turn's entries in the list belong to that turn, not to this one.
 func (t *turn) sumUp(msgs []Message) {
-	var usage event.Usage
-	var cost float64
-	steps := 0
+	t.usage, t.cost, t.steps, t.models = event.Usage{}, 0, 0, nil
 	model := ""
 	for _, m := range msgs {
 		if m.Type == "idle" {
@@ -54,23 +52,20 @@ func (t *turn) sumUp(msgs []Message) {
 		if !m.Done || m.Tokens == nil {
 			continue
 		}
-		// The same sum the step frames make: input excludes the cache reads, output and reasoning are both tokens
-		// the model produced.
-		usage.InputTokens += m.Tokens.Input
-		usage.OutputTokens += m.Tokens.Output + m.Tokens.Reasoning
-		usage.CacheReadTokens += m.Tokens.Cache.Read
-		usage.CacheWriteTokens += m.Tokens.Cache.Write
+		// The same sum the step frames make, per model too: an entry that names no model of its own is the one the
+		// turn runs on at that point, as a step frame without a seen start is.
+		var cost float64
 		if m.Cost != nil {
-			cost += *m.Cost
+			cost = *m.Cost
 		}
-		steps++
+		t.addStep(model, *m.Tokens, cost)
 		// The step's own end frame may still come: the turn keeps its id so that frame adds nothing.
 		if t.counted == nil {
 			t.counted = map[string]bool{}
 		}
 		t.counted[m.ID] = true
 	}
-	t.usage, t.cost, t.steps, t.model = usage, cost, steps, model
+	t.model = model
 }
 
 // resyncParts is one assistant entry: its parts in order, each the block or the call it is. The ordinal of a text or

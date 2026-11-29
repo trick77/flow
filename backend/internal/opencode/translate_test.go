@@ -81,6 +81,54 @@ func sameJSON(t *testing.T, got, want []byte) bool {
 	return reflect.DeepEqual(g, w)
 }
 
+// endedOf decodes the turn.ended draft among these: every test about the turn's sums needs it.
+func endedOf(t *testing.T, drafts []event.EventDraft) event.TurnEnded {
+	t.Helper()
+	for _, d := range drafts {
+		if d.Kind != event.KindTurnEnded {
+			continue
+		}
+		var te event.TurnEnded
+		if err := json.Unmarshal(d.Data, &te); err != nil {
+			t.Fatalf("turn.ended: %v", err)
+		}
+		return te
+	}
+	t.Fatalf("no turn.ended among %v", kinds(drafts))
+	return event.TurnEnded{}
+}
+
+// usageOf is a model's entry as the turn's own usage, which is what these tests compare entries with.
+func usageOf(m event.ModelUsage) event.Usage {
+	return event.Usage{InputTokens: m.InputTokens, OutputTokens: m.OutputTokens,
+		CacheReadTokens: m.CacheReadTokens, CacheWriteTokens: m.CacheWriteTokens}
+}
+
+// testModelsAddUp fails when the turn.ended's entries do not add up to its own usage and cost: the breakdown covers
+// the sums whole, never a part of them.
+func testModelsAddUp(t *testing.T, te event.TurnEnded) {
+	t.Helper()
+	if te.Usage == nil || te.CostUSD == nil {
+		t.Fatalf("turn.ended without its sums: %+v", te)
+	}
+	var usage event.Usage
+	var cost float64
+	for i, m := range te.Models {
+		if m.CostUSD == nil {
+			t.Fatalf("entry %d carries no cost: %+v", i, m)
+		}
+		u := usageOf(m)
+		usage.InputTokens += u.InputTokens
+		usage.OutputTokens += u.OutputTokens
+		usage.CacheReadTokens += u.CacheReadTokens
+		usage.CacheWriteTokens += u.CacheWriteTokens
+		cost += *m.CostUSD
+	}
+	if usage != *te.Usage || cost != *te.CostUSD {
+		t.Errorf("entries add up to %+v %v, want the turn's %+v %v", usage, cost, *te.Usage, *te.CostUSD)
+	}
+}
+
 // The recorded turn is the translation's contract: its frames of this session become two text drafts and the
 // turn's end.
 func TestTurn_recordedTextTurn(t *testing.T) {
@@ -462,6 +510,144 @@ func TestTurn_twoSteps(t *testing.T) {
 	if te.Model != "prov/other" {
 		t.Errorf("model %q, want the last step's", te.Model)
 	}
+}
+
+// A turn that stayed on one model has one entry, and that entry is the turn's own sums: there is no breakdown to make.
+func TestTurn_modelsOneModel(t *testing.T) {
+	var tr turn
+	drafts, ended := through(t, &tr,
+		envOf(t, "session.step.started",
+			`{"assistantMessageID":"msg_1","model":{"id":"deepseek-flash","providerID":"deepseek"}}`),
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_1","tokens":{"input":10,"output":2,"reasoning":3,`+
+			`"cache":{"read":4,"write":5}},"cost":0.25}`),
+		envOf(t, "session.step.started",
+			`{"assistantMessageID":"msg_2","model":{"id":"deepseek-flash","providerID":"deepseek"}}`),
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_2","tokens":{"input":1,"output":1,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":0.125}`),
+		envOf(t, "session.execution.succeeded", `{"sessionID":"ses_1"}`),
+	)
+	if !ended {
+		t.Fatal("the turn did not end")
+	}
+	te := endedOf(t, drafts)
+	if len(te.Models) != 1 {
+		t.Fatalf("models %+v, want the one model", te.Models)
+	}
+	m := te.Models[0]
+	want := event.Usage{InputTokens: 11, OutputTokens: 6, CacheReadTokens: 4, CacheWriteTokens: 5}
+	if m.Model != "deepseek/deepseek-flash" || usageOf(m) != want {
+		t.Errorf("entry %+v, want usage %+v", m, want)
+	}
+	if m.CostUSD == nil || *m.CostUSD != 0.375 {
+		t.Errorf("entry cost %v", m.CostUSD)
+	}
+	testModelsAddUp(t, te)
+}
+
+// A turn whose steps ran on two models lists both, in the order the models first appeared, and the entries add up to
+// the turn's sums.
+func TestTurn_modelsTwoModels(t *testing.T) {
+	var tr turn
+	drafts, ended := through(t, &tr,
+		envOf(t, "session.step.started",
+			`{"assistantMessageID":"msg_1","model":{"id":"deepseek-flash","providerID":"deepseek"}}`),
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_1","tokens":{"input":10,"output":2,"reasoning":3,`+
+			`"cache":{"read":4,"write":5}},"cost":0.25}`),
+		envOf(t, "session.step.started", `{"assistantMessageID":"msg_2","model":{"id":"other","providerID":"prov"}}`),
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_2","tokens":{"input":1,"output":1,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":0.5}`),
+		envOf(t, "session.execution.succeeded", `{"sessionID":"ses_1"}`),
+	)
+	if !ended {
+		t.Fatal("the turn did not end")
+	}
+	te := endedOf(t, drafts)
+	if len(te.Models) != 2 {
+		t.Fatalf("models %+v, want both", te.Models)
+	}
+	first := event.Usage{InputTokens: 10, OutputTokens: 5, CacheReadTokens: 4, CacheWriteTokens: 5}
+	if te.Models[0].Model != "deepseek/deepseek-flash" || usageOf(te.Models[0]) != first ||
+		te.Models[0].CostUSD == nil || *te.Models[0].CostUSD != 0.25 {
+		t.Errorf("first entry %+v, want usage %+v", te.Models[0], first)
+	}
+	second := event.Usage{InputTokens: 1, OutputTokens: 1}
+	if te.Models[1].Model != "prov/other" || usageOf(te.Models[1]) != second ||
+		te.Models[1].CostUSD == nil || *te.Models[1].CostUSD != 0.5 {
+		t.Errorf("second entry %+v, want usage %+v", te.Models[1], second)
+	}
+	if te.Model != "prov/other" {
+		t.Errorf("model %q, want the last step's", te.Model)
+	}
+	testModelsAddUp(t, te)
+}
+
+// A step whose start the turn never saw is counted under the turn's current model; one that ends with no model known
+// at all stays in the sums and names no entry.
+func TestTurn_modelsUnknownStart(t *testing.T) {
+	var tr turn
+	drafts, ended := through(t, &tr,
+		envOf(t, "session.step.started", `{"assistantMessageID":"msg_1","model":{"id":"a","providerID":"p"}}`),
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_1","tokens":{"input":10,"output":1,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":0.25}`),
+		// Its start never reached the turn: no frame names this message's model.
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_2","tokens":{"input":4,"output":2,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":0.5}`),
+		envOf(t, "session.execution.succeeded", `{"sessionID":"ses_1"}`),
+	)
+	if !ended {
+		t.Fatal("the turn did not end")
+	}
+	te := endedOf(t, drafts)
+	if len(te.Models) != 1 || te.Models[0].Model != "p/a" {
+		t.Fatalf("models %+v, want the turn's one model", te.Models)
+	}
+	want := event.Usage{InputTokens: 14, OutputTokens: 3}
+	if usageOf(te.Models[0]) != want || te.Models[0].CostUSD == nil || *te.Models[0].CostUSD != 0.75 {
+		t.Errorf("entry %+v, want usage %+v", te.Models[0], want)
+	}
+	testModelsAddUp(t, te)
+
+	// No start and no model named at all: the tokens are the turn's, the model's entry names nothing and is left out.
+	var loose turn
+	drafts, _ = through(t, &loose,
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_9","tokens":{"input":7,"output":1,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":0.125}`),
+		envOf(t, "session.execution.succeeded", `{"sessionID":"ses_1"}`),
+	)
+	te = endedOf(t, drafts)
+	wantLoose := event.Usage{InputTokens: 7, OutputTokens: 1}
+	if te.Usage == nil || *te.Usage != wantLoose || te.CostUSD == nil || *te.CostUSD != 0.125 {
+		t.Errorf("turn.ended %+v, want the tokens in its sums", te)
+	}
+	if len(te.Models) != 0 {
+		t.Errorf("models %+v, want none for a step no model names", te.Models)
+	}
+}
+
+// An interrupted turn lists the entry of the step it finished: the step the interrupt cut off reports nothing.
+func TestTurn_modelsInterrupted(t *testing.T) {
+	var tr turn
+	drafts, ended := through(t, &tr,
+		envOf(t, "session.step.started",
+			`{"assistantMessageID":"msg_1","model":{"id":"deepseek-flash","providerID":"deepseek"}}`),
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_1","tokens":{"input":8,"output":2,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":0.125}`),
+		envOf(t, "session.step.started",
+			`{"assistantMessageID":"msg_2","model":{"id":"deepseek-flash","providerID":"deepseek"}}`),
+		envOf(t, "session.execution.interrupted", `{"sessionID":"ses_1"}`),
+	)
+	if !ended {
+		t.Fatal("the turn did not end")
+	}
+	te := endedOf(t, drafts)
+	if te.Outcome != event.TurnOutcomeInterrupted || len(te.Models) != 1 {
+		t.Fatalf("turn.ended %+v, want the one finished step's entry", te)
+	}
+	want := event.Usage{InputTokens: 8, OutputTokens: 2}
+	if te.Models[0].Model != "deepseek/deepseek-flash" || usageOf(te.Models[0]) != want {
+		t.Errorf("entry %+v, want usage %+v", te.Models[0], want)
+	}
+	testModelsAddUp(t, te)
 }
 
 // A failed execution reports what failed in a notice, then ends the turn as an error.

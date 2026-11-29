@@ -119,6 +119,7 @@ func TestResync_firstTurnFromScratch(t *testing.T) {
 	if te.CostUSD == nil || math.Abs(*te.CostUSD-0.000953076) > 1e-12 {
 		t.Errorf("cost = %v", te.CostUSD)
 	}
+	testModelsAddUp(t, te)
 }
 
 // The same turn after its stream broke at the first tool's end: what the frames brought is not added a second time,
@@ -393,6 +394,69 @@ func TestResync_usageReplaced(t *testing.T) {
 	}
 	if te.CostUSD == nil || *te.CostUSD != 6 {
 		t.Errorf("cost = %v", te.CostUSD)
+	}
+}
+
+// A resync replaces the sums per model with the list's in the same pass as the sums, so the entries still add up to
+// them and follow the list's order; a step frame the list already counted changes neither.
+func TestResync_modelsRebuilt(t *testing.T) {
+	var tr turn
+	through(t, &tr,
+		envOf(t, "session.step.started", `{"assistantMessageID":"msg_a","model":{"id":"from-frame","providerID":"p"}}`),
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_a","tokens":{"input":100,"output":10,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":5}`),
+	)
+	if len(tr.models) != 1 || tr.models[0].model != "p/from-frame" {
+		t.Fatalf("frames summed %+v", tr.models)
+	}
+
+	costs := []float64{0.25, 0.5, 0.125}
+	models := []Model{{ID: "deepseek-flash", ProviderID: "deepseek"}, {ID: "other", ProviderID: "prov"},
+		{ID: "deepseek-flash", ProviderID: "deepseek"}}
+	msgs := []Message{
+		{ID: "msg_1", Type: "assistant", Done: true, Model: models[0], Cost: &costs[0],
+			Tokens: &Tokens{Input: 10, Output: 1}},
+		{ID: "msg_2", Type: "assistant", Done: true, Model: models[1], Cost: &costs[1],
+			Tokens: &Tokens{Input: 20, Output: 2, Reasoning: 3}},
+		{ID: "msg_3", Type: "assistant", Done: true, Model: models[2], Cost: &costs[2],
+			Tokens: &Tokens{Input: 40, Output: 4}},
+		{ID: "msg_idle", Type: "idle", Outcome: "succeeded"},
+	}
+	drafts, ended := tr.resync(msgs)
+	if !ended {
+		t.Fatal("the idle entry ends the turn")
+	}
+	te := endedOf(t, drafts)
+	// One entry per model, in the order the list names them, not one per entry.
+	if len(te.Models) != 2 || te.Models[0].Model != "deepseek/deepseek-flash" || te.Models[1].Model != "prov/other" {
+		t.Fatalf("models %+v, want both in the list's order", te.Models)
+	}
+	first := event.Usage{InputTokens: 50, OutputTokens: 5}
+	if usageOf(te.Models[0]) != first || te.Models[0].CostUSD == nil || *te.Models[0].CostUSD != 0.375 {
+		t.Errorf("first entry %+v, want usage %+v cost 0.375", te.Models[0], first)
+	}
+	second := event.Usage{InputTokens: 20, OutputTokens: 5}
+	if usageOf(te.Models[1]) != second || te.Models[1].CostUSD == nil || *te.Models[1].CostUSD != 0.5 {
+		t.Errorf("second entry %+v, want usage %+v cost 0.5", te.Models[1], second)
+	}
+	wantUsage := event.Usage{InputTokens: 70, OutputTokens: 10}
+	if te.Usage == nil || *te.Usage != wantUsage || te.CostUSD == nil || *te.CostUSD != 0.875 {
+		t.Errorf("turn.ended %+v, want usage %+v cost 0.875", te, wantUsage)
+	}
+	testModelsAddUp(t, te)
+
+	// The step's own end frame, buffered while the list was read: it is counted already, in the sums and per model.
+	before := slices.Clone(tr.models)
+	usageBefore, costBefore := tr.usage, tr.cost
+	drafts, _ = through(t, &tr, envOf(t, "session.step.ended",
+		`{"assistantMessageID":"msg_1","tokens":{"input":10,"output":1,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":0.25}`))
+	if len(drafts) != 0 {
+		t.Errorf("the counted step's frame: %v", kinds(drafts))
+	}
+	if !slices.Equal(tr.models, before) || tr.usage != usageBefore || tr.cost != costBefore {
+		t.Errorf("the counted step's frame changed the sums: %+v %+v %v, want %+v", tr.models, tr.usage, tr.cost,
+			before)
 	}
 }
 
