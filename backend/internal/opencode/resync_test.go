@@ -495,6 +495,40 @@ func TestResync_stepModelFromTheFrames(t *testing.T) {
 	testModelsAddUp(t, te)
 }
 
+// The turn's model after a resync is its last step's whichever way that step's model was found: an entry that names
+// none counts under the model the frames named for it, and the turn advances to that model too, so the turn's model
+// and the entry of the step that ended it name the same model.
+func TestResync_lastStepModelFromTheFrames(t *testing.T) {
+	var tr turn
+	through(t, &tr,
+		envOf(t, "session.step.started", `{"assistantMessageID":"msg_1","model":{"id":"a","providerID":"p"}}`),
+		envOf(t, "session.step.started", `{"assistantMessageID":"msg_2","model":{"id":"b","providerID":"p"}}`),
+	)
+	costs := []float64{0.25, 0.5}
+	drafts, ended := tr.resync([]Message{
+		{ID: "msg_1", Type: "assistant", Done: true, Model: Model{ID: "a", ProviderID: "p"},
+			Cost: &costs[0], Tokens: &Tokens{Input: 10, Output: 1}},
+		// The list does not repeat this step's model: the frames named it when the step started.
+		{ID: "msg_2", Type: "assistant", Done: true, Cost: &costs[1], Tokens: &Tokens{Input: 4, Output: 2}},
+		{ID: "msg_idle", Type: "idle", Outcome: "succeeded"},
+	})
+	if !ended {
+		t.Fatal("the idle entry ends the turn")
+	}
+	te := endedOf(t, drafts)
+	if te.Model != "p/b" {
+		t.Errorf("model %q, want the last step's", te.Model)
+	}
+	if len(te.Models) != 2 || te.Models[0].Model != "p/a" || te.Models[1].Model != "p/b" {
+		t.Fatalf("models %+v, want the last step under the model the frames named", te.Models)
+	}
+	want := event.Usage{InputTokens: 4, OutputTokens: 2}
+	if usageOf(te.Models[1]) != want || te.Models[1].CostUSD == nil || *te.Models[1].CostUSD != 0.5 {
+		t.Errorf("last entry %+v, want usage %+v", te.Models[1], want)
+	}
+	testModelsAddUp(t, te)
+}
+
 // A model none of whose steps reported a cost carries none: an entry's nil cost is not a zero. A model with one costed
 // step and one without sums the one that had a cost, and the turn's own cost is unchanged either way.
 func TestResync_modelsWithoutCost(t *testing.T) {

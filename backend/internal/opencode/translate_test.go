@@ -583,6 +583,52 @@ func TestTurn_modelsTwoModels(t *testing.T) {
 	testModelsAddUp(t, te)
 }
 
+// A step frame's cost is optional, as a list entry's is: a step the provider costed nothing goes unreported, so its
+// model carries no cost at all, while a reported zero is a cost of zero. The turn's own cost counts such a step as no
+// cost either way.
+func TestTurn_modelWithoutCost(t *testing.T) {
+	var tr turn
+	drafts, ended := through(t, &tr,
+		envOf(t, "session.step.started",
+			`{"assistantMessageID":"msg_1","model":{"id":"deepseek-flash","providerID":"deepseek"}}`),
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_1","tokens":{"input":10,"output":2,"reasoning":1,`+
+			`"cache":{"read":0,"write":0}}}`),
+		envOf(t, "session.execution.succeeded", `{"sessionID":"ses_1"}`),
+	)
+	if !ended {
+		t.Fatal("the turn did not end")
+	}
+	te := endedOf(t, drafts)
+	if len(te.Models) != 1 || te.Models[0].Model != "deepseek/deepseek-flash" {
+		t.Fatalf("models %+v, want the step's model", te.Models)
+	}
+	if te.Models[0].CostUSD != nil {
+		t.Errorf("an entry no step costed carries %v, want none", *te.Models[0].CostUSD)
+	}
+	if te.CostUSD == nil || *te.CostUSD != 0 {
+		t.Errorf("turn cost %v, want zero", te.CostUSD)
+	}
+	testModelsAddUp(t, te)
+
+	// A reported zero is a cost the provider gave: the entry carries it, and absent is not zero.
+	var zero turn
+	drafts, ended = through(t, &zero,
+		envOf(t, "session.step.started",
+			`{"assistantMessageID":"msg_1","model":{"id":"deepseek-flash","providerID":"deepseek"}}`),
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_1","tokens":{"input":10,"output":2,`+
+			`"reasoning":0,"cache":{"read":0,"write":0}},"cost":0}`),
+		envOf(t, "session.execution.succeeded", `{"sessionID":"ses_1"}`),
+	)
+	if !ended {
+		t.Fatal("the turn did not end")
+	}
+	te = endedOf(t, drafts)
+	if len(te.Models) != 1 || te.Models[0].CostUSD == nil || *te.Models[0].CostUSD != 0 {
+		t.Fatalf("models %+v, want the reported zero", te.Models)
+	}
+	testModelsAddUp(t, te)
+}
+
 // A step whose start the turn never saw is counted under the turn's model at that point; one that ended before any
 // model was known goes to the turn's final model when the turn ends, so the entries still add up to the turn. Only a
 // turn that names no model at all leaves those steps out.

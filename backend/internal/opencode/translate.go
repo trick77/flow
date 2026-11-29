@@ -138,9 +138,11 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		return nil, false
 	case "session.step.ended":
 		var d struct {
-			AssistantMessageID string  `json:"assistantMessageID"`
-			Tokens             Tokens  `json:"tokens"`
-			Cost               float64 `json:"cost"`
+			AssistantMessageID string `json:"assistantMessageID"`
+			Tokens             Tokens `json:"tokens"`
+			// Cost is nil when the provider reported none for the step: the step then adds no cost, as a list
+			// entry without one does, and its model carries none until another step reports one.
+			Cost *float64 `json:"cost"`
 		}
 		if json.Unmarshal(e.Data, &d) != nil {
 			return nil, false
@@ -150,7 +152,7 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 			// count its step twice, in the sums and in its model's entry alike.
 			return nil, false
 		}
-		t.addStep(t.stepModel(d.AssistantMessageID), d.Tokens, &d.Cost)
+		t.addStep(t.stepModel(d.AssistantMessageID), d.Tokens, d.Cost)
 		return nil, false
 	case "session.step.failed":
 		var d struct {
