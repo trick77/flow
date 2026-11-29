@@ -37,13 +37,33 @@ type procUnits struct {
 	// props and argv are the systemd properties and the command line of each agent unit started, by unit.
 	props map[string][]string
 	argv  map[string][]string
+	// fail makes the next call of an operation ("state", "stop", "start") on the opencode unit fail, once, as a
+	// systemctl that fails does.
+	fail map[string]error
 	// rootProps are the systemd properties of each root unit started.
 	rootProps map[string][]string
 }
 
 func newUnits() *procUnits {
 	return &procUnits{running: map[string]context.CancelFunc{}, done: map[string]chan struct{}{},
-		props: map[string][]string{}, argv: map[string][]string{}}
+		props: map[string][]string{}, argv: map[string][]string{}, fail: map[string]error{}}
+}
+
+// failOnce makes the next call of op on the opencode unit fail.
+func (u *procUnits) failOnce(op string, err error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.fail[op] = err
+}
+
+// takeFail takes the error queued for this operation of the opencode unit, if any; u.mu is held.
+func (u *procUnits) takeFail(unit, op string) error {
+	if unit != layout.OpenCodeUnit {
+		return nil
+	}
+	err := u.fail[op]
+	delete(u.fail, op)
+	return err
 }
 
 func (u *procUnits) Start(_ context.Context, unit string, argv, props []string) error {
@@ -51,6 +71,9 @@ func (u *procUnits) Start(_ context.Context, unit string, argv, props []string) 
 	defer u.mu.Unlock()
 	// opencode serve runs nothing in this process: the unit is there while its context lives, which Stop ends.
 	if unit == layout.OpenCodeUnit {
+		if err := u.takeFail(unit, "start"); err != nil {
+			return err
+		}
 		if _, ok := u.running[unit]; ok {
 			return errors.New("unit " + unit + " already loaded")
 		}
@@ -116,6 +139,9 @@ func (u *procUnits) StartRoot(_ context.Context, unit string, argv, props []stri
 func (u *procUnits) State(_ context.Context, unit string) (flowdproto.UnitState, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if err := u.takeFail(unit, "state"); err != nil {
+		return "", err
+	}
 	if _, ok := u.running[unit]; ok {
 		return flowdproto.UnitActive, nil
 	}
@@ -136,6 +162,10 @@ func (u *procUnits) List(_ context.Context, glob string) ([]string, error) {
 
 func (u *procUnits) Stop(_ context.Context, unit string) error {
 	u.mu.Lock()
+	if err := u.takeFail(unit, "stop"); err != nil {
+		u.mu.Unlock()
+		return err
+	}
 	cancel, ok := u.running[unit]
 	done := u.done[unit]
 	u.mu.Unlock()
