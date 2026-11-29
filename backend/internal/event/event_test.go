@@ -192,7 +192,7 @@ func TestMappingFixtures(t *testing.T) {
 				In   json.RawMessage   `json:"in"`
 				Out  []json.RawMessage `json:"out"`
 			}
-			if err := strict(line, &c); err != nil || c.Case == "" || len(c.In) == 0 || len(c.Out) == 0 {
+			if err := strict(line, &c); err != nil || c.Case == "" || len(c.In) == 0 || c.Out == nil { // [] = no draft
 				t.Errorf("%s:%d: want case, in and out: %v", name, i+1, err)
 				continue
 			}
