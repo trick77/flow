@@ -3,6 +3,7 @@ package turnfacts
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -215,20 +216,103 @@ func objectsSize(t *testing.T, dir string) int64 {
 	return n
 }
 
-// A build artifact past MaxUntracked stays out of the snapshot, at both ends, and costs the object store nothing.
+// A build artifact past MaxFile stays out of the snapshot, at both ends, and costs the object store nothing.
 func TestFacts_largeUntracked(t *testing.T) {
 	dir := repo(t)
 	write(t, dir, "a.txt", []byte("one\n"))
 	commit(t, dir, "one")
-	write(t, dir, "build.bin", noise(MaxUntracked+1))
+	write(t, dir, "build.bin", noise(MaxFile+1))
 	before := objectsSize(t, dir)
 	s := take(t, dir)
+	if len(s.Skipped) != 1 || s.Skipped[0] != "build.bin" || len(s.Untracked) != 0 {
+		t.Fatalf("skipped %v untracked %v", s.Skipped, s.Untracked)
+	}
 	files, _ := facts(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head})
 	if files != nil {
 		t.Fatalf("an oversized untracked file is not the turn's change: %+v", files)
 	}
-	if grew := objectsSize(t, dir) - before; grew > MaxUntracked/16 {
-		t.Errorf("the object store grew by %d bytes for a %d byte untracked file", grew, MaxUntracked+1)
+	if grew := objectsSize(t, dir) - before; grew > MaxFile/16 {
+		t.Errorf("the object store grew by %d bytes for a %d byte untracked file", grew, MaxFile+1)
+	}
+}
+
+// An untracked file that crosses the cap between the two snapshots is not the turn's change: the end leaves it out, so
+// the end tree lacks it, and the entry that would call it deleted is dropped with the totals counting without it.
+func TestFacts_untrackedGrowsPastCap(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	write(t, dir, "build.bin", noise(MaxFile/10*9))
+	s := take(t, dir)
+	if len(s.Skipped) != 0 || len(s.Untracked) != 1 {
+		t.Fatalf("skipped %v untracked %v", s.Skipped, s.Untracked)
+	}
+	write(t, dir, "build.bin", noise(MaxFile/10*11))
+	files, _ := facts(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head})
+	if files != nil {
+		t.Fatalf("a file left out at the end is not the turn's change: %+v", files)
+	}
+}
+
+// The other way round: a file too large at the start stays out of the end tree even when it is small again, so the turn
+// reports neither a change nor a deletion.
+func TestFacts_untrackedShrinksBelowCap(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	write(t, dir, "build.bin", noise(MaxFile/10*11))
+	s := take(t, dir)
+	if len(s.Skipped) != 1 {
+		t.Fatalf("skipped %v", s.Skipped)
+	}
+	write(t, dir, "build.bin", noise(MaxFile/10*9))
+	files, _ := facts(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head})
+	if files != nil {
+		t.Fatalf("a file left out at the start is not the turn's change: %+v", files)
+	}
+}
+
+// A modified tracked file past the cap is left at its index version instead of being hashed on every turn: no change is
+// reported for it, and the object store does not grow by its size.
+func TestFacts_largeTracked(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	write(t, dir, "db.bin", noise(1024))
+	commit(t, dir, "one")
+	s := take(t, dir)
+	write(t, dir, "a.txt", []byte("one\ntwo\n"))
+	write(t, dir, "db.bin", noise(MaxFile+4096))
+	before := objectsSize(t, dir)
+	files, _ := facts(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head})
+	if files == nil || len(files.Files) != 1 || files.Files[0].Path != "a.txt" {
+		t.Fatalf("%+v", files)
+	}
+	if grew := objectsSize(t, dir) - before; grew > MaxFile/16 {
+		t.Errorf("the object store grew by %d bytes for a %d byte tracked file", grew, MaxFile+4096)
+	}
+}
+
+// A rule written during the turn moves no file: the two untracked files the start held are still on disk, so the end
+// tree holds them too, and the list names the .gitignore alone instead of calling them deleted.
+func TestFacts_ignoreRuleAdded(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, ".gitignore", []byte("*.log\n"))
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	write(t, dir, "dist/a.txt", []byte("a\n"))
+	write(t, dir, "dist/b.txt", []byte("b\n"))
+	s := take(t, dir)
+	if len(s.Untracked) != 2 {
+		t.Fatalf("untracked %v", s.Untracked)
+	}
+	write(t, dir, ".gitignore", []byte("*.log\ndist/\n"))
+
+	files, _ := facts(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head})
+	if files == nil || len(files.Files) != 1 || files.Files[0].Path != ".gitignore" {
+		t.Fatalf("%+v", files)
+	}
+	if files.Added != 1 || files.Removed != 0 {
+		t.Errorf("totals +%d -%d, want +1 -0", files.Added, files.Removed)
 	}
 }
 
@@ -458,6 +542,97 @@ func TestTake_cancelled(t *testing.T) {
 	}
 	if left := leftBehind(t, dir); len(left) != 0 {
 		t.Errorf("left behind %v", left)
+	}
+}
+
+// A deadline that ended a call keeps its cause: the host tells a timeout apart from a git that failed on its own.
+func TestTake_deadline(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	if _, err := Take(ctx, dir); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Take: %v", err)
+	}
+	if _, err := runGit(ctx, gitCall{dir: dir, limit: 1 << 10, args: []string{"rev-parse", "HEAD"}}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("runGit: %v", err)
+	}
+	if _, _, err := Facts(ctx, dir, "owner/repo", Snapshot{}, Base{}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Facts: %v", err)
+	}
+}
+
+// A path git cannot read costs no snapshot: it stays out of the end tree and the turn's other change is still reported.
+func TestFacts_unreadableFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("a root process reads a file with mode 000")
+	}
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	s := take(t, dir)
+	write(t, dir, "a.txt", []byte("one\ntwo\n"))
+	write(t, dir, "secret.bin", []byte("shh\n"))
+	if err := os.Chmod(filepath.Join(dir, "secret.bin"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	files, _ := facts(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head})
+	if files == nil || len(files.Files) != 1 || files.Files[0].Path != "a.txt" {
+		t.Fatalf("%+v", files)
+	}
+	if f := files.Files[0]; f.Added != 1 || f.Removed != 0 {
+		t.Errorf("%+v", f)
+	}
+}
+
+// A listed path that is gone before the add costs no snapshot: the call is retried without it and the rest is indexed.
+func TestAddPaths_vanished(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	idx := filepath.Join(t.TempDir(), "index")
+	env := []string{"GIT_INDEX_FILE=" + idx}
+	if err := addPaths(context.Background(), dir, env, false, []string{"a.txt", "gone.txt"}); err != nil {
+		t.Fatalf("addPaths: %v", err)
+	}
+	out, err := runGit(context.Background(), gitCall{dir: dir, env: env, limit: 1 << 10, args: []string{"ls-files", "--cached"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(out)); got != "a.txt" {
+		t.Errorf("indexed %q, want a.txt", got)
+	}
+}
+
+// A turn over more files than git's list holds in one read still gives every listed file its own counts: the second
+// call over just their paths fills them in.
+func TestFacts_cutCounts(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	s := take(t, dir)
+	const n = 20
+	for i := range n {
+		write(t, dir, filepath.Join("many", fmt.Sprintf("f%02d.txt", i)), []byte("x\ny\n"))
+	}
+	old := diffLimit
+	diffLimit = 800 // low enough that the 20 files do not fit in one read
+	t.Cleanup(func() { diffLimit = old })
+
+	files, _ := facts(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head})
+	if files == nil {
+		t.Fatal("no files event")
+	}
+	if files.TotalFiles != n || files.Added != 2*n || files.Removed != 0 {
+		t.Fatalf("total %d, +%d -%d, want %d, +%d -0", files.TotalFiles, files.Added, files.Removed, n, 2*n)
+	}
+	if len(files.Files) == 0 || len(files.Files) >= n {
+		t.Fatalf("%d files listed", len(files.Files))
+	}
+	for _, f := range files.Files {
+		if f.Added != 2 || f.Removed != 0 {
+			t.Errorf("%s +%d -%d, want +2 -0", f.Path, f.Added, f.Removed)
+		}
 	}
 }
 

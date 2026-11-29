@@ -174,8 +174,10 @@ when the event carries them, the list's sums otherwise.
 A turn ends without these facts when the host ended it itself (a lost turn after a crash, an adapter that exited,
 a host that stopped: no adapter left to wait for, or the host is going), when the session is a replay session (its
 recording plays `files.changed` already), when git failed or took longer than 5 s, when a worktree was added during
-the turn (it has no snapshot to compare against), or when the change is only an untracked file over 1 MiB (left out
-at both ends).
+the turn (it has no snapshot to compare against), or when the change is only a file over 1 MiB: a file that size,
+tracked or untracked, is left out of a snapshot at either end of the turn and counts at neither. A file that only
+became ignored during the turn is not reported as deleted: one the start tree held stays in the end tree while it is
+on disk.
 
 A `tool.started` of kind `subagent` carries the type the call asked for (`agentType`: general-purpose, Explore, cut to
 100 bytes; the adapter reads it from the uncut `input`) and, where the provider reports one, `background` for a call
