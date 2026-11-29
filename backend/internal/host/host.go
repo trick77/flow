@@ -114,8 +114,14 @@ type Host struct {
 	turn      string
 	// snaps are the open turn's start snapshots by repo, and snapTurn the turn they were taken for (facts.go): a
 	// turn's end compares against them, and endTurn drops them.
-	snaps        map[string]turnfacts.Snapshot
-	snapTurn     string
+	snaps    map[string]turnfacts.Snapshot
+	snapTurn string
+	// factsOff are the repositories whose start snapshot ran into the deadline: turn facts are off for them until
+	// the host restarts (facts.go).
+	factsOff map[string]bool
+	// ending is the open turn's end as the adapter reported it, while withFacts reads the turn's end facts, with
+	// that turn's id: a host.shutdown in that window ends the turn with it, not with its own interrupted end.
+	ending       *turnEnding
 	turns        int
 	turnStart    time.Time
 	interruptCmd string
@@ -190,7 +196,7 @@ func New(cfg Config) (*Host, error) {
 		blocks: map[string]string{}, subs: map[chan hostproto.Frame]struct{}{}, stop: make(chan struct{}),
 		jobsWake: make(chan struct{}, 1), jobsEnd: make(chan struct{}), jobsDone: make(chan struct{}),
 		model: cfg.Spec.Session.Model, effort: cfg.Spec.Session.Effort,
-		mode: cfg.Spec.Session.Mode, modeCap: cfg.Spec.Session.ModeCap}
+		mode: cfg.Spec.Session.Mode, modeCap: cfg.Spec.Session.ModeCap, factsOff: map[string]bool{}}
 	// Every host sends commands to its adapter, also one started without Pump (a startup drain, a test): the
 	// forwarder belongs to the host, not to the adapter's run.
 	h.jobsCtx, h.jobsCancel = context.WithCancel(context.Background())
@@ -662,11 +668,18 @@ func (h *Host) apply(c event.Command, p any) error {
 			return nil
 		}
 		if h.turn != "" {
-			// The agent is told to stop, and the host records the end now: the adapter's own turn.ended would
-			// arrive after the host is gone, and the next start would call the turn lost (failed, with the
-			// downtime in its duration).
-			h.interrupt(cmd)
-			h.endTurn(event.TurnEnded{Outcome: event.TurnOutcomeInterrupted}, cmd)
+			if e := h.ending; e != nil && e.turn == h.turn {
+				// The agent finished the turn and the host is reading its end facts: the adapter's own end is the
+				// one to write, with the usage and cost it reported, and there is nothing left to interrupt. The
+				// facts are dropped by withFacts, which then finds the turn gone.
+				h.endTurn(e.t, cmd)
+			} else {
+				// The agent is told to stop, and the host records the end now: the adapter's own turn.ended would
+				// arrive after the host is gone, and the next start would call the turn lost (failed, with the
+				// downtime in its duration).
+				h.interrupt(cmd)
+				h.endTurn(event.TurnEnded{Outcome: event.TurnOutcomeInterrupted}, cmd)
+			}
 		}
 		h.send(c)
 		h.requestStop()
@@ -833,9 +846,14 @@ func (h *Host) startTurn(cmd string, m event.MessageSend) error {
 	m.WhenBusy = ""
 	if c, err := event.NewCommand(id, h.cfg.Spec.Session.ID, event.CmdMessageSend, m); err == nil {
 		// The snapshot is taken before the adapter gets the message (facts.go): the turn's change begins where the
-		// agent's work begins, and an interrupt queued now still reaches the adapter behind the message.
-		if h.cfg.Facts != nil && len(h.worktrees) > 0 {
-			h.sendAfter(c, h.snapshots(turn, slices.Clone(h.worktrees)))
+		// agent's work begins, and an interrupt queued now still reaches the adapter behind the message. A worktree
+		// whose snapshot timed out before is left out: it would only make the message wait the full timeout again.
+		var wts []event.WorktreeAdded
+		if h.cfg.Facts != nil {
+			wts = h.factWorktrees()
+		}
+		if len(wts) > 0 {
+			h.sendAfter(c, h.snapshots(turn, wts))
 		} else {
 			h.send(c)
 		}
@@ -883,6 +901,8 @@ func (h *Host) endTurn(t event.TurnEnded, cmd string) {
 	}
 	h.append(event.KindTurnEnded, cmd, t)
 	h.turn, h.interruptCmd = "", ""
+	// The turn's end is written: an end the adapter reported for it waits no longer.
+	h.ending = nil
 	// A turn's snapshots are its own: the next turn takes new ones.
 	h.snaps, h.snapTurn = nil, ""
 	h.blocks, h.blockOrder = map[string]string{}, nil
@@ -908,6 +928,15 @@ func (h *Host) expire(cmd string) {
 			Decision: event.PlanDecisionExpired})
 	}
 	h.pendingID, h.pendingKind, h.pendingPerm = "", "", nil
+}
+
+// turnEnded is a turn.ended draft's payload; one that does not read is the adapter's failure.
+func turnEnded(d event.EventDraft) event.TurnEnded {
+	var t event.TurnEnded
+	if err := json.Unmarshal(d.Data, &t); err != nil {
+		return event.TurnEnded{Outcome: event.TurnOutcomeError, ErrorCode: "adapter"}
+	}
+	return t
 }
 
 // Draft takes one draft from the adapter.
@@ -957,11 +986,7 @@ func (h *Host) draft(d event.EventDraft) {
 		if h.turn == "" {
 			return
 		}
-		var t event.TurnEnded
-		if err := json.Unmarshal(d.Data, &t); err != nil {
-			t = event.TurnEnded{Outcome: event.TurnOutcomeError, ErrorCode: "adapter"}
-		}
-		h.endTurn(t, h.interruptCmd)
+		h.endTurn(turnEnded(d), h.interruptCmd)
 		if h.shutdownIdle {
 			h.requestStop()
 			return

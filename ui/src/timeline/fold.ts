@@ -207,8 +207,9 @@ export interface FilesItem {
   key: string;
   repo: string;
   files: FileChange[];
-  // The turn's totals over all files, set only when the event cut files
-  // short: the header shows them instead of the list's own counts.
+  // The turn's totals over all files: added and removed whenever the event
+  // carries them (the host sets them on every event). totalFiles alone says the
+  // event cut the list short.
   totalFiles?: number;
   added?: number;
   removed?: number;
