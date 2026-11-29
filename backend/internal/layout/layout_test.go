@@ -26,6 +26,7 @@ func TestPaths(t *testing.T) {
 		SetupJobID("ship"):           "setup-ship",
 		ProviderEnv:                  "/run/flow/credentials/providers.env",
 		OpenCodeEnv:                  "/run/flow/credentials/opencode.env",
+		OpenCodeRestart:              "/run/flow/credentials/opencode.restart",
 		OpenCodeCLI:                  "/usr/local/bin/opencode",
 	} {
 		if got != want {

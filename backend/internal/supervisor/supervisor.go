@@ -64,10 +64,11 @@ type Supervisor struct {
 	// ghMu serializes writing gh's files; notices holds when a session last got a GitHub notice of a code (mu).
 	ghMu    sync.Mutex
 	notices map[string]time.Time
-	// ocMu serializes the work on the sandbox's opencode serve unit; ocPending is a restart owed, held back by a
-	// running OpenCode turn (guarded by ocMu).
-	ocMu      sync.Mutex
-	ocPending bool
+	// ocMu serializes the work on the sandbox's opencode serve unit; ocRetrying is the goroutine that retries an owed
+	// restart running (guarded by ocMu). The restart owed itself is the marker (layout.OpenCodeRestart), so it outlives
+	// a flowd restart.
+	ocMu       sync.Mutex
+	ocRetrying bool
 	// ocBusy says whether an OpenCode session runs a turn now, ocRetry how often an owed restart is tried again;
 	// both are replaced by tests.
 	ocBusy  func(ctx context.Context) bool
