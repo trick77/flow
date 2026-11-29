@@ -716,7 +716,9 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   (`claudeAttribution`, `agentLanguage`, `agentInstructions`) push nothing: each spec carries them, and a session
   keeps those of its first start ("Owner preferences"). The standing instructions are one text of at most 4000 bytes
   of UTF-8 (bytes, not characters: they go into every start line and system prompt; the page counts the same way),
-  CRLF taken as LF, trimmed, every control character but the line break refused, as the other fields.
+  CRLF taken as LF, trimmed, every control character but the line break and the tab refused. Tabs pass, unlike in
+  the git fields: the text is prose for a system prompt and reaches only the start line (JSON) and the prompt, never
+  an environment file.
 
 ## Failures
 

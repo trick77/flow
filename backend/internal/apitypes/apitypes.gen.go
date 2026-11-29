@@ -162,8 +162,8 @@ type ProfileUpdate struct {
 	ConfigRepo        string        `json:"configRepo,omitempty"`
 	ClaudeAttribution bool          `json:"claudeAttribution,omitempty"`
 	AgentLanguage     AgentLanguage `json:"agentLanguage,omitempty"`
-	// At most 4000 bytes of UTF-8 after trimming; line breaks allowed (CRLF taken as LF), other control characters
-	// refused. Empty string clears it.
+	// At most 4000 bytes of UTF-8 after trimming; line breaks and tabs allowed (CRLF taken as LF), other control
+	// characters refused. Empty string clears it.
 	AgentInstructions string `json:"agentInstructions,omitempty"`
 }
 

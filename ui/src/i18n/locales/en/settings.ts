@@ -39,7 +39,7 @@ export const settings = {
   instructionsTooLong:
     "Too long: at most {{max}} bytes, this is {{over}} over. Shorten it to save.",
   invalidInstructions:
-    "Use at most {{max}} bytes, without control characters other than line breaks.",
+    "Not saved: the text holds a control character, such as a terminal escape sequence. Line breaks and tabs are fine; at most {{max}} bytes.",
   attribution: "Add Claude attribution to commits and pull requests",
   attributionHint:
     "When off, commits and pull requests carry no Co-Authored-By trailer or Claude line.",

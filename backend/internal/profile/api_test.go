@@ -122,10 +122,13 @@ func TestAPI(t *testing.T) {
 			t.Errorf("agent language %s: %d %s, changed %d", l, w.Code, w.Body, changed)
 		}
 	}
-	// Standing instructions: line breaks kept (CRLF as LF), surrounding space trimmed, exactly the limit in bytes taken.
+	// Standing instructions: line breaks and tabs kept (CRLF as LF), surrounding space trimmed, exactly the limit in
+	// bytes taken.
 	for _, tc := range [][2]string{
 		{`{"agentInstructions":"  Commit in small steps.\r\nRun the tests first.\n\n- never force-push\n "}`,
 			"Commit in small steps.\nRun the tests first.\n\n- never force-push"},
+		{`{"agentInstructions":"Before a commit:\n\t- run the tests\n\t- run the linter"}`,
+			"Before a commit:\n\t- run the tests\n\t- run the linter"},
 		{`{"agentInstructions":"` + strings.Repeat("ä", MaxInstructions/2) + `"}`, strings.Repeat("ä", MaxInstructions/2)},
 		{`{"agentInstructions":""}`, ""},
 	} {
@@ -162,10 +165,10 @@ func TestAPI(t *testing.T) {
 		`{"agentInstructions":"` + strings.Repeat("x", MaxInstructions+1) + `"}`: "agentInstructions",
 		// 2001 two-byte characters: under 4000 characters, over 4000 bytes.
 		`{"agentInstructions":"` + strings.Repeat("ä", MaxInstructions/2+1) + `"}`: "agentInstructions",
-		`{"agentInstructions":"a\tb"}`:         "agentInstructions",
-		`{"agentInstructions":"a\u001b[31mb"}`: "agentInstructions",
-		`{"agentInstructions":"a\u0000b"}`:     "agentInstructions",
-		`{"agentInstructions":"a\u0085b"}`:     "agentInstructions",
+		`{"agentInstructions":"a\u0007b"}`:                                         "agentInstructions",
+		`{"agentInstructions":"a\u001b[31mb"}`:                                     "agentInstructions",
+		`{"agentInstructions":"a\u0000b"}`:                                         "agentInstructions",
+		`{"agentInstructions":"a\u0085b"}`:                                         "agentInstructions",
 	} {
 		w := call(t, a.UpdateProfile, "PATCH", body)
 		var e apitypes.Error

@@ -29,7 +29,8 @@ type API struct {
 var _ httpapi.Profile = (*API)(nil)
 
 // Bounds of the profile's text fields. Git name and email end up in a session unit's environment file, so a control
-// character (a line break above all) is refused, never stored.
+// character (a line break above all) is refused, never stored. The standing instructions never reach such a file
+// (instructions).
 const (
 	maxGitName  = 200
 	maxGitEmail = 254
@@ -40,15 +41,16 @@ const (
 const MaxInstructions = 4000
 
 // instructions canonicalises and checks the standing instructions: line ends to \n, surrounding space trimmed, at
-// most MaxInstructions bytes, valid UTF-8, no control character but the line break (a tab or an escape sequence
-// pasted from a terminal is refused, as in the other fields).
+// most MaxInstructions bytes, valid UTF-8, no control character but the line break and the tab. They are prose for
+// a system prompt and go only into the start line (JSON) and the prompt, never into an environment file, so a tab
+// (an indented list) is harmless; an escape sequence pasted from a terminal is still refused.
 func instructions(v *string) (*string, error) {
 	if v == nil {
 		return nil, nil
 	}
 	s := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(*v, "\r\n", "\n"), "\r", "\n"))
 	if len(s) > MaxInstructions || !utf8.ValidString(s) ||
-		strings.IndexFunc(s, func(r rune) bool { return r != '\n' && unicode.IsControl(r) }) >= 0 {
+		strings.IndexFunc(s, func(r rune) bool { return r != '\n' && r != '\t' && unicode.IsControl(r) }) >= 0 {
 		return nil, invalid("agentInstructions")
 	}
 	return &s, nil
