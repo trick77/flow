@@ -484,7 +484,9 @@ describe("Timeline while a turn runs", () => {
     expect(screen.queryByTestId("tool:s4")).toBeNull();
     // The line is the working indicator: no second one below it.
     expect(document.querySelector(".working")).toBeNull();
-    expect(document.querySelectorAll(".spin")).toHaveLength(1);
+    expect(head().querySelector(".dots")).not.toBeNull();
+    expect(document.querySelectorAll(".dots")).toHaveLength(1);
+    expect(document.querySelectorAll(".spin")).toHaveLength(0);
   });
 
   it("splits at the agent's text: the text stays above new steps", () => {
@@ -947,7 +949,7 @@ describe("Timeline: one live indication, at the bottom", () => {
     const { container, rerender } = show(foldEvents(stateOf(events)), true);
     const closed = screen.getByRole("button", { name: line("2 steps") });
     expect(closed.querySelector(".spin")).toBeNull();
-    // The clock and the spinner went to the indicator below the text.
+    // The clock and the dots went to the indicator below the text.
     expect(spinners()).toHaveLength(0);
     const working = container.querySelector(".working") as HTMLElement;
     expect(working).toHaveTextContent(/^Working for [^·]+$/);
@@ -1009,7 +1011,9 @@ describe("Timeline: one live indication, at the bottom", () => {
     const live = screen.getByRole("button", {
       name: /^Working for .*·\s*Runningc$/,
     });
-    expect(spinners()).toHaveLength(1);
+    expect(spinners()).toHaveLength(0);
+    expect(document.querySelectorAll(".dots")).toHaveLength(1);
+    expect(live.querySelector(".dots")).not.toBeNull();
     fireEvent.click(live);
     expect(screen.queryByTestId("tool:n")).toBeNull();
     fireEvent.click(earlier);

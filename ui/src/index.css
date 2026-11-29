@@ -647,7 +647,7 @@ svg.i {
 .fold-head.live > * {
   flex: 0 0 auto;
 }
-.fold-head > .spin {
+.fold-head > .dots {
   margin-right: 10px;
 }
 .fold-head > .fold-step {
@@ -1332,7 +1332,7 @@ svg.i {
   font-size: 0.8125rem;
 }
 /* One line, cut at the end: a long command does not change its height. */
-.working > span {
+.working > span:not(.dots) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1349,13 +1349,14 @@ svg.i {
   align-items: flex-end;
   gap: 5px;
   height: 10px;
+  padding: 3px 0;
 }
 .dots span {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--color-accent-strong);
-  animation: bounce 1.2s ease-in-out infinite;
+  animation: working-bounce 1.2s ease-in-out infinite;
 }
 .dots span:nth-child(2) {
   animation-delay: 0.15s;
@@ -1363,7 +1364,8 @@ svg.i {
 .dots span:nth-child(3) {
   animation-delay: 0.3s;
 }
-@keyframes bounce {
+/* Not "bounce": Tailwind's own @keyframes bounce comes later and wins. */
+@keyframes working-bounce {
   0%,
   80%,
   100% {
