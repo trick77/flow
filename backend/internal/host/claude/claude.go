@@ -14,18 +14,15 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 )
 
-// Error codes of turns the adapter ends itself (docs/ownership.md lists them as the host's, not the provider's).
+// Error codes of turns the adapter ends itself, aliased so callers and tests name them from this package.
 const (
-	// CodeExited: the sidecar exited, or its pipe broke, while the turn ran.
-	CodeExited = "adapter_exited"
-	// CodeStart: the sidecar could not be started for the turn.
-	CodeStart = "adapter"
-	// NoticeNotRun precedes a turn the adapter ends because its sidecar died (params: messageId): the message may
-	// not have run, or not fully, and the owner may send it again. The adapter never does that itself.
-	NoticeNotRun = "message_may_not_have_run"
+	CodeExited   = adapterkit.CodeExited
+	CodeStart    = adapterkit.CodeStart
+	NoticeNotRun = adapterkit.NoticeNotRun
 )
 
 // Stop bounds. The sidecar's immediate shutdown interrupts a running turn and waits up to its own grace
@@ -66,9 +63,7 @@ type Config struct {
 // Adapter is the Claude adapter (host.Adapter): one sidecar process at a time, started on demand.
 type Adapter struct {
 	cfg  Config
-	mu   sync.Mutex
-	in   []event.Command
-	wake chan struct{}
+	q    *adapterkit.Queue
 	seq  int
 	pipe func() (*os.File, *os.File, error) // os.Pipe; tests make it fail
 }
@@ -90,31 +85,16 @@ func New(cfg Config) *Adapter {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Adapter{cfg: cfg, wake: make(chan struct{}, 1), pipe: os.Pipe}
+	return &Adapter{cfg: cfg, q: adapterkit.NewQueue(), pipe: os.Pipe}
 }
 
 // Config is the adapter's configuration, defaults filled in.
 func (a *Adapter) Config() Config { return a.cfg }
 
-// Send implements host.Adapter. It never blocks and never drops: the host calls it under its lock, also while Run
-// waits for the host to take a draft.
+// Send implements host.Adapter: it hands the command to the queue, which never blocks.
 func (a *Adapter) Send(c event.Command) error {
-	a.mu.Lock()
-	a.in = append(a.in, c)
-	a.mu.Unlock()
-	select {
-	case a.wake <- struct{}{}:
-	default:
-	}
+	a.q.Push(c)
 	return nil
-}
-
-func (a *Adapter) take() []event.Command {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	in := a.in
-	a.in = nil
-	return in
 }
 
 // run is the state of Run: the sidecar and the turn it was given.
@@ -135,7 +115,7 @@ type run struct {
 func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 	r := &run{a: a, ctx: ctx, out: out}
 	for {
-		for _, c := range a.take() {
+		for _, c := range a.q.Take() {
 			r.command(c)
 		}
 		var drafts <-chan event.EventDraft
@@ -147,7 +127,7 @@ func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 		case <-ctx.Done():
 			r.stop()
 			return nil
-		case <-a.wake:
+		case <-a.q.Wake():
 		case d, ok := <-drafts:
 			if !ok {
 				r.ended()
@@ -208,15 +188,10 @@ func (r *run) forward(d event.EventDraft) {
 	}
 }
 
-// endTurn ends the turn the sidecar can no longer end; the host expires the open request and adds the duration.
+// endTurn ends the turn the sidecar can no longer end.
 func (r *run) endTurn(outcome event.TurnOutcome, code string) {
-	t := event.TurnEnded{Outcome: outcome}
-	if outcome != event.TurnOutcomeInterrupted {
-		t.ErrorCode = code
-	}
-	b, _ := json.Marshal(t) // contract types always marshal
 	r.turn, r.interrupted = false, false
-	r.forward(event.EventDraft{Kind: event.KindTurnEnded, Data: b})
+	r.forward(adapterkit.TurnEnded(outcome, code))
 }
 
 // ended takes the rest of a sidecar's output once it exited or closed its stdout, makes sure it is gone and ends
@@ -233,13 +208,9 @@ func (r *run) ended() {
 		r.endTurn(event.TurnOutcomeInterrupted, "")
 		return
 	}
-	// Never sent again by itself: the message may have started work, and running it twice can repeat commands. The
-	// owner learns it may not have run (fully) and decides.
 	var m event.MessageSend
 	_ = json.Unmarshal(r.sent.Data, &m)
-	b, _ := json.Marshal(event.Notice{Code: NoticeNotRun, Level: event.NoticeLevelError,
-		Params: map[string]string{"messageId": m.MessageID}})
-	r.forward(event.EventDraft{Kind: event.KindNotice, Data: b})
+	r.forward(adapterkit.NotRun(m.MessageID))
 	r.endTurn(event.TurnOutcomeError, CodeExited)
 }
 

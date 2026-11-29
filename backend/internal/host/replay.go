@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 )
 
@@ -144,7 +145,7 @@ func (r *Replay) play(ctx context.Context, turn string, out chan<- event.EventDr
 				t.Usage, t.CostUSD, t.Provider, t.Model = rec.Usage, rec.CostUSD, rec.Provider, rec.Model
 			}
 		}
-		return emit(draft(event.KindTurnEnded, t))
+		return emit(adapterkit.Draft(event.KindTurnEnded, t))
 	}
 	waiting := ""
 	for i := 0; i < len(r.steps); i++ {
@@ -198,7 +199,7 @@ func (r *Replay) play(ctx context.Context, turn string, out chan<- event.EventDr
 }
 
 func (r *Replay) denied(emit func(event.EventDraft) bool, end func(event.TurnOutcome, json.RawMessage) bool) bool {
-	if !emit(draft(event.KindAssistantText, event.AssistantText{BlockID: "denied-" + strconv.FormatInt(r.now().UnixNano(), 36),
+	if !emit(adapterkit.Draft(event.KindAssistantText, event.AssistantText{BlockID: "denied-" + strconv.FormatInt(r.now().UnixNano(), 36),
 		Text: "Understood: I did not run it. The changes are in place; run the check yourself when you are ready."})) {
 		return false
 	}
@@ -218,7 +219,7 @@ func (r *Replay) stream(ctx context.Context, d event.EventDraft, emit func(event
 		for n < len(rest) && !utf8.RuneStart(rest[n]) {
 			n++
 		}
-		if !emit(draft(event.KindAssistantTextDelta, event.AssistantTextDelta{BlockID: p.BlockID, Text: rest[:n]})) {
+		if !emit(adapterkit.Draft(event.KindAssistantTextDelta, event.AssistantTextDelta{BlockID: p.BlockID, Text: rest[:n]})) {
 			return false
 		}
 		rest = rest[n:]
@@ -233,10 +234,8 @@ func (r *Replay) stream(ctx context.Context, d event.EventDraft, emit func(event
 	return true
 }
 
-func draft(kind event.EventKind, payload any) event.EventDraft {
-	b, _ := json.Marshal(payload) // contract types always marshal
-	return event.EventDraft{Kind: kind, Data: b}
-}
+// draft is adapterkit.Draft under the name the host's tests build their drafts with.
+var draft = adapterkit.Draft
 
 // suffixIDs appends -<turn> to the ids a turn's events share (toolId, requestId, blockId), so turns never reuse one.
 func suffixIDs(data json.RawMessage, turn string) json.RawMessage {
