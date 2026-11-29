@@ -159,6 +159,8 @@ export const timeline = {
   // Files card.
   filesChanged_one: "{{n}} file changed",
   filesChanged_other: "{{n}} files changed",
+  filesMore_one: "and {{n}} more file",
+  filesMore_other: "and {{n}} more files",
   fileChange: {
     added: "new",
     deleted: "deleted",

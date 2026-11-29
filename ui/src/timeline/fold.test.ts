@@ -1,6 +1,7 @@
-import type { TypedEvent } from "../contract/events.gen";
+import type { FileChange, TypedEvent } from "../contract/events.gen";
 import { fixtureEvents, mk } from "../test/flowEvents";
 import {
+  type FilesItem,
   foldEvents,
   type FoldItem,
   type GateRow,
@@ -352,6 +353,55 @@ describe("foldEvents edge cases", () => {
       state: "queued",
       position: 1,
     });
+  });
+});
+
+describe("foldEvents: a changed-files list's totals", () => {
+  const file = (path: string): FileChange => ({
+    path,
+    change: "modified",
+    added: 2,
+    removed: 1,
+  });
+
+  it("carries the turn's totals of a cut list through", () => {
+    const f = foldRaw([
+      mk(
+        "files.changed",
+        {
+          repo: "dev/riptide",
+          files: [file("a.go"), file("b.go")],
+          totalFiles: 5_000,
+          added: 90_000,
+          removed: 1_234,
+        },
+        { seq: 1 },
+      ),
+    ]);
+    expect(f.items[0]).toMatchObject({
+      type: "files",
+      key: "files:1",
+      repo: "dev/riptide",
+      totalFiles: 5_000,
+      added: 90_000,
+      removed: 1_234,
+    });
+    expect((f.items[0] as FilesItem).files).toHaveLength(2);
+  });
+
+  it("leaves them undefined when the list is the whole turn", () => {
+    const f = foldRaw([
+      mk(
+        "files.changed",
+        { repo: "dev/scener", files: [file("a.go")] },
+        { seq: 1 },
+      ),
+    ]);
+    const item = f.items[0] as FilesItem;
+    expect(item.files).toHaveLength(1);
+    expect(item.totalFiles).toBeUndefined();
+    expect(item.added).toBeUndefined();
+    expect(item.removed).toBeUndefined();
   });
 });
 

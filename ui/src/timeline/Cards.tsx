@@ -86,9 +86,13 @@ export function TodoList({ item }: { item: TodoListItem }) {
 export function FilesCard({ item }: { item: FilesItem }) {
   const { t } = useTranslation("timeline");
   const [open, setOpen] = useState(false);
-  const added = item.files.reduce((n, f) => n + f.added, 0);
-  const removed = item.files.reduce((n, f) => n + f.removed, 0);
-  const count = item.files.length;
+  // The event's totals cover the files its list leaves out; without them the
+  // list is the whole turn.
+  const added = item.added ?? item.files.reduce((n, f) => n + f.added, 0);
+  const removed = item.removed ?? item.files.reduce((n, f) => n + f.removed, 0);
+  const count = item.totalFiles ?? item.files.length;
+  const more =
+    item.totalFiles !== undefined ? item.totalFiles - item.files.length : 0;
   return (
     <div className="card">
       <div className="card-h">
@@ -127,6 +131,11 @@ export function FilesCard({ item }: { item: FilesItem }) {
               </span>
             </li>
           ))}
+          {more > 0 && (
+            <li className="card-sub">
+              {t("filesMore", { count: more, n: formatNumber(more) })}
+            </li>
+          )}
         </ul>
       )}
     </div>

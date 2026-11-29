@@ -207,6 +207,11 @@ export interface FilesItem {
   key: string;
   repo: string;
   files: FileChange[];
+  // The turn's totals over all files, set only when the event cut files
+  // short: the header shows them instead of the list's own counts.
+  totalFiles?: number;
+  added?: number;
+  removed?: number;
 }
 
 export interface ResumedItem {
@@ -1056,14 +1061,19 @@ function createFolder(): Folder {
         items.push(t);
         break;
       }
-      case "files.changed":
-        items.push({
+      case "files.changed": {
+        const f: FilesItem = {
           type: "files",
           key: `files:${e.seq}`,
           repo: e.data.repo,
           files: e.data.files,
-        });
+        };
+        if (e.data.totalFiles !== undefined) f.totalFiles = e.data.totalFiles;
+        if (e.data.added !== undefined) f.added = e.data.added;
+        if (e.data.removed !== undefined) f.removed = e.data.removed;
+        items.push(f);
         break;
+      }
       case "session.resumed":
         // A new host: the agent process that ran the tasks so far is gone.
         endTasks();
