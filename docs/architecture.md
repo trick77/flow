@@ -212,7 +212,8 @@ sandbox (Incus system container, one per project)
   earlier lines. A line is at most `event.MaxLine` (1 MiB): tool output is cut to 16 KiB (head and tail).
 - **Ephemeral events** (`assistant.text_delta`, `tool.progress`, `live.snapshot`) are never logged and carry no
   seq; they travel only on the host's live subscription, then Flow's SSE. The durable `assistant.text` with the same
-  `blockId` replaces the deltas. A late subscriber first gets `live.snapshot` of the open blocks. The spec's "logs are
+  `blockId` replaces the deltas. A late subscriber first gets `live.snapshot` of the open blocks, the agent's own (a subagent's, `parentTool`,
+  shows once written). The spec's "logs are
   complete" holds for content: every delta is contained in a durable event that follows it; only token-by-token
   timing is not kept.
 - **Reading and following.** Readers seek with a sparse in-memory index (seq → offset every 256 lines, built on
