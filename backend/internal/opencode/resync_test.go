@@ -246,7 +246,7 @@ func TestResync_withoutAnIdleEntry(t *testing.T) {
 // row, once.
 func TestResync_openTool(t *testing.T) {
 	running := Message{ID: "msg_open", Type: "assistant", Model: Model{ID: "deepseek-flash", ProviderID: "deepseek"},
-		Parts: []Part{{Type: "tool", ID: "call_open", Name: "shell", CreatedMs: 100,
+		Parts: []Part{{Type: "tool", ID: "call_open", Name: "shell", CreatedMs: 100, Ran: true,
 			State: &ToolState{Status: "running", Input: json.RawMessage(`{"command":"make test"}`)}}}}
 	var tr turn
 	drafts, ended := tr.resync([]Message{running})
@@ -372,5 +372,134 @@ func TestResync_usageReplaced(t *testing.T) {
 	}
 	if te.CostUSD == nil || *te.CostUSD != 6 {
 		t.Errorf("cost = %v", te.CostUSD)
+	}
+}
+
+// A block the list still streams is only what arrived of it: the record leaves it to the stream, whose end frame
+// brings the whole text.
+func TestResync_unfinishedText(t *testing.T) {
+	streaming := Message{ID: "msg_1", Type: "assistant", Model: Model{ID: "deepseek-flash", ProviderID: "deepseek"},
+		Parts: []Part{{Type: "text", Text: "half an ans"}}}
+	var tr turn
+	if drafts, ended := tr.resync([]Message{streaming}); ended || len(drafts) != 0 {
+		t.Fatalf("a text part still streaming: %v, ended %v", kinds(drafts), ended)
+	}
+	drafts, ended := through(t, &tr, envOf(t, "session.text.ended",
+		`{"assistantMessageID":"msg_1","ordinal":0,"text":"half an answer"}`))
+	if ended || len(drafts) != 1 || drafts[0].Kind != event.KindAssistantText {
+		t.Fatalf("the frame that ends the block: %v, ended %v", kinds(drafts), ended)
+	}
+	var text event.AssistantText
+	_ = json.Unmarshal(drafts[0].Data, &text)
+	if text.BlockID != "msg_1:0" || text.Text != "half an answer" {
+		t.Errorf("text %+v", text)
+	}
+}
+
+// A thinking block still streaming is left to the stream for the same reason as a text block.
+func TestResync_unfinishedReasoning(t *testing.T) {
+	streaming := Message{ID: "msg_1", Type: "assistant", Model: Model{ID: "deepseek-flash", ProviderID: "deepseek"},
+		Parts: []Part{{Type: "reasoning", Text: "The user"}}}
+	var tr turn
+	if drafts, ended := tr.resync([]Message{streaming}); ended || len(drafts) != 0 {
+		t.Fatalf("a reasoning part still streaming: %v, ended %v", kinds(drafts), ended)
+	}
+	drafts, ended := through(t, &tr, envOf(t, "session.reasoning.ended",
+		`{"assistantMessageID":"msg_1","ordinal":0,"text":"The user wants the tests green."}`))
+	if ended || len(drafts) != 1 || drafts[0].Kind != event.KindAssistantThinking {
+		t.Fatalf("the frame that ends the block: %v, ended %v", kinds(drafts), ended)
+	}
+	var thinking event.AssistantThinking
+	_ = json.Unmarshal(drafts[0].Data, &thinking)
+	if thinking.BlockID != "msg_1:r0" || thinking.Text != "The user wants the tests green." {
+		t.Errorf("thinking %+v", thinking)
+	}
+}
+
+// A call that has not run yet is still collecting its input: nobody saw it start, so the record opens no row for it
+// and the stream's own frame does.
+func TestResync_toolWithoutRan(t *testing.T) {
+	collecting := Message{ID: "msg_1", Type: "assistant", Model: Model{ID: "deepseek-flash", ProviderID: "deepseek"},
+		Parts: []Part{{Type: "tool", ID: "call_1", Name: "shell", CreatedMs: 100,
+			State: &ToolState{Status: "running"}}}}
+	var tr turn
+	if drafts, ended := tr.resync([]Message{collecting}); ended || len(drafts) != 0 {
+		t.Fatalf("a call still collecting its input: %v, ended %v", kinds(drafts), ended)
+	}
+	drafts, ended := through(t, &tr, envAt(t, "session.tool.called", 110,
+		`{"id":"call_1","input":{"command":"make test"}}`))
+	if ended || len(drafts) != 1 || drafts[0].Kind != event.KindToolStarted {
+		t.Fatalf("the frame that starts the call: %v, ended %v", kinds(drafts), ended)
+	}
+	var start event.ToolStarted
+	_ = json.Unmarshal(drafts[0].Data, &start)
+	if start.ToolID != "call_1" || start.Name != "shell" || start.Command != "make test" {
+		t.Errorf("call %+v", start)
+	}
+}
+
+// The list may hold a later turn's entries as well: the record ends this turn at its idle entry, so the following
+// turn brings neither a block nor a step into it.
+func TestResync_listHoldingTwoTurns(t *testing.T) {
+	turns := turnEntries(t)
+	if len(turns) != 2 {
+		t.Fatalf("%d turns in the fixture, want 2", len(turns))
+	}
+	// The untrimmed list since the first prompt: everything the list holds after it.
+	list := append(slices.Clone(turns[0]), turns[1]...)
+	alone := &turn{cwd: "/home/flow/work/.sessions/wal"}
+	wantDrafts, _ := alone.resync(turns[0])
+
+	tr := &turn{cwd: "/home/flow/work/.sessions/wal"}
+	drafts, ended := tr.resync(list)
+	if !ended {
+		t.Fatal("the first turn's idle entry ends it")
+	}
+	got, _ := json.Marshal(drafts)
+	want, _ := json.Marshal(wantDrafts)
+	if !sameJSON(t, got, want) {
+		t.Fatalf("drafts %s\nwant the first turn's only: %s", got, want)
+	}
+	if tr.steps != 3 {
+		t.Errorf("%d steps summed, want the first turn's three", tr.steps)
+	}
+	var te event.TurnEnded
+	_ = json.Unmarshal(drafts[len(drafts)-1].Data, &te)
+	wantUsage := event.Usage{InputTokens: 5214, OutputTokens: 100, CacheReadTokens: 36992}
+	if te.Usage == nil || *te.Usage != wantUsage || te.Model != "deepseek/deepseek-flash" ||
+		te.CostUSD == nil || math.Abs(*te.CostUSD-0.000953076) > 1e-12 {
+		t.Errorf("turn.ended %+v, want usage %+v", te, wantUsage)
+	}
+}
+
+// A step the list summed is not added by its own end frame: a frame the new stream buffered while the list was read
+// would count the same tokens twice. A step the list could not count — one the interrupt left without tokens — is
+// added by its frame.
+func TestResync_stepNotCountedTwice(t *testing.T) {
+	var tr turn
+	if drafts, ended := tr.resync([]Message{
+		{ID: "msg_1", Type: "assistant", Done: true,
+			Model: Model{ID: "deepseek-flash", ProviderID: "deepseek"}, Tokens: &Tokens{Input: 10, Output: 2}},
+		{ID: "msg_2", Type: "assistant", Done: true},
+	}); ended || len(drafts) != 0 {
+		t.Fatalf("the record's steps: %v, ended %v", kinds(drafts), ended)
+	}
+	drafts, _ := through(t, &tr, envOf(t, "session.step.ended",
+		`{"assistantMessageID":"msg_1","tokens":{"input":10,"output":2,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":0.5}`))
+	if len(drafts) != 0 {
+		t.Errorf("the step the list summed: %v", kinds(drafts))
+	}
+	if tr.steps != 1 || tr.usage.InputTokens != 10 || tr.cost != 0 {
+		t.Errorf("sums %d %+v %v", tr.steps, tr.usage, tr.cost)
+	}
+	drafts, _ = through(t, &tr, envOf(t, "session.step.ended",
+		`{"assistantMessageID":"msg_2","tokens":{"input":4,"output":1,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":0.25}`))
+	if len(drafts) != 0 {
+		t.Errorf("a step frame: %v", kinds(drafts))
+	}
+	if tr.steps != 2 || tr.usage.InputTokens != 14 || tr.usage.OutputTokens != 3 || tr.cost != 0.25 {
+		t.Errorf("sums %d %+v %v", tr.steps, tr.usage, tr.cost)
 	}
 }

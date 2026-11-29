@@ -357,6 +357,7 @@ func TestMessagesSince(t *testing.T) {
 				`"state":{"status":"completed","input":{"command":"true"},`+
 				`"content":[{"type":"text","text":"ok"}],"metadata":{"exit":0}},`+
 				`"time":{"created":10,"ran":11,"completed":19}}],`+
+				`"time":{"created":5,"completed":30},`+
 				`"cost":0.5,"tokens":{"input":1,"output":2,"reasoning":3,"cache":{"read":4,"write":5}}}],`+
 				`"cursor":{"next":"p2"}}`)
 		case "p2":
@@ -387,11 +388,19 @@ func TestMessagesSince(t *testing.T) {
 		a.Tokens.Reasoning != 3 || a.Tokens.Cache.Read != 4 || a.Tokens.Cache.Write != 5 {
 		t.Errorf("entry %+v", a)
 	}
+	// Only the times the entry and the part carry make an entry and a block finished.
+	if !a.Done {
+		t.Error("the entry carries time.completed")
+	}
 	if len(a.Parts) != 2 || a.Parts[0].Type != "text" || a.Parts[0].Text != "an answer" {
 		t.Fatalf("parts %+v", a.Parts)
 	}
+	if a.Parts[0].Done {
+		t.Error("a text part without time.completed is still streaming")
+	}
 	call := a.Parts[1]
 	if call.ID != "call_1" || call.Name != "shell" || call.CreatedMs != 10 || call.CompletedMs != 19 ||
+		!call.Ran || !call.Done ||
 		call.State == nil || call.State.Status != "completed" || call.State.Exit == nil || *call.State.Exit != 0 ||
 		!sameJSON(t, call.State.Input, []byte(`{"command":"true"}`)) ||
 		!sameJSON(t, call.State.Content, []byte(`[{"type":"text","text":"ok"}]`)) {
@@ -442,6 +451,122 @@ func TestMessagesSince_notFound(t *testing.T) {
 	msgs, found, err = c.MessagesSince(t.Context(), "ses_1", "msg_gone")
 	if err != nil || found || len(msgs) != 0 || pages != 1 {
 		t.Errorf("a list that ended: %d entries, found %v, %d pages, %v", len(msgs), found, pages, err)
+	}
+}
+
+// Running reads the server's list of sessions that execute now: a session the server left after a restart is not
+// in it, and neither is one that sits idle.
+func TestRunning(t *testing.T) {
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		_, _ = io.WriteString(w, `{"data":{"ses_1":{"type":"running"},"ses_2":{"type":"running"}}}`)
+	})
+	running, err := c.Running(t.Context(), "ses_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !running {
+		t.Error("ses_1 executes now")
+	}
+	if got.Method != http.MethodGet || got.URI != "/api/session/active" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	if got.User != "opencode" || got.Password != "s3cret" {
+		t.Errorf("auth %q/%q", got.User, got.Password)
+	}
+	if running, err = c.Running(t.Context(), "ses_9"); err != nil || running {
+		t.Errorf("a session that does not run: %v, %v", running, err)
+	}
+	if running, err = c.Running(t.Context(), ""); err != nil || running {
+		t.Errorf("an empty list holds no session: %v, %v", running, err)
+	}
+}
+
+// A session's pending requests come back as the frames' own data: they are what a catch-up cannot read off the
+// message list.
+func TestPendingPermissions(t *testing.T) {
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		_, _ = io.WriteString(w, `{"data":[{"id":"per_1","sessionID":"ses_1","action":"shell",`+
+			`"resources":["make test"],"save":false,`+
+			`"source":{"type":"tool","messageID":"msg_1","id":"call_1"}}]}`)
+	})
+	pending, err := c.PendingPermissions(t.Context(), "ses_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodGet || got.URI != "/api/session/ses_1/permission" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	if got.User != "opencode" || got.Password != "s3cret" {
+		t.Errorf("auth %q/%q", got.User, got.Password)
+	}
+	if len(pending) != 1 || !sameJSON(t, pending[0], []byte(`{"id":"per_1","sessionID":"ses_1",`+
+		`"action":"shell","resources":["make test"],"save":false,`+
+		`"source":{"type":"tool","messageID":"msg_1","id":"call_1"}}`)) {
+		t.Errorf("pending %v", pending)
+	}
+	c = testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"data":[]}`)
+	})
+	if pending, err = c.PendingPermissions(t.Context(), "ses_1"); err != nil || len(pending) != 0 {
+		t.Errorf("no request pending: %v, %v", pending, err)
+	}
+}
+
+func TestPendingForms(t *testing.T) {
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		_, _ = io.WriteString(w, `{"data":[{"id":"frm_1","sessionID":"ses_1","title":"Pick one",`+
+			`"fields":[{"key":"q0","type":"single","label":"Which?","options":[{"id":"a"},{"id":"b"}]}]}]}`)
+	})
+	pending, err := c.PendingForms(t.Context(), "ses_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodGet || got.URI != "/api/session/ses_1/form" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	if got.User != "opencode" || got.Password != "s3cret" {
+		t.Errorf("auth %q/%q", got.User, got.Password)
+	}
+	if len(pending) != 1 || !sameJSON(t, pending[0], []byte(`{"id":"frm_1","sessionID":"ses_1",`+
+		`"title":"Pick one","fields":[{"key":"q0","type":"single","label":"Which?",`+
+		`"options":[{"id":"a"},{"id":"b"}]}]}`)) {
+		t.Errorf("pending %v", pending)
+	}
+	c = testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"data":[]}`)
+	})
+	if pending, err = c.PendingForms(t.Context(), "ses_1"); err != nil || len(pending) != 0 {
+		t.Errorf("no form pending: %v, %v", pending, err)
+	}
+}
+
+// A page past the last entry answers with no entries and may still carry a next: the walk stops there instead of
+// reading on into a list that holds nothing.
+func TestMessagesSince_stopsAtAnEmptyPage(t *testing.T) {
+	pages := 0
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		pages++
+		if r.URL.Query().Get("cursor") == "" {
+			_, _ = io.WriteString(w, `{"data":[{"id":"msg_a","type":"assistant"}],"cursor":{"next":"p2"}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[],"cursor":{"next":"p3"}}`)
+	})
+	msgs, found, err := c.MessagesSince(t.Context(), "ses_1", "msg_gone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found || len(msgs) != 0 {
+		t.Errorf("found %v with %d entries", found, len(msgs))
+	}
+	if pages != 2 {
+		t.Errorf("read %d pages, want the two up to the empty one", pages)
 	}
 }
 

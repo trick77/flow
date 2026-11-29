@@ -33,13 +33,17 @@ func (t *turn) resync(msgs []Message) (drafts []event.EventDraft, ended bool) {
 // sumUp replaces the turn's sums with the message list's: its assistant entries are the steps the turn ran, so its
 // usage, cost, step count and model are read off them whole. What frames summed before the break is a subset of the
 // same steps and must not be counted again. A step the turn's interrupt cut off reports no tokens: it counts for
-// nothing, as on the stream.
+// nothing, as on the stream. The sums stop at the execution's end, as the drafts do: a later turn's entries in the
+// list belong to that turn, not to this one.
 func (t *turn) sumUp(msgs []Message) {
 	var usage event.Usage
 	var cost float64
 	steps := 0
 	model := ""
 	for _, m := range msgs {
+		if m.Type == "idle" {
+			break
+		}
 		if m.Type != "assistant" {
 			continue
 		}
@@ -59,21 +63,32 @@ func (t *turn) sumUp(msgs []Message) {
 			cost += *m.Cost
 		}
 		steps++
+		// The step's own end frame may still come: the turn keeps its id so that frame adds nothing.
+		if t.counted == nil {
+			t.counted = map[string]bool{}
+		}
+		t.counted[m.ID] = true
 	}
 	t.usage, t.cost, t.steps, t.model = usage, cost, steps, model
 }
 
 // resyncParts is one assistant entry: its parts in order, each the block or the call it is. The ordinal of a text or
 // reasoning block counts its own kind, as the stream's block ids do, so a part the log already holds still advances
-// the counter.
+// the counter. A block still streaming is left out: the list holds only the text that arrived so far, and the frame
+// that ends it brings the whole block. An entry the list reports as finished cannot still stream, so its parts count
+// as finished too where a recording carries the completion on the entry alone.
 func (t *turn) resyncParts(m Message) []event.EventDraft {
 	var drafts []event.EventDraft
 	texts, thinkings := 0, 0
 	for _, p := range m.Parts {
+		done := p.Done || m.Done
 		switch p.Type {
 		case "text":
 			id := blockID(m.ID, texts)
 			texts++
+			if !done {
+				continue
+			}
 			if t.blockEmitted(id) {
 				continue
 			}
@@ -83,6 +98,9 @@ func (t *turn) resyncParts(m Message) []event.EventDraft {
 		case "reasoning":
 			id := thinkingBlockID(m.ID, thinkings)
 			thinkings++
+			if !done {
+				continue
+			}
 			if t.blockEmitted(id) {
 				continue
 			}
@@ -98,14 +116,22 @@ func (t *turn) resyncParts(m Message) []event.EventDraft {
 
 // resyncTool is one call from the message list: its start when the log has none, and its end when its state is final
 // and the log has none either. A call the turn still holds open gets no second start, and a call it already closed
-// gets nothing at all.
+// gets nothing at all. A call that has not run yet is left to the stream: its input is still being collected, so the
+// record describes a call nobody saw start.
 func (t *turn) resyncTool(p Part) []event.EventDraft {
 	if p.ID == "" || t.finished[p.ID] {
 		return nil
 	}
+	status, final := finalStatus(p.State)
 	tool := t.tool(p.ID)
 	if p.Name != "" {
+		// The name is worth keeping even for a call the record does not start: the stream's frames do not repeat
+		// it.
 		tool.name = p.Name
+	}
+	if !p.Ran && !final {
+		// Still collecting its input: nothing ran yet, so the stream's own frames carry the start.
+		return nil
 	}
 	input := tool.input
 	if p.State != nil && len(p.State.Input) > 0 {
@@ -118,7 +144,6 @@ func (t *turn) resyncTool(p Part) []event.EventDraft {
 		t.started(p.ID, tool, p.CreatedMs)
 		drafts = append(drafts, t.toolStartedDraft(p.ID, tool.name, input))
 	}
-	status, final := finalStatus(p.State)
 	if !final {
 		// Still running or waiting: the frame or a later resync that closes the call finishes the row.
 		return drafts

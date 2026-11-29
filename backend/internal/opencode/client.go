@@ -63,6 +63,32 @@ type Message struct {
 	Tokens *Tokens  `json:"tokens"`
 	// Outcome is an idle entry's: succeeded, interrupted or failed.
 	Outcome string `json:"outcome"`
+	// Done is the entry's time.completed: a step still streaming has none.
+	Done bool `json:"-"`
+}
+
+// UnmarshalJSON reads an entry's time the way a part's is read: the time sits in a "time" object beside the fields
+// the row uses, so the decode lifts its completion onto the entry.
+func (m *Message) UnmarshalJSON(b []byte) error {
+	var v struct {
+		ID      string   `json:"id"`
+		Type    string   `json:"type"`
+		Text    string   `json:"text"`
+		Model   Model    `json:"model"`
+		Parts   []Part   `json:"content"`
+		Cost    *float64 `json:"cost"`
+		Tokens  *Tokens  `json:"tokens"`
+		Outcome string   `json:"outcome"`
+		Time    struct {
+			Completed int64 `json:"completed"`
+		} `json:"time"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*m = Message{ID: v.ID, Type: v.Type, Text: v.Text, Model: v.Model, Parts: v.Parts, Cost: v.Cost,
+		Tokens: v.Tokens, Outcome: v.Outcome, Done: v.Time.Completed != 0}
+	return nil
 }
 
 // Part is one piece of an assistant entry: a text block, a reasoning (thinking) block, or a tool call with the state
@@ -76,6 +102,12 @@ type Part struct {
 	// CreatedMs and CompletedMs are when the part started and finished, lifted out of its "time" object.
 	CreatedMs   int64 `json:"-"`
 	CompletedMs int64 `json:"-"`
+	// Done is the part's time.completed: a text or reasoning part that is still streaming has none, and its text is
+	// only what has arrived so far.
+	Done bool `json:"-"`
+	// Ran is the part's time.ran: a call that still collects its input has none, a call that waits for a permission
+	// or runs has one.
+	Ran bool `json:"-"`
 }
 
 // UnmarshalJSON reads a part's times: they sit in a "time" object beside the fields the row uses, so the decode
@@ -89,6 +121,7 @@ func (p *Part) UnmarshalJSON(b []byte) error {
 		State *ToolState `json:"state"`
 		Time  struct {
 			Created   int64 `json:"created"`
+			Ran       int64 `json:"ran"`
 			Completed int64 `json:"completed"`
 		} `json:"time"`
 	}
@@ -96,7 +129,8 @@ func (p *Part) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	*p = Part{Type: v.Type, Text: v.Text, ID: v.ID, Name: v.Name, State: v.State,
-		CreatedMs: v.Time.Created, CompletedMs: v.Time.Completed}
+		CreatedMs: v.Time.Created, CompletedMs: v.Time.Completed,
+		Done: v.Time.Completed != 0, Ran: v.Time.Ran != 0}
 	return nil
 }
 
@@ -397,6 +431,43 @@ func (c *Client) CancelPrompt(ctx context.Context, sessionID, inboxID string) er
 	return err
 }
 
+// Running reports whether the session executes now: the active list holds every session that runs, and a session
+// the server left after a restart holds none.
+func (c *Client) Running(ctx context.Context, sessionID string) (bool, error) {
+	var out struct {
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/api/session/active", nil, &out); err != nil {
+		return false, err
+	}
+	_, ok := out.Data[sessionID]
+	return ok, nil
+}
+
+// PendingPermissions returns the session's permission requests nobody answered yet, each as the data of a
+// permission.asked frame: the requests a catch-up cannot rebuild from the message list.
+func (c *Client) PendingPermissions(ctx context.Context, sessionID string) ([]json.RawMessage, error) {
+	var out struct {
+		Data []json.RawMessage `json:"data"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/api/session/"+url.PathEscape(sessionID)+"/permission", nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Data, nil
+}
+
+// PendingForms returns the session's question forms nobody answered yet, each in the shape of a form.created frame's
+// data.form.
+func (c *Client) PendingForms(ctx context.Context, sessionID string) ([]json.RawMessage, error) {
+	var out struct {
+		Data []json.RawMessage `json:"data"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/api/session/"+url.PathEscape(sessionID)+"/form", nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Data, nil
+}
+
 // messagePageLimit is the page size MessagesSince asks for: one page is one round trip of the walk back.
 const messagePageLimit = 50
 
@@ -415,8 +486,9 @@ type messagePage struct {
 // MessagesSince returns the message list's entries newer than the user message messageID, oldest first, and whether
 // that message was in the list. The list is newest first, so the walk collects every entry it passes on the way back
 // and turns the collection around once it reaches the message. A page's cursor.next leads further back and carries
-// the order itself, so only the first page asks for desc. false comes back once the list ends or the walk hits its
-// bound; no entries come with it, since what lies before a message that is not there cannot be placed.
+// the order itself, so only the first page asks for desc. false comes back once the list ends, a page holds no
+// entries, or the walk hits its bound; no entries come with it, since what lies before a message that is not there
+// cannot be placed.
 func (c *Client) MessagesSince(ctx context.Context, sessionID, messageID string) ([]Message, bool, error) {
 	var newer []Message
 	cursor := ""
@@ -440,7 +512,8 @@ func (c *Client) MessagesSince(ctx context.Context, sessionID, messageID string)
 			}
 			newer = append(newer, m)
 		}
-		if out.Cursor.Next == "" {
+		if len(out.Data) == 0 || out.Cursor.Next == "" {
+			// A page past the last entry holds nothing, next or not: walking on would not reach the message either.
 			break
 		}
 		cursor = out.Cursor.Next

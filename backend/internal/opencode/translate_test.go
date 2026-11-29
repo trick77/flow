@@ -549,6 +549,27 @@ func TestTurn_openToolsClosedInterrupted(t *testing.T) {
 	}
 }
 
+// A call the record already started keeps the row the record opened: the frame that follows keeps the input a
+// permission prompt looks up and opens no second row.
+func TestTurn_toolCalledAfterRecordStart(t *testing.T) {
+	recorded := Message{ID: "msg_1", Type: "assistant",
+		Parts: []Part{{Type: "tool", ID: "call_1", Name: "shell", CreatedMs: 100, Ran: true,
+			State: &ToolState{Status: "running", Input: json.RawMessage(`{"command":"make tes"}`)}}}}
+	var tr turn
+	if drafts, _ := tr.resync([]Message{recorded}); len(drafts) != 1 || drafts[0].Kind != event.KindToolStarted {
+		t.Fatalf("the record's start: %v", kinds(drafts))
+	}
+	drafts, ended := through(t, &tr, envAt(t, "session.tool.called", 120,
+		`{"id":"call_1","input":{"command":"make test -race"}}`))
+	if ended || len(drafts) != 0 {
+		t.Fatalf("a second start: %v, ended %v", kinds(drafts), ended)
+	}
+	name, input, ok := tr.lookup("call_1")
+	if !ok || name != "shell" || !sameJSON(t, input, []byte(`{"command":"make test -race"}`)) {
+		t.Errorf("remembered %q %s, found %v", name, input, ok)
+	}
+}
+
 // A command that ran and exited non-zero is a success frame whose exit code makes the row an error.
 func TestTurn_toolExitCode(t *testing.T) {
 	drafts, _ := through(t, &turn{},
