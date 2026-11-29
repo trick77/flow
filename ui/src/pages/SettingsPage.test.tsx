@@ -2,7 +2,14 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { ApiKey, Profile } from "../api/types.gen";
 import { resources } from "../i18n/resources";
-import { instructionBytes, SettingsPage } from "./SettingsPage";
+import {
+  instructionBytes,
+  normaliseInstructions,
+  SettingsPage,
+} from "./SettingsPage";
+
+// A byte order mark, written by its code: as a literal it is invisible.
+const bom = String.fromCharCode(0xfeff);
 
 const en = resources.en.settings;
 const errors = resources.en.errors;
@@ -245,6 +252,62 @@ describe("SettingsPage", () => {
     expect(instructionBytes("  a\r\nb\rc \n")).toBe(5);
     expect(instructionBytes("ä")).toBe(2);
     expect(instructionBytes("🙂")).toBe(4);
+    expect(instructionBytes(bom + "abc")).toBe(3);
+    // U+0085 at an edge: the backend trims it, the browser's trim does not.
+    expect(instructionBytes(String.fromCharCode(0x85) + "abc")).toBe(3);
+  });
+
+  // The same table as TestNormaliseInstructions in
+  // backend/internal/profile/api_test.go: the page compares and counts what
+  // the server stores. Applying the rule twice changes nothing.
+  it("normalises the standing instructions as the backend stores them", () => {
+    const [nel, nbsp, ideo, ls] = [0x85, 0xa0, 0x3000, 0x2028].map((c) =>
+      String.fromCharCode(c),
+    );
+    const table: [string, string][] = [
+      [bom + "Text", "Text"],
+      [" " + bom + "Text", "Text"],
+      [bom + " Text", "Text"],
+      ["Text" + bom, "Text"],
+      ["Te" + bom + "xt", "Te" + bom + "xt"],
+      ["a\r\nb\rc", "a\nb\nc"],
+      [nel + "Text" + nel, "Text"],
+      [nbsp + ideo + "Text" + ls, "Text"],
+      ["\tText\n", "Text"],
+      [bom, ""],
+    ];
+    for (const [input, want] of table) {
+      const got = normaliseInstructions(input);
+      expect(got).toBe(want);
+      expect(normaliseInstructions(got)).toBe(got);
+    }
+  });
+
+  it("saves a text that starts with a byte order mark once: Saved shows, Save disables", async () => {
+    serve(
+      profile,
+      [],
+      [json(200, { ...profile, agentInstructions: "Commit in small steps." })],
+    );
+    await renderPage();
+    const agent = form(en.agent);
+    const area = agent.getByLabelText(en.instructions);
+    const save = agent.getByRole("button", { name: en.save });
+    fireEvent.change(area, {
+      target: { value: bom + "Commit in small steps." },
+    });
+    expect(agent.getByText("22 / 4'000 bytes")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(save);
+    });
+    expect(area).toHaveValue("Commit in small steps.");
+    expect(agent.getByText(en.saved)).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    // Typed in front again, the mark alone does not make the text dirty.
+    fireEvent.change(area, {
+      target: { value: bom + "Commit in small steps." },
+    });
+    expect(save).toBeDisabled();
   });
 
   it("counts the standing instructions in bytes and refuses to save past the limit", async () => {

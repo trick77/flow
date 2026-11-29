@@ -285,10 +285,46 @@ export const MAX_INSTRUCTIONS = 4000;
 
 const encoder = new TextEncoder();
 
+// INSTRUCTION_EDGE is what is trimmed off both ends of the standing
+// instructions, the same set as the backend's instructionEdge
+// (backend/internal/profile/api.go): Unicode White_Space and U+FEFF (a byte
+// order mark in front). Not String.prototype.trim: it keeps U+0085, which the
+// backend trims. Inside the text U+FEFF stays, as on the server.
+const INSTRUCTION_EDGE: ReadonlySet<number> = new Set([
+  0x09,
+  0x0a,
+  0x0b,
+  0x0c,
+  0x0d,
+  0x20,
+  0x85,
+  0xa0,
+  0x1680,
+  ...Array.from({ length: 11 }, (_, i) => 0x2000 + i),
+  0x2028,
+  0x2029,
+  0x202f,
+  0x205f,
+  0x3000,
+  0xfeff,
+]);
+
+// normaliseInstructions is the standing instructions as the backend stores
+// them (normaliseInstructions in backend/internal/profile/api.go): line ends
+// as \n, INSTRUCTION_EDGE trimmed off both ends.
+export function normaliseInstructions(text: string): string {
+  const s = text.replace(/\r\n?/g, "\n");
+  let start = 0;
+  let end = s.length;
+  while (start < end && INSTRUCTION_EDGE.has(s.charCodeAt(start))) start++;
+  while (end > start && INSTRUCTION_EDGE.has(s.charCodeAt(end - 1))) end--;
+  return s.slice(start, end);
+}
+
 // instructionBytes counts the standing instructions as the backend does:
-// line ends as \n, surrounding space trimmed, bytes of UTF-8.
+// normalised, bytes of UTF-8.
 export function instructionBytes(text: string): number {
-  return encoder.encode(text.replace(/\r\n?/g, "\n").trim()).length;
+  return encoder.encode(normaliseInstructions(text)).length;
 }
 
 type AgentFields = Pick<
@@ -335,7 +371,7 @@ function AgentForm({ initial }: { initial: Profile }) {
   const over = bytes > MAX_INSTRUCTIONS;
   const dirty =
     language !== saved.agentLanguage ||
-    text.replace(/\r\n?/g, "\n").trim() !== saved.agentInstructions ||
+    normaliseInstructions(text) !== saved.agentInstructions ||
     attribution !== saved.claudeAttribution;
   const submit = (e: FormEvent) => {
     e.preventDefault();
