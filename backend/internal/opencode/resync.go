@@ -15,8 +15,9 @@ type turnRecord struct {
 	end     bool
 	outcome event.TurnOutcome
 	code    string
-	// launched are the child sessions the record's subagent calls name, in the order it names them, each once: the
-	// subagents the turn started, whether or not their creation frames were seen.
+	// launched are the child sessions the record's subagent calls name as still running, in the order it names them,
+	// each once: the subagents the turn started in the background, whether or not their creation frames were seen.
+	// A call that waits for its subagent names its child not running, so that child is not here.
 	launched []string
 	// reported are the children whose report the record holds, in the order it holds them, each once.
 	reported []string
@@ -101,12 +102,14 @@ func (t *turn) readRecord(msgs []Message) (drafts []event.EventDraft, rec turnRe
 	return drafts, rec
 }
 
-// launchedChildren are the child sessions an entry's subagent calls name: the tool's own state carries the child's
-// session id from the moment the call returned, which is before the child's report ever arrives.
+// launchedChildren are the child sessions an entry's subagent calls name as still running: the tool's own state carries
+// the child's session id from the moment the call returned, and its metadata names that child running only when the
+// launch was in the background. A call that waits for its subagent returns once the child is done and names it not
+// running, so the record names no child to await there: those children owe no report.
 func launchedChildren(m Message) []string {
 	var ids []string
 	for _, p := range m.Parts {
-		if p.Type != "tool" || p.State == nil || p.State.ChildSession == "" ||
+		if p.Type != "tool" || p.State == nil || p.State.ChildSession == "" || p.State.ChildStatus != "running" ||
 			toolKind(p.Name) != event.ToolKindSubagent {
 			continue
 		}

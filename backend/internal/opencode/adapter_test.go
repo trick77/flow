@@ -2107,7 +2107,7 @@ func TestStreamBreakEndFrameWhileCatchingUp(t *testing.T) {
 		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
 	}
 	s := &script{t: t, f: f, frames: frames, inbox: "msg_m1", session: toolTurnSID}
-	r := newRig(t, opts{serve: f, reconnect: 500 * time.Millisecond})
+	r := newRig(t, opts{serve: f, reconnect: 150 * time.Millisecond})
 	r.send("m1", "probe")
 	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
 	s.upTo("session.tool.success")
@@ -2284,7 +2284,7 @@ func TestStreamBreakRecordWithoutEndKeepsRunning(t *testing.T) {
 	})
 	// The frames of the turn's end arrive after the catch-up's bound has passed: a timer still armed at the break
 	// would have ended the turn as one that ran unseen, and the frames would find no turn to complete.
-	time.Sleep(3 * opencode.ResyncTimeout)
+	time.Sleep(2 * opencode.ResyncTimeout)
 	s.upTo("session.execution.succeeded")
 	evs := r.waitKind(event.KindTurnEnded, 1)
 	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
@@ -2596,7 +2596,7 @@ func TestDeliveryTimeoutListRetried(t *testing.T) {
 // so the turn does not sit on a wait that nothing ends.
 func TestDeliveryTimeoutListUnreadable(t *testing.T) {
 	old := opencode.DeliverTimeout
-	opencode.DeliverTimeout = 100 * time.Millisecond
+	opencode.DeliverTimeout = 60 * time.Millisecond
 	t.Cleanup(func() { opencode.DeliverTimeout = old })
 	f := newFake(t)
 	f.messageStatusFor = func(int) int { return http.StatusInternalServerError }
@@ -4182,7 +4182,7 @@ func TestStreamBreakSubagentReportGivenUp(t *testing.T) {
 // A child that ends gets a grace of its own: the report wait belongs to the reports the turn is still owed, not to the
 // turn, so a second child that ends just before the first one's deadline is not given up with it.
 func TestSubagentReportGracePerChild(t *testing.T) {
-	const grace = 600 * time.Millisecond
+	const grace = 150 * time.Millisecond
 	old := opencode.ReportGrace
 	opencode.ReportGrace = grace
 	t.Cleanup(func() { opencode.ReportGrace = old })
@@ -4215,7 +4215,7 @@ func TestSubagentReportGracePerChild(t *testing.T) {
 	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
 
 	// The second one ends just before the first one's deadline would have run out.
-	time.Sleep(450 * time.Millisecond)
+	time.Sleep(grace * 3 / 4)
 	ended := time.Now()
 	f.push(jsonFrame("session.execution.failed", map[string]any{"sessionID": second}))
 
@@ -4227,7 +4227,7 @@ func TestSubagentReportGracePerChild(t *testing.T) {
 	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
 		t.Errorf("turn.ended %+v, want the follow-up's completed", te)
 	}
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(grace)
 	if n := count(r.events(), event.KindTurnEnded); n != 1 {
 		t.Errorf("%d turn.ended, want one", n)
 	}
@@ -4237,7 +4237,7 @@ func TestSubagentReportGracePerChild(t *testing.T) {
 // execution the report was owed for ended as: the stop is what the turn ends as.
 func TestSubagentReportGivenUpAfterStop(t *testing.T) {
 	old := opencode.ReportGrace
-	opencode.ReportGrace = 150 * time.Millisecond
+	opencode.ReportGrace = 100 * time.Millisecond
 	t.Cleanup(func() { opencode.ReportGrace = old })
 	const child = "ses_child"
 	f := newFake(t)
@@ -4282,12 +4282,12 @@ func TestSubagentReportWaitWhileTheStreamIsDown(t *testing.T) {
 		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": subagentTurnChild}))
 		f.closeStreams()
 	}
-	r := newRig(t, opts{serve: f, reconnect: 600 * time.Millisecond})
+	r := newRig(t, opts{serve: f, reconnect: 200 * time.Millisecond})
 	r.send("m1", "probe")
 	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
 
 	// The wait ran out on a stream that is still down: the turn stays open, and the record decides once it is read.
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(150 * time.Millisecond)
 	if n := count(r.events(), event.KindTurnEnded); n != 0 {
 		t.Fatalf("%d turn.ended while the stream was down, want the turn open", n)
 	}
@@ -4299,7 +4299,7 @@ func TestSubagentReportWaitWhileTheStreamIsDown(t *testing.T) {
 	if len(texts) == 0 || !strings.HasPrefix(texts[len(texts)-1].Text, subagentFollowUp) {
 		t.Fatalf("texts %+v, want the follow-up's answer last", texts)
 	}
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
 	if n := count(r.events(), event.KindTurnEnded); n != 1 {
 		t.Errorf("%d turn.ended, want one: the record ends the turn once", n)
 	}
@@ -4369,9 +4369,13 @@ func TestSubagentGraceInterruptsTheChild(t *testing.T) {
 }
 
 // A stop ends the waiting for the reports too: a child the stop cancelled queues its report all the same, and the
-// follow-up the server starts for it is interrupted before that item is ever delivered. The turn ends with the
-// follow-up's answer, once, instead of waiting for a report it will never be sent.
+// follow-up the server starts for it is interrupted before that item is ever delivered. The report is the one that
+// execution was started for, so its end drops it and ends the turn — not the interrupt grace, and not a wait for a
+// report nobody will answer.
 func TestSubagentStopDropsTheQueuedReport(t *testing.T) {
+	old := opencode.InterruptGrace
+	opencode.InterruptGrace = 100 * time.Millisecond
+	t.Cleanup(func() { opencode.InterruptGrace = old })
 	const (
 		child = "ses_child"
 		inbox = "msg_report"
@@ -4402,13 +4406,18 @@ func TestSubagentStopDropsTheQueuedReport(t *testing.T) {
 	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
 	waitFor(t, "the stop of the follow-up", func() bool { return f.interruptCount() >= 4 })
 	// The follow-up's answer arrives with no delivery of the item it was started for in between.
+	ended := time.Now()
 	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid}))
 
 	evs := r.waitKind(event.KindTurnEnded, 1)
+	if got := time.Since(ended); got > opencode.InterruptGrace/2 {
+		t.Errorf("the turn ended %v after the follow-up's end, want its end there rather than the grace of %v",
+			got, opencode.InterruptGrace)
+	}
 	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted {
 		t.Errorf("turn.ended %+v, want the stop's interrupted", te)
 	}
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
 	if n := count(r.events(), event.KindTurnEnded); n != 1 {
 		t.Errorf("%d turn.ended, want one", n)
 	}
@@ -4553,7 +4562,7 @@ func TestStreamBreakPlainTurnEndFrameWhileCatchingUp(t *testing.T) {
 		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
 	}
 	s := &script{t: t, f: f, frames: frames, inbox: "msg_m1", session: toolTurnSID}
-	r := newRig(t, opts{serve: f, reconnect: 500 * time.Millisecond})
+	r := newRig(t, opts{serve: f, reconnect: 150 * time.Millisecond})
 	r.send("m1", "probe")
 	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
 	s.upTo("session.tool.success")
@@ -4741,7 +4750,7 @@ func TestHoldCheckEndsAnUncaughtTurn(t *testing.T) {
 // frames that follow end the turn as they would without one.
 func TestHoldCheckKeepsAWorkingChild(t *testing.T) {
 	old := opencode.HoldCheck
-	opencode.HoldCheck = 100 * time.Millisecond
+	opencode.HoldCheck = 60 * time.Millisecond
 	t.Cleanup(func() { opencode.HoldCheck = old })
 	const (
 		child  = "ses_child"
@@ -4776,7 +4785,7 @@ func TestHoldCheckKeepsAWorkingChild(t *testing.T) {
 	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
 		t.Errorf("turn.ended %+v, want the follow-up's completed", te)
 	}
-	time.Sleep(3 * opencode.HoldCheck)
+	time.Sleep(2 * opencode.HoldCheck)
 	if n := count(r.events(), event.KindTurnEnded); n != 1 {
 		t.Errorf("%d turn.ended, want one: the check stops with the turn", n)
 	}
@@ -4814,7 +4823,7 @@ func TestStreamBreakSubagentEndFrameWhileCatchingUp(t *testing.T) {
 		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
 			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
 	}
-	r := newRig(t, opts{serve: f, reconnect: 300 * time.Millisecond})
+	r := newRig(t, opts{serve: f, reconnect: 120 * time.Millisecond})
 	r.send("m1", "probe")
 	waitFor(t, "the parent's note", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
 	f.closeStreams()
@@ -4842,7 +4851,7 @@ func TestStreamBreakSubagentEndFrameWhileCatchingUp(t *testing.T) {
 // the report is settled, instead of ending as one whose message may not have run.
 func TestHoldCheckKeepsATurnBetweenTheChildAndItsReport(t *testing.T) {
 	oldHold, oldGrace := opencode.HoldCheck, opencode.ReportGrace
-	opencode.HoldCheck, opencode.ReportGrace = 100*time.Millisecond, 800*time.Millisecond
+	opencode.HoldCheck, opencode.ReportGrace = 60*time.Millisecond, 400*time.Millisecond
 	t.Cleanup(func() { opencode.HoldCheck, opencode.ReportGrace = oldHold, oldGrace })
 	const (
 		// The record the fake serves names the recorded turn's child, so the frames create the same one.
@@ -4901,7 +4910,7 @@ func TestHoldCheckKeepsATurnBetweenTheChildAndItsReport(t *testing.T) {
 // check ends it as one whose execution ran unseen, once, instead of re-arming for good.
 func TestHoldCheckEndsATurnTheRecordNoLongerHolds(t *testing.T) {
 	old := opencode.HoldCheck
-	opencode.HoldCheck = 100 * time.Millisecond
+	opencode.HoldCheck = 60 * time.Millisecond
 	t.Cleanup(func() { opencode.HoldCheck = old })
 	const child = "ses_child"
 	f := newFake(t)
@@ -4935,7 +4944,7 @@ func TestHoldCheckEndsATurnTheRecordNoLongerHolds(t *testing.T) {
 		t.Errorf("notices %+v, want the not-run one for m1", notices(t, evs))
 	}
 	reads := f.messageCallCount()
-	time.Sleep(3 * opencode.HoldCheck)
+	time.Sleep(2 * opencode.HoldCheck)
 	if n := count(r.events(), event.KindTurnEnded); n != 1 {
 		t.Errorf("%d turn.ended, want one: the check stops with the turn", n)
 	}
@@ -4986,7 +4995,7 @@ func TestSubagentBlockingLaunch(t *testing.T) {
 // that work, not by a clock, so the child's report is neither given up on nor waited for until the grandchild is done.
 // Then the report the child owes is the only thing left, and the follow-up that answers it ends the turn.
 func TestSubagentNestedHoldsTheTurn(t *testing.T) {
-	grace := 200 * time.Millisecond
+	grace := 100 * time.Millisecond
 	old := opencode.ReportGrace
 	opencode.ReportGrace = grace
 	t.Cleanup(func() { opencode.ReportGrace = old })
@@ -5040,12 +5049,13 @@ func TestSubagentNestedHoldsTheTurn(t *testing.T) {
 	}
 }
 
-// After the owner's stop, the report a cancelled child queued keeps holding the turn while it is queued and was never
-// delivered: the server starts the parent for it, that execution is interrupted as it starts, and its end does not drop
-// a report it never saw. The interrupt grace bounds the turn, which ends interrupted.
+// A report that is queued while an execution of the parent still runs is not one that execution was started for: the
+// owner's stop lets that execution end without dropping it, so the turn is held. The server starts the parent for the
+// report, that follow-up is interrupted as it starts, and its end is the end of that report — one turn.ended,
+// interrupted.
 func TestSubagentStopKeepsTheQueuedReport(t *testing.T) {
 	old := opencode.InterruptGrace
-	opencode.InterruptGrace = 150 * time.Millisecond
+	opencode.InterruptGrace = 300 * time.Millisecond
 	t.Cleanup(func() { opencode.InterruptGrace = old })
 	const (
 		child = "ses_child"
@@ -5057,6 +5067,8 @@ func TestSubagentStopKeepsTheQueuedReport(t *testing.T) {
 			return
 		}
 		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		// The parent's own execution runs from here: a report queued while it works is not one it was started for.
+		f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
 		f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
 		f.push(subagentLaunch(f.sid, child, "running"))
 		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
@@ -5073,34 +5085,28 @@ func TestSubagentStopKeepsTheQueuedReport(t *testing.T) {
 		got := f.interruptedSessions()
 		return slices.Contains(got, f.sid) && slices.Contains(got, child)
 	})
-	// The stopped parent's execution ends, the cancelled child's too, and the server queues its report and starts the
-	// parent for it. That follow-up is interrupted as it starts.
-	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid}))
+	// The cancelled child's report is queued while the parent's stopped execution still runs, and it ends without it.
 	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": child}))
 	f.push(subagentReport(f.sid, inbox, child))
+	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid}))
+	// The report the turn still waits on holds it: nothing of the turn ended it.
+	time.Sleep(opencode.InterruptGrace / 3)
+	if n := count(r.events(), event.KindTurnEnded); n != 0 {
+		t.Fatalf("%d turn.ended with the report still queued, want the turn held", n)
+	}
+
+	// The server starts the parent for that report: the follow-up is interrupted as it starts, and its end is the end
+	// of the report the turn waited on.
 	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
 	waitFor(t, "the stop of the follow-up", func() bool { return f.interruptCount() >= 4 })
-	ended := time.Now()
 	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid}))
 
 	evs := r.waitKind(event.KindTurnEnded, 1)
-	// The queued report held the turn past that end: the grace is what ended it, not the end itself.
-	if got := time.Since(ended); got < opencode.InterruptGrace/2 {
-		t.Errorf("the turn ended %v after the follow-up's end, want the interrupt grace of %v",
-			got, opencode.InterruptGrace)
-	}
 	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted {
 		t.Errorf("turn.ended %+v, want the stop's interrupted", te)
 	}
 	if n := count(evs, event.KindTurnEnded); n != 1 {
 		t.Errorf("%d turn.ended, want one", n)
-	}
-	// The turn ended here with a report still queued, so the session is dirty: the next post stops it first.
-	mark := len(f.requests())
-	r.send("m2", "again")
-	waitFor(t, "the second prompt", func() bool { return f.promptCount() == 2 })
-	if got, want := f.orderSince(mark), []string{"interrupt", "prompt"}; !slices.Equal(got, want) {
-		t.Errorf("requests before the second post %v, want %v", got, want)
 	}
 }
 
@@ -5207,7 +5213,7 @@ func TestSubagentLateReportDoesNotHoldTheNextTurn(t *testing.T) {
 	// A report of the first turn's child arrives late, with no turn open: nothing of it is the next turn's business.
 	// No row of an open turn shows such a frame, so the wait is what says the idle loop took it.
 	f.push(subagentReport(f.sid, lateID, child))
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
 	started := time.Now()
 	r.send("m2", "again")
 	evs := r.waitKind(event.KindTurnEnded, 2)
@@ -5219,5 +5225,59 @@ func TestSubagentLateReportDoesNotHoldTheNextTurn(t *testing.T) {
 	}
 	if n := count(evs, event.KindTurnEnded); n != 2 {
 		t.Errorf("%d turn.ended, want one per turn", n)
+	}
+}
+
+// blockingCallRecord is a turn's record whose subagent call waited for its child: the part carries the child's session
+// id with the status it ended in, not the running one a launch in the background names, and the execution's own end
+// follows it.
+func blockingCallRecord(prompt, child string) []map[string]any {
+	return []map[string]any{
+		{"id": "msg_end", "type": "idle", "outcome": "succeeded"},
+		{"id": "msg_call", "type": "assistant", "time": map[string]any{"created": 10, "completed": 20},
+			"model": map[string]any{"id": "deepseek-flash", "providerID": "deepseek"},
+			"content": []any{map[string]any{
+				"type": "tool", "id": "call_sub", "name": "subagent",
+				"time": map[string]any{"created": 10, "ran": 10, "completed": 20},
+				"state": map[string]any{
+					"status":   "completed",
+					"input":    map[string]any{"agent": "general", "description": "probe", "prompt": "probe"},
+					"content":  []any{map[string]any{"type": "text", "text": "the child's answer"}},
+					"metadata": map[string]any{"sessionID": child, "status": "completed"},
+				},
+			}}},
+		{"id": prompt, "type": "user", "text": "probe"},
+	}
+}
+
+// A subagent call that waited for its child names it not running in the record: after a break the child owes no report,
+// so the turn ends with the record's own end instead of holding it for one nobody was promised.
+func TestStreamBreakBlockingLaunchIsNotAwaited(t *testing.T) {
+	old := opencode.ReportGrace
+	opencode.ReportGrace = 100 * time.Millisecond
+	t.Cleanup(func() { opencode.ReportGrace = old })
+	const child = "ses_child"
+	f := newFake(t)
+	f.messageList = blockingCallRecord("msg_m1", child)
+	f.active = false
+	f.onPrompt = func(int, string) {}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	f.closeStreams()
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want the record's completed end", te)
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+	// The record names no child as running, so the active list was asked about the session alone.
+	if n := f.activeCallCount(); n != 1 {
+		t.Errorf("the active list was asked %d times, want the session alone", n)
+	}
+	if journal := r.journal.String(); strings.Contains(journal, "report given up") {
+		t.Errorf("a report was awaited for the child of a call that waited for it:\n%s", journal)
 	}
 }

@@ -1009,13 +1009,6 @@ func (r *run) frame(env Envelope) {
 		r.interrupt()
 		return
 	}
-	if r.turn.interrupted && endsTurn(env.Type) {
-		// The stop ends the turn's business with the answer a cancelled execution was giving: the report it was
-		// delivered is dropped with it. A report that is queued and was never delivered is no answer of this
-		// execution's, so it keeps holding the turn: the server starts the parent for it, and that execution is
-		// interrupted as it starts.
-		r.subs.dropDelivered()
-	}
 	if !r.turn.live {
 		// The turn is not this execution's until its own prompt is delivered: what arrives before belongs to an
 		// earlier execution that outlived its turn.
