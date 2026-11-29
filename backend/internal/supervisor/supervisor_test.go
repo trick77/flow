@@ -727,8 +727,8 @@ func TestEnsureSession_agentCwd(t *testing.T) {
 }
 
 // The owner's preferences are kept from a session's first start: a restart with other ones (the owner changed them
-// meanwhile) keeps the first, and a session whose log exists without kept ones (from before) gets the defaults, not
-// the current ones.
+// meanwhile) keeps the first, and a session whose log exists without kept ones (from before) gets the defaults
+// (attribution off, no language, no instructions), not the current ones.
 func TestEnsureSession_keepsTheFirstPreferences(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()

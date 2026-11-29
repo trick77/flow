@@ -127,3 +127,26 @@ func TestNewAdapter_resumeKeepsTheOwnersText(t *testing.T) {
 			again.Settings, first.OwnerPrompt, first.Settings)
 	}
 }
+
+// A session from before the preferences were kept (flowd gave it the zero value) resumes with exactly one change:
+// the settings layer turns the attribution off. No owner text is appended, whatever Flow's current preferences say.
+func TestNewAdapter_sessionFromBefore(t *testing.T) {
+	paths := Paths{Node: layout.NodeBin, Claude: layout.ClaudeCLI, Settings: layout.Settings}
+	s := spec()
+	s.Session.Replay = false
+	s.Session.Preferences = flowdproto.Preferences{Attribution: true, Language: flowdproto.LanguageGerman,
+		Instructions: "Commit in small steps."}
+	s.Preferences = &flowdproto.Preferences{}
+	a, err := newAdapter(s, Pace{}, paths, filepath.Join(t.TempDir(), "events.jsonl"), "1.2.3", nil,
+		func() AgentState { return AgentState{} }, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := claude.NewStartSpec(a.(*claude.Adapter).Config().Session, claude.State{Resume: true})
+	if want := `{"attribution":{"commit":"","pr":""},"sandbox":{"enabled":false}}`; string(st.Settings) != want {
+		t.Errorf("settings %s, want %s", st.Settings, want)
+	}
+	if st.OwnerPrompt != "" {
+		t.Errorf("owner text %q, want none", st.OwnerPrompt)
+	}
+}
