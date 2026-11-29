@@ -1172,9 +1172,9 @@ function createFolder(): Folder {
     for (const row of openTools) {
       const f = rowFold.get(row);
       const turn = f && foldTurn.get(f);
-      // A call of an ended turn, or of a turnless group that is no turn,
-      // is no turn's open tool any more.
-      if (turn !== undefined ? ended.has(turn) : f?.running !== true) {
+      // A call of an ended turn is no turn's open tool any more. A turnless
+      // group that runs no turn now may run one later: its call waits.
+      if (turn !== undefined && ended.has(turn)) {
         openTools.delete(row);
         continue;
       }
