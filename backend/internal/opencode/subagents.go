@@ -1,0 +1,217 @@
+package opencode
+
+import (
+	"encoding/json"
+	"slices"
+)
+
+// subagents follows a session's background subagents and the reports the server queues for them, so the adapter can
+// tell when a turn that started some is over. The subagent tool returns at once, so the parent's own execution ends
+// while the child works on in a session of its own; when the child's execution ends the server puts a synthetic item
+// into the parent's inbox by itself and starts the parent again, which is the execution that answers the owner. A
+// child that is sent a follow-up works and reports again.
+//
+// The state is bookkeeping only: it reads frames, holds no timer and no I/O, and the caller decides what to do with
+// what it reports — hold the turn, stop the children that still work, give a report up once its grace ran out.
+type subagents struct {
+	sid string
+	// kids are the sessions created under this one and under those, by their ids: a direct child holds the turn, while
+	// a grandchild's report goes to its own parent and never to this session.
+	kids map[string]*subagent
+	// reports are the synthetic items this session was sent that no execution has finished answering, by their inbox
+	// id: one waits to be delivered, then the execution that was delivered it answers it.
+	reports map[string]*subagentReport
+}
+
+// subagent is one session created under the followed one, or under a session that was: direct tells the two apart,
+// and only a direct child holds the turn.
+type subagent struct {
+	direct bool
+	// running: the child's execution has not ended yet, from its creation or its execution's start until its own end.
+	running bool
+	// ended: the child's execution ended and the report it queues has not been queued since, so it is still awaited.
+	ended bool
+}
+
+// subagentReport is one synthetic inbox item: present from its enqueuing, answering once an execution of the parent
+// was delivered it.
+type subagentReport struct {
+	answering bool
+}
+
+// newSubagents follows the subagents of the session sid.
+func newSubagents(sid string) *subagents {
+	return &subagents{sid: sid}
+}
+
+// observe takes every frame, of any session, and returns true when the frame changed whether the turn is held.
+func (s *subagents) observe(e Envelope) bool {
+	before := s.held()
+	s.note(e)
+	return s.held() != before
+}
+
+// note applies one frame's effect on the state. A frame of a session that is neither this one nor one of its known
+// subagents changes nothing.
+func (s *subagents) note(e Envelope) {
+	switch {
+	case e.Type == "session.created":
+		s.created(e)
+	case e.Type == "session.execution.started":
+		if k := s.kids[e.SessionID]; k != nil && k.direct {
+			// A child that executes again — a follow-up the parent or the owner sent it — works again, and its next
+			// end queues a report of its own.
+			k.running, k.ended = true, false
+		}
+	case endsTurn(e.Type):
+		s.executionEnded(e.SessionID)
+	case e.Type == "session.inbox.enqueued":
+		s.enqueued(e)
+	case e.Type == "session.inbox.delivered":
+		s.delivered(e)
+	}
+}
+
+// created records a session the server created under this one, or under a session already known: a direct child is
+// working from here, since the tool that started it returns before the child's first execution frame, and a
+// grandchild is remembered only so that its step frames are known to be this turn's.
+func (s *subagents) created(e Envelope) {
+	var d struct {
+		SessionID string `json:"sessionID"`
+		ParentID  string `json:"parentID"`
+	}
+	if json.Unmarshal(e.Data, &d) != nil || d.SessionID == "" || d.ParentID == "" {
+		return
+	}
+	if _, known := s.kids[d.SessionID]; known {
+		// A session this state holds already: what its own frames said about it stands, a second creation of the same
+		// id is no new work.
+		return
+	}
+	direct := d.ParentID == s.sid
+	if !direct {
+		if _, parent := s.kids[d.ParentID]; !parent {
+			// Another session's subagent: nothing of it is this session's.
+			return
+		}
+	}
+	if s.kids == nil {
+		s.kids = map[string]*subagent{}
+	}
+	s.kids[d.SessionID] = &subagent{direct: direct, running: direct}
+}
+
+// executionEnded applies an execution's end: a child's leaves it waiting for its report, while this session's ends the
+// execution that answers the reports it was delivered, and they are answered from then on.
+func (s *subagents) executionEnded(sid string) {
+	if sid == s.sid {
+		for id, r := range s.reports {
+			if r.answering {
+				delete(s.reports, id)
+			}
+		}
+		return
+	}
+	if k := s.kids[sid]; k != nil && k.direct {
+		k.running, k.ended = false, true
+	}
+}
+
+// enqueued is an item the server put in this session's inbox. The owner's own prompt is no report, while every
+// synthetic one is — whatever its source names, and whether or not this state knows the child it names, since the
+// execution answering it is the turn's business either way. An item that names a known child answers its end.
+func (s *subagents) enqueued(e Envelope) {
+	if e.SessionID != s.sid {
+		return
+	}
+	var d struct {
+		InboxID string `json:"inboxID"`
+		Item    struct {
+			Type    string `json:"type"`
+			Payload struct {
+				// A recorded 2.4.1 item carries the metadata inside its payload, as the message list's synthetic
+				// entry carries it beside its text.
+				Metadata struct {
+					ChildID string `json:"childID"`
+				} `json:"metadata"`
+			} `json:"payload"`
+		} `json:"item"`
+	}
+	if json.Unmarshal(e.Data, &d) != nil || d.Item.Type != "synthetic" || d.InboxID == "" {
+		// Without an inbox id the item could never be seen delivered, so waiting for it would wait for good.
+		return
+	}
+	if s.reports == nil {
+		s.reports = map[string]*subagentReport{}
+	}
+	s.reports[d.InboxID] = &subagentReport{}
+	if k := s.kids[d.Item.Payload.Metadata.ChildID]; k != nil && k.direct {
+		k.ended = false
+	}
+}
+
+// delivered is this session taking an item out of its inbox: a report among them is from here on the execution's to
+// answer.
+func (s *subagents) delivered(e Envelope) {
+	if e.SessionID != s.sid {
+		return
+	}
+	if r := s.reports[inboxID(e.Data)]; r != nil {
+		r.answering = true
+	}
+}
+
+// held reports whether the turn must stay open: a direct child still works or ended and waits for its report to be
+// queued, or a synthetic report this session was sent is queued or being answered.
+func (s *subagents) held() bool {
+	for _, k := range s.kids {
+		if k.direct && (k.running || k.ended) {
+			return true
+		}
+	}
+	return len(s.reports) > 0
+}
+
+// working lists the direct children that work now, sorted: the ones a stop must interrupt.
+func (s *subagents) working() []string {
+	var ids []string
+	for id, k := range s.kids {
+		if k.direct && k.running {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// ended lists the direct children whose execution ended and whose report has not been queued yet, sorted: a report
+// that never comes leaves them here until the caller gives up on it.
+func (s *subagents) ended() []string {
+	var ids []string
+	for id, k := range s.kids {
+		if k.direct && k.ended {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// giveUp stops waiting for a child's report: it ended and no report came within the caller's grace.
+func (s *subagents) giveUp(child string) {
+	if k := s.kids[child]; k != nil {
+		k.ended = false
+	}
+}
+
+// owns reports whether the id names a session this one created, grandchild sessions included: their steps count in
+// the turn, even though their reports do not hold it.
+func (s *subagents) owns(id string) bool {
+	_, ok := s.kids[id]
+	return ok
+}
+
+// reset forgets everything: the turn ended, and the next one starts with no subagent of its own.
+func (s *subagents) reset() {
+	s.kids, s.reports = nil, nil
+}
