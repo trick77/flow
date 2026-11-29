@@ -576,9 +576,20 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 	if se.ParentID != nil {
 		spec.ParentID = *se.ParentID
 	}
+	// The preferences count only at a session's first start: flowd keeps those and ignores later ones. A session
+	// that has run (a log Flow has mirrored) goes on without them when the profile cannot be read, so a send, stop
+	// or command does not fail for a value flowd throws away; flowd then falls back to what it kept (or, its spec
+	// and log lost, the defaults). A first start fails instead of starting with preferences that are not the owner's.
 	if s.Preferences != nil {
-		if spec.Preferences, err = s.Preferences(ctx); err != nil {
+		p, err := s.Preferences(ctx)
+		switch {
+		case err == nil:
+			spec.Preferences = p
+		case se.LastSeq == 0:
 			return spec, err
+		default:
+			s.Log.Warn("reading the owner's preferences; the session has run, flowd keeps its own", "session", se.ID,
+				"err", err)
 		}
 	}
 	for _, w := range wts {
