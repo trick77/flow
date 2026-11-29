@@ -22,7 +22,8 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   contract tests replace them with recorded real streams (`opencode/text-turn.sse` is one recorded OpenCode turn;
   `opencode/tool-turn.sse` a tool turn and a reasoning turn that is interrupted; `opencode/denied-turn.sse` one with a
   failed read, a rule-allowed command and a rejected permission; `opencode/request-turn.sse` two writes asking for
-  permission at once, a failing shell command and a question answered through the form API).
+  permission at once, a failing shell command and a question answered through the form API; and
+  `opencode/tool-turn.messages.json` the message list of that tool turn).
 
 ## Envelope, ids, ordering
 
@@ -244,7 +245,7 @@ to the session's `sessionID`; envelope `{id, type, location, data}`.
 | `session.step.ended` (`cost`, `tokens`) | summed into `turn.ended.usage`, `costUsd` |
 | `session.retry.scheduled`, `session.compaction.ended` | no mapping yet: neither was seen in a recording, so they travel like any other `session.*` frame (`provider.passthrough`) |
 | any other event type | `provider.passthrough` (`name` = `type`, `raw` = the whole envelope) |
-| reconnect | `GET /api/session/{id}/message` paged by cursor; drafts for parts after the last logged ones |
+| reconnect | the turn stays open; `GET /api/session/{id}/message`, paged by cursor, read from the turn's prompt on: drafts for what the stream missed, the turn's usage and cost from the list, and its end when an idle entry is there |
 
 A tool call arrives in pieces: `session.tool.input.started` names it, `session.tool.input.ended` carries the input as
 written, `session.tool.called` the parsed input, `session.tool.progress` optional metadata, and
@@ -291,7 +292,11 @@ These frames carry nothing for the log and produce no draft: `session.created`, 
 `session.usage.updated`, `session.permissions`, `session.agent.selected`, `session.model.selected`.
 
 The event stream (`GET /api/event`) has no replay, so the adapter opens it and waits for its `server.connected`
-frame before it posts the prompt; no frame of the turn can be lost that way. `tokens.input` excludes the cache
+frame before it posts the prompt; no frame of the turn can be lost that way. A stream that breaks mid-turn leaves
+the turn open: once it is back the adapter reads the message list from the turn's prompt on, emits the parts and
+calls the log does not hold yet (no deltas, no progress), takes the turn's usage and cost from the list and ends the
+turn if the list shows its end. Without that list for two minutes the turn ends with
+`notice {message_may_not_have_run}` and `turn.ended {error, adapter_exited}`. `tokens.input` excludes the cache
 reads (the recorded cost only adds up that way), so it maps to `usage.inputTokens` and `cache.read` to
 `usage.cacheReadTokens` as they are; the reasoning tokens count as output, since Flow's `Usage` has no field of
 their own. `turn.ended.provider` is `opencode`, and `turn.ended.model` is `<providerID>/<modelID>` of the turn's

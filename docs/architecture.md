@@ -56,11 +56,15 @@ sandbox (Incus system container, one per project)
   `expired` for the open request (the provider withdrew it, e.g. the SDK aborted `canUseTool`), which frees the
   slot and sets the session working again. The sidecar shows no next request while a withdrawn one is still open on
   the host. The spec picks the adapter: `SessionSpec.replay` plays `contract/fixtures/demo.jsonl` (tests, demo
-  mode), else provider `claude` runs the sidecar (`internal/host/claude`) and `opencode` is refused with
-  `not_implemented` (flowd answers it before creating anything). The host forwards `host.shutdown` to the adapter in
-  its own mode. `BACKEND_SESSION_REPLAY` (default off) has Flow send `replay` in every spec, for demos and
-  machines without a Claude credential; read at each host start, so a session that ran replayed turns runs its
-  agent once the setting is off. `deploy/dev-flow.sh` turns it on unless the running Flow has a Claude credential.
+  mode; a session of either provider plays that recording), else provider `claude` runs the sidecar
+  (`internal/host/claude`) and `opencode` the OpenCode adapter (`internal/opencode`), which drives the sandbox's
+  `opencode serve` at `127.0.0.1:4096` with the password flowd puts into the host unit's EnvironmentFile
+  (`OPENCODE_PASSWORD`). Before flowd starts such a host it makes sure the unit is up, waiting up to 15 s for a
+  start under way, and answers `provider_unavailable` when no provider key is stored, the code Flow passes to the
+  browser as it is. The host forwards `host.shutdown` to the adapter in its own mode. `BACKEND_SESSION_REPLAY`
+  (default off) has Flow send `replay` in every spec, for demos and machines without a Claude credential; read at
+  each host start, so a session that ran replayed turns runs its agent once the setting is off.
+  `deploy/dev-flow.sh` turns it on unless the running Flow has a Claude or an OpenCode credential.
 - **Claude sidecar** (`internal/host/claude`). Started on the first message as `node <release>/sidecar/dist/main.js
   [--record <log dir>/sdk.jsonl]` (`layout.NodeBin`, the bundle beside the host's resolved flowd binary, recording
   when `SessionSpec.record`), cwd = the agent's working directory (below), own process group. First stdin line `sidecar.start`
@@ -405,9 +409,10 @@ sandbox (Incus system container, one per project)
 - OpenCode provider keys: the keys are Flow's switch for the sandbox's `opencode serve` unit (transient,
   `flow-opencode.service`): flowd starts it while `providers.env` holds one and stops it without. Both files are
   written at every environment push; `opencode.env` beside the keys holds the unit's HTTP password (flowd's own, made
-  once per boot) and the git identity the commands OpenCode runs commit as. A restart or a stop waits for the running
-  OpenCode turns, for at most 10 minutes; an owed one is a marker file beside the two, so a restarted flowd carries
-  it out instead of losing it.
+  once per boot) and the git identity the commands OpenCode runs commit as. An OpenCode session's host gets that
+  password as `OPENCODE_PASSWORD` in its session environment file, read from `opencode.env`. A restart or a stop
+  waits for the running OpenCode turns, for at most 10 minutes; an owed one is a marker file beside the two, so a
+  restarted flowd carries it out instead of losing it.
 - **GitHub App, Flow side** (`internal/github`, sources:
   [user tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app),
   [refresh](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens)).
@@ -758,7 +763,7 @@ server waits up to 5 s for it before the database closes, and it stores neither 
 | flowd restart or update | no unit is its child; turns go on, logs keep growing | flowd reattaches by unit name and socket; Flow's streams reconnect |
 | host crash | sidecar dies with it; turn lost | flowd restarts it on the next message: `turn.ended {lost}`, open requests `expired`, `session.resumed` |
 | sidecar exit or broken pipe | during a turn: `notice {message_may_not_have_run}`, `turn.ended {error, adapter_exited}`, open request `expired`; between turns: nothing | the host lives on; the owner re-sends if needed; the next message starts a sidecar with `resume` |
-| opencode serve restart | the host's event stream breaks | host reconnects, resyncs from the message list (OpenCode's `/api/event` has no replay, [openapi.json](https://github.com/anomalyco/opencode/blob/dev/packages/protocol/openapi.json)) |
+| opencode serve restart | the host's event stream breaks; the turn stays open | once the stream is back the adapter reads the message list from the turn's prompt on (OpenCode's `/api/event` has no replay, [openapi.json](https://github.com/anomalyco/opencode/blob/dev/packages/protocol/openapi.json)), emits what it missed, takes usage and cost from the list and ends the turn if the list shows its end; after two minutes without the list the turn ends with `message_may_not_have_run` and `adapter_exited` |
 | sandbox stop | all units end | Flow sets a cut-off turn's row `failed` and keeps it open (`turn_started_at`); on start, only the hosts of those sessions start at once (two at a time, after the sandbox is warm), log the turn `lost` and `session.resumed {sandbox_start}`, leave queued messages queued and are stopped again; every other host starts when needed, and a message's start drains the queue |
 | host (machine) reboot | Incus starts nothing by default; Flow reconciles | sandboxes start on demand; `BootID` change tells Flow every unit is gone |
 | Incus restart | units survive (spike 11) | Flow holds no exec, so Incus restarts in about 2 s |
@@ -800,5 +805,9 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   `todo.updated` for both.
 - OpenCode has two release lines (v1.19.6 marked latest, v2.4.2 newest, both 2026-11); Flow pins a v2.x for the
   V2 API (`/api/*`, HTTP Basic user `opencode`, `OPENCODE_PASSWORD`; questions arrive as forms; no todo events).
+  Everything this document says about the OpenCode API was measured against opencode serve 2.4.1 on macOS through
+  recordings (`contract/fixtures/opencode/`). The unit's systemd properties (`Restart=always` over the transient
+  default, `StartLimitIntervalSec=0`, the optional `EnvironmentFile=-`) and the image's 2.4.2 are not verified on a
+  sandbox yet.
 - Incus facts come from `rest-api.yaml` on `main`, newer than the spike's 6.0.4 LTS: fields added after 6.0 are
   provisional until checked against the deployed version.
