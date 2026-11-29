@@ -1,0 +1,532 @@
+package opencode
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/trick77/flow/internal/event"
+)
+
+const requestFixture = "../../../contract/fixtures/opencode/request-turn.sse"
+
+// requestSID is the fixture's session; the form frames carry it inside the form, the others in data.sessionID.
+const requestSID = "ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e"
+
+// replyCall is one call the fake replier saw: the kind of request, its id, what was sent, or the answer map.
+type replyCall struct {
+	kind     string
+	id       string
+	decision string
+	message  string
+	answer   map[string]any
+}
+
+// fakeReplier records the calls and fails the first fail of them, as a server that does not answer does.
+type fakeReplier struct {
+	fail  int
+	calls []replyCall
+}
+
+func (f *fakeReplier) ReplyPermission(_ context.Context, _, requestID, decision, message string) error {
+	f.calls = append(f.calls, replyCall{kind: "permission", id: requestID, decision: decision, message: message})
+	return f.failFirst()
+}
+
+func (f *fakeReplier) ReplyForm(_ context.Context, _, formID string, answer map[string]any) error {
+	f.calls = append(f.calls, replyCall{kind: "form", id: formID, answer: answer})
+	return f.failFirst()
+}
+
+func (f *fakeReplier) WithdrawForm(_ context.Context, _, formID string) error {
+	f.calls = append(f.calls, replyCall{kind: "withdraw", id: formID})
+	return f.failFirst()
+}
+
+func (f *fakeReplier) failFirst() error {
+	if len(f.calls) <= f.fail {
+		return errors.New("the server did not answer")
+	}
+	return nil
+}
+
+// requestFrames is the recorded turn's frames, read through the stream as the run reads them.
+func requestFrames(t *testing.T) []Envelope {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Clean(requestFixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return collect(t, openStream(t, string(b)))
+}
+
+// fixtureTools is the fixture's memory of its tool calls: the name from the frame that started a call and the input
+// from the one that called it.
+func fixtureTools(t *testing.T) func(string) (string, json.RawMessage, bool) {
+	t.Helper()
+	names := map[string]string{}
+	inputs := map[string]json.RawMessage{}
+	for _, e := range requestFrames(t) {
+		switch e.Type {
+		case "session.tool.input.started":
+			var d struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			}
+			_ = json.Unmarshal(e.Data, &d)
+			names[d.ID] = d.Name
+		case "session.tool.called":
+			var d struct {
+				ID    string          `json:"id"`
+				Input json.RawMessage `json:"input"`
+			}
+			_ = json.Unmarshal(e.Data, &d)
+			inputs[d.ID] = d.Input
+		}
+	}
+	return func(id string) (string, json.RawMessage, bool) {
+		name, ok := names[id]
+		if !ok {
+			return "", nil, false
+		}
+		return name, inputs[id], true
+	}
+}
+
+// newRequests is the request code over r, in the ask mode without a cap.
+func newRequests(r replier, tool func(string) (string, json.RawMessage, bool)) *requests {
+	return &requests{r: r, sid: requestSID, cwd: "/home/flow/work/.sessions/wal",
+		modes: func() (event.PermissionMode, event.PermissionMode) { return event.PermissionModeAsk, "" },
+		tool:  tool, log: slog.New(slog.DiscardHandler)}
+}
+
+// frameOf is an envelope of a type with a data object, as the stream hands it over.
+func frameOf(t *testing.T, typ string, data any) Envelope {
+	t.Helper()
+	b, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Envelope{Type: typ, Data: b}
+}
+
+// askedFrame is one permission prompt for a tool call.
+func askedFrame(t *testing.T, id, action, resource, toolID string) Envelope {
+	t.Helper()
+	return frameOf(t, "permission.asked", map[string]any{
+		"id": id, "sessionID": requestSID, "action": action, "resources": []string{resource},
+		"save":   []string{"*"},
+		"source": map[string]any{"type": "tool", "messageID": "msg_1", "id": toolID},
+	})
+}
+
+// repliedFrame is the server saying a prompt is answered; reply is "once", "always" or "reject".
+func repliedFrame(t *testing.T, id, reply string) Envelope {
+	t.Helper()
+	return frameOf(t, "permission.replied", map[string]any{"sessionID": requestSID, "requestID": id, "reply": reply})
+}
+
+// questionForm is a form.created frame with one question field; typ "" is the recorded "string".
+func questionForm(t *testing.T, id, key, title, description, typ string, options ...string) Envelope {
+	t.Helper()
+	opts := make([]map[string]any, 0, len(options))
+	for _, o := range options {
+		opts = append(opts, map[string]any{"value": o, "label": o, "description": "the " + o + " option"})
+	}
+	return frameOf(t, "form.created", map[string]any{"form": map[string]any{
+		"id": id, "sessionID": requestSID, "title": "Questions",
+		"metadata": map[string]any{"kind": "question", "tool": map[string]any{"messageID": "msg_1", "id": "call_q"}},
+		"fields": []map[string]any{{"key": key, "title": title, "description": description, "type": typ,
+			"options": opts, "custom": true}},
+	}})
+}
+
+// permissionRequested decodes a draft as the request the owner would see.
+func permissionRequested(t *testing.T, d event.EventDraft) event.PermissionRequested {
+	t.Helper()
+	if d.Kind != event.KindPermissionRequested {
+		t.Fatalf("draft kind %s, want permission.requested", d.Kind)
+	}
+	var p event.PermissionRequested
+	if err := json.Unmarshal(d.Data, &p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// questionAsked decodes a draft as the question the owner would see.
+func questionAsked(t *testing.T, d event.EventDraft) event.QuestionAsked {
+	t.Helper()
+	if d.Kind != event.KindQuestionAsked {
+		t.Fatalf("draft kind %s, want question.asked", d.Kind)
+	}
+	var p event.QuestionAsked
+	if err := json.Unmarshal(d.Data, &p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// resolvedID is the request a resolution draft settles and the decision or outcome it names.
+func resolvedID(t *testing.T, d event.EventDraft) (id, verdict string) {
+	t.Helper()
+	switch d.Kind {
+	case event.KindPermissionResolved:
+		var p event.PermissionResolved
+		if err := json.Unmarshal(d.Data, &p); err != nil {
+			t.Fatal(err)
+		}
+		return p.RequestID, string(p.Decision)
+	case event.KindQuestionResolved:
+		var p event.QuestionResolved
+		if err := json.Unmarshal(d.Data, &p); err != nil {
+			t.Fatal(err)
+		}
+		return p.RequestID, string(p.Outcome)
+	default:
+		t.Fatalf("draft kind %s, want a resolution", d.Kind)
+		return "", ""
+	}
+}
+
+// The recorded turn: two writes ask for permission at once, the first is shown and the second waits; the owner
+// allows the first "always" and the second is only shown after that, then the server's replies settle both. Later the
+// question tool's form arrives and the owner answers it with an option.
+func TestRequestsRecordedTurn(t *testing.T) {
+	frames := requestFrames(t)
+	// The file's order: asked(todo.md), asked(hello.txt), replied(todo.md, always), replied(hello.txt, always),
+	// then the form and its answer. Nothing is denied, so the failing shell command prompts nobody.
+	byType := func(typ string) []Envelope {
+		var out []Envelope
+		for _, e := range frames {
+			if e.Type == typ {
+				out = append(out, e)
+			}
+		}
+		return out
+	}
+	asked, replied, forms := byType("permission.asked"), byType("permission.replied"), byType("form.created")
+	if len(asked) != 2 || len(replied) != 2 || len(forms) != 1 {
+		t.Fatalf("%d asked, %d replied, %d forms", len(asked), len(replied), len(forms))
+	}
+	r := &fakeReplier{}
+	q := newRequests(r, fixtureTools(t))
+
+	drafts := q.frame(asked[0], true)
+	if len(drafts) != 1 {
+		t.Fatalf("%d drafts for the first prompt, want one", len(drafts))
+	}
+	first := permissionRequested(t, drafts[0])
+	input := first.Input
+	first.Input = nil
+	want := event.PermissionRequested{
+		RequestID: first.RequestID, ToolID: "call_00_xdkvEW0c3vMtEaEuqaY32971", Tool: "write",
+		Kind: event.PermissionKindWrite, Path: "todo.md", Cwd: "/home/flow/work/.sessions/wal",
+		Mode: event.PermissionModeAsk, CanAlwaysAllow: true,
+	}
+	if !reflect.DeepEqual(first, want) {
+		t.Errorf("first request = %+v, want %+v", first, want)
+	}
+	if len(input) == 0 || string(input) == "null" {
+		t.Errorf("input = %s, want the write call's arguments", input)
+	}
+	first.Input = input
+	if drafts := q.frame(asked[1], true); len(drafts) != 0 {
+		t.Errorf("%d drafts for the second prompt, want none while the first is shown", len(drafts))
+	}
+
+	// The "always" answer to the first: one call, and the second request takes its place.
+	drafts = q.permissionReply(t.Context(), event.PermissionReply{RequestID: first.RequestID,
+		Decision: event.ReplyDecisionAllowAlways})
+	if len(r.calls) != 1 || r.calls[0].decision != "always" || r.calls[0].id != first.RequestID {
+		t.Errorf("calls %+v, want one always for the first", r.calls)
+	}
+	if len(drafts) != 1 || permissionRequested(t, drafts[0]).Path != "hello.txt" {
+		t.Fatalf("drafts after the reply %+v, want the second write", drafts)
+	}
+	second := permissionRequested(t, drafts[0])
+
+	// The server's own reply for the first is our call arriving back; the second's reply settles what is shown,
+	// which an adapter may only write as expired.
+	if drafts := q.frame(replied[0], true); len(drafts) != 0 {
+		t.Errorf("%d drafts for our own reply, want none", len(drafts))
+	}
+	drafts = q.frame(replied[1], true)
+	if len(drafts) != 1 {
+		t.Fatalf("%d drafts for the second reply, want its expiration", len(drafts))
+	}
+	if id, verdict := resolvedID(t, drafts[0]); id != second.RequestID || verdict != "expired" {
+		t.Errorf("resolution %s/%s, want the second expired", id, verdict)
+	}
+
+	drafts = q.frame(forms[0], true)
+	if len(drafts) != 1 {
+		t.Fatalf("%d drafts for the form, want one", len(drafts))
+	}
+	question := questionAsked(t, drafts[0])
+	if len(question.Questions) != 1 {
+		t.Fatalf("%d questions, want one", len(question.Questions))
+	}
+	only := question.Questions[0]
+	if only.ID != "q0" || only.Header != "Checkpoint mode" || only.Text != "Which checkpoint mode do you want?" {
+		t.Errorf("question %+v", only)
+	}
+	var labels []string
+	for _, o := range only.Options {
+		labels = append(labels, o.ID+"/"+o.Label)
+	}
+	if want := []string{"TRUNCATE/TRUNCATE", "PASSIVE/PASSIVE"}; !reflect.DeepEqual(labels, want) {
+		t.Errorf("options %v, want %v", labels, want)
+	}
+	if question.ToolID != "call_00_ET_9YvB17FetVkoEOpSlF0A2936" {
+		t.Errorf("tool id %q", question.ToolID)
+	}
+
+	drafts = q.questionReply(t.Context(), event.QuestionReply{RequestID: question.RequestID,
+		Answers: []event.Answer{{QuestionID: "q0", OptionIds: []string{"PASSIVE"}}}})
+	if len(drafts) != 0 {
+		t.Errorf("%d drafts after the answer, want none", len(drafts))
+	}
+	if n := len(r.calls); n != 2 || r.calls[1].kind != "form" ||
+		!reflect.DeepEqual(r.calls[1].answer, map[string]any{"q0": "PASSIVE"}) {
+		t.Errorf("calls %+v, want the form answered q0=PASSIVE", r.calls)
+	}
+	if drafts := q.frame(frameOf(t, "form.replied", map[string]any{"id": question.RequestID,
+		"sessionID": requestSID, "answer": map[string]any{"q0": "PASSIVE"}}), true); len(drafts) != 0 {
+		t.Errorf("%d drafts for our own form reply, want none", len(drafts))
+	}
+	if q.shown != nil || len(q.queue) != 0 || len(q.replied) != 0 {
+		t.Errorf("state left: shown %+v, %d queued, %d replied", q.shown, len(q.queue), len(q.replied))
+	}
+}
+
+// A shown prompt the server settles without this code: a rule or another prompt's "always". The owner's view closes
+// it as expired and the waiting one takes its place.
+func TestRequests_shownAnsweredElsewhere(t *testing.T) {
+	r := &fakeReplier{}
+	q := newRequests(r, nil)
+	if drafts := q.frame(askedFrame(t, "per_1", "shell", "uname", ""), true); len(drafts) != 1 {
+		t.Fatalf("%d drafts, want the first shown", len(drafts))
+	}
+	q.frame(askedFrame(t, "per_2", "shell", "whoami", ""), true)
+	drafts := q.frame(repliedFrame(t, "per_1", "always"), true)
+	if len(drafts) != 2 {
+		t.Fatalf("%d drafts, want the expiration and the next request", len(drafts))
+	}
+	if id, verdict := resolvedID(t, drafts[0]); id != "per_1" || verdict != "expired" {
+		t.Errorf("resolution %s/%s, want per_1 expired", id, verdict)
+	}
+	if got := permissionRequested(t, drafts[1]); got.RequestID != "per_2" || got.Command != "whoami" {
+		t.Errorf("next request %+v, want per_2", got)
+	}
+	if len(r.calls) != 0 {
+		t.Errorf("calls %+v, want none: the server settled it", r.calls)
+	}
+
+	// The same for a request still waiting: it leaves the queue without a draft, so it is never shown after the
+	// requests before it settle. per_2 is still shown here, so per_3 and per_4 wait behind it.
+	if drafts := q.frame(askedFrame(t, "per_3", "shell", "uname", ""), true); len(drafts) != 0 {
+		t.Errorf("%d drafts for a second waiting request, want none", len(drafts))
+	}
+	q.frame(askedFrame(t, "per_4", "shell", "whoami", ""), true)
+	if drafts := q.frame(repliedFrame(t, "per_4", "always"), true); len(drafts) != 0 {
+		t.Errorf("%d drafts for a waiting request's reply, want none", len(drafts))
+	}
+	if len(q.queue) != 1 || q.queue[0].id != "per_3" || q.shown == nil || q.shown.id != "per_2" {
+		t.Errorf("shown %+v, %d queued, want per_2 shown and per_3 waiting", q.shown, len(q.queue))
+	}
+	// A reply for the other kind of request settles nothing and takes nothing away.
+	if drafts := q.questionReply(t.Context(), event.QuestionReply{RequestID: "per_2"}); len(drafts) != 0 {
+		t.Errorf("%d drafts for a question.reply about a permission, want none", len(drafts))
+	}
+	if q.shown == nil || q.shown.id != "per_2" {
+		t.Errorf("shown %+v, want per_2 kept", q.shown)
+	}
+}
+
+// A deny carries the owner's note to the agent; a note is only sent with one.
+func TestRequests_denyWithMessage(t *testing.T) {
+	r := &fakeReplier{}
+	q := newRequests(r, nil)
+	q.frame(askedFrame(t, "per_1", "shell", "rm -rf x", ""), true)
+	drafts := q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_1",
+		Decision: event.ReplyDecisionDeny, Message: "not this repo"})
+	if len(drafts) != 0 {
+		t.Errorf("%d drafts, want none", len(drafts))
+	}
+	want := replyCall{kind: "permission", id: "per_1", decision: "reject", message: "not this repo"}
+	if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0], want) {
+		t.Errorf("calls %+v, want %+v", r.calls, want)
+	}
+}
+
+// A question answered with text only sends the text; one the host refused is withdrawn; a field that takes several
+// values gets the list, the typed text included.
+func TestRequests_questionAnswers(t *testing.T) {
+	t.Run("free text", func(t *testing.T) {
+		r := &fakeReplier{}
+		q := newRequests(r, nil)
+		q.frame(questionForm(t, "frm_1", "q0", "Mode", "Which mode?", "", "A", "B"), true)
+		q.questionReply(t.Context(), event.QuestionReply{RequestID: "frm_1",
+			Answers: []event.Answer{{QuestionID: "q0", Text: "whatever"}}})
+		want := map[string]any{"q0": "whatever"}
+		if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0].answer, want) {
+			t.Errorf("calls %+v, want %v", r.calls, want)
+		}
+	})
+	t.Run("no answer withdraws", func(t *testing.T) {
+		r := &fakeReplier{}
+		q := newRequests(r, nil)
+		q.frame(questionForm(t, "frm_1", "q0", "Mode", "Which mode?", ""), true)
+		q.questionReply(t.Context(), event.QuestionReply{RequestID: "frm_1"})
+		want := replyCall{kind: "withdraw", id: "frm_1"}
+		if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0], want) {
+			t.Errorf("calls %+v, want %+v", r.calls, want)
+		}
+	})
+	t.Run("several values", func(t *testing.T) {
+		r := &fakeReplier{}
+		q := newRequests(r, nil)
+		// Only a string field was measured; an array field is what takes several values.
+		q.frame(questionForm(t, "frm_1", "q1", "Tags", "Which tags?", "array", "a", "b"), true)
+		q.questionReply(t.Context(), event.QuestionReply{RequestID: "frm_1",
+			Answers: []event.Answer{{QuestionID: "q1", OptionIds: []string{"a", "b"}, Text: "own"}}})
+		want := map[string]any{"q1": []string{"a", "b", "own"}}
+		if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0].answer, want) {
+			t.Errorf("calls %+v, want %v", r.calls, want)
+		}
+	})
+}
+
+// A tool call the turn does not remember leaves tool and kind to the action and carries no input.
+func TestRequests_unknownToolCall(t *testing.T) {
+	q := newRequests(&fakeReplier{}, fixtureTools(t))
+	drafts := q.frame(askedFrame(t, "per_1", "shell", "ls -la", "call_unknown"), true)
+	if len(drafts) != 1 {
+		t.Fatalf("%d drafts, want one", len(drafts))
+	}
+	got := permissionRequested(t, drafts[0])
+	want := event.PermissionRequested{RequestID: "per_1", ToolID: "call_unknown", Tool: "shell",
+		Kind: event.PermissionKindCommand, Command: "ls -la", Cwd: "/home/flow/work/.sessions/wal",
+		Mode: event.PermissionModeAsk, CanAlwaysAllow: true}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("request = %+v, want %+v", got, want)
+	}
+}
+
+// Without a turn nothing may be shown: a prompt is refused and a form withdrawn at once, and the owner seeing
+// nothing is the point.
+func TestRequests_outsideATurn(t *testing.T) {
+	r := &fakeReplier{}
+	q := newRequests(r, nil)
+	if drafts := q.frame(askedFrame(t, "per_1", "shell", "uname", ""), false); len(drafts) != 0 {
+		t.Errorf("%d drafts without a turn, want none", len(drafts))
+	}
+	if drafts := q.frame(questionForm(t, "frm_1", "q0", "Mode", "Which mode?", ""), false); len(drafts) != 0 {
+		t.Errorf("%d drafts without a turn, want none", len(drafts))
+	}
+	want := []replyCall{{kind: "permission", id: "per_1", decision: "reject"},
+		{kind: "withdraw", id: "frm_1"}}
+	if !reflect.DeepEqual(r.calls, want) {
+		t.Errorf("calls %+v, want %+v", r.calls, want)
+	}
+	// The server's reply frames for them are our own doing and change nothing.
+	if drafts := q.frame(repliedFrame(t, "per_1", "reject"), true); len(drafts) != 0 {
+		t.Errorf("%d drafts for the refusal's reply, want none", len(drafts))
+	}
+}
+
+// A form of another kind is nothing the owner is shown, and leaving it open would wait for an answer that cannot
+// come; a form of another session is not this one's at all.
+func TestRequests_formsOfOtherKinds(t *testing.T) {
+	r := &fakeReplier{}
+	q := newRequests(r, nil)
+	other := frameOf(t, "form.created", map[string]any{"form": map[string]any{"id": "frm_auth",
+		"sessionID": requestSID, "metadata": map[string]any{"kind": "auth"}}})
+	if drafts := q.frame(other, true); len(drafts) != 0 {
+		t.Errorf("%d drafts for an auth form, want none", len(drafts))
+	}
+	want := []replyCall{{kind: "withdraw", id: "frm_auth"}}
+	if !reflect.DeepEqual(r.calls, want) {
+		t.Errorf("calls %+v, want %+v", r.calls, want)
+	}
+	elsewhere := frameOf(t, "form.created", map[string]any{"form": map[string]any{"id": "frm_b",
+		"sessionID": "ses_elsewhere", "metadata": map[string]any{"kind": "question"}}})
+	if drafts := q.frame(elsewhere, true); len(drafts) != 0 {
+		t.Errorf("%d drafts for another session's form, want none", len(drafts))
+	}
+	if q.shown != nil {
+		t.Errorf("shown %+v, want nothing", q.shown)
+	}
+}
+
+// A reply the server does not take is tried once more: the first call may have arrived without an answer. Only a
+// second failure tells the owner, and the next request is shown either way.
+func TestRequests_replyRetries(t *testing.T) {
+	t.Run("one failure is enough", func(t *testing.T) {
+		r := &fakeReplier{fail: 1}
+		q := newRequests(r, nil)
+		q.frame(askedFrame(t, "per_1", "shell", "uname", ""), true)
+		q.frame(askedFrame(t, "per_2", "shell", "whoami", ""), true)
+		drafts := q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_1",
+			Decision: event.ReplyDecisionAllowOnce})
+		if len(drafts) != 1 || permissionRequested(t, drafts[0]).RequestID != "per_2" {
+			t.Errorf("drafts %+v, want the next request and no notice", drafts)
+		}
+		if len(r.calls) != 2 || r.calls[0].decision != "once" {
+			t.Errorf("calls %+v, want the reply twice", r.calls)
+		}
+	})
+	t.Run("two failures are reported", func(t *testing.T) {
+		r := &fakeReplier{fail: 2}
+		q := newRequests(r, nil)
+		q.frame(askedFrame(t, "per_1", "shell", "uname", ""), true)
+		q.frame(askedFrame(t, "per_2", "shell", "whoami", ""), true)
+		drafts := q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_1",
+			Decision: event.ReplyDecisionAllowOnce})
+		if len(drafts) != 2 {
+			t.Fatalf("%d drafts, want the notice and the next request", len(drafts))
+		}
+		if drafts[0].Kind != event.KindNotice {
+			t.Fatalf("first draft %s, want the notice", drafts[0].Kind)
+		}
+		var n event.Notice
+		if err := json.Unmarshal(drafts[0].Data, &n); err != nil {
+			t.Fatal(err)
+		}
+		if n.Code != "reply_failed" || n.Level != event.NoticeLevelError || n.Params["requestId"] != "per_1" {
+			t.Errorf("notice %+v, want reply_failed for per_1", n)
+		}
+		if permissionRequested(t, drafts[1]).RequestID != "per_2" {
+			t.Errorf("second draft %+v, want the next request", drafts[1])
+		}
+	})
+}
+
+// A turn that ends drops what it held without resolving anything: the host expires the shown request itself, and a
+// reply that still arrives names one this code no longer holds.
+func TestRequests_clear(t *testing.T) {
+	r := &fakeReplier{}
+	q := newRequests(r, nil)
+	q.frame(askedFrame(t, "per_1", "shell", "uname", ""), true)
+	q.frame(askedFrame(t, "per_2", "shell", "whoami", ""), true)
+	q.clear()
+	if q.shown != nil || len(q.queue) != 0 || len(q.replied) != 0 {
+		t.Fatalf("state after clear: shown %+v, %d queued, %d replied", q.shown, len(q.queue), len(q.replied))
+	}
+	if drafts := q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_1",
+		Decision: event.ReplyDecisionAllowOnce}); len(drafts) != 0 {
+		t.Errorf("%d drafts for a late reply, want none", len(drafts))
+	}
+	if len(r.calls) != 0 {
+		t.Errorf("calls %+v, want none after clear", r.calls)
+	}
+	if drafts := q.frame(repliedFrame(t, "per_1", "reject"), true); len(drafts) != 0 {
+		t.Errorf("%d drafts for a late reply frame, want none", len(drafts))
+	}
+}
