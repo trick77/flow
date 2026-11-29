@@ -175,7 +175,8 @@ sandbox (Incus system container, one per project)
   image's CLI; `includePartialMessages: true`; `settingSources: ["user","project","local"]` plus
   `settings` = the session's Flow settings layer inline (the flag-settings layer, above user/project/local, below
   managed; the CLI's `--settings (inline JSON)`): `/etc/flow/claude-settings.json`'s content plus the attribution-off
-  object unless the session keeps the attribution (`claude.SettingsLayer`). The path is passed only by a start line without `settings`.
+  object unless the session keeps the attribution (`claude.SettingsLayer`). The path is passed only by a start line without `settings`;
+  the sidecar refuses a `settings` layer without `sandbox.enabled: false`, so no start loses the base key.
   `env` replaces the CLI's environment instead of adding to it, so the sidecar passes its own environment plus
   Flow's variables. Never `--bare`.
 - **SDK reporting.** `result.total_cost_usd` and `modelUsage` are cumulative over the SDK process; the sidecar
