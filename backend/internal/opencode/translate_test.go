@@ -214,16 +214,43 @@ func TestTurn_twoSteps(t *testing.T) {
 	}
 }
 
-// A failed execution ends the turn as an error the provider reported.
+// A failed execution reports what failed in a notice, then ends the turn as an error.
 func TestTurn_failedExecution(t *testing.T) {
-	drafts, ended := through(t, &turn{}, envOf(t, "session.execution.failed", `{"sessionID":"ses_1"}`))
-	if !ended || len(drafts) != 1 {
+	drafts, ended := through(t, &turn{}, envOf(t, "session.execution.failed",
+		`{"sessionID":"ses_1","error":{"type":"boom","message":"it broke"}}`))
+	if !ended || len(drafts) != 2 {
 		t.Fatalf("drafts %v ended %v", drafts, ended)
 	}
+	var n event.Notice
+	_ = json.Unmarshal(drafts[0].Data, &n)
+	if drafts[0].Kind != event.KindNotice || n.Code != "provider_error" || n.Level != event.NoticeLevelError ||
+		n.Params["type"] != "boom" || n.Params["message"] != "it broke" {
+		t.Errorf("notice %+v", n)
+	}
 	var te event.TurnEnded
-	_ = json.Unmarshal(drafts[0].Data, &te)
+	_ = json.Unmarshal(drafts[1].Data, &te)
 	if te.Outcome != event.TurnOutcomeError || te.ErrorCode != "provider_error" {
 		t.Errorf("turn.ended %+v", te)
+	}
+}
+
+// A step the interrupt aborted says nothing: the execution frame that follows ends the turn. Any other failed step
+// reports its error and the execution may go on.
+func TestTurn_stepFailed(t *testing.T) {
+	drafts, ended := through(t, &turn{}, envOf(t, "session.step.failed",
+		`{"sessionID":"ses_1","error":{"type":"aborted","message":"Step interrupted"}}`))
+	if len(drafts) != 0 || ended {
+		t.Errorf("an aborted step: drafts %v ended %v", drafts, ended)
+	}
+	drafts, ended = through(t, &turn{}, envOf(t, "session.step.failed",
+		`{"sessionID":"ses_1","error":{"code":"rate_limit","message":"slow down"}}`))
+	if ended || len(drafts) != 1 || drafts[0].Kind != event.KindNotice {
+		t.Fatalf("a failed step: drafts %v ended %v", drafts, ended)
+	}
+	var n event.Notice
+	_ = json.Unmarshal(drafts[0].Data, &n)
+	if n.Code != "provider_error" || n.Params["type"] != "rate_limit" || n.Params["message"] != "slow down" {
+		t.Errorf("notice %+v", n)
 	}
 }
 

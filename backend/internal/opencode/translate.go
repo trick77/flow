@@ -4,18 +4,26 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 )
 
 // turn is what one turn of this session has summed up so far: its usage and cost over the model steps, how many
-// steps reported, and the model the last step ran.
+// steps reported, and the model the last step ran. prompt is the id its message was posted under and message is
+// Flow's message id; live turns false until the server delivers that prompt, and interrupted records that the owner
+// asked a stop.
 type turn struct {
 	usage event.Usage
 	cost  float64
 	steps int
 	model string
+
+	prompt      string
+	message     string
+	live        bool
+	interrupted bool
 }
 
 // translate maps one frame of the turn's session to drafts. ended is true once the frame ends the turn. A frame
@@ -81,6 +89,18 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		t.cost += d.Cost
 		t.steps++
 		return nil, false
+	case "session.step.failed":
+		var d struct {
+			Error frameError `json:"error"`
+		}
+		if json.Unmarshal(e.Data, &d) != nil {
+			return nil, false
+		}
+		if d.Error.Type == "aborted" {
+			// The interrupt's own step: the execution frame that follows says the turn ended.
+			return nil, false
+		}
+		return []event.EventDraft{adapterkit.Draft(event.KindNotice, providerError(d.Error))}, false
 	case "session.execution.succeeded":
 		if !decodesSession(e.Data) {
 			return nil, false
@@ -95,7 +115,12 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		if !decodesSession(e.Data) {
 			return nil, false
 		}
-		return []event.EventDraft{t.endedDraft(event.TurnOutcomeError, "provider_error")}, true
+		var d struct {
+			Error frameError `json:"error"`
+		}
+		_ = json.Unmarshal(e.Data, &d)
+		return []event.EventDraft{adapterkit.Draft(event.KindNotice, providerError(d.Error)),
+			t.endedDraft(event.TurnOutcomeError, "provider_error")}, true
 	default:
 		// Tools, permissions, questions and the pass-through follow; until then a frame of another type is no
 		// draft at all.
@@ -124,6 +149,45 @@ func decodesSession(data json.RawMessage) bool {
 	return json.Unmarshal(data, &d) == nil && d != nil
 }
 
+// frameError is a step's or execution's error, read loosely: the server sends at least one of these, but which one
+// is not fixed.
+type frameError struct {
+	Type    string `json:"type"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// providerError is the notice for a failure the provider reported: its type (or code) and message, so the owner
+// sees what went wrong before the turn's end. The message is bounded so one error cannot fill the log.
+func providerError(e frameError) event.Notice {
+	n := event.Notice{Code: "provider_error", Level: event.NoticeLevelError}
+	params := map[string]string{}
+	if e.Type != "" {
+		params["type"] = e.Type
+	} else if e.Code != "" {
+		params["type"] = e.Code
+	}
+	if e.Message != "" {
+		params["message"] = cutBytes(e.Message, 300)
+	}
+	if len(params) > 0 {
+		n.Params = params
+	}
+	return n
+}
+
+// cutBytes returns s shortened to at most n bytes, never inside a rune: a broken character reads worse than a
+// shorter message.
+func cutBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
 // blockID is a text block's id in Flow's form: the provider's message id and the text's ordinal in it.
 func blockID(messageID string, ordinal int) string {
 	return messageID + ":" + strconv.Itoa(ordinal)
@@ -132,6 +196,11 @@ func blockID(messageID string, ordinal int) string {
 // sessionID is the OpenCode session id Flow's own session id maps to: creating a session under it again returns the
 // one already there, which is how a restarted host finds its session.
 func sessionID(flowID string) string { return "ses_" + flowID }
+
+// promptID is the id a message is posted under: the server refuses an id without the prefix, posting the same id
+// again is harmless (same message, no second run), and session.inbox.delivered names it to say which turn's frames
+// a delivery starts.
+func promptID(messageID string) string { return "msg_" + messageID }
 
 // splitModel splits a "providerID/modelID" model into its parts at the first slash; false without one.
 func splitModel(m string) (Model, bool) {

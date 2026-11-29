@@ -33,6 +33,8 @@ const (
 	fixtureID = "ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
 	// fixtureMessage is the assistant message id of the recorded turn; a test rewrites it per prompt.
 	fixtureMessage = "msg_227554660001lkQEye2qDNgCqE"
+	// fixtureInbox is the inbox id of the recorded prompt; the fake rewrites it to the turn's prompt id.
+	fixtureInbox = "msg_227554392001JrJcYujm8YXc9b"
 )
 
 // syncBuffer is the journal: what the adapter logs.
@@ -70,6 +72,11 @@ func (s *fakeStream) close() {
 	}
 }
 
+// promptPost is one prompt request the fake accepted: the id it was posted under and its text.
+type promptPost struct {
+	id, text string
+}
+
 // fakeServe stands in for opencode serve: it answers the session create, records the prompts and keeps event
 // streams open until the test pushes frames or closes them.
 type fakeServe struct {
@@ -80,7 +87,10 @@ type fakeServe struct {
 	mu      sync.Mutex
 	creates int
 	created []string
-	prompts []string
+	prompts []promptPost
+	seen    map[string]bool
+	// order is the requests as they arrived ("interrupt", "prompt"), for the tests that assert their order.
+	order []string
 	// connected counts the server.connected frames written; a prompt before the first is a bug.
 	connected             int
 	promptBeforeConnected bool
@@ -89,15 +99,16 @@ type fakeServe struct {
 	streams               map[*fakeStream]struct{}
 	frames                []fixtureFrame
 
-	// Knobs, all set before the rig starts (the server has no request yet).
-	createStatus    int
-	eventStatus     int
-	promptStatusFor func(n int) int
-	interruptReply  bool
-	interruptFrame  bool
-	onPrompt        func(n int)
-	assistantID     func(n int) string
-	gate            chan struct{}
+	// Knobs, all set before the rig starts (the server has no request yet). The *For knobs are per call, from zero.
+	createStatus       int
+	eventStatus        int
+	promptStatusFor    func(n int) int
+	interruptStatusFor func(n int) int
+	interruptReplyFor  func(n int) bool
+	onInterrupt        func(n int)
+	onPrompt           func(n int, prompt string)
+	assistantID        func(n int) string
+	gate               chan struct{}
 }
 
 func newFake(t *testing.T) *fakeServe {
@@ -105,7 +116,7 @@ func newFake(t *testing.T) *fakeServe {
 	gate := make(chan struct{})
 	close(gate)
 	f := &fakeServe{t: t, sid: "ses_" + sid, streams: map[*fakeStream]struct{}{}, gate: gate,
-		frames: readFixture(t)}
+		seen: map[string]bool{}, frames: readFixture(t)}
 	f.srv = httptest.NewServer(f)
 	t.Cleanup(f.srv.Close)
 	return f
@@ -243,8 +254,22 @@ func (f *fakeServe) prompt(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	f.mu.Lock()
+	f.order = append(f.order, "prompt")
+	if body.ID == "" || !strings.HasPrefix(body.ID, "msg_") {
+		f.mu.Unlock()
+		// The real server refuses an id without the prefix; a prompt posted bare would never run.
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"_tag":"InvalidRequestError","message":"bad id"}`)
+		return
+	}
+	if f.seen[body.ID] {
+		// The same message again is the same message: answered, not run a second time.
+		f.mu.Unlock()
+		_, _ = io.WriteString(w, `{"data":{"id":"`+body.ID+`"}}`)
+		return
+	}
 	n := len(f.prompts)
-	f.prompts = append(f.prompts, body.Text)
+	f.prompts = append(f.prompts, promptPost{id: body.ID, text: body.Text})
 	if f.connected == 0 {
 		f.promptBeforeConnected = true
 	}
@@ -253,6 +278,9 @@ func (f *fakeServe) prompt(w http.ResponseWriter, r *http.Request) {
 		status = f.promptStatusFor(n)
 	}
 	onPrompt := f.onPrompt
+	if status == 0 {
+		f.seen[body.ID] = true
+	}
 	f.mu.Unlock()
 	fl, _ := w.(http.Flusher)
 	if status != 0 {
@@ -268,36 +296,62 @@ func (f *fakeServe) prompt(w http.ResponseWriter, r *http.Request) {
 		fl.Flush()
 	}
 	if onPrompt != nil {
-		onPrompt(n)
+		onPrompt(n, body.ID)
 		return
 	}
 	id := fixtureMessage
 	if f.assistantID != nil {
 		id = f.assistantID(n)
 	}
-	f.sendFixture(id, "")
+	f.sendFixture(id, body.ID, "", "")
 }
 
 func (f *fakeServe) interrupt(w http.ResponseWriter, _ *http.Request) {
 	f.mu.Lock()
+	n := f.interruptCalls
 	f.interruptCalls++
-	reply, frame := f.interruptReply, f.interruptFrame
+	f.order = append(f.order, "interrupt")
+	status := 0
+	if f.interruptStatusFor != nil {
+		status = f.interruptStatusFor(n)
+	}
+	reply := false
+	if f.interruptReplyFor != nil {
+		reply = f.interruptReplyFor(n)
+	}
+	onInterrupt := f.onInterrupt
 	f.mu.Unlock()
+	fl, _ := w.(http.Flusher)
+	if status != 0 {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, `{"_tag":"InterruptError","message":"no"}`)
+		if fl != nil {
+			fl.Flush()
+		}
+		return
+	}
 	_, _ = fmt.Fprintf(w, `{"interrupted":%t}`, reply)
-	if fl, ok := w.(http.Flusher); ok {
+	if fl != nil {
 		fl.Flush()
 	}
-	if frame {
-		f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
+	if onInterrupt != nil {
+		onInterrupt(n)
 	}
 }
 
-// sendFixture replays the recorded turn's session frames, rewritten to this session's id and assistant message id,
-// up to (not including) stop.
-func (f *fakeServe) sendFixture(assistantID, stop string) {
+// sendFixture replays the recorded turn's session frames, rewritten to this session's id, assistant message id and
+// prompt id. from, when set, starts at that frame type; stop leaves that type and everything after it out.
+func (f *fakeServe) sendFixture(assistantID, inboxID, from, stop string) {
+	started := from == ""
 	for _, fr := range f.frames {
 		if fr.session != fixtureID {
 			continue
+		}
+		if !started {
+			if fr.typ != from {
+				continue
+			}
+			started = true
 		}
 		if stop != "" && fr.typ == stop {
 			return
@@ -305,6 +359,9 @@ func (f *fakeServe) sendFixture(assistantID, stop string) {
 		raw := fr.raw
 		if assistantID != "" {
 			raw = strings.ReplaceAll(raw, fixtureMessage, assistantID)
+		}
+		if inboxID != "" {
+			raw = strings.ReplaceAll(raw, fixtureInbox, inboxID)
 		}
 		raw = strings.ReplaceAll(raw, fixtureID, f.sid)
 		f.push(raw)
@@ -343,6 +400,24 @@ func (f *fakeServe) promptCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.prompts)
+}
+
+// promptIDs are the ids the accepted prompts were posted under.
+func (f *fakeServe) promptIDs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]string, len(f.prompts))
+	for i, p := range f.prompts {
+		out[i] = p.id
+	}
+	return out
+}
+
+// requests is the order the interrupt and prompt requests arrived in.
+func (f *fakeServe) requests() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.order)
 }
 
 func (f *fakeServe) createCount() int {
@@ -400,7 +475,7 @@ func newRig(t *testing.T, o opts) *rig {
 		o.reconnect = 10 * time.Millisecond
 	}
 	journal := &syncBuffer{}
-	log := slog.New(slog.NewTextHandler(journal, nil))
+	log := slog.New(slog.NewTextHandler(journal, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	a := opencode.New(opencode.Config{
 		Client:  opencode.NewClient(o.serve.URL(), password),
 		Session: sid, Dir: dir, Model: model, Title: "flow probe", Reconnect: o.reconnect, Log: log,
@@ -471,6 +546,23 @@ func count(evs []event.Event, k event.EventKind) int {
 	return n
 }
 
+// waitNotice waits until a notice with the code is logged and returns the events then.
+func (r *rig) waitNotice(code string) []event.Event {
+	r.t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		evs := r.events()
+		for _, n := range notices(r.t, evs) {
+			if n.Code == code {
+				return evs
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	r.t.Fatalf("no notice %q in %v", code, kinds(r.events()))
+	return nil
+}
+
 func kinds(evs []event.Event) []event.EventKind {
 	var out []event.EventKind
 	for _, e := range evs {
@@ -536,6 +628,21 @@ func assistantTexts(t *testing.T, evs []event.Event) []event.AssistantText {
 	return out
 }
 
+func notices(t *testing.T, evs []event.Event) []event.Notice {
+	t.Helper()
+	var out []event.Notice
+	for _, e := range evs {
+		if e.Kind == event.KindNotice {
+			var n event.Notice
+			if err := json.Unmarshal(e.Data, &n); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // A plain text turn: the session is created, the prompt posted, the text logged and the turn ends with the step's
 // usage and cost.
 func TestTextTurn(t *testing.T) {
@@ -581,6 +688,9 @@ func TestTextTurn(t *testing.T) {
 	waitFor(t, "status done", func() bool { return r.h.Hello(0).Status == event.SessionStatusDone })
 	if r.f.createCount() != 1 || r.f.promptCount() != 1 {
 		t.Errorf("%d creates, %d prompts", r.f.createCount(), r.f.promptCount())
+	}
+	if ids := r.f.promptIDs(); len(ids) != 1 || ids[0] != "msg_m1" {
+		t.Errorf("prompt ids %v, want msg_m1", ids)
 	}
 }
 
@@ -685,42 +795,106 @@ func TestPromptNotFoundRecreates(t *testing.T) {
 	}
 }
 
-// A stream the server closes mid-turn ends the turn with the usage the steps reported; the adapter reconnects and a
-// later turn completes.
+// A stream the server closes mid-turn ends the turn with the usage the steps reported and tells the owner the
+// message may not have run; the adapter reconnects, interrupts what may still run and a later turn completes.
 func TestStreamBreakMidTurn(t *testing.T) {
 	f := newFake(t)
-	f.onPrompt = func(n int) {
+	f.onPrompt = func(n int, prompt string) {
 		if n == 0 {
-			f.sendFixture(fixtureMessage, "session.execution.succeeded")
+			f.sendFixture(fixtureMessage, prompt, "", "session.execution.succeeded")
 			f.closeStreams()
 			return
 		}
-		f.sendFixture(fixtureMessage, "")
+		f.sendFixture(fixtureMessage, prompt, "", "")
 	}
 	r := newRig(t, opts{serve: f})
 	r.send("m1", "one")
-	te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1))
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
 	wantUsage := event.Usage{InputTokens: 8849, OutputTokens: 3, CacheReadTokens: 5120, CacheWriteTokens: 0}
 	if te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeExited || te.Usage == nil ||
 		*te.Usage != wantUsage || te.CostUSD == nil || *te.CostUSD != 0.0013445099999999997 {
 		t.Errorf("turn.ended %+v", te)
 	}
+	var notRun *event.Notice
+	for _, n := range notices(t, evs) {
+		if n.Code == adapterkit.NoticeNotRun && n.Params["messageId"] == "m1" {
+			n := n
+			notRun = &n
+		}
+	}
+	if notRun == nil {
+		t.Errorf("no %s notice for m1 in %v", adapterkit.NoticeNotRun, notices(t, evs))
+	}
 	r.send("m2", "two")
 	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 2)); te.Outcome != event.TurnOutcomeCompleted {
 		t.Errorf("turn after the reconnect %+v", te)
 	}
+	// The next post stops whatever of the broken turn's execution may still run before it goes in.
+	reqs := f.requests()
+	if len(reqs) < 4 || reqs[len(reqs)-2] != "interrupt" || reqs[len(reqs)-1] != "prompt" {
+		t.Errorf("requests %v, want the second prompt after an interrupt", reqs)
+	}
 }
 
-// An interrupt ends the running turn exactly once, whether the execution frame follows the server's answer or the
-// server says there was nothing to stop.
+// Frames of an earlier execution that arrive after the post but before this turn's delivery are its tail, not this
+// turn's answer: they are dropped, and the turn's own frames still complete it.
+func TestFramesBeforeDeliveryDropped(t *testing.T) {
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+			"assistantMessageID": "msg_tail", "ordinal": 0, "text": "the earlier answer"}))
+		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+		f.sendFixture(fixtureMessage, prompt, "", "")
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "hello")
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	texts := assistantTexts(t, evs)
+	if len(texts) != 1 || texts[0].Text != "pong" || texts[0].BlockID != fixtureMessage+":0" {
+		t.Errorf("texts %+v", texts)
+	}
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v", te)
+	}
+}
+
+// A prompt the server never delivers fails the turn instead of leaving it open for good.
+func TestDeliveryTimeout(t *testing.T) {
+	old := opencode.DeliverTimeout
+	opencode.DeliverTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { opencode.DeliverTimeout = old })
+	f := newFake(t)
+	f.onPrompt = func(int, string) {}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "hello")
+	te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1))
+	if te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeStart {
+		t.Errorf("turn.ended %+v", te)
+	}
+}
+
+// An interrupt ends the running turn exactly once: a confirmed one through the frames, an unconfirmed one through
+// its grace, and a refused call leaves the turn open.
 func TestInterrupt(t *testing.T) {
-	t.Run("execution frame", func(t *testing.T) {
+	t.Run("confirmed", func(t *testing.T) {
 		f := newFake(t)
-		f.interruptReply, f.interruptFrame = true, true
-		f.onPrompt = func(n int) {
-			if n > 0 {
-				f.sendFixture(fixtureMessage, "")
+		f.interruptReplyFor = func(n int) bool { return n >= 1 }
+		f.onInterrupt = func(n int) {
+			if n != 1 {
+				return
 			}
+			f.push(jsonFrame("session.step.failed", map[string]any{"sessionID": f.sid,
+				"error": map[string]any{"type": "aborted", "message": "Step interrupted"}}))
+			f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid,
+				"reason": "user"}))
+		}
+		f.onPrompt = func(n int, prompt string) {
+			if n == 0 {
+				f.sendFixture(fixtureMessage, prompt, "", "session.execution.succeeded")
+				return
+			}
+			f.sendFixture(fixtureMessage, prompt, "", "")
 		}
 		r := newRig(t, opts{serve: f})
 		r.send("m1", "hold")
@@ -728,33 +902,9 @@ func TestInterrupt(t *testing.T) {
 		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
 			t.Fatal(err)
 		}
-		if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted {
-			t.Errorf("turn.ended %+v", te)
-		}
-		r.send("m2", "next")
-		evs := r.waitKind(event.KindTurnEnded, 2)
-		if n := count(evs, event.KindTurnEnded); n != 2 {
-			t.Errorf("%d turn.ended, want one per turn", n)
-		}
-		if f.interruptCount() != 1 {
-			t.Errorf("%d interrupts", f.interruptCount())
-		}
-	})
-	t.Run("nothing to stop", func(t *testing.T) {
-		f := newFake(t)
-		f.interruptReply = false
-		f.onPrompt = func(n int) {
-			if n > 0 {
-				f.sendFixture(fixtureMessage, "")
-			}
-		}
-		r := newRig(t, opts{serve: f})
-		r.send("m1", "hold")
-		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
-		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
-			t.Fatal(err)
-		}
-		if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted {
+		te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1))
+		wantUsage := event.Usage{InputTokens: 8849, OutputTokens: 3, CacheReadTokens: 5120}
+		if te.Outcome != event.TurnOutcomeInterrupted || te.Usage == nil || *te.Usage != wantUsage {
 			t.Errorf("turn.ended %+v", te)
 		}
 		r.send("m2", "next")
@@ -763,17 +913,119 @@ func TestInterrupt(t *testing.T) {
 			t.Errorf("%d turn.ended, want one per turn", n)
 		}
 	})
+	t.Run("end frames already on their way", func(t *testing.T) {
+		f := newFake(t)
+		f.onPrompt = func(_ int, prompt string) {
+			f.sendFixture(fixtureMessage, prompt, "", "")
+		}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "hello")
+		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+			t.Fatal(err)
+		}
+		evs := r.waitKind(event.KindTurnEnded, 1)
+		te := lastTurnEnded(t, evs)
+		texts := assistantTexts(t, evs)
+		if te.Outcome != event.TurnOutcomeCompleted || te.Usage == nil || len(texts) != 1 ||
+			texts[0].Text != "pong" {
+			t.Errorf("turn.ended %+v, texts %+v", te, texts)
+		}
+	})
+	t.Run("unconfirmed, grace", func(t *testing.T) {
+		old := opencode.InterruptGrace
+		opencode.InterruptGrace = 100 * time.Millisecond
+		t.Cleanup(func() { opencode.InterruptGrace = old })
+		f := newFake(t)
+		f.onPrompt = func(_ int, prompt string) {
+			f.sendFixture(fixtureMessage, prompt, "", "session.execution.succeeded")
+		}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "hold")
+		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+			t.Fatal(err)
+		}
+		te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1))
+		wantUsage := event.Usage{InputTokens: 8849, OutputTokens: 3, CacheReadTokens: 5120}
+		if te.Outcome != event.TurnOutcomeInterrupted || te.Usage == nil || *te.Usage != wantUsage {
+			t.Errorf("turn.ended %+v", te)
+		}
+	})
+	t.Run("refused call keeps the turn open", func(t *testing.T) {
+		f := newFake(t)
+		f.interruptStatusFor = func(n int) int {
+			if n == 1 {
+				return http.StatusInternalServerError
+			}
+			return 0
+		}
+		f.interruptReplyFor = func(n int) bool { return n >= 2 }
+		f.onInterrupt = func(n int) {
+			if n != 2 {
+				return
+			}
+			f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid,
+				"reason": "user"}))
+		}
+		f.onPrompt = func(_ int, prompt string) {
+			f.sendFixture(fixtureMessage, prompt, "", "session.execution.succeeded")
+		}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "hold")
+		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+			t.Fatal(err)
+		}
+		evs := r.waitNotice("interrupt_failed")
+		if n := count(evs, event.KindTurnEnded); n != 0 {
+			t.Fatalf("%d turn.ended after a failed interrupt", n)
+		}
+		if _, err := r.h.Command(command(t, "i2", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+			t.Fatal(err)
+		}
+		if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted {
+			t.Errorf("turn.ended %+v", te)
+		}
+		if n := f.interruptCount(); n != 3 {
+			t.Errorf("%d interrupts, want the pre-post one and the two stops", n)
+		}
+	})
+}
+
+// A stream that breaks after an interrupt was asked for ends the turn interrupted, not as an error: the agent is
+// stopping on its own, and the owner already decided how the turn ends.
+func TestStreamBreakAfterInterrupt(t *testing.T) {
+	f := newFake(t)
+	f.interruptReplyFor = func(n int) bool { return n >= 1 }
+	f.onInterrupt = func(n int) {
+		if n == 1 {
+			f.closeStreams()
+		}
+	}
+	f.onPrompt = func(_ int, prompt string) {
+		f.sendFixture(fixtureMessage, prompt, "", "session.execution.succeeded")
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "hold")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("turn.ended %+v", te)
+	}
 }
 
 // Frames of another session and frames without a session change nothing.
 func TestOtherSessionsDropped(t *testing.T) {
 	f := newFake(t)
-	f.onPrompt = func(int) {
+	f.onPrompt = func(_ int, prompt string) {
 		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": "ses_other",
 			"assistantMessageID": "msg_other", "ordinal": 0, "text": "other"}))
 		f.push(jsonFrame("session.text.ended", map[string]any{"assistantMessageID": "msg_bare", "ordinal": 0,
 			"text": "no session"}))
-		f.sendFixture(fixtureMessage, "")
+		f.sendFixture(fixtureMessage, prompt, "", "")
 	}
 	r := newRig(t, opts{serve: f})
 	r.send("m1", "hello")
@@ -781,6 +1033,57 @@ func TestOtherSessionsDropped(t *testing.T) {
 	texts := assistantTexts(t, evs)
 	if len(texts) != 1 || texts[0].Text != "pong" {
 		t.Errorf("texts %+v", texts)
+	}
+}
+
+// A frame the envelope cannot hold is skipped, and nothing of its bytes reaches the journal or the log.
+func TestBadFrameSkipped(t *testing.T) {
+	const marker = "MARKER-bad-frame-bytes"
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		f.sendFixture(fixtureMessage, prompt, "", "session.step.ended")
+		f.push(`{"id":"evt_bad","type":"session.text.ended","created":"x","data":{"sessionID":"` + f.sid +
+			`","assistantMessageID":"msg_marker","ordinal":0,"text":"` + marker + `"}}`)
+		f.sendFixture(fixtureMessage, prompt, "session.step.ended", "")
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "hello")
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v", te)
+	}
+	journal := r.journal.String()
+	if !strings.Contains(journal, "opencode event frame skipped") {
+		t.Errorf("the bad frame was not logged as skipped:\n%s", journal)
+	}
+	if strings.Contains(journal, marker) {
+		t.Error("the journal carries the bad frame's bytes")
+	}
+	b, err := os.ReadFile(filepath.Clean(r.logPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), marker) {
+		t.Error("the event log carries the bad frame's bytes")
+	}
+}
+
+// ctx ending with a turn open asks the server to stop it: the agent must not keep editing with nobody recording it.
+func TestRunEndsInterruptsTheTurn(t *testing.T) {
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		f.sendFixture(fixtureMessage, prompt, "", "session.execution.succeeded")
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "hold")
+	r.waitKind(event.KindAssistantText, 1)
+	r.stop()
+	reqs := f.requests()
+	if len(reqs) == 0 || reqs[len(reqs)-1] != "interrupt" {
+		t.Errorf("requests %v, want an interrupt after the prompt", reqs)
+	}
+	if n := f.interruptCount(); n != 2 {
+		t.Errorf("%d interrupts, want the pre-post one and the stop", n)
 	}
 }
 

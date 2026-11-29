@@ -210,7 +210,7 @@ no sentence depends on them. Codes in use:
 | `sidecar_reply_not_pending` | warning | sidecar | a reply to a request the sidecar no longer holds (`requestId`, `reason`: `answered`, `unknown`, or `withdrawn` for one the SDK withdrew while it was shown) |
 | `github_token_expired` | error | flowd | the session's git asked for the GitHub token and flowd's copy had expired with no renewed one pushed (Flow unreachable, or its renewal failing); at most once per 10 minutes (docs/architecture.md, credentials) |
 | `github_disconnected` | error | flowd | the session's git asked for the GitHub token and GitHub is not connected, or must be connected again: the row says to connect it in Settings (notice rows carry no action); at most once per 10 minutes, a notice the host did not log counts for nothing |
-| `message_may_not_have_run` | error | host (Claude adapter) | the sidecar exited or its pipe broke during a turn; the message is never re-sent by itself (`messageId`) |
+| `message_may_not_have_run` | error | host (Claude and OpenCode adapters) | the agent process or the event stream went away during a turn; the message is never re-sent by itself (`messageId`) |
 | `provider_session` | info | host (Claude adapter) | the provider has the session (the first `system/init` of a turn): the marker resume and `priorCostUsd` are read from; readers show no row for it |
 
 ## OpenCode (V2 API) → Flow
@@ -231,6 +231,7 @@ to the session's `sessionID`; envelope `{id, type, location, data}`.
 | `form.created` with `metadata.kind = question` | `question.asked`; reply `POST /api/session/{id}/form/{formID}/reply {answer}` |
 | `todowrite` tool calls | `todo.updated` (no todo event in V2) |
 | `session.execution.started` | (host already wrote `turn.started`) |
+| `session.inbox.delivered` (`inboxID` = the prompt id) | starts the turn: only from here are its frames translated |
 | `session.execution.succeeded` / `.interrupted` / `.failed` | `turn.ended` completed / interrupted / error |
 | `session.step.ended` (`cost`, `tokens`) | summed into `turn.ended.usage`, `costUsd` |
 | `session.retry.scheduled`, `session.compaction.ended` | `notice` |
@@ -244,6 +245,14 @@ reads (the recorded cost only adds up that way), so it maps to `usage.inputToken
 their own. `turn.ended.provider` is `opencode`, and `turn.ended.model` is `<providerID>/<modelID>` of the turn's
 last step. The OpenCode session id is `ses_` + Flow's session id, and creating it again under that id returns the
 one already there, which is how a host that restarted finds its session.
+
+The prompt is posted under `msg_` + Flow's message id: the server refuses a bare id, and the same id again is
+answered with the same message without running it twice. A turn runs only from the `session.inbox.delivered` frame
+that names its prompt id, so the tail of an earlier execution is never its answer; without that frame the turn
+fails after two minutes. An interrupt keeps the turn open until the server's own end frame, the call failed
+(`notice {interrupt_failed}`, so the owner can press stop again) or the server said nothing runs and ten seconds
+passed; a step or execution the provider failed reports `notice {provider_error}` (`type` or `code`, `message`)
+before the `turn.ended`.
 
 Plan mode: agent `plan`; OpenCode has no plan-approval request, so `plan.proposed` is not produced for OpenCode
 sessions (the plan arrives as text).

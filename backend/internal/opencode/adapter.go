@@ -3,6 +3,7 @@ package opencode
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -15,6 +16,15 @@ import (
 const (
 	defaultReconnect = time.Second
 	maxReconnect     = 30 * time.Second
+)
+
+// DeliverTimeout and InterruptGrace bound the two waits a turn can sit in: for the server to deliver its prompt, and
+// for the frames an interrupt asked for. Vars for tests.
+var (
+	// DeliverTimeout is how long a posted prompt may take to show up as delivered before the turn is failed.
+	DeliverTimeout = 2 * time.Minute
+	// InterruptGrace is how long a turn waits for its own end frame after an interrupt answered that nothing runs.
+	InterruptGrace = 10 * time.Second
 )
 
 // Config wires an Adapter.
@@ -87,8 +97,15 @@ type run struct {
 	openFailed bool
 	// ensured: EnsureSession succeeded once this life; started: the session.started draft was emitted.
 	ensured, started bool
-	// turn is the open turn, nil while none runs.
-	turn *turn
+	// dirty: the previous turn ended here while its execution may still run (a stream break, an unconfirmed
+	// interrupt): the next post stops it first, so its tail cannot arrive as the new turn's frames.
+	dirty bool
+	// turn is the open turn, nil while none runs. deliverC and graceC are the two waits it may be in.
+	turn         *turn
+	deliverC     <-chan time.Time
+	deliverTimer *time.Timer
+	graceC       <-chan time.Time
+	graceTimer   *time.Timer
 }
 
 // Run relays commands and the event stream, and returns only once ctx ends.
@@ -107,6 +124,7 @@ func (r *run) loop() {
 		select {
 		case <-r.ctx.Done():
 			r.closeStream()
+			r.stopTurn()
 			return
 		case <-r.a.q.Wake():
 		case fr, ok := <-r.frames:
@@ -122,6 +140,18 @@ func (r *run) loop() {
 		case <-r.retryC:
 			r.retryC = nil
 			r.open()
+		case <-r.deliverC:
+			r.deliverC = nil
+			if r.turn != nil && !r.turn.live {
+				r.a.cfg.Log.Warn("opencode prompt not delivered", "message", r.turn.message)
+				r.endTurn(r.turn.endedDraft(event.TurnOutcomeError, adapterkit.CodeStart))
+			}
+		case <-r.graceC:
+			r.graceC = nil
+			if r.turn != nil && r.turn.interrupted {
+				r.a.cfg.Log.Warn("opencode interrupt not confirmed", "message", r.turn.message)
+				r.endTurn(r.turn.endedDraft(event.TurnOutcomeInterrupted, ""))
+			}
 		}
 	}
 }
@@ -147,12 +177,17 @@ func (r *run) open() {
 	go r.read(stctx, s, r.frames)
 }
 
-// read feeds a stream's frames to Run until the stream breaks or stctx ends.
+// read feeds a stream's frames to Run until the stream breaks or stctx ends. A frame whose envelope does not decode
+// is logged and skipped: one bad frame must not take the stream, and by then its frames may be the turn's.
 func (r *run) read(stctx context.Context, s *Stream, ch chan<- frameMsg) {
 	defer close(ch)
 	for {
 		env, err := s.Next()
 		if err != nil {
+			if errors.Is(err, ErrBadFrame) {
+				r.a.cfg.Log.Debug("opencode event frame skipped", "err", err)
+				continue
+			}
 			select {
 			case ch <- frameMsg{err: err}:
 			case <-stctx.Done():
@@ -188,9 +223,9 @@ func (r *run) scheduleRetry() {
 	}
 }
 
-// broke handles a stream that ended. A turn it was running ends here with what it summed up: the frames since the
-// break are lost (the stream has no replay; reading them back from the message list follows), so their usage and
-// cost never arrive.
+// broke handles a stream that ended. A live turn ends here with what it summed up: the frames since the break are
+// lost (the stream has no replay; reading them back from the message list follows), so its own end never arrives.
+// The turn may have started work that goes on unseen, so the next post stops it first.
 func (r *run) broke(err error) {
 	r.closeStream()
 	if r.ctx.Err() != nil {
@@ -198,14 +233,21 @@ func (r *run) broke(err error) {
 	}
 	r.a.cfg.Log.Warn("opencode event stream ended", "err", err)
 	if r.turn != nil {
-		r.emit(r.turn.endedDraft(event.TurnOutcomeError, adapterkit.CodeExited))
-		r.turn = nil
+		if r.turn.interrupted {
+			r.endTurn(r.turn.endedDraft(event.TurnOutcomeInterrupted, ""))
+		} else {
+			if r.turn.live {
+				r.emit(adapterkit.NotRun(r.turn.message))
+			}
+			r.endTurn(r.turn.endedDraft(event.TurnOutcomeError, adapterkit.CodeExited))
+		}
 	}
 	r.scheduleRetry()
 }
 
-// frame routes one frame: the first server.connected makes the stream usable; inside a turn, the session's frames
-// are translated, while other sessions', frames without a session and frames outside a turn are dropped.
+// frame routes one frame: server.connected makes the stream usable; inside a turn, the session's frames are
+// translated once the server delivered this turn's prompt, while other sessions', frames without a session, frames
+// outside a turn and the tail of an earlier execution are dropped.
 func (r *run) frame(env Envelope) {
 	if env.Type == "server.connected" {
 		r.connected = true
@@ -213,6 +255,15 @@ func (r *run) frame(env Envelope) {
 		return
 	}
 	if r.turn == nil || env.SessionID != r.sid {
+		return
+	}
+	if !r.turn.live {
+		// The turn is not this execution's until its own prompt is delivered: what arrives before belongs to an
+		// earlier execution that outlived its turn.
+		if env.Type == "session.inbox.delivered" && inboxID(env.Data) == r.turn.prompt {
+			r.turn.live = true
+			r.stopDelivery()
+		}
 		return
 	}
 	drafts, ended := r.turn.translate(env)
@@ -227,8 +278,56 @@ func (r *run) frame(env Envelope) {
 		}
 	}
 	if ended {
+		r.stopDelivery()
+		r.stopGrace()
 		r.turn = nil
 	}
+}
+
+// inboxID is the prompt id a session.inbox.delivered frame names.
+func inboxID(data json.RawMessage) string {
+	var d struct {
+		InboxID string `json:"inboxID"`
+	}
+	_ = json.Unmarshal(data, &d)
+	return d.InboxID
+}
+
+func (r *run) armDelivery() {
+	r.stopDelivery()
+	r.deliverTimer = time.NewTimer(DeliverTimeout)
+	r.deliverC = r.deliverTimer.C
+}
+
+func (r *run) stopDelivery() {
+	if r.deliverTimer != nil {
+		r.deliverTimer.Stop()
+		r.deliverTimer = nil
+	}
+	r.deliverC = nil
+}
+
+func (r *run) armGrace() {
+	r.stopGrace()
+	r.graceTimer = time.NewTimer(InterruptGrace)
+	r.graceC = r.graceTimer.C
+}
+
+func (r *run) stopGrace() {
+	if r.graceTimer != nil {
+		r.graceTimer.Stop()
+		r.graceTimer = nil
+	}
+	r.graceC = nil
+}
+
+// endTurn closes the open turn with d and emits it. Its execution may still run, so the next post stops it first.
+func (r *run) endTurn(d event.EventDraft) {
+	r.stopDelivery()
+	r.stopGrace()
+	r.dirty = true
+	r.turn = nil
+	r.emit(d)
 }
 
 // emit passes a draft to the host, giving up when the host stops.
@@ -265,8 +364,7 @@ func (r *run) send(c event.Command) {
 	if r.turn != nil {
 		// The host queues a message while a turn runs, so this is a bug in the host; the open turn ends here.
 		r.a.cfg.Log.Error("opencode message.send while a turn runs", "message", m.MessageID)
-		r.turn = nil
-		r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
+		r.endTurn(r.turn.endedDraft(event.TurnOutcomeError, adapterkit.CodeStart))
 		return
 	}
 	if !r.awaitConnected() {
@@ -274,6 +372,7 @@ func (r *run) send(c event.Command) {
 		r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
 		return
 	}
+	fresh := !r.ensured
 	if !r.ensured {
 		if err := r.ensure(); err != nil {
 			r.a.cfg.Log.Error("opencode session not ensured", "err", err)
@@ -281,6 +380,14 @@ func (r *run) send(c event.Command) {
 			return
 		}
 		r.ensured = true
+	}
+	if fresh || r.dirty {
+		// Nothing of an earlier execution may still run when this message goes in (a restarted host's first turn, or
+		// one this adapter ended by itself); its result is of no use here.
+		if _, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid); err != nil {
+			r.a.cfg.Log.Debug("opencode interrupt before the post failed", "err", err)
+		}
+		r.dirty = false
 	}
 	if !r.started {
 		r.started = true
@@ -292,7 +399,8 @@ func (r *run) send(c event.Command) {
 			return
 		}
 	}
-	if _, err := r.a.cfg.Client.Prompt(r.ctx, r.sid, m.MessageID, m.Text); err != nil {
+	id := promptID(m.MessageID)
+	if _, err := r.a.cfg.Client.Prompt(r.ctx, r.sid, id, m.Text); err != nil {
 		if IsNotFound(err) {
 			// The server no longer knows the session (it restarted): create it again, so the next turn finds it.
 			if e := r.ensure(); e != nil {
@@ -304,7 +412,8 @@ func (r *run) send(c event.Command) {
 		r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
 		return
 	}
-	r.turn = &turn{}
+	r.turn = &turn{prompt: id, message: m.MessageID}
+	r.armDelivery()
 }
 
 // ensure creates the OpenCode session, or finds the one already under its id.
@@ -320,23 +429,44 @@ func (r *run) ensure() error {
 	return err
 }
 
-// interrupt stops the open turn. When the call fails or says there was nothing to stop, the turn ends here; else
-// the session.execution.interrupted frame ends it.
+// interrupt asks for the open turn to stop and keeps the turn open until its own end frame says so. Only a session
+// that is gone ends the turn here, and a grace bounds the wait after the server says nothing runs.
 func (r *run) interrupt() {
 	if r.turn == nil {
 		return
 	}
+	r.turn.interrupted = true
+	r.stopGrace()
 	ok, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid)
 	if err != nil {
+		if IsNotFound(err) {
+			r.a.cfg.Log.Warn("opencode interrupt: the session is gone", "err", err)
+			r.endTurn(r.turn.endedDraft(event.TurnOutcomeInterrupted, ""))
+			return
+		}
+		// The agent may still be working: ending the turn as interrupted would say it stopped when it did not.
 		r.a.cfg.Log.Warn("opencode interrupt failed", "err", err)
-		r.turn = nil
-		r.emit(adapterkit.TurnEnded(event.TurnOutcomeInterrupted, ""))
+		r.emit(adapterkit.Draft(event.KindNotice, event.Notice{Code: "interrupt_failed",
+			Level: event.NoticeLevelWarning}))
 		return
 	}
 	if !ok {
-		r.turn = nil
-		r.emit(adapterkit.TurnEnded(event.TurnOutcomeInterrupted, ""))
+		r.armGrace()
 	}
+}
+
+// stopTurn tells the server to stop the open turn when the host goes away; without it the agent keeps editing the
+// worktree with nobody recording it.
+func (r *run) stopTurn() {
+	if r.turn == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), 5*time.Second)
+	defer cancel()
+	if _, err := r.a.cfg.Client.Interrupt(ctx, r.sid); err != nil {
+		r.a.cfg.Log.Error("opencode interrupt while stopping", "err", err)
+	}
+	r.turn = nil
 }
 
 // awaitConnected waits until the open stream has said server.connected, opening a stream if none is open, for at
