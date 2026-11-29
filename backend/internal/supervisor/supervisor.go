@@ -76,13 +76,14 @@ type Supervisor struct {
 	ocKick chan struct{}
 	// ocBusy says whether an OpenCode session runs a turn now; ocRetry and ocRetryMax bound the wait between the worker's
 	// syncs (doubling up to ocRetryMax while a sync fails or a restart stays owed); ocSyncTimeout bounds one sync, so a
-	// hung systemctl costs no later push; ocHold is the longest a restart or a stop waits for running turns. Replaced by
-	// tests.
+	// hung systemctl costs no later push; ocHold is the longest a restart or a stop waits for running turns;
+	// ocStartWait bounds how long a session start waits for opencode serve to become active. Replaced by tests.
 	ocBusy        func(ctx context.Context) bool
 	ocRetry       time.Duration
 	ocRetryMax    time.Duration
 	ocSyncTimeout time.Duration
 	ocHold        time.Duration
+	ocStartWait   time.Duration
 	// locks serializes work on one repository's main checkout (git takes its own lock and fails instead of waiting).
 	locks sync.Map
 	// logs holds one reader per session whose log was read (guarded by mu), so its seq index and the status read
@@ -138,6 +139,7 @@ func New(o Options) *Supervisor {
 	s.ocBusy, s.ocRetry = s.openCodeBusy, 2*time.Second
 	s.ocRetryMax, s.ocSyncTimeout = time.Minute, 2*time.Minute
 	s.ocHold = 10 * time.Minute
+	s.ocStartWait = 15 * time.Second
 	return s
 }
 
@@ -705,6 +707,13 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	}
 	if err := s.envReady(); err != nil {
 		return flowdproto.SessionState{}, err
+	}
+	// Before anything is written or started: an OpenCode host connects to opencode serve at once, so the session must
+	// learn here, not from a first failed turn, whether its provider can run.
+	if sp.Provider == event.ProviderOpencode && !sp.Replay {
+		if err := s.ensureOpenCode(ctx); err != nil {
+			return flowdproto.SessionState{}, err
+		}
 	}
 	if st != flowdproto.UnitMissing {
 		// A host that ended is collected right after (--collect, a failed one too); one still deactivating is

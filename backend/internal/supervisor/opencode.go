@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -122,6 +123,63 @@ func (s *Supervisor) openCodeEnvPlan(path string) (content string, differs bool,
 		b.WriteString("GIT_COMMITTER_EMAIL=" + envQuote(e.GitEmail) + "\n")
 	}
 	return b.String(), !existed || string(old) != b.String(), nil
+}
+
+// openCodePassword is the password opencode serve answers with, from the first line of opencode.env: what a session
+// host gets as opencode.PasswordVar. It never writes: flowd's sync keeps the file (openCodeEnvPlan makes a password
+// when the file is missing), so a file that is absent or not the one flowd writes is an error, not a new password,
+// and a password the running unit already uses must not change under it.
+func (s *Supervisor) openCodePassword() (string, error) {
+	s.ocMu.Lock()
+	defer s.ocMu.Unlock()
+	b, err := os.ReadFile(s.p(layout.OpenCodeEnv)) //nolint:gosec // layout path
+	if err != nil {
+		return "", err
+	}
+	first, _, _ := strings.Cut(string(b), "\n")
+	if m := passwordLineRE.FindStringSubmatch(first); m != nil {
+		return m[1], nil
+	}
+	return "", fmt.Errorf("%s: no password line", layout.OpenCodeEnv)
+}
+
+// ensureOpenCode makes sure the sandbox's opencode serve runs before an OpenCode session's host starts: the host's
+// adapter connects to it at once, and its first turn fails if the server is not there, so a session must not start
+// only to learn that. It writes nothing itself; the worker's sync starts the unit.
+func (s *Supervisor) ensureOpenCode(ctx context.Context) error {
+	s.mu.Lock()
+	keys := s.envSet.ProviderKeys
+	s.mu.Unlock()
+	// The same test the sync uses for whether the unit has business running: a provider key is Flow's switch for
+	// OpenCode, which has no model to run without one.
+	if content, _ := providerEnv(keys); content == "" {
+		return &codeError{code: flowdproto.CodeProviderUnavailable,
+			err: fmt.Errorf("%w: no OpenCode provider key is stored", flowdproto.ErrProviderUnavailable)}
+	}
+	active := func() (bool, error) {
+		st, err := s.o.Units.State(ctx, layout.OpenCodeUnit)
+		return st == flowdproto.UnitActive, err
+	}
+	if ok, err := active(); err != nil || ok {
+		return err
+	}
+	s.kickOpenCode()
+	deadline := time.Now().Add(s.ocStartWait)
+	for {
+		if ok, err := active(); err != nil {
+			return err
+		} else if ok {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("opencode serve did not come up: %w", errHostDown)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // applyFile makes path hold content, or removes it when content is empty: an EnvironmentFile with nothing in it is a

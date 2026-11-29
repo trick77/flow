@@ -121,15 +121,49 @@ func TestSessionEnv_oneCredentialPerMode(t *testing.T) {
 		}
 	}
 
-	_, err = api.EnsureSession(ctx, flowdproto.SessionSpec{ID: "s-oc", Name: "s-oc", Provider: event.ProviderOpencode,
-		Model: "m", Mode: event.PermissionModeAsk})
-	var fe *flowdclient.Error
-	if !errors.As(err, &fe) || fe.Body.Code != flowdproto.CodeNotImplemented {
-		t.Errorf("opencode session: %v", err)
+	// An OpenCode session's host gets opencode serve's password and no Claude credential: its adapter never uses
+	// Claude's and OpenCode's models come from its own key file. A replay session reaches no server, so it gets
+	// neither; a Claude session gets no password.
+	if err := os.MkdirAll(root+layout.Credentials, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(root + layout.SessionSpecFile("s-oc")); !errors.Is(err, os.ErrNotExist) {
-		t.Error("a refused session left a spec")
+	pw := strings.Repeat("ab", 32)
+	if err := os.WriteFile(root+layout.OpenCodeEnv, []byte("OPENCODE_PASSWORD="+pw+"\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
+	for _, tc := range []struct {
+		id       string
+		provider event.Provider
+		replay   bool
+	}{
+		{"s-oc", event.ProviderOpencode, false},
+		{"s-oc-replay", event.ProviderOpencode, true},
+		{"s-claude-again", event.ProviderClaude, false},
+	} {
+		path, err := s.writeSessionEnv(flowdproto.SessionSpec{ID: tc.id, Name: tc.id, Provider: tc.provider,
+			ClaudeAuth: event.ClaudeAuthSubscriptionToken, Replay: tc.replay})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.id, err)
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+		hasPW := slices.ContainsFunc(lines, func(l string) bool { return strings.HasPrefix(l, "OPENCODE_PASSWORD=") })
+		switch {
+		case tc.provider == event.ProviderOpencode && !tc.replay:
+			if !slices.Contains(lines, `OPENCODE_PASSWORD="`+pw+`"`) {
+				t.Errorf("%s: no password from opencode.env in %v", tc.id, lines)
+			}
+			if slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, "secret") }) {
+				t.Errorf("%s: a Claude credential in an OpenCode session's environment: %v", tc.id, lines)
+			}
+		case hasPW:
+			t.Errorf("%s: a password for a session that reaches no server: %v", tc.id, lines)
+		}
+	}
+
 	if out := logged.String(); strings.Contains(out, "secret") || !strings.Contains(out, "host started") {
 		t.Errorf("flowd's log holds a credential (or nothing): %s", out)
 	}

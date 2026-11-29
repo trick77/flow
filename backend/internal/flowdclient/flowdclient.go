@@ -141,6 +141,8 @@ func (e *Error) Is(target error) bool {
 		return target == flowdproto.ErrInvalid
 	case flowdproto.CodeNotImplemented:
 		return target == flowdproto.ErrNotImplemented
+	case flowdproto.CodeProviderUnavailable:
+		return target == flowdproto.ErrProviderUnavailable
 	}
 	return false
 }

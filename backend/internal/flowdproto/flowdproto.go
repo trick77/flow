@@ -77,8 +77,12 @@ var (
 	// ErrInvalid: flowd or the host refused a request as malformed (CodeInvalid), e.g. a message whose event cannot be
 	// written.
 	ErrInvalid = errors.New("flowd: invalid request")
-	// ErrNotImplemented: flowd cannot do this yet (CodeNotImplemented), e.g. a session of provider opencode.
+	// ErrNotImplemented: flowd cannot do this yet (CodeNotImplemented), e.g. a job kind it does not run.
 	ErrNotImplemented = errors.New("flowd: not implemented")
+	// ErrProviderUnavailable: the session's provider cannot run in this sandbox now (CodeProviderUnavailable), e.g.
+	// OpenCode without a stored provider key. Flow offers such a session only where it can run, so this is the answer
+	// to a request that outran that.
+	ErrProviderUnavailable = errors.New("flowd: provider unavailable in this sandbox")
 )
 
 // ErrorBody is every non-2xx response body; Code is one of the Code* constants.
@@ -97,8 +101,12 @@ const (
 	CodeInternal     = "internal"
 	CodeNotPending   = "not_pending"
 	CodeRepoBroken   = "repo_broken"
-	// CodeNotImplemented: a provider (opencode) or feature this flowd does not have yet.
+	// CodeNotImplemented: a feature this flowd does not have yet. No provider falls under it: a session of a provider
+	// that cannot run here is CodeProviderUnavailable.
 	CodeNotImplemented = "not_implemented"
+	// CodeProviderUnavailable: the session's provider cannot run in this sandbox now, e.g. OpenCode without a
+	// provider key, which it has no model to run.
+	CodeProviderUnavailable = "provider_unavailable"
 )
 
 // UnitState is a systemd unit's state as flowd sees it.
@@ -229,7 +237,7 @@ type SessionSpec struct {
 	// ParentID is set for a started session; flowd passes it to the MCP server's session table.
 	ParentID string `json:"parentId,omitempty"`
 	// Replay plays the recorded demo turn for every message instead of starting the provider's agent: tests and the
-	// demo mode. Provider decides the adapter otherwise (claude: the sidecar; opencode: not implemented yet).
+	// demo mode. Provider decides the adapter otherwise (claude: the sidecar; opencode: the sandbox's opencode serve).
 	Replay bool `json:"replay,omitempty"`
 	// Record has the Claude sidecar append every raw SDK message beside the session's log (layout.SDKRecording),
 	// for contract fixtures from real runs. Off by default; read at each host start.
