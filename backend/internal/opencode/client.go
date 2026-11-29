@@ -1,0 +1,223 @@
+package opencode
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// CallTimeout bounds every call but the event stream, which lives until its context ends. A var for tests.
+var CallTimeout = 30 * time.Second
+
+// authUser is the one HTTP Basic user opencode serve takes; the password is the caller's, from flowd.
+const authUser = "opencode"
+
+// maxMessage keeps a provider's or server's error text from filling a log line.
+const maxMessage = 300
+
+// Model is the model a session runs.
+type Model struct {
+	ID         string `json:"id"`
+	ProviderID string `json:"providerID"`
+	Variant    string `json:"variant,omitempty"`
+}
+
+// Tokens is a session's token count, as opencode serves it.
+type Tokens struct {
+	Input     int64 `json:"input"`
+	Output    int64 `json:"output"`
+	Reasoning int64 `json:"reasoning"`
+	Cache     struct {
+		Read  int64 `json:"read"`
+		Write int64 `json:"write"`
+	} `json:"cache"`
+}
+
+// Session is a session as opencode serve holds it. Directory is its workdir (location.directory).
+type Session struct {
+	ID        string
+	Agent     string
+	Title     string
+	Model     Model
+	Cost      float64
+	Tokens    Tokens
+	Directory string
+}
+
+// NewSession asks for a session under the caller's own id: opencode serve answers a second create with the same id
+// with the session it already has, which is how a restarted flowd finds its session again.
+type NewSession struct {
+	ID        string
+	Title     string
+	Agent     string
+	Model     *Model
+	Directory string
+}
+
+// location is where opencode serve runs things; only the workdir is of use here.
+type location struct {
+	Directory string `json:"directory"`
+}
+
+// sessionJSON is opencode serve's session shape, shared with the event stream's frame envelope.
+type sessionJSON struct {
+	ID       string   `json:"id"`
+	Title    string   `json:"title"`
+	Agent    string   `json:"agent"`
+	Model    Model    `json:"model"`
+	Cost     float64  `json:"cost"`
+	Tokens   Tokens   `json:"tokens"`
+	Location location `json:"location"`
+}
+
+// Client is the sandbox's one opencode serve (V2 API under /api). It holds the password instead of putting it in
+// the base URL, so no error text and no log line can carry it.
+type Client struct {
+	base     string
+	password string
+	http     *http.Client
+}
+
+// NewClient returns a Client for the opencode serve at base (http://127.0.0.1:<port>).
+func NewClient(base, password string) *Client {
+	return &Client{base: base, password: password, http: &http.Client{}}
+}
+
+// APIError is a refusal opencode serve answered with: its _tag and message, or the status text when the body is not
+// the error shape.
+type APIError struct {
+	Status  int
+	Tag     string
+	Message string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("opencode: %d %s: %s", e.Status, e.Tag, e.Message)
+}
+
+// IsNotFound reports whether opencode serve refused a call with 404.
+func IsNotFound(err error) bool {
+	var e *APIError
+	return errors.As(err, &e) && e.Status == http.StatusNotFound
+}
+
+func decodeError(resp *http.Response) error {
+	e := &APIError{Status: resp.StatusCode, Message: http.StatusText(resp.StatusCode)}
+	var body struct {
+		Tag     string `json:"_tag"`
+		Message string `json:"message"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body) == nil && body.Tag != "" {
+		e.Tag, e.Message = body.Tag, body.Message
+	}
+	if len(e.Message) > maxMessage {
+		e.Message = strings.ToValidUTF8(e.Message[:maxMessage], "")
+	}
+	return e
+}
+
+func (c *Client) request(ctx context.Context, method, path string, body any) (*http.Request, error) {
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rd)
+	if err != nil {
+		return nil, err
+	}
+	req.SetBasicAuth(authUser, c.password)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return req, nil
+}
+
+func (c *Client) call(ctx context.Context, method, path string, body, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, CallTimeout)
+	defer cancel()
+	req, err := c.request(ctx, method, path, body)
+	if err != nil {
+		return err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		return decodeError(resp)
+	}
+	if out == nil {
+		return nil
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// EnsureSession creates the session, or returns the one already under that id.
+func (c *Client) EnsureSession(ctx context.Context, s NewSession) (Session, error) {
+	body := struct {
+		ID       string    `json:"id"`
+		Title    string    `json:"title,omitempty"`
+		Agent    string    `json:"agent,omitempty"`
+		Model    *Model    `json:"model,omitempty"`
+		Location *location `json:"location,omitempty"`
+	}{ID: s.ID, Title: s.Title, Agent: s.Agent, Model: s.Model}
+	if s.Directory != "" {
+		body.Location = &location{Directory: s.Directory}
+	}
+	var out struct {
+		Data sessionJSON `json:"data"`
+	}
+	if err := c.call(ctx, http.MethodPost, "/api/session", body, &out); err != nil {
+		return Session{}, err
+	}
+	d := out.Data
+	return Session{
+		ID:        d.ID,
+		Agent:     d.Agent,
+		Title:     d.Title,
+		Model:     d.Model,
+		Cost:      d.Cost,
+		Tokens:    d.Tokens,
+		Directory: d.Location.Directory,
+	}, nil
+}
+
+// Prompt enqueues a user message and returns its inbox id, which the session's inbox events carry.
+func (c *Client) Prompt(ctx context.Context, sessionID, messageID, text string) (string, error) {
+	body := struct {
+		ID   string `json:"id,omitempty"`
+		Text string `json:"text"`
+	}{ID: messageID, Text: text}
+	var out struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := c.call(ctx, http.MethodPost, "/api/session/"+url.PathEscape(sessionID)+"/prompt", body, &out); err != nil {
+		return "", err
+	}
+	return out.Data.ID, nil
+}
+
+// Interrupt stops the running turn and reports whether there was one.
+func (c *Client) Interrupt(ctx context.Context, sessionID string) (bool, error) {
+	var out struct {
+		Interrupted bool `json:"interrupted"`
+	}
+	if err := c.call(ctx, http.MethodPost, "/api/session/"+url.PathEscape(sessionID)+"/interrupt", nil, &out); err != nil {
+		return false, err
+	}
+	return out.Interrupted, nil
+}

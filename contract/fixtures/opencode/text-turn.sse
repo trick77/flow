@@ -1,0 +1,62 @@
+: one plain text turn recorded from opencode serve 2.4.1 (macOS), paths and ids rewritten
+
+data: {"id":"evt_227553f70001ES85i1bTtfelM4","type":"server.connected","data":{}}
+
+: heartbeat
+
+data: {"id":"evt_22755436d001QEUnr148ISGiZp","created":1795956228973,"type":"session.created","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","slug":"brave-wolf","version":"2.4.1","projectID":"489a46e186c229045f838ce59687ce613cb5d069","location":{"directory":"/home/flow/work/.sessions/wal"},"subpath":"","title":"flow probe","agent":"build","model":{"id":"deepseek-flash","providerID":"deepseek"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","seq":0,"version":1}}
+
+data: {"id":"evt_22755437e0011LhTqIgQrubI6s","created":1795956228990,"type":"project.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"id":"489a46e186c229045f838ce59687ce613cb5d069","canonical":"/home/flow/work/.sessions/wal","time":{"created":1795956228973,"updated":1795956228973,"active":1795956228989},"sandboxes":[]}}
+
+data: {"id":"evt_22755445a001cnBRn0kV54y11f","created":1795956229210,"type":"mcp.status.changed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"server":"docs"}}
+
+data: {"id":"evt_22755445a002AV4Gbxsm9JFYkq","created":1795956229210,"type":"integration.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_22755445c001ckvmxbVnX1nR2K","created":1795956229212,"type":"provider.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_22755445f001QX4SpQ0V1054yB","created":1795956229215,"type":"model.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_227554460001i1AWYX63ww8RJ8","created":1795956229216,"type":"agent.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_227554460002a7bUojVar5MXn3","created":1795956229216,"type":"command.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_227554460003i2E00VyzUihpDC","created":1795956229216,"type":"skill.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_22755446a0014uTlxNCw3j7Q27","created":1795956229226,"type":"artifact.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_22755446f001jhfCCGOsHjq0rh","created":1795956229231,"type":"websearch.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_22755446f0038Z82Tctbl0idJa","created":1795956229231,"type":"reference.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_227554474001H0OTa7fQDq252d","created":1795956229236,"type":"plugin.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_227554474002IdMoupP2zQc36V","created":1795956229236,"type":"session.inbox.enqueued","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"inboxID":"msg_227554392001JrJcYujm8YXc9b","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","item":{"type":"user","payload":{"text":"Reply with exactly the word: pong. Use no tools."},"delivery":"steer"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","seq":1,"version":1}}
+
+data: {"id":"evt_22755447b001WMAI0JBt9ZV2U8","created":1795956229243,"type":"session.execution.started","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","seq":2,"version":1}}
+
+data: {"id":"evt_227554652002yARPDUSnBGa02A","created":1795956229714,"type":"mcp.resources.changed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"server":"docs"}}
+
+data: {"id":"evt_227554652004A50gzoO6t1I3gj","created":1795956229714,"type":"mcp.status.changed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"server":"docs"}}
+
+data: {"id":"evt_22755465c001nuU748mRSnKyob","created":1795956229724,"metadata":{"instructions":{"initial":true}},"type":"session.instructions.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","delta":{"core/codemode":"300c710165567fb186d87507c95087390a0dc504df31348f6913a82529a5c6ca","core/skill-guidance":"2d6a32a6b1cdf90dcd0462dcaa0b55cd622213ce8a93cd9124d3bfe417db9f47","core/instructions":"807e48d7f370f1dd22df1480ef2d919290d0c9796b4419efc070f457269a0d23","core/date":"f79e47dc25c1cc1181d1ac5e65dfdf62ae740d7b77fdca5b2d4604690c098b50","core/environment":"29e29c25ff4a9914a0b37cd7d8825b75a99710c3abb1de3d0a9648e31d7f5081"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","seq":3,"version":2}}
+
+data: {"id":"evt_22755465d0017SSpBp5BfPCmiG","created":1795956229725,"type":"session.inbox.delivered","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","inboxID":"msg_227554392001JrJcYujm8YXc9b"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","seq":4,"version":1}}
+
+data: {"id":"evt_22755497a001Pq2buXz7qlbncx","created":1795956230522,"type":"session.step.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","agent":"build","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},"assistantMessageID":"msg_227554660001lkQEye2qDNgCqE","started":1795956229730},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","seq":5,"version":1}}
+
+data: {"id":"evt_22755497d001AxkXbFMDuEFhVt","created":1795956230525,"type":"session.step.first-token","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","assistantMessageID":"msg_227554660001lkQEye2qDNgCqE"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","seq":6,"version":1}}
+
+data: {"id":"evt_22755497f001Oiuqpp1IMeogkw","created":1795956230527,"type":"session.text.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","assistantMessageID":"msg_227554660001lkQEye2qDNgCqE","ordinal":0},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","seq":7,"version":1}}
+
+data: {"id":"evt_227554988001bjZaw2pefcKrCw","created":1795956230536,"type":"session.text.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","assistantMessageID":"msg_227554660001lkQEye2qDNgCqE","ordinal":0,"delta":"pong"}}
+
+data: {"id":"evt_227554988002iILoAzNG7zmO7j","created":1795956230536,"type":"session.text.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","assistantMessageID":"msg_227554660001lkQEye2qDNgCqE","ordinal":0,"text":"pong"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","seq":8,"version":1}}
+
+data: {"id":"evt_22755498a001EGxfIOQHztkJFn","created":1795956230538,"type":"session.step.streamed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","assistantMessageID":"msg_227554660001lkQEye2qDNgCqE"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","seq":9,"version":1}}
+
+data: {"id":"evt_22755498c001S52UlqXKyKF3bA","created":1795956230540,"type":"session.step.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","assistantMessageID":"msg_227554660001lkQEye2qDNgCqE","finish":"stop","rawFinish":"stop","tokens":{"input":8849,"output":3,"reasoning":0,"cache":{"read":5120,"write":0}},"cost":0.0013445099999999997},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","seq":10,"version":1}}
+
+data: {"id":"evt_22755498d001YrP4XYFQTHvXMg","created":1795956230541,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","cost":0.0013445099999999997,"tokens":{"input":8849,"output":3,"reasoning":0,"cache":{"read":5120,"write":0}}}}
+
+data: {"id":"evt_227554990001qWe55kBVpkGeIk","created":1795956230544,"type":"session.execution.succeeded","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","seq":11,"version":1}}
+
