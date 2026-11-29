@@ -96,7 +96,9 @@ sandbox (Incus system container, one per project)
   recorded honours the new append is not verified. Single-repo sessions now read project settings and `.mcp.json`
   from the worktree.
 - **Owner preferences** (profile: `claudeAttribution`, `agentLanguage`, `agentInstructions`). Flow sends the current ones with every `SessionSpec`
-  (`preferences`, read synchronously from the profile, so a session made right after a change gets it); flowd keeps
+  (`preferences`, read synchronously from the profile, so a session made right after a change gets it; a failed read
+  fails a first start, while a session that has run, `last_seq` > 0, goes on without them with a warning, since
+  flowd ignores them there and a send or stop must not fail for them); flowd keeps
   the ones of the session's first start in `host.Spec.preferences`, as it keeps `cwd`, and ignores later ones. Rule:
   **a session keeps the preferences it started with**, through sidecar restarts, host restarts and resumes; a change
   reaches new sessions only (the Settings page says so). Why: they shape the system prompt and settings layer, and the
