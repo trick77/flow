@@ -28,6 +28,18 @@ var (
 	InterruptGrace = 10 * time.Second
 )
 
+// PasswordVar is the variable holding the password opencode serve answers with, set in the host's environment by
+// flowd; it is the same name opencode serve reads, so the two cannot drift apart.
+const PasswordVar = "OPENCODE_PASSWORD"
+
+// State is the session's settings in force, as the host knows them from its log.
+type State struct {
+	Model   string
+	Effort  event.Effort
+	Mode    event.PermissionMode
+	ModeCap event.PermissionMode
+}
+
 // Config wires an Adapter.
 type Config struct {
 	Client *Client
@@ -46,6 +58,12 @@ type Config struct {
 	// Effort is the reasoning effort in force; default or "" leaves the model at its own.
 	Effort event.Effort
 	Title  string
+	// State, when set, is the session's settings in force: Run calls it once, at its start, and takes model, effort,
+	// mode and cap from it, with Model, Effort, Mode and ModeCap above as the fallback without it. The host has
+	// replayed its log by the time Run starts, so a restarted host continues with the settings the session had, not
+	// the ones it was created with. It must not be called before Run: the host does not exist yet when the adapter is
+	// built.
+	State func() State
 	// Reconnect is the first wait before the event stream is opened again; it doubles up to 30 s (1 s when zero).
 	Reconnect time.Duration
 	Log       *slog.Logger
@@ -130,18 +148,23 @@ type run struct {
 
 // Run relays commands and the event stream, and returns only once ctx ends.
 func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
-	mode := a.cfg.Mode
+	model, effort, mode, cap := a.cfg.Model, a.cfg.Effort, a.cfg.Mode, a.cfg.ModeCap
+	if a.cfg.State != nil {
+		// Once, here at the start and never before: the host has replayed its log by now, so these are the settings
+		// the session had, which is what a restarted host continues with.
+		st := a.cfg.State()
+		model, effort, mode, cap = st.Model, st.Effort, st.Mode, st.ModeCap
+	}
 	if mode == "" {
 		mode = event.PermissionModeAsk
 	}
-	effort := a.cfg.Effort
 	if effort == "" {
 		// The effort in force is always named: an unset one is the model's default, and a settings frame that puts
 		// the owner's view back after a refusal has to say so instead of leaving the field out.
 		effort = event.EffortDefault
 	}
 	r := &run{a: a, ctx: ctx, out: out, sid: sessionID(a.cfg.Session), delay: a.cfg.Reconnect,
-		mode: mode, cap: a.cfg.ModeCap, model: a.cfg.Model, effort: effort}
+		mode: mode, cap: cap, model: model, effort: effort}
 	// The requests read the mode and cap at each prompt, since a settings.set changes them while the run lives, and
 	// the tool lookup from the open turn: without one no call is known.
 	r.requests = &requests{r: a.cfg.Client, sid: r.sid, cwd: a.cfg.Dir,

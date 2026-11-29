@@ -6,14 +6,17 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/layout"
+	"github.com/trick77/flow/internal/opencode"
 )
 
-// ErrNotImplemented is a provider the host has no adapter for yet (flowdproto.CodeNotImplemented).
+// ErrNotImplemented is kept, and still says flowdproto.CodeNotImplemented, for callers that match on it; every
+// provider this host knows has an adapter now, so no branch returns it.
 var ErrNotImplemented = errors.New("host: " + flowdproto.CodeNotImplemented)
 
 // mcpCommand is the binary serving the flow MCP server ("<it> mcp"), empty while flowd has no mcp subcommand: the
@@ -35,11 +38,18 @@ func newAdapter(spec Spec, pace Pace, paths Paths, logPath, version string, envi
 	}
 	switch s.Provider {
 	case event.ProviderClaude:
+		return newClaudeAdapter(spec, paths, logPath, version, environ, state, log)
 	case event.ProviderOpencode:
-		return nil, fmt.Errorf("%w: provider %s", ErrNotImplemented, s.Provider)
+		return newOpenCodeAdapter(spec, environ, state, log)
 	default:
 		return nil, fmt.Errorf("host: unknown provider %q", s.Provider)
 	}
+}
+
+// newClaudeAdapter builds the sidecar adapter: Claude Code behind the Node process.
+func newClaudeAdapter(spec Spec, paths Paths, logPath, version string, environ []string,
+	state func() AgentState, log *slog.Logger) (Adapter, error) {
+	s := spec.Session
 	exe, err := os.Executable()
 	if err == nil {
 		exe, err = filepath.EvalSymlinks(exe)
@@ -74,6 +84,32 @@ func newAdapter(spec Spec, pace Pace, paths Paths, logPath, version string, envi
 		cfg.RecordPath = filepath.Join(filepath.Dir(logPath), layout.SDKRecording)
 	}
 	return claude.New(cfg), nil
+}
+
+// newOpenCodeAdapter builds the adapter driving the sandbox's opencode serve. The password comes from flowd, which
+// writes it into the host unit's EnvironmentFile: without it every call would be refused, so a host that starts
+// without one fails here and says why instead of failing turn by turn.
+func newOpenCodeAdapter(spec Spec, environ []string, state func() AgentState, log *slog.Logger) (Adapter, error) {
+	s := spec.Session
+	password := lookup(environ, opencode.PasswordVar)
+	if password == "" {
+		return nil, errors.New("host: no " + opencode.PasswordVar + " in the environment")
+	}
+	return opencode.New(opencode.Config{
+		Client:  opencode.NewClient("http://127.0.0.1:"+strconv.Itoa(layout.OpenCodePort), password),
+		Session: s.ID,
+		Dir:     spec.AgentDir(),
+		Title:   s.Name,
+		Model:   s.Model,
+		Effort:  s.Effort,
+		Mode:    s.Mode,
+		ModeCap: s.ModeCap,
+		State: func() opencode.State {
+			a := state()
+			return opencode.State{Model: a.Model, Effort: a.Effort, Mode: a.Mode, ModeCap: a.ModeCap}
+		},
+		Log: log,
+	}), nil
 }
 
 func lookup(environ []string, name string) string {
