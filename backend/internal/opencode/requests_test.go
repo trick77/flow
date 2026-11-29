@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/trick77/flow/internal/event"
@@ -542,6 +544,173 @@ func TestRequests_replyRetries(t *testing.T) {
 			t.Errorf("second draft %+v, want the next request", drafts[1])
 		}
 	})
+}
+
+// A new request frame ends what a reply was settling: the server sends its answered frames before a new prompt, so
+// the prompt a tool now waits on is shown at once instead of waiting for a frame that may never come.
+func TestRequests_newRequestEndsSettling(t *testing.T) {
+	r := &fakeReplier{}
+	q := newRequests(r, nil)
+	q.frame(t.Context(), askedFrame(t, "per_1", "shell", "uname", ""), true)
+	if drafts := q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_1",
+		Decision: event.ReplyDecisionAllowOnce}); len(drafts) != 0 {
+		t.Fatalf("%d drafts after the reply, want none while it settles", len(drafts))
+	}
+	// Our own answered frame settles nothing and keeps the state.
+	if drafts := q.frame(t.Context(), repliedFrame(t, "per_1", "once"), true); len(drafts) != 0 {
+		t.Fatalf("%d drafts for our own reply, want none", len(drafts))
+	}
+	drafts := q.frame(t.Context(), askedFrame(t, "per_2", "shell", "uname", ""), true)
+	if len(drafts) != 1 || permissionRequested(t, drafts[0]).RequestID != "per_2" {
+		t.Fatalf("drafts %+v from the new request, want it shown at once", drafts)
+	}
+	if q.settling || q.shown == nil || q.shown.id != "per_2" {
+		t.Errorf("settling %t, shown %+v, want per_2 shown and no settling", q.settling, q.shown)
+	}
+}
+
+// A prompt that arrives while a reply settles is shown at its asked frame, and the answered frame behind it closes it
+// as expired: the answer settled it before our own echo of the first reply reached us. Showing it here is accepted:
+// hiding a prompt the tool waits on risks a turn that hangs, while an expiration is the resolution an adapter may
+// write.
+func TestRequests_shownThenSettledWhileSettling(t *testing.T) {
+	r := &fakeReplier{}
+	q := newRequests(r, nil)
+	q.frame(t.Context(), askedFrame(t, "per_1", "shell", "uname", ""), true)
+	q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_1", Decision: event.ReplyDecisionAllowOnce})
+	if drafts := q.frame(t.Context(), repliedFrame(t, "per_1", "once"), true); len(drafts) != 0 {
+		t.Fatalf("%d drafts for our own reply, want none", len(drafts))
+	}
+	drafts := q.frame(t.Context(), askedFrame(t, "per_2", "shell", "whoami", ""), true)
+	if len(drafts) != 1 || permissionRequested(t, drafts[0]).RequestID != "per_2" {
+		t.Fatalf("drafts %+v for per_2, want it shown", drafts)
+	}
+	drafts = q.frame(t.Context(), repliedFrame(t, "per_2", "always"), true)
+	if len(drafts) != 1 {
+		t.Fatalf("%d drafts for per_2's answered frame, want its expiration", len(drafts))
+	}
+	if id, verdict := resolvedID(t, drafts[0]); id != "per_2" || verdict != "expired" {
+		t.Errorf("resolution %s/%s, want per_2 expired", id, verdict)
+	}
+	if q.shown != nil || len(q.queue) != 0 {
+		t.Errorf("shown %+v, %d queued, want nothing left", q.shown, len(q.queue))
+	}
+}
+
+// A question always carries arrays: the contract requires them and the UI maps over them, so a field without options
+// must not encode null, and neither must a form without fields.
+func TestRequests_questionArrays(t *testing.T) {
+	t.Run("free text", func(t *testing.T) {
+		q := newRequests(&fakeReplier{}, nil)
+		drafts := q.frame(t.Context(), questionForm(t, "frm_1", "q0", "Mode", "Which mode?", ""), true)
+		if len(drafts) != 1 {
+			t.Fatalf("%d drafts, want one", len(drafts))
+		}
+		if !strings.Contains(string(drafts[0].Data), `"options":[]`) {
+			t.Errorf("asked %s, want an empty options array", drafts[0].Data)
+		}
+	})
+	t.Run("no fields", func(t *testing.T) {
+		q := newRequests(&fakeReplier{}, nil)
+		drafts := q.frame(t.Context(), frameOf(t, "form.created", map[string]any{"form": map[string]any{
+			"id": "frm_2", "sessionID": requestSID, "title": "Questions",
+			"metadata": map[string]any{"kind": "question"}}}), true)
+		if len(drafts) != 1 {
+			t.Fatalf("%d drafts, want one", len(drafts))
+		}
+		if !strings.Contains(string(drafts[0].Data), `"questions":[]`) {
+			t.Errorf("asked %s, want an empty questions array", drafts[0].Data)
+		}
+	})
+}
+
+// A prompt names everything it covers: several resources all reach the one field the owner reads, so no part of what
+// is asked stays hidden.
+func TestRequests_allResources(t *testing.T) {
+	t.Run("paths", func(t *testing.T) {
+		q := newRequests(&fakeReplier{}, nil)
+		drafts := q.frame(t.Context(), frameOf(t, "permission.asked", map[string]any{"id": "per_1",
+			"sessionID": requestSID, "action": "edit", "resources": []string{"a.go", "../secrets.env"},
+			"save":   []string{"*"},
+			"source": map[string]any{"type": "tool", "messageID": "msg_1", "id": "call_1"}}), true)
+		if len(drafts) != 1 {
+			t.Fatalf("%d drafts, want one", len(drafts))
+		}
+		got := permissionRequested(t, drafts[0])
+		if got.Kind != event.PermissionKindEdit {
+			t.Errorf("kind %s, want edit", got.Kind)
+		}
+		// The second path lies outside the working directory, so it stays as given.
+		if want := "a.go, ../secrets.env"; got.Path != want {
+			t.Errorf("path %q, want %q", got.Path, want)
+		}
+	})
+	t.Run("web", func(t *testing.T) {
+		q := newRequests(&fakeReplier{}, nil)
+		drafts := q.frame(t.Context(), frameOf(t, "permission.asked", map[string]any{"id": "per_2",
+			"sessionID": requestSID, "action": "webfetch",
+			"resources": []string{"https://example.com/a", "https://example.com/b"},
+			"source":    map[string]any{"type": "tool", "messageID": "msg_1", "id": "call_2"}}), true)
+		if len(drafts) != 1 {
+			t.Fatalf("%d drafts, want one", len(drafts))
+		}
+		got := permissionRequested(t, drafts[0])
+		if got.Kind != event.PermissionKindWeb || got.Command != "https://example.com/a, https://example.com/b" {
+			t.Errorf("request %+v, want both resources in command", got)
+		}
+	})
+}
+
+// retryReplier fails the first call and answers every later one with second, as a server that took the reply without
+// answering it does.
+type retryReplier struct {
+	first, second error
+	calls         int
+}
+
+func (r *retryReplier) reply() error {
+	r.calls++
+	if r.calls == 1 {
+		return r.first
+	}
+	return r.second
+}
+
+func (r *retryReplier) ReplyPermission(context.Context, string, string, string, string) error {
+	return r.reply()
+}
+
+func (r *retryReplier) ReplyForm(context.Context, string, string, map[string]any) error {
+	return r.reply()
+}
+
+func (r *retryReplier) WithdrawForm(context.Context, string, string) error { return r.reply() }
+
+// A retry the server answers as gone counts as delivered: the first attempt reached it and only its answer was lost,
+// so the owner's decision did arrive, and the next prompt waits through the settling as after any success.
+func TestRequests_replyGoneOnRetry(t *testing.T) {
+	for _, status := range []int{404, 409} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			r := &retryReplier{first: os.ErrDeadlineExceeded, second: &APIError{Status: status, Message: "gone"}}
+			q := newRequests(r, nil)
+			q.frame(t.Context(), askedFrame(t, "per_1", "shell", "uname", ""), true)
+			q.frame(t.Context(), askedFrame(t, "per_2", "shell", "whoami", ""), true)
+			drafts := q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_1",
+				Decision: event.ReplyDecisionAllowOnce})
+			if len(drafts) != 0 {
+				t.Fatalf("drafts %+v, want none: no reply_failed after a gone answer", drafts)
+			}
+			if r.calls != 2 {
+				t.Errorf("%d calls, want the retry", r.calls)
+			}
+			if !q.settling || !q.replied["per_1"] {
+				t.Errorf("settling %t, replied %v, want the settling of a delivered reply", q.settling, q.replied)
+			}
+			if drafts := q.settle(); len(drafts) != 1 || permissionRequested(t, drafts[0]).RequestID != "per_2" {
+				t.Errorf("drafts %+v, want the waiting request", drafts)
+			}
+		})
+	}
 }
 
 // A turn that ends drops what it held without resolving anything: the host expires the shown request itself, and a
