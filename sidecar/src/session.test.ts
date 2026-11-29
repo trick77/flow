@@ -896,7 +896,7 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(sdk.calls[0].options.settings).toEqual(layer);
   });
 
-  it("refuses a start whose settings are not an object", () => {
+  it("refuses a start whose settings are not an object or leave Claude Code's sandbox on", () => {
     const data = {
       sessionId: SID,
       resume: false,
@@ -905,8 +905,23 @@ describe("stdio loop against a stand-in SDK", () => {
       claudeExecutable: "/usr/local/bin/claude",
       settingsPath: "/etc/flow/claude-settings.json",
     };
-    expect(typeof parseStartSpec({ ...data, settings: {} })).toBe("object");
-    for (const bad of [null, "x", [1]]) {
+    expect(
+      typeof parseStartSpec({
+        ...data,
+        settings: { sandbox: { enabled: false } },
+      }),
+    ).toBe("object");
+    for (const bad of [
+      null,
+      "x",
+      [1],
+      {},
+      { attribution: { commit: "", pr: "" } },
+      { sandbox: null },
+      { sandbox: {} },
+      { sandbox: { enabled: true } },
+      { sandbox: { enabled: "false" } },
+    ]) {
       expect(parseStartSpec({ ...data, settings: bad })).toBe("settings");
     }
   });

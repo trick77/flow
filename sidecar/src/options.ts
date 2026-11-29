@@ -77,6 +77,16 @@ function isStringRecord(v: unknown): v is Record<string, string> {
   );
 }
 
+// sandboxOff: the settings layer has sandbox.enabled === false.
+function sandboxOff(settings: object): boolean {
+  const sandbox = (settings as { sandbox?: unknown }).sandbox;
+  return (
+    sandbox !== null &&
+    typeof sandbox === "object" &&
+    (sandbox as { enabled?: unknown }).enabled === false
+  );
+}
+
 // parseStartSpec checks a start command's data; the error names the field.
 export function parseStartSpec(v: unknown): StartSpec | string {
   if (v === null || typeof v !== "object" || Array.isArray(v)) return "data";
@@ -102,11 +112,15 @@ export function parseStartSpec(v: unknown): StartSpec | string {
   ) {
     return "claudeAuth";
   }
+  // An inline layer replaces the shared file, so it must turn Claude Code's
+  // own sandbox off as that file does (claude.BaseSettings): the Flow sandbox
+  // is the boundary. A layer without it is refused, never started.
   if (
     s.settings !== undefined &&
     (s.settings === null ||
       typeof s.settings !== "object" ||
-      Array.isArray(s.settings))
+      Array.isArray(s.settings) ||
+      !sandboxOff(s.settings))
   ) {
     return "settings";
   }
