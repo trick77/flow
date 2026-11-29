@@ -846,8 +846,9 @@ func TestEnsureSession_unreadableSpec(t *testing.T) {
 		t.Errorf("new spec %+v, %v; want the defaults (a log exists)", sp.Preferences, err)
 	}
 	out := logs.String()
-	if strings.Count(out, warning) != 1 || !strings.Contains(out, "session=s1") || strings.Contains(out, garbage) {
-		t.Errorf("log:\n%s\nwant one warning naming s1, without the content", out)
+	if strings.Count(out, warning) != 1 || !strings.Contains(out, "session=s1") || strings.Contains(out, garbage) ||
+		!strings.Contains(out, "not JSON") || strings.Contains(out, "invalid character") {
+		t.Errorf("log:\n%s\nwant one warning naming s1 and the class, without the content", out)
 	}
 
 	// No spec stored, and a spec from before the preferences: no warning, nothing set aside.
@@ -874,6 +875,21 @@ func TestEnsureSession_unreadableSpec(t *testing.T) {
 		t.Errorf("missing or old spec: %d warnings, %d set aside; want the one from before", n, len(asides()))
 	}
 
+	// JSON, but not flowd's: the warning names the class, never a field the agent wrote.
+	restart()
+	tampered, _ := json.Marshal(host.Spec{Session: flowdproto.SessionSpec{ID: "s1", Name: "one"},
+		Dir: "/etc/leak-marker", Cwd: "/leak-marker"})
+	if err := os.WriteFile(sv.p(layout.SessionSpecFile("s1")), tampered, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.api.EnsureSession(ctx, spec); err != nil {
+		t.Fatalf("start over a tampered spec: %v", err)
+	}
+	if out := logs.String(); strings.Count(out, warning) != 2 || len(asides()) != 2 ||
+		!strings.Contains(out, "not this session's spec") || strings.Contains(out, "leak-marker") {
+		t.Errorf("log:\n%s\nwant a second warning with the class, without the content", out)
+	}
+
 	// A read that fails (EACCES here; EIO, EMFILE alike) may pass: the start fails, the spec stays where it is.
 	if os.Geteuid() == 0 {
 		return // root reads a mode 000 file
@@ -886,7 +902,7 @@ func TestEnsureSession_unreadableSpec(t *testing.T) {
 	if _, err := r.api.EnsureSession(ctx, spec); err == nil {
 		t.Error("start over a spec that could not be read succeeded")
 	}
-	if n := strings.Count(logs.String(), warning); n != 1 || len(asides()) != 1 {
+	if n := strings.Count(logs.String(), warning); n != 2 || len(asides()) != 2 {
 		t.Errorf("failed read: %d warnings, %d set aside; want the spec left in place", n, len(asides()))
 	}
 	if err := os.Chmod(specFile, 0o600); err != nil {
