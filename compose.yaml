@@ -16,8 +16,10 @@ services:
     env_file:
       - path: .env
         required: false
-    # Fixed by this file (the mounts below), so not taken from .env.
     environment:
+      # The host's zone, from .env (TZ there), else Europe/Berlin.
+      TZ: ${TZ:-Europe/Berlin}
+      # Fixed by this file (the mounts below), so not taken from .env.
       BACKEND_ADDR: ":8080"
       BACKEND_DB_PATH: /data/flow.db
       BACKEND_INCUS_CERT: /etc/flow/incus/client.crt
