@@ -3,6 +3,7 @@ package opencode
 import (
 	"bytes"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -341,13 +342,23 @@ func TestTurn_recordedDeniedTurn(t *testing.T) {
 // them in file order: a tool's name arrives in a frame of its own.
 func TestTurn_mappingFixture(t *testing.T) {
 	translated := []string{"text delta", "text ended", "tool input started", "tool called", "tool success",
-		"turn done", "turn interrupted", "an event the adapter does not know passes through"}
-	notYet := []string{"permission asked", "question as a form"}
+		"turn done", "turn interrupted", "an event the adapter does not know passes through", "permission asked",
+		"question as a form"}
+	notYet := []string{}
 	raw, err := os.ReadFile(filepath.Clean(mappingFixture))
 	if err != nil {
 		t.Fatal(err)
 	}
 	tr := &turn{cwd: "/home/flow/work/.sessions/wal"}
+	// The two request frames are the request code's, not the turn's: a prompt belongs to the owner, and only the
+	// host may show it, so these go through requests as a live turn would hand them over. One asks at a time, so
+	// each case gets its own.
+	requestDrafts := func(env Envelope) []event.EventDraft {
+		q := &requests{r: &fakeReplier{}, sid: "ses_1", cwd: tr.cwd,
+			modes: func() (event.PermissionMode, event.PermissionMode) { return event.PermissionModeAsk, "" },
+			tool:  tr.lookup, log: slog.New(slog.DiscardHandler)}
+		return q.frame(t.Context(), env, true)
+	}
 	seen := map[string]bool{}
 	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
 		var c struct {
@@ -371,7 +382,13 @@ func TestTurn_mappingFixture(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("%s: frame: %v", c.Case, err)
 		}
-		drafts, ended := through(t, tr, env)
+		var drafts []event.EventDraft
+		var ended bool
+		if c.Case == "permission asked" || c.Case == "question as a form" {
+			drafts = requestDrafts(env)
+		} else {
+			drafts, ended = through(t, tr, env)
+		}
 		var out []json.RawMessage
 		if err := json.Unmarshal(c.Out, &out); err != nil {
 			t.Fatalf("%s: out: %v", c.Case, err)

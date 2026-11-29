@@ -62,13 +62,14 @@ type requests struct {
 
 // frame maps one frame of the session to drafts: a request to show, or the resolution of the shown one and the next
 // request. live says a turn is open; without one nothing may be shown, since the host would have no turn to hang the
-// request on and the agent would wait for an answer nobody can give.
-func (q *requests) frame(e Envelope, live bool) []event.EventDraft {
+// request on and the agent would wait for an answer nobody can give. ctx bounds the replies this code makes by
+// itself, for a prompt nothing can show or a form of another kind.
+func (q *requests) frame(ctx context.Context, e Envelope, live bool) []event.EventDraft {
 	switch e.Type {
 	case "permission.asked":
-		return q.permissionAsked(e, live)
+		return q.permissionAsked(ctx, e, live)
 	case "form.created":
-		return q.formCreated(e, live)
+		return q.formCreated(ctx, e, live)
 	case "permission.replied":
 		return q.settled(e.Data, "requestID")
 	case "form.replied":
@@ -78,9 +79,26 @@ func (q *requests) frame(e Envelope, live bool) []event.EventDraft {
 	}
 }
 
+// knows reports whether the id is a request this code shows or answered: a form.replied frame may carry no session,
+// and only a form this code holds is this session's.
+func (q *requests) knows(id string) bool {
+	if id == "" {
+		return false
+	}
+	if q.shown != nil && q.shown.id == id {
+		return true
+	}
+	for _, req := range q.queue {
+		if req.id == id {
+			return true
+		}
+	}
+	return q.replied[id]
+}
+
 // permissionAsked turns one permission prompt into a request. Its action says what the agent wants to do, its
 // resources what it wants it on.
-func (q *requests) permissionAsked(e Envelope, live bool) []event.EventDraft {
+func (q *requests) permissionAsked(ctx context.Context, e Envelope, live bool) []event.EventDraft {
 	var d struct {
 		ID        string   `json:"id"`
 		Action    string   `json:"action"`
@@ -124,7 +142,7 @@ func (q *requests) permissionAsked(e Envelope, live bool) []event.EventDraft {
 			}
 		}
 	}
-	return q.add(&entry{kind: permissionRequest, id: d.ID,
+	return q.add(ctx, &entry{kind: permissionRequest, id: d.ID,
 		draft: adapterkit.Draft(event.KindPermissionRequested, p)}, live)
 }
 
@@ -152,7 +170,7 @@ func kindFor(action, toolID string, tool func(string) (string, json.RawMessage, 
 
 // formCreated turns a question form into a request. A form of another kind is nothing the owner is shown here, and
 // leaving it open would wait for an answer that cannot come, so it is withdrawn.
-func (q *requests) formCreated(e Envelope, live bool) []event.EventDraft {
+func (q *requests) formCreated(ctx context.Context, e Envelope, live bool) []event.EventDraft {
 	if id := formSession(e); id != "" && id != q.sid {
 		// The form carries its session inside itself, not in the frame envelope: a form of another session must not
 		// reach this one's owner.
@@ -186,7 +204,7 @@ func (q *requests) formCreated(e Envelope, live bool) []event.EventDraft {
 	}
 	if d.Form.Metadata.Kind != "question" {
 		q.log.Warn("opencode form withdrawn", "kind", d.Form.Metadata.Kind)
-		q.withdraw(d.Form.ID)
+		q.withdraw(ctx, d.Form.ID)
 		return nil
 	}
 	req := &entry{kind: questionRequest, id: d.Form.ID}
@@ -207,15 +225,15 @@ func (q *requests) formCreated(e Envelope, live bool) []event.EventDraft {
 		req.fields = append(req.fields, questionField{key: f.Key, multiSelect: question.MultiSelect})
 	}
 	req.draft = adapterkit.Draft(event.KindQuestionAsked, asked)
-	return q.add(req, live)
+	return q.add(ctx, req, live)
 }
 
 // add shows the request when nothing is shown and lets it wait otherwise; without a live turn it is answered at once,
 // since nothing could show it.
-func (q *requests) add(req *entry, live bool) []event.EventDraft {
+func (q *requests) add(ctx context.Context, req *entry, live bool) []event.EventDraft {
 	if !live {
 		q.log.Warn("opencode request outside a turn refused", "request", req.id)
-		q.refuse(req)
+		q.refuse(ctx, req)
 		return nil
 	}
 	if q.shown != nil {
@@ -379,21 +397,21 @@ func (q *requests) markReplied(id string) {
 
 // refuse answers a request nobody can see: a permission is rejected, a form withdrawn, so the agent goes on instead
 // of waiting for good.
-func (q *requests) refuse(req *entry) {
+func (q *requests) refuse(ctx context.Context, req *entry) {
 	q.markReplied(req.id)
 	if req.kind == questionRequest {
-		q.withdraw(req.id)
+		q.withdraw(ctx, req.id)
 		return
 	}
 	// A frame arrives from the stream's reader, which has no caller's context; the client bounds every call.
-	if err := q.r.ReplyPermission(context.Background(), q.sid, req.id, "reject", ""); err != nil {
+	if err := q.r.ReplyPermission(ctx, q.sid, req.id, "reject", ""); err != nil {
 		q.log.Warn("opencode permission not refused", "request", req.id, "err", err)
 	}
 }
 
 // withdraw takes a form away unanswered.
-func (q *requests) withdraw(id string) {
-	if err := q.r.WithdrawForm(context.Background(), q.sid, id); err != nil {
+func (q *requests) withdraw(ctx context.Context, id string) {
+	if err := q.r.WithdrawForm(ctx, q.sid, id); err != nil {
 		q.log.Warn("opencode form not withdrawn", "form", id, "err", err)
 	}
 }
