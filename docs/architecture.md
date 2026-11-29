@@ -211,8 +211,8 @@ sandbox (Incus system container, one per project)
   allows everything, so Flow must send the ask rules, and of two matching rules the later wins, which is why auto's
   allows follow its ask; auto has no OpenCode classifier and maps to accept_edits plus those allows (**provisional**:
   how OpenCode matches a pattern against a chained or redirected command line is not measured). Flow's effort does
-  not apply to OpenCode sessions; DeepSeek models always run with the variant `high`, other providers at their own
-  default.
+  not apply to OpenCode sessions: Flow refuses an effort change for one, and a model runs at the variant Flow knows
+  for it (`deepseek/deepseek-flash` at `high`, the owner's decision), every other at its provider's default.
 
 ### 2. Event log format
 
@@ -488,8 +488,8 @@ sandbox (Incus system container, one per project)
   wins. A value with a control character or past 4 KiB is refused without echo; values reach no log, error, event
   log, spec file or command line (tests scan the logs of a push; measured in the lab: only the session's
   `EnvironmentFile` and its host's environment hold it). The agent catalog (`GET /api/agents`, `internal/sessions`)
-  offers OpenCode's models per stored provider key: its hand-kept table knows `deepseek` (DeepSeek Flash) today, and
-  a key of another provider adds no model.
+  always lists OpenCode's models, available once a stored provider key names one of their providers: its hand-kept
+  table knows `deepseek` (DeepSeek Flash) today, and a key of another provider leaves the entry unavailable.
 - Encryption at rest: `kit/secret` only compares secrets in constant time; it has no encryption. Flow seals with
   AES-256-GCM (standard library) behind `credentials.Sealer`, key from `BACKEND_SEAL_KEY` (32 bytes, base64),
   required in oidc mode; dev mode without it makes a key per start and says so loudly (stored credentials are lost

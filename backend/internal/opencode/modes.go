@@ -46,11 +46,14 @@ func ask(action string) Rule {
 	return Rule{Action: action, Resource: "*", Effect: "ask"}
 }
 
-// variantFor is the variant a model runs at. DeepSeek always reasons at "high" (the owner's decision); every other
-// OpenCode provider runs at its default, "" here, since its variants are not known here.
+// variants are the models known to take a variant, by "providerID/modelID". The owner's decision is DeepSeek at high;
+// a model whose variants are not known here must not be sent one it may not have, so it gets none (the provider's
+// default).
+var variants = map[string]string{
+	"deepseek/deepseek-flash": "high",
+}
+
+// variantFor is the variant a model runs at: the one variants names for it, "" (the provider's default) otherwise.
 func variantFor(m Model) string {
-	if m.ProviderID == "deepseek" {
-		return "high"
-	}
-	return ""
+	return variants[m.ProviderID+"/"+m.ID]
 }

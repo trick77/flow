@@ -41,18 +41,19 @@ var opencodeProviders = []opencodeProvider{
 	}},
 }
 
-// opencodeInfo is OpenCode's entry in the catalog: the models of every provider keyed says a provider key is stored
-// for, in the table's order. A provider the table does not know adds none. No efforts: the adapter runs the provider
-// at its own fixed reasoning level, and a provider without levels makes the UI hide the effort picker.
+// opencodeInfo is OpenCode's entry in the catalog: the table's models, in its order, whatever keys are stored. It is
+// available only when a stored provider key names the provider of at least one of them. An unavailable provider still
+// lists its models, so the picker can show them disabled and say a key is missing. No efforts: the adapter runs the
+// provider at its own fixed reasoning level, and a provider without levels makes the UI hide the effort picker.
 func opencodeInfo(keyed map[string]bool) apitypes.ProviderInfo {
 	out := apitypes.ProviderInfo{Provider: apitypes.ProviderOpencode, Models: []apitypes.ModelInfo{}}
 	for _, p := range opencodeProviders {
+		out.Models = append(out.Models, p.Models...)
 		if keyed[p.ID] {
-			out.Models = append(out.Models, p.Models...)
+			out.Available = true
 		}
 	}
-	out.Available = len(out.Models) > 0
-	if out.Available {
+	if len(out.Models) > 0 {
 		out.DefaultModel = out.Models[0].ID
 	}
 	return out
@@ -68,9 +69,9 @@ type Keys interface {
 }
 
 // Catalog is the agent catalog: Claude with the credential modes the stored keys allow, and subscription_login when
-// signedIn says the home volume holds a login (flowd's Hello; nil: not known); then OpenCode with the models of every
-// provider a stored provider key names, unavailable without one. The contract's available=false means "no key",
-// not "not built".
+// signedIn says the home volume holds a login (flowd's Hello; nil: not known); then OpenCode with its models always
+// listed, available only when a stored provider key names one of their providers. The contract's available=false
+// means "no key", not "not built".
 func Catalog(ctx context.Context, keys Keys, signedIn func(context.Context) bool) (apitypes.AgentCatalog, error) {
 	claude := apitypes.ProviderInfo{Provider: apitypes.ProviderClaude, Models: claudeModels,
 		DefaultModel: claudeDefaultModel, Efforts: claudeEfforts, DefaultEffort: apitypes.EffortDefault}

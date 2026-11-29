@@ -198,7 +198,12 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 	if !validModel(in.Model) {
 		return apitypes.Session{}, invalid("model")
 	}
+	// A provider whose catalog entry has no efforts takes none: one sent for it names nothing the session could run
+	// at, so it is dropped and the session gets the default.
 	effort := string(in.Effort)
+	if !takesEffort(in.Provider) {
+		effort = ""
+	}
 	if effort == "" {
 		effort = string(event.EffortDefault)
 	}
@@ -431,6 +436,12 @@ func validEffort(e string) bool {
 	return slices.Contains(event.EffortValues, event.Effort(e))
 }
 
+// takesEffort reports whether the provider's catalog entry offers efforts (agents.go): only Claude's does, OpenCode's
+// lists none, since its adapter runs the provider at a fixed level. A provider that takes none has no effort to hold.
+func takesEffort(p apitypes.Provider) bool {
+	return p == apitypes.ProviderClaude
+}
+
 // rowEffort is the row's effort, default for a row that holds none (a test or a store without the column).
 func rowEffort(se Session) string {
 	if se.Effort == "" {
@@ -468,8 +479,10 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	if model != "" && !validModel(model) {
 		return apitypes.Session{}, invalid("model")
 	}
+	// A session whose provider takes no efforts cannot change one: the request names something that provider cannot
+	// run at, so it is refused as invalid rather than silently dropped.
 	effort := string(in.Effort)
-	if effort != "" && !validEffort(effort) {
+	if effort != "" && (!validEffort(effort) || !takesEffort(apitypes.Provider(se.Provider))) {
 		return apitypes.Session{}, invalid("effort")
 	}
 	mode := event.PermissionMode(in.Mode)
