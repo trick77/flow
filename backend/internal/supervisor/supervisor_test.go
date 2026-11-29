@@ -873,6 +873,28 @@ func TestEnsureSession_unreadableSpec(t *testing.T) {
 	if n := strings.Count(logs.String(), warning); n != 1 || len(asides()) != 1 {
 		t.Errorf("missing or old spec: %d warnings, %d set aside; want the one from before", n, len(asides()))
 	}
+
+	// A read that fails (EACCES here; EIO, EMFILE alike) may pass: the start fails, the spec stays where it is.
+	if os.Geteuid() == 0 {
+		return // root reads a mode 000 file
+	}
+	restart()
+	specFile := sv.p(layout.SessionSpecFile("s1"))
+	if err := os.Chmod(specFile, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.api.EnsureSession(ctx, spec); err == nil {
+		t.Error("start over a spec that could not be read succeeded")
+	}
+	if n := strings.Count(logs.String(), warning); n != 1 || len(asides()) != 1 {
+		t.Errorf("failed read: %d warnings, %d set aside; want the spec left in place", n, len(asides()))
+	}
+	if err := os.Chmod(specFile, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.api.EnsureSession(ctx, spec); err != nil {
+		t.Errorf("retry once the spec reads: %v", err)
+	}
 }
 
 // lingerUnits keeps an ending unit loaded (deactivating) until it is stopped, and refuses to start a loaded name,
