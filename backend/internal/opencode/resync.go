@@ -1,0 +1,163 @@
+package opencode
+
+import (
+	"github.com/trick77/flow/internal/adapterkit"
+	"github.com/trick77/flow/internal/event"
+)
+
+// resync maps the server's record of this turn to the drafts the log is missing: msgs are the message list's entries
+// since the turn's prompt, oldest first, as MessagesSince returns them. What the stream delivered before it broke is
+// already in the log, so the turn's emitted blocks and finished calls keep their frame from coming twice; what came
+// after the break comes from here instead. The entries carry no deltas and no progress, and a failure is no notice:
+// the record is the log's content, not a stream.
+//
+// An idle entry is the execution's end and ends the turn: ended is true from there and the entries after the first
+// one are ignored. The adapter drops a turn at its end, so an ended turn gets no further frames, and its record is
+// the whole turn: a resync on a turn it ended would repeat only its turn.ended.
+func (t *turn) resync(msgs []Message) (drafts []event.EventDraft, ended bool) {
+	t.sumUp(msgs)
+	for _, m := range msgs {
+		switch m.Type {
+		case "assistant":
+			drafts = append(drafts, t.resyncParts(m)...)
+		case "idle":
+			outcome, code := idleOutcome(m.Outcome)
+			// The idle entry carries no time this turn can measure from: an open call's duration is left unknown
+			// rather than counted from zero.
+			return append(drafts, t.endDrafts(outcome, code, 0)...), true
+		}
+	}
+	return drafts, false
+}
+
+// sumUp replaces the turn's sums with the message list's: its assistant entries are the steps the turn ran, so its
+// usage, cost, step count and model are read off them whole. What frames summed before the break is a subset of the
+// same steps and must not be counted again. A step the turn's interrupt cut off reports no tokens: it counts for
+// nothing, as on the stream.
+func (t *turn) sumUp(msgs []Message) {
+	var usage event.Usage
+	var cost float64
+	steps := 0
+	model := ""
+	for _, m := range msgs {
+		if m.Type != "assistant" {
+			continue
+		}
+		if m.Model.ID != "" || m.Model.ProviderID != "" {
+			model = m.Model.ProviderID + "/" + m.Model.ID
+		}
+		if m.Tokens == nil {
+			continue
+		}
+		// The same sum the step frames make: input excludes the cache reads, output and reasoning are both tokens
+		// the model produced.
+		usage.InputTokens += m.Tokens.Input
+		usage.OutputTokens += m.Tokens.Output + m.Tokens.Reasoning
+		usage.CacheReadTokens += m.Tokens.Cache.Read
+		usage.CacheWriteTokens += m.Tokens.Cache.Write
+		if m.Cost != nil {
+			cost += *m.Cost
+		}
+		steps++
+	}
+	t.usage, t.cost, t.steps, t.model = usage, cost, steps, model
+}
+
+// resyncParts is one assistant entry: its parts in order, each the block or the call it is. The ordinal of a text or
+// reasoning block counts its own kind, as the stream's block ids do, so a part the log already holds still advances
+// the counter.
+func (t *turn) resyncParts(m Message) []event.EventDraft {
+	var drafts []event.EventDraft
+	texts, thinkings := 0, 0
+	for _, p := range m.Parts {
+		switch p.Type {
+		case "text":
+			id := blockID(m.ID, texts)
+			texts++
+			if t.blockEmitted(id) {
+				continue
+			}
+			text, _ := adapterkit.FitText(p.Text)
+			drafts = append(drafts, adapterkit.Draft(event.KindAssistantText,
+				event.AssistantText{BlockID: id, Text: text}))
+		case "reasoning":
+			id := thinkingBlockID(m.ID, thinkings)
+			thinkings++
+			if t.blockEmitted(id) {
+				continue
+			}
+			text, _ := adapterkit.FitText(p.Text)
+			drafts = append(drafts, adapterkit.Draft(event.KindAssistantThinking,
+				event.AssistantThinking{BlockID: id, Text: text}))
+		case "tool":
+			drafts = append(drafts, t.resyncTool(p)...)
+		}
+	}
+	return drafts
+}
+
+// resyncTool is one call from the message list: its start when the log has none, and its end when its state is final
+// and the log has none either. A call the turn still holds open gets no second start, and a call it already closed
+// gets nothing at all.
+func (t *turn) resyncTool(p Part) []event.EventDraft {
+	if p.ID == "" || t.finished[p.ID] {
+		return nil
+	}
+	tool := t.tool(p.ID)
+	if p.Name != "" {
+		tool.name = p.Name
+	}
+	input := tool.input
+	if p.State != nil && len(p.State.Input) > 0 {
+		// The call's own input, which also feeds a permission prompt naming it.
+		input = p.State.Input
+	}
+	tool.input = input
+	var drafts []event.EventDraft
+	if !tool.started {
+		t.started(p.ID, tool, p.CreatedMs)
+		drafts = append(drafts, t.toolStartedDraft(p.ID, tool.name, input))
+	}
+	status, final := finalStatus(p.State)
+	if !final {
+		// Still running or waiting: the frame or a later resync that closes the call finishes the row.
+		return drafts
+	}
+	text, exit := p.State.ErrorMessage, (*float64)(nil)
+	if status != event.ToolStatusError && status != event.ToolStatusDenied {
+		text, exit = outputText(p.State.Content), p.State.Exit
+	}
+	drafts = append(drafts, t.finishedDraft(p.ID, status, exit, text, tool.startedMs, p.CompletedMs))
+	t.finish(p.ID)
+	return drafts
+}
+
+// finalStatus is a tool part's state as its row reads: a completed call is ok until its exit code says otherwise,
+// and an error state is a denial when a permission rejected the call. A state that is not final yet is not one.
+func finalStatus(st *ToolState) (event.ToolStatus, bool) {
+	if st == nil {
+		return "", false
+	}
+	switch st.Status {
+	case "completed":
+		return event.ToolStatusOk, true
+	case "error":
+		if st.ErrorType == "permission.rejected" {
+			return event.ToolStatusDenied, true
+		}
+		return event.ToolStatusError, true
+	}
+	return "", false
+}
+
+// idleOutcome is the turn.ended an execution's end calls for: a failure is the error the provider reported.
+func idleOutcome(outcome string) (event.TurnOutcome, string) {
+	switch outcome {
+	case "interrupted":
+		return event.TurnOutcomeInterrupted, ""
+	case "failed":
+		return event.TurnOutcomeError, "provider_error"
+	default:
+		return event.TurnOutcomeCompleted, ""
+	}
+}

@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -46,6 +48,91 @@ type Tokens struct {
 		Read  int64 `json:"read"`
 		Write int64 `json:"write"`
 	} `json:"cache"`
+}
+
+// Message is one entry of a session's message list, the server's record of a turn: the owner's prompt (user), one
+// model step (assistant), or the end of an execution (idle). A step the turn's interrupt cut off reports no cost and
+// no tokens; a call's input, output and failure sit in its parts.
+type Message struct {
+	ID     string   `json:"id"`
+	Type   string   `json:"type"`
+	Text   string   `json:"text"`
+	Model  Model    `json:"model"`
+	Parts  []Part   `json:"content"`
+	Cost   *float64 `json:"cost"`
+	Tokens *Tokens  `json:"tokens"`
+	// Outcome is an idle entry's: succeeded, interrupted or failed.
+	Outcome string `json:"outcome"`
+}
+
+// Part is one piece of an assistant entry: a text block, a reasoning (thinking) block, or a tool call with the state
+// it reached.
+type Part struct {
+	Type  string     `json:"type"`
+	Text  string     `json:"text"`
+	ID    string     `json:"id"`
+	Name  string     `json:"name"`
+	State *ToolState `json:"state"`
+	// CreatedMs and CompletedMs are when the part started and finished, lifted out of its "time" object.
+	CreatedMs   int64 `json:"-"`
+	CompletedMs int64 `json:"-"`
+}
+
+// UnmarshalJSON reads a part's times: they sit in a "time" object beside the fields the row uses, so the decode
+// lifts them onto the part itself.
+func (p *Part) UnmarshalJSON(b []byte) error {
+	var v struct {
+		Type  string     `json:"type"`
+		Text  string     `json:"text"`
+		ID    string     `json:"id"`
+		Name  string     `json:"name"`
+		State *ToolState `json:"state"`
+		Time  struct {
+			Created   int64 `json:"created"`
+			Completed int64 `json:"completed"`
+		} `json:"time"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*p = Part{Type: v.Type, Text: v.Text, ID: v.ID, Name: v.Name, State: v.State,
+		CreatedMs: v.Time.Created, CompletedMs: v.Time.Completed}
+	return nil
+}
+
+// ToolState is a tool call's state as an assistant entry holds it: its status, the input it was called with, its
+// output, and the exit code of a command. A failed call's error and that exit code sit in nested objects, so the
+// decode lifts them out.
+type ToolState struct {
+	Status       string          `json:"status"`
+	Input        json.RawMessage `json:"input"`
+	Content      json.RawMessage `json:"content"`
+	Exit         *float64        `json:"-"`
+	ErrorType    string          `json:"-"`
+	ErrorMessage string          `json:"-"`
+}
+
+// UnmarshalJSON reads a state's nested values: the exit code sits in "metadata" and a failure in "error", so the
+// decode lifts them onto the state.
+func (s *ToolState) UnmarshalJSON(b []byte) error {
+	var v struct {
+		Status   string          `json:"status"`
+		Input    json.RawMessage `json:"input"`
+		Content  json.RawMessage `json:"content"`
+		Metadata struct {
+			Exit *float64 `json:"exit"`
+		} `json:"metadata"`
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*s = ToolState{Status: v.Status, Input: v.Input, Content: v.Content, Exit: v.Metadata.Exit,
+		ErrorType: v.Error.Type, ErrorMessage: v.Error.Message}
+	return nil
 }
 
 // Session is a session as opencode serve holds it. Directory is its workdir (location.directory).
@@ -308,4 +395,55 @@ func (c *Client) CancelPrompt(ctx context.Context, sessionID, inboxID string) er
 		return nil
 	}
 	return err
+}
+
+// messagePageLimit is the page size MessagesSince asks for: one page is one round trip of the walk back.
+const messagePageLimit = 50
+
+// maxMessagePages bounds that walk. A turn's record sits at the newest end of the session, so a message that is not
+// there must not make the walk read a whole long session.
+const maxMessagePages = 20
+
+// messagePage is one answer of the message list.
+type messagePage struct {
+	Data   []Message `json:"data"`
+	Cursor struct {
+		Next string `json:"next"`
+	} `json:"cursor"`
+}
+
+// MessagesSince returns the message list's entries newer than the user message messageID, oldest first, and whether
+// that message was in the list. The list is newest first, so the walk collects every entry it passes on the way back
+// and turns the collection around once it reaches the message. A page's cursor.next leads further back and carries
+// the order itself, so only the first page asks for desc. false comes back once the list ends or the walk hits its
+// bound; no entries come with it, since what lies before a message that is not there cannot be placed.
+func (c *Client) MessagesSince(ctx context.Context, sessionID, messageID string) ([]Message, bool, error) {
+	var newer []Message
+	cursor := ""
+	for page := 0; page < maxMessagePages; page++ {
+		q := url.Values{}
+		q.Set("limit", strconv.Itoa(messagePageLimit))
+		if cursor == "" {
+			q.Set("order", "desc")
+		} else {
+			q.Set("cursor", cursor)
+		}
+		var out messagePage
+		path := "/api/session/" + url.PathEscape(sessionID) + "/message?" + q.Encode()
+		if err := c.call(ctx, http.MethodGet, path, nil, &out); err != nil {
+			return nil, false, err
+		}
+		for _, m := range out.Data {
+			if m.ID == messageID {
+				slices.Reverse(newer)
+				return newer, true, nil
+			}
+			newer = append(newer, m)
+		}
+		if out.Cursor.Next == "" {
+			break
+		}
+		cursor = out.Cursor.Next
+	}
+	return nil, false, nil
 }

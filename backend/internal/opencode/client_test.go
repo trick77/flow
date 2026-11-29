@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -336,6 +338,110 @@ func TestCancelPrompt_notFoundIsGone(t *testing.T) {
 	})
 	if err := c.CancelPrompt(t.Context(), "ses_1", "msg_9"); err != nil {
 		t.Errorf("a prompt already gone: %v", err)
+	}
+}
+
+// Three pages, newest first: the entries newer than the prompt come back oldest first, and the walk stops at the
+// message it looked for.
+func TestMessagesSince(t *testing.T) {
+	var got []request
+	var queries []url.Values
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, record(t, r))
+		queries = append(queries, r.URL.Query())
+		switch r.URL.Query().Get("cursor") {
+		case "":
+			_, _ = io.WriteString(w, `{"data":[{"id":"msg_a","type":"assistant",`+
+				`"model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},`+
+				`"content":[{"type":"text","text":"an answer"},{"type":"tool","id":"call_1","name":"shell",`+
+				`"state":{"status":"completed","input":{"command":"true"},`+
+				`"content":[{"type":"text","text":"ok"}],"metadata":{"exit":0}},`+
+				`"time":{"created":10,"ran":11,"completed":19}}],`+
+				`"cost":0.5,"tokens":{"input":1,"output":2,"reasoning":3,"cache":{"read":4,"write":5}}}],`+
+				`"cursor":{"next":"p2"}}`)
+		case "p2":
+			_, _ = io.WriteString(w, `{"data":[{"id":"msg_b","type":"assistant"},`+
+				`{"id":"msg_c","type":"assistant"}],"cursor":{"next":"p3"}}`)
+		case "p3":
+			_, _ = io.WriteString(w, `{"data":[{"id":"msg_d","type":"assistant"},`+
+				`{"id":"msg_prompt","type":"user","text":"go"}],"cursor":{"next":"p4"}}`)
+		}
+	})
+	msgs, found, err := c.MessagesSince(t.Context(), "ses_1", "msg_prompt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found {
+		t.Fatal("the prompt is in the list")
+	}
+	var ids []string
+	for _, m := range msgs {
+		ids = append(ids, m.ID)
+	}
+	if !slices.Equal(ids, []string{"msg_d", "msg_c", "msg_b", "msg_a"}) {
+		t.Errorf("entries %v, want them oldest first", ids)
+	}
+	a := msgs[3]
+	if a.Model != (Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: "default"}) ||
+		a.Cost == nil || *a.Cost != 0.5 || a.Tokens == nil || a.Tokens.Input != 1 || a.Tokens.Output != 2 ||
+		a.Tokens.Reasoning != 3 || a.Tokens.Cache.Read != 4 || a.Tokens.Cache.Write != 5 {
+		t.Errorf("entry %+v", a)
+	}
+	if len(a.Parts) != 2 || a.Parts[0].Type != "text" || a.Parts[0].Text != "an answer" {
+		t.Fatalf("parts %+v", a.Parts)
+	}
+	call := a.Parts[1]
+	if call.ID != "call_1" || call.Name != "shell" || call.CreatedMs != 10 || call.CompletedMs != 19 ||
+		call.State == nil || call.State.Status != "completed" || call.State.Exit == nil || *call.State.Exit != 0 ||
+		!sameJSON(t, call.State.Input, []byte(`{"command":"true"}`)) ||
+		!sameJSON(t, call.State.Content, []byte(`[{"type":"text","text":"ok"}]`)) {
+		t.Errorf("call %+v state %+v", call, call.State)
+	}
+	if len(got) != 3 {
+		t.Fatalf("%d requests, want three pages: %v", len(got), got)
+	}
+	if got[0].Method != http.MethodGet || got[0].URI != "/api/session/ses_1/message" {
+		t.Errorf("%s %s", got[0].Method, got[0].URI)
+	}
+	if queries[0].Get("order") != "desc" || queries[0].Get("limit") != "50" || queries[0].Get("cursor") != "" {
+		t.Errorf("first page query %v", queries[0])
+	}
+	// The cursor carries the order; only the first page asks for one.
+	if queries[1].Get("cursor") != "p2" || queries[1].Get("order") != "" {
+		t.Errorf("second page query %v", queries[1])
+	}
+	if queries[2].Get("cursor") != "p3" || queries[2].Get("order") != "" {
+		t.Errorf("third page query %v", queries[2])
+	}
+}
+
+// A message the list does not hold comes back not found with no entries, and the walk stops at its bound: a whole
+// long session must not be read to look for a prompt that is not there.
+func TestMessagesSince_notFound(t *testing.T) {
+	pages := 0
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		pages++
+		_, _ = io.WriteString(w, `{"data":[{"id":"msg_a","type":"assistant"}],"cursor":{"next":"more"}}`)
+	})
+	msgs, found, err := c.MessagesSince(t.Context(), "ses_1", "msg_gone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found || len(msgs) != 0 {
+		t.Errorf("found %v with %d entries", found, len(msgs))
+	}
+	if pages != maxMessagePages {
+		t.Errorf("read %d pages, want the bound of %d", pages, maxMessagePages)
+	}
+	// A list that ends before the message: the same answer after one page.
+	pages = 0
+	c = testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		pages++
+		_, _ = io.WriteString(w, `{"data":[{"id":"msg_a","type":"assistant"}],"cursor":{}}`)
+	})
+	msgs, found, err = c.MessagesSince(t.Context(), "ses_1", "msg_gone")
+	if err != nil || found || len(msgs) != 0 || pages != 1 {
+		t.Errorf("a list that ended: %d entries, found %v, %d pages, %v", len(msgs), found, pages, err)
 	}
 }
 
