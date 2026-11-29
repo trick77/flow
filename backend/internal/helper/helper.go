@@ -43,14 +43,14 @@ const CallTimeout = 20 * time.Second
 // into its timeout leaves that one dead.
 const meterTimeout = 5 * time.Second
 
-// New builds the service for model with apiKey, or nil without a key (no provider configured: every task is
-// derived without a model). The host is the model's provider's as llmwire's profiles name it, never configured
-// here; an unknown model is an error. log takes llmwire's own line per call.
+// New builds the service for model with apiKey, its provider's key, or nil without a model (no helper: every task
+// is derived without one). The host is the model's provider's as llmwire's profiles name it, never configured here;
+// an unknown model is an error. log takes llmwire's own line per call.
 func New(apiKey, model string, meter Meter, log *slog.Logger) (*Service, error) {
-	if apiKey == "" {
+	if model == "" {
 		return nil, nil
 	}
-	if err := Check(model); err != nil {
+	if _, err := Check(model); err != nil {
 		return nil, err
 	}
 	if log == nil {
@@ -73,19 +73,23 @@ func New(apiKey, model string, meter Meter, log *slog.Logger) (*Service, error) 
 
 // Check refuses a model llmwire does not know, one that is not a chat model (llmwire refuses every chat call to an
 // embeddings model), and one on Anthropic: helper tasks never run there, the agents' account and its limits are the
-// agents'. No network.
-func Check(model string) error {
+// agents', and one whose profile names no provider (its key would have no name). The profile is the model's. No
+// network.
+func Check(model string) (*llmwire.Profile, error) {
 	p, err := llmwire.Default().Lookup(model)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if p.Endpoint != llmwire.EndpointChat {
-		return fmt.Errorf("helper model %q is not a chat model (endpoint %s)", model, p.Endpoint)
+		return nil, fmt.Errorf("helper model %q is not a chat model (endpoint %s)", model, p.Endpoint)
 	}
 	if p.Provider == "anthropic" {
-		return fmt.Errorf("helper model %q is on Anthropic; helper tasks run elsewhere", model)
+		return nil, fmt.Errorf("helper model %q is on Anthropic; helper tasks run elsewhere", model)
 	}
-	return nil
+	if p.Provider == "" {
+		return nil, fmt.Errorf("helper model %q names no provider", model)
+	}
+	return p, nil
 }
 
 // answer is what a call brought back: the content and llmwire's finish reason.

@@ -188,17 +188,21 @@ Settings → Applications → Authorized GitHub Apps.
 ## Helper model
 
 Optional. Flow names a new session with a short title from a small model through llmwire
-(`github.com/trick77/toolkit/llmwire`), never through Anthropic. Without a key a session's title stays its first
+(`github.com/trick77/toolkit/llmwire`), never through Anthropic. Without a model a session's title stays its first
 message's first line.
 
 | Setting | Value |
 |---|---|
-| `BACKEND_HELPER_API_KEY` | the provider's API key; empty: no helper model |
-| `BACKEND_HELPER_MODEL` | an llmwire profile id; empty: `glm-5.3-flash` (Z.ai, general pay-as-you-go host) |
+| `BACKEND_HELPER_MODEL` | an llmwire profile id, e.g. `glm-5.3-flash` (Z.ai, general pay-as-you-go host); empty: no helper model |
+| `BACKEND_<PROVIDER>_API_KEY` | the model's provider's API key, named by its llmwire provider id: `BACKEND_ZAI_API_KEY` (Z.ai), `BACKEND_MIMO_API_KEY`, `BACKEND_OPENAI_API_KEY` |
 
 No URL: the model's llmwire profile names its provider and host (for `glm-5.3-flash` a general Z.ai key; the
-Coding Plan host refuses other clients). A model without a key, one llmwire does not know, one that is not a chat
-model (an embeddings model), or one on Anthropic fails the start, naming `BACKEND_HELPER_MODEL`. What leaves the server: the first 2000 characters of each new session's first message, with
+Coding Plan host refuses other clients). The key is named after the provider, not the helper: a later feature on the
+same provider uses the same key, and a key set without a model is no fault. A model llmwire does not know, one
+that is not a chat model (an embeddings model), or one on Anthropic fails the start, naming `BACKEND_HELPER_MODEL`; a
+model without its provider's key fails it naming that variable. The old `BACKEND_HELPER_API_KEY` is refused, not
+read: the start fails naming the variable to set instead. The start-up log says `helper model on` with model,
+provider and the key's variable (never the key), or `helper model off`. What leaves the server: the first 2000 characters of each new session's first message, with
 Flow's fixed instruction to name it, to that provider, once per session (one attempt, 20 s). No repository content,
 no credential, nothing else of the session. Every call is a row in `metering_helper_calls` (tokens; cost at
 llmwire's list rate where it has one), except one still running when the server shuts down: Flow ends it, waits up

@@ -5,6 +5,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/trick77/toolkit/llmwire"
+
+	"github.com/trick77/flow/internal/helper"
 )
 
 func lookup(vars map[string]string) func(string) string {
@@ -99,27 +103,112 @@ func TestLoad_defaults(t *testing.T) {
 	}
 }
 
-// The helper model is optional as a group: none set is no provider, the key alone takes the default model, a model
-// without a key fails the start and names the key.
+// The model switches the helper on, and its provider names the key: unset is off (a provider key alone too), set
+// needs that key and fails the start naming it.
 func TestLoad_helper(t *testing.T) {
-	cfg, err := Load(lookup(oidcVars(nil)))
-	if err != nil || cfg.Helper != (Helper{}) {
-		t.Errorf("none set: %+v, %v", cfg.Helper, err)
-	}
-	cfg, err = Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_API_KEY": "key"})))
-	if err != nil || cfg.Helper != (Helper{APIKey: "key", Model: DefaultHelperModel}) {
-		t.Errorf("key only: %+v, %v", cfg.Helper, err)
-	}
-	cfg, err = Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_API_KEY": "key", "BACKEND_HELPER_MODEL": "m"})))
-	if err != nil || cfg.Helper != (Helper{APIKey: "key", Model: "m"}) {
-		t.Errorf("all set: %+v, %v", cfg.Helper, err)
-	}
 	for name, extra := range map[string]map[string]string{
-		"model only":       {"BACKEND_HELPER_MODEL": DefaultHelperModel},
-		"model, blank key": {"BACKEND_HELPER_MODEL": "m", "BACKEND_HELPER_API_KEY": " "},
+		"none set":          nil,
+		"blank model":       {"BACKEND_HELPER_MODEL": " "},
+		"provider key only": {"BACKEND_ZAI_API_KEY": "key"},
 	} {
-		if _, err := Load(lookup(oidcVars(extra))); err == nil || !strings.Contains(err.Error(), "BACKEND_HELPER_API_KEY") {
-			t.Errorf("%s: %v", name, err)
+		cfg, err := Load(lookup(oidcVars(extra)))
+		if err != nil || cfg.Helper != (Helper{}) {
+			t.Errorf("%s: %+v, %v", name, cfg.Helper, err)
+		}
+	}
+	cfg, err := Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash",
+		"BACKEND_ZAI_API_KEY": "key"})))
+	if want := (Helper{Model: "glm-5.3-flash", Provider: "zai", APIKey: "key"}); err != nil || cfg.Helper != want {
+		t.Errorf("model and key: %+v, %v", cfg.Helper, err)
+	}
+	// Another provider's key is not this one's.
+	for name, extra := range map[string]map[string]string{
+		"model only":           {"BACKEND_HELPER_MODEL": "glm-5.3-flash"},
+		"blank key":            {"BACKEND_HELPER_MODEL": "glm-5.3-flash", "BACKEND_ZAI_API_KEY": " "},
+		"other provider's key": {"BACKEND_HELPER_MODEL": "glm-5.3-flash", "BACKEND_MIMO_API_KEY": "key"},
+	} {
+		_, err := Load(lookup(oidcVars(extra)))
+		if want := "BACKEND_HELPER_MODEL=glm-5.3-flash needs BACKEND_ZAI_API_KEY, the API key of its provider zai"; err == nil ||
+			err.Error() != want {
+			t.Errorf("%s: %v, want %q", name, err, want)
+		}
+	}
+	cfg, err = Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_MODEL": "mimo-v2.6-flash",
+		"BACKEND_MIMO_API_KEY": "key", "BACKEND_ZAI_API_KEY": "other"})))
+	if want := (Helper{Model: "mimo-v2.6-flash", Provider: "mimo", APIKey: "key"}); err != nil || cfg.Helper != want {
+		t.Errorf("mimo: %+v, %v", cfg.Helper, err)
+	}
+	// The helper's own refusals, before any key is asked for (never Anthropic's).
+	for model, want := range map[string]string{
+		"no-such-model":          "BACKEND_HELPER_MODEL: ",
+		"claude-opus-5-5":        "is on Anthropic",
+		"text-embedding-3-small": "not a chat model",
+	} {
+		_, err := Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_MODEL": model, "BACKEND_ANTHROPIC_API_KEY": "k",
+			"BACKEND_OPENAI_API_KEY": "k"})))
+		if err == nil || !strings.HasPrefix(err.Error(), "BACKEND_HELPER_MODEL: ") || !strings.Contains(err.Error(), want) ||
+			strings.Contains(err.Error(), "_API_KEY") {
+			t.Errorf("%s: %v", model, err)
+		}
+	}
+}
+
+// The old key name is refused, never read as a fallback: the message names the variable to set instead, and never
+// carries the key itself.
+func TestLoad_helperRetiredKey(t *testing.T) {
+	const secret = "retired-key-sentinel"
+	for name, c := range map[string]struct {
+		extra map[string]string
+		want  string
+	}{
+		"no model": {nil, "BACKEND_HELPER_API_KEY is no longer read: set BACKEND_HELPER_MODEL and its provider's key " +
+			"BACKEND_<PROVIDER>_API_KEY (for glm-5.3-flash: BACKEND_ZAI_API_KEY)"},
+		"with model": {map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash", "BACKEND_ZAI_API_KEY": "key"},
+			"BACKEND_HELPER_API_KEY is no longer read: set BACKEND_ZAI_API_KEY, the key of glm-5.3-flash's provider zai"},
+		"mimo model": {map[string]string{"BACKEND_HELPER_MODEL": "mimo-v2.6-pro"},
+			"BACKEND_HELPER_API_KEY is no longer read: set BACKEND_MIMO_API_KEY, the key of mimo-v2.6-pro's provider mimo"},
+		"unknown model": {map[string]string{"BACKEND_HELPER_MODEL": "no-such-model"},
+			"BACKEND_HELPER_API_KEY is no longer read: the key goes in BACKEND_<PROVIDER>_API_KEY"},
+	} {
+		vars := oidcVars(c.extra)
+		vars["BACKEND_HELPER_API_KEY"] = secret
+		_, err := Load(lookup(vars))
+		if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), secret) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+// No fault carries the provider key's value.
+func TestLoad_helperKeyNotInFaults(t *testing.T) {
+	const secret = "provider-key-sentinel"
+	_, err := Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash", "BACKEND_ZAI_API_KEY": secret,
+		"BACKEND_HELPER_API_KEY": secret, "BACKEND_SESSION_TTL": "bad"})))
+	if err == nil || strings.Contains(err.Error(), secret) {
+		t.Errorf("%v", err)
+	}
+}
+
+// The key's name is the llmwire provider id upper-cased, other characters "_"; Z.ai's is exactly BACKEND_ZAI_API_KEY.
+func TestProviderKeyEnv(t *testing.T) {
+	for provider, want := range map[string]string{
+		"zai":    "BACKEND_ZAI_API_KEY",
+		"mimo":   "BACKEND_MIMO_API_KEY",
+		"openai": "BACKEND_OPENAI_API_KEY",
+		"a.b-c9": "BACKEND_A_B_C9_API_KEY",
+	} {
+		if got := ProviderKeyEnv(provider); got != want {
+			t.Errorf("%s: %s, want %s", provider, got, want)
+		}
+	}
+	// Every model the helper takes gives a name the example's pattern reads.
+	for _, model := range llmwire.Default().Models() {
+		p, err := helper.Check(model)
+		if err != nil {
+			continue
+		}
+		if name := ProviderKeyEnv(p.Provider); !exampleLine.MatchString(name + "=") {
+			t.Errorf("%s: %s", model, name)
 		}
 	}
 }
