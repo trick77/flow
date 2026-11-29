@@ -41,13 +41,19 @@ const U = "00000000-0000-4000-8000-000000000000" as SDKUserMessage["uuid"] &
   string;
 
 function translator(
-  opts: { now?: () => number; mode?: PermissionMode; prior?: number } = {},
+  opts: {
+    now?: () => number;
+    mode?: PermissionMode;
+    prior?: number;
+    resumed?: boolean;
+  } = {},
 ) {
   return new Translator({
     cwd: CWD,
     claudeAuth: "subscription_token",
     mode: () => opts.mode ?? "ask",
     priorCostUsd: opts.prior ?? 0,
+    resumed: opts.resumed,
     now: opts.now ?? (() => 0),
   });
 }
@@ -840,7 +846,7 @@ describe("turn results", () => {
   });
 
   it("a total a hair below the prior sum after a resume is no spend, not a reset", () => {
-    const tr = translator({ prior: 0.3 });
+    const tr = translator({ resumed: true, prior: 0.3 });
     const first = valid(
       tr.translate(result({ total_cost_usd: 0.29999999999999993 }), turn())
         .drafts,
@@ -853,7 +859,12 @@ describe("turn results", () => {
   });
 
   it("[docs only] a resume without the earlier cost reports none for its first turn", () => {
-    const tr = new Translator({ cwd: CWD, mode: () => "ask", now: () => 0 });
+    const tr = new Translator({
+      cwd: CWD,
+      mode: () => "ask",
+      resumed: true,
+      now: () => 0,
+    });
     expect(
       tr.translate(result({ total_cost_usd: 2 }), turn()).drafts[0].data,
     ).not.toHaveProperty("costUsd");
@@ -1015,43 +1026,36 @@ describe("turn results", () => {
     });
   });
 
-  it("a model counts from zero although its own values only grew", () => {
+  it("a single counter below its baseline while the cost total rose is no restart", () => {
     const tr = translator();
     tr.translate(
       result({
         total_cost_usd: 5.01,
         modelUsage: {
-          "claude-opus-5-5": entry(1000, 40, 0, 0, 5),
-          "claude-haiku-4-5": entry(100, 10, 0, 0, 0.01),
+          "claude-opus-5-5": entry(2000000, 40, 0, 0, 5),
+          "claude-haiku-4-5": entry(100, 10, 500000, 0, 0.01),
         },
       }),
       turn(),
     );
-    // The total cost keeps rising; opus alone dropped, which restarted the
-    // totals all the same.
+    // The SDK recounted haiku's cache reads by ten while the total cost kept
+    // rising: no restart. That field's growth is 0, nothing of the session's
+    // lifetime usage lands in the turn, and opus, unchanged, has no entry.
     const d = valid(
       tr.translate(
         result({
           total_cost_usd: 5.02,
           modelUsage: {
-            "claude-opus-5-5": entry(10, 4, 0, 0, 0.005),
-            "claude-haiku-4-5": entry(350, 20, 0, 0, 0.015),
+            "claude-opus-5-5": entry(2000000, 40, 0, 0, 5),
+            "claude-haiku-4-5": entry(100, 10, 499990, 0, 0.01),
           },
         }),
         turn(),
       ).drafts,
     )[0].data;
-    expect(d).toMatchObject({
-      models: [
-        { model: "claude-opus-5-5", inputTokens: 10, outputTokens: 4 },
-        {
-          model: "claude-haiku-4-5",
-          inputTokens: 350,
-          outputTokens: 20,
-          costUsd: 0.015,
-        },
-      ],
-    });
+    expect(d).toMatchObject({ costUsd: 0.01 });
+    expect(d).not.toHaveProperty("models");
+    expect(d).not.toHaveProperty("model");
   });
 
   it("a result without modelUsage keeps the snapshot for the next turn", () => {
@@ -1190,7 +1194,7 @@ describe("turn results", () => {
   });
 
   it("[docs only] a resume without the earlier modelUsage reports no models for its first turn", () => {
-    const tr = translator({ prior: 0.3 });
+    const tr = translator({ resumed: true, prior: 0.3 });
     const first = valid(
       tr.translate(
         result({
@@ -1227,6 +1231,133 @@ describe("turn results", () => {
           inputTokens: 10,
           outputTokens: 5,
           costUsd: 0.04,
+        },
+      ],
+    });
+  });
+
+  it("a resumed session lists nothing until a result has set the baseline", () => {
+    const tr = translator({ resumed: true, prior: 0.3 });
+    // An interrupted result can carry an empty modelUsage: it sets no
+    // baseline, whatever the earlier cost was.
+    const first = valid(
+      tr.translate(
+        result({
+          subtype: "error_during_execution",
+          is_error: true,
+          errors: [],
+          total_cost_usd: 0.3,
+          modelUsage: {},
+        }),
+        turn({ interrupted: true }),
+      ).drafts,
+    )[0].data;
+    expect(first).not.toHaveProperty("models");
+    // The first result with a modelUsage is the session's baseline: its SDK
+    // totals hold the earlier work, so the turn lists no models either.
+    const adopted = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 3.05,
+          modelUsage: { "claude-opus-5-5": entry(100000, 0, 0, 0, 3.05) },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data;
+    expect(adopted).not.toHaveProperty("models");
+    // Only the next result is the turn's own work.
+    const third = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 3.1,
+          modelUsage: { "claude-opus-5-5": entry(101000, 0, 0, 0, 3.1) },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data;
+    expect(third).toMatchObject({
+      costUsd: 0.05,
+      models: [{ model: "claude-opus-5-5", inputTokens: 1000, costUsd: 0.05 }],
+    });
+  });
+
+  it("a resumed session whose earlier turns reported no cost still has no baseline", () => {
+    const tr = translator({ resumed: true, prior: 0 });
+    const first = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 0.3,
+          modelUsage: { "claude-opus-5-5": entry(100000, 40, 0, 0, 0.3) },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data;
+    expect(first).not.toHaveProperty("models");
+    expect(first).toMatchObject({ costUsd: 0.3, model: "claude-opus-5-5" });
+  });
+
+  it("a session that was not resumed reports its first result as the turn's work", () => {
+    const tr = translator();
+    const first = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 0.3,
+          modelUsage: { "claude-haiku-4-5": entry(10, 5, 0, 0, 0.3) },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data;
+    expect(first).toMatchObject({
+      model: "claude-haiku-4-5",
+      models: [
+        {
+          model: "claude-haiku-4-5",
+          inputTokens: 10,
+          outputTokens: 5,
+          costUsd: 0.3,
+        },
+      ],
+    });
+  });
+
+  it("a cost restart without a usable modelUsage empties the baseline", () => {
+    const tr = translator();
+    tr.translate(
+      result({
+        total_cost_usd: 5,
+        modelUsage: { "claude-opus-5-5": entry(1000, 40, 0, 0, 5) },
+      }),
+      turn(),
+    );
+    // /clear, and the result carries no modelUsage: the old entries belong to
+    // totals that no longer exist.
+    const restart = result({ total_cost_usd: 0.5 }) as unknown as Record<
+      string,
+      unknown
+    >;
+    delete restart.modelUsage;
+    const cleared = valid(
+      tr.translate(restart as unknown as SDKMessage, turn()).drafts,
+    )[0].data;
+    expect(cleared).not.toHaveProperty("models");
+    const next = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 6.5,
+          modelUsage: { "claude-opus-5-5": entry(1500, 0, 0, 0, 6) },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data;
+    expect(next).toMatchObject({
+      costUsd: 6,
+      model: "claude-opus-5-5",
+      models: [
+        {
+          model: "claude-opus-5-5",
+          inputTokens: 1500,
+          outputTokens: 0,
+          costUsd: 6,
         },
       ],
     });
