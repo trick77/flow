@@ -532,17 +532,21 @@ func (s *Supervisor) readSpec(id string) (host.Spec, error) {
 		return sp, err
 	}
 	if err := json.Unmarshal(b, &sp); err != nil {
-		return sp, err
+		return host.Spec{}, fmt.Errorf("%w: %w", errBadSpec, err)
 	}
 	// The file lies in a directory the agent user owns: flowd (root) removes its Dir and claim by these fields, so
 	// they must be what flowd wrote.
 	if sp.Session.ID != id || !layout.ValidName(sp.Session.Name) || sp.Dir != layout.SessionDir(sp.Session.Name) ||
 		!validCwd(sp) {
-		return host.Spec{}, invalid("spec of session %s: id %q, name %q, dir %q or cwd %q not flowd's", id,
-			sp.Session.ID, sp.Session.Name, sp.Dir, sp.Cwd)
+		return host.Spec{}, invalid("%w: spec of session %s: id %q, name %q, dir %q or cwd %q not flowd's", errBadSpec,
+			id, sp.Session.ID, sp.Session.Name, sp.Dir, sp.Cwd)
 	}
 	return sp, nil
 }
+
+// errBadSpec marks a spec file that was read but is not one flowd wrote, the case EnsureSession sets aside. Any
+// other read error (EIO, EMFILE, EACCES) may pass: the start fails and is retried, the kept spec untouched.
+var errBadSpec = errors.New("not a valid spec")
 
 // validCwd: the agent works in its session directory or in one repository's worktree there (a terminal starts in
 // it, so the field must not point anywhere else).
@@ -577,8 +581,8 @@ func (s *Supervisor) agentCwd(spec host.Spec, logged bool) string {
 	return spec.Dir
 }
 
-// setSpecAside moves a spec that exists but cannot be used (not JSON, not flowd's, unreadable: the file lies in the
-// agent's directory) to a name of its own beside it, so the start that follows writes a new one without destroying
+// setSpecAside moves a spec that was read but cannot be used (errBadSpec: not JSON, not flowd's; the file lies in
+// the agent's directory) to a name of its own beside it, so the start that follows writes a new one without destroying
 // what the old one kept. Refusing the start instead would leave the session stuck: Session, AddWorktree and
 // stop-with-remove all refuse it too, and only a start rewrites it. The start then rebuilds what it can, as for a
 // lost spec: the worktrees from Flow's list (an existing one is adopted), the working directory from the log's
@@ -646,10 +650,12 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	case err == nil: // a spec from before the preferences were kept has none: chosen below
 		spec.Worktrees, spec.Cwd, spec.Preferences = old.Worktrees, old.Cwd, old.Preferences
 	case errors.Is(err, flowdproto.ErrNotFound): // none stored yet: a first start
-	default:
+	case errors.Is(err, errBadSpec):
 		if err := s.setSpecAside(sp.ID, err); err != nil {
 			return flowdproto.SessionState{}, err
 		}
+	default: // a read that failed (EIO, EMFILE, EACCES): may pass, the kept preferences must not be lost to it
+		return flowdproto.SessionState{}, err
 	}
 	for _, dir := range []string{s.p(layout.SessionDir(sp.Name)), filepath.Dir(s.p(layout.EventLog(sp.ID))),
 		filepath.Dir(s.p(layout.HostSocket(sp.ID)))} {

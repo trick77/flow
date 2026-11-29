@@ -109,11 +109,12 @@ sandbox (Incus system container, one per project)
   attribution-off key (owner's decision: nobody wants the attribution, so it goes for those sessions too), and with it
   Claude Code's own commit and PR instructions lose the attribution texts. What does not: language and standing
   instructions stay unset, so Flow appends no owner text to its prompt, and the rest of the layer is the same.
-  A spec that exists but cannot be used (not JSON, not flowd's, unreadable; it lies in the agent's directory) is
+  A spec that was read but cannot be used (not JSON, not flowd's; it lies in the agent's directory) is
   renamed to `spec.json.unreadable-<time>` beside it, with a warning naming the session, and the start goes on as for
   a lost spec: worktrees from Flow's list, cwd from the log, the defaults (log) or current preferences (none). Not
   refused: `Session`, `AddWorktree` and stop-with-remove refuse such a spec too, so a refused start would leave a
-  session that can neither run nor be archived.
+  session that can neither run nor be archived. A read that fails (EIO, EMFILE, EACCES) fails the start instead, to
+  be retried: it may pass, and setting the spec aside would lose its kept preferences for good.
 - **Attribution.** Off unless the owner turns it on: the session's settings layer sets
   `attribution: {"commit": "", "pr": ""}` (Claude Code's attribution texts, which it puts into its commit and PR
   instructions and its own commit path; empty = none). The object form with both keys, not `false`: in the pinned
