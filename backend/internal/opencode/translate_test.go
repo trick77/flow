@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
@@ -567,6 +568,49 @@ func TestTurn_toolCalledAfterRecordStart(t *testing.T) {
 	name, input, ok := tr.lookup("call_1")
 	if !ok || name != "shell" || !sameJSON(t, input, []byte(`{"command":"make test -race"}`)) {
 		t.Errorf("remembered %q %s, found %v", name, input, ok)
+	}
+}
+
+// A subagent call names the type it asked for, read off the input as it arrived and cut to the contract's bound on a
+// rune boundary; a call of another kind carries none.
+func TestTurn_subagentType(t *testing.T) {
+	call := func(t *testing.T, name, input string) event.ToolStarted {
+		t.Helper()
+		drafts, _ := through(t, &turn{},
+			envAt(t, "session.tool.input.started", 1, `{"id":"call_1","name":"`+name+`"}`),
+			envAt(t, "session.tool.called", 2, `{"id":"call_1","input":`+input+`}`),
+		)
+		if len(drafts) == 0 || drafts[0].Kind != event.KindToolStarted {
+			t.Fatalf("%s: drafts %v", name, kinds(drafts))
+		}
+		var ts event.ToolStarted
+		_ = json.Unmarshal(drafts[0].Data, &ts)
+		return ts
+	}
+
+	ts := call(t, "task", `{"agent":"general","description":"find it","prompt":"look"}`)
+	if ts.Kind != event.ToolKindSubagent || ts.AgentType != "general" || ts.Background {
+		t.Errorf("subagent call %+v", ts)
+	}
+
+	// Longer than 100 bytes: cut where a rune ends, so the type never comes back broken.
+	long := "x" + strings.Repeat("ä", 60)
+	input, err := json.Marshal(map[string]any{"agent": long, "description": "find it"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts = call(t, "task", string(input))
+	if !utf8.ValidString(ts.AgentType) || !strings.HasPrefix(long, ts.AgentType) || len(ts.AgentType) != 99 {
+		t.Errorf("long type %q, %d bytes", ts.AgentType, len(ts.AgentType))
+	}
+
+	ts = call(t, "shell", `{"command":"gh pr create","agent":"general"}`)
+	if ts.Kind != event.ToolKindBash || ts.AgentType != "" {
+		t.Errorf("a shell call %+v", ts)
+	}
+	ts = call(t, "task", `{"agent":7,"description":"find it"}`)
+	if ts.AgentType != "" {
+		t.Errorf("a type of another JSON type: %+v", ts)
 	}
 }
 

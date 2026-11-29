@@ -335,6 +335,27 @@ func TestResync_exitCode(t *testing.T) {
 	}
 }
 
+// A create the message list closes after a stream break carries its pull request too: the row is built by the same
+// helper the success frame closes a call with, so a turn whose frames were lost still names what it opened.
+func TestResync_pullRequest(t *testing.T) {
+	created := Message{ID: "msg_pr", Type: "assistant",
+		Parts: []Part{{Type: "tool", ID: "call_pr", Name: "shell", CreatedMs: 10, CompletedMs: 20, Ran: true,
+			State: &ToolState{Status: "completed",
+				Input:   json.RawMessage(`{"command":"gh pr create --fill"}`),
+				Content: json.RawMessage(`[{"type":"text","text":"https://github.com/trick77/flow/pull/90\n"}]`)}}}}
+	var tr turn
+	drafts, ended := tr.resync([]Message{created})
+	if ended || !slices.Equal(kinds(drafts), []event.EventKind{event.KindToolStarted, event.KindToolFinished}) {
+		t.Fatalf("drafts %v, ended %v", kinds(drafts), ended)
+	}
+	var done event.ToolFinished
+	_ = json.Unmarshal(drafts[1].Data, &done)
+	if done.Status != event.ToolStatusOk || done.Result == nil || done.Result.PullRequest == nil ||
+		done.Result.PullRequest.Repo != "trick77/flow" || done.Result.PullRequest.Number != 90 {
+		t.Errorf("finish %+v result %+v", done, done.Result)
+	}
+}
+
 // The sums are the record's, not what the frames added up before the break: three steps replace the two summed
 // earlier instead of adding to them.
 func TestResync_usageReplaced(t *testing.T) {

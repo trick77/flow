@@ -157,16 +157,25 @@ member. The spec's "waiting" is `question`/`plan`; "needs approval" is `approval
 `head` of that worktree's branch) for the one, and the turn's totals over all changed files for the other. Until
 then the changed-files card reads the list, not the totals, and metering counts the list too.
 
-A `tool.started` of kind `subagent` carries the type the call asked for (`agentType`: general-purpose, Explore; the
-adapter reads it from the uncut `input`) and `background` for a call that returns at once and whose task runs on:
-that call's `tool.finished` then says the launch worked, not how the task ended.
+A `tool.started` of kind `subagent` carries the type the call asked for (`agentType`: general-purpose, Explore, cut to
+100 bytes; the adapter reads it from the uncut `input`) and, where the provider reports one, `background` for a call
+that returns at once and whose task runs on: that call's `tool.finished` then says the launch worked, not how the task
+ended.
 
 Both adapters set `tool.finished.result.pullRequest` (`repo` "owner/name", `number`) when a shell tool ran
-`gh pr create` successfully and its output names the pull request (the first `https://github.com/<owner>/<repo>/pull/<n>`
-URL in it): the rule and its cases are `contract/fixtures/pullrequest.jsonl`, read by the Go rule
-(`internal/adapterkit`) and the sidecar's. The command counts when some segment of the command line, split at `&&`,
-`||`, `;`, `|` and newlines, begins with the words `gh pr create`, so `cd repo && gh pr create --fill` is one and
-`gh pr view` is not. A pull request opened another way (an MCP tool, the web) is not seen: no tool row names it.
+`gh pr create` successfully and its output names the pull request: the last `https://github.com/<owner>/<repo>/pull/<n>`
+URL in it, since gh prints the new one at the end and an earlier command of the same line
+(`gh pr view 5 --json url && gh pr create --fill`) may print another. The rule and its cases are
+`contract/fixtures/pullrequest.jsonl`, read by the Go rule (`internal/adapterkit`) and the sidecar's. The command
+counts when some segment of the command line, split at `&&`, `||`, `;`, `|` and newlines, begins with the words
+`gh pr create` once what may precede a command is skipped (leading assignments such as `GH_TOKEN=$T`, an opening `(`,
+and `then`, `do`, `else`), so `cd repo && gh pr create --fill` is one and `gh pr view` is not. An output that says a
+pull request already exists names none: gh failed, and a masked exit (`| tail`, `|| true`) would otherwise report it as
+opened. A pull request opened another way (an MCP tool, the web) is not seen: no tool row names it.
+
+The rule reads the words at the start of a command segment; it does not parse the shell, so a create hidden in a
+variable, an alias or a script is not seen, and text inside quotes or a heredoc that begins a line with the words can
+count. A masked failure is caught only for gh's already-exists message.
 
 **Provisional:** the PR set's free-text `note` ("Opens once v0.9.0 is tagged") has no source yet; it needs an agent
 tool the spec does not list.
