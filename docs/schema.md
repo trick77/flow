@@ -227,6 +227,7 @@ Go types:
 
 Indexes:
 
+- `metering_pull_requests_opened` (`session_id`, `repo`, `number`) unique where `action = 'opened'`
 - `sqlite_autoindex_metering_pull_requests_2` (`session_id`, `seq`, `repo`, `number`) unique
 
 Checks:
@@ -300,11 +301,13 @@ Go types:
 | `turn` | TEXT | no | `''` |  |
 | `tool_id` | TEXT | no |  |  |
 | `agent_type` | TEXT | no | `''` |  |
+| `background` | INTEGER | no | `0` |  |
 | `at` | TEXT | no |  |  |
 | `recorded_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
 
 Indexes:
 
+- `metering_subagent_starts_tool` (`session_id`, `tool_id`)
 - `sqlite_autoindex_metering_subagent_starts_2` (`session_id`, `seq`) unique
 
 ## metering_subagents
@@ -323,6 +326,7 @@ Go types:
 | `turn` | TEXT | no | `''` |  |
 | `tool_id` | TEXT | no |  |  |
 | `agent_type` | TEXT | no | `''` |  |
+| `background` | INTEGER | no | `0` |  |
 | `started_at` | TEXT | no |  |  |
 | `ended_at` | TEXT | no |  |  |
 | `duration_ms` | INTEGER | no |  |  |
@@ -794,6 +798,7 @@ erDiagram
         TEXT turn
         TEXT tool_id
         TEXT agent_type
+        INTEGER background
         TEXT at
         TEXT recorded_at
     }
@@ -806,6 +811,7 @@ erDiagram
         TEXT turn
         TEXT tool_id
         TEXT agent_type
+        INTEGER background
         TEXT started_at
         TEXT ended_at
         INTEGER duration_ms

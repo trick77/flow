@@ -213,8 +213,12 @@ type SubagentStart struct {
 	Seq       int64
 	Turn      string
 	ToolID    string
-	// AgentType is the type the call asked for, a category (general-purpose, Explore), cut to 100 bytes.
-	AgentType  string
+	// AgentType is the type the call asked for, a category (general-purpose, Explore), as the event's agentType
+	// says it, cut to 100 bytes here too.
+	AgentType string
+	// Background is a call that returned at once and whose task runs on: its finish says the launch worked, not how
+	// the task ended.
+	Background bool
 	At         time.Time
 	RecordedAt time.Time
 }
@@ -228,10 +232,13 @@ type Subagent struct {
 	ProjectID       string
 	ParentSessionID *string
 	// Seq is the tool.finished event's position in the session's log.
-	Seq        int64
-	Turn       string
-	ToolID     string
-	AgentType  string
+	Seq       int64
+	Turn      string
+	ToolID    string
+	AgentType string
+	// Background is copied from the start: for a background call DurationMs and Status are the launch's, not the
+	// task's.
+	Background bool
 	StartedAt  time.Time
 	EndedAt    time.Time
 	DurationMs int64

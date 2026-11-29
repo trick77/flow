@@ -190,7 +190,8 @@ func (s SQL) RecordPermissionDecision(ctx context.Context, d PermissionDecision)
 		store.Format(d.DecidedAt), d.WaitMs)
 }
 
-// RecordPullRequest implements Store.
+// RecordPullRequest implements Store. The insert's bare ON CONFLICT DO NOTHING covers both unique keys: the same
+// event and pull request again, and a second `opened` of the same session, repo and number at another seq.
 func (s SQL) RecordPullRequest(ctx context.Context, p PullRequest) error {
 	return s.insert(ctx, `INSERT INTO metering_pull_requests (id, session_id, project_id, repo, number, action, seq, at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, p.ID, p.SessionID, p.ProjectID, p.Repo, p.Number, p.Action, p.Seq,
@@ -207,19 +208,26 @@ func (s SQL) RecordFileChange(ctx context.Context, c FileChange) error {
 // RecordSubagentStart implements Store.
 func (s SQL) RecordSubagentStart(ctx context.Context, x SubagentStart) error {
 	return s.insert(ctx, `INSERT INTO metering_subagent_starts (id, session_id, project_id, seq, turn, tool_id,
-		agent_type, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, x.ID, x.SessionID, x.ProjectID, x.Seq, x.Turn, x.ToolID,
-		x.AgentType, store.Format(x.At))
+		agent_type, background, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, x.ID, x.SessionID, x.ProjectID, x.Seq,
+		x.Turn, x.ToolID, x.AgentType, x.Background, store.Format(x.At))
 }
 
-const subagentStartCols = `id, session_id, project_id, seq, turn, tool_id, agent_type, at, recorded_at`
+const subagentStartCols = `x.id, x.session_id, x.project_id, x.seq, x.turn, x.tool_id, x.agent_type, x.background,
+	x.at, x.recorded_at`
 
-// SubagentStart implements Store.
+// SubagentStart implements Store: the latest start of the tool id below beforeSeq that no finish already closed. A
+// provider's call id can come again in a later turn, so a non-subagent call, or a second finish, that carries a
+// reused id must not close an old start: a start counts only while no finish of the same tool id sits between it
+// and this finish.
 func (s SQL) SubagentStart(ctx context.Context, sessionID, toolID string, beforeSeq int64) (SubagentStart, bool, error) {
 	var x SubagentStart
 	var at, recorded string
-	err := s.DB.QueryRowContext(ctx, `SELECT `+subagentStartCols+` FROM metering_subagent_starts
-		WHERE session_id = ? AND tool_id = ? AND seq < ? ORDER BY seq DESC LIMIT 1`, sessionID, toolID, beforeSeq).
-		Scan(&x.ID, &x.SessionID, &x.ProjectID, &x.Seq, &x.Turn, &x.ToolID, &x.AgentType, &at, &recorded)
+	err := s.DB.QueryRowContext(ctx, `SELECT `+subagentStartCols+` FROM metering_subagent_starts x
+		WHERE x.session_id = ? AND x.tool_id = ? AND x.seq < ?
+		AND NOT EXISTS (SELECT 1 FROM metering_subagents f WHERE f.session_id = x.session_id
+			AND f.tool_id = x.tool_id AND f.seq > x.seq AND f.seq < ?)
+		ORDER BY x.seq DESC LIMIT 1`, sessionID, toolID, beforeSeq, beforeSeq).
+		Scan(&x.ID, &x.SessionID, &x.ProjectID, &x.Seq, &x.Turn, &x.ToolID, &x.AgentType, &x.Background, &at, &recorded)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SubagentStart{}, false, nil
 	}
@@ -233,9 +241,10 @@ func (s SQL) SubagentStart(ctx context.Context, sessionID, toolID string, before
 // RecordSubagent implements Store.
 func (s SQL) RecordSubagent(ctx context.Context, x Subagent) error {
 	return s.insert(ctx, `INSERT INTO metering_subagents (id, session_id, project_id, parent_session_id, seq, turn,
-		tool_id, agent_type, started_at, ended_at, duration_ms, status)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, x.ID, x.SessionID, x.ProjectID, x.ParentSessionID, x.Seq,
-		x.Turn, x.ToolID, x.AgentType, store.Format(x.StartedAt), store.Format(x.EndedAt), x.DurationMs, x.Status)
+		tool_id, agent_type, background, started_at, ended_at, duration_ms, status)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, x.ID, x.SessionID, x.ProjectID, x.ParentSessionID, x.Seq,
+		x.Turn, x.ToolID, x.AgentType, x.Background, store.Format(x.StartedAt), store.Format(x.EndedAt), x.DurationMs,
+		x.Status)
 }
 
 // RecordCommits implements Store.
