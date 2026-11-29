@@ -237,7 +237,8 @@ type SessionSpec struct {
 	// ParentID is set for a started session; flowd passes it to the MCP server's session table.
 	ParentID string `json:"parentId,omitempty"`
 	// Replay plays the recorded demo turn for every message instead of starting the provider's agent: tests and the
-	// demo mode. Provider decides the adapter otherwise (claude: the sidecar; opencode: the sandbox's opencode serve).
+	// demo mode, whichever provider the session names. Provider decides the adapter otherwise: the Claude sidecar, or
+	// the OpenCode adapter over the sandbox's opencode serve.
 	Replay bool `json:"replay,omitempty"`
 	// Record has the Claude sidecar append every raw SDK message beside the session's log (layout.SDKRecording),
 	// for contract fixtures from real runs. Off by default; read at each host start.
