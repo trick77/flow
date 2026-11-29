@@ -191,9 +191,13 @@ sandbox (Incus system container, one per project)
   refuses `bypassPermissions`, also as a later `setPermissionMode`, unless the query started with
   `allowDangerouslySkipPermissions`, which the sidecar sets exactly when the session's mode cap allows full access.
   OpenCode:
-  plan→agent `plan`, the rest → agent `build` with a `Permission.Ruleset` per mode on session create/update
-  (OpenCode's default policy allows everything, so Flow must send ask rules); auto has no OpenCode classifier and
-  maps to accept_edits plus read-only shell allows (**provisional**).
+  plan→agent `plan` without rules (the agent decides), every other mode the session's agent (`build` when none)
+  with rules per mode on session create and on every change: ask→`shell`/`edit` ask, accept_edits→`shell` ask,
+  auto→`shell` ask plus allows for read-only commands, full_access→none. OpenCode's default policy allows
+  everything, so Flow must send the ask rules, and of two matching rules the later wins, which is why auto's allows
+  follow its ask; auto has no OpenCode classifier and maps to accept_edits plus read-only shell allows
+  (**provisional**). The effort is the model's variant (low/medium→`low`, high/xhigh→`high`, max→`max`,
+  default→none; **provisional**: the variants are the model's own and deepseek-flash has no medium).
 
 ### 2. Event log format
 

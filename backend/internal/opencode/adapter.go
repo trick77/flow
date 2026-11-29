@@ -38,7 +38,13 @@ type Config struct {
 	Model string
 	// Agent is the OpenCode agent the session runs; "" means "build".
 	Agent string
-	Title string
+	// Mode is the permission mode in force when the host starts; "" counts as ask.
+	Mode event.PermissionMode
+	// ModeCap is the most permissive mode the session may take.
+	ModeCap event.PermissionMode
+	// Effort is the reasoning effort in force; default or "" leaves the model at its own.
+	Effort event.Effort
+	Title  string
 	// Reconnect is the first wait before the event stream is opened again; it doubles up to 30 s (1 s when zero).
 	Reconnect time.Duration
 	Log       *slog.Logger
@@ -97,6 +103,14 @@ type run struct {
 	openFailed bool
 	// ensured: EnsureSession succeeded once this life; started: the session.started draft was emitted.
 	ensured, started bool
+	// mode, cap, model and effort are the settings in force: what a create carries, and what a settings.set is
+	// compared against.
+	mode   event.PermissionMode
+	cap    event.PermissionMode
+	model  string
+	effort event.Effort
+	// applied: the setters made these settings the session's once, on this life's first create.
+	applied bool
 	// dirty: the previous turn ended here while its execution may still run (a stream break, an unconfirmed
 	// interrupt): the next post stops it first, so its tail cannot arrive as the new turn's frames.
 	dirty bool
@@ -110,7 +124,12 @@ type run struct {
 
 // Run relays commands and the event stream, and returns only once ctx ends.
 func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
-	r := &run{a: a, ctx: ctx, out: out, sid: sessionID(a.cfg.Session), delay: a.cfg.Reconnect}
+	mode := a.cfg.Mode
+	if mode == "" {
+		mode = event.PermissionModeAsk
+	}
+	r := &run{a: a, ctx: ctx, out: out, sid: sessionID(a.cfg.Session), delay: a.cfg.Reconnect,
+		mode: mode, cap: a.cfg.ModeCap, model: a.cfg.Model, effort: a.cfg.Effort}
 	r.loop()
 	return nil
 }
@@ -388,9 +407,71 @@ func (r *run) command(c event.Command) {
 		r.send(c)
 	case event.CmdTurnInterrupt:
 		r.interrupt()
+	case event.CmdSettingsSet:
+		r.settings(c)
 	default:
-		// permission.reply, question.reply, plan.reply and settings.set follow with the tools and the modes. A
-		// host.shutdown needs nothing here either: the OpenCode session lives in the server.
+		// permission.reply, question.reply and plan.reply follow with the tools. A host.shutdown needs nothing here
+		// either: the OpenCode session lives in the server.
+	}
+}
+
+// settings applies a settings.set: the host logged the change already and leaves out what did not change. Mode,
+// model and effort are each applied on their own, so one refusal does not hold the others back; a call that fails is
+// reported with a notice and the `session.settings` frame that puts the owner's view back to the value in force.
+// Before the first create there is nothing to apply to: the values are tracked and the create carries them.
+func (r *run) settings(c event.Command) {
+	var s event.SettingsSet
+	if err := json.Unmarshal(c.Data, &s); err != nil {
+		r.a.cfg.Log.Error("opencode settings.set unreadable", "err", err)
+		return
+	}
+	if s.ModeCap != "" {
+		// The host caps the mode before it sends it, so a cap needs no call of its own.
+		r.cap = s.ModeCap
+	}
+	if s.Mode != "" && s.Mode != r.mode {
+		if err := r.applyMode(s.Mode); err != nil {
+			r.a.cfg.Log.Error("opencode mode not set", "mode", s.Mode, "err", err)
+			r.refused(c, event.Notice{Code: "mode_change_failed", Level: event.NoticeLevelError,
+				Params: map[string]string{"mode": string(s.Mode)}}, event.SessionSettings{Mode: r.mode})
+		} else {
+			r.mode = s.Mode
+		}
+	}
+	model, effort := r.model, r.effort
+	if s.Model != "" {
+		model = s.Model
+	}
+	if s.Effort != "" {
+		effort = s.Effort
+	}
+	if model == r.model && effort == r.effort {
+		return
+	}
+	// One call: OpenCode takes the model and its reasoning effort together, the effort as the model's variant.
+	if err := r.applyModel(model, effort); err != nil {
+		r.a.cfg.Log.Error("opencode model not set", "model", model, "effort", effort, "err", err)
+		if model != r.model {
+			r.refused(c, event.Notice{Code: "model_change_failed", Level: event.NoticeLevelError,
+				Params: map[string]string{"model": model}}, event.SessionSettings{Model: r.model})
+		}
+		if effort != r.effort {
+			r.refused(c, event.Notice{Code: "effort_change_failed", Level: event.NoticeLevelError,
+				Params: map[string]string{"effort": string(effort)}}, event.SessionSettings{Effort: r.effort})
+		}
+		return
+	}
+	r.model, r.effort = model, effort
+}
+
+// refused reports a change the server did not take, both frames carrying the command's id so the log ties them to it.
+func (r *run) refused(c event.Command, n event.Notice, s event.SessionSettings) {
+	nd := adapterkit.Draft(event.KindNotice, n)
+	nd.Cmd = c.ID
+	rd := adapterkit.Draft(event.KindSessionSettings, s)
+	rd.Cmd = c.ID
+	if r.emit(nd) {
+		r.emit(rd)
 	}
 }
 
@@ -441,7 +522,7 @@ func (r *run) send(c event.Command) {
 		// The host logs this as its provider_session notice and keeps only the id; the rest is what the contract
 		// requires, not what the host reads.
 		if !r.emit(adapterkit.Draft(event.KindSessionStarted, event.SessionStarted{
-			Provider: event.ProviderOpencode, Model: r.a.cfg.Model, Mode: event.PermissionModeAsk,
+			Provider: event.ProviderOpencode, Model: r.model, Effort: r.effort, Mode: r.mode, ModeCap: r.cap,
 			ProviderSessionID: r.sid, Cwd: r.a.cfg.Dir})) {
 			return
 		}
@@ -484,15 +565,77 @@ func refused(err error) bool {
 
 // ensure creates the OpenCode session, or finds the one already under its id.
 func (r *run) ensure() error {
-	ns := NewSession{ID: r.sid, Title: r.a.cfg.Title, Agent: r.a.cfg.Agent, Directory: r.a.cfg.Dir}
-	if ns.Agent == "" {
-		ns.Agent = "build"
-	}
-	if m, ok := splitModel(r.a.cfg.Model); ok {
+	ns := NewSession{ID: r.sid, Title: r.a.cfg.Title, Agent: agentFor(r.mode, r.a.cfg.Agent),
+		Permissions: rulesFor(r.mode), Directory: r.a.cfg.Dir}
+	if m, ok := modelValue(r.model, r.effort); ok {
 		ns.Model = &m
 	}
-	_, err := r.a.cfg.Client.EnsureSession(r.ctx, ns)
-	return err
+	if _, err := r.a.cfg.Client.EnsureSession(r.ctx, ns); err != nil {
+		return err
+	}
+	if r.applied {
+		return nil
+	}
+	// A create under an id the server knows answers with the session as its last life left it, agent, rules and
+	// model included, so the setters make these settings the session's. A refusal here fails the turn like a
+	// refused create.
+	if err := r.adopt(); err != nil {
+		return err
+	}
+	r.applied = true
+	return nil
+}
+
+// adopt applies this life's agent, rules and model to a session that may have been found again.
+func (r *run) adopt() error {
+	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, agentFor(r.mode, r.a.cfg.Agent)); err != nil {
+		return err
+	}
+	if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, rulesFor(r.mode)); err != nil {
+		return err
+	}
+	if m, ok := modelValue(r.model, r.effort); ok {
+		if err := r.a.cfg.Client.SetModel(r.ctx, r.sid, m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// applyMode switches the session's agent and rules; before the first create the create carries both, so there is
+// nothing to do.
+func (r *run) applyMode(mode event.PermissionMode) error {
+	if !r.ensured {
+		return nil
+	}
+	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, agentFor(mode, r.a.cfg.Agent)); err != nil {
+		return err
+	}
+	return r.a.cfg.Client.SetPermissions(r.ctx, r.sid, rulesFor(mode))
+}
+
+// applyModel sets the model with the effort as its variant; a model without a provider is the server's own, which no
+// call can name.
+func (r *run) applyModel(model string, effort event.Effort) error {
+	if !r.ensured {
+		return nil
+	}
+	m, ok := modelValue(model, effort)
+	if !ok {
+		return nil
+	}
+	return r.a.cfg.Client.SetModel(r.ctx, r.sid, m)
+}
+
+// modelValue is a session's model as OpenCode takes it, the effort as its variant; false when Flow's "provider/id"
+// names no provider.
+func modelValue(model string, effort event.Effort) (Model, bool) {
+	m, ok := splitModel(model)
+	if !ok {
+		return Model{}, false
+	}
+	m.Variant = variantFor(effort)
+	return m, true
 }
 
 // interrupt asks for the open turn to stop and keeps the turn open until its own end frame says so. Only a session
