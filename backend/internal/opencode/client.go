@@ -360,6 +360,28 @@ func (c *Client) SetModel(ctx context.Context, sessionID string, m Model) error 
 	return c.call(ctx, http.MethodPost, "/api/session/"+url.PathEscape(sessionID)+"/model", body, nil)
 }
 
+// SetInstruction attaches a durable instruction entry to the session, or replaces the one under that key: the session
+// keeps it, and it reaches the model as "api/<key>". The server takes keys matching [a-z0-9][a-z0-9._-]* only, so a
+// key is a fixed name of the caller's, not something built from other text.
+func (c *Client) SetInstruction(ctx context.Context, sessionID, key, value string) error {
+	body := struct {
+		Value string `json:"value"`
+	}{Value: value}
+	return c.call(ctx, http.MethodPut,
+		"/api/experimental/session/"+url.PathEscape(sessionID)+"/instructions/entries/"+url.PathEscape(key), body, nil)
+}
+
+// RemoveInstruction takes the session's instruction entry under that key away, so a session that has none keeps none of
+// an earlier one. An entry the server no longer has is already gone, so a 404 is no error.
+func (c *Client) RemoveInstruction(ctx context.Context, sessionID, key string) error {
+	err := c.call(ctx, http.MethodDelete,
+		"/api/experimental/session/"+url.PathEscape(sessionID)+"/instructions/entries/"+url.PathEscape(key), nil, nil)
+	if IsNotFound(err) {
+		return nil
+	}
+	return err
+}
+
 // ReplyPermission answers a permission prompt: decision is OpenCode's own "once", "always" or "reject", and a
 // message goes to the agent with a rejection.
 func (c *Client) ReplyPermission(ctx context.Context, sessionID, requestID, decision, message string) error {

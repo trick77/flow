@@ -194,6 +194,54 @@ func TestSetModel(t *testing.T) {
 	wantBody(t, got.Body, `{"model":{"id":"deepseek-flash","providerID":"deepseek","variant":"high"}}`)
 }
 
+func TestSetInstruction(t *testing.T) {
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	value := "The owner is the person.\n\nTalk to the owner in German."
+	if err := c.SetInstruction(t.Context(), "ses_1", "flow-owner", value); err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodPut || got.URI != "/api/experimental/session/ses_1/instructions/entries/flow-owner" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	if got.User != "opencode" || got.Password != "s3cret" {
+		t.Errorf("auth %q/%q", got.User, got.Password)
+	}
+	wantBody(t, got.Body, `{"value":"The owner is the person.\n\nTalk to the owner in German."}`)
+}
+
+// An instruction entry the server no longer has is already gone.
+func TestRemoveInstruction(t *testing.T) {
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if err := c.RemoveInstruction(t.Context(), "ses_1", "flow-owner"); err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodDelete ||
+		got.URI != "/api/experimental/session/ses_1/instructions/entries/flow-owner" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	if got.User != "opencode" || got.Password != "s3cret" {
+		t.Errorf("auth %q/%q", got.User, got.Password)
+	}
+	if len(got.Body) != 0 {
+		t.Errorf("body = %s", got.Body)
+	}
+	c = testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"_tag":"NotFound"}`)
+	})
+	if err := c.RemoveInstruction(t.Context(), "ses_1", "flow-owner"); err != nil {
+		t.Errorf("an entry already gone: %v", err)
+	}
+}
+
 func TestReplyPermission(t *testing.T) {
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {

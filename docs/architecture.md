@@ -115,6 +115,11 @@ sandbox (Incus system container, one per project)
   attribution-off key (owner's decision: nobody wants the attribution, so it goes for those sessions too), and with it
   Claude Code's own commit and PR instructions lose the attribution texts. What does not: language and standing
   instructions stay unset, so Flow appends no owner text to its prompt, and the rest of the layer is the same.
+  An OpenCode session gets the same text as its instruction entry `flow-owner`, set when the adapter first makes or
+  finds the session (one with no preferences gets the entry removed, so a session found again holds none of an
+  earlier life's). One sentence goes in front of the text, saying who the owner is: deepseek-flash ignored the
+  language instruction until the text named that person. Like Claude, an OpenCode session keeps the preferences it
+  started with.
   A spec that was read but cannot be used (not JSON, not flowd's, a link, FIFO or hard link at its name, over 1 MiB;
   read without following a link or waiting on a FIFO, it lies in the agent's directory) is
   renamed to `spec.json.unreadable-<time>` beside it, with a warning naming the session, and the start goes on as for
@@ -205,9 +210,9 @@ sandbox (Incus system container, one per project)
   full_access→none. OpenCode's default policy
   allows everything, so Flow must send the ask rules, and of two matching rules the later wins, which is why auto's
   allows follow its ask; auto has no OpenCode classifier and maps to accept_edits plus those allows (**provisional**:
-  how OpenCode matches a pattern against a chained or redirected command line is not measured). The effort is the
-  model's variant (low/medium→`low`, high/xhigh→`high`, max→`max`, default→none; **provisional**: the variants are
-  the model's own and deepseek-flash has no medium).
+  how OpenCode matches a pattern against a chained or redirected command line is not measured). Flow's effort does
+  not apply to OpenCode sessions; DeepSeek models always run with the variant `high`, other providers at their own
+  default.
 
 ### 2. Event log format
 

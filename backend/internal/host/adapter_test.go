@@ -119,6 +119,19 @@ func TestNewAdapter_selection(t *testing.T) {
 	if !a.(*claude.Adapter).Config().Session.Attribution {
 		t.Error("kept attribution did not reach the session")
 	}
+	// The OpenCode session gets the same kept preferences as its owner text, not Flow's current ones either.
+	keptPrefs := flowdproto.Preferences{Language: flowdproto.LanguageGerman, Instructions: "Commit in small steps."}
+	oa, err = mkIn(append(slices.Clone(environ), opencode.PasswordVar+"=x"), func(s *Spec) {
+		s.Session.Provider = event.ProviderOpencode
+		s.Session.Preferences = flowdproto.Preferences{Language: flowdproto.LanguageEnglish, Attribution: true}
+		s.Preferences = &keptPrefs
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := oa.(*opencode.Adapter).Config().OwnerPrompt; got != OwnerPrompt(keptPrefs) || got == "" {
+		t.Errorf("owner text %q, want the kept preferences %q", got, OwnerPrompt(keptPrefs))
+	}
 }
 
 // A resumed session starts with the same owner text and settings layer as its first start, whatever Flow sends now:
