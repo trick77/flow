@@ -645,10 +645,31 @@ type FileChange struct {
 	Binary  bool           `json:"binary,omitempty"`
 }
 
-// FilesChanged: What the turn changed in one worktree, from the tree at turn start to the tree at turn end.
+// FilesChanged: What the turn changed in one worktree, from the tree at turn start to the tree at turn end. The
+// list holds at most the first files by path when a turn changed very many; the totals then say what the list
+// does not.
 type FilesChanged struct {
 	Repo  string       `json:"repo"`
 	Files []FileChange `json:"files"`
+	// The number of files the turn changed in the worktree, set when files was cut short.
+	TotalFiles int `json:"totalFiles,omitempty"`
+	// The turn's added lines over all files, also those cut from the list.
+	Added int64 `json:"added,omitempty"`
+	// The turn's removed lines over all files, also those cut from the list.
+	Removed int64 `json:"removed,omitempty"`
+}
+
+// CommitsAdded: The commits a turn added to one worktree's branch, written by the host at the turn's end when
+// the branch moved.
+type CommitsAdded struct {
+	// owner/name, as in worktree.added.
+	Repo string `json:"repo"`
+	// Commits reachable from the head now, but neither from the head at the turn's start nor from the base ref.
+	Count int `json:"count"`
+	// Commits on the branch that the base ref does not have, now.
+	Ahead int `json:"ahead"`
+	// The commit the branch points at now.
+	Head string `json:"head"`
 }
 
 // PullRequestState is part of the contract.
@@ -992,6 +1013,7 @@ const (
 	KindChildReported       EventKind = "child.reported"
 	KindWorktreeAdded       EventKind = "worktree.added"
 	KindFilesChanged        EventKind = "files.changed"
+	KindCommitsAdded        EventKind = "commits.added"
 	KindPullRequestsUpdated EventKind = "pull_requests.updated"
 	KindGateQueued          EventKind = "gate.queued"
 	KindGateStarted         EventKind = "gate.started"
@@ -1041,6 +1063,7 @@ var EventKindInfos = []EventKindInfo{
 	{Kind: KindChildReported, Ephemeral: false, Sidecar: false, New: func() any { return new(ChildReported) }},
 	{Kind: KindWorktreeAdded, Ephemeral: false, Sidecar: false, New: func() any { return new(WorktreeAdded) }},
 	{Kind: KindFilesChanged, Ephemeral: false, Sidecar: false, New: func() any { return new(FilesChanged) }},
+	{Kind: KindCommitsAdded, Ephemeral: false, Sidecar: false, New: func() any { return new(CommitsAdded) }},
 	{Kind: KindPullRequestsUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(PullRequestsUpdated) }},
 	{Kind: KindGateQueued, Ephemeral: false, Sidecar: false, New: func() any { return new(GateQueued) }},
 	{Kind: KindGateStarted, Ephemeral: false, Sidecar: false, New: func() any { return new(GateStarted) }},

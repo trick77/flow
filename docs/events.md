@@ -132,7 +132,7 @@ member. The spec's "waiting" is `question`/`plan`; "needs approval" is `approval
 | activity fold, "Worked for 2m 14s" | `turn.started`/`turn.ended` (`durationMs`) and the tool rows between; the agent's `assistant.text` splits a turn's rows into groups, so a step never lands above the newest text; a step or text with `parentTool` lands under its subagent's row, in that row's group (a subagent's text is not streamed; one whose subagent has no row splits like the agent's); the latest group carries the clock |
 | tool rows, "6 results", "+18 −4", "2 of 20 failed", "Opened draft pull request" | `tool.started` (`kind`, `path`, `command`, `pattern`) + `tool.finished.result` |
 | assistant text, code blocks, tables | `assistant.text` (Markdown), live `assistant.text_delta` |
-| changed-files card | `files.changed` per repo at turn end |
+| changed-files card | `files.changed` per repo at turn end; over very many files the list holds the first by path and `totalFiles`, `added`, `removed` carry the turn's totals over all of them |
 | permission card and its resolution, "capped at Accept edits by the parent" | `permission.requested` (`mode`, `modeCap`), `permission.resolved` (`remembered`: allowed by the session's earlier choice, no card shown waiting) |
 | question with options, "Answer in the composer" | `question.asked`, `question.resolved` (`answers` or `text`) |
 | plan card | `plan.proposed`, `plan.resolved` |
@@ -150,6 +150,9 @@ member. The spec's "waiting" is `question`/`plan`; "needs approval" is `approval
 | statuses and sidebar sections | `session.status`, API `SessionSummary.status`/`unseen` |
 | sandbox chip, setup log, Claude signed in, config sync line | API `Sandbox.state`, `getSetupLog`, `Connections.claude`, `Profile.configSync` |
 | generic row for anything not mapped yet | `provider.passthrough`; `tool.started` kind `other` + `tool.finished.rawResult` |
+
+`commits.added` has no timeline row yet: the host writes it at the turn's end, per repo, when the branch moved
+(`count`, `ahead` and `head` of that worktree's branch).
 
 **Provisional:** the PR set's free-text `note` ("Opens once v0.9.0 is tagged") has no source yet; it needs an agent
 tool the spec does not list.

@@ -37,6 +37,7 @@
         { "kind": "child.reported", "payload": "ChildReported" },
         { "kind": "worktree.added", "payload": "WorktreeAdded" },
         { "kind": "files.changed", "payload": "FilesChanged" },
+        { "kind": "commits.added", "payload": "CommitsAdded" },
         { "kind": "pull_requests.updated", "payload": "PullRequestsUpdated" },
         { "kind": "gate.queued", "payload": "GateQueued" },
         { "kind": "gate.started", "payload": "GateStarted" },
@@ -510,11 +511,25 @@
     },
     "FilesChanged": {
       "type": "object",
-      "description": "What the turn changed in one worktree, from the tree at turn start to the tree at turn end.",
+      "description": "What the turn changed in one worktree, from the tree at turn start to the tree at turn end. The list holds at most the first files by path when a turn changed very many; the totals then say what the list does not.",
       "required": ["repo", "files"],
       "properties": {
         "repo": { "type": "string" },
-        "files": { "type": "array", "items": { "$ref": "#/$defs/FileChange" } }
+        "files": { "type": "array", "items": { "$ref": "#/$defs/FileChange" } },
+        "totalFiles": { "type": "integer", "description": "The number of files the turn changed in the worktree, set when files was cut short." },
+        "added": { "type": "integer", "format": "int64", "description": "The turn's added lines over all files, also those cut from the list." },
+        "removed": { "type": "integer", "format": "int64", "description": "The turn's removed lines over all files, also those cut from the list." }
+      }
+    },
+    "CommitsAdded": {
+      "type": "object",
+      "description": "The commits a turn added to one worktree's branch, written by the host at the turn's end when the branch moved.",
+      "required": ["repo", "count", "ahead", "head"],
+      "properties": {
+        "repo": { "type": "string", "description": "owner/name, as in worktree.added." },
+        "count": { "type": "integer", "description": "Commits reachable from the head now, but neither from the head at the turn's start nor from the base ref." },
+        "ahead": { "type": "integer", "description": "Commits on the branch that the base ref does not have, now." },
+        "head": { "type": "string", "description": "The commit the branch points at now." }
       }
     },
     "PullRequestState": { "type": "string", "enum": ["not_opened", "draft", "open", "merged", "closed"] },
