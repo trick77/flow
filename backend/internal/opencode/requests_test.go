@@ -205,6 +205,34 @@ func resolvedID(t *testing.T, d event.EventDraft) (id, verdict string) {
 	}
 }
 
+// A prompt that reaches this code twice — as its own frame and again from the server's list of pending ones — is
+// shown once: the repeat adds nothing, and a prompt behind the shown one is queued once as well.
+func TestRequests_samePromptNotShownTwice(t *testing.T) {
+	r := &fakeReplier{}
+	q := newRequests(r, nil)
+	asked := askedFrame(t, "per_1", "shell", "make test", "call_1")
+	drafts := q.frame(t.Context(), asked, true)
+	if len(drafts) != 1 || drafts[0].Kind != event.KindPermissionRequested {
+		t.Fatalf("the first arrival: %v", drafts)
+	}
+	if drafts = q.frame(t.Context(), asked, true); len(drafts) != 0 {
+		t.Errorf("the same prompt again: %v", drafts)
+	}
+	if q.shown == nil || q.shown.id != "per_1" || len(q.queue) != 0 {
+		t.Errorf("shown %+v queue %d, want the one prompt shown", q.shown, len(q.queue))
+	}
+	// A second prompt waits behind the first, whether it arrives once or twice.
+	second := askedFrame(t, "per_2", "shell", "make test", "call_2")
+	for range 2 {
+		if drafts = q.frame(t.Context(), second, true); len(drafts) != 0 {
+			t.Errorf("a prompt behind the shown one: %v", drafts)
+		}
+	}
+	if len(q.queue) != 1 || q.queue[0].id != "per_2" {
+		t.Fatalf("queue %d, want the second prompt once", len(q.queue))
+	}
+}
+
 // The recorded turn: two writes ask for permission at once, the first is shown and the second waits; the owner allows
 // the first "always", and the server's answered frames then settle the second while it still waits, so it is never
 // shown. Later the question tool's form arrives and the owner answers it with an option.

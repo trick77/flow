@@ -145,7 +145,9 @@ func (s *Supervisor) openCodePassword() (string, error) {
 
 // ensureOpenCode makes sure the sandbox's opencode serve runs before an OpenCode session's host starts: the host's
 // adapter connects to it at once, and its first turn fails if the server is not there, so a session must not start
-// only to learn that. It writes nothing itself; the worker's sync starts the unit.
+// only to learn that. It writes nothing itself; the worker's sync starts the unit. A unit that does not become active
+// in time refuses the session as provider-unavailable: the sandbox itself is healthy, and a retry would only start a
+// server that does not start.
 func (s *Supervisor) ensureOpenCode(ctx context.Context) error {
 	s.mu.Lock()
 	keys := s.envSet.ProviderKeys
@@ -172,7 +174,10 @@ func (s *Supervisor) ensureOpenCode(ctx context.Context) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("opencode serve did not come up: %w", errHostDown)
+			// The sandbox is fine; it is opencode serve that does not start. Answering busy would have Flow throw the
+			// sandbox away and bring up a new one over a server that would not start anywhere.
+			return &codeError{code: flowdproto.CodeProviderUnavailable,
+				err: fmt.Errorf("opencode serve did not come up: %w", flowdproto.ErrProviderUnavailable)}
 		}
 		select {
 		case <-ctx.Done():

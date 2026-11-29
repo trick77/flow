@@ -97,6 +97,15 @@ func (q *requests) knows(id string) bool {
 	if id == "" {
 		return false
 	}
+	return q.held(id) || q.replied[id]
+}
+
+// held reports whether a request with that id is shown or waiting already: a prompt that reaches this code twice — as
+// its own frame and again from the server's list of pending ones — must not be shown twice.
+func (q *requests) held(id string) bool {
+	if id == "" {
+		return false
+	}
 	if q.shown != nil && q.shown.id == id {
 		return true
 	}
@@ -105,7 +114,7 @@ func (q *requests) knows(id string) bool {
 			return true
 		}
 	}
-	return q.replied[id]
+	return false
 }
 
 // permissionAsked turns one permission prompt into a request. Its action says what the agent wants to do, its
@@ -298,6 +307,11 @@ func (q *requests) formCreated(ctx context.Context, e Envelope, live bool) []eve
 // prompt, so none of them can still be waiting, and a prompt the tool now waits on must not stay unseen until the
 // next frame of the session happens to come.
 func (q *requests) add(ctx context.Context, req *entry, live bool) []event.EventDraft {
+	if q.held(req.id) {
+		// The prompt is shown or waiting already; the same request arriving again adds nothing, and the agent waits
+		// on the one the owner sees.
+		return nil
+	}
 	if !live {
 		q.log.Warn("opencode request outside a turn refused", "request", req.id)
 		q.refuse(ctx, req)
