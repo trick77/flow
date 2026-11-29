@@ -578,9 +578,11 @@ func (s *Supervisor) agentCwd(spec host.Spec, logged bool) string {
 }
 
 // agentPreferences are the preferences a session keeps from now on (host.Spec.Preferences), chosen once as the
-// working directory is: Flow's current ones for a new session, the defaults for one whose log exists without them
-// (a session from before they were kept ran without any; giving it the current ones would change its system prompt
-// under the resumed conversation).
+// working directory is: Flow's current ones for a new session, the defaults for one whose log exists without them.
+// A session from before they were kept ran with Claude Code's attribution and no owner text; with the defaults it
+// resumes with the attribution off (its settings layer gains the attribution key: the owner's decision, nobody
+// wants it), and with no language and no standing instructions, so Flow appends nothing new to its system prompt.
+// The current ones would add the owner's text under the resumed conversation.
 func agentPreferences(sp flowdproto.SessionSpec, logged bool) *flowdproto.Preferences {
 	p := sp.Preferences
 	if logged {

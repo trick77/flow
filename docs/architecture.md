@@ -103,7 +103,10 @@ sandbox (Incus system container, one per project)
   SDK records the first request's prompt by default; whether a resumed, recorded session honours a different append is
   the unverified point above, and a prompt changed under a running conversation discards its cache and earlier
   reasoning. A spec without them over an existing log (a session from before) gets the zero value, not the current
-  ones: its prompt stays what it was. Zero = defaults: no attribution.
+  ones. Zero = defaults. What changes for such a session at its next start: its settings layer gains the
+  attribution-off key (owner's decision: nobody wants the attribution, so it goes for those sessions too), and with it
+  Claude Code's own commit and PR instructions lose the attribution texts. What does not: language and standing
+  instructions stay unset, so Flow appends no owner text to its prompt, and the rest of the layer is the same.
 - **Attribution.** Off unless the owner turns it on: the session's settings layer sets
   `attribution: {"commit": "", "pr": ""}` (Claude Code's attribution texts, which it puts into its commit and PR
   instructions and its own commit path; empty = none). The object form with both keys, not `false`: in the pinned

@@ -38,11 +38,12 @@ type Spec struct {
 	// Preferences are the owner's as of the session's first start, kept by flowd as Cwd is (Session.Preferences
 	// are Flow's current ones and are not used): the system prompt and settings an agent starts with must not
 	// change under a resumed conversation. A spec without them whose log exists (a session from before the field)
-	// gets the zero value, not the current ones. nil only before flowd chose.
+	// gets the zero value, not the current ones: attribution off from then on, no language, no instructions. nil
+	// only before flowd chose.
 	Preferences *flowdproto.Preferences `json:"preferences,omitempty"`
 }
 
-// AgentPreferences are the preferences the agent runs with: the kept ones, the defaults without.
+// AgentPreferences are the preferences the agent runs with: the kept ones, the defaults without (attribution off).
 func (s Spec) AgentPreferences() flowdproto.Preferences {
 	if s.Preferences != nil {
 		return *s.Preferences
