@@ -40,15 +40,28 @@ const (
 // prompt (and its start line), so a size the owner can see counted, not characters.
 const MaxInstructions = 4000
 
-// instructions canonicalises and checks the standing instructions: line ends to \n, surrounding space trimmed, at
-// most MaxInstructions bytes, valid UTF-8, no control character but the line break and the tab. They are prose for
-// a system prompt and go only into the start line (JSON) and the prompt, never into an environment file, so a tab
-// (an indented list) is harmless; an escape sequence pasted from a terminal is still refused.
+// instructionEdge is what is trimmed off both ends of the standing instructions: Unicode White_Space (unicode.IsSpace,
+// U+0085 included) and U+FEFF, the byte order mark an editor or a paste puts in front. The Settings page trims the
+// same set (normaliseInstructions in ui/src/pages/SettingsPage.tsx), not with the browser's String.prototype.trim,
+// which takes U+FEFF but keeps U+0085, as strings.TrimSpace keeps U+FEFF. Inside the text U+FEFF is kept: it is a
+// format character, not a control character, and the field refuses control characters only.
+func instructionEdge(r rune) bool { return unicode.IsSpace(r) || r == 0xFEFF }
+
+// normaliseInstructions is the standing instructions as stored: line ends as \n, instructionEdge trimmed off both
+// ends. Applying it twice changes nothing.
+func normaliseInstructions(s string) string {
+	return strings.TrimFunc(strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n"), instructionEdge)
+}
+
+// instructions canonicalises (normaliseInstructions) and checks the standing instructions: at most MaxInstructions
+// bytes, valid UTF-8, no control character but the line break and the tab. They are prose for a system prompt and
+// go only into the start line (JSON) and the prompt, never into an environment file, so a tab (an indented list) is
+// harmless; an escape sequence pasted from a terminal is still refused.
 func instructions(v *string) (*string, error) {
 	if v == nil {
 		return nil, nil
 	}
-	s := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(*v, "\r\n", "\n"), "\r", "\n"))
+	s := normaliseInstructions(*v)
 	if len(s) > MaxInstructions || !utf8.ValidString(s) ||
 		strings.IndexFunc(s, func(r rune) bool { return r != '\n' && r != '\t' && unicode.IsControl(r) }) >= 0 {
 		return nil, invalid("agentInstructions")

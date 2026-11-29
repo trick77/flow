@@ -87,8 +87,9 @@ export interface ProfileUpdate {
   claudeAttribution?: boolean;
   agentLanguage?: AgentLanguage;
   /**
-   * At most 4000 bytes of UTF-8 after trimming; line breaks and tabs allowed (CRLF taken as LF), other
-   * control characters refused. Empty string clears it.
+   * At most 4000 bytes of UTF-8 after trimming (Unicode white space and U+FEFF, so a leading byte order
+   * mark is not stored; U+FEFF inside the text is kept); line breaks and tabs allowed (CRLF taken as
+   * LF), other control characters refused. Empty string clears it.
    */
   agentInstructions?: string;
 }

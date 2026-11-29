@@ -129,6 +129,8 @@ func TestAPI(t *testing.T) {
 			"Commit in small steps.\nRun the tests first.\n\n- never force-push"},
 		{`{"agentInstructions":"Before a commit:\n\t- run the tests\n\t- run the linter"}`,
 			"Before a commit:\n\t- run the tests\n\t- run the linter"},
+		// A byte order mark in front (an editor's, a paste's) is not stored.
+		{`{"agentInstructions":"` + string(rune(0xFEFF)) + `Commit in small steps."}`, "Commit in small steps."},
 		{`{"agentInstructions":"` + strings.Repeat("ä", MaxInstructions/2) + `"}`, strings.Repeat("ä", MaxInstructions/2)},
 		{`{"agentInstructions":""}`, ""},
 	} {
@@ -195,6 +197,30 @@ func TestAPI(t *testing.T) {
 	for _, h := range []http.HandlerFunc{a.GetProfile, a.UpdateProfile} {
 		if w := call(t, h, "PATCH", `{"gitName":"Y"}`); w.Code != 500 {
 			t.Errorf("closed database: %d", w.Code)
+		}
+	}
+}
+
+// The standing instructions as stored: the same table as normaliseInstructions in ui/src/pages/SettingsPage.test.tsx,
+// so the page compares and counts what the server keeps. Applying the rule twice changes nothing.
+func TestNormaliseInstructions(t *testing.T) {
+	bom, nel, nbsp, ideo, ls := string(rune(0xFEFF)), string(rune(0x85)), string(rune(0xA0)), string(rune(0x3000)),
+		string(rune(0x2028))
+	for _, tc := range [][2]string{
+		{bom + "Text", "Text"},
+		{" " + bom + "Text", "Text"},
+		{bom + " Text", "Text"},
+		{"Text" + bom, "Text"},
+		{"Te" + bom + "xt", "Te" + bom + "xt"},
+		{"a\r\nb\rc", "a\nb\nc"},
+		{nel + "Text" + nel, "Text"},
+		{nbsp + ideo + "Text" + ls, "Text"},
+		{"\tText\n", "Text"},
+		{bom, ""},
+	} {
+		got := normaliseInstructions(tc[0])
+		if got != tc[1] || normaliseInstructions(got) != got {
+			t.Errorf("%+q: %+q, want %+q", tc[0], got, tc[1])
 		}
 	}
 }

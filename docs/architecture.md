@@ -716,7 +716,11 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   (`claudeAttribution`, `agentLanguage`, `agentInstructions`) push nothing: each spec carries them, and a session
   keeps those of its first start ("Owner preferences"). The standing instructions are one text of at most 4000 bytes
   of UTF-8 (bytes, not characters: they go into every start line and system prompt; the page counts the same way),
-  CRLF taken as LF, trimmed, every control character but the line break and the tab refused. Tabs pass, unlike in
+  CRLF taken as LF, trimmed, every control character but the line break and the tab refused. Trimmed = Unicode
+  White_Space and U+FEFF off both ends (a byte order mark in front), one set written out on both sides
+  (`profile.instructionEdge`, the page's `INSTRUCTION_EDGE`): Go's `TrimSpace` keeps U+FEFF and the browser's `trim`
+  keeps U+0085, and a page trimming differently from the server shows a saved text as changed forever. U+FEFF
+  inside the text is kept (a format character; only control characters are refused). Tabs pass, unlike in
   the git fields: the text is prose for a system prompt and reaches only the start line (JSON) and the prompt, never
   an environment file.
 
