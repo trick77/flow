@@ -147,7 +147,8 @@ func (p *Part) UnmarshalJSON(b []byte) error {
 
 // ToolState is a tool call's state as an assistant entry holds it: its status, the input it was called with, its
 // output, and the exit code of a command. A failed call's error and that exit code sit in nested objects, so the
-// decode lifts them out; so is the session a call names, which is the child a subagent call started.
+// decode lifts them out; so is the session a call names, which is the child a subagent call started, with the status
+// that session was left in.
 type ToolState struct {
 	Status       string          `json:"status"`
 	Input        json.RawMessage `json:"input"`
@@ -158,10 +159,13 @@ type ToolState struct {
 	// ChildSession is the session the call's metadata names: the subagent tool answers with the child's session id,
 	// while its call still waits for the child.
 	ChildSession string `json:"-"`
+	// ChildStatus is the status the same metadata names: "running" while the child works on in the background, which is
+	// what a call that returned at once says, while a call that waited for its subagent names the child not running.
+	ChildStatus string `json:"-"`
 }
 
-// UnmarshalJSON reads a state's nested values: the exit code and the session sit in "metadata" and a failure in
-// "error", so the decode lifts them onto the state.
+// UnmarshalJSON reads a state's nested values: the exit code, the session and its status sit in "metadata" and a
+// failure in "error", so the decode lifts them onto the state.
 func (s *ToolState) UnmarshalJSON(b []byte) error {
 	var v struct {
 		Status   string          `json:"status"`
@@ -170,6 +174,7 @@ func (s *ToolState) UnmarshalJSON(b []byte) error {
 		Metadata struct {
 			Exit      *float64 `json:"exit"`
 			SessionID string   `json:"sessionID"`
+			Status    string   `json:"status"`
 		} `json:"metadata"`
 		Error struct {
 			Type    string `json:"type"`
@@ -180,7 +185,8 @@ func (s *ToolState) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	*s = ToolState{Status: v.Status, Input: v.Input, Content: v.Content, Exit: v.Metadata.Exit,
-		ErrorType: v.Error.Type, ErrorMessage: v.Error.Message, ChildSession: v.Metadata.SessionID}
+		ErrorType: v.Error.Type, ErrorMessage: v.Error.Message, ChildSession: v.Metadata.SessionID,
+		ChildStatus: v.Metadata.Status}
 	return nil
 }
 

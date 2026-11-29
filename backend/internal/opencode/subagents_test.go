@@ -492,17 +492,28 @@ func TestSubagents_grandchildHoldsWhileTheChildAwaits(t *testing.T) {
 
 // After a break, a child the record names is one whose launch left it running in the background: it is awaited when its
 // execution is over with no report in the record, and it owes again when a follow-up's end comes. A child the state knew
-// as one a call waited for is asked for nothing.
+// as one a call waited for is asked for nothing, and a background child the state knew stays awaited.
 func TestSubagents_restoreFollowsTheLaunch(t *testing.T) {
 	const (
-		waited  = "ses_waited"
-		awaited = "ses_awaited"
+		waited     = "ses_waited"
+		background = "ses_background"
+		awaited    = "ses_awaited"
 	)
 	s := newSubagents(subagentParent)
 	s.observe(childCreated(t, waited, subagentParent))
 	s.observe(launchReturned(t, waited, "completed"))
 	s.observe(executionEnd(t, "session.execution.succeeded", waited))
 	wantState(t, s, "a child a call waited for", subSnapshot{})
+
+	s.restore(nil, []string{waited}, false)
+	wantState(t, s, "the record asked about a child a call waited for", subSnapshot{})
+
+	s.observe(childCreated(t, background, subagentParent))
+	s.observe(launchReturned(t, background, "running"))
+	s.observe(executionEnd(t, "session.execution.succeeded", background))
+	wantState(t, s, "a child launched in the background", subSnapshot{held: true, ended: []string{background}})
+	s.restore(nil, []string{background}, false)
+	wantState(t, s, "the record named it as running", subSnapshot{held: true, ended: []string{background}})
 
 	s.restore(nil, []string{awaited}, false)
 	wantState(t, s, "a child the record named as running", subSnapshot{held: true, ended: []string{awaited}})

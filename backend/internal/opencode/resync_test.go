@@ -853,3 +853,33 @@ func TestResync_subagentTurnBeforeTheReport(t *testing.T) {
 		t.Errorf("open tools %v, want none: every call the record holds is finished", tr.tools)
 	}
 }
+
+// A subagent call's part names its child only when the launch left that child running in the background: a call that
+// waits for its subagent carries the child's session id too, with the status it ended in, so the record names no child
+// to await. The status is the state's metadata, as the message list serves it.
+func TestLaunchedChildrenBackgroundOnly(t *testing.T) {
+	const child = "ses_child"
+	record := func(status string) Message {
+		return Message{Type: "assistant", Parts: []Part{{Type: "tool", ID: "call_sub", Name: "subagent",
+			State: &ToolState{Status: "completed", ChildSession: child, ChildStatus: status}}}}
+	}
+	if got := launchedChildren(record("running")); !slices.Equal(got, []string{child}) {
+		t.Errorf("a launch in the background named %v, want the child", got)
+	}
+	for _, status := range []string{"completed", ""} {
+		if got := launchedChildren(record(status)); len(got) != 0 {
+			t.Errorf("a call that waited for its child (metadata status %q) named %v, want none", status, got)
+		}
+	}
+
+	var m Message
+	raw := `{"id":"msg_1","type":"assistant","content":[{"type":"tool","id":"call_sub","name":"subagent","state":` +
+		`{"status":"completed","input":{},"content":[],"metadata":{"sessionID":"` + child + `","status":"running",` +
+		`"truncated":false}}}]}`
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		t.Fatal(err)
+	}
+	if got := launchedChildren(m); !slices.Equal(got, []string{child}) {
+		t.Errorf("launched %v, want the child the part's metadata names as running", got)
+	}
+}
