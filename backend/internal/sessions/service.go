@@ -649,6 +649,13 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 		if errors.Is(err, flowdproto.ErrNotImplemented) {
 			return nil, false, apitypes.Fail(apitypes.ErrorCodeNotImplemented, err.Error())
 		}
+		// The sandbox is fine and flowd answered: its provider cannot run the session there because a key it needs
+		// is not stored. Forgetting the sandbox would not help, and a retry against a fresh one would say the same:
+		// the owner stores the key, so the code reaches the browser as provider_unavailable instead of the sandbox
+		// being blamed.
+		if errors.Is(err, flowdproto.ErrProviderUnavailable) {
+			return nil, false, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable, err.Error())
+		}
 		if err != nil {
 			return nil, false, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 		}

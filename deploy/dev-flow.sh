@@ -6,8 +6,8 @@
 #   sh deploy/dev-flow.sh /tmp/flowup     (holds flow, flowd-linux-amd64 and/or flowd-linux-arm64, and sidecar/:
 #                                          package.json, dist/ and the production node_modules)
 #
-# Sessions replay the recorded demo turn (BACKEND_SESSION_REPLAY=1) unless the running Flow has a Claude credential
-# stored; set BACKEND_SESSION_REPLAY=0 or 1 when running this to decide yourself.
+# Sessions replay the recorded demo turn (BACKEND_SESSION_REPLAY=1) unless the running Flow has a Claude or OpenCode
+# credential stored; set BACKEND_SESSION_REPLAY=0 or 1 when running this to decide yourself.
 set -eu
 
 STAGE="${1:?usage: dev-flow.sh <dir with flow and flowd-linux-*>}"
@@ -45,13 +45,14 @@ if [ -f "$STAGE/sidecar/package.json" ]; then
 	mv "$DEST/sidecar.new" "$DEST/sidecar"
 fi
 
-# Asked before the restart, from the Flow still running: is a Claude credential stored? A Flow that does not answer
+# Asked before the restart, from the Flow still running: is a Claude or OpenCode credential stored? An OpenCode
+# provider key runs real sessions too, as an Anthropic key or the subscription token does. A Flow that does not answer
 # (stopped, crashed, not installed yet) tells nothing: the installed unit's setting is kept, replay on a first install.
 if [ -z "${BACKEND_SESSION_REPLAY:-}" ]; then
 	if command -v curl >/dev/null &&
 		CONNECTIONS=$(curl -fsS --max-time 5 http://127.0.0.1:8080/api/connections 2>/dev/null); then
 		BACKEND_SESSION_REPLAY=1
-		if printf '%s' "$CONNECTIONS" | grep -Eq '"kind": *"(claude_token|anthropic)"'; then
+		if printf '%s' "$CONNECTIONS" | grep -Eq '"kind": *"(claude_token|anthropic|opencode_provider)"'; then
 			BACKEND_SESSION_REPLAY=0
 		fi
 	else
