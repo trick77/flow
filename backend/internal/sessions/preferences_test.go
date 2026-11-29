@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/flowdproto"
 )
@@ -36,5 +37,15 @@ func TestSpec_preferences(t *testing.T) {
 	}
 	if sp, err := r.svc.Spec(t.Context(), ran); err != nil || sp.ID != "s1" || sp.Preferences != (flowdproto.Preferences{}) {
 		t.Errorf("a failed read, a session that ran: %+v, %v; want a spec without preferences", sp, err)
+	}
+	// Started, its log not mirrored yet (LastSeq 0): a provider session id or an open turn tell.
+	now := time.Now()
+	for name, started := range map[string]Session{
+		"provider session": {ID: "s1", Name: "one", Provider: "claude", ProviderSessionID: "prov-1"},
+		"open turn":        {ID: "s1", Name: "one", Provider: "claude", TurnStartedAt: &now},
+	} {
+		if sp, err := r.svc.Spec(t.Context(), started); err != nil || sp.Preferences != (flowdproto.Preferences{}) {
+			t.Errorf("a failed read, %s, log not mirrored: %+v, %v; want a spec without preferences", name, sp, err)
+		}
 	}
 }
