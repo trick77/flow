@@ -2,7 +2,8 @@ package host
 
 import (
 	"context"
-	"slices"
+	"errors"
+	"sync"
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/turnfacts"
@@ -41,29 +42,70 @@ func factsFor(spec Spec) TurnFacts {
 	return gitFacts{}
 }
 
+// turnEnding is the adapter's end of the open turn, kept on the host while the turn's end facts are read: turn is the
+// turn it belongs to, t the end as the adapter reported it.
+type turnEnding struct {
+	turn string
+	t    event.TurnEnded
+}
+
+// factWorktrees is the worktrees turn facts are still read in, in their order: every one whose start snapshot did not
+// run into the deadline. Callers hold mu.
+func (h *Host) factWorktrees() []event.WorktreeAdded {
+	out := make([]event.WorktreeAdded, 0, len(h.worktrees))
+	for _, wt := range h.worktrees {
+		if !h.factsOff[wt.Repo] {
+			out = append(out, wt)
+		}
+	}
+	return out
+}
+
 // snapshots is the step startTurn puts before the turn's message.send: it takes the start snapshot of every
 // worktree, and only then does the adapter get the message, so nothing the agent does in the turn is missed. It runs
 // on the forwarder's goroutine, without the host's lock (git may be slow, and the lock's readers must not wait for
 // it). The snapshots are stored only while the turn they were taken for is still open: a turn the host ended or
 // interrupted meanwhile gets none, and never another turn's.
+//
+// The worktrees are read at once, one goroutine each, all under the one deadline: a slow first repository must not
+// leave the later ones with no time. A worktree whose snapshot ran into that deadline is off for the rest of the
+// host's life: taken again, every message would wait the full timeout before the agent gets it, and a repository git
+// is that slow on will not be faster on the next turn either.
 func (h *Host) snapshots(turn string, wts []event.WorktreeAdded) func(context.Context) {
 	return func(ctx context.Context) {
 		ctx, cancel := context.WithTimeout(ctx, turnfacts.Timeout)
 		defer cancel()
-		snaps := make(map[string]turnfacts.Snapshot, len(wts))
-		for _, wt := range wts {
-			s, err := h.cfg.Facts.Take(ctx, wt.Path)
-			if err != nil {
-				// The repo says where it happened; no file paths, and git's own message is the detail.
-				h.cfg.Log.Warn("turn snapshot", "repo", wt.Repo, "err", err)
-				continue // this worktree simply has no snapshot: its facts are left out of the turn
-			}
-			snaps[wt.Repo] = s
+		snaps := make([]turnfacts.Snapshot, len(wts))
+		errs := make([]error, len(wts))
+		var wg sync.WaitGroup
+		for i, wt := range wts {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				snaps[i], errs[i] = h.cfg.Facts.Take(ctx, wt.Path)
+			}()
 		}
+		wg.Wait()
+
 		h.mu.Lock()
 		defer h.mu.Unlock()
+		got := make(map[string]turnfacts.Snapshot, len(wts))
+		for i, wt := range wts {
+			switch err := errs[i]; {
+			case err == nil:
+				got[wt.Repo] = snaps[i]
+			case errors.Is(err, context.DeadlineExceeded):
+				// Off from the next turn on; the fact is the host's, not the turn's, so it holds also while this
+				// turn is already gone.
+				h.factsOff[wt.Repo] = true
+				h.cfg.Log.Warn("turn facts off, the snapshot ran into the timeout", "repo", wt.Repo, "err", err)
+			default:
+				// The repo says where it happened; no file paths, and git's own message is the detail.
+				h.cfg.Log.Warn("turn snapshot", "repo", wt.Repo, "err", err)
+			}
+		}
 		if h.turn == turn {
-			h.snapTurn, h.snaps = turn, snaps
+			h.snapTurn, h.snaps = turn, got
 		}
 	}
 }
@@ -75,16 +117,24 @@ func (h *Host) snapshots(turn string, wts []event.WorktreeAdded) func(context.Co
 // are written in one locked step. A turn the host ends itself gets no facts: the endTurn callers in New (a lost
 // turn), in Pump (the adapter exited) and the host.shutdown path have no adapter left to wait for, or the host is
 // going, and are left as they are on purpose.
+//
+// The turn is recorded as ending under the first lock, with the adapter's own end: a host.shutdown while the facts
+// are read then writes that end, with its usage and cost, instead of its own interrupted one. The worktrees are read
+// at once, one goroutine each, all under the one deadline: a slow first repository must not leave the later ones with
+// no time.
 func (h *Host) withFacts(ctx context.Context, d event.EventDraft) {
 	if d.Kind != event.KindTurnEnded || h.cfg.Facts == nil || ctx.Err() != nil {
 		h.Draft(d)
 		return
 	}
 	h.mu.Lock()
-	turn, wts := h.turn, slices.Clone(h.worktrees)
+	turn, wts := h.turn, h.factWorktrees()
 	snaps := h.snaps
 	if h.snapTurn != turn {
 		snaps = nil
+	}
+	if turn != "" {
+		h.ending = &turnEnding{turn: turn, t: turnEnded(d)}
 	}
 	h.mu.Unlock()
 
@@ -97,25 +147,32 @@ func (h *Host) withFacts(ctx context.Context, d event.EventDraft) {
 		endCtx, cancel := context.WithTimeout(ctx, turnfacts.Timeout)
 		defer cancel()
 		got = make([]facts, len(wts))
+		var wg sync.WaitGroup
 		for i, wt := range wts {
 			start, ok := snaps[wt.Repo]
 			if !ok {
 				continue // a worktree added during the turn: no start snapshot, so nothing to compare
 			}
-			base := turnfacts.Base{Ref: wt.BaseRef, SHA: wt.BaseSHA}
-			f, c, err := h.cfg.Facts.Facts(endCtx, wt.Path, wt.Repo, start, base)
-			if err != nil {
-				// What the failed part left out is missing; a partial result still says what it found.
-				h.cfg.Log.Warn("turn facts", "repo", wt.Repo, "err", err)
-			}
-			got[i] = facts{files: f, commits: c}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				base := turnfacts.Base{Ref: wt.BaseRef, SHA: wt.BaseSHA}
+				f, c, err := h.cfg.Facts.Facts(endCtx, wt.Path, wt.Repo, start, base)
+				if err != nil {
+					// What the failed part left out is missing; a partial result still says what it found.
+					h.cfg.Log.Warn("turn facts", "repo", wt.Repo, "err", err)
+				}
+				got[i] = facts{files: f, commits: c}
+			}()
 		}
+		wg.Wait()
 	}
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	// The turn is checked again: the host may have ended it itself while git ran (a host.shutdown), and then these
-	// facts are neither written after the turn.ended they belong to nor logged as another turn's.
+	// The turn is checked again: the host may have ended it itself while git ran (a host.shutdown, with this very
+	// end), and then these facts are neither written after the turn.ended they belong to nor logged as another
+	// turn's.
 	if turn != "" && h.turn == turn {
 		for _, f := range got {
 			if f.files != nil {

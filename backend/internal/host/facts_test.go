@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -208,16 +209,17 @@ func TestFacts_turn(t *testing.T) {
 	}
 }
 
-// Two worktrees give one event pair each, in the worktrees' order.
+// Two worktrees give one event pair each, in the worktrees' order. The two are read concurrently, so the calls arrive
+// in no set order; the events do not.
 func TestFacts_twoWorktrees(t *testing.T) {
 	ff := newFakeFacts()
 	f := newFake()
 	r := startFacts(t, specTwoWorktrees(), f, ff)
 	_, _ = r.h.Command(send(t, "m1", "go"))
-	for _, want := range []string{"/w/one", "/w/two"} {
-		if dir := <-ff.taking; dir != want {
-			t.Fatalf("Take on %q, want %q", dir, want)
-		}
+	taken := []string{<-ff.taking, <-ff.taking}
+	slices.Sort(taken)
+	if !slices.Equal(taken, []string{"/w/one", "/w/two"}) {
+		t.Fatalf("Take ran on %v", taken)
 	}
 	if c := <-f.got; c.Kind != event.CmdMessageSend {
 		t.Fatalf("adapter got %s", c.Kind)
@@ -230,17 +232,119 @@ func TestFacts_twoWorktrees(t *testing.T) {
 		t.Fatalf("events %v, want %v", got, want)
 	}
 	took, asked := ff.calls()
+	slices.Sort(took)
+	slices.Sort(asked)
 	if !slices.Equal(took, []string{"/w/one", "/w/two"}) {
 		t.Errorf("Take ran on %v", took)
 	}
 	if !slices.Equal(asked, []string{"a/one", "b/two"}) {
 		t.Errorf("Facts ran on %v", asked)
 	}
+	calls := []factCall{<-ff.factCalls, <-ff.factCalls}
+	slices.SortFunc(calls, func(a, b factCall) int { return strings.Compare(a.repo, b.repo) })
 	for i, want := range []factCall{{dir: "/w/one", repo: "a/one"}, {dir: "/w/two", repo: "b/two"}} {
-		call := <-ff.factCalls
+		call := calls[i]
 		if call.dir != want.dir || call.repo != want.repo || call.start.Tree != "tree-"+want.dir {
 			t.Errorf("call %d = %+v", i, call)
 		}
+	}
+}
+
+// The worktrees share the one deadline, not one position in it: the first may run into it and the later one still
+// gets its snapshot and its facts.
+func TestFacts_worktreesShareTheOneDeadline(t *testing.T) {
+	ff := newFakeFacts()
+	ff.setTakeHook(func(ctx context.Context, dir string) (turnfacts.Snapshot, error) {
+		if dir == "/w/one" {
+			<-ctx.Done()
+			return turnfacts.Snapshot{}, ctx.Err()
+		}
+		if err := ctx.Err(); err != nil {
+			return turnfacts.Snapshot{}, err
+		}
+		return turnfacts.Snapshot{Tree: "tree-" + dir}, nil
+	})
+	ff.setFactHook(func(ctx context.Context, _, repo string, _ turnfacts.Snapshot,
+		_ turnfacts.Base) (*event.FilesChanged, *event.CommitsAdded, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		return &event.FilesChanged{Repo: repo}, &event.CommitsAdded{Repo: repo, Count: 1}, nil
+	})
+	f := newFake()
+	r := startFacts(t, specTwoWorktrees(), f, ff)
+	_, _ = r.h.Command(send(t, "m1", "go"))
+	if c := <-f.got; c.Kind != event.CmdMessageSend {
+		t.Fatalf("adapter got %s", c.Kind)
+	}
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	gapless(t, evs)
+	want := []string{"files.changed=b/two", "commits.added=b/two"}
+	if got := repoOfNames(t, evs); !slices.Equal(got, want) {
+		t.Fatalf("events %v, want %v", got, want)
+	}
+	if _, asked := ff.calls(); !slices.Equal(asked, []string{"b/two"}) {
+		t.Errorf("Facts ran on %v", asked)
+	}
+}
+
+// A worktree whose start snapshot ran into the deadline is off for the rest of the host's life: the next turn takes no
+// snapshot for it, so its message reaches the adapter without the wait, and another worktree keeps its facts.
+func TestFacts_deadlineSwitchesTheRepoOff(t *testing.T) {
+	ff := newFakeFacts()
+	ff.setTakeHook(func(ctx context.Context, dir string) (turnfacts.Snapshot, error) {
+		if dir == "/w/one" {
+			<-ctx.Done()
+			return turnfacts.Snapshot{}, ctx.Err()
+		}
+		return turnfacts.Snapshot{Tree: "tree-" + dir}, nil
+	})
+	f := newFake()
+	r := startFacts(t, specTwoWorktrees(), f, ff)
+	start := time.Now()
+	_, _ = r.h.Command(send(t, "m1", "one"))
+	if c := <-f.got; c.ID != "m1" {
+		t.Fatalf("adapter got %q", c.ID)
+	}
+	if waited := time.Since(start); waited < turnfacts.Timeout {
+		t.Fatalf("the message went out after %v, before Take's timeout", waited)
+	}
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	gapless(t, evs)
+	if want := []string{"files.changed=b/two", "commits.added=b/two"}; !slices.Equal(repoOfNames(t, evs), want) {
+		t.Fatalf("first turn's events %v, want %v", repoOfNames(t, evs), want)
+	}
+
+	start = time.Now()
+	_, _ = r.h.Command(send(t, "m2", "two"))
+	if c := <-f.got; c.ID != "m2" {
+		t.Fatalf("adapter got %q, want m2", c.ID)
+	}
+	if waited := time.Since(start); waited > 2*time.Second {
+		t.Fatalf("the second turn's message waited %v for a repository whose snapshot timed out", waited)
+	}
+	took, asked := ff.calls()
+	ones := 0
+	for _, dir := range took {
+		if dir == "/w/one" {
+			ones++
+		}
+	}
+	if ones != 1 {
+		t.Errorf("Take ran on /w/one %d×, want once", ones)
+	}
+	if !slices.Equal(asked, []string{"b/two"}) {
+		t.Errorf("the first turn's Facts ran on %v", asked)
+	}
+
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	evs = r.waitKind(event.KindTurnEnded, 2)
+	gapless(t, evs)
+	if want := []string{"files.changed=b/two", "commits.added=b/two", "files.changed=b/two",
+		"commits.added=b/two"}; !slices.Equal(repoOfNames(t, evs), want) {
+		t.Fatalf("events %v, want %v", repoOfNames(t, evs), want)
 	}
 }
 
@@ -376,8 +480,8 @@ func TestFacts_blocksTheTurnNotTheLock(t *testing.T) {
 	}
 }
 
-// A host.shutdown mid-Facts ends the turn itself: the late facts are not written, one turn.ended stays, and the host
-// stops at once, not after the timeout.
+// A host.shutdown mid-Facts ends the turn with the adapter's own end: one turn.ended, with its outcome, usage and
+// cost, none of the facts still being read, and the host stops at once, not after the timeout.
 func TestFacts_shutdownWhileTheEndFactsRun(t *testing.T) {
 	ff := newFakeFacts()
 	entered, release := make(chan struct{}, 1), make(chan struct{})
@@ -395,7 +499,9 @@ func TestFacts_shutdownWhileTheEndFactsRun(t *testing.T) {
 	_, _ = r.h.Command(send(t, "m1", "one"))
 	<-ff.taking
 	<-f.got
-	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	cost := 0.25
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted, CostUSD: &cost,
+		Usage: &event.Usage{InputTokens: 120, OutputTokens: 34}})
 	<-entered
 	if _, err := r.h.Command(cmd(t, "sd", event.CmdHostShutdown,
 		event.HostShutdown{Reason: event.ShutdownReasonStop})); err != nil {
@@ -421,8 +527,14 @@ func TestFacts_shutdownWhileTheEndFactsRun(t *testing.T) {
 			_ = json.Unmarshal(e.Data, &ended)
 		}
 	}
-	if ended.Outcome != event.TurnOutcomeInterrupted {
-		t.Errorf("outcome %s", ended.Outcome)
+	if ended.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("outcome %s, want the adapter's %s", ended.Outcome, event.TurnOutcomeCompleted)
+	}
+	if ended.Usage == nil || ended.Usage.InputTokens != 120 || ended.Usage.OutputTokens != 34 {
+		t.Errorf("usage %+v, want the adapter's", ended.Usage)
+	}
+	if ended.CostUSD == nil || *ended.CostUSD != cost {
+		t.Errorf("cost %v, want the adapter's %v", ended.CostUSD, cost)
 	}
 }
 
