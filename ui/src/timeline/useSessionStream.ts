@@ -18,7 +18,13 @@ export function useSessionStream(
     sinceSeq?: number;
   } = {},
 ): StreamState {
-  const [state, dispatch] = useReducer(reduceStream, emptyStream);
+  // The log up to sinceSeq as it was at mount is read back, not news.
+  const [state, dispatch] = useReducer(
+    reduceStream,
+    opts.sinceSeq,
+    (replayTo): StreamState =>
+      replayTo === undefined ? emptyStream : { ...emptyStream, replayTo },
+  );
   const onStatus = useRef(opts.onStatus);
   const sinceSeq = useRef(opts.sinceSeq ?? 0);
   useEffect(() => {

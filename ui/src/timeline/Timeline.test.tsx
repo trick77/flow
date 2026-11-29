@@ -128,8 +128,8 @@ describe("Timeline", () => {
     const list = document.querySelector(".flist") as HTMLElement;
     expect(within(list).getAllByRole("listitem")).toHaveLength(3);
     expect(within(list).getByText(en.timeline.fileChange.added)).toBeVisible();
-    // The live region says the turn is done, nothing else.
-    expect(screen.getByRole("status")).toHaveTextContent(/^Done$/);
+    // Finished when opened: the live region says nothing.
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
     expect(document.querySelector(".working")).toBeNull();
   });
 
@@ -149,7 +149,6 @@ describe("Timeline", () => {
     const working = container.querySelector(".working") as HTMLElement;
     expect(working).toHaveTextContent(/^Working for .* · Run the gate$/);
     expect(container.querySelector(".tl")?.lastElementChild).toBe(working);
-    expect(screen.getByRole("status")).toHaveTextContent(/^Working$/);
     // An open card for the request that is not resolved yet.
     const asking = foldEvents(stateOf(demo.slice(0, 18)));
     const second = show(asking, true).container;
@@ -1157,10 +1156,11 @@ describe("Timeline live region", () => {
   it("announces the state of work, not each step", () => {
     const { rerender } = show(running(3), true);
     const region = screen.getByRole("status");
-    expect(region).toHaveTextContent(/^Working$/);
+    // Working when opened: nothing said until that changes.
+    expect(region).toBeEmptyDOMElement();
     rerender(<Timeline sessionId="s1" folded={running(4)} working />);
     expect(screen.getByRole("status")).toBe(region);
-    expect(region).toHaveTextContent(/^Working$/);
+    expect(region).toBeEmptyDOMElement();
     const waiting = running(4, [
       mk("session.status", { status: "approval" }, { seq: 90, turn: "t" }),
     ]);
@@ -1275,6 +1275,432 @@ describe("Timeline line upkeep", () => {
     expect(
       screen.getByRole("button", { name: /^Working for / }),
     ).toHaveAttribute("aria-expanded", "false");
+  });
+});
+
+describe("Timeline: subagents and tasks across turns", () => {
+  const pt = (name: string, raw: object, seq: number, extra: object = {}) =>
+    mk(
+      "provider.passthrough",
+      { provider: "claude", name, raw: { type: "system", ...raw } },
+      { seq, ...extra },
+    );
+  const agent = (seq: number, turn: string) =>
+    mk(
+      "tool.started",
+      { toolId: "ag", name: "Agent", kind: "subagent", description: "dig" },
+      { seq, turn },
+    );
+  const indications = () =>
+    document.querySelectorAll(".fold-head.live, .working").length;
+
+  it("shows a subagent's text under its row, the live line still last", () => {
+    const events = [
+      mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t" }),
+      agent(2, "t"),
+      mk(
+        "assistant.text",
+        { blockId: "s:0", text: "Looking at the store, then the migrations." },
+        { seq: 3, turn: "t", parentTool: "ag" },
+      ),
+      mk(
+        "tool.started",
+        { toolId: "n", name: "Read", kind: "read", path: "deep.go" },
+        { seq: 4, turn: "t", parentTool: "ag" },
+      ),
+    ];
+    const { container } = show(foldEvents(stateOf(events)), true);
+    expect(container.querySelector(".answer")).toBeNull();
+    expect(indications()).toBe(1);
+    const head = screen.getByRole("button", { name: /^Working for / });
+    expect(head).toHaveTextContent(/Readingdeep\.go$/);
+    fireEvent.click(head);
+    const note = row("note:s:0");
+    expect(note).toHaveClass("nested");
+    expect(note).toHaveTextContent(
+      "Looking at the store, then the migrations.",
+    );
+    expect(note.compareDocumentPosition(row("tool:n"))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
+  it("says nothing of the background for a task in the foreground", () => {
+    show(
+      foldEvents(
+        stateOf([
+          mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t" }),
+          pt(
+            "system/task_started",
+            { task_id: "w", description: "dig", is_backgrounded: false },
+            2,
+            { turn: "t" },
+          ),
+        ]),
+      ),
+      true,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Working for / }));
+    expect(row("task:w:2")).toHaveTextContent(/^Subagentdig$/);
+    expect(row("task:w:2").querySelector(".spin")).not.toBeNull();
+  });
+
+  it("ends a task's row of an earlier turn when it runs again in a later one", () => {
+    show(
+      foldEvents(
+        stateOf([
+          mk("turn.started", { messageId: "m1" }, { seq: 1, turn: "t1" }),
+          pt(
+            "system/task_started",
+            {
+              task_id: "w",
+              run_id: "r1",
+              description: "watch",
+              is_backgrounded: true,
+            },
+            2,
+            { turn: "t1" },
+          ),
+          mk(
+            "turn.ended",
+            { outcome: "completed", durationMs: 5000 },
+            { seq: 3, turn: "t1" },
+          ),
+          mk("turn.started", { messageId: "m2" }, { seq: 4, turn: "t2" }),
+          pt("system/task_started", { task_id: "w", run_id: "r2" }, 5, {
+            turn: "t2",
+          }),
+        ]),
+      ),
+      true,
+    );
+    const earlier = screen.getByRole("button", {
+      name: line("Worked for 5s", "1 step"),
+    });
+    fireEvent.click(earlier);
+    expect(row("task:w:2")).toHaveTextContent(
+      "Background taskwatchcontinued below",
+    );
+    expect(row("task:w:2").querySelector(".spin")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Working for / }));
+    expect(row("task:w:5")).toHaveTextContent(
+      "Background taskwatchrunning in background",
+    );
+  });
+
+  // A background subagent of turn t1, still at work after t1 ended.
+  const head = [
+    mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t1" }),
+    agent(2, "t1"),
+    pt(
+      "system/task_started",
+      { task_id: "k", tool_use_id: "ag", is_backgrounded: true },
+      3,
+      { turn: "t1", parentTool: "ag" },
+    ),
+    mk("tool.finished", { toolId: "ag", status: "ok" }, { seq: 4, turn: "t1" }),
+    mk(
+      "assistant.text",
+      { blockId: "x", text: "It digs on its own." },
+      { seq: 5, turn: "t1" },
+    ),
+    mk(
+      "turn.ended",
+      { outcome: "completed", durationMs: 5000 },
+      { seq: 6, turn: "t1" },
+    ),
+  ];
+  const late = (seq: number, turn?: string) =>
+    mk(
+      "tool.started",
+      { toolId: "n", name: "Read", kind: "read", path: "deep.go" },
+      { seq, parentTool: "ag", ...(turn && { turn }) },
+    );
+
+  it("shows work running after its turn on the turn's line and at the bottom", () => {
+    const { container } = show(foldEvents(stateOf([...head, late(7)])));
+    const earlier = screen.getByRole("button", {
+      name: line("Worked for 5s", "2 steps", "2 running"),
+    });
+    const working = container.querySelector(".working") as HTMLElement;
+    expect(working).toHaveTextContent(/^Running in the background$/);
+    expect(container.querySelector(".tl")?.lastElementChild).toBe(working);
+    expect(indications()).toBe(1);
+    fireEvent.click(earlier);
+    expect(row("tool:n")).toHaveTextContent("Readingdeep.go");
+    expect(row("tool:n").querySelector(".spin")).not.toBeNull();
+    expect(row("tool:ag").querySelector(".spin")).not.toBeNull();
+  });
+
+  it("shows it on the earlier line while the next turn has the live line", () => {
+    show(
+      foldEvents(
+        stateOf([
+          ...head,
+          mk("turn.started", { messageId: "m2" }, { seq: 7, turn: "t2" }),
+          late(8, "t2"),
+          mk(
+            "tool.started",
+            { toolId: "b", name: "Bash", kind: "bash", command: "make" },
+            { seq: 9, turn: "t2" },
+          ),
+        ]),
+      ),
+      true,
+    );
+    expect(
+      screen.getByRole("button", {
+        name: line("Worked for 5s", "2 steps", "2 running"),
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: /^Working for .*Runningmake$/ }),
+    ).toBeVisible();
+    expect(indications()).toBe(1);
+  });
+
+  it("stops once a new host runs the session", () => {
+    const { container } = show(
+      foldEvents(
+        stateOf([
+          ...head,
+          late(7),
+          mk("session.resumed", { reason: "message" }, { seq: 8 }),
+        ]),
+      ),
+    );
+    expect(
+      screen.getByRole("button", { name: line("Worked for 5s", "2 steps") }),
+    ).toBeVisible();
+    expect(container.querySelector(".working")).toBeNull();
+    expect(document.querySelectorAll(".spin")).toHaveLength(0);
+  });
+
+  it("counts failures only among the steps a line counts", () => {
+    const ambient = (id: string, seq: number, status?: string) =>
+      pt(
+        status ? "system/task_notification" : "system/task_started",
+        { task_id: id, ambient: true, ...(status && { status }) },
+        seq,
+        { turn: "t" },
+      );
+    show(
+      foldEvents(
+        stateOf([
+          mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t" }),
+          ambient("m1", 2),
+          ambient("m1", 3, "failed"),
+          mk(
+            "assistant.text",
+            { blockId: "x", text: "Next." },
+            { seq: 4, turn: "t" },
+          ),
+          mk(
+            "tool.started",
+            { toolId: "a", name: "Read", kind: "read", path: "a.go" },
+            { seq: 5, turn: "t" },
+          ),
+          mk(
+            "tool.finished",
+            { toolId: "a", status: "ok" },
+            { seq: 6, turn: "t" },
+          ),
+          ambient("m2", 7),
+          ambient("m2", 8, "failed"),
+          mk(
+            "turn.ended",
+            { outcome: "completed", durationMs: 2000 },
+            { seq: 9, turn: "t" },
+          ),
+        ]),
+      ),
+    );
+    expect(screen.getByRole("button", { name: /^Activity$/ })).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: line("Worked for 2s", "1 step") }),
+    ).toBeVisible();
+  });
+});
+
+describe("Timeline follow over nested scrollers", () => {
+  // jsdom has no layout: sizes by hand, as in "Timeline scroll".
+  function layout(
+    el: HTMLElement,
+    size: { scroll: number; client: number },
+    top = { v: 0 },
+  ) {
+    Object.defineProperty(el, "clientHeight", {
+      get: () => size.client,
+      configurable: true,
+    });
+    Object.defineProperty(el, "scrollHeight", {
+      get: () => size.scroll,
+      configurable: true,
+    });
+    Object.defineProperty(el, "scrollTop", {
+      get: () => top.v,
+      set: (v: number) => {
+        top.v = Math.max(0, Math.min(v, size.scroll - size.client));
+      },
+      configurable: true,
+    });
+    return top;
+  }
+  const t = "t";
+  const events = (n: number) => {
+    const out: TypedEvent[] = [
+      mk("turn.started", { messageId: "m" }, { seq: 1, turn: t }),
+      mk(
+        "assistant.text",
+        { blockId: "c", text: "```\n" + "line\n".repeat(40) + "```" },
+        { seq: 2, turn: t },
+      ),
+    ];
+    for (let i = 1; i <= n; i++) {
+      out.push(
+        mk(
+          "tool.started",
+          { toolId: `s${i}`, name: "Bash", kind: "bash", command: `s${i}` },
+          { seq: 2 + i, turn: t },
+        ),
+      );
+    }
+    return foldEvents(stateOf(out));
+  };
+
+  function setup() {
+    const { container, rerender } = show(events(1), true);
+    const el = container.querySelector(".timeline") as HTMLElement;
+    const height = { scroll: 2000, client: 500 };
+    layout(el, height);
+    const pre = container.querySelector(".answer pre") as HTMLElement;
+    pre.style.overflowY = "auto";
+    const inner = layout(pre, { scroll: 600, client: 200 });
+    const at = (n: number) =>
+      rerender(<Timeline sessionId="s1" folded={events(n)} working />);
+    at(2);
+    expect(el.scrollTop).toBe(1500);
+    return { el, pre, inner, height, at };
+  }
+
+  it.each([
+    [
+      "a wheel up",
+      (pre: HTMLElement) => fireEvent.wheel(pre, { deltaY: -120 }),
+    ],
+    [
+      "a finger dragging down",
+      (pre: HTMLElement) => {
+        fireEvent.touchStart(pre, { touches: [{ clientY: 100 }] });
+        fireEvent.touchMove(pre, { touches: [{ clientY: 160 }] });
+      },
+    ],
+  ])("keeps following on %s that scrolls a nested block", (_, input) => {
+    const { el, pre, inner, height, at } = setup();
+    inner.v = 120;
+    input(pre);
+    height.scroll = 2400;
+    at(3);
+    expect(el.scrollTop).toBe(1900);
+    // The block is at its top: the same input scrolls the timeline.
+    inner.v = 0;
+    input(pre);
+    el.scrollTop = 1800;
+    height.scroll = 2600;
+    at(4);
+    expect(el.scrollTop).toBe(1800);
+  });
+
+  it("drops the scrollbar press's release listener when the press is cancelled", () => {
+    const { el } = setup();
+    const add = vi.spyOn(window, "addEventListener");
+    const remove = vi.spyOn(window, "removeEventListener");
+    fireEvent.pointerDown(el);
+    const added = add.mock.calls
+      .filter(([type]) => type === "pointerup" || type === "pointercancel")
+      .map(([type, fn]) => [type, fn]);
+    expect(added.map(([type]) => type).sort()).toEqual([
+      "pointercancel",
+      "pointerup",
+    ]);
+    fireEvent.pointerCancel(window);
+    for (const [type, fn] of added) {
+      expect(remove).toHaveBeenCalledWith(type, fn);
+    }
+    add.mockRestore();
+    remove.mockRestore();
+  });
+});
+
+describe("Timeline live region at mount", () => {
+  it("stays silent for a session already finished when opened", () => {
+    const { rerender } = render(
+      <Timeline
+        sessionId="s1"
+        folded={foldEvents({ ...emptyStream, replayTo: 28 })}
+        working={false}
+      />,
+    );
+    const region = screen.getByRole("status");
+    expect(region).toBeEmptyDOMElement();
+    // The log arrives after mount, read back up to where it stood.
+    const demo = fixtureEvents("demo.jsonl");
+    for (const n of [10, 21, 28]) {
+      rerender(
+        <Timeline
+          sessionId="s1"
+          folded={foldEvents({ ...stateOf(demo.slice(0, n)), replayTo: 28 })}
+          working={n === 21}
+        />,
+      );
+      expect(region).toBeEmptyDOMElement();
+    }
+    // Then the session works again: that is said.
+    const more = [
+      ...demo,
+      mk("turn.started", { messageId: "m" }, { seq: 29, turn: "t-2" }),
+      mk("session.status", { status: "working" }, { seq: 30, turn: "t-2" }),
+    ];
+    rerender(
+      <Timeline
+        sessionId="s1"
+        folded={foldEvents({ ...stateOf(more), replayTo: 28 })}
+        working
+      />,
+    );
+    expect(region).toHaveTextContent(/^Working$/);
+  });
+
+  it("reads the log back to the summary's last seq before it speaks", () => {
+    function Live() {
+      const stream = useSessionStream("s1", {
+        EventSource: FakeEventSource,
+        sinceSeq: 28,
+      });
+      const folded = foldEvents(stream);
+      return (
+        <Timeline
+          sessionId="s1"
+          folded={folded}
+          working={folded.status === "working"}
+        />
+      );
+    }
+    FakeEventSource.reset();
+    render(<Live />);
+    const es = FakeEventSource.last();
+    act(() => {
+      es.open();
+      for (const l of fixtureLines("demo.jsonl")) es.emit("flow", l);
+    });
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    act(() => {
+      es.emit(
+        "flow",
+        mk("session.status", { status: "approval" }, { seq: 29 }),
+      );
+    });
+    expect(screen.getByRole("status")).toHaveTextContent(/^Waiting for you$/);
   });
 });
 

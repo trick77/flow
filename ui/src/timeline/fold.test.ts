@@ -886,6 +886,22 @@ describe("provider messages the timeline does not show", () => {
       expect(rows(f)).toEqual([]);
     });
 
+    it("ends the thinking estimate with a new task row, not an ambient one", () => {
+      const thinking = pt(THINKING, { estimated_tokens: 1200 }, 2);
+      const lone = (id: string, seq: number, extra: object = {}) =>
+        task(
+          TASK_STARTED,
+          { subtype: "task_started", task_id: id, ...extra },
+          seq,
+        );
+      expect(
+        foldRaw([started, thinking, lone("w", 3)]).thinking,
+      ).toBeUndefined();
+      expect(
+        foldRaw([started, thinking, lone("m", 3, { ambient: true })]).thinking,
+      ).toEqual({ tokens: 1200 });
+    });
+
     it("marks ambient tasks, on a call's row and on their own", () => {
       const f = foldRaw([
         started,
@@ -974,6 +990,57 @@ describe("folding a log as it grows", () => {
     expect(foldEvents(s).items).toEqual(b.items);
   });
 
+  it("folds a shorter log of the same objects from the start", () => {
+    const whole = foldEvents(stateOf(demo));
+    expect(whole.items.map((i) => i.key)).toContain("files:26");
+    const cut = foldRaw(demo.slice(0, 12));
+    expect(cut.items).toEqual(
+      foldRaw(demo.slice(0, 12).map((e) => ({ ...e }))).items,
+    );
+    expect(cut.items.map((i) => i.key)).not.toContain("files:26");
+  });
+
+  it("folds again when an earlier event object was replaced", () => {
+    const t = "t";
+    const read = (id: string, seq: number) =>
+      mk(
+        "tool.started",
+        { toolId: id, name: "Read", kind: "read", path: `${id}.go` },
+        { seq, turn: t },
+      );
+    const a = mk("turn.started", { messageId: "m" }, { seq: 1, turn: t });
+    const c = read("c", 3);
+    foldRaw([a, read("b", 2), c]);
+    const keys = (f: ReturnType<typeof foldRaw>) =>
+      (f.items[0] as FoldItem).rows.map((r) => r.key);
+    // The first and the last folded event are the same objects.
+    expect(keys(foldRaw([a, read("x", 2), c, read("d", 4)]))).toEqual([
+      "tool:x",
+      "tool:c",
+      "tool:d",
+    ]);
+  });
+
+  it("reads only the ends of the log it folded before, not every event", () => {
+    const base = stateOf(demo.slice(0, 20));
+    foldEvents(base);
+    const next = reduceStream(base, { type: "event", event: demo[20] });
+    let reads = 0;
+    const seen = base.events;
+    for (let i = 1; i < seen.length - 1; i++) {
+      const v = seen[i];
+      Object.defineProperty(seen, i, {
+        get: () => {
+          reads++;
+          return v;
+        },
+      });
+    }
+    const f = foldEvents(next);
+    expect(reads).toBe(0);
+    expect(f.openTool?.toolId).toBe("toolu_d6");
+  });
+
   it("gives a log re-read from the start the same items and keys", () => {
     const reread = (evs: TypedEvent[]) =>
       evs.map((e) => JSON.parse(JSON.stringify(e)) as TypedEvent);
@@ -1005,7 +1072,7 @@ describe("groups of a turn's activity", () => {
     tool("a", 3),
     tool("b", 4),
     text("mid", 5),
-    // A subagent's text stays inside the activity.
+    // A subagent's text goes under its subagent's row, in that row's group.
     text("sub", 6, { parentTool: "b" }),
     tool("c", 7),
     mk(
@@ -1029,12 +1096,15 @@ describe("groups of a turn's activity", () => {
       "text:intro",
       "turn:t",
       "text:mid",
-      "text:sub",
       "turn:t:2",
       "perm:r",
     ]);
-    const [, first, , , second] = f.items as FoldItem[];
-    expect(first.rows.map((r) => r.key)).toEqual(["tool:a", "tool:b"]);
+    const [, first, , second] = f.items as FoldItem[];
+    expect(first.rows.map((r) => r.key)).toEqual([
+      "tool:a",
+      "tool:b",
+      "note:sub",
+    ]);
     // A card is not a split: one step per approval would make one group each.
     expect(second.rows.map((r) => r.key)).toEqual(["tool:c", "tool:d"]);
     expect([first.running, second.running]).toEqual([true, true]);
@@ -1062,6 +1132,38 @@ describe("groups of a turn's activity", () => {
     expect(f.items[f.items.length - 1].key).toBe("text:done");
   });
 
+  it("keeps a turn's clock and outcome without a turn id", () => {
+    const start = mk("turn.started", { messageId: "m" }, { seq: 1 });
+    const step = mk(
+      "tool.started",
+      { toolId: "a", name: "Read", kind: "read", path: "a.go" },
+      { seq: 2 },
+    );
+    const open = foldRaw([start, step]);
+    expect(open.items).toHaveLength(1);
+    expect(open.items[0]).toMatchObject({
+      key: "fold:1",
+      running: true,
+      latest: true,
+      startedAt: start.ts,
+    });
+    expect(open.openTool?.toolId).toBe("a");
+    const over = foldRaw([
+      start,
+      step,
+      mk(
+        "turn.ended",
+        { outcome: "interrupted", durationMs: 3000 },
+        { seq: 3 },
+      ),
+    ]);
+    expect(over.items[0]).toMatchObject({
+      running: false,
+      durationMs: 3000,
+      outcome: "interrupted",
+    });
+  });
+
   it("gives a turn without steps its empty group where it ended", () => {
     const f = foldRaw([
       mk("turn.started", { messageId: "m" }, { seq: 1, turn: t }),
@@ -1074,5 +1176,274 @@ describe("groups of a turn's activity", () => {
     ]);
     expect(f.items.map((i) => i.key)).toEqual(["text:only", "turn:t"]);
     expect(f.items[1]).toMatchObject({ rows: [], durationMs: 41000 });
+  });
+});
+
+describe("a subagent's text", () => {
+  const t = "t";
+  const started = mk("turn.started", { messageId: "m" }, { seq: 1, turn: t });
+  const agent = mk(
+    "tool.started",
+    { toolId: "ag", name: "Agent", kind: "subagent", description: "dig" },
+    { seq: 2, turn: t },
+  );
+  const read = (id: string, seq: number, parent?: string) =>
+    mk(
+      "tool.started",
+      { toolId: id, name: "Read", kind: "read", path: `${id}.go` },
+      { seq, turn: t, ...(parent && { parentTool: parent }) },
+    );
+  const said = (id: string, text: string, seq: number, parent: string) =>
+    mk(
+      "assistant.text",
+      { blockId: id, text },
+      { seq, turn: t, parentTool: parent },
+    );
+  const events = [
+    started,
+    agent,
+    read("n1", 3, "ag"),
+    said("s:0", "Looking at the store.", 4, "ag"),
+    read("r1", 5),
+    read("n2", 6, "ag"),
+  ];
+
+  it("goes under its subagent's row, so no step of it lands above it", () => {
+    const f = foldRaw(events);
+    expect(f.items.map((i) => i.key)).toEqual(["turn:t"]);
+    const rows = (f.items[0] as FoldItem).rows;
+    expect(rows.map((r) => r.key)).toEqual([
+      "tool:ag",
+      "tool:n1",
+      "note:s:0",
+      "tool:n2",
+      "tool:r1",
+    ]);
+    expect(rows[2]).toEqual({
+      type: "note",
+      key: "note:s:0",
+      text: "Looking at the store.",
+      nested: true,
+    });
+    // The group is still the last item: the turn's live line.
+    expect(f.items[f.items.length - 1].type).toBe("fold");
+    const open = foldEvents({
+      ...emptyStream,
+      events,
+      live: [{ blockId: "s:0", text: "Look" }],
+    });
+    expect(open.items.map((i) => i.key)).toEqual(["turn:t"]);
+  });
+
+  it("is updated in place when it comes again", () => {
+    let s = stateOf(events);
+    const before = foldEvents(s);
+    s = reduceStream(s, {
+      type: "event",
+      event: said("s:0", "Looking at the store again.", 7, "ag"),
+    });
+    const f = foldEvents(s);
+    const rows = (f.items[0] as FoldItem).rows;
+    expect(rows[2]).toMatchObject({ text: "Looking at the store again." });
+    expect(f.items[0]).not.toBe(before.items[0]);
+    expect(rows[0]).toBe((before.items[0] as FoldItem).rows[0]);
+  });
+
+  it("splits the activity like the agent's own text without its subagent's row", () => {
+    const f = foldRaw([
+      started,
+      read("a", 2),
+      said("s:0", "Orphan.", 3, "gone"),
+      read("b", 4),
+    ]);
+    expect(f.items.map((i) => i.key)).toEqual([
+      "turn:t",
+      "text:s:0",
+      "turn:t:2",
+    ]);
+  });
+});
+
+describe("a task resumed in a later turn", () => {
+  const pt = (raw: object, seq: number, turn: string, parent?: string) =>
+    mk(
+      "provider.passthrough",
+      {
+        provider: "claude",
+        name: raw && "status" in raw ? TASK_NOTIFICATION : TASK_STARTED,
+        raw: { type: "system", ...raw },
+      },
+      { seq, turn, ...(parent && { parentTool: parent }) },
+    );
+  const turn = (id: string, seq: number) =>
+    mk("turn.started", { messageId: `m-${id}` }, { seq, turn: id });
+  const end = (id: string, seq: number) =>
+    mk(
+      "turn.ended",
+      { outcome: "completed", durationMs: 5 },
+      { seq, turn: id },
+    );
+  const head = [
+    turn("t1", 1),
+    pt(
+      {
+        task_id: "w",
+        run_id: "r1",
+        description: "watch",
+        is_backgrounded: true,
+      },
+      2,
+      "t1",
+    ),
+    end("t1", 3),
+    turn("t2", 4),
+  ];
+  const resumed = pt({ task_id: "w", run_id: "r2" }, 5, "t2");
+
+  it("ends the earlier row as continued below; the new row runs", () => {
+    let s = stateOf(head);
+    const before = foldEvents(s);
+    s = reduceStream(s, { type: "event", event: resumed });
+    const f = foldEvents(s);
+    expect(f.items.map((i) => i.key)).toEqual(["turn:t1", "turn:t2"]);
+    const [first, second] = f.items as FoldItem[];
+    expect(first).not.toBe(before.items[0]);
+    expect(first.rows[0]).toMatchObject({
+      key: "task:w:2",
+      status: "continued",
+    });
+    expect(second.rows[0]).toMatchObject({ key: "task:w:5", background: true });
+    expect((second.rows[0] as TaskRow).status).toBeUndefined();
+  });
+
+  it("keeps the end the earlier row had", () => {
+    const f = foldRaw([
+      ...head.slice(0, 2),
+      pt({ task_id: "w", run_id: "r1", status: "failed" }, 3, "t1"),
+      end("t1", 4),
+      turn("t2", 5),
+      pt({ task_id: "w", run_id: "r2" }, 6, "t2"),
+    ]);
+    const [first] = f.items as FoldItem[];
+    expect((first.rows[0] as TaskRow).status).toBe("failed");
+  });
+
+  it("ends the earlier call's row the same way", () => {
+    const f = foldRaw([
+      turn("t1", 1),
+      mk(
+        "tool.started",
+        { toolId: "ag", name: "Agent", kind: "subagent", description: "dig" },
+        { seq: 2, turn: "t1" },
+      ),
+      pt(
+        {
+          task_id: "k",
+          tool_use_id: "ag",
+          run_id: "r1",
+          is_backgrounded: true,
+        },
+        3,
+        "t1",
+        "ag",
+      ),
+      mk(
+        "tool.finished",
+        { toolId: "ag", status: "ok" },
+        { seq: 4, turn: "t1" },
+      ),
+      end("t1", 5),
+      turn("t2", 6),
+      pt({ task_id: "k", run_id: "r2" }, 7, "t2"),
+    ]);
+    const [first, second] = f.items as FoldItem[];
+    expect((first.rows[0] as ToolRow).task?.status).toBe("continued");
+    expect(second.rows[0]).toMatchObject({ type: "task", key: "task:k:7" });
+  });
+});
+
+describe("work that runs after its turn ended", () => {
+  const pt = (name: string, raw: object, seq: number, extra: object = {}) =>
+    mk(
+      "provider.passthrough",
+      { provider: "claude", name, raw: { type: "system", ...raw } },
+      { seq, ...extra },
+    );
+  const head = [
+    mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t1" }),
+    mk(
+      "tool.started",
+      { toolId: "ag", name: "Agent", kind: "subagent", description: "dig" },
+      { seq: 2, turn: "t1" },
+    ),
+    pt(
+      TASK_STARTED,
+      { task_id: "k", tool_use_id: "ag", is_backgrounded: true },
+      3,
+      { turn: "t1", parentTool: "ag" },
+    ),
+    mk("tool.finished", { toolId: "ag", status: "ok" }, { seq: 4, turn: "t1" }),
+  ];
+  const ended = mk(
+    "turn.ended",
+    { outcome: "completed", durationMs: 5000 },
+    { seq: 5, turn: "t1" },
+  );
+  // The subagent's next step, after its turn ended: no turn id.
+  const late = mk(
+    "tool.started",
+    { toolId: "n", name: "Read", kind: "read", path: "deep.go" },
+    { seq: 6, parentTool: "ag" },
+  );
+
+  it("stays under its subagent's row and is late work", () => {
+    expect(foldRaw(head).lateWork).toBe(false);
+    const f = foldRaw([...head, ended, late]);
+    expect(f.lateWork).toBe(true);
+    expect(f.items.map((i) => i.key)).toEqual(["turn:t1"]);
+    const rows = (f.items[0] as FoldItem).rows;
+    expect(rows.map((r) => [r.key, (r as ToolRow).parent])).toEqual([
+      ["tool:ag", undefined],
+      ["tool:n", "ag"],
+    ]);
+  });
+
+  it("is over once its task ends", () => {
+    const f = foldRaw([
+      ...head,
+      ended,
+      late,
+      pt(
+        TASK_NOTIFICATION,
+        { task_id: "k", tool_use_id: "ag", status: "completed" },
+        7,
+        { parentTool: "ag" },
+      ),
+    ]);
+    expect(f.lateWork).toBe(false);
+  });
+
+  it.each([
+    ["a new host", [mk("session.resumed", { reason: "message" }, { seq: 7 })]],
+    [
+      "a lost turn",
+      [
+        mk("turn.started", { messageId: "m2" }, { seq: 7, turn: "t2" }),
+        mk(
+          "turn.ended",
+          { outcome: "lost", durationMs: 1 },
+          { seq: 8, turn: "t2" },
+        ),
+      ],
+    ],
+  ])("is over with %s: the process that ran it is gone", (_, gone) => {
+    let s = stateOf([...head, ended, late]);
+    const before = foldEvents(s);
+    for (const event of gone) s = reduceStream(s, { type: "event", event });
+    const f = foldEvents(s);
+    expect(f.lateWork).toBe(false);
+    const fold = f.items[0] as FoldItem;
+    expect(fold).not.toBe(before.items[0]);
+    expect((fold.rows[0] as ToolRow).task?.status).toBe("stopped");
   });
 });

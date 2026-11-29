@@ -52,6 +52,18 @@ describe("reduceStream", () => {
     expect(late).toBe(s);
   });
 
+  it("streams no subagent's text: it shows under its subagent once written", () => {
+    const s = feed([
+      [
+        "assistant.text_delta",
+        { blockId: "s1", text: "Looking" },
+        { parentTool: "ag" },
+      ],
+      ["assistant.text_delta", { blockId: "b1", text: "Hi" }],
+    ]);
+    expect(s.live).toEqual([{ blockId: "b1", text: "Hi" }]);
+  });
+
   it("drops half-streamed blocks when their turn ends without their text", () => {
     let s = feed([
       [

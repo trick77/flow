@@ -60,10 +60,15 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   `system/task_started` and `system/task_notification` (the sidecar sets `parentTool` to their `tool_use_id`) go
   onto that tool row, else onto one quiet task row per task (`description`; background as `task_started` said),
   which a start without a call opens in its turn and an end opens only when the task has no row at all. Later
-  messages update that row wherever it sits, an earlier group included. `system/task_updated` (no `tool_use_id`)
+  messages update that row wherever it sits, an earlier group included; a start in a later turn opens a row there
+  and ends the earlier row as "continued below" unless it shows an end. `system/task_updated` (no `tool_use_id`)
   applies its `patch` (`status`: pending/running run, completed, failed, killed = stopped, paused; `is_backgrounded`;
   `description`; `error` as the summary) and is never a row or a step itself. A new `run_id` (a resumed task)
-  runs again; a message whose `run_id` sorts before the shown run's is late and ignored (the SDK's order).
+  runs again; a message whose `run_id` sorts before the shown run's is late and ignored (the SDK promises plain
+  string order). A background task without an end runs on after its turn: it and the unfinished calls under it
+  count as running on that turn's line, and with no turn running the indicator at the bottom says work runs in the
+  background. `session.resumed` and a `lost` turn end every task without an end as stopped: the agent process
+  that ran it is gone.
   Flags: `skip_transcript` (housekeeping the SDK asks hosts to keep out of the transcript) hides the task, every
   message of it, no row; `ambient` (not activity, the SDK asks hosts to keep it out of activity indicators) keeps
   its row quiet: no spinner, no step count, not the line's current step, not running work. Mapped in the fold, not
@@ -118,7 +123,7 @@ member. The spec's "waiting" is `question`/`plan`; "needs approval" is `approval
 | Mock element | Expressed by |
 |---|---|
 | user message, "from parent session" | `message.user` (`origin`, `fromSession`) |
-| activity fold, "Worked for 2m 14s" | `turn.started`/`turn.ended` (`durationMs`) and the tool rows between; the agent's `assistant.text` (no `parentTool`) splits a turn's rows into groups, so a step never lands above the newest text; a step with `parentTool` lands under its subagent's row, in that row's group; the latest group carries the clock |
+| activity fold, "Worked for 2m 14s" | `turn.started`/`turn.ended` (`durationMs`) and the tool rows between; the agent's `assistant.text` splits a turn's rows into groups, so a step never lands above the newest text; a step or text with `parentTool` lands under its subagent's row, in that row's group (a subagent's text is not streamed; one whose subagent has no row splits like the agent's); the latest group carries the clock |
 | tool rows, "6 results", "+18 −4", "2 of 20 failed", "Opened draft pull request" | `tool.started` (`kind`, `path`, `command`, `pattern`) + `tool.finished.result` |
 | assistant text, code blocks, tables | `assistant.text` (Markdown), live `assistant.text_delta` |
 | changed-files card | `files.changed` per repo at turn end |

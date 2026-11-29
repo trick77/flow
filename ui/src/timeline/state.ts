@@ -11,6 +11,10 @@ export interface StreamState {
   // Blocks whose durable assistant.text has arrived; later deltas for them
   // are stale.
   done: Record<string, true>;
+  // The session's last seq when it was opened: the stream reads the log back
+  // up to there first, and that replay is not news (the live region stays
+  // quiet through it).
+  replayTo?: number;
 }
 
 export const emptyStream: StreamState = {
@@ -19,6 +23,21 @@ export const emptyStream: StreamState = {
   live: [],
   done: {},
 };
+
+// Each events array reduceStream makes carries the line of appends it comes
+// from: two arrays of one line hold the same events up to the shorter one's
+// end, unless one was built from a state the other never passed through. The
+// fold checks that with the line and the last event it folded, not event by
+// event. An array of no line (built elsewhere) is compared in full.
+const lines = new WeakMap<readonly TypedEvent[], object>();
+
+export function sameLine(
+  a: readonly TypedEvent[],
+  b: readonly TypedEvent[],
+): boolean {
+  const line = lines.get(a);
+  return line !== undefined && line === lines.get(b);
+}
 
 export type StreamAction =
   | { type: "event"; event: TypedEvent }
@@ -45,6 +64,11 @@ export function reduceStream(
       events: [...state.events, e],
       lastSeq: seq,
     };
+    // An empty log starts a line of its own: emptyStream is shared.
+    lines.set(
+      next.events,
+      (state.events.length > 0 && lines.get(state.events)) || {},
+    );
     if (e.kind === "assistant.text") {
       const id = e.data.blockId;
       next.live = state.live.filter((b) => b.blockId !== id);
@@ -63,6 +87,9 @@ export function reduceStream(
   switch (e.kind) {
     case "assistant.text_delta": {
       const { blockId, text } = e.data;
+      // A subagent's text shows under its subagent's row once written, not
+      // as the agent's text streaming at the bottom.
+      if (e.parentTool !== undefined) return state;
       if (state.done[blockId]) return state;
       const i = state.live.findIndex((b) => b.blockId === blockId);
       const live =

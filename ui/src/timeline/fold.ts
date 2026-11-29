@@ -18,7 +18,7 @@ import type {
   TurnOutcome,
   TypedEvent,
 } from "../contract/events.gen";
-import type { StreamState } from "./state";
+import { sameLine, type StreamState } from "./state";
 
 // One tool call: tool.started and, once there, its tool.finished.
 export interface ToolRow {
@@ -37,6 +37,9 @@ export interface ToolRow {
   inputTruncated?: boolean;
   // Called by a subagent (parentTool).
   nested: boolean;
+  // That subagent's call, when it has a row: its work goes on while the
+  // subagent's does.
+  parent?: string;
   // The subagent or background task this call runs (Claude's
   // system/task_started and system/task_notification).
   task?: ToolTask;
@@ -76,8 +79,10 @@ export interface GateRow {
 }
 
 // Where a task stands: absent while it runs; how it ended (Claude's
-// task_notification status), or paused (task_updated).
-export type TaskStatus = "completed" | "failed" | "stopped" | "paused";
+// task_notification status), or paused (task_updated); continued: a later
+// turn runs it again on a row of its own.
+export type TaskStatus =
+  "completed" | "failed" | "stopped" | "paused" | "continued";
 
 export interface ToolTask {
   // Runs in the background: the call returned at once, the task goes on.
@@ -102,7 +107,16 @@ export interface TaskRow {
   nested: boolean;
 }
 
-export type ActivityRow = ToolRow | GateRow | RawRow | TaskRow;
+// A subagent's text (assistant.text with parentTool): under its subagent's
+// row with the steps it narrates, not a step itself.
+export interface NoteRow {
+  type: "note";
+  key: string;
+  text: string;
+  nested: true;
+}
+
+export type ActivityRow = ToolRow | GateRow | RawRow | TaskRow | NoteRow;
 
 export interface UserItem {
   type: "user";
@@ -114,9 +128,10 @@ export interface UserItem {
 
 // A group of a turn's activity: the tool, gate and task rows between two of
 // the agent's texts. A turn's text splits its activity, so a step always lands
-// below the newest text and never pushes it down; a subagent's step lands
-// under its subagent's row, in that row's group. The turn's latest group
-// carries its clock, "Working for ..." / "Worked for ...".
+// below the newest text and never pushes it down; a subagent's step and text
+// land under its subagent's row, in that row's group (a subagent's text
+// without that row splits like the agent's). The turn's latest group carries
+// its clock, "Working for ..." / "Worked for ...".
 export interface FoldItem {
   type: "fold";
   key: string;
@@ -238,6 +253,12 @@ export interface Folded {
   turnStartedAt?: string;
   // The tool the open turn runs right now, for the working indicator.
   openTool?: ToolRow;
+  // A background task still runs whose turn is over: the session's work goes
+  // on with no turn showing it.
+  lateWork: boolean;
+  // The stream still reads the log back to where the session stood when it
+  // was opened (StreamState.replayTo).
+  replay: boolean;
   provider?: Provider;
   // The queue, head first.
   queue: QueuedMessage[];
@@ -449,7 +470,7 @@ interface TurnInfo {
 
 interface Folder {
   apply(e: TypedEvent): void;
-  snapshot(live: OpenBlock[]): Folded;
+  snapshot(live: OpenBlock[], replay: boolean): Folded;
 }
 
 // createFolder folds a log event by event. Each snapshot hands out new
@@ -465,6 +486,8 @@ function createFolder(): Folder {
   // row opens a new group below that text.
   const closed = new Set<FoldItem>();
   const tools = new Map<string, ToolRow>();
+  // Subagents' texts on their subagent's row, by block id.
+  const notes = new Map<string, NoteRow>();
   const rowFold = new Map<ActivityRow, FoldItem>();
   // A row's subagent call (parentTool), when that call has a row.
   const rowParent = new Map<ActivityRow, string>();
@@ -592,6 +615,7 @@ function createFolder(): Folder {
       at = f.rows.indexOf(parent) + 1;
       while (at < f.rows.length && descends(f.rows[at], parent.toolId)) at++;
       rowParent.set(row, parent.toolId);
+      if (row.type === "tool") row.parent = parent.toolId;
     } else {
       f = foldFor(e);
       at = f.rows.length;
@@ -632,16 +656,34 @@ function createFolder(): Folder {
     return f ? foldTurn.get(f) : undefined;
   };
 
+  // endTask gives a task's row an end when it shows none (paused is none):
+  // a run that is over spins nowhere.
+  const endTask = (row: ToolRow | TaskRow, status: TaskStatus) => {
+    const cur = row.type === "tool" ? row.task : row;
+    if (cur === undefined) return;
+    if (cur.status !== undefined && cur.status !== "paused") return;
+    if (row.type === "tool") row.task = { ...cur, status };
+    else row.status = status;
+    touchRow(row);
+  };
+  const endTasks = () => {
+    for (const rec of tasks.values()) {
+      if (rec.row) endTask(rec.row, "stopped");
+    }
+  };
+
   // foldTask puts a task message on the task's row: the row of the call
   // that started it, else the task's quiet row, wherever either sits. A
-  // start without a call opens a quiet row once per turn; an end without any
-  // row opens one too. A patch never opens a row and is not a step. A
-  // message of an earlier run than the one shown is late and changes
-  // nothing. false: the fold has no task to apply it to (a patch of a task
-  // it never saw), the caller shows it as it is.
+  // start without a call opens a quiet row once per turn, and the row of an
+  // earlier turn ends as continued below; an end without any row opens one
+  // too. A patch never opens a row and is not a step. A message of an
+  // earlier run than the one shown is late and changes nothing. false: the
+  // fold has no task to apply it to (a patch of a task it never saw), the
+  // caller shows it as it is.
   const foldTask = (e: TypedEvent, name: string, m: TaskMessage): boolean => {
     let rec = tasks.get(m.taskId);
-    // The SDK's run ids sort in the order the runs opened.
+    // The SDK promises that a task's run ids sort, by plain string
+    // comparison, in the order the runs opened (run_id in sdk.d.ts).
     if (rec?.runId !== undefined && m.runId !== undefined) {
       if (m.runId < rec.runId) return true;
     }
@@ -665,12 +707,16 @@ function createFolder(): Folder {
     const id = e.parentTool ?? m.toolUseId;
     const tool = id !== undefined ? tools.get(id) : undefined;
     let row: ToolRow | TaskRow | undefined = tool ?? rec.row;
-    // A run started in a later turn shows there, not on last turn's row.
+    // A run started in a later turn shows there, not on last turn's row,
+    // which says so.
     if (name === TASK_STARTED && !tool && row && rowTurn(row) !== e.turn) {
+      endTask(row, "continued");
       row = undefined;
     }
     if (row === undefined) {
       if (name === TASK_UPDATED) return true;
+      // A step of its own: the thinking before it is over.
+      if (!rec.ambient) thinking = undefined;
       const f = foldFor(e);
       row = {
         type: "task",
@@ -761,6 +807,13 @@ function createFolder(): Folder {
           });
           syncTurn(e.turn);
           openTurn = e.turn;
+        } else {
+          // The envelope does not require a turn id: without one the turn
+          // is the turnless group it starts or continues.
+          const f = foldFor(e);
+          f.running = true;
+          f.startedAt = e.ts;
+          dirty.add(f);
         }
         turnOpen = true;
         break;
@@ -768,7 +821,17 @@ function createFolder(): Folder {
       case "turn.ended": {
         // A turn without a row still shows how long it took: its group,
         // empty, opens here.
-        if (e.turn === undefined || !groups.has(e.turn)) foldFor(e);
+        if (e.turn === undefined || !groups.has(e.turn)) {
+          const f = foldFor(e);
+          if (e.turn === undefined) {
+            f.running = false;
+            f.durationMs = e.data.durationMs;
+            f.outcome = e.data.outcome;
+            dirty.add(f);
+          }
+        }
+        // Lost: the host that ran the turn is gone, and its tasks with it.
+        if (e.data.outcome === "lost") endTasks();
         if (e.turn !== undefined) {
           turns.set(e.turn, {
             ...turns.get(e.turn),
@@ -796,6 +859,27 @@ function createFolder(): Folder {
           dirty.add(prev);
           break;
         }
+        const note = notes.get(e.data.blockId);
+        if (note) {
+          note.text = e.data.text;
+          touchRow(note);
+          break;
+        }
+        // A subagent's text goes under its subagent's row, with the steps it
+        // narrates: none of them lands above it.
+        const parent =
+          e.parentTool !== undefined ? tools.get(e.parentTool) : undefined;
+        if (parent && rowFold.has(parent)) {
+          const n: NoteRow = {
+            type: "note",
+            key: `note:${e.data.blockId}`,
+            text: e.data.text,
+            nested: true,
+          };
+          notes.set(e.data.blockId, n);
+          addRow(e, n);
+          break;
+        }
         const t: TextItem = {
           type: "text",
           key: `text:${e.data.blockId}`,
@@ -804,12 +888,9 @@ function createFolder(): Folder {
         };
         texts.set(e.data.blockId, t);
         items.push(t);
-        // The agent's own text closes its turn's group; a subagent's text
-        // stays inside the activity it belongs to.
-        if (e.parentTool === undefined) {
-          const open = e.turn !== undefined ? openFold(e) : undefined;
-          if (open) closed.add(open);
-        }
+        // Text closes its turn's group: the next step lands below it.
+        const open = e.turn !== undefined ? openFold(e) : undefined;
+        if (open) closed.add(open);
         break;
       }
       case "tool.started": {
@@ -978,6 +1059,8 @@ function createFolder(): Folder {
         });
         break;
       case "session.resumed":
+        // A new host: the agent process that ran the tasks so far is gone.
+        endTasks();
         items.push({ type: "resumed", key: `resumed:${e.seq}`, ts: e.ts });
         break;
       case "notice":
@@ -1037,17 +1120,19 @@ function createFolder(): Folder {
     return next;
   };
 
-  const snapshot = (live: OpenBlock[]): Folded => {
+  const snapshot = (live: OpenBlock[], replay: boolean): Folded => {
     const out: Folded = {
       items: items.map(emit),
       turnOpen,
       queue,
       status,
       provider,
+      lateWork: false,
+      replay,
     };
     const nextLive = new Map<string, TextItem>();
     for (const b of live) {
-      if (texts.has(b.blockId)) continue;
+      if (texts.has(b.blockId) || notes.has(b.blockId)) continue;
       let t = liveSnaps.get(b.blockId);
       if (t?.text !== b.text) {
         t = {
@@ -1079,13 +1164,25 @@ function createFolder(): Folder {
         thinking.tokens === undefined ? {} : { tokens: thinking.tokens };
     }
     for (const row of openTools) {
-      const turn = rowTurn(row);
-      if (turn === undefined || ended.has(turn)) {
+      const f = rowFold.get(row);
+      const turn = f && foldTurn.get(f);
+      // A call of an ended turn, or of a turnless group that is no turn,
+      // is no turn's open tool any more.
+      if (turn !== undefined ? ended.has(turn) : f?.running !== true) {
         openTools.delete(row);
         continue;
       }
-      if (rowFold.get(row)?.running === true) {
-        out.openTool = snaps.get(row) as ToolRow;
+      if (f?.running === true) out.openTool = snaps.get(row) as ToolRow;
+    }
+    // One record per task: a background task that runs on while no turn
+    // of its row does.
+    for (const rec of tasks.values()) {
+      const row = rec.row;
+      if (row === undefined || rowFold.get(row)?.running === true) continue;
+      const task = row.type === "tool" ? row.task : row;
+      if (task?.background && !task.ambient && task.status === undefined) {
+        out.lateWork = true;
+        break;
       }
     }
     return out;
@@ -1101,13 +1198,20 @@ const folders = new WeakMap<
   { folder: Folder; events: readonly TypedEvent[] }
 >();
 
-// extendsLog: events starts with exactly the events folded before.
+// extendsLog: events starts with exactly the events folded before (the
+// first is the cache's key). A stream's states share their line of appends
+// (sameLine): then the length and the last event folded tell it; any other
+// array is compared event by event.
 function extendsLog(
   events: readonly TypedEvent[],
   seen: readonly TypedEvent[],
 ): boolean {
-  if (events.length < seen.length) return false;
-  for (let i = seen.length - 1; i >= 0; i--) {
+  const n = seen.length;
+  if (events.length < n) return false;
+  if (n === 0) return true;
+  if (events[n - 1] !== seen[n - 1]) return false;
+  if (sameLine(events, seen)) return true;
+  for (let i = n - 2; i > 0; i--) {
     if (events[i] !== seen[i]) return false;
   }
   return true;
@@ -1120,8 +1224,10 @@ function extendsLog(
 // are the very objects of the call before.
 export function foldEvents(state: StreamState): Folded {
   const { events } = state;
+  const replay =
+    state.replayTo !== undefined && state.lastSeq <= state.replayTo;
   const first = events[0];
-  if (first === undefined) return createFolder().snapshot(state.live);
+  if (first === undefined) return createFolder().snapshot(state.live, replay);
   let c = folders.get(first);
   if (c === undefined || !extendsLog(events, c.events)) {
     c = { folder: createFolder(), events: [] };
@@ -1131,5 +1237,5 @@ export function foldEvents(state: StreamState): Folded {
     c.folder.apply(events[i]);
   }
   c.events = events;
-  return c.folder.snapshot(state.live);
+  return c.folder.snapshot(state.live, replay);
 }

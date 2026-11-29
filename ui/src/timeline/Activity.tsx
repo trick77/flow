@@ -8,6 +8,7 @@ import type {
   ActivityRow,
   FoldItem,
   GateRow,
+  NoteRow,
   RawRow,
   TaskRow,
   Thinking,
@@ -419,7 +420,8 @@ function GateRowView({ row, live }: { row: GateRow; live: boolean }) {
 }
 
 // TaskRowView is a subagent or background task without a tool row to sit on
-// here: what it was asked and how it ended.
+// here: what it was asked and how it ended. As on a call's row (ToolSummary),
+// only a background task says that it still runs.
 function TaskRowView({ row, live }: { row: TaskRow; live: boolean }) {
   const { t } = useTranslation("timeline");
   return (
@@ -432,11 +434,21 @@ function TaskRowView({ row, live }: { row: TaskRow; live: boolean }) {
       <span className="ttext">
         <TaskHead row={row} />
       </span>
-      {(row.status || !row.ambient) && (
+      {(row.status || (row.background && !row.ambient)) && (
         <Summary tone={rowFailed(row) ? "bad" : undefined}>
           {row.status ? t(`taskStatus.${row.status}`) : t("taskRunning")}
         </Summary>
       )}
+    </div>
+  );
+}
+
+// NoteRowView is a subagent's text under its row, wrapped in full.
+function NoteRowView({ row }: { row: NoteRow }) {
+  return (
+    <div className="trow nested" data-testid={row.key}>
+      <TraceIcon spin={false} name="agent" />
+      <span className="ttext note">{row.text}</span>
     </div>
   );
 }
@@ -463,6 +475,8 @@ function Row({ row, live }: { row: ActivityRow; live: boolean }) {
       return <TaskRowView row={row} live={live} />;
     case "tool":
       return <ToolRowView row={row} live={live} />;
+    case "note":
+      return <NoteRowView row={row} />;
   }
 }
 
@@ -474,6 +488,7 @@ export function rowRunning(row: ActivityRow): boolean {
     case "gate":
       return row.state !== "finished";
     case "raw":
+    case "note":
       return false;
     case "task":
       return !row.ambient && row.status === undefined;
@@ -488,9 +503,34 @@ export function rowRunning(row: ActivityRow): boolean {
 }
 
 // rowStep: the row counts as a step of its group; an ambient task's own row
-// does not.
+// and a subagent's text do not.
 export function rowStep(row: ActivityRow): boolean {
-  return !(row.type === "task" && row.ambient);
+  return !((row.type === "task" && row.ambient) || row.type === "note");
+}
+
+// lateRows are a group's rows whose work goes on after their turn ended: a
+// background task without an end, and the calls under it, at any depth,
+// that have not returned. A call cut off with its turn runs no more.
+export function lateRows(rows: ActivityRow[]): Set<ActivityRow> {
+  const late = new Set<ActivityRow>();
+  const going = new Set<string>();
+  for (const r of rows) {
+    if (r.type === "task") {
+      if (r.background && rowRunning(r)) late.add(r);
+      continue;
+    }
+    if (r.type !== "tool") continue;
+    const own =
+      r.task?.background === true &&
+      !r.task.ambient &&
+      r.task.status === undefined;
+    const under = !r.finished && r.parent !== undefined && going.has(r.parent);
+    if (own || under) {
+      late.add(r);
+      going.add(r.toolId);
+    }
+  }
+  return late;
 }
 
 // rowFailed is a step whose row shows a failure, the one rule for the row's
@@ -502,6 +542,7 @@ export function rowFailed(row: ActivityRow): boolean {
     case "gate":
       return row.state === "finished" && row.exitCode !== 0;
     case "raw":
+    case "note":
       return false;
     case "task":
       return row.status === "failed";
@@ -551,6 +592,8 @@ function StepHead({ row, live }: { row: ActivityRow; live: boolean }) {
       );
     case "task":
       return <TaskHead row={row} />;
+    case "note":
+      return <span>{row.text}</span>;
   }
 }
 
@@ -589,28 +632,32 @@ function Clock({ fold }: { fold: FoldItem }) {
 // FoldLine is a group's one line. live: the group is the running turn's
 // last item, the one live indication of the turn, with the clock and the
 // current step (or the thinking estimate), one line whatever arrives. Any
-// other group of a running turn reads as finished, its size, and quietly
-// says how many of its steps still run; an ended turn's latest group has
-// the clock and its size.
+// other group reads as finished, its size, and quietly says how many of its
+// steps still run, after its turn too (late); an ended turn's latest group
+// has the clock and its size. Failures are counted among its steps only.
 function FoldLine({
   fold,
   live,
   thinking,
+  late,
 }: {
   fold: FoldItem;
   live: boolean;
   thinking?: Thinking;
+  late?: Set<ActivityRow>;
 }) {
   const { t } = useTranslation("timeline");
-  const n = fold.rows.filter(rowStep).length;
-  const failed = fold.rows.filter(rowFailed).length;
-  const running = fold.running ? fold.rows.filter(rowRunning).length : 0;
+  const counted = fold.rows.filter(rowStep);
+  const n = counted.length;
+  const failed = counted.filter(rowFailed).length;
+  const running = late ? late.size : fold.rows.filter(rowRunning).length;
   const step = live ? currentStep(fold.rows) : undefined;
   const showThinking =
     live &&
     thinking !== undefined &&
     !(step?.type === "tool" && !step.finished);
-  const steps = t("steps", { count: n, n: formatNumber(n) });
+  const steps =
+    n > 0 ? t("steps", { count: n, n: formatNumber(n) }) : t("activity");
   const clock = live || (fold.latest && !fold.running);
   return (
     <>
@@ -668,6 +715,8 @@ export function ActivityFold({
 }) {
   const [open, setOpen] = useState(false);
   const hasRows = fold.rows.length > 0;
+  // An ended turn's group: only work that outlived the turn runs.
+  const late = fold.running ? undefined : lateRows(fold.rows);
   return (
     <div className="fold" data-testid={fold.key}>
       <button
@@ -677,13 +726,17 @@ export function ActivityFold({
         disabled={!hasRows}
         onClick={() => setOpen(!open)}
       >
-        <FoldLine fold={fold} live={live} thinking={thinking} />
+        <FoldLine fold={fold} live={live} thinking={thinking} late={late} />
         {hasRows && <span className="chev" />}
       </button>
       {open && hasRows && (
         <div className="fold-body">
           {fold.rows.map((row) => (
-            <Row key={row.key} row={row} live={fold.running} />
+            <Row
+              key={row.key}
+              row={row}
+              live={late ? late.has(row) : fold.running}
+            />
           ))}
         </div>
       )}

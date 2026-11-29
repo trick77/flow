@@ -724,6 +724,11 @@ svg.i {
 .ttext .mono {
   font-size: 0.75rem;
 }
+/* A subagent's text: read in full, wrapped. */
+.ttext.note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .tsrc {
   flex: 0 0 auto;
   color: var(--color-faint);
