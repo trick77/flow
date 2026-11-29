@@ -146,7 +146,7 @@ member. The spec's "waiting" is `question`/`plan`; "needs approval" is `approval
 | activity fold, "Worked for 2m 14s" | `turn.started`/`turn.ended` (`durationMs`) and the tool rows between; the agent's `assistant.text` splits a turn's rows into groups, so a step never lands above the newest text; a step or text with `parentTool` lands under its subagent's row, in that row's group (a subagent's text is not streamed; one whose subagent has no row splits like the agent's); the latest group carries the clock |
 | tool rows, "6 results", "+18 −4", "2 of 20 failed", "Opened draft pull request" | `tool.started` (`kind`, `path`, `command`, `pattern`) + `tool.finished.result` |
 | assistant text, code blocks, tables | `assistant.text` (Markdown), live `assistant.text_delta` |
-| changed-files card | `files.changed` per repo at turn end; over very many files the list holds the first by path and `totalFiles`, `added`, `removed` would carry the turn's totals over all of them (no producer writes them yet, see below) |
+| changed-files card | `files.changed` per repo at turn end; over very many files the list holds the first by path and `totalFiles`, `added`, `removed` carry the turn's totals over all of them |
 | permission card and its resolution, "capped at Accept edits by the parent" | `permission.requested` (`mode`, `modeCap`), `permission.resolved` (`remembered`: allowed by the session's earlier choice, no card shown waiting) |
 | question with options, "Answer in the composer" | `question.asked`, `question.resolved` (`answers` or `text`) |
 | plan card | `plan.proposed`, `plan.resolved` |
@@ -165,10 +165,17 @@ member. The spec's "waiting" is `question`/`plan`; "needs approval" is `approval
 | sandbox chip, setup log, Claude signed in, config sync line | API `Sandbox.state`, `getSetupLog`, `Connections.claude`, `Profile.configSync` |
 | generic row for anything not mapped yet | `provider.passthrough`; `tool.started` kind `other` + `tool.finished.rawResult` |
 
-`commits.added` has no timeline row yet, and nothing writes either it or the `files.changed` totals (`totalFiles`,
-`added`, `removed`) yet: the host will, at a turn's end, per repo, when the branch moved (`count`, `ahead` and
-`head` of that worktree's branch) for the one, and the turn's totals over all changed files for the other. Until
-then the changed-files card reads the list, not the totals, and metering counts the list too.
+`commits.added` has no timeline row yet. The host writes it and `files.changed` itself, at a turn's end, per
+worktree and before `turn.ended`: `count`, `ahead` and `head` of that worktree's branch when the branch moved, and
+the turn's changed files with the totals (`totalFiles`, `added`, `removed`) over all of them. Both come from a
+snapshot the host took before the agent got the turn's message. The changed-files card and metering take the totals
+when the event carries them, the list's sums otherwise.
+
+A turn ends without these facts when the host ended it itself (a lost turn after a crash, an adapter that exited,
+a host that stopped: no adapter left to wait for, or the host is going), when the session is a replay session (its
+recording plays `files.changed` already), when git failed or took longer than 5 s, when a worktree was added during
+the turn (it has no snapshot to compare against), or when the change is only an untracked file over 1 MiB (left out
+at both ends).
 
 A `tool.started` of kind `subagent` carries the type the call asked for (`agentType`: general-purpose, Explore, cut to
 100 bytes; the adapter reads it from the uncut `input`) and, where the provider reports one, `background` for a call

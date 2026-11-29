@@ -57,10 +57,11 @@ is added before code imports it.
 
 Metering call sites (spec "Metering from day one"). The follower already feeds turn starts and turns, status
 transitions, owner waits, permission requests and decisions, file-change counts (a turn's totals when the event
-carries them), subagent calls, the commits a turn added, the pull requests a tool's result names and the counters
-`passthrough` (class = the provider's message name), `unknown_kind` (class = the kind), `turn_error` (every error
-turn, class = `errorCode` or `unknown`), `provider_error` (the same minus the owner's limits `max_turns`, `budget`,
-`max_budget_usd`, `max_structured_output_retries` and the host's `adapter`, `adapter_exited`) and `turn_lost`.
+carries them, now written by the host at a turn's end), subagent calls, the commits a turn added, the pull requests
+a tool's result names and the counters `passthrough` (class = the provider's message name), `unknown_kind` (class =
+the kind), `turn_error` (every error turn, class = `errorCode` or `unknown`), `provider_error` (the same minus the
+owner's limits `max_turns`, `budget`, `max_budget_usd`, `max_structured_output_retries` and the host's `adapter`,
+`adapter_exited`) and `turn_lost`.
 Everything else is recorded by the area that sees it, through the `*metering.Recorder` that `cmd/flow` wires into
 the sessions service (one per server):
 
@@ -75,7 +76,7 @@ the sessions service (one per server):
 | `RecordPullRequest` opened / reopened / merged / closed, `Seq` set when read from `pull_requests.updated` | sessions or github | every state change; an `opened` counts once per session, repo and number, whoever records it first, and a second is dropped without error; a repeat of the same id or event is a no-op |
 | `RecordPullRequest` `opened` from a tool result's `pullRequest` (repo and number) | the follower | a `tool.finished` of a call that opened one; dropped when the pull request list's owner recorded it first |
 | subagent calls: `metering_subagent_starts` (type and background from the `tool.started` fields) and `metering_subagents` (times, duration, status, background copied from the start) | the follower | a `tool.started` of kind `subagent`, and the `tool.finished` that closes it |
-| `metering_commits` (the commits the turn added, ahead of the base ref); nothing produces it yet: the host will, at a turn's end | the follower | `commits.added` |
+| `metering_commits` (the commits the turn added, ahead of the base ref) | the follower | `commits.added`, written by the host at a turn's end |
 | `metering_turn_models` (one row per model that worked in the turn; the same model's entries summed into one) | the follower | a `turn.ended` with `models` |
 | `RecordSandboxSample` (memory, swap, disk, CPU, PSI totals, OOM kills) | sandboxes and Incus, flowd runtime (per unit) | every sampling interval |
 | `RecordCounter` `flowd_restart`, `flow_restart`, `reconnect` | sandboxes / `cmd/flow` / flowdclient | on each occurrence |

@@ -70,7 +70,7 @@ func Run(ctx context.Context, args []string, version string, log *slog.Logger) e
 	if err != nil {
 		return err
 	}
-	h, err = New(Config{Spec: spec, LogPath: *logPath, Adapter: adapter, Version: version,
+	h, err = New(Config{Spec: spec, LogPath: *logPath, Adapter: adapter, Version: version, Facts: factsFor(spec),
 		ResumeReason: event.ResumeReason(*resume), Log: log})
 	if err != nil {
 		return err
