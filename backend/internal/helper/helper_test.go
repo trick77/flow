@@ -304,6 +304,10 @@ func TestNew(t *testing.T) {
 	if _, err := New("fake", "no-such-model", nil, discard()); err == nil || strings.Contains(err.Error(), "no-such-model") {
 		t.Errorf("unknown model: %v", err)
 	}
+	if _, err := New("", "glm-5.3-flash", nil, discard()); err == nil || !strings.Contains(err.Error(), "provider zai") ||
+		strings.Contains(err.Error(), "LLMWIRE_") {
+		t.Errorf("no key: %v", err)
+	}
 	if _, err := New("fake", "claude-opus-5-5", nil, discard()); err == nil {
 		t.Error("a model on Anthropic accepted")
 	}
