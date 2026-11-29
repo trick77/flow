@@ -111,6 +111,9 @@ type run struct {
 	effort event.Effort
 	// applied: the setters made these settings the session's once, on this life's first create.
 	applied bool
+	// requests turns the server's permission prompts and question forms into Flow requests, one at a time; the
+	// host shows one and the owner answers it.
+	requests *requests
 	// dirty: the previous turn ended here while its execution may still run (a stream break, an unconfirmed
 	// interrupt): the next post stops it first, so its tail cannot arrive as the new turn's frames.
 	dirty bool
@@ -130,6 +133,17 @@ func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 	}
 	r := &run{a: a, ctx: ctx, out: out, sid: sessionID(a.cfg.Session), delay: a.cfg.Reconnect,
 		mode: mode, cap: a.cfg.ModeCap, model: a.cfg.Model, effort: a.cfg.Effort}
+	// The requests read the mode and cap at each prompt, since a settings.set changes them while the run lives, and
+	// the tool lookup from the open turn: without one no call is known.
+	r.requests = &requests{r: a.cfg.Client, sid: r.sid, cwd: a.cfg.Dir,
+		modes: func() (event.PermissionMode, event.PermissionMode) { return r.mode, r.cap },
+		tool: func(id string) (string, json.RawMessage, bool) {
+			if r.turn == nil {
+				return "", nil, false
+			}
+			return r.turn.lookup(id)
+		},
+		log: a.cfg.Log}
 	r.loop()
 	return nil
 }
@@ -290,6 +304,9 @@ func (r *run) frame(env Envelope) {
 		r.delay = r.a.cfg.Reconnect
 		return
 	}
+	if r.requestFrame(env) {
+		return
+	}
 	if r.turn == nil || env.SessionID != r.sid {
 		return
 	}
@@ -327,7 +344,47 @@ func (r *run) frame(env Envelope) {
 		r.stopDelivery()
 		r.stopGrace()
 		r.turn = nil
+		r.requests.clear()
 	}
+}
+
+// requestFrame routes the server's permission and form frames to the request code: they are the owner's to answer,
+// not the model's to show, so the turn never translates them. live is a turn that is open and delivered, since only
+// then can the host show a request; without one the request code refuses it at once instead of leaving the agent
+// waiting. True when the frame was one of these, this session's or not.
+func (r *run) requestFrame(e Envelope) bool {
+	switch e.Type {
+	case "permission.asked", "permission.replied":
+		if e.SessionID != r.sid {
+			return false
+		}
+	case "form.created":
+		// A form keeps its session inside itself, where the stream's envelope does not look.
+		if id := formSession(e); id != "" && id != r.sid {
+			return false
+		}
+	case "form.replied":
+		// These frames may carry no session at all: the request code knows the forms it holds.
+		if e.SessionID != "" && e.SessionID != r.sid {
+			return false
+		}
+		var d struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(e.Data, &d)
+		if e.SessionID == "" && !r.requests.knows(d.ID) {
+			return false
+		}
+	default:
+		return false
+	}
+	live := r.turn != nil && r.turn.live
+	for _, d := range r.requests.frame(r.ctx, e, live) {
+		if !r.emit(d) {
+			return true
+		}
+	}
+	return true
 }
 
 // inboxID is the prompt id a session.inbox.delivered frame names.
@@ -373,6 +430,8 @@ func (r *run) endTurn(d event.EventDraft) {
 	r.stopGrace()
 	r.dirty = true
 	r.turn = nil
+	// The host expires the request the turn showed when its end reaches it; nothing is left for this code to answer.
+	r.requests.clear()
 	r.emit(d)
 }
 
@@ -409,9 +468,41 @@ func (r *run) command(c event.Command) {
 		r.interrupt()
 	case event.CmdSettingsSet:
 		r.settings(c)
+	case event.CmdPermissionReply:
+		r.permissionReply(c)
+	case event.CmdQuestionReply:
+		r.questionReply(c)
 	default:
-		// permission.reply, question.reply and plan.reply follow with the tools. A host.shutdown needs nothing here
-		// either: the OpenCode session lives in the server.
+		// plan.reply follows nothing here: OpenCode has no plan approval of its own, so a plan needs no answer from
+		// the server. A host.shutdown needs nothing either: the OpenCode session lives in the server.
+	}
+}
+
+// permissionReply hands the owner's decision to the request code, which answers the server and shows the next prompt.
+func (r *run) permissionReply(c event.Command) {
+	var p event.PermissionReply
+	if err := json.Unmarshal(c.Data, &p); err != nil {
+		r.a.cfg.Log.Error("opencode permission.reply unreadable", "err", err)
+		return
+	}
+	for _, d := range r.requests.permissionReply(r.ctx, p) {
+		if !r.emit(d) {
+			return
+		}
+	}
+}
+
+// questionReply hands the owner's answer to the request code, which answers the form and shows the next prompt.
+func (r *run) questionReply(c event.Command) {
+	var p event.QuestionReply
+	if err := json.Unmarshal(c.Data, &p); err != nil {
+		r.a.cfg.Log.Error("opencode question.reply unreadable", "err", err)
+		return
+	}
+	for _, d := range r.requests.questionReply(r.ctx, p) {
+		if !r.emit(d) {
+			return
+		}
 	}
 }
 

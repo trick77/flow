@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -111,6 +112,13 @@ type fakeServe struct {
 	ruleSets [][]opencode.Rule
 	agents   []string
 	models   []opencode.Model
+	// decisions, messages, answers and withdraws are the request calls, in order; hold is what a replayed turn
+	// waits on at a request until the reply that answers it arrives.
+	decisions []string
+	messages  []string
+	answers   []map[string]any
+	withdraws []string
+	hold      chan struct{}
 	// connected counts the server.connected frames written; a prompt before the first is a bug.
 	connected             int
 	promptBeforeConnected bool
@@ -203,6 +211,13 @@ func (f *fakeServe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.prompt(w, r)
 	case strings.HasSuffix(r.URL.Path, "/interrupt"):
 		f.interrupt(w, r)
+	case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/permission/") &&
+		strings.HasSuffix(r.URL.Path, "/reply"):
+		f.permissionReply(w, r)
+	case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/form/") && strings.HasSuffix(r.URL.Path, "/reply"):
+		f.formReply(w, r)
+	case r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/form/"):
+		f.formWithdraw(w, r)
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/agent"):
 		f.agent(w, r)
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/model"):
@@ -294,6 +309,58 @@ func (f *fakeServe) model(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Unlock()
 	answer(w, status)
+}
+
+// permissionReply answers the owner's decision, formReply the answer to a question form and formWithdraw the DELETE
+// that takes a form away; each records what it was told and releases whatever the replayed turn holds.
+func (f *fakeServe) permissionReply(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Decision string `json:"decision"`
+		Message  string `json:"message"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	f.mu.Lock()
+	f.order = append(f.order, "permission reply")
+	f.decisions = append(f.decisions, body.Decision)
+	f.messages = append(f.messages, body.Message)
+	hold := f.hold
+	f.mu.Unlock()
+	answer(w, 0)
+	release(hold)
+}
+
+func (f *fakeServe) formReply(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Answer map[string]any `json:"answer"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	f.mu.Lock()
+	f.order = append(f.order, "form reply")
+	f.answers = append(f.answers, body.Answer)
+	hold := f.hold
+	f.mu.Unlock()
+	answer(w, 0)
+	release(hold)
+}
+
+func (f *fakeServe) formWithdraw(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.order = append(f.order, "form withdraw")
+	f.withdraws = append(f.withdraws, r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:])
+	f.mu.Unlock()
+	answer(w, 0)
+}
+
+// release lets the replayed turn go on after a request it waited at; nothing to release is no error, and the buffer
+// holds a release that comes before the replay reaches its wait.
+func release(hold chan struct{}) {
+	if hold == nil {
+		return
+	}
+	select {
+	case hold <- struct{}{}:
+	default:
+	}
 }
 
 // answer writes a setting call's 204, or the server's error shape for a refused one.
@@ -615,6 +682,27 @@ func (f *fakeServe) modelCalls() []opencode.Model {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.models)
+}
+
+// permissionReplies are the decisions the owner's answers sent, the messages beside them.
+func (f *fakeServe) permissionReplies() (decisions, messages []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.decisions), slices.Clone(f.messages)
+}
+
+// formAnswers are the answer maps the form replies carried.
+func (f *fakeServe) formAnswers() []map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.answers)
+}
+
+// withdrawals are the form ids withdrawn with DELETE.
+func (f *fakeServe) withdrawals() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.withdraws)
 }
 
 func (f *fakeServe) interruptCount() int {
@@ -1888,4 +1976,277 @@ func TestToolTurn(t *testing.T) {
 			t.Errorf("the open tool was not finished as interrupted before the turn's end: %v", kinds(evs))
 		}
 	})
+}
+
+const (
+	requestTurn    = "../../../contract/fixtures/opencode/request-turn.sse"
+	requestTurnSID = "ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e"
+	// requestInbox is the recorded prompt's inbox id, rewritten to the turn's per prompt.
+	requestInbox = "msg_0193a1b2-0000-7000-8000-000000000001"
+	// firstWrite is the tool call the recording's first permission prompt names.
+	firstWrite = "call_00_xdkvEW0c3vMtEaEuqaY32971"
+)
+
+// script pushes the recorded frames from a cursor, up to and including the next frame of the type, rewritten to this
+// rig's session id and the prompt the turn posted.
+type script struct {
+	t      *testing.T
+	f      *fakeServe
+	frames []fixtureFrame
+	at     int
+	inbox  string
+}
+
+func (s *script) upTo(typ string) {
+	s.t.Helper()
+	for s.at < len(s.frames) {
+		fr := s.frames[s.at]
+		s.at++
+		// By the recorded id, not the frame's own: a form frame keeps its session inside itself, so the envelope's
+		// is empty.
+		raw := strings.ReplaceAll(fr.raw, requestTurnSID, s.f.sid)
+		if s.inbox != "" {
+			raw = strings.ReplaceAll(raw, requestInbox, s.inbox)
+		}
+		s.f.push(raw)
+		if fr.typ == typ {
+			return
+		}
+	}
+	s.t.Fatalf("the recording has no %s left", typ)
+}
+
+// turnEvent is the first event of the kind in the log, decoded into v.
+func turnEvent(t *testing.T, evs []event.Event, kind event.EventKind, v any) {
+	t.Helper()
+	for _, e := range evs {
+		if e.Kind != kind {
+			continue
+		}
+		if err := json.Unmarshal(e.Data, v); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	t.Fatalf("no %s in %v", kind, kinds(evs))
+}
+
+// The recorded turn end to end: the two writes ask at once, the owner allows the shown one "always", the server
+// settles the waiting one with the same answer, and the question tool's form is answered with an option.
+func TestRequestsRecordedTurn(t *testing.T) {
+	f := newFake(t)
+	hold := make(chan struct{}, 2)
+	f.hold = hold
+	// The script waits for each reply: closing done ends the wait when the test failed before sending one, or the
+	// httptest server would wait for the handler forever.
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	frames := readFrames(t, requestTurn)
+	f.onPrompt = func(_ int, prompt string) {
+		s := &script{t: t, f: f, frames: frames, inbox: prompt}
+		s.upTo("session.inbox.delivered")
+		// Both writes ask at once: the recording's order, so the second waits behind the first.
+		s.upTo("permission.asked")
+		s.upTo("permission.asked")
+		select {
+		case <-hold:
+		case <-done:
+			return
+		}
+		// The server's answers: one for our own reply, one for the prompt that rule settled.
+		s.upTo("permission.replied")
+		s.upTo("permission.replied")
+		s.upTo("form.created")
+		select {
+		case <-hold:
+		case <-done:
+			return
+		}
+		s.upTo("session.execution.succeeded")
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	evs := r.waitKind(event.KindPermissionRequested, 1)
+	var asked event.PermissionRequested
+	turnEvent(t, evs, event.KindPermissionRequested, &asked)
+	if asked.Tool != "write" || asked.Path != "todo.md" || asked.Kind != event.PermissionKindWrite {
+		t.Errorf("request %+v, want the write of todo.md", asked)
+	}
+	if _, err := r.h.Command(command(t, "r1", event.CmdPermissionReply, event.PermissionReply{
+		RequestID: asked.RequestID, Decision: event.ReplyDecisionAllowAlways})); err != nil {
+		t.Fatal(err)
+	}
+	evs = r.waitKind(event.KindQuestionAsked, 1)
+	var question event.QuestionAsked
+	turnEvent(t, evs, event.KindQuestionAsked, &question)
+	if _, err := r.h.Command(command(t, "q1", event.CmdQuestionReply, event.QuestionReply{
+		RequestID: question.RequestID,
+		Answers:   []event.Answer{{QuestionID: "q0", OptionIds: []string{"PASSIVE"}}}})); err != nil {
+		t.Fatal(err)
+	}
+	evs = r.waitKind(event.KindTurnEnded, 1)
+	// The second write's prompt was waiting when the owner's "always" arrived, and the request code shows what
+	// waits once the shown one leaves; the server's own answered frame for it then settles it as expired, so the
+	// owner is not asked again. One request here, two in the log.
+	if n := count(evs, event.KindPermissionRequested); n != 2 {
+		t.Errorf("%d permission.requested, want the shown one and the waiting one", n)
+	}
+	var later []event.PermissionResolved
+	for _, e := range evs {
+		if e.Kind != event.KindPermissionResolved {
+			continue
+		}
+		var pr event.PermissionResolved
+		_ = json.Unmarshal(e.Data, &pr)
+		later = append(later, pr)
+	}
+	if len(later) != 2 || later[1].Decision != event.PermissionDecisionExpired {
+		t.Errorf("permission.resolved %+v, want the waiting prompt expired", later)
+	}
+	var resolved event.PermissionResolved
+	turnEvent(t, evs, event.KindPermissionResolved, &resolved)
+	if resolved.RequestID != asked.RequestID || resolved.Decision != event.PermissionDecisionAllowAlways {
+		t.Errorf("permission.resolved %+v, want allow_always for the shown request", resolved)
+	}
+	var answer event.QuestionResolved
+	turnEvent(t, evs, event.KindQuestionResolved, &answer)
+	if answer.RequestID != question.RequestID || answer.Outcome != event.QuestionOutcomeAnswered {
+		t.Errorf("question.resolved %+v, want the form answered", answer)
+	}
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v", te)
+	}
+	if decided, _ := f.permissionReplies(); !slices.Equal(decided, []string{"always"}) {
+		t.Errorf("decisions %v, want one always", decided)
+	}
+	if got := f.formAnswers(); len(got) != 1 || !reflect.DeepEqual(got[0], map[string]any{"q0": "PASSIVE"}) {
+		t.Errorf("answers %+v, want q0=PASSIVE", got)
+	}
+}
+
+// A deny reaches the server with the owner's note, and the tool the prompt held finishes denied.
+func TestRequestsDeny(t *testing.T) {
+	f := newFake(t)
+	hold := make(chan struct{}, 1)
+	f.hold = hold
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	frames := readFrames(t, requestTurn)
+	f.onPrompt = func(_ int, prompt string) {
+		s := &script{t: t, f: f, frames: frames, inbox: prompt}
+		s.upTo("session.inbox.delivered")
+		s.upTo("permission.asked")
+		select {
+		case <-hold:
+		case <-done:
+			return
+		}
+		f.push(jsonFrame("session.tool.failed", map[string]any{"sessionID": f.sid, "id": firstWrite,
+			"error": map[string]any{"type": "permission.rejected", "message": "the user rejected this call"}}))
+		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	evs := r.waitKind(event.KindPermissionRequested, 1)
+	var asked event.PermissionRequested
+	turnEvent(t, evs, event.KindPermissionRequested, &asked)
+	if _, err := r.h.Command(command(t, "r1", event.CmdPermissionReply, event.PermissionReply{
+		RequestID: asked.RequestID, Decision: event.ReplyDecisionDeny, Message: "not this file"})); err != nil {
+		t.Fatal(err)
+	}
+	evs = r.waitKind(event.KindTurnEnded, 1)
+	var finished []event.ToolFinished
+	for _, e := range evs {
+		if e.Kind != event.KindToolFinished {
+			continue
+		}
+		var tf event.ToolFinished
+		_ = json.Unmarshal(e.Data, &tf)
+		finished = append(finished, tf)
+	}
+	denied := false
+	for _, tf := range finished {
+		if tf.ToolID == firstWrite && tf.Status == event.ToolStatusDenied {
+			denied = true
+		}
+	}
+	if !denied {
+		t.Errorf("tool.finished %+v, want %s denied", finished, firstWrite)
+	}
+	if decided, messages := f.permissionReplies(); !slices.Equal(decided, []string{"reject"}) ||
+		!slices.Equal(messages, []string{"not this file"}) {
+		t.Errorf("decisions %v messages %v, want the note with the rejection", decided, messages)
+	}
+}
+
+// A prompt that arrives with no turn running is refused on the server instead of shown: nothing could show it, and
+// the agent would wait for an answer nobody can give.
+func TestRequestsOutsideTurnRefused(t *testing.T) {
+	f := newFake(t)
+	r := newRig(t, opts{serve: f})
+	waitFor(t, "the open stream", func() bool { return f.streamCount() >= 1 })
+	f.push(jsonFrame("permission.asked", map[string]any{"id": "per_1", "sessionID": f.sid, "action": "shell",
+		"resources": []string{"uname"}, "save": []string{"*"},
+		"source": map[string]any{"type": "tool", "messageID": "msg_1", "id": "call_9"}}))
+	f.push(jsonFrame("form.created", map[string]any{"form": map[string]any{"id": "frm_1", "sessionID": f.sid,
+		"title": "Questions", "metadata": map[string]any{"kind": "question"},
+		"fields": []map[string]any{{"key": "q0", "title": "Mode", "type": "string"}}}}))
+	waitFor(t, "the refusals", func() bool {
+		d, _ := f.permissionReplies()
+		return len(d) == 1 && len(f.withdrawals()) == 1
+	})
+	if decided, _ := f.permissionReplies(); decided[0] != "reject" {
+		t.Errorf("decision %q, want a rejection", decided[0])
+	}
+	if got := f.withdrawals(); !slices.Equal(got, []string{"frm_1"}) {
+		t.Errorf("withdrawals %v, want the form taken away", got)
+	}
+	evs := r.events()
+	if n := count(evs, event.KindPermissionRequested); n != 0 {
+		t.Errorf("%d permission.requested, want none outside a turn", n)
+	}
+	if n := count(evs, event.KindQuestionAsked); n != 0 {
+		t.Errorf("%d question.asked, want none outside a turn", n)
+	}
+}
+
+// An interrupt with a request shown ends the turn; the host expires the request itself, so a reply that arrives
+// afterwards names a prompt this code no longer holds and never reaches the server.
+func TestInterruptWithRequestShown(t *testing.T) {
+	f := newFake(t)
+	hold := make(chan struct{}, 1)
+	f.hold = hold
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	frames := readFrames(t, requestTurn)
+	f.onPrompt = func(_ int, prompt string) {
+		s := &script{t: t, f: f, frames: frames, inbox: prompt}
+		s.upTo("session.inbox.delivered")
+		s.upTo("permission.asked")
+		select {
+		case <-hold:
+		case <-done:
+		}
+	}
+	f.onInterrupt = func(int) {
+		f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	evs := r.waitKind(event.KindPermissionRequested, 1)
+	var asked event.PermissionRequested
+	turnEvent(t, evs, event.KindPermissionRequested, &asked)
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	evs = r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("turn.ended %+v, want interrupted", te)
+	}
+	// The host refuses a reply for a request it no longer holds; either way the server hears nothing.
+	_, _ = r.h.Command(command(t, "r1", event.CmdPermissionReply, event.PermissionReply{
+		RequestID: asked.RequestID, Decision: event.ReplyDecisionAllowOnce}))
+	if decided, _ := f.permissionReplies(); len(decided) != 0 {
+		t.Errorf("decisions %v, want none after the turn ended", decided)
+	}
 }

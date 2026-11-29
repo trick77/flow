@@ -32,10 +32,11 @@ type turn struct {
 	cwd   string
 }
 
-// openTool is one tool call of the turn: the name from the frame that carries it, and the frame's created once the
-// call started. A name can arrive before the call does; started tells the two apart.
+// openTool is one tool call of the turn: the name from the frame that carries it, the input the call was made with,
+// and the frame's created once the call started. A name can arrive before the call does; started tells the two apart.
 type openTool struct {
 	name      string
+	input     json.RawMessage
 	startedMs int64
 	started   bool
 }
@@ -144,6 +145,8 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		}
 		tool := t.tool(d.ID)
 		t.started(d.ID, tool, e.Created)
+		// The call's own input, beside its name: a permission prompt that names this call shows it to the owner.
+		tool.input = d.Input
 		input, inputTruncated := adapterkit.CapJSON(d.Input, adapterkit.Cap)
 		ts := event.ToolStarted{ToolID: d.ID, Name: tool.name, Kind: toolKind(tool.name),
 			Input: input, InputTruncated: inputTruncated}
@@ -271,6 +274,16 @@ func (t *turn) started(id string, tool *openTool, at int64) {
 
 // close forgets a finished call; its start order entry is skipped once the map no longer holds it.
 func (t *turn) close(id string) { delete(t.tools, id) }
+
+// lookup is the requests' view of a call: the name and the input it was called with, false when the turn does not
+// hold it. A prompt for a call the turn forgot cannot show what the agent is about to do.
+func (t *turn) lookup(id string) (string, json.RawMessage, bool) {
+	tool, ok := t.tools[id]
+	if !ok {
+		return "", nil, false
+	}
+	return tool.name, tool.input, true
+}
 
 // closeOpenTools closes every tool the turn left open as interrupted, in the order the tools were started: the frame
 // that would have finished a tool never came, and a row left open would read as still running.

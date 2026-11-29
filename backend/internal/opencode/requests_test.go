@@ -217,7 +217,7 @@ func TestRequestsRecordedTurn(t *testing.T) {
 	r := &fakeReplier{}
 	q := newRequests(r, fixtureTools(t))
 
-	drafts := q.frame(asked[0], true)
+	drafts := q.frame(t.Context(), asked[0], true)
 	if len(drafts) != 1 {
 		t.Fatalf("%d drafts for the first prompt, want one", len(drafts))
 	}
@@ -236,7 +236,7 @@ func TestRequestsRecordedTurn(t *testing.T) {
 		t.Errorf("input = %s, want the write call's arguments", input)
 	}
 	first.Input = input
-	if drafts := q.frame(asked[1], true); len(drafts) != 0 {
+	if drafts := q.frame(t.Context(), asked[1], true); len(drafts) != 0 {
 		t.Errorf("%d drafts for the second prompt, want none while the first is shown", len(drafts))
 	}
 
@@ -253,10 +253,10 @@ func TestRequestsRecordedTurn(t *testing.T) {
 
 	// The server's own reply for the first is our call arriving back; the second's reply settles what is shown,
 	// which an adapter may only write as expired.
-	if drafts := q.frame(replied[0], true); len(drafts) != 0 {
+	if drafts := q.frame(t.Context(), replied[0], true); len(drafts) != 0 {
 		t.Errorf("%d drafts for our own reply, want none", len(drafts))
 	}
-	drafts = q.frame(replied[1], true)
+	drafts = q.frame(t.Context(), replied[1], true)
 	if len(drafts) != 1 {
 		t.Fatalf("%d drafts for the second reply, want its expiration", len(drafts))
 	}
@@ -264,7 +264,7 @@ func TestRequestsRecordedTurn(t *testing.T) {
 		t.Errorf("resolution %s/%s, want the second expired", id, verdict)
 	}
 
-	drafts = q.frame(forms[0], true)
+	drafts = q.frame(t.Context(), forms[0], true)
 	if len(drafts) != 1 {
 		t.Fatalf("%d drafts for the form, want one", len(drafts))
 	}
@@ -296,7 +296,7 @@ func TestRequestsRecordedTurn(t *testing.T) {
 		!reflect.DeepEqual(r.calls[1].answer, map[string]any{"q0": "PASSIVE"}) {
 		t.Errorf("calls %+v, want the form answered q0=PASSIVE", r.calls)
 	}
-	if drafts := q.frame(frameOf(t, "form.replied", map[string]any{"id": question.RequestID,
+	if drafts := q.frame(t.Context(), frameOf(t, "form.replied", map[string]any{"id": question.RequestID,
 		"sessionID": requestSID, "answer": map[string]any{"q0": "PASSIVE"}}), true); len(drafts) != 0 {
 		t.Errorf("%d drafts for our own form reply, want none", len(drafts))
 	}
@@ -310,11 +310,11 @@ func TestRequestsRecordedTurn(t *testing.T) {
 func TestRequests_shownAnsweredElsewhere(t *testing.T) {
 	r := &fakeReplier{}
 	q := newRequests(r, nil)
-	if drafts := q.frame(askedFrame(t, "per_1", "shell", "uname", ""), true); len(drafts) != 1 {
+	if drafts := q.frame(t.Context(), askedFrame(t, "per_1", "shell", "uname", ""), true); len(drafts) != 1 {
 		t.Fatalf("%d drafts, want the first shown", len(drafts))
 	}
-	q.frame(askedFrame(t, "per_2", "shell", "whoami", ""), true)
-	drafts := q.frame(repliedFrame(t, "per_1", "always"), true)
+	q.frame(t.Context(), askedFrame(t, "per_2", "shell", "whoami", ""), true)
+	drafts := q.frame(t.Context(), repliedFrame(t, "per_1", "always"), true)
 	if len(drafts) != 2 {
 		t.Fatalf("%d drafts, want the expiration and the next request", len(drafts))
 	}
@@ -330,11 +330,11 @@ func TestRequests_shownAnsweredElsewhere(t *testing.T) {
 
 	// The same for a request still waiting: it leaves the queue without a draft, so it is never shown after the
 	// requests before it settle. per_2 is still shown here, so per_3 and per_4 wait behind it.
-	if drafts := q.frame(askedFrame(t, "per_3", "shell", "uname", ""), true); len(drafts) != 0 {
+	if drafts := q.frame(t.Context(), askedFrame(t, "per_3", "shell", "uname", ""), true); len(drafts) != 0 {
 		t.Errorf("%d drafts for a second waiting request, want none", len(drafts))
 	}
-	q.frame(askedFrame(t, "per_4", "shell", "whoami", ""), true)
-	if drafts := q.frame(repliedFrame(t, "per_4", "always"), true); len(drafts) != 0 {
+	q.frame(t.Context(), askedFrame(t, "per_4", "shell", "whoami", ""), true)
+	if drafts := q.frame(t.Context(), repliedFrame(t, "per_4", "always"), true); len(drafts) != 0 {
 		t.Errorf("%d drafts for a waiting request's reply, want none", len(drafts))
 	}
 	if len(q.queue) != 1 || q.queue[0].id != "per_3" || q.shown == nil || q.shown.id != "per_2" {
@@ -353,7 +353,7 @@ func TestRequests_shownAnsweredElsewhere(t *testing.T) {
 func TestRequests_denyWithMessage(t *testing.T) {
 	r := &fakeReplier{}
 	q := newRequests(r, nil)
-	q.frame(askedFrame(t, "per_1", "shell", "rm -rf x", ""), true)
+	q.frame(t.Context(), askedFrame(t, "per_1", "shell", "rm -rf x", ""), true)
 	drafts := q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_1",
 		Decision: event.ReplyDecisionDeny, Message: "not this repo"})
 	if len(drafts) != 0 {
@@ -371,7 +371,7 @@ func TestRequests_questionAnswers(t *testing.T) {
 	t.Run("free text", func(t *testing.T) {
 		r := &fakeReplier{}
 		q := newRequests(r, nil)
-		q.frame(questionForm(t, "frm_1", "q0", "Mode", "Which mode?", "", "A", "B"), true)
+		q.frame(t.Context(), questionForm(t, "frm_1", "q0", "Mode", "Which mode?", "", "A", "B"), true)
 		q.questionReply(t.Context(), event.QuestionReply{RequestID: "frm_1",
 			Answers: []event.Answer{{QuestionID: "q0", Text: "whatever"}}})
 		want := map[string]any{"q0": "whatever"}
@@ -382,7 +382,7 @@ func TestRequests_questionAnswers(t *testing.T) {
 	t.Run("no answer withdraws", func(t *testing.T) {
 		r := &fakeReplier{}
 		q := newRequests(r, nil)
-		q.frame(questionForm(t, "frm_1", "q0", "Mode", "Which mode?", ""), true)
+		q.frame(t.Context(), questionForm(t, "frm_1", "q0", "Mode", "Which mode?", ""), true)
 		q.questionReply(t.Context(), event.QuestionReply{RequestID: "frm_1"})
 		want := replyCall{kind: "withdraw", id: "frm_1"}
 		if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0], want) {
@@ -393,7 +393,7 @@ func TestRequests_questionAnswers(t *testing.T) {
 		r := &fakeReplier{}
 		q := newRequests(r, nil)
 		// Only a string field was measured; an array field is what takes several values.
-		q.frame(questionForm(t, "frm_1", "q1", "Tags", "Which tags?", "array", "a", "b"), true)
+		q.frame(t.Context(), questionForm(t, "frm_1", "q1", "Tags", "Which tags?", "array", "a", "b"), true)
 		q.questionReply(t.Context(), event.QuestionReply{RequestID: "frm_1",
 			Answers: []event.Answer{{QuestionID: "q1", OptionIds: []string{"a", "b"}, Text: "own"}}})
 		want := map[string]any{"q1": []string{"a", "b", "own"}}
@@ -406,7 +406,7 @@ func TestRequests_questionAnswers(t *testing.T) {
 // A tool call the turn does not remember leaves tool and kind to the action and carries no input.
 func TestRequests_unknownToolCall(t *testing.T) {
 	q := newRequests(&fakeReplier{}, fixtureTools(t))
-	drafts := q.frame(askedFrame(t, "per_1", "shell", "ls -la", "call_unknown"), true)
+	drafts := q.frame(t.Context(), askedFrame(t, "per_1", "shell", "ls -la", "call_unknown"), true)
 	if len(drafts) != 1 {
 		t.Fatalf("%d drafts, want one", len(drafts))
 	}
@@ -424,10 +424,10 @@ func TestRequests_unknownToolCall(t *testing.T) {
 func TestRequests_outsideATurn(t *testing.T) {
 	r := &fakeReplier{}
 	q := newRequests(r, nil)
-	if drafts := q.frame(askedFrame(t, "per_1", "shell", "uname", ""), false); len(drafts) != 0 {
+	if drafts := q.frame(t.Context(), askedFrame(t, "per_1", "shell", "uname", ""), false); len(drafts) != 0 {
 		t.Errorf("%d drafts without a turn, want none", len(drafts))
 	}
-	if drafts := q.frame(questionForm(t, "frm_1", "q0", "Mode", "Which mode?", ""), false); len(drafts) != 0 {
+	if drafts := q.frame(t.Context(), questionForm(t, "frm_1", "q0", "Mode", "Which mode?", ""), false); len(drafts) != 0 {
 		t.Errorf("%d drafts without a turn, want none", len(drafts))
 	}
 	want := []replyCall{{kind: "permission", id: "per_1", decision: "reject"},
@@ -436,7 +436,7 @@ func TestRequests_outsideATurn(t *testing.T) {
 		t.Errorf("calls %+v, want %+v", r.calls, want)
 	}
 	// The server's reply frames for them are our own doing and change nothing.
-	if drafts := q.frame(repliedFrame(t, "per_1", "reject"), true); len(drafts) != 0 {
+	if drafts := q.frame(t.Context(), repliedFrame(t, "per_1", "reject"), true); len(drafts) != 0 {
 		t.Errorf("%d drafts for the refusal's reply, want none", len(drafts))
 	}
 }
@@ -448,7 +448,7 @@ func TestRequests_formsOfOtherKinds(t *testing.T) {
 	q := newRequests(r, nil)
 	other := frameOf(t, "form.created", map[string]any{"form": map[string]any{"id": "frm_auth",
 		"sessionID": requestSID, "metadata": map[string]any{"kind": "auth"}}})
-	if drafts := q.frame(other, true); len(drafts) != 0 {
+	if drafts := q.frame(t.Context(), other, true); len(drafts) != 0 {
 		t.Errorf("%d drafts for an auth form, want none", len(drafts))
 	}
 	want := []replyCall{{kind: "withdraw", id: "frm_auth"}}
@@ -457,7 +457,7 @@ func TestRequests_formsOfOtherKinds(t *testing.T) {
 	}
 	elsewhere := frameOf(t, "form.created", map[string]any{"form": map[string]any{"id": "frm_b",
 		"sessionID": "ses_elsewhere", "metadata": map[string]any{"kind": "question"}}})
-	if drafts := q.frame(elsewhere, true); len(drafts) != 0 {
+	if drafts := q.frame(t.Context(), elsewhere, true); len(drafts) != 0 {
 		t.Errorf("%d drafts for another session's form, want none", len(drafts))
 	}
 	if q.shown != nil {
@@ -471,8 +471,8 @@ func TestRequests_replyRetries(t *testing.T) {
 	t.Run("one failure is enough", func(t *testing.T) {
 		r := &fakeReplier{fail: 1}
 		q := newRequests(r, nil)
-		q.frame(askedFrame(t, "per_1", "shell", "uname", ""), true)
-		q.frame(askedFrame(t, "per_2", "shell", "whoami", ""), true)
+		q.frame(t.Context(), askedFrame(t, "per_1", "shell", "uname", ""), true)
+		q.frame(t.Context(), askedFrame(t, "per_2", "shell", "whoami", ""), true)
 		drafts := q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_1",
 			Decision: event.ReplyDecisionAllowOnce})
 		if len(drafts) != 1 || permissionRequested(t, drafts[0]).RequestID != "per_2" {
@@ -485,8 +485,8 @@ func TestRequests_replyRetries(t *testing.T) {
 	t.Run("two failures are reported", func(t *testing.T) {
 		r := &fakeReplier{fail: 2}
 		q := newRequests(r, nil)
-		q.frame(askedFrame(t, "per_1", "shell", "uname", ""), true)
-		q.frame(askedFrame(t, "per_2", "shell", "whoami", ""), true)
+		q.frame(t.Context(), askedFrame(t, "per_1", "shell", "uname", ""), true)
+		q.frame(t.Context(), askedFrame(t, "per_2", "shell", "whoami", ""), true)
 		drafts := q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_1",
 			Decision: event.ReplyDecisionAllowOnce})
 		if len(drafts) != 2 {
@@ -513,8 +513,8 @@ func TestRequests_replyRetries(t *testing.T) {
 func TestRequests_clear(t *testing.T) {
 	r := &fakeReplier{}
 	q := newRequests(r, nil)
-	q.frame(askedFrame(t, "per_1", "shell", "uname", ""), true)
-	q.frame(askedFrame(t, "per_2", "shell", "whoami", ""), true)
+	q.frame(t.Context(), askedFrame(t, "per_1", "shell", "uname", ""), true)
+	q.frame(t.Context(), askedFrame(t, "per_2", "shell", "whoami", ""), true)
 	q.clear()
 	if q.shown != nil || len(q.queue) != 0 || len(q.replied) != 0 {
 		t.Fatalf("state after clear: shown %+v, %d queued, %d replied", q.shown, len(q.queue), len(q.replied))
@@ -526,7 +526,7 @@ func TestRequests_clear(t *testing.T) {
 	if len(r.calls) != 0 {
 		t.Errorf("calls %+v, want none after clear", r.calls)
 	}
-	if drafts := q.frame(repliedFrame(t, "per_1", "reject"), true); len(drafts) != 0 {
+	if drafts := q.frame(t.Context(), repliedFrame(t, "per_1", "reject"), true); len(drafts) != 0 {
 		t.Errorf("%d drafts for a late reply frame, want none", len(drafts))
 	}
 }
