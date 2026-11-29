@@ -351,7 +351,9 @@ outcome is the last execution's, and a stop by the owner ends it interrupted. Th
 `costUsd` and `models`; their text and tool calls are not translated, as they are the child's own answer to the parent.
 A stop interrupts the session and its working children, and the follow-up the server starts for a cancelled child is
 interrupted at once. A child whose execution ended without a report within 15 s is given up, so a server that died with
-the child cannot hold the turn for good.
+the child cannot hold the turn for good. A held turn is checked against the server's message list and active list every
+30 s while the session itself does not execute, so a promise the server missed or never made cannot keep it open.
+Subagents still running when the adapter ended a turn itself are stopped before the next message is posted.
 
 What that does not cover: a synthetic item that arrives when no turn is open is dropped with its execution — a report
 after its turn was given up, or a background result of another kind. Steps a child ran while the stream was down are not

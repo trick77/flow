@@ -34,6 +34,10 @@ var (
 	// ReportGrace is how long a turn held by a subagent waits for the report its child's end promised: the report is
 	// the server's promise, and a child whose server died makes none.
 	ReportGrace = 15 * time.Second
+	// HoldCheck is how often a turn that is held while its own session does not execute is checked against the server's
+	// record and active list. Every hold rests on a frame the server promised; this is the bound for a promise that was
+	// missed or never made, so no state the adapter got wrong can keep the turn open for good.
+	HoldCheck = 30 * time.Second
 )
 
 // PasswordVar is the variable holding the password opencode serve answers with, set in the host's environment by
@@ -160,6 +164,10 @@ type run struct {
 	// dirty: the previous turn ended here while its execution may still run (a catch-up that gave out, an
 	// unconfirmed interrupt): the next post stops it first, so its tail cannot arrive as the new turn's frames.
 	dirty bool
+	// stranded are the sessions of turns this adapter ended itself that may still work or still owe a report: the next
+	// post stops them besides the session, and so does the stop on the host's way out. It outlives the turn it was
+	// collected from, since subs.reset forgets everything the turn knew.
+	stranded map[string]bool
 	// turn is the open turn, nil while none runs. deliverC and graceC are the two waits it may be in; deliverFails
 	// counts the delivery waits whose message list could not be read, since a server that does not answer is not a
 	// prompt that never ran.
@@ -176,6 +184,10 @@ type run struct {
 	reportC     <-chan time.Time
 	reportTimer *time.Timer
 	reportFor   []string
+	// holdC is the bound on a turn that is held while its own session does not execute: the record and the active list
+	// are checked every HoldCheck, and the check re-arms itself while the turn stays held.
+	holdC     <-chan time.Time
+	holdTimer *time.Timer
 
 	// catchingUp: the stream broke with this turn open, and the message list is where its missing frames come from
 	// until they are read. resyncC ends the turn when that takes too long, resyncRetryC reads the list again;
@@ -260,14 +272,10 @@ func (r *run) loop() {
 			}
 			if r.turn.live {
 				r.a.cfg.Log.Warn("opencode interrupt not confirmed", "message", r.turn.message)
-				// Anything of the turn that still works is stopped here: the turn ends now, and the next post only
-				// knows the session, so a child or grandchild the earlier stop did not reach would work on unrecorded.
+				// Anything of the turn that still works is stopped here: the turn ends now, and a child or grandchild
+				// the earlier stop did not reach would work on unrecorded. The ids the turn leaves behind keep the next
+				// post and the host's own stop reaching them too.
 				r.interruptChildren(r.ctx)
-				if r.subs.held() {
-					// A child may still run once the turn ends here: the next post stops what may still run before
-					// it posts its message.
-					r.dirty = true
-				}
 				r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
 				continue
 			}
@@ -287,6 +295,9 @@ func (r *run) loop() {
 		case <-r.reportC:
 			r.stopReport()
 			r.reportDue()
+		case <-r.holdC:
+			r.stopHold()
+			r.checkHold()
 		case <-r.resyncRetryC:
 			r.resyncRetryC = nil
 			// The stream is what a catch-up starts from, so a read tried while it is still down waits for the
@@ -416,13 +427,20 @@ func (r *run) catchUp() {
 			return
 		}
 		if !runs {
-			if r.subs.held() {
-				// A child works on or its report waits: the execution that answers it writes on with this turn, so
-				// nothing says the message ran unseen.
-				r.handToStream(t, turnRecord{}, t.live)
+			// The known children are asked before what the break left of them is trusted: one marked running before
+			// the break may be gone with the server, and a prompt the list no longer holds says nothing about it. A
+			// child that still works holds the turn on, since the execution that answers its report writes on with it;
+			// when neither the session nor any child runs, nothing of the turn does and it ends as one whose execution
+			// ran unseen.
+			if !r.askChildren(t, turnRecord{}) {
+				r.stayCatchingUp()
 				return
 			}
-			r.endUncaught()
+			if len(r.subs.running()) == 0 {
+				r.endUncaught()
+				return
+			}
+			r.handToStream(t, turnRecord{}, t.live, false)
 			return
 		}
 	}
@@ -463,7 +481,7 @@ func (r *run) fromRecord(msgs []Message) {
 		return
 	}
 	if res.runs {
-		r.handToStream(t, res.record, live)
+		r.handToStream(t, res.record, live, true)
 		return
 	}
 	// Nothing of the session executes: either the server restarted over this turn, which never gets its end entry,
@@ -488,7 +506,7 @@ func (r *run) fromRecord(msgs []Message) {
 		if res.runs || r.subs.held() {
 			// A child works on or its report waits for the execution that answers it: the turn outlives this
 			// execution of it, and the stream says how the next one ends.
-			r.handToStream(t, res.record, live)
+			r.handToStream(t, res.record, live, res.runs)
 			return
 		}
 	}
@@ -531,6 +549,14 @@ func (r *run) decideRecord(msgs []Message) catchUpResult {
 		r.children[id] = true
 	}
 	res := catchUpResult{record: rec}
+	if rec.over() && !r.hasSubagents(rec) && !r.subs.held() {
+		// A turn that started no subagent is over from the record alone: every entry is its own execution's, so the
+		// record's last end is the turn's, and nothing the active list would say about the session can change that. It
+		// is decided here, before the list is asked, so a list that fails cannot keep a finished plain turn in its
+		// catch-up until that ends as one whose message may not have run.
+		res.over, res.answered = true, true
+		return res
+	}
 	if !r.askChildren(t, rec) {
 		return res
 	}
@@ -542,7 +568,9 @@ func (r *run) decideRecord(msgs []Message) catchUpResult {
 	if !rec.over() || r.subs.held() {
 		return res
 	}
-	res.over = !runs || !r.hasSubagents(rec)
+	// A turn with subagents is over once none of them holds it and nothing of the session executes: what follows an
+	// execution's end is the next execution of the same turn, and this one is not running.
+	res.over = !runs
 	return res
 }
 
@@ -591,8 +619,9 @@ func (r *run) hasSubagents(rec turnRecord) bool {
 // handToStream leaves a turn the record did not end to the frames. The record was read, so the catch-up's bound stops
 // here; the end the record's last entry shows, if any, is kept as the one the turn ends with once nothing holds it, as
 // an execution's end on the stream does. A child that ended without a report gets the report wait, since what it
-// promised may never come.
-func (r *run) handToStream(t *turn, rec turnRecord, live bool) {
+// promised may never come. executing says whether the session itself runs: when it does not, the turn is held on frames
+// the server promised and the hold check bounds them.
+func (r *run) handToStream(t *turn, rec turnRecord, live, executing bool) {
 	r.catchingUp = false
 	r.stopGiveUp()
 	if rec.over() {
@@ -604,6 +633,12 @@ func (r *run) handToStream(t *turn, rec turnRecord, live bool) {
 		r.interrupt()
 	}
 	r.armReport()
+	if !executing && r.subs.held() {
+		// Nothing of the session executes, so only a frame still ends this turn — a child's report, or the parent the
+		// server starts again for it. Every hold rests on such a promise; the check is what bounds one that is missed
+		// or was never made.
+		r.armHold()
+	}
 	r.pendingRequests(true)
 }
 
@@ -656,7 +691,7 @@ func (r *run) endFromFrame() bool {
 		if res.runs || r.subs.held() {
 			// The turn goes on past this execution, as it does on the stream: its end is held, and the frames that come
 			// with the child's report end the turn.
-			r.handToStream(t, res.record, t.live)
+			r.handToStream(t, res.record, t.live, res.runs)
 			return true
 		}
 		return false
@@ -847,6 +882,11 @@ func (r *run) frame(env Envelope) {
 		}
 		return
 	}
+	if env.Type == "session.execution.started" {
+		// The session itself executes again: the frames of this execution say how the turn goes on, so the promise
+		// the hold check bounds was kept and the check stops with it.
+		r.stopHold()
+	}
 	if r.turn.interrupted && r.turn.live && env.Type == "session.execution.started" {
 		// The owner asked for a stop, not for the parent's comment on the report of a subagent that stop cancelled: a
 		// follow-up the server starts here of its own accord is interrupted at once. Only a live turn has a follow-up
@@ -942,6 +982,9 @@ func (r *run) holdExecution(env Envelope) {
 		return
 	}
 	t.execHeld, t.execOutcome, t.execCode = true, end.outcome, end.code
+	// The session's execution is over and the turn waits for a frame the server promised — a child's report, the
+	// parent started again for it. The check is what bounds that promise if it is missed or was never made.
+	r.armHold()
 	for _, d := range end.drafts {
 		if !r.emit(d) {
 			return
@@ -1114,6 +1157,75 @@ func (r *run) reportDue() {
 	r.endTurnWithTools(t.execOutcome, t.execCode)
 }
 
+// armHold starts the hold check, once: a check already running keeps its own schedule, so a catch-up or a repeated
+// frame cannot put the bound further off with every pass.
+func (r *run) armHold() {
+	if r.holdTimer != nil || r.turn == nil {
+		return
+	}
+	r.holdTimer = time.NewTimer(HoldCheck)
+	r.holdC = r.holdTimer.C
+}
+
+// stopHold ends the hold check: the turn ended, or the session itself executes again.
+func (r *run) stopHold() {
+	if r.holdTimer != nil {
+		r.holdTimer.Stop()
+		r.holdTimer = nil
+	}
+	r.holdC = nil
+}
+
+// checkHold is the hold check that ran out: the turn is held while its own session does not execute, so the record and
+// the active list are read exactly as the catch-up reads them, and the turn ends from the record, or as one whose
+// execution never ran when nothing of it does, else the check re-arms while the turn is still held. Every hold rests on
+// a frame the server promised: a report, the parent started again for it. This is the bound for one that was missed or
+// never made — a server restarted over a working parent and child leaves a record with no end and nothing that runs,
+// and the turn must end as not-run instead of waiting for good.
+func (r *run) checkHold() {
+	t := r.turn
+	if t == nil {
+		return
+	}
+	if !r.connected || r.catchingUp {
+		// A stream that is down or a catch-up still owed answers for the turn; the check waits for the reconnect.
+		r.armHold()
+		return
+	}
+	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.prompt)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
+		r.armHold()
+		return
+	}
+	if !found {
+		r.armHold()
+		return
+	}
+	res := r.decideRecord(msgs)
+	if !res.answered {
+		r.armHold()
+		return
+	}
+	if res.over {
+		r.endFromRecord(res)
+		return
+	}
+	if res.runs {
+		// The session itself executes: the frames of that execution are the turn's from here, so the check stops.
+		// One whose end is held arms it again.
+		r.stopHold()
+		return
+	}
+	if len(r.subs.running()) > 0 {
+		// A child of the turn still works: its report is the promise this check waits for, so it is weighed again at
+		// the next hold.
+		r.armHold()
+		return
+	}
+	r.endUncaught()
+}
+
 func (r *run) armGiveUp() {
 	r.stopGiveUp()
 	r.resyncTimer = time.NewTimer(ResyncTimeout)
@@ -1129,12 +1241,15 @@ func (r *run) stopGiveUp() {
 	r.resyncC, r.resyncRetryC = nil, nil
 }
 
-// endTurn closes the open turn with d and emits it. Its execution may still run, so the next post stops it first.
+// endTurn closes the open turn with d and emits it. Its execution may still run, so the next post stops it first —
+// together with the subagent sessions that may still work or still owe a report, which are kept for that.
 func (r *run) endTurn(d event.EventDraft) {
 	r.stopDelivery()
 	r.stopGrace()
 	r.stopGiveUp()
 	r.stopReport()
+	r.stopHold()
+	r.keepSubagents()
 	r.subs.reset()
 	r.pendingRetryC = nil
 	r.catchingUp = false
@@ -1152,11 +1267,36 @@ func (r *run) endTurnNow() {
 	r.stopGrace()
 	r.stopGiveUp()
 	r.stopReport()
+	r.stopHold()
 	r.subs.reset()
 	r.pendingRetryC = nil
 	r.catchingUp = false
 	r.turn = nil
 	r.requests.clear()
+}
+
+// keepSubagents remembers the sessions of the turn that may still work once it ended here — the children that run and
+// those whose report the turn still awaited: subs.reset forgets them with the turn, and the next post stops what may
+// still run before it posts, as does a stop on the host's way out. Without that a child whose own stop failed would
+// work on with nobody recording it.
+func (r *run) keepSubagents() {
+	if r.stranded == nil {
+		r.stranded = map[string]bool{}
+	}
+	for _, id := range append(r.subs.running(), r.subs.ended()...) {
+		r.stranded[id] = true
+	}
+}
+
+// stopStranded interrupts the sessions an ended turn left behind and forgets them: the server was told, and the next
+// turn has no business with them.
+func (r *run) stopStranded(ctx context.Context) {
+	for _, id := range slices.Sorted(maps.Keys(r.stranded)) {
+		if _, err := r.a.cfg.Client.Interrupt(ctx, id); err != nil && !IsNotFound(err) {
+			r.a.cfg.Log.Warn("opencode subagent interrupt failed", "session", id, "err", err)
+		}
+	}
+	r.stranded = nil
 }
 
 // endTurnWithTools ends the open turn the way an end frame would: the tools it still holds finish as interrupted
@@ -1331,6 +1471,9 @@ func (r *run) send(c event.Command) {
 			r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
 			return
 		}
+		// The subagent sessions an ended turn left behind are stopped here too: they run under sessions of their own,
+		// and a stop that named only the session would leave them working on unrecorded.
+		r.stopStranded(r.ctx)
 		r.dirty = false
 	}
 	if !r.started {
@@ -1555,10 +1698,10 @@ func (r *run) interruptChildren(ctx context.Context) {
 }
 
 // stopTurn tells the server to stop when the host goes away; without it the agent keeps editing the worktree with
-// nobody recording it. A turn open or a flag that an earlier execution may still run both mean something may be
-// running, and the children of an open turn run under a session of their own.
+// nobody recording it. A turn open, a flag that an earlier execution may still run or a session an ended turn left
+// behind all mean something may be running, and the children of an open turn run under a session of their own.
 func (r *run) stopTurn() {
-	if r.turn == nil && !r.dirty {
+	if r.turn == nil && !r.dirty && len(r.stranded) == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), 5*time.Second)
@@ -1567,6 +1710,8 @@ func (r *run) stopTurn() {
 		r.a.cfg.Log.Error("opencode interrupt while stopping", "err", err)
 	}
 	r.interruptChildren(ctx)
+	r.stopStranded(ctx)
+	r.stopHold()
 	r.stopReport()
 	r.subs.reset()
 	r.turn = nil
