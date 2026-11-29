@@ -2,7 +2,6 @@ package host
 
 import (
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -14,29 +13,50 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/layout"
+	"github.com/trick77/flow/internal/opencode"
 )
 
-// The spec picks the adapter: replay on request, the sidecar for claude, not_implemented for opencode.
+// The spec picks the adapter: replay on request, the sidecar for claude, the bridge for opencode.
 func TestNewAdapter_selection(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "s", "events.jsonl")
 	paths := Paths{Node: layout.NodeBin, Claude: layout.ClaudeCLI, Settings: layout.Settings}
 	environ := []string{"PATH=/bin", "ANTHROPIC_API_KEY=key", "CLAUDE_CODE_OAUTH_TOKEN=tok", "BACKEND_MCP_TOKEN=mcp"}
-	state := func() AgentState { return AgentState{Model: "m", Effort: event.EffortXhigh} }
+	stateCalls := 0
+	state := func() AgentState {
+		stateCalls++
+		return AgentState{Model: "m", Effort: event.EffortXhigh}
+	}
 	log := slog.New(slog.DiscardHandler)
-	mk := func(edit func(*Spec)) (Adapter, error) {
+	mkIn := func(env []string, edit func(*Spec)) (Adapter, error) {
 		s := spec()
 		s.Session.Replay = false
 		edit(&s)
-		return newAdapter(s, Pace{}, paths, logPath, "1.2.3", environ, state, log)
+		return newAdapter(s, Pace{}, paths, logPath, "1.2.3", env, state, log)
 	}
+	mk := func(edit func(*Spec)) (Adapter, error) { return mkIn(environ, edit) }
 
 	if a, err := mk(func(s *Spec) { s.Session.Replay = true; s.Session.Provider = event.ProviderOpencode }); err != nil {
 		t.Error(err)
 	} else if _, ok := a.(*Replay); !ok {
 		t.Errorf("replay spec got %T", a)
 	}
-	if _, err := mk(func(s *Spec) { s.Session.Provider = event.ProviderOpencode }); !errors.Is(err, ErrNotImplemented) {
-		t.Errorf("opencode: %v", err)
+	// opencode takes its password from flowd, which writes it into the host unit's environment; building the
+	// adapter must not ask for the state, since the host it would ask does not exist yet.
+	before := stateCalls
+	oa, err := mkIn(append(slices.Clone(environ), opencode.PasswordVar+"=x"),
+		func(s *Spec) { s.Session.Provider = event.ProviderOpencode })
+	if err != nil {
+		t.Fatalf("opencode: %v", err)
+	}
+	if _, ok := oa.(*opencode.Adapter); !ok {
+		t.Errorf("opencode spec got %T", oa)
+	}
+	if n := stateCalls - before; n != 0 {
+		t.Errorf("building the opencode adapter read the state %d times", n)
+	}
+	if _, err := mk(func(s *Spec) { s.Session.Provider = event.ProviderOpencode }); err == nil ||
+		!strings.Contains(err.Error(), opencode.PasswordVar) {
+		t.Errorf("opencode without the password: %v, want an error naming %s", err, opencode.PasswordVar)
 	}
 	if _, err := mk(func(s *Spec) { s.Session.Provider = "other" }); err == nil {
 		t.Error("an unknown provider got an adapter")

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -761,6 +762,11 @@ type opts struct {
 	effort event.Effort
 	// defaultModel leaves the model out of the create: the session runs on the server's own.
 	defaultModel bool
+	// staticModel, when set, is the model the adapter is built with, for a test whose state brings another.
+	staticModel string
+	// state, when set, is what the adapter reads the settings in force from; the static settings stay what the
+	// spec holds.
+	state func() opencode.State
 }
 
 type rig struct {
@@ -792,10 +798,13 @@ func newRig(t *testing.T, o opts) *rig {
 	if o.defaultModel {
 		m = ""
 	}
+	if o.staticModel != "" {
+		m = o.staticModel
+	}
 	a := opencode.New(opencode.Config{
 		Client:  opencode.NewClient(o.serve.URL(), password),
 		Session: sid, Dir: dir, Model: m, Title: "flow probe", Reconnect: o.reconnect, Log: log,
-		Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort,
+		Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort, State: o.state,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "probe", Provider: event.ProviderOpencode,
 		Model: m, Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort}, Dir: dir}
@@ -1155,6 +1164,48 @@ func TestCreateCarriesSettings(t *testing.T) {
 				t.Errorf("model %+v, want %+v", b.Model, want)
 			}
 		})
+	}
+}
+
+// The settings in force come from the host when the run starts, not from what the adapter was built with: the create
+// carries the state's model, effort and mode. The state is read once per run, and New does not read it at all, since
+// the host does not exist yet when the adapter is built.
+func TestStateWinsOverConfig(t *testing.T) {
+	f := newFake(t)
+	var calls atomic.Int32
+	state := func() opencode.State {
+		calls.Add(1)
+		return opencode.State{Model: model, Effort: event.EffortHigh, Mode: event.PermissionModeAcceptEdits,
+			ModeCap: event.PermissionModeAuto}
+	}
+	var built atomic.Int32
+	_ = opencode.New(opencode.Config{Client: opencode.NewClient(f.URL(), password), Session: sid,
+		State: func() opencode.State { built.Add(1); return opencode.State{} }})
+	if n := built.Load(); n != 0 {
+		t.Errorf("New read the state %d times, want none", n)
+	}
+	r := newRig(t, opts{serve: f, staticModel: "anthropic/claude-sonnet-4", mode: event.PermissionModePlan,
+		effort: event.EffortMax, state: state})
+	r.send("m1", "hello")
+	r.waitKind(event.KindTurnEnded, 1)
+	bodies := f.createdBodies()
+	if len(bodies) != 1 {
+		t.Fatalf("%d creates, want one", len(bodies))
+	}
+	b := bodies[0]
+	if b.Agent != "build" {
+		t.Errorf("agent %q, want build", b.Agent)
+	}
+	if b.Permissions == nil || !slices.Equal(*b.Permissions, []opencode.Rule{
+		{Action: "shell", Resource: "*", Effect: "ask"}}) {
+		t.Errorf("rules %+v, want accept_edits'", b.Permissions)
+	}
+	want := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: "high"}
+	if b.Model == nil || *b.Model != want {
+		t.Errorf("model %+v, want %+v", b.Model, want)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("the state was read %d times in one run, want one", n)
 	}
 }
 
