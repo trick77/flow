@@ -76,12 +76,7 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	// Also without Incus: a wrong model fails the start where the setting is made, not first when sessions work.
-	if cfg.Helper.APIKey != "" {
-		if err := helper.Check(cfg.Helper.Model); err != nil {
-			return fmt.Errorf("BACKEND_HELPER_MODEL: %w", err)
-		}
-	}
+	logHelper(slog.Default(), cfg.Helper)
 	// Streams (SSE) end with this context when the server shuts down, instead of holding the drain.
 	base, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -131,6 +126,16 @@ func serve() error {
 	slog.Info("listening", "addr", cfg.Addr)
 	// Serve stops on SIGINT/SIGTERM (kit's run.Context) and drains.
 	return httpx.Serve(context.Background(), srv, shutdownTimeout)
+}
+
+// logHelper says at start whether the helper model is on, and which model on which provider; never the key. Logged
+// without Incus too, where titles are not made: the configuration is read and checked there all the same.
+func logHelper(log *slog.Logger, h config.Helper) {
+	if h.Model == "" {
+		log.Info("helper model off: BACKEND_HELPER_MODEL unset, session titles are the first message's first line")
+		return
+	}
+	log.Info("helper model on", "model", h.Model, "provider", h.Provider, "key_env", config.ProviderKeyEnv(h.Provider))
 }
 
 // sealKey is BACKEND_SEAL_KEY, or in dev mode without one a key made for this run only: every secret stored
@@ -191,7 +196,6 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	}
 	if titles != nil { // a nil *helper.Service would be a Titler that is not nil
 		svc.Titles = titles
-		slog.Info("helper model", "model", titles.Model, "provider", titles.Provider)
 	}
 	svc.Preferences = func(ctx context.Context) (flowdproto.Preferences, error) {
 		p, err := profile.SQL{DB: db}.Get(ctx)

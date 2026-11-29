@@ -298,8 +298,8 @@ func TestTitle_meteredInTheLedger(t *testing.T) {
 }
 
 func TestNew(t *testing.T) {
-	if s, err := New("", "glm-5.3-flash", nil, nil); s != nil || err != nil {
-		t.Errorf("no key: %v, %v", s, err)
+	if s, err := New("fake", "", nil, nil); s != nil || err != nil {
+		t.Errorf("no model: %v, %v", s, err)
 	}
 	if _, err := New("fake", "no-such-model", nil, discard()); err == nil {
 		t.Error("unknown model accepted")
@@ -307,8 +307,11 @@ func TestNew(t *testing.T) {
 	if _, err := New("fake", "claude-opus-5-5", nil, discard()); err == nil {
 		t.Error("a model on Anthropic accepted")
 	}
-	if err := Check("text-embedding-3-small"); err == nil || !strings.Contains(err.Error(), "not a chat model") {
+	if _, err := Check("text-embedding-3-small"); err == nil || !strings.Contains(err.Error(), "not a chat model") {
 		t.Errorf("an embeddings model: %v", err)
+	}
+	if p, err := Check("glm-5.3-flash"); err != nil || p.Provider != "zai" {
+		t.Errorf("glm-5.3-flash: %+v, %v", p, err)
 	}
 	s, err := New("fake", "glm-5.3-flash", nil, discard())
 	if err != nil || s.Provider != "zai" || s.Model != "glm-5.3-flash" {

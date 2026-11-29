@@ -1,13 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -44,6 +47,30 @@ func TestSessionServiceFeedsTheLedger(t *testing.T) {
 	}
 	if st, ok := rec.Store.(metering.SQL); !ok || st.DB != db {
 		t.Errorf("recorder store %T, not the server's database", rec.Store)
+	}
+}
+
+// The start-up line says whether the helper model is on, which model on which provider, and the key's variable;
+// never the key.
+func TestLogHelper(t *testing.T) {
+	const secret = "logged-key-sentinel"
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	logHelper(log, config.Helper{Model: "glm-5.3-flash", Provider: "zai", APIKey: secret})
+	out := buf.String()
+	for _, want := range []string{`msg="helper model on"`, "model=glm-5.3-flash", "provider=zai",
+		"key_env=BACKEND_ZAI_API_KEY"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("on: %q lacks %q", out, want)
+		}
+	}
+	if strings.Contains(out, secret) {
+		t.Errorf("on: the key is logged: %q", out)
+	}
+	buf.Reset()
+	logHelper(log, config.Helper{})
+	if out := buf.String(); !strings.Contains(out, "helper model off") || !strings.Contains(out, "BACKEND_HELPER_MODEL") {
+		t.Errorf("off: %q", out)
 	}
 }
 

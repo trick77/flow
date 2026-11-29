@@ -10,6 +10,7 @@ import (
 
 	"github.com/trick77/ship/kit/env"
 
+	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/sandbox"
 )
 
@@ -65,22 +66,41 @@ type Config struct {
 	// renewal need only it, no client secret (docs/deploy.md, "GitHub App"). Empty: the GitHub connection is
 	// reported unavailable and repositories are reached anonymously.
 	GitHubClientID string
-	// Helper is the helper-model provider (internal/helper): session titles. Zero: no provider, titles stay
-	// derived from the first message.
+	// Helper is the helper model (internal/helper): session titles. Zero: off, titles stay derived from the first
+	// message.
 	Helper Helper
 }
 
-// Helper configures the helper model, through llmwire. Only the key and the model: the host is the model's
+// Helper configures the helper model, through llmwire. Only the model and its provider's key: the host is the
 // provider's as llmwire's profiles ship it (an application carrying its own copy of the URL is what llmwire refuses).
 type Helper struct {
-	// APIKey is the provider's key; empty: no provider configured.
-	APIKey string
-	// Model is an llmwire profile id; its profile names the provider and its host.
+	// Model is an llmwire profile id (BACKEND_HELPER_MODEL); empty: no helper model.
 	Model string
+	// Provider is the model's llmwire provider id (zai, mimo, openai).
+	Provider string
+	// APIKey is the provider's key, from ProviderKeyEnv(Provider); empty only for a provider that takes none.
+	APIKey string
 }
 
-// DefaultHelperModel is the helper model when BACKEND_HELPER_MODEL is unset: Z.ai's, on its general host.
-const DefaultHelperModel = "glm-5.3-flash"
+// retiredHelperKey is the key's old name, refused at start: it did not say whose key it is, and a silent fallback
+// would keep it so.
+const retiredHelperKey = "BACKEND_HELPER_API_KEY"
+
+// ProviderKeyEnv is the variable holding a provider's API key: BACKEND_<PROVIDER>_API_KEY, the llmwire provider id
+// upper-cased, anything but letters and digits made "_" (zai: BACKEND_ZAI_API_KEY). Named by the provider, not by
+// the feature: other features on the same provider share the key.
+func ProviderKeyEnv(provider string) string {
+	name := strings.Map(func(c rune) rune {
+		switch {
+		case c >= 'a' && c <= 'z':
+			return c - 'a' + 'A'
+		case c >= 'A' && c <= 'Z' || c >= '0' && c <= '9':
+			return c
+		}
+		return '_'
+	}, provider)
+	return "BACKEND_" + name + "_API_KEY"
+}
 
 // OIDC configures sign-in through the owner's identity provider (docs/auth.md).
 type OIDC struct {
@@ -175,22 +195,46 @@ func Load(getenv func(string) string) (Config, error) {
 			r.Fail("BACKEND_INCUS_URL needs BACKEND_INCUS_CERT, BACKEND_INCUS_KEY and BACKEND_INCUS_SERVER_CERT")
 		}
 	}
-	cfg.Helper = loadHelper(r, getenv)
+	cfg.Helper = loadHelper(r)
 	if err := r.Err(); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
 }
 
-// loadHelper reads the helper-model settings, optional as a group: a model without a key is a fault, so a
-// half-made configuration fails the start rather than run without the helper unnoticed.
-func loadHelper(r *env.Reader, getenv func(string) string) Helper {
-	h := Helper{APIKey: r.String("BACKEND_HELPER_API_KEY", ""), Model: r.String("BACKEND_HELPER_MODEL", DefaultHelperModel)}
-	if h.APIKey == "" {
-		if strings.TrimSpace(getenv("BACKEND_HELPER_MODEL")) != "" {
-			r.Fail("BACKEND_HELPER_MODEL needs BACKEND_HELPER_API_KEY")
+// loadHelper reads the helper-model settings. The model switches it on; then a model llmwire does not know or the
+// helper refuses (helper.Check), and a missing provider key, are faults, so a half-made configuration fails the start
+// rather than run without the helper unnoticed. A provider key without a model is no fault and reads nothing: it may
+// serve other features. Faults never carry a key's value.
+func loadHelper(r *env.Reader) Helper {
+	model := r.String("BACKEND_HELPER_MODEL", "")
+	retired := r.String(retiredHelperKey, "") != ""
+	if model == "" {
+		if retired {
+			r.Fail("%s is no longer read: set BACKEND_HELPER_MODEL and its provider's key BACKEND_<PROVIDER>_API_KEY "+
+				"(for glm-5.3-flash: %s)", retiredHelperKey, ProviderKeyEnv("zai"))
 		}
 		return Helper{}
+	}
+	p, err := helper.Check(model)
+	if err != nil {
+		r.Fail("BACKEND_HELPER_MODEL: %v", err)
+		if retired {
+			r.Fail("%s is no longer read: the key goes in BACKEND_<PROVIDER>_API_KEY, named after the model's provider",
+				retiredHelperKey)
+		}
+		return Helper{}
+	}
+	h := Helper{Model: model, Provider: p.Provider}
+	keyEnv := ProviderKeyEnv(p.Provider)
+	if retired {
+		r.Fail("%s is no longer read: set %s, the key of %s's provider %s", retiredHelperKey, keyEnv, model, p.Provider)
+	}
+	if p.NoAPIKey {
+		return h
+	}
+	if h.APIKey = r.String(keyEnv, ""); h.APIKey == "" {
+		r.Fail("BACKEND_HELPER_MODEL=%s needs %s, the API key of its provider %s", model, keyEnv, p.Provider)
 	}
 	return h
 }
