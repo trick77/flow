@@ -24,6 +24,8 @@ func TestPaths(t *testing.T) {
 		JobResult("setup-ship"):      "/var/lib/flow/jobs/setup-ship.json",
 		JobEnvFile("setup-ship"):     "/run/flow/session-env/job-setup-ship.env",
 		SetupJobID("ship"):           "setup-ship",
+		ProviderEnv:                  "/run/flow/credentials/providers.env",
+		OpenCodeEnv:                  "/run/flow/credentials/opencode.env",
 	} {
 		if got != want {
 			t.Errorf("got %s, want %s", got, want)
