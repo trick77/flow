@@ -322,6 +322,29 @@ func TestCreate_effort(t *testing.T) {
 	}
 }
 
+// A provider whose catalog entry lists no efforts takes none: an effort sent at create is dropped and the session
+// keeps the default; an update of one on such a session is refused as invalid.
+func TestEffortOnlyForClaude(t *testing.T) {
+	r := newRig(t)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"opencode","model":"m","mode":"ask","effort":"max"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID)
+	if s.Summary.Effort != "default" || se.Effort != "default" {
+		t.Errorf("summary %q, row %q, want the default effort", s.Summary.Effort, se.Effort)
+	}
+	w = patch(t, r, s.Summary.ID, `{"effort":"high"}`)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"field":"effort"`) {
+		t.Errorf("effort on an OpenCode session: %d %s", w.Code, w.Body)
+	}
+	if got := settingsOf(t, r, s.Summary.ID); len(got) != 0 {
+		t.Errorf("session.settings %+v, want none for a refused effort", got)
+	}
+}
+
 // A Stop or a stale reply on a session whose host is down starts it held: the cut-off turn is closed, the queue is
 // left as it is (resume reason sandbox_start, not message) and the host started for it is stopped again.
 func TestCommandIfRunning_startsTheHostHeld(t *testing.T) {

@@ -34,9 +34,10 @@ func (failingKeys) Keys(context.Context) ([]apitypes.ApiKey, error) {
 }
 
 // GET /api/agents: Claude and OpenCode always, in that order. Claude with its hand-kept models (opus as the default),
-// the credential modes the stored keys allow and the efforts it takes; OpenCode with the models of the providers a
-// provider key is stored for only, none and unavailable without one, and no efforts (the adapter runs a fixed level);
-// and the modes from least to most permissive.
+// the credential modes the stored keys allow and the efforts it takes; OpenCode with the table's models always, a
+// default model, and available only when a stored key names one of their providers (an unavailable one still lists
+// them, so the picker can say a key is missing), no efforts (the adapter runs a fixed level), and the modes from
+// least to most permissive.
 func TestListAgents(t *testing.T) {
 	deepseek := apitypes.ModelInfo{ID: "deepseek/deepseek-flash", Label: "DeepSeek Flash", Via: "deepseek"}
 	opencodeKey := func(provider string) storedKey {
@@ -48,19 +49,19 @@ func TestListAgents(t *testing.T) {
 		auths     []apitypes.ClaudeAuth
 		available bool
 		login     bool
-		ocModels  []apitypes.ModelInfo
+		// ocAvailable: a stored key names the provider of a model in the table.
+		ocAvailable bool
 	}{
-		{"nothing stored", keyList{}, nil, false, false, nil},
-		{"no key store", nil, nil, false, false, nil},
-		{"an OpenCode key only", keyList{opencodeKey("deepseek")}, nil, false, false,
-			[]apitypes.ModelInfo{deepseek}},
-		{"a key of a provider the table does not know", keyList{opencodeKey("openrouter")}, nil, false, false, nil},
+		{"nothing stored", keyList{}, nil, false, false, false},
+		{"no key store", nil, nil, false, false, false},
+		{"an OpenCode key only", keyList{opencodeKey("deepseek")}, nil, false, false, true},
+		{"a key of a provider the table does not know", keyList{opencodeKey("openrouter")}, nil, false, false, false},
 		{"token and a deepseek key", keyList{storedKey{kind: apitypes.ApiKeyKindClaudeToken}, opencodeKey("deepseek")},
-			[]apitypes.ClaudeAuth{apitypes.ClaudeAuthSubscriptionToken}, true, false, []apitypes.ModelInfo{deepseek}},
-		{"token", keyList{storedKey{kind: apitypes.ApiKeyKindClaudeToken}}, []apitypes.ClaudeAuth{apitypes.ClaudeAuthSubscriptionToken}, true, false, nil},
+			[]apitypes.ClaudeAuth{apitypes.ClaudeAuthSubscriptionToken}, true, false, true},
+		{"token", keyList{storedKey{kind: apitypes.ApiKeyKindClaudeToken}}, []apitypes.ClaudeAuth{apitypes.ClaudeAuthSubscriptionToken}, true, false, false},
 		{"token and API key", keyList{storedKey{kind: apitypes.ApiKeyKindAnthropic}, storedKey{kind: apitypes.ApiKeyKindClaudeToken}},
-			[]apitypes.ClaudeAuth{apitypes.ClaudeAuthSubscriptionToken, apitypes.ClaudeAuthAPIKey}, true, false, nil},
-		{"only a login on the home volume", keyList{}, []apitypes.ClaudeAuth{apitypes.ClaudeAuthSubscriptionLogin}, true, true, nil},
+			[]apitypes.ClaudeAuth{apitypes.ClaudeAuthSubscriptionToken, apitypes.ClaudeAuthAPIKey}, true, false, false},
+		{"only a login on the home volume", keyList{}, []apitypes.ClaudeAuth{apitypes.ClaudeAuthSubscriptionLogin}, true, true, false},
 	} {
 		w := httptest.NewRecorder()
 		login := tc.login
@@ -98,24 +99,16 @@ func TestListAgents(t *testing.T) {
 			t.Errorf("%s: efforts %v, default %q", tc.name, p.Efforts, p.DefaultEffort)
 		}
 		oc := got.Providers[1]
-		if oc.Provider != apitypes.ProviderOpencode || oc.Available != (len(tc.ocModels) > 0) ||
+		if oc.Provider != apitypes.ProviderOpencode || oc.Available != tc.ocAvailable ||
 			len(oc.ClaudeAuths) != 0 {
 			t.Errorf("%s: opencode %+v", tc.name, oc)
 		}
-		if len(oc.Models) != len(tc.ocModels) {
-			t.Errorf("%s: opencode models %+v, want %+v", tc.name, oc.Models, tc.ocModels)
+		// The models are listed whether or not a key runs them: the picker shows them disabled until one is stored.
+		if want := []apitypes.ModelInfo{deepseek}; !slices.Equal(oc.Models, want) {
+			t.Errorf("%s: opencode models %+v, want %+v", tc.name, oc.Models, want)
 		}
-		for i, m := range oc.Models {
-			if i < len(tc.ocModels) && m != tc.ocModels[i] {
-				t.Errorf("%s: opencode model %d %+v, want %+v", tc.name, i, m, tc.ocModels[i])
-			}
-		}
-		var wantDefault string
-		if len(tc.ocModels) > 0 {
-			wantDefault = tc.ocModels[0].ID
-		}
-		if oc.DefaultModel != wantDefault {
-			t.Errorf("%s: opencode default model %q, want %q", tc.name, oc.DefaultModel, wantDefault)
+		if oc.DefaultModel != deepseek.ID {
+			t.Errorf("%s: opencode default model %q, want %q", tc.name, oc.DefaultModel, deepseek.ID)
 		}
 		if len(oc.Efforts) != 0 || oc.DefaultEffort != "" {
 			t.Errorf("%s: opencode efforts %v, default %q, want none", tc.name, oc.Efforts, oc.DefaultEffort)

@@ -1609,6 +1609,20 @@ func TestOwnerInstructionFailure(t *testing.T) {
 	}
 }
 
+// Removing the entry is best effort: nothing asked for it to be there, so a failed removal leaves the turn going.
+func TestOwnerInstructionRemovalFailure(t *testing.T) {
+	f := newFake(t)
+	f.instructionStatusFor = func(int) int { return http.StatusInternalServerError }
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "hello")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v", te)
+	}
+	if n := f.promptCount(); n != 1 {
+		t.Errorf("%d prompts, want the turn's one", n)
+	}
+}
+
 // A mode change reaches the session: the rules follow the mode, and only entering plan switches the agent.
 func TestSettingsSetMode(t *testing.T) {
 	for _, tc := range []struct {
@@ -1897,8 +1911,8 @@ func TestStartFailures(t *testing.T) {
 	})
 }
 
-// A prompt the server answers as not found (its session is gone) creates the session again, so the next turn
-// works.
+// A prompt the server answers as not found (its session is gone) creates the session again, so the next turn works,
+// with this life's settings set on the new session: agent, rules, model and the owner's instruction entry.
 func TestPromptNotFoundRecreates(t *testing.T) {
 	f := newFake(t)
 	f.promptStatusFor = func(n int) int {
@@ -1907,7 +1921,7 @@ func TestPromptNotFoundRecreates(t *testing.T) {
 		}
 		return 0
 	}
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, ownerPrompt: ownerPromptText})
 	r.send("m1", "one")
 	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeError ||
 		te.ErrorCode != adapterkit.CodeStart {
@@ -1919,6 +1933,10 @@ func TestPromptNotFoundRecreates(t *testing.T) {
 	}
 	if n := f.createCount(); n != 2 {
 		t.Errorf("%d creates, want the first and the one after the 404", n)
+	}
+	got := f.instructionSets()
+	if len(got) != 2 || got[0].key != "flow-owner" || got[0] != got[1] {
+		t.Errorf("instruction sets %+v, want flow-owner once per create", got)
 	}
 }
 

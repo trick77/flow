@@ -1050,7 +1050,10 @@ func (r *run) send(c event.Command) {
 	id, err := r.a.cfg.Client.Prompt(r.ctx, r.sid, posted, m.Text)
 	if err != nil {
 		if IsNotFound(err) {
-			// The server no longer knows the session (it restarted): create it again, so the next turn finds it.
+			// The server no longer knows the session (it restarted): create it again, so the next turn finds it. The
+			// session that comes back holds none of this life's settings, so ensure applies them again — agent, rules,
+			// model and the owner's instruction entry.
+			r.applied = false
 			if e := r.ensure(); e != nil {
 				r.a.cfg.Log.Error("opencode session not created again", "err", e)
 				// A create that half finished leaves the session's agent, rules and model unknown, so the next
@@ -1120,8 +1123,12 @@ func (r *run) adopt() error {
 		}
 	}
 	// A session found again must not keep the owner text of an earlier life: with no preferences here, the entry goes.
+	// Nothing asked for that entry to be there, so a removal that fails leaves the turn going: there was nothing to set.
 	if r.a.cfg.OwnerPrompt == "" {
-		return r.a.cfg.Client.RemoveInstruction(r.ctx, r.sid, ownerInstructionKey)
+		if err := r.a.cfg.Client.RemoveInstruction(r.ctx, r.sid, ownerInstructionKey); err != nil {
+			r.a.cfg.Log.Warn("opencode owner instruction not removed", "err", err)
+		}
+		return nil
 	}
 	return r.a.cfg.Client.SetInstruction(r.ctx, r.sid, ownerInstructionKey, ownerInstruction(r.a.cfg.OwnerPrompt))
 }

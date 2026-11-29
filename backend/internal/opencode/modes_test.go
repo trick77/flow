@@ -99,7 +99,8 @@ func TestRulesFor(t *testing.T) {
 	}
 }
 
-// A DeepSeek model always runs at high, whatever Flow's effort holds; any other provider at its own default.
+// DeepSeek Flash runs at high, whatever Flow's effort holds; every model whose variants are not known here at its
+// provider's default.
 func TestVariantFor(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -107,7 +108,7 @@ func TestVariantFor(t *testing.T) {
 		want  string
 	}{
 		{"deepseek-flash", Model{ID: "deepseek-flash", ProviderID: "deepseek"}, "high"},
-		{"another deepseek model", Model{ID: "deepseek-pro", ProviderID: "deepseek"}, "high"},
+		{"another deepseek model", Model{ID: "deepseek-pro", ProviderID: "deepseek"}, ""},
 		{"another provider", Model{ID: "claude-sonnet-4-5", ProviderID: "anthropic"}, ""},
 		{"a deepseek id under another provider", Model{ID: "deepseek-flash", ProviderID: "other"}, ""},
 		{"no provider", Model{}, ""},
