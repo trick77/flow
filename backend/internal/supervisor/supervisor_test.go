@@ -165,8 +165,10 @@ type rig struct {
 	units *procUnits
 	// over, when set, is the Units flowd uses instead of units (a wrapper around it).
 	over Units
-	srv  *httptest.Server
-	api  flowdproto.API
+	// log, when set, is flowd's logger from its next start (flowd()); discarded otherwise.
+	log *slog.Logger
+	srv *httptest.Server
+	api flowdproto.API
 }
 
 func newRig(t *testing.T) *rig {
@@ -200,8 +202,12 @@ func (r *rig) flowd() {
 	if r.over != nil {
 		units = r.over
 	}
+	log := r.log
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
 	s := New(Options{Version: "test", Sandbox: "sb", Root: r.root, Units: units, Run: ExecRunner{}, Exe: "flowd",
-		HostArgs: []string{"--pace", "0"}, CloneBase: "file://" + r.base, Log: slog.New(slog.DiscardHandler)})
+		HostArgs: []string{"--pace", "0"}, CloneBase: "file://" + r.base, Log: log})
 	s.Reattach(context.Background())
 	r.srv = httptest.NewServer(s.Handler("tok"))
 	r.t.Cleanup(r.srv.Close)
@@ -781,6 +787,91 @@ func TestEnsureSession_keepsTheFirstPreferences(t *testing.T) {
 	}
 	if got := kept("s1"); got == nil || *got != (flowdproto.Preferences{}) {
 		t.Errorf("session from before: %+v, want the defaults", got)
+	}
+}
+
+// A spec that exists but cannot be used is set aside, with a warning naming the session, and the session starts
+// with a new one (the defaults over its log); no spec yet, or a spec from before the preferences were kept, is no
+// such case: no warning, nothing set aside.
+func TestEnsureSession_unreadableSpec(t *testing.T) {
+	r := newRig(t)
+	logs := &lockedBuffer{}
+	r.log = slog.New(slog.NewTextHandler(logs, nil))
+	r.flowd()
+	if err := r.api.PutEnv(context.Background(), flowdproto.Env{Revision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	sv := New(Options{Root: r.root})
+	first := flowdproto.Preferences{Attribution: true, Instructions: "Commit in small steps."}
+	spec := flowdproto.SessionSpec{ID: "s1", Name: "one", Provider: event.ProviderClaude, Model: "m", Mode: "ask",
+		Replay: true, Preferences: first}
+	const warning = "session spec unreadable"
+	asides := func() []string {
+		t.Helper()
+		m, err := filepath.Glob(sv.p(layout.SessionSpecFile("s1")) + ".unreadable-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	restart := func() {
+		t.Helper()
+		if err := r.api.StopSession(ctx, "s1", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := r.api.EnsureSession(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	restart()
+
+	// Not JSON (the agent's directory: anything can be there).
+	const garbage = "{not json"
+	if err := os.WriteFile(sv.p(layout.SessionSpecFile("s1")), []byte(garbage), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec.Preferences = flowdproto.Preferences{Language: "en"}
+	if _, err := r.api.EnsureSession(ctx, spec); err != nil {
+		t.Fatalf("start over an unreadable spec: %v", err)
+	}
+	got := asides()
+	if len(got) != 1 {
+		t.Fatalf("set aside: %v, want one file", got)
+	}
+	if b, err := os.ReadFile(got[0]); err != nil || string(b) != garbage {
+		t.Errorf("the file set aside holds %q, %v; want the old content", b, err)
+	}
+	if sp, err := sv.readSpec("s1"); err != nil || sp.Preferences == nil || *sp.Preferences != (flowdproto.Preferences{}) {
+		t.Errorf("new spec %+v, %v; want the defaults (a log exists)", sp.Preferences, err)
+	}
+	out := logs.String()
+	if strings.Count(out, warning) != 1 || !strings.Contains(out, "session=s1") || strings.Contains(out, garbage) {
+		t.Errorf("log:\n%s\nwant one warning naming s1, without the content", out)
+	}
+
+	// No spec stored, and a spec from before the preferences: no warning, nothing set aside.
+	restart()
+	if err := os.Remove(sv.p(layout.SessionSpecFile("s1"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.api.EnsureSession(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	restart()
+	sp, err := sv.readSpec("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp.Preferences = nil
+	if err := sv.writeSpec(sp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.api.EnsureSession(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(logs.String(), warning); n != 1 || len(asides()) != 1 {
+		t.Errorf("missing or old spec: %d warnings, %d set aside; want the one from before", n, len(asides()))
 	}
 }
 

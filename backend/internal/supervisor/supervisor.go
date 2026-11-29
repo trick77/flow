@@ -577,6 +577,25 @@ func (s *Supervisor) agentCwd(spec host.Spec, logged bool) string {
 	return spec.Dir
 }
 
+// setSpecAside moves a spec that exists but cannot be used (not JSON, not flowd's, unreadable: the file lies in the
+// agent's directory) to a name of its own beside it, so the start that follows writes a new one without destroying
+// what the old one kept. Refusing the start instead would leave the session stuck: Session, AddWorktree and
+// stop-with-remove all refuse it too, and only a start rewrites it. The start then rebuilds what it can, as for a
+// lost spec: the worktrees from Flow's list (an existing one is adopted), the working directory from the log's
+// session.started; the preferences are the defaults (a log exists) or Flow's current ones (none), since the kept
+// ones were only in the file. Renamed, never read or copied as root; the warning names the session and the error,
+// never the content.
+func (s *Supervisor) setSpecAside(id string, readErr error) error {
+	from := s.p(layout.SessionSpecFile(id))
+	to := fmt.Sprintf("%s.unreadable-%s", from, time.Now().UTC().Format("20060102T150405.000000000Z"))
+	if err := os.Rename(from, to); err != nil {
+		return fmt.Errorf("session %s: spec unreadable (%w), and setting it aside failed: %w", id, readErr, err)
+	}
+	s.o.Log.Warn("session spec unreadable: set aside, the session starts with what flowd can rebuild (its kept "+
+		"preferences are lost)", "session", id, "err", readErr, "kept", filepath.Base(to))
+	return nil
+}
+
 // agentPreferences are the preferences a session keeps from now on (host.Spec.Preferences), chosen once as the
 // working directory is: Flow's current ones for a new session, the defaults for one whose log exists without them.
 // A session from before they were kept ran with Claude Code's attribution and no owner text; with the defaults it
@@ -623,8 +642,14 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 		}
 	}
 	spec := host.Spec{Session: sp, Dir: layout.SessionDir(sp.Name)}
-	if old, err := s.readSpec(sp.ID); err == nil {
+	switch old, err := s.readSpec(sp.ID); {
+	case err == nil: // a spec from before the preferences were kept has none: chosen below
 		spec.Worktrees, spec.Cwd, spec.Preferences = old.Worktrees, old.Cwd, old.Preferences
+	case errors.Is(err, flowdproto.ErrNotFound): // none stored yet: a first start
+	default:
+		if err := s.setSpecAside(sp.ID, err); err != nil {
+			return flowdproto.SessionState{}, err
+		}
 	}
 	for _, dir := range []string{s.p(layout.SessionDir(sp.Name)), filepath.Dir(s.p(layout.EventLog(sp.ID))),
 		filepath.Dir(s.p(layout.HostSocket(sp.ID)))} {
