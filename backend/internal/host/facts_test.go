@@ -253,6 +253,9 @@ func TestFacts_twoWorktrees(t *testing.T) {
 // The worktrees share the one deadline, not one position in it: the first may run into it and the later one still
 // gets its snapshot and its facts.
 func TestFacts_worktreesShareTheOneDeadline(t *testing.T) {
+	old := factsTimeout
+	factsTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { factsTimeout = old })
 	ff := newFakeFacts()
 	ff.setTakeHook(func(ctx context.Context, dir string) (turnfacts.Snapshot, error) {
 		if dir == "/w/one" {
@@ -292,6 +295,9 @@ func TestFacts_worktreesShareTheOneDeadline(t *testing.T) {
 // A worktree whose start snapshot ran into the deadline is off for the rest of the host's life: the next turn takes no
 // snapshot for it, so its message reaches the adapter without the wait, and another worktree keeps its facts.
 func TestFacts_deadlineSwitchesTheRepoOff(t *testing.T) {
+	old := factsTimeout
+	factsTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { factsTimeout = old })
 	ff := newFakeFacts()
 	ff.setTakeHook(func(ctx context.Context, dir string) (turnfacts.Snapshot, error) {
 		if dir == "/w/one" {
@@ -307,7 +313,7 @@ func TestFacts_deadlineSwitchesTheRepoOff(t *testing.T) {
 	if c := <-f.got; c.ID != "m1" {
 		t.Fatalf("adapter got %q", c.ID)
 	}
-	if waited := time.Since(start); waited < turnfacts.Timeout {
+	if waited := time.Since(start); waited < factsTimeout {
 		t.Fatalf("the message went out after %v, before Take's timeout", waited)
 	}
 	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
@@ -538,6 +544,132 @@ func TestFacts_shutdownWhileTheEndFactsRun(t *testing.T) {
 	}
 }
 
+// An interrupt while the agent's own turn.ended is held for the end facts goes nowhere: the adapter has no turn left
+// to stop, so the turn is logged with the end the agent reported, without the interrupting command's id.
+func TestFacts_interruptDoesNotCutAFinishedTurn(t *testing.T) {
+	ff := newFakeFacts()
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	ff.setFactHook(func(context.Context, string, string, turnfacts.Snapshot,
+		turnfacts.Base) (*event.FilesChanged, *event.CommitsAdded, error) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		return nil, nil, nil
+	})
+	f := newFake()
+	r := startFacts(t, spec(), f, ff)
+	_, _ = r.h.Command(send(t, "m1", "one"))
+	<-ff.taking
+	<-f.got
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	<-entered
+	if _, err := r.h.Command(cmd(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	gapless(t, evs)
+	var end event.Event
+	for _, e := range evs {
+		if e.Kind == event.KindTurnEnded {
+			end = e
+		}
+	}
+	if end.Cmd != "" {
+		t.Errorf("turn.ended carries the interrupting command %q", end.Cmd)
+	}
+	var ended event.TurnEnded
+	if err := json.Unmarshal(end.Data, &ended); err != nil {
+		t.Fatal(err)
+	}
+	if ended.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("outcome %s, want the adapter's %s", ended.Outcome, event.TurnOutcomeCompleted)
+	}
+drain:
+	for {
+		select {
+		case c := <-f.got:
+			if c.Kind == event.CmdTurnInterrupt {
+				t.Fatalf("the adapter got %s %q for a turn the agent had finished", c.Kind, c.ID)
+			}
+		default:
+			break drain
+		}
+	}
+}
+
+// An interrupting message sent while the end facts of a finished turn are read does not cut that turn off either: the
+// message waits in the queue, and its turn starts once the finished one has ended.
+func TestFacts_interruptingMessageWaitsForTheFinishedTurn(t *testing.T) {
+	ff := newFakeFacts()
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	ff.setFactHook(func(context.Context, string, string, turnfacts.Snapshot,
+		turnfacts.Base) (*event.FilesChanged, *event.CommitsAdded, error) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		return nil, nil, nil
+	})
+	f := newFake()
+	r := startFacts(t, spec(), f, ff)
+	_, _ = r.h.Command(send(t, "m1", "one"))
+	<-ff.taking
+	<-f.got
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	<-entered
+	if _, err := r.h.Command(cmd(t, "m2", event.CmdMessageSend, event.MessageSend{MessageID: "m2", Text: "two",
+		Origin: event.MessageOriginUser, WhenBusy: event.WhenBusyInterrupt})); err != nil {
+		t.Fatal(err)
+	}
+	if !r.h.Queued("m2") {
+		t.Error("m2 did not wait in the queue")
+	}
+	close(release)
+	// The finished turn ends, and m2's turn starts behind it: its snapshot first, then its message. An interrupt of
+	// the finished turn would reach the adapter ahead of both.
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if dir := <-ff.taking; dir != "/home/flow/work/.sessions/demo/toolkit" {
+		t.Fatalf("the next turn's Take on %q", dir)
+	}
+	if c := <-f.got; c.Kind != event.CmdMessageSend || c.ID != "m2" {
+		t.Fatalf("after the turn the adapter got %s %q, want m2's message", c.Kind, c.ID)
+	}
+	var ended event.TurnEnded
+	for _, e := range evs {
+		if e.Kind == event.KindTurnEnded {
+			if e.Cmd != "" {
+				t.Errorf("turn.ended carries the interrupting command %q", e.Cmd)
+			}
+			if err := json.Unmarshal(e.Data, &ended); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if ended.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("outcome %s, want the adapter's %s", ended.Outcome, event.TurnOutcomeCompleted)
+	}
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	evs = r.waitKind(event.KindTurnEnded, 2)
+	gapless(t, evs)
+	// m2's message and turn come after the first turn.ended, before its own turn.ended.
+	i := slices.Index(kinds(evs), event.KindTurnEnded)
+	var order []event.EventKind
+	for _, e := range evs[i+1:] {
+		switch e.Kind {
+		case event.KindTurnEnded, event.KindMessageDequeued, event.KindMessageUser, event.KindTurnStarted:
+			order = append(order, e.Kind)
+		}
+	}
+	if !slices.Equal(order, []event.EventKind{event.KindMessageDequeued, event.KindMessageUser,
+		event.KindTurnStarted, event.KindTurnEnded}) {
+		t.Errorf("after the first turn.ended: %v", order)
+	}
+}
+
 // An interrupt queued while Take blocks reaches the adapter behind the turn's message.
 func TestFacts_interruptWaitsBehindTheMessage(t *testing.T) {
 	ff := newFakeFacts()
@@ -570,6 +702,9 @@ func TestFacts_interruptWaitsBehindTheMessage(t *testing.T) {
 // A Take past the timeout leaves its worktree without a snapshot: the message still goes out, the turn runs, and its
 // end writes no facts.
 func TestFacts_takePastTheTimeout(t *testing.T) {
+	old := factsTimeout
+	factsTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { factsTimeout = old })
 	ff := newFakeFacts()
 	ff.setTakeHook(func(ctx context.Context, _ string) (turnfacts.Snapshot, error) {
 		<-ctx.Done()
@@ -582,7 +717,7 @@ func TestFacts_takePastTheTimeout(t *testing.T) {
 	if c := <-f.got; c.Kind != event.CmdMessageSend {
 		t.Fatalf("adapter got %s", c.Kind)
 	}
-	if waited := time.Since(start); waited < turnfacts.Timeout {
+	if waited := time.Since(start); waited < factsTimeout {
 		t.Fatalf("the message went out after %v, before Take's timeout", waited)
 	}
 	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
