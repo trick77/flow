@@ -28,6 +28,23 @@ function foldRaw(events: TypedEvent[]) {
   return foldEvents({ ...emptyStream, events });
 }
 
+// foldGrown folds the log event by event, a snapshot after each, as a
+// stream delivers it, and checks a fold of copies from scratch gives the
+// same.
+function foldGrown(events: TypedEvent[]) {
+  let s = emptyStream;
+  let grown = foldEvents(s);
+  for (const event of events) {
+    s = reduceStream(s, { type: "event", event });
+    grown = foldEvents(s);
+  }
+  const fresh = foldEvents(stateOf(events.map((e) => structuredClone(e))));
+  expect(grown.items).toEqual(fresh.items);
+  expect(grown.openTool).toEqual(fresh.openTool);
+  expect(grown.lateWork).toBe(fresh.lateWork);
+  return grown;
+}
+
 describe("foldEvents on the demo turn", () => {
   const demo = fixtureEvents("demo.jsonl");
   const folded = foldEvents(stateOf(demo));
@@ -1359,6 +1376,44 @@ describe("a task resumed in a later turn", () => {
     const [first, second] = f.items as FoldItem[];
     expect((first.rows[0] as ToolRow).task?.status).toBe("continued");
     expect(second.rows[0]).toMatchObject({ type: "task", key: "task:k:7" });
+  });
+
+  it("ends the earlier call's row when a later call resumes the task", () => {
+    const call = (id: string, seq: number, turnId: string) =>
+      mk(
+        "tool.started",
+        { toolId: id, name: "Agent", kind: "subagent", description: "dig" },
+        { seq, turn: turnId },
+      );
+    const done = (id: string, seq: number, turnId: string) =>
+      mk("tool.finished", { toolId: id, status: "ok" }, { seq, turn: turnId });
+    const f = foldGrown([
+      turn("t1", 1),
+      call("a", 2, "t1"),
+      pt(
+        { task_id: "k", tool_use_id: "a", run_id: "r1", is_backgrounded: true },
+        3,
+        "t1",
+        "a",
+      ),
+      done("a", 4, "t1"),
+      end("t1", 5),
+      turn("t2", 6),
+      call("b", 7, "t2"),
+      pt({ task_id: "k", tool_use_id: "b", run_id: "r2" }, 8, "t2", "b"),
+      done("b", 9, "t2"),
+      pt(
+        { task_id: "k", tool_use_id: "b", run_id: "r2", status: "completed" },
+        10,
+        "t2",
+        "b",
+      ),
+      end("t2", 11),
+    ]);
+    const [first, second] = f.items as FoldItem[];
+    expect((first.rows[0] as ToolRow).task?.status).toBe("continued");
+    expect((second.rows[0] as ToolRow).task?.status).toBe("completed");
+    expect(f.lateWork).toBe(false);
   });
 });
 
