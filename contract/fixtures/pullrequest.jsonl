@@ -14,3 +14,15 @@
 {"case":"a URL of another host","command":"gh pr create --fill","output":"https://gitlab.com/trick77/toolkit/-/merge_requests/3\n","out":null}
 {"case":"a URL with a path after the number","command":"gh pr create --fill","output":"https://github.com/trick77/flow/pull/88/files\n","out":{"repo":"trick77/flow","number":88}}
 {"case":"a command line of several lines","command":"git push -u origin feature\ngh pr create --fill\n","output":"https://github.com/trick77/flow/pull/89\n","out":{"repo":"trick77/flow","number":89}}
+{"case":"git's own already-exists message before the create","command":"git checkout -b feature || true\ngh pr create --fill","output":"fatal: a branch named 'feature' already exists\n\nhttps://github.com/trick77/flow/pull/77\n","out":{"repo":"trick77/flow","number":77}}
+{"case":"a json url after the create","command":"gh pr create --fill && gh pr view 5 --json url","output":"https://github.com/dev/one/pull/9\n{\"url\":\"https://github.com/dev/one/pull/5\"}\n","out":{"repo":"dev/one","number":9}}
+{"case":"a url only inside prose","command":"gh pr create --fill","output":"View this pull request on GitHub: https://github.com/trick77/flow/pull/12\n","out":null}
+{"case":"a segment that begins with a carriage return","command":"git status;\r gh pr create --fill","output":"https://github.com/trick77/flow/pull/91\n","out":{"repo":"trick77/flow","number":91}}
+{"case":"a number wider than 9 digits","command":"gh pr create --fill","output":"https://github.com/trick77/flow/pull/1234567890123456\n","out":null}
+{"case":"a create after if","command":"if gh pr create --fill; then echo ok; fi","output":"https://github.com/trick77/toolkit/pull/214\n","out":{"repo":"trick77/toolkit","number":214}}
+{"case":"a create after elif","command":"if x; then y; elif gh pr create --fill; then echo ok; fi","output":"https://github.com/trick77/toolkit/pull/215\n","out":{"repo":"trick77/toolkit","number":215}}
+{"case":"a create after while","command":"while gh pr create --fill; do :; done","output":"https://github.com/trick77/toolkit/pull/216\n","out":{"repo":"trick77/toolkit","number":216}}
+{"case":"a create after until","command":"until gh pr create --fill; do :; done","output":"https://github.com/trick77/toolkit/pull/217\n","out":{"repo":"trick77/toolkit","number":217}}
+{"case":"a negated create","command":"! gh pr create --fill","output":"https://github.com/trick77/toolkit/pull/218\n","out":{"repo":"trick77/toolkit","number":218}}
+{"case":"a create in a brace group","command":"{ gh pr create --fill; }","output":"https://github.com/trick77/toolkit/pull/219\n","out":{"repo":"trick77/toolkit","number":219}}
+{"case":"a timed create","command":"time gh pr create --fill","output":"https://github.com/trick77/toolkit/pull/220\n","out":{"repo":"trick77/toolkit","number":220}}

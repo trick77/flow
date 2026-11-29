@@ -188,20 +188,34 @@ function patchCounts(
 // them (echo "gh pr create", gh pr view) does not count.
 const PR_CREATE = "gh pr create";
 
-// PR_EXISTS is what gh says when the branch already has a pull request: the
-// create opened none, and the URL it prints after the message is the
+// PR_EXISTS is gh's own message when the branch already has a pull request:
+// the create opened none, and the URL it prints after the message is the
 // existing one's. A masked exit (| tail, || true, ; git status) still leaves
 // the row successful, so only the output tells that no pull request was
-// opened.
-const PR_EXISTS = "already exists";
+// opened. It is matched as gh words it, on one line: any text merely holding
+// "already exists" would also catch git's fatal message about a branch of
+// that name before the create, which leaves the create's own pull request in
+// place.
+const PR_EXISTS = /^a pull request for branch .* already exists/m;
 
 // PR_URL is the pull request page gh prints. Owner and repo take GitHub's
 // characters, and the number starts with a digit other than 0: gh never pads
-// it, and a padded number would name a different pull request. The g flag
-// lets pullRequestRef read every URL of the output: the last one is the one
-// the command created.
+// it, and a padded number would name a different pull request. It is anchored
+// at the line's start: pullRequestRef trims the line and reads only a URL
+// that stands alone on it.
 const PR_URL =
-  /https:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9][0-9]*)/g;
+  /^https:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9][0-9]*)/;
+
+// PR_MAX_DIGITS bounds a pull request number: GitHub's are far shorter, and
+// a longer run of digits names no pull request a reader could open.
+const PR_MAX_DIGITS = 9;
+
+// trimBlanks trims a space, a tab and a carriage return from both ends of a
+// line. No \s: the Go rule reads the same three, so the two adapters must
+// split the same edges.
+function trimBlanks(s: string): string {
+  return s.replace(/^[ \t\r]+/, "").replace(/[ \t\r]+$/, "");
+}
 
 // SHELL_SEPARATORS split a command line at least as often as the shell does:
 // a single & (a command in the background) separates its commands too, and
@@ -211,23 +225,33 @@ const SHELL_SEPARATORS = /[&|;\n]/;
 // pullRequestRef reads the pull request a shell command created: the command
 // line and the tool's output text in, the repository ("owner/name") and the
 // number out, undefined when the command did not run gh pr create or its
-// output names no pull request. The last URL in the output is the one the
-// command created: gh prints it at its end, and an earlier command of the
+// output names no pull request. The last pull request URL that stands alone on
+// its line is the one the command created: the line, trimmed of spaces, tabs
+// and carriage return, begins with it and holds no whitespace after it. gh
+// prints the created pull request's URL on a line of its own, while gh pr
+// view, --json and prose print a URL inside a line. An earlier command of the
 // same line (gh pr view 12 --json url && gh pr create --fill) may print
-// another. Text after the number (a "/files" page, prose) is ignored, and an
-// output saying the pull request already exists names none. The Go rule
-// (backend/internal/adapterkit/pullrequest.go) is the same.
+// another. An output matching gh's already-exists message names none. The Go
+// rule (backend/internal/adapterkit/pullrequest.go) is the same.
 export function pullRequestRef(
   command: string,
   output: string,
 ): { repo: string; number: number } | undefined {
   if (!runsPRCreate(command)) return undefined;
-  if (output.includes(PR_EXISTS)) return undefined;
-  const m = [...output.matchAll(PR_URL)].at(-1);
-  if (m === undefined) return undefined;
-  const number = Number(m[3]);
-  if (!Number.isSafeInteger(number)) return undefined;
-  return { repo: `${m[1]}/${m[2]}`, number };
+  if (PR_EXISTS.test(output)) return undefined;
+  let ref: { repo: string; number: number; digits: number } | undefined;
+  for (const line of output.split("\n")) {
+    const t = trimBlanks(line);
+    const m = PR_URL.exec(t);
+    if (m === null || /[ \t\r]/.test(t.slice(m[0].length))) continue;
+    ref = {
+      repo: `${m[1]}/${m[2]}`,
+      number: Number(m[3]),
+      digits: m[3].length,
+    };
+  }
+  if (ref === undefined || ref.digits > PR_MAX_DIGITS) return undefined;
+  return { repo: ref.repo, number: ref.number };
 }
 
 // runsPRCreate reports whether some segment of the command line runs
@@ -241,34 +265,46 @@ function runsPRCreate(command: string): boolean {
   return false;
 }
 
-// COMMAND_KEYWORDS begin a command body: the command itself follows them in
-// the same segment.
-const COMMAND_KEYWORDS = new Set(["then", "do", "else"]);
+// COMMAND_KEYWORDS begin a command body or prefix one: the command itself
+// follows them in the same segment.
+const COMMAND_KEYWORDS = new Set([
+  "if",
+  "elif",
+  "while",
+  "until",
+  "then",
+  "do",
+  "else",
+  "!",
+  "{",
+  "time",
+]);
 
 // ASSIGNMENT is a shell variable assignment, NAME=value: NAME is an
 // identifier (a letter or _ first, then letters, digits and _), and the value
 // holds no space, so a quoted value is several words.
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=\S*$/;
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=[^ \t\r]*$/;
 
 // startsPRCreate reports whether the segment's command is gh pr create once
 // what may stand in front of it is dropped: the opening parentheses of a
 // subshell, environment assignments (GH_TOKEN=$T gh pr create: the shell
 // hands the command its environment), and the keywords that begin a command
 // body (if ok; then gh pr create). It is read off the words, not by parsing
-// the shell.
+// the shell. The blanks it trims and splits at are a space, a tab and a
+// carriage return, as in the Go rule.
 function startsPRCreate(seg: string): boolean {
-  let s = seg.replace(/^[\s(]+/, "");
+  let s = seg.replace(/^[ \t\r(]+/, "");
   for (;;) {
-    const m = /^(\S+)(?:\s+|$)/.exec(s);
+    const m = /^([^ \t\r]+)(?:[ \t\r]+|$)/.exec(s);
     if (m === null) break;
     if (!COMMAND_KEYWORDS.has(m[1]) && !ASSIGNMENT.test(m[1])) break;
-    s = s.slice(m[0].length).replace(/^[\s(]+/, "");
+    s = s.slice(m[0].length).replace(/^[ \t\r(]+/, "");
   }
   if (!s.startsWith(PR_CREATE)) return false;
   const rest = s.slice(PR_CREATE.length);
   // The words must be words: gh pr create2 or gh pr creators is another
   // command.
-  return rest === "" || /^\s/.test(rest);
+  return rest === "" || /^[ \t\r]/.test(rest);
 }
 
 // resultFacts reads the facts of a tool row from the tool's structured

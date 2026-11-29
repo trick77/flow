@@ -72,7 +72,8 @@ const (
 	HelperError = "error"
 )
 
-// Pull-request actions: every state change, a reopen included, is its own row.
+// Pull-request actions: every state change, a reopen included, is its own row; an opened only the first time per
+// session, repo and number.
 const (
 	PullRequestOpened   = "opened"
 	PullRequestReopened = "reopened"
@@ -285,16 +286,19 @@ func class(s string) string { return cutBytes(s, maxClass) }
 // apart from the (possibly cut) input; the cut here is a second guard, the column's bound.
 const maxAgentType = 100
 
-// toolFinished closes a subagent call whose start the ledger holds and is still open, and records a pull request the
-// call's result names. The two are independent: a subagent call can open one, and so can any other tool.
+// toolFinished closes a subagent call whose start the ledger holds in the same turn and is still open, and records a
+// pull request the call's result names. The two are independent: a subagent call can open one, and so can any other
+// tool.
 func (r *Recorder) toolFinished(ctx context.Context, se Session, e event.Event, p *event.ToolFinished) error {
-	start, ok, err := r.Store.SubagentStart(ctx, se.ID, p.ToolID, e.Seq)
+	start, ok, err := r.Store.SubagentStart(ctx, se.ID, p.ToolID, e.Turn, e.Seq)
 	if err != nil {
 		return err
 	}
 	if ok {
 		dur := p.DurationMs
 		if dur == 0 {
+			// A durationMs of 0 (or absent) is the difference of the two event times. Those are the host's write
+			// times, not the call's edges, so the fallback is approximate.
 			dur = e.TS.Sub(start.At).Milliseconds()
 		}
 		if err := r.Store.RecordSubagent(ctx, Subagent{ID: store.NewID(), SessionID: se.ID, ProjectID: se.ProjectID,
@@ -468,8 +472,10 @@ func (r *Recorder) RecordHelperCall(ctx context.Context, c HelperCall) error {
 }
 
 // RecordPullRequest records one state change of a pull request (owner: sessions, from pull_requests.updated, or
-// github). Idempotent by ID when given, else by Seq (one row per pull request and event); every change otherwise
-// is its own row, so a reopened pull request keeps its later history. At defaults to now.
+// github). Idempotent by ID when given, else by Seq (one row per pull request and event). An `opened` counts once per
+// session, repo and number, whoever records it first — a tool result or, later, the owner of the pull request list —
+// and a second one is dropped without error, so the count does not grow with every mention. A reopened, merged or
+// closed pull request keeps its later history. At defaults to now.
 func (r *Recorder) RecordPullRequest(ctx context.Context, p PullRequest) error {
 	if !slices.Contains(prActions, p.Action) {
 		return invalid("pull request action " + p.Action)

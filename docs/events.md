@@ -163,19 +163,25 @@ that returns at once and whose task runs on: that call's `tool.finished` then sa
 ended.
 
 Both adapters set `tool.finished.result.pullRequest` (`repo` "owner/name", `number`) when a shell tool ran
-`gh pr create` successfully and its output names the pull request: the last `https://github.com/<owner>/<repo>/pull/<n>`
-URL in it, since gh prints the new one at the end and an earlier command of the same line
-(`gh pr view 5 --json url && gh pr create --fill`) may print another. The rule and its cases are
-`contract/fixtures/pullrequest.jsonl`, read by the Go rule (`internal/adapterkit`) and the sidecar's. The command
-counts when some segment of the command line, split at `&&`, `||`, `;`, `|` and newlines, begins with the words
+`gh pr create` successfully and its output names the pull request: the last pull request URL that stands alone on its
+line, the line trimmed of spaces, tabs and carriage return and holding no whitespace after the URL. gh prints the
+created pull request's URL on a line of its own, while `gh pr view`, `--json` and prose print it inside a line, and an
+earlier command of the same line (`gh pr view 5 --json url && gh pr create --fill`) may print another. The rule and its
+cases are `contract/fixtures/pullrequest.jsonl`, read by the Go rule (`internal/adapterkit`) and the sidecar's. The
+command counts when some segment of the command line, split at `&&`, `||`, `;`, `|` and newlines, begins with the words
 `gh pr create` once what may precede a command is skipped (leading assignments such as `GH_TOKEN=$T`, an opening `(`,
-and `then`, `do`, `else`), so `cd repo && gh pr create --fill` is one and `gh pr view` is not. An output that says a
-pull request already exists names none: gh failed, and a masked exit (`| tail`, `|| true`) would otherwise report it as
-opened. A pull request opened another way (an MCP tool, the web) is not seen: no tool row names it.
+and `then`, `do`, `else`, `if`, `elif`, `while`, `until`, `!`, `{`, `time`), so `cd repo && gh pr create --fill` is one
+and `gh pr view` is not. An output matching gh's own message `a pull request for branch … already exists`, one line,
+names none: gh failed, and a masked exit (`| tail`, `|| true`) would otherwise report it as opened. Any text merely
+holding "already exists" is not gh's message: git's `fatal: a branch named 'feature' already exists` before the create
+leaves the create's pull request in place. A pull request opened another way (an MCP tool, the web) is not seen: no
+tool row names it.
 
 The rule reads the words at the start of a command segment; it does not parse the shell, so a create hidden in a
 variable, an alias or a script is not seen, and text inside quotes or a heredoc that begins a line with the words can
-count. A masked failure is caught only for gh's already-exists message.
+count. The blanks it trims and splits at are a space, a tab and a carriage return, and a pull request number has at most
+9 digits. A masked failure is caught only through gh's own already-exists message: when the pipe also cuts that message
+away (`gh pr create --fill 2>&1 | tail -1`), the row is still reported as opened.
 
 **Provisional:** the PR set's free-text `note` ("Opens once v0.9.0 is tagged") has no source yet; it needs an agent
 tool the spec does not list.
