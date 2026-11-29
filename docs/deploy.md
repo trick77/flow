@@ -194,19 +194,25 @@ message's first line.
 | Setting | Value |
 |---|---|
 | `BACKEND_HELPER_MODEL` | an llmwire profile id, e.g. `glm-5.3-flash` (Z.ai, general pay-as-you-go host); empty: no helper model |
-| `BACKEND_<PROVIDER>_API_KEY` | the model's provider's API key, named by its llmwire provider id: `BACKEND_ZAI_API_KEY` (Z.ai), `BACKEND_MIMO_API_KEY`, `BACKEND_OPENAI_API_KEY` |
+| `LLMWIRE_<PROVIDER>_API_KEY` | llmwire's own variable for the model's provider's API key, read by llmwire: `LLMWIRE_ZAI_API_KEY` (Z.ai), `LLMWIRE_MIMO_API_KEY`, `LLMWIRE_OPENAI_API_KEY` |
 
-No URL: the model's llmwire profile names its provider and host (for `glm-5.3-flash` a general Z.ai key; the
-Coding Plan host refuses other clients). The key is named after the provider, not the helper: a later feature on the
-same provider uses the same key, and a key set without a model is no fault. A model llmwire does not know, one
-that is not a chat model (an embeddings model), or one on Anthropic fails the start, naming `BACKEND_HELPER_MODEL`; a
-model without its provider's key fails it naming that variable. The old `BACKEND_HELPER_API_KEY` is refused, not
-read: the start fails naming the variable to set instead. The start-up log says `helper model on` with model,
-provider and the key's variable (never the key) once the helper is attached to the sessions, `helper model off`
-without a model, or `helper model not used` without Incus. What leaves the server: the first 2000 characters of each
-new session's first message, with
-Flow's fixed instruction to name it, to that provider, once per session (one attempt, 20 s). No repository content,
-no credential, nothing else of the session. Every call is a row in `metering_helper_calls` (tokens; cost at
+Flow's setting is only which model; host and key are llmwire's, the same variables as every other application on
+llmwire. No URL: the model's llmwire profile names its provider and host (for `glm-5.3-flash` a general Z.ai key;
+the Coding Plan host refuses other clients), and llmwire refuses a `LLMWIRE_<PROVIDER>_BASE_URL` for a provider whose
+host it ships. The key is named after the provider, not the helper: a key set without a model is no fault. llmwire's
+other variables apply too: `LLMWIRE_LITELLM_MODELS=glm-5.3-flash` with `LLMWIRE_LITELLM_BASE_URL` and
+`LLMWIRE_LITELLM_API_KEY` sends the helper's calls to that LiteLLM gateway instead of Z.ai.
+
+A model llmwire does not know, one that is not a chat model (an embeddings model), or one on Anthropic fails the
+start, naming `BACKEND_HELPER_MODEL`. So does whatever llmwire refuses for the model, checked at start with or
+without Incus: a missing key names its variable (`BACKEND_HELPER_MODEL: llmwire: model "glm-5.3-flash" needs
+LLMWIRE_ZAI_API_KEY set in the environment (provider zai)`). The old names `BACKEND_HELPER_API_KEY` and, for the
+model's provider, `BACKEND_<PROVIDER>_API_KEY` are refused, not read: the start fails naming the `LLMWIRE_` variable
+to set instead. The start-up log says `helper model on` with model, provider and the key's variable (never the key)
+once the helper is attached to the sessions, `helper model off` without a model, or `helper model not used` without
+Incus; llmwire adds its own `llmwire client` line with the host. What leaves the server: the first 2000 characters
+of each new session's first message, with Flow's fixed instruction to name it, to that provider (or the gateway),
+once per session (one attempt, 20 s). No repository content, no credential, nothing else of the session. Every call is a row in `metering_helper_calls` (tokens; cost at
 llmwire's list rate where it has one), except one still running when the server shuts down: Flow ends it, waits up
 to 5 s, and writes no row for it.
 

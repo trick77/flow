@@ -29,8 +29,11 @@ type Service struct {
 	Client Chatter
 	// Provider and Model name what runs, for the metering rows.
 	Provider, Model string
-	Meter           Meter
-	Log             *slog.Logger
+	// KeyEnv is the variable llmwire read the key from (LLMWIRE_<PROVIDER>_API_KEY); empty for a provider that takes
+	// none. A name, never the key.
+	KeyEnv string
+	Meter  Meter
+	Log    *slog.Logger
 	// Timeout bounds each call, the wait for its answer included (default CallTimeout).
 	Timeout time.Duration
 	Now     func() time.Time
@@ -44,37 +47,32 @@ const CallTimeout = 20 * time.Second
 // into its timeout leaves that one dead.
 const meterTimeout = 5 * time.Second
 
-// New builds the service for model with apiKey, its provider's key, or nil without a model (no helper: every task
-// is derived without one). The host is the model's provider's as llmwire's profiles name it, never configured here;
-// an unknown model is an error, and so is an empty key for a provider that takes one. log takes llmwire's own line
-// per call.
-func New(apiKey, model string, meter Meter, log *slog.Logger) (*Service, error) {
+// New builds the service for model, or nil without a model (no helper: every task is derived without one). Host and
+// key are llmwire's, read by llmwire.FromEnv through lookup: the provider's LLMWIRE_<PROVIDER>_API_KEY, or a LiteLLM
+// gateway's variables when LLMWIRE_LITELLM_MODELS routes the model. A nil lookup is the process environment (the
+// server); tests pass a map. An unknown model is an error (Check's, never echoing the value), and so is every
+// llmwire refusal (a missing key names its variable). log takes llmwire's own lines.
+func New(model string, lookup func(string) (string, bool), meter Meter, log *slog.Logger) (*Service, error) {
 	if model == "" {
 		return nil, nil
 	}
-	p, err := Check(model)
-	if err != nil {
+	if _, err := Check(model); err != nil {
 		return nil, err
-	}
-	// Here, not llmwire's: its error names LLMWIRE_<PROVIDER>_API_KEY, a variable Flow never reads.
-	if apiKey == "" && !p.NoAPIKey {
-		return nil, fmt.Errorf("helper model %q has no API key for its provider %s", model, p.Provider)
 	}
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	// Lookup answers nothing: the key comes from Flow's own setting, and no LLMWIRE_* variable of the process (a
-	// gateway route, a host) changes where the text goes.
-	c, err := llmwire.FromEnv(model, llmwire.Config{APIKey: apiKey, Logger: log,
-		Lookup:        func(string) (string, bool) { return "", false },
+	c, err := llmwire.FromEnv(model, llmwire.Config{Logger: log, Lookup: lookup,
 		HeaderTimeout: CallTimeout, IdleTimeout: CallTimeout, CallTimeout: CallTimeout})
 	if err != nil {
 		return nil, err
 	}
-	if p, err = c.Registry().Lookup(model); err != nil {
+	// The built client's registry, not Default(): a gateway route changes the provider.
+	p, err := c.Registry().Lookup(model)
+	if err != nil {
 		return nil, err
 	}
-	return &Service{Client: c, Provider: p.Provider, Model: model, Meter: meter, Log: log}, nil
+	return &Service{Client: c, Provider: p.Provider, KeyEnv: p.APIKeyEnv(), Model: model, Meter: meter, Log: log}, nil
 }
 
 // Check refuses a model llmwire does not know, one that is not a chat model (llmwire refuses every chat call to an

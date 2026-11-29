@@ -297,18 +297,34 @@ func TestTitle_meteredInTheLedger(t *testing.T) {
 	}
 }
 
+// envMap is a lookup over vars only: no test reads the machine's LLMWIRE_* variables.
+func envMap(vars map[string]string) func(string) (string, bool) {
+	return func(name string) (string, bool) { v, ok := vars[name]; return v, ok }
+}
+
+// zaiKey is the provider key llmwire reads for glm-5.3-flash; a fixture, not a key.
+var zaiKey = map[string]string{"LLMWIRE_ZAI_API_KEY": "fixture-key"}
+
 func TestNew(t *testing.T) {
-	if s, err := New("fake", "", nil, nil); s != nil || err != nil {
+	if s, err := New("", envMap(nil), nil, nil); s != nil || err != nil {
 		t.Errorf("no model: %v, %v", s, err)
 	}
-	if _, err := New("fake", "no-such-model", nil, discard()); err == nil || strings.Contains(err.Error(), "no-such-model") {
+	if _, err := New("no-such-model", envMap(zaiKey), nil, discard()); err == nil ||
+		strings.Contains(err.Error(), "no-such-model") {
 		t.Errorf("unknown model: %v", err)
 	}
-	if _, err := New("", "glm-5.3-flash", nil, discard()); err == nil || !strings.Contains(err.Error(), "provider zai") ||
-		strings.Contains(err.Error(), "LLMWIRE_") {
+	// llmwire's own refusal, naming its variable.
+	var missing *llmwire.MissingEnvError
+	if _, err := New("glm-5.3-flash", envMap(nil), nil, discard()); !errors.As(err, &missing) ||
+		missing.Var != "LLMWIRE_ZAI_API_KEY" || !strings.Contains(err.Error(), "LLMWIRE_ZAI_API_KEY") {
 		t.Errorf("no key: %v", err)
 	}
-	if _, err := New("fake", "claude-opus-5-5", nil, discard()); err == nil {
+	if _, err := New("glm-5.3-flash", envMap(map[string]string{"LLMWIRE_ZAI_API_KEY": " "}), nil, discard()); !errors.As(err,
+		&missing) {
+		t.Errorf("blank key: %v", err)
+	}
+	if _, err := New("claude-opus-5-5", envMap(map[string]string{"LLMWIRE_ANTHROPIC_API_KEY": "fixture-key"}), nil,
+		discard()); err == nil {
 		t.Error("a model on Anthropic accepted")
 	}
 	if _, err := Check("text-embedding-3-small"); err == nil || !strings.Contains(err.Error(), "not a chat model") {
@@ -317,9 +333,31 @@ func TestNew(t *testing.T) {
 	if p, err := Check("glm-5.3-flash"); err != nil || p.Provider != "zai" {
 		t.Errorf("glm-5.3-flash: %+v, %v", p, err)
 	}
-	s, err := New("fake", "glm-5.3-flash", nil, discard())
-	if err != nil || s.Provider != "zai" || s.Model != "glm-5.3-flash" {
+	s, err := New("glm-5.3-flash", envMap(zaiKey), nil, discard())
+	if err != nil || s.Provider != "zai" || s.Model != "glm-5.3-flash" || s.KeyEnv != "LLMWIRE_ZAI_API_KEY" {
 		t.Errorf("service %+v, %v", s, err)
+	}
+}
+
+// The host is llmwire's: a base URL for a provider that ships one is refused by llmwire, naming the variable. A
+// LiteLLM gateway's base URL does reach llmwire: the title goes there, under the gateway's key, not Z.ai's.
+func TestNew_baseURL(t *testing.T) {
+	var stale *llmwire.StaleEnvError
+	if _, err := New("glm-5.3-flash", envMap(map[string]string{"LLMWIRE_ZAI_API_KEY": "fixture-key",
+		"LLMWIRE_ZAI_BASE_URL": "https://zai.example.com/v4"}), nil, discard()); !errors.As(err, &stale) ||
+		stale.Var != "LLMWIRE_ZAI_BASE_URL" {
+		t.Errorf("zai base URL: %v", err)
+	}
+	srv := llmwiretest.NewServer(t)
+	srv.SetReply("Rename the project")
+	s, err := New("glm-5.3-flash", envMap(map[string]string{"LLMWIRE_LITELLM_MODELS": "glm-5.3-flash",
+		"LLMWIRE_LITELLM_BASE_URL": srv.URL, "LLMWIRE_LITELLM_API_KEY": "fixture-gateway-key"}), nil, discard())
+	if err != nil || s.Provider != "litellm" || s.KeyEnv != "LLMWIRE_LITELLM_API_KEY" {
+		t.Fatalf("gateway: %+v, %v", s, err)
+	}
+	s.Meter = &fakeMeter{}
+	if title, ok := s.Title(t.Context(), "s1", "p1", "rename"); !ok || title != "Rename the project" {
+		t.Errorf("gateway title %q, %v", title, ok)
 	}
 }
 

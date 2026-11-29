@@ -18,17 +18,20 @@ const exampleFile = "../../../deploy/flow.env.example"
 // notLoaded are settings the example lists that Load does not read: cmd/flow reads the log level itself.
 var notLoaded = []string{"BACKEND_LOG_LEVEL"}
 
-// retired are names Load reads only to refuse them; the example must not list them.
-var retired = []string{retiredHelperKey}
+// retired are names Load reads only to refuse them; the example must not list them. The provider's old name is
+// helperOn's model's.
+var retired = []string{retiredHelperKey, retiredProviderKey("LLMWIRE_ZAI_API_KEY")}
 
 // notDefaults are commented lines that show how to turn a feature on, not a default: the helper model.
 var notDefaults = []string{"BACKEND_HELPER_MODEL"}
 
-// helperOn turns the helper model on, so Load reads the provider key the example lists too.
-var helperOn = map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash", "BACKEND_ZAI_API_KEY": "key"}
+// helperOn turns the helper model on, so Load has llmwire read the provider key the example lists too.
+var helperOn = map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash", "LLMWIRE_ZAI_API_KEY": "fixture-key"}
 
-// A setting line: NAME=value, commented or not, or a comment "# NAME: value" for one compose.yaml sets.
-var exampleLine = regexp.MustCompile(`^(#\s*)?(BACKEND_[A-Z0-9_]+)(=|: )(.*)$`)
+// A setting line: NAME=value, commented or not, or a comment "# NAME: value" for one compose.yaml sets. Flow's
+// BACKEND_ names, and llmwire's own LLMWIRE_ ones the helper model needs: listed lines must be read either way, but
+// only BACKEND_ ones must all be listed (llmwire reads more of its own, a gateway's, that are not Flow's to list).
+var exampleLine = regexp.MustCompile(`^(#\s*)?((?:BACKEND|LLMWIRE)_[A-Z0-9_]+)(=|: )(.*)$`)
 
 type exampleSetting struct {
 	name, value string
@@ -120,13 +123,13 @@ func TestExample_helperLinesTurnItOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyEnv := ProviderKeyEnv(p.Provider)
+	keyEnv := p.APIKeyEnv()
 	if !slices.ContainsFunc(readExample(t), func(s exampleSetting) bool { return s.name == keyEnv && s.commented }) {
 		t.Errorf("%s: not listed beside BACKEND_HELPER_MODEL", keyEnv)
 	}
-	vars[keyEnv] = "key"
+	vars[keyEnv] = "fixture-key"
 	cfg, err := Load(lookup(oidcVars(vars)))
-	if err != nil || cfg.Helper.Model == "" || cfg.Helper.APIKey != "key" {
+	if err != nil || cfg.Helper.Model == "" || cfg.Helper.KeyEnv != keyEnv {
 		t.Errorf("%+v, %v", cfg.Helper, err)
 	}
 }

@@ -646,8 +646,8 @@ after an archive. A stopped host restarts on the next message with resume and lo
 
 **Session title (helper model).** Without an owner's title it is the first message's first line (`title_source`
 derived), and name, branch and worktree directories are made from it at creation. With a helper model
-(`BACKEND_HELPER_MODEL` and its provider's `BACKEND_<PROVIDER>_API_KEY`, `internal/helper` over llmwire, never
-Anthropic) Flow then asks it once in the background for a
+(`BACKEND_HELPER_MODEL`, the key in llmwire's own `LLMWIRE_<PROVIDER>_API_KEY`, read by llmwire and checked at
+start; `internal/helper` over llmwire, never Anthropic) Flow then asks it once in the background for a
 short title from the message's first 2000 characters (20 s, no retry); the answer passes the owner's title rule and
 replaces the title only while `title_source` is still derived, in the UPDATE's own guard (an owner's rename in the
 meantime wins), published as `session.updated`. Name, branch and directories are not renamed: the host, the
