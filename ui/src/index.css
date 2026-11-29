@@ -401,7 +401,7 @@ svg.i {
   color: var(--color-ink-warm);
 }
 .st-working::before {
-  animation: pulse 1.4s ease-in-out infinite;
+  animation: status-pulse 1.4s ease-in-out infinite;
 }
 .st-done {
   color: var(--color-success);
@@ -412,7 +412,8 @@ svg.i {
 .st-idle {
   color: var(--color-faint);
 }
-@keyframes pulse {
+/* Not "pulse": Tailwind's own @keyframes pulse replaces it in the build. */
+@keyframes status-pulse {
   0%,
   100% {
     opacity: 0.25;

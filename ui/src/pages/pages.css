@@ -162,7 +162,7 @@
 }
 /* Something runs on the sandbox now: the dot breathes. */
 .sbx.busy::before {
-  animation: pulse 1.4s ease-in-out infinite;
+  animation: status-pulse 1.4s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   .sbx.busy::before {

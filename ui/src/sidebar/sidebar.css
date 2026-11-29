@@ -156,7 +156,7 @@
 }
 .sb-dot.dot-busy {
   background: var(--color-sun);
-  animation: pulse 1.4s ease-in-out infinite;
+  animation: status-pulse 1.4s ease-in-out infinite;
 }
 .sb-dot.dot-failed {
   background: var(--color-danger);
