@@ -139,9 +139,11 @@ func logHelperOff(log *slog.Logger) {
 }
 
 // attachHelper builds the helper service for h and hands it the session titles; without a model it does nothing.
-// The "on" line comes once the helper is attached, so it never shows for one that failed to build or is not used.
-func attachHelper(svc *sessions.Service, h config.Helper, meter helper.Meter, log *slog.Logger) error {
-	titles, err := helper.New(h.APIKey, h.Model, meter, log)
+// llmwire reads its variables through lookup: nil is the process environment, tests pass a map. The "on" line comes
+// once the helper is attached, so it never shows for one that failed to build or is not used.
+func attachHelper(svc *sessions.Service, h config.Helper, lookup func(string) (string, bool), meter helper.Meter,
+	log *slog.Logger) error {
+	titles, err := helper.New(h.Model, lookup, meter, log)
 	if err != nil {
 		return fmt.Errorf("BACKEND_HELPER_MODEL: %w", err)
 	}
@@ -149,16 +151,16 @@ func attachHelper(svc *sessions.Service, h config.Helper, meter helper.Meter, lo
 		return nil
 	}
 	svc.Titles = titles
-	logHelperOn(log, h)
+	logHelperOn(log, titles)
 	return nil
 }
 
-// logHelperOn names the attached helper's model, its provider and the key's variable (none for a provider that takes
-// no key: it is not read); never the key.
-func logHelperOn(log *slog.Logger, h config.Helper) {
-	attrs := []any{"model", h.Model, "provider", h.Provider}
-	if !h.NoAPIKey {
-		attrs = append(attrs, "key_env", config.ProviderKeyEnv(h.Provider))
+// logHelperOn names the attached helper's model, its provider and the variable llmwire read the key from (none for a
+// provider that takes no key); never the key.
+func logHelperOn(log *slog.Logger, s *helper.Service) {
+	attrs := []any{"model", s.Model, "provider", s.Provider}
+	if s.KeyEnv != "" {
+		attrs = append(attrs, "key_env", s.KeyEnv)
 	}
 	log.Info("helper model on", attrs...)
 }
@@ -215,7 +217,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.Limits = flowdproto.Limits{MemoryMaxBytes: cfg.Session.MemoryBytes, CPUQuotaPercent: cfg.Session.CPUPercent,
 		TasksMax: cfg.Session.Tasks}
 	svc.Replay = cfg.SessionReplay
-	if err := attachHelper(svc, cfg.Helper, meter, slog.Default()); err != nil {
+	if err := attachHelper(svc, cfg.Helper, os.LookupEnv, meter, slog.Default()); err != nil {
 		return nil, err
 	}
 	svc.Preferences = func(ctx context.Context) (flowdproto.Preferences, error) {

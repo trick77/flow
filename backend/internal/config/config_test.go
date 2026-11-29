@@ -103,13 +103,14 @@ func TestLoad_defaults(t *testing.T) {
 	}
 }
 
-// The model switches the helper on, and its provider names the key: unset is off (a provider key alone too), set
-// needs that key and fails the start naming it.
+// The model switches the helper on; the key is llmwire's variable of the model's provider, judged by llmwire at
+// load: unset is off (a provider key alone too), set needs that key and fails the start with llmwire's error naming
+// it.
 func TestLoad_helper(t *testing.T) {
 	for name, extra := range map[string]map[string]string{
 		"none set":          nil,
 		"blank model":       {"BACKEND_HELPER_MODEL": " "},
-		"provider key only": {"BACKEND_ZAI_API_KEY": "key"},
+		"provider key only": {"LLMWIRE_ZAI_API_KEY": "fixture-key"},
 	} {
 		cfg, err := Load(lookup(oidcVars(extra)))
 		if err != nil || cfg.Helper != (Helper{}) {
@@ -117,26 +118,43 @@ func TestLoad_helper(t *testing.T) {
 		}
 	}
 	cfg, err := Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash",
-		"BACKEND_ZAI_API_KEY": "key"})))
-	if want := (Helper{Model: "glm-5.3-flash", Provider: "zai", APIKey: "key"}); err != nil || cfg.Helper != want {
+		"LLMWIRE_ZAI_API_KEY": "fixture-key"})))
+	if want := (Helper{Model: "glm-5.3-flash", Provider: "zai", KeyEnv: "LLMWIRE_ZAI_API_KEY"}); err != nil ||
+		cfg.Helper != want {
 		t.Errorf("model and key: %+v, %v", cfg.Helper, err)
 	}
 	// Another provider's key is not this one's.
 	for name, extra := range map[string]map[string]string{
 		"model only":           {"BACKEND_HELPER_MODEL": "glm-5.3-flash"},
-		"blank key":            {"BACKEND_HELPER_MODEL": "glm-5.3-flash", "BACKEND_ZAI_API_KEY": " "},
-		"other provider's key": {"BACKEND_HELPER_MODEL": "glm-5.3-flash", "BACKEND_MIMO_API_KEY": "key"},
+		"blank key":            {"BACKEND_HELPER_MODEL": "glm-5.3-flash", "LLMWIRE_ZAI_API_KEY": " "},
+		"other provider's key": {"BACKEND_HELPER_MODEL": "glm-5.3-flash", "LLMWIRE_MIMO_API_KEY": "fixture-key"},
 	} {
 		_, err := Load(lookup(oidcVars(extra)))
-		if want := "BACKEND_HELPER_MODEL=glm-5.3-flash needs BACKEND_ZAI_API_KEY, the API key of its provider zai"; err == nil ||
-			err.Error() != want {
+		if want := `BACKEND_HELPER_MODEL: llmwire: model "glm-5.3-flash" needs LLMWIRE_ZAI_API_KEY set in the ` +
+			"environment (provider zai)"; err == nil || err.Error() != want {
 			t.Errorf("%s: %v, want %q", name, err, want)
 		}
 	}
 	cfg, err = Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_MODEL": "mimo-v2.6-flash",
-		"BACKEND_MIMO_API_KEY": "key", "BACKEND_ZAI_API_KEY": "other"})))
-	if want := (Helper{Model: "mimo-v2.6-flash", Provider: "mimo", APIKey: "key"}); err != nil || cfg.Helper != want {
+		"LLMWIRE_MIMO_API_KEY": "fixture-key", "LLMWIRE_ZAI_API_KEY": "other"})))
+	if want := (Helper{Model: "mimo-v2.6-flash", Provider: "mimo", KeyEnv: "LLMWIRE_MIMO_API_KEY"}); err != nil ||
+		cfg.Helper != want {
 		t.Errorf("mimo: %+v, %v", cfg.Helper, err)
+	}
+	// llmwire's host variables count at load too: a base URL for a provider that ships its host is refused, a
+	// gateway route changes provider and key.
+	_, err = Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash",
+		"LLMWIRE_ZAI_API_KEY": "fixture-key", "LLMWIRE_ZAI_BASE_URL": "https://zai.example.com/v4"})))
+	if err == nil || !strings.HasPrefix(err.Error(), "BACKEND_HELPER_MODEL: ") ||
+		!strings.Contains(err.Error(), "LLMWIRE_ZAI_BASE_URL is set") {
+		t.Errorf("zai base URL: %v", err)
+	}
+	cfg, err = Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash",
+		"LLMWIRE_LITELLM_MODELS": "glm-5.3-flash", "LLMWIRE_LITELLM_BASE_URL": "https://litellm.example.com",
+		"LLMWIRE_LITELLM_API_KEY": "fixture-key"})))
+	if want := (Helper{Model: "glm-5.3-flash", Provider: "litellm", KeyEnv: "LLMWIRE_LITELLM_API_KEY"}); err != nil ||
+		cfg.Helper != want {
+		t.Errorf("gateway: %+v, %v", cfg.Helper, err)
 	}
 	// The helper's own refusals, before any key is asked for (never Anthropic's). An unknown value is never echoed: it
 	// may be a key pasted into the wrong variable.
@@ -145,8 +163,8 @@ func TestLoad_helper(t *testing.T) {
 		"claude-opus-5-5":        "is on Anthropic",
 		"text-embedding-3-small": "not a chat model",
 	} {
-		_, err := Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_MODEL": model, "BACKEND_ANTHROPIC_API_KEY": "k",
-			"BACKEND_OPENAI_API_KEY": "k"})))
+		_, err := Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_MODEL": model,
+			"LLMWIRE_ANTHROPIC_API_KEY": "k", "LLMWIRE_OPENAI_API_KEY": "k"})))
 		if err == nil || !strings.HasPrefix(err.Error(), "BACKEND_HELPER_MODEL: ") || !strings.Contains(err.Error(), want) ||
 			strings.Contains(err.Error(), "_API_KEY") ||
 			(model == "pasted-key-sentinel" && strings.Contains(err.Error(), model)) {
@@ -155,62 +173,75 @@ func TestLoad_helper(t *testing.T) {
 	}
 }
 
-// The old key name is refused, never read as a fallback: the message names the variable to set instead, and never
-// carries the key itself.
+// The old key names are refused, never read as a fallback: the message names llmwire's variable to set instead, and
+// never carries the key itself. BACKEND_<PROVIDER>_API_KEY counts for the configured model's provider only.
 func TestLoad_helperRetiredKey(t *testing.T) {
 	const secret = "retired-key-sentinel"
 	for name, c := range map[string]struct {
+		old   string
 		extra map[string]string
 		want  string
 	}{
-		"no model": {nil, "BACKEND_HELPER_API_KEY is no longer read: set BACKEND_HELPER_MODEL and its provider's key " +
-			"BACKEND_<PROVIDER>_API_KEY (for glm-5.3-flash: BACKEND_ZAI_API_KEY)"},
-		"with model": {map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash", "BACKEND_ZAI_API_KEY": "key"},
-			"BACKEND_HELPER_API_KEY is no longer read: set BACKEND_ZAI_API_KEY, the key of glm-5.3-flash's provider zai"},
-		"mimo model": {map[string]string{"BACKEND_HELPER_MODEL": "mimo-v2.6-pro"},
-			"BACKEND_HELPER_API_KEY is no longer read: set BACKEND_MIMO_API_KEY, the key of mimo-v2.6-pro's provider mimo"},
-		"unknown model": {map[string]string{"BACKEND_HELPER_MODEL": "no-such-model"},
-			"BACKEND_HELPER_API_KEY is no longer read: the key goes in BACKEND_<PROVIDER>_API_KEY"},
+		"no model": {"BACKEND_HELPER_API_KEY", nil, "BACKEND_HELPER_API_KEY is no longer read: set BACKEND_HELPER_MODEL " +
+			"and llmwire's key of its provider, LLMWIRE_<PROVIDER>_API_KEY (for glm-5.3-flash: LLMWIRE_ZAI_API_KEY)"},
+		"with model": {"BACKEND_HELPER_API_KEY", map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash",
+			"LLMWIRE_ZAI_API_KEY": "fixture-key"}, "BACKEND_HELPER_API_KEY is no longer read: set LLMWIRE_ZAI_API_KEY, " +
+			"llmwire's key of glm-5.3-flash's provider zai"},
+		"mimo model": {"BACKEND_HELPER_API_KEY", map[string]string{"BACKEND_HELPER_MODEL": "mimo-v2.6-pro"},
+			"BACKEND_HELPER_API_KEY is no longer read: set LLMWIRE_MIMO_API_KEY, llmwire's key of mimo-v2.6-pro's " +
+				"provider mimo"},
+		"unknown model": {"BACKEND_HELPER_API_KEY", map[string]string{"BACKEND_HELPER_MODEL": "no-such-model"},
+			"BACKEND_HELPER_API_KEY is no longer read: the key goes in LLMWIRE_<PROVIDER>_API_KEY"},
+		"provider key": {"BACKEND_ZAI_API_KEY", map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash",
+			"LLMWIRE_ZAI_API_KEY": "fixture-key"}, "BACKEND_ZAI_API_KEY is no longer read: set LLMWIRE_ZAI_API_KEY, " +
+			"llmwire's key of glm-5.3-flash's provider zai"},
+		"provider key, no new key": {"BACKEND_MIMO_API_KEY", map[string]string{"BACKEND_HELPER_MODEL": "mimo-v2.6-flash"},
+			"BACKEND_MIMO_API_KEY is no longer read: set LLMWIRE_MIMO_API_KEY"},
 	} {
 		vars := oidcVars(c.extra)
-		vars["BACKEND_HELPER_API_KEY"] = secret
+		vars[c.old] = secret
 		_, err := Load(lookup(vars))
 		if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), secret) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
 	}
+	// Another provider's old name, or one without a model, is not the helper's: no fault, not read as a key.
+	for name, extra := range map[string]map[string]string{
+		"no model": {"BACKEND_ZAI_API_KEY": secret},
+		"another provider": {"BACKEND_HELPER_MODEL": "glm-5.3-flash", "LLMWIRE_ZAI_API_KEY": "fixture-key",
+			"BACKEND_MIMO_API_KEY": secret},
+	} {
+		if _, err := Load(lookup(oidcVars(extra))); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }
 
-// No fault carries the provider key's value.
+// No fault carries a key's value.
 func TestLoad_helperKeyNotInFaults(t *testing.T) {
 	const secret = "provider-key-sentinel"
-	_, err := Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash", "BACKEND_ZAI_API_KEY": secret,
-		"BACKEND_HELPER_API_KEY": secret, "BACKEND_SESSION_TTL": "bad"})))
+	_, err := Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash", "LLMWIRE_ZAI_API_KEY": secret,
+		"BACKEND_ZAI_API_KEY": secret, "BACKEND_HELPER_API_KEY": secret, "BACKEND_SESSION_TTL": "bad"})))
 	if err == nil || strings.Contains(err.Error(), secret) {
 		t.Errorf("%v", err)
 	}
 }
 
-// The key's name is the llmwire provider id upper-cased, other characters "_"; Z.ai's is exactly BACKEND_ZAI_API_KEY.
-func TestProviderKeyEnv(t *testing.T) {
-	for provider, want := range map[string]string{
-		"zai":    "BACKEND_ZAI_API_KEY",
-		"mimo":   "BACKEND_MIMO_API_KEY",
-		"openai": "BACKEND_OPENAI_API_KEY",
-		"a.b-c9": "BACKEND_A_B_C9_API_KEY",
-	} {
-		if got := ProviderKeyEnv(provider); got != want {
-			t.Errorf("%s: %s, want %s", provider, got, want)
-		}
+// The retired provider name follows llmwire's: every model the helper takes names a key the example's pattern reads,
+// and its old BACKEND_ name too.
+func TestRetiredProviderKey(t *testing.T) {
+	if got := retiredProviderKey("LLMWIRE_ZAI_API_KEY"); got != "BACKEND_ZAI_API_KEY" {
+		t.Errorf("zai: %s", got)
 	}
-	// Every model the helper takes gives a name the example's pattern reads.
 	for _, model := range llmwire.Default().Models() {
 		p, err := helper.Check(model)
-		if err != nil {
+		if err != nil || p.APIKeyEnv() == "" {
 			continue
 		}
-		if name := ProviderKeyEnv(p.Provider); !exampleLine.MatchString(name + "=") {
-			t.Errorf("%s: %s", model, name)
+		for _, name := range []string{p.APIKeyEnv(), retiredProviderKey(p.APIKeyEnv())} {
+			if !exampleLine.MatchString(name + "=") {
+				t.Errorf("%s: %s", model, name)
+			}
 		}
 	}
 }

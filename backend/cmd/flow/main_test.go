@@ -19,6 +19,7 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/config"
+	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/projects"
@@ -51,20 +52,22 @@ func TestSessionServiceFeedsTheLedger(t *testing.T) {
 	}
 }
 
-// The helper's "on" line comes once it is attached to the sessions, naming the model, its provider and the key's
-// variable; never the key. One that fails to build logs no "on" line, and no model attaches and logs nothing.
+// The helper's "on" line comes once it is attached to the sessions, naming the model, its provider and the variable
+// llmwire read the key from; never the key. One that fails to build logs no "on" line, and no model attaches and
+// logs nothing. llmwire reads a map here, never the machine's environment.
 func TestAttachHelper(t *testing.T) {
 	const secret = "logged-key-sentinel"
 	var buf bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&buf, nil))
 	svc := &sessions.Service{}
-	on := config.Helper{Model: "glm-5.3-flash", Provider: "zai", APIKey: secret}
-	if err := attachHelper(svc, on, nil, log); err != nil || svc.Titles == nil {
+	on := config.Helper{Model: "glm-5.3-flash"}
+	if err := attachHelper(svc, on, envMap(map[string]string{"LLMWIRE_ZAI_API_KEY": secret}), nil, log); err != nil ||
+		svc.Titles == nil {
 		t.Fatalf("on: %v, titles %v", err, svc.Titles)
 	}
 	out := buf.String()
 	for _, want := range []string{`msg="helper model on"`, "model=glm-5.3-flash", "provider=zai",
-		"key_env=BACKEND_ZAI_API_KEY"} {
+		"key_env=LLMWIRE_ZAI_API_KEY"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("on: %q lacks %q", out, want)
 		}
@@ -74,18 +77,19 @@ func TestAttachHelper(t *testing.T) {
 	}
 	for name, h := range map[string]config.Helper{
 		"no model":    {},
-		"missing key": {Model: "glm-5.3-flash", Provider: "zai"},
+		"missing key": {Model: "glm-5.3-flash"},
 	} {
 		buf.Reset()
 		svc := &sessions.Service{}
-		err := attachHelper(svc, h, nil, log)
-		if svc.Titles != nil || (err == nil) != (h.Model == "") || buf.Len() != 0 {
+		err := attachHelper(svc, h, envMap(nil), nil, log)
+		if svc.Titles != nil || (err == nil) != (h.Model == "") || buf.Len() != 0 ||
+			(err != nil && !strings.Contains(err.Error(), "LLMWIRE_ZAI_API_KEY")) {
 			t.Errorf("%s: %v, titles %v, logged %q", name, err, svc.Titles, buf.String())
 		}
 	}
 	// A provider that takes no key has no variable that is read.
 	buf.Reset()
-	logHelperOn(log, config.Helper{Model: "local-model", Provider: "local", NoAPIKey: true})
+	logHelperOn(log, &helper.Service{Model: "local-model", Provider: "local"})
 	if out := buf.String(); !strings.Contains(out, "provider=local") || strings.Contains(out, "key_env") {
 		t.Errorf("no key: %q", out)
 	}
@@ -94,6 +98,11 @@ func TestAttachHelper(t *testing.T) {
 	if out := buf.String(); !strings.Contains(out, "helper model off") || !strings.Contains(out, "BACKEND_HELPER_MODEL") {
 		t.Errorf("off: %q", out)
 	}
+}
+
+// envMap is a lookup over vars only, so no test reads the machine's LLMWIRE_* variables.
+func envMap(vars map[string]string) func(string) (string, bool) {
+	return func(name string) (string, bool) { v, ok := vars[name]; return v, ok }
 }
 
 func testConfig() config.Config {
