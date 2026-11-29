@@ -80,6 +80,8 @@ type Helper struct {
 	Provider string
 	// APIKey is the provider's key, from ProviderKeyEnv(Provider); empty only for a provider that takes none.
 	APIKey string
+	// NoAPIKey: the provider takes no key (llmwire's profile), ProviderKeyEnv(Provider) is not read.
+	NoAPIKey bool
 }
 
 // retiredHelperKey is the key's old name, refused at start: it did not say whose key it is, and a silent fallback
@@ -225,12 +227,12 @@ func loadHelper(r *env.Reader) Helper {
 		}
 		return Helper{}
 	}
-	h := Helper{Model: model, Provider: p.Provider}
+	h := Helper{Model: model, Provider: p.Provider, NoAPIKey: p.NoAPIKey}
 	keyEnv := ProviderKeyEnv(p.Provider)
 	if retired {
 		r.Fail("%s is no longer read: set %s, the key of %s's provider %s", retiredHelperKey, keyEnv, model, p.Provider)
 	}
-	if p.NoAPIKey {
+	if h.NoAPIKey {
 		return h
 	}
 	if h.APIKey = r.String(keyEnv, ""); h.APIKey == "" {

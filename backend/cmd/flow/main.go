@@ -128,14 +128,19 @@ func serve() error {
 	return httpx.Serve(context.Background(), srv, shutdownTimeout)
 }
 
-// logHelper says at start whether the helper model is on, and which model on which provider; never the key. Logged
-// without Incus too, where titles are not made: the configuration is read and checked there all the same.
+// logHelper says at start whether the helper model is on, and which model on which provider and the key's variable
+// (none for a provider that takes no key: it is not read); never the key. Logged without Incus too, where titles are
+// not made: the configuration is read and checked there all the same.
 func logHelper(log *slog.Logger, h config.Helper) {
 	if h.Model == "" {
 		log.Info("helper model off: BACKEND_HELPER_MODEL unset, session titles are the first message's first line")
 		return
 	}
-	log.Info("helper model on", "model", h.Model, "provider", h.Provider, "key_env", config.ProviderKeyEnv(h.Provider))
+	attrs := []any{"model", h.Model, "provider", h.Provider}
+	if !h.NoAPIKey {
+		attrs = append(attrs, "key_env", config.ProviderKeyEnv(h.Provider))
+	}
+	log.Info("helper model on", attrs...)
 }
 
 // sealKey is BACKEND_SEAL_KEY, or in dev mode without one a key made for this run only: every secret stored

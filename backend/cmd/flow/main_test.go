@@ -67,6 +67,12 @@ func TestLogHelper(t *testing.T) {
 	if strings.Contains(out, secret) {
 		t.Errorf("on: the key is logged: %q", out)
 	}
+	// A provider that takes no key has no variable that is read.
+	buf.Reset()
+	logHelper(log, config.Helper{Model: "local-model", Provider: "local", NoAPIKey: true})
+	if out := buf.String(); !strings.Contains(out, "provider=local") || strings.Contains(out, "key_env") {
+		t.Errorf("no key: %q", out)
+	}
 	buf.Reset()
 	logHelper(log, config.Helper{})
 	if out := buf.String(); !strings.Contains(out, "helper model off") || !strings.Contains(out, "BACKEND_HELPER_MODEL") {
