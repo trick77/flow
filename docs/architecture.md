@@ -117,8 +117,10 @@ sandbox (Incus system container, one per project)
   session that can neither run nor be archived. A read that fails (EIO, EMFILE, EACCES) fails the start instead, to
   be retried: it may pass, and setting the spec aside would lose its kept preferences for good.
 - **Attribution.** Off unless the owner turns it on: the session's settings layer sets
-  `attribution: {"commit": "", "pr": ""}` (Claude Code's attribution texts, which it puts into its commit and PR
-  instructions and its own commit path; empty = none). The object form with both keys, not `false`: in the pinned
+  `attribution: {"commit": "", "pr": "", "sessionUrl": false}` (Claude Code's attribution texts, which it puts into
+  its commit and PR instructions and its own commit path, empty = none; `sessionUrl` the claude.ai session link,
+  default on, the `Claude-Session` trailer and PR-body link). The type definitions say `false` is the same as these
+  three keys. The object form with all keys, not `false`: in the pinned
   2.1.332 (read from the bundled binary, same version as `deploy/image/versions.sh`) a text left unset falls back to
   its default `Co-Authored-By: … <noreply@anthropic.com>`; whether `attribution: false` is normalised to empty texts
   before that path was not traced, and the type definitions say older versions reject a boolean, so the object form. The deprecated `includeCoAuthoredBy` is not set (the object
