@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -890,19 +892,61 @@ func TestEnsureSession_unreadableSpec(t *testing.T) {
 		t.Errorf("log:\n%s\nwant a second warning with the class, without the content", out)
 	}
 
+	// Planted where the spec goes, each in place of a valid spec (following it would be accepted): a link (to a file
+	// root would read), a FIFO (a read would block the start), a hard link, a file past the cap. Not followed, not
+	// waited on: set aside as writeSpec would replace them.
+	specFile := sv.p(layout.SessionSpecFile("s1"))
+	valid, err := os.ReadFile(specFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(r.root, "victim.json")
+	if err := os.WriteFile(victim, valid, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, plant := range map[string]func() error{
+		"link":      func() error { return os.Symlink(victim, specFile) },
+		"FIFO":      func() error { return syscall.Mkfifo(specFile, 0o600) },
+		"hard link": func() error { return os.Link(victim, specFile) },
+		"too large": func() error {
+			return os.WriteFile(specFile, append(valid, bytes.Repeat([]byte(" "), 1<<20)...), 0o600)
+		},
+	} {
+		restart()
+		before := len(asides())
+		if err := os.Remove(specFile); err != nil {
+			t.Fatal(err)
+		}
+		if err := plant(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.api.EnsureSession(ctx, spec); err != nil {
+			t.Errorf("%s: start: %v", name, err)
+		}
+		if len(asides()) != before+1 {
+			t.Errorf("%s: not set aside", name)
+		}
+		if fi, err := os.Lstat(specFile); err != nil || !fi.Mode().IsRegular() {
+			t.Errorf("%s: new spec %v, %v", name, fi.Mode(), err)
+		}
+	}
+	if b, err := os.ReadFile(victim); err != nil || !bytes.Equal(b, valid) {
+		t.Errorf("the link's target changed: %v", err)
+	}
+
 	// A read that fails (EACCES here; EIO, EMFILE alike) may pass: the start fails, the spec stays where it is.
 	if os.Geteuid() == 0 {
 		return // root reads a mode 000 file
 	}
 	restart()
-	specFile := sv.p(layout.SessionSpecFile("s1"))
+	warnings, before := strings.Count(logs.String(), warning), len(asides())
 	if err := os.Chmod(specFile, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.api.EnsureSession(ctx, spec); err == nil {
 		t.Error("start over a spec that could not be read succeeded")
 	}
-	if n := strings.Count(logs.String(), warning); n != 2 || len(asides()) != 2 {
+	if n := strings.Count(logs.String(), warning); n != warnings || len(asides()) != before {
 		t.Errorf("failed read: %d warnings, %d set aside; want the spec left in place", n, len(asides()))
 	}
 	if err := os.Chmod(specFile, 0o600); err != nil {

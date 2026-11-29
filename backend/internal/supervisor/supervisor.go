@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/trick77/flow/internal/event"
@@ -524,10 +526,7 @@ func (s *Supervisor) readSpec(id string) (host.Spec, error) {
 	if !layout.ValidName(id) {
 		return sp, invalid("session id %q", id)
 	}
-	b, err := os.ReadFile(s.p(layout.SessionSpecFile(id)))
-	if errors.Is(err, os.ErrNotExist) {
-		return sp, fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, id)
-	}
+	b, err := readSpecFile(id, s.p(layout.SessionSpecFile(id)))
 	if err != nil {
 		return sp, err
 	}
@@ -541,6 +540,45 @@ func (s *Supervisor) readSpec(id string) (host.Spec, error) {
 		return host.Spec{}, badSpec(id, "not this session's spec")
 	}
 	return sp, nil
+}
+
+// maxSpecSize caps a spec read: flowd's own are a few KiB.
+const maxSpecSize = 1 << 20
+
+// readSpecFile reads the spec at p as root, in a directory the agent owns: a link at its name is not followed
+// (O_NOFOLLOW: writeSpec replaces one, never writes through it), a FIFO does not block the start under the unit lock
+// (O_NONBLOCK), and only a regular file with one name and at most maxSpecSize is read. Anything else planted there
+// is badSpec, so EnsureSession sets it aside (a rename, which moves the link or FIFO itself) and writes a new spec,
+// as writeSpec would replace it anyway.
+func readSpecFile(id, p string) ([]byte, error) {
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // layout path
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil, fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, id)
+	case errors.Is(err, syscall.ELOOP):
+		return nil, badSpec(id, "a link")
+	case err != nil:
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, badSpec(id, "not a regular file")
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink != 1 {
+		return nil, badSpec(id, "a hard link")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxSpecSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxSpecSize {
+		return nil, badSpec(id, "too large")
+	}
+	return b, nil
 }
 
 // errBadSpec marks a spec file that was read but is not one flowd wrote, the case EnsureSession sets aside. Any
