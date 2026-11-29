@@ -768,6 +768,24 @@ describe("subagents", () => {
 });
 
 describe("turn results", () => {
+  // entry is one model's cumulative modelUsage entry, in the SDK's fields.
+  const entry = (
+    input: number,
+    output: number,
+    cacheRead: number,
+    cacheWrite: number,
+    cost: number,
+  ) => ({
+    inputTokens: input,
+    outputTokens: output,
+    cacheReadInputTokens: cacheRead,
+    cacheCreationInputTokens: cacheWrite,
+    webSearchRequests: 0,
+    costUSD: cost,
+    contextWindow: 1,
+    maxOutputTokens: 1,
+  });
+
   it("[docs only] cost is the delta of the cumulative total, usage per turn, model by cost", () => {
     const tr = translator();
     const mu = (opus: number, haiku: number) => ({
@@ -842,6 +860,191 @@ describe("turn results", () => {
     expect(
       tr.translate(result({ total_cost_usd: 2.5 }), turn()).drafts[0].data,
     ).toMatchObject({ costUsd: 0.5 });
+  });
+
+  it("[docs only] models per turn: the deltas of the cumulative modelUsage, growth only", () => {
+    const tr = translator();
+    const first = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 0.3,
+          modelUsage: {
+            "claude-opus-5-5": entry(100, 40, 1000, 100, 0.25),
+            "claude-haiku-4-5": entry(10, 5, 50, 5, 0.05),
+          },
+        }),
+        turn(),
+      ).drafts,
+    );
+    // From an empty snapshot, the totals are the turn's.
+    expect(first[0].data).toMatchObject({
+      model: "claude-opus-5-5",
+      models: [
+        {
+          model: "claude-opus-5-5",
+          inputTokens: 100,
+          outputTokens: 40,
+          cacheReadTokens: 1000,
+          cacheWriteTokens: 100,
+          costUsd: 0.25,
+        },
+        {
+          model: "claude-haiku-4-5",
+          inputTokens: 10,
+          outputTokens: 5,
+          cacheReadTokens: 50,
+          cacheWriteTokens: 5,
+          costUsd: 0.05,
+        },
+      ],
+    });
+    // The second turn: haiku did nothing (no entry), sonnet ran for the first
+    // time (its values are from zero, so full).
+    const second = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 0.5,
+          modelUsage: {
+            "claude-opus-5-5": entry(110, 45, 1200, 100, 0.27),
+            "claude-haiku-4-5": entry(10, 5, 50, 5, 0.05),
+            "claude-sonnet-5": entry(20, 5, 0, 0, 0.01),
+          },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data as { models: { model: string }[] };
+    expect(second).toMatchObject({
+      costUsd: 0.2,
+      model: "claude-opus-5-5",
+      models: [
+        {
+          model: "claude-opus-5-5",
+          inputTokens: 10,
+          outputTokens: 5,
+          cacheReadTokens: 200,
+          costUsd: 0.02,
+        },
+        {
+          model: "claude-sonnet-5",
+          inputTokens: 20,
+          outputTokens: 5,
+          costUsd: 0.01,
+        },
+      ],
+    });
+    expect(second.models.map((m) => m.model)).toEqual([
+      "claude-opus-5-5",
+      "claude-sonnet-5",
+    ]);
+    expect(second.models[0]).not.toHaveProperty("cacheWriteTokens");
+    expect(second.models[1]).not.toHaveProperty("cacheReadTokens");
+    expect(second.models[1]).not.toHaveProperty("cacheWriteTokens");
+  });
+
+  it("[docs only] a reset of the model totals counts from zero", () => {
+    const tr = translator();
+    tr.translate(
+      result({
+        total_cost_usd: 0.3,
+        modelUsage: { "claude-opus-5-5": entry(100, 40, 1000, 100, 0.25) },
+      }),
+      turn(),
+    );
+    // /clear resets the SDK's totals: the current values are the turn's.
+    const d = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 0.05,
+          modelUsage: { "claude-opus-5-5": entry(20, 8, 200, 0, 0.05) },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data;
+    expect(d).toMatchObject({
+      costUsd: 0.05,
+      models: [
+        {
+          model: "claude-opus-5-5",
+          inputTokens: 20,
+          outputTokens: 8,
+          cacheReadTokens: 200,
+          costUsd: 0.05,
+        },
+      ],
+    });
+    // The reset leaves no growth for the turn's model to rest on.
+    expect(d).not.toHaveProperty("model");
+  });
+
+  it("[docs only] a resume without the earlier modelUsage reports no models for its first turn", () => {
+    const tr = translator({ prior: 0.3 });
+    const first = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 0.5,
+          modelUsage: {
+            "claude-opus-5-5": entry(50, 20, 500, 0, 0.18),
+            "claude-haiku-4-5": entry(5, 2, 0, 0, 0.02),
+          },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data;
+    expect(first).not.toHaveProperty("models");
+    // The cost is known, the split across the session's models is not.
+    expect(first).toMatchObject({ costUsd: 0.2, model: "claude-opus-5-5" });
+    const second = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 0.6,
+          modelUsage: {
+            "claude-opus-5-5": entry(60, 25, 500, 0, 0.22),
+            "claude-haiku-4-5": entry(5, 2, 0, 0, 0.02),
+          },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data;
+    expect(second).toMatchObject({
+      costUsd: 0.1,
+      model: "claude-opus-5-5",
+      models: [
+        {
+          model: "claude-opus-5-5",
+          inputTokens: 10,
+          outputTokens: 5,
+          costUsd: 0.04,
+        },
+      ],
+    });
+  });
+
+  it("[docs only] a zeroed or crashed result reports no models", () => {
+    const tr = translator();
+    const crashes = [
+      { total_cost_usd: 0, modelUsage: {} },
+      {
+        startup_failure_reason: "crash",
+        total_cost_usd: 0.3,
+        modelUsage: { "claude-opus-5-5": entry(100, 40, 0, 0, 0.3) },
+      },
+    ];
+    for (const over of crashes) {
+      const d = valid(
+        tr.translate(
+          result({
+            subtype: "error_during_execution",
+            is_error: true,
+            errors: [],
+            ...over,
+          }),
+          turn(),
+        ).drafts,
+      )[0].data;
+      expect(d).not.toHaveProperty("models");
+      expect(d).not.toHaveProperty("model");
+      expect(d).not.toHaveProperty("costUsd");
+    }
   });
 
   it("[docs only] error subtypes become error codes", () => {

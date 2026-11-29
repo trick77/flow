@@ -6,7 +6,7 @@
 // derived from one, never a counter of this process.
 
 import type {
-  ModelUsage,
+  ModelUsage as SDKModelUsage,
   SDKAssistantMessage,
   SDKMessage,
   SDKPartialAssistantMessage,
@@ -19,6 +19,7 @@ import type {
   EventDraft,
   EventKind,
   EventPayloads,
+  ModelUsage,
   Notice,
   PermissionMode,
   ToolFinished,
@@ -182,7 +183,7 @@ export class Translator {
   private readonly openTools = new Map<string, OpenTool>();
   private readonly todos: TodoList;
   private costTotal: number | undefined;
-  private modelTotals: Record<string, ModelUsage> | undefined;
+  private modelTotals: Record<string, SDKModelUsage> | undefined;
   // echoes: Claude Code stamps frames with the uuid of the user message
   // they answer (user_message_uuid); once seen, a result without the stamp
   // belongs to a turn it started itself.
@@ -653,8 +654,22 @@ export class Translator {
     }
     // A zeroed result (crash, startup failure) says nothing about the spend:
     // the totals stay, and the turn reports no cost.
-    const cost = zeroed(m) ? undefined : this.costDelta(m.total_cost_usd);
-    const model = zeroed(m) ? undefined : this.turnModel(m.modelUsage);
+    const zero = zeroed(m);
+    const cost = zero ? undefined : this.costDelta(m.total_cost_usd);
+    // The cumulative modelUsage before this result: the turn's model and its
+    // per-model entries both read it, and only then is it replaced.
+    const prev = this.modelTotals;
+    const snapshot =
+      zero || m.modelUsage === null || typeof m.modelUsage !== "object"
+        ? undefined
+        : m.modelUsage;
+    let model: string | undefined;
+    let models: ModelUsage[] = [];
+    if (snapshot !== undefined) {
+      model = turnModel(prev, snapshot);
+      models = modelUsageDelta(prev, snapshot);
+      this.modelTotals = snapshot;
+    }
     const t: TurnEnded = { outcome: "completed", durationMs: m.duration_ms };
     if (m.subtype === "success") {
       if (m.is_error) {
@@ -674,6 +689,7 @@ export class Translator {
     const usage = mapUsage(m.usage);
     if (usage !== undefined) t.usage = usage;
     if (cost !== undefined) t.costUsd = cost;
+    if (models.length > 0) t.models = models;
     if (model !== undefined) {
       t.provider = "claude";
       t.model = model;
@@ -696,31 +712,81 @@ export class Translator {
     if (total < prev - COST_TOLERANCE) return round(total);
     return round(Math.max(0, total - prev));
   }
+}
 
-  // turnModel is the model that carried most of this result's cost, from the
-  // cumulative modelUsage; without an earlier snapshot the totals stand for
-  // the turn.
-  private turnModel(
-    usage: Record<string, ModelUsage> | undefined,
-  ): string | undefined {
-    if (usage === null || typeof usage !== "object") return undefined;
-    const prev = this.modelTotals ?? {};
-    this.modelTotals = usage;
-    let best: string | undefined;
-    let bestCost = -1;
-    let bestOut = -1;
-    for (const [name, u] of Object.entries(usage)) {
-      const p = prev[name];
-      const cost = (u.costUSD ?? 0) - (p?.costUSD ?? 0);
-      const out = (u.outputTokens ?? 0) - (p?.outputTokens ?? 0);
-      if (cost > bestCost || (cost === bestCost && out > bestOut)) {
-        best = name;
-        bestCost = cost;
-        bestOut = out;
-      }
+// turnModel is the model that carried most of this result's cost, from the
+// cumulative modelUsage; without an earlier snapshot the totals stand for
+// the turn.
+function turnModel(
+  prev: Record<string, SDKModelUsage> | undefined,
+  usage: Record<string, SDKModelUsage>,
+): string | undefined {
+  let best: string | undefined;
+  let bestCost = -1;
+  let bestOut = -1;
+  for (const [name, u] of Object.entries(usage)) {
+    const p = prev?.[name];
+    const cost = (u.costUSD ?? 0) - (p?.costUSD ?? 0);
+    const out = (u.outputTokens ?? 0) - (p?.outputTokens ?? 0);
+    if (cost > bestCost || (cost === bestCost && out > bestOut)) {
+      best = name;
+      bestCost = cost;
+      bestOut = out;
     }
-    return bestCost > 0 || bestOut > 0 ? best : undefined;
   }
+  return bestCost > 0 || bestOut > 0 ? best : undefined;
+}
+
+// modelUsageDelta is what each model did in this result: the difference
+// between the cumulative modelUsage and the snapshot before it, by the same
+// cases as costDelta. A field below its snapshot is a reset (/clear): that
+// model counts from zero and its current values are the turn's. A model with
+// no growth in any field did nothing in the turn and gets no entry. Without
+// an earlier snapshot there is nothing to difference, as with the cost: the
+// totals stand for the whole session. The entries need not add up to usage:
+// the SDK reports that per turn on its own.
+function modelUsageDelta(
+  prev: Record<string, SDKModelUsage> | undefined,
+  usage: Record<string, SDKModelUsage>,
+): ModelUsage[] {
+  if (prev === undefined) return [];
+  const out: ModelUsage[] = [];
+  for (const [model, u] of Object.entries(usage)) {
+    const p = prev[model];
+    const reset =
+      p !== undefined &&
+      (u.inputTokens < p.inputTokens ||
+        u.outputTokens < p.outputTokens ||
+        u.cacheReadInputTokens < p.cacheReadInputTokens ||
+        u.cacheCreationInputTokens < p.cacheCreationInputTokens ||
+        (u.costUSD ?? 0) < (p.costUSD ?? 0) - COST_TOLERANCE);
+    // The turn's value of one field: the current value when the model counts
+    // from zero or the snapshot had no entry for it, else the difference.
+    const turn = (now: number, before: number | undefined): number =>
+      reset || before === undefined ? now : Math.max(0, now - before);
+    const inputTokens = turn(u.inputTokens, p?.inputTokens);
+    const outputTokens = turn(u.outputTokens, p?.outputTokens);
+    const readTokens = turn(u.cacheReadInputTokens, p?.cacheReadInputTokens);
+    const writeTokens = turn(
+      u.cacheCreationInputTokens,
+      p?.cacheCreationInputTokens,
+    );
+    const costUsd = round(turn(u.costUSD ?? 0, p?.costUSD));
+    if (
+      inputTokens === 0 &&
+      outputTokens === 0 &&
+      readTokens === 0 &&
+      writeTokens === 0 &&
+      costUsd === 0
+    )
+      continue;
+    const e: ModelUsage = { model, inputTokens, outputTokens };
+    if (readTokens > 0) e.cacheReadTokens = readTokens;
+    if (writeTokens > 0) e.cacheWriteTokens = writeTokens;
+    if (costUsd > 0) e.costUsd = costUsd;
+    out.push(e);
+  }
+  return out;
 }
 
 // zeroed: an error result that carries no totals (the SDK types: "crash /
