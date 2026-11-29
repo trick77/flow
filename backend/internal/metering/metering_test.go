@@ -852,13 +852,16 @@ func TestObserve_countersAndCredentialModes(t *testing.T) {
 		t.Errorf("api-key turn: %s cost %v api equivalent %v", mode, cost, apiEq)
 	}
 	// The fixture's turn carries two models: one row each, with no API equivalent on an API-key session.
-	var models int
-	if err := r.db.QueryRowContext(t.Context(), `SELECT count(*) FROM metering_turn_models WHERE seq = 29`).
-		Scan(&models); err != nil {
+	var models, equivalents int
+	if err := r.db.QueryRowContext(t.Context(), `SELECT count(*), count(api_equivalent_usd)
+		FROM metering_turn_models WHERE seq = 29`).Scan(&models, &equivalents); err != nil {
 		t.Fatal(err)
 	}
 	if models != 2 {
 		t.Errorf("the fixture turn's models: %d rows, want 2", models)
+	}
+	if equivalents != 0 {
+		t.Errorf("%d of the fixture turn's model rows carry an API equivalent, want none", equivalents)
 	}
 	var failedCost sql.NullFloat64
 	if err := r.db.QueryRowContext(t.Context(), `SELECT cost_usd FROM metering_turns WHERE seq = 91`).Scan(&failedCost); err != nil {
