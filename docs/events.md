@@ -19,7 +19,9 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   → expected drafts), `limits.jsonl` (the cut and path rules both adapters share: shortened strings, capped raw
   values, display paths). The Go suite validates every fixture against the schema and round-trips it through the
   generated types; the sidecar and UI suites read the same files. The mapping fixtures are synthetic, written from the documentation: the adapters'
-  contract tests replace them with recorded real streams (`opencode/text-turn.sse` is one recorded OpenCode turn).
+  contract tests replace them with recorded real streams (`opencode/text-turn.sse` is one recorded OpenCode turn;
+  `opencode/tool-turn.sse` a tool turn and a reasoning turn that is interrupted; `opencode/denied-turn.sse` one with a
+  failed read, a rule-allowed command and a rejected permission).
 
 ## Envelope, ids, ordering
 
@@ -225,13 +227,15 @@ to the session's `sessionID`; envelope `{id, type, location, data}`.
 |---|---|
 | `session.text.delta` (`assistantMessageID`, `ordinal`, `delta`) | `assistant.text_delta` |
 | `session.text.ended` (`text`) | `assistant.text` |
-| `session.reasoning.ended` | `assistant.thinking` |
-| `session.tool.called` (`id`, `name`, `input`) | `tool.started` |
+| `session.reasoning.ended` (`text`) | `assistant.thinking` (block id `<assistantMessageID>:r<ordinal>`) |
+| `session.tool.input.started` (`id`, `name`) | the call's name for `tool.started` (the frames after do not repeat it) |
+| `session.tool.called` (`id`, `input`) | `tool.started` |
 | `session.tool.progress` | `tool.progress` |
-| `session.tool.success` / `session.tool.failed` | `tool.finished` ok / error |
+| `session.tool.success` (`content`, `metadata`) | `tool.finished` ok, or error with `result.exitCode` when `metadata.exit` is non-zero |
+| `session.tool.failed` (`error.type`) | `tool.finished` denied when `error.type` is `permission.rejected`, else error |
 | `permission.asked` (`id`, `action`, `resources`, `source.id`) | `permission.requested`; reply `POST /api/session/{id}/permission/{requestID}/reply {decision: once\|always\|reject}` |
 | `form.created` with `metadata.kind = question` | `question.asked`; reply `POST /api/session/{id}/form/{formID}/reply {answer}` |
-| `todowrite` tool calls | `todo.updated` (no todo event in V2) |
+| `todowrite` tool calls | `todo.updated` — opencode serve 2.4.1 has no such tool and no todo event, so this adapter does not produce it |
 | `session.execution.started` | (host already wrote `turn.started`) |
 | `session.inbox.delivered` (`inboxID` = the prompt id) | starts the turn: only from here are its frames translated |
 | `session.execution.succeeded` / `.interrupted` / `.failed` | `turn.ended` completed / interrupted / error |
@@ -239,6 +243,21 @@ to the session's `sessionID`; envelope `{id, type, location, data}`.
 | `session.retry.scheduled`, `session.compaction.ended` | `notice` |
 | any other event type | `provider.passthrough` (`name` = `type`, `raw` = the whole envelope) |
 | reconnect | `GET /api/session/{id}/message` paged by cursor; drafts for parts after the last logged ones |
+
+A tool call arrives in pieces: `session.tool.input.started` names it, `session.tool.input.ended` carries the input as
+written, `session.tool.called` the parsed input, `session.tool.progress` optional metadata, and
+`session.tool.success` or `session.tool.failed` its end. A `success` whose `metadata.exit` is non-zero is
+`tool.finished` with status `error` and `result.exitCode`; a `failed` with `error.type` `permission.rejected` is
+`denied`, any other failure `error`. A tool still open when the turn ends is `tool.finished` with status
+`interrupted`, before the `turn.ended`, in the order the tools started: the frame that would have finished it never
+came. Thinking block ids are `<assistantMessageID>:r<ordinal>`: text and reasoning number their ordinals separately,
+so the `r` keeps the two blocks of one message apart.
+
+These frames carry nothing for the log and produce no draft: `session.created`, `session.renamed`,
+`session.inbox.enqueued`, `session.inbox.delivered`, `session.execution.started`, `session.instructions.updated`,
+`session.step.started`, `session.step.first-token`, `session.step.streamed`, `session.text.started`,
+`session.reasoning.started`, `session.reasoning.delta`, `session.tool.input.started`, `session.tool.input.ended`,
+`session.usage.updated`, `session.permissions`, `session.agent.selected`, `session.model.selected`.
 
 The event stream (`GET /api/event`) has no replay, so the adapter opens it and waits for its `server.connected`
 frame before it posts the prompt; no frame of the turn can be lost that way. `tokens.input` excludes the cache
