@@ -11,16 +11,21 @@ import (
 )
 
 // turn is what one turn of this session has summed up so far: its usage and cost over the model steps, how many
-// steps reported, and the model the last step ran. prompt is the id its message was posted under and message is
-// Flow's message id; live turns false until the server delivers that prompt, and interrupted records that the owner
-// asked a stop. tools are the tool calls it started and has not seen finish, cwd is the session's working directory.
-// emitted and finished are what the log already holds of the turn: a frame or a resync that brings the same block or
-// the same call's end again adds nothing.
+// steps reported, and the model the last step ran; models holds the same sums per model. prompt is the id its
+// message was posted under and message is Flow's message id; live turns false until the server delivers that prompt,
+// and interrupted records that the owner asked a stop. tools are the tool calls it started and has not seen finish,
+// cwd is the session's working directory. emitted and finished are what the log already holds of the turn: a frame or
+// a resync that brings the same block or the same call's end again adds nothing.
 type turn struct {
 	usage event.Usage
 	cost  float64
 	steps int
 	model string
+	// models is the turn's sums per model, one entry per model in the order the models first appeared.
+	models []modelTotal
+	// stepModels is the model each step reported at its start, by the step's assistant message id: the step's end
+	// frame names no model, so only its start knows which model ran it.
+	stepModels map[string]string
 
 	prompt      string
 	message     string
@@ -49,6 +54,14 @@ type openTool struct {
 	input     json.RawMessage
 	startedMs int64
 	started   bool
+}
+
+// modelTotal is one model's share of a turn's sums: the tokens and cost of the steps that ran on it. A model no step
+// named is the entry with an empty model, which turn.ended leaves out of its list.
+type modelTotal struct {
+	model string
+	usage event.Usage
+	cost  float64
 }
 
 // translate maps one frame of the turn's session to drafts. ended is true once the frame ends the turn. A frame
@@ -101,7 +114,8 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 			BlockID: id, Text: text})}, false
 	case "session.step.started":
 		var d struct {
-			Model Model `json:"model"`
+			AssistantMessageID string `json:"assistantMessageID"`
+			Model              Model  `json:"model"`
 		}
 		if json.Unmarshal(e.Data, &d) != nil {
 			return nil, false
@@ -110,6 +124,13 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 			// The turn's model is the last step's, as docs/events.md says: a turn that used several providers or
 			// models is attributed to the one that ended it.
 			t.model = d.Model.ProviderID + "/" + d.Model.ID
+			if d.AssistantMessageID != "" {
+				// The step's end names no model: its start is what tells the sums per model which one ran it.
+				if t.stepModels == nil {
+					t.stepModels = map[string]string{}
+				}
+				t.stepModels[d.AssistantMessageID] = t.model
+			}
 		}
 		return nil, false
 	case "session.step.ended":
@@ -123,17 +144,10 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		}
 		if t.counted[d.AssistantMessageID] {
 			// The list already summed this step: a frame the new stream buffered while the list was read would
-			// count its step twice.
+			// count its step twice, in the sums and in its model's entry alike.
 			return nil, false
 		}
-		// tokens.input excludes the cache reads (the recorded cost only adds up that way); output and reasoning are
-		// both tokens the model produced.
-		t.usage.InputTokens += d.Tokens.Input
-		t.usage.OutputTokens += d.Tokens.Output + d.Tokens.Reasoning
-		t.usage.CacheReadTokens += d.Tokens.Cache.Read
-		t.usage.CacheWriteTokens += d.Tokens.Cache.Write
-		t.cost += d.Cost
-		t.steps++
+		t.addStep(t.stepModel(d.AssistantMessageID), d.Tokens, d.Cost)
 		return nil, false
 	case "session.step.failed":
 		var d struct {
@@ -415,8 +429,75 @@ func since(now, start int64) int64 {
 	return now - start
 }
 
+// stepUsage is a step's tokens as Flow's sums read them: input excludes the cache reads (the recorded cost only adds
+// up that way); output and reasoning are both tokens the model produced.
+func stepUsage(tokens Tokens) event.Usage {
+	return event.Usage{
+		InputTokens:      tokens.Input,
+		OutputTokens:     tokens.Output + tokens.Reasoning,
+		CacheReadTokens:  tokens.Cache.Read,
+		CacheWriteTokens: tokens.Cache.Write,
+	}
+}
+
+// stepModel is the model the step with this assistant message id started on: its own, or the turn's current model
+// when its start was not seen. Empty when the turn has no model at all.
+func (t *turn) stepModel(messageID string) string {
+	if m, ok := t.stepModels[messageID]; ok {
+		return m
+	}
+	return t.model
+}
+
+// addStep adds one step's tokens and cost to the turn's sums and to the entry of the model that ran it, opening that
+// entry at the end of the list the first time the model appears.
+func (t *turn) addStep(model string, tokens Tokens, cost float64) {
+	u := stepUsage(tokens)
+	t.usage.InputTokens += u.InputTokens
+	t.usage.OutputTokens += u.OutputTokens
+	t.usage.CacheReadTokens += u.CacheReadTokens
+	t.usage.CacheWriteTokens += u.CacheWriteTokens
+	t.cost += cost
+	t.steps++
+	for i := range t.models {
+		if t.models[i].model == model {
+			t.models[i].usage.InputTokens += u.InputTokens
+			t.models[i].usage.OutputTokens += u.OutputTokens
+			t.models[i].usage.CacheReadTokens += u.CacheReadTokens
+			t.models[i].usage.CacheWriteTokens += u.CacheWriteTokens
+			t.models[i].cost += cost
+			return
+		}
+	}
+	t.models = append(t.models, modelTotal{model: model, usage: u, cost: cost})
+}
+
+// modelUsage is the turn's sums per model as turn.ended lists them: one entry per model, in the order the models first
+// appeared, the entries adding up to the turn's own usage and cost. A step no start attributed to a model sits in the
+// empty model's entry, which names no model and is left out.
+func (t *turn) modelUsage() []event.ModelUsage {
+	models := make([]event.ModelUsage, 0, len(t.models))
+	for i := range t.models {
+		m := &t.models[i]
+		if m.model == "" {
+			continue
+		}
+		cost := m.cost
+		models = append(models, event.ModelUsage{
+			Model:            m.model,
+			InputTokens:      m.usage.InputTokens,
+			OutputTokens:     m.usage.OutputTokens,
+			CacheReadTokens:  m.usage.CacheReadTokens,
+			CacheWriteTokens: m.usage.CacheWriteTokens,
+			CostUSD:          &cost,
+		})
+	}
+	return models
+}
+
 // endedDraft is the turn.ended the sums so far support: usage and cost only once a step reported them (absent is
-// not the same as zero), and no duration: the host fills that in. An interrupted turn carries no error code.
+// not the same as zero), the same sums per model, and no duration: the host fills that in. An interrupted turn
+// carries no error code.
 func (t *turn) endedDraft(outcome event.TurnOutcome, code string) event.EventDraft {
 	te := event.TurnEnded{Outcome: outcome, Provider: event.ProviderOpencode, Model: t.model}
 	if outcome != event.TurnOutcomeInterrupted {
@@ -425,6 +506,7 @@ func (t *turn) endedDraft(outcome event.TurnOutcome, code string) event.EventDra
 	if t.steps > 0 {
 		usage, cost := t.usage, t.cost
 		te.Usage, te.CostUSD = &usage, &cost
+		te.Models = t.modelUsage()
 	}
 	return adapterkit.Draft(event.KindTurnEnded, te)
 }
