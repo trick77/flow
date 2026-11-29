@@ -972,8 +972,221 @@ describe("turn results", () => {
         },
       ],
     });
-    // The reset leaves no growth for the turn's model to rest on.
-    expect(d).not.toHaveProperty("model");
+    // The reset makes the entry with the largest cost the turn's model.
+    expect(d).toMatchObject({ model: "claude-opus-5-5" });
+  });
+
+  it("a reset counts every model from zero, not only the one that dropped", () => {
+    const tr = translator();
+    tr.translate(
+      result({
+        total_cost_usd: 5.01,
+        modelUsage: {
+          "claude-opus-5-5": entry(1000, 40, 0, 0, 5),
+          "claude-haiku-4-5": entry(100, 10, 0, 0, 0.01),
+        },
+      }),
+      turn(),
+    );
+    // /clear: opus dropped below its snapshot, haiku happens to lie above
+    // its old one. The restarted totals speak for every model.
+    const d = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 0.12,
+          modelUsage: {
+            "claude-opus-5-5": entry(50, 0, 0, 0, 0.1),
+            "claude-haiku-4-5": entry(150, 20, 0, 0, 0.02),
+          },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data;
+    expect(d).toMatchObject({
+      models: [
+        { model: "claude-opus-5-5", inputTokens: 50, costUsd: 0.1 },
+        {
+          model: "claude-haiku-4-5",
+          inputTokens: 150,
+          outputTokens: 20,
+          costUsd: 0.02,
+        },
+      ],
+    });
+  });
+
+  it("a model counts from zero although its own values only grew", () => {
+    const tr = translator();
+    tr.translate(
+      result({
+        total_cost_usd: 5.01,
+        modelUsage: {
+          "claude-opus-5-5": entry(1000, 40, 0, 0, 5),
+          "claude-haiku-4-5": entry(100, 10, 0, 0, 0.01),
+        },
+      }),
+      turn(),
+    );
+    // The total cost keeps rising; opus alone dropped, which restarted the
+    // totals all the same.
+    const d = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 5.02,
+          modelUsage: {
+            "claude-opus-5-5": entry(10, 4, 0, 0, 0.005),
+            "claude-haiku-4-5": entry(350, 20, 0, 0, 0.015),
+          },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data;
+    expect(d).toMatchObject({
+      models: [
+        { model: "claude-opus-5-5", inputTokens: 10, outputTokens: 4 },
+        {
+          model: "claude-haiku-4-5",
+          inputTokens: 350,
+          outputTokens: 20,
+          costUsd: 0.015,
+        },
+      ],
+    });
+  });
+
+  it("a result without modelUsage keeps the snapshot for the next turn", () => {
+    const tr = translator();
+    tr.translate(
+      result({
+        total_cost_usd: 3,
+        modelUsage: { "claude-opus-5-5": entry(100000, 40, 0, 0, 3) },
+      }),
+      turn(),
+    );
+    // An interrupted result can carry an empty modelUsage: that is no
+    // baseline for the next turn, so it keeps the earlier one.
+    const interrupted = valid(
+      tr.translate(
+        result({
+          subtype: "error_during_execution",
+          is_error: true,
+          errors: [],
+          total_cost_usd: 3,
+          modelUsage: {},
+        }),
+        turn(),
+      ).drafts,
+    )[0].data;
+    expect(interrupted).not.toHaveProperty("models");
+    expect(interrupted).not.toHaveProperty("model");
+    const next = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 3.05,
+          modelUsage: { "claude-opus-5-5": entry(101000, 40, 0, 0, 3.05) },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data;
+    expect(next).toMatchObject({
+      model: "claude-opus-5-5",
+      models: [
+        {
+          model: "claude-opus-5-5",
+          inputTokens: 1000,
+          outputTokens: 0,
+          costUsd: 0.05,
+        },
+      ],
+    });
+  });
+
+  it("after a reset the turn's model is the entry with the largest cost", () => {
+    const tr = translator();
+    tr.translate(
+      result({
+        total_cost_usd: 0.25,
+        modelUsage: { "claude-opus-5-5": entry(0, 40, 0, 0, 0.25) },
+      }),
+      turn(),
+    );
+    const d = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 0.06,
+          modelUsage: {
+            "claude-opus-5-5": entry(0, 8, 0, 0, 0.05),
+            "claude-sonnet-5": entry(0, 5, 0, 0, 0.01),
+          },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data;
+    expect(d).toMatchObject({ model: "claude-opus-5-5" });
+  });
+
+  it("an entry keeps its costUsd at no cost growth, as 0", () => {
+    const tr = translator();
+    tr.translate(
+      result({
+        total_cost_usd: 0.5,
+        modelUsage: { "claude-opus-5-5": entry(1000, 10, 0, 0, 0.5) },
+      }),
+      turn(),
+    );
+    const d = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 0.5,
+          modelUsage: { "claude-opus-5-5": entry(1200, 10, 0, 0, 0.5) },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data;
+    expect(d).toMatchObject({
+      models: [{ model: "claude-opus-5-5", inputTokens: 200, costUsd: 0 }],
+    });
+  });
+
+  it("an entry without some SDK fields reports zeros", () => {
+    const tr = translator();
+    const d = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 0.11,
+          modelUsage: {
+            "claude-opus-5-5": {
+              inputTokens: 10,
+              outputTokens: 5,
+              costUSD: 0.1,
+            },
+            "claude-haiku-4-5": {
+              outputTokens: 3,
+              cacheCreationInputTokens: 2,
+              costUSD: 0.01,
+            },
+          },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data;
+    expect(d).toMatchObject({
+      models: [
+        {
+          model: "claude-opus-5-5",
+          inputTokens: 10,
+          outputTokens: 5,
+          costUsd: 0.1,
+        },
+        {
+          model: "claude-haiku-4-5",
+          inputTokens: 0,
+          outputTokens: 3,
+          cacheWriteTokens: 2,
+          costUsd: 0.01,
+        },
+      ],
+    });
   });
 
   it("[docs only] a resume without the earlier modelUsage reports no models for its first turn", () => {
