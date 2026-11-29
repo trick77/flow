@@ -1197,6 +1197,27 @@ function createFolder(): Folder {
   return { apply, snapshot };
 }
 
+// hostGone is the fold of a session whose agent process is gone without an
+// event to say so (a sandbox that stopped between turns): its tasks without
+// an end show stopped, as after a lost turn, and no work runs late. Not part
+// of the fold: the log does not know it.
+export function hostGone(folded: Folded): Folded {
+  const open = (s?: TaskStatus) => s === undefined || s === "paused";
+  const stop = (r: ActivityRow): ActivityRow => {
+    if (r.type === "task" && open(r.status)) return { ...r, status: "stopped" };
+    if (r.type === "tool" && r.task && open(r.task.status)) {
+      return { ...r, task: { ...r.task, status: "stopped" } };
+    }
+    return r;
+  };
+  const items = folded.items.map((i) => {
+    if (i.type !== "fold") return i;
+    const rows = i.rows.map(stop);
+    return rows.some((r, k) => r !== i.rows[k]) ? { ...i, rows } : i;
+  });
+  return { ...folded, items, lateWork: false };
+}
+
 // The folder of each log seen, by its first event: a stream's next state
 // appends to the same events, so only the new ones are folded.
 const folders = new WeakMap<

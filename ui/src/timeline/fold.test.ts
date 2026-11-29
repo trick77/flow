@@ -4,6 +4,7 @@ import {
   foldEvents,
   type FoldItem,
   type GateRow,
+  hostGone,
   type PermissionItem,
   type PlanItem,
   type QuestionItem,
@@ -1582,5 +1583,18 @@ describe("work that runs after its turn ended", () => {
     const fold = f.items[0] as FoldItem;
     expect(fold).not.toBe(before.items[0]);
     expect((fold.rows[0] as ToolRow).task?.status).toBe("stopped");
+  });
+
+  it("is over while the host is gone with no event to say so", () => {
+    const f = foldRaw([...head, ended, late]);
+    const gone = hostGone(f);
+    expect(gone.lateWork).toBe(false);
+    expect(((gone.items[0] as FoldItem).rows[0] as ToolRow).task?.status).toBe(
+      "stopped",
+    );
+    // The fold itself is as it was.
+    expect(((f.items[0] as FoldItem).rows[0] as ToolRow).task?.status).toBe(
+      undefined,
+    );
   });
 });
