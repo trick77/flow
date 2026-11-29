@@ -247,6 +247,36 @@ describe("SettingsPage", () => {
     expect(agent.getByText(en.saved)).toBeInTheDocument();
   });
 
+  it("clears a save error once the language or the attribution changes", async () => {
+    serve(
+      profile,
+      [],
+      [
+        json(400, { code: "invalid_request", field: "agentLanguage" }),
+        json(500, { code: "internal" }),
+      ],
+    );
+    await renderPage();
+    const agent = form(en.agent);
+    const select = agent.getByLabelText(en.agentLanguage);
+    const box = agent.getByRole("checkbox", {
+      name: new RegExp(en.attribution),
+    });
+    const save = () =>
+      act(async () => {
+        fireEvent.click(agent.getByRole("button", { name: en.save }));
+      });
+    fireEvent.change(select, { target: { value: "de" } });
+    await save();
+    expect(agent.getByRole("alert")).toHaveTextContent(errors.invalid_request);
+    fireEvent.change(select, { target: { value: "en" } });
+    expect(agent.queryByRole("alert")).toBeNull();
+    await save();
+    expect(agent.getByRole("alert")).toHaveTextContent(errors.internal);
+    fireEvent.click(box);
+    expect(agent.queryByRole("alert")).toBeNull();
+  });
+
   it("counts like the backend: CRLF as LF, trimmed, bytes of UTF-8", () => {
     expect(instructionBytes("")).toBe(0);
     expect(instructionBytes("  a\r\nb\rc \n")).toBe(5);

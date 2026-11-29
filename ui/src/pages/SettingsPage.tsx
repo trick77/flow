@@ -403,6 +403,12 @@ function AgentForm({ initial }: { initial: Profile }) {
     );
   };
   const edited = () => setDone(false);
+  // The language and the attribution share the error below the form: a change to either clears it, as the
+  // textarea clears its own.
+  const editedOther = () => {
+    if (failure && failure.field !== "agentInstructions") setFailure(undefined);
+    edited();
+  };
   return (
     <form onSubmit={submit} aria-label={t("agent")}>
       <div className="field">
@@ -414,7 +420,7 @@ function AgentForm({ initial }: { initial: Profile }) {
           aria-describedby="agent-language-hint"
           onChange={(e) => {
             setLanguage(e.target.value as AgentLanguage);
-            edited();
+            editedOther();
           }}
         >
           {AGENT_LANGUAGE_VALUES.map((l) => (
@@ -481,7 +487,7 @@ function AgentForm({ initial }: { initial: Profile }) {
             checked={attribution}
             onChange={(e) => {
               setAttribution(e.target.checked);
-              edited();
+              editedOther();
             }}
           />
           <span className="box" aria-hidden="true">
