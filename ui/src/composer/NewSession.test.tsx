@@ -548,6 +548,47 @@ describe("NewSession", () => {
     expect(posted()).not.toHaveProperty("effort");
   });
 
+  it("keeps the stored effort when an agent that takes none starts", async () => {
+    window.localStorage.setItem(
+      PREFS_KEY,
+      JSON.stringify({
+        projectId: "p1",
+        provider: "claude",
+        model: "claude-opus-5-5",
+        effort: "high",
+      }),
+    );
+    serve({
+      ...catalog,
+      providers: [
+        withEfforts.providers[0],
+        {
+          provider: "opencode",
+          available: true,
+          models: [{ id: "deepseek/deepseek-flash", label: "DeepSeek Flash" }],
+        },
+      ],
+    });
+    const props = view();
+    await box();
+    fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
+    fireEvent.click(
+      screen.getByRole("menuitemradio", { name: /DeepSeek Flash/ }),
+    );
+    fireEvent.change(await box(), { target: { value: "Go" } });
+    fireEvent.click(startButton());
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+    expect(posted()).not.toHaveProperty("effort");
+    // The agent takes no effort, so it leaves the remembered one alone: the
+    // next Claude session still starts on high.
+    expect(JSON.parse(window.localStorage.getItem(PREFS_KEY)!)).toEqual({
+      projectId: "p1",
+      provider: "opencode",
+      model: "deepseek/deepseek-flash",
+      effort: "high",
+    });
+  });
+
   it("names the DeepSeek key when no agent can run", async () => {
     serve({
       ...catalog,

@@ -536,17 +536,24 @@ function isSecret(key: ApiKey, kind: SecretKind, provider?: string): boolean {
   return key.kind === kind && key.provider === provider;
 }
 
-const rowText: Record<
-  SecretKind,
-  {
-    name: "claudeToken" | "anthropicKey" | "deepseekKey";
-    hint: "claudeTokenHint" | "anthropicKeyHint" | "deepseekKeyHint";
-    placeholder:
-      | "claudeTokenPlaceholder"
-      | "anthropicKeyPlaceholder"
-      | "deepseekKeyPlaceholder";
-  }
-> = {
+// rowKey names a row's texts: its kind alone, or the kind and its provider
+// together for a kind that has several. Two providers of one kind must not
+// share a name, hint and placeholder.
+function rowKey(kind: SecretKind, provider?: string): string {
+  return provider ? `${kind}:${provider}` : kind;
+}
+
+type RowText = {
+  name: "claudeToken" | "anthropicKey" | "deepseekKey";
+  hint: "claudeTokenHint" | "anthropicKeyHint" | "deepseekKeyHint";
+  placeholder:
+    | "claudeTokenPlaceholder"
+    | "anthropicKeyPlaceholder"
+    | "deepseekKeyPlaceholder";
+};
+
+// A row without an entry here does not render at all.
+const rowText: Record<string, RowText | undefined> = {
   claude_token: {
     name: "claudeToken",
     hint: "claudeTokenHint",
@@ -557,7 +564,7 @@ const rowText: Record<
     hint: "anthropicKeyHint",
     placeholder: "anthropicKeyPlaceholder",
   },
-  opencode_provider: {
+  "opencode_provider:deepseek": {
     name: "deepseekKey",
     hint: "deepseekKeyHint",
     placeholder: "deepseekKeyPlaceholder",
@@ -568,8 +575,8 @@ const rowText: Record<
 // field to store or replace it (empty every time it opens: a stored value is
 // never shown or sent back), and its delete, which asks first. A kind that has
 // several providers names the one this row is for: such a row is its kind and
-// its provider together.
-function SecretRow({
+// its provider together, and a row whose pair has no texts does not render.
+export function SecretRow({
   kind,
   provider,
   icon,
@@ -583,13 +590,17 @@ function SecretRow({
   onChange: (update: (keys: ApiKey[]) => ApiKey[]) => void;
 }) {
   const { t } = useTranslation("settings");
-  const text = rowText[kind];
+  const text = rowText[rowKey(kind, provider)];
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ field?: string; code: ErrorCode }>();
   const inputId = `secret-${kind}${provider ? `-${provider}` : ""}`;
+
+  // A kind and provider nobody wrote a name, hint and placeholder for would
+  // show them as a row of another provider: it shows nothing instead.
+  if (!text) return null;
 
   const close = () => {
     setEditing(false);
