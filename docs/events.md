@@ -21,7 +21,8 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   generated types; the sidecar and UI suites read the same files. The mapping fixtures are synthetic, written from the documentation: the adapters'
   contract tests replace them with recorded real streams (`opencode/text-turn.sse` is one recorded OpenCode turn;
   `opencode/tool-turn.sse` a tool turn and a reasoning turn that is interrupted; `opencode/denied-turn.sse` one with a
-  failed read, a rule-allowed command and a rejected permission).
+  failed read, a rule-allowed command and a rejected permission; `opencode/request-turn.sse` two writes asking for
+  permission at once, a failing shell command and a question answered through the form API).
 
 ## Envelope, ids, ordering
 
@@ -214,6 +215,7 @@ no sentence depends on them. Codes in use:
 | `github_token_expired` | error | flowd | the session's git asked for the GitHub token and flowd's copy had expired with no renewed one pushed (Flow unreachable, or its renewal failing); at most once per 10 minutes (docs/architecture.md, credentials) |
 | `github_disconnected` | error | flowd | the session's git asked for the GitHub token and GitHub is not connected, or must be connected again: the row says to connect it in Settings (notice rows carry no action); at most once per 10 minutes, a notice the host did not log counts for nothing |
 | `interrupt_failed` | warning | host (OpenCode adapter) | the stop call failed; the turn is still open, so the owner can stop again |
+| `reply_failed` | error | host (OpenCode adapter) | a reply could not be delivered to OpenCode after one retry; the agent may still wait, so the owner stops the turn (`requestId`) |
 | `message_may_not_have_run` | error | host (Claude and OpenCode adapters) | the agent process or the event stream went away during a turn; the message is never re-sent by itself (`messageId`) |
 | `provider_session` | info | host (Claude adapter) | the provider has the session (the first `system/init` of a turn): the marker resume and `priorCostUsd` are read from; readers show no row for it |
 
@@ -233,14 +235,14 @@ to the session's `sessionID`; envelope `{id, type, location, data}`.
 | `session.tool.progress` | `tool.progress` |
 | `session.tool.success` (`content`, `metadata`) | `tool.finished` ok, or error with `result.exitCode` when `metadata.exit` is non-zero |
 | `session.tool.failed` (`error.type`) | `tool.finished` denied when `error.type` is `permission.rejected`, else error |
-| `permission.asked` (`id`, `action`, `resources`, `source.id`) | `permission.requested`; reply `POST /api/session/{id}/permission/{requestID}/reply {decision: once\|always\|reject}` |
-| `form.created` with `metadata.kind = question` | `question.asked`; reply `POST /api/session/{id}/form/{formID}/reply {answer}` |
+| `permission.asked` (`id`, `action`, `resources`, `save`, `source.id`) | `permission.requested`; reply `POST /api/session/{id}/permission/{requestID}/reply {decision: once\|always\|reject}` |
+| `form.created` with `metadata.kind = question` | `question.asked`; reply `POST /api/session/{id}/form/{formID}/reply {answer}`, withdraw `DELETE /api/session/{id}/form/{formID}` |
 | `todowrite` tool calls | `todo.updated` — opencode serve 2.4.1 has no such tool and no todo event, so this adapter does not produce it |
 | `session.execution.started` | (host already wrote `turn.started`) |
 | `session.inbox.delivered` (`inboxID` = the prompt id) | starts the turn: only from here are its frames translated |
 | `session.execution.succeeded` / `.interrupted` / `.failed` | `turn.ended` completed / interrupted / error |
 | `session.step.ended` (`cost`, `tokens`) | summed into `turn.ended.usage`, `costUsd` |
-| `session.retry.scheduled`, `session.compaction.ended` | `notice` |
+| `session.retry.scheduled`, `session.compaction.ended` | no mapping yet: neither was seen in a recording, so they travel like any other `session.*` frame (`provider.passthrough`) |
 | any other event type | `provider.passthrough` (`name` = `type`, `raw` = the whole envelope) |
 | reconnect | `GET /api/session/{id}/message` paged by cursor; drafts for parts after the last logged ones |
 
@@ -252,6 +254,30 @@ written, `session.tool.called` the parsed input, `session.tool.progress` optiona
 `interrupted`, before the `turn.ended`, in the order the tools started: the frame that would have finished it never
 came. Thinking block ids are `<assistantMessageID>:r<ordinal>`: text and reasoning number their ordinals separately,
 so the `r` keeps the two blocks of one message apart.
+
+A `permission.asked` frame is a prompt the owner answers, not the model's output: its `id` is the
+`permission.requested.requestId`, `source.id` the `toolId`, and `tool` the name the turn holds for that call, the
+action when the frame names one it does not hold, with that call's `input` beside it. The kind follows the action:
+`shell` → `command` with the first resource as `command`, `edit` → `edit` (or `write` when the call is OpenCode's
+write tool) with the first resource as `path`, `read` → `read` with its path, `webfetch` and `websearch` → `web`,
+anything else `other`. `canAlwaysAllow` only when the frame carries `save` patterns, the rule OpenCode offers to
+remember; without one the host remembers by tool and input itself. The owner's answer is `once`, `always` or `reject`
+(`allow_once`, `allow_always`, `deny`), a denial carrying the owner's note.
+
+One request is shown at a time. Parallel tool calls can ask at once, so the adapter queues what follows the shown
+prompt, and the server's answered frames name what the owner's answer settled: a queued prompt they settle is dropped
+unseen, and the next one is shown at the first frame after them, so a prompt one "always" already covers never
+flashes up. A shown prompt something else settles (a rule, another prompt's "always") is closed with the `expired`
+resolution, the only resolution an adapter writes; the true one is the host's. A prompt that arrives while no live
+turn runs is rejected on the server, since nothing could show it and the agent would wait for good.
+
+A `form.created` whose `metadata.kind` is `question` is a question the agent asks mid-turn: each field's `key` is the
+`question.asked` question id, its `description` the text every question needs — the `title` when there is none, and
+then the title is also the header. Options carry their `value` as their id. The answer goes as
+`{answer: {<key>: <value or free text>}}`, a list for a field of type `array` (only `string` was measured:
+provisional). A question the owner refuses is withdrawn instead of answered (`DELETE /api/session/{id}/form/{formID}`,
+provisional: from the API description, not measured), and so is a form of another kind: Flow shows nobody a form it
+has no owner question for, and the agent would wait.
 
 These frames carry nothing for the log and produce no draft: `session.created`, `session.renamed`,
 `session.inbox.enqueued`, `session.inbox.delivered`, `session.execution.started`, `session.instructions.updated`,
@@ -276,7 +302,7 @@ passed; a step or execution the provider failed reports `notice {provider_error}
 before the `turn.ended`.
 
 Plan mode: agent `plan`; OpenCode has no plan-approval request, so `plan.proposed` is not produced for OpenCode
-sessions (the plan arrives as text).
+sessions (the plan arrives as text), and a `plan.reply` has no effect.
 
 ## Commands
 
