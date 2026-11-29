@@ -529,6 +529,26 @@ func TestCreate_failedHostRemovesTheSessionInTheSandbox(t *testing.T) {
 	}
 }
 
+// A sandbox that answers the session cannot start for lack of a provider key is not a sandbox that is down: the
+// browser gets provider_unavailable, and the half-made session is undone as after any other failed start.
+func TestCreate_providerUnavailableIsNotASandboxFailure(t *testing.T) {
+	r := newRig(t)
+	f := &unavailableEnsure{failingCommand: failingCommand{Fake: r.sb.api}}
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: f}
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"opencode","model":"m","mode":"ask"}`)
+	var e apitypes.Error
+	_ = json.Unmarshal(w.Body.Bytes(), &e)
+	if e.Code != apitypes.ErrorCodeProviderUnavailable || w.Code != e.Code.Status() {
+		t.Errorf("no provider key: %d %s, want provider_unavailable", w.Code, w.Body)
+	}
+	if list, _ := r.svc.Store.List(t.Context(), ListFilter{}); len(list) != 0 {
+		t.Errorf("failed provider start left %d sessions", len(list))
+	}
+	if f.stopped != 1 || !f.removed {
+		t.Errorf("session stopped %d times (remove %v), want once with remove", f.stopped, f.removed)
+	}
+}
+
 // A command the host refuses as invalid (an event it cannot write) reaches the client as invalid_request, not as an
 // unavailable sandbox.
 func TestCommand_hostRefusalIsInvalid(t *testing.T) {
@@ -561,6 +581,22 @@ func (f *failingEnsure) EnsureSession(ctx context.Context, s flowdproto.SessionS
 }
 
 func (f *failingEnsure) StopSession(ctx context.Context, id string, remove bool) error {
+	f.removed = remove
+	return f.failingCommand.StopSession(ctx, id, remove)
+}
+
+// unavailableEnsure is a host that made the session's worktrees and then refused it for a provider it cannot run.
+type unavailableEnsure struct {
+	failingCommand
+	removed bool
+}
+
+func (f *unavailableEnsure) EnsureSession(ctx context.Context, s flowdproto.SessionSpec) (flowdproto.SessionState, error) {
+	_, _ = f.Fake.EnsureSession(ctx, s)
+	return flowdproto.SessionState{}, flowdproto.ErrProviderUnavailable
+}
+
+func (f *unavailableEnsure) StopSession(ctx context.Context, id string, remove bool) error {
 	f.removed = remove
 	return f.failingCommand.StopSession(ctx, id, remove)
 }
