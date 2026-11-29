@@ -166,7 +166,8 @@ func stripLabel(s string) string {
 }
 
 // unwrap strips trailing punctuation and pairs of quotes or emphasis around the whole of s, as often as they nest.
-// A pair is one only when its marks appear nowhere inside: `"Flow" in "Flux"` and "**a** und **b**" stay.
+// A pair is one only when its marks appear nowhere inside: `"Flow" in "Flux"` and "**a** und **b**" stay. Underscores
+// around a bare identifier are its name, not emphasis: "__init__" stays.
 func unwrap(s string) string {
 	for {
 		t := strings.TrimSpace(strings.TrimRight(s, trailing+" "))
@@ -175,7 +176,8 @@ func unwrap(s string) string {
 			if !ok {
 				continue
 			}
-			if inner, ok = strings.CutSuffix(inner, w.close); !ok || holds(inner, w.open) || holds(inner, w.close) {
+			if inner, ok = strings.CutSuffix(inner, w.close); !ok || holds(inner, w.open) || holds(inner, w.close) ||
+				w.open[0] == '_' && identifier(inner) {
 				continue
 			}
 			t = strings.TrimSpace(inner)
@@ -207,6 +209,13 @@ func holds(s, mark string) bool {
 		}
 		i = j + len(mark)
 	}
+}
+
+// identifier reports whether s is one word of letters, digits and underscores.
+func identifier(s string) bool {
+	return s != "" && !strings.ContainsFunc(s, func(r rune) bool {
+		return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
 }
 
 // firstRunes is s cut to at most n runes.

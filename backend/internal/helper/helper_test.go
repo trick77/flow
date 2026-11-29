@@ -201,6 +201,11 @@ func TestNormalizeTitle(t *testing.T) {
 		"‘Fix user’s login’":    "Fix user’s login",
 		"'Flow' und 'Flux'":     "'Flow' und 'Flux'",
 		"'Fix' the users' list": "'Fix' the users' list",
+		// Underscores around a bare identifier are its name.
+		"__init__":          "__init__",
+		"_private_":         "_private_",
+		"**__init__**":      "__init__",
+		"__Fix the login__": "Fix the login",
 		// Characters that hide or reorder text: the answer is refused.
 		"Rename " + string(rune(0x202e)) + "eman":         "",
 		"a" + string(rune(0x2067)) + "b":                  "",
