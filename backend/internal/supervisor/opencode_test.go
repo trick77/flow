@@ -940,3 +940,102 @@ func TestEnsureSessionOpenCode(t *testing.T) {
 		t.Errorf("without opencode serve: %v", err)
 	}
 }
+
+// A host started only to close a turn a sandbox stop cut closes it whatever state OpenCode is in: with no provider key
+// stored and opencode serve not running, nothing refuses it as provider-unavailable, and its environment still carries
+// a password flowd makes itself, before any sync ever wrote opencode.env.
+func TestEnsureSessionSandboxStart(t *testing.T) {
+	root, err := os.MkdirTemp("", "oc") // unix socket paths are short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	units := newStartOnlyUnits()
+	t.Cleanup(units.stopAll)
+	s := New(Options{Version: "test", Sandbox: "sb", Root: root, Units: units, Run: ExecRunner{}, Exe: "flowd",
+		HostWait: 20 * time.Millisecond, Log: slog.New(slog.DiscardHandler)})
+	s.ocNoWorker = true
+	srv := httptest.NewServer(s.Handler("tok"))
+	t.Cleanup(srv.Close)
+	api := flowdclient.NewDialer().Dial(flowdproto.Endpoint{Address: strings.TrimPrefix(srv.URL, "http://"), Token: "tok"})
+	ctx := context.Background()
+
+	// No provider key: OpenCode has no model to run, which refuses a real start. Closing a cut-off turn runs no
+	// agent, so it must not.
+	if err := api.PutEnv(ctx, flowdproto.Env{Revision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = api.EnsureSession(ctx, flowdproto.SessionSpec{ID: "s-lost", Name: "s-lost", Provider: event.ProviderOpencode,
+		Model: "m", Mode: event.PermissionModeAsk, ResumeReason: event.ResumeReasonSandboxStart})
+	var fe *flowdclient.Error
+	if errors.As(err, &fe) && fe.Body.Code == flowdproto.CodeProviderUnavailable {
+		t.Errorf("a sandbox start refused as provider-unavailable: %v", err)
+	}
+	// The host itself answers no socket here (startOnlyUnits runs none), so the start gives up after HostWait; the
+	// unit and its environment are the point.
+	if err == nil || !strings.Contains(err.Error(), "did not come up") {
+		t.Fatalf("host start: %v", err)
+	}
+	if openCodeActive(units.procUnits) {
+		t.Error("opencode serve was started for a sandbox start")
+	}
+	// The password is in opencode.env, which no sync wrote, and the host's environment carries that same one.
+	ocEnv, err := os.ReadFile(s.p(layout.OpenCodeEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _, _ := strings.Cut(string(ocEnv), "\n")
+	m := passwordLineRE.FindStringSubmatch(first)
+	if m == nil {
+		t.Fatalf("no password line in opencode.env: %q", ocEnv)
+	}
+	envPath := s.p(layout.SessionEnvFile("s-lost"))
+	if b, err := os.ReadFile(envPath); err != nil {
+		t.Fatal(err)
+	} else if !strings.Contains(string(b), opencode.PasswordVar+`="`+m[1]+`"`) {
+		t.Errorf("no password of opencode serve in the host's environment: %q", b)
+	}
+	if props, started := units.started(layout.HostUnit("s-lost")); !started ||
+		!slices.Contains(props, "EnvironmentFile="+envPath) {
+		t.Errorf("host start %v, props %v", started, props)
+	}
+}
+
+// The password is flowd's own and needs no provider key: on a root where no sync wrote opencode.env yet, asking for it
+// makes the file, and the next sync keeps that password, so opencode serve and a session host agree on it.
+func TestOpenCodePasswordMade(t *testing.T) {
+	root, err := os.MkdirTemp("", "oc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	units := newUnits()
+	t.Cleanup(units.stopAll)
+	s := newOCSupervisor(t, root, units, slog.New(slog.DiscardHandler))
+
+	pw, err := s.openCodePassword()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := s.p(layout.OpenCodeEnv)
+	if fi, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	} else if fi.Mode().Perm() != 0o600 {
+		t.Errorf("opencode.env mode %v", fi.Mode())
+	}
+	if again, err := s.openCodePassword(); err != nil || again != pw {
+		t.Fatalf("second call: %q, %v", again, err)
+	}
+
+	// The sync that starts opencode serve reads the same file and keeps its password.
+	setKeys(s, map[string]string{"OPENROUTER_API_KEY": "sk-or-one"})
+	if err := syncNow(t, s); err != nil {
+		t.Fatal(err)
+	}
+	if !openCodeActive(units) {
+		t.Fatal("opencode serve does not run after the sync")
+	}
+	if got, err := s.openCodePassword(); err != nil || got != pw {
+		t.Errorf("the sync replaced the password: %q, %v", got, err)
+	}
+}
