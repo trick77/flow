@@ -221,3 +221,14 @@ func (c *Client) Interrupt(ctx context.Context, sessionID string) (bool, error) 
 	}
 	return out.Interrupted, nil
 }
+
+// CancelPrompt cancels a queued prompt that has not run yet. A prompt the server no longer has is already gone, so a
+// 404 is no error.
+func (c *Client) CancelPrompt(ctx context.Context, sessionID, inboxID string) error {
+	err := c.call(ctx, http.MethodDelete,
+		"/api/session/"+url.PathEscape(sessionID)+"/inbox/"+url.PathEscape(inboxID), nil, nil)
+	if IsNotFound(err) {
+		return nil
+	}
+	return err
+}

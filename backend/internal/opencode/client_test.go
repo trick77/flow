@@ -153,6 +153,34 @@ func TestSessionIDIsEscapedInThePath(t *testing.T) {
 	}
 }
 
+// CancelPrompt deletes the queued inbox item; a prompt the server no longer has is already gone.
+func TestCancelPrompt(t *testing.T) {
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if err := c.CancelPrompt(t.Context(), "ses_1", "msg_9"); err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodDelete || got.URI != "/api/session/ses_1/inbox/msg_9" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	if got.User != "opencode" || got.Password != "s3cret" {
+		t.Errorf("auth %q/%q", got.User, got.Password)
+	}
+}
+
+func TestCancelPrompt_notFoundIsGone(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"_tag":"NotFound"}`)
+	})
+	if err := c.CancelPrompt(t.Context(), "ses_1", "msg_9"); err != nil {
+		t.Errorf("a prompt already gone: %v", err)
+	}
+}
+
 func TestInterrupt(t *testing.T) {
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
