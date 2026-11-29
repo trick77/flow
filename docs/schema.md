@@ -2,7 +2,7 @@
 
 # Database schema
 
-19 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+22 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## credentials
 
@@ -55,6 +55,30 @@ Go types:
 Checks:
 
 - `CHECK (result IN ('passed', 'failed', 'error', 'cancelled'))`
+
+## metering_commits
+
+Go types:
+
+- `metering.Commits` (internal/metering): Commits is the commits a turn added to one worktree's branch, as counts.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | no |  | 1 |
+| `session_id` | TEXT | no |  |  |
+| `project_id` | TEXT | no |  |  |
+| `parent_session_id` | TEXT | yes |  |  |
+| `seq` | INTEGER | no |  |  |
+| `turn` | TEXT | no | `''` |  |
+| `repo` | TEXT | no |  |  |
+| `commits` | INTEGER | no |  |  |
+| `ahead` | INTEGER | no |  |  |
+| `at` | TEXT | no |  |  |
+| `recorded_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+
+Indexes:
+
+- `sqlite_autoindex_metering_commits_2` (`session_id`, `seq`) unique
 
 ## metering_counters
 
@@ -260,6 +284,55 @@ Go types:
 Indexes:
 
 - `sqlite_autoindex_metering_status_changes_2` (`session_id`, `seq`) unique
+
+## metering_subagent_starts
+
+Go types:
+
+- `metering.SubagentStart` (internal/metering): SubagentStart is a subagent tool call as it started: the opening row its finished call is matched with.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | no |  | 1 |
+| `session_id` | TEXT | no |  |  |
+| `project_id` | TEXT | no |  |  |
+| `seq` | INTEGER | no |  |  |
+| `turn` | TEXT | no | `''` |  |
+| `tool_id` | TEXT | no |  |  |
+| `agent_type` | TEXT | no | `''` |  |
+| `at` | TEXT | no |  |  |
+| `recorded_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+
+Indexes:
+
+- `sqlite_autoindex_metering_subagent_starts_2` (`session_id`, `seq`) unique
+
+## metering_subagents
+
+Go types:
+
+- `metering.Subagent` (internal/metering): Subagent is one finished subagent tool call: its type, how long it ran and how it ended.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | no |  | 1 |
+| `session_id` | TEXT | no |  |  |
+| `project_id` | TEXT | no |  |  |
+| `parent_session_id` | TEXT | yes |  |  |
+| `seq` | INTEGER | no |  |  |
+| `turn` | TEXT | no | `''` |  |
+| `tool_id` | TEXT | no |  |  |
+| `agent_type` | TEXT | no | `''` |  |
+| `started_at` | TEXT | no |  |  |
+| `ended_at` | TEXT | no |  |  |
+| `duration_ms` | INTEGER | no |  |  |
+| `status` | TEXT | no |  |  |
+| `recorded_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+
+Indexes:
+
+- `metering_subagents_time` (`started_at`)
+- `sqlite_autoindex_metering_subagents_2` (`session_id`, `seq`) unique
 
 ## metering_turn_starts
 
@@ -593,6 +666,19 @@ erDiagram
         TEXT failing_step
         TEXT recorded_at
     }
+    metering_commits {
+        TEXT id PK
+        TEXT session_id
+        TEXT project_id
+        TEXT parent_session_id
+        INTEGER seq
+        TEXT turn
+        TEXT repo
+        INTEGER commits
+        INTEGER ahead
+        TEXT at
+        TEXT recorded_at
+    }
     metering_counters {
         TEXT id PK
         TEXT counter
@@ -698,6 +784,32 @@ erDiagram
         TEXT from_at
         TEXT to_status
         TEXT at
+        TEXT recorded_at
+    }
+    metering_subagent_starts {
+        TEXT id PK
+        TEXT session_id
+        TEXT project_id
+        INTEGER seq
+        TEXT turn
+        TEXT tool_id
+        TEXT agent_type
+        TEXT at
+        TEXT recorded_at
+    }
+    metering_subagents {
+        TEXT id PK
+        TEXT session_id
+        TEXT project_id
+        TEXT parent_session_id
+        INTEGER seq
+        TEXT turn
+        TEXT tool_id
+        TEXT agent_type
+        TEXT started_at
+        TEXT ended_at
+        INTEGER duration_ms
+        TEXT status
         TEXT recorded_at
     }
     metering_turn_starts {

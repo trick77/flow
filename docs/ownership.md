@@ -42,7 +42,7 @@ is added before code imports it.
 | preview | `internal/preview` | `httpapi.Previews`, `Options.Preview`, `Options.IsPreviewHost` | flowdproto |
 | helper-model tasks | `internal/helper` | titles, branch names, summaries, PR text | toolkit/llmwire, metering |
 | metering | `internal/metering` | the usage ledger: `sessions.Meter` (fed by the follower), `metering.Store`, the `Record*` API | imports no area (every area may call it); reads `session_worktrees` + `project_repos` for a turn's repos |
-| flowd runtime | `cmd/flowd`, `internal/supervisor`, `internal/flowdclient`, `internal/eventlog`, `internal/mcp` | flowdproto server and client, units, credentials delivery, MCP, gate shim, terminals (`flowd term`) | layout, hostproto |
+| flowd runtime | `cmd/flowd`, `internal/supervisor`, `internal/flowdclient`, `internal/eventlog`, `internal/mcp`, `internal/gitdiff` (the parsers of git's diff output, shared by flowd and the session host) | flowdproto server and client, units, credentials delivery, MCP, gate shim, terminals (`flowd term`) | layout, hostproto |
 | flowd Claude adapter host | `internal/host`, `internal/host/claude` (the sidecar child: start line, environment, supervision) | `flowd host`: log writer, queue, status, sidecar child | eventlog, hostproto, event, adapterkit |
 | adapter kit | `internal/adapterkit` | queue, drafts and codes every adapter shares | event |
 | flowd OpenCode adapter | `internal/opencode` | OpenCode bridge inside the host | event, adapterkit |
@@ -56,9 +56,10 @@ is added before code imports it.
 | UI API client | `ui/src/api` (not `*.gen.ts`), `locales/en/errors.ts` | typed fetch, error codes, EventSource by seq | `ui/src/api/types.gen.ts` |
 
 Metering call sites (spec "Metering from day one"). The follower already feeds turn starts and turns, status
-transitions, owner waits, permission requests and decisions, file-change counts and the counters `passthrough`
-(class = the provider's message name), `unknown_kind` (class = the kind), `turn_error` (every error turn, class =
-`errorCode` or `unknown`), `provider_error` (the same minus the owner's limits `max_turns`, `budget`,
+transitions, owner waits, permission requests and decisions, file-change counts (a turn's totals when the event
+carries them), subagent calls, the commits a turn added, the pull requests a tool's result names and the counters
+`passthrough` (class = the provider's message name), `unknown_kind` (class = the kind), `turn_error` (every error
+turn, class = `errorCode` or `unknown`), `provider_error` (the same minus the owner's limits `max_turns`, `budget`,
 `max_budget_usd`, `max_structured_output_retries` and the host's `adapter`, `adapter_exited`) and `turn_lost`.
 Everything else is recorded by the area that sees it, through the `*metering.Recorder` that `cmd/flow` wires into
 the sessions service (one per server):
@@ -72,6 +73,9 @@ the sessions service (one per server):
 | `RecordWait` `credential_renewal`, `RecordCounter` `credential_renewal_failure` | GitHub App and credentials | a renewal held a session up / failed |
 | `RecordHelperCall` | helper-model tasks | every llmwire call |
 | `RecordPullRequest` opened / reopened / merged / closed, `Seq` set when read from `pull_requests.updated` | sessions or github | every state change (one row each; a repeat of the same id, or of the same event and PR, is a no-op) |
+| `RecordPullRequest` `opened` from a tool result's `pullRequest` (repo and number) | the follower | a `tool.finished` of a call that opened one |
+| subagent calls: `metering_subagent_starts` (type from the input's `subagent_type`) and `metering_subagents` (times, duration, status) | the follower | a `tool.started` of kind `subagent`, and the `tool.finished` that closes it |
+| `metering_commits` (the commits the turn added, ahead of the base ref) | the follower | `commits.added` |
 | `RecordSandboxSample` (memory, swap, disk, CPU, PSI totals, OOM kills) | sandboxes and Incus, flowd runtime (per unit) | every sampling interval |
 | `RecordCounter` `flowd_restart`, `flow_restart`, `reconnect` | sandboxes / `cmd/flow` / flowdclient | on each occurrence |
 

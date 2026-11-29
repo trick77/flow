@@ -3,7 +3,8 @@
 // can be deleted. Nothing reads them yet: no pages, charts or exports.
 //
 // Two ways in. Recorder.Observe takes every event the session follower reads and writes turn starts and turns,
-// status transitions, owner waits, permission requests and decisions, file-change counts and the counters below.
+// status transitions, owner waits, permission requests and decisions, file-change counts, subagent calls, the
+// commits a turn added, the pull requests a tool's result names and the counters below.
 // The Record* methods take what the stream does not carry (check runs, helper-model calls, pull requests, sandbox
 // samples, rate-limit and other waits, restart and renewal counters); their owners call them. The package imports
 // no area: every area can call it (sessions does, for its follower).
@@ -23,6 +24,7 @@ package metering
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -185,12 +187,33 @@ func (r *Recorder) Observe(ctx context.Context, se Session, e event.Event) error
 		return r.decision(ctx, se, e, p)
 	case *event.TurnEnded:
 		return r.turn(ctx, se, e, p)
+	case *event.ToolStarted:
+		if p.Kind != event.ToolKindSubagent {
+			return nil
+		}
+		return r.Store.RecordSubagentStart(ctx, SubagentStart{ID: store.NewID(), SessionID: se.ID,
+			ProjectID: se.ProjectID, Seq: e.Seq, Turn: e.Turn, ToolID: p.ToolID, AgentType: agentType(p.Input),
+			At: e.TS})
+	case *event.ToolFinished:
+		return r.toolFinished(ctx, se, e, p)
+	case *event.CommitsAdded:
+		return r.Store.RecordCommits(ctx, Commits{ID: store.NewID(), SessionID: se.ID, ProjectID: se.ProjectID,
+			ParentSessionID: se.ParentID, Seq: e.Seq, Turn: e.Turn, Repo: p.Repo, Commits: int64(p.Count),
+			Ahead: int64(p.Ahead), At: e.TS})
 	case *event.FilesChanged:
 		c := FileChange{ID: store.NewID(), SessionID: se.ID, ProjectID: se.ProjectID, Seq: e.Seq, Turn: e.Turn,
 			Repo: p.Repo, Files: int64(len(p.Files)), At: e.TS}
-		for _, f := range p.Files {
-			c.LinesAdded += int64(f.Added)
-			c.LinesRemoved += int64(f.Removed)
+		if p.TotalFiles > 0 || p.Added > 0 || p.Removed > 0 {
+			// The list is cut short when a turn changed very many files: the totals then also say what it does not.
+			c.Files, c.LinesAdded, c.LinesRemoved = int64(p.TotalFiles), p.Added, p.Removed
+			if c.Files == 0 {
+				c.Files = int64(len(p.Files))
+			}
+		} else {
+			for _, f := range p.Files {
+				c.LinesAdded += int64(f.Added)
+				c.LinesRemoved += int64(f.Removed)
+			}
 		}
 		return r.Store.RecordFileChange(ctx, c)
 	case *event.ProviderPassthrough:
@@ -245,16 +268,62 @@ func (r *Recorder) turnStart(ctx context.Context, se Session, e event.Event, p *
 // maxClass bounds a counter's class: a provider's message name is short, and one that is not is cut.
 const maxClass = 64
 
-// class is s cut to maxClass bytes on a rune boundary.
-func class(s string) string {
-	if len(s) <= maxClass {
+// cutBytes is s cut to n bytes on a rune boundary.
+func cutBytes(s string, n int) string {
+	if len(s) <= n {
 		return s
 	}
-	n := maxClass
 	for n > 0 && !utf8.RuneStart(s[n]) {
 		n--
 	}
 	return s[:n]
+}
+
+// class is s cut to maxClass bytes.
+func class(s string) string { return cutBytes(s, maxClass) }
+
+// maxAgentType bounds a subagent's type: a name the agent uses, not a description.
+const maxAgentType = 100
+
+// agentType reads the subagent type from a tool.started's raw input. The input also holds the prompt, so only this
+// one field is read, and it is a category (general-purpose, Explore), never content. No input, an input cut to a
+// string, or a subagent_type of another type gives "".
+func agentType(in json.RawMessage) string {
+	var v struct {
+		SubagentType string `json:"subagent_type"`
+	}
+	if len(in) == 0 || json.Unmarshal(in, &v) != nil {
+		return ""
+	}
+	return cutBytes(v.SubagentType, maxAgentType)
+}
+
+// toolFinished closes a subagent call whose start the ledger holds, and records a pull request the call's result
+// names. The two are independent: a subagent call can open one, and so can any other tool.
+func (r *Recorder) toolFinished(ctx context.Context, se Session, e event.Event, p *event.ToolFinished) error {
+	start, ok, err := r.Store.SubagentStart(ctx, se.ID, p.ToolID, e.Seq)
+	if err != nil {
+		return err
+	}
+	if ok {
+		dur := p.DurationMs
+		if dur == 0 {
+			dur = e.TS.Sub(start.At).Milliseconds()
+		}
+		if err := r.Store.RecordSubagent(ctx, Subagent{ID: store.NewID(), SessionID: se.ID, ProjectID: se.ProjectID,
+			ParentSessionID: se.ParentID, Seq: e.Seq, Turn: e.Turn, ToolID: p.ToolID, AgentType: start.AgentType,
+			StartedAt: start.At, EndedAt: e.TS, DurationMs: dur, Status: string(p.Status)}); err != nil {
+			return err
+		}
+	}
+	pr := p.Result
+	if pr == nil || pr.PullRequest == nil || pr.PullRequest.Repo == "" || pr.PullRequest.Number <= 0 {
+		return nil
+	}
+	seq := e.Seq
+	return r.RecordPullRequest(ctx, PullRequest{ID: store.NewID(), SessionID: se.ID, ProjectID: se.ProjectID,
+		Repo: pr.PullRequest.Repo, Number: int64(pr.PullRequest.Number), Action: PullRequestOpened, Seq: &seq,
+		At: e.TS})
 }
 
 func (r *Recorder) counter(ctx context.Context, se Session, e event.Event, counter, cls string) error {
