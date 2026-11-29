@@ -126,6 +126,15 @@ func executionEnd(t *testing.T, typ, sid string) Envelope {
 	return envOf(t, typ, `{"sessionID":"`+sid+`"}`)
 }
 
+// launchReturned is the subagent tool's result for a child still working in the background: the call returned at once
+// and named the child as running, which is what makes the child's end owe a report. A status of "completed" is the
+// result of a call that waited for its subagent.
+func launchReturned(t *testing.T, child, status string) Envelope {
+	t.Helper()
+	return envOf(t, "session.tool.success", `{"sessionID":"`+subagentParent+`","id":"call_sub","content":[],`+
+		`"metadata":{"sessionID":"`+child+`","status":"`+status+`"}}`)
+}
+
 // report is the synthetic inbox item the server queues for a subagent's end: child is empty for one that names none.
 func report(t *testing.T, sid, inbox, child string) Envelope {
 	t.Helper()
@@ -169,7 +178,9 @@ func TestSubagents_twoChildren(t *testing.T) {
 	)
 	s := newSubagents(subagentParent)
 	s.observe(childCreated(t, first, subagentParent))
+	s.observe(launchReturned(t, first, "running"))
 	s.observe(childCreated(t, second, subagentParent))
+	s.observe(launchReturned(t, second, "running"))
 	wantState(t, s, "two children created", subSnapshot{held: true, working: []string{first, second}})
 
 	s.observe(executionEnd(t, "session.execution.succeeded", first))
@@ -222,6 +233,7 @@ func TestSubagents_childRunsAgain(t *testing.T) {
 	)
 	s := newSubagents(subagentParent)
 	s.observe(childCreated(t, child, subagentParent))
+	s.observe(launchReturned(t, child, "running"))
 	s.observe(executionEnd(t, "session.execution.succeeded", child))
 	s.observe(report(t, subagentParent, first, child))
 	s.observe(inboxDelivered(t, subagentParent, first))
@@ -242,6 +254,7 @@ func TestSubagents_giveUp(t *testing.T) {
 	const child = "ses_a"
 	s := newSubagents(subagentParent)
 	s.observe(childCreated(t, child, subagentParent))
+	s.observe(launchReturned(t, child, "running"))
 	s.observe(executing(t, child))
 	wantState(t, s, "the child works", subSnapshot{held: true, working: []string{child}})
 	s.giveUp(child)
@@ -411,4 +424,90 @@ func TestSubagents_restore(t *testing.T) {
 	// The execution it waits for takes it out of the queue, and with it the hold.
 	s.observe(executionEnd(t, "session.execution.succeeded", subagentParent))
 	wantState(t, s, "the execution that answered it", subSnapshot{})
+}
+
+// Whether a child owes a report is what its launch said: a call that returned while the child works names it as running
+// in the tool's result, and the child's end is then the report the turn waits for. A call that waited for its subagent
+// returns once the child is done and names it not running, so that child holds nothing once its execution is over —
+// while it works it is one of the turn's all the same.
+func TestSubagents_launchDecidesTheReport(t *testing.T) {
+	const (
+		waited     = "ses_waited"
+		background = "ses_background"
+	)
+	s := newSubagents(subagentParent)
+	s.observe(childCreated(t, waited, subagentParent))
+	wantState(t, s, "a child of a call still waiting", subSnapshot{held: true, working: []string{waited}})
+	s.observe(launchReturned(t, waited, "completed"))
+	s.observe(executionEnd(t, "session.execution.succeeded", waited))
+	wantState(t, s, "the child of a call that waited for it", subSnapshot{})
+	if !s.owns(waited) {
+		t.Error("a child that owes nothing is still one of the turn's: its steps counted while it worked")
+	}
+
+	s.observe(childCreated(t, background, subagentParent))
+	s.observe(launchReturned(t, background, "running"))
+	s.observe(executionEnd(t, "session.execution.succeeded", background))
+	wantState(t, s, "the child of a call that returned at once", subSnapshot{held: true, ended: []string{background}})
+	s.observe(report(t, subagentParent, "msg_1", background))
+	wantState(t, s, "its report queued", subSnapshot{held: true})
+	s.observe(inboxDelivered(t, subagentParent, "msg_1"))
+	s.observe(executionEnd(t, "session.execution.succeeded", subagentParent))
+	wantState(t, s, "the execution that answered its report", subSnapshot{})
+}
+
+// A child under a child: the first one's execution ends because it started the second in the background, and its report
+// is owed while the second still works. The turn is held by that work, so the wait for the report is armed only once
+// the second one's execution is over too, and then with a full grace of its own.
+func TestSubagents_grandchildHoldsWhileTheChildAwaits(t *testing.T) {
+	const (
+		child      = "ses_a"
+		grandchild = "ses_b"
+	)
+	s := newSubagents(subagentParent)
+	s.observe(childCreated(t, child, subagentParent))
+	s.observe(launchReturned(t, child, "running"))
+	s.observe(childCreated(t, grandchild, child))
+	s.observe(executing(t, grandchild))
+	s.observe(executionEnd(t, "session.execution.succeeded", child))
+	wantState(t, s, "the child's execution ended, its report owed", subSnapshot{held: true, ended: []string{child}})
+	if got := s.running(); !slices.Equal(got, []string{grandchild}) {
+		t.Errorf("running %v, want the grandchild", got)
+	}
+
+	r := &run{sid: subagentParent, subs: s, turn: &turn{}}
+	defer r.stopReport()
+	r.armReport()
+	if r.reportC != nil {
+		t.Error("the report wait was armed while the grandchild still works")
+	}
+
+	s.observe(executionEnd(t, "session.execution.succeeded", grandchild))
+	wantState(t, s, "the grandchild ended", subSnapshot{held: true, ended: []string{child}})
+	r.armReport()
+	if r.reportC == nil {
+		t.Error("the report wait was not armed once nothing but the owed report holds the turn")
+	}
+}
+
+// After a break, a child the record names is one whose launch left it running in the background: it is awaited when its
+// execution is over with no report in the record, and it owes again when a follow-up's end comes. A child the state knew
+// as one a call waited for is asked for nothing.
+func TestSubagents_restoreFollowsTheLaunch(t *testing.T) {
+	const (
+		waited  = "ses_waited"
+		awaited = "ses_awaited"
+	)
+	s := newSubagents(subagentParent)
+	s.observe(childCreated(t, waited, subagentParent))
+	s.observe(launchReturned(t, waited, "completed"))
+	s.observe(executionEnd(t, "session.execution.succeeded", waited))
+	wantState(t, s, "a child a call waited for", subSnapshot{})
+
+	s.restore(nil, []string{awaited}, false)
+	wantState(t, s, "a child the record named as running", subSnapshot{held: true, ended: []string{awaited}})
+	s.observe(executing(t, awaited))
+	wantState(t, s, "its follow-up works", subSnapshot{held: true, working: []string{awaited}})
+	s.observe(executionEnd(t, "session.execution.interrupted", awaited))
+	wantState(t, s, "its follow-up ended", subSnapshot{held: true, ended: []string{awaited}})
 }

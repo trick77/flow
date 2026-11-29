@@ -1010,10 +1010,11 @@ func (r *run) frame(env Envelope) {
 		return
 	}
 	if r.turn.interrupted && endsTurn(env.Type) {
-		// The stop ended the turn's business with the reports too: what a cancelled child queued, or an execution was
-		// answering when it was stopped, is no answer the turn still waits for. Only a child that still works or still
-		// owes its report holds it from here on.
-		r.subs.dropReports()
+		// The stop ends the turn's business with the answer a cancelled execution was giving: the report it was
+		// delivered is dropped with it. A report that is queued and was never delivered is no answer of this
+		// execution's, so it keeps holding the turn: the server starts the parent for it, and that execution is
+		// interrupted as it starts.
+		r.subs.dropDelivered()
 	}
 	if !r.turn.live {
 		// The turn is not this execution's until its own prompt is delivered: what arrives before belongs to an
@@ -1181,16 +1182,18 @@ func (r *run) stopGrace() {
 // report needs: the server promises one for every child's end, but a child whose server died makes none, and the turn
 // must not wait for good on that promise. Only a turn that shows a subagent is ever owed a report: any other arms no
 // wait at all.
+//
+// The grace is armed only while an owed report is the only thing holding the turn: a session that executes — the turn's
+// own or a subagent at any depth — or a report that is queued or being answered holds the turn on its own, and a grace
+// running under it would give up a report the turn is not waiting on yet. A full grace starts from the moment the
+// report is left alone.
 func (r *run) armReport() {
-	if !r.subagentTurn(nil) {
+	if r.turn == nil || !r.subagentTurn(nil) {
 		r.stopReport()
 		return
 	}
-	var ended []string
-	if r.turn != nil {
-		ended = r.subs.ended()
-	}
-	if len(ended) == 0 {
+	ended := r.subs.ended()
+	if len(ended) == 0 || r.executing || len(r.subs.running()) > 0 || r.subs.queued || len(r.subs.reports) > 0 {
 		r.stopReport()
 		return
 	}
@@ -1215,12 +1218,14 @@ func (r *run) stopReport() {
 // reportDue is the report wait that ran out: a child still in ended() never queues one — the server that would have
 // was gone with it — so it is given up, and what the evidence then says of the turn is decided. A stream that is down
 // or a catch-up still owed says nothing about a missing report: the record may already hold the report and the
-// follow-up that answers it, so the wait is armed again and the catch-up decides.
+// follow-up that answers it, so the wait is armed again and the catch-up decides. A session that executes since the
+// grace was armed holds the turn itself — a child that ended because it started a subagent of its own, whose work is
+// not a report given up on — so the wait is armed again and decides once that work is over.
 func (r *run) reportDue() {
 	if r.turn == nil {
 		return
 	}
-	if r.catchingUp || !r.connected {
+	if r.catchingUp || !r.connected || r.executing || len(r.subs.running()) > 0 {
 		r.armReport()
 		return
 	}
@@ -1313,13 +1318,18 @@ func (r *run) endTurn(d event.EventDraft) {
 }
 
 // endTurnNow closes a turn whose own end arrived — from the stream or from the message list: nothing about it runs
-// unseen any more, so the next post needs no stop first.
+// unseen any more, so the next post needs no stop first — unless it leaves subagent sessions behind that still work or
+// still owe a report, which the next post stops like any other turn this adapter ended itself.
 func (r *run) endTurnNow() {
 	r.stopDelivery()
 	r.stopGrace()
 	r.stopGiveUp()
 	r.stopReport()
 	r.stopHold()
+	r.keepSubagents()
+	if len(r.stranded) > 0 {
+		r.dirty = true
+	}
 	r.subs.reset()
 	r.pendingRetryC = nil
 	r.catchingUp = false
@@ -1328,28 +1338,34 @@ func (r *run) endTurnNow() {
 	r.requests.clear()
 }
 
-// keepSubagents remembers the sessions of the turn that may still work once it ended here — the children that run and
-// those whose report the turn still awaited: subs.reset forgets them with the turn, and the next post stops what may
-// still run before it posts, as does a stop on the host's way out. Without that a child whose own stop failed would
-// work on with nobody recording it.
+// keepSubagents remembers the sessions of the turn that may still work once it ended here — the owned sessions that
+// execute, at any depth, and the direct children whose report was given up or is still owed: subs.reset forgets them
+// with the turn, and the next post stops what may still run before it posts, as does a stop on the host's way out.
+// Without that a child whose own stop failed would work on with nobody recording it.
 func (r *run) keepSubagents() {
-	if r.stranded == nil {
-		r.stranded = map[string]bool{}
-	}
-	for _, id := range append(r.subs.running(), r.subs.ended()...) {
+	for _, id := range append(r.subs.running(), r.subs.owed()...) {
+		if r.stranded == nil {
+			r.stranded = map[string]bool{}
+		}
 		r.stranded[id] = true
 	}
 }
 
-// stopStranded interrupts the sessions an ended turn left behind and forgets them: the server was told, and the next
-// turn has no business with them.
+// stopStranded interrupts the sessions an ended turn left behind and forgets the ones the server answered: an id whose
+// stop succeeded is the server's business no more, and one it answered as gone has nothing left to stop. A stop that
+// failed otherwise — a server that did not answer, or answered an error — keeps the id for the next attempt, since the
+// session may still work.
 func (r *run) stopStranded(ctx context.Context) {
 	for _, id := range slices.Sorted(maps.Keys(r.stranded)) {
 		if _, err := r.a.cfg.Client.Interrupt(ctx, id); err != nil && !IsNotFound(err) {
 			r.a.cfg.Log.Warn("opencode subagent interrupt failed", "session", id, "err", err)
+			continue
 		}
+		delete(r.stranded, id)
 	}
-	r.stranded = nil
+	if len(r.stranded) == 0 {
+		r.stranded = nil
+	}
 }
 
 // endTurnWithTools ends the open turn the way an end frame would: the tools it still holds finish as interrupted
@@ -1524,11 +1540,18 @@ func (r *run) send(c event.Command) {
 			r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
 			return
 		}
-		// The subagent sessions an ended turn left behind are stopped here too: they run under sessions of their own,
-		// and a stop that named only the session would leave them working on unrecorded.
-		r.stopStranded(r.ctx)
 		r.dirty = false
 	}
+	// The subagent sessions an ended turn left behind are stopped before the post, after the stop of the session
+	// itself: they run under sessions of their own, and a stop that named only the session would leave them working on
+	// unrecorded. A child the frames showed after its turn was over is one of them.
+	r.keepSubagents()
+	r.stopStranded(r.ctx)
+	// The subagent state belongs to the turn that opens here: what the frames between two turns showed — a report
+	// that arrived after its turn was given up, a child of an execution that ended dirty — must not hold this turn or
+	// wait on the next.
+	r.subs.reset()
+	r.stopReport()
 	if !r.started {
 		r.started = true
 		// The host logs this as its provider_session notice and keeps only the id; the rest is what the contract
@@ -1713,7 +1736,9 @@ func modelValue(model string) (Model, bool) {
 }
 
 // interrupt asks for the open turn to stop and keeps the turn open until its own end frame says so. Only a session
-// that is gone ends the turn here, and a grace bounds the wait after the server says nothing runs. A stop of the turn
+// that is gone ends the turn here, and the grace bounds the wait after the interrupt was asked: a stop is answered
+// with what the server interrupted, but the end frame it promises may not come — or the answer may be an execution the
+// server started for a report the turn no longer waits on, which is interrupted again as it starts. A stop of the turn
 // is a stop of what it started: the children that work now are interrupted too.
 func (r *run) interrupt() {
 	if r.turn == nil {
@@ -1722,8 +1747,7 @@ func (r *run) interrupt() {
 	r.turn.interrupted = true
 	r.stopGrace()
 	r.interruptChildren(r.ctx)
-	ok, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid)
-	if err != nil {
+	if _, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid); err != nil {
 		if IsNotFound(err) {
 			r.a.cfg.Log.Warn("opencode interrupt: the session is gone", "err", err)
 			r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
@@ -1735,9 +1759,7 @@ func (r *run) interrupt() {
 			Level: event.NoticeLevelWarning}))
 		return
 	}
-	if !ok {
-		r.armGrace()
-	}
+	r.armGrace()
 }
 
 // interruptChildren asks every session of the turn that works now to stop, the grandchildren among them: they run
