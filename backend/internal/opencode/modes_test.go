@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/trick77/flow/internal/event"
@@ -48,12 +49,8 @@ func TestRulesFor(t *testing.T) {
 			Rule{Action: "shell", Resource: "wc *", Effect: "allow"},
 			Rule{Action: "shell", Resource: "pwd", Effect: "allow"},
 			Rule{Action: "shell", Resource: "git status*", Effect: "allow"},
-			Rule{Action: "shell", Resource: "git diff*", Effect: "allow"},
-			Rule{Action: "shell", Resource: "git log*", Effect: "allow"},
-			Rule{Action: "shell", Resource: "git show*", Effect: "allow"},
 			Rule{Action: "shell", Resource: "grep *", Effect: "allow"},
 			Rule{Action: "shell", Resource: "rg *", Effect: "allow"},
-			Rule{Action: "shell", Resource: "find *", Effect: "allow"},
 		)},
 		{event.PermissionModeFullAccess, []Rule{}},
 		{"", []Rule{}},
@@ -76,6 +73,15 @@ func TestRulesFor(t *testing.T) {
 	for _, r := range auto[1:] {
 		if r.Effect != "allow" {
 			t.Errorf("auto's rule %v is not an allow after the ask", r)
+		}
+	}
+	// A command with an option that writes stays out of the auto mode: find (-delete, -exec), and the git commands
+	// that take --output=<file>.
+	for _, r := range auto {
+		for _, banned := range []string{"find", "git diff", "git log", "git show"} {
+			if strings.HasPrefix(r.Resource, banned) {
+				t.Errorf("auto allows %q, which can write", r.Resource)
+			}
 		}
 	}
 }

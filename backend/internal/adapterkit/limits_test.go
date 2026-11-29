@@ -155,6 +155,33 @@ func TestFitText(t *testing.T) {
 	if !strings.HasPrefix(text, "ä") || !strings.HasSuffix(text, "ä") {
 		t.Fatalf("FitText lost a head or a tail: %q", text[:8]+"…"+text[len(text)-8:])
 	}
+	// A plain long text is cut at the bound and keeps both ends; the cut's own mark and the field's quotes are the
+	// only bytes over the bound, so it is cut once, as it was before escapes were measured.
+	plain := strings.Repeat("a", 3*event.MaxText)
+	cut, cutTruncated := adapterkit.FitText(plain)
+	if !cutTruncated || len(cut) != event.MaxText {
+		t.Fatalf("FitText of a plain long text = %d bytes, %t; want one cut at event.MaxText", len(cut), cutTruncated)
+	}
+	if !strings.HasPrefix(cut, "a") || !strings.HasSuffix(cut, "a") {
+		t.Fatal("FitText lost the head or the tail of the plain text")
+	}
+}
+
+// TestFitTextEscapes covers a text whose escapes multiply its bytes: a cut at event.MaxText is still too long, so the
+// bound is halved until the encoded result fits. Escapes must not cost the text its place in the log.
+func TestFitTextEscapes(t *testing.T) {
+	// Go writes < as a six-byte \u003c escape: six bytes per character once encoded.
+	escaped := strings.Repeat("<", 3*event.MaxText)
+	text, truncated := adapterkit.FitText(escaped)
+	if !truncated {
+		t.Fatal("FitText of an escape-heavy text was not truncated")
+	}
+	if b, err := json.Marshal(text); err != nil || len(b) > event.MaxText {
+		t.Fatalf("FitText left %d encoded bytes, want at most %d", len(b), event.MaxText)
+	}
+	if !strings.HasPrefix(text, "<") || !strings.HasSuffix(text, "<") {
+		t.Fatal("FitText lost the head or the tail of the escape-heavy text")
+	}
 }
 
 // TestCapJSONEmptyIsNull covers a raw value that is no JSON at all: a draft still has to carry one.

@@ -93,7 +93,25 @@ func DisplayPath(p, cwd string) string {
 }
 
 // FitText shortens a text block that would not fit a log line instead of dropping it: the rule for assistant text
-// and thinking blocks, whose bound is event.MaxText measured as encoded JSON.
+// and thinking blocks, whose bound is event.MaxText measured as encoded JSON, the size a log line holds. Escapes make
+// a text longer than its bytes, so a cut at the bound can still encode to well over it: the text is then cut again at
+// half the bound, and so on, until the result fits. The cut adds a few bytes of its own, its mark and the field's
+// quotes, so the bound is read with that allowance: those bytes alone must not cost a plain text half its length.
 func FitText(s string) (text string, truncated bool) {
-	return CutHeadTail(s, event.MaxText)
+	if event.TextFits(s) {
+		return s, false
+	}
+	allowance := 2 // the quotes of the field the text is encoded into
+	if b, err := json.Marshal(CutMark); err == nil {
+		allowance += len(b) - len(CutMark)
+	}
+	max := event.MaxText
+	for {
+		text, _ = CutHeadTail(s, max)
+		if b, err := json.Marshal(text); err == nil && len(b) <= event.MaxText+allowance {
+			return text, true
+		}
+		// Only the mark is left at some point, and it fits: the loop ends there.
+		max /= 2
+	}
 }

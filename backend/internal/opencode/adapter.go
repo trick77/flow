@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -736,26 +737,63 @@ func (r *run) adopt() error {
 }
 
 // applyMode switches the session's agent and rules; before the first create the create carries both, so there is
-// nothing to do.
+// nothing to do. Each call leaves the session holding the old and the new side for a moment, so the state in between
+// is the stricter one: entering plan, the plan agent comes first, since it decides what it may touch; leaving plan,
+// the rules come first, since they already narrow what the agent then allows, and two modes outside plan run the same
+// agent. A second call that fails undoes the first, best effort, so the session matches the mode Flow keeps reporting.
 func (r *run) applyMode(mode event.PermissionMode) error {
 	if !r.ensured {
 		return nil
 	}
-	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, agentFor(mode, r.a.cfg.Agent)); err != nil {
+	old := r.mode
+	if mode == event.PermissionModePlan {
+		if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, agentFor(mode, r.a.cfg.Agent)); err != nil {
+			return err
+		}
+		if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, rulesFor(mode)); err != nil {
+			r.undoAgent(old)
+			return err
+		}
+		return nil
+	}
+	if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, rulesFor(mode)); err != nil {
 		return err
 	}
-	return r.a.cfg.Client.SetPermissions(r.ctx, r.sid, rulesFor(mode))
+	if old != event.PermissionModePlan {
+		return nil
+	}
+	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, agentFor(mode, r.a.cfg.Agent)); err != nil {
+		r.undoRules(old)
+		return err
+	}
+	return nil
 }
 
-// applyModel sets the model with the effort as its variant; a model without a provider is the server's own, which no
-// call can name.
+// undoAgent puts the agent of mode back, best effort: the change was refused, and leaving the session on an agent the
+// mode in force does not run would hand the owner a session that is not the one Flow reports.
+func (r *run) undoAgent(mode event.PermissionMode) {
+	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, agentFor(mode, r.a.cfg.Agent)); err != nil {
+		r.a.cfg.Log.Warn("opencode agent not put back", "err", err)
+	}
+}
+
+// undoRules puts the rules of mode back, best effort, for the same reason.
+func (r *run) undoRules(mode event.PermissionMode) {
+	if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, rulesFor(mode)); err != nil {
+		r.a.cfg.Log.Warn("opencode rules not put back", "err", err)
+	}
+}
+
+// applyModel sets the model with the effort as its variant. A model with no provider part is the server's own and no
+// call can name it, so a change to one the server cannot be told is a failure the caller reports; only the first
+// create may leave the model out and run on the server's default.
 func (r *run) applyModel(model string, effort event.Effort) error {
 	if !r.ensured {
 		return nil
 	}
 	m, ok := modelValue(model, effort)
 	if !ok {
-		return nil
+		return fmt.Errorf("opencode: model %q names no provider", model)
 	}
 	return r.a.cfg.Client.SetModel(r.ctx, r.sid, m)
 }

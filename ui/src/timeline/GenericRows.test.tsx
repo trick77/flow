@@ -179,6 +179,9 @@ describe("notice texts", () => {
     "sidecar_reply_not_pending",
     "github_token_expired",
     "github_disconnected",
+    "message_may_not_have_run",
+    "reply_failed",
+    "interrupt_failed",
   ];
   it.each(codes)("%s", (code) => {
     const state = reduceStream(emptyStream, {
