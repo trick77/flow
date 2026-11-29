@@ -42,7 +42,7 @@ is added before code imports it.
 | preview | `internal/preview` | `httpapi.Previews`, `Options.Preview`, `Options.IsPreviewHost` | flowdproto |
 | helper-model tasks | `internal/helper` | titles, branch names, summaries, PR text | toolkit/llmwire, metering |
 | metering | `internal/metering` | the usage ledger: `sessions.Meter` (fed by the follower), `metering.Store`, the `Record*` API | imports no area (every area may call it); reads `session_worktrees` + `project_repos` for a turn's repos |
-| flowd runtime | `cmd/flowd`, `internal/supervisor`, `internal/flowdclient`, `internal/eventlog`, `internal/mcp`, `internal/gitdiff` (the parsers of git's diff output, shared by flowd and the session host) | flowdproto server and client, units, credentials delivery, MCP, gate shim, terminals (`flowd term`) | layout, hostproto |
+| flowd runtime | `cmd/flowd`, `internal/supervisor`, `internal/flowdclient`, `internal/eventlog`, `internal/mcp`, `internal/gitdiff` (the parsers of git's diff output, shared by flowd and the session host), `internal/turnfacts` (a turn's changed files and added commits, from two snapshots of a work tree) | flowdproto server and client, units, credentials delivery, MCP, gate shim, terminals (`flowd term`) | layout, hostproto |
 | flowd Claude adapter host | `internal/host`, `internal/host/claude` (the sidecar child: start line, environment, supervision) | `flowd host`: log writer, queue, status, sidecar child | eventlog, hostproto, event, adapterkit |
 | adapter kit | `internal/adapterkit` | queue, drafts and codes every adapter shares | event |
 | flowd OpenCode adapter | `internal/opencode` | OpenCode bridge inside the host | event, adapterkit |
