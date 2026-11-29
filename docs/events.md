@@ -18,7 +18,7 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   demo), `commands.jsonl` (one per command kind), `mapping/claude.jsonl` and `mapping/opencode.jsonl` (provider input → expected drafts). The Go suite
   validates every fixture against the schema and round-trips it through the generated types; the sidecar and UI
   suites read the same files. The mapping fixtures are synthetic, written from the documentation: the adapters'
-  contract tests replace them with recorded real streams.
+  contract tests replace them with recorded real streams (`opencode/text-turn.sse` is one recorded OpenCode turn).
 
 ## Envelope, ids, ordering
 
@@ -236,6 +236,14 @@ to the session's `sessionID`; envelope `{id, type, location, data}`.
 | `session.retry.scheduled`, `session.compaction.ended` | `notice` |
 | any other event type | `provider.passthrough` (`name` = `type`, `raw` = the whole envelope) |
 | reconnect | `GET /api/session/{id}/message` paged by cursor; drafts for parts after the last logged ones |
+
+The event stream (`GET /api/event`) has no replay, so the adapter opens it and waits for its `server.connected`
+frame before it posts the prompt; no frame of the turn can be lost that way. `tokens.input` excludes the cache
+reads (the recorded cost only adds up that way), so it maps to `usage.inputTokens` and `cache.read` to
+`usage.cacheReadTokens` as they are; the reasoning tokens count as output, since Flow's `Usage` has no field of
+their own. `turn.ended.provider` is `opencode`, and `turn.ended.model` is `<providerID>/<modelID>` of the turn's
+last step. The OpenCode session id is `ses_` + Flow's session id, and creating it again under that id returns the
+one already there, which is how a host that restarted finds its session.
 
 Plan mode: agent `plan`; OpenCode has no plan-approval request, so `plan.proposed` is not produced for OpenCode
 sessions (the plan arrives as text).

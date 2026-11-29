@@ -1,0 +1,376 @@
+package opencode
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"time"
+
+	"github.com/trick77/flow/internal/adapterkit"
+	"github.com/trick77/flow/internal/event"
+)
+
+// Reconnect bounds: the first retry waits this long, and each later one doubles, up to the maximum. A healthy
+// connection (server.connected) starts the wait over.
+const (
+	defaultReconnect = time.Second
+	maxReconnect     = 30 * time.Second
+)
+
+// Config wires an Adapter.
+type Config struct {
+	Client *Client
+	// Session is Flow's session id; the OpenCode session runs under sessionID(Session).
+	Session string
+	// Dir is the agent's working directory, the OpenCode session's location.
+	Dir string
+	// Model is "providerID/modelID" ("deepseek/deepseek-flash"); no slash runs on the server's default.
+	Model string
+	// Agent is the OpenCode agent the session runs; "" means "build".
+	Agent string
+	Title string
+	// Reconnect is the first wait before the event stream is opened again; it doubles up to 30 s (1 s when zero).
+	Reconnect time.Duration
+	Log       *slog.Logger
+}
+
+// Adapter drives one OpenCode session through the sandbox's opencode serve (host.Adapter).
+type Adapter struct {
+	cfg Config
+	q   *adapterkit.Queue
+}
+
+// New returns an Adapter; nothing runs before Run.
+func New(cfg Config) *Adapter {
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
+	}
+	if cfg.Reconnect <= 0 {
+		cfg.Reconnect = defaultReconnect
+	}
+	if cfg.Reconnect > maxReconnect {
+		cfg.Reconnect = maxReconnect
+	}
+	return &Adapter{cfg: cfg, q: adapterkit.NewQueue()}
+}
+
+// Send hands the command to the queue, which never blocks.
+func (a *Adapter) Send(c event.Command) error {
+	a.q.Push(c)
+	return nil
+}
+
+// frameMsg is one frame from a stream's reader, or the error that ended it.
+type frameMsg struct {
+	env Envelope
+	err error
+}
+
+// run is the state of one Run: the open stream, the turn it may run, and the reconnect wait.
+type run struct {
+	a   *Adapter
+	ctx context.Context
+	out chan<- event.EventDraft
+	// sid is the OpenCode session id of Flow's session.
+	sid string
+	// frames carries the open stream's frames until it breaks; nil while no stream is open. readCancel stops that
+	// stream's reader, and retryC fires when the next open is due.
+	frames     chan frameMsg
+	readCancel context.CancelFunc
+	stream     *Stream
+	retryC     <-chan time.Time
+	delay      time.Duration
+	// connected: server.connected was seen on the open stream, so the prompt may be posted (the stream has no
+	// replay: a prompt sent before it is connected loses its first frames).
+	connected bool
+	// openFailed: the current run of failed opens was already logged.
+	openFailed bool
+	// ensured: EnsureSession succeeded once this life; started: the session.started draft was emitted.
+	ensured, started bool
+	// turn is the open turn, nil while none runs.
+	turn *turn
+}
+
+// Run relays commands and the event stream, and returns only once ctx ends.
+func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
+	r := &run{a: a, ctx: ctx, out: out, sid: sessionID(a.cfg.Session), delay: a.cfg.Reconnect}
+	r.loop()
+	return nil
+}
+
+func (r *run) loop() {
+	r.open()
+	for {
+		for _, c := range r.a.q.Take() {
+			r.command(c)
+		}
+		select {
+		case <-r.ctx.Done():
+			r.closeStream()
+			return
+		case <-r.a.q.Wake():
+		case fr, ok := <-r.frames:
+			if !ok {
+				r.frames = nil
+				continue
+			}
+			if fr.err != nil {
+				r.broke(fr.err)
+				continue
+			}
+			r.frame(fr.env)
+		case <-r.retryC:
+			r.retryC = nil
+			r.open()
+		}
+	}
+}
+
+// open opens the event stream and starts its reader; a failure is logged once per run of failures and retried
+// after the growing wait.
+func (r *run) open() {
+	s, err := r.a.cfg.Client.Events(r.ctx)
+	if err != nil {
+		if !r.openFailed {
+			r.a.cfg.Log.Warn("opencode event stream not opened", "err", err)
+			r.openFailed = true
+		}
+		r.scheduleRetry()
+		return
+	}
+	r.openFailed = false
+	r.stream = s
+	r.connected = false
+	stctx, cancel := context.WithCancel(r.ctx)
+	r.readCancel = cancel
+	r.frames = make(chan frameMsg, 64)
+	go r.read(stctx, s, r.frames)
+}
+
+// read feeds a stream's frames to Run until the stream breaks or stctx ends.
+func (r *run) read(stctx context.Context, s *Stream, ch chan<- frameMsg) {
+	defer close(ch)
+	for {
+		env, err := s.Next()
+		if err != nil {
+			select {
+			case ch <- frameMsg{err: err}:
+			case <-stctx.Done():
+			}
+			return
+		}
+		select {
+		case ch <- frameMsg{env: env}:
+		case <-stctx.Done():
+			return
+		}
+	}
+}
+
+func (r *run) closeStream() {
+	if r.readCancel != nil {
+		r.readCancel()
+		r.readCancel = nil
+	}
+	if r.stream != nil {
+		_ = r.stream.Close()
+		r.stream = nil
+	}
+	r.frames = nil
+	r.connected = false
+}
+
+func (r *run) scheduleRetry() {
+	r.retryC = time.After(r.delay)
+	r.delay *= 2
+	if r.delay > maxReconnect {
+		r.delay = maxReconnect
+	}
+}
+
+// broke handles a stream that ended. A turn it was running ends here with what it summed up: the frames since the
+// break are lost (the stream has no replay; reading them back from the message list follows), so their usage and
+// cost never arrive.
+func (r *run) broke(err error) {
+	r.closeStream()
+	if r.ctx.Err() != nil {
+		return
+	}
+	r.a.cfg.Log.Warn("opencode event stream ended", "err", err)
+	if r.turn != nil {
+		r.emit(r.turn.endedDraft(event.TurnOutcomeError, adapterkit.CodeExited))
+		r.turn = nil
+	}
+	r.scheduleRetry()
+}
+
+// frame routes one frame: the first server.connected makes the stream usable; inside a turn, the session's frames
+// are translated, while other sessions', frames without a session and frames outside a turn are dropped.
+func (r *run) frame(env Envelope) {
+	if env.Type == "server.connected" {
+		r.connected = true
+		r.delay = r.a.cfg.Reconnect
+		return
+	}
+	if r.turn == nil || env.SessionID != r.sid {
+		return
+	}
+	drafts, ended := r.turn.translate(env)
+	if len(drafts) == 0 && !ended {
+		// A frame that decoded into nothing useful (a shape this build does not read, or not one at all) is
+		// diagnosed by its type: the body may be large or carry the prompt, and neither belongs in the journal.
+		r.a.cfg.Log.Debug("opencode frame without a draft", "type", env.Type, "frame", env.ID)
+	}
+	for _, d := range drafts {
+		if !r.emit(d) {
+			return
+		}
+	}
+	if ended {
+		r.turn = nil
+	}
+}
+
+// emit passes a draft to the host, giving up when the host stops.
+func (r *run) emit(d event.EventDraft) bool {
+	select {
+	case r.out <- d:
+		return true
+	case <-r.ctx.Done():
+		return false
+	}
+}
+
+func (r *run) command(c event.Command) {
+	switch c.Kind {
+	case event.CmdMessageSend:
+		r.send(c)
+	case event.CmdTurnInterrupt:
+		r.interrupt()
+	default:
+		// permission.reply, question.reply, plan.reply and settings.set follow with the tools and the modes. A
+		// host.shutdown needs nothing here either: the OpenCode session lives in the server.
+	}
+}
+
+// send runs one message.send as a turn, ending it here on any failure up to the prompt. Every message.send ends in
+// exactly one turn.ended.
+func (r *run) send(c event.Command) {
+	var m event.MessageSend
+	if err := json.Unmarshal(c.Data, &m); err != nil {
+		r.a.cfg.Log.Error("opencode message.send unreadable", "err", err)
+		r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
+		return
+	}
+	if r.turn != nil {
+		// The host queues a message while a turn runs, so this is a bug in the host; the open turn ends here.
+		r.a.cfg.Log.Error("opencode message.send while a turn runs", "message", m.MessageID)
+		r.turn = nil
+		r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
+		return
+	}
+	if !r.awaitConnected() {
+		r.a.cfg.Log.Warn("opencode event stream not connected", "message", m.MessageID)
+		r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
+		return
+	}
+	if !r.ensured {
+		if err := r.ensure(); err != nil {
+			r.a.cfg.Log.Error("opencode session not ensured", "err", err)
+			r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
+			return
+		}
+		r.ensured = true
+	}
+	if !r.started {
+		r.started = true
+		// The host logs this as its provider_session notice and keeps only the id; the rest is what the contract
+		// requires, not what the host reads.
+		if !r.emit(adapterkit.Draft(event.KindSessionStarted, event.SessionStarted{
+			Provider: event.ProviderOpencode, Model: r.a.cfg.Model, Mode: event.PermissionModeAsk,
+			ProviderSessionID: r.sid, Cwd: r.a.cfg.Dir})) {
+			return
+		}
+	}
+	if _, err := r.a.cfg.Client.Prompt(r.ctx, r.sid, m.MessageID, m.Text); err != nil {
+		if IsNotFound(err) {
+			// The server no longer knows the session (it restarted): create it again, so the next turn finds it.
+			if e := r.ensure(); e != nil {
+				r.a.cfg.Log.Error("opencode session not created again", "err", e)
+				r.ensured = false
+			}
+		}
+		r.a.cfg.Log.Error("opencode prompt failed", "message", m.MessageID, "err", err)
+		r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
+		return
+	}
+	r.turn = &turn{}
+}
+
+// ensure creates the OpenCode session, or finds the one already under its id.
+func (r *run) ensure() error {
+	ns := NewSession{ID: r.sid, Title: r.a.cfg.Title, Agent: r.a.cfg.Agent, Directory: r.a.cfg.Dir}
+	if ns.Agent == "" {
+		ns.Agent = "build"
+	}
+	if m, ok := splitModel(r.a.cfg.Model); ok {
+		ns.Model = &m
+	}
+	_, err := r.a.cfg.Client.EnsureSession(r.ctx, ns)
+	return err
+}
+
+// interrupt stops the open turn. When the call fails or says there was nothing to stop, the turn ends here; else
+// the session.execution.interrupted frame ends it.
+func (r *run) interrupt() {
+	if r.turn == nil {
+		return
+	}
+	ok, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode interrupt failed", "err", err)
+		r.turn = nil
+		r.emit(adapterkit.TurnEnded(event.TurnOutcomeInterrupted, ""))
+		return
+	}
+	if !ok {
+		r.turn = nil
+		r.emit(adapterkit.TurnEnded(event.TurnOutcomeInterrupted, ""))
+	}
+}
+
+// awaitConnected waits until the open stream has said server.connected, opening a stream if none is open, for at
+// most CallTimeout.
+func (r *run) awaitConnected() bool {
+	if r.connected {
+		return true
+	}
+	deadline := time.NewTimer(CallTimeout)
+	defer deadline.Stop()
+	for !r.connected {
+		if r.frames == nil && r.retryC == nil {
+			r.open()
+			continue
+		}
+		select {
+		case <-r.ctx.Done():
+			return false
+		case fr, ok := <-r.frames:
+			if !ok {
+				r.frames = nil
+				continue
+			}
+			if fr.err != nil {
+				r.broke(fr.err)
+				continue
+			}
+			r.frame(fr.env)
+		case <-r.retryC:
+			r.retryC = nil
+			r.open()
+		case <-deadline.C:
+			return false
+		}
+	}
+	return true
+}
