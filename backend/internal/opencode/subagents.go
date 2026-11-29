@@ -31,9 +31,11 @@ type subagents struct {
 // and only a direct child holds the turn.
 type subagent struct {
 	direct bool
-	// running: the child's execution has not ended yet, from its creation or its execution's start until its own end.
+	// running: the session's execution has not ended yet, from its creation or its execution's start until its own
+	// end. A grandchild works under a session of its own too, so a stop of the turn has to reach it.
 	running bool
 	// ended: the child's execution ended and the report it queues has not been queued since, so it is still awaited.
+	// Only a direct child is ever awaited: a grandchild's report goes to its own parent.
 	ended bool
 }
 
@@ -62,10 +64,14 @@ func (s *subagents) note(e Envelope) {
 	case e.Type == "session.created":
 		s.created(e)
 	case e.Type == "session.execution.started":
-		if k := s.kids[e.SessionID]; k != nil && k.direct {
+		if k := s.kids[e.SessionID]; k != nil {
 			// A child that executes again — a follow-up the parent or the owner sent it — works again, and its next
-			// end queues a report of its own.
-			k.running, k.ended = true, false
+			// end queues a report of its own. A grandchild works on under a session of its own, which a stop has to
+			// reach, but its report is its own parent's.
+			k.running = true
+			if k.direct {
+				k.ended = false
+			}
 		}
 	case endsTurn(e.Type):
 		s.executionEnded(e.SessionID)
@@ -78,7 +84,8 @@ func (s *subagents) note(e Envelope) {
 
 // created records a session the server created under this one, or under a session already known: a direct child is
 // working from here, since the tool that started it returns before the child's first execution frame, and a
-// grandchild is remembered only so that its step frames are known to be this turn's.
+// grandchild is remembered so that its step frames are known to be this turn's and a stop reaches it: it works from its
+// own execution's start.
 func (s *subagents) created(e Envelope) {
 	var d struct {
 		SessionID string `json:"sessionID"`
@@ -105,8 +112,9 @@ func (s *subagents) created(e Envelope) {
 	s.kids[d.SessionID] = &subagent{direct: direct, running: direct}
 }
 
-// executionEnded applies an execution's end: a child's leaves it waiting for its report, while this session's ends the
-// execution that answers the reports it was delivered, and they are answered from then on.
+// executionEnded applies an execution's end: a child's leaves it waiting for its report, a grandchild's only says it
+// works no longer, while this session's ends the execution that answers the reports it was delivered, and they are
+// answered from then on.
 func (s *subagents) executionEnded(sid string) {
 	if sid == s.sid {
 		for id, r := range s.reports {
@@ -118,8 +126,11 @@ func (s *subagents) executionEnded(sid string) {
 		s.queued = false
 		return
 	}
-	if k := s.kids[sid]; k != nil && k.direct {
-		k.running, k.ended = false, true
+	if k := s.kids[sid]; k != nil {
+		k.running = false
+		if k.direct {
+			k.ended = true
+		}
 	}
 }
 
@@ -184,10 +195,15 @@ func (s *subagents) held() bool {
 // true when the record holds a report no execution has answered. Every direct child the caller asked is in one of the
 // three, so a child that is in none works no longer and waits for nothing: its report was in the record. Children the
 // state already knew stay known, and a child it did not know — its creation frame was in the gap — is one of this
-// session's from here on.
+// session's from here on. The reports it held are dropped: one seen queued or delivered before the break waits for a
+// delivery and an execution's end that may both have been in the gap, while the record's own entry for it and the
+// children's states stand in for them. A grandchild keeps what its own frames said of it: the record and the active
+// list say nothing about it.
 func (s *subagents) restore(working, ended []string, report bool) {
 	for _, k := range s.kids {
-		k.running, k.ended = false, false
+		if k.direct {
+			k.running, k.ended = false, false
+		}
 	}
 	for _, id := range working {
 		k := s.kid(id)
@@ -197,6 +213,7 @@ func (s *subagents) restore(working, ended []string, report bool) {
 		k := s.kid(id)
 		k.ended = true
 	}
+	s.reports = nil
 	s.queued = report
 }
 
@@ -226,11 +243,24 @@ func (s *subagents) children() []string {
 	return ids
 }
 
-// working lists the direct children that work now, sorted: the ones a stop must interrupt.
+// working lists the direct children that work now, sorted: the ones the turn waits on.
 func (s *subagents) working() []string {
 	var ids []string
 	for id, k := range s.kids {
 		if k.direct && k.running {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// running lists every session the turn owns that works now — its children and its grandchildren alike, sorted: a
+// grandchild runs under a session of its own, so a stop that named only the direct children would leave it working.
+func (s *subagents) running() []string {
+	var ids []string
+	for id, k := range s.kids {
+		if k.running {
 			ids = append(ids, id)
 		}
 	}
@@ -256,6 +286,15 @@ func (s *subagents) giveUp(child string) {
 	if k := s.kids[child]; k != nil {
 		k.ended = false
 	}
+}
+
+// dropReports forgets every report the state held, queued or being answered: the owner stopped the turn, so nothing a
+// cancelled child queued is owed an answer any more. The adapter interrupts the follow-up the server starts for such a
+// report at its session.execution.started, which can land before the item it was started for is delivered; a report
+// kept past that would stay queued for good and hold the turn open with it.
+func (s *subagents) dropReports() {
+	s.reports = nil
+	s.queued = false
 }
 
 // owns reports whether the id names a session this one created, grandchild sessions included: their steps count in
