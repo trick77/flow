@@ -14,24 +14,34 @@ export function identityMissing(
   return p.gitName.trim() === "" || p.gitEmail.trim() === "";
 }
 
-// useIdentityMissing reads the profile when the new-session view mounts and
+// useIdentityMissing reads the profile when the new-session view mounts,
 // each time it shows again (the owner may have set the identity in Settings
-// meanwhile). A failed read says nothing: the notice is a hint, never a
-// guess.
-export function useIdentityMissing(hidden: boolean): boolean {
-  const [profile, setProfile] = useState<Profile>();
+// meanwhile) and on every profile.updated of the app stream (profileRev,
+// useSessions). A "missing" answer counts only for the showing it was read
+// in: hidden, it is dropped, so a view shown again says nothing until its
+// own read answers. A failed read says nothing either: the notice is a hint,
+// never a guess.
+export function useIdentityMissing(hidden: boolean, profileRev = 0): boolean {
+  const [missing, setMissing] = useState(false);
+  const [wasHidden, setWasHidden] = useState(hidden);
+  if (hidden !== wasHidden) {
+    setWasHidden(hidden);
+    if (hidden) setMissing(false);
+  }
   useEffect(() => {
     if (hidden) return;
     let live = true;
     getProfile().then(
       (p) => {
-        if (live) setProfile(p);
+        if (live) setMissing(identityMissing(p));
       },
-      () => undefined,
+      () => {
+        if (live) setMissing(false);
+      },
     );
     return () => {
       live = false;
     };
-  }, [hidden]);
-  return identityMissing(profile);
+  }, [hidden, profileRev]);
+  return missing;
 }

@@ -57,7 +57,7 @@ describe("identityMissing", () => {
 
 describe("NewSession without a git identity", () => {
   const fetchMock = vi.fn<typeof fetch>();
-  let answer: () => Response;
+  let answer: () => Response | Promise<Response>;
 
   beforeEach(() => {
     resetCatalog();
@@ -105,9 +105,21 @@ describe("NewSession without a git identity", () => {
     const r = render(<NewSession {...props} />);
     return {
       props,
-      rerender: (h: boolean) =>
-        r.rerender(<NewSession {...props} hidden={h} />),
+      rerender: (h: boolean, profileRev = 0) =>
+        r.rerender(
+          <NewSession {...props} hidden={h} profileRev={profileRev} />,
+        ),
     };
+  }
+
+  // pending answers the next profile read when its resolve is called.
+  function pending() {
+    let resolve: (r: Response) => void = () => {};
+    const p = new Promise<Response>((r) => {
+      resolve = r;
+    });
+    answer = () => p;
+    return (r: Response) => act(async () => resolve(r));
   }
 
   it("says commits will fail, links to the profile, and still starts", async () => {
@@ -148,5 +160,39 @@ describe("NewSession without a git identity", () => {
     answer = () => json(200, profile);
     rerender(false);
     await waitFor(() => expect(screen.queryByText(en.noIdentity)).toBeNull());
+  });
+
+  it("shown again, says nothing until its own read answers", async () => {
+    answer = () => json(200, { ...profile, gitEmail: "" });
+    const { rerender } = view();
+    await screen.findByText(en.noIdentity);
+    rerender(true);
+    const answerNow = pending();
+    rerender(false);
+    expect(screen.queryByText(en.noIdentity)).toBeNull();
+    await answerNow(json(200, { ...profile, gitEmail: "" }));
+    expect(screen.getByText(en.noIdentity)).toBeInTheDocument();
+  });
+
+  it("a failed read after a missing answer hides the notice", async () => {
+    answer = () => json(200, { ...profile, gitEmail: "" });
+    const { rerender } = view();
+    await screen.findByText(en.noIdentity);
+    answer = () => json(503, { code: "internal" });
+    rerender(false, 1);
+    await waitFor(() => expect(screen.queryByText(en.noIdentity)).toBeNull());
+  });
+
+  it("reads the profile again on profile.updated while it shows", async () => {
+    answer = () => json(200, { ...profile, gitEmail: "" });
+    const { rerender } = view();
+    await screen.findByText(en.noIdentity);
+    const reads = () =>
+      fetchMock.mock.calls.filter(([u]) => String(u) === "/api/profile").length;
+    const before = reads();
+    answer = () => json(200, profile);
+    rerender(false, 1);
+    await waitFor(() => expect(screen.queryByText(en.noIdentity)).toBeNull());
+    expect(reads()).toBe(before + 1);
   });
 });
