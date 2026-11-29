@@ -1,0 +1,226 @@
+{
+  "data": [
+    {
+      "id": "msg_227809c1d0017DFWfk2HWnLgY1",
+      "time": {
+        "created": 1795959069725
+      },
+      "type": "idle",
+      "outcome": "interrupted"
+    },
+    {
+      "id": "msg_227808c66001SLX3Rx2j57Y3yf",
+      "time": {
+        "created": 1795959065703,
+        "firstToken": 1795959067121,
+        "streamed": 1795959069723,
+        "completed": 1795959069724
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek-flash",
+        "providerID": "deepseek",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "The user wants me to write numbers 1 to 600, one per line, nothing else. No tools. That's a lot of output but straightforward. Let me produce it.\n\nI need to be careful to get all 600 numbers. Let me write them sequentially.\n\nThis is a long output but required. Let me just generate carefully.\n\nI'll count in groups of 10 to make sure I don't mess up.",
+          "native": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795959067123,
+            "completed": 1795959069722
+          }
+        },
+        {
+          "type": "text",
+          "text": "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n21\n22\n23\n24\n25\n26\n27\n28\n29\n30\n31\n32\n33\n34\n35\n36\n37\n38\n39\n40\n41\n42\n43\n44\n45\n46\n47\n48\n49\n50\n51\n52\n53\n54\n55\n56\n57\n58\n59\n60\n61\n62\n63\n64\n65\n66\n67\n68\n69\n70\n71\n72\n73\n74\n75\n76\n77\n78\n79\n80\n81\n82\n83\n84\n85\n86\n87\n88\n89\n90\n91\n92\n93\n94\n95\n96\n97\n98\n99\n100\n101\n102\n103\n104\n105\n106\n107\n108\n109\n110\n111\n112\n113\n114\n115\n116\n117\n118\n119\n120\n121\n122\n123\n124\n125\n126\n127\n128\n129\n130\n131\n132\n133\n134\n135\n136\n137\n138\n139\n140\n141\n142\n143\n144\n145\n146\n147\n148\n149\n150\n151\n152\n153\n154\n155\n156\n157\n158\n159\n160\n161\n162\n163\n164\n165\n166\n167\n168\n169\n170\n171\n172\n173\n174\n175\n176\n177\n178\n179\n180\n181\n182\n183\n184\n185\n186\n187\n188\n189\n190\n191\n192\n193\n194\n195\n196\n197\n198\n199\n200\n201\n202\n203\n204\n205\n206\n207\n208\n209\n210\n211\n212\n213\n214\n215\n216\n217\n218\n219\n220\n221\n222\n223\n224\n225\n226\n227\n228\n229\n230\n231\n232\n233\n234\n235\n236\n237\n238\n239\n240\n241\n242\n243\n244\n245\n246\n247\n248\n249\n250\n251\n252\n253\n254\n255\n256\n257\n258\n259\n260\n261\n262\n263\n264\n265\n266\n267\n268\n269\n270\n271\n272\n273\n274\n275\n276\n277\n278\n279\n280\n281\n282\n283\n284\n285\n286\n287\n288\n289\n290\n291\n292\n293\n294\n295\n296\n297\n298\n299\n300\n301\n302\n303\n304\n305\n306\n307\n308\n309\n310\n311\n312\n313\n314\n315\n316\n317\n318\n319\n320\n321\n322\n323\n324\n325\n326\n327\n328\n329\n330\n331\n332\n333\n334\n335\n336\n337\n338\n339\n340\n341\n342\n343\n344\n345\n346\n347\n348\n349\n350\n351\n352\n353\n354\n355\n356\n357\n358\n359\n360\n361\n362\n363\n364\n365\n366\n367\n368\n369\n370\n371\n372\n373\n374\n375\n376\n377\n378\n379\n380\n381\n382\n383\n384\n385\n386\n387\n388\n389\n390\n391\n392\n393\n394\n395\n396\n397\n398\n399\n400\n401\n402\n403\n404\n405\n406\n407\n408\n409\n410\n411\n412"
+        }
+      ],
+      "finish": "error",
+      "error": {
+        "type": "aborted",
+        "message": "Step interrupted"
+      }
+    },
+    {
+      "id": "msg_227808c5d001ovMEVOghecbthO",
+      "time": {
+        "created": 1795959065699
+      },
+      "text": "Write the numbers from 1 to 600, one per line, nothing else. Use no tools.",
+      "type": "user"
+    },
+    {
+      "id": "msg_2278089840015WEjCaJPsKf2Dj",
+      "time": {
+        "created": 1795959064964
+      },
+      "type": "idle",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "msg_2278083d6001UwsQ8FqE1MzyrY",
+      "time": {
+        "created": 1795959063511,
+        "firstToken": 1795959064900,
+        "streamed": 1795959064959,
+        "completed": 1795959064960
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek-flash",
+        "providerID": "deepseek",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "The command printed `flow-probe`, and note.txt contains the line `checkpoint: truncate`."
+        }
+      ],
+      "finish": "stop",
+      "rawFinish": "stop",
+      "cost": 0.00008205600000000002,
+      "tokens": {
+        "input": 180,
+        "output": 22,
+        "reasoning": 0,
+        "cache": {
+          "read": 13952,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_22780809e001dQkGU0NBz0Wtca",
+      "time": {
+        "created": 1795959062687,
+        "firstToken": 1795959063425,
+        "streamed": 1795959063500,
+        "completed": 1795959063504
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek-flash",
+        "providerID": "deepseek",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_00_ET_4gnMigbEe3XsEmroZ7Co9190",
+          "name": "read",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "path": "note.txt"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Read file note.txt, lines 1-1\n1: checkpoint: truncate"
+              }
+            ],
+            "metadata": {
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1795959063426,
+            "ran": 1795959063499,
+            "completed": 1795959063503
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0.000100422,
+      "tokens": {
+        "input": 241,
+        "output": 38,
+        "reasoning": 0,
+        "cache": {
+          "read": 13824,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_227807a38001OVAv1QU4uiDy5Z",
+      "time": {
+        "created": 1795959061050,
+        "firstToken": 1795959062329,
+        "streamed": 1795959062407,
+        "completed": 1795959062679
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek-flash",
+        "providerID": "deepseek",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_00_ET_o5KsyTeHza1JsIOTNRGf6482",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "echo flow-probe"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "flow-probe\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1795959062330,
+            "ran": 1795959062406,
+            "completed": 1795959062678
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0.0007705979999999999,
+      "tokens": {
+        "input": 4793,
+        "output": 40,
+        "reasoning": 0,
+        "cache": {
+          "read": 9216,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_22780775d001cCLpxxKFp1WGFO",
+      "time": {
+        "created": 1795959061043
+      },
+      "text": "Do exactly this, in this order: 1. run the shell command `echo flow-probe`. 2. read the file note.txt. 3. answer with one sentence that names the output of the command and the content of the file.",
+      "type": "user"
+    }
+  ],
+  "cursor": {
+    "previous": "eyJpZCI6Im1zZ18yMjc4MDljMWQwMDE3REZXZmsySFduTGdZMSIsIm9yZGVyIjoiZGVzYyIsImRpcmVjdGlvbiI6InByZXZpb3VzIn0",
+    "next": "eyJpZCI6Im1zZ18yMjc4MDc3NWQwMDFjQ0xweHhLRnAxV0dGTyIsIm9yZGVyIjoiZGVzYyIsImRpcmVjdGlvbiI6Im5leHQifQ"
+  }
+}

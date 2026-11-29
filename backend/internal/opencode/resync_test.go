@@ -1,0 +1,376 @@
+package opencode
+
+import (
+	"encoding/json"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/trick77/flow/internal/event"
+)
+
+const messagesFixture = "../../../contract/fixtures/opencode/tool-turn.messages.json"
+
+// fixtureMessages reads the recorded message list, newest first as the server serves it.
+func fixtureMessages(t *testing.T) []Message {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Clean(messagesFixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page struct {
+		Data []Message `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &page); err != nil {
+		t.Fatal(err)
+	}
+	return page.Data
+}
+
+// turnEntries splits the recorded list at its prompts: the entries of each turn in the order MessagesSince returns
+// them, oldest first, the prompt itself not among them.
+func turnEntries(t *testing.T) [][]Message {
+	t.Helper()
+	newest := fixtureMessages(t)
+	var turns [][]Message
+	for i := len(newest) - 1; i >= 0; i-- {
+		m := newest[i]
+		if m.Type == "user" {
+			turns = append(turns, nil)
+			continue
+		}
+		if len(turns) == 0 {
+			t.Fatalf("%s precedes the first prompt", m.ID)
+		}
+		turns[len(turns)-1] = append(turns[len(turns)-1], m)
+	}
+	return turns
+}
+
+// kinds is the drafts' kinds in order, which is what most of these tests compare.
+func kinds(drafts []event.EventDraft) []event.EventKind {
+	k := make([]event.EventKind, 0, len(drafts))
+	for _, d := range drafts {
+		k = append(k, d.Kind)
+	}
+	return k
+}
+
+// The recorded first turn from scratch, as a turn whose stream broke before its first frame sees it: its two calls
+// open and close, the answer comes as one block, and the sums are its three steps'.
+func TestResync_firstTurnFromScratch(t *testing.T) {
+	turns := turnEntries(t)
+	if len(turns) != 2 {
+		t.Fatalf("%d turns in the fixture, want 2", len(turns))
+	}
+	tr := &turn{cwd: "/home/flow/work/.sessions/wal"}
+	drafts, ended := tr.resync(turns[0])
+	if !ended {
+		t.Fatal("the recorded turn's idle entry ends it")
+	}
+	want := []event.EventKind{event.KindToolStarted, event.KindToolFinished, event.KindToolStarted,
+		event.KindToolFinished, event.KindAssistantText, event.KindTurnEnded}
+	if got := kinds(drafts); !slices.Equal(got, want) {
+		t.Fatalf("drafts %v\nwant %v", got, want)
+	}
+
+	var shell event.ToolStarted
+	_ = json.Unmarshal(drafts[0].Data, &shell)
+	if shell.Name != "shell" || shell.Kind != event.ToolKindBash || shell.Command != "echo flow-probe" ||
+		shell.InputTruncated || !sameJSON(t, shell.Input, []byte(`{"command":"echo flow-probe"}`)) {
+		t.Errorf("shell call %+v", shell)
+	}
+	var shellDone event.ToolFinished
+	_ = json.Unmarshal(drafts[1].Data, &shellDone)
+	// The part's own times: the call ran for 348 ms.
+	if shellDone.ToolID != shell.ToolID || shellDone.Status != event.ToolStatusOk ||
+		shellDone.Output != "flow-probe\n" || shellDone.OutputTruncated || shellDone.DurationMs != 348 ||
+		shellDone.Result != nil {
+		t.Errorf("shell finish %+v", shellDone)
+	}
+	var read event.ToolStarted
+	_ = json.Unmarshal(drafts[2].Data, &read)
+	if read.Name != "read" || read.Kind != event.ToolKindRead || read.Path != "note.txt" ||
+		!sameJSON(t, read.Input, []byte(`{"path":"note.txt"}`)) {
+		t.Errorf("read call %+v", read)
+	}
+	var readDone event.ToolFinished
+	_ = json.Unmarshal(drafts[3].Data, &readDone)
+	if readDone.ToolID != read.ToolID || readDone.Status != event.ToolStatusOk || readDone.DurationMs != 77 ||
+		!strings.HasPrefix(readDone.Output, "Read file note.txt") {
+		t.Errorf("read finish %+v", readDone)
+	}
+	var text event.AssistantText
+	_ = json.Unmarshal(drafts[4].Data, &text)
+	wantText := "The command printed `flow-probe`, and note.txt contains the line `checkpoint: truncate`."
+	if text.BlockID != "msg_2278083d6001UwsQ8FqE1MzyrY:0" || text.Text != wantText {
+		t.Errorf("text %+v", text)
+	}
+	var te event.TurnEnded
+	_ = json.Unmarshal(drafts[5].Data, &te)
+	wantUsage := event.Usage{InputTokens: 5214, OutputTokens: 100, CacheReadTokens: 36992}
+	if te.Outcome != event.TurnOutcomeCompleted || te.Model != "deepseek/deepseek-flash" ||
+		te.Usage == nil || *te.Usage != wantUsage {
+		t.Errorf("turn.ended %+v, want usage %+v", te, wantUsage)
+	}
+	if te.CostUSD == nil || math.Abs(*te.CostUSD-0.000953076) > 1e-12 {
+		t.Errorf("cost = %v", te.CostUSD)
+	}
+}
+
+// The same turn after its stream broke at the first tool's end: what the frames brought is not added a second time,
+// and the frames that arrive after the resync repeat what it recorded without a durable row.
+func TestResync_afterTheFirstToolEnd(t *testing.T) {
+	entries := turnEntries(t)[0]
+	tr := &turn{cwd: "/home/flow/work/.sessions/wal"}
+	frames := fixtureFrames(t, toolFixture)
+
+	// The break: the shell command's result is the last frame the turn saw.
+	var fed, rest []Envelope
+	broken := false
+	for _, f := range frames {
+		if f.SessionID != toolSession {
+			continue
+		}
+		if f.Type == "session.execution.succeeded" {
+			break
+		}
+		if broken {
+			rest = append(rest, f)
+			continue
+		}
+		fed = append(fed, f)
+		broken = f.Type == "session.tool.success"
+	}
+	if !broken {
+		t.Fatal("the fixture has no tool result to break at")
+	}
+	early, _ := through(t, tr, fed...)
+	if got := kinds(early); !slices.Equal(got, []event.EventKind{event.KindToolStarted, event.KindToolProgress,
+		event.KindToolFinished}) {
+		t.Fatalf("frames before the break: %v", got)
+	}
+
+	drafts, ended := tr.resync(entries)
+	if !ended {
+		t.Fatal("the recorded turn's idle entry ends it")
+	}
+	want := []event.EventKind{event.KindToolStarted, event.KindToolFinished, event.KindAssistantText,
+		event.KindTurnEnded}
+	if got := kinds(drafts); !slices.Equal(got, want) {
+		t.Fatalf("resync %v\nwant the rest only: %v", got, want)
+	}
+	var read event.ToolStarted
+	_ = json.Unmarshal(drafts[0].Data, &read)
+	if read.Name != "read" || read.ToolID != "call_00_ET_4gnMigbEe3XsEmroZ7Co9190" {
+		t.Errorf("read call %+v", read)
+	}
+
+	// The adapter drops a turn once it ends (see adapter.go: the frame that ends it is its last), so an ended turn
+	// gets no frames: the end frame above is not fed here. The frames up to it are the ones the resync recorded, and
+	// they add no durable row — only a delta, which is the log's live line and not a block.
+	late, endedAgain := through(t, tr, rest...)
+	if endedAgain {
+		t.Error("a frame of an ended turn ended it again")
+	}
+	for _, d := range late {
+		if d.Kind != event.KindAssistantTextDelta {
+			t.Errorf("%s from a frame the resync already recorded", d.Kind)
+		}
+	}
+}
+
+// The recorded second turn: the interrupt caught it while the model reasoned, so the record holds a partial thinking
+// block and a partial answer, and the turn ends interrupted with no step reported.
+func TestResync_secondTurnInterrupted(t *testing.T) {
+	entries := turnEntries(t)[1]
+	tr := &turn{cwd: "/home/flow/work/.sessions/wal"}
+	drafts, ended := tr.resync(entries)
+	if !ended {
+		t.Fatal("the recorded turn's idle entry ends it")
+	}
+	want := []event.EventKind{event.KindAssistantThinking, event.KindAssistantText, event.KindTurnEnded}
+	if got := kinds(drafts); !slices.Equal(got, want) {
+		t.Fatalf("drafts %v\nwant %v", got, want)
+	}
+	var thinking event.AssistantThinking
+	_ = json.Unmarshal(drafts[0].Data, &thinking)
+	if thinking.BlockID != "msg_227808c66001SLX3Rx2j57Y3yf:r0" ||
+		!strings.HasPrefix(thinking.Text, "The user wants me to write numbers 1 to 600") {
+		t.Errorf("thinking %+v", thinking)
+	}
+	var text event.AssistantText
+	_ = json.Unmarshal(drafts[1].Data, &text)
+	if text.BlockID != "msg_227808c66001SLX3Rx2j57Y3yf:0" || !strings.HasPrefix(text.Text, "1\n2\n3") ||
+		!strings.HasSuffix(text.Text, "\n412") {
+		t.Errorf("text %.40q…", text.Text)
+	}
+	var te event.TurnEnded
+	_ = json.Unmarshal(drafts[2].Data, &te)
+	if te.Outcome != event.TurnOutcomeInterrupted || te.Usage != nil || te.CostUSD != nil || te.ErrorCode != "" {
+		t.Errorf("turn.ended %+v", te)
+	}
+}
+
+// A list that stops before the execution's end is a turn still running: its rows come, ended stays false, and a
+// later resync that reaches the idle entry ends the turn without repeating any of them.
+func TestResync_withoutAnIdleEntry(t *testing.T) {
+	entries := turnEntries(t)[0]
+	tr := &turn{cwd: "/home/flow/work/.sessions/wal"}
+	drafts, ended := tr.resync(entries[:len(entries)-1])
+	if ended {
+		t.Fatal("a list without an idle entry ended the turn")
+	}
+	want := []event.EventKind{event.KindToolStarted, event.KindToolFinished, event.KindToolStarted,
+		event.KindToolFinished, event.KindAssistantText}
+	if got := kinds(drafts); !slices.Equal(got, want) {
+		t.Fatalf("drafts %v\nwant %v", got, want)
+	}
+
+	drafts, ended = tr.resync(entries)
+	if !ended || !slices.Equal(kinds(drafts), []event.EventKind{event.KindTurnEnded}) {
+		t.Fatalf("the list that reaches the idle entry: %v, ended %v", kinds(drafts), ended)
+	}
+	// The sums are the whole list's, not the open turn's partial ones.
+	var te event.TurnEnded
+	_ = json.Unmarshal(drafts[0].Data, &te)
+	if te.Usage == nil || te.Usage.InputTokens != 5214 || te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v", te)
+	}
+}
+
+// A call whose state is not final starts and stays open; the frame or the next resync that closes it finishes the
+// row, once.
+func TestResync_openTool(t *testing.T) {
+	running := Message{ID: "msg_open", Type: "assistant", Model: Model{ID: "deepseek-flash", ProviderID: "deepseek"},
+		Parts: []Part{{Type: "tool", ID: "call_open", Name: "shell", CreatedMs: 100,
+			State: &ToolState{Status: "running", Input: json.RawMessage(`{"command":"make test"}`)}}}}
+	var tr turn
+	drafts, ended := tr.resync([]Message{running})
+	if ended || len(drafts) != 1 || drafts[0].Kind != event.KindToolStarted {
+		t.Fatalf("a running call: %v, ended %v", kinds(drafts), ended)
+	}
+	var start event.ToolStarted
+	_ = json.Unmarshal(drafts[0].Data, &start)
+	if start.Name != "shell" || start.Command != "make test" {
+		t.Errorf("call %+v", start)
+	}
+
+	// The stream's own result closes it.
+	drafts, ended = through(t, &tr, envAt(t, "session.tool.success", 250,
+		`{"id":"call_open","content":[{"type":"text","text":"ok"}],"metadata":{"exit":0}}`))
+	if ended || !slices.Equal(kinds(drafts), []event.EventKind{event.KindToolFinished}) {
+		t.Fatalf("the frame that closes the call: %v, ended %v", kinds(drafts), ended)
+	}
+	var done event.ToolFinished
+	_ = json.Unmarshal(drafts[0].Data, &done)
+	if done.Status != event.ToolStatusOk || done.Output != "ok" || done.DurationMs != 150 {
+		t.Errorf("finish %+v", done)
+	}
+
+	// A resync of a call the log holds whole adds nothing.
+	if drafts, _ = tr.resync([]Message{running}); len(drafts) != 0 {
+		t.Errorf("a closed call again: %v", kinds(drafts))
+	}
+
+	// The record's own final state closes a call without a frame.
+	final := running
+	final.Parts = []Part{{Type: "tool", ID: "call_open", Name: "shell", CreatedMs: 100, CompletedMs: 150,
+		State: &ToolState{Status: "completed", Input: json.RawMessage(`{"command":"make test"}`),
+			Content: json.RawMessage(`[{"type":"text","text":"ok"}]`)}}}
+	var again turn
+	drafts, ended = again.resync([]Message{final})
+	if ended || !slices.Equal(kinds(drafts), []event.EventKind{event.KindToolStarted, event.KindToolFinished}) {
+		t.Fatalf("a final state in the record: %v, ended %v", kinds(drafts), ended)
+	}
+	_ = json.Unmarshal(drafts[1].Data, &done)
+	if done.Status != event.ToolStatusOk || done.DurationMs != 50 {
+		t.Errorf("finish from the record %+v", done)
+	}
+}
+
+// A call a permission rejected is a denial, and a failing one is an error with its message as the row's output.
+func TestResync_failedTool(t *testing.T) {
+	for _, tc := range []struct {
+		status string
+		out    event.ToolStatus
+	}{
+		{"permission.rejected", event.ToolStatusDenied},
+		{"boom", event.ToolStatusError},
+	} {
+		var tr turn
+		drafts, _ := tr.resync([]Message{{ID: "msg_fail", Type: "assistant",
+			Parts: []Part{{Type: "tool", ID: "call_fail", Name: "shell", CreatedMs: 10, CompletedMs: 20,
+				State: &ToolState{Status: "error", ErrorType: tc.status, ErrorMessage: "Not now."}}}}})
+		if !slices.Equal(kinds(drafts), []event.EventKind{event.KindToolStarted, event.KindToolFinished}) {
+			t.Fatalf("%s: %v", tc.status, kinds(drafts))
+		}
+		var done event.ToolFinished
+		_ = json.Unmarshal(drafts[1].Data, &done)
+		if done.Status != tc.out || done.Output != "Not now." || done.DurationMs != 10 {
+			t.Errorf("%s: finish %+v", tc.status, done)
+		}
+	}
+}
+
+// A command whose exit code is not zero is an error row with that code, the same rule the success frame follows.
+func TestResync_exitCode(t *testing.T) {
+	exit := 3.0
+	var tr turn
+	drafts, _ := tr.resync([]Message{{ID: "msg_exit", Type: "assistant",
+		Parts: []Part{{Type: "tool", ID: "call_exit", Name: "shell", CreatedMs: 10, CompletedMs: 20,
+			State: &ToolState{Status: "completed", Input: json.RawMessage(`{"command":"false"}`), Exit: &exit,
+				Content: json.RawMessage(`[{"type":"text","text":"boom"}]`)}}}}})
+	if len(drafts) != 2 {
+		t.Fatalf("%d drafts, want the call and its finish", len(drafts))
+	}
+	var done event.ToolFinished
+	_ = json.Unmarshal(drafts[1].Data, &done)
+	if done.Status != event.ToolStatusError || done.Result == nil || done.Result.ExitCode != 3 ||
+		done.Output != "boom" {
+		t.Errorf("finish %+v result %+v", done, done.Result)
+	}
+}
+
+// The sums are the record's, not what the frames added up before the break: three steps replace the two summed
+// earlier instead of adding to them.
+func TestResync_usageReplaced(t *testing.T) {
+	var tr turn
+	through(t, &tr,
+		envOf(t, "session.step.started", `{"model":{"id":"from-frame","providerID":"p"}}`),
+		envOf(t, "session.step.ended",
+			`{"tokens":{"input":100,"output":10,"reasoning":0,"cache":{"read":0,"write":0}},"cost":5}`),
+		envOf(t, "session.step.started", `{"model":{"id":"from-frame","providerID":"p"}}`),
+		envOf(t, "session.step.ended",
+			`{"tokens":{"input":100,"output":10,"reasoning":0,"cache":{"read":0,"write":0}},"cost":5}`),
+	)
+	if tr.steps != 2 || tr.usage.InputTokens != 200 {
+		t.Fatalf("frames summed %d steps, %+v", tr.steps, tr.usage)
+	}
+	costs := []float64{1, 2, 3}
+	var msgs []Message
+	for i, cost := range costs {
+		c := cost
+		msgs = append(msgs, Message{ID: "msg_" + string(rune('a'+i)), Type: "assistant",
+			Model:  Model{ID: "deepseek-flash", ProviderID: "deepseek"},
+			Cost:   &c,
+			Tokens: &Tokens{Input: int64(10 * (i + 1)), Output: 1}})
+	}
+	msgs = append(msgs, Message{ID: "msg_idle", Type: "idle", Outcome: "succeeded"})
+	drafts, ended := tr.resync(msgs)
+	if !ended || !slices.Equal(kinds(drafts), []event.EventKind{event.KindTurnEnded}) {
+		t.Fatalf("drafts %v, ended %v", kinds(drafts), ended)
+	}
+	var te event.TurnEnded
+	_ = json.Unmarshal(drafts[0].Data, &te)
+	want := event.Usage{InputTokens: 60, OutputTokens: 3}
+	if te.Usage == nil || *te.Usage != want || te.Model != "deepseek/deepseek-flash" {
+		t.Errorf("turn.ended %+v, want the three entries' sums %+v", te, want)
+	}
+	if te.CostUSD == nil || *te.CostUSD != 6 {
+		t.Errorf("cost = %v", te.CostUSD)
+	}
+}

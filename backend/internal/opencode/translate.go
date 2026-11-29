@@ -14,6 +14,8 @@ import (
 // steps reported, and the model the last step ran. prompt is the id its message was posted under and message is
 // Flow's message id; live turns false until the server delivers that prompt, and interrupted records that the owner
 // asked a stop. tools are the tool calls it started and has not seen finish, cwd is the session's working directory.
+// emitted and finished are what the log already holds of the turn: a frame or a resync that brings the same block or
+// the same call's end again adds nothing.
 type turn struct {
 	usage event.Usage
 	cost  float64
@@ -29,7 +31,12 @@ type turn struct {
 	// order is the call ids in the order the tools were started: a map has none, and a turn's open tools finish in
 	// that order.
 	order []string
-	cwd   string
+	// emitted is the block id of every durable text and thinking draft the turn put in the log.
+	emitted map[string]bool
+	// finished is the tool calls whose end the log holds. A call leaves tools once it closes, so without this set a
+	// resync could not tell a call it started and ended from one it never saw.
+	finished map[string]bool
+	cwd      string
 }
 
 // openTool is one tool call of the turn: the name from the frame that carries it, the input the call was made with,
@@ -65,9 +72,14 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		if json.Unmarshal(e.Data, &d) != nil {
 			return nil, false
 		}
+		id := blockID(d.AssistantMessageID, d.Ordinal)
+		if t.blockEmitted(id) {
+			// A block the log already holds is not added again: a resync of the same turn brought it.
+			return nil, false
+		}
 		text, _ := adapterkit.FitText(d.Text)
 		return []event.EventDraft{adapterkit.Draft(event.KindAssistantText, event.AssistantText{
-			BlockID: blockID(d.AssistantMessageID, d.Ordinal), Text: text})}, false
+			BlockID: id, Text: text})}, false
 	case "session.reasoning.ended":
 		var d struct {
 			AssistantMessageID string `json:"assistantMessageID"`
@@ -77,9 +89,13 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		if json.Unmarshal(e.Data, &d) != nil {
 			return nil, false
 		}
+		id := thinkingBlockID(d.AssistantMessageID, d.Ordinal)
+		if t.blockEmitted(id) {
+			return nil, false
+		}
 		text, _ := adapterkit.FitText(d.Text)
 		return []event.EventDraft{adapterkit.Draft(event.KindAssistantThinking, event.AssistantThinking{
-			BlockID: thinkingBlockID(d.AssistantMessageID, d.Ordinal), Text: text})}, false
+			BlockID: id, Text: text})}, false
 	case "session.step.started":
 		var d struct {
 			Model Model `json:"model"`
@@ -130,6 +146,10 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		if json.Unmarshal(e.Data, &d) != nil || d.ID == "" {
 			return nil, false
 		}
+		if t.finished[d.ID] {
+			// The call is in the log whole already: a resync brought it before this frame repeated the name.
+			return nil, false
+		}
 		// The only frame that names the tool; the call's own frames do not repeat it.
 		if d.Name != "" {
 			t.tool(d.ID).name = d.Name
@@ -143,16 +163,19 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		if json.Unmarshal(e.Data, &d) != nil || d.ID == "" {
 			return nil, false
 		}
+		if t.finished[d.ID] {
+			return nil, false
+		}
 		tool := t.tool(d.ID)
+		if tool.started {
+			// The call's start is in the log: a resync brought it, or the frame came twice, and a row must not open
+			// twice.
+			return nil, false
+		}
 		t.started(d.ID, tool, e.Created)
 		// The call's own input, beside its name: a permission prompt that names this call shows it to the owner.
 		tool.input = d.Input
-		input, inputTruncated := adapterkit.CapJSON(d.Input, adapterkit.Cap)
-		ts := event.ToolStarted{ToolID: d.ID, Name: tool.name, Kind: toolKind(tool.name),
-			Input: input, InputTruncated: inputTruncated}
-		ts.Path, ts.Command, ts.Pattern, ts.URL, ts.Description =
-			cutFields(toolFields(ts.Kind, d.Input, t.cwd))
-		return []event.EventDraft{adapterkit.Draft(event.KindToolStarted, ts)}, false
+		return []event.EventDraft{t.toolStartedDraft(d.ID, tool.name, d.Input)}, false
 	case "session.tool.progress":
 		var d struct {
 			ID string `json:"id"`
@@ -183,15 +206,10 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		if !ok || !tool.started {
 			return nil, false
 		}
-		tf := event.ToolFinished{ToolID: d.ID, Status: event.ToolStatusOk, DurationMs: since(e.Created, tool.startedMs)}
-		if d.Metadata.Exit != nil && *d.Metadata.Exit != 0 {
-			// A command that ran and exited non-zero is a success frame with the code in its metadata.
-			tf.Status = event.ToolStatusError
-			tf.Result = &event.ToolResult{ExitCode: int(*d.Metadata.Exit)}
-		}
-		tf.Output, tf.OutputTruncated = adapterkit.CutHeadTail(outputText(d.Content), adapterkit.Cap)
-		t.close(d.ID)
-		return []event.EventDraft{adapterkit.Draft(event.KindToolFinished, tf)}, false
+		draft := t.finishedDraft(d.ID, event.ToolStatusOk, d.Metadata.Exit, outputText(d.Content),
+			tool.startedMs, e.Created)
+		t.finish(d.ID)
+		return []event.EventDraft{draft}, false
 	case "session.tool.failed":
 		var d struct {
 			ID    string     `json:"id"`
@@ -209,10 +227,9 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		if d.Error.Type == "permission.rejected" {
 			status = event.ToolStatusDenied
 		}
-		tf := event.ToolFinished{ToolID: d.ID, Status: status, DurationMs: since(e.Created, tool.startedMs)}
-		tf.Output, tf.OutputTruncated = adapterkit.CutHeadTail(d.Error.Message, adapterkit.Cap)
-		t.close(d.ID)
-		return []event.EventDraft{adapterkit.Draft(event.KindToolFinished, tf)}, false
+		draft := t.finishedDraft(d.ID, status, nil, d.Error.Message, tool.startedMs, e.Created)
+		t.finish(d.ID)
+		return []event.EventDraft{draft}, false
 	case "session.created", "session.renamed", "session.inbox.enqueued", "session.inbox.delivered",
 		"session.execution.started", "session.instructions.updated", "session.step.first-token",
 		"session.step.streamed", "session.text.started", "session.reasoning.started",
@@ -277,8 +294,51 @@ func (t *turn) started(id string, tool *openTool, at int64) {
 	tool.startedMs = at
 }
 
-// close forgets a finished call; its start order entry is skipped once the map no longer holds it.
-func (t *turn) close(id string) { delete(t.tools, id) }
+// finish marks a call's end as in the log and forgets the call; its start order entry is skipped once the map no
+// longer holds it.
+func (t *turn) finish(id string) {
+	if t.finished == nil {
+		t.finished = map[string]bool{}
+	}
+	t.finished[id] = true
+	delete(t.tools, id)
+}
+
+// blockEmitted reports whether a durable text or thinking block is already in the log, and marks the first finding so
+// a frame or a resync that brings the same block later adds nothing.
+func (t *turn) blockEmitted(id string) bool {
+	if t.emitted[id] {
+		return true
+	}
+	if t.emitted == nil {
+		t.emitted = map[string]bool{}
+	}
+	t.emitted[id] = true
+	return false
+}
+
+// toolStartedDraft is a call's tool.started: its name, kind, summary fields and input, from the input the call was
+// made with. A frame and the message list describe the same call, so both build the row here.
+func (t *turn) toolStartedDraft(id, name string, input json.RawMessage) event.EventDraft {
+	raw, truncated := adapterkit.CapJSON(input, adapterkit.Cap)
+	ts := event.ToolStarted{ToolID: id, Name: name, Kind: toolKind(name), Input: raw, InputTruncated: truncated}
+	ts.Path, ts.Command, ts.Pattern, ts.URL, ts.Description = cutFields(toolFields(ts.Kind, input, t.cwd))
+	return adapterkit.Draft(event.KindToolStarted, ts)
+}
+
+// finishedDraft is a call's tool.finished: the output text, and a command's exit code, which makes a row that ran to
+// its end an error with the code in its result. startedMs and completedMs are the call's own times, zero when
+// unknown. A frame and the message list close a call here.
+func (t *turn) finishedDraft(id string, status event.ToolStatus, exit *float64, text string,
+	startedMs, completedMs int64) event.EventDraft {
+	tf := event.ToolFinished{ToolID: id, Status: status, DurationMs: since(completedMs, startedMs)}
+	if status == event.ToolStatusOk && exit != nil && *exit != 0 {
+		tf.Status = event.ToolStatusError
+		tf.Result = &event.ToolResult{ExitCode: int(*exit)}
+	}
+	tf.Output, tf.OutputTruncated = adapterkit.CutHeadTail(text, adapterkit.Cap)
+	return adapterkit.Draft(event.KindToolFinished, tf)
+}
 
 // lookup is the requests' view of a call: the name and the input it was called with, false when the turn does not
 // hold it. A prompt for a call the turn forgot cannot show what the agent is about to do.
@@ -301,7 +361,7 @@ func (t *turn) closeOpenTools(now int64) []event.EventDraft {
 		}
 		drafts = append(drafts, adapterkit.Draft(event.KindToolFinished, event.ToolFinished{
 			ToolID: id, Status: event.ToolStatusInterrupted, DurationMs: since(now, tool.startedMs)}))
-		delete(t.tools, id)
+		t.finish(id)
 	}
 	t.order = nil
 	return drafts
