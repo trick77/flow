@@ -3,6 +3,7 @@
 // Owner: timeline area (docs/ownership.md).
 export {
   foldEvents,
+  hostGone,
   type Folded,
   type QueuedMessage,
   type TimelineItem,

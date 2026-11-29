@@ -39,7 +39,7 @@ import {
   type EmulatorFactory,
   type WebSocketCtor,
 } from "../terminal";
-import { foldEvents, Timeline, useSessionStream } from "../timeline";
+import { foldEvents, hostGone, Timeline, useSessionStream } from "../timeline";
 import { Header, type RepoEntry } from "./Header";
 import { Icon } from "./Icon";
 import { useMarkSeen } from "./useMarkSeen";
@@ -259,6 +259,11 @@ export function SessionView({
     sinceSeq: session.lastSeq,
   });
   const folded = useMemo(() => foldEvents(stream), [stream]);
+  // Down, the agent process went with the sandbox: its tasks run no more.
+  const shown = useMemo(
+    () => (down ? hostGone(folded) : folded),
+    [down, folded],
+  );
   const status = down ? session.status : (folded.status ?? session.status);
   useMarkSeen({
     sessionId: session.id,
@@ -489,7 +494,7 @@ export function SessionView({
           )}
           <Timeline
             sessionId={session.id}
-            folded={folded}
+            folded={shown}
             working={status === "working"}
             provider={session.provider}
             modes={catalog?.modes}

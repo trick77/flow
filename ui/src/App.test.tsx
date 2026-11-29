@@ -540,6 +540,59 @@ describe("App", () => {
     expect(screen.queryByText(en.shell.sandboxStopped)).toBeNull();
   });
 
+  it("shows background work of a stopped sandbox as stopped, not running", async () => {
+    serve({
+      sessions: [summary({ status: "done" })],
+      projects: [project],
+      calls: [],
+    });
+    render(<App EventSource={FakeEventSource} />);
+    const es = await doneStream();
+    act(() => {
+      es.open();
+      [
+        mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t1" }),
+        mk(
+          "provider.passthrough",
+          {
+            provider: "claude",
+            name: "system/task_started",
+            raw: {
+              type: "system",
+              task_id: "w",
+              description: "watch the logs",
+              is_backgrounded: true,
+            },
+          },
+          { seq: 2, turn: "t1" },
+        ),
+        mk(
+          "turn.ended",
+          { outcome: "completed", durationMs: 5 },
+          { seq: 3, turn: "t1" },
+        ),
+      ].forEach((e) => es.emit("flow", e));
+    });
+    expect(screen.getByText(en.timeline.workingLate)).toBeVisible();
+    // The agent process went with the sandbox; no event says so.
+    act(() => {
+      FakeEventSource.forUrl("/api/events")[0].emit("app", {
+        kind: "sandbox.updated",
+        projectId: "p1",
+        sandbox: { state: "stopped" },
+      });
+    });
+    expect(screen.queryByText(en.timeline.workingLate)).toBeNull();
+    fireEvent.click(
+      within(screen.getByTestId("turn:t1")).getByRole("button", {
+        expanded: false,
+      }),
+    );
+    expect(screen.getByTestId("task:w:2")).toHaveTextContent(
+      en.timeline.taskStatus.stopped,
+    );
+  });
+
   it("offers no start while the sandbox is busy, one for a setup left behind", async () => {
     serve({
       sessions: [summary({ status: "failed" })],
