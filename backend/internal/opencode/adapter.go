@@ -310,6 +310,13 @@ func (r *run) frame(env Envelope) {
 	if r.turn == nil || env.SessionID != r.sid {
 		return
 	}
+	// Any other frame of the session ends what a reply was settling: the server sends the answered frames of
+	// everything that reply settled first, and only what they left waiting is shown now.
+	for _, d := range r.requests.settle() {
+		if !r.emit(d) {
+			return
+		}
+	}
 	if !r.turn.live {
 		// The turn is not this execution's until its own prompt is delivered: what arrives before belongs to an
 		// earlier execution that outlived its turn.

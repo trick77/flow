@@ -194,9 +194,9 @@ func resolvedID(t *testing.T, d event.EventDraft) (id, verdict string) {
 	}
 }
 
-// The recorded turn: two writes ask for permission at once, the first is shown and the second waits; the owner
-// allows the first "always" and the second is only shown after that, then the server's replies settle both. Later the
-// question tool's form arrives and the owner answers it with an option.
+// The recorded turn: two writes ask for permission at once, the first is shown and the second waits; the owner allows
+// the first "always", and the server's answered frames then settle the second while it still waits, so it is never
+// shown. Later the question tool's form arrives and the owner answers it with an option.
 func TestRequestsRecordedTurn(t *testing.T) {
 	frames := requestFrames(t)
 	// The file's order: asked(todo.md), asked(hello.txt), replied(todo.md, always), replied(hello.txt, always),
@@ -240,28 +240,34 @@ func TestRequestsRecordedTurn(t *testing.T) {
 		t.Errorf("%d drafts for the second prompt, want none while the first is shown", len(drafts))
 	}
 
-	// The "always" answer to the first: one call, and the second request takes its place.
+	// The "always" answer to the first: one call, and nothing shown yet. The server's answered frames come first,
+	// and the second prompt is one of the ones that answer settled.
 	drafts = q.permissionReply(t.Context(), event.PermissionReply{RequestID: first.RequestID,
 		Decision: event.ReplyDecisionAllowAlways})
 	if len(r.calls) != 1 || r.calls[0].decision != "always" || r.calls[0].id != first.RequestID {
 		t.Errorf("calls %+v, want one always for the first", r.calls)
 	}
-	if len(drafts) != 1 || permissionRequested(t, drafts[0]).Path != "hello.txt" {
-		t.Fatalf("drafts after the reply %+v, want the second write", drafts)
+	if len(drafts) != 0 {
+		t.Errorf("%d drafts after the reply, want none while it settles (%+v)", len(drafts), drafts)
 	}
-	second := permissionRequested(t, drafts[0])
 
-	// The server's own reply for the first is our call arriving back; the second's reply settles what is shown,
-	// which an adapter may only write as expired.
+	// Our own reply arriving back changes nothing; the second prompt's frame settles it while it still waits, so the
+	// owner never sees it.
 	if drafts := q.frame(t.Context(), replied[0], true); len(drafts) != 0 {
 		t.Errorf("%d drafts for our own reply, want none", len(drafts))
 	}
-	drafts = q.frame(t.Context(), replied[1], true)
-	if len(drafts) != 1 {
-		t.Fatalf("%d drafts for the second reply, want its expiration", len(drafts))
+	if drafts := q.frame(t.Context(), replied[1], true); len(drafts) != 0 {
+		t.Errorf("%d drafts for the settled prompt, want none", len(drafts))
 	}
-	if id, verdict := resolvedID(t, drafts[0]); id != second.RequestID || verdict != "expired" {
-		t.Errorf("resolution %s/%s, want the second expired", id, verdict)
+	if len(q.queue) != 0 || q.shown != nil {
+		t.Errorf("state after the answers: shown %+v, %d queued, want both gone", q.shown, len(q.queue))
+	}
+	// The first frame after them ends the settling; nothing waits anymore.
+	if drafts := q.settle(); len(drafts) != 0 {
+		t.Errorf("%d drafts from the settle, want none", len(drafts))
+	}
+	if q.settling {
+		t.Error("still settling after the turn's next frame")
 	}
 
 	drafts = q.frame(t.Context(), forms[0], true)
@@ -302,6 +308,33 @@ func TestRequestsRecordedTurn(t *testing.T) {
 	}
 	if q.shown != nil || len(q.queue) != 0 || len(q.replied) != 0 {
 		t.Errorf("state left: shown %+v, %d queued, %d replied", q.shown, len(q.queue), len(q.replied))
+	}
+}
+
+// A prompt the answer did not settle waits through the settling and shows at the next frame of the turn.
+func TestRequests_settledPromptShownAfterSettling(t *testing.T) {
+	r := &fakeReplier{}
+	q := newRequests(r, nil)
+	q.frame(t.Context(), askedFrame(t, "per_1", "shell", "uname", ""), true)
+	q.frame(t.Context(), askedFrame(t, "per_2", "shell", "whoami", ""), true)
+	if drafts := q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_1",
+		Decision: event.ReplyDecisionAllowOnce}); len(drafts) != 0 {
+		t.Errorf("%d drafts after the reply, want none while it settles", len(drafts))
+	}
+	// The answered frame of the replied call itself: the other prompt is not one it settled.
+	if drafts := q.frame(t.Context(), repliedFrame(t, "per_1", "once"), true); len(drafts) != 0 {
+		t.Errorf("%d drafts for our own reply, want none", len(drafts))
+	}
+	drafts := q.settle()
+	if len(drafts) != 1 || permissionRequested(t, drafts[0]).RequestID != "per_2" {
+		t.Fatalf("drafts from the settle %+v, want the waiting prompt", drafts)
+	}
+	if q.settling || q.shown == nil || q.shown.id != "per_2" {
+		t.Errorf("state after the settle: settling %t, shown %+v", q.settling, q.shown)
+	}
+	// Nothing settles without a reply of this code.
+	if drafts := q.settle(); len(drafts) != 0 {
+		t.Errorf("%d drafts from a second settle, want none", len(drafts))
 	}
 }
 
@@ -466,7 +499,7 @@ func TestRequests_formsOfOtherKinds(t *testing.T) {
 }
 
 // A reply the server does not take is tried once more: the first call may have arrived without an answer. Only a
-// second failure tells the owner, and the next request is shown either way.
+// second failure tells the owner; the next request waits through a settling reply and shows at once after a failed one.
 func TestRequests_replyRetries(t *testing.T) {
 	t.Run("one failure is enough", func(t *testing.T) {
 		r := &fakeReplier{fail: 1}
@@ -475,11 +508,14 @@ func TestRequests_replyRetries(t *testing.T) {
 		q.frame(t.Context(), askedFrame(t, "per_2", "shell", "whoami", ""), true)
 		drafts := q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_1",
 			Decision: event.ReplyDecisionAllowOnce})
-		if len(drafts) != 1 || permissionRequested(t, drafts[0]).RequestID != "per_2" {
-			t.Errorf("drafts %+v, want the next request and no notice", drafts)
+		if len(drafts) != 0 {
+			t.Errorf("drafts %+v, want none while the reply settles", drafts)
 		}
 		if len(r.calls) != 2 || r.calls[0].decision != "once" {
 			t.Errorf("calls %+v, want the reply twice", r.calls)
+		}
+		if drafts := q.settle(); len(drafts) != 1 || permissionRequested(t, drafts[0]).RequestID != "per_2" {
+			t.Errorf("drafts %+v, want the next request", drafts)
 		}
 	})
 	t.Run("two failures are reported", func(t *testing.T) {
