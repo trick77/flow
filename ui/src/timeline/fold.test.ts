@@ -1251,6 +1251,18 @@ describe("groups of a turn's activity", () => {
     });
   });
 
+  it("keeps a turnless call open when its group turns into a turn later", () => {
+    const f = foldGrown([
+      mk(
+        "tool.started",
+        { toolId: "x", name: "Read", kind: "read", path: "x.go" },
+        { seq: 1 },
+      ),
+      mk("turn.started", { messageId: "m" }, { seq: 2 }),
+    ]);
+    expect(f.openTool?.toolId).toBe("x");
+  });
+
   it("gives a turn without steps its empty group where it ended", () => {
     const f = foldRaw([
       mk("turn.started", { messageId: "m" }, { seq: 1, turn: t }),
