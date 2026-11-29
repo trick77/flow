@@ -7,8 +7,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
 )
@@ -58,12 +61,10 @@ func TestProviderEnv(t *testing.T) {
 // key, untouched when the file already holds what the set renders.
 func TestWriteProviders(t *testing.T) {
 	s, _, logged := credSupervisor(t)
-	ctx := context.Background()
 	path := s.p(layout.ProviderEnv)
 	const one, two, withheld = "sk-or-one", "sk-ds-one", "sk-never-logged"
 
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 1, ProviderKeys: map[string]string{"OPENROUTER_API_KEY": one,
-		"DEEPSEEK_API_KEY": two}})
+	setKeys(s, map[string]string{"OPENROUTER_API_KEY": one, "DEEPSEEK_API_KEY": two})
 	changed, has, err := s.writeProviders()
 	if err != nil || !changed || !has {
 		t.Fatalf("first write: changed %v, has %v, err %v", changed, has, err)
@@ -77,16 +78,14 @@ func TestWriteProviders(t *testing.T) {
 		t.Errorf("providers.env mode %v", fi.Mode())
 	}
 
-	// The same keys under a new revision: the file already holds them.
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 2, ProviderKeys: map[string]string{"DEEPSEEK_API_KEY": two,
-		"OPENROUTER_API_KEY": one}})
+	// The same keys again: the file already holds them.
+	setKeys(s, map[string]string{"DEEPSEEK_API_KEY": two, "OPENROUTER_API_KEY": one})
 	if changed, has, err := s.writeProviders(); err != nil || changed || !has {
 		t.Errorf("same keys: changed %v, has %v, err %v", changed, has, err)
 	}
 
 	// One value replaced.
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 3, ProviderKeys: map[string]string{"OPENROUTER_API_KEY": "sk-or-new",
-		"DEEPSEEK_API_KEY": two}})
+	setKeys(s, map[string]string{"OPENROUTER_API_KEY": "sk-or-new", "DEEPSEEK_API_KEY": two})
 	if changed, has, err := s.writeProviders(); err != nil || !changed || !has {
 		t.Errorf("other value: changed %v, has %v, err %v", changed, has, err)
 	}
@@ -96,8 +95,7 @@ func TestWriteProviders(t *testing.T) {
 	}
 
 	// A name that may not be a provider key never reaches the file; the log names it, and no value of any of these keys.
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 4, ProviderKeys: map[string]string{"lower_case": withheld,
-		"OPENCODE_PASSWORD": withheld, "GROQ_API_KEY": "sk-groq-one"}})
+	setKeys(s, map[string]string{"lower_case": withheld, "OPENCODE_PASSWORD": withheld, "GROQ_API_KEY": "sk-groq-one"})
 	if changed, has, err := s.writeProviders(); err != nil || !changed || !has {
 		t.Errorf("with a skipped name: changed %v, has %v, err %v", changed, has, err)
 	}
@@ -115,7 +113,7 @@ func TestWriteProviders(t *testing.T) {
 	}
 
 	// No keys left: the file goes, and stays gone.
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 5})
+	setKeys(s, nil)
 	if changed, has, err := s.writeProviders(); err != nil || !changed || has {
 		t.Errorf("no keys: changed %v, has %v, err %v", changed, has, err)
 	}
@@ -166,5 +164,194 @@ func TestOpenCodePassword(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(path); string(b) != "OPENCODE_PASSWORD="+got+"\n" {
 		t.Errorf("replaced opencode.env %q", b)
+	}
+}
+
+// setKeys gives the supervisor provider keys without a push: the tests here watch what reaches the files and the
+// unit, not the push that carries the keys.
+func setKeys(s *Supervisor, keys map[string]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.envSet.ProviderKeys = keys
+}
+
+// The sandbox's opencode serve follows the set: started while there are provider keys, stopped without, restarted on
+// changed keys only when no OpenCode session runs a turn.
+func TestOpenCodeUnit(t *testing.T) {
+	root, err := os.MkdirTemp("", "oc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	units := newUnits()
+	t.Cleanup(units.stopAll)
+	s := New(Options{Root: root, Units: units, Run: ExecRunner{}, Exe: "flowd",
+		Log: slog.New(slog.NewTextHandler(&lockedBuffer{}, nil))})
+	s.ocRetry = 10 * time.Millisecond
+	var busy atomic.Bool
+	s.ocBusy = func(context.Context) bool { return busy.Load() }
+	ctx := context.Background()
+
+	starts := func() (n int) {
+		units.mu.Lock()
+		defer units.mu.Unlock()
+		for _, u := range units.started {
+			if u == layout.OpenCodeUnit {
+				n++
+			}
+		}
+		return n
+	}
+	active := func() bool {
+		st, err := units.State(ctx, layout.OpenCodeUnit)
+		return err == nil && st == flowdproto.UnitActive
+	}
+	providers, password := s.p(layout.ProviderEnv), s.p(layout.OpenCodeEnv)
+
+	// Without keys OpenCode has no model to run: no unit, no key file.
+	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 1})
+	if n := starts(); n != 0 || active() {
+		t.Fatalf("without keys: %d starts, active %v", n, active())
+	}
+	if _, err := os.Stat(providers); !os.IsNotExist(err) {
+		t.Errorf("providers.env without keys: %v", err)
+	}
+
+	// A key starts the unit, on localhost's port, with both files it reads its environment from.
+	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 2, ProviderKeys: map[string]string{"OPENROUTER_API_KEY": "sk-or-one"}})
+	if n := starts(); n != 1 || !active() {
+		t.Fatalf("first key: %d starts, active %v", n, active())
+	}
+	units.mu.Lock()
+	argv, props := units.argv[layout.OpenCodeUnit], units.props[layout.OpenCodeUnit]
+	units.mu.Unlock()
+	if !slices.Equal(argv, openCodeArgv()) {
+		t.Errorf("argv %q", argv)
+	}
+	if !slices.Equal(props, s.openCodeProps()) {
+		t.Errorf("props %q", props)
+	}
+	for _, f := range []string{providers, password} {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("%s: %v", f, err)
+		}
+	}
+
+	// The same key again, and a push that changes only a GitHub field: the unit runs on.
+	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 3, ProviderKeys: map[string]string{"OPENROUTER_API_KEY": "sk-or-one"}})
+	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 4, ProviderKeys: map[string]string{"OPENROUTER_API_KEY": "sk-or-one"},
+		GitHubLogin: "octo"})
+	if n := starts(); n != 1 || !active() {
+		t.Errorf("unchanged keys: %d starts, active %v", n, active())
+	}
+
+	// Another value: restarted while no turn runs.
+	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 5, ProviderKeys: map[string]string{"OPENROUTER_API_KEY": "sk-or-two"}})
+	if n := starts(); n != 2 || !active() {
+		t.Fatalf("other value: %d starts, active %v", n, active())
+	}
+
+	// A turn running holds the restart back: the key file is already current, the unit is not restarted under the
+	// answer, and the owed restart follows once the turn ended.
+	busy.Store(true)
+	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 6, ProviderKeys: map[string]string{"OPENROUTER_API_KEY": "sk-or-three"}})
+	time.Sleep(50 * time.Millisecond)
+	if n := starts(); n != 2 {
+		t.Errorf("turn running: %d starts", n)
+	}
+	if b, _ := os.ReadFile(providers); !strings.Contains(string(b), "sk-or-three") {
+		t.Errorf("providers.env during the turn: %q", b)
+	}
+	busy.Store(false)
+	deadline := time.Now().Add(2 * time.Second)
+	for starts() != 3 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := starts(); n != 3 || !active() {
+		t.Fatalf("after the turn: %d starts, active %v", n, active())
+	}
+
+	// Keys gone: the unit goes, the password stays (a new one would be a new login for every client).
+	kept, err := os.ReadFile(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 7})
+	if active() {
+		t.Error("the unit runs without keys")
+	}
+	if _, err := os.Stat(providers); !os.IsNotExist(err) {
+		t.Errorf("providers.env without keys: %v", err)
+	}
+
+	// And back again: the same unit, the password it had.
+	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 8, ProviderKeys: map[string]string{"OPENROUTER_API_KEY": "sk-or-four"}})
+	if n := starts(); n != 4 || !active() {
+		t.Fatalf("keys back: %d starts, active %v", n, active())
+	}
+	if b, _ := os.ReadFile(password); string(b) != string(kept) {
+		t.Errorf("password replaced: %q, want %q", b, kept)
+	}
+}
+
+// A turn of an OpenCode session is what holds a restart back; a Claude session's turn never counts.
+func TestOpenCodeBusy(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	s := New(Options{Root: r.root, Units: r.units, Run: ExecRunner{}, Log: slog.New(slog.DiscardHandler)})
+
+	for _, spec := range []flowdproto.SessionSpec{
+		{ID: "s-cl", Name: "s-cl", Provider: event.ProviderClaude, Model: "m", Mode: event.PermissionModeAsk,
+			Replay: true},
+		{ID: "s-oc", Name: "s-oc", Provider: event.ProviderOpencode, Model: "m", Mode: event.PermissionModeAsk,
+			Replay: true},
+	} {
+		if _, err := r.api.EnsureSession(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s.openCodeBusy(ctx) {
+		t.Error("busy with both sessions idle")
+	}
+
+	// A turn of the replay host ends in the permission it asks, and waits there.
+	turn := func(id string) {
+		c, err := event.NewCommand("m-"+id, id, event.CmdMessageSend, event.MessageSend{MessageID: "m-" + id,
+			Text: "go", Origin: event.MessageOriginUser})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.api.Command(ctx, c); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			if st, err := r.api.Session(ctx, id); err == nil && st.Status == event.SessionStatusApproval {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: no turn waiting for an answer", id)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	turn("s-cl")
+	if s.openCodeBusy(ctx) {
+		t.Error("a Claude session's turn counts as an OpenCode turn")
+	}
+	turn("s-oc")
+	if !s.openCodeBusy(ctx) {
+		t.Error("an OpenCode session's turn does not count")
+	}
+
+	// Stopped hosts run no turn.
+	for _, id := range []string{"s-cl", "s-oc"} {
+		if err := r.api.StopSession(ctx, id, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s.openCodeBusy(ctx) {
+		t.Error("busy after the hosts stopped")
 	}
 }
