@@ -16,6 +16,7 @@ import type {
 } from "./fold";
 import { Markdown } from "./Markdown";
 import { useFormatDuration, useNow } from "./time";
+import { WorkingDots } from "./WorkingDots";
 
 export function UserMessage({ item }: { item: UserItem }) {
   const { t } = useTranslation("timeline");
@@ -189,11 +190,7 @@ export function WorkingIndicator({
   const showThinking = thinking !== undefined && tool === undefined;
   return (
     <div className="working">
-      <div className="dots" aria-hidden="true">
-        <span />
-        <span />
-        <span />
-      </div>
+      <WorkingDots />
       <span>
         {startedAt !== undefined && (
           <>

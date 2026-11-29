@@ -15,6 +15,7 @@ import type {
   ToolRow,
 } from "./fold";
 import { useFormatDuration, useNow } from "./time";
+import { WorkingDots } from "./WorkingDots";
 
 const kindIcons: Record<ToolKind, IconName> = {
   read: "eye",
@@ -661,7 +662,7 @@ function FoldLine({
   const clock = live || (fold.latest && !fold.running);
   return (
     <>
-      {live && <span className="spin" aria-hidden="true" />}
+      {live && <WorkingDots />}
       <span className="fold-label">
         {clock ? <Clock fold={fold} /> : steps}
         {clock && !live && n > 0 && t("separator") + steps}
