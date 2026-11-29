@@ -195,6 +195,12 @@ func TestNormalizeTitle(t *testing.T) {
 		`"Rename projects".`:         "Rename projects",
 		"**Title: Rename projects**": "Rename projects",
 		`"Title: Rename projects"`:   "Rename projects",
+		// A single quote between two letters is an apostrophe, not a mark inside the pair.
+		"'Don't retry on 401'":  "Don't retry on 401",
+		"’Fix user’s login’":    "Fix user’s login",
+		"‘Fix user’s login’":    "Fix user’s login",
+		"'Flow' und 'Flux'":     "'Flow' und 'Flux'",
+		"'Fix' the users' list": "'Fix' the users' list",
 		// Characters that hide or reorder text: the answer is refused.
 		"Rename " + string(rune(0x202e)) + "eman":         "",
 		"a" + string(rune(0x2067)) + "b":                  "",

@@ -3,6 +3,7 @@ package helper
 import (
 	"context"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/trick77/toolkit/llmwire"
@@ -174,8 +175,7 @@ func unwrap(s string) string {
 			if !ok {
 				continue
 			}
-			if inner, ok = strings.CutSuffix(inner, w.close); !ok || strings.Contains(inner, w.open) ||
-				strings.Contains(inner, w.close) {
+			if inner, ok = strings.CutSuffix(inner, w.close); !ok || holds(inner, w.open) || holds(inner, w.close) {
 				continue
 			}
 			t = strings.TrimSpace(inner)
@@ -185,6 +185,27 @@ func unwrap(s string) string {
 			return s
 		}
 		s = t
+	}
+}
+
+// holds reports whether mark appears in s. A single quote between two letters is an apostrophe, not the mark:
+// "'Don't retry'" is a pair.
+func holds(s, mark string) bool {
+	if mark != "'" && mark != "’" {
+		return strings.Contains(s, mark)
+	}
+	for i := 0; ; {
+		j := strings.Index(s[i:], mark)
+		if j < 0 {
+			return false
+		}
+		j += i
+		before, _ := utf8.DecodeLastRuneInString(s[:j])
+		after, _ := utf8.DecodeRuneInString(s[j+len(mark):])
+		if !unicode.IsLetter(before) || !unicode.IsLetter(after) {
+			return true
+		}
+		i = j + len(mark)
 	}
 }
 
