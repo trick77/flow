@@ -441,10 +441,38 @@ export interface FileChange {
   binary?: boolean;
 }
 
-/** What the turn changed in one worktree, from the tree at turn start to the tree at turn end. */
+/**
+ * What the turn changed in one worktree, from the tree at turn start to the tree at turn end. The list
+ * holds at most the first files by path when a turn changed very many; the totals then say what the
+ * list does not.
+ */
 export interface FilesChanged {
   repo: string;
   files: FileChange[];
+  /** The number of files the turn changed in the worktree, set when files was cut short. */
+  totalFiles?: number;
+  /** The turn's added lines over all files, also those cut from the list. */
+  added?: number;
+  /** The turn's removed lines over all files, also those cut from the list. */
+  removed?: number;
+}
+
+/**
+ * The commits a turn added to one worktree's branch, written by the host at the turn's end when the
+ * branch moved.
+ */
+export interface CommitsAdded {
+  /** owner/name, as in worktree.added. */
+  repo: string;
+  /**
+   * Commits reachable from the head now, but neither from the head at the turn's start nor from the base
+   * ref.
+   */
+  count: number;
+  /** Commits on the branch that the base ref does not have, now. */
+  ahead: number;
+  /** The commit the branch points at now. */
+  head: string;
 }
 
 export type PullRequestState = "not_opened" | "draft" | "open" | "merged" | "closed";
@@ -708,6 +736,7 @@ export interface EventPayloads {
   "child.reported": ChildReported;
   "worktree.added": WorktreeAdded;
   "files.changed": FilesChanged;
+  "commits.added": CommitsAdded;
   "pull_requests.updated": PullRequestsUpdated;
   "gate.queued": GateQueued;
   "gate.started": GateStarted;
@@ -755,6 +784,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "child.reported",
   "worktree.added",
   "files.changed",
+  "commits.added",
   "pull_requests.updated",
   "gate.queued",
   "gate.started",
