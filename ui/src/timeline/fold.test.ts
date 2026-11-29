@@ -821,6 +821,44 @@ describe("provider messages the timeline does not show", () => {
       expect((rows(foldRaw(head))[0] as ToolRow).task?.background).toBe(true);
     });
 
+    it("runs a resumed task again on a patch of its new run without a status", () => {
+      const f = foldGrown([
+        started,
+        agent,
+        startedOf("ag", 3, { run_id: "r1", is_backgrounded: true }),
+        mk(
+          "tool.finished",
+          { toolId: "ag", status: "ok" },
+          { seq: 4, turn: t },
+        ),
+        task(
+          TASK_UPDATED,
+          {
+            subtype: "task_updated",
+            task_id: "k-ag",
+            run_id: "r1",
+            patch: { status: "failed", error: "boom" },
+          },
+          5,
+        ),
+        // The new run joins before its task_started (sdk.d.ts).
+        task(
+          TASK_UPDATED,
+          {
+            subtype: "task_updated",
+            task_id: "k-ag",
+            run_id: "r2",
+            patch: { is_backgrounded: true },
+          },
+          6,
+        ),
+      ]);
+      expect((rows(f)[0] as ToolRow).task).toEqual({
+        background: true,
+        ambient: false,
+      });
+    });
+
     it("applies task_updated patches to the task's row, never as a row", () => {
       const update = (patch: unknown, seq: number, id = "k-ag") =>
         task(

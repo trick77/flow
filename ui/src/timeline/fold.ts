@@ -692,6 +692,9 @@ function createFolder(): Folder {
       rec = { background: false, ambient: false, skip: false };
       tasks.set(m.taskId, rec);
     }
+    // A new run runs again: the end and summary shown were the last run's.
+    const rerun =
+      rec.runId !== undefined && m.runId !== undefined && m.runId !== rec.runId;
     if (m.runId !== undefined) rec.runId = m.runId;
     if (name === TASK_STARTED) {
       rec.skip = m.skip;
@@ -733,7 +736,7 @@ function createFolder(): Folder {
     // the one it leaves says so.
     if (rec.row !== undefined && rec.row !== row) endTask(rec.row, "continued");
     rec.row = row;
-    const cur = row.type === "tool" ? row.task : row;
+    const cur = rerun ? undefined : row.type === "tool" ? row.task : row;
     const next: ToolTask = {
       background: rec.background,
       ambient: rec.ambient,
