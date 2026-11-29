@@ -300,6 +300,8 @@
         "pattern": { "type": "string" },
         "url": { "type": "string" },
         "description": { "type": "string", "description": "The agent's own short description (subagent title, Bash description)." },
+        "agentType": { "type": "string", "description": "The subagent type a call of kind subagent asked for (general-purpose, Explore), at most 100 bytes; the adapter reads it from the uncut input." },
+        "background": { "type": "boolean", "description": "The call returns at once and its task runs on: its tool.finished says the launch worked, not how the task ended." },
         "input": { "description": "The raw tool input, for detail views; for a tool the adapter does not know (kind other), all Flow shows of the call besides its name." },
         "inputTruncated": { "type": "boolean", "description": "The writer shortened input to keep the event under the line limit: input is then the first part of its JSON, as a string." }
       }

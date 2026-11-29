@@ -245,6 +245,16 @@ export interface ToolStarted {
   /** The agent's own short description (subagent title, Bash description). */
   description?: string;
   /**
+   * The subagent type a call of kind subagent asked for (general-purpose, Explore), at most 100 bytes;
+   * the adapter reads it from the uncut input.
+   */
+  agentType?: string;
+  /**
+   * The call returns at once and its task runs on: its tool.finished says the launch worked, not how the
+   * task ended.
+   */
+  background?: boolean;
+  /**
    * The raw tool input, for detail views; for a tool the adapter does not know (kind other), all Flow
    * shows of the call besides its name.
    */

@@ -379,13 +379,14 @@ func mustTurnEvent(t *testing.T, seq int64, kind event.EventKind, payload any) e
 	return e
 }
 
-// A subagent call is two rows, its start and its finish; the finish finds the start by tool id below its own seq,
-// and handing either on again adds nothing.
+// A subagent call is two rows, its start and its finish; the finish finds the open start by tool id below its own
+// seq, the type and background come from the event's fields, and handing either on again adds nothing.
 func TestObserve_subagentCall(t *testing.T) {
 	r := newRig(t, demoSession, "claude", "subscription_token")
 	start := mustTurnEvent(t, 10, event.KindToolStarted, event.ToolStarted{ToolID: "toolu_s1", Name: "Agent",
-		Kind: event.ToolKindSubagent, Input: json.RawMessage(`{"subagent_type":"general-purpose","description":` +
-			`"review migrations","prompt":"Check migrations 0040 to 0043 for non-idempotent DDL."}`)})
+		Kind: event.ToolKindSubagent, AgentType: "general-purpose", Background: true,
+		Input: json.RawMessage(`{"description":"review migrations","prompt":"Check migrations 0040 to 0043 for ` +
+			`non-idempotent DDL."}`)})
 	finish := mustTurnEvent(t, 20, event.KindToolFinished, event.ToolFinished{ToolID: "toolu_s1",
 		Status: event.ToolStatusOk, DurationMs: 41000})
 	r.feed(t, r.rec(), []event.Event{start, finish})
@@ -393,22 +394,25 @@ func TestObserve_subagentCall(t *testing.T) {
 	r.feed(t, r.rec(), []event.Event{start, finish}) // and a full re-follow through a fresh recorder
 
 	var startType, startTool string
-	if err := r.db.QueryRowContext(t.Context(), `SELECT agent_type, tool_id FROM metering_subagent_starts`).
-		Scan(&startType, &startTool); err != nil {
+	var startBackground bool
+	if err := r.db.QueryRowContext(t.Context(), `SELECT agent_type, tool_id, background FROM metering_subagent_starts`).
+		Scan(&startType, &startTool, &startBackground); err != nil {
 		t.Fatal(err)
 	}
-	if startType != "general-purpose" || startTool != "toolu_s1" {
-		t.Errorf("subagent start %s %s", startType, startTool)
+	if startType != "general-purpose" || startTool != "toolu_s1" || !startBackground {
+		t.Errorf("subagent start %q %q background %t", startType, startTool, startBackground)
 	}
 	var typ, tool, status, turn, from, to string
 	var dur int64
-	if err := r.db.QueryRowContext(t.Context(), `SELECT agent_type, tool_id, status, turn, started_at, ended_at,
-		duration_ms FROM metering_subagents`).Scan(&typ, &tool, &status, &turn, &from, &to, &dur); err != nil {
+	var background bool
+	if err := r.db.QueryRowContext(t.Context(), `SELECT agent_type, tool_id, status, turn, background, started_at,
+		ended_at, duration_ms FROM metering_subagents`).
+		Scan(&typ, &tool, &status, &turn, &background, &from, &to, &dur); err != nil {
 		t.Fatal(err)
 	}
 	if typ != "general-purpose" || tool != "toolu_s1" || status != string(event.ToolStatusOk) || turn != "t-1" ||
-		dur != 41000 {
-		t.Errorf("subagent %s %s %s %s %d", typ, tool, status, turn, dur)
+		!background || dur != 41000 {
+		t.Errorf("subagent %s %s %s %s background %t %d", typ, tool, status, turn, background, dur)
 	}
 	if !store.Parse(from).Equal(start.TS) || !store.Parse(to).Equal(finish.TS) {
 		t.Errorf("subagent from %s to %s", from, to)
@@ -419,25 +423,79 @@ func TestObserve_subagentCall(t *testing.T) {
 		}
 	}
 
-	// Without a duration on the finish the time between the two events is the call's.
+	// The type is the event's field: an input that still names subagent_type counts for nothing. Without a duration
+	// on the finish the time between the two events is the call's.
 	r = newRig(t, demoSession, "claude", "subscription_token")
 	r.feed(t, r.rec(), []event.Event{
 		mustTurnEvent(t, 10, event.KindToolStarted, event.ToolStarted{ToolID: "toolu_s1", Name: "Agent",
-			Kind: event.ToolKindSubagent}),
+			Kind: event.ToolKindSubagent, Input: json.RawMessage(`{"subagent_type":"general-purpose"}`)}),
 		mustTurnEvent(t, 13, event.KindToolFinished, event.ToolFinished{ToolID: "toolu_s1",
 			Status: event.ToolStatusError}),
 	})
-	if err := r.db.QueryRowContext(t.Context(), `SELECT agent_type, duration_ms FROM metering_subagents`).
-		Scan(&typ, &dur); err != nil {
+	if err := r.db.QueryRowContext(t.Context(), `SELECT agent_type, background, duration_ms FROM metering_subagents`).
+		Scan(&typ, &background, &dur); err != nil {
 		t.Fatal(err)
 	}
-	if typ != "" || dur != 3000 {
-		t.Errorf("subagent without a duration: type %q, %d ms, want an empty type and 3000", typ, dur)
+	if typ != "" || background || dur != 3000 {
+		t.Errorf("subagent without a duration: type %q, background %t, %d ms, want an empty type and 3000", typ,
+			background, dur)
 	}
 }
 
-// Only a subagent call opens a start row: another tool kind, a finish without a start and an input that is no JSON
-// object name no type.
+// A provider's call id can come again in a later turn: a second finish of a closed call writes nothing, and two
+// calls under one id, each started and finished, are two rows with their own starts.
+func TestObserve_subagentCallIDReused(t *testing.T) {
+	r := newRig(t, demoSession, "claude", "subscription_token")
+	r.feed(t, r.rec(), []event.Event{
+		mustTurnEvent(t, 10, event.KindToolStarted, event.ToolStarted{ToolID: "toolu_s1", Name: "Agent",
+			Kind: event.ToolKindSubagent, AgentType: "Explore"}),
+		mustTurnEvent(t, 20, event.KindToolFinished, event.ToolFinished{ToolID: "toolu_s1",
+			Status: event.ToolStatusOk}),
+		mustTurnEvent(t, 30, event.KindToolFinished, event.ToolFinished{ToolID: "toolu_s1",
+			Status: event.ToolStatusOk}), // the call is closed: no start left to close
+	})
+	if n := r.count(t, "metering_subagents"); n != 1 {
+		t.Fatalf("%d rows after a second finish of a closed call, want 1", n)
+	}
+
+	r = newRig(t, demoSession, "claude", "subscription_token")
+	first := mustTurnEvent(t, 10, event.KindToolStarted, event.ToolStarted{ToolID: "toolu_s1", Name: "Agent",
+		Kind: event.ToolKindSubagent, AgentType: "Explore"})
+	second := mustTurnEvent(t, 20, event.KindToolStarted, event.ToolStarted{ToolID: "toolu_s1", Name: "Agent",
+		Kind: event.ToolKindSubagent, AgentType: "general-purpose"})
+	r.feed(t, r.rec(), []event.Event{first,
+		mustTurnEvent(t, 12, event.KindToolFinished, event.ToolFinished{ToolID: "toolu_s1",
+			Status: event.ToolStatusOk}),
+		second,
+		mustTurnEvent(t, 22, event.KindToolFinished, event.ToolFinished{ToolID: "toolu_s1",
+			Status: event.ToolStatusOk}),
+	})
+	rows, err := r.db.QueryContext(t.Context(), `SELECT agent_type, started_at FROM metering_subagents ORDER BY seq`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var types, starts []string
+	for rows.Next() {
+		var typ, started string
+		if err := rows.Scan(&typ, &started); err != nil {
+			t.Fatal(err)
+		}
+		types, starts = append(types, typ), append(starts, started)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"Explore", "general-purpose"}; !slices.Equal(types, want) {
+		t.Errorf("types %q, want %q", types, want)
+	}
+	if len(starts) != 2 || !store.Parse(starts[0]).Equal(first.TS) || !store.Parse(starts[1]).Equal(second.TS) {
+		t.Errorf("starts %q, want each call's own start", starts)
+	}
+}
+
+// Only a subagent call opens a start row: another tool kind and a finish without a start write none. A type over
+// 100 bytes is cut there, on a rune boundary.
 func TestObserve_subagentStartOnlyForSubagentCalls(t *testing.T) {
 	r := newRig(t, demoSession, "claude", "subscription_token")
 	r.feed(t, r.rec(), []event.Event{mustTurnEvent(t, 3, event.KindToolFinished,
@@ -458,15 +516,15 @@ func TestObserve_subagentStartOnlyForSubagentCalls(t *testing.T) {
 		}
 	}
 
-	// An input cut to a string names no type; one over 100 bytes is cut there, on a rune boundary.
+	// An event without a type names none; one over 100 bytes is cut there, on a rune boundary.
 	r = newRig(t, demoSession, "claude", "subscription_token")
 	long := strings.Repeat("é", 60)
 	r.feed(t, r.rec(), []event.Event{
 		mustTurnEvent(t, 3, event.KindToolStarted, event.ToolStarted{ToolID: "toolu_a", Name: "Agent",
-			Kind: event.ToolKindSubagent, Input: json.RawMessage(`"{\"subagent_type\":\"general-purpose\""`)}),
+			Kind: event.ToolKindSubagent}),
 		mustTurnEvent(t, 4, event.KindToolFinished, event.ToolFinished{ToolID: "toolu_a", Status: event.ToolStatusOk}),
 		mustTurnEvent(t, 5, event.KindToolStarted, event.ToolStarted{ToolID: "toolu_b", Name: "Agent",
-			Kind: event.ToolKindSubagent, Input: json.RawMessage(`{"subagent_type":"` + long + `"}`)}),
+			Kind: event.ToolKindSubagent, AgentType: long}),
 	})
 	rows, err := r.db.QueryContext(t.Context(), `SELECT agent_type FROM metering_subagent_starts ORDER BY seq`)
 	if err != nil {
@@ -535,6 +593,21 @@ func TestObserve_pullRequestFromAToolResult(t *testing.T) {
 		Result: &event.ToolResult{PullRequest: &event.PullRequestRef{Repo: "dev/scener"}}})})
 	if n := r.count(t, "metering_pull_requests"); n != 1 {
 		t.Errorf("a pull request without a number wrote %d rows", n)
+	}
+
+	// A pull request opens once per session: a later result naming the same one at another seq adds nothing,
+	// another number adds a row.
+	r.feed(t, r.rec(), []event.Event{mustTurnEvent(t, 40, event.KindToolFinished, event.ToolFinished{
+		ToolID: "toolu_pr2", Status: event.ToolStatusOk,
+		Result: &event.ToolResult{PullRequest: &event.PullRequestRef{Repo: "dev/scener", Number: 212}}})})
+	if n := r.count(t, "metering_pull_requests"); n != 1 {
+		t.Errorf("the same pull request opened again wrote %d rows, want 1", n)
+	}
+	r.feed(t, r.rec(), []event.Event{mustTurnEvent(t, 50, event.KindToolFinished, event.ToolFinished{
+		ToolID: "toolu_pr3", Status: event.ToolStatusOk,
+		Result: &event.ToolResult{PullRequest: &event.PullRequestRef{Repo: "dev/scener", Number: 213}}})})
+	if n := r.count(t, "metering_pull_requests"); n != 2 {
+		t.Errorf("another pull request wrote %d rows, want 2", n)
 	}
 }
 
@@ -646,21 +719,6 @@ func TestObserve_countersAndCredentialModes(t *testing.T) {
 	}
 }
 
-// withoutKey is m without its top-level member key: a subagent's type is a category the ledger keeps on purpose, so
-// contentOf must not count its value as content. Nothing else is excluded.
-func withoutKey(m json.RawMessage, key string) json.RawMessage {
-	var v map[string]any
-	if json.Unmarshal(m, &v) != nil {
-		return m
-	}
-	delete(v, key)
-	out, err := json.Marshal(v)
-	if err != nil {
-		return m
-	}
-	return out
-}
-
 // contentOf collects the strings of a fixture that are prompt, message, command, path or code content.
 func contentOf(t *testing.T, events []event.Event) []string {
 	t.Helper()
@@ -709,8 +767,7 @@ func contentOf(t *testing.T, events []event.Event) []string {
 			add(p.Text)
 		case *event.ToolStarted:
 			add(p.Path, p.Command, p.Pattern, p.Description, p.URL)
-			// A subagent's type is a category the ledger keeps on purpose; its input's prompt is not.
-			raw(withoutKey(p.Input, "subagent_type"))
+			raw(p.Input)
 		case *event.ToolFinished:
 			add(p.Output)
 			raw(p.RawResult)

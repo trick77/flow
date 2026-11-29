@@ -24,7 +24,6 @@ package metering
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -192,8 +191,8 @@ func (r *Recorder) Observe(ctx context.Context, se Session, e event.Event) error
 			return nil
 		}
 		return r.Store.RecordSubagentStart(ctx, SubagentStart{ID: store.NewID(), SessionID: se.ID,
-			ProjectID: se.ProjectID, Seq: e.Seq, Turn: e.Turn, ToolID: p.ToolID, AgentType: agentType(p.Input),
-			At: e.TS})
+			ProjectID: se.ProjectID, Seq: e.Seq, Turn: e.Turn, ToolID: p.ToolID,
+			AgentType: cutBytes(p.AgentType, maxAgentType), Background: p.Background, At: e.TS})
 	case *event.ToolFinished:
 		return r.toolFinished(ctx, se, e, p)
 	case *event.CommitsAdded:
@@ -282,24 +281,12 @@ func cutBytes(s string, n int) string {
 // class is s cut to maxClass bytes.
 func class(s string) string { return cutBytes(s, maxClass) }
 
-// maxAgentType bounds a subagent's type: a name the agent uses, not a description.
+// maxAgentType bounds a subagent's type: a name the agent uses, not a description. The event already carries it
+// apart from the (possibly cut) input; the cut here is a second guard, the column's bound.
 const maxAgentType = 100
 
-// agentType reads the subagent type from a tool.started's raw input. The input also holds the prompt, so only this
-// one field is read, and it is a category (general-purpose, Explore), never content. No input, an input cut to a
-// string, or a subagent_type of another type gives "".
-func agentType(in json.RawMessage) string {
-	var v struct {
-		SubagentType string `json:"subagent_type"`
-	}
-	if len(in) == 0 || json.Unmarshal(in, &v) != nil {
-		return ""
-	}
-	return cutBytes(v.SubagentType, maxAgentType)
-}
-
-// toolFinished closes a subagent call whose start the ledger holds, and records a pull request the call's result
-// names. The two are independent: a subagent call can open one, and so can any other tool.
+// toolFinished closes a subagent call whose start the ledger holds and is still open, and records a pull request the
+// call's result names. The two are independent: a subagent call can open one, and so can any other tool.
 func (r *Recorder) toolFinished(ctx context.Context, se Session, e event.Event, p *event.ToolFinished) error {
 	start, ok, err := r.Store.SubagentStart(ctx, se.ID, p.ToolID, e.Seq)
 	if err != nil {
@@ -312,7 +299,8 @@ func (r *Recorder) toolFinished(ctx context.Context, se Session, e event.Event, 
 		}
 		if err := r.Store.RecordSubagent(ctx, Subagent{ID: store.NewID(), SessionID: se.ID, ProjectID: se.ProjectID,
 			ParentSessionID: se.ParentID, Seq: e.Seq, Turn: e.Turn, ToolID: p.ToolID, AgentType: start.AgentType,
-			StartedAt: start.At, EndedAt: e.TS, DurationMs: dur, Status: string(p.Status)}); err != nil {
+			Background: start.Background, StartedAt: start.At, EndedAt: e.TS, DurationMs: dur,
+			Status: string(p.Status)}); err != nil {
 			return err
 		}
 	}
