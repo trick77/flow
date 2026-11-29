@@ -46,13 +46,19 @@ const meterTimeout = 5 * time.Second
 
 // New builds the service for model with apiKey, its provider's key, or nil without a model (no helper: every task
 // is derived without one). The host is the model's provider's as llmwire's profiles name it, never configured here;
-// an unknown model is an error. log takes llmwire's own line per call.
+// an unknown model is an error, and so is an empty key for a provider that takes one. log takes llmwire's own line
+// per call.
 func New(apiKey, model string, meter Meter, log *slog.Logger) (*Service, error) {
 	if model == "" {
 		return nil, nil
 	}
-	if _, err := Check(model); err != nil {
+	p, err := Check(model)
+	if err != nil {
 		return nil, err
+	}
+	// Here, not llmwire's: its error names LLMWIRE_<PROVIDER>_API_KEY, a variable Flow never reads.
+	if apiKey == "" && !p.NoAPIKey {
+		return nil, fmt.Errorf("helper model %q has no API key for its provider %s", model, p.Provider)
 	}
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -65,8 +71,7 @@ func New(apiKey, model string, meter Meter, log *slog.Logger) (*Service, error) 
 	if err != nil {
 		return nil, err
 	}
-	p, err := c.Registry().Lookup(model)
-	if err != nil {
+	if p, err = c.Registry().Lookup(model); err != nil {
 		return nil, err
 	}
 	return &Service{Client: c, Provider: p.Provider, Model: model, Meter: meter, Log: log}, nil
