@@ -28,6 +28,8 @@ export const timeline = {
     failed: "failed",
     stopped: "stopped",
     paused: "paused",
+    // A later turn runs it again, on a row further down.
+    continued: "continued below",
   },
   outcome: {
     interrupted: "interrupted",
@@ -165,6 +167,8 @@ export const timeline = {
   todos: "Todos",
   todosDone: "{{done}} of {{total}}",
   workingNow: "Working…",
+  // No turn runs, a background task of an earlier one still does.
+  workingLate: "Running in the background",
   // The running turn's thinking estimate, in place of "Working…".
   thinkingNow: "Thinking…",
   thinkingTokens_one: "about {{n}} token",

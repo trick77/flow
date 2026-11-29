@@ -171,15 +171,18 @@ function WorkingClock({ startedAt }: { startedAt: string }) {
 // WorkingIndicator: bouncing dots, the turn's clock and what the open tool
 // does, or, while the agent thinks, "Thinking" and its running token
 // estimate. The turn's one live indication whenever its latest group is not
-// the last item (a text, a card below it).
+// the last item (a text, a card below it). late: no turn runs, a background
+// task of an earlier turn does.
 export function WorkingIndicator({
   tool,
   thinking,
   startedAt,
+  late = false,
 }: {
   tool?: ToolRow;
   thinking?: Thinking;
   startedAt?: string;
+  late?: boolean;
 }) {
   const { t } = useTranslation("timeline");
   const verb = useToolVerb();
@@ -200,7 +203,7 @@ export function WorkingIndicator({
         )}
         {showThinking
           ? t("thinkingNow")
-          : startedAt === undefined && t("workingNow")}
+          : startedAt === undefined && t(late ? "workingLate" : "workingNow")}
         {showThinking && thinking.tokens !== undefined && (
           <span className="faint">
             {t("separator")}

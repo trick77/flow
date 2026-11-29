@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
@@ -119,6 +120,25 @@ function atBottom(el: HTMLElement): boolean {
 // Keys that scroll the view up.
 const UP_KEYS = new Set(["ArrowUp", "PageUp", "Home"]);
 
+// nestedScrollsUp: an element between target and the scroller can still
+// scroll up itself, so the input moves it and not the timeline.
+function nestedScrollsUp(
+  target: EventTarget | null,
+  scroller: HTMLElement,
+): boolean {
+  for (
+    let el = target instanceof Element ? target : null;
+    el && el !== scroller;
+    el = el.parentElement
+  ) {
+    if (el.scrollTop > 0 && el.scrollHeight > el.clientHeight) {
+      const y = getComputedStyle(el).overflowY;
+      if (y === "auto" || y === "scroll" || y === "overlay") return true;
+    }
+  }
+  return false;
+}
+
 function editable(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
@@ -178,15 +198,18 @@ function useFollow() {
     if (target.closest(OPENS)) stick.current = false;
   }, []);
 
-  // leave stops following for input that scrolls up, when there is room up.
-  const leave = useCallback(() => {
+  // leave stops following for input that scrolls up, when there is room up
+  // and no block inside the timeline (a long code block) takes the scroll.
+  const leave = useCallback((target?: EventTarget | null) => {
     const el = scroller.current;
-    if (el && el.scrollTop > 0) stick.current = false;
+    if (!el || el.scrollTop <= 0) return;
+    if (target !== undefined && nestedScrollsUp(target, el)) return;
+    stick.current = false;
   }, []);
   const touchY = useRef<number | undefined>(undefined);
   const onWheel = useCallback(
     (e: WheelEvent<HTMLDivElement>) => {
-      if (e.deltaY < 0) leave();
+      if (e.deltaY < 0) leave(e.target);
     },
     [leave],
   );
@@ -202,7 +225,7 @@ function useFollow() {
         touchY.current !== undefined &&
         y > touchY.current
       ) {
-        leave();
+        leave(e.target);
       }
       touchY.current = y;
     },
@@ -217,16 +240,20 @@ function useFollow() {
   );
   // A press on the scroller itself, not its content: its scrollbar. A
   // release at the bottom (a drag back down, a click that moved nothing)
-  // follows again; it can come anywhere, so the window hears it.
+  // follows again; it can come anywhere, so the window hears it. A cancelled
+  // press ends the same way.
   const onPointerDown = useCallback(
     (e: PointerEvent<HTMLDivElement>) => {
       if (e.target !== e.currentTarget) return;
       leave();
       const up = () => {
+        window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", up);
         const el = scroller.current;
         if (el && atBottom(el)) stick.current = true;
       };
-      window.addEventListener("pointerup", up, { once: true });
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", up);
     },
     [leave],
   );
@@ -303,6 +330,19 @@ export function Timeline({
     [hasAnswer],
   );
   const state = workState(working, folded.status);
+  // The live region speaks of changes only: not at mount, not while the
+  // stream reads the log back to where the session stood when opened.
+  const [heard, setHeard] = useState({ base: state, moved: false });
+  let next = heard;
+  if (folded.replay) {
+    if (heard.base !== state || heard.moved)
+      next = { base: state, moved: false };
+  } else if (!heard.moved && state !== heard.base) {
+    next = { base: heard.base, moved: true };
+  }
+  if (next !== heard) setHeard(next);
+  // No turn runs and work of an earlier one does: the indicator says so.
+  const late = !working && folded.lateWork;
 
   return (
     <div className="timeline" ref={scroller} {...handlers}>
@@ -321,18 +361,19 @@ export function Timeline({
             onAnswerInComposer={onAnswerInComposer}
           />
         ))}
-        {working && !tail && (
+        {(working || late) && !tail && (
           <WorkingIndicator
             tool={folded.openTool}
             thinking={folded.thinking}
             startedAt={folded.turnStartedAt}
+            late={late}
           />
         )}
       </div>
       {/* The state of work for screen readers, once per change: the steps
           stay in the log, read on demand. */}
       <div className="sr" role="status" aria-live="polite">
-        {state && t(`workState.${state}`)}
+        {next.moved && state && t(`workState.${state}`)}
       </div>
     </div>
   );
