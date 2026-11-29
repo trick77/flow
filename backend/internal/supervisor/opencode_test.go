@@ -4,18 +4,22 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
+	"github.com/trick77/flow/internal/opencode"
 )
 
 func TestProviderEnv(t *testing.T) {
@@ -822,5 +826,115 @@ func TestOpenCodeHoldIsQuiet(t *testing.T) {
 	}
 	if n := openCodeStarts(o.units); n != 1 {
 		t.Errorf("%d starts during the hold", n)
+	}
+}
+
+// startOnlyUnits records what was started and runs nothing: an OpenCode host would connect to the sandbox's opencode
+// serve at once, which a test sandbox has no real one of. opencode serve itself stays on procUnits, so the sync can
+// start and stop it as the worker would.
+type startOnlyUnits struct {
+	*procUnits
+	mu    sync.Mutex
+	props map[string][]string
+}
+
+func newStartOnlyUnits() *startOnlyUnits {
+	return &startOnlyUnits{procUnits: newUnits(), props: map[string][]string{}}
+}
+
+func (u *startOnlyUnits) Start(ctx context.Context, unit string, argv, props []string) error {
+	if unit == layout.OpenCodeUnit {
+		return u.procUnits.Start(ctx, unit, argv, props)
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.props[unit] = props
+	return nil
+}
+
+// The host properties a unit was started with, and whether it was started at all.
+func (u *startOnlyUnits) started(unit string) (props []string, ok bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	props, ok = u.props[unit]
+	return props, ok
+}
+
+// An OpenCode session starts only where its provider can run: without a stored provider key flowd refuses it before
+// anything is written, and with one it starts opencode serve first, whose password the host gets. A server that does
+// not come up is busy, so Flow brings the sandbox up again instead of leaving the session on a first turn that fails.
+func TestEnsureSessionOpenCode(t *testing.T) {
+	root, err := os.MkdirTemp("", "oc") // unix socket paths are short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	units := newStartOnlyUnits()
+	t.Cleanup(units.stopAll)
+	s := New(Options{Version: "test", Sandbox: "sb", Root: root, Units: units, Run: ExecRunner{}, Exe: "flowd",
+		HostWait: 20 * time.Millisecond, Log: slog.New(slog.DiscardHandler)})
+	s.ocNoWorker = true
+	s.ocStartWait = 50 * time.Millisecond
+	srv := httptest.NewServer(s.Handler("tok"))
+	t.Cleanup(srv.Close)
+	api := flowdclient.NewDialer().Dial(flowdproto.Endpoint{Address: strings.TrimPrefix(srv.URL, "http://"), Token: "tok"})
+	ctx := context.Background()
+	spec := func(id string) flowdproto.SessionSpec {
+		return flowdproto.SessionSpec{ID: id, Name: id, Provider: event.ProviderOpencode, Model: "m",
+			Mode: event.PermissionModeAsk}
+	}
+	var fe *flowdclient.Error
+
+	// No provider key: OpenCode has no model to run and the session is refused, with nothing written for it.
+	if err := api.PutEnv(ctx, flowdproto.Env{Revision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = api.EnsureSession(ctx, spec("s-nokey"))
+	if !errors.As(err, &fe) || fe.Body.Code != flowdproto.CodeProviderUnavailable {
+		t.Errorf("without a key: %v", err)
+	}
+	if _, err := os.Stat(s.p(layout.SessionSpecFile("s-nokey"))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused session left a spec: %v", err)
+	}
+
+	// A key, and the unit running as the sync started it: the host's EnvironmentFile carries opencode serve's
+	// password. The host itself answers no socket here, so the start gives up after HostWait; the files are the point.
+	if err := api.PutEnv(ctx, flowdproto.Env{Revision: 2,
+		ProviderKeys: map[string]string{"OPENROUTER_API_KEY": "sk-or-one"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncNow(t, s); err != nil {
+		t.Fatal(err)
+	}
+	if !openCodeActive(units.procUnits) {
+		t.Fatal("opencode serve does not run after the sync")
+	}
+	_, err = api.EnsureSession(ctx, spec("s-key"))
+	if err == nil || !strings.Contains(err.Error(), "did not come up") {
+		t.Fatalf("host start: %v", err)
+	}
+	pw, err := s.openCodePassword()
+	if err != nil {
+		t.Fatal(err)
+	}
+	envPath := s.p(layout.SessionEnvFile("s-key"))
+	if b, err := os.ReadFile(envPath); err != nil {
+		t.Fatal(err)
+	} else if !strings.Contains(string(b), opencode.PasswordVar+`="`+pw+`"`) {
+		t.Errorf("no password of opencode serve in the host's environment: %q", b)
+	}
+	props, started := units.started(layout.HostUnit("s-key"))
+	if !started || !slices.Contains(props, "EnvironmentFile="+envPath) {
+		t.Errorf("host start %v, props %v", started, props)
+	}
+
+	// A key, but a unit that never comes up (no worker here to start it): busy, the answer Flow retries with a
+	// sandbox bring-up.
+	if err := units.Stop(ctx, layout.OpenCodeUnit); err != nil {
+		t.Fatal(err)
+	}
+	_, err = api.EnsureSession(ctx, spec("s-down"))
+	if !errors.As(err, &fe) || fe.Body.Code != flowdproto.CodeBusy {
+		t.Errorf("without opencode serve: %v", err)
 	}
 }

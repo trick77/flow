@@ -211,6 +211,9 @@ func reply(w http.ResponseWriter, v any, err error) {
 	}
 	var ce *codeError
 	switch {
+	case errors.As(err, &ce) && ce.code == flowdproto.CodeProviderUnavailable:
+		// The request is fine; the sandbox's state refuses it, as one of a broken main checkout is.
+		writeErr(w, http.StatusConflict, ce.code, err.Error())
 	case errors.As(err, &ce):
 		writeErr(w, http.StatusBadRequest, ce.code, err.Error())
 	case errors.Is(err, flowdproto.ErrNotFound):

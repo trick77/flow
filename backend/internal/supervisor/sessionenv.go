@@ -13,17 +13,16 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/layout"
+	"github.com/trick77/flow/internal/opencode"
 )
 
-// checkProvider refuses a session no host adapter can run: OpenCode is not built yet. A replay session runs whatever
-// its provider says.
+// checkProvider refuses a session no host adapter can run. Both providers have an adapter, and a replay session runs
+// whatever its provider says; whether one can run here now is not this check's to tell (an OpenCode session needs a
+// provider key, which only the set flowd holds knows: ensureOpenCode answers that).
 func checkProvider(sp flowdproto.SessionSpec) error {
 	switch {
-	case sp.Replay, sp.Provider == event.ProviderClaude:
+	case sp.Replay, sp.Provider == event.ProviderClaude, sp.Provider == event.ProviderOpencode:
 		return nil
-	case sp.Provider == event.ProviderOpencode:
-		return &codeError{code: flowdproto.CodeNotImplemented,
-			err: fmt.Errorf("%w: provider %s", flowdproto.ErrNotImplemented, sp.Provider)}
 	}
 	return invalid("provider %q", sp.Provider)
 }
@@ -31,7 +30,8 @@ func checkProvider(sp flowdproto.SessionSpec) error {
 // writeSessionEnv writes the host unit's EnvironmentFile (layout.SessionEnvFile, tmpfs, root 0600 in a root 0700
 // directory) and returns its
 // path: the one Claude credential of the session's mode (never another: Claude Code prefers an API key over a token
-// over a stored login, so a second one would switch who pays), the git identity, and a fresh MCP token. Written on
+// over a stored login, so a second one would switch who pays), the sandbox's OpenCode password for an OpenCode
+// session, the git identity, and a fresh MCP token. Written on
 // every host start, so a replaced credential reaches the session then. Never in spec.json, which is on disk.
 func (s *Supervisor) writeSessionEnv(sp flowdproto.SessionSpec) (string, error) {
 	s.mu.Lock()
@@ -52,6 +52,15 @@ func (s *Supervisor) writeSessionEnv(sp flowdproto.SessionSpec) (string, error) 
 		vars = append(vars, [2]string{name, e.AnthropicAPIKey})
 	case name != "":
 		s.o.Log.Warn("no credential for the session's Claude mode", "session", sp.ID, "claudeAuth", sp.ClaudeAuth)
+	}
+	// The host's adapter talks to the sandbox's opencode serve, which answers only with this password. A replay
+	// session plays a recording and never reaches the server.
+	if sp.Provider == event.ProviderOpencode && !sp.Replay {
+		pw, err := s.openCodePassword()
+		if err != nil {
+			return "", fmt.Errorf("password of opencode serve for session %s: %w", sp.ID, err)
+		}
+		vars = append(vars, [2]string{opencode.PasswordVar, pw})
 	}
 	tok := make([]byte, 32)
 	if _, err := rand.Read(tok); err != nil {
