@@ -1,0 +1,26 @@
+{"case":"shorter than max","fn":"cutHeadTail","in":"head and tail","max":32,"out":"head and tail","truncated":false}
+{"case":"exactly max","fn":"cutHeadTail","in":"0123456789abcde","max":15,"out":"0123456789abcde","truncated":false}
+{"case":"one byte over","fn":"cutHeadTail","in":"0123456789abcdef","max":15,"out":"01234\n…\nbcdef","truncated":true}
+{"case":"odd room","fn":"cutHeadTail","in":"abcdefghijklmnop","max":14,"out":"abcd\n…\nlmnop","truncated":true}
+{"case":"even room","fn":"cutHeadTail","in":"abcdefghijklmnop","max":15,"out":"abcde\n…\nlmnop","truncated":true}
+{"case":"head cut inside a multi-byte rune","fn":"cutHeadTail","in":"aäbcdefghij","max":10,"out":"a\n…\nghij","truncated":true}
+{"case":"tail cut inside a multi-byte rune","fn":"cutHeadTail","in":"0123456789😀abc","max":14,"out":"0123\n…\nabc","truncated":true}
+{"case":"head cut inside an emoji","fn":"cutHeadTail","in":"😀abcdefghij","max":10,"out":"\n…\nfghij","truncated":true}
+{"case":"only multi-byte runes","fn":"cutHeadTail","in":"äöüäöü","max":10,"out":"ä\n…\nü","truncated":true}
+{"case":"ellipsis rune at both cuts","fn":"cutHeadTail","in":"ab…cd…ef","max":10,"out":"ab\n…\nef","truncated":true}
+{"case":"only the mark left","fn":"cutHeadTail","in":"abcdefghij","max":4,"out":"\n…\n","truncated":true}
+{"case":"max under the mark","fn":"cutHeadTail","in":"abcdefghij","max":3,"out":"\n…\n","truncated":true}
+{"case":"object under the cap","fn":"capJSON","in":{"a":1},"max":20,"out":{"a":1},"truncated":false}
+{"case":"object over the cap","fn":"capJSON","in":{"alpha":"beta","gamma":"delta"},"max":12,"out":"{\"alpha\":\"be","truncated":true}
+{"case":"string at the cap","fn":"capJSON","in":"äöü","max":8,"out":"äöü","truncated":false}
+{"case":"string cut inside a rune","fn":"capJSON","in":"äöü","max":6,"out":"\"äö","truncated":true}
+{"case":"null under the cap","fn":"capJSON","in":null,"max":10,"out":null,"truncated":false}
+{"case":"null over the cap","fn":"capJSON","in":null,"max":2,"out":"nu","truncated":true}
+{"case":"inside cwd","fn":"displayPath","in":"/home/flow/work/main.go","cwd":"/home/flow/work","out":"main.go"}
+{"case":"nested inside cwd","fn":"displayPath","in":"/home/flow/work/src/deep/a.ts","cwd":"/home/flow/work","out":"src/deep/a.ts"}
+{"case":"equal to cwd","fn":"displayPath","in":"/home/flow/work","cwd":"/home/flow/work","out":"/home/flow/work"}
+{"case":"outside cwd","fn":"displayPath","in":"/home/flow/work/a.ts","cwd":"/home/flow/work/sub","out":"/home/flow/work/a.ts"}
+{"case":"relative input","fn":"displayPath","in":"src/a.ts","cwd":"/home/flow/work","out":"src/a.ts"}
+{"case":"empty cwd","fn":"displayPath","in":"/home/flow/work/a.ts","cwd":"","out":"/home/flow/work/a.ts"}
+{"case":"sibling sharing a prefix","fn":"displayPath","in":"/a/bc","cwd":"/a/b","out":"/a/bc"}
+{"case":"file name starting with ..","fn":"displayPath","in":"/a/b/..hidden.ts","cwd":"/a/b","out":"/a/b/..hidden.ts"}

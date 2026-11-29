@@ -15,9 +15,10 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   dependency (codegen toolchain for ~40 types).
 - **Fixtures:** `contract/fixtures/events.jsonl` (at least one per event kind; examples, not a stream: sessions,
   times and seqs do not form one log), `demo.jsonl` (one coherent turn, a real stream for the skeleton and the UI
-  demo), `commands.jsonl` (one per command kind), `mapping/claude.jsonl` and `mapping/opencode.jsonl` (provider input → expected drafts). The Go suite
-  validates every fixture against the schema and round-trips it through the generated types; the sidecar and UI
-  suites read the same files. The mapping fixtures are synthetic, written from the documentation: the adapters'
+  demo), `commands.jsonl` (one per command kind), `mapping/claude.jsonl` and `mapping/opencode.jsonl` (provider input
+  → expected drafts), `limits.jsonl` (the cut and path rules both adapters share: shortened strings, capped raw
+  values, display paths). The Go suite validates every fixture against the schema and round-trips it through the
+  generated types; the sidecar and UI suites read the same files. The mapping fixtures are synthetic, written from the documentation: the adapters'
   contract tests replace them with recorded real streams (`opencode/text-turn.sse` is one recorded OpenCode turn).
 
 ## Envelope, ids, ordering
