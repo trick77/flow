@@ -56,6 +56,35 @@ type Turn struct {
 	RecordedAt       time.Time
 }
 
+// TurnModel is one model's share of a turn, as turn.ended.models lists it: its tokens and, when the provider
+// reports one, its cost. The turn's own totals stay in Turn and need not equal the sum of these rows.
+//
+// Table: metering_turn_models
+type TurnModel struct {
+	ID              string
+	SessionID       string
+	ProjectID       string
+	ParentSessionID *string
+	// Seq is the turn.ended event's position in the session's log.
+	Seq      int64
+	Turn     string
+	Provider string
+	// Model is the model as turn.ended.model names models: Claude's model id, OpenCode's <providerID>/<modelID>.
+	Model string
+	// CredentialMode is subscription_token, subscription_login, api_key or provider_key.
+	CredentialMode   string
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
+	// CostUSD is this model's share of the turn's cost as the provider reported it, nil when it reported none.
+	CostUSD *float64
+	// APIEquivalentUSD is this model at API prices, for subscription turns whose provider reports one.
+	APIEquivalentUSD *float64
+	EndedAt          time.Time
+	RecordedAt       time.Time
+}
+
 // StatusChange is one session status transition: FromStatus held from FromAt until At.
 //
 // Table: metering_status_changes

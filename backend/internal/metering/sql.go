@@ -106,6 +106,17 @@ func (s SQL) RecordTurn(ctx context.Context, t Turn) error {
 		t.InputTokens, t.OutputTokens, t.CacheReadTokens, t.CacheWriteTokens, t.CostUSD, t.APIEquivalentUSD)
 }
 
+// RecordTurnModel implements Store.
+func (s SQL) RecordTurnModel(ctx context.Context, m TurnModel) error {
+	return s.insert(ctx, `INSERT INTO metering_turn_models (id, session_id, project_id, parent_session_id, seq, turn,
+		provider, model, credential_mode, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd,
+		api_equivalent_usd, ended_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ID, m.SessionID, m.ProjectID, m.ParentSessionID, m.Seq, m.Turn, m.Provider, m.Model, m.CredentialMode,
+		m.InputTokens, m.OutputTokens, m.CacheReadTokens, m.CacheWriteTokens, m.CostUSD, m.APIEquivalentUSD,
+		store.Format(m.EndedAt))
+}
+
 // RecordStatusChange implements Store.
 func (s SQL) RecordStatusChange(ctx context.Context, c StatusChange) error {
 	return s.insert(ctx, `INSERT INTO metering_status_changes (id, session_id, project_id, seq, from_status, from_at,

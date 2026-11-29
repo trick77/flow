@@ -12,6 +12,7 @@ type Store interface {
 	// LastTurnStart is the session's latest turn start before seq.
 	LastTurnStart(ctx context.Context, sessionID string, beforeSeq int64) (s TurnStart, ok bool, err error)
 	RecordTurn(ctx context.Context, t Turn) error
+	RecordTurnModel(ctx context.Context, m TurnModel) error
 	// SessionRepos are the session's repositories, owner/name, in worktree order.
 	SessionRepos(ctx context.Context, sessionID string) ([]string, error)
 	RecordStatusChange(ctx context.Context, c StatusChange) error
