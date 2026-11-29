@@ -237,7 +237,10 @@ export function NewSession({
           projectId: project.id,
           provider: choice.provider.provider,
           model: choice.model.id,
-          effort: chosenEffort,
+          // An agent that takes no effort (chosenEffort is undefined exactly
+          // then) leaves the stored one as it is: the next session of an agent
+          // that has efforts still starts on it.
+          effort: chosenEffort ?? loadPrefs().effort,
         });
         onCreated(session);
       },
