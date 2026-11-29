@@ -216,6 +216,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             <NewSession
               key={newKey}
               hidden={view !== "new"}
+              profileRev={profileRev}
               projects={projects}
               projectsLoaded={loaded}
               projectsError={projectsError ?? error}

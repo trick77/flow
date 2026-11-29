@@ -67,6 +67,7 @@ export function NewSession({
   lastUse,
   nav,
   hidden = false,
+  profileRev = 0,
   onCreated,
   onAnswerLost,
   onOpenSettings,
@@ -85,6 +86,9 @@ export function NewSession({
   lastUse?: ReadonlyMap<string, number>;
   nav?: ReactNode;
   hidden?: boolean;
+  // Counts the app stream's profile.updated frames: the git identity notice
+  // reads the profile again on each.
+  profileRev?: number;
   onCreated: (session: Session) => void;
   // A start whose answer was lost may have made the session: the app reloads
   // its session list, so the session shows before a retry is offered.
@@ -95,7 +99,7 @@ export function NewSession({
   const { t } = useTranslation("composer");
   const agentName = useAgentName();
   const [catalogState, retry] = useCatalog(true);
-  const noIdentity = useIdentityMissing(hidden);
+  const noIdentity = useIdentityMissing(hidden, profileRev);
   const [prefs] = useState(() => loadPrefs());
   const [projectId, setProjectId] = useState<string | undefined>(
     pick?.projectId,
