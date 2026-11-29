@@ -4351,3 +4351,222 @@ func TestStreamBreakWithoutSubagentsEndsWithTheRecord(t *testing.T) {
 		t.Errorf("a %s notice, want none: the record held the turn's end", adapterkit.NoticeNotRun)
 	}
 }
+
+// A plain turn takes the record's end before the active list is asked: a list that fails must not keep a finished turn
+// without subagents in its catch-up until that ends as one whose message may not have run.
+func TestStreamBreakWithoutSubagentsListFails(t *testing.T) {
+	f := newFake(t)
+	f.messageList = turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1")
+	f.activeStatusFor = func(int) int { return http.StatusInternalServerError }
+	f.onPrompt = func(int, string) {}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	f.closeStreams()
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	wantUsage := event.Usage{InputTokens: 5214, OutputTokens: 100, CacheReadTokens: 36992}
+	if te.Outcome != event.TurnOutcomeCompleted || te.Usage == nil || *te.Usage != wantUsage {
+		t.Errorf("turn.ended %+v, want the record's sums %+v", te, wantUsage)
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n != nil {
+		t.Errorf("a %s notice, want none: the record held the turn's end", adapterkit.NoticeNotRun)
+	}
+	if n := f.activeCallCount(); n != 0 {
+		t.Errorf("the active list was asked %d times, want the record's end decided before it", n)
+	}
+}
+
+// A live turn whose prompt the list does not hold is asked of the active list with its children: one the break left
+// marked running but the server no longer runs holds nothing, so the turn ends as one whose execution ran unseen.
+func TestStreamBreakLiveTurnChildGone(t *testing.T) {
+	const child = "ses_child"
+	f := newFake(t)
+	f.active = false
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the child working", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+	f.closeStreams()
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	if te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeExited {
+		t.Errorf("turn.ended %+v, want the turn ended as one that ran unseen", te)
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n == nil || n.Params["messageId"] != "m1" {
+		t.Errorf("notices %+v, want the not-run one for m1", notices(t, evs))
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+	// The session first and then the child the break left behind: both were asked of the server.
+	if n := f.activeCallCount(); n < 2 {
+		t.Errorf("the active list was asked %d times, want the session and the child", n)
+	}
+}
+
+// A child whose stop failed is not forgotten when the grace ends the turn: the next message stops the child's session
+// besides this one, before it posts.
+func TestSubagentStopFailureReachesTheNextPost(t *testing.T) {
+	old := opencode.InterruptGrace
+	opencode.InterruptGrace = 150 * time.Millisecond
+	t.Cleanup(func() { opencode.InterruptGrace = old })
+	const child = "ses_child"
+	f := newFake(t)
+	// The stop of the working child is the one that fails: the session's own stops are answered.
+	f.interruptStatusFor = func(n int) int {
+		if n == 1 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	f.onPrompt = func(n int, prompt string) {
+		if n > 0 {
+			return
+		}
+		openSubagentTurn(f, prompt, child, "")
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the child working", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	// The stop of the child was attempted and failed; it ends before the grace does, so only the next post can reach
+	// it again.
+	waitFor(t, "the failed stop of the child", func() bool {
+		return slices.Contains(f.interruptedSessions(), child)
+	})
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": child}))
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("turn.ended %+v, want the stop's interrupted", te)
+	}
+
+	mark := len(f.requests())
+	r.send("m2", "again")
+	waitFor(t, "the second prompt", func() bool { return f.promptCount() == 2 })
+	// The session's stop and the child's come before the prompt goes out.
+	if got, want := f.orderSince(mark), []string{"interrupt", "interrupt", "prompt"}; !slices.Equal(got, want) {
+		t.Errorf("requests after the stop %v, want %v", got, want)
+	}
+	got := f.interruptedSessions()
+	if len(got) == 0 || got[len(got)-1] != child {
+		t.Errorf("interrupts %v, want the child's session last, before the second post", got)
+	}
+}
+
+// subagentCallRecord is a turn's record with one step that launched a background child and no end after it: the turn
+// ran up to its subagent call, and nothing of the record says how its execution went on.
+func subagentCallRecord(prompt, child string) []map[string]any {
+	return []map[string]any{
+		{"id": "msg_call", "type": "assistant", "time": map[string]any{"created": 10, "completed": 20},
+			"model": map[string]any{"id": "deepseek-flash", "providerID": "deepseek"},
+			"content": []any{map[string]any{
+				"type": "tool", "id": "call_sub", "name": "subagent",
+				"time": map[string]any{"created": 10, "ran": 10, "completed": 20},
+				"state": map[string]any{
+					"status":   "completed",
+					"input":    map[string]any{"agent": "general", "description": "probe", "prompt": "probe"},
+					"content":  []any{map[string]any{"type": "text", "text": "The subagent works in the background."}},
+					"metadata": map[string]any{"sessionID": child, "status": "running"},
+				},
+			}}},
+		{"id": prompt, "type": "user", "text": "probe"},
+	}
+}
+
+// A turn held on a child that neither works nor reported is checked against the server: once the report wait gave up on
+// the child, the record holds no end and nothing of the turn runs, so the check ends it as one that never ran instead
+// of leaving it open for good.
+func TestHoldCheckEndsAnUncaughtTurn(t *testing.T) {
+	oldHold, oldGrace := opencode.HoldCheck, opencode.ReportGrace
+	opencode.HoldCheck, opencode.ReportGrace = 250*time.Millisecond, 75*time.Millisecond
+	t.Cleanup(func() { opencode.HoldCheck, opencode.ReportGrace = oldHold, oldGrace })
+	const child = "ses_child"
+	f := newFake(t)
+	f.messageList = subagentCallRecord("msg_m1", child)
+	f.active = false
+	f.onPrompt = func(_ int, prompt string) {
+		openSubagentTurn(f, prompt, child, "")
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the child working", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+
+	// The break: the record holds the launch and no end, so the catch-up hands the turn to the stream on the child's
+	// promise, which the report wait then gives up on with nothing of the turn left running.
+	f.closeStreams()
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	if te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeExited {
+		t.Errorf("turn.ended %+v, want the check's not-run end", te)
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n == nil || n.Params["messageId"] != "m1" {
+		t.Errorf("notices %+v, want the not-run one for m1", notices(t, evs))
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+}
+
+// A held turn whose child really works stays open: every check finds the child in the active list and re-arms, and the
+// frames that follow end the turn as they would without one.
+func TestHoldCheckKeepsAWorkingChild(t *testing.T) {
+	old := opencode.HoldCheck
+	opencode.HoldCheck = 100 * time.Millisecond
+	t.Cleanup(func() { opencode.HoldCheck = old })
+	const (
+		child  = "ses_child"
+		report = "msg_report"
+	)
+	f := newFake(t)
+	f.messageList = subagentCallRecord("msg_m1", child)
+	f.active = false
+	f.running = map[string]bool{child: true}
+	f.onPrompt = func(_ int, prompt string) {
+		openSubagentTurn(f, prompt, child, "session.execution.succeeded")
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the parent's note", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+
+	// Several checks went by, each reading the record and asking the child of the active list: the turn stays open.
+	waitFor(t, "the repeated hold checks", func() bool { return f.messageCallCount() >= 3 })
+	if n := count(r.events(), event.KindTurnEnded); n != 0 {
+		t.Fatalf("%d turn.ended while the child works, want the turn open", n)
+	}
+
+	// The child ends, reports, and the parent's follow-up ends the turn.
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": child}))
+	f.push(subagentReport(f.sid, report, child))
+	f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": report}))
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want the follow-up's completed", te)
+	}
+	time.Sleep(3 * opencode.HoldCheck)
+	if n := count(r.events(), event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one: the check stops with the turn", n)
+	}
+}
