@@ -62,7 +62,7 @@ func newAdapter(spec Spec, pace Pace, paths Paths, logPath, version string, envi
 		Env:  env,
 		Session: claude.Session{ID: s.ID, Cwd: spec.AgentDir(), ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: paths.Claude,
 			SettingsPath: paths.Settings, Version: version, MCPCommand: mcpCommand, MCPToken: lookup(environ, claude.MCPTokenVar),
-			Attribution: prefs.Attribution, Language: prefs.Language, OwnerPrompt: OwnerPrompt(prefs)},
+			Attribution: prefs.Attribution, OwnerPrompt: OwnerPrompt(prefs)},
 		State: func() claude.State {
 			a := state()
 			return claude.State{Resume: a.Resume, PriorCostUSD: a.PriorCostUSD, Model: a.Model, Effort: a.Effort, Mode: a.Mode,

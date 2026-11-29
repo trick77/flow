@@ -860,8 +860,8 @@ func TestStartSpec_worktreeLayout(t *testing.T) {
 }
 
 // The session's settings layer is the shared base plus empty attribution texts, unless the owner kept Claude's
-// attribution: then the key is absent and Claude Code's default applies; and Claude Code's language setting when the
-// owner chose a language. Same bytes at every start.
+// attribution: then the key is absent and Claude Code's default applies. Nothing else: the agent language is in the
+// owner's text only, never Claude Code's language key. Same bytes at every start.
 func TestSettingsLayer(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -870,13 +870,7 @@ func TestSettingsLayer(t *testing.T) {
 	}{
 		{"default: off", claude.Session{}, `{"attribution":{"commit":"","pr":""},"sandbox":{"enabled":false}}`},
 		{"kept by the owner", claude.Session{Attribution: true}, `{"sandbox":{"enabled":false}}`},
-		{"German", claude.Session{Language: "de"},
-			`{"attribution":{"commit":"","pr":""},"language":"German","sandbox":{"enabled":false}}`},
-		{"Swiss German, attribution kept", claude.Session{Attribution: true, Language: "de-CH"},
-			`{"language":"Swiss Standard German","sandbox":{"enabled":false}}`},
-		{"English", claude.Session{Language: "en"},
-			`{"attribution":{"commit":"","pr":""},"language":"English","sandbox":{"enabled":false}}`},
-		{"a language Flow does not offer", claude.Session{Language: "fr"},
+		{"with owner text", claude.Session{OwnerPrompt: "# The owner's preferences\n\nTalk to the owner in German."},
 			`{"attribution":{"commit":"","pr":""},"sandbox":{"enabled":false}}`},
 	} {
 		got := claude.SettingsLayer(tc.s)

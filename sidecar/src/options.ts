@@ -44,8 +44,9 @@ export interface StartSpec {
   // settingsPath is the shared Flow settings layer,
   // /etc/flow/claude-settings.json.
   settingsPath: string;
-  // settings is this session's Flow settings layer (the shared one plus its
-  // preferences: attribution, language), passed in place of settingsPath.
+  // settings is this session's Flow settings layer (the shared one plus the
+  // attribution-off object unless the session keeps the attribution), passed
+  // in place of settingsPath.
   settings?: Settings;
   // mcpServers: the flow server (flowd mcp), as the host configures it.
   mcpServers?: Record<string, McpStdioServerConfig>;

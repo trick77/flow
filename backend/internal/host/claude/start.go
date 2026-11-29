@@ -76,19 +76,9 @@ type Session struct {
 	// Attribution keeps Claude Code's own attribution in commits and pull requests (the owner's preference as the
 	// session started with it, flowdproto.Preferences); off by default.
 	Attribution bool
-	// Language is the owner's agent language (flowdproto.Preferences.Language), empty for none.
-	Language string
-	// OwnerPrompt is the owner's preferences as text, the same at every start of the session.
+	// OwnerPrompt is the owner's preferences as text (the agent language among them), the same at every start of
+	// the session.
 	OwnerPrompt string
-}
-
-// languages are Claude Code's language setting for each agent language: free text the CLI puts into a "# Language"
-// instruction ("Always respond in <it>…, maintain full orthographic correctness for <it>"), so the Swiss variant
-// names Swiss Standard German, whose orthography has no sharp s.
-var languages = map[string]string{
-	"en":    "English",
-	"de":    "German",
-	"de-CH": "Swiss Standard German",
 }
 
 // BaseSettings is the part of the Flow settings layer every session shares, also written to layout.Settings by flowd:
@@ -99,10 +89,12 @@ const BaseSettings = `{"sandbox": {"enabled": false}}`
 // default; the object form, not false, since the type definitions say older versions reject a boolean.
 var noAttribution = map[string]string{"commit": "", "pr": ""}
 
-// SettingsLayer is the Flow settings layer one session starts with: BaseSettings plus what the session's
-// preferences set. It is the flag-settings layer (the SDK's settings option), above the owner's user settings and a
-// repository's project settings, below managed settings, so neither a synced config nor a repository can turn the
-// attribution back on. The same at every start of the session: the preferences are kept from its first start.
+// SettingsLayer is the Flow settings layer one session starts with: BaseSettings plus the attribution-off object
+// unless the session's preferences keep the attribution. It is the flag-settings layer (the SDK's settings option),
+// above the owner's user settings and a repository's project settings, below managed settings, so neither a synced
+// config nor a repository can turn the attribution back on. The same at every start of the session: the
+// preferences are kept from its first start. The agent language is not here: Claude Code's language key would ask
+// for code comments in it too, so Flow's own instruction in the owner prompt is the only one (host.OwnerPrompt).
 func SettingsLayer(s Session) json.RawMessage {
 	layer := map[string]any{}
 	if err := json.Unmarshal([]byte(BaseSettings), &layer); err != nil {
@@ -110,9 +102,6 @@ func SettingsLayer(s Session) json.RawMessage {
 	}
 	if !s.Attribution {
 		layer["attribution"] = noAttribution
-	}
-	if l, ok := languages[s.Language]; ok {
-		layer["language"] = l
 	}
 	b, err := json.Marshal(layer)
 	if err != nil {

@@ -125,14 +125,13 @@ sandbox (Incus system container, one per project)
   every start of the session; (a) still changes when a worktree is added.
 - **Agent language** (`agentLanguage`: `auto` = no preference, the agent answers in the request's language; `en`,
   `de`, `de-CH`), independent of the UI language and stored in Flow, not in a Claude Code file, so another agent type
-  can take it from the same `Preferences`. Two carriers, both: Claude Code's `language` setting in the session's layer
-  (`English`, `German`, `Swiss Standard German`; 2.1.332 renders it as a `# Language` instruction, "Always respond in
-  X. Use X for all explanations, comments, and communications … full orthographic correctness for X", re-sent when
-  it changes), and Flow's own instruction in (b), which the key alone does not cover: it limits the language to the
-  conversation (code, code comments, docs, commits, branches, PRs, issues, review comments keep the repository's
-  language; the key's "comments" would otherwise pull code comments into German), and for `de-CH` asks for Swiss
-  Standard German, not dialect, `ss` never the sharp s, umlauts kept. "Swiss Standard German" for the key because
-  its orthography has no sharp s, so the key's "full orthographic correctness" does not contradict the rule.
+  can take it from the same `Preferences`. One carrier: Flow's own instruction in (b), complete on its own: the
+  language to talk to the owner in, with correct spelling, grammar and punctuation (for `de-CH`: Swiss Standard
+  German, not dialect, `ss` never the sharp s, umlauts kept), and the scope (code, code comments, documentation,
+  commit messages, branch names, pull requests, issues and review comments keep the repository's language). Claude
+  Code's `language` setting is not set (owner's decision): 2.1.332 renders it as a `# Language` instruction, "Always
+  respond in X. Use X for all explanations, comments, and communications", which pulls code comments into the
+  language and contradicts the scope in the same prompt.
 - **Sidecar environment.** Built from an allow-list of the host unit's own environment (PATH, HOME, user, shell,
   locale, TZ, TMPDIR, TERM, git identity, and the image's unit defaults GOMODCACHE, GOPATH, GOCACHE,
   npm_config_cache, PLAYWRIGHT_BROWSERS_PATH, DISABLE_AUTOUPDATER, OPENCODE_DISABLE_AUTOUPDATE; layout values fill in
@@ -168,8 +167,8 @@ sandbox (Incus system container, one per project)
   afterwards, never both (the SDK refuses the pair without `forkSession`); `pathToClaudeCodeExecutable` = the
   image's CLI; `includePartialMessages: true`; `settingSources: ["user","project","local"]` plus
   `settings` = the session's Flow settings layer inline (the flag-settings layer, above user/project/local, below
-  managed; the CLI's `--settings (inline JSON)`): `/etc/flow/claude-settings.json`'s content plus the keys of the
-  session's kept preferences (`claude.SettingsLayer`). The path is passed only by a start line without `settings`.
+  managed; the CLI's `--settings (inline JSON)`): `/etc/flow/claude-settings.json`'s content plus the attribution-off
+  object unless the session keeps the attribution (`claude.SettingsLayer`). The path is passed only by a start line without `settings`.
   `env` replaces the CLI's environment instead of adding to it, so the sidecar passes its own environment plus
   Flow's variables. Never `--bare`.
 - **SDK reporting.** `result.total_cost_usd` and `modelUsage` are cumulative over the SDK process; the sidecar
@@ -328,8 +327,8 @@ sandbox (Incus system container, one per project)
   history. Mitigation option for the owner: per-project subdirectory for `claude/projects` via a symlink.
 - Flow settings layer `/etc/flow/claude-settings.json`: `{"sandbox": {"enabled": false}}` (`claude.BaseSettings`)
   and nothing that changes per session (stable tool lists keep the prompt cache). A session's start sends it inline
-  with the keys of its kept preferences added (attribution, language; fixed for the session, so still stable per
-  session). flowd writes it at its start, root 0644, and keeps
+  with the attribution-off object added unless its kept preferences keep the attribution (fixed for the session, so
+  still stable per session; the language is in the owner text, not here). flowd writes it at its start, root 0644, and keeps
   `/etc/flow` 0755 (a minimal image ships it 0700), while it makes `flowd.json` root 0600 whatever it arrived with. Passed as the SDK's `settings` option, which
   outranks user and project files but not managed settings
   ([settings](https://code.claude.com/docs/en/settings)). The env adds `DISABLE_AUTOUPDATER=1` and

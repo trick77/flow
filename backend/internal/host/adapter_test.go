@@ -1,11 +1,13 @@
 package host
 
 import (
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/trick77/flow/internal/event"
@@ -125,6 +127,32 @@ func TestNewAdapter_resumeKeepsTheOwnersText(t *testing.T) {
 	if again.OwnerPrompt != first.OwnerPrompt || string(again.Settings) != string(first.Settings) {
 		t.Errorf("resume after the owner changed the preferences:\n%q %s\nwant\n%q %s", again.OwnerPrompt,
 			again.Settings, first.OwnerPrompt, first.Settings)
+	}
+}
+
+// The agent language reaches the agent once, as Flow's own instruction in the owner text: the settings layer
+// carries no language key (Claude Code's would ask for code comments in that language too).
+func TestNewAdapter_languageOnlyInTheOwnersText(t *testing.T) {
+	paths := Paths{Node: layout.NodeBin, Claude: layout.ClaudeCLI, Settings: layout.Settings}
+	s := spec()
+	s.Session.Replay = false
+	s.Preferences = &flowdproto.Preferences{Language: flowdproto.LanguageSwissGerman}
+	a, err := newAdapter(s, Pace{}, paths, filepath.Join(t.TempDir(), "events.jsonl"), "1.2.3", nil,
+		func() AgentState { return AgentState{} }, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := claude.NewStartSpec(a.(*claude.Adapter).Config().Session, claude.State{})
+	var layer map[string]any
+	if err := json.Unmarshal(st.Settings, &layer); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := layer["language"]; ok || len(layer) != 2 || layer["sandbox"] == nil || layer["attribution"] == nil {
+		t.Errorf("settings %s, want the sandbox key and the attribution-off object only", st.Settings)
+	}
+	if !strings.Contains(st.OwnerPrompt, "Talk to the owner in Swiss Standard German") ||
+		!strings.Contains(st.OwnerPrompt, "keep the repository's language") {
+		t.Errorf("owner text %q", st.OwnerPrompt)
 	}
 }
 
