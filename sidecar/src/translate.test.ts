@@ -378,6 +378,51 @@ describe("tools", () => {
     ).toMatchObject({ status: "interrupted" });
   });
 
+  it("[docs only] a shell that ran gh pr create names the pull request it opened", () => {
+    let now = 1000;
+    const tr = translator({ now: () => now });
+    tr.translate(
+      assistant("msg_PR", [
+        {
+          type: "tool_use",
+          id: "toolu_PR",
+          name: "Bash",
+          input: { command: "cd apps/api && gh pr create --fill" },
+        },
+        {
+          type: "tool_use",
+          id: "toolu_PX",
+          name: "Bash",
+          input: { command: "gh pr create --fill" },
+        },
+      ]),
+    );
+    const pr =
+      "Creating pull request\n\nhttps://github.com/trick77/flow/pull/89\n";
+    now = 2500;
+    const done = valid(tr.translate(toolResult("toolu_PR", pr), turn()).drafts);
+    expect(done[0].data).toEqual({
+      toolId: "toolu_PR",
+      status: "ok",
+      output: pr,
+      result: { pullRequest: { repo: "trick77/flow", number: 89 } },
+      durationMs: 1500,
+    });
+    // A create that failed names no pull request: the URL ended up in an
+    // error's output, so it is not one this row opened.
+    now = 3000;
+    const failed = valid(
+      tr.translate(toolResult("toolu_PX", pr, { isError: true }), turn())
+        .drafts,
+    );
+    expect(failed[0].data).toEqual({
+      toolId: "toolu_PX",
+      status: "error",
+      output: pr,
+      durationMs: 2000,
+    });
+  });
+
   it("[docs only] edit, write and search facts from the structured output", () => {
     const tr = translator();
     tr.translate(

@@ -31,6 +31,7 @@ import { capJSON, cutHeadTail } from "./limits.js";
 import { fromSDKMode } from "./modes.js";
 import {
   hasStructuredResult,
+  pullRequestRef,
   resultFacts,
   TodoList,
   toolFields,
@@ -565,6 +566,19 @@ export class Translator {
       const c = capJSON(structured);
       data.rawResult = c.value;
       if (c.truncated) data.rawResultTruncated = true;
+    }
+    if (
+      open !== undefined &&
+      status === "ok" &&
+      toolKind(open.name) === "bash"
+    ) {
+      // A shell that ran gh pr create names the pull request it opened in
+      // its output: the one fact its row can show. The rule reads the output
+      // before it is cut, since the URL can sit past the bound.
+      const command = toolFields(open.name, open.input, this.cfg.cwd).command;
+      const pr =
+        command === undefined ? undefined : pullRequestRef(command, text);
+      if (pr !== undefined) data.result = { ...data.result, pullRequest: pr };
     }
     if (open !== undefined)
       data.durationMs = Math.max(0, Math.round(this.now() - open.startedAt));

@@ -587,6 +587,40 @@ func TestTurn_toolExitCode(t *testing.T) {
 	}
 }
 
+// A shell that ran gh pr create names the pull request it opened in its output: the row's result carries it, so the
+// pull request shows on the tool row. A create that failed names none, even with a URL in its output: it was not
+// opened, and the URL may be any it printed before failing.
+func TestTurn_toolPullRequest(t *testing.T) {
+	const prURL = `https://github.com/trick77/flow/pull/89\n`
+	create := []Envelope{
+		envAt(t, "session.tool.input.started", 1, `{"id":"c","name":"shell"}`),
+		envAt(t, "session.tool.called", 2, `{"id":"c","input":{"command":"gh pr create --fill"}}`),
+	}
+	drafts, _ := through(t, &turn{}, append(create, envAt(t, "session.tool.success", 9,
+		`{"id":"c","content":[{"type":"text","text":"`+prURL+`"}]}`))...)
+	if len(drafts) != 2 {
+		t.Fatalf("%d drafts: %v", len(drafts), drafts)
+	}
+	var tf event.ToolFinished
+	_ = json.Unmarshal(drafts[1].Data, &tf)
+	if tf.Status != event.ToolStatusOk || tf.Result == nil || tf.Result.PullRequest == nil ||
+		tf.Result.PullRequest.Repo != "trick77/flow" || tf.Result.PullRequest.Number != 89 {
+		t.Errorf("finish %+v result %+v", tf, tf.Result)
+	}
+
+	drafts, _ = through(t, &turn{}, append(create, envAt(t, "session.tool.success", 9,
+		`{"id":"c","content":[{"type":"text","text":"`+prURL+`"}],"metadata":{"exit":1}}`))...)
+	if len(drafts) != 2 {
+		t.Fatalf("%d drafts: %v", len(drafts), drafts)
+	}
+	tf = event.ToolFinished{}
+	_ = json.Unmarshal(drafts[1].Data, &tf)
+	if tf.Status != event.ToolStatusError || tf.Result == nil || tf.Result.PullRequest != nil ||
+		tf.Result.ExitCode != 1 {
+		t.Errorf("failed finish %+v result %+v", tf, tf.Result)
+	}
+}
+
 // A result the turn holds no started call for has nothing to attach to in the timeline: no row opens for it, so its
 // result must not close one.
 func TestTurn_resultWithoutStart(t *testing.T) {

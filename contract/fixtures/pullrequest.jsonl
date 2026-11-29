@@ -1,0 +1,12 @@
+{"case":"a plain create","command":"gh pr create --fill","output":"Creating pull request for feature into main in trick77/toolkit\n\nhttps://github.com/trick77/toolkit/pull/212\n","out":{"repo":"trick77/toolkit","number":212}}
+{"case":"after cd into the repo","command":"cd apps/api && gh pr create --fill","output":"Creating pull request for feature into main in trick77/toolkit\n\nhttps://github.com/trick77/toolkit/pull/212\n","out":{"repo":"trick77/toolkit","number":212}}
+{"case":"warnings before the URL","command":"gh pr create --fill","output":"warning: 1 uncommitted change\nwarning: pushing feature to origin\n\nhttps://github.com/trick77/flow/pull/31\n","out":{"repo":"trick77/flow","number":31}}
+{"case":"a draft","command":"gh pr create --draft","output":"https://github.com/dev/loom/pull/7\n","out":{"repo":"dev/loom","number":7}}
+{"case":"two URLs, the first wins","command":"gh pr create --fill","output":"https://github.com/dev/one/pull/5\nhttps://github.com/dev/two/pull/9\n","out":{"repo":"dev/one","number":5}}
+{"case":"a view prints a URL too","command":"gh pr view 12 --json url","output":"{\"url\":\"https://github.com/trick77/toolkit/pull/12\"}\n","out":null}
+{"case":"a list","command":"gh pr list","output":"No pull requests match your search in trick77/toolkit\n","out":null}
+{"case":"the words inside another command","command":"echo \"gh pr create\"","output":"gh pr create\n","out":null}
+{"case":"a create with no URL in its output","command":"gh pr create --fill","output":"pull request create failed: GraphQL: No commits between main and feature (createPullRequest)\n","out":null}
+{"case":"a URL of another host","command":"gh pr create --fill","output":"https://gitlab.com/trick77/toolkit/-/merge_requests/3\n","out":null}
+{"case":"a URL with a path after the number","command":"gh pr create --fill","output":"https://github.com/trick77/flow/pull/88/files\n","out":{"repo":"trick77/flow","number":88}}
+{"case":"a command line of several lines","command":"git push -u origin feature\ngh pr create --fill\n","output":"https://github.com/trick77/flow/pull/89\n","out":{"repo":"trick77/flow","number":89}}

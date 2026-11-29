@@ -218,10 +218,19 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		if !ok || !tool.started {
 			return nil, false
 		}
-		draft := t.finishedDraft(d.ID, event.ToolStatusOk, d.Metadata.Exit, outputText(d.Content),
-			tool.startedMs, e.Created)
+		// The rule reads the output before it is cut for the event: a pull request's URL can sit past the bound.
+		output := outputText(d.Content)
+		row := t.finishedRow(d.ID, event.ToolStatusOk, d.Metadata.Exit, output, tool.startedMs, e.Created)
+		if row.Status == event.ToolStatusOk && toolKind(tool.name) == event.ToolKindBash {
+			// A shell that ran gh pr create names the pull request it opened in its output: the one fact its row can
+			// show. A command that merely succeeded without one leaves the row as it is.
+			_, command, _, _, _ := toolFields(event.ToolKindBash, tool.input, t.cwd)
+			if repo, number, found := adapterkit.PullRequest(command, output); found {
+				row.Result = &event.ToolResult{PullRequest: &event.PullRequestRef{Repo: repo, Number: number}}
+			}
+		}
 		t.finish(d.ID)
-		return []event.EventDraft{draft}, false
+		return []event.EventDraft{adapterkit.Draft(event.KindToolFinished, row)}, false
 	case "session.tool.failed":
 		var d struct {
 			ID    string     `json:"id"`
@@ -343,13 +352,19 @@ func (t *turn) toolStartedDraft(id, name string, input json.RawMessage) event.Ev
 // unknown. A frame and the message list close a call here.
 func (t *turn) finishedDraft(id string, status event.ToolStatus, exit *float64, text string,
 	startedMs, completedMs int64) event.EventDraft {
+	return adapterkit.Draft(event.KindToolFinished, t.finishedRow(id, status, exit, text, startedMs, completedMs))
+}
+
+// finishedRow is the payload of a call's tool.finished, which a caller may still add to before it becomes a draft.
+func (t *turn) finishedRow(id string, status event.ToolStatus, exit *float64, text string,
+	startedMs, completedMs int64) event.ToolFinished {
 	tf := event.ToolFinished{ToolID: id, Status: status, DurationMs: since(completedMs, startedMs)}
 	if status == event.ToolStatusOk && exit != nil && *exit != 0 {
 		tf.Status = event.ToolStatusError
 		tf.Result = &event.ToolResult{ExitCode: int(*exit)}
 	}
 	tf.Output, tf.OutputTruncated = adapterkit.CutHeadTail(text, adapterkit.Cap)
-	return adapterkit.Draft(event.KindToolFinished, tf)
+	return tf
 }
 
 // lookup is the requests' view of a call: the name and the input it was called with, false when the turn does not

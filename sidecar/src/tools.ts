@@ -162,6 +162,58 @@ function patchCounts(
   return { added, removed };
 }
 
+// PR_CREATE is the command whose output names a pull request: gh prints
+// the new pull request's URL, the one thing a tool row can show about it.
+// The words must begin a segment, so a command line that merely mentions
+// them (echo "gh pr create", gh pr view) does not count.
+const PR_CREATE = "gh pr create";
+
+// PR_URL is the pull request page gh prints. Owner and repo take GitHub's
+// characters, and the number starts with a digit other than 0: gh never pads
+// it, and a padded number would name a different pull request.
+const PR_URL =
+  /https:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9][0-9]*)/;
+
+// SHELL_SEPARATORS split a command line at least as often as the shell does:
+// a single & (a command in the background) separates its commands too, and
+// an empty segment between two is dropped.
+const SHELL_SEPARATORS = /[&|;\n]/;
+
+// pullRequestRef reads the pull request a shell command created: the command
+// line and the tool's output text in, the repository ("owner/name") and the
+// number out, undefined when the command did not run gh pr create or its
+// output names no pull request. The first URL in the output is the one the
+// command created; text after the number (a "/files" page, prose) is
+// ignored. The Go rule (backend/internal/adapterkit/pullrequest.go) is the
+// same.
+export function pullRequestRef(
+  command: string,
+  output: string,
+): { repo: string; number: number } | undefined {
+  if (!runsPRCreate(command)) return undefined;
+  const m = PR_URL.exec(output);
+  if (m === null) return undefined;
+  const number = Number(m[3]);
+  if (!Number.isSafeInteger(number)) return undefined;
+  return { repo: `${m[1]}/${m[2]}`, number };
+}
+
+// runsPRCreate reports whether some segment of the command line runs
+// gh pr create: a shell runs the segments split at &&, ||, ;, | and the
+// newlines one after another, so a multi-line command line holds one command
+// per line.
+function runsPRCreate(command: string): boolean {
+  for (const seg of command.split(SHELL_SEPARATORS)) {
+    const text = seg.trim();
+    if (text === PR_CREATE) return true;
+    if (!text.startsWith(PR_CREATE)) continue;
+    // The words must be words: gh pr create2 or gh pr creators is another
+    // command.
+    if (/\s/.test(text.charAt(PR_CREATE.length))) return true;
+  }
+  return false;
+}
+
 // resultFacts reads the facts of a tool row from the tool's structured
 // output (the user message's tool_use_result).
 export function resultFacts(
