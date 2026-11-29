@@ -1,0 +1,176 @@
+data: {"id":"evt_228de134d001awaIu5Fq7qOfNH","type":"server.connected","data":{}}
+
+: heartbeat
+
+data: {"id":"evt_228de174d001KHFwPYLrVfW0wd","created":1795981973325,"type":"session.created","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","slug":"clever-harbor","version":"2.4.1","projectID":"3d71e12fe68767f51c30237c590cca0a851e7fe1","location":{"directory":"/home/flow/work/demo"},"subpath":"","agent":"build","model":{"id":"deepseek-flash","providerID":"deepseek"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":0,"version":1}}
+
+data: {"id":"evt_228de1763001RtRMob3gSdm8Pk","created":1795981973347,"type":"project.updated","location":{"directory":"/home/flow/work/demo"},"data":{"id":"3d71e12fe68767f51c30237c590cca0a851e7fe1","canonical":"/home/flow/work/demo","time":{"created":1795981973324,"updated":1795981973324,"active":1795981973347},"sandboxes":[]}}
+
+data: {"id":"evt_228de17a4001YoMvjZ3PAno4BS","created":1795981973412,"type":"mcp.status.changed","location":{"directory":"/home/flow/work/demo"},"data":{"server":"playwright"}}
+
+data: {"id":"evt_228de17a4002t6SmAMhjVMog7J","created":1795981973412,"type":"integration.updated","location":{"directory":"/home/flow/work/demo"},"data":{}}
+
+data: {"id":"evt_228de17a6001828m5OTTe807Qi","created":1795981973414,"type":"provider.updated","location":{"directory":"/home/flow/work/demo"},"data":{}}
+
+data: {"id":"evt_228de17a9001gL0vJKh6IKRRg9","created":1795981973417,"type":"model.updated","location":{"directory":"/home/flow/work/demo"},"data":{}}
+
+data: {"id":"evt_228de17aa0016UO4YQPSOSgJzX","created":1795981973418,"type":"agent.updated","location":{"directory":"/home/flow/work/demo"},"data":{}}
+
+data: {"id":"evt_228de17aa0027Q9hxRdwXQudPC","created":1795981973418,"type":"command.updated","location":{"directory":"/home/flow/work/demo"},"data":{}}
+
+data: {"id":"evt_228de17aa003derrkmD6glUqW5","created":1795981973418,"type":"skill.updated","location":{"directory":"/home/flow/work/demo"},"data":{}}
+
+data: {"id":"evt_228de17af001NBfX5qAP6KjgBL","created":1795981973423,"type":"artifact.updated","location":{"directory":"/home/flow/work/demo"},"data":{}}
+
+data: {"id":"evt_228de17b3001BfIZyEFEucWDSU","created":1795981973427,"type":"websearch.updated","location":{"directory":"/home/flow/work/demo"},"data":{}}
+
+data: {"id":"evt_228de17b3003c3piFS0kh2euDu","created":1795981973427,"type":"reference.updated","location":{"directory":"/home/flow/work/demo"},"data":{}}
+
+data: {"id":"evt_228de17b70015cbjHf4lv1p5u5","created":1795981973431,"type":"plugin.updated","location":{"directory":"/home/flow/work/demo"},"data":{}}
+
+data: {"id":"evt_228de17b8001OBrb1JcaX3ixXV","created":1795981973432,"type":"session.inbox.enqueued","location":{"directory":"/home/flow/work/demo"},"data":{"inboxID":"msg_0193a1b2-0000-7000-8000-000000000025","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","item":{"type":"user","payload":{"text":"Delegate this to a subagent with your task tool (do not do it yourself): run the shell command `sleep 25`, then count the words in words.txt and report the number. Then tell me the number in one sentence."},"delivery":"steer"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":1,"version":1}}
+
+data: {"id":"evt_228de17ba001J4C9YyHuTn5Ns8","created":1795981973434,"type":"session.execution.started","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":2,"version":1}}
+
+data: {"id":"evt_228de19d5001JC5T4Mv0s4vqGe","created":1795981973973,"type":"mcp.resources.changed","location":{"directory":"/home/flow/work/demo"},"data":{"server":"playwright"}}
+
+data: {"id":"evt_228de19d5003diQFXdP9ODUbI4","created":1795981973973,"type":"mcp.status.changed","location":{"directory":"/home/flow/work/demo"},"data":{"server":"playwright"}}
+
+data: {"id":"evt_228de19e7001bBUse8uTR9kQ5G","created":1795981973991,"metadata":{"instructions":{"initial":true}},"type":"session.instructions.updated","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","delta":{"core/codemode":"300c710165567fb186d87507c95087390a0dc504df31348f6913a82529a5c6ca","core/skill-guidance":"2d6a32a6b1cdf90dcd0462dcaa0b55cd622213ce8a93cd9124d3bfe417db9f47","core/instructions":"807e48d7f370f1dd22df1480ef2d919290d0c9796b4419efc070f457269a0d23","core/date":"f79e47dc25c1cc1181d1ac5e65dfdf62ae740d7b77fdca5b2d4604690c098b50","core/environment":"4fe6a3755a1a834c701bb7cfaa222e021855fe4c39e5ec17d52007063bf06ead"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":3,"version":2}}
+
+data: {"id":"evt_228de19e8001w3tOFnCb6QSunR","created":1795981973992,"type":"session.inbox.delivered","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","inboxID":"msg_0193a1b2-0000-7000-8000-000000000025"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":4,"version":1}}
+
+data: {"id":"evt_228de1d14001L9s0mfCtN8VTCc","created":1795981974804,"type":"session.step.started","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","agent":"build","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},"assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","started":1795981973998},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":5,"version":1}}
+
+data: {"id":"evt_228de1d170010ROgnkPEmsA9Rk","created":1795981974807,"type":"session.step.first-token","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":6,"version":1}}
+
+data: {"id":"evt_228de1d19001nTjorLOGUmpdrx","created":1795981974809,"type":"session.reasoning.started","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","ordinal":0,"native":{"reasoningField":"reasoning_content"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":7,"version":1}}
+
+data: {"id":"evt_228de1d310016D1UD589dfrn2S","created":1795981974833,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","cost":0.000039618,"tokens":{"input":231,"output":7,"reasoning":0,"cache":{"read":256,"write":0}}}}
+
+data: {"id":"evt_228de1d32001OfTFU5qeb3GMwb","created":1795981974834,"type":"session.renamed","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","title":"Delegate sleep 25 and count words"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":9,"version":1}}
+
+data: {"id":"evt_228de1d80001rPPUunlnWvkg5Q","created":1795981974912,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","ordinal":0,"delta":"The"}}
+
+data: {"id":"evt_228de1e34001oYXMf69wBBCM4c","created":1795981975092,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","ordinal":0,"delta":" user asks: delegate to a subagent with task tool. I need to use"}}
+
+data: {"id":"evt_228de1ea10012dsuCuAupL9TOn","created":1795981975201,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","ordinal":0,"delta":" the subagent tool (general agent). The subagent has its own tools."}}
+
+data: {"id":"evt_228de1f0f001Jw6oOqoaFSE7SQ","created":1795981975311,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","ordinal":0,"delta":" But wait — can the subagent run shell commands? Subagents in"}}
+
+data: {"id":"evt_228de1f74001d2DP1dJb23vuiP","created":1795981975412,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","ordinal":0,"delta":" this harness... the \"general\" agent presumably has tools including bash"}}
+
+data: {"id":"evt_228de1fe30014RsAzUwCVnIXg6","created":1795981975523,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","ordinal":0,"delta":"/shell. Let me check: subagent agents available: explore, general. The task needs"}}
+
+data: {"id":"evt_228de20530019jaMzq4Hd93vaB","created":1795981975635,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","ordinal":0,"delta":" shell access. Explore agent is for exploring codebases; general is general"}}
+
+data: {"id":"evt_228de2113001QOGd7lmURe0izP","created":1795981975828,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","ordinal":0,"delta":"-purpose for executing multi-step tasks.\n\nAlso there's a note: \"new child sessions start with fresh context.\" I'll pass the working directory path.\n\nFirst, let me check words.txt exists — actually"}}
+
+data: {"id":"evt_228de218a001RDUW7KCtNv2iN0","created":1795981975946,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","ordinal":0,"delta":", I shouldn't do the task myself, but knowing whether the file exists is fine. Actually let"}}
+
+data: {"id":"evt_228de21fb001dqBGpQXqUZghf0","created":1795981976059,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","ordinal":0,"delta":"'s just delegate; the subagent will report. But if the file doesn't exist, the subagent will report"}}
+
+data: {"id":"evt_228de2262001eWGrAIxp30e6uw","created":1795981976162,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","ordinal":0,"delta":" that. Let me check the directory quickly? The instruction says do not do it yourself ("}}
+
+data: {"id":"evt_228de22cc001Vy25HAmqw8IeZb","created":1795981976268,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","ordinal":0,"delta":"the sleep+count). Checking existence is fine but maybe unnecessary. Let me just delegate.\n\nI'll launch"}}
+
+data: {"id":"evt_228de2340001Ec8WtrAhbtuwz8","created":1795981976384,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","ordinal":0,"delta":" the subagent and end my response."}}
+
+data: {"id":"evt_228de2340002fYK9oX1vbPUO3U","created":1795981976384,"type":"session.tool.input.started","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","id":"call_00_dJjJw3tHbkL0MxtmIB713957","name":"subagent"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":10,"version":1}}
+
+data: {"id":"evt_228de2676001Q0Izd0eFM8ggIs","created":1795981977206,"type":"session.reasoning.ended","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","ordinal":0,"text":"The user asks: delegate to a subagent with task tool. I need to use the subagent tool (general agent). The subagent has its own tools. But wait — can the subagent run shell commands? Subagents in this harness... the \"general\" agent presumably has tools including bash/shell. Let me check: subagent agents available: explore, general. The task needs shell access. Explore agent is for exploring codebases; general is general-purpose for executing multi-step tasks.\n\nAlso there's a note: \"new child sessions start with fresh context.\" I'll pass the working directory path.\n\nFirst, let me check words.txt exists — actually, I shouldn't do the task myself, but knowing whether the file exists is fine. Actually let's just delegate; the subagent will report. But if the file doesn't exist, the subagent will report that. Let me check the directory quickly? The instruction says do not do it yourself (the sleep+count). Checking existence is fine but maybe unnecessary. Let me just delegate.\n\nI'll launch the subagent and end my response.","native":{"reasoningField":"reasoning_content"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":11,"version":1}}
+
+data: {"id":"evt_228de2679001qkBm5nDl8KEBuc","created":1795981977209,"type":"session.tool.input.ended","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","id":"call_00_dJjJw3tHbkL0MxtmIB713957","text":"{\"agent\": \"general\", \"description\": \"Sleep, count words in words.txt\", \"prompt\": \"Working directory: /home/flow/work/demo\\n\\nDo exactly this, in order, using the shell:\\n1. Run the shell command `sleep 25` and let it finish.\\n2. Count the words in the file `words.txt` in that working directory (e.g. `wc -w words.txt`).\\n3. Report back the word count as a number, plus the exact command output you got.\\n\\nDo not modify, create or delete any files. Do not do anything else.\"}"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":12,"version":1}}
+
+data: {"id":"evt_228de267b001G8M98F1vOVw3Vc","created":1795981977211,"type":"session.tool.called","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","id":"call_00_dJjJw3tHbkL0MxtmIB713957","input":{"agent":"general","description":"Sleep, count words in words.txt","prompt":"Working directory: /home/flow/work/demo\n\nDo exactly this, in order, using the shell:\n1. Run the shell command `sleep 25` and let it finish.\n2. Count the words in the file `words.txt` in that working directory (e.g. `wc -w words.txt`).\n3. Report back the word count as a number, plus the exact command output you got.\n\nDo not modify, create or delete any files. Do not do anything else."},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":13,"version":1}}
+
+data: {"id":"evt_228de267e001laLnIrPeHncr0Y","created":1795981977214,"type":"session.step.streamed","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":14,"version":1}}
+
+data: {"id":"evt_228de2683001xqyGvgMX0sbcAL","created":1795981977219,"type":"session.created","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","slug":"misty-mountain","version":"2.4.1","projectID":"3d71e12fe68767f51c30237c590cca0a851e7fe1","parentID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","location":{"directory":"/home/flow/work/demo"},"subpath":"","title":"Sleep, count words in words.txt","agent":"general","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"}},"durable":{"aggregateID":"ses_dd721d97effeZhn4tvLI8TYXJl","seq":0,"version":1}}
+
+data: {"id":"evt_228de2685001WsYWy76jw95rcl","created":1795981977221,"type":"session.tool.progress","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","id":"call_00_dJjJw3tHbkL0MxtmIB713957","metadata":{"sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","status":"running"}}}
+
+data: {"id":"evt_228de2686001ASCFCjh562rlkT","created":1795981977222,"type":"session.inbox.enqueued","location":{"directory":"/home/flow/work/demo"},"data":{"inboxID":"msg_228de2685002MH0AGX3quW4Tzl","sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","item":{"type":"user","payload":{"text":"You are a subagent spawned by another session.\nWorking directory: /home/flow/work/demo\n\nDo exactly this, in order, using the shell:\n1. Run the shell command `sleep 25` and let it finish.\n2. Count the words in the file `words.txt` in that working directory (e.g. `wc -w words.txt`).\n3. Report back the word count as a number, plus the exact command output you got.\n\nDo not modify, create or delete any files. Do not do anything else."},"delivery":"steer"}},"durable":{"aggregateID":"ses_dd721d97effeZhn4tvLI8TYXJl","seq":1,"version":1}}
+
+data: {"id":"evt_228de2687002OfhrEUIUAF8kXU","created":1795981977223,"type":"experimental.job.updated","location":{"directory":"/home/flow/work/demo"},"data":{"info":{"kind":"subagent","id":"ses_dd721d97effeZhn4tvLI8TYXJl","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","status":"running","title":"Sleep, count words in words.txt","time":{"started":1795981977223},"childSessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","agent":"General","description":"Sleep, count words in words.txt"}}}
+
+data: {"id":"evt_228de2687003tYBgvj9yOsWIRS","created":1795981977223,"type":"session.tool.success","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","id":"call_00_dJjJw3tHbkL0MxtmIB713957","content":[{"type":"text","text":"The subagent is working in the background (sessionID: ses_dd721d97effeZhn4tvLI8TYXJl). You will receive a <background-result kind=\"subagent\"> message when it goes idle, and again after each later round of work.\nDO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.\nWork on non-overlapping tasks, or briefly tell the user what you launched and end your response.\nTo send it follow-ups or change its instructions while it runs, call subagent again with this sessionID."}],"metadata":{"sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","status":"running","truncated":false},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":15,"version":2}}
+
+data: {"id":"evt_228de2689001xZUn7vS7fnRYkL","created":1795981977225,"type":"session.step.ended","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de19ec001MvCCMeru43EYX0","finish":"tool-calls","rawFinish":"tool_calls","tokens":{"input":4791,"output":220,"reasoning":224,"cache":{"read":9216,"write":0}},"cost":0.001012698},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":16,"version":1}}
+
+data: {"id":"evt_228de268a001CFOicIql2vuqdV","created":1795981977226,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","cost":0.001052316,"tokens":{"input":5022,"output":227,"reasoning":224,"cache":{"read":9472,"write":0}}}}
+
+data: {"id":"evt_228de269b001MuNSEve40LeAU9","created":1795981977243,"type":"session.execution.started","data":{"sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl"},"durable":{"aggregateID":"ses_dd721d97effeZhn4tvLI8TYXJl","seq":2,"version":1}}
+
+data: {"id":"evt_228de269f001GMXskARdNVa3l9","created":1795981977247,"metadata":{"instructions":{"initial":true}},"type":"session.instructions.updated","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","delta":{"core/codemode":"300c710165567fb186d87507c95087390a0dc504df31348f6913a82529a5c6ca","core/skill-guidance":"2d6a32a6b1cdf90dcd0462dcaa0b55cd622213ce8a93cd9124d3bfe417db9f47","core/instructions":"807e48d7f370f1dd22df1480ef2d919290d0c9796b4419efc070f457269a0d23","core/date":"f79e47dc25c1cc1181d1ac5e65dfdf62ae740d7b77fdca5b2d4604690c098b50","core/environment":"4fe6a3755a1a834c701bb7cfaa222e021855fe4c39e5ec17d52007063bf06ead"}},"durable":{"aggregateID":"ses_dd721d97effeZhn4tvLI8TYXJl","seq":3,"version":2}}
+
+data: {"id":"evt_228de26a0001iYrPuwhn0y2FWu","created":1795981977248,"type":"session.inbox.delivered","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","inboxID":"msg_228de2685002MH0AGX3quW4Tzl"},"durable":{"aggregateID":"ses_dd721d97effeZhn4tvLI8TYXJl","seq":4,"version":1}}
+
+data: {"id":"evt_228de2a50001sVPWD02w3gAZJq","created":1795981978192,"type":"session.step.started","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","agent":"build","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},"assistantMessageID":"msg_228de2697001VL8bkgjYILD0T1","started":1795981977242},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":17,"version":1}}
+
+data: {"id":"evt_228de2a53001ovWt2XQZhnIXI8","created":1795981978195,"type":"session.step.first-token","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de2697001VL8bkgjYILD0T1"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":18,"version":1}}
+
+data: {"id":"evt_228de2a55001UDriGqZhuYf8vB","created":1795981978197,"type":"session.text.started","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de2697001VL8bkgjYILD0T1","ordinal":0},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":19,"version":1}}
+
+data: {"id":"evt_228de2a8a001SVTulCD05OA7g3","created":1795981978251,"type":"session.step.started","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","agent":"general","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},"assistantMessageID":"msg_228de26a2001XLC3Nf4OmDEGAR","started":1795981977252},"durable":{"aggregateID":"ses_dd721d97effeZhn4tvLI8TYXJl","seq":5,"version":1}}
+
+data: {"id":"evt_228de2a8d001zJURs2gNZBG3jz","created":1795981978253,"type":"session.step.first-token","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","assistantMessageID":"msg_228de26a2001XLC3Nf4OmDEGAR"},"durable":{"aggregateID":"ses_dd721d97effeZhn4tvLI8TYXJl","seq":6,"version":1}}
+
+data: {"id":"evt_228de2a8e001tvbJu4b6Yvx4ou","created":1795981978254,"type":"session.tool.input.started","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","assistantMessageID":"msg_228de26a2001XLC3Nf4OmDEGAR","id":"call_00_ET_0oXYwdrzZgLJrydndwYw5469","name":"shell"},"durable":{"aggregateID":"ses_dd721d97effeZhn4tvLI8TYXJl","seq":7,"version":1}}
+
+data: {"id":"evt_228de2abb001ffVOJgIzAfukEu","created":1795981978299,"type":"session.text.delta","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de2697001VL8bkgjYILD0T1","ordinal":0,"delta":"I launched a general subagent to run `sleep 25`, count the words in `words.txt`, and report the result"}}
+
+data: {"id":"evt_228de2b02001ACRWxDImgCSvYy","created":1795981978370,"type":"session.text.delta","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de2697001VL8bkgjYILD0T1","ordinal":0,"delta":" — I'll pass the number on as soon as it reports back."}}
+
+data: {"id":"evt_228de2b02002dUKgy4e0DzZ0dY","created":1795981978370,"type":"session.text.ended","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de2697001VL8bkgjYILD0T1","ordinal":0,"text":"I launched a general subagent to run `sleep 25`, count the words in `words.txt`, and report the result — I'll pass the number on as soon as it reports back."},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":20,"version":1}}
+
+data: {"id":"evt_228de2b04001tXmzeQ2708Nshs","created":1795981978372,"type":"session.step.streamed","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de2697001VL8bkgjYILD0T1"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":21,"version":1}}
+
+data: {"id":"evt_228de2b05001wjVGpe52OFcM2L","created":1795981978373,"type":"session.step.ended","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de2697001VL8bkgjYILD0T1","finish":"stop","rawFinish":"stop","tokens":{"input":244,"output":40,"reasoning":0,"cache":{"read":14336,"write":0}},"cost":0.000103608},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":22,"version":1}}
+
+data: {"id":"evt_228de2b07001dgCyjOC4MkRS8C","created":1795981978375,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","cost":0.001155924,"tokens":{"input":5266,"output":267,"reasoning":224,"cache":{"read":23808,"write":0}}}}
+
+data: {"id":"evt_228de2b0a001Vta0AWLocfIO7S","created":1795981978378,"type":"session.execution.succeeded","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":23,"version":1}}
+
+data: {"id":"evt_228de2b0d001S89axsIfIK2NCo","created":1795981978381,"type":"session.tool.input.ended","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","assistantMessageID":"msg_228de26a2001XLC3Nf4OmDEGAR","id":"call_00_ET_0oXYwdrzZgLJrydndwYw5469","text":"{\"command\": \"sleep 25\", \"timeout\": 60000}"},"durable":{"aggregateID":"ses_dd721d97effeZhn4tvLI8TYXJl","seq":8,"version":1}}
+
+data: {"id":"evt_228de2b0e001QCx2UhO6ZI5mwl","created":1795981978382,"type":"session.tool.called","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","assistantMessageID":"msg_228de26a2001XLC3Nf4OmDEGAR","id":"call_00_ET_0oXYwdrzZgLJrydndwYw5469","input":{"command":"sleep 25","timeout":60000},"executed":false},"durable":{"aggregateID":"ses_dd721d97effeZhn4tvLI8TYXJl","seq":9,"version":1}}
+
+data: {"id":"evt_228de2b0e002pVsOvUhrK1q7zB","created":1795981978382,"type":"session.step.streamed","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","assistantMessageID":"msg_228de26a2001XLC3Nf4OmDEGAR"},"durable":{"aggregateID":"ses_dd721d97effeZhn4tvLI8TYXJl","seq":10,"version":1}}
+
+data: {"id":"evt_228de2b27001V0CE09xIH2LU8U","created":1795981978407,"type":"shell.created","location":{"directory":"/home/flow/work/demo"},"data":{"info":{"id":"sh_228de2b22001dgRqcfRMAwmb7Y","status":"running","command":"sleep 25","cwd":"/home/flow/work/demo","shell":"/bin/zsh","file":"/home/flow/.local/share/opencode/shell/3d71e12fe68767f51c30237c590cca0a851e7fe1/sh_228de2b22001dgRqcfRMAwmb7Y.out","metadata":{"sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl"},"time":{"started":1795981978406},"pid":91978}}}
+
+data: {"id":"evt_228de2b270025w8tY90F7Par5O","created":1795981978407,"type":"session.tool.progress","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","assistantMessageID":"msg_228de26a2001XLC3Nf4OmDEGAR","id":"call_00_ET_0oXYwdrzZgLJrydndwYw5469","metadata":{"shellID":"sh_228de2b22001dgRqcfRMAwmb7Y"}}}
+
+data: {"id":"evt_228de2be10017jArmWQR8OG63g","created":1795981978593,"type":"shell.exited","location":{"directory":"/home/flow/work/demo"},"data":{"id":"sh_228de2b22001dgRqcfRMAwmb7Y","status":"killed"}}
+
+data: {"id":"evt_228de2be1002ga6KcAom29rjcZ","created":1795981978593,"type":"experimental.job.updated","location":{"directory":"/home/flow/work/demo"},"data":{"info":{"kind":"shell","id":"sh_228de2b22001dgRqcfRMAwmb7Y","sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","status":"completed","title":"sleep 25","time":{"started":1795981978407,"completed":1795981978593},"shellID":"sh_228de2b22001dgRqcfRMAwmb7Y","command":"sleep 25"}}}
+
+data: {"id":"evt_228de2be2001phnzAMbfISSMyy","created":1795981978594,"type":"session.tool.failed","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","assistantMessageID":"msg_228de26a2001XLC3Nf4OmDEGAR","id":"call_00_ET_0oXYwdrzZgLJrydndwYw5469","error":{"type":"tool.execution","message":"[no output; output file: /home/flow/.local/share/opencode/shell/3d71e12fe68767f51c30237c590cca0a851e7fe1/sh_228de2b22001dgRqcfRMAwmb7Y.out]\n\nCommand interrupted by the user (shell ID: sh_228de2b22001dgRqcfRMAwmb7Y)."},"metadata":{"shellID":"sh_228de2b22001dgRqcfRMAwmb7Y","interrupted":true,"truncated":false,"notice":"[no output; output file: /home/flow/.local/share/opencode/shell/3d71e12fe68767f51c30237c590cca0a851e7fe1/sh_228de2b22001dgRqcfRMAwmb7Y.out]\n\nCommand interrupted by the user (shell ID: sh_228de2b22001dgRqcfRMAwmb7Y)."},"executed":false},"durable":{"aggregateID":"ses_dd721d97effeZhn4tvLI8TYXJl","seq":11,"version":2}}
+
+data: {"id":"evt_228de2be3001FRmTneR6HSOx0b","created":1795981978595,"type":"session.step.failed","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","assistantMessageID":"msg_228de26a2001XLC3Nf4OmDEGAR","error":{"type":"aborted","message":"Step interrupted"},"rawFinish":"tool_calls","tokens":{"input":1776,"output":57,"reasoning":0,"cache":{"read":11392,"write":0}},"cost":0.00033477599999999995},"durable":{"aggregateID":"ses_dd721d97effeZhn4tvLI8TYXJl","seq":12,"version":1}}
+
+data: {"id":"evt_228de2be4001yVlCfqjpr1GV07","created":1795981978596,"type":"session.usage.updated","data":{"sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","cost":0.00033477599999999995,"tokens":{"input":1776,"output":57,"reasoning":0,"cache":{"read":11392,"write":0}}}}
+
+data: {"id":"evt_228de2be4002Vhw1VlWeDFZtVJ","created":1795981978596,"type":"experimental.job.updated","data":{"info":{"kind":"subagent","id":"ses_dd721d97effeZhn4tvLI8TYXJl","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","status":"cancelled","title":"Sleep, count words in words.txt","time":{"started":1795981977223,"completed":1795981978596},"childSessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","agent":"General","description":"Sleep, count words in words.txt"}}}
+
+data: {"id":"evt_228de2be5001j4zzl7UQNg5ugm","created":1795981978597,"type":"session.execution.interrupted","data":{"sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl","reason":"user"},"durable":{"aggregateID":"ses_dd721d97effeZhn4tvLI8TYXJl","seq":13,"version":1}}
+
+data: {"id":"evt_228de2be6001c095NZDkQ3hC1L","created":1795981978598,"type":"session.inbox.enqueued","data":{"inboxID":"msg_228de2687001GCmPhp3fF0tUDr","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","item":{"type":"synthetic","payload":{"text":"<background-result kind=\"subagent\" sessionID=\"ses_dd721d97effeZhn4tvLI8TYXJl\" state=\"cancelled\" description=\"Sleep, count words in words.txt\">\nSubagent cancelled\n</background-result>","description":"Sleep, count words in words.txt","metadata":{"source":"subagent","childID":"ses_dd721d97effeZhn4tvLI8TYXJl","agent":"General","state":"cancelled"}},"delivery":"steer"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":24,"version":1}}
+
+data: {"id":"evt_228de2be60024oXEMN206qd95Y","created":1795981978598,"type":"session.execution.started","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":25,"version":1}}
+
+data: {"id":"evt_228de2be9001Z7HLwM5cePQpzA","created":1795981978601,"type":"session.inbox.delivered","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","inboxID":"msg_228de2687001GCmPhp3fF0tUDr"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":26,"version":1}}
+
+data: {"id":"evt_228de2c68001qMQTLTZx8Qlc0B","created":1795981978728,"type":"session.step.started","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","agent":"build","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},"assistantMessageID":"msg_228de2beb00132k1AT3r3naAIp","started":1795981978604},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":27,"version":1}}
+
+data: {"id":"evt_228de2c69001kHzYRS95y9pea0","created":1795981978729,"type":"session.step.failed","location":{"directory":"/home/flow/work/demo"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","assistantMessageID":"msg_228de2beb00132k1AT3r3naAIp","error":{"type":"aborted","message":"Step interrupted"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":28,"version":1}}
+
+data: {"id":"evt_228de2c6a001cc8KQm2lr5JC7d","created":1795981978730,"type":"session.execution.interrupted","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","reason":"user"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":29,"version":1}}
+
+: heartbeat
+
+data: {"id":"evt_228de7ffe001krzddWN8UXl2sd","created":1795982000126,"type":"session.deleted","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68","seq":30,"version":2}}
+
+data: {"id":"evt_228de8000001ghVvJRdB2dyZQv","created":1795982000128,"type":"session.deleted","data":{"sessionID":"ses_dd721d97effeZhn4tvLI8TYXJl"},"durable":{"aggregateID":"ses_dd721d97effeZhn4tvLI8TYXJl","seq":14,"version":2}}
+

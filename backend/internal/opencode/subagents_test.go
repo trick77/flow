@@ -1,0 +1,343 @@
+package opencode
+
+import (
+	"slices"
+	"testing"
+)
+
+const (
+	subagentTurnFixture    = "../../../contract/fixtures/opencode/subagent-turn.sse"
+	subagentStoppedFixture = "../../../contract/fixtures/opencode/subagent-stopped.sse"
+	subagentTurnRecord     = "../../../contract/fixtures/opencode/subagent-turn.messages.json"
+)
+
+// The sessions of the two recorded turns: the owner's, and the subagent's the server created under it.
+const (
+	subagentParent        = "ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a67"
+	subagentChild         = "ses_dd723b71cffeDHJgULobDSOa0p"
+	subagentStoppedParent = "ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a68"
+	subagentStoppedChild  = "ses_dd721d97effeZhn4tvLI8TYXJl"
+)
+
+// subSnapshot is what the state says at one moment: whether the turn is held, and the children it names.
+type subSnapshot struct {
+	held    bool
+	working []string
+	ended   []string
+}
+
+func snapshotOf(s *subagents) subSnapshot {
+	return subSnapshot{held: s.held(), working: s.working(), ended: s.ended()}
+}
+
+func sameSnapshot(a, b subSnapshot) bool {
+	return a.held == b.held && slices.Equal(a.working, b.working) && slices.Equal(a.ended, b.ended)
+}
+
+// transcriptEntry is one state the frames brought the state to, named by the frame that changed what the caller can
+// act on. A frame that changed nothing is left out, so the transcript is the turn's course, not the stream's.
+type transcriptEntry struct {
+	frame string
+	state subSnapshot
+}
+
+// walkSub sends the recorded frames through the state and returns its transcript. It also holds observe to its
+// contract: a frame reports a change exactly when being held flipped, so a child created while a report is answered
+// is no change, and a report queued after the last child ended is one.
+func walkSub(t *testing.T, s *subagents, frames []Envelope) []transcriptEntry {
+	t.Helper()
+	entries := []transcriptEntry{{frame: "start", state: snapshotOf(s)}}
+	for _, f := range frames {
+		before := s.held()
+		changed := s.observe(f)
+		if after := s.held(); changed != (before != after) {
+			t.Errorf("%s %s: observe said %v, held went %v → %v", f.Type, f.SessionID, changed, before, after)
+		}
+		if state := snapshotOf(s); !sameSnapshot(state, entries[len(entries)-1].state) {
+			entries = append(entries, transcriptEntry{frame: f.Type + " " + f.SessionID, state: state})
+		}
+	}
+	return entries
+}
+
+func sameTranscript(a, b []transcriptEntry) bool {
+	return slices.EqualFunc(a, b, func(x, y transcriptEntry) bool {
+		return x.frame == y.frame && sameSnapshot(x.state, y.state)
+	})
+}
+
+// The recorded turn: the child's session is created while the parent still answers, its report arrives as the
+// server's own item after the parent's first execution ended, and the second execution answers it.
+func TestSubagents_recordedTurn(t *testing.T) {
+	got := walkSub(t, newSubagents(subagentParent), fixtureFrames(t, subagentTurnFixture))
+	want := []transcriptEntry{
+		{frame: "start", state: subSnapshot{}},
+		// The tool's call returns at once and the child's session is its work: from here the turn waits for it. The
+		// parent's own execution ends later without a trace in this transcript, since the child still works.
+		{frame: "session.created " + subagentChild,
+			state: subSnapshot{held: true, working: []string{subagentChild}}},
+		// The child's execution ended: the turn now waits for the report the server queues for it.
+		{frame: "session.execution.succeeded " + subagentChild,
+			state: subSnapshot{held: true, ended: []string{subagentChild}}},
+		// The report is in the parent's inbox, which the parent's next execution answers.
+		{frame: "session.inbox.enqueued " + subagentParent, state: subSnapshot{held: true}},
+		// Answered: nothing of the turn waits any more.
+		{frame: "session.execution.succeeded " + subagentParent, state: subSnapshot{}},
+	}
+	if !sameTranscript(got, want) {
+		t.Fatalf("transcript\n%v\nwant\n%v", got, want)
+	}
+}
+
+// The recorded stop: the child's interrupted execution still queues its report, and the follow-up is interrupted
+// itself.
+func TestSubagents_recordedStopped(t *testing.T) {
+	got := walkSub(t, newSubagents(subagentStoppedParent), fixtureFrames(t, subagentStoppedFixture))
+	want := []transcriptEntry{
+		{frame: "start", state: subSnapshot{}},
+		{frame: "session.created " + subagentStoppedChild,
+			state: subSnapshot{held: true, working: []string{subagentStoppedChild}}},
+		// The owner's stop reached the child: a child that ended waits for its report whatever ended it.
+		{frame: "session.execution.interrupted " + subagentStoppedChild,
+			state: subSnapshot{held: true, ended: []string{subagentStoppedChild}}},
+		{frame: "session.inbox.enqueued " + subagentStoppedParent, state: subSnapshot{held: true}},
+		{frame: "session.execution.interrupted " + subagentStoppedParent, state: subSnapshot{}},
+	}
+	if !sameTranscript(got, want) {
+		t.Fatalf("transcript\n%v\nwant\n%v", got, want)
+	}
+}
+
+// childCreated is the frame the server sends when a session is created under another.
+func childCreated(t *testing.T, sid, parent string) Envelope {
+	t.Helper()
+	return envOf(t, "session.created", `{"sessionID":"`+sid+`","parentID":"`+parent+`"}`)
+}
+
+// executing is a session's execution starting.
+func executing(t *testing.T, sid string) Envelope {
+	t.Helper()
+	return envOf(t, "session.execution.started", `{"sessionID":"`+sid+`"}`)
+}
+
+// executionEnd is a session's execution ending, typ one of its three ends.
+func executionEnd(t *testing.T, typ, sid string) Envelope {
+	t.Helper()
+	return envOf(t, typ, `{"sessionID":"`+sid+`"}`)
+}
+
+// report is the synthetic inbox item the server queues for a subagent's end: child is empty for one that names none.
+func report(t *testing.T, sid, inbox, child string) Envelope {
+	t.Helper()
+	metadata := `{}`
+	if child != "" {
+		metadata = `{"source":"subagent","childID":"` + child + `","agent":"General","state":"completed"}`
+	}
+	return envOf(t, "session.inbox.enqueued", `{"inboxID":"`+inbox+`","sessionID":"`+sid+
+		`","item":{"type":"synthetic","payload":{"text":"done","description":"work","metadata":`+metadata+
+		`},"delivery":"steer"}}`)
+}
+
+// ownerPrompt is the item the owner's own message arrives as: an inbox item, but no report.
+func ownerPrompt(t *testing.T, sid, inbox string) Envelope {
+	t.Helper()
+	return envOf(t, "session.inbox.enqueued", `{"inboxID":"`+inbox+`","sessionID":"`+sid+
+		`","item":{"type":"user","payload":{"text":"now"},"delivery":"steer"}}`)
+}
+
+// inboxDelivered is a session taking an item out of its inbox.
+func inboxDelivered(t *testing.T, sid, inbox string) Envelope {
+	t.Helper()
+	return envOf(t, "session.inbox.delivered", `{"sessionID":"`+sid+`","inboxID":"`+inbox+`"}`)
+}
+
+// wantState fails when the state is not what the case expects after the frames it just took.
+func wantState(t *testing.T, s *subagents, what string, want subSnapshot) {
+	t.Helper()
+	if got := snapshotOf(s); !sameSnapshot(got, want) {
+		t.Errorf("%s: %+v, want %+v", what, got, want)
+	}
+}
+
+// Two children: the first one's report is answered while the second still works, so the turn stays held through the
+// first follow-up and ends only with the second's.
+func TestSubagents_twoChildren(t *testing.T) {
+	const (
+		first, second = "ses_a", "ses_b"
+		firstInbox    = "msg_a"
+		secondInbox   = "msg_b"
+	)
+	s := newSubagents(subagentParent)
+	s.observe(childCreated(t, first, subagentParent))
+	s.observe(childCreated(t, second, subagentParent))
+	wantState(t, s, "two children created", subSnapshot{held: true, working: []string{first, second}})
+
+	s.observe(executionEnd(t, "session.execution.succeeded", first))
+	wantState(t, s, "the first ended", subSnapshot{held: true, working: []string{second}, ended: []string{first}})
+	s.observe(report(t, subagentParent, firstInbox, first))
+	wantState(t, s, "its report queued", subSnapshot{held: true, working: []string{second}})
+	s.observe(inboxDelivered(t, subagentParent, firstInbox))
+	s.observe(executionEnd(t, "session.execution.succeeded", subagentParent))
+	wantState(t, s, "the first follow-up ended", subSnapshot{held: true, working: []string{second}})
+
+	s.observe(executionEnd(t, "session.execution.failed", second))
+	wantState(t, s, "the second failed", subSnapshot{held: true, ended: []string{second}})
+	s.observe(report(t, subagentParent, secondInbox, second))
+	s.observe(inboxDelivered(t, subagentParent, secondInbox))
+	wantState(t, s, "its report delivered", subSnapshot{held: true})
+	s.observe(executionEnd(t, "session.execution.succeeded", subagentParent))
+	wantState(t, s, "the second follow-up ended", subSnapshot{})
+}
+
+// A second report arriving while the first follow-up executes waits for the execution after it: the turn is held
+// until the execution that delivered it ended.
+func TestSubagents_reportWhileAnswering(t *testing.T) {
+	const (
+		child         = "ses_a"
+		first, second = "msg_1", "msg_2"
+	)
+	s := newSubagents(subagentParent)
+	s.observe(childCreated(t, child, subagentParent))
+	s.observe(executionEnd(t, "session.execution.succeeded", child))
+	s.observe(report(t, subagentParent, first, child))
+	s.observe(inboxDelivered(t, subagentParent, first))
+	wantState(t, s, "the first report is answered", subSnapshot{held: true})
+
+	s.observe(report(t, subagentParent, second, ""))
+	s.observe(executionEnd(t, "session.execution.succeeded", subagentParent))
+	wantState(t, s, "the execution that answered the first ended", subSnapshot{held: true})
+
+	s.observe(inboxDelivered(t, subagentParent, second))
+	wantState(t, s, "the second is answered", subSnapshot{held: true})
+	s.observe(executionEnd(t, "session.execution.succeeded", subagentParent))
+	wantState(t, s, "its execution ended", subSnapshot{})
+}
+
+// A child that executes again after its report — a follow-up — works again, and its next end is another report to
+// wait for.
+func TestSubagents_childRunsAgain(t *testing.T) {
+	const (
+		child         = "ses_a"
+		first, second = "msg_1", "msg_2"
+	)
+	s := newSubagents(subagentParent)
+	s.observe(childCreated(t, child, subagentParent))
+	s.observe(executionEnd(t, "session.execution.succeeded", child))
+	s.observe(report(t, subagentParent, first, child))
+	s.observe(inboxDelivered(t, subagentParent, first))
+	s.observe(executionEnd(t, "session.execution.succeeded", subagentParent))
+	wantState(t, s, "the child reported", subSnapshot{})
+
+	s.observe(executing(t, child))
+	wantState(t, s, "the child starts a follow-up", subSnapshot{held: true, working: []string{child}})
+	s.observe(executionEnd(t, "session.execution.interrupted", child))
+	wantState(t, s, "the follow-up ended", subSnapshot{held: true, ended: []string{child}})
+	s.observe(report(t, subagentParent, second, child))
+	wantState(t, s, "the second report queued", subSnapshot{held: true})
+}
+
+// A report that never comes is given up on once the caller's grace ran out: only a child that ended can be given up
+// on, a working one still holds the turn.
+func TestSubagents_giveUp(t *testing.T) {
+	const child = "ses_a"
+	s := newSubagents(subagentParent)
+	s.observe(childCreated(t, child, subagentParent))
+	s.observe(executing(t, child))
+	wantState(t, s, "the child works", subSnapshot{held: true, working: []string{child}})
+	s.giveUp(child)
+	wantState(t, s, "giving up a working child changes nothing", subSnapshot{held: true, working: []string{child}})
+
+	s.observe(executionEnd(t, "session.execution.failed", child))
+	wantState(t, s, "the child ended", subSnapshot{held: true, ended: []string{child}})
+	s.giveUp(child)
+	wantState(t, s, "the report given up", subSnapshot{})
+}
+
+// A synthetic item that names no child is a report all the same: the execution answering it is the turn's business.
+func TestSubagents_reportWithoutChild(t *testing.T) {
+	const inbox = "msg_1"
+	s := newSubagents(subagentParent)
+	if !s.observe(report(t, subagentParent, inbox, "")) {
+		t.Error("a report with no child did not change whether the turn is held")
+	}
+	wantState(t, s, "a report naming no child", subSnapshot{held: true})
+	s.observe(inboxDelivered(t, subagentParent, inbox))
+	wantState(t, s, "its execution answers it", subSnapshot{held: true})
+	s.observe(executionEnd(t, "session.execution.succeeded", subagentParent))
+	wantState(t, s, "the execution ended", subSnapshot{})
+}
+
+// A grandchild's steps are the turn's, but its report goes to its own parent: it never holds this session's turn.
+func TestSubagents_grandchildNeverHolds(t *testing.T) {
+	const (
+		child      = "ses_a"
+		grandchild = "ses_b"
+		inbox      = "msg_1"
+	)
+	s := newSubagents(subagentParent)
+	s.observe(childCreated(t, child, subagentParent))
+	s.observe(executionEnd(t, "session.execution.succeeded", child))
+	s.observe(report(t, subagentParent, inbox, child))
+	s.observe(inboxDelivered(t, subagentParent, inbox))
+	s.observe(executionEnd(t, "session.execution.succeeded", subagentParent))
+	wantState(t, s, "the child reported", subSnapshot{})
+
+	if s.observe(childCreated(t, grandchild, child)) {
+		t.Error("a grandchild created changed whether the turn is held")
+	}
+	wantState(t, s, "a grandchild created", subSnapshot{})
+	if !s.owns(child) || !s.owns(grandchild) {
+		t.Errorf("owns %v %v, want both", s.owns(child), s.owns(grandchild))
+	}
+	if s.owns("ses_other") || s.owns("") {
+		t.Error("a session this turn never created is not its own")
+	}
+	// It works and ends — reporting to its own parent, not to this session's turn.
+	s.observe(executing(t, grandchild))
+	if s.observe(executionEnd(t, "session.execution.succeeded", grandchild)) {
+		t.Error("a grandchild's end changed whether the turn is held")
+	}
+	wantState(t, s, "the grandchild ended", subSnapshot{})
+}
+
+// Frames of a session that is neither this one nor one of its subagents change nothing.
+func TestSubagents_unrelatedSessions(t *testing.T) {
+	s := newSubagents(subagentParent)
+	for _, f := range []Envelope{
+		childCreated(t, "ses_other_child", "ses_other"),
+		executing(t, "ses_other"),
+		executionEnd(t, "session.execution.succeeded", "ses_other"),
+		report(t, "ses_other", "msg_other", "ses_other_child"),
+	} {
+		if s.observe(f) {
+			t.Errorf("%s %s changed whether the turn is held", f.Type, f.SessionID)
+		}
+	}
+	wantState(t, s, "unrelated sessions", subSnapshot{})
+	if s.owns("ses_other_child") {
+		t.Error("another session's child is not this turn's")
+	}
+}
+
+// The owner's own prompt is an inbox item too, and never a report: with no child and no synthetic item the turn is
+// not held at all.
+func TestSubagents_ownerPromptNeverHolds(t *testing.T) {
+	s := newSubagents(subagentParent)
+	if s.observe(ownerPrompt(t, subagentParent, "msg_1")) {
+		t.Error("the owner's prompt changed whether the turn is held")
+	}
+	wantState(t, s, "the owner's prompt", subSnapshot{})
+}
+
+// reset forgets the turn's children and its reports: the next turn starts with none of them.
+func TestSubagents_reset(t *testing.T) {
+	s := newSubagents(subagentParent)
+	s.observe(childCreated(t, "ses_a", subagentParent))
+	s.observe(report(t, subagentParent, "msg_1", ""))
+	wantState(t, s, "a child and a report", subSnapshot{held: true, working: []string{"ses_a"}})
+	s.reset()
+	wantState(t, s, "after a reset", subSnapshot{})
+	if s.owns("ses_a") {
+		t.Error("a reset keeps the child")
+	}
+}
