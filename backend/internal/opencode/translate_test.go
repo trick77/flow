@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -105,7 +106,9 @@ func usageOf(m event.ModelUsage) event.Usage {
 }
 
 // testModelsAddUp fails when the turn.ended's entries do not add up to its own usage and cost: the breakdown covers
-// the sums whole, never a part of them.
+// the sums whole, never a part of them. A model none of whose steps reported a cost carries none and adds none: the
+// turn's cost counts those steps as no cost either. The entries add their costs in another order than the turn, so
+// the two are compared with a small tolerance.
 func testModelsAddUp(t *testing.T, te event.TurnEnded) {
 	t.Helper()
 	if te.Usage == nil || te.CostUSD == nil {
@@ -113,18 +116,17 @@ func testModelsAddUp(t *testing.T, te event.TurnEnded) {
 	}
 	var usage event.Usage
 	var cost float64
-	for i, m := range te.Models {
-		if m.CostUSD == nil {
-			t.Fatalf("entry %d carries no cost: %+v", i, m)
-		}
+	for _, m := range te.Models {
 		u := usageOf(m)
 		usage.InputTokens += u.InputTokens
 		usage.OutputTokens += u.OutputTokens
 		usage.CacheReadTokens += u.CacheReadTokens
 		usage.CacheWriteTokens += u.CacheWriteTokens
-		cost += *m.CostUSD
+		if m.CostUSD != nil {
+			cost += *m.CostUSD
+		}
 	}
-	if usage != *te.Usage || cost != *te.CostUSD {
+	if usage != *te.Usage || math.Abs(cost-*te.CostUSD) >= 1e-9 {
 		t.Errorf("entries add up to %+v %v, want the turn's %+v %v", usage, cost, *te.Usage, *te.CostUSD)
 	}
 }
@@ -581,8 +583,9 @@ func TestTurn_modelsTwoModels(t *testing.T) {
 	testModelsAddUp(t, te)
 }
 
-// A step whose start the turn never saw is counted under the turn's current model; one that ends with no model known
-// at all stays in the sums and names no entry.
+// A step whose start the turn never saw is counted under the turn's model at that point; one that ended before any
+// model was known goes to the turn's final model when the turn ends, so the entries still add up to the turn. Only a
+// turn that names no model at all leaves those steps out.
 func TestTurn_modelsUnknownStart(t *testing.T) {
 	var tr turn
 	drafts, ended := through(t, &tr,
@@ -607,7 +610,28 @@ func TestTurn_modelsUnknownStart(t *testing.T) {
 	}
 	testModelsAddUp(t, te)
 
-	// No start and no model named at all: the tokens are the turn's, the model's entry names nothing and is left out.
+	// A step that ended before any model was named: the model a later step names is the turn's, and its entry takes
+	// the earlier step when the turn lists the models.
+	var late turn
+	drafts, _ = through(t, &late,
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_1","tokens":{"input":4,"output":2,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":0.5}`),
+		envOf(t, "session.step.started", `{"assistantMessageID":"msg_2","model":{"id":"b","providerID":"p"}}`),
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_2","tokens":{"input":10,"output":1,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":0.25}`),
+		envOf(t, "session.execution.succeeded", `{"sessionID":"ses_1"}`),
+	)
+	te = endedOf(t, drafts)
+	if len(te.Models) != 1 || te.Models[0].Model != "p/b" {
+		t.Fatalf("models %+v, want the turn's final model", te.Models)
+	}
+	wantLate := event.Usage{InputTokens: 14, OutputTokens: 3}
+	if usageOf(te.Models[0]) != wantLate || te.Models[0].CostUSD == nil || *te.Models[0].CostUSD != 0.75 {
+		t.Errorf("entry %+v, want usage %+v", te.Models[0], wantLate)
+	}
+	testModelsAddUp(t, te)
+
+	// No start and no model named at all: the tokens are the turn's, and a turn that names no model leaves them out.
 	var loose turn
 	drafts, _ = through(t, &loose,
 		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_9","tokens":{"input":7,"output":1,"reasoning":0,`+
@@ -620,8 +644,36 @@ func TestTurn_modelsUnknownStart(t *testing.T) {
 		t.Errorf("turn.ended %+v, want the tokens in its sums", te)
 	}
 	if len(te.Models) != 0 {
-		t.Errorf("models %+v, want none for a step no model names", te.Models)
+		t.Errorf("models %+v, want none for a turn that names no model", te.Models)
 	}
+}
+
+// The turn adds its steps' costs in the step order and its entries in another: a tenth, a fifth and three tenths over
+// two models still add up.
+func TestTurn_modelsCostOrder(t *testing.T) {
+	step := func(id, model string, cost float64) []Envelope {
+		return []Envelope{
+			envOf(t, "session.step.started",
+				`{"assistantMessageID":"`+id+`","model":{"id":"`+model+`","providerID":"p"}}`),
+			envOf(t, "session.step.ended", `{"assistantMessageID":"`+id+`","tokens":{"input":1,"output":1,`+
+				`"reasoning":0,"cache":{"read":0,"write":0}},"cost":`+
+				strconv.FormatFloat(cost, 'f', -1, 64)+`}`),
+		}
+	}
+	frames := step("msg_1", "a", 0.1)
+	frames = append(frames, step("msg_2", "b", 0.2)...)
+	frames = append(frames, step("msg_3", "b", 0.3)...)
+	var tr turn
+	drafts, ended := through(t, &tr, append(frames, envOf(t, "session.execution.succeeded",
+		`{"sessionID":"ses_1"}`))...)
+	if !ended {
+		t.Fatal("the turn did not end")
+	}
+	te := endedOf(t, drafts)
+	if len(te.Models) != 2 || te.Models[0].Model != "p/a" || te.Models[1].Model != "p/b" {
+		t.Fatalf("models %+v, want both", te.Models)
+	}
+	testModelsAddUp(t, te)
 }
 
 // An interrupted turn lists the entry of the step it finished: the step the interrupt cut off reports nothing.

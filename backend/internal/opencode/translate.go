@@ -57,11 +57,14 @@ type openTool struct {
 }
 
 // modelTotal is one model's share of a turn's sums: the tokens and cost of the steps that ran on it. A model no step
-// named is the entry with an empty model, which turn.ended leaves out of its list.
+// named is the entry with an empty model, which the turn's final model takes over when it lists its models. costed is
+// whether any of the model's steps reported a cost: a model the provider reported none for carries no cost at all, and
+// that is not the same as a cost of zero.
 type modelTotal struct {
-	model string
-	usage event.Usage
-	cost  float64
+	model  string
+	usage  event.Usage
+	cost   float64
+	costed bool
 }
 
 // translate maps one frame of the turn's session to drafts. ended is true once the frame ends the turn. A frame
@@ -147,7 +150,7 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 			// count its step twice, in the sums and in its model's entry alike.
 			return nil, false
 		}
-		t.addStep(t.stepModel(d.AssistantMessageID), d.Tokens, d.Cost)
+		t.addStep(t.stepModel(d.AssistantMessageID), d.Tokens, &d.Cost)
 		return nil, false
 	case "session.step.failed":
 		var d struct {
@@ -450,14 +453,17 @@ func (t *turn) stepModel(messageID string) string {
 }
 
 // addStep adds one step's tokens and cost to the turn's sums and to the entry of the model that ran it, opening that
-// entry at the end of the list the first time the model appears.
-func (t *turn) addStep(model string, tokens Tokens, cost float64) {
+// entry at the end of the list the first time the model appears. cost is nil when the provider reported none for the
+// step: it then adds nothing to either cost, and the model's entry stays without one until another step reports one.
+func (t *turn) addStep(model string, tokens Tokens, cost *float64) {
 	u := stepUsage(tokens)
 	t.usage.InputTokens += u.InputTokens
 	t.usage.OutputTokens += u.OutputTokens
 	t.usage.CacheReadTokens += u.CacheReadTokens
 	t.usage.CacheWriteTokens += u.CacheWriteTokens
-	t.cost += cost
+	if cost != nil {
+		t.cost += *cost
+	}
 	t.steps++
 	for i := range t.models {
 		if t.models[i].model == model {
@@ -465,32 +471,73 @@ func (t *turn) addStep(model string, tokens Tokens, cost float64) {
 			t.models[i].usage.OutputTokens += u.OutputTokens
 			t.models[i].usage.CacheReadTokens += u.CacheReadTokens
 			t.models[i].usage.CacheWriteTokens += u.CacheWriteTokens
-			t.models[i].cost += cost
+			if cost != nil {
+				t.models[i].cost += *cost
+				t.models[i].costed = true
+			}
 			return
 		}
 	}
-	t.models = append(t.models, modelTotal{model: model, usage: u, cost: cost})
+	total := modelTotal{model: model, usage: u}
+	if cost != nil {
+		total.cost, total.costed = *cost, true
+	}
+	t.models = append(t.models, total)
 }
 
 // modelUsage is the turn's sums per model as turn.ended lists them: one entry per model, in the order the models first
-// appeared, the entries adding up to the turn's own usage and cost. A step no start attributed to a model sits in the
-// empty model's entry, which names no model and is left out.
+// appeared, the entries adding up to the turn's own usage and cost. A step that ended before any model was known sits
+// in the empty model's entry, which the turn's final model takes over here: the list covers the turn whole, and only a
+// turn that names no model at all leaves those steps out. A model none of whose steps reported a cost carries none.
 func (t *turn) modelUsage() []event.ModelUsage {
-	models := make([]event.ModelUsage, 0, len(t.models))
-	for i := range t.models {
-		m := &t.models[i]
+	totals := make([]modelTotal, len(t.models))
+	copy(totals, t.models)
+	var loose modelTotal
+	found := false
+	for i := range totals {
+		if totals[i].model == "" {
+			loose, found = totals[i], true
+			break
+		}
+	}
+	if found && t.model != "" {
+		at := -1
+		for i := range totals {
+			if totals[i].model == t.model {
+				at = i
+				break
+			}
+		}
+		if at < 0 {
+			// Only steps whose start the turn never saw ran on the turn's model: its entry opens here.
+			totals = append(totals, modelTotal{model: t.model})
+			at = len(totals) - 1
+		}
+		totals[at].usage.InputTokens += loose.usage.InputTokens
+		totals[at].usage.OutputTokens += loose.usage.OutputTokens
+		totals[at].usage.CacheReadTokens += loose.usage.CacheReadTokens
+		totals[at].usage.CacheWriteTokens += loose.usage.CacheWriteTokens
+		totals[at].cost += loose.cost
+		totals[at].costed = totals[at].costed || loose.costed
+	}
+	models := make([]event.ModelUsage, 0, len(totals))
+	for i := range totals {
+		m := &totals[i]
 		if m.model == "" {
 			continue
 		}
-		cost := m.cost
-		models = append(models, event.ModelUsage{
+		mu := event.ModelUsage{
 			Model:            m.model,
 			InputTokens:      m.usage.InputTokens,
 			OutputTokens:     m.usage.OutputTokens,
 			CacheReadTokens:  m.usage.CacheReadTokens,
 			CacheWriteTokens: m.usage.CacheWriteTokens,
-			CostUSD:          &cost,
-		})
+		}
+		if m.costed {
+			cost := m.cost
+			mu.CostUSD = &cost
+		}
+		models = append(models, mu)
 	}
 	return models
 }

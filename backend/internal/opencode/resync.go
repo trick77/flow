@@ -36,9 +36,13 @@ func (t *turn) resync(msgs []Message) (drafts []event.EventDraft, ended bool) {
 // counts for nothing, as on the stream. An entry the list has not finished still streams its tokens: it is left to
 // its own session.step.ended frame, which brings the step whole once it ends. The sums stop at the execution's end, as
 // the drafts do: a later turn's entries in the list belong to that turn, not to this one.
+//
+// An entry that names no model of its own is the model the frames named for that step at its start, else the model the
+// turn runs on at that point, which it was on before the resync at the first entry: the entry does not empty the
+// turn's model.
 func (t *turn) sumUp(msgs []Message) {
 	t.usage, t.cost, t.steps, t.models = event.Usage{}, 0, 0, nil
-	model := ""
+	model := t.model
 	for _, m := range msgs {
 		if m.Type == "idle" {
 			break
@@ -52,13 +56,15 @@ func (t *turn) sumUp(msgs []Message) {
 		if !m.Done || m.Tokens == nil {
 			continue
 		}
-		// The same sum the step frames make, per model too: an entry that names no model of its own is the one the
-		// turn runs on at that point, as a step frame without a seen start is.
-		var cost float64
-		if m.Cost != nil {
-			cost = *m.Cost
+		// The same sum the step frames make, per model too: an entry known to the frames is the model its start
+		// reported, and one neither names is the turn's model at that point.
+		stepModel := model
+		if m.Model.ID == "" && m.Model.ProviderID == "" {
+			if named, ok := t.stepModels[m.ID]; ok {
+				stepModel = named
+			}
 		}
-		t.addStep(model, *m.Tokens, cost)
+		t.addStep(stepModel, *m.Tokens, m.Cost)
 		// The step's own end frame may still come: the turn keeps its id so that frame adds nothing.
 		if t.counted == nil {
 			t.counted = map[string]bool{}

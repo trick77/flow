@@ -460,6 +460,89 @@ func TestResync_modelsRebuilt(t *testing.T) {
 	}
 }
 
+// An entry of the list that names no model of its own is the model the frames named for that step at its start: it
+// does not land in an entry naming no model, and the turn keeps that model.
+func TestResync_stepModelFromTheFrames(t *testing.T) {
+	var tr turn
+	through(t, &tr,
+		envOf(t, "session.step.started", `{"assistantMessageID":"msg_1","model":{"id":"a","providerID":"p"}}`),
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_1","tokens":{"input":10,"output":1,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":0.25}`),
+	)
+	if tr.model != "p/a" {
+		t.Fatalf("the frames' model %q", tr.model)
+	}
+	cost := 0.25
+	// The list repeats the step the frames' stream already ended, without a model of its own.
+	drafts, ended := tr.resync([]Message{
+		{ID: "msg_1", Type: "assistant", Done: true, Cost: &cost, Tokens: &Tokens{Input: 10, Output: 1}},
+		{ID: "msg_idle", Type: "idle", Outcome: "succeeded"},
+	})
+	if !ended {
+		t.Fatal("the idle entry ends the turn")
+	}
+	te := endedOf(t, drafts)
+	if te.Model != "p/a" {
+		t.Errorf("model %q, want the frames'", te.Model)
+	}
+	if len(te.Models) != 1 || te.Models[0].Model != "p/a" {
+		t.Fatalf("models %+v, want the step under the frames' model", te.Models)
+	}
+	want := event.Usage{InputTokens: 10, OutputTokens: 1}
+	if usageOf(te.Models[0]) != want || te.Models[0].CostUSD == nil || *te.Models[0].CostUSD != 0.25 {
+		t.Errorf("entry %+v, want usage %+v", te.Models[0], want)
+	}
+	testModelsAddUp(t, te)
+}
+
+// A model none of whose steps reported a cost carries none: an entry's nil cost is not a zero. A model with one costed
+// step and one without sums the one that had a cost, and the turn's own cost is unchanged either way.
+func TestResync_modelsWithoutCost(t *testing.T) {
+	var tr turn
+	drafts, ended := tr.resync([]Message{
+		{ID: "msg_1", Type: "assistant", Done: true,
+			Model: Model{ID: "deepseek-flash", ProviderID: "deepseek"}, Tokens: &Tokens{Input: 10, Output: 1}},
+		{ID: "msg_idle", Type: "idle", Outcome: "succeeded"},
+	})
+	if !ended {
+		t.Fatal("the idle entry ends the turn")
+	}
+	te := endedOf(t, drafts)
+	if len(te.Models) != 1 || te.Models[0].Model != "deepseek/deepseek-flash" {
+		t.Fatalf("models %+v", te.Models)
+	}
+	if te.Models[0].CostUSD != nil {
+		t.Errorf("an entry no step costed carries %v, want none", *te.Models[0].CostUSD)
+	}
+	if te.CostUSD == nil || *te.CostUSD != 0 {
+		t.Errorf("turn cost %v, want zero", te.CostUSD)
+	}
+	testModelsAddUp(t, te)
+
+	// One step with a cost and one without: the entry sums the one that had it.
+	cost := 0.25
+	mixed := &turn{}
+	mixedDrafts, ended := mixed.resync([]Message{
+		{ID: "msg_1", Type: "assistant", Done: true,
+			Model: Model{ID: "deepseek-flash", ProviderID: "deepseek"}, Tokens: &Tokens{Input: 10, Output: 1},
+			Cost: &cost},
+		{ID: "msg_2", Type: "assistant", Done: true,
+			Model: Model{ID: "deepseek-flash", ProviderID: "deepseek"}, Tokens: &Tokens{Input: 4, Output: 2}},
+		{ID: "msg_idle", Type: "idle", Outcome: "succeeded"},
+	})
+	if !ended {
+		t.Fatal("the idle entry ends the turn")
+	}
+	te = endedOf(t, mixedDrafts)
+	if len(te.Models) != 1 || te.Models[0].CostUSD == nil || *te.Models[0].CostUSD != 0.25 {
+		t.Fatalf("mixed entry %+v, want the cost the one step reported", te.Models)
+	}
+	if te.CostUSD == nil || *te.CostUSD != 0.25 {
+		t.Errorf("turn cost %v, want the reported 0.25", te.CostUSD)
+	}
+	testModelsAddUp(t, te)
+}
+
 // A block the list still streams is only what arrived of it: the record leaves it to the stream, whose end frame
 // brings the whole text.
 func TestResync_unfinishedText(t *testing.T) {
