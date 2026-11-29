@@ -13,6 +13,7 @@ import type {
   ToolResult,
   ToolStarted,
 } from "./contract/events.gen.js";
+import { headBytes } from "./limits.js";
 
 const KINDS: Record<string, ToolKind> = {
   Read: "read",
@@ -113,6 +114,25 @@ export function toolFields(
   return out;
 }
 
+// AGENT_TYPE_MAX is the contract's bound for a subagent call's type (100 UTF-8 bytes): the field names a choice the
+// agent made, not free text a reader needs whole.
+const AGENT_TYPE_MAX = 100;
+
+// subagentFields are the fields only a subagent call carries, read off the input as the call made it (before it is
+// capped for the event): the type the call asked for and, for a launch that returns at once, that the task runs on.
+export function subagentFields(
+  name: string,
+  input: Input,
+): Pick<ToolStarted, "agentType" | "background"> {
+  const out: Pick<ToolStarted, "agentType" | "background"> = {};
+  if (toolKind(name) !== "subagent") return out;
+  const agentType = str(input.subagent_type);
+  if (agentType !== undefined)
+    out.agentType = headBytes(agentType, AGENT_TYPE_MAX);
+  if (input.run_in_background === true) out.background = true;
+  return out;
+}
+
 // Kinds whose structured result the sidecar reads into ToolResult facts; for
 // every other tool (unknown, MCP) the structured result travels as rawResult.
 const STRUCTURED: ReadonlySet<ToolKind> = new Set([
@@ -168,11 +188,20 @@ function patchCounts(
 // them (echo "gh pr create", gh pr view) does not count.
 const PR_CREATE = "gh pr create";
 
+// PR_EXISTS is what gh says when the branch already has a pull request: the
+// create opened none, and the URL it prints after the message is the
+// existing one's. A masked exit (| tail, || true, ; git status) still leaves
+// the row successful, so only the output tells that no pull request was
+// opened.
+const PR_EXISTS = "already exists";
+
 // PR_URL is the pull request page gh prints. Owner and repo take GitHub's
 // characters, and the number starts with a digit other than 0: gh never pads
-// it, and a padded number would name a different pull request.
+// it, and a padded number would name a different pull request. The g flag
+// lets pullRequestRef read every URL of the output: the last one is the one
+// the command created.
 const PR_URL =
-  /https:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9][0-9]*)/;
+  /https:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9][0-9]*)/g;
 
 // SHELL_SEPARATORS split a command line at least as often as the shell does:
 // a single & (a command in the background) separates its commands too, and
@@ -182,17 +211,20 @@ const SHELL_SEPARATORS = /[&|;\n]/;
 // pullRequestRef reads the pull request a shell command created: the command
 // line and the tool's output text in, the repository ("owner/name") and the
 // number out, undefined when the command did not run gh pr create or its
-// output names no pull request. The first URL in the output is the one the
-// command created; text after the number (a "/files" page, prose) is
-// ignored. The Go rule (backend/internal/adapterkit/pullrequest.go) is the
-// same.
+// output names no pull request. The last URL in the output is the one the
+// command created: gh prints it at its end, and an earlier command of the
+// same line (gh pr view 12 --json url && gh pr create --fill) may print
+// another. Text after the number (a "/files" page, prose) is ignored, and an
+// output saying the pull request already exists names none. The Go rule
+// (backend/internal/adapterkit/pullrequest.go) is the same.
 export function pullRequestRef(
   command: string,
   output: string,
 ): { repo: string; number: number } | undefined {
   if (!runsPRCreate(command)) return undefined;
-  const m = PR_URL.exec(output);
-  if (m === null) return undefined;
+  if (output.includes(PR_EXISTS)) return undefined;
+  const m = [...output.matchAll(PR_URL)].at(-1);
+  if (m === undefined) return undefined;
   const number = Number(m[3]);
   if (!Number.isSafeInteger(number)) return undefined;
   return { repo: `${m[1]}/${m[2]}`, number };
@@ -204,14 +236,39 @@ export function pullRequestRef(
 // per line.
 function runsPRCreate(command: string): boolean {
   for (const seg of command.split(SHELL_SEPARATORS)) {
-    const text = seg.trim();
-    if (text === PR_CREATE) return true;
-    if (!text.startsWith(PR_CREATE)) continue;
-    // The words must be words: gh pr create2 or gh pr creators is another
-    // command.
-    if (/\s/.test(text.charAt(PR_CREATE.length))) return true;
+    if (startsPRCreate(seg)) return true;
   }
   return false;
+}
+
+// COMMAND_KEYWORDS begin a command body: the command itself follows them in
+// the same segment.
+const COMMAND_KEYWORDS = new Set(["then", "do", "else"]);
+
+// ASSIGNMENT is a shell variable assignment, NAME=value: NAME is an
+// identifier (a letter or _ first, then letters, digits and _), and the value
+// holds no space, so a quoted value is several words.
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=\S*$/;
+
+// startsPRCreate reports whether the segment's command is gh pr create once
+// what may stand in front of it is dropped: the opening parentheses of a
+// subshell, environment assignments (GH_TOKEN=$T gh pr create: the shell
+// hands the command its environment), and the keywords that begin a command
+// body (if ok; then gh pr create). It is read off the words, not by parsing
+// the shell.
+function startsPRCreate(seg: string): boolean {
+  let s = seg.replace(/^[\s(]+/, "");
+  for (;;) {
+    const m = /^(\S+)(?:\s+|$)/.exec(s);
+    if (m === null) break;
+    if (!COMMAND_KEYWORDS.has(m[1]) && !ASSIGNMENT.test(m[1])) break;
+    s = s.slice(m[0].length).replace(/^[\s(]+/, "");
+  }
+  if (!s.startsWith(PR_CREATE)) return false;
+  const rest = s.slice(PR_CREATE.length);
+  // The words must be words: gh pr create2 or gh pr creators is another
+  // command.
+  return rest === "" || /^\s/.test(rest);
 }
 
 // resultFacts reads the facts of a tool row from the tool's structured

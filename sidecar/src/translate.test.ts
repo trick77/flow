@@ -17,7 +17,11 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
 
-import type { EventDraft, PermissionMode } from "./contract/events.gen.js";
+import type {
+  EventDraft,
+  PermissionMode,
+  ToolStarted,
+} from "./contract/events.gen.js";
 import { CAP, LINE_BUDGET, byteLength, fitDraft, goSize } from "./limits.js";
 import {
   permissionResult,
@@ -710,6 +714,56 @@ describe("subagents", () => {
     });
     expect(out[3].data).toEqual({ toolId: "toolu_A", elapsedMs: 1200 });
     expect(out[4].data).toEqual({ toolId: "toolu_N", elapsedMs: 500 });
+  });
+
+  it("names the type a subagent call asked for and a launch that runs on", () => {
+    const tr = translator();
+    const start = (id: string, name: string, input: Record<string, unknown>) =>
+      valid(
+        tr.translate(
+          assistant(`msg_${id}`, [{ type: "tool_use", id, name, input }]),
+        ).drafts,
+      )[0].data as ToolStarted;
+
+    const agent = start("toolu_S", "Agent", {
+      description: "Find the schema",
+      prompt: "p",
+      subagent_type: "Explore",
+      run_in_background: true,
+    });
+    expect(agent).toMatchObject({
+      kind: "subagent",
+      agentType: "Explore",
+      background: true,
+    });
+
+    // A task in the foreground carries no background flag.
+    const inline = start("toolu_T", "Task", {
+      prompt: "p",
+      subagent_type: "general-purpose",
+    });
+    expect(inline.agentType).toBe("general-purpose");
+    expect(inline).not.toHaveProperty("background");
+
+    // The type is cut to the contract's bound on a code point, at 100 UTF-8
+    // bytes: the hundredth byte falls inside an "ä" that is left out.
+    const long = `x${"ä".repeat(60)}`;
+    const cut = start("toolu_L", "Task", { prompt: "p", subagent_type: long });
+    expect(cut.agentType).toBe(`x${"ä".repeat(49)}`);
+
+    // A tool of another kind carries neither, even with the same field names
+    // in its input.
+    const shell = start("toolu_B", "Bash", {
+      command: "true",
+      run_in_background: true,
+      subagent_type: "Explore",
+    });
+    expect(shell).not.toHaveProperty("agentType");
+    expect(shell).not.toHaveProperty("background");
+
+    // A type of another JSON type is ignored.
+    const odd = start("toolu_N", "Agent", { prompt: "p", subagent_type: 7 });
+    expect(odd).not.toHaveProperty("agentType");
   });
 });
 

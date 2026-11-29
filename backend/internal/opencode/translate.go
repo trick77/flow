@@ -218,17 +218,10 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		if !ok || !tool.started {
 			return nil, false
 		}
-		// The rule reads the output before it is cut for the event: a pull request's URL can sit past the bound.
-		output := outputText(d.Content)
-		row := t.finishedRow(d.ID, event.ToolStatusOk, d.Metadata.Exit, output, tool.startedMs, e.Created)
-		if row.Status == event.ToolStatusOk && toolKind(tool.name) == event.ToolKindBash {
-			// A shell that ran gh pr create names the pull request it opened in its output: the one fact its row can
-			// show. A command that merely succeeded without one leaves the row as it is.
-			_, command, _, _, _ := toolFields(event.ToolKindBash, tool.input, t.cwd)
-			if repo, number, found := adapterkit.PullRequest(command, output); found {
-				row.Result = &event.ToolResult{PullRequest: &event.PullRequestRef{Repo: repo, Number: number}}
-			}
-		}
+		// The rule reads the output before it is cut for the event: a pull request's URL can sit past the bound. The
+		// row is built by the same helper the message list closes a call with, so a create both ways carries it.
+		row := t.finishedRow(d.ID, tool, event.ToolStatusOk, d.Metadata.Exit, outputText(d.Content), tool.startedMs,
+			e.Created)
 		t.finish(d.ID)
 		return []event.EventDraft{adapterkit.Draft(event.KindToolFinished, row)}, false
 	case "session.tool.failed":
@@ -248,7 +241,7 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		if d.Error.Type == "permission.rejected" {
 			status = event.ToolStatusDenied
 		}
-		draft := t.finishedDraft(d.ID, status, nil, d.Error.Message, tool.startedMs, e.Created)
+		draft := t.finishedDraft(d.ID, tool, status, nil, d.Error.Message, tool.startedMs, e.Created)
 		t.finish(d.ID)
 		return []event.EventDraft{draft}, false
 	case "session.created", "session.renamed", "session.inbox.enqueued", "session.inbox.delivered",
@@ -344,24 +337,39 @@ func (t *turn) toolStartedDraft(id, name string, input json.RawMessage) event.Ev
 	raw, truncated := adapterkit.CapJSON(input, adapterkit.Cap)
 	ts := event.ToolStarted{ToolID: id, Name: name, Kind: toolKind(name), Input: raw, InputTruncated: truncated}
 	ts.Path, ts.Command, ts.Pattern, ts.URL, ts.Description = cutFields(toolFields(ts.Kind, input, t.cwd))
+	// A subagent's type is read before the input is capped: a cut input would lose it.
+	ts.AgentType = subagentType(ts.Kind, input)
 	return adapterkit.Draft(event.KindToolStarted, ts)
 }
 
 // finishedDraft is a call's tool.finished: the output text, and a command's exit code, which makes a row that ran to
 // its end an error with the code in its result. startedMs and completedMs are the call's own times, zero when
 // unknown. A frame and the message list close a call here.
-func (t *turn) finishedDraft(id string, status event.ToolStatus, exit *float64, text string,
+func (t *turn) finishedDraft(id string, tool *openTool, status event.ToolStatus, exit *float64, text string,
 	startedMs, completedMs int64) event.EventDraft {
-	return adapterkit.Draft(event.KindToolFinished, t.finishedRow(id, status, exit, text, startedMs, completedMs))
+	return adapterkit.Draft(event.KindToolFinished,
+		t.finishedRow(id, tool, status, exit, text, startedMs, completedMs))
 }
 
-// finishedRow is the payload of a call's tool.finished, which a caller may still add to before it becomes a draft.
-func (t *turn) finishedRow(id string, status event.ToolStatus, exit *float64, text string,
+// finishedRow is the payload of a call's tool.finished, which a caller may still add to before it becomes a draft. It
+// takes the call's tool, whose name and remembered input the result facts need, and the output text before it is cut
+// for the event: a pull request's URL can sit past the bound.
+func (t *turn) finishedRow(id string, tool *openTool, status event.ToolStatus, exit *float64, text string,
 	startedMs, completedMs int64) event.ToolFinished {
 	tf := event.ToolFinished{ToolID: id, Status: status, DurationMs: since(completedMs, startedMs)}
-	if status == event.ToolStatusOk && exit != nil && *exit != 0 {
-		tf.Status = event.ToolStatusError
-		tf.Result = &event.ToolResult{ExitCode: int(*exit)}
+	if status == event.ToolStatusOk {
+		if exit != nil && *exit != 0 {
+			tf.Status = event.ToolStatusError
+			tf.Result = &event.ToolResult{ExitCode: int(*exit)}
+		} else if toolKind(tool.name) == event.ToolKindBash {
+			// A shell that ran gh pr create names the pull request it opened in its output: the one fact its row can
+			// show. A command that merely succeeded without one leaves the row as it is. Every path that closes a
+			// shell call builds the row here, so a call the message list closed carries it too.
+			_, command, _, _, _ := toolFields(event.ToolKindBash, tool.input, t.cwd)
+			if repo, number, found := adapterkit.PullRequest(command, text); found {
+				tf.Result = &event.ToolResult{PullRequest: &event.PullRequestRef{Repo: repo, Number: number}}
+			}
+		}
 	}
 	tf.Output, tf.OutputTruncated = adapterkit.CutHeadTail(text, adapterkit.Cap)
 	return tf
