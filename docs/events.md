@@ -17,7 +17,8 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   times and seqs do not form one log), `demo.jsonl` (one coherent turn, a real stream for the skeleton and the UI
   demo), `commands.jsonl` (one per command kind), `mapping/claude.jsonl` and `mapping/opencode.jsonl` (provider input
   → expected drafts), `limits.jsonl` (the cut and path rules both adapters share: shortened strings, capped raw
-  values, display paths). The Go suite validates every fixture against the schema and round-trips it through the
+  values, display paths), `pullrequest.jsonl` (the pull request `gh pr create` names in its output: command line and
+  output in, `{repo, number}` or nothing out). The Go suite validates every fixture against the schema and round-trips it through the
   generated types; the sidecar and UI suites read the same files. The mapping fixtures are synthetic, written from the documentation: the adapters'
   contract tests replace them with recorded real streams (`opencode/text-turn.sse` is one recorded OpenCode turn;
   `opencode/tool-turn.sse` a tool turn and a reasoning turn that is interrupted; `opencode/denied-turn.sse` one with a
@@ -153,6 +154,13 @@ member. The spec's "waiting" is `question`/`plan`; "needs approval" is `approval
 
 `commits.added` has no timeline row yet: the host writes it at the turn's end, per repo, when the branch moved
 (`count`, `ahead` and `head` of that worktree's branch).
+
+Both adapters set `tool.finished.result.pullRequest` (`repo` "owner/name", `number`) when a shell tool ran
+`gh pr create` successfully and its output names the pull request (the first `https://github.com/<owner>/<repo>/pull/<n>`
+URL in it): the rule and its cases are `contract/fixtures/pullrequest.jsonl`, read by the Go rule
+(`internal/adapterkit`) and the sidecar's. The command counts when some segment of the command line, split at `&&`,
+`||`, `;`, `|` and newlines, begins with the words `gh pr create`, so `cd repo && gh pr create --fill` is one and
+`gh pr view` is not. A pull request opened another way (an MCP tool, the web) is not seen: no tool row names it.
 
 **Provisional:** the PR set's free-text `note` ("Opens once v0.9.0 is tagged") has no source yet; it needs an agent
 tool the spec does not list.
