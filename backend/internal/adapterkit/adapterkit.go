@@ -1,0 +1,81 @@
+// Package adapterkit is what every adapter of a session host shares: host.Adapter's contract is sidecar-marked
+// commands in, drafts out, Send never blocking, and one turn.ended per message.send.
+package adapterkit
+
+import (
+	"encoding/json"
+	"sync"
+
+	"github.com/trick77/flow/internal/event"
+)
+
+// Error codes of turns the adapter ends itself (docs/ownership.md lists them as the host's, not the provider's).
+const (
+	// CodeExited: the agent process or its connection went away while the turn ran.
+	CodeExited = "adapter_exited"
+	// CodeStart: the agent could not be started for the turn.
+	CodeStart = "adapter"
+	// NoticeNotRun precedes a turn the adapter ends because its agent went away (params: messageId): the message
+	// may not have run, or not fully, and the owner may send it again. The adapter never does that itself.
+	NoticeNotRun = "message_may_not_have_run"
+)
+
+// Queue holds the commands an adapter was sent and its Run has not taken yet.
+type Queue struct {
+	mu   sync.Mutex
+	in   []event.Command
+	wake chan struct{}
+}
+
+// NewQueue returns an empty Queue.
+func NewQueue() *Queue {
+	return &Queue{wake: make(chan struct{}, 1)}
+}
+
+// Push appends c and wakes Run. It never blocks and never drops: the host calls it under its lock, also while Run
+// waits for the host to take a draft.
+func (q *Queue) Push(c event.Command) {
+	q.mu.Lock()
+	q.in = append(q.in, c)
+	q.mu.Unlock()
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Take returns every pending command in the order it was pushed and empties the queue.
+func (q *Queue) Take() []event.Command {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	in := q.in
+	q.in = nil
+	return in
+}
+
+// Wake is readable once after one or more pushes: Run selects on it while it waits for the host.
+func (q *Queue) Wake() <-chan struct{} { return q.wake }
+
+// Draft builds a draft of kind from payload.
+func Draft(kind event.EventKind, payload any) event.EventDraft {
+	b, _ := json.Marshal(payload) // contract types always marshal
+	return event.EventDraft{Kind: kind, Data: b}
+}
+
+// TurnEnded is the draft of a turn an adapter ends itself; the host adds the duration and expires the open request.
+// An interrupted turn carries no error code: none made it fail.
+func TurnEnded(outcome event.TurnOutcome, code string) event.EventDraft {
+	t := event.TurnEnded{Outcome: outcome}
+	if outcome != event.TurnOutcomeInterrupted {
+		t.ErrorCode = code
+	}
+	return Draft(event.KindTurnEnded, t)
+}
+
+// NotRun is the notice before a turn an adapter ends because its agent died (params: messageId): never sent again
+// by itself: the message may have started work, and running it twice can repeat commands. The owner learns it may
+// not have run (fully) and decides.
+func NotRun(messageID string) event.EventDraft {
+	return Draft(event.KindNotice, event.Notice{Code: NoticeNotRun, Level: event.NoticeLevelError,
+		Params: map[string]string{"messageId": messageID}})
+}
