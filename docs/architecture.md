@@ -72,10 +72,13 @@ sandbox (Incus system container, one per project)
   concurrently under that one bound (one goroutine each, so a slow repository cannot take the time of the others):
   at the start it snapshots the work tree before the agent gets the turn's message (`message.send` waits for it, so
   nothing the agent does is missed), and at the end it compares that snapshot with the tree now and logs
-  `files.changed` and `commits.added` per worktree, which `turn.ended` waits for: a turn's duration includes them. A
-  worktree whose start snapshot ran into the bound gets no facts until the host restarts: taken again, every message
-  would wait the full 5 s before the agent got it. Off for a replay session (its recording plays `files.changed`),
-  and a turn the host ends itself gets no facts.
+  `files.changed` and `commits.added` per worktree, which `turn.ended` waits for: the session shows working while the
+  facts are read, and the reported duration does not include that time (`turn.ended.durationMs` is the adapter's own
+  figure; only a turn the host ends itself carries the host's measure). The snapshots' objects go to a side store in
+  the worktree's git admin directory (`flow-turn/`), never into the repository's object store, and are removed with
+  the worktree. A worktree whose start snapshot ran into the bound gets no facts until the host restarts: taken
+  again, every message would wait the full 5 s before the agent got it. Off for a replay session (its recording plays
+  `files.changed`), and a turn the host ends itself gets no facts.
 - **Claude sidecar** (`internal/host/claude`). Started on the first message as `node <release>/sidecar/dist/main.js
   [--record <log dir>/sdk.jsonl]` (`layout.NodeBin`, the bundle beside the host's resolved flowd binary, recording
   when `SessionSpec.record`), cwd = the agent's working directory (below), own process group. First stdin line `sidecar.start`

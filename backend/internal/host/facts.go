@@ -21,6 +21,10 @@ type TurnFacts interface {
 		base turnfacts.Base) (*event.FilesChanged, *event.CommitsAdded, error)
 }
 
+// factsTimeout bounds one start snapshot and one end's facts, both ends alike (turnfacts.Timeout). A variable, so a
+// test lowers it instead of waiting the real bound out.
+var factsTimeout = turnfacts.Timeout
+
 // gitFacts is the TurnFacts the host runs with: the package's functions, as the agent user the host runs as.
 type gitFacts struct{}
 
@@ -73,7 +77,7 @@ func (h *Host) factWorktrees() []event.WorktreeAdded {
 // is that slow on will not be faster on the next turn either.
 func (h *Host) snapshots(turn string, wts []event.WorktreeAdded) func(context.Context) {
 	return func(ctx context.Context) {
-		ctx, cancel := context.WithTimeout(ctx, turnfacts.Timeout)
+		ctx, cancel := context.WithTimeout(ctx, factsTimeout)
 		defer cancel()
 		snaps := make([]turnfacts.Snapshot, len(wts))
 		errs := make([]error, len(wts))
@@ -144,7 +148,7 @@ func (h *Host) withFacts(ctx context.Context, d event.EventDraft) {
 	}
 	var got []facts
 	if turn != "" && len(snaps) > 0 {
-		endCtx, cancel := context.WithTimeout(ctx, turnfacts.Timeout)
+		endCtx, cancel := context.WithTimeout(ctx, factsTimeout)
 		defer cancel()
 		got = make([]facts, len(wts))
 		var wg sync.WaitGroup

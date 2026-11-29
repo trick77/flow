@@ -811,7 +811,15 @@ func cut(v any) bool {
 // interrupt tells the adapter to stop the turn. The open request expires at once: the adapter answers it as the
 // interrupt it is, so a reply that comes before turn.ended would reach no one, and must be refused (not pending)
 // instead of being logged as accepted.
+//
+// A turn the agent already finished is not interrupted: withFacts holds that turn's turn.ended while it reads the
+// end facts, so the adapter has no turn left to stop, and the interrupt's id would make the end read as one the host
+// cut off instead of the adapter's own. The callers' other steps stand: a message they carry waits in the queue and
+// its turn starts once the finished turn has ended.
 func (h *Host) interrupt(cmd string) {
+	if e := h.ending; e != nil && e.turn == h.turn {
+		return
+	}
 	if h.interruptCmd == "" {
 		h.interruptCmd = cmd
 	}
