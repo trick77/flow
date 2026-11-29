@@ -31,6 +31,11 @@ type turn struct {
 	message     string
 	live        bool
 	interrupted bool
+	// execHeld: an execution of this turn ended while the turn was held open for the subagents it started, and
+	// execOutcome and execCode are that end's, the latest one's: the turn ends with them once nothing holds it.
+	execHeld    bool
+	execOutcome event.TurnOutcome
+	execCode    string
 
 	tools map[string]*openTool
 	// order is the call ids in the order the tools were started: a map has none, and a turn's open tools finish in
@@ -286,26 +291,12 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		// A frame the turn brings that carries nothing for the log: its lifecycle, its stream bookkeeping, the
 		// input as written before it is parsed, and the settings frames this adapter does not map yet.
 		return nil, false
-	case "session.execution.succeeded":
-		if !decodesSession(e.Data) {
+	case "session.execution.succeeded", "session.execution.interrupted", "session.execution.failed":
+		end, ok := t.holdEnd(e)
+		if !ok {
 			return nil, false
 		}
-		return t.endDrafts(event.TurnOutcomeCompleted, "", e.Created), true
-	case "session.execution.interrupted":
-		if !decodesSession(e.Data) {
-			return nil, false
-		}
-		return t.endDrafts(event.TurnOutcomeInterrupted, "", e.Created), true
-	case "session.execution.failed":
-		if !decodesSession(e.Data) {
-			return nil, false
-		}
-		var d struct {
-			Error frameError `json:"error"`
-		}
-		_ = json.Unmarshal(e.Data, &d)
-		return append([]event.EventDraft{adapterkit.Draft(event.KindNotice, providerError(d.Error))},
-			t.endDrafts(event.TurnOutcomeError, "provider_error", e.Created)...), true
+		return append(end.drafts, t.endDrafts(end.outcome, end.code, e.Created)...), true
 	default:
 		if strings.HasPrefix(e.Type, "session.") {
 			// Nothing an agent emits is swallowed: a session frame this build does not map travels as it came. A
@@ -440,6 +431,44 @@ func (t *turn) closeOpenTools(now int64) []event.EventDraft {
 // endDrafts is a turn that ends: the tools it still holds finish as interrupted first, then its turn.ended.
 func (t *turn) endDrafts(outcome event.TurnOutcome, code string, now int64) []event.EventDraft {
 	return append(t.closeOpenTools(now), t.endedDraft(outcome, code))
+}
+
+// heldEnd is an execution's end as a turn that stays open reads it: the outcome and error code it ends with, and what
+// the frame shows besides the turn's own end, which a later execution of the same turn still owes.
+type heldEnd struct {
+	outcome event.TurnOutcome
+	code    string
+	drafts  []event.EventDraft
+}
+
+// holdEnd reads an execution's end without ending the turn: the caller notes the outcome and emits the drafts, since
+// the turn outlives this execution and a later execution of it may be the one that answers the owner. Its drafts are
+// what the frame shows besides turn.ended — a failed execution's provider_error notice — and nothing else. False for a
+// frame that is no end of an execution, or one whose data does not decode.
+func (t *turn) holdEnd(e Envelope) (heldEnd, bool) {
+	switch e.Type {
+	case "session.execution.succeeded":
+		if !decodesSession(e.Data) {
+			return heldEnd{}, false
+		}
+		return heldEnd{outcome: event.TurnOutcomeCompleted}, true
+	case "session.execution.interrupted":
+		if !decodesSession(e.Data) {
+			return heldEnd{}, false
+		}
+		return heldEnd{outcome: event.TurnOutcomeInterrupted}, true
+	case "session.execution.failed":
+		if !decodesSession(e.Data) {
+			return heldEnd{}, false
+		}
+		var d struct {
+			Error frameError `json:"error"`
+		}
+		_ = json.Unmarshal(e.Data, &d)
+		return heldEnd{outcome: event.TurnOutcomeError, code: "provider_error",
+			drafts: []event.EventDraft{adapterkit.Draft(event.KindNotice, providerError(d.Error))}}, true
+	}
+	return heldEnd{}, false
 }
 
 // since is the time from a tool's start to now, zero when either is unknown.
