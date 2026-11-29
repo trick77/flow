@@ -56,6 +56,10 @@ type requests struct {
 	// queue are the prompts waiting for the shown one to settle; shown is the one the owner sees (nil: none).
 	queue []*entry
 	shown *entry
+	// settling: this code replied, and the server sends the answered frames of everything that reply settled before
+	// any other frame of the session. Nothing waiting is shown until one of those other frames arrives, or a prompt
+	// the answer covered would flash up only to expire.
+	settling bool
 	// replied are the ids this code answered itself: the server's reply frame for one of them is our own doing.
 	replied map[string]bool
 }
@@ -229,14 +233,15 @@ func (q *requests) formCreated(ctx context.Context, e Envelope, live bool) []eve
 }
 
 // add shows the request when nothing is shown and lets it wait otherwise; without a live turn it is answered at once,
-// since nothing could show it.
+// since nothing could show it. A request that arrives while a reply settles waits too: the server's answered frames
+// come before it, and it takes the place of whatever they settled.
 func (q *requests) add(ctx context.Context, req *entry, live bool) []event.EventDraft {
 	if !live {
 		q.log.Warn("opencode request outside a turn refused", "request", req.id)
 		q.refuse(ctx, req)
 		return nil
 	}
-	if q.shown != nil {
+	if q.shown != nil || q.settling {
 		q.queue = append(q.queue, req)
 		return nil
 	}
@@ -342,9 +347,10 @@ func expired(req *entry) event.EventDraft {
 		event.PermissionResolved{RequestID: req.id, Decision: event.PermissionDecisionExpired})
 }
 
-// answer makes the call that settles a request and shows the next one. A failed call is tried once more: the first
-// may have arrived without an answer, and the server's own frame is what says so; a second failure says the agent is
-// still waiting, and the owner hears it.
+// answer makes the call that settles a request. A failed call is tried once more: the first may have arrived without
+// an answer, and the server's own frame is what says so; a second failure says the agent is still waiting, and the
+// owner hears it. A call that went through keeps the next prompt back until the server has said what the reply
+// settled (settle); one that failed settles nothing, so the next request shows at once.
 func (q *requests) answer(req *entry, call func() error) []event.EventDraft {
 	err := call()
 	if err != nil {
@@ -352,12 +358,24 @@ func (q *requests) answer(req *entry, call func() error) []event.EventDraft {
 	}
 	if err == nil {
 		q.markReplied(req.id)
-		return q.next(nil)
+		q.settling = true
+		return nil
 	}
 	q.log.Warn("opencode request not answered", "request", req.id, "err", err)
 	notice := adapterkit.Draft(event.KindNotice, event.Notice{Code: "reply_failed", Level: event.NoticeLevelError,
 		Params: map[string]string{"requestId": req.id}})
 	return q.next([]event.EventDraft{notice})
+}
+
+// settle ends the state a reply leaves behind and shows what waited through it. The caller runs it for every frame of
+// the session that is not one of the request frames: the answered frames of everything the reply settled come first,
+// and only a frame after them says the reply's reach is over.
+func (q *requests) settle() []event.EventDraft {
+	if !q.settling {
+		return nil
+	}
+	q.settling = false
+	return q.next(nil)
 }
 
 // next shows the request at the head of the queue after the drafts that settle the one before.
@@ -420,6 +438,7 @@ func (q *requests) withdraw(ctx context.Context, id string) {
 // resolved here. A reply that still arrives then names a request this code no longer holds.
 func (q *requests) clear() {
 	q.queue, q.shown, q.replied = nil, nil, nil
+	q.settling = false
 }
 
 // formSession is the session a form frame belongs to. A form keeps its session inside itself, not in data.sessionID,

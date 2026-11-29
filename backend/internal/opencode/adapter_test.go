@@ -2085,23 +2085,21 @@ func TestRequestsRecordedTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	evs = r.waitKind(event.KindTurnEnded, 1)
-	// The second write's prompt was waiting when the owner's "always" arrived, and the request code shows what
-	// waits once the shown one leaves; the server's own answered frame for it then settles it as expired, so the
-	// owner is not asked again. One request here, two in the log.
-	if n := count(evs, event.KindPermissionRequested); n != 2 {
-		t.Errorf("%d permission.requested, want the shown one and the waiting one", n)
+	// The second write's prompt was waiting when the owner's "always" arrived, and the server's own answered frame
+	// for it comes before any other frame of the turn: it is dropped there, so the owner never sees it and nothing
+	// of it reaches the log.
+	if n := count(evs, event.KindPermissionRequested); n != 1 {
+		t.Errorf("%d permission.requested, want only the shown one", n)
 	}
-	var later []event.PermissionResolved
 	for _, e := range evs {
 		if e.Kind != event.KindPermissionResolved {
 			continue
 		}
 		var pr event.PermissionResolved
 		_ = json.Unmarshal(e.Data, &pr)
-		later = append(later, pr)
-	}
-	if len(later) != 2 || later[1].Decision != event.PermissionDecisionExpired {
-		t.Errorf("permission.resolved %+v, want the waiting prompt expired", later)
+		if pr.Decision == event.PermissionDecisionExpired {
+			t.Errorf("permission.resolved %+v, want no expiration", pr)
+		}
 	}
 	var resolved event.PermissionResolved
 	turnEvent(t, evs, event.KindPermissionResolved, &resolved)
