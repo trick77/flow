@@ -197,10 +197,10 @@ no sentence depends on them. Codes in use:
 | `rate_limit_warning` | warning | sidecar | close to a rate limit (`rateLimitType`, `resetsAt`, `utilization`) |
 | `api_retry` | warning | sidecar | the CLI retries a failed API call (`attempt`, `maxRetries`, `retryDelayMs`, `errorStatus`, `error`) |
 | `auth_required` | error | sidecar | Claude Code is not signed in or its credential was refused (`error`) |
-| `provider_error` | error | sidecar | any other assistant message error (`error`) |
+| `provider_error` | error | sidecar, host (OpenCode adapter) | any other assistant message error (Claude: `error`); a failed step or execution (OpenCode: `type`, `message`) |
 | `mode_change_failed`, `model_change_failed` | error | sidecar | `setPermissionMode` / `setModel` failed; a `session.settings` with the mode or model in force follows (`mode` / `model`) |
 | `effort_change_failed` | error | sidecar | `applyFlagSettings` refused the effort; a `session.settings` with the effort in force follows, `default` included (`effort`) |
-| `draft_too_large` | warning | sidecar | a draft stayed over the line limit even shortened and was replaced by this notice (`kind`) |
+| `draft_too_large` | warning | sidecar, host (OpenCode adapter) | a draft stayed over the line limit even shortened and was replaced by this notice (`kind`) |
 | `request_too_large` | error | sidecar | a permission, question or plan request too large to show; the agent was answered no (`requestId`, `tool`) |
 | `sidecar_translate_failed` | warning | sidecar | the mapping failed on a message; it follows as `provider.passthrough` (`name`) |
 | `sidecar_bad_command` | error | sidecar | an unreadable command line, a second start or a command before the start (`reason`, `id`) |
@@ -210,6 +210,7 @@ no sentence depends on them. Codes in use:
 | `sidecar_reply_not_pending` | warning | sidecar | a reply to a request the sidecar no longer holds (`requestId`, `reason`: `answered`, `unknown`, or `withdrawn` for one the SDK withdrew while it was shown) |
 | `github_token_expired` | error | flowd | the session's git asked for the GitHub token and flowd's copy had expired with no renewed one pushed (Flow unreachable, or its renewal failing); at most once per 10 minutes (docs/architecture.md, credentials) |
 | `github_disconnected` | error | flowd | the session's git asked for the GitHub token and GitHub is not connected, or must be connected again: the row says to connect it in Settings (notice rows carry no action); at most once per 10 minutes, a notice the host did not log counts for nothing |
+| `interrupt_failed` | warning | host (OpenCode adapter) | the stop call failed; the turn is still open, so the owner can stop again |
 | `message_may_not_have_run` | error | host (Claude and OpenCode adapters) | the agent process or the event stream went away during a turn; the message is never re-sent by itself (`messageId`) |
 | `provider_session` | info | host (Claude adapter) | the provider has the session (the first `system/init` of a turn): the marker resume and `priorCostUsd` are read from; readers show no row for it |
 

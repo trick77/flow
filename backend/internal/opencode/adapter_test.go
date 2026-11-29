@@ -89,8 +89,10 @@ type fakeServe struct {
 	created []string
 	prompts []promptPost
 	seen    map[string]bool
-	// order is the requests as they arrived ("interrupt", "prompt"), for the tests that assert their order.
+	// order is the requests as they arrived ("interrupt", "prompt", "cancel"), for the tests that assert their order.
 	order []string
+	// cancels are the inbox ids cancelled with DELETE.
+	cancels []string
 	// connected counts the server.connected frames written; a prompt before the first is a bug.
 	connected             int
 	promptBeforeConnected bool
@@ -103,6 +105,8 @@ type fakeServe struct {
 	createStatus       int
 	eventStatus        int
 	promptStatusFor    func(n int) int
+	holdPromptFor      func(n int) bool
+	cancelStatus       int
 	interruptStatusFor func(n int) int
 	interruptReplyFor  func(n int) bool
 	onInterrupt        func(n int)
@@ -168,6 +172,8 @@ func (f *fakeServe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.prompt(w, r)
 	case strings.HasSuffix(r.URL.Path, "/interrupt"):
 		f.interrupt(w, r)
+	case r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/inbox/"):
+		f.cancel(w, r)
 	default:
 		http.NotFound(w, r)
 	}
@@ -277,6 +283,7 @@ func (f *fakeServe) prompt(w http.ResponseWriter, r *http.Request) {
 	if f.promptStatusFor != nil {
 		status = f.promptStatusFor(n)
 	}
+	hold := f.holdPromptFor != nil && f.holdPromptFor(n)
 	onPrompt := f.onPrompt
 	if status == 0 {
 		f.seen[body.ID] = true
@@ -289,6 +296,11 @@ func (f *fakeServe) prompt(w http.ResponseWriter, r *http.Request) {
 		if fl != nil {
 			fl.Flush()
 		}
+		return
+	}
+	if hold {
+		// A server that takes the request and never answers: the client's CallTimeout is what ends the wait.
+		<-r.Context().Done()
 		return
 	}
 	_, _ = io.WriteString(w, `{"data":{"id":"`+body.ID+`"}}`)
@@ -304,6 +316,22 @@ func (f *fakeServe) prompt(w http.ResponseWriter, r *http.Request) {
 		id = f.assistantID(n)
 	}
 	f.sendFixture(id, body.ID, "", "")
+}
+
+// cancel answers the inbox DELETE: the queued prompt is dropped, or already gone.
+func (f *fakeServe) cancel(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+	f.mu.Lock()
+	f.order = append(f.order, "cancel")
+	status := f.cancelStatus
+	if status == 0 {
+		status = http.StatusNoContent
+	}
+	if status/100 == 2 {
+		f.cancels = append(f.cancels, id)
+	}
+	f.mu.Unlock()
+	w.WriteHeader(status)
 }
 
 func (f *fakeServe) interrupt(w http.ResponseWriter, _ *http.Request) {
@@ -418,6 +446,13 @@ func (f *fakeServe) requests() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.order)
+}
+
+// cancelledIDs are the inbox ids cancelled with DELETE.
+func (f *fakeServe) cancelledIDs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.cancels)
 }
 
 func (f *fakeServe) createCount() int {
@@ -872,6 +907,9 @@ func TestDeliveryTimeout(t *testing.T) {
 	if te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeStart {
 		t.Errorf("turn.ended %+v", te)
 	}
+	if got := f.cancelledIDs(); len(got) != 1 || got[0] != "msg_m1" {
+		t.Errorf("cancelled %v, want the undelivered prompt", got)
+	}
 }
 
 // An interrupt ends the running turn exactly once: a confirmed one through the frames, an unconfirmed one through
@@ -1018,6 +1056,226 @@ func TestStreamBreakAfterInterrupt(t *testing.T) {
 }
 
 // Frames of another session and frames without a session change nothing.
+// A stop asked for before the prompt was delivered is asked again when the delivery arrives, and the interrupted
+// frame before delivery still ends the turn; the grace cancels a prompt that never ran.
+func TestInterruptBeforeDelivery(t *testing.T) {
+	t.Run("asked again on delivery", func(t *testing.T) {
+		f := newFake(t)
+		f.onPrompt = func(int, string) {}
+		f.interruptReplyFor = func(n int) bool { return n == 2 }
+		f.onInterrupt = func(n int) {
+			if n != 2 {
+				return
+			}
+			f.push(jsonFrame("session.step.failed", map[string]any{"sessionID": f.sid,
+				"error": map[string]any{"type": "aborted", "message": "Step interrupted"}}))
+			f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid,
+				"reason": "user"}))
+		}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "hold")
+		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the first stop", func() bool { return f.interruptCount() >= 2 })
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": "msg_m1"}))
+		if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted {
+			t.Errorf("turn.ended %+v", te)
+		}
+		if n := f.interruptCount(); n != 3 {
+			t.Errorf("%d interrupts, want the pre-post one, the stop and the stop after delivery", n)
+		}
+	})
+	t.Run("interrupted frame before delivery", func(t *testing.T) {
+		f := newFake(t)
+		f.onPrompt = func(int, string) {}
+		f.interruptReplyFor = func(n int) bool { return n == 1 }
+		f.onInterrupt = func(n int) {
+			if n == 1 {
+				f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid,
+					"reason": "user"}))
+			}
+		}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "hold")
+		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+			t.Fatal(err)
+		}
+		if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted {
+			t.Errorf("turn.ended %+v", te)
+		}
+	})
+	t.Run("grace cancels the prompt", func(t *testing.T) {
+		old := opencode.InterruptGrace
+		opencode.InterruptGrace = 100 * time.Millisecond
+		t.Cleanup(func() { opencode.InterruptGrace = old })
+		f := newFake(t)
+		f.onPrompt = func(int, string) {}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "hold")
+		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+			t.Fatal(err)
+		}
+		if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted {
+			t.Errorf("turn.ended %+v", te)
+		}
+		if got := f.cancelledIDs(); len(got) != 1 || got[0] != "msg_m1" {
+			t.Errorf("cancelled %v, want the queued prompt", got)
+		}
+	})
+}
+
+// A prompt that never answers leaves a doubt whether it ran: the turn fails, and the next send stops it first.
+func TestPromptTimeoutMarksDirty(t *testing.T) {
+	old := opencode.CallTimeout
+	opencode.CallTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { opencode.CallTimeout = old })
+	f := newFake(t)
+	f.holdPromptFor = func(n int) bool { return n == 0 }
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "one")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeError ||
+		te.ErrorCode != adapterkit.CodeStart {
+		t.Errorf("first turn.ended %+v", te)
+	}
+	r.send("m2", "two")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 2)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("second turn.ended %+v", te)
+	}
+	reqs := f.requests()
+	if len(reqs) < 4 || reqs[len(reqs)-2] != "interrupt" || reqs[len(reqs)-1] != "prompt" {
+		t.Errorf("requests %v, want the second prompt after an interrupt", reqs)
+	}
+}
+
+// An interrupt before the post that fails does not post: the earlier execution may still run, so the new message
+// waits and the following send tries the interrupt again.
+func TestInterruptBeforePostFailure(t *testing.T) {
+	f := newFake(t)
+	f.promptStatusFor = func(n int) int {
+		if n == 0 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	f.interruptStatusFor = func(n int) int {
+		if n == 1 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "one")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeError ||
+		te.ErrorCode != adapterkit.CodeStart {
+		t.Errorf("first turn.ended %+v", te)
+	}
+	r.send("m2", "two")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 2)); te.Outcome != event.TurnOutcomeError ||
+		te.ErrorCode != adapterkit.CodeStart {
+		t.Errorf("second turn.ended %+v", te)
+	}
+	if n := f.promptCount(); n != 1 {
+		t.Fatalf("%d prompts, want none for the failed stop", n)
+	}
+	r.send("m3", "three")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 3)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("third turn.ended %+v", te)
+	}
+	if n := f.promptCount(); n != 2 {
+		t.Errorf("%d prompts, want the first and the third", n)
+	}
+}
+
+// ctx ending after a break ended a turn, with no turn open, still asks the server to stop: the broken turn's
+// execution may run on.
+func TestRunEndsInterruptsAfterBreak(t *testing.T) {
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		f.sendFixture(fixtureMessage, prompt, "", "session.execution.succeeded")
+		f.closeStreams()
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "one")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeError {
+		t.Errorf("turn.ended %+v", te)
+	}
+	r.stop()
+	reqs := f.requests()
+	if len(reqs) == 0 || reqs[len(reqs)-1] != "interrupt" {
+		t.Errorf("requests %v, want a stop after the break", reqs)
+	}
+	if n := f.interruptCount(); n != 2 {
+		t.Errorf("%d interrupts, want the pre-post one and the stop", n)
+	}
+}
+
+// A stream that breaks before the prompt was delivered still tells the owner the message may not have run.
+func TestStreamBreakBeforeDelivery(t *testing.T) {
+	f := newFake(t)
+	f.onPrompt = func(int, string) { f.closeStreams() }
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "one")
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	if te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeExited {
+		t.Errorf("turn.ended %+v", te)
+	}
+	found := false
+	for _, n := range notices(t, evs) {
+		if n.Code == adapterkit.NoticeNotRun && n.Params["messageId"] == "m1" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no %s notice for m1 in %v", adapterkit.NoticeNotRun, notices(t, evs))
+	}
+}
+
+// A message.send that arrives while a turn runs ends that turn and gets its own turn.ended.
+func TestTwoSendsBackToBack(t *testing.T) {
+	f := newFake(t)
+	f.onPrompt = func(int, string) {}
+	a := opencode.New(opencode.Config{
+		Client: opencode.NewClient(f.URL(), password), Session: sid, Dir: t.TempDir(), Model: model,
+		Title: "probe", Reconnect: 10 * time.Millisecond,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	out := make(chan event.EventDraft, 16)
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx, out) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	if err := a.Send(command(t, "m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "one",
+		Origin: event.MessageOriginUser})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the first prompt", func() bool { return f.promptCount() == 1 })
+	if err := a.Send(command(t, "m2", event.CmdMessageSend, event.MessageSend{MessageID: "m2", Text: "two",
+		Origin: event.MessageOriginUser})); err != nil {
+		t.Fatal(err)
+	}
+	var ended []event.TurnEnded
+	deadline := time.After(15 * time.Second)
+	for len(ended) < 2 {
+		select {
+		case d := <-out:
+			if d.Kind == event.KindTurnEnded {
+				var te event.TurnEnded
+				_ = json.Unmarshal(d.Data, &te)
+				ended = append(ended, te)
+			}
+		case <-deadline:
+			t.Fatalf("%d turn.ended drafts, want two", len(ended))
+		}
+	}
+}
+
 func TestOtherSessionsDropped(t *testing.T) {
 	f := newFake(t)
 	f.onPrompt = func(_ int, prompt string) {

@@ -143,15 +143,32 @@ func (r *run) loop() {
 		case <-r.deliverC:
 			r.deliverC = nil
 			if r.turn != nil && !r.turn.live {
+				if err := r.a.cfg.Client.CancelPrompt(r.ctx, r.sid, r.turn.prompt); err != nil {
+					r.a.cfg.Log.Warn("opencode prompt not cancelled", "err", err)
+				}
 				r.a.cfg.Log.Warn("opencode prompt not delivered", "message", r.turn.message)
 				r.endTurn(r.turn.endedDraft(event.TurnOutcomeError, adapterkit.CodeStart))
 			}
 		case <-r.graceC:
 			r.graceC = nil
-			if r.turn != nil && r.turn.interrupted {
+			if r.turn == nil || !r.turn.interrupted {
+				continue
+			}
+			if r.turn.live {
 				r.a.cfg.Log.Warn("opencode interrupt not confirmed", "message", r.turn.message)
 				r.endTurn(r.turn.endedDraft(event.TurnOutcomeInterrupted, ""))
+				continue
 			}
+			// The prompt is queued but never ran: cancelling it is what stops the turn, and a cancel that fails
+			// leaves the delivery timeout to decide.
+			if err := r.a.cfg.Client.CancelPrompt(r.ctx, r.sid, r.turn.prompt); err != nil {
+				r.a.cfg.Log.Warn("opencode prompt not cancelled", "err", err)
+				r.emit(adapterkit.Draft(event.KindNotice, event.Notice{Code: "interrupt_failed",
+					Level: event.NoticeLevelWarning}))
+				continue
+			}
+			r.a.cfg.Log.Warn("opencode interrupt not confirmed", "message", r.turn.message)
+			r.endTurn(r.turn.endedDraft(event.TurnOutcomeInterrupted, ""))
 		}
 	}
 }
@@ -236,9 +253,9 @@ func (r *run) broke(err error) {
 		if r.turn.interrupted {
 			r.endTurn(r.turn.endedDraft(event.TurnOutcomeInterrupted, ""))
 		} else {
-			if r.turn.live {
-				r.emit(adapterkit.NotRun(r.turn.message))
-			}
+			// A posted prompt may run whether or not its delivery was seen, so the owner hears it may not have
+			// run either way.
+			r.emit(adapterkit.NotRun(r.turn.message))
 			r.endTurn(r.turn.endedDraft(event.TurnOutcomeError, adapterkit.CodeExited))
 		}
 	}
@@ -260,9 +277,19 @@ func (r *run) frame(env Envelope) {
 	if !r.turn.live {
 		// The turn is not this execution's until its own prompt is delivered: what arrives before belongs to an
 		// earlier execution that outlived its turn.
-		if env.Type == "session.inbox.delivered" && inboxID(env.Data) == r.turn.prompt {
+		switch {
+		case env.Type == "session.inbox.delivered" && inboxID(env.Data) == r.turn.prompt:
 			r.turn.live = true
 			r.stopDelivery()
+			if r.turn.interrupted {
+				// The first interrupt may have found nothing yet; now that the prompt runs, ask again, since the
+				// server's answer and the end frame are what the turn waits for.
+				r.interrupt()
+			}
+		case env.Type == "session.execution.interrupted" && r.turn.interrupted:
+			// The answer to the stop, arriving before the delivery frame: waiting for a delivery that may not
+			// come would leave the turn open for good.
+			r.endTurn(r.turn.endedDraft(event.TurnOutcomeInterrupted, ""))
 		}
 		return
 	}
@@ -362,9 +389,11 @@ func (r *run) send(c event.Command) {
 		return
 	}
 	if r.turn != nil {
-		// The host queues a message while a turn runs, so this is a bug in the host; the open turn ends here.
+		// The host queues a message while a turn runs, so this is a bug in the host; both the open turn and this
+		// message get their own end, since every message.send has one.
 		r.a.cfg.Log.Error("opencode message.send while a turn runs", "message", m.MessageID)
 		r.endTurn(r.turn.endedDraft(event.TurnOutcomeError, adapterkit.CodeStart))
+		r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
 		return
 	}
 	if !r.awaitConnected() {
@@ -383,9 +412,12 @@ func (r *run) send(c event.Command) {
 	}
 	if fresh || r.dirty {
 		// Nothing of an earlier execution may still run when this message goes in (a restarted host's first turn, or
-		// one this adapter ended by itself); its result is of no use here.
-		if _, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid); err != nil {
-			r.a.cfg.Log.Debug("opencode interrupt before the post failed", "err", err)
+		// one this adapter ended by itself). Only a stop the server answered leaves the flag clear; a failed call
+		// means the earlier execution may still run, so this message is not posted at all.
+		if _, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid); err != nil && !IsNotFound(err) {
+			r.a.cfg.Log.Error("opencode interrupt before the post failed", "err", err)
+			r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
+			return
 		}
 		r.dirty = false
 	}
@@ -400,7 +432,9 @@ func (r *run) send(c event.Command) {
 		}
 	}
 	id := promptID(m.MessageID)
-	if _, err := r.a.cfg.Client.Prompt(r.ctx, r.sid, id, m.Text); err != nil {
+	posted := id
+	id, err := r.a.cfg.Client.Prompt(r.ctx, r.sid, posted, m.Text)
+	if err != nil {
 		if IsNotFound(err) {
 			// The server no longer knows the session (it restarted): create it again, so the next turn finds it.
 			if e := r.ensure(); e != nil {
@@ -408,12 +442,29 @@ func (r *run) send(c event.Command) {
 				r.ensured = false
 			}
 		}
+		if !refused(err) {
+			// Anything but a definite refusal may still have been accepted and started: the next post stops it.
+			r.dirty = true
+		}
 		r.a.cfg.Log.Error("opencode prompt failed", "message", m.MessageID, "err", err)
 		r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
 		return
 	}
+	// A message id the server already knows is answered without a second run, so no delivered frame follows and the
+	// turn ends by the delivery timeout; telling that case apart needs the message list, which comes with the
+	// resync.
+	if id == "" {
+		id = posted
+	}
 	r.turn = &turn{prompt: id, message: m.MessageID}
 	r.armDelivery()
+}
+
+// refused reports whether the server certainly did not take the prompt: an answer with a 4xx status is a refusal,
+// anything else (no answer, a 5xx, a broken connection) leaves it open whether it ran.
+func refused(err error) bool {
+	var e *APIError
+	return errors.As(err, &e) && e.Status/100 == 4
 }
 
 // ensure creates the OpenCode session, or finds the one already under its id.
@@ -455,10 +506,11 @@ func (r *run) interrupt() {
 	}
 }
 
-// stopTurn tells the server to stop the open turn when the host goes away; without it the agent keeps editing the
-// worktree with nobody recording it.
+// stopTurn tells the server to stop when the host goes away; without it the agent keeps editing the worktree with
+// nobody recording it. A turn open or a flag that an earlier execution may still run both mean something may be
+// running.
 func (r *run) stopTurn() {
-	if r.turn == nil {
+	if r.turn == nil && !r.dirty {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), 5*time.Second)
