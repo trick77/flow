@@ -26,7 +26,9 @@ const (
 var (
 	// DeliverTimeout is how long a posted prompt may take to show up as delivered before the turn is failed.
 	DeliverTimeout = 2 * time.Minute
-	// InterruptGrace is how long a turn waits for its own end frame after an interrupt answered that nothing runs.
+	// InterruptGrace is how long a turn waits for its own end frame after a stop the server answered. A turn that
+	// shows no subagent waits on it only when the server said nothing runs; a turn that started subagents waits on it
+	// for the children's stops and for the follow-ups that answer their reports.
 	InterruptGrace = 10 * time.Second
 	// ResyncTimeout bounds the catch-up a broken stream leaves a turn in: how long its record may take to show up
 	// in the message list before the turn ends as one whose execution ran unseen.
@@ -167,6 +169,10 @@ type run struct {
 	// dirty: the previous turn ended here while its execution may still run (a catch-up that gave out, an
 	// unconfirmed interrupt): the next post stops it first, so its tail cannot arrive as the new turn's frames.
 	dirty bool
+	// stopConfirmed: a stop of the open turn was answered by the server — the session's own call, or one of its
+	// subagents' — so the owner's decision is what the turn ends as. A stop whose calls all failed leaves it clear,
+	// and the executions' own ends decide. It belongs to the turn that opened here and is cleared with it.
+	stopConfirmed bool
 	// stranded are the sessions of turns this adapter ended itself that may still work or still owe a report: the next
 	// post stops them besides the session, and so does the stop on the host's way out. It outlives the turn it was
 	// collected from, since subs.reset forgets everything the turn knew.
@@ -271,6 +277,13 @@ func (r *run) loop() {
 		case <-r.graceC:
 			r.graceC = nil
 			if r.turn == nil || !r.turn.interrupted {
+				continue
+			}
+			if r.showsSubagent() && (r.catchingUp || !r.connected) {
+				// A turn of several executions is decided from its record while its stream is down: ending it on a
+				// clock would drop the rows and the ends the catch-up is owed, so the wait is armed again and the
+				// catch-up decides from what the record holds.
+				r.armGrace()
 				continue
 			}
 			if r.turn.live {
@@ -453,6 +466,17 @@ func (r *run) fromRecord(msgs []Message) {
 	r.plainFromRecord(msgs)
 }
 
+// showsSubagent reports whether the open turn shows a subagent from what the live path has seen: a session this one
+// created under it, a child's or a grandchild's, or a synthetic report the server queued for it. It is the question the
+// live path asks — how an execution's end frame ends the turn, and what a stop waits for — and it reads no record: a
+// catch-up asks subagentTurn, which looks at the record too.
+func (r *run) showsSubagent() bool {
+	if r.subs == nil {
+		return false
+	}
+	return len(r.subs.kids) > 0 || len(r.subs.reports) > 0 || r.subs.queued
+}
+
 // subagentTurn reports whether the open turn is one that ran subagents, which is what decides how its record is read:
 // the state holds a child session or one of its reports, or the record names either — a synthetic entry, which is a
 // child's report the server queued, or a background subagent call, which returned while its child worked on. The
@@ -463,7 +487,7 @@ func (r *run) subagentTurn(msgs []Message) bool {
 	if r.subs == nil {
 		return false
 	}
-	if len(r.subs.kids) > 0 || len(r.subs.reports) > 0 || r.subs.queued {
+	if r.showsSubagent() {
 		return true
 	}
 	for _, m := range msgs {
@@ -508,14 +532,15 @@ func (r *run) plainFromRecord(msgs []Message) {
 	if !runs {
 		// Nothing executes: either the server restarted over this turn, which never gets its end entry, or the
 		// execution ended between the record read and this check. Only the second of the two has an end to end the
-		// turn from, so the list is read once more.
+		// turn from, so the list is read once more, cut to this turn like the first: a later turn's entries behind a
+		// turn without an end are that turn's, and no end of this one.
 		again, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.prompt)
 		if err != nil {
 			r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
 			r.stayCatchingUp()
 			return
 		}
-		if found && r.applyRecord(again) {
+		if found && r.applyRecord(thisTurn(again)) {
 			r.endTurnNow()
 			return
 		}
@@ -654,7 +679,9 @@ func (r *run) leaveCatchUp(t *turn, live bool) {
 func (r *run) evidence() evidence {
 	e := evidence{executing: r.executing}
 	if t := r.turn; t != nil {
-		e.stopped = t.interrupted
+		// Only a stop the server took is the owner's decision: a stop whose calls all failed left the agent working,
+		// and the executions' own ends then say how the turn went.
+		e.stopped = r.stopConfirmed
 		e.ended, e.outcome, e.code = t.execHeld, t.execOutcome, t.execCode
 	}
 	if r.subs != nil {
@@ -762,10 +789,55 @@ func (r *run) plainEndFromFrame(msgs []Message) bool {
 	return true
 }
 
-// endFrame answers for an execution's end frame of the session. The frame's end is recorded on the turn first: it is
-// the latest end of the turn, so nothing that arrives later may discard it, and a turn nothing else holds ends with it.
-// The evidence then decides — a record that does not hold this end yet, or an active list that still names the session,
-// is older than the frame and cannot keep the turn open past it.
+// plainEndFrame ends the open turn from an execution's end frame, for a turn that shows no subagent: the frame
+// translates into its own drafts — a failed execution's notice, the tools it still holds closing as interrupted, and
+// turn.ended with the frame's outcome — and the turn ends with them, as such a turn always ended. The owner's stop does
+// not change that: a stop whose call the server refused leaves the execution's own end the turn's. During a catch-up
+// the record is read first, since it holds the rows the break hid as well as the end.
+func (r *run) plainEndFrame(env Envelope) {
+	t := r.turn
+	if t == nil {
+		return
+	}
+	if r.catchingUp && r.plainEndFromRecord() {
+		return
+	}
+	drafts, ended := t.translate(env)
+	if len(drafts) == 0 && !ended {
+		r.a.cfg.Log.Debug("opencode frame without a draft", "type", env.Type, "frame", env.ID)
+	}
+	for _, d := range drafts {
+		if !r.emit(d) {
+			return
+		}
+	}
+	if ended {
+		r.endTurnNow()
+	}
+}
+
+// plainEndFromRecord is plainEndFromFrame's read: the open turn's record, cut to this turn like every read of it, for an
+// end frame that arrived while the catch-up still owed the rows the break hid. False when the record cannot be read or
+// holds no end: the caller then ends from its frame, since an end with gaps beats a turn left open.
+func (r *run) plainEndFromRecord() bool {
+	t := r.turn
+	if t == nil {
+		return false
+	}
+	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.prompt)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
+	}
+	if err != nil || !found {
+		return false
+	}
+	return r.plainEndFromFrame(thisTurn(msgs))
+}
+
+// endFrame answers for an execution's end frame of the session, for a turn that shows a subagent. The frame's end is
+// recorded on the turn first: it is the latest end of the turn, so nothing that arrives later may discard it, and a
+// turn nothing else holds ends with it. The evidence then decides — a record that does not hold this end yet, or an
+// active list that still names the session, is older than the frame and cannot keep the turn open past it.
 func (r *run) endFrame(env Envelope) {
 	t := r.turn
 	if t == nil {
@@ -773,6 +845,9 @@ func (r *run) endFrame(env Envelope) {
 	}
 	held, ok := t.holdEnd(env)
 	if !ok {
+		// An end frame whose data does not decode says nothing about the turn: its type is what diagnoses it, before
+		// the frame is dropped.
+		r.a.cfg.Log.Debug("opencode frame without a draft", "type", env.Type, "frame", env.ID)
 		return
 	}
 	if r.catchingUp && r.endFrameCatchUp() {
@@ -791,10 +866,10 @@ func (r *run) endFrame(env Envelope) {
 	r.decideTurn(env.Created)
 }
 
-// endFrameCatchUp reads the record for an end frame that arrived while the catch-up still owes the rows the break hid.
-// A turn that shows no subagent ends from the record, as it always did; a turn of several executions takes only the
-// record's rows, since the record may not hold the execution this frame ended. False when the record could not be
-// read, and the turn stays in its catch-up unless the frame's end is enough.
+// endFrameCatchUp reads the record for an end frame of a turn that shows a subagent, arriving while the catch-up still
+// owes the rows the break hid. Only the record's rows are taken: the record may not hold the execution this frame ended,
+// so the end itself stays the frame's. False when the record could not be read, and the turn stays in its catch-up
+// unless the frame's end is enough.
 func (r *run) endFrameCatchUp() bool {
 	t := r.turn
 	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.prompt)
@@ -805,12 +880,7 @@ func (r *run) endFrameCatchUp() bool {
 	if !found {
 		return false
 	}
-	msgs = thisTurn(msgs)
-	if !r.subagentTurn(msgs) {
-		r.plainEndFromFrame(msgs)
-		return true
-	}
-	r.readTurn(msgs)
+	r.readTurn(thisTurn(msgs))
 	return true
 }
 
@@ -994,6 +1064,11 @@ func (r *run) frame(env Envelope) {
 			// A subagent's steps are the turn's sums; the rest of its session is its own record, not this turn's log.
 			r.turn.subagentStep(env)
 		}
+		if endsTurn(env.Type) && !decodesSession(env.Data) {
+			// An execution's end whose data does not decode names no session, so it is no session's end and no turn
+			// can use it: it is dropped here, and the journal says what was dropped instead of it vanishing unread.
+			r.a.cfg.Log.Debug("opencode frame without a draft", "type", env.Type, "frame", env.ID)
+		}
 		return
 	}
 	if env.Type == "session.execution.started" {
@@ -1029,6 +1104,13 @@ func (r *run) frame(env Envelope) {
 		return
 	}
 	if endsTurn(env.Type) {
+		if !r.showsSubagent() {
+			// A turn that shows no subagent ends with its execution's end, on the path it always took: the frame
+			// translates into the turn's own end and the turn ends with it, never through the evidence a turn of
+			// several executions is weighed by.
+			r.plainEndFrame(env)
+			return
+		}
 		// An execution of the turn ended: the frame's end is recorded on the turn and the evidence decides what is
 		// left of it. A turn that started subagents outlives this execution — the subagent tool returns at once, so
 		// the execution that started the children ends here, and the answer the owner reads comes in a later execution
@@ -1181,7 +1263,7 @@ func (r *run) stopGrace() {
 // running under it would give up a report the turn is not waiting on yet. A full grace starts from the moment the
 // report is left alone.
 func (r *run) armReport() {
-	if r.turn == nil || !r.subagentTurn(nil) {
+	if r.turn == nil || !r.showsSubagent() {
 		r.stopReport()
 		return
 	}
@@ -1233,7 +1315,7 @@ func (r *run) reportDue() {
 // frame cannot put the bound further off with every pass. Only a turn that shows a subagent is ever held, so any other
 // arms no check.
 func (r *run) armHold() {
-	if r.holdTimer != nil || r.turn == nil || !r.subagentTurn(nil) {
+	if r.holdTimer != nil || r.turn == nil || !r.showsSubagent() {
 		return
 	}
 	r.holdTimer = time.NewTimer(HoldCheck)
@@ -1256,7 +1338,7 @@ func (r *run) stopHold() {
 // for one that was missed or was never made — a server restarted over a working parent and child leaves nothing that
 // runs and no end of the turn, and the turn must end as not-run instead of waiting for good.
 func (r *run) checkHold() {
-	if r.turn == nil || !r.subagentTurn(nil) {
+	if r.turn == nil || !r.showsSubagent() {
 		// Nothing of the turn is a subagent's, so nothing holds it on a frame the server promised: a check arming
 		// for such a turn has nothing to weigh.
 		return
@@ -1585,6 +1667,7 @@ func (r *run) send(c event.Command) {
 		id = posted
 	}
 	r.turn = &turn{prompt: id, message: m.MessageID, cwd: r.a.cfg.Dir}
+	r.stopConfirmed = false
 	r.deliverFails = 0
 	r.executing = false
 	r.armDelivery()
@@ -1729,18 +1812,20 @@ func modelValue(model string) (Model, bool) {
 }
 
 // interrupt asks for the open turn to stop and keeps the turn open until its own end frame says so. Only a session
-// that is gone ends the turn here, and the grace bounds the wait after the interrupt was asked: a stop is answered
-// with what the server interrupted, but the end frame it promises may not come — or the answer may be an execution the
-// server started for a report the turn no longer waits on, which is interrupted again as it starts. A stop of the turn
-// is a stop of what it started: the children that work now are interrupted too.
+// that is gone ends the turn here. A stop of the turn is a stop of what it started: the children and grandchildren that
+// work now are interrupted too, and a call the server answered is what confirms the stop, whichever of the two it was.
+// What the turn then waits on depends on what it shows: a turn that started subagents waits on the children's stops and
+// on the follow-ups that answer their reports, bounded by the grace; a turn that shows none waits on the grace only
+// after the server said nothing runs, since a stop that took an execution has its end frame on the way.
 func (r *run) interrupt() {
 	if r.turn == nil {
 		return
 	}
 	r.turn.interrupted = true
 	r.stopGrace()
-	r.interruptChildren(r.ctx)
-	if _, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid); err != nil {
+	confirmed := r.interruptChildren(r.ctx)
+	ok, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid)
+	if err != nil {
 		if IsNotFound(err) {
 			r.a.cfg.Log.Warn("opencode interrupt: the session is gone", "err", err)
 			r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
@@ -1750,20 +1835,42 @@ func (r *run) interrupt() {
 		r.a.cfg.Log.Warn("opencode interrupt failed", "err", err)
 		r.emit(adapterkit.Draft(event.KindNotice, event.Notice{Code: "interrupt_failed",
 			Level: event.NoticeLevelWarning}))
+		if confirmed {
+			// The session's own call failed, but a subagent's stop was answered: what the server took is a confirmed
+			// stop of this turn all the same.
+			r.stopConfirmed = true
+		}
 		return
 	}
-	r.armGrace()
+	r.stopConfirmed = true
+	if r.showsSubagent() {
+		r.armGrace()
+		return
+	}
+	if !ok {
+		// The server answered that nothing runs, so no end frame is on its way and the wait for one is bounded. A
+		// stop that took an execution is answered by that execution's own end instead.
+		r.armGrace()
+	}
 }
 
-// interruptChildren asks every session of the turn that works now to stop, the grandchildren among them: they run
-// under sessions of their own, so a stop that named only the children would leave them working. A session that is gone
-// is no failure: there is nothing left of it to stop, and its report is the turn's business either way.
-func (r *run) interruptChildren(ctx context.Context) {
+// interruptChildren asks every session of the turn that works now to stop, the grandchildren among them: they run under
+// sessions of their own, so a stop that named only the children would leave them working. True when the server took one
+// of those stops. A session that is gone is no failure: there is nothing left of it to stop, and its report is the
+// turn's business either way.
+func (r *run) interruptChildren(ctx context.Context) bool {
+	confirmed := false
 	for _, child := range r.subs.running() {
-		if _, err := r.a.cfg.Client.Interrupt(ctx, child); err != nil && !IsNotFound(err) {
-			r.a.cfg.Log.Warn("opencode subagent interrupt failed", "session", child, "err", err)
+		_, err := r.a.cfg.Client.Interrupt(ctx, child)
+		if err != nil {
+			if !IsNotFound(err) {
+				r.a.cfg.Log.Warn("opencode subagent interrupt failed", "session", child, "err", err)
+			}
+			continue
 		}
+		confirmed = true
 	}
+	return confirmed
 }
 
 // stopTurn tells the server to stop when the host goes away; without it the agent keeps editing the worktree with

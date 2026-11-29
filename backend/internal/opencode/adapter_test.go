@@ -5281,3 +5281,294 @@ func TestStreamBreakBlockingLaunchIsNotAwaited(t *testing.T) {
 		t.Errorf("a report was awaited for the child of a call that waited for it:\n%s", journal)
 	}
 }
+
+// A stop of a plain turn whose only call failed decides nothing: the execution's own end is the turn's, completed when it
+// succeeded and with the failure's notice and error when it did not — as before the subagent work, however the owner
+// asked for the stop.
+func TestPlainTurnEndFrameAfterFailedStop(t *testing.T) {
+	cases := []struct {
+		name    string
+		typ     string
+		errObj  map[string]any
+		outcome event.TurnOutcome
+		code    string
+	}{
+		{"succeeded", "session.execution.succeeded", nil, event.TurnOutcomeCompleted, ""},
+		{"failed", "session.execution.failed", map[string]any{"type": "provider", "message": "upstream is down"},
+			event.TurnOutcomeError, "provider_error"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			// The stop before the post is answered; the owner's is refused, and it is the turn's only stop.
+			f.interruptStatusFor = func(n int) int {
+				if n >= 1 {
+					return http.StatusInternalServerError
+				}
+				return 0
+			}
+			f.onPrompt = func(_ int, prompt string) {
+				f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+				f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+					"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+			}
+			r := newRig(t, opts{serve: f})
+			r.send("m1", "probe")
+			waitFor(t, "the parent's note", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+
+			if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+				t.Fatal(err)
+			}
+			r.waitNotice("interrupt_failed")
+			data := map[string]any{"sessionID": f.sid}
+			if tc.errObj != nil {
+				data["error"] = tc.errObj
+			}
+			f.push(jsonFrame(tc.typ, data))
+
+			evs := r.waitKind(event.KindTurnEnded, 1)
+			te := lastTurnEnded(t, evs)
+			if te.Outcome != tc.outcome || te.ErrorCode != tc.code {
+				t.Errorf("turn.ended %+v, want %s %q", te, tc.outcome, tc.code)
+			}
+			if tc.errObj != nil {
+				if n := findNotice(t, evs, "provider_error"); n == nil || n.Params["message"] != "upstream is down" {
+					t.Errorf("notices %+v, want the failed execution's", notices(t, evs))
+				}
+			}
+			if n := count(evs, event.KindTurnEnded); n != 1 {
+				t.Errorf("%d turn.ended, want one", n)
+			}
+		})
+	}
+}
+
+// A stop the server confirmed is answered by its execution's own end frame, however late that comes: a plain turn's
+// grace runs only when the server said nothing runs, so the turn is not ended on the clock, and it ends interrupted from
+// its frame rather than as a turn this adapter had to end by itself.
+func TestPlainTurnConfirmedStopWaitsForItsFrame(t *testing.T) {
+	old := opencode.InterruptGrace
+	opencode.InterruptGrace = 100 * time.Millisecond
+	t.Cleanup(func() { opencode.InterruptGrace = old })
+	f := newFake(t)
+	f.interruptReplyFor = func(int) bool { return true }
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the parent's note", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the stop of the session", func() bool { return f.interruptCount() >= 2 })
+	// The grace passes with the end frame still to come: the turn must stay open.
+	time.Sleep(2 * opencode.InterruptGrace)
+	if n := count(r.events(), event.KindTurnEnded); n != 0 {
+		t.Fatalf("%d turn.ended before the end frame, want the turn open", n)
+	}
+	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted || te.ErrorCode != "" {
+		t.Errorf("turn.ended %+v, want the frame's interrupted", te)
+	}
+	// It ended from its own frame, so nothing of it may still run: the next post goes out with no stop before it.
+	mark := len(f.requests())
+	r.send("m2", "again")
+	waitFor(t, "the second prompt", func() bool { return f.promptCount() == 2 })
+	if got, want := f.orderSince(mark), []string{"prompt"}; !slices.Equal(got, want) {
+		t.Errorf("requests before the second post %v, want %v: the turn ended clean", got, want)
+	}
+}
+
+// A plain turn whose stop the server took and whose stream then broke ends from the record the catch-up reads, with its
+// rows and sums, not on the grace: a plain turn the server answered waits on no clock.
+func TestPlainTurnStopWithStreamDownEndsFromTheRecord(t *testing.T) {
+	old := opencode.InterruptGrace
+	opencode.InterruptGrace = 500 * time.Millisecond
+	t.Cleanup(func() { opencode.InterruptGrace = old })
+	f := newFake(t)
+	f.interruptReplyFor = func(int) bool { return true }
+	f.messageList = turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1")
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+	}
+	r := newRig(t, opts{serve: f, reconnect: 20 * time.Millisecond})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the stop of the session", func() bool { return f.interruptCount() >= 2 })
+	closed := time.Now()
+	f.closeStreams()
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	wantUsage := event.Usage{InputTokens: 5214, OutputTokens: 100, CacheReadTokens: 36992}
+	if te.Outcome != event.TurnOutcomeCompleted || te.Usage == nil || *te.Usage != wantUsage {
+		t.Errorf("turn.ended %+v, want the record's completed with %+v", te, wantUsage)
+	}
+	if took := time.Since(closed); took > opencode.InterruptGrace/2 {
+		t.Errorf("the turn ended %v after the break, want the catch-up's end rather than the grace of %v", took,
+			opencode.InterruptGrace)
+	}
+	if n := count(evs, event.KindToolFinished); n != 2 {
+		t.Errorf("%d tool.finished, want the record's two calls", n)
+	}
+}
+
+// A subagent turn's grace ends nothing while its stream is down: it is armed again, and the record the reconnect reads
+// is what ends the turn.
+func TestSubagentStopWithStreamDownLetsTheCatchUpEnd(t *testing.T) {
+	old := opencode.InterruptGrace
+	opencode.InterruptGrace = 100 * time.Millisecond
+	t.Cleanup(func() { opencode.InterruptGrace = old })
+	const child = "ses_child"
+	f := newFake(t)
+	f.messageList = readSubagentList(t, "msg_m1")
+	f.active = false
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
+		// The call waited for its child: its end owes no report, so no report wait outlasts the catch-up.
+		f.push(subagentLaunch(f.sid, child, "completed"))
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+	}
+	r := newRig(t, opts{serve: f, reconnect: 400 * time.Millisecond})
+	r.send("m1", "probe")
+	waitFor(t, "the child known", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the stop of the session and of the child", func() bool {
+		got := f.interruptedSessions()
+		return slices.Contains(got, f.sid) && slices.Contains(got, child)
+	})
+	// The stream breaks and the grace runs out twice over while it is down: the turn must not end on the clock.
+	f.closeStreams()
+	time.Sleep(250 * time.Millisecond)
+	if n := count(r.events(), event.KindTurnEnded); n != 0 {
+		t.Fatalf("%d turn.ended with the catch-up still owed, want the turn open", n)
+	}
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("turn.ended %+v, want the stop's interrupted", te)
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+}
+
+// A stop whose every call failed decides nothing: the turn ends with the outcome of the last execution that ended, and
+// the refused stop is the notice the owner sees.
+func TestSubagentFailedStopLeavesTheOutcomeToTheExecutions(t *testing.T) {
+	const child = "ses_child"
+	f := newFake(t)
+	// The stop before the post is answered; the owner's two — the child's and the session's — fail.
+	f.interruptStatusFor = func(n int) int {
+		if n >= 1 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
+		f.push(subagentLaunch(f.sid, child, "completed"))
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the child known", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	r.waitNotice("interrupt_failed")
+	// The executions end by themselves: the child's, then the session's, which is the last one and the turn's.
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": child}))
+	f.push(jsonFrame("session.execution.failed", map[string]any{"sessionID": f.sid,
+		"error": map[string]any{"type": "provider", "message": "upstream is down"}}))
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	if te.Outcome != event.TurnOutcomeError || te.ErrorCode != "provider_error" {
+		t.Errorf("turn.ended %+v, want the last execution's failure rather than the refused stop", te)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := count(r.events(), event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+}
+
+// A record the second read takes past this turn's end is not this turn's: a turn without an end of its own and nothing
+// running ends as one that never ran, without a row or a sum of the later turn behind it.
+func TestStreamBreakPlainTurnSecondReadCutAtTheNextTurn(t *testing.T) {
+	f := newFake(t)
+	f.messageList = laterTurn(withoutIdle(turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1")))
+	f.active = false
+	f.onPrompt = func(int, string) {}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	f.closeStreams()
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	wantUsage := event.Usage{InputTokens: 5214, OutputTokens: 100, CacheReadTokens: 36992}
+	if te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeExited ||
+		te.Usage == nil || *te.Usage != wantUsage {
+		t.Errorf("turn.ended %+v, want this turn's not-run end and sums %+v", te, wantUsage)
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n == nil {
+		t.Errorf("notices %+v, want the not-run one", notices(t, evs))
+	}
+	for _, tx := range assistantTexts(t, evs) {
+		if strings.Contains(tx.Text, "the later turn's answer") {
+			t.Errorf("text %+v, want none of the later turn's rows", tx)
+		}
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+}
+
+// An execution end frame whose data does not decode names no session and can end nothing: it is dropped, and the
+// journal says what was dropped, with its type and id, before the turn goes on to its own end.
+func TestUndecodableEndFrameLogged(t *testing.T) {
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the parent's note", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+
+	f.push(`{"id":"evt_bad_end","type":"session.execution.succeeded","data":"not an object"}`)
+	waitFor(t, "the dropped frame's line", func() bool {
+		return strings.Contains(r.journal.String(), "opencode frame without a draft")
+	})
+	journal := r.journal.String()
+	if !strings.Contains(journal, "evt_bad_end") || !strings.Contains(journal, "session.execution.succeeded") {
+		t.Errorf("the journal does not name the dropped frame's type and id:\n%s", journal)
+	}
+	if n := count(r.events(), event.KindTurnEnded); n != 0 {
+		t.Fatalf("%d turn.ended on a frame that decodes nothing", n)
+	}
+	// The turn goes on: its own, decodable end ends it.
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want the turn's own end", te)
+	}
+}
