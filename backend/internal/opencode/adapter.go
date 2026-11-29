@@ -147,7 +147,7 @@ func (r *run) loop() {
 					r.a.cfg.Log.Warn("opencode prompt not cancelled", "err", err)
 				}
 				r.a.cfg.Log.Warn("opencode prompt not delivered", "message", r.turn.message)
-				r.endTurn(r.turn.endedDraft(event.TurnOutcomeError, adapterkit.CodeStart))
+				r.endTurnWithTools(event.TurnOutcomeError, adapterkit.CodeStart)
 			}
 		case <-r.graceC:
 			r.graceC = nil
@@ -156,7 +156,7 @@ func (r *run) loop() {
 			}
 			if r.turn.live {
 				r.a.cfg.Log.Warn("opencode interrupt not confirmed", "message", r.turn.message)
-				r.endTurn(r.turn.endedDraft(event.TurnOutcomeInterrupted, ""))
+				r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
 				continue
 			}
 			// The prompt is queued but never ran: cancelling it is what stops the turn, and a cancel that fails
@@ -168,7 +168,7 @@ func (r *run) loop() {
 				continue
 			}
 			r.a.cfg.Log.Warn("opencode interrupt not confirmed", "message", r.turn.message)
-			r.endTurn(r.turn.endedDraft(event.TurnOutcomeInterrupted, ""))
+			r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
 		}
 	}
 }
@@ -251,12 +251,12 @@ func (r *run) broke(err error) {
 	r.a.cfg.Log.Warn("opencode event stream ended", "err", err)
 	if r.turn != nil {
 		if r.turn.interrupted {
-			r.endTurn(r.turn.endedDraft(event.TurnOutcomeInterrupted, ""))
+			r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
 		} else {
 			// A posted prompt may run whether or not its delivery was seen, so the owner hears it may not have
 			// run either way.
 			r.emit(adapterkit.NotRun(r.turn.message))
-			r.endTurn(r.turn.endedDraft(event.TurnOutcomeError, adapterkit.CodeExited))
+			r.endTurnWithTools(event.TurnOutcomeError, adapterkit.CodeExited)
 		}
 	}
 	r.scheduleRetry()
@@ -289,7 +289,7 @@ func (r *run) frame(env Envelope) {
 		case env.Type == "session.execution.interrupted" && r.turn.interrupted:
 			// The answer to the stop, arriving before the delivery frame: waiting for a delivery that may not
 			// come would leave the turn open for good.
-			r.endTurn(r.turn.endedDraft(event.TurnOutcomeInterrupted, ""))
+			r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
 		}
 		return
 	}
@@ -357,6 +357,21 @@ func (r *run) endTurn(d event.EventDraft) {
 	r.emit(d)
 }
 
+// endTurnWithTools ends the open turn the way an end frame would: the tools it still holds finish as interrupted
+// first, since the frames that would have finished them will not come.
+func (r *run) endTurnWithTools(outcome event.TurnOutcome, code string) {
+	if r.turn == nil {
+		return
+	}
+	t := r.turn
+	for _, d := range t.closeOpenTools(time.Now().UnixMilli()) {
+		if !r.emit(d) {
+			return
+		}
+	}
+	r.endTurn(t.endedDraft(outcome, code))
+}
+
 // emit passes a draft to the host, giving up when the host stops.
 func (r *run) emit(d event.EventDraft) bool {
 	select {
@@ -392,7 +407,7 @@ func (r *run) send(c event.Command) {
 		// The host queues a message while a turn runs, so this is a bug in the host; both the open turn and this
 		// message get their own end, since every message.send has one.
 		r.a.cfg.Log.Error("opencode message.send while a turn runs", "message", m.MessageID)
-		r.endTurn(r.turn.endedDraft(event.TurnOutcomeError, adapterkit.CodeStart))
+		r.endTurnWithTools(event.TurnOutcomeError, adapterkit.CodeStart)
 		r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
 		return
 	}
@@ -456,7 +471,7 @@ func (r *run) send(c event.Command) {
 	if id == "" {
 		id = posted
 	}
-	r.turn = &turn{prompt: id, message: m.MessageID}
+	r.turn = &turn{prompt: id, message: m.MessageID, cwd: r.a.cfg.Dir}
 	r.armDelivery()
 }
 
@@ -492,7 +507,7 @@ func (r *run) interrupt() {
 	if err != nil {
 		if IsNotFound(err) {
 			r.a.cfg.Log.Warn("opencode interrupt: the session is gone", "err", err)
-			r.endTurn(r.turn.endedDraft(event.TurnOutcomeInterrupted, ""))
+			r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
 			return
 		}
 		// The agent may still be working: ending the turn as interrupted would say it stopped when it did not.

@@ -1,0 +1,160 @@
+: recorded from opencode serve 2.4.1 (macOS), paths and ids rewritten: a read that fails, a shell command allowed by a rule, one whose permission is rejected; then the session's rules, agent and model are changed
+
+data: {"id":"evt_227a226df001tiH4i8e0A4CJDa","type":"server.connected","data":{}}
+
+: heartbeat
+
+data: {"id":"evt_227a22ad9001lKZsca1Y4bgAzZ","created":1795961268953,"type":"session.created","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","slug":"quiet-wolf","version":"2.4.1","projectID":"c409f5f61dbb66acf5b754a54d2db3adddfc3ac9","location":{"directory":"/home/flow/work/.sessions/wal"},"subpath":"","agent":"build","permissions":[{"action":"shell","resource":"*","effect":"ask"},{"action":"shell","resource":"echo *","effect":"allow"}],"model":{"id":"deepseek-flash","providerID":"deepseek"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":0,"version":1}}
+
+data: {"id":"evt_227a22ae80012frAeBiIL5CniQ","created":1795961268968,"type":"project.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"id":"c409f5f61dbb66acf5b754a54d2db3adddfc3ac9","canonical":"/home/flow/work/.sessions/wal","time":{"created":1795961268952,"updated":1795961268952,"active":1795961268967},"sandboxes":[]}}
+
+data: {"id":"evt_227a22bc2001XSHCwy6oom8VqB","created":1795961269186,"type":"mcp.status.changed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"server":"docs"}}
+
+data: {"id":"evt_227a22bc20025CamHSrZhMmnYb","created":1795961269186,"type":"integration.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_227a22bc4001B3eajThbAZnlNW","created":1795961269188,"type":"provider.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_227a22bc7001oKdJe2DSXBwjJV","created":1795961269191,"type":"model.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_227a22bc8001zNQTlOdWfC18FK","created":1795961269192,"type":"agent.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_227a22bc8002m4l8ki5htbfaSI","created":1795961269192,"type":"command.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_227a22bc80035jwXk6GeldB6iP","created":1795961269192,"type":"skill.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_227a22bd2001aC5skV8BC7UFfe","created":1795961269202,"type":"artifact.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_227a22bd80019aMIfxd38hri3O","created":1795961269208,"type":"websearch.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_227a22bd8003WL3ZrEhcJE7XmG","created":1795961269208,"type":"reference.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_227a22bdc0010mm1pRKjGgvnEj","created":1795961269212,"type":"plugin.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_227a22bdd001061WZUZ1PW4H7O","created":1795961269213,"type":"session.inbox.enqueued","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"inboxID":"msg_0193a1b2-0000-7000-8000-000000000002","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","item":{"type":"user","payload":{"text":"Do exactly this, in this order, one tool call at a time: 1. read the file nope.txt (it does not exist; just try once). 2. run the shell command `echo first`. 3. run the shell command `uname -s`. 4. Answer in one sentence what happened in each step."},"delivery":"steer"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":1,"version":1}}
+
+data: {"id":"evt_227a22be400117jVb2AEfK0Gtd","created":1795961269220,"type":"session.execution.started","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":2,"version":1}}
+
+data: {"id":"evt_227a22db30027AIFy43TTSDhxv","created":1795961269683,"type":"mcp.resources.changed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"server":"docs"}}
+
+data: {"id":"evt_227a22db3004qrYPlPmAx5lcZb","created":1795961269683,"type":"mcp.status.changed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"server":"docs"}}
+
+data: {"id":"evt_227a22dbd001jwVEcPQxPEHbhr","created":1795961269693,"metadata":{"instructions":{"initial":true}},"type":"session.instructions.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","delta":{"core/codemode":"300c710165567fb186d87507c95087390a0dc504df31348f6913a82529a5c6ca","core/skill-guidance":"2d6a32a6b1cdf90dcd0462dcaa0b55cd622213ce8a93cd9124d3bfe417db9f47","core/instructions":"807e48d7f370f1dd22df1480ef2d919290d0c9796b4419efc070f457269a0d23","core/date":"f79e47dc25c1cc1181d1ac5e65dfdf62ae740d7b77fdca5b2d4604690c098b50","core/environment":"146a0ac0c18daf72bbc33a83bcaba45bb08eb48b92b56414e043fda8d382ca07"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":3,"version":2}}
+
+data: {"id":"evt_227a22dbe00104mYlj6lZ9tIg1","created":1795961269694,"type":"session.inbox.delivered","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","inboxID":"msg_0193a1b2-0000-7000-8000-000000000002"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":4,"version":1}}
+
+data: {"id":"evt_227a230f8001v54WNHNs732lko","created":1795961270521,"type":"session.step.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","agent":"build","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},"assistantMessageID":"msg_227a22dc3001f1cSmrtIFA1icZ","started":1795961269701},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":5,"version":1}}
+
+data: {"id":"evt_227a230fd001U3QERQrdHKwOQ6","created":1795961270525,"type":"session.step.first-token","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a22dc3001f1cSmrtIFA1icZ"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":6,"version":1}}
+
+data: {"id":"evt_227a230ff001WtdDC1abaR044Z","created":1795961270527,"type":"session.reasoning.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a22dc3001f1cSmrtIFA1icZ","ordinal":0,"native":{"reasoningField":"reasoning_content"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":7,"version":1}}
+
+data: {"id":"evt_227a231660013f7440JpadZ3ZU","created":1795961270631,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a22dc3001f1cSmrtIFA1icZ","ordinal":0,"delta":"The"}}
+
+data: {"id":"evt_227a2316c001fzxrf4NDlUMt9w","created":1795961270636,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","cost":0.000045018,"tokens":{"input":255,"output":10,"reasoning":0,"cache":{"read":256,"write":0}}}}
+
+data: {"id":"evt_227a2316d001L7955digo5dgfo","created":1795961270637,"type":"session.renamed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","title":"Read nope.txt then run echo and uname"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":9,"version":1}}
+
+data: {"id":"evt_227a2320f001extlaoZugard2f","created":1795961270799,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a22dc3001f1cSmrtIFA1icZ","ordinal":0,"delta":" user wants exactly this order, one tool call at a time. So no parallel calls. Let me do step 1."}}
+
+data: {"id":"evt_227a23227001wR8vXotR3AwnGP","created":1795961270823,"type":"session.tool.input.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a22dc3001f1cSmrtIFA1icZ","id":"call_00_SXcGWO3fU0XlwPfsfe2K3167","name":"read"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":10,"version":1}}
+
+data: {"id":"evt_227a23279001Yx20Ba7O6Q65W3","created":1795961270905,"type":"session.reasoning.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a22dc3001f1cSmrtIFA1icZ","ordinal":0,"text":"The user wants exactly this order, one tool call at a time. So no parallel calls. Let me do step 1.","native":{"reasoningField":"reasoning_content"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":11,"version":1}}
+
+data: {"id":"evt_227a2327a001cFARyTgfHP0DRd","created":1795961270906,"type":"session.tool.input.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a22dc3001f1cSmrtIFA1icZ","id":"call_00_SXcGWO3fU0XlwPfsfe2K3167","text":"{\"path\": \"nope.txt\"}"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":12,"version":1}}
+
+data: {"id":"evt_227a2327b001MF2Ra2MBLb3bST","created":1795961270907,"type":"session.tool.called","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a22dc3001f1cSmrtIFA1icZ","id":"call_00_SXcGWO3fU0XlwPfsfe2K3167","input":{"path":"nope.txt"},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":13,"version":1}}
+
+data: {"id":"evt_227a2327c001aeLwJYayE0EZc5","created":1795961270908,"type":"session.step.streamed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a22dc3001f1cSmrtIFA1icZ"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":14,"version":1}}
+
+data: {"id":"evt_227a2327f0010SxA0m93PadJVD","created":1795961270911,"type":"session.tool.failed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a22dc3001f1cSmrtIFA1icZ","id":"call_00_SXcGWO3fU0XlwPfsfe2K3167","error":{"type":"tool.execution","message":"File not found: nope.txt"},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":15,"version":2}}
+
+data: {"id":"evt_227a23280001WN1XkpbZOzsJSh","created":1795961270912,"type":"session.step.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a22dc3001f1cSmrtIFA1icZ","finish":"tool-calls","rawFinish":"tool_calls","tokens":{"input":4813,"output":39,"reasoning":26,"cache":{"read":9216,"write":0}},"cost":0.000788598},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":16,"version":1}}
+
+data: {"id":"evt_227a23280002e5Tu5AUPgnRhwH","created":1795961270912,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","cost":0.0008336159999999999,"tokens":{"input":5068,"output":49,"reasoning":26,"cache":{"read":9472,"write":0}}}}
+
+data: {"id":"evt_227a23810001EMPluSVPqHw3WA","created":1795961272336,"type":"session.step.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","agent":"build","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},"assistantMessageID":"msg_227a232880013Ba3Tfku2sTDF3","started":1795961270921},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":17,"version":1}}
+
+data: {"id":"evt_227a23813001enWwTFxOdmZToS","created":1795961272339,"type":"session.step.first-token","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a232880013Ba3Tfku2sTDF3"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":18,"version":1}}
+
+data: {"id":"evt_227a238140013sCrrLpyPxKpkd","created":1795961272340,"type":"session.tool.input.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a232880013Ba3Tfku2sTDF3","id":"call_00_ET_ZsS8ytLQvPcxdy5gLkq70994","name":"shell"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":19,"version":1}}
+
+data: {"id":"evt_227a2384b001EM11sLH0J23Cv6","created":1795961272395,"type":"session.tool.input.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a232880013Ba3Tfku2sTDF3","id":"call_00_ET_ZsS8ytLQvPcxdy5gLkq70994","text":"{\"command\": \"echo first\"}"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":20,"version":1}}
+
+data: {"id":"evt_227a2384c001T9ca0ePcW7vw8T","created":1795961272396,"type":"session.tool.called","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a232880013Ba3Tfku2sTDF3","id":"call_00_ET_ZsS8ytLQvPcxdy5gLkq70994","input":{"command":"echo first"},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":21,"version":1}}
+
+data: {"id":"evt_227a2384e001yzAfyefxJ9Yfm7","created":1795961272398,"type":"session.step.streamed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a232880013Ba3Tfku2sTDF3"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":22,"version":1}}
+
+data: {"id":"evt_227a2389e0011rUR7DdhJDNgwW","created":1795961272478,"type":"shell.created","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"info":{"id":"sh_227a23861001dzc9CG5C0dNKKz","status":"running","command":"echo first","cwd":"/home/flow/work/.sessions/wal","shell":"/bin/bash","file":"/srv/flow-home/data/opencode/shell/c409f5f61dbb66acf5b754a54d2db3adddfc3ac9/sh_227a23861001dzc9CG5C0dNKKz.out","metadata":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f"},"time":{"started":1795961272477},"pid":43177}}}
+
+data: {"id":"evt_227a2389e002rsqQj5DulDwKCS","created":1795961272478,"type":"session.tool.progress","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a232880013Ba3Tfku2sTDF3","id":"call_00_ET_ZsS8ytLQvPcxdy5gLkq70994","metadata":{"shellID":"sh_227a23861001dzc9CG5C0dNKKz"}}}
+
+data: {"id":"evt_227a238a4001budNtz4SLjc0e3","created":1795961272484,"type":"shell.exited","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"id":"sh_227a23861001dzc9CG5C0dNKKz","exit":0,"status":"exited"}}
+
+data: {"id":"evt_227a238a50015AV4gr5kVao84K","created":1795961272485,"type":"session.tool.success","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a232880013Ba3Tfku2sTDF3","id":"call_00_ET_ZsS8ytLQvPcxdy5gLkq70994","content":[{"type":"text","text":"first\n"}],"metadata":{"status":"completed","truncated":false,"exit":0},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":23,"version":2}}
+
+data: {"id":"evt_227a238a60012Ee3OpLuPNGyne","created":1795961272486,"type":"session.step.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a232880013Ba3Tfku2sTDF3","finish":"tool-calls","rawFinish":"tool_calls","tokens":{"input":177,"output":38,"reasoning":0,"cache":{"read":13952,"write":0}},"cost":0.00009120600000000001},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":24,"version":1}}
+
+data: {"id":"evt_227a238a7001bLmq12DjPwzYbJ","created":1795961272487,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","cost":0.000924822,"tokens":{"input":5245,"output":87,"reasoning":26,"cache":{"read":23424,"write":0}}}}
+
+data: {"id":"evt_227a238ab001BVYZ5oTE1G01VR","created":1795961272491,"type":"experimental.job.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"info":{"kind":"shell","id":"sh_227a23861001dzc9CG5C0dNKKz","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","status":"completed","title":"echo first","time":{"started":1795961272479,"completed":1795961272484},"shellID":"sh_227a23861001dzc9CG5C0dNKKz","command":"echo first"}}}
+
+data: {"id":"evt_227a23c78001YrjxSdQYse9dQ4","created":1795961273464,"type":"session.step.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","agent":"build","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},"assistantMessageID":"msg_227a238ad0013KtEOHbrWgaPiP","started":1795961272495},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":25,"version":1}}
+
+data: {"id":"evt_227a23c7b001Yy0pNQWw3CKAT8","created":1795961273467,"type":"session.step.first-token","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a238ad0013KtEOHbrWgaPiP"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":26,"version":1}}
+
+data: {"id":"evt_227a23c7d001pqepGn5yOrJtRJ","created":1795961273469,"type":"session.tool.input.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a238ad0013KtEOHbrWgaPiP","id":"call_00_ET_iutPDaOgk9qVIXWw7zsX2172","name":"shell"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":27,"version":1}}
+
+data: {"id":"evt_227a23ca6001CqE7hjnTgDSLR9","created":1795961273510,"type":"session.tool.input.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a238ad0013KtEOHbrWgaPiP","id":"call_00_ET_iutPDaOgk9qVIXWw7zsX2172","text":"{\"command\": \"uname -s\"}"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":28,"version":1}}
+
+data: {"id":"evt_227a23ca8001cYJADsk0D43tRy","created":1795961273512,"type":"session.tool.called","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a238ad0013KtEOHbrWgaPiP","id":"call_00_ET_iutPDaOgk9qVIXWw7zsX2172","input":{"command":"uname -s"},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":29,"version":1}}
+
+data: {"id":"evt_227a23caa001TxJsvxCl91587n","created":1795961273514,"type":"session.step.streamed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a238ad0013KtEOHbrWgaPiP"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":30,"version":1}}
+
+data: {"id":"evt_227a23cbb002iVsWz4oCa0JwjD","created":1795961273531,"type":"permission.asked","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"id":"per_227a23cbb001PK0H70u3oXQr6E","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","action":"shell","resources":["uname -s"],"save":["uname *"],"source":{"type":"tool","messageID":"msg_227a238ad0013KtEOHbrWgaPiP","id":"call_00_ET_iutPDaOgk9qVIXWw7zsX2172"}}}
+
+data: {"id":"evt_227a23fe4001Wc9PJ5ws1roU42","created":1795961274340,"type":"permission.replied","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","requestID":"per_227a23cbb001PK0H70u3oXQr6E","reply":"reject"}}
+
+data: {"id":"evt_227a23fe40020DqO270p2bUT4U","created":1795961274340,"type":"session.tool.failed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a238ad0013KtEOHbrWgaPiP","id":"call_00_ET_iutPDaOgk9qVIXWw7zsX2172","error":{"type":"permission.rejected","message":"Not now."},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":31,"version":2}}
+
+data: {"id":"evt_227a23fe6001NYOwurM177oFg5","created":1795961274342,"type":"session.step.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a238ad0013KtEOHbrWgaPiP","finish":"tool-calls","rawFinish":"tool_calls","tokens":{"input":229,"output":40,"reasoning":0,"cache":{"read":13952,"write":0}},"cost":0.00010020600000000001},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":32,"version":1}}
+
+data: {"id":"evt_227a23fe7001Rg8zQPUCwwZ4JV","created":1795961274343,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","cost":0.0010250279999999999,"tokens":{"input":5474,"output":127,"reasoning":26,"cache":{"read":37376,"write":0}}}}
+
+data: {"id":"evt_227a242610011ba2tVCnA0ualJ","created":1795961274977,"type":"session.step.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","agent":"build","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},"assistantMessageID":"msg_227a23feb001Yi5h7JzQh1YQ9T","started":1795961274349},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":33,"version":1}}
+
+data: {"id":"evt_227a24263001nnijBNJulFRRVF","created":1795961274979,"type":"session.step.first-token","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a23feb001Yi5h7JzQh1YQ9T"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":34,"version":1}}
+
+data: {"id":"evt_227a24263002ZZGreBCPmYwGw8","created":1795961274979,"type":"session.reasoning.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a23feb001Yi5h7JzQh1YQ9T","ordinal":0,"native":{"reasoningField":"reasoning_content"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":35,"version":1}}
+
+data: {"id":"evt_227a242ca001vBoWuC2ZqWOwHx","created":1795961275082,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a23feb001Yi5h7JzQh1YQ9T","ordinal":0,"delta":"The"}}
+
+data: {"id":"evt_227a243350018rDOFq04BuGUOL","created":1795961275189,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a23feb001Yi5h7JzQh1YQ9T","ordinal":0,"delta":" third command was rejected (\"Not now.\"). Answer in one sentence what happened in each step. Report accurately"}}
+
+data: {"id":"evt_227a24336001vX0xC4QvztnGLR","created":1795961275190,"type":"session.reasoning.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a23feb001Yi5h7JzQh1YQ9T","ordinal":0,"delta":"."}}
+
+data: {"id":"evt_227a24336002JN2GaoApa15qoH","created":1795961275190,"type":"session.text.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a23feb001Yi5h7JzQh1YQ9T","ordinal":0},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":36,"version":1}}
+
+data: {"id":"evt_227a2439c001NZJ6FYglmW0y5a","created":1795961275292,"type":"session.text.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a23feb001Yi5h7JzQh1YQ9T","ordinal":0,"delta":"1. Reading `nope.txt` failed with \"File not found\", as expected. 2. `echo first` printed `first`. 3. `uname -s` was not executed"}}
+
+data: {"id":"evt_227a243c7001KyAk13VAl8bWhe","created":1795961275335,"type":"session.reasoning.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a23feb001Yi5h7JzQh1YQ9T","ordinal":0,"text":"The third command was rejected (\"Not now.\"). Answer in one sentence what happened in each step. Report accurately.","native":{"reasoningField":"reasoning_content"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":37,"version":1}}
+
+data: {"id":"evt_227a243c900120QS8soG0O1fSh","created":1795961275337,"type":"session.text.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a23feb001Yi5h7JzQh1YQ9T","ordinal":0,"delta":" — the permission prompt was declined (\"Not now.\")."}}
+
+data: {"id":"evt_227a243c9002Vfq5kVDOII3IYc","created":1795961275337,"type":"session.text.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a23feb001Yi5h7JzQh1YQ9T","ordinal":0,"text":"1. Reading `nope.txt` failed with \"File not found\", as expected. 2. `echo first` printed `first`. 3. `uname -s` was not executed — the permission prompt was declined (\"Not now.\")."},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":38,"version":1}}
+
+data: {"id":"evt_227a243ca001pTZcaJjyIhEMe0","created":1795961275338,"type":"session.step.streamed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a23feb001Yi5h7JzQh1YQ9T"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":39,"version":1}}
+
+data: {"id":"evt_227a243cc001ReuI6EooRHs5Fw","created":1795961275340,"type":"session.step.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","assistantMessageID":"msg_227a23feb001Yi5h7JzQh1YQ9T","finish":"stop","rawFinish":"stop","tokens":{"input":173,"output":53,"reasoning":23,"cache":{"read":14080,"write":0}},"cost":0.00011378999999999999},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":40,"version":1}}
+
+data: {"id":"evt_227a243cd001qvCbxQsZXyO19R","created":1795961275341,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","cost":0.0011388179999999998,"tokens":{"input":5647,"output":180,"reasoning":49,"cache":{"read":51456,"write":0}}}}
+
+data: {"id":"evt_227a243cf001QbWp8CA16MeJ2E","created":1795961275343,"type":"session.execution.succeeded","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":41,"version":1}}
+
+data: {"id":"evt_227a243f6001Ve9XYd4FOu9eJh","created":1795961275382,"type":"session.permissions","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","permissions":[]},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":42,"version":1}}
+
+data: {"id":"evt_227a24401001rCZXly0EJ6inbc","created":1795961275393,"type":"session.agent.selected","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","agent":"plan","previous":"build"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":43,"version":1}}
+
+data: {"id":"evt_227a24402002BQeTT6pcKwykky","created":1795961275394,"type":"session.inbox.enqueued","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"inboxID":"msg_227a24402001uFUo0wX8fJ8911","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","item":{"type":"synthetic","delivery":"steer","payload":{"text":"<system-update>\nYou are in Plan mode. Discuss the plan with the user directly in the conversation. Do not create or update plan files unless the user explicitly asks you to; when they do, write them only in:\n/srv/flow-home/config/opencode/plan\n\nDo not modify any other files or ask a subagent to do so.\n\nYou remain in Plan mode until the user switches agents. If the user asks you to implement changes, do not do so. Tell them they need to switch agents.\n</system-update>"}}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":44,"version":1}}
+
+data: {"id":"evt_227a2440b00107bfeQHodadhtX","created":1795961275403,"type":"session.model.selected","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"high"},"previous":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f","seq":45,"version":1}}
+

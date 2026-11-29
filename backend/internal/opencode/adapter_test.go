@@ -35,6 +35,10 @@ const (
 	fixtureMessage = "msg_227554660001lkQEye2qDNgCqE"
 	// fixtureInbox is the inbox id of the recorded prompt; the fake rewrites it to the turn's prompt id.
 	fixtureInbox = "msg_227554392001JrJcYujm8YXc9b"
+	// toolTurn is the recorded turn with a shell call behind a permission prompt and a file read.
+	toolTurn      = "../../../contract/fixtures/opencode/tool-turn.sse"
+	toolTurnSID   = "ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
+	toolTurnInbox = "msg_22780775d001cCLpxxKFp1WGFO"
 )
 
 // syncBuffer is the journal: what the adapter logs.
@@ -131,7 +135,12 @@ func (f *fakeServe) URL() string { return f.srv.URL }
 // readFixture reads the recorded turn's frames once: a frame's type, its session id and its raw JSON.
 func readFixture(t *testing.T) []fixtureFrame {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Clean(fixture))
+	return readFrames(t, fixture)
+}
+
+func readFrames(t *testing.T, path string) []fixtureFrame {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,6 +430,24 @@ func (f *fakeServe) closeStreams() {
 	f.mu.Unlock()
 	for _, s := range streams {
 		s.close()
+	}
+}
+
+// replay pushes the frames of one recorded session, rewritten to this rig's session id and the prompt's inbox id, up
+// to and including the through frame type.
+func (f *fakeServe) replay(frames []fixtureFrame, sessionID, oldInbox, inboxID, through string) {
+	for _, fr := range frames {
+		if fr.session != sessionID {
+			continue
+		}
+		raw := strings.ReplaceAll(fr.raw, sessionID, f.sid)
+		if oldInbox != "" {
+			raw = strings.ReplaceAll(raw, oldInbox, inboxID)
+		}
+		f.push(raw)
+		if through != "" && fr.typ == through {
+			return
+		}
 	}
 }
 
@@ -1378,6 +1405,87 @@ func TestRunEnds(t *testing.T) {
 		waitFor(t, "a failed open", func() bool { return f.eventCount() >= 1 })
 		if took := r.stop(); took > 5*time.Second {
 			t.Errorf("stop took %s", took)
+		}
+	})
+}
+
+// The recorded tool turn through a real host: the tool rows reach the log under the ids they started with, progress
+// stays ephemeral, and a stream that breaks with a tool open finishes that tool as interrupted before the turn's end.
+func TestToolTurn(t *testing.T) {
+	t.Run("first turn", func(t *testing.T) {
+		f := newFake(t)
+		frames := readFrames(t, toolTurn)
+		f.onPrompt = func(_ int, prompt string) {
+			f.replay(frames, toolTurnSID, toolTurnInbox, prompt, "session.execution.succeeded")
+		}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "probe")
+		evs := r.waitKind(event.KindTurnEnded, 1)
+		if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+			t.Errorf("turn.ended %+v", te)
+		}
+		var started, finished []string
+		for _, e := range evs {
+			switch e.Kind {
+			case event.KindToolStarted:
+				var ts event.ToolStarted
+				if err := json.Unmarshal(e.Data, &ts); err != nil {
+					t.Fatal(err)
+				}
+				started = append(started, ts.ToolID)
+			case event.KindToolFinished:
+				var tf event.ToolFinished
+				if err := json.Unmarshal(e.Data, &tf); err != nil {
+					t.Fatal(err)
+				}
+				finished = append(finished, tf.ToolID)
+			}
+		}
+		if len(started) != 2 || !slices.Equal(started, finished) {
+			t.Errorf("started %v, finished %v, want two of each with the same ids", started, finished)
+		}
+		if n := count(evs, event.KindToolProgress); n != 0 {
+			t.Errorf("%d tool.progress in the log", n)
+		}
+	})
+	t.Run("break with a tool open", func(t *testing.T) {
+		f := newFake(t)
+		frames := readFrames(t, toolTurn)
+		f.onPrompt = func(_ int, prompt string) {
+			f.replay(frames, toolTurnSID, toolTurnInbox, prompt, "session.tool.progress")
+			f.closeStreams()
+		}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "probe")
+		evs := r.waitKind(event.KindTurnEnded, 1)
+		var open string
+		for _, e := range evs {
+			if e.Kind != event.KindToolStarted {
+				continue
+			}
+			var ts event.ToolStarted
+			_ = json.Unmarshal(e.Data, &ts)
+			open = ts.ToolID
+		}
+		if open == "" {
+			t.Fatal("no tool.started in the log")
+		}
+		closed := false
+		for _, e := range evs {
+			if e.Kind == event.KindTurnEnded {
+				break
+			}
+			if e.Kind != event.KindToolFinished {
+				continue
+			}
+			var tf event.ToolFinished
+			_ = json.Unmarshal(e.Data, &tf)
+			if tf.ToolID == open && tf.Status == event.ToolStatusInterrupted {
+				closed = true
+			}
+		}
+		if !closed {
+			t.Errorf("the open tool was not finished as interrupted before the turn's end: %v", kinds(evs))
 		}
 	})
 }

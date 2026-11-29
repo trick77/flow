@@ -7,18 +7,38 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 )
 
 const mappingFixture = "../../../contract/fixtures/mapping/opencode.jsonl"
 
+const (
+	toolFixture   = "../../../contract/fixtures/opencode/tool-turn.sse"
+	deniedFixture = "../../../contract/fixtures/opencode/denied-turn.sse"
+	toolSession   = "ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
+	deniedSession = "ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5f"
+)
+
 // envOf builds an Envelope the way Stream does, so a test frame has the same shape as a real one.
 func envOf(t *testing.T, typ, data string) Envelope {
 	t.Helper()
 	env, ok, err := (&Stream{}).envelope([]byte(`{"type":"` + typ + `","data":` + data + `}`))
+	if err != nil || !ok {
+		t.Fatalf("frame %s: %v", typ, err)
+	}
+	return env
+}
+
+// envAt is envOf with the frame's created time, which the tool durations are measured from.
+func envAt(t *testing.T, typ string, created int64, data string) Envelope {
+	t.Helper()
+	env, ok, err := (&Stream{}).envelope([]byte(`{"type":"` + typ + `","created":` +
+		strconv.FormatInt(created, 10) + `,"data":` + data + `}`))
 	if err != nil || !ok {
 		t.Fatalf("frame %s: %v", typ, err)
 	}
@@ -38,6 +58,15 @@ func through(t *testing.T, tr *turn, frames ...Envelope) ([]event.EventDraft, bo
 	return drafts, ended
 }
 
+func fixtureFrames(t *testing.T, path string) []Envelope {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return collect(t, openStream(t, string(raw)))
+}
+
 func sameJSON(t *testing.T, got, want []byte) bool {
 	t.Helper()
 	var g, w any
@@ -53,14 +82,11 @@ func sameJSON(t *testing.T, got, want []byte) bool {
 // The recorded turn is the translation's contract: its frames of this session become two text drafts and the
 // turn's end.
 func TestTurn_recordedTextTurn(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Clean(fixtureStream))
-	if err != nil {
-		t.Fatal(err)
-	}
+	frames := fixtureFrames(t, fixtureStream)
 	var tr turn
 	var drafts []event.EventDraft
 	ended := false
-	for _, f := range collect(t, openStream(t, string(raw))) {
+	for _, f := range frames {
 		if f.SessionID != fixtureSession {
 			continue
 		}
@@ -112,16 +138,216 @@ func TestTurn_recordedTextTurn(t *testing.T) {
 	}
 }
 
+// The recorded tool turn's first turn: a shell command behind a permission prompt and a file read become tool rows,
+// with the answer's text, and the turn's sums come from its three steps.
+func TestTurn_recordedToolTurn(t *testing.T) {
+	frames := fixtureFrames(t, toolFixture)
+	tr := &turn{cwd: "/home/flow/work/.sessions/wal"}
+	var drafts []event.EventDraft
+	var wantUsage event.Usage
+	var wantCost float64
+	ended := false
+	for _, f := range frames {
+		if f.SessionID != toolSession {
+			continue
+		}
+		d, e := tr.translate(f)
+		drafts = append(drafts, d...)
+		if f.Type == "session.step.ended" {
+			var d struct {
+				Tokens Tokens  `json:"tokens"`
+				Cost   float64 `json:"cost"`
+			}
+			if err := json.Unmarshal(f.Data, &d); err != nil {
+				t.Fatal(err)
+			}
+			wantUsage.InputTokens += d.Tokens.Input
+			wantUsage.OutputTokens += d.Tokens.Output + d.Tokens.Reasoning
+			wantUsage.CacheReadTokens += d.Tokens.Cache.Read
+			wantUsage.CacheWriteTokens += d.Tokens.Cache.Write
+			wantCost += d.Cost
+		}
+		if e {
+			ended = true
+			break
+		}
+	}
+	if !ended {
+		t.Fatal("the recorded turn never ended")
+	}
+	wantKinds := []event.EventKind{
+		event.KindToolStarted, event.KindToolProgress, event.KindToolFinished,
+		event.KindToolStarted, event.KindToolFinished,
+		event.KindAssistantTextDelta, event.KindAssistantText, event.KindTurnEnded,
+	}
+	var gotKinds []event.EventKind
+	for _, d := range drafts {
+		gotKinds = append(gotKinds, d.Kind)
+	}
+	if !slices.Equal(gotKinds, wantKinds) {
+		t.Fatalf("drafts %v\nwant %v", gotKinds, wantKinds)
+	}
+
+	var shell event.ToolStarted
+	_ = json.Unmarshal(drafts[0].Data, &shell)
+	if shell.Name != "shell" || shell.Kind != event.ToolKindBash || shell.Command != "echo flow-probe" ||
+		!sameJSON(t, shell.Input, []byte(`{"command":"echo flow-probe"}`)) {
+		t.Errorf("shell call %+v", shell)
+	}
+	var progress event.ToolProgress
+	_ = json.Unmarshal(drafts[1].Data, &progress)
+	if progress.ToolID != shell.ToolID || progress.ElapsedMs != 268 {
+		t.Errorf("progress %+v", progress)
+	}
+	var shellDone event.ToolFinished
+	_ = json.Unmarshal(drafts[2].Data, &shellDone)
+	if shellDone.ToolID != shell.ToolID || shellDone.Status != event.ToolStatusOk ||
+		shellDone.Output != "flow-probe\n" || shellDone.OutputTruncated || shellDone.DurationMs != 272 {
+		t.Errorf("shell finish %+v", shellDone)
+	}
+	var read event.ToolStarted
+	_ = json.Unmarshal(drafts[3].Data, &read)
+	if read.Name != "read" || read.Kind != event.ToolKindRead || read.Path != "note.txt" ||
+		!sameJSON(t, read.Input, []byte(`{"path":"note.txt"}`)) {
+		t.Errorf("read call %+v", read)
+	}
+	var readDone event.ToolFinished
+	_ = json.Unmarshal(drafts[4].Data, &readDone)
+	if readDone.ToolID != read.ToolID || readDone.Status != event.ToolStatusOk ||
+		!strings.HasPrefix(readDone.Output, "Read file note.txt") {
+		t.Errorf("read finish %+v", readDone)
+	}
+	wantText := "The command printed `flow-probe`, and note.txt contains the line `checkpoint: truncate`."
+	var delta event.AssistantTextDelta
+	_ = json.Unmarshal(drafts[5].Data, &delta)
+	if delta.BlockID != "msg_2278083d6001UwsQ8FqE1MzyrY:0" || delta.Text != wantText {
+		t.Errorf("delta %+v", delta)
+	}
+	var text event.AssistantText
+	_ = json.Unmarshal(drafts[6].Data, &text)
+	if text.BlockID != "msg_2278083d6001UwsQ8FqE1MzyrY:0" || text.Text != wantText {
+		t.Errorf("text %+v", text)
+	}
+	var te event.TurnEnded
+	_ = json.Unmarshal(drafts[7].Data, &te)
+	if te.Outcome != event.TurnOutcomeCompleted || te.Model != "deepseek/deepseek-flash" ||
+		te.Usage == nil || *te.Usage != wantUsage || te.CostUSD == nil || *te.CostUSD != wantCost {
+		t.Errorf("turn.ended %+v, want usage %+v cost %v", te, wantUsage, wantCost)
+	}
+}
+
+// The recorded tool turn's second turn: it is interrupted while the model reasons, so its thinking comes through as
+// one block and the turn ends interrupted.
+func TestTurn_recordedToolTurnInterrupted(t *testing.T) {
+	frames := fixtureFrames(t, toolFixture)
+	tr := &turn{cwd: "/home/flow/work/.sessions/wal"}
+	var drafts []event.EventDraft
+	seenFirstEnd := false
+	ended := false
+	for _, f := range frames {
+		if f.SessionID != toolSession {
+			continue
+		}
+		if f.Type == "session.execution.succeeded" && !seenFirstEnd {
+			seenFirstEnd = true
+			continue
+		}
+		if !seenFirstEnd {
+			continue
+		}
+		d, e := tr.translate(f)
+		drafts = append(drafts, d...)
+		ended = ended || e
+	}
+	if !ended {
+		t.Fatal("the second turn never ended")
+	}
+	var thinking []event.AssistantThinking
+	for _, d := range drafts {
+		if d.Kind != event.KindAssistantThinking {
+			continue
+		}
+		var th event.AssistantThinking
+		_ = json.Unmarshal(d.Data, &th)
+		thinking = append(thinking, th)
+	}
+	if len(thinking) != 1 || thinking[0].BlockID != "msg_227808c66001SLX3Rx2j57Y3yf:r0" ||
+		!strings.HasPrefix(thinking[0].Text, "The user wants me to write numbers 1 to 600") {
+		t.Errorf("thinking %+v", thinking)
+	}
+	last := drafts[len(drafts)-1]
+	if last.Kind != event.KindTurnEnded {
+		t.Fatalf("last draft %s", last.Kind)
+	}
+	var te event.TurnEnded
+	_ = json.Unmarshal(last.Data, &te)
+	if te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("turn.ended %+v", te)
+	}
+}
+
+// The recorded denied turn: a read that fails, a shell command a rule allowed, and one whose permission was
+// rejected. The frames after the turn change the session and produce nothing.
+func TestTurn_recordedDeniedTurn(t *testing.T) {
+	frames := fixtureFrames(t, deniedFixture)
+	tr := &turn{cwd: "/home/flow/work/.sessions/wal"}
+	finished := map[string]event.ToolFinished{}
+	var after []Envelope
+	ended := false
+	for _, f := range frames {
+		if f.SessionID != deniedSession {
+			continue
+		}
+		if ended {
+			after = append(after, f)
+			continue
+		}
+		d, e := tr.translate(f)
+		for _, dr := range d {
+			if dr.Kind != event.KindToolFinished {
+				continue
+			}
+			var tf event.ToolFinished
+			_ = json.Unmarshal(dr.Data, &tf)
+			finished[tf.ToolID] = tf
+		}
+		ended = ended || e
+	}
+	if !ended {
+		t.Fatal("the recorded turn never ended")
+	}
+	if tf, ok := finished["call_00_SXcGWO3fU0XlwPfsfe2K3167"]; !ok || tf.Status != event.ToolStatusError ||
+		tf.Output != "File not found: nope.txt" {
+		t.Errorf("read finish %+v", tf)
+	}
+	if tf, ok := finished["call_00_ET_ZsS8ytLQvPcxdy5gLkq70994"]; !ok || tf.Status != event.ToolStatusOk ||
+		tf.Output != "first\n" {
+		t.Errorf("allowed shell finish %+v", tf)
+	}
+	if tf, ok := finished["call_00_ET_iutPDaOgk9qVIXWw7zsX2172"]; !ok || tf.Status != event.ToolStatusDenied ||
+		tf.Output != "Not now." {
+		t.Errorf("rejected shell finish %+v", tf)
+	}
+	for _, f := range after {
+		drafts, e := tr.translate(f)
+		if len(drafts) != 0 || e {
+			t.Errorf("%s after the turn: drafts %v ended %v", f.Type, drafts, e)
+		}
+	}
+}
+
 // The synthetic mapping cases that are translated must give exactly their recorded output; the rest are named here
-// until their translation follows, so a new case fails until it is sorted into one of the two lists.
+// until their translation follows, so a new case fails until it is sorted into one of the two lists. One turn takes
+// them in file order: a tool's name arrives in a frame of its own.
 func TestTurn_mappingFixture(t *testing.T) {
-	translated := []string{"text delta", "text ended", "turn done", "turn interrupted"}
-	notYet := []string{"tool called", "tool success", "permission asked", "question as a form",
-		"an event the adapter does not know passes through"}
+	translated := []string{"text delta", "text ended", "tool input started", "tool called", "tool success",
+		"turn done", "turn interrupted", "an event the adapter does not know passes through"}
+	notYet := []string{"permission asked", "question as a form"}
 	raw, err := os.ReadFile(filepath.Clean(mappingFixture))
 	if err != nil {
 		t.Fatal(err)
 	}
+	tr := &turn{cwd: "/home/flow/work/.sessions/wal"}
 	seen := map[string]bool{}
 	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
 		var c struct {
@@ -145,7 +371,7 @@ func TestTurn_mappingFixture(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("%s: frame: %v", c.Case, err)
 		}
-		drafts, ended := through(t, &turn{}, env)
+		drafts, ended := through(t, tr, env)
 		var out []json.RawMessage
 		if err := json.Unmarshal(c.Out, &out); err != nil {
 			t.Fatalf("%s: out: %v", c.Case, err)
@@ -167,6 +393,12 @@ func TestTurn_mappingFixture(t *testing.T) {
 			_ = json.Unmarshal(drafts[0].Data, &te)
 			if te.Outcome != want.Data.Outcome || te.DurationMs != want.Data.DurationMs {
 				t.Errorf("%s: turn.ended %+v, want %+v", c.Case, te, want.Data)
+			}
+			continue
+		}
+		if len(out) == 0 {
+			if len(drafts) != 0 {
+				t.Errorf("%s: drafts %v, want none", c.Case, drafts)
 			}
 			continue
 		}
@@ -267,26 +499,147 @@ func TestTurn_noStepReported(t *testing.T) {
 	}
 }
 
-// Text over the line's bound becomes the notice for it, not a shortened answer that reads as the whole one.
-func TestTurn_textTooLarge(t *testing.T) {
+// A tool still open when the turn ends is closed as interrupted before the turn.ended, and two close in the order
+// they started.
+func TestTurn_openToolsClosedInterrupted(t *testing.T) {
+	drafts, ended := through(t, &turn{},
+		envAt(t, "session.tool.input.started", 100, `{"id":"a","name":"shell"}`),
+		envAt(t, "session.tool.called", 110, `{"id":"a","input":{"command":"one"}}`),
+		envAt(t, "session.tool.input.started", 200, `{"id":"b","name":"read"}`),
+		envAt(t, "session.tool.called", 210, `{"id":"b","input":{"path":"f"}}`),
+		envAt(t, "session.execution.succeeded", 300, `{"sessionID":"ses_1"}`),
+	)
+	if !ended {
+		t.Fatal("the turn did not end")
+	}
+	if len(drafts) != 5 {
+		t.Fatalf("%d drafts: %v", len(drafts), drafts)
+	}
+	if drafts[4].Kind != event.KindTurnEnded {
+		t.Fatalf("last draft %s", drafts[4].Kind)
+	}
+	var ids []string
+	for _, d := range drafts[2:4] {
+		var tf event.ToolFinished
+		_ = json.Unmarshal(d.Data, &tf)
+		if d.Kind != event.KindToolFinished || tf.Status != event.ToolStatusInterrupted {
+			t.Errorf("close %s: %+v", d.Kind, tf)
+		}
+		ids = append(ids, tf.ToolID)
+	}
+	if !slices.Equal(ids, []string{"a", "b"}) {
+		t.Errorf("closed %v, want the start order", ids)
+	}
+}
+
+// A command that ran and exited non-zero is a success frame whose exit code makes the row an error.
+func TestTurn_toolExitCode(t *testing.T) {
+	drafts, _ := through(t, &turn{},
+		envAt(t, "session.tool.called", 1, `{"id":"c","input":{"command":"false"}}`),
+		envAt(t, "session.tool.success", 9,
+			`{"id":"c","content":[{"type":"text","text":"boom"}],"metadata":{"exit":3}}`),
+	)
+	if len(drafts) != 2 {
+		t.Fatalf("%d drafts: %v", len(drafts), drafts)
+	}
+	var tf event.ToolFinished
+	_ = json.Unmarshal(drafts[1].Data, &tf)
+	if tf.Status != event.ToolStatusError || tf.Result == nil || tf.Result.ExitCode != 3 || tf.Output != "boom" {
+		t.Errorf("finish %+v result %+v", tf, tf.Result)
+	}
+}
+
+// Tool output and input over the cap are shortened the same way: head, the mark and tail, with the flag set.
+func TestTurn_toolCaps(t *testing.T) {
+	long := strings.Repeat("x", adapterkit.Cap+100)
+	drafts, _ := through(t, &turn{},
+		envAt(t, "session.tool.called", 1, `{"id":"c","input":{"command":"`+long+`"}}`),
+		envAt(t, "session.tool.success", 9, `{"id":"c","content":[{"type":"text","text":"`+long+`"}]}`),
+	)
+	var ts event.ToolStarted
+	_ = json.Unmarshal(drafts[0].Data, &ts)
+	if !ts.InputTruncated {
+		t.Error("the input was not marked truncated")
+	}
+	var in string
+	if err := json.Unmarshal(ts.Input, &in); err != nil {
+		t.Fatalf("input is not the JSON string of its first part: %s", ts.Input)
+	}
+	if len(in) != adapterkit.Cap {
+		t.Errorf("input keeps %d bytes, want %d", len(in), adapterkit.Cap)
+	}
+	var tf event.ToolFinished
+	_ = json.Unmarshal(drafts[1].Data, &tf)
+	if !tf.OutputTruncated || !strings.Contains(tf.Output, adapterkit.CutMark) || len(tf.Output) > adapterkit.Cap {
+		t.Errorf("output %d bytes, truncated %v", len(tf.Output), tf.OutputTruncated)
+	}
+}
+
+// Text over the line's bound is shortened instead of dropped, so the answer is still there to read.
+func TestTurn_textShortened(t *testing.T) {
 	long := strings.Repeat("x", event.MaxText+1)
 	drafts, ended := through(t, &turn{}, envOf(t, "session.text.ended",
 		`{"assistantMessageID":"msg_1","ordinal":0,"text":"`+long+`"}`))
-	if ended || len(drafts) != 1 || drafts[0].Kind != event.KindNotice {
+	if ended || len(drafts) != 1 || drafts[0].Kind != event.KindAssistantText {
 		t.Fatalf("drafts %v", drafts)
 	}
-	var n event.Notice
-	_ = json.Unmarshal(drafts[0].Data, &n)
-	if n.Code != "draft_too_large" || n.Level != event.NoticeLevelWarning ||
-		n.Params["kind"] != string(event.KindAssistantText) {
-		t.Errorf("notice %+v", n)
+	var at event.AssistantText
+	_ = json.Unmarshal(drafts[0].Data, &at)
+	if len(at.Text) != event.MaxText || !strings.Contains(at.Text, adapterkit.CutMark) {
+		t.Errorf("text keeps %d bytes", len(at.Text))
+	}
+}
+
+// A reasoning block gets the message id and its own ordinal, marked with an "r" so it cannot collide with a text
+// block that numbers from zero too.
+func TestTurn_thinkingBlock(t *testing.T) {
+	drafts, _ := through(t, &turn{}, envOf(t, "session.reasoning.ended",
+		`{"assistantMessageID":"msg_1","ordinal":0,"text":"thinking"}`))
+	if len(drafts) != 1 || drafts[0].Kind != event.KindAssistantThinking {
+		t.Fatalf("drafts %v", drafts)
+	}
+	var th event.AssistantThinking
+	_ = json.Unmarshal(drafts[0].Data, &th)
+	if th.BlockID != "msg_1:r0" || th.Text != "thinking" {
+		t.Errorf("thinking %+v", th)
+	}
+}
+
+// A session frame this build does not map is passed through whole, and shortened once over the cap.
+func TestTurn_unknownFramePassesThrough(t *testing.T) {
+	f := envAt(t, "session.foo.bar", 5, `{"sessionID":"ses_1","files":3}`)
+	drafts, ended := through(t, &turn{}, f)
+	if ended || len(drafts) != 1 || drafts[0].Kind != event.KindProviderPassthrough {
+		t.Fatalf("drafts %v ended %v", drafts, ended)
+	}
+	var p event.ProviderPassthrough
+	_ = json.Unmarshal(drafts[0].Data, &p)
+	if p.Provider != event.ProviderOpencode || p.Name != "session.foo.bar" || p.RawTruncated ||
+		!sameJSON(t, p.Raw, f.Raw) {
+		t.Errorf("pass-through %+v", p)
+	}
+
+	big := strings.Repeat("x", adapterkit.Cap+10)
+	f = envAt(t, "session.foo.bar", 5, `{"sessionID":"ses_1","blob":"`+big+`"}`)
+	drafts, _ = through(t, &turn{}, f)
+	_ = json.Unmarshal(drafts[0].Data, &p)
+	if !p.RawTruncated {
+		t.Error("the raw payload was not marked truncated")
+	}
+	var s string
+	if err := json.Unmarshal(p.Raw, &s); err != nil {
+		t.Fatalf("raw is not the JSON string of its first part: %s", p.Raw)
+	}
+	if len(s) != adapterkit.Cap {
+		t.Errorf("raw keeps %d bytes, want %d", len(s), adapterkit.Cap)
 	}
 }
 
 // A frame whose data does not decode is skipped, not turned into an empty draft.
 func TestTurn_brokenDataSkipped(t *testing.T) {
 	for _, typ := range []string{"session.text.delta", "session.text.ended", "session.step.started",
-		"session.step.ended", "session.execution.succeeded"} {
+		"session.step.ended", "session.execution.succeeded", "session.reasoning.ended",
+		"session.tool.called", "session.tool.success", "session.tool.failed"} {
 		drafts, ended := through(t, &turn{}, Envelope{Type: typ, Data: json.RawMessage(`{`)})
 		if len(drafts) != 0 || ended {
 			t.Errorf("%s: drafts %v ended %v", typ, drafts, ended)
