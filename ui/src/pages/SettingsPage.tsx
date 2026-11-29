@@ -44,8 +44,9 @@ type Loaded =
     };
 
 // SettingsPage is the owner's profile (the git identity sessions commit with)
-// and the connections: GitHub, and the Claude credentials (the subscription
-// token and the API key, shown only as stored or not, never as their values).
+// and the connections: GitHub and the agent credentials (the Claude
+// subscription token and API key, and the DeepSeek key OpenCode uses, shown
+// only as stored or not, never as their values).
 // connectionsRev counts the app stream's connections.updated frames: each
 // one reads the connections again.
 export function SettingsPage({
@@ -155,13 +156,22 @@ export function SettingsPage({
               <SecretRow
                 kind="claude_token"
                 icon="agent"
-                stored={loaded.keys.find((k) => k.kind === "claude_token")}
+                stored={loaded.keys.find((k) => isSecret(k, "claude_token"))}
                 onChange={setKeys}
               />
               <SecretRow
                 kind="anthropic"
                 icon="key"
-                stored={loaded.keys.find((k) => k.kind === "anthropic")}
+                stored={loaded.keys.find((k) => isSecret(k, "anthropic"))}
+                onChange={setKeys}
+              />
+              <SecretRow
+                kind="opencode_provider"
+                provider="deepseek"
+                icon="key"
+                stored={loaded.keys.find((k) =>
+                  isSecret(k, "opencode_provider", "deepseek"),
+                )}
                 onChange={setKeys}
               />
             </div>
@@ -518,14 +528,23 @@ function AgentForm({ initial }: { initial: Profile }) {
   );
 }
 
-type SecretKind = "claude_token" | "anthropic";
+type SecretKind = "claude_token" | "anthropic" | "opencode_provider";
+
+// isSecret tells a stored key by its kind and, for a kind that has several
+// providers, its provider.
+function isSecret(key: ApiKey, kind: SecretKind, provider?: string): boolean {
+  return key.kind === kind && key.provider === provider;
+}
 
 const rowText: Record<
   SecretKind,
   {
-    name: "claudeToken" | "anthropicKey";
-    hint: "claudeTokenHint" | "anthropicKeyHint";
-    placeholder: "claudeTokenPlaceholder" | "anthropicKeyPlaceholder";
+    name: "claudeToken" | "anthropicKey" | "deepseekKey";
+    hint: "claudeTokenHint" | "anthropicKeyHint" | "deepseekKeyHint";
+    placeholder:
+      | "claudeTokenPlaceholder"
+      | "anthropicKeyPlaceholder"
+      | "deepseekKeyPlaceholder";
   }
 > = {
   claude_token: {
@@ -538,18 +557,27 @@ const rowText: Record<
     hint: "anthropicKeyHint",
     placeholder: "anthropicKeyPlaceholder",
   },
+  opencode_provider: {
+    name: "deepseekKey",
+    hint: "deepseekKeyHint",
+    placeholder: "deepseekKeyPlaceholder",
+  },
 };
 
 // SecretRow is one stored secret: whether it is stored and since when, a
 // field to store or replace it (empty every time it opens: a stored value is
-// never shown or sent back), and its delete, which asks first.
+// never shown or sent back), and its delete, which asks first. A kind that has
+// several providers names the one this row is for: such a row is its kind and
+// its provider together.
 function SecretRow({
   kind,
+  provider,
   icon,
   stored,
   onChange,
 }: {
   kind: SecretKind;
+  provider?: string;
   icon: IconName;
   stored?: ApiKey;
   onChange: (update: (keys: ApiKey[]) => ApiKey[]) => void;
@@ -561,7 +589,7 @@ function SecretRow({
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ field?: string; code: ErrorCode }>();
-  const inputId = `secret-${kind}`;
+  const inputId = `secret-${kind}${provider ? `-${provider}` : ""}`;
 
   const close = () => {
     setEditing(false);
@@ -571,9 +599,12 @@ function SecretRow({
     e.preventDefault();
     setBusy(true);
     setFailure(undefined);
-    createApiKey({ kind, value }).then(
+    createApiKey({ kind, provider, value }).then(
       (key) => {
-        onChange((keys) => [...keys.filter((k) => k.kind !== kind), key]);
+        onChange((keys) => [
+          ...keys.filter((k) => !isSecret(k, kind, provider)),
+          key,
+        ]);
         close();
         setBusy(false);
       },

@@ -52,6 +52,8 @@ export const settings = {
     "Run claude setup-token on any machine and paste the token here. Used by sessions in subscription token mode.",
   anthropicKey: "Anthropic API key",
   anthropicKeyHint: "Used only by sessions in API key mode.",
+  deepseekKey: "DeepSeek API key",
+  deepseekKeyHint: "Used by OpenCode sessions.",
   stored: "Stored",
   notStored: "Not stored",
   storedSince: "Stored {{date}}",
@@ -64,6 +66,7 @@ export const settings = {
   storing: "Storing…",
   claudeTokenPlaceholder: "Paste the token",
   anthropicKeyPlaceholder: "Paste the key",
+  deepseekKeyPlaceholder: "Paste the key",
   invalidSecret:
     "Paste the whole value on one line; at most {{max}} characters.",
   confirmRemove:

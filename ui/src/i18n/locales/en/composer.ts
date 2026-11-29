@@ -73,8 +73,9 @@ export const composer = {
   // Under the composer: where the session's agent runs.
   runsIn: "Runs in the {{project}} sandbox",
   agentUnavailable: "Not signed in",
+  agentNoKey: "No key stored",
   noAgent:
-    "No agent can run yet: store a Claude token or an Anthropic API key in Settings.",
+    "No agent can run yet: store a Claude token, an Anthropic API key or a DeepSeek API key in Settings.",
   openSettings: "Open Settings",
   noIdentity:
     "No git identity: the agent's commits will fail until git name and email are both set.",

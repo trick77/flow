@@ -290,7 +290,11 @@ export function NewSession({
     p.models.map((m) => ({
       value: choiceKey(p.provider, m.id),
       label: m.label,
-      description: p.available ? (m.via ?? undefined) : t("agentUnavailable"),
+      // What such a model lacks follows its agent: Claude a sign-in, OpenCode
+      // a stored provider key.
+      description: p.available
+        ? (m.via ?? undefined)
+        : t(p.provider === "claude" ? "agentUnavailable" : "agentNoKey"),
       disabled: !p.available,
       group: agentName(p.provider),
     })),
