@@ -234,6 +234,19 @@
         "cacheWriteTokens": { "type": "integer", "format": "int64" }
       }
     },
+    "ModelUsage": {
+      "type": "object",
+      "description": "What one model did in a turn: its tokens and, when the provider reports one, its cost.",
+      "required": ["model", "inputTokens", "outputTokens"],
+      "properties": {
+        "model": { "type": "string", "description": "The model as turn.ended.model names models: Claude's model id, OpenCode's <providerID>/<modelID>." },
+        "inputTokens": { "type": "integer", "format": "int64" },
+        "outputTokens": { "type": "integer", "format": "int64" },
+        "cacheReadTokens": { "type": "integer", "format": "int64" },
+        "cacheWriteTokens": { "type": "integer", "format": "int64" },
+        "costUsd": { "type": "number", "description": "This model's share of the turn's cost as the provider reports it; absent when it reports none (not the same as 0)." }
+      }
+    },
     "TurnEnded": {
       "type": "object",
       "required": ["outcome", "durationMs"],
@@ -241,6 +254,7 @@
         "outcome": { "$ref": "#/$defs/TurnOutcome" },
         "durationMs": { "type": "integer", "format": "int64" },
         "usage": { "$ref": "#/$defs/Usage" },
+        "models": { "type": "array", "items": { "$ref": "#/$defs/ModelUsage" }, "description": "The turn's work per model, one entry per model, when the adapter can tell: a turn whose subagents ran on another model has several. Absent when the adapter has no breakdown. The entries need not add up to usage: a provider may count calls in one that it leaves out of the other." },
         "costUsd": { "type": "number", "description": "The turn's cost as the provider reports it; absent when it reports none (not the same as 0)." },
         "errorCode": { "type": "string", "description": "A code, never a sentence: max_turns, budget, provider_error, ..." },
         "provider": { "$ref": "#/$defs/Provider" },

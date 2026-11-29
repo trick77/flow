@@ -174,10 +174,31 @@ export interface Usage {
   cacheWriteTokens?: number;
 }
 
+/** What one model did in a turn: its tokens and, when the provider reports one, its cost. */
+export interface ModelUsage {
+  /** The model as turn.ended.model names models: Claude's model id, OpenCode's <providerID>/<modelID>. */
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  /**
+   * This model's share of the turn's cost as the provider reports it; absent when it reports none (not
+   * the same as 0).
+   */
+  costUsd?: number;
+}
+
 export interface TurnEnded {
   outcome: TurnOutcome;
   durationMs: number;
   usage?: Usage;
+  /**
+   * The turn's work per model, one entry per model, when the adapter can tell: a turn whose subagents
+   * ran on another model has several. Absent when the adapter has no breakdown. The entries need not add
+   * up to usage: a provider may count calls in one that it leaves out of the other.
+   */
+  models?: ModelUsage[];
   /** The turn's cost as the provider reports it; absent when it reports none (not the same as 0). */
   costUsd?: number;
   /** A code, never a sentence: max_turns, budget, provider_error, ... */
