@@ -61,9 +61,11 @@ sandbox (Incus system container, one per project)
   `opencode serve` at `127.0.0.1:4096` with the password flowd puts into the host unit's EnvironmentFile
   (`OPENCODE_PASSWORD`). Before flowd starts such a host it makes sure the unit is up, waiting up to 15 s for a
   start under way, and answers `provider_unavailable` when no provider key is stored, the code Flow passes to the
-  browser as it is. The host forwards `host.shutdown` to the adapter in its own mode. `BACKEND_SESSION_REPLAY`
-  (default off) has Flow send `replay` in every spec, for demos and machines without a Claude credential; read at
-  each host start, so a session that ran replayed turns runs its agent once the setting is off.
+  browser as it is. One start is the exception: resume reason `sandbox_start` only closes a turn a sandbox stop cut
+  off, so it waits for `opencode serve` not at all, since no agent runs in it. The host forwards `host.shutdown` to
+  the adapter in its own mode. `BACKEND_SESSION_REPLAY` (default off) has Flow send `replay` in every spec, for demos
+  and machines without a Claude credential; read at each host start, so a session that ran replayed turns runs its
+  agent once the setting is off.
   `deploy/dev-flow.sh` turns it on unless the running Flow has a Claude or an OpenCode credential.
 - **Claude sidecar** (`internal/host/claude`). Started on the first message as `node <release>/sidecar/dist/main.js
   [--record <log dir>/sdk.jsonl]` (`layout.NodeBin`, the bundle beside the host's resolved flowd binary, recording
@@ -410,9 +412,10 @@ sandbox (Incus system container, one per project)
   `flow-opencode.service`): flowd starts it while `providers.env` holds one and stops it without. Both files are
   written at every environment push; `opencode.env` beside the keys holds the unit's HTTP password (flowd's own, made
   once per boot) and the git identity the commands OpenCode runs commit as. An OpenCode session's host gets that
-  password as `OPENCODE_PASSWORD` in its session environment file, read from `opencode.env`. A restart or a stop
-  waits for the running OpenCode turns, for at most 10 minutes; an owed one is a marker file beside the two, so a
-  restarted flowd carries it out instead of losing it.
+  password as `OPENCODE_PASSWORD` in its session environment file, read from `opencode.env` — or, when the unit never
+  ran in this boot, made there by flowd at that host start, since the password depends on no provider key. A restart
+  or a stop waits for the running OpenCode turns, for at most 10 minutes; an owed one is a marker file beside the
+  two, so a restarted flowd carries it out instead of losing it.
 - **GitHub App, Flow side** (`internal/github`, sources:
   [user tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app),
   [refresh](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens)).

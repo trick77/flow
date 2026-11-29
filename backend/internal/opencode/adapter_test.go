@@ -135,19 +135,26 @@ type fakeServe struct {
 	streams               map[*fakeStream]struct{}
 	frames                []fixtureFrame
 	// messageList is what GET /api/session/{sid}/message answers: one page, newest first, as the server serves it.
-	// messageStatus and messageStatusFor refuse that call, messageCalls counts the calls.
+	// messageListFor, when set, answers the n-th call with its own entries; messageStatus and messageStatusFor refuse
+	// that call, messageCalls counts the calls.
 	messageList      []map[string]any
+	messageListFor   func(n int) []map[string]any
 	messageStatus    int
 	messageStatusFor func(n int) int
 	messageCalls     int
-	// active is what GET /api/session/active answers for this session; activeStatus refuses that call.
-	active       bool
-	activeStatus int
-	activeCalls  int
+	// active is what GET /api/session/active answers for this session; activeStatus and activeStatusFor refuse that
+	// call, activeCalls counts the calls.
+	active          bool
+	activeStatus    int
+	activeStatusFor func(n int) int
+	activeCalls     int
 	// pendingPermissions and pendingForms are the two pending request lists, each element in the shape of the frame's
-	// data; pendingStatus refuses both.
+	// data; pendingBySession overrides them for one session, and pendingAsked are the sessions whose lists were read.
+	// pendingStatus refuses both.
 	pendingPermissions []map[string]any
 	pendingForms       []map[string]any
+	pendingBySession   map[string][]map[string]any
+	pendingAsked       []string
 	pendingStatus      int
 
 	// Knobs, all set before the rig starts (the server has no request yet). The *For knobs are per call, from zero.
@@ -294,9 +301,9 @@ func (f *fakeServe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == "/api/session/active":
 		f.activeList(w)
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/permission"):
-		f.pendingList(w, "permission")
+		f.pendingList(w, r, "permission")
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/form"):
-		f.pendingList(w, "form")
+		f.pendingList(w, r, "form")
 	case r.URL.Path == "/api/session":
 		f.create(w, r)
 	case strings.HasSuffix(r.URL.Path, "/prompt"):
@@ -604,6 +611,9 @@ func (f *fakeServe) message(w http.ResponseWriter, _ *http.Request) {
 		status = f.messageStatusFor(n)
 	}
 	list := f.messageList
+	if f.messageListFor != nil {
+		list = f.messageListFor(n)
+	}
 	f.mu.Unlock()
 	if status != 0 {
 		w.WriteHeader(status)
@@ -625,8 +635,12 @@ func (f *fakeServe) messageCallCount() int {
 // activeList answers the sessions that execute now: this one while the test says it runs.
 func (f *fakeServe) activeList(w http.ResponseWriter) {
 	f.mu.Lock()
+	n := f.activeCalls
 	f.activeCalls++
 	status, active := f.activeStatus, f.active
+	if f.activeStatusFor != nil {
+		status = f.activeStatusFor(n)
+	}
 	f.mu.Unlock()
 	if status != 0 {
 		w.WriteHeader(status)
@@ -640,14 +654,19 @@ func (f *fakeServe) activeList(w http.ResponseWriter) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
 }
 
-// pendingList answers one of the two pending request lists: the elements the test set, each in the shape of the
-// frame's own data.
-func (f *fakeServe) pendingList(w http.ResponseWriter, kind string) {
+// pendingList answers one of the two pending request lists: the elements the test set for that session, each in the
+// shape of the frame's own data, and fall back to the lists every session shares.
+func (f *fakeServe) pendingList(w http.ResponseWriter, r *http.Request, kind string) {
+	id := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/session/"), "/")[0]
 	f.mu.Lock()
 	status, list := f.pendingStatus, f.pendingPermissions
 	if kind == "form" {
 		list = f.pendingForms
 	}
+	if bySession, ok := f.pendingBySession[id]; ok {
+		list = bySession
+	}
+	f.pendingAsked = append(f.pendingAsked, id)
 	f.mu.Unlock()
 	if status != 0 {
 		w.WriteHeader(status)
@@ -664,6 +683,13 @@ func (f *fakeServe) activeCallCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.activeCalls
+}
+
+// pendingAskedSessions are the sessions whose pending request lists were read, in order.
+func (f *fakeServe) pendingAskedSessions() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.pendingAsked)
 }
 
 // cancel answers the inbox DELETE: the queued prompt is dropped, or already gone.
@@ -1804,6 +1830,58 @@ func TestStreamBreakCatchesUp(t *testing.T) {
 	}
 }
 
+// An end frame that arrives while the catch-up still owes the rows the break hid does not end the turn from the frame
+// alone: the record is read and the turn ends from it, with the rows and sums the stream never showed.
+func TestStreamBreakEndFrameWhileCatchingUp(t *testing.T) {
+	f := newFake(t)
+	frames := readFrames(t, toolTurn)
+	f.messageList = turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1")
+	// The read the reconnect starts with fails, so the turn is still catching up when the end frame arrives; the read
+	// that follows succeeds.
+	f.messageStatusFor = func(n int) int {
+		if n == 0 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+	}
+	s := &script{t: t, f: f, frames: frames, inbox: "msg_m1", session: toolTurnSID}
+	r := newRig(t, opts{serve: f, reconnect: 500 * time.Millisecond})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	s.upTo("session.tool.success")
+	f.closeStreams()
+	waitFor(t, "the failed read of the catch-up", func() bool { return f.messageCallCount() >= 1 })
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	wantUsage := event.Usage{InputTokens: 5214, OutputTokens: 100, CacheReadTokens: 36992}
+	if te.Outcome != event.TurnOutcomeCompleted || te.Usage == nil || *te.Usage != wantUsage {
+		t.Errorf("turn.ended %+v, want the record's sums %+v", te, wantUsage)
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+	// The read call is the record's: the stream broke before it was even made.
+	found := false
+	for _, e := range evs {
+		if e.Kind != event.KindToolFinished {
+			continue
+		}
+		var tf event.ToolFinished
+		_ = json.Unmarshal(e.Data, &tf)
+		if tf.ToolID == toolRead {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no %s row in %v, want the record's call the stream never showed", toolRead, kinds(evs))
+	}
+}
+
 // A record without an idle entry is a turn that has not ended: the catch-up brings its rows and the turn stays open,
 // and the frames of its end on the new stream complete it once.
 func TestStreamBreakCatchesUpBeforeTheEnd(t *testing.T) {
@@ -1863,6 +1941,10 @@ func TestStreamBreakGivesUp(t *testing.T) {
 	// The read is tried again while the bound runs.
 	if n := f.messageCallCount(); n < 2 {
 		t.Errorf("%d message list calls, want the retries", n)
+	}
+	// The prompt never ran: the queued one is cancelled, so it cannot run later with nobody recording it.
+	if got := f.cancelledIDs(); !slices.Equal(got, []string{"msg_m1"}) {
+		t.Errorf("cancelled %v, want the queued prompt", got)
 	}
 }
 
@@ -1984,6 +2066,202 @@ func TestStreamBreakRecordWithoutEndServerRestarted(t *testing.T) {
 	}
 	if n := count(evs, event.KindTurnEnded); n != 1 {
 		t.Errorf("%d turn.ended, want one", n)
+	}
+}
+
+// The execution may end between the record read and the check that says nothing runs: the list is read once more, and
+// an end that arrived meanwhile ends the turn from the record — never as one the catch-up could not recover.
+func TestStreamBreakRecordEndsBetweenChecks(t *testing.T) {
+	f := newFake(t)
+	ended := turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1")
+	running := withoutIdle(ended)
+	f.messageListFor = func(n int) []map[string]any {
+		if n == 0 {
+			return running
+		}
+		return ended
+	}
+	f.active = false
+	f.onPrompt = func(int, string) {}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	f.closeStreams()
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	wantUsage := event.Usage{InputTokens: 5214, OutputTokens: 100, CacheReadTokens: 36992}
+	if te.Outcome != event.TurnOutcomeCompleted || te.Usage == nil || *te.Usage != wantUsage {
+		t.Errorf("turn.ended %+v, want the record's end and sums %+v", te, wantUsage)
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n != nil {
+		t.Errorf("a %s notice, want none: the record holds the end", adapterkit.NoticeNotRun)
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+	if n := f.activeCallCount(); n < 1 {
+		t.Error("the active list was not asked")
+	}
+}
+
+// An active list that fails once is no answer: the turn stays open in its catch-up, the check is repeated, and the
+// frames of its end still complete it.
+func TestStreamBreakActiveListRetried(t *testing.T) {
+	f := newFake(t)
+	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1"))
+	f.activeStatusFor = func(n int) int {
+		if n == 0 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	f.closeStreams()
+
+	// The first check failed: the record is read again and the check repeated, and the turn stays open until then.
+	waitFor(t, "the repeated check", func() bool { return f.activeCallCount() >= 2 })
+	if n := count(r.events(), event.KindTurnEnded); n != 0 {
+		t.Fatalf("%d turn.ended, want the turn open while its execution may run", n)
+	}
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v", te)
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n != nil {
+		t.Errorf("a %s notice on a turn that runs", adapterkit.NoticeNotRun)
+	}
+}
+
+// An active list that keeps failing leaves the turn to the catch-up's bound: it ends as one that could not be caught
+// up, and the owner hears the message may not have run.
+func TestStreamBreakActiveListUnanswered(t *testing.T) {
+	old := opencode.ResyncTimeout
+	opencode.ResyncTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { opencode.ResyncTimeout = old })
+	f := newFake(t)
+	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1"))
+	f.activeStatusFor = func(int) int { return http.StatusInternalServerError }
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the turn live", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+	f.closeStreams()
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	if te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeExited {
+		t.Errorf("turn.ended %+v", te)
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n == nil || n.Params["messageId"] != "m1" {
+		t.Errorf("notices %+v, want the not-run one for m1", notices(t, evs))
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+	// The turn ran: nothing of it waits in the server's queue.
+	if got := f.cancelledIDs(); len(got) != 0 {
+		t.Errorf("cancelled %v, want none", got)
+	}
+}
+
+// A live turn whose prompt the list does not hold is either a walk that hit its page bound or a server that came back
+// without it: the active list tells the two apart, and only a session that runs goes on waiting for its frames.
+func TestStreamBreakLiveTurnPromptGone(t *testing.T) {
+	start := func(t *testing.T, active bool) (*fakeServe, *rig) {
+		t.Helper()
+		f := newFake(t)
+		f.active = active
+		f.onPrompt = func(_ int, prompt string) {
+			f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+			f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+				"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+		}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "probe")
+		waitFor(t, "the turn live", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+		f.closeStreams()
+		return f, r
+	}
+
+	t.Run("nothing runs", func(t *testing.T) {
+		_, r := start(t, false)
+		evs := r.waitKind(event.KindTurnEnded, 1)
+		te := lastTurnEnded(t, evs)
+		if te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeExited {
+			t.Errorf("turn.ended %+v", te)
+		}
+		if n := findNotice(t, evs, adapterkit.NoticeNotRun); n == nil || n.Params["messageId"] != "m1" {
+			t.Errorf("notices %+v, want the not-run one for m1", notices(t, evs))
+		}
+		if n := count(evs, event.KindTurnEnded); n != 1 {
+			t.Errorf("%d turn.ended, want one", n)
+		}
+	})
+
+	t.Run("runs", func(t *testing.T) {
+		f, r := start(t, true)
+		waitFor(t, "the active check", func() bool { return f.activeCallCount() >= 1 })
+		if n := count(r.events(), event.KindTurnEnded); n != 0 {
+			t.Fatalf("%d turn.ended while the session runs", n)
+		}
+		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+		evs := r.waitKind(event.KindTurnEnded, 1)
+		if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+			t.Errorf("turn.ended %+v", te)
+		}
+		if n := count(evs, event.KindTurnEnded); n != 1 {
+			t.Errorf("%d turn.ended, want one", n)
+		}
+	})
+}
+
+// A pending request of a subagent session is the owner's too after a break: a child's prompt nobody answers holds the
+// parent's task tool open, so the catch-up asks the children's pending lists as well.
+func TestStreamBreakShowsPendingSubagentPermission(t *testing.T) {
+	const child = "ses_child"
+	f := newFake(t)
+	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1"))
+	f.pendingBySession = map[string][]map[string]any{child: {
+		{"id": "per_child", "sessionID": child, "action": "shell", "resources": []string{"ls -la"},
+			"save": []string{}, "source": map[string]any{"type": "tool", "messageID": "msg_c", "id": "call_child"}},
+	}}
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
+		// A frame of this session after the create: processed in order, it says the child is known.
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the child known", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+	f.closeStreams()
+
+	evs := r.waitKind(event.KindPermissionRequested, 1)
+	var asked event.PermissionRequested
+	turnEvent(t, evs, event.KindPermissionRequested, &asked)
+	if asked.RequestID != "per_child" || asked.Command != "ls -la" {
+		t.Errorf("request %+v, want the child's prompt shown", asked)
+	}
+	if listed := f.pendingAskedSessions(); !slices.Contains(listed, child) {
+		t.Errorf("pending lists asked for %v, want the child's too", listed)
+	}
+	if n := count(evs, event.KindPermissionRequested); n != 1 {
+		t.Errorf("%d permission.requested, want the child's once", n)
 	}
 }
 

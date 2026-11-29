@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/trick77/flow/internal/adapterkit"
@@ -155,21 +157,23 @@ type run struct {
 	graceC       <-chan time.Time
 	graceTimer   *time.Timer
 	// catchingUp: the stream broke with this turn open, and the message list is where its missing frames come from
-	// until they are read. resyncC ends the turn when that takes too long, resyncRetryC reads the list again.
-	catchingUp   bool
-	resyncC      <-chan time.Time
-	resyncTimer  *time.Timer
-	resyncRetryC <-chan time.Time
+	// until they are read. resyncC ends the turn when that takes too long, resyncRetryC reads the list again;
+	// pendingRetryC asks the pending request lists once more after a read of them failed.
+	catchingUp    bool
+	resyncC       <-chan time.Time
+	resyncTimer   *time.Timer
+	resyncRetryC  <-chan time.Time
+	pendingRetryC <-chan time.Time
 }
 
 // Run relays commands and the event stream, and returns only once ctx ends.
 func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
-	model, effort, mode, cap := a.cfg.Model, a.cfg.Effort, a.cfg.Mode, a.cfg.ModeCap
+	model, effort, mode, modeCap := a.cfg.Model, a.cfg.Effort, a.cfg.Mode, a.cfg.ModeCap
 	if a.cfg.State != nil {
 		// Once, here at the start and never before: the host has replayed its log by now, so these are the settings
 		// the session had, which is what a restarted host continues with.
 		st := a.cfg.State()
-		model, effort, mode, cap = st.Model, st.Effort, st.Mode, st.ModeCap
+		model, effort, mode, modeCap = st.Model, st.Effort, st.Mode, st.ModeCap
 	}
 	if mode == "" {
 		mode = event.PermissionModeAsk
@@ -180,7 +184,7 @@ func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 		effort = event.EffortDefault
 	}
 	r := &run{a: a, ctx: ctx, out: out, sid: sessionID(a.cfg.Session), delay: a.cfg.Reconnect,
-		mode: mode, cap: cap, model: model, effort: effort}
+		mode: mode, cap: modeCap, model: model, effort: effort}
 	// The requests read the mode and cap at each prompt, since a settings.set changes them while the run lives, and
 	// the tool lookup from the open turn: without one no call is known.
 	r.requests = &requests{r: a.cfg.Client, sid: r.sid, cwd: a.cfg.Dir,
@@ -257,6 +261,9 @@ func (r *run) loop() {
 			if r.turn != nil && r.catchingUp && r.connected {
 				r.catchUp()
 			}
+		case <-r.pendingRetryC:
+			r.pendingRetryC = nil
+			r.pendingRequests(false)
 		}
 	}
 }
@@ -348,9 +355,9 @@ func (r *run) broke(err error) {
 }
 
 // catchUp reads the open turn's record from the message list and emits what the stream lost before the break. The
-// prompt being in the list is what says the turn ran, whether or not its delivery frame was seen; a list that does
-// not hold it yet means the server still has it queued. A failed read is tried again after the reconnect wait, while
-// the catch-up's bound runs.
+// prompt being in the list is what says the turn ran, whether or not its delivery frame was seen; a list that does not
+// hold it means the server still has it queued, unless the turn is live already. A failed read is tried again after
+// the reconnect wait, while the catch-up's bound runs.
 func (r *run) catchUp() {
 	if r.turn == nil {
 		return
@@ -362,18 +369,31 @@ func (r *run) catchUp() {
 		r.resyncRetryC = time.After(r.a.cfg.Reconnect)
 		return
 	}
-	if !found {
-		// The prompt is not in the list yet: its delivery frame is what starts the turn still, as on a stream that
-		// never broke. Reading again is the delivery timeout's job from here, so the catch-up's bound stops with it.
-		r.catchingUp = false
-		r.stopGiveUp()
-		if !t.live {
-			r.armDelivery()
-		}
-		r.pendingRequests()
+	if found {
+		r.fromRecord(msgs)
 		return
 	}
-	r.fromRecord(msgs)
+	// The prompt is not in the list: the walk hit its page bound, or the server came back without it. A turn that
+	// never went live keeps waiting for its delivery frame, as on a stream that never broke. A live one is asked of
+	// the active list, since a prompt the server no longer holds would leave it waiting for frames that never come.
+	if t.live {
+		runs, ok := r.executeRunning(t)
+		if !ok {
+			r.stayCatchingUp()
+			return
+		}
+		if !runs {
+			r.endUncaught()
+			return
+		}
+	}
+	// Reading again is the delivery timeout's job from here, so the catch-up's bound stops with it.
+	r.catchingUp = false
+	r.stopGiveUp()
+	if !t.live {
+		r.armDelivery()
+	}
+	r.pendingRequests(true)
 }
 
 // fromRecord takes the open turn's entries from the message list: the prompt is in the list, so the turn ran and is
@@ -385,80 +405,156 @@ func (r *run) fromRecord(msgs []Message) {
 	if t == nil {
 		return
 	}
-	// The record is there: the catch-up has nothing left to wait for, so its bound stops here and the stream, or the
-	// check below, decides how this turn ends.
-	r.catchingUp = false
-	r.stopGiveUp()
 	live := t.live
 	if !live {
 		t.live = true
 		r.stopDelivery()
 	}
-	drafts, ended := t.resync(msgs)
-	for _, d := range drafts {
-		if !r.emit(d) {
-			return
-		}
-	}
-	if ended {
+	if r.applyRecord(msgs) {
+		// The record holds the end: the turn ends here, whatever the stream still holds for it.
 		r.endTurnNow()
 		return
 	}
-	if !r.executeRunning(t) {
-		// No end in the record and nothing executing: the server restarted over this turn, which never gets its end
-		// entry. The turn closes here, with the sums the record gave it.
-		if t.interrupted {
-			r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
-			return
-		}
-		r.emit(adapterkit.NotRun(t.message))
-		r.endTurnWithTools(event.TurnOutcomeError, adapterkit.CodeExited)
+	runs, ok := r.executeRunning(t)
+	if !ok {
+		// The active list answered nothing, so neither does the turn: it stays in its catch-up, which the bound armed
+		// at the break ends, and the record is read again after the reconnect.
+		r.stayCatchingUp()
 		return
 	}
+	if !runs {
+		// Nothing executes: either the server restarted over this turn, which never gets its end entry, or the
+		// execution ended between the record read and this check. Only the second of the two has an end to end the
+		// turn from, so the list is read once more.
+		again, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.prompt)
+		if err != nil {
+			r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
+			r.stayCatchingUp()
+			return
+		}
+		if found && r.applyRecord(again) {
+			r.endTurnNow()
+			return
+		}
+		r.endUncaught()
+		return
+	}
+	// Still executing: the record was read, so its bound stops here and the stream decides how this turn ends.
+	r.catchingUp = false
+	r.stopGiveUp()
 	if !live && t.interrupted {
 		// The first stop may have found nothing yet; now that the prompt runs, ask again, since the server's answer
 		// and the end frame are what the turn waits for.
 		r.interrupt()
 	}
-	r.pendingRequests()
+	r.pendingRequests(true)
+}
+
+// applyRecord hands the record to the turn and emits the rows the log lost in the break; ended reports whether the
+// record holds the execution's end, which the caller ends the turn with. The turn and the frame path share it, so both
+// close a turn on the record's rows.
+func (r *run) applyRecord(msgs []Message) bool {
+	if r.turn == nil {
+		return false
+	}
+	drafts, ended := r.turn.resync(msgs)
+	for _, d := range drafts {
+		if !r.emit(d) {
+			break
+		}
+	}
+	return ended
+}
+
+// endFromFrame ends a turn whose end frame arrived while its catch-up is still owed the rows the break hid: the record
+// is read and the turn ends from it, which holds the end and those rows. False when the record cannot be read or holds
+// no end either: the caller then ends from its frame, since an end with gaps beats a turn left open.
+func (r *run) endFromFrame() bool {
+	t := r.turn
+	if t == nil {
+		return false
+	}
+	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.prompt)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
+	}
+	if err != nil || !found || !r.applyRecord(msgs) {
+		return false
+	}
+	r.endTurnNow()
+	return true
+}
+
+// stayCatchingUp puts the turn back into its catch-up after a check that could not answer: the record is read again
+// after the reconnect, and the bound that ends a catch-up nothing answers stays the one the break armed, so a check
+// that keeps failing cannot put the end off for good.
+func (r *run) stayCatchingUp() {
+	r.catchingUp = true
+	if r.resyncTimer == nil {
+		r.armGiveUp()
+	}
+	r.resyncRetryC = time.After(r.a.cfg.Reconnect)
 }
 
 // executeRunning reports whether the session executes now. A turn whose record has no end is either still running or
-// was killed with the server; the active list says which. A call that fails answers neither, so the turn counts as
-// running and the stream with the next break decides, rather than ending a turn that may be fine.
-func (r *run) executeRunning(t *turn) bool {
+// was killed with the server; the active list says which. ok is false when the call itself failed: it then answers
+// neither, and the turn stays in its catch-up rather than being ended on a call that said nothing.
+func (r *run) executeRunning(t *turn) (runs, ok bool) {
 	runs, err := r.a.cfg.Client.Running(r.ctx, r.sid)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode active list not read", "message", t.message, "err", err)
-		return true
+		return false, false
 	}
-	return runs
+	return runs, true
 }
 
 // pendingRequests shows the requests the server raised while the stream was down: a permission prompt and a form are
 // the agent's own frames, and the record holds neither, so only the server's pending lists can say what still waits
-// for the owner. Each goes through the frame routing a request frame takes, so it is shown, queued or refused the same
-// way; one the requests already hold is not shown a second time.
-func (r *run) pendingRequests() {
+// for the owner. Every subagent session's too: a child's prompt nobody answers holds the parent's task tool open. Each
+// goes through the frame routing a request frame takes, so it is shown, queued or refused the same way; one the
+// requests already hold is not shown a second time. retry says whether a failed read may be asked once more after the
+// reconnect wait, since a server the break left may not answer the first time.
+func (r *run) pendingRequests(retry bool) {
 	t := r.turn
 	if t == nil {
 		return
 	}
-	perms, err := r.a.cfg.Client.PendingPermissions(r.ctx, r.sid)
-	if err != nil {
-		r.a.cfg.Log.Warn("opencode pending permissions not read", "message", t.message, "err", err)
+	failed := false
+	for _, id := range r.ownSessions() {
+		if !r.pendingFor(id, t) {
+			failed = true
+		}
+	}
+	if failed && retry {
+		r.pendingRetryC = time.After(r.a.cfg.Reconnect)
+	}
+}
+
+// pendingFor asks one session's two pending lists and routes what they hold as that session's frames; false when a
+// read failed.
+func (r *run) pendingFor(id string, t *turn) bool {
+	perms, permsErr := r.a.cfg.Client.PendingPermissions(r.ctx, id)
+	if permsErr != nil {
+		r.a.cfg.Log.Warn("opencode pending permissions not read", "session", id, "message", t.message, "err", permsErr)
 	}
 	for _, p := range perms {
-		r.requestFrame(Envelope{Type: "permission.asked", SessionID: r.sid, Data: p})
+		r.requestFrame(Envelope{Type: "permission.asked", SessionID: id, Data: p})
 	}
-	forms, err := r.a.cfg.Client.PendingForms(r.ctx, r.sid)
-	if err != nil {
-		r.a.cfg.Log.Warn("opencode pending forms not read", "message", t.message, "err", err)
+	forms, formsErr := r.a.cfg.Client.PendingForms(r.ctx, id)
+	if formsErr != nil {
+		r.a.cfg.Log.Warn("opencode pending forms not read", "session", id, "message", t.message, "err", formsErr)
 	}
 	for _, f := range forms {
 		// A form frame carries the form inside its data, where the request code looks for the session it belongs to.
 		r.requestFrame(Envelope{Type: "form.created", Data: json.RawMessage(`{"form":` + string(f) + `}`)})
 	}
+	return permsErr == nil && formsErr == nil
+}
+
+// ownSessions are the sessions whose requests are the owner's to answer: this one, and every subagent session the run
+// has seen created under it.
+func (r *run) ownSessions() []string {
+	return append([]string{r.sid}, slices.Sorted(maps.Keys(r.children))...)
 }
 
 // deliveryTimeout is a turn whose prompt was never seen delivered. A prompt id the server already knew is answered
@@ -492,21 +588,37 @@ func (r *run) deliveryTimeout() {
 	r.endTurnWithTools(event.TurnOutcomeError, adapterkit.CodeStart)
 }
 
-// giveUp ends a turn whose catch-up went on too long: no record of it, so nothing can tell what its execution did. The
-// next post stops whatever of it may still run. The bound belongs to the catch-up alone: a turn whose record was read
-// goes on without one, and a timer left over from an earlier catch-up must not end it.
+// giveUp ends a turn whose catch-up went on too long: no record of it, so nothing can tell what its execution did. A
+// prompt it never saw delivered is cancelled first, as the delivery timeout does: one delivered later would run with
+// nobody recording it. The next post stops whatever else of it may still run. The bound belongs to the catch-up
+// alone: a turn whose record was read goes on without one, and a timer left over from an earlier catch-up must not
+// end it.
 func (r *run) giveUp() {
 	if r.turn == nil || !r.catchingUp {
 		return
 	}
+	if !r.turn.live {
+		if err := r.a.cfg.Client.CancelPrompt(r.ctx, r.sid, r.turn.prompt); err != nil {
+			r.a.cfg.Log.Warn("opencode prompt not cancelled", "err", err)
+		}
+	}
+	r.endUncaught()
+}
+
+// endUncaught closes a turn whose execution is gone and whose end frame never came: the rows and sums are what the
+// record gave it, and the owner hears the message may not have run — unless they stopped it, whose decision stands.
+func (r *run) endUncaught() {
+	t := r.turn
+	if t == nil {
+		return
+	}
 	r.catchingUp = false
-	if r.turn.interrupted {
+	r.stopGiveUp()
+	if t.interrupted {
 		r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
 		return
 	}
-	// A posted prompt may run whether or not its delivery was seen, so the owner hears it may not have run either
-	// way.
-	r.emit(adapterkit.NotRun(r.turn.message))
+	r.emit(adapterkit.NotRun(t.message))
 	r.endTurnWithTools(event.TurnOutcomeError, adapterkit.CodeExited)
 }
 
@@ -565,6 +677,12 @@ func (r *run) frame(env Envelope) {
 		}
 		return
 	}
+	// The end frame of a turn whose catch-up still owes the rows the break hid does not end it from the frame alone:
+	// the record holds the end and those rows, and it is read before anything of the frame is used. A record that
+	// cannot be read leaves the frame's end, which is better than a turn left open.
+	if r.catchingUp && endsTurn(env.Type) && r.endFromFrame() {
+		return
+	}
 	drafts, ended := r.turn.translate(env)
 	if len(drafts) == 0 && !ended {
 		// A frame that decoded into nothing useful (a shape this build does not read, or not one at all) is
@@ -579,6 +697,15 @@ func (r *run) frame(env Envelope) {
 	if ended {
 		r.endTurnNow()
 	}
+}
+
+// endsTurn reports whether a frame is one of the execution's ends, the frames that close a turn.
+func endsTurn(typ string) bool {
+	switch typ {
+	case "session.execution.succeeded", "session.execution.interrupted", "session.execution.failed":
+		return true
+	}
+	return false
 }
 
 // requestFrame routes the server's permission and form frames to the request code: they are the owner's to answer,
@@ -706,6 +833,7 @@ func (r *run) endTurn(d event.EventDraft) {
 	r.stopDelivery()
 	r.stopGrace()
 	r.stopGiveUp()
+	r.pendingRetryC = nil
 	r.catchingUp = false
 	r.dirty = true
 	r.turn = nil
@@ -720,6 +848,7 @@ func (r *run) endTurnNow() {
 	r.stopDelivery()
 	r.stopGrace()
 	r.stopGiveUp()
+	r.pendingRetryC = nil
 	r.catchingUp = false
 	r.turn = nil
 	r.requests.clear()
