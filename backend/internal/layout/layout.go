@@ -93,6 +93,10 @@ const (
 	// the owner edits them (flowd restarts opencode serve at idle then). Never ANTHROPIC_API_KEY: that one is set per
 	// session, only for sessions started in API-key mode.
 	ProviderEnv = Credentials + "/providers.env"
+	// OpenCodeEnv is the second EnvironmentFile of the opencode serve unit: OPENCODE_PASSWORD, which OpenCode's HTTP
+	// Basic auth takes with the user opencode. flowd makes it once per boot (tmpfs, so gone at reboot) and keeps it
+	// across its own restarts, so a running opencode serve and a restarted flowd agree on the password.
+	OpenCodeEnv = Credentials + "/opencode.env"
 	// SessionEnvDir (root 0700, so not below Credentials, which is the agent user's) holds one EnvironmentFile per
 	// session host unit (SessionEnvFile), root 0600, rewritten on every host start: the one Claude credential of the
 	// session's mode, the git identity, the MCP token. systemd reads it as root.
