@@ -67,6 +67,12 @@ sandbox (Incus system container, one per project)
   and machines without a Claude credential; read at each host start, so a session that ran replayed turns runs its
   agent once the setting is off.
   `deploy/dev-flow.sh` turns it on unless the running Flow has a Claude or an OpenCode credential.
+- **Turn facts** (`host.TurnFacts`). The host runs git itself, as the agent user, on each of the session's worktrees
+  at both ends of a turn (`internal/turnfacts`), outside its lock and bounded to 5 s at each end: at the start it
+  snapshots the work tree before the agent gets the turn's message (`message.send` waits for it, so nothing the
+  agent does is missed), and at the end it compares that snapshot with the tree now and logs `files.changed` and
+  `commits.added` per worktree, which `turn.ended` waits for: a turn's duration includes them. Off for a replay
+  session (its recording plays `files.changed`), and a turn the host ends itself gets no facts.
 - **Claude sidecar** (`internal/host/claude`). Started on the first message as `node <release>/sidecar/dist/main.js
   [--record <log dir>/sdk.jsonl]` (`layout.NodeBin`, the bundle beside the host's resolved flowd binary, recording
   when `SessionSpec.record`), cwd = the agent's working directory (below), own process group. First stdin line `sidecar.start`

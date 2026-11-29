@@ -24,6 +24,7 @@ import (
 	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/hostproto"
+	"github.com/trick77/flow/internal/turnfacts"
 )
 
 // Spec is what flowd starts a host with, written to layout.SessionSpecFile.
@@ -76,6 +77,9 @@ type Config struct {
 	Spec    Spec
 	LogPath string
 	Adapter Adapter
+	// Facts is the host's own git for a turn's files.changed and commits.added; nil runs no git and writes neither
+	// (facts.go).
+	Facts   TurnFacts
 	Version string
 	// ResumeReason goes into session.resumed when the log already has a session.started; sandbox_start and command
 	// leave the queue as it is (Pump).
@@ -103,11 +107,15 @@ type Host struct {
 	mode, modeCap event.PermissionMode
 	// costUSD sums the turns' reported costs; provider is set once the log shows the provider ran a turn (see
 	// providerKinds). Both go into a restarted agent's start: resume and the cost its totals continue from.
-	costUSD      float64
-	provider     bool
-	worktrees    []event.WorktreeAdded
-	started      bool
-	turn         string
+	costUSD   float64
+	provider  bool
+	worktrees []event.WorktreeAdded
+	started   bool
+	turn      string
+	// snaps are the open turn's start snapshots by repo, and snapTurn the turn they were taken for (facts.go): a
+	// turn's end compares against them, and endTurn drops them.
+	snaps        map[string]turnfacts.Snapshot
+	snapTurn     string
 	turns        int
 	turnStart    time.Time
 	interruptCmd string
@@ -824,7 +832,13 @@ func (h *Host) startTurn(cmd string, m event.MessageSend) error {
 	}
 	m.WhenBusy = ""
 	if c, err := event.NewCommand(id, h.cfg.Spec.Session.ID, event.CmdMessageSend, m); err == nil {
-		h.send(c)
+		// The snapshot is taken before the adapter gets the message (facts.go): the turn's change begins where the
+		// agent's work begins, and an interrupt queued now still reaches the adapter behind the message.
+		if h.cfg.Facts != nil && len(h.worktrees) > 0 {
+			h.sendAfter(c, h.snapshots(turn, slices.Clone(h.worktrees)))
+		} else {
+			h.send(c)
+		}
 	}
 	return nil
 }
@@ -869,6 +883,8 @@ func (h *Host) endTurn(t event.TurnEnded, cmd string) {
 	}
 	h.append(event.KindTurnEnded, cmd, t)
 	h.turn, h.interruptCmd = "", ""
+	// A turn's snapshots are its own: the next turn takes new ones.
+	h.snaps, h.snapTurn = nil, ""
 	h.blocks, h.blockOrder = map[string]string{}, nil
 	status := event.SessionStatusDone
 	if t.Outcome == event.TurnOutcomeError || t.Outcome == event.TurnOutcomeLost || h.gateFailed {
@@ -898,6 +914,12 @@ func (h *Host) expire(cmd string) {
 func (h *Host) Draft(d event.EventDraft) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.draft(d)
+}
+
+// draft takes one draft from the adapter; callers hold mu. withFacts hands a turn.ended over this way too, after
+// its facts are in the log.
+func (h *Host) draft(d event.EventDraft) {
 	switch d.Kind {
 	case event.KindAssistantTextDelta:
 		var p event.AssistantTextDelta
@@ -1094,12 +1116,12 @@ func (h *Host) Pump(ctx context.Context) error {
 	for {
 		select {
 		case d := <-out:
-			h.Draft(d)
+			h.withFacts(ctx, d)
 		case err := <-errc:
 			for {
 				select {
 				case d := <-out:
-					h.Draft(d)
+					h.withFacts(ctx, d)
 					continue
 				default:
 				}
