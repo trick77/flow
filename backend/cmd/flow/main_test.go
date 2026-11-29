@@ -24,6 +24,7 @@ import (
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/sandbox"
 	"github.com/trick77/flow/internal/sandboxes"
+	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/store"
 )
 
@@ -50,13 +51,17 @@ func TestSessionServiceFeedsTheLedger(t *testing.T) {
 	}
 }
 
-// The start-up line says whether the helper model is on, which model on which provider, and the key's variable;
-// never the key.
-func TestLogHelper(t *testing.T) {
+// The helper's "on" line comes once it is attached to the sessions, naming the model, its provider and the key's
+// variable; never the key. One that fails to build logs no "on" line, and no model attaches and logs nothing.
+func TestAttachHelper(t *testing.T) {
 	const secret = "logged-key-sentinel"
 	var buf bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&buf, nil))
-	logHelper(log, config.Helper{Model: "glm-5.3-flash", Provider: "zai", APIKey: secret})
+	svc := &sessions.Service{}
+	on := config.Helper{Model: "glm-5.3-flash", Provider: "zai", APIKey: secret}
+	if err := attachHelper(svc, on, nil, log); err != nil || svc.Titles == nil {
+		t.Fatalf("on: %v, titles %v", err, svc.Titles)
+	}
 	out := buf.String()
 	for _, want := range []string{`msg="helper model on"`, "model=glm-5.3-flash", "provider=zai",
 		"key_env=BACKEND_ZAI_API_KEY"} {
@@ -67,14 +72,25 @@ func TestLogHelper(t *testing.T) {
 	if strings.Contains(out, secret) {
 		t.Errorf("on: the key is logged: %q", out)
 	}
+	for name, h := range map[string]config.Helper{
+		"no model":    {},
+		"missing key": {Model: "glm-5.3-flash", Provider: "zai"},
+	} {
+		buf.Reset()
+		svc := &sessions.Service{}
+		err := attachHelper(svc, h, nil, log)
+		if svc.Titles != nil || (err == nil) != (h.Model == "") || buf.Len() != 0 {
+			t.Errorf("%s: %v, titles %v, logged %q", name, err, svc.Titles, buf.String())
+		}
+	}
 	// A provider that takes no key has no variable that is read.
 	buf.Reset()
-	logHelper(log, config.Helper{Model: "local-model", Provider: "local", NoAPIKey: true})
+	logHelperOn(log, config.Helper{Model: "local-model", Provider: "local", NoAPIKey: true})
 	if out := buf.String(); !strings.Contains(out, "provider=local") || strings.Contains(out, "key_env") {
 		t.Errorf("no key: %q", out)
 	}
 	buf.Reset()
-	logHelper(log, config.Helper{})
+	logHelperOff(log)
 	if out := buf.String(); !strings.Contains(out, "helper model off") || !strings.Contains(out, "BACKEND_HELPER_MODEL") {
 		t.Errorf("off: %q", out)
 	}
