@@ -114,6 +114,8 @@ type run struct {
 	// requests turns the server's permission prompts and question forms into Flow requests, one at a time; the
 	// host shows one and the owner answers it.
 	requests *requests
+	// children are the subagent sessions this one created, by their ids; nil until one is seen (childCreated).
+	children map[string]bool
 	// dirty: the previous turn ended here while its execution may still run (a stream break, an unconfirmed
 	// interrupt): the next post stops it first, so its tail cannot arrive as the new turn's frames.
 	dirty bool
@@ -143,7 +145,8 @@ func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 			}
 			return r.turn.lookup(id)
 		},
-		log: a.cfg.Log}
+		serves: r.child,
+		log:    a.cfg.Log}
 	r.loop()
 	return nil
 }
@@ -304,6 +307,9 @@ func (r *run) frame(env Envelope) {
 		r.delay = r.a.cfg.Reconnect
 		return
 	}
+	if env.Type == "session.created" && r.childCreated(env) {
+		return
+	}
 	if r.requestFrame(env) {
 		return
 	}
@@ -358,21 +364,22 @@ func (r *run) frame(env Envelope) {
 // requestFrame routes the server's permission and form frames to the request code: they are the owner's to answer,
 // not the model's to show, so the turn never translates them. live is a turn that is open and delivered, since only
 // then can the host show a request; without one the request code refuses it at once instead of leaving the agent
-// waiting. True when the frame was one of these, this session's or not.
+// waiting. A subagent session's prompts are this session's too: a child's prompt nobody answers holds the parent's
+// task tool open. True when the frame was one of these, this session's or not.
 func (r *run) requestFrame(e Envelope) bool {
 	switch e.Type {
 	case "permission.asked", "permission.replied":
-		if e.SessionID != r.sid {
+		if !r.own(e.SessionID) {
 			return false
 		}
 	case "form.created":
 		// A form keeps its session inside itself, where the stream's envelope does not look.
-		if id := formSession(e); id != "" && id != r.sid {
+		if id := formSession(e); id != "" && !r.own(id) {
 			return false
 		}
 	case "form.replied":
 		// These frames may carry no session at all: the request code knows the forms it holds.
-		if e.SessionID != "" && e.SessionID != r.sid {
+		if e.SessionID != "" && !r.own(e.SessionID) {
 			return false
 		}
 		var d struct {
@@ -391,6 +398,34 @@ func (r *run) requestFrame(e Envelope) bool {
 			return true
 		}
 	}
+	return true
+}
+
+// own reports whether the session id is this session's or one of its subagents', by their ids.
+func (r *run) own(id string) bool { return id == r.sid || r.child(id) }
+
+// child reports whether the id names a subagent session this one created.
+func (r *run) child(id string) bool { return id != "" && r.children[id] }
+
+// childCreated records a session created under this one, or under a session it already created, as its parentID —
+// provisional: from the API description, not from a server seen spawning one. It matters because a subagent's prompt
+// is the owner's to answer too: a child's question nobody answers blocks the parent's task tool, and with it the
+// turn. True when the frame named such a session, which then has nothing to translate.
+func (r *run) childCreated(e Envelope) bool {
+	var d struct {
+		SessionID string `json:"sessionID"`
+		ParentID  string `json:"parentID"`
+	}
+	if json.Unmarshal(e.Data, &d) != nil || d.SessionID == "" || d.ParentID == "" {
+		return false
+	}
+	if d.ParentID != r.sid && !r.child(d.ParentID) {
+		return false
+	}
+	if r.children == nil {
+		r.children = map[string]bool{}
+	}
+	r.children[d.SessionID] = true
 	return true
 }
 

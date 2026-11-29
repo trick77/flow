@@ -112,13 +112,15 @@ type fakeServe struct {
 	ruleSets [][]opencode.Rule
 	agents   []string
 	models   []opencode.Model
-	// decisions, messages, answers and withdraws are the request calls, in order; hold is what a replayed turn
-	// waits on at a request until the reply that answers it arrives.
-	decisions []string
-	messages  []string
-	answers   []map[string]any
-	withdraws []string
-	hold      chan struct{}
+	// decisions, messages, answers and withdraws are the request calls, in order; replyPaths are the paths the
+	// permission replies were posted to; hold is what a replayed turn waits on at a request until the reply that
+	// answers it arrives.
+	decisions  []string
+	messages   []string
+	answers    []map[string]any
+	withdraws  []string
+	replyPaths []string
+	hold       chan struct{}
 	// connected counts the server.connected frames written; a prompt before the first is a bug.
 	connected             int
 	promptBeforeConnected bool
@@ -323,6 +325,7 @@ func (f *fakeServe) permissionReply(w http.ResponseWriter, r *http.Request) {
 	f.order = append(f.order, "permission reply")
 	f.decisions = append(f.decisions, body.Decision)
 	f.messages = append(f.messages, body.Message)
+	f.replyPaths = append(f.replyPaths, r.URL.Path)
 	hold := f.hold
 	f.mu.Unlock()
 	answer(w, 0)
@@ -703,6 +706,13 @@ func (f *fakeServe) withdrawals() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.withdraws)
+}
+
+// permissionPaths are the request paths the permission replies were posted to, in order.
+func (f *fakeServe) permissionPaths() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.replyPaths)
 }
 
 func (f *fakeServe) interruptCount() int {
@@ -2246,5 +2256,36 @@ func TestInterruptWithRequestShown(t *testing.T) {
 		RequestID: asked.RequestID, Decision: event.ReplyDecisionAllowOnce}))
 	if decided, _ := f.permissionReplies(); len(decided) != 0 {
 		t.Errorf("decisions %v, want none after the turn ended", decided)
+	}
+}
+
+// A session created with this one as its parentID is a subagent's: its prompt reaches this session's owner, and the
+// answer goes to the session the prompt came from.
+func TestSubagentRequestAnswered(t *testing.T) {
+	const child = "ses_child"
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
+		f.push(jsonFrame("permission.asked", map[string]any{"id": "per_child", "sessionID": child,
+			"action": "shell", "resources": []string{"ls -la"}, "save": []string{"*"},
+			"source": map[string]any{"type": "tool", "messageID": "msg_c", "id": "call_child"}}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	evs := r.waitKind(event.KindPermissionRequested, 1)
+	var asked event.PermissionRequested
+	turnEvent(t, evs, event.KindPermissionRequested, &asked)
+	// The turn holds no call of the child's, so the request names the action.
+	if asked.RequestID != "per_child" || asked.Tool != "shell" || asked.Command != "ls -la" {
+		t.Errorf("request %+v, want the child's prompt shown", asked)
+	}
+	if _, err := r.h.Command(command(t, "r1", event.CmdPermissionReply, event.PermissionReply{
+		RequestID: asked.RequestID, Decision: event.ReplyDecisionAllowOnce})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the child's reply", func() bool { return len(f.permissionPaths()) == 1 })
+	if got, want := f.permissionPaths()[0], "/api/session/"+child+"/permission/per_child/reply"; got != want {
+		t.Errorf("path %q, want %q", got, want)
 	}
 }

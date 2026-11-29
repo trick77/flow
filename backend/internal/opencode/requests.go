@@ -3,7 +3,10 @@ package opencode
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"net/http"
+	"strings"
 
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
@@ -27,8 +30,10 @@ const (
 
 // entry is one prompt the owner sees: the draft that shows it, and what answering it needs.
 type entry struct {
-	kind  requestKind
-	id    string
+	kind requestKind
+	id   string
+	// sid is the session the prompt came from: this one, or a subagent's (see the adapter's childCreated).
+	sid   string
 	draft event.EventDraft
 	// fields are a question's fields: the key the answer names them by, and whether they take several values.
 	fields []questionField
@@ -51,14 +56,17 @@ type requests struct {
 	modes func() (mode, cap event.PermissionMode)
 	// tool is the turn's memory of a tool call: its name and the input it was called with.
 	tool func(id string) (name string, input json.RawMessage, ok bool)
-	log  *slog.Logger
+	// serves reports whether a session id is a subagent session of this one; nil without any (see childCreated).
+	serves func(id string) bool
+	log    *slog.Logger
 
 	// queue are the prompts waiting for the shown one to settle; shown is the one the owner sees (nil: none).
 	queue []*entry
 	shown *entry
 	// settling: this code replied, and the server sends the answered frames of everything that reply settled before
 	// any other frame of the session. Nothing waiting is shown until one of those other frames arrives, or a prompt
-	// the answer covered would flash up only to expire.
+	// the answer covered would flash up only to expire. A new request frame ends it too, since it comes after them
+	// (add).
 	settling bool
 	// replied are the ids this code answered itself: the server's reply frame for one of them is our own doing.
 	replied map[string]bool
@@ -116,9 +124,10 @@ func (q *requests) permissionAsked(ctx context.Context, e Envelope, live bool) [
 		q.log.Debug("opencode permission frame without a prompt")
 		return nil
 	}
-	resource := ""
-	if len(d.Resources) > 0 {
-		resource = d.Resources[0]
+	// The turn's tool memory holds this session's calls: a subagent's prompt names the action, without an input.
+	tool := q.tool
+	if !q.own(e.SessionID) {
+		tool = nil
 	}
 	mode, cap := q.modes()
 	if cap == "" || cap == event.PermissionModeFullAccess {
@@ -126,27 +135,30 @@ func (q *requests) permissionAsked(ctx context.Context, e Envelope, live bool) [
 		cap = ""
 	}
 	p := event.PermissionRequested{
-		RequestID: d.ID, ToolID: d.Source.ID, Kind: kindFor(d.Action, d.Source.ID, q.tool), Mode: mode, ModeCap: cap,
+		RequestID: d.ID, ToolID: d.Source.ID, Kind: kindFor(d.Action, d.Source.ID, tool), Mode: mode, ModeCap: cap,
 		Cwd: q.cwd,
 		// Only a rule the server offers can be remembered; without one the host remembers by tool and input.
 		CanAlwaysAllow: len(d.Save) > 0,
 	}
 	switch p.Kind {
 	case event.PermissionKindCommand:
-		p.Command = resource
+		p.Command = resourcesText(d.Resources, q.cwd, false)
 	case event.PermissionKindEdit, event.PermissionKindWrite, event.PermissionKindRead:
-		p.Path = adapterkit.DisplayPath(resource, q.cwd)
+		p.Path = resourcesText(d.Resources, q.cwd, true)
+	case event.PermissionKindWeb, event.PermissionKindOther:
+		// Neither is a path, but what the prompt is about still has to reach the owner: it goes where they read it.
+		p.Command = resourcesText(d.Resources, q.cwd, false)
 	}
 	p.Tool = d.Action
-	if q.tool != nil && d.Source.ID != "" {
-		if name, input, ok := q.tool(d.Source.ID); ok {
+	if tool != nil && d.Source.ID != "" {
+		if name, input, ok := tool(d.Source.ID); ok {
 			p.Tool = name
 			if len(input) > 0 {
 				p.Input, _ = adapterkit.CapJSON(input, adapterkit.Cap)
 			}
 		}
 	}
-	return q.add(ctx, &entry{kind: permissionRequest, id: d.ID,
+	return q.add(ctx, &entry{kind: permissionRequest, id: d.ID, sid: e.SessionID,
 		draft: adapterkit.Draft(event.KindPermissionRequested, p)}, live)
 }
 
@@ -172,18 +184,39 @@ func kindFor(action, toolID string, tool func(string) (string, json.RawMessage, 
 	}
 }
 
+// resourcesText is everything one prompt covers: every resource, a path as the owner's view has it, one ", " between
+// them, shortened to what a draft field may carry. The owner decides on all of it, so none of it may be left out.
+func resourcesText(resources []string, cwd string, display bool) string {
+	parts := make([]string, 0, len(resources))
+	for _, r := range resources {
+		if display {
+			r = adapterkit.DisplayPath(r, cwd)
+		}
+		parts = append(parts, r)
+	}
+	text, _ := adapterkit.CutHeadTail(strings.Join(parts, ", "), adapterkit.Cap)
+	return text
+}
+
+// own reports whether the session id is this session or one of its subagents'. Both prompts are the owner's to answer,
+// and the reply goes to the session the prompt came from.
+func (q *requests) own(id string) bool {
+	return id == q.sid || (q.serves != nil && q.serves(id))
+}
+
 // formCreated turns a question form into a request. A form of another kind is nothing the owner is shown here, and
 // leaving it open would wait for an answer that cannot come, so it is withdrawn.
 func (q *requests) formCreated(ctx context.Context, e Envelope, live bool) []event.EventDraft {
-	if id := formSession(e); id != "" && id != q.sid {
+	if id := formSession(e); id != "" && !q.own(id) {
 		// The form carries its session inside itself, not in the frame envelope: a form of another session must not
 		// reach this one's owner.
 		return nil
 	}
 	var d struct {
 		Form struct {
-			ID       string `json:"id"`
-			Metadata struct {
+			ID        string `json:"id"`
+			SessionID string `json:"sessionID"`
+			Metadata  struct {
 				Kind string `json:"kind"`
 				Tool struct {
 					ID string `json:"id"`
@@ -206,15 +239,23 @@ func (q *requests) formCreated(ctx context.Context, e Envelope, live bool) []eve
 		q.log.Debug("opencode form frame without a form")
 		return nil
 	}
+	// The form names its session itself; a frame without one is this session's.
+	sid := d.Form.SessionID
+	if sid == "" {
+		sid = q.sid
+	}
 	if d.Form.Metadata.Kind != "question" {
 		q.log.Warn("opencode form withdrawn", "kind", d.Form.Metadata.Kind)
-		q.withdraw(ctx, d.Form.ID)
+		q.withdraw(ctx, sid, d.Form.ID)
 		return nil
 	}
-	req := &entry{kind: questionRequest, id: d.Form.ID}
-	asked := event.QuestionAsked{RequestID: d.Form.ID, ToolID: d.Form.Metadata.Tool.ID}
+	req := &entry{kind: questionRequest, id: d.Form.ID, sid: sid}
+	// Both lists start empty: the contract requires arrays, and the UI maps over them, so a form without fields or a
+	// field without options must not encode null.
+	asked := event.QuestionAsked{RequestID: d.Form.ID, ToolID: d.Form.Metadata.Tool.ID,
+		Questions: []event.Question{}}
 	for _, f := range d.Form.Fields {
-		question := event.Question{ID: f.Key, Text: f.Title}
+		question := event.Question{ID: f.Key, Text: f.Title, Options: []event.QuestionOption{}}
 		if f.Description != "" {
 			// The description is what is asked; the title then heads it.
 			question.Text, question.Header = f.Description, f.Title
@@ -233,20 +274,22 @@ func (q *requests) formCreated(ctx context.Context, e Envelope, live bool) []eve
 }
 
 // add shows the request when nothing is shown and lets it wait otherwise; without a live turn it is answered at once,
-// since nothing could show it. A request that arrives while a reply settles waits too: the server's answered frames
-// come before it, and it takes the place of whatever they settled.
+// since nothing could show it. A request that arrives while a reply settles ends that state and is shown like one that
+// arrives with nothing waiting: the server sends the answered frames of everything a reply settled before a new
+// prompt, so none of them can still be waiting, and a prompt the tool now waits on must not stay unseen until the
+// next frame of the session happens to come.
 func (q *requests) add(ctx context.Context, req *entry, live bool) []event.EventDraft {
 	if !live {
 		q.log.Warn("opencode request outside a turn refused", "request", req.id)
 		q.refuse(ctx, req)
 		return nil
 	}
-	if q.shown != nil || q.settling {
-		q.queue = append(q.queue, req)
+	q.queue = append(q.queue, req)
+	if q.shown != nil {
 		return nil
 	}
-	q.shown = req
-	return []event.EventDraft{req.draft}
+	q.settling = false
+	return q.next(nil)
 }
 
 // permissionReply answers the owner's decision on a permission prompt. The request leaves here, so the server's own
@@ -266,7 +309,7 @@ func (q *requests) permissionReply(ctx context.Context, p event.PermissionReply)
 		decision, message = "reject", p.Message
 	}
 	return q.answer(req, func() error {
-		return q.r.ReplyPermission(ctx, q.sid, req.id, decision, message)
+		return q.r.ReplyPermission(ctx, req.sid, req.id, decision, message)
 	})
 }
 
@@ -279,7 +322,7 @@ func (q *requests) questionReply(ctx context.Context, p event.QuestionReply) []e
 		return nil
 	}
 	if len(p.Answers) == 0 {
-		return q.answer(req, func() error { return q.r.WithdrawForm(ctx, q.sid, req.id) })
+		return q.answer(req, func() error { return q.r.WithdrawForm(ctx, req.sid, req.id) })
 	}
 	multi := map[string]bool{}
 	for _, f := range req.fields {
@@ -300,7 +343,7 @@ func (q *requests) questionReply(ctx context.Context, p event.QuestionReply) []e
 			answer[a.QuestionID] = a.Text
 		}
 	}
-	return q.answer(req, func() error { return q.r.ReplyForm(ctx, q.sid, req.id, answer) })
+	return q.answer(req, func() error { return q.r.ReplyForm(ctx, req.sid, req.id, answer) })
 }
 
 // settled handles the server's own reply frame: for a request this code answered it is the echo of that call, for
@@ -349,12 +392,18 @@ func expired(req *entry) event.EventDraft {
 
 // answer makes the call that settles a request. A failed call is tried once more: the first may have arrived without
 // an answer, and the server's own frame is what says so; a second failure says the agent is still waiting, and the
-// owner hears it. A call that went through keeps the next prompt back until the server has said what the reply
-// settled (settle); one that failed settles nothing, so the next request shows at once.
+// owner hears it. A second answer that the request is gone counts as delivered: the first attempt reached the server
+// and only its answer was lost, so the owner's decision did arrive. A call that went through keeps the next prompt
+// back until the server has said what the reply settled (settle); one that failed settles nothing, so the next
+// request shows at once.
 func (q *requests) answer(req *entry, call func() error) []event.EventDraft {
 	err := call()
 	if err != nil {
 		err = call()
+		if err != nil && gone(err) {
+			// Never a failure notice for this: the agent is not waiting for an answer it already has.
+			err = nil
+		}
 	}
 	if err == nil {
 		q.markReplied(req.id)
@@ -365,6 +414,14 @@ func (q *requests) answer(req *entry, call func() error) []event.EventDraft {
 	notice := adapterkit.Draft(event.KindNotice, event.Notice{Code: "reply_failed", Level: event.NoticeLevelError,
 		Params: map[string]string{"requestId": req.id}})
 	return q.next([]event.EventDraft{notice})
+}
+
+// gone reports whether the server answered that the request is no longer there: 404 without it, 409 with it already
+// settled.
+func gone(err error) bool {
+	var e *APIError
+	return errors.As(err, &e) &&
+		(e.Status == http.StatusNotFound || e.Status == http.StatusConflict)
 }
 
 // settle ends the state a reply leaves behind and shows what waited through it. The caller runs it for every frame of
@@ -418,18 +475,18 @@ func (q *requests) markReplied(id string) {
 func (q *requests) refuse(ctx context.Context, req *entry) {
 	q.markReplied(req.id)
 	if req.kind == questionRequest {
-		q.withdraw(ctx, req.id)
+		q.withdraw(ctx, req.sid, req.id)
 		return
 	}
 	// A frame arrives from the stream's reader, which has no caller's context; the client bounds every call.
-	if err := q.r.ReplyPermission(ctx, q.sid, req.id, "reject", ""); err != nil {
+	if err := q.r.ReplyPermission(ctx, req.sid, req.id, "reject", ""); err != nil {
 		q.log.Warn("opencode permission not refused", "request", req.id, "err", err)
 	}
 }
 
-// withdraw takes a form away unanswered.
-func (q *requests) withdraw(ctx context.Context, id string) {
-	if err := q.r.WithdrawForm(ctx, q.sid, id); err != nil {
+// withdraw takes a form of the session sid away unanswered.
+func (q *requests) withdraw(ctx context.Context, sid, id string) {
+	if err := q.r.WithdrawForm(ctx, sid, id); err != nil {
 		q.log.Warn("opencode form not withdrawn", "form", id, "err", err)
 	}
 }

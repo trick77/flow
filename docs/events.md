@@ -258,18 +258,23 @@ so the `r` keeps the two blocks of one message apart.
 A `permission.asked` frame is a prompt the owner answers, not the model's output: its `id` is the
 `permission.requested.requestId`, `source.id` the `toolId`, and `tool` the name the turn holds for that call, the
 action when the frame names one it does not hold, with that call's `input` beside it. The kind follows the action:
-`shell` → `command` with the first resource as `command`, `edit` → `edit` (or `write` when the call is OpenCode's
-write tool) with the first resource as `path`, `read` → `read` with its path, `webfetch` and `websearch` → `web`,
-anything else `other`. `canAlwaysAllow` only when the frame carries `save` patterns, the rule OpenCode offers to
-remember; without one the host remembers by tool and input itself. The owner's answer is `once`, `always` or `reject`
-(`allow_once`, `allow_always`, `deny`), a denial carrying the owner's note.
+`shell` → `command`, `edit` → `edit` (or `write` when the call is OpenCode's write tool), `read` → `read`,
+`webfetch` and `websearch` → `web`, anything else `other`. A request names every resource it covers: `command` and
+`path` carry all of them joined by `, ` (paths relative to the working directory), and for `web` and `other` the
+resources go into `command` the same way. `canAlwaysAllow` only when the frame carries `save` patterns, the rule
+OpenCode offers to remember; without one the host remembers by tool and input itself. The owner's answer is `once`,
+`always` or `reject` (`allow_once`, `allow_always`, `deny`), a denial carrying the owner's note.
 
 One request is shown at a time. Parallel tool calls can ask at once, so the adapter queues what follows the shown
 prompt, and the server's answered frames name what the owner's answer settled: a queued prompt they settle is dropped
 unseen, and the next one is shown at the first frame after them, so a prompt one "always" already covers never
-flashes up. A shown prompt something else settles (a rule, another prompt's "always") is closed with the `expired`
-resolution, the only resolution an adapter writes; the true one is the host's. A prompt that arrives while no live
-turn runs is rejected on the server, since nothing could show it and the agent would wait for good.
+flashes up. A new prompt ends that wait as well: the answered frames come before it, so it shows at once, and a prompt
+a tool waits on never stays unseen. A shown prompt something else settles (a rule, another prompt's "always") is
+closed with the `expired` resolution, the only resolution an adapter writes; the true one is the host's. A prompt
+that arrives while no live turn runs is rejected on the server, since nothing could show it and the agent would wait
+for good. Provisional, from the API description: a `session.created` whose `parentID` is this session's (or a
+session it created) is a subagent's, and its prompts reach this session's owner and are answered on the child's path;
+otherwise a child's prompt nobody answers blocks the parent's `task` tool.
 
 A `form.created` whose `metadata.kind` is `question` is a question the agent asks mid-turn: each field's `key` is the
 `question.asked` question id, its `description` the text every question needs — the `title` when there is none, and
