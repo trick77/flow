@@ -35,6 +35,10 @@ var (
 // flowd; it is the same name opencode serve reads, so the two cannot drift apart.
 const PasswordVar = "OPENCODE_PASSWORD"
 
+// maxDeliveryReads bounds how often a delivery wait may read a message list that fails: a server that stays unreadable
+// says nothing about the prompt, and the turn cannot wait for it for good.
+const maxDeliveryReads = 3
+
 // State is the session's settings in force, as the host knows them from its log.
 type State struct {
 	Model   string
@@ -141,10 +145,13 @@ type run struct {
 	// dirty: the previous turn ended here while its execution may still run (a catch-up that gave out, an
 	// unconfirmed interrupt): the next post stops it first, so its tail cannot arrive as the new turn's frames.
 	dirty bool
-	// turn is the open turn, nil while none runs. deliverC and graceC are the two waits it may be in.
+	// turn is the open turn, nil while none runs. deliverC and graceC are the two waits it may be in; deliverFails
+	// counts the delivery waits whose message list could not be read, since a server that does not answer is not a
+	// prompt that never ran.
 	turn         *turn
 	deliverC     <-chan time.Time
 	deliverTimer *time.Timer
+	deliverFails int
 	graceC       <-chan time.Time
 	graceTimer   *time.Timer
 	// catchingUp: the stream broke with this turn open, and the message list is where its missing frames come from
@@ -357,11 +364,13 @@ func (r *run) catchUp() {
 	}
 	if !found {
 		// The prompt is not in the list yet: its delivery frame is what starts the turn still, as on a stream that
-		// never broke. Reading again is the delivery timeout's job from here.
+		// never broke. Reading again is the delivery timeout's job from here, so the catch-up's bound stops with it.
 		r.catchingUp = false
+		r.stopGiveUp()
 		if !t.live {
 			r.armDelivery()
 		}
+		r.pendingRequests()
 		return
 	}
 	r.fromRecord(msgs)
@@ -369,13 +378,17 @@ func (r *run) catchUp() {
 
 // fromRecord takes the open turn's entries from the message list: the prompt is in the list, so the turn ran and is
 // live from here; the entries bring the rows the stream lost, and when the record already shows the execution's end,
-// the turn ends the way a frame's end ends it.
+// the turn ends the way a frame's end ends it. A record without an end is a turn still running, or one the server
+// restarted over, and the active list is what tells the two apart.
 func (r *run) fromRecord(msgs []Message) {
 	t := r.turn
 	if t == nil {
 		return
 	}
+	// The record is there: the catch-up has nothing left to wait for, so its bound stops here and the stream, or the
+	// check below, decides how this turn ends.
 	r.catchingUp = false
+	r.stopGiveUp()
 	live := t.live
 	if !live {
 		t.live = true
@@ -391,16 +404,69 @@ func (r *run) fromRecord(msgs []Message) {
 		r.endTurnNow()
 		return
 	}
+	if !r.executeRunning(t) {
+		// No end in the record and nothing executing: the server restarted over this turn, which never gets its end
+		// entry. The turn closes here, with the sums the record gave it.
+		if t.interrupted {
+			r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
+			return
+		}
+		r.emit(adapterkit.NotRun(t.message))
+		r.endTurnWithTools(event.TurnOutcomeError, adapterkit.CodeExited)
+		return
+	}
 	if !live && t.interrupted {
 		// The first stop may have found nothing yet; now that the prompt runs, ask again, since the server's answer
 		// and the end frame are what the turn waits for.
 		r.interrupt()
+	}
+	r.pendingRequests()
+}
+
+// executeRunning reports whether the session executes now. A turn whose record has no end is either still running or
+// was killed with the server; the active list says which. A call that fails answers neither, so the turn counts as
+// running and the stream with the next break decides, rather than ending a turn that may be fine.
+func (r *run) executeRunning(t *turn) bool {
+	runs, err := r.a.cfg.Client.Running(r.ctx, r.sid)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode active list not read", "message", t.message, "err", err)
+		return true
+	}
+	return runs
+}
+
+// pendingRequests shows the requests the server raised while the stream was down: a permission prompt and a form are
+// the agent's own frames, and the record holds neither, so only the server's pending lists can say what still waits
+// for the owner. Each goes through the frame routing a request frame takes, so it is shown, queued or refused the same
+// way; one the requests already hold is not shown a second time.
+func (r *run) pendingRequests() {
+	t := r.turn
+	if t == nil {
+		return
+	}
+	perms, err := r.a.cfg.Client.PendingPermissions(r.ctx, r.sid)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode pending permissions not read", "message", t.message, "err", err)
+	}
+	for _, p := range perms {
+		r.requestFrame(Envelope{Type: "permission.asked", SessionID: r.sid, Data: p})
+	}
+	forms, err := r.a.cfg.Client.PendingForms(r.ctx, r.sid)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode pending forms not read", "message", t.message, "err", err)
+	}
+	for _, f := range forms {
+		// A form frame carries the form inside its data, where the request code looks for the session it belongs to.
+		r.requestFrame(Envelope{Type: "form.created", Data: json.RawMessage(`{"form":` + string(f) + `}`)})
 	}
 }
 
 // deliveryTimeout is a turn whose prompt was never seen delivered. A prompt id the server already knew is answered
 // without a second run, so no delivered frame was ever going to come: the message list is what tells that case from a
 // prompt still waiting. Only a prompt that is not in the list at all is cancelled and the turn failed as not started.
+// A list that cannot be read says nothing about the prompt, so the wait is armed again and the read repeated: a server
+// under load must not fail a turn whose prompt may run, but a list that stays unreadable is no answer either, and the
+// third failure decides.
 func (r *run) deliveryTimeout() {
 	t := r.turn
 	if r.catchingUp {
@@ -410,8 +476,12 @@ func (r *run) deliveryTimeout() {
 	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.prompt)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
-	}
-	if err == nil && found {
+		r.deliverFails++
+		if r.deliverFails < maxDeliveryReads {
+			r.armDelivery()
+			return
+		}
+	} else if found {
 		r.fromRecord(msgs)
 		return
 	}
@@ -423,9 +493,10 @@ func (r *run) deliveryTimeout() {
 }
 
 // giveUp ends a turn whose catch-up went on too long: no record of it, so nothing can tell what its execution did. The
-// next post stops whatever of it may still run.
+// next post stops whatever of it may still run. The bound belongs to the catch-up alone: a turn whose record was read
+// goes on without one, and a timer left over from an earlier catch-up must not end it.
 func (r *run) giveUp() {
-	if r.turn == nil {
+	if r.turn == nil || !r.catchingUp {
 		return
 	}
 	r.catchingUp = false
@@ -872,6 +943,7 @@ func (r *run) send(c event.Command) {
 		id = posted
 	}
 	r.turn = &turn{prompt: id, message: m.MessageID, cwd: r.a.cfg.Dir}
+	r.deliverFails = 0
 	r.armDelivery()
 }
 

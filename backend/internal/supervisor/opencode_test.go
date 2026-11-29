@@ -862,7 +862,7 @@ func (u *startOnlyUnits) started(unit string) (props []string, ok bool) {
 
 // An OpenCode session starts only where its provider can run: without a stored provider key flowd refuses it before
 // anything is written, and with one it starts opencode serve first, whose password the host gets. A server that does
-// not come up is busy, so Flow brings the sandbox up again instead of leaving the session on a first turn that fails.
+// not come up is refused as provider-unavailable, since the sandbox itself is healthy.
 func TestEnsureSessionOpenCode(t *testing.T) {
 	root, err := os.MkdirTemp("", "oc") // unix socket paths are short
 	if err != nil {
@@ -928,13 +928,15 @@ func TestEnsureSessionOpenCode(t *testing.T) {
 		t.Errorf("host start %v, props %v", started, props)
 	}
 
-	// A key, but a unit that never comes up (no worker here to start it): busy, the answer Flow retries with a
-	// sandbox bring-up.
+	// A key, but a unit that never comes up (no worker here to start it): the sandbox is fine and opencode serve is
+	// not, so the session is refused as provider-unavailable instead of busy, which would have Flow bring the
+	// sandbox up again over a server that would not start anywhere.
 	if err := units.Stop(ctx, layout.OpenCodeUnit); err != nil {
 		t.Fatal(err)
 	}
 	_, err = api.EnsureSession(ctx, spec("s-down"))
-	if !errors.As(err, &fe) || fe.Body.Code != flowdproto.CodeBusy {
+	if !errors.As(err, &fe) || fe.Body.Code != flowdproto.CodeProviderUnavailable ||
+		!strings.Contains(fe.Body.Detail, "did not come up") {
 		t.Errorf("without opencode serve: %v", err)
 	}
 }

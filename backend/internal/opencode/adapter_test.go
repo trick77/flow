@@ -140,6 +140,15 @@ type fakeServe struct {
 	messageStatus    int
 	messageStatusFor func(n int) int
 	messageCalls     int
+	// active is what GET /api/session/active answers for this session; activeStatus refuses that call.
+	active       bool
+	activeStatus int
+	activeCalls  int
+	// pendingPermissions and pendingForms are the two pending request lists, each element in the shape of the frame's
+	// data; pendingStatus refuses both.
+	pendingPermissions []map[string]any
+	pendingForms       []map[string]any
+	pendingStatus      int
 
 	// Knobs, all set before the rig starts (the server has no request yet). The *For knobs are per call, from zero.
 	createStatus       int
@@ -168,7 +177,7 @@ func newFake(t *testing.T) *fakeServe {
 	t.Helper()
 	gate := make(chan struct{})
 	close(gate)
-	f := &fakeServe{t: t, sid: "ses_" + sid, streams: map[*fakeStream]struct{}{}, gate: gate,
+	f := &fakeServe{t: t, sid: "ses_" + sid, streams: map[*fakeStream]struct{}{}, gate: gate, active: true,
 		seen: map[string]bool{}, frames: readFixture(t)}
 	f.srv = httptest.NewServer(f)
 	t.Cleanup(f.srv.Close)
@@ -282,6 +291,12 @@ func (f *fakeServe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/api/event":
 		f.events(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/api/session/active":
+		f.activeList(w)
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/permission"):
+		f.pendingList(w, "permission")
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/form"):
+		f.pendingList(w, "form")
 	case r.URL.Path == "/api/session":
 		f.create(w, r)
 	case strings.HasSuffix(r.URL.Path, "/prompt"):
@@ -605,6 +620,50 @@ func (f *fakeServe) messageCallCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.messageCalls
+}
+
+// activeList answers the sessions that execute now: this one while the test says it runs.
+func (f *fakeServe) activeList(w http.ResponseWriter) {
+	f.mu.Lock()
+	f.activeCalls++
+	status, active := f.activeStatus, f.active
+	f.mu.Unlock()
+	if status != 0 {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, `{"_tag":"InternalError","message":"no"}`)
+		return
+	}
+	data := map[string]any{}
+	if active {
+		data[f.sid] = map[string]any{"type": "running"}
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+}
+
+// pendingList answers one of the two pending request lists: the elements the test set, each in the shape of the
+// frame's own data.
+func (f *fakeServe) pendingList(w http.ResponseWriter, kind string) {
+	f.mu.Lock()
+	status, list := f.pendingStatus, f.pendingPermissions
+	if kind == "form" {
+		list = f.pendingForms
+	}
+	f.mu.Unlock()
+	if status != 0 {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, `{"_tag":"InternalError","message":"no"}`)
+		return
+	}
+	if list == nil {
+		list = []map[string]any{}
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": list})
+}
+
+func (f *fakeServe) activeCallCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.activeCalls
 }
 
 // cancel answers the inbox DELETE: the queued prompt is dropped, or already gone.
@@ -1859,6 +1918,165 @@ func TestDeliveryTimeoutFromTheList(t *testing.T) {
 	}
 	if got := f.cancelledIDs(); len(got) != 0 {
 		t.Errorf("cancelled %v, want none: the prompt ran", got)
+	}
+}
+
+// A record without an end is a turn the server still executes: the catch-up takes its rows, the active list confirms
+// the execution, and the turn stays open until the frames of its end arrive on the new stream.
+func TestStreamBreakRecordWithoutEndKeepsRunning(t *testing.T) {
+	old := opencode.ResyncTimeout
+	opencode.ResyncTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { opencode.ResyncTimeout = old })
+	f := newFake(t)
+	frames := readFrames(t, toolTurn)
+	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1"))
+	f.onPrompt = func(int, string) {}
+	s := &script{t: t, f: f, frames: frames, inbox: "msg_m1", session: toolTurnSID}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	s.upTo("session.tool.success")
+	f.closeStreams()
+
+	waitFor(t, "the catch-up and the active list", func() bool {
+		return f.activeCallCount() >= 1 && count(r.events(), event.KindAssistantText) == 1
+	})
+	// The frames of the turn's end arrive after the catch-up's bound has passed: a timer still armed at the break
+	// would have ended the turn as one that ran unseen, and the frames would find no turn to complete.
+	time.Sleep(3 * opencode.ResyncTimeout)
+	s.upTo("session.execution.succeeded")
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v", te)
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n != nil {
+		t.Errorf("a %s notice on a turn that runs", adapterkit.NoticeNotRun)
+	}
+}
+
+// A record without an end whose session executes nothing is a turn the server restarted over: its end entry never
+// comes, so the catch-up closes it as one that ran unseen, with the sums the record holds.
+func TestStreamBreakRecordWithoutEndServerRestarted(t *testing.T) {
+	f := newFake(t)
+	f.active = false
+	frames := readFrames(t, toolTurn)
+	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1"))
+	f.onPrompt = func(int, string) {}
+	s := &script{t: t, f: f, frames: frames, inbox: "msg_m1", session: toolTurnSID}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	s.upTo("session.tool.success")
+	f.closeStreams()
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	wantUsage := event.Usage{InputTokens: 5214, OutputTokens: 100, CacheReadTokens: 36992}
+	if te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeExited ||
+		te.Usage == nil || *te.Usage != wantUsage {
+		t.Errorf("turn.ended %+v, want the record's sums %+v", te, wantUsage)
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n == nil || n.Params["messageId"] != "m1" {
+		t.Errorf("notices %+v, want the not-run one for m1", notices(t, evs))
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+}
+
+// A permission the agent asked for while the stream was down is shown once the catch-up is done, and the same request
+// arriving again as its own frame is not shown a second time.
+func TestStreamBreakShowsPendingPermission(t *testing.T) {
+	f := newFake(t)
+	frames := readFrames(t, toolTurn)
+	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1"))
+	asked := map[string]any{"id": "per_gap", "sessionID": "ses_" + sid, "action": "shell",
+		"resources": []string{"make test"}, "save": []string{},
+		"source": map[string]any{"type": "tool", "messageID": "msg_m1", "id": "call_gap"}}
+	f.pendingPermissions = []map[string]any{asked}
+	f.onPrompt = func(int, string) {}
+	s := &script{t: t, f: f, frames: frames, inbox: "msg_m1", session: toolTurnSID}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	s.upTo("session.tool.success")
+	f.closeStreams()
+
+	evs := r.waitKind(event.KindPermissionRequested, 1)
+	var p event.PermissionRequested
+	turnEvent(t, evs, event.KindPermissionRequested, &p)
+	if p.RequestID != "per_gap" || p.Kind != event.PermissionKindCommand || p.Command != "make test" {
+		t.Errorf("request %+v", p)
+	}
+	// The frame after the repeat is the mark that the repeat was handled: the request stays one.
+	f.push(jsonFrame("permission.asked", asked))
+	f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+		"assistantMessageID": "msg_after", "ordinal": 0, "text": "later"}))
+	waitFor(t, "the frame after the repeat", func() bool {
+		return count(r.events(), event.KindAssistantText) == 2
+	})
+	if n := count(r.events(), event.KindPermissionRequested); n != 1 {
+		t.Errorf("%d permission.requested, want the pending one once", n)
+	}
+}
+
+// A message list that fails once at the delivery timeout is read again: an unanswered call is no sign the prompt never
+// ran, and the second read completes the turn from the record without cancelling anything.
+func TestDeliveryTimeoutListRetried(t *testing.T) {
+	old := opencode.DeliverTimeout
+	opencode.DeliverTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { opencode.DeliverTimeout = old })
+	f := newFake(t)
+	f.messageList = turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1")
+	f.messageStatusFor = func(n int) int {
+		if n == 0 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	f.onPrompt = func(int, string) {}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	wantUsage := event.Usage{InputTokens: 5214, OutputTokens: 100, CacheReadTokens: 36992}
+	if te.Outcome != event.TurnOutcomeCompleted || te.Usage == nil || *te.Usage != wantUsage {
+		t.Errorf("turn.ended %+v, want the record's sums %+v", te, wantUsage)
+	}
+	if got := f.cancelledIDs(); len(got) != 0 {
+		t.Errorf("cancelled %v, want none: the prompt ran", got)
+	}
+	if n := f.messageCallCount(); n < 2 {
+		t.Errorf("%d message list calls, want the retry", n)
+	}
+}
+
+// A list that stays unreadable is no answer either: after the third failure the prompt counts as one that never ran,
+// so the turn does not sit on a wait that nothing ends.
+func TestDeliveryTimeoutListUnreadable(t *testing.T) {
+	old := opencode.DeliverTimeout
+	opencode.DeliverTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { opencode.DeliverTimeout = old })
+	f := newFake(t)
+	f.messageStatusFor = func(int) int { return http.StatusInternalServerError }
+	f.onPrompt = func(int, string) {}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeError ||
+		te.ErrorCode != adapterkit.CodeStart {
+		t.Errorf("turn.ended %+v", te)
+	}
+	if got := f.cancelledIDs(); len(got) != 1 || got[0] != "msg_m1" {
+		t.Errorf("cancelled %v, want the undelivered prompt", got)
+	}
+	// The three reads the bound allows, then the cancel.
+	if n := f.messageCallCount(); n != 3 {
+		t.Errorf("%d message list calls, want three", n)
 	}
 }
 
