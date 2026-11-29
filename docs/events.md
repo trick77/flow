@@ -70,7 +70,7 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   background. `session.resumed` and a `lost` turn end every task without an end as stopped: the agent process
   that ran it is gone.
   Flags: `skip_transcript` (housekeeping the SDK asks hosts to keep out of the transcript) hides the task, every
-  message of it, no row; `ambient` (not activity, the SDK asks hosts to keep it out of activity indicators) keeps
+  message of it, no row (a task already shown keeps its row as it is, which still ends); `ambient` (not activity, the SDK asks hosts to keep it out of activity indicators) keeps
   its row quiet: no spinner, no step count, not the line's current step, not running work. Mapped in the fold, not
   the sidecar: logs already hold them as pass-through. Every other name, any `user` message with more content, a
   truncated `raw`, a task message without `task_id`, with an unknown `status` or an unreadable `patch`, and a

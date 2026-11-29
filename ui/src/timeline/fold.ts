@@ -696,13 +696,15 @@ function createFolder(): Folder {
     if (name === TASK_STARTED) {
       rec.skip = m.skip;
       rec.ambient = m.ambient;
-    } else {
+    } else if (!(m.skip && rec.row !== undefined)) {
+      // A shown task stays as it is shown: the flag only keeps a row from
+      // opening.
       rec.skip ||= m.skip;
       rec.ambient ||= m.ambient;
     }
     if (m.background !== undefined) rec.background = m.background;
     if (m.description !== undefined) rec.description = m.description;
-    if (rec.skip) return true;
+    if (rec.skip && rec.row === undefined) return true;
 
     const id = e.parentTool ?? m.toolUseId;
     const tool = id !== undefined ? tools.get(id) : undefined;

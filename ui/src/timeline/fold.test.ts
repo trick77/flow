@@ -903,6 +903,38 @@ describe("provider messages the timeline does not show", () => {
       expect(rows(f)).toEqual([]);
     });
 
+    it("ends a shown task whose end asks to skip the transcript", () => {
+      const f = foldGrown([
+        started,
+        task(
+          TASK_STARTED,
+          {
+            subtype: "task_started",
+            task_id: "w",
+            description: "watch",
+            is_backgrounded: true,
+          },
+          2,
+        ),
+        task(
+          TASK_NOTIFICATION,
+          {
+            subtype: "task_notification",
+            task_id: "w",
+            status: "completed",
+            skip_transcript: true,
+          },
+          3,
+        ),
+      ]);
+      // The row stays a step as it was: the flag only keeps rows from
+      // opening.
+      expect(rows(f)).toMatchObject([
+        { key: "task:w:2", status: "completed", ambient: false },
+      ]);
+      expect(f.lateWork).toBe(false);
+    });
+
     it("ends the thinking estimate with a new task row, not an ambient one", () => {
       const thinking = pt(THINKING, { estimated_tokens: 1200 }, 2);
       const lone = (id: string, seq: number, extra: object = {}) =>
