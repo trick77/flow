@@ -42,15 +42,16 @@ func TestRulesFor(t *testing.T) {
 		}},
 		{event.PermissionModeAcceptEdits, askRules},
 		{event.PermissionModeAuto, append(slices.Clone(askRules),
+			Rule{Action: "shell", Resource: "ls", Effect: "allow"},
 			Rule{Action: "shell", Resource: "ls *", Effect: "allow"},
 			Rule{Action: "shell", Resource: "cat *", Effect: "allow"},
 			Rule{Action: "shell", Resource: "head *", Effect: "allow"},
 			Rule{Action: "shell", Resource: "tail *", Effect: "allow"},
 			Rule{Action: "shell", Resource: "wc *", Effect: "allow"},
 			Rule{Action: "shell", Resource: "pwd", Effect: "allow"},
-			Rule{Action: "shell", Resource: "git status*", Effect: "allow"},
+			Rule{Action: "shell", Resource: "git status", Effect: "allow"},
+			Rule{Action: "shell", Resource: "git status *", Effect: "allow"},
 			Rule{Action: "shell", Resource: "grep *", Effect: "allow"},
-			Rule{Action: "shell", Resource: "rg *", Effect: "allow"},
 		)},
 		{event.PermissionModeFullAccess, []Rule{}},
 		{"", []Rule{}},
@@ -82,6 +83,18 @@ func TestRulesFor(t *testing.T) {
 			if strings.HasPrefix(r.Resource, banned) {
 				t.Errorf("auto allows %q, which can write", r.Resource)
 			}
+		}
+	}
+	// rg stays out though it only reads: its --pre runs a program per file.
+	for _, r := range auto {
+		if strings.HasPrefix(r.Resource, "rg") {
+			t.Errorf("auto allows %q, whose --pre runs a program", r.Resource)
+		}
+	}
+	// A pattern's * must not swallow a longer command name: "ls*" would allow lsblk as well.
+	for _, r := range auto[1:] {
+		if i := strings.Index(r.Resource, "*"); i >= 0 && r.Resource[i-1] != ' ' {
+			t.Errorf("auto allows %q, whose pattern needs a space before the *", r.Resource)
 		}
 	}
 }

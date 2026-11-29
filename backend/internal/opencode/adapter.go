@@ -134,8 +134,14 @@ func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 	if mode == "" {
 		mode = event.PermissionModeAsk
 	}
+	effort := a.cfg.Effort
+	if effort == "" {
+		// The effort in force is always named: an unset one is the model's default, and a settings frame that puts
+		// the owner's view back after a refusal has to say so instead of leaving the field out.
+		effort = event.EffortDefault
+	}
 	r := &run{a: a, ctx: ctx, out: out, sid: sessionID(a.cfg.Session), delay: a.cfg.Reconnect,
-		mode: mode, cap: a.cfg.ModeCap, model: a.cfg.Model, effort: a.cfg.Effort}
+		mode: mode, cap: a.cfg.ModeCap, model: a.cfg.Model, effort: effort}
 	// The requests read the mode and cap at each prompt, since a settings.set changes them while the run lives, and
 	// the tool lookup from the open turn: without one no call is known.
 	r.requests = &requests{r: a.cfg.Client, sid: r.sid, cwd: a.cfg.Dir,
@@ -299,9 +305,10 @@ func (r *run) broke(err error) {
 	r.scheduleRetry()
 }
 
-// frame routes one frame: server.connected makes the stream usable; inside a turn, the session's frames are
-// translated once the server delivered this turn's prompt, while other sessions', frames without a session, frames
-// outside a turn and the tail of an earlier execution are dropped.
+// frame routes one frame: server.connected makes the stream usable; inside a turn, a frame of this session or of a
+// subagent session ends what a reply was settling, and only this session's frames are translated once the server
+// delivered this turn's prompt, while other sessions', frames without a session, frames outside a turn and the tail
+// of an earlier execution are dropped.
 func (r *run) frame(env Envelope) {
 	if env.Type == "server.connected" {
 		r.connected = true
@@ -314,15 +321,21 @@ func (r *run) frame(env Envelope) {
 	if r.requestFrame(env) {
 		return
 	}
-	if r.turn == nil || env.SessionID != r.sid {
+	if r.turn == nil {
 		return
 	}
-	// Any other frame of the session ends what a reply was settling: the server sends the answered frames of
-	// everything that reply settled first, and only what they left waiting is shown now.
-	for _, d := range r.requests.settle() {
-		if !r.emit(d) {
-			return
+	// Any other frame of the session or of one of its subagents ends what a reply was settling: a subagent's prompts
+	// are answered here too, so the frames that follow such a reply carry the subagent's id, and only they can show
+	// what that reply left waiting. Other sessions' frames settle nothing.
+	if r.own(env.SessionID) {
+		for _, d := range r.requests.settle() {
+			if !r.emit(d) {
+				return
+			}
 		}
+	}
+	if env.SessionID != r.sid {
+		return
 	}
 	if !r.turn.live {
 		// The turn is not this execution's until its own prompt is delivered: what arrives before belongs to an
@@ -567,7 +580,7 @@ func (r *run) settings(c event.Command) {
 		if err := r.applyMode(s.Mode); err != nil {
 			r.a.cfg.Log.Error("opencode mode not set", "mode", s.Mode, "err", err)
 			r.refused(c, event.Notice{Code: "mode_change_failed", Level: event.NoticeLevelError,
-				Params: map[string]string{"mode": string(s.Mode)}}, event.SessionSettings{Mode: r.mode})
+				Params: map[string]string{"mode": string(s.Mode)}}, &event.SessionSettings{Mode: r.mode})
 		} else {
 			r.mode = s.Mode
 		}
@@ -586,12 +599,18 @@ func (r *run) settings(c event.Command) {
 	if err := r.applyModel(model, effort); err != nil {
 		r.a.cfg.Log.Error("opencode model not set", "model", model, "effort", effort, "err", err)
 		if model != r.model {
+			// A session on the server's own model has no model to name: there the notice alone says the change was
+			// refused, since a frame without a model would leave the owner's view on the one they tried.
+			var back *event.SessionSettings
+			if r.model != "" {
+				back = &event.SessionSettings{Model: r.model}
+			}
 			r.refused(c, event.Notice{Code: "model_change_failed", Level: event.NoticeLevelError,
-				Params: map[string]string{"model": model}}, event.SessionSettings{Model: r.model})
+				Params: map[string]string{"model": model}}, back)
 		}
 		if effort != r.effort {
 			r.refused(c, event.Notice{Code: "effort_change_failed", Level: event.NoticeLevelError,
-				Params: map[string]string{"effort": string(effort)}}, event.SessionSettings{Effort: r.effort})
+				Params: map[string]string{"effort": string(effort)}}, &event.SessionSettings{Effort: r.effort})
 		}
 		return
 	}
@@ -599,14 +618,16 @@ func (r *run) settings(c event.Command) {
 }
 
 // refused reports a change the server did not take, both frames carrying the command's id so the log ties them to it.
-func (r *run) refused(c event.Command, n event.Notice, s event.SessionSettings) {
+// s nil is a value there is none of in force: then the notice goes alone.
+func (r *run) refused(c event.Command, n event.Notice, s *event.SessionSettings) {
 	nd := adapterkit.Draft(event.KindNotice, n)
 	nd.Cmd = c.ID
-	rd := adapterkit.Draft(event.KindSessionSettings, s)
-	rd.Cmd = c.ID
-	if r.emit(nd) {
-		r.emit(rd)
+	if !r.emit(nd) || s == nil {
+		return
 	}
+	rd := adapterkit.Draft(event.KindSessionSettings, *s)
+	rd.Cmd = c.ID
+	r.emit(rd)
 }
 
 // send runs one message.send as a turn, ending it here on any failure up to the prompt. Every message.send ends in
@@ -669,7 +690,9 @@ func (r *run) send(c event.Command) {
 			// The server no longer knows the session (it restarted): create it again, so the next turn finds it.
 			if e := r.ensure(); e != nil {
 				r.a.cfg.Log.Error("opencode session not created again", "err", e)
-				r.ensured = false
+				// A create that half finished leaves the session's agent, rules and model unknown, so the next
+				// ensure applies them again instead of trusting a life that may never have been set up.
+				r.ensured, r.applied = false, false
 			}
 		}
 		if !refused(err) {
