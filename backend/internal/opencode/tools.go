@@ -75,19 +75,26 @@ func toolFields(kind event.ToolKind, input json.RawMessage, cwd string) (path, c
 const agentTypeMax = 100
 
 // subagentType is the subagent type a call of kind subagent asked for, read off the input as the call made it (before
-// it is capped for the event): OpenCode's task tool names it "agent". A value of another JSON type is ignored, and the
-// type is cut to the contract's bound on a rune boundary.
+// it is capped for the event): OpenCode's task tool names it "agent" (a recorded 2.4.1 call carries
+// {"agent":"general","description":…,"prompt":…}). An input without "agent" takes a string "subagent_type", as other
+// versions have named it. A value of another JSON type is ignored, and the type is cut to the contract's bound on a
+// rune boundary.
 func subagentType(kind event.ToolKind, input json.RawMessage) string {
 	if kind != event.ToolKindSubagent {
 		return ""
 	}
 	var in struct {
-		Agent string `json:"agent"`
+		Agent        string `json:"agent"`
+		SubagentType string `json:"subagent_type"`
 	}
 	if json.Unmarshal(input, &in) != nil {
 		return ""
 	}
-	return cutBytes(in.Agent, agentTypeMax)
+	t := in.Agent
+	if t == "" {
+		t = in.SubagentType
+	}
+	return cutBytes(t, agentTypeMax)
 }
 
 // outputText is a tool result's text: its content parts joined by newlines, a part of another type standing in as

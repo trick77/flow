@@ -612,6 +612,12 @@ func TestTurn_subagentType(t *testing.T) {
 	if ts.AgentType != "" {
 		t.Errorf("a type of another JSON type: %+v", ts)
 	}
+
+	// A version whose task input names it subagent_type: the type comes from there while agent is absent.
+	ts = call(t, "task", `{"subagent_type":"Explore","description":"find it"}`)
+	if ts.AgentType != "Explore" {
+		t.Errorf("a type under subagent_type: %+v", ts)
+	}
 }
 
 // A command that ran and exited non-zero is a success frame whose exit code makes the row an error.

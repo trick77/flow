@@ -215,18 +215,19 @@ func (s SQL) RecordSubagentStart(ctx context.Context, x SubagentStart) error {
 const subagentStartCols = `x.id, x.session_id, x.project_id, x.seq, x.turn, x.tool_id, x.agent_type, x.background,
 	x.at, x.recorded_at`
 
-// SubagentStart implements Store: the latest start of the tool id below beforeSeq that no finish already closed. A
-// provider's call id can come again in a later turn, so a non-subagent call, or a second finish, that carries a
-// reused id must not close an old start: a start counts only while no finish of the same tool id sits between it
-// and this finish.
-func (s SQL) SubagentStart(ctx context.Context, sessionID, toolID string, beforeSeq int64) (SubagentStart, bool, error) {
+// SubagentStart implements Store: the latest start of the tool id in the same turn below beforeSeq that no finish
+// already closed. A provider's call id can come again in a later turn, so a non-subagent call, or a second finish,
+// that carries a reused id must not close an old start: a start counts only while it is of this turn and no finish of
+// the same tool id sits between it and this finish. A start whose turn the stream lost never gets a finish, and a
+// later call with a reused id, of any tool, must not close it.
+func (s SQL) SubagentStart(ctx context.Context, sessionID, toolID, turn string, beforeSeq int64) (SubagentStart, bool, error) {
 	var x SubagentStart
 	var at, recorded string
 	err := s.DB.QueryRowContext(ctx, `SELECT `+subagentStartCols+` FROM metering_subagent_starts x
-		WHERE x.session_id = ? AND x.tool_id = ? AND x.seq < ?
+		WHERE x.session_id = ? AND x.tool_id = ? AND x.turn = ? AND x.seq < ?
 		AND NOT EXISTS (SELECT 1 FROM metering_subagents f WHERE f.session_id = x.session_id
 			AND f.tool_id = x.tool_id AND f.seq > x.seq AND f.seq < ?)
-		ORDER BY x.seq DESC LIMIT 1`, sessionID, toolID, beforeSeq, beforeSeq).
+		ORDER BY x.seq DESC LIMIT 1`, sessionID, toolID, turn, beforeSeq, beforeSeq).
 		Scan(&x.ID, &x.SessionID, &x.ProjectID, &x.Seq, &x.Turn, &x.ToolID, &x.AgentType, &x.Background, &at, &recorded)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SubagentStart{}, false, nil

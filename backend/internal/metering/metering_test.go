@@ -494,6 +494,24 @@ func TestObserve_subagentCallIDReused(t *testing.T) {
 	}
 }
 
+// A finish closes only a start of its own turn: a turn whose start the stream lost never gets a finish, and a later
+// call carrying the same tool id — of any tool — must not close it.
+func TestObserve_subagentCallTurnMustMatch(t *testing.T) {
+	r := newRig(t, demoSession, "claude", "subscription_token")
+	start := mustTurnEvent(t, 10, event.KindToolStarted, event.ToolStarted{ToolID: "toolu_s1", Name: "Agent",
+		Kind: event.ToolKindSubagent, AgentType: "Explore"})
+	finish := mustTurnEvent(t, 20, event.KindToolFinished, event.ToolFinished{ToolID: "toolu_s1",
+		Status: event.ToolStatusOk})
+	finish.Turn = "t-2"
+	r.feed(t, r.rec(), []event.Event{start, finish})
+	if n := r.count(t, "metering_subagents"); n != 0 {
+		t.Errorf("%d subagent rows for a finish in another turn, want none", n)
+	}
+	if n := r.count(t, "metering_subagent_starts"); n != 1 {
+		t.Errorf("%d start rows, want the unclosed one to stay", n)
+	}
+}
+
 // Only a subagent call opens a start row: another tool kind and a finish without a start write none. A type over
 // 100 bytes is cut there, on a rune boundary.
 func TestObserve_subagentStartOnlyForSubagentCalls(t *testing.T) {

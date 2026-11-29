@@ -72,8 +72,8 @@ the sessions service (one per server):
 | `RecordWait` `started_sessions` | sessions | a parent waited for its started sessions |
 | `RecordWait` `credential_renewal`, `RecordCounter` `credential_renewal_failure` | GitHub App and credentials | a renewal held a session up / failed |
 | `RecordHelperCall` | helper-model tasks | every llmwire call |
-| `RecordPullRequest` opened / reopened / merged / closed, `Seq` set when read from `pull_requests.updated` | sessions or github | every state change (one row each; a repeat of the same id, or of the same event and PR, is a no-op) |
-| `RecordPullRequest` `opened` from a tool result's `pullRequest` (repo and number) | the follower | a `tool.finished` of a call that opened one |
+| `RecordPullRequest` opened / reopened / merged / closed, `Seq` set when read from `pull_requests.updated` | sessions or github | every state change; an `opened` counts once per session, repo and number, whoever records it first, and a second is dropped without error; a repeat of the same id or event is a no-op |
+| `RecordPullRequest` `opened` from a tool result's `pullRequest` (repo and number) | the follower | a `tool.finished` of a call that opened one; dropped when the pull request list's owner recorded it first |
 | subagent calls: `metering_subagent_starts` (type and background from the `tool.started` fields) and `metering_subagents` (times, duration, status, background copied from the start) | the follower | a `tool.started` of kind `subagent`, and the `tool.finished` that closes it |
 | `metering_commits` (the commits the turn added, ahead of the base ref); nothing produces it yet: the host will, at a turn's end | the follower | `commits.added` |
 | `RecordSandboxSample` (memory, swap, disk, CPU, PSI totals, OOM kills) | sandboxes and Incus, flowd runtime (per unit) | every sampling interval |
