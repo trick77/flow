@@ -117,14 +117,23 @@ func frameOf(t *testing.T, typ string, data any) Envelope {
 	return Envelope{Type: typ, Data: b}
 }
 
-// askedFrame is one permission prompt for a tool call.
+// askedFrame is one permission prompt for a tool call, from this session.
 func askedFrame(t *testing.T, id, action, resource, toolID string) Envelope {
 	t.Helper()
-	return frameOf(t, "permission.asked", map[string]any{
-		"id": id, "sessionID": requestSID, "action": action, "resources": []string{resource},
+	return askedFrameOf(t, requestSID, id, action, resource, toolID)
+}
+
+// askedFrameOf is one permission prompt from the session sid, as the stream hands it over: the envelope's session is
+// what tells this session's own prompts from a subagent's, since a form carries its session inside itself.
+func askedFrameOf(t *testing.T, sid, id, action, resource, toolID string) Envelope {
+	t.Helper()
+	e := frameOf(t, "permission.asked", map[string]any{
+		"id": id, "sessionID": sid, "action": action, "resources": []string{resource},
 		"save":   []string{"*"},
 		"source": map[string]any{"type": "tool", "messageID": "msg_1", "id": toolID},
 	})
+	e.SessionID = sid
+	return e
 }
 
 // repliedFrame is the server saying a prompt is answered; reply is "once", "always" or "reject".
@@ -400,8 +409,28 @@ func TestRequests_denyWithMessage(t *testing.T) {
 	}
 }
 
-// A question answered with text only sends the text; one the host refused is withdrawn; a field that takes several
-// values gets the list, the typed text included.
+// Only an explicit allow approves: a reply that names no decision, and one this code does not know, are both a
+// rejection, so a host sending something unexpected can never grant anything.
+func TestRequests_unknownDecisionRejects(t *testing.T) {
+	for _, decision := range []event.ReplyDecision{"", event.ReplyDecision("maybe")} {
+		t.Run(string(decision), func(t *testing.T) {
+			r := &fakeReplier{}
+			q := newRequests(r, nil)
+			q.frame(t.Context(), askedFrame(t, "per_1", "shell", "uname", ""), true)
+			if drafts := q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_1",
+				Decision: decision}); len(drafts) != 0 {
+				t.Errorf("%d drafts, want none", len(drafts))
+			}
+			want := replyCall{kind: "permission", id: "per_1", decision: "reject"}
+			if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0], want) {
+				t.Errorf("calls %+v, want %+v", r.calls, want)
+			}
+		})
+	}
+}
+
+// A question answered with text only sends the text, one answered with an option and a text sends both; one the host
+// answered with neither is withdrawn; a field that takes several values gets the list, the typed text included.
 func TestRequests_questionAnswers(t *testing.T) {
 	t.Run("free text", func(t *testing.T) {
 		r := &fakeReplier{}
@@ -424,6 +453,30 @@ func TestRequests_questionAnswers(t *testing.T) {
 			t.Errorf("calls %+v, want %+v", r.calls, want)
 		}
 	})
+	t.Run("option and text", func(t *testing.T) {
+		r := &fakeReplier{}
+		q := newRequests(r, nil)
+		q.frame(t.Context(), questionForm(t, "frm_1", "q0", "Mode", "Which mode?", "", "TRUNCATE", "PASSIVE"), true)
+		q.questionReply(t.Context(), event.QuestionReply{RequestID: "frm_1",
+			Answers: []event.Answer{{QuestionID: "q0", OptionIds: []string{"PASSIVE"}, Text: "but only at night"}}})
+		// The field takes one value, and the agent gets the option and what the owner added to it.
+		want := map[string]any{"q0": "PASSIVE: but only at night"}
+		if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0].answer, want) {
+			t.Errorf("calls %+v, want %v", r.calls, want)
+		}
+	})
+	t.Run("empty answer withdraws", func(t *testing.T) {
+		r := &fakeReplier{}
+		q := newRequests(r, nil)
+		q.frame(t.Context(), questionForm(t, "frm_1", "q0", "Mode", "Which mode?", "", "A", "B"), true)
+		q.questionReply(t.Context(), event.QuestionReply{RequestID: "frm_1",
+			Answers: []event.Answer{{QuestionID: "q0"}}})
+		// Neither an option nor text nor a composer text: nothing to send, so the form goes unanswered.
+		want := replyCall{kind: "withdraw", id: "frm_1"}
+		if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0], want) {
+			t.Errorf("calls %+v, want %+v", r.calls, want)
+		}
+	})
 	t.Run("several values", func(t *testing.T) {
 		r := &fakeReplier{}
 		q := newRequests(r, nil)
@@ -438,6 +491,42 @@ func TestRequests_questionAnswers(t *testing.T) {
 	})
 }
 
+// The text typed in the composer instead of the options answers the form as a whole: every field the owner left
+// empty takes it, and only a reply with neither answers nor text is the refusal that withdraws the form.
+func TestRequests_composerText(t *testing.T) {
+	t.Run("text only", func(t *testing.T) {
+		r := &fakeReplier{}
+		q := newRequests(r, nil)
+		q.frame(t.Context(), questionForm(t, "frm_1", "q0", "Mode", "Which mode?", "", "A", "B"), true)
+		q.questionReply(t.Context(), event.QuestionReply{RequestID: "frm_1", Text: "only at night"})
+		want := map[string]any{"q0": "only at night"}
+		if len(r.calls) != 1 || r.calls[0].kind != "form" || !reflect.DeepEqual(r.calls[0].answer, want) {
+			t.Errorf("calls %+v, want %v", r.calls, want)
+		}
+	})
+	t.Run("text fills what an answer left empty", func(t *testing.T) {
+		r := &fakeReplier{}
+		q := newRequests(r, nil)
+		q.frame(t.Context(), questionForm(t, "frm_1", "q0", "Mode", "Which mode?", "", "A", "B"), true)
+		q.questionReply(t.Context(), event.QuestionReply{RequestID: "frm_1", Text: "only at night",
+			Answers: []event.Answer{{QuestionID: "q0"}}})
+		want := map[string]any{"q0": "only at night"}
+		if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0].answer, want) {
+			t.Errorf("calls %+v, want %v", r.calls, want)
+		}
+	})
+	t.Run("neither answers nor text", func(t *testing.T) {
+		r := &fakeReplier{}
+		q := newRequests(r, nil)
+		q.frame(t.Context(), questionForm(t, "frm_1", "q0", "Mode", "Which mode?", ""), true)
+		q.questionReply(t.Context(), event.QuestionReply{RequestID: "frm_1"})
+		want := replyCall{kind: "withdraw", id: "frm_1"}
+		if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0], want) {
+			t.Errorf("calls %+v, want %+v", r.calls, want)
+		}
+	})
+}
+
 // A tool call the turn does not remember leaves tool and kind to the action and carries no input.
 func TestRequests_unknownToolCall(t *testing.T) {
 	q := newRequests(&fakeReplier{}, fixtureTools(t))
@@ -448,6 +537,25 @@ func TestRequests_unknownToolCall(t *testing.T) {
 	got := permissionRequested(t, drafts[0])
 	want := event.PermissionRequested{RequestID: "per_1", ToolID: "call_unknown", Tool: "shell",
 		Kind: event.PermissionKindCommand, Command: "ls -la", Cwd: "/home/flow/work/.sessions/wal",
+		Mode: event.PermissionModeAsk, CanAlwaysAllow: true}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("request = %+v, want %+v", got, want)
+	}
+}
+
+// A prompt of a subagent's session names its action: the parent turn's tool memory must not describe it with a tool
+// of its own, even when the subagent's call happens to carry an id the parent turn knows.
+func TestRequests_childPromptToolUnknown(t *testing.T) {
+	// The parent turn knows this id as its write call.
+	q := newRequests(&fakeReplier{}, fixtureTools(t))
+	e := askedFrameOf(t, "ses_child", "per_1", "edit", "todo.md", "call_00_xdkvEW0c3vMtEaEuqaY32971")
+	drafts := q.frame(t.Context(), e, true)
+	if len(drafts) != 1 {
+		t.Fatalf("%d drafts, want one", len(drafts))
+	}
+	got := permissionRequested(t, drafts[0])
+	want := event.PermissionRequested{RequestID: "per_1", ToolID: "call_00_xdkvEW0c3vMtEaEuqaY32971",
+		Tool: "edit", Kind: event.PermissionKindEdit, Path: "todo.md", Cwd: "/home/flow/work/.sessions/wal",
 		Mode: event.PermissionModeAsk, CanAlwaysAllow: true}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("request = %+v, want %+v", got, want)
@@ -498,6 +606,66 @@ func TestRequests_formsOfOtherKinds(t *testing.T) {
 	if q.shown != nil {
 		t.Errorf("shown %+v, want nothing", q.shown)
 	}
+}
+
+// A request frame whose fields do not decode is still one the agent waits on: its id is read on its own and the
+// request settled by it — a permission rejected, a form withdrawn — so nothing hangs, and nothing of the frame is
+// shown to the owner. A frame without a readable id cannot be answered and is dropped.
+func TestRequests_unreadableRequestFrames(t *testing.T) {
+	t.Run("permission", func(t *testing.T) {
+		r := &fakeReplier{}
+		q := newRequests(r, nil)
+		e := frameOf(t, "permission.asked", map[string]any{
+			"id": "per_1", "sessionID": requestSID, "action": "shell", "resources": []string{"uname"},
+			// The save list holds objects where the prompt keeps the rule strings it may remember.
+			"save":   []map[string]any{{"pattern": "*"}},
+			"source": map[string]any{"type": "tool", "messageID": "msg_1", "id": "call_1"},
+		})
+		e.SessionID = requestSID
+		if drafts := q.frame(t.Context(), e, true); len(drafts) != 0 {
+			t.Errorf("%d drafts, want none", len(drafts))
+		}
+		want := []replyCall{{kind: "permission", id: "per_1", decision: "reject"}}
+		if !reflect.DeepEqual(r.calls, want) {
+			t.Errorf("calls %+v, want %+v", r.calls, want)
+		}
+		if q.shown != nil {
+			t.Errorf("shown %+v, want nothing", q.shown)
+		}
+	})
+	t.Run("form", func(t *testing.T) {
+		r := &fakeReplier{}
+		q := newRequests(r, nil)
+		e := frameOf(t, "form.created", map[string]any{"form": map[string]any{
+			"id": "frm_1", "sessionID": requestSID, "title": "Questions",
+			"metadata": map[string]any{"kind": "question"},
+			// A numeric option value is where the form keeps the string an answer names it by.
+			"fields": []map[string]any{{"key": "q0", "title": "Mode", "type": "string",
+				"options": []map[string]any{{"value": 1, "label": "A"}}}},
+		}})
+		if drafts := q.frame(t.Context(), e, true); len(drafts) != 0 {
+			t.Errorf("%d drafts, want none", len(drafts))
+		}
+		want := []replyCall{{kind: "withdraw", id: "frm_1"}}
+		if !reflect.DeepEqual(r.calls, want) {
+			t.Errorf("calls %+v, want %+v", r.calls, want)
+		}
+		if q.shown != nil {
+			t.Errorf("shown %+v, want nothing", q.shown)
+		}
+	})
+	t.Run("no readable id", func(t *testing.T) {
+		r := &fakeReplier{}
+		q := newRequests(r, nil)
+		e := frameOf(t, "permission.asked", map[string]any{
+			"action": "shell", "save": []map[string]any{{"pattern": "*"}}})
+		if drafts := q.frame(t.Context(), e, true); len(drafts) != 0 {
+			t.Errorf("%d drafts, want none", len(drafts))
+		}
+		if len(r.calls) != 0 {
+			t.Errorf("calls %+v, want none: there is nothing to answer", r.calls)
+		}
+	})
 }
 
 // A reply the server does not take is tried once more: the first call may have arrived without an answer. Only a

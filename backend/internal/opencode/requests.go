@@ -121,12 +121,19 @@ func (q *requests) permissionAsked(ctx context.Context, e Envelope, live bool) [
 		} `json:"source"`
 	}
 	if json.Unmarshal(e.Data, &d) != nil || d.ID == "" {
-		q.log.Debug("opencode permission frame without a prompt")
+		// The agent waits for an answer whatever the rest of the frame holds, so the id is read on its own and the
+		// prompt refused by it: nothing of the frame is shown, and nothing but its type is logged.
+		var head struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(e.Data, &head)
+		q.refuseUnreadable(ctx, e, head.ID, e.SessionID, permissionRequest)
 		return nil
 	}
-	// The turn's tool memory holds this session's calls: a subagent's prompt names the action, without an input.
+	// The turn's tool memory holds this session's own calls: a subagent's prompt names the action and carries no
+	// input, so a tool id it shares with the parent turn must not resolve to the parent's tool.
 	tool := q.tool
-	if !q.own(e.SessionID) {
+	if e.SessionID != q.sid {
 		tool = nil
 	}
 	mode, cap := q.modes()
@@ -207,9 +214,16 @@ func (q *requests) own(id string) bool {
 // formCreated turns a question form into a request. A form of another kind is nothing the owner is shown here, and
 // leaving it open would wait for an answer that cannot come, so it is withdrawn.
 func (q *requests) formCreated(ctx context.Context, e Envelope, live bool) []event.EventDraft {
-	if id := formSession(e); id != "" && !q.own(id) {
-		// The form carries its session inside itself, not in the frame envelope: a form of another session must not
-		// reach this one's owner.
+	// The form carries its session inside itself, not in the frame envelope: a form of another session must not
+	// reach this one's owner. Read first, on its own, so a frame whose other fields fail to decode is still known.
+	var head struct {
+		Form struct {
+			ID        string `json:"id"`
+			SessionID string `json:"sessionID"`
+		} `json:"form"`
+	}
+	_ = json.Unmarshal(e.Data, &head)
+	if head.Form.SessionID != "" && !q.own(head.Form.SessionID) {
 		return nil
 	}
 	var d struct {
@@ -236,7 +250,12 @@ func (q *requests) formCreated(ctx context.Context, e Envelope, live bool) []eve
 		} `json:"form"`
 	}
 	if json.Unmarshal(e.Data, &d) != nil || d.Form.ID == "" {
-		q.log.Debug("opencode form frame without a form")
+		// A form the agent waits on too: withdrawn by the id read above rather than left open for good.
+		sid := head.Form.SessionID
+		if sid == "" {
+			sid = q.sid
+		}
+		q.refuseUnreadable(ctx, e, head.Form.ID, sid, questionRequest)
 		return nil
 	}
 	// The form names its session itself; a frame without one is this session's.
@@ -300,29 +319,34 @@ func (q *requests) permissionReply(ctx context.Context, p event.PermissionReply)
 		q.log.Warn("opencode permission.reply not shown", "request", p.RequestID)
 		return nil
 	}
-	decision, message := "once", ""
+	decision, message := "reject", ""
 	switch p.Decision {
+	case event.ReplyDecisionAllowOnce:
+		decision = "once"
 	case event.ReplyDecisionAllowAlways:
 		decision = "always"
 	case event.ReplyDecisionDeny:
 		// The owner's note is what tells the agent why, so it goes with the rejection.
-		decision, message = "reject", p.Message
+		message = p.Message
+	default:
+		// Only an explicit allow may approve: a decision this code does not know rejects, so a broken or newer
+		// host cannot grant anything the owner did not ask for.
+		q.log.Warn("opencode permission.reply unknown decision", "decision", string(p.Decision))
 	}
 	return q.answer(req, func() error {
 		return q.r.ReplyPermission(ctx, req.sid, req.id, decision, message)
 	})
 }
 
-// questionReply answers a question form: each field with the option the owner picked or the text they typed, a
-// field that takes several values with the list. No answer at all is the host's refusal, and the form is withdrawn.
+// questionReply answers a question form: each field with the option the owner picked or the text they typed, and a
+// field that takes several values with the list. An option the owner added to goes with the addition in the one value
+// a single field takes, so the agent gets both. The text typed in the composer instead of the options answers every
+// field left empty. Only a form with nothing to answer is withdrawn.
 func (q *requests) questionReply(ctx context.Context, p event.QuestionReply) []event.EventDraft {
 	req := q.take(p.RequestID, questionRequest)
 	if req == nil {
 		q.log.Warn("opencode question.reply not shown", "request", p.RequestID)
 		return nil
-	}
-	if len(p.Answers) == 0 {
-		return q.answer(req, func() error { return q.r.WithdrawForm(ctx, req.sid, req.id) })
 	}
 	multi := map[string]bool{}
 	for _, f := range req.fields {
@@ -336,12 +360,31 @@ func (q *requests) questionReply(ctx context.Context, p event.QuestionReply) []e
 			if a.Text != "" {
 				values = append(values, a.Text)
 			}
-			answer[a.QuestionID] = values
+			if len(values) > 0 {
+				answer[a.QuestionID] = values
+			}
 		case len(a.OptionIds) > 0:
-			answer[a.QuestionID] = a.OptionIds[0]
+			value := a.OptionIds[0]
+			if a.Text != "" {
+				// The addition belongs to the option: the field takes one value, and the agent must see both.
+				value += ": " + a.Text
+			}
+			answer[a.QuestionID] = value
 		case a.Text != "":
 			answer[a.QuestionID] = a.Text
 		}
+	}
+	if p.Text != "" {
+		// The composer text is a whole answer to the form, not a note on it: every field the owner did not fill
+		// with an option or its own text takes it.
+		for _, f := range req.fields {
+			if _, ok := answer[f.key]; !ok {
+				answer[f.key] = p.Text
+			}
+		}
+	}
+	if len(answer) == 0 {
+		return q.answer(req, func() error { return q.r.WithdrawForm(ctx, req.sid, req.id) })
 	}
 	return q.answer(req, func() error { return q.r.ReplyForm(ctx, req.sid, req.id, answer) })
 }
@@ -482,6 +525,19 @@ func (q *requests) refuse(ctx context.Context, req *entry) {
 	if err := q.r.ReplyPermission(ctx, req.sid, req.id, "reject", ""); err != nil {
 		q.log.Warn("opencode permission not refused", "request", req.id, "err", err)
 	}
+}
+
+// refuseUnreadable answers a request frame the rest of which did not decode: the agent waits for an answer either
+// way, so the id alone is enough to refuse it by (see refuse) instead of leaving the turn hanging. A frame without a
+// readable id cannot be answered at all and is dropped. Only the frame type is logged: what such a frame carries is
+// exactly what the owner would have decided on, and none of it may end up in a log.
+func (q *requests) refuseUnreadable(ctx context.Context, e Envelope, id, sid string, kind requestKind) {
+	if id == "" {
+		q.log.Warn("opencode request frame without a request id", "type", e.Type)
+		return
+	}
+	q.log.Warn("opencode request frame refused", "type", e.Type)
+	q.refuse(ctx, &entry{kind: kind, id: id, sid: sid})
 }
 
 // withdraw takes a form of the session sid away unanswered.
