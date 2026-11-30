@@ -90,6 +90,7 @@ type update struct {
 	ClaudeAttribution *bool   `json:"claudeAttribution"`
 	AgentLanguage     *string `json:"agentLanguage"`
 	AgentInstructions *string `json:"agentInstructions"`
+	DefaultModel      *string `json:"defaultModel"`
 }
 
 func invalid(field string) error {
@@ -170,6 +171,12 @@ func (u update) patch() (Patch, error) {
 	if p.AgentInstructions, err = instructions(u.AgentInstructions); err != nil {
 		return p, err
 	}
+	if u.DefaultModel != nil {
+		if !apitypes.ValidDefaultModel(*u.DefaultModel) {
+			return p, invalid("defaultModel")
+		}
+		p.DefaultModel = u.DefaultModel
+	}
 	return p, nil
 }
 
@@ -180,7 +187,8 @@ func View(p Profile) apitypes.Profile {
 		ConfigRepo: p.ConfigRepo, ConfigSync: apitypes.ConfigSync{State: apitypes.ConfigSyncState(p.ConfigSyncState),
 			SyncedAt: p.ConfigSyncedAt, Commit: p.ConfigCommit, Files: p.ConfigFiles,
 			ErrorCode: apitypes.ErrorCode(p.ConfigErrorCode)}, ClaudeAttribution: p.ClaudeAttribution,
-		AgentLanguage: apitypes.AgentLanguage(p.AgentLanguage), AgentInstructions: p.AgentInstructions}
+		AgentLanguage: apitypes.AgentLanguage(p.AgentLanguage), AgentInstructions: p.AgentInstructions,
+		DefaultModel: p.DefaultModel}
 }
 
 // Agent is what of the profile reaches a session's agent (flowdproto.SessionSpec.Preferences).

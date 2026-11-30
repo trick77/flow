@@ -64,7 +64,7 @@
       },
       "patch": {
         "tags": ["profile"], "operationId": "updateProfile", "x-flow-area": "profile",
-        "summary": "Change the profile", "description": "Absent fields stay as they are; an empty gitName, gitEmail or configRepo clears it. Text with a control character, a gitEmail that is no address, or a value past its bound is invalid_request with the field. A changed git identity reaches warm sandboxes at once and applies to session hosts started afterwards; sessions get it only when both name and email are set.",
+        "summary": "Change the profile", "description": "Absent fields stay as they are; an empty gitName, gitEmail, configRepo or defaultModel clears it. Text with a control character, a gitEmail that is no address, or a value past its bound is invalid_request with the field. A changed git identity reaches warm sandboxes at once and applies to session hosts started afterwards; sessions get it only when both name and email are set.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProfileUpdate" } } } },
         "responses": { "200": { "$ref": "#/components/responses/Profile" }, "400": { "$ref": "#/components/responses/Error" }, "401": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -150,7 +150,7 @@
       },
       "patch": {
         "tags": ["projects"], "operationId": "updateProject", "x-flow-area": "projects",
-        "summary": "Rename a project", "description": "Absent fields stay as they are. The name is trimmed: invalid_request (field name) when empty or longer than 64 characters, conflict (field name) when another project has it, sandbox_busy while the project is being deleted.",
+        "summary": "Update a project", "description": "Absent fields stay as they are. The name is trimmed: invalid_request (field name) when empty or longer than 64 characters, conflict (field name) when another project has it, sandbox_busy while the project is being deleted. An empty defaultModel clears it (the owner's default applies); one with white space or a control character, or longer than 200 bytes, is invalid_request (field defaultModel).",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectUpdate" } } } },
         "responses": { "200": { "$ref": "#/components/responses/Project" }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       },
@@ -514,7 +514,7 @@
         }
       },
       "Profile": {
-        "type": "object", "required": ["gitName", "gitEmail", "language", "formatLocale", "timeZone", "sidebarGrouping", "configSync", "claudeAttribution", "agentLanguage", "agentInstructions"],
+        "type": "object", "required": ["gitName", "gitEmail", "language", "formatLocale", "timeZone", "sidebarGrouping", "configSync", "claudeAttribution", "agentLanguage", "agentInstructions", "defaultModel"],
         "properties": {
           "gitName": { "type": "string" },
           "gitEmail": { "type": "string" },
@@ -526,7 +526,8 @@
           "configSync": { "$ref": "#/components/schemas/ConfigSync" },
           "claudeAttribution": { "type": "boolean", "description": "Claude Code adds its attribution to commits and pull requests; off by default. New sessions get it." },
           "agentLanguage": { "$ref": "#/components/schemas/AgentLanguage" },
-          "agentInstructions": { "type": "string", "description": "The owner's standing instructions, appended to the system prompt of every new session in every project. Empty: none." }
+          "agentInstructions": { "type": "string", "description": "The owner's standing instructions, appended to the system prompt of every new session in every project. Empty: none." },
+          "defaultModel": { "type": "string", "description": "The model a new session is preselected with: a model id of the agent catalog, orchestrated, or empty for the catalog's default." }
         }
       },
       "AgentLanguage": {
@@ -546,7 +547,8 @@
           "configRepo": { "type": "string", "description": "Empty string clears it." },
           "claudeAttribution": { "type": "boolean" },
           "agentLanguage": { "$ref": "#/components/schemas/AgentLanguage" },
-          "agentInstructions": { "type": "string", "description": "At most 4000 bytes of UTF-8 after trimming (Unicode white space and U+FEFF, so a leading byte order mark is not stored; U+FEFF inside the text is kept); line breaks and tabs allowed (CRLF taken as LF), other control characters refused. Empty string clears it." }
+          "agentInstructions": { "type": "string", "description": "At most 4000 bytes of UTF-8 after trimming (Unicode white space and U+FEFF, so a leading byte order mark is not stored; U+FEFF inside the text is kept); line breaks and tabs allowed (CRLF taken as LF), other control characters refused. Empty string clears it." },
+          "defaultModel": { "type": "string", "description": "A model id of the agent catalog or orchestrated; white space, control characters and more than 200 bytes refused. Empty string clears it." }
         }
       },
       "GitHubState": {
@@ -663,13 +665,14 @@
         }
       },
       "Project": {
-        "type": "object", "required": ["id", "name", "repos", "sandbox", "createdAt"],
+        "type": "object", "required": ["id", "name", "repos", "sandbox", "createdAt", "defaultModel"],
         "properties": {
           "id": { "type": "string" },
           "name": { "type": "string" },
           "repos": { "type": "array", "items": { "$ref": "#/components/schemas/ProjectRepo" } },
           "sandbox": { "$ref": "#/components/schemas/Sandbox" },
-          "createdAt": { "type": "string", "format": "date-time" }
+          "createdAt": { "type": "string", "format": "date-time" },
+          "defaultModel": { "type": "string", "description": "This project's own default model for a new session: a model id of the agent catalog, orchestrated, or empty for the owner's default." }
         }
       },
       "ProjectList": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Project" } } } },
@@ -680,7 +683,13 @@
           "repos": { "type": "array", "items": { "type": "string" }, "description": "owner/name of each repository." }
         }
       },
-      "ProjectUpdate": { "type": "object", "properties": { "name": { "type": "string" } } },
+      "ProjectUpdate": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "defaultModel": { "type": "string", "description": "A model id of the agent catalog or orchestrated; white space, control characters and more than 200 bytes refused. Empty string clears it." }
+        }
+      },
       "ProjectRepoAdd": { "type": "object", "required": ["fullName"], "properties": { "fullName": { "type": "string" } } },
       "Provider": { "type": "string", "enum": ["claude", "opencode"] },
       "ClaudeAuth": {

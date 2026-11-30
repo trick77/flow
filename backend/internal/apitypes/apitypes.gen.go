@@ -131,6 +131,9 @@ type Profile struct {
 	// The owner's standing instructions, appended to the system prompt of every new session in every project. Empty:
 	// none.
 	AgentInstructions string `json:"agentInstructions"`
+	// The model a new session is preselected with: a model id of the agent catalog, orchestrated, or empty for the
+	// catalog's default.
+	DefaultModel string `json:"defaultModel"`
 }
 
 // AgentLanguage: The language agents talk to the owner in, independent of the UI language. auto: no preference,
@@ -166,6 +169,9 @@ type ProfileUpdate struct {
 	// not stored; U+FEFF inside the text is kept); line breaks and tabs allowed (CRLF taken as LF), other control
 	// characters refused. Empty string clears it.
 	AgentInstructions string `json:"agentInstructions,omitempty"`
+	// A model id of the agent catalog or orchestrated; white space, control characters and more than 200 bytes
+	// refused. Empty string clears it.
+	DefaultModel string `json:"defaultModel,omitempty"`
 }
 
 // GitHubState: disconnected: no connection (in a poll answer: the owner denied the code on GitHub; with noCode:
@@ -338,6 +344,9 @@ type Project struct {
 	Repos     []ProjectRepo `json:"repos"`
 	Sandbox   Sandbox       `json:"sandbox"`
 	CreatedAt time.Time     `json:"createdAt"`
+	// This project's own default model for a new session: a model id of the agent catalog, orchestrated, or empty
+	// for the owner's default.
+	DefaultModel string `json:"defaultModel"`
 }
 
 // ProjectList is part of the contract.
@@ -355,6 +364,9 @@ type ProjectCreate struct {
 // ProjectUpdate is part of the contract.
 type ProjectUpdate struct {
 	Name string `json:"name,omitempty"`
+	// A model id of the agent catalog or orchestrated; white space, control characters and more than 200 bytes
+	// refused. Empty string clears it.
+	DefaultModel string `json:"defaultModel,omitempty"`
 }
 
 // ProjectRepoAdd is part of the contract.

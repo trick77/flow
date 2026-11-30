@@ -26,6 +26,7 @@ const projects: Project[] = [
     ],
     sandbox: { state: "warm" },
     createdAt: "2026-11-01T00:00:00Z",
+    defaultModel: "",
   },
   {
     id: "p2",
@@ -33,6 +34,7 @@ const projects: Project[] = [
     repos: [{ id: "r3", fullName: "dev/harbor", defaultBranch: "master" }],
     sandbox: { state: "stopped" },
     createdAt: "2026-11-01T00:00:00Z",
+    defaultModel: "",
   },
 ];
 
@@ -753,6 +755,7 @@ describe("NewSession", () => {
     })),
     sandbox: { state: "warm" },
     createdAt: "2026-11-01T00:00:00Z",
+    defaultModel: "",
   });
 
   it("names a single repository instead of offering a checkbox", async () => {

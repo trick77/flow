@@ -21,6 +21,7 @@ function project(over: Partial<Project> = {}, sandbox?: Sandbox): Project {
       flowdVersion: "0.1.0-abc",
     },
     createdAt: "2026-11-26T10:00:00Z",
+    defaultModel: "",
     ...over,
   };
 }

@@ -23,6 +23,7 @@ const proj = (id: string, name: string): Project => ({
   repos: [],
   sandbox: { state: "warm" },
   createdAt: ago(9000),
+  defaultModel: "",
 });
 
 const s = (over: Partial<SessionSummary>): SessionSummary => ({

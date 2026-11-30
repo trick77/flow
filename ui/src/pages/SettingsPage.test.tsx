@@ -26,6 +26,7 @@ const profile: Profile = {
   claudeAttribution: false,
   agentLanguage: "auto",
   agentInstructions: "",
+  defaultModel: "",
 };
 
 const token: ApiKey = {

@@ -47,19 +47,43 @@ func TestSQL(t *testing.T) {
 	if _, err := s.Repo(ctx, "nope"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("missing repo: %v", err)
 	}
-	if err := s.Rename(ctx, "p1", "renamed"); err != nil {
+	str := func(v string) *string { return &v }
+	if err := s.Update(ctx, "p1", Patch{Name: str("renamed")}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.Get(ctx, "p1"); err != nil || got.Name != "renamed" {
+	if got, err := s.Get(ctx, "p1"); err != nil || got.Name != "renamed" || got.DefaultModel != "" {
 		t.Errorf("Get = %+v, %v", got, err)
 	}
-	if list, err := s.List(ctx); err != nil || len(list) != 1 {
+	if err := s.Update(ctx, "p1", Patch{DefaultModel: str(apitypes.Orchestrated)}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Get(ctx, "p1"); err != nil || got.DefaultModel != apitypes.Orchestrated || got.Name != "renamed" {
+		t.Errorf("Get after a default-only update = %+v, %v", got, err)
+	}
+	if list, err := s.List(ctx); err != nil || len(list) != 1 || list[0].DefaultModel != apitypes.Orchestrated {
 		t.Errorf("List = %v, %v", list, err)
+	}
+	if err := s.Update(ctx, "p1", Patch{DefaultModel: str(strings.Repeat("m", 201))}); err == nil {
+		t.Error("201-byte default model accepted")
+	}
+	// One statement: a refused field takes the other one with it.
+	if err := s.Update(ctx, "p1", Patch{Name: str("lost"), DefaultModel: str(strings.Repeat("m", 201))}); err == nil {
+		t.Error("201-byte default model accepted alongside a name")
+	}
+	if err := s.Update(ctx, "p1", Patch{Name: str("both"), DefaultModel: str("")}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Get(ctx, "p1"); err != nil || got.Name != "both" || got.DefaultModel != "" {
+		t.Errorf("both fields: %+v, %v", got, err)
+	}
+	if err := s.Update(ctx, "x", Patch{}); err != nil {
+		t.Errorf("an empty patch: %v", err)
 	}
 	if err := s.RemoveRepo(ctx, "r2"); err != nil {
 		t.Error(err)
 	}
-	for _, err := range []error{s.Rename(ctx, "x", "y"), s.Delete(ctx, "x"), s.RemoveRepo(ctx, "x")} {
+	for _, err := range []error{s.Update(ctx, "x", Patch{Name: str("y")}), s.Update(ctx, "x", Patch{DefaultModel: str("m")}),
+		s.Delete(ctx, "x"), s.RemoveRepo(ctx, "x")} {
 		if !errors.Is(err, ErrNotFound) {
 			t.Errorf("on a missing row: %v", err)
 		}
@@ -413,6 +437,11 @@ func TestAPI(t *testing.T) {
 	}
 }
 
+// failingUpdate is the SQL store whose Update fails.
+type failingUpdate struct{ SQL }
+
+func (failingUpdate) Update(context.Context, string, Patch) error { return errors.New("disk full") }
+
 func TestAPI_UpdateProject(t *testing.T) {
 	s := open(t)
 	ctx := t.Context()
@@ -463,10 +492,78 @@ func TestAPI_UpdateProject(t *testing.T) {
 	if w := patch("p1", `{"name":"late"}`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "sandbox_busy") {
 		t.Errorf("rename while deleting: %d %s", w.Code, w.Body)
 	}
-	a.Sandboxes = &fakeSandboxes{}
-	if w := patch("nope", `{"name":"x"}`); w.Code != http.StatusNotFound {
-		t.Errorf("missing project: %d", w.Code)
+	if w := patch("p1", `{"name":"late","defaultModel":"claude-opus-5-5"}`); w.Code != http.StatusConflict {
+		t.Errorf("rename and default while deleting: %d %s", w.Code, w.Body)
 	}
+	if got, _ := s.Get(ctx, "p1"); got.DefaultModel != "" {
+		t.Errorf("default written despite a refused rename: %q", got.DefaultModel)
+	}
+	// A default alone is refused too: its project.updated could follow the delete's project.removed. The refusal
+	// comes before validation, as for a name.
+	events = nil
+	for _, body := range []string{`{"defaultModel":"claude-opus-5-5"}`, `{"name":""}`} {
+		if w := patch("p1", body); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "sandbox_busy") {
+			t.Errorf("%s while deleting: %d %s", body, w.Code, w.Body)
+		}
+	}
+	if got, _ := s.Get(ctx, "p1"); got.DefaultModel != "" || len(events) != 0 {
+		t.Errorf("while deleting: stored %+v, events %+v", got, events)
+	}
+	a.Sandboxes = &fakeSandboxes{}
+	for _, body := range []string{`{"name":"x"}`, `{"name":""}`} {
+		if w := patch("nope", body); w.Code != http.StatusNotFound {
+			t.Errorf("%s on a missing project: %d %s", body, w.Code, w.Body)
+		}
+	}
+
+	// The default model: set, cleared, refused; a default-only change publishes the project too.
+	for _, m := range []string{apitypes.Orchestrated, "claude-opus-5-5", ""} {
+		events = nil
+		w := patch("p1", `{"defaultModel":"`+m+`"}`)
+		var p apitypes.Project
+		_ = json.Unmarshal(w.Body.Bytes(), &p)
+		if w.Code != http.StatusOK || p.DefaultModel != m {
+			t.Errorf("defaultModel %q: %d %s", m, w.Code, w.Body)
+		}
+		if got, _ := s.Get(ctx, "p1"); got.DefaultModel != m {
+			t.Errorf("stored defaultModel %q, want %q", got.DefaultModel, m)
+		}
+		if len(events) != 1 || events[0].Kind != apitypes.AppEventKindProjectUpdated || events[0].Project == nil ||
+			events[0].Project.DefaultModel != m {
+			t.Errorf("defaultModel %q: events %+v", m, events)
+		}
+	}
+	for _, body := range []string{`{"defaultModel":"has space"}`, `{"defaultModel":"` + strings.Repeat("m", 201) + `"}`,
+		`{"name":"fine","defaultModel":"a\tb"}`} {
+		events = nil
+		w := patch("p1", body)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_request") ||
+			!strings.Contains(w.Body.String(), `"defaultModel"`) || len(events) != 0 {
+			t.Errorf("%s: %d %s, events %+v", body, w.Code, w.Body, events)
+		}
+	}
+	if got, _ := s.Get(ctx, "p1"); got.Name == "fine" {
+		t.Error("name written despite an invalid default model")
+	}
+	events = nil
+	w = patch("p1", `{"name":"both","defaultModel":"claude-sonnet-5-5"}`)
+	if got, _ := s.Get(ctx, "p1"); w.Code != http.StatusOK || got.Name != "both" || got.DefaultModel != "claude-sonnet-5-5" ||
+		len(events) != 1 {
+		t.Errorf("both fields: %d %s, stored %+v, events %+v", w.Code, w.Body, got, events)
+	}
+	if w := patch("nope", `{"defaultModel":"x"}`); w.Code != http.StatusNotFound {
+		t.Errorf("default of a missing project: %d", w.Code)
+	}
+	// A failed write: 500, neither field changed, no event.
+	a.Store = failingUpdate{s}
+	events = nil
+	if w := patch("p1", `{"name":"never","defaultModel":"claude-haiku-5-5"}`); w.Code != 500 {
+		t.Errorf("failed update: %d %s", w.Code, w.Body)
+	}
+	if got, _ := s.Get(ctx, "p1"); got.Name != "both" || got.DefaultModel != "claude-sonnet-5-5" || len(events) != 0 {
+		t.Errorf("after a failed update: stored %+v, events %+v", got, events)
+	}
+	a.Store = s
 	_ = s.DB.Close()
 	if w := patch("p1", `{"name":"x"}`); w.Code != 500 {
 		t.Errorf("closed database: %d", w.Code)

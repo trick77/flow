@@ -89,6 +89,7 @@ describe("SetupLog", () => {
       repos: [],
       sandbox: { state: "failed", errorCode },
       createdAt: "2026-11-26T10:00:00Z",
+      defaultModel: "",
     });
     serve([{ status: 200, body: { state: "failed", lines: lines(1, 1) } }]);
     render(

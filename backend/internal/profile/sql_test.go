@@ -67,6 +67,22 @@ func TestSQL_AgentLanguage(t *testing.T) {
 	}
 }
 
+// The default model: none in the seeded row, stored as given, held to 200 bytes by the table.
+func TestSQL_DefaultModel(t *testing.T) {
+	s := openSQL(t)
+	ctx := t.Context()
+	if p, err := s.Get(ctx); err != nil || p.DefaultModel != "" {
+		t.Fatalf("seeded row %+v, %v", p, err)
+	}
+	p, err := s.Update(ctx, Patch{DefaultModel: ptr("orchestrated")})
+	if err != nil || p.DefaultModel != "orchestrated" || p.AgentLanguage != "auto" {
+		t.Fatalf("orchestrated: %+v, %v", p, err)
+	}
+	if _, err := s.Update(ctx, Patch{DefaultModel: ptr(strings.Repeat("m", 201))}); err == nil {
+		t.Error("the table's check accepted more than 200 bytes")
+	}
+}
+
 // The standing instructions are stored as given and reach the agent; the table holds them to 4000 bytes too.
 func TestSQL_AgentInstructions(t *testing.T) {
 	s := openSQL(t)

@@ -38,6 +38,7 @@ const profile: Profile = {
   claudeAttribution: false,
   agentLanguage: "auto",
   agentInstructions: "",
+  defaultModel: "",
 };
 
 const json = (status: number, body: unknown) =>
@@ -95,6 +96,7 @@ describe("NewSession without a git identity", () => {
           ],
           sandbox: { state: "warm" as const },
           createdAt: "2026-11-01T00:00:00Z",
+          defaultModel: "",
         },
       ],
       onCreated: vi.fn(),

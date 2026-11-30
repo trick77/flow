@@ -124,7 +124,7 @@ func (a *API) project(ctx context.Context, p Project) (apitypes.Project, error) 
 		return apitypes.Project{}, err
 	}
 	out := apitypes.Project{ID: p.ID, Name: p.Name, CreatedAt: p.CreatedAt, Repos: []apitypes.ProjectRepo{},
-		Sandbox: a.Sandboxes.Describe(ctx, p.ID)}
+		Sandbox: a.Sandboxes.Describe(ctx, p.ID), DefaultModel: p.DefaultModel}
 	for _, r := range repos {
 		out.Repos = append(out.Repos, apitypes.ProjectRepo{ID: r.ID, FullName: r.FullName, DefaultBranch: r.DefaultBranch})
 	}
@@ -243,32 +243,46 @@ func (a *API) CreateProject(w http.ResponseWriter, r *http.Request) {
 	httpapi.WriteJSON(w, http.StatusCreated, ap)
 }
 
-// UpdateProject implements httpapi.Projects: renames the project, refused (sandbox_busy) while it is being deleted.
-// An absent name leaves it as it is (the answer is the project, no event goes out). The name is display only: the sandbox, its directories and the sessions go by id.
+// UpdateProject implements httpapi.Projects: renames the project and sets or clears its default model. In this order:
+// not_found for a missing project; sandbox_busy while it is being deleted, when either field was sent; invalid_request
+// for a field that is no name or default model; then both fields in one write (conflict when another project has the
+// name). Absent fields leave the project as it is (with neither, the answer is the project and no event goes out). The
+// name is display only: the sandbox, its directories and the sessions go by id.
 func (a *API) UpdateProject(w http.ResponseWriter, r *http.Request) {
-	// A pointer, unlike the generated type's omitempty string: an absent name is no change, an empty one refused.
+	// Pointers, unlike the generated type's omitempty strings: an absent field is no change, an empty name refused,
+	// an empty default model cleared.
 	var in struct {
-		Name *string `json:"name"`
+		Name         *string `json:"name"`
+		DefaultModel *string `json:"defaultModel"`
 	}
 	if err := httpapi.Decode(r, &in); err != nil {
 		httpapi.WriteError(w, err)
 		return
 	}
 	id := r.PathValue("projectId")
+	changed := in.Name != nil || in.DefaultModel != nil
 	p, err := a.Store.Get(r.Context(), id)
-	if err == nil && in.Name != nil {
-		// A project on its way out is not renamed: the rename's project.updated could follow the delete's
+	if err == nil && changed {
+		// A project on its way out is not changed: the change's project.updated could follow the delete's
 		// project.removed and bring the project back in every list.
 		if a.Sandboxes.Describe(r.Context(), id).State == apitypes.SandboxStateDeleting {
 			httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSandboxBusy, ""))
 			return
 		}
-		name, ok := validName(*in.Name)
-		if !ok {
-			httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "name"})
+		patch := Patch{DefaultModel: in.DefaultModel}
+		if in.Name != nil {
+			name, ok := validName(*in.Name)
+			if !ok {
+				httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "name"})
+				return
+			}
+			patch.Name = &name
+		}
+		if in.DefaultModel != nil && !apitypes.ValidDefaultModel(*in.DefaultModel) {
+			httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "defaultModel"})
 			return
 		}
-		if err = a.Store.Rename(r.Context(), id, name); err != nil && strings.Contains(err.Error(), "UNIQUE") {
+		if err = a.Store.Update(r.Context(), id, patch); err != nil && strings.Contains(err.Error(), "UNIQUE") {
 			httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "name"})
 			return
 		}
@@ -288,7 +302,7 @@ func (a *API) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	if in.Name != nil {
+	if changed {
 		a.publish(apitypes.AppEvent{Kind: apitypes.AppEventKindProjectUpdated, Project: &ap, ProjectID: ap.ID})
 	}
 	httpapi.WriteJSON(w, http.StatusOK, ap)

@@ -142,6 +142,19 @@ func TestAPI(t *testing.T) {
 			t.Errorf("instructions %.40s: %d %.80s, changed %d", body, w.Code, w.Body, changed)
 		}
 	}
+	// The default model: none by default; orchestrated, a model id, cleared again; published, no push.
+	if p.DefaultModel != "" {
+		t.Errorf("default model by default: %q", p.DefaultModel)
+	}
+	for _, m := range []string{"orchestrated", "claude-opus-5-5", ""} {
+		events = nil
+		w = call(t, a.UpdateProfile, "PATCH", `{"defaultModel":"`+m+`"}`)
+		p = apitypes.Profile{}
+		if err := json.Unmarshal(w.Body.Bytes(), &p); w.Code != 200 || err != nil || p.DefaultModel != m ||
+			changed != 1 || len(events) != 1 || events[0].Kind != apitypes.AppEventKindProfileUpdated {
+			t.Errorf("default model %q: %d %s, changed %d, events %+v", m, w.Code, w.Body, changed, events)
+		}
+	}
 	// An empty value clears.
 	w = call(t, a.UpdateProfile, "PATCH", `{"gitEmail":"","configRepo":""}`)
 	p = apitypes.Profile{}
@@ -171,10 +184,13 @@ func TestAPI(t *testing.T) {
 		`{"agentInstructions":"a\u001b[31mb"}`:                                     "agentInstructions",
 		`{"agentInstructions":"a\u0000b"}`:                                         "agentInstructions",
 		`{"agentInstructions":"a\u0085b"}`:                                         "agentInstructions",
+		`{"defaultModel":"claude opus"}`:                                           "defaultModel",
+		`{"defaultModel":"` + strings.Repeat("m", 201) + `"}`:                      "defaultModel",
 	} {
 		w := call(t, a.UpdateProfile, "PATCH", body)
 		var e apitypes.Error
-		if err := json.Unmarshal(w.Body.Bytes(), &e); w.Code != 400 || err != nil || e.Field != field {
+		if err := json.Unmarshal(w.Body.Bytes(), &e); w.Code != 400 || err != nil || e.Field != field ||
+			e.Code != apitypes.ErrorCodeInvalidRequest {
 			t.Errorf("%s: %d %s, want field %s", body, w.Code, w.Body, field)
 		}
 	}
