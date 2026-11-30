@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -200,16 +201,23 @@ func takeFrom(ctx context.Context, dir string, st store, start Snapshot) (Snapsh
 // written, and looks again at one that is not older. A copy stamped with the moment it was written therefore misses an
 // edit of the same size made in the same second as the index write (measured with git 2.54: `git ls-files -m` lists it
 // on a copy with the original's time and not on a freshly stamped one).
+// The content and the time come from one open file: git replaces the index by a rename, so a second lookup by name
+// could stamp the copy with a newer index's time.
 func copyIndex(tmp, index string) error {
-	b, err := os.ReadFile(index) //nolint:gosec // the worktree's own index, from git rev-parse --git-path
+	f, err := os.Open(index) //nolint:gosec // the worktree's own index, from git rev-parse --git-path
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	b, err := io.ReadAll(f)
 	if err != nil {
 		return err
 	}
 	if err := os.WriteFile(tmp, b, 0o600); err != nil { //nolint:gosec // the side store, a name this package made
-		return err
-	}
-	fi, err := os.Stat(index)
-	if err != nil {
 		return err
 	}
 	return os.Chtimes(tmp, fi.ModTime(), fi.ModTime())
@@ -392,14 +400,14 @@ func splitNUL(b []byte) []string {
 // nothing gives two nils. The two answers are independent where they can be: the commits part runs also when the work
 // tree cannot be compared, and both results come with the errors joined.
 func Facts(ctx context.Context, dir, repo string, start Snapshot, base Base) (*event.FilesChanged, *event.CommitsAdded, error) {
+	var end Snapshot
 	st, err := openStore(ctx, dir)
-	if err != nil {
-		return nil, nil, err
+	if err == nil {
+		end, err = takeFrom(ctx, dir, st, start)
 	}
-	end, err := takeFrom(ctx, dir, st, start)
 	if err != nil {
-		// The commits part needs neither a tree nor an index: only HEAD and the branch it names. A work tree that
-		// cannot be snapshotted may still have committed on its branch.
+		// The commits part needs neither a tree nor an index nor the side store: only HEAD and the branch it names.
+		// A work tree that cannot be snapshotted may still have committed on its branch.
 		if h, herr := heads(ctx, dir); herr == nil {
 			end = h
 		}

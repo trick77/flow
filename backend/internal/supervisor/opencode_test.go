@@ -546,6 +546,17 @@ func (listGhost) List(context.Context, string) ([]string, error) {
 	return []string{"flow-session-ghost.service"}, nil
 }
 
+// listFirst lists unit before the units the wrapped ones run, whatever order they come in.
+type listFirst struct {
+	Units
+	unit string
+}
+
+func (u listFirst) List(ctx context.Context, glob string) ([]string, error) {
+	units, err := u.Units.List(ctx, glob)
+	return append([]string{u.unit}, slices.DeleteFunc(units, func(x string) bool { return x == u.unit })...), err
+}
+
 // A turn of an OpenCode session is what holds a restart back; a Claude session's turn never counts, and what flowd
 // cannot tell counts as busy.
 func TestOpenCodeBusy(t *testing.T) {
@@ -559,19 +570,41 @@ func TestOpenCodeBusy(t *testing.T) {
 	if !failing.openCodeBusy(ctx) {
 		t.Error("a failing listing counted as no turn")
 	}
-	// A session unit without a spec names no provider, so no turn; one whose spec cannot be read may have one.
+	// A session unit without a spec names no provider, so no turn; nor does one whose spec is not flowd's (the agent
+	// owns that directory and could hold every restart with it). One whose spec cannot be read may have one.
 	ghost := New(Options{Root: r.root, Units: listGhost{}, Run: ExecRunner{}, Log: discard})
 	if ghost.openCodeBusy(ctx) {
 		t.Error("a unit without a spec counted as busy")
 	}
-	if err := os.MkdirAll(filepath.Join(r.root, layout.SessionSpecFile("ghost")), 0o700); err != nil {
+	ghostSpec := filepath.Join(r.root, layout.SessionSpecFile("ghost"))
+	if err := os.MkdirAll(ghostSpec, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if !ghost.openCodeBusy(ctx) {
-		t.Error("a spec that cannot be read counted as no turn")
+	if ghost.openCodeBusy(ctx) {
+		t.Error("a spec that is not flowd's counted as busy")
 	}
-	if err := os.Remove(filepath.Join(r.root, layout.SessionSpecFile("ghost"))); err != nil {
+	if err := os.Remove(ghostSpec); err != nil {
 		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/null", ghostSpec); err != nil {
+		t.Fatal(err)
+	}
+	if ghost.openCodeBusy(ctx) {
+		t.Error("a linked spec counted as busy")
+	}
+	if err := os.Remove(ghostSpec); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() != 0 { // root reads a file of mode 0 anyway
+		if err := os.WriteFile(ghostSpec, []byte("{}"), 0o000); err != nil {
+			t.Fatal(err)
+		}
+		if !ghost.openCodeBusy(ctx) {
+			t.Error("a spec that cannot be read counted as no turn")
+		}
+		if err := os.Remove(ghostSpec); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	for _, spec := range []flowdproto.SessionSpec{
@@ -618,6 +651,25 @@ func TestOpenCodeBusy(t *testing.T) {
 	turn("s-oc")
 	if !s.openCodeBusy(ctx) {
 		t.Error("an OpenCode session's turn does not count")
+	}
+
+	// A host that no longer runs and so does not answer says nothing about the others: listed first, it must not end
+	// the search before the busy one.
+	gone := flowdproto.SessionSpec{ID: "s-gone", Name: "s-gone", Provider: event.ProviderOpencode, Model: "m",
+		Mode: event.PermissionModeAsk, Replay: true}
+	if _, err := r.api.EnsureSession(ctx, gone); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.units.Stop(ctx, layout.HostUnit("s-gone")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(r.root, layout.SessionSpecFile("s-gone"))); err != nil {
+		t.Fatalf("the stopped host's spec: %v", err)
+	}
+	first := New(Options{Root: r.root, Units: listFirst{r.units, layout.HostUnit("s-gone")}, Run: ExecRunner{},
+		Log: discard})
+	if !first.openCodeBusy(ctx) {
+		t.Error("a host that does not answer hid the turn of the next one")
 	}
 
 	// Stopped hosts run no turn.
@@ -1037,5 +1089,30 @@ func TestOpenCodePasswordMade(t *testing.T) {
 	}
 	if got, err := s.openCodePassword(); err != nil || got != pw {
 		t.Errorf("the sync replaced the password: %q, %v", got, err)
+	}
+	if s.restartOwed() {
+		t.Fatal("a restart owed after the sync")
+	}
+
+	// A file that lost its password line while the unit runs gets a fresh one: the unit read the old file at its
+	// start, so it owes a restart, or it would answer with a password no host has any more.
+	if err := os.WriteFile(path, []byte("# edited by hand\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := s.openCodePassword()
+	if err != nil || fresh == pw {
+		t.Fatalf("fresh password %q, %v", fresh, err)
+	}
+	if !s.restartOwed() {
+		t.Error("a fresh password owes opencode serve no restart")
+	}
+	if err := syncNow(t, s); err != nil {
+		t.Fatal(err)
+	}
+	if s.restartOwed() || !openCodeActive(units) {
+		t.Errorf("after the sync: owed %v, active %v", s.restartOwed(), openCodeActive(units))
+	}
+	if got, err := s.openCodePassword(); err != nil || got != fresh {
+		t.Errorf("the restart replaced the fresh password: %q, %v", got, err)
 	}
 }
