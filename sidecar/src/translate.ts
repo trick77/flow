@@ -687,16 +687,18 @@ export class Translator {
       // restart of the cost total its entries belong to totals that no longer
       // exist, so they go.
       if (reset) this.modelTotals = {};
+    } else if (reset) {
+      // The cost total restarted (/clear): every model counts from zero, and
+      // this result's totals are the new baseline. That holds with no
+      // baseline too: the totals fell below the earlier cost, so they are
+      // this turn's own work, not the session's earlier work.
+      models = modelUsageDelta(prev ?? {}, snap, true);
+      model = entryModel(models);
+      this.modelTotals = snap;
     } else if (prev === undefined) {
       // No baseline yet (a resumed session): this result's totals hold the
       // session's earlier work, so they only become the baseline.
       model = turnModel(snap);
-      this.modelTotals = snap;
-    } else if (reset) {
-      // The cost total restarted (/clear): every model counts from zero, and
-      // this result's totals are the new baseline.
-      models = modelUsageDelta(prev, snap, true);
-      model = entryModel(models);
       this.modelTotals = snap;
     } else {
       // Differences to the baseline. The baseline is merged, not replaced: a

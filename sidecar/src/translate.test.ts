@@ -1279,6 +1279,33 @@ describe("turn results", () => {
     });
   });
 
+  it("a resumed session whose first total fell below the earlier cost reports that result's models", () => {
+    const tr = translator({ resumed: true, prior: 0.3 });
+    // The total restarted (/clear before the resume): the snapshot is this
+    // turn's own work, not the session's earlier work.
+    const first = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 0.05,
+          modelUsage: { "claude-opus-5-5": entry(1000, 40, 0, 0, 0.05) },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data;
+    expect(first).toMatchObject({
+      costUsd: 0.05,
+      model: "claude-opus-5-5",
+      models: [
+        {
+          model: "claude-opus-5-5",
+          inputTokens: 1000,
+          outputTokens: 40,
+          costUsd: 0.05,
+        },
+      ],
+    });
+  });
+
   it("a resumed session whose earlier turns reported no cost still has no baseline", () => {
     const tr = translator({ resumed: true, prior: 0 });
     const first = valid(

@@ -206,6 +206,13 @@ func TestNormalizeTitle(t *testing.T) {
 		"_private_":         "_private_",
 		"**__init__**":      "__init__",
 		"__Fix the login__": "Fix the login",
+		// A code fence is no title: a fenced answer gives the line inside, marks alone are refused.
+		"```\nFix login bug\n```":     "Fix login bug",
+		"```text\nFix login bug\n```": "Fix login bug",
+		"~~~\nFix login bug\n~~~":     "Fix login bug",
+		"```":                         "",
+		"```text":                     "",
+		"---":                         "",
 		// Characters that hide or reorder text: the answer is refused.
 		"Rename " + string(rune(0x202e)) + "eman":         "",
 		"a" + string(rune(0x2067)) + "b":                  "",
