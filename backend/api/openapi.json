@@ -249,7 +249,7 @@
       },
       "patch": {
         "tags": ["sessions"], "operationId": "updateSession", "x-flow-area": "sessions",
-        "summary": "Change a session", "description": "Title, model, effort or permission mode; absent or empty fields stay as they are (effort default puts the agent back on its own). A mode above the cap is mode_above_cap; an empty title after trimming, a title or model id with a control (C1 included), bidi control, zero-width space, word joiner or BOM, or a model id with white space is invalid_request. A model, effort or mode change reaches the agent as a settings change (logged as session.settings, applied to a running agent at once, else at its next start); like sending a message it starts a stopped sandbox, since the log is what a restarted agent takes its settings from. A title change touches only the session. session.updated follows on the app stream.",
+        "summary": "Change a session", "description": "Title, model, effort or permission mode; absent or empty fields stay as they are (effort default puts the agent back on its own). A mode above the cap is mode_above_cap; an empty title after trimming, a title or model id with a control (C1 included), bidi control, zero-width space, word joiner or BOM, or a model id with white space is invalid_request. A model, effort or mode change reaches the agent as a settings change (logged as session.settings, applied to a running agent at once, else at its next start); like sending a message it starts a stopped sandbox, since the log is what a restarted agent takes its settings from. A title change touches only the session. A session with role orchestrator refuses a model or effort that differs from its own with conflict (field model or effort). A model that is a composition's id is conflict (field model) on a session without the role orchestrator, and no change on one with it. session.updated follows on the app stream.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionUpdate" } } } },
         "responses": { "200": { "$ref": "#/components/responses/Session" }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       },
@@ -722,7 +722,31 @@
           "models": { "type": "array", "items": { "$ref": "#/components/schemas/ModelInfo" } },
           "defaultModel": { "type": "string", "description": "Id of the model a new session gets unless the owner picks another; one of models." },
           "efforts": { "type": "array", "items": { "$ref": "#/components/schemas/Effort" }, "description": "The effort levels the agent takes, least to most, without default (always offered). Absent: the agent takes no effort. A model without a level runs it lowered (Claude Code downgrades it)." },
-          "defaultEffort": { "$ref": "#/components/schemas/Effort", "description": "The effort a new session gets unless the owner picks another." }
+          "defaultEffort": { "$ref": "#/components/schemas/Effort", "description": "The effort a new session gets unless the owner picks another." },
+          "compositions": { "type": "array", "items": { "$ref": "#/components/schemas/Composition" } }
+        }
+      },
+      "SessionRole": {
+        "type": "string",
+        "description": "standard: a session on one model. orchestrator: a session that plans and reviews and hands search and implementation to subagents of a fixed composition; set at creation.",
+        "enum": ["standard", "orchestrator"]
+      },
+      "CompositionRole": {
+        "type": "object", "required": ["name", "model"],
+        "properties": {
+          "name": { "type": "string", "description": "orchestrator for the session itself, else the subagent's name." },
+          "model": { "type": "string" },
+          "effort": { "$ref": "#/components/schemas/Effort" }
+        }
+      },
+      "Composition": {
+        "type": "object", "description": "A fixed set of models a session runs with, chosen in place of a model by sending its id as model; not configurable.",
+        "required": ["id", "available", "orchestrator", "subagents"],
+        "properties": {
+          "id": { "type": "string" },
+          "available": { "type": "boolean" },
+          "orchestrator": { "$ref": "#/components/schemas/CompositionRole" },
+          "subagents": { "type": "array", "items": { "$ref": "#/components/schemas/CompositionRole" } }
         }
       },
       "AgentCatalog": {
@@ -746,6 +770,7 @@
           "effort": { "$ref": "#/components/schemas/Effort" },
           "mode": { "$ref": "#/components/schemas/PermissionMode" },
           "modeCap": { "$ref": "#/components/schemas/PermissionMode" },
+          "role": { "$ref": "#/components/schemas/SessionRole", "description": "Absent reads as standard; the server always sends it." },
           "status": { "$ref": "#/components/schemas/SessionStatus" },
           "unseen": { "type": "boolean" },
           "repos": { "type": "array", "items": { "type": "string" }, "description": "Repository names (no owner)." },
@@ -798,7 +823,7 @@
           "repoIds": { "type": "array", "items": { "type": "string" } },
           "provider": { "$ref": "#/components/schemas/Provider" },
           "claudeAuth": { "$ref": "#/components/schemas/ClaudeAuth", "description": "For provider claude; default subscription_token. Never inferred from which credentials exist." },
-          "model": { "type": "string" },
+          "model": { "type": "string", "description": "A model id, or a composition's id (orchestrated), which the server resolves to the composition's orchestrator model and effort and the role orchestrator; with it, an absent effort, default or the composition's own effort is accepted and the session runs at the composition's effort, any other effort is invalid_request." },
           "effort": { "$ref": "#/components/schemas/Effort", "description": "Absent: default." },
           "mode": { "$ref": "#/components/schemas/PermissionMode" },
           "title": { "type": "string", "description": "Else derived from the first message." },

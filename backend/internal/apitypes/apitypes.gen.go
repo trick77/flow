@@ -476,7 +476,38 @@ type ProviderInfo struct {
 	// effort. A model without a level runs it lowered (Claude Code downgrades it).
 	Efforts []Effort `json:"efforts,omitempty"`
 	// The effort a new session gets unless the owner picks another.
-	DefaultEffort Effort `json:"defaultEffort,omitempty"`
+	DefaultEffort Effort        `json:"defaultEffort,omitempty"`
+	Compositions  []Composition `json:"compositions,omitempty"`
+}
+
+// SessionRole: standard: a session on one model. orchestrator: a session that plans and reviews and hands search
+// and implementation to subagents of a fixed composition; set at creation.
+type SessionRole string
+
+// SessionRole values.
+const (
+	SessionRoleStandard     SessionRole = "standard"
+	SessionRoleOrchestrator SessionRole = "orchestrator"
+)
+
+// SessionRoleValues lists every SessionRole.
+var SessionRoleValues = []SessionRole{SessionRoleStandard, SessionRoleOrchestrator}
+
+// CompositionRole is part of the contract.
+type CompositionRole struct {
+	// orchestrator for the session itself, else the subagent's name.
+	Name   string `json:"name"`
+	Model  string `json:"model"`
+	Effort Effort `json:"effort,omitempty"`
+}
+
+// Composition: A fixed set of models a session runs with, chosen in place of a model by sending its id as model;
+// not configurable.
+type Composition struct {
+	ID           string            `json:"id"`
+	Available    bool              `json:"available"`
+	Orchestrator CompositionRole   `json:"orchestrator"`
+	Subagents    []CompositionRole `json:"subagents"`
 }
 
 // AgentCatalog is part of the contract.
@@ -499,8 +530,10 @@ type SessionSummary struct {
 	Effort     Effort         `json:"effort,omitempty"`
 	Mode       PermissionMode `json:"mode"`
 	ModeCap    PermissionMode `json:"modeCap,omitempty"`
-	Status     SessionStatus  `json:"status"`
-	Unseen     bool           `json:"unseen"`
+	// Absent reads as standard; the server always sends it.
+	Role   SessionRole   `json:"role,omitempty"`
+	Status SessionStatus `json:"status"`
+	Unseen bool          `json:"unseen"`
 	// Repository names (no owner).
 	Repos  []string `json:"repos"`
 	Branch string   `json:"branch"`
@@ -574,7 +607,10 @@ type SessionCreate struct {
 	Provider  Provider `json:"provider"`
 	// For provider claude; default subscription_token. Never inferred from which credentials exist.
 	ClaudeAuth ClaudeAuth `json:"claudeAuth,omitempty"`
-	Model      string     `json:"model"`
+	// A model id, or a composition's id (orchestrated), which the server resolves to the composition's orchestrator
+	// model and effort and the role orchestrator; with it, an absent effort, default or the composition's own effort
+	// is accepted and the session runs at the composition's effort, any other effort is invalid_request.
+	Model string `json:"model"`
 	// Absent: default.
 	Effort Effort         `json:"effort,omitempty"`
 	Mode   PermissionMode `json:"mode"`

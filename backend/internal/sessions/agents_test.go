@@ -98,9 +98,21 @@ func TestListAgents(t *testing.T) {
 			p.DefaultEffort != apitypes.EffortDefault {
 			t.Errorf("%s: efforts %v, default %q", tc.name, p.Efforts, p.DefaultEffort)
 		}
+		// The one composition, fixed, available as Claude is.
+		if len(p.Compositions) != 1 {
+			t.Fatalf("%s: compositions %+v, want orchestrated only", tc.name, p.Compositions)
+		}
+		c := p.Compositions[0]
+		wantOrch := apitypes.CompositionRole{Name: "orchestrator", Model: "claude-fable-5-2", Effort: apitypes.EffortMedium}
+		wantSubs := []apitypes.CompositionRole{{Name: "Explore", Model: "claude-sonnet-5-5"},
+			{Name: "implementer", Model: "claude-opus-5-5", Effort: apitypes.EffortMedium}}
+		if c.ID != "orchestrated" || c.Available != tc.available || c.Orchestrator != wantOrch ||
+			!slices.Equal(c.Subagents, wantSubs) {
+			t.Errorf("%s: composition %+v", tc.name, c)
+		}
 		oc := got.Providers[1]
 		if oc.Provider != apitypes.ProviderOpencode || oc.Available != tc.ocAvailable ||
-			len(oc.ClaudeAuths) != 0 {
+			len(oc.ClaudeAuths) != 0 || len(oc.Compositions) != 0 {
 			t.Errorf("%s: opencode %+v", tc.name, oc)
 		}
 		// The models are listed whether or not a key runs them: the picker shows them disabled until one is stored.

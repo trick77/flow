@@ -653,6 +653,7 @@ Go types:
 | `cleanup_pending` | INTEGER | no | `0` |  |
 | `client_id` | TEXT | yes |  |  |
 | `effort` | TEXT | no | `'default'` |  |
+| `role` | TEXT | no | `'standard'` |  |
 
 Foreign keys:
 
@@ -677,6 +678,7 @@ Checks:
 - `CHECK (unseen IN (0, 1))`
 - `CHECK (cleanup_pending IN (0, 1))`
 - `CHECK (effort IN ('default', 'low', 'medium', 'high', 'xhigh', 'max'))`
+- `CHECK (role IN ('standard', 'orchestrator'))`
 
 ## Diagram
 
@@ -1023,6 +1025,7 @@ erDiagram
         INTEGER cleanup_pending
         TEXT client_id
         TEXT effort
+        TEXT role
     }
     project_repos }o--|| projects : "project_id"
     sandboxes |o--|| projects : "project_id"

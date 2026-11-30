@@ -17,16 +17,16 @@ type SQL struct{ DB *sql.DB }
 var _ Store = SQL{}
 
 const cols = `id, project_id, parent_id, name, title, title_source, provider, claude_auth, provider_session_id, model,
-	effort, mode, mode_cap, branch, status, status_at, unseen, seen_seq, last_seq, turn_started_at, last_activity_at,
-	archived_at, cleanup_pending, client_id, created_at, updated_at`
+	effort, role, mode, mode_cap, branch, status, status_at, unseen, seen_seq, last_seq, turn_started_at,
+	last_activity_at, archived_at, cleanup_pending, client_id, created_at, updated_at`
 
 func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	var s Session
 	var parent, turn, archived, clientID sql.NullString
 	var statusAt, activity, created, updated string
 	err := sc.Scan(&s.ID, &s.ProjectID, &parent, &s.Name, &s.Title, &s.TitleSource, &s.Provider, &s.ClaudeAuth,
-		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt, &s.Unseen, &s.SeenSeq,
-		&s.LastSeq, &turn, &activity, &archived, &s.CleanupPending, &clientID, &created, &updated)
+		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
+		&s.Unseen, &s.SeenSeq, &s.LastSeq, &turn, &activity, &archived, &s.CleanupPending, &clientID, &created, &updated)
 	if parent.Valid {
 		s.ParentID = &parent.String
 	}
@@ -108,15 +108,18 @@ func (s SQL) Create(ctx context.Context, se Session, worktrees []Worktree) error
 	if se.Effort == "" {
 		se.Effort = "default"
 	}
+	if se.Role == "" {
+		se.Role = "standard"
+	}
 	var clientID sql.NullString
 	if se.ClientID != "" {
 		clientID = sql.NullString{String: se.ClientID, Valid: true}
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO sessions (id, project_id, parent_id, name, title, title_source, provider,
-		claude_auth, provider_session_id, model, effort, mode, mode_cap, branch, status, client_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		claude_auth, provider_session_id, model, effort, role, mode, mode_cap, branch, status, client_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		se.ID, se.ProjectID, se.ParentID, se.Name, se.Title, se.TitleSource, se.Provider, se.ClaudeAuth,
-		se.ProviderSessionID, se.Model, se.Effort, se.Mode, se.ModeCap, se.Branch, se.Status, clientID)
+		se.ProviderSessionID, se.Model, se.Effort, se.Role, se.Mode, se.ModeCap, se.Branch, se.Status, clientID)
 	if err != nil {
 		if strings.Contains(err.Error(), "sessions.client_id") {
 			return fmt.Errorf("%w: %w", ErrClientIDTaken, err)
