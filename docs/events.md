@@ -236,8 +236,8 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 | `TodoWrite` input `todos[{content,status,activeForm}]`; `TaskCreate`/`TaskUpdate` | `todo.updated` (the sidecar keeps the list) |
 | `canUseTool(toolName, input, {toolUseID, requestId, suggestions})` | `permission.requested` (`canAlwaysAllow` = suggestions present) |
 | `canUseTool("AskUserQuestion", {questions})` | `question.asked`; reply = allow with `updatedInput.answers` keyed by question text |
-| `canUseTool("ExitPlanMode", {plan?})` | `plan.proposed` (**provisional**: approval path not documented; allow = approve, deny + message = keep planning) |
-| hook `PreToolUse`, matcher `Agent\|Task`, `onFailure: "block"` | no event: the sidecar returns `updatedInput` = the call's input plus `run_in_background: false`, and no permission decision (below, "Subagents in the foreground") |
+| `canUseTool("ExitPlanMode", {plan?})` | `plan.proposed` (**provisional**: approval path not documented; allow = approve, deny + message = keep planning); an orchestrator session is created in `plan`; an approval without `mode` continues it in `auto` while it is still in plan mode, held to the cap, not when the cap is `plan` |
+| hook `PreToolUse`, matcher `Agent\|Task`, `onFailure: "block"` | no event: the sidecar returns `updatedInput` = the call's input plus `run_in_background: false`, in a session with a role also with the model and effort rewritten, and, only when the call's permission mode is `auto`, the permission decision allow, for the launch only (in a session with a role a `fork` call is denied instead; below, "Subagents in the foreground") |
 | `permission.reply` allow_once / allow_always / deny | `{behavior:"allow"}` / allow + `updatedPermissions` = suggestions with `destination: "session"` (the UI's "Allow for this session"; the SDK's own destination, often `localSettings`, would write a settings file into the worktree) / `{behavior:"deny", message}`. For a request without suggestions (`canAlwaysAllow` false) the host remembers the exact request itself and passes allow_once on (docs/architecture.md, "Session allow list"); a later identical request is answered by the host, `permission.resolved {allow_always, remembered: true}` |
 | `result` `success` | `turn.ended {completed}` with `usage`, `duration_ms`, `costUsd` = this turn's share of the cumulative `total_cost_usd`; `model` from `modelUsage` (largest `costUSD` growth; with no baseline, the first result after a resume, largest cumulative `costUSD`), `models` from each entry's growth, `provider` claude |
 | `assistant` content `tool_use` of a tool not in the list above | `tool.started` kind `other`, `name` and `input` as given |
@@ -257,15 +257,30 @@ answer then arrive in a turn Claude Code starts on its own (`task_notification`,
 has no turn the provider starts, so the turn would read done while work runs, the subagent's spend and the files it
 changed would be in no turn, and a stop would have nothing to stop. So the sidecar registers a `PreToolUse` hook for
 every Claude session; for a call whose tool is of kind subagent (`Agent`, `Task`) it returns the input rewritten to
-`run_in_background: false` and no permission decision of its own, so the mode's checks stay as they are;
-`onFailure: "block"` makes a hook that fails block the call, where the default would let it go ahead in the
-background. Several calls in one message still run side by side, in the foreground. A hook, because `canUseTool` is
-not asked for the Agent tool, and `background: false` on an agent definition has no effect. Not covered, and reported
+`run_in_background: false`; when the call's permission mode is `auto` it answers allow together with it, in every
+other mode it returns the rewritten input alone. Why allow in `auto`: the classifier reviews the call before the
+hook runs, so a hook that then changes the input leaves that review not covering what would run; Claude Code refuses
+the call once and the model repeats it. The allow covers the launch only: every tool call the subagent makes goes
+through the permission mode on its own, and in the other modes a subagent launch is not asked for at all. Given up:
+`auto` mode's review of a launch's prompt. `onFailure: "block"` makes a hook that fails block the call, where the
+default would let it go ahead in the background. Several calls in one message still run side by side, in the
+foreground. A hook, because `canUseTool` is not asked for the Agent tool, and `background: false` on an agent definition has no effect. Not covered, and reported
 as before (pass-through, the task rows described under the pass-through exceptions): a subagent whose definition says
 `background: true` (a file under `.claude/agents` of the user or the repository), which runs in the background
 whatever the call says: `task_started` reports it (`is_backgrounded: true`), `tool.started` carries no `background`,
 and its turn ends early as described above; a shell command in the background; other background tasks (a monitor, a
 scheduled wake-up); and a `SendMessage` that continues a subagent, which runs in the background by default.
+
+In a session with a role (docs/architecture.md, "Session role") the same hook also sets the model and effort of
+every subagent call (`subagentPolicy`): the role's composition is fixed, not the main model's to pick. The Agent
+tool's own `model` and `effort` fields win over a definition's, so a call of a subagent the start defined (`Explore`,
+`implementer`) loses both and runs on its definition. A defined subagent the start check found missing (Notice
+codes, `agents_missing`) is treated like a type Flow did not define, so a built-in of the same name does not run on
+its own model. `Plan` loses `model`, so it runs on the session's model, and gets effort `medium`. Every other type,
+a call without `subagent_type` included, gets model `opus` and effort `medium`, so none runs on the session's model.
+An owner's own subagent whose definition names another model runs on `opus` too: the hook sees the call, not the
+definition. A call with `subagent_type: "fork"` is refused (deny with a reason): the Agent tool ignores `model` and
+`effort` for a fork, so it would run on the session's model.
 
 ## Notice codes
 
@@ -283,6 +298,7 @@ no sentence depends on them. Codes in use:
 | `auth_required` | error | sidecar | Claude Code is not signed in or its credential was refused (`error`) |
 | `provider_error` | error | sidecar, host (OpenCode adapter) | any other assistant message error (Claude: `error`); a failed step or execution (OpenCode: `type`, `message`) |
 | `mode_change_failed`, `model_change_failed` | error | sidecar, host (OpenCode adapter) | `setPermissionMode` / `setModel` failed; a `session.settings` with the mode or model in force follows (`mode` / `model`) |
+| `agents_missing` | error | sidecar | a subagent the start defined is not in the running query's agent list, compared by name and description (Claude Code's built-in `Explore` shares the name); an invalid effort in a definition removes a subagent without an error, so only this check shows it; a check that could not be made (the query's agent list failed) is tried again at the next init, a re-created query is checked again, the same missing names are reported once (`agents`: the missing names) |
 | `effort_change_failed` | error | sidecar | `applyFlagSettings` refused the effort; a `session.settings` with the effort in force follows, `default` included (`effort`) |
 | `draft_too_large` | warning | sidecar | a draft stayed over the line limit even shortened and was replaced by this notice (`kind`) |
 | `request_too_large` | error | sidecar | a permission, question or plan request too large to show; the agent was answered no (`requestId`, `tool`) |
@@ -413,7 +429,7 @@ is posted.
 | `message.send` | Flow (browser message, parent session) | idle: `message.user`, `turn.started`, deliver; busy: `message.queued` (or with interrupt `message.queued {front}`, then interrupt) |
 | `message.send_now`, `message.remove` | Flow | send now: `message.queued {front}` again under the message's id (it moves to the head; the queue holds each id once, where its last `message.queued` put it), interrupt + deliver; remove: drop it |
 | `turn.interrupt` | Flow | `interrupt()` / OpenCode interrupt |
-| `permission.reply`, `question.reply`, `plan.reply` | Flow (owner only) | resolve the open request |
+| `permission.reply`, `question.reply`, `plan.reply` | Flow (owner only) | resolve the open request; a `plan.reply` approval without `mode` in an orchestrator session still in plan mode continues it in `auto`, held to the cap, not when the cap is `plan` |
 | `settings.set` | Flow | `setModel`/`applyFlagSettings` (effort)/`setPermissionMode`, `session.settings` |
 | `gate.update` | Flow's gate queue | `gate.*`, status `queued`/`working` |
 | `child.start`, `child.report`, `report.sent` | Flow | `child.started`, queued `child.reported` + message, `session.reported` |

@@ -113,6 +113,28 @@ sandbox (Incus system container, one per project)
   different append on a later start (sdk.d.ts, `systemPrompt`). **Provisional:** that a resumed session already
   recorded honours the new append is not verified. Single-repo sessions now read project settings and `.mcp.json`
   from the worktree.
+- **Session role** (`sessions.role`: `standard`, `orchestrator`). Set at creation and fixed: a Claude session whose
+  model is the composition `orchestrated` becomes an `orchestrator` session; nothing past creation sees the
+  composition's id, only what it resolves to. The composition is fixed, not configurable: the orchestrator runs on
+  `claude-fable-5-2` at `medium`; subagent `Explore` on `claude-sonnet-5-5` at `medium` (search; tools Read, Grep,
+  Glob, Bash); subagent `implementer` on `claude-opus-5-5` at `medium` (one brief per call, no further subagents).
+  Path: the row's role → `SessionSpec.role` and `agents` (name, model, effort per subagent), sent on every start, so
+  flowd keeps nothing of them; an older flowd ignores both and the session runs as a standard one → `claude.Session`
+  → the start line's `rolePrompt`, `agents` and `subagentPolicy` (`claude.Role`). The wording (role text, subagent
+  descriptions, prompts and tools) lives in `host/claude/roles.go`. What Flow enforces: the model and effort of every
+  subagent call (`docs/events.md`, "Subagents in the foreground"); the plan mode the session is created in (the owner
+  can change the mode before the first message, as on any session); `auto` after a plan approval without a mode, only
+  while the session is still in plan mode, held to the cap, never when the cap is `plan`. The server tells "still in
+  plan mode" from the mirrored mode alone, so a plan the agent enters by itself later (the row says `plan` again) is
+  continued in `auto` too when the approval names no mode, even if the owner had set another mode in between; Flow's
+  own plan card always names a mode, so only an API client reaches this. Start check: the sidecar
+  asks the running query for its agents and compares name and description with every subagent the start defined
+  (Claude Code has a built-in `Explore` that a name check cannot tell from Flow's); one missing →
+  `notice {agents_missing}`, once. What is only the role's text, kept by the model or not: who searches and who
+  writes, one brief one commit, that the orchestrator commits, planning again for new work, that only the briefed
+  files change, and that `Explore` is read-only (by its prompt only: its tools include Bash, and subagents run in the
+  session's permission mode). Not enforced either: a sandbox whose flowd is older than the server runs the session
+  without the role (no text, no definitions, no policy) while the row still says `orchestrator`.
 - **Owner preferences** (profile: `claudeAttribution`, `agentLanguage`, `agentInstructions`). Flow sends the current ones with every `SessionSpec`
   (`preferences`, read synchronously from the profile, so a session made right after a change gets it; a failed read
   fails a first start, while a session that has run, `last_seq` > 0, goes on without them with a warning, since
@@ -150,13 +172,17 @@ sandbox (Incus system container, one per project)
   wins over it). On: the key is absent and Claude Code's default, or the owner's synced user settings, apply. The flag
   layer outranks user and project settings, so neither a synced config nor a repository turns it back on. Whether the
   model writes a trailer on its own when not told to is not verified.
-- **System prompt append, two layers kept apart.** (a) Flow's note on the environment (`appendSystemPrompt`, the
+- **System prompt append, three layers kept apart.** (a) Flow's note on the environment (`appendSystemPrompt`, the
   worktree note above; nothing about the agent's behaviour), (b) the owner's preferences (`ownerPrompt`,
   `host.OwnerPrompt`: a `# The owner's preferences` section with the language instruction, then the owner's
-  standing instructions, `agentInstructions`, as written). Separate fields on the
-  start line; the sidecar joins the non-empty ones in that order with a blank line. Neither set: the plain preset,
+  standing instructions, `agentInstructions`, as written), (c) the session role's text (`rolePrompt`, "Session
+  role" above; only for a session with a role). Separate fields on the start line; the sidecar joins the non-empty
+  ones in that order with a blank line, so the role's text comes after the owner's. None set: the plain preset,
   exactly as before (recorded, no `snapshot: false`). (b) depends only on the kept preferences, so it is the same at
-  every start of the session; (a) still changes when a worktree is added.
+  every start of the session; (a) still changes when a worktree is added; (c) depends on the row's role and on the
+  flowd release that holds the wording, so it changes for a resumed session after an upgrade. A changed (a) or (c)
+  falls under the provisional note above: that a resumed session already recorded honours the new append is not
+  verified.
 - **Agent language** (`agentLanguage`: `auto` = no preference, the agent answers in the request's language; `en`,
   `de`, `de-CH`), independent of the UI language and stored in Flow, not in a Claude Code file, so another agent type
   can take it from the same `Preferences`. One carrier: Flow's own instruction in (b), complete on its own: the
@@ -205,8 +231,11 @@ sandbox (Incus system container, one per project)
   object unless the session keeps the attribution (`claude.SettingsLayer`). The path is passed only by a start line without `settings`;
   the sidecar refuses a `settings` layer without `sandbox.enabled: false`, so no start loses the base key.
   `env` replaces the CLI's environment instead of adding to it, so the sidecar passes its own environment plus
-  Flow's variables. `hooks.PreToolUse` with matcher `Agent|Task` makes every subagent call a foreground one
-  (`docs/events.md`, "Subagents in the foreground"). Never `--bare`.
+  Flow's variables. `agents` = the role's subagent definitions (description, prompt, model, effort, tools or
+  disallowed tools), only for a session with a role; no `maxTurns`: it is a soft stop the main model continues past
+  with `SendMessage`, which runs in the background. `hooks.PreToolUse` with matcher `Agent|Task` makes every subagent
+  call a foreground one and, for a session with a role, also sets the call's model and effort (`docs/events.md`,
+  "Subagents in the foreground"). Never `--bare`.
 - **SDK reporting.** `result.total_cost_usd` and `modelUsage` are cumulative over the SDK process; the sidecar
   emits per-turn differences (after a resume from the session's earlier cost, which the host passes as
   `priorCostUsd`), so `turn.ended.costUsd` is one turn's (`docs/events.md`, "Model per turn"). Bash tool results carry no exit code.
