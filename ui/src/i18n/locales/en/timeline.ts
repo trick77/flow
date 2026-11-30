@@ -209,6 +209,8 @@ export const timeline = {
       "An answer could not be delivered to the agent. It may still be waiting: stop the turn if nothing moves.",
     interrupt_failed:
       "The stop did not reach the agent. It is still running: stop again.",
+    agents_missing:
+      "A subagent this session is meant to work with did not start: {{agents}}. Work it would have taken is done without it.",
   },
   noticeUnknown: "Notice: {{code}}",
 };

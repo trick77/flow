@@ -13,6 +13,7 @@ import { createInterface } from "node:readline";
 import { PassThrough, Writable } from "node:stream";
 
 import type {
+  AgentInfo,
   Options,
   PermissionResult,
   PermissionUpdate,
@@ -31,6 +32,27 @@ import { draftErrors, fixtureLines } from "./testing/schema.js";
 
 const SID = "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d";
 const CWD = "/home/flow/work/.sessions/flaky";
+
+// ROLE is a start's role fields: two defined subagents, Plan inherited.
+const ROLE = {
+  rolePrompt: "# Your role\n\nYou orchestrate.",
+  agents: {
+    implementer: {
+      description: "Implements a briefed change",
+      prompt: "You implement.",
+      model: "opus",
+      effort: "high",
+      tools: ["Read", "Edit", "Bash"],
+      disallowedTools: ["Agent"],
+    },
+    Explore: {
+      description: "Searches",
+      prompt: "You search.",
+      model: "sonnet",
+    },
+  } as Record<string, Record<string, unknown>>,
+  subagentPolicy: { inherit: ["Plan"], model: "haiku", effort: "low" },
+};
 const SECRET = "sk-ant-test-secret";
 
 // Queue is an async FIFO that can be closed.
@@ -82,6 +104,10 @@ interface Ctx {
   models: string[];
   // efforts: each applyFlagSettings effortLevel (null: the model's own).
   efforts: (string | null)[];
+  // supportedAgents answers the query's supportedAgents(); agentQueries
+  // counts the calls.
+  supportedAgents: () => Promise<AgentInfo[]>;
+  agentQueries: number;
   closed: boolean;
 }
 
@@ -97,6 +123,8 @@ function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
       modes: [],
       models: [],
       efforts: [],
+      supportedAgents: async () => [],
+      agentQueries: 0,
       closed: false,
       next: async () => (await it.next()).value as SDKUserMessage | undefined,
       emit: (m) => out.push(m),
@@ -141,6 +169,10 @@ function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
       },
       setModel: async (model?: string) => {
         ctx.models.push(String(model));
+      },
+      supportedAgents: () => {
+        ctx.agentQueries++;
+        return ctx.supportedAgents();
       },
       applyFlagSettings: async (s: { effortLevel?: string | null }) => {
         if ("effortLevel" in s) ctx.efforts.push(s.effortLevel ?? null);
@@ -770,6 +802,10 @@ describe("stdio loop against a stand-in SDK", () => {
     });
     expect(o.resume).toBeUndefined();
     expect(o.extraArgs).toBeUndefined();
+    // A start without a role: no subagent definitions, Claude Code's own
+    // prompt.
+    expect(o.agents).toBeUndefined();
+    expect(o.systemPrompt).toEqual({ type: "preset", preset: "claude_code" });
     expect(o.env).toMatchObject({
       PATH: "/usr/bin",
       ANTHROPIC_API_KEY: SECRET,
@@ -804,12 +840,17 @@ describe("stdio loop against a stand-in SDK", () => {
     const hook = sdk.calls[0].options.hooks?.PreToolUse?.[0].hooks[0];
     expect(hook).toBeDefined();
     const signal = new AbortController().signal;
-    const call = (tool_name: string, tool_input: unknown) =>
+    const call = (
+      tool_name: string,
+      tool_input: unknown,
+      permission_mode?: string,
+    ) =>
       hook!(
         {
           session_id: SID,
           transcript_path: "/tmp/t.jsonl",
           cwd: CWD,
+          ...(permission_mode !== undefined && { permission_mode }),
           hook_event_name: "PreToolUse",
           tool_name,
           tool_input,
@@ -818,13 +859,30 @@ describe("stdio loop against a stand-in SDK", () => {
         "toolu_H",
         { signal },
       );
-    // Only the input is rewritten: no permission decision of the hook's own.
+    // Outside auto only the input is rewritten: no permission decision of
+    // the hook's own.
     const rewritten = (updatedInput: Record<string, unknown>) => ({
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
         updatedInput,
       },
     });
+
+    // In auto a rewritten call is also allowed: the classifier's review
+    // would not cover the changed input.
+    const input = { prompt: "p", subagent_type: "Explore" };
+    const foreground = { ...input, run_in_background: false };
+    expect(await call("Agent", input, "auto")).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "allow",
+        updatedInput: foreground,
+      },
+    });
+    for (const mode of ["default", "acceptEdits", undefined]) {
+      expect(await call("Agent", input, mode)).toEqual(rewritten(foreground));
+    }
+    expect(await call("Bash", { command: "ls" }, "auto")).toEqual({});
 
     // A call that asked for the background runs in the foreground; every
     // other field, the model included, stays as the call made it.
@@ -853,6 +911,14 @@ describe("stdio loop against a stand-in SDK", () => {
         run_in_background: false,
       }),
     );
+    // Without a policy a fork is a subagent call like any other.
+    expect(await call("Agent", { prompt: "p", subagent_type: "fork" })).toEqual(
+      rewritten({
+        prompt: "p",
+        subagent_type: "fork",
+        run_in_background: false,
+      }),
+    );
     // The old name of the tool is treated the same.
     expect(
       await call("Task", { prompt: "p", subagent_type: "Explore" }),
@@ -872,6 +938,450 @@ describe("stdio loop against a stand-in SDK", () => {
     ).toEqual({});
     // An input that is no object is left alone.
     expect(await call("Agent", null)).toEqual({});
+  });
+
+  it("starts Claude Code with the role's text, subagent definitions and hook", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    const owner = "# The owner's preferences\n\nTalk to the owner in English.";
+    h.start({
+      ownerPrompt: owner,
+      ...ROLE,
+      agents: {
+        ...ROLE.agents,
+        // Fields outside the contract never reach the SDK.
+        reviewer: {
+          description: "Reviews",
+          prompt: "Review it.",
+          model: "sonnet",
+          maxTurns: 3,
+          background: true,
+        },
+      },
+    });
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    await h.close();
+    const o = sdk.calls[0].options;
+    expect(o.agents).toEqual({
+      implementer: {
+        description: "Implements a briefed change",
+        prompt: "You implement.",
+        model: "opus",
+        effort: "high",
+        tools: ["Read", "Edit", "Bash"],
+        disallowedTools: ["Agent"],
+      },
+      Explore: {
+        description: "Searches",
+        prompt: "You search.",
+        model: "sonnet",
+      },
+      reviewer: {
+        description: "Reviews",
+        prompt: "Review it.",
+        model: "sonnet",
+      },
+    });
+    expect(o.systemPrompt).toEqual({
+      type: "preset",
+      preset: "claude_code",
+      append: owner + "\n\n" + ROLE.rolePrompt,
+      snapshot: false,
+    });
+    const pre = o.hooks?.PreToolUse;
+    expect(pre).toHaveLength(1);
+    expect(pre?.[0].matcher).toBe("Agent|Task");
+    expect(pre?.[0].hooks).toHaveLength(1);
+    expect(pre?.[0].onFailure).toBe("block");
+  });
+
+  it("sets the model and effort of every subagent call by the policy", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start(ROLE);
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    await h.close();
+    const hook = sdk.calls[0].options.hooks?.PreToolUse?.[0].hooks[0];
+    expect(hook).toBeDefined();
+    const signal = new AbortController().signal;
+    const call = (tool_name: string, tool_input: unknown) =>
+      hook!(
+        {
+          session_id: SID,
+          transcript_path: "/tmp/t.jsonl",
+          cwd: CWD,
+          hook_event_name: "PreToolUse",
+          tool_name,
+          tool_input,
+          tool_use_id: "toolu_H",
+        },
+        "toolu_H",
+        { signal },
+      );
+    const rewritten = (updatedInput: Record<string, unknown>) => ({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        updatedInput,
+      },
+    });
+
+    // A defined type runs on its definition: the call's fields go.
+    expect(
+      await call("Agent", {
+        prompt: "p",
+        subagent_type: "Explore",
+        model: "opus",
+        effort: "high",
+        run_in_background: true,
+      }),
+    ).toEqual(
+      rewritten({
+        prompt: "p",
+        subagent_type: "Explore",
+        run_in_background: false,
+      }),
+    );
+    // An inherited type runs on the session's model, at the policy's effort.
+    expect(
+      await call("Agent", {
+        prompt: "p",
+        subagent_type: "Plan",
+        model: "haiku",
+      }),
+    ).toEqual(
+      rewritten({
+        prompt: "p",
+        subagent_type: "Plan",
+        effort: "low",
+        run_in_background: false,
+      }),
+    );
+    // Any other type, and a call without one, runs on the policy's model.
+    expect(
+      await call("Task", {
+        prompt: "p",
+        subagent_type: "general-purpose",
+        model: "opus",
+        effort: "max",
+      }),
+    ).toEqual(
+      rewritten({
+        prompt: "p",
+        subagent_type: "general-purpose",
+        model: "haiku",
+        effort: "low",
+        run_in_background: false,
+      }),
+    );
+    expect(await call("Agent", { prompt: "p" })).toEqual(
+      rewritten({
+        prompt: "p",
+        model: "haiku",
+        effort: "low",
+        run_in_background: false,
+      }),
+    );
+    // A fork runs on the session's model whatever the call says: refused.
+    expect(
+      await call("Agent", {
+        prompt: "p",
+        subagent_type: "fork",
+        model: "haiku",
+      }),
+    ).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason:
+          "A fork runs on this session's model and effort, which this session's role does not allow. Use a named subagent instead.",
+      },
+    });
+    // Other tools stay untouched.
+    expect(
+      await call("Bash", { command: "sleep 9", run_in_background: true }),
+    ).toEqual({});
+    expect(await call("TaskCreate", { subject: "s" })).toEqual({});
+  });
+
+  it("a policy without effort removes the call's effort, inherited types included", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start({ subagentPolicy: { inherit: ["Plan"], model: "sonnet" } });
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    await h.close();
+    const hook = sdk.calls[0].options.hooks?.PreToolUse?.[0].hooks[0];
+    const call = (tool_input: unknown) =>
+      hook!(
+        {
+          session_id: SID,
+          transcript_path: "/tmp/t.jsonl",
+          cwd: CWD,
+          hook_event_name: "PreToolUse",
+          tool_name: "Agent",
+          tool_input,
+          tool_use_id: "toolu_H",
+        },
+        "toolu_H",
+        { signal: new AbortController().signal },
+      );
+    const rewritten = (updatedInput: Record<string, unknown>) => ({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        updatedInput,
+      },
+    });
+    expect(
+      await call({ prompt: "p", subagent_type: "x", effort: "max" }),
+    ).toEqual(
+      rewritten({
+        prompt: "p",
+        subagent_type: "x",
+        model: "sonnet",
+        run_in_background: false,
+      }),
+    );
+    expect(
+      await call({ prompt: "p", subagent_type: "Plan", effort: "max" }),
+    ).toEqual(
+      rewritten({
+        prompt: "p",
+        subagent_type: "Plan",
+        run_in_background: false,
+      }),
+    );
+  });
+
+  it("reports a defined subagent that did not start, once, by name and description", async () => {
+    type Answer = (n: number) => Promise<AgentInfo[]>;
+    const started: Answer = async () => [
+      { name: "implementer", description: "Implements a briefed change" },
+      { name: "Explore", description: "Searches", model: "sonnet" },
+      { name: "general-purpose", description: "General" },
+    ];
+    // Only the built-in Explore (its own description), no implementer.
+    const lostBoth: Answer = async () => [
+      { name: "Explore", description: "Fast agent for searching codebases" },
+      { name: "general-purpose", description: "General" },
+    ];
+    const fails: Answer = () => Promise.reject(new Error("gone"));
+    // run starts one query per answer, each with turns[i] turns; every turn
+    // begins with init. A query but the last ends by exiting in its last
+    // turn. during runs before the close, the session still up.
+    const run = async (
+      answers: Answer[],
+      turns: number[],
+      during?: (sdk: ReturnType<typeof fakeSDK>) => Promise<void>,
+    ) => {
+      const turn = async (ctx: Ctx, last: boolean) => {
+        const u = await ctx.next();
+        ctx.emit({
+          ...base,
+          type: "system",
+          subtype: "init",
+          cwd: CWD,
+          model: "claude-opus-5-5",
+          permissionMode: "default",
+          tools: [],
+          mcp_servers: [],
+          apiKeySource: "none",
+          claude_code_version: "2.1.332",
+          slash_commands: [],
+          output_style: "default",
+          skills: [],
+          plugins: [],
+          agents: ["Explore", "implementer"],
+        });
+        if (last) {
+          // Let the check answer, then exit.
+          await new Promise((r) => setTimeout(r, 20));
+          throw new Error("exited");
+        }
+        ctx.emit(result(u));
+      };
+      const sdk = fakeSDK(
+        answers.map((answer, q) => async (ctx: Ctx) => {
+          ctx.supportedAgents = () => answer(ctx.agentQueries);
+          const exits = q < answers.length - 1;
+          for (let i = 0; i < turns[q]; i++) {
+            await turn(ctx, exits && i === turns[q] - 1);
+          }
+          await ctx.next();
+        }),
+      );
+      const h = harness(sdk.query);
+      h.start(ROLE);
+      // ends[i]: the drafts out when turn i had ended.
+      const ends: number[] = [];
+      const total = turns.reduce((a, b) => a + b, 0);
+      for (let i = 0; i < total; i++) {
+        h.send("message.send", {
+          messageId: `m${i}`,
+          text: "hi",
+          origin: "user",
+        });
+        await h.kind("turn.ended");
+        ends.push(h.drafts.length);
+      }
+      await during?.(sdk);
+      await h.close();
+      for (const d of h.drafts) expect(draftErrors(d), d.kind).toEqual([]);
+      const at = h.drafts.flatMap((d, i) =>
+        d.kind === "notice" &&
+        (d.data as { code: string }).code === "agents_missing"
+          ? [i]
+          : [],
+      );
+      return {
+        h,
+        sdk,
+        ends,
+        at,
+        notices: at.map((i) => h.drafts[i]),
+      };
+    };
+
+    // Both definitions started: no notice, one check.
+    const ok = await run([started], [3]);
+    expect(ok.notices).toEqual([]);
+    expect(ok.sdk.calls[0].agentQueries).toBe(1);
+
+    // Both lost: one notice naming both, whatever number of inits follow;
+    // a call of the lost Explore runs the built-in under the policy.
+    const lost = await run([lostBoth], [3], async (sdk) => {
+      const hook = sdk.calls[0].options.hooks?.PreToolUse?.[0].hooks[0];
+      expect(
+        await hook!(
+          {
+            session_id: SID,
+            transcript_path: "/tmp/t.jsonl",
+            cwd: CWD,
+            hook_event_name: "PreToolUse",
+            tool_name: "Agent",
+            tool_input: {
+              prompt: "p",
+              subagent_type: "Explore",
+              model: "opus",
+              effort: "max",
+            },
+            tool_use_id: "toolu_H",
+          },
+          "toolu_H",
+          { signal: new AbortController().signal },
+        ),
+      ).toEqual({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          updatedInput: {
+            prompt: "p",
+            subagent_type: "Explore",
+            model: "haiku",
+            effort: "low",
+            run_in_background: false,
+          },
+        },
+      });
+    });
+    expect(lost.notices).toHaveLength(1);
+    expect(lost.notices[0].data).toEqual({
+      code: "agents_missing",
+      level: "error",
+      params: { agents: "implementer, Explore" },
+    });
+    expect(lost.sdk.calls[0].agentQueries).toBe(1);
+
+    // The query cannot tell: no notice, a log line, tried at every init.
+    const failed = await run([fails], [3]);
+    expect(failed.notices).toEqual([]);
+    expect(failed.h.stderr()).toContain("subagent check failed: gone");
+    expect(failed.sdk.calls[0].agentQueries).toBe(3);
+
+    // Refused at the first init, answered at the second: the notice comes
+    // after the first turn.
+    const retried = await run([(n) => (n === 1 ? fails(n) : lostBoth(n))], [3]);
+    expect(retried.notices).toHaveLength(1);
+    expect(retried.at[0]).toBeGreaterThanOrEqual(retried.ends[0]);
+    expect(retried.sdk.calls[0].agentQueries).toBe(2);
+
+    // A second query is checked again.
+    const second = await run([started, lostBoth], [1, 1]);
+    expect(second.sdk.calls.map((c) => c.agentQueries)).toEqual([1, 1]);
+    expect(second.notices).toHaveLength(1);
+    expect(second.at[0]).toBeGreaterThanOrEqual(second.ends[0]);
+
+    // The same names missing again after a re-check: no second notice.
+    const twice = await run([lostBoth, lostBoth], [1, 1]);
+    expect(twice.sdk.calls.map((c) => c.agentQueries)).toEqual([1, 1]);
+    expect(twice.notices).toHaveLength(1);
+  });
+
+  it("refuses a start whose role fields are malformed", async () => {
+    const h = harness(fakeSDK([]).query);
+    h.start({ ...ROLE, agents: { x: { description: "d", prompt: "p" } } });
+    expect((await h.kind("notice")).data).toMatchObject({
+      params: { reason: "start.agents" },
+    });
+    h.start({ ...ROLE, subagentPolicy: { inherit: "Plan", model: "haiku" } });
+    expect((await h.kind("notice")).data).toMatchObject({
+      params: { reason: "start.subagentPolicy" },
+    });
+    await h.close();
+    for (const d of h.drafts) expect(draftErrors(d)).toEqual([]);
+
+    const data = {
+      sessionId: SID,
+      resume: false,
+      cwd: CWD,
+      mode: "ask",
+      claudeExecutable: "/usr/local/bin/claude",
+      settingsPath: "/etc/flow/claude-settings.json",
+    };
+    expect(typeof parseStartSpec({ ...data, ...ROLE })).toBe("object");
+    expect(parseStartSpec({ ...data, rolePrompt: 1 })).toBe("rolePrompt");
+    const agent = { description: "d", prompt: "p", model: "m" };
+    for (const bad of [
+      null,
+      [agent],
+      { a: null },
+      { a: { ...agent, model: 1 } },
+      { a: { ...agent, effort: "default" } },
+      { a: { ...agent, effort: "huge" } },
+      { a: { ...agent, tools: "Read" } },
+      { a: { ...agent, disallowedTools: [1] } },
+    ]) {
+      expect(parseStartSpec({ ...data, agents: bad })).toBe("agents");
+    }
+    for (const bad of [
+      null,
+      { model: "m" },
+      { inherit: [1], model: "m" },
+      { inherit: [] },
+      { inherit: [], model: "m", effort: "default" },
+    ]) {
+      expect(parseStartSpec({ ...data, subagentPolicy: bad })).toBe(
+        "subagentPolicy",
+      );
+    }
   });
 
   it("[docs only] a resume start passes resume, never sessionId", async () => {

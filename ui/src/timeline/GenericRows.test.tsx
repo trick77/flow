@@ -182,6 +182,7 @@ describe("notice texts", () => {
     "message_may_not_have_run",
     "reply_failed",
     "interrupt_failed",
+    "agents_missing",
   ];
   it.each(codes)("%s", (code) => {
     const state = reduceStream(emptyStream, {
