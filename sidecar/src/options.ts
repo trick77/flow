@@ -2,6 +2,7 @@
 // options it becomes (docs/architecture.md, "Claude SDK settings").
 
 import type {
+  AgentDefinition,
   CanUseTool,
   HookCallback,
   HookCallbackMatcher,
@@ -65,11 +66,73 @@ export interface StartSpec {
   // ownerPrompt: the owner's preferences as text (language, standing
   // instructions), appended after appendSystemPrompt.
   ownerPrompt?: string;
+  // rolePrompt: the session role's text, appended after ownerPrompt.
+  rolePrompt?: string;
+  // agents: the subagents the role works with, by subagent_type.
+  agents?: Record<string, StartAgent>;
+  // subagentPolicy: the model and effort of every subagent call the role
+  // did not define (see subagentHook).
+  subagentPolicy?: SubagentPolicy;
   // version names the Flow release in CLAUDE_AGENT_SDK_CLIENT_APP.
   version?: string;
   // priorCostUsd: on a resume, the cost of the session's earlier turns (the
   // SDK's total continues from it). Absent: the first turn reports no cost.
   priorCostUsd?: number;
+}
+
+// StartAgent is one subagent definition; effort is never default (the SDK
+// takes low|medium|high|xhigh|max).
+export interface StartAgent {
+  description: string;
+  prompt: string;
+  model: string;
+  effort?: Effort;
+  tools?: string[];
+  disallowedTools?: string[];
+}
+
+// SubagentPolicy: inherit lists the subagent types that run on the session's
+// model; every other type Flow did not define runs on model.
+export interface SubagentPolicy {
+  inherit: string[];
+  model: string;
+  effort?: Effort;
+}
+
+function isStringArray(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((x) => typeof x === "string");
+}
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+// isAgentEffort: absent, or an effort the SDK takes (default is none).
+function isAgentEffort(v: unknown): boolean {
+  return (
+    v === undefined || (v !== "default" && EFFORT_VALUES.includes(v as Effort))
+  );
+}
+
+function isStartAgent(v: unknown): boolean {
+  if (!isObject(v)) return false;
+  return (
+    typeof v.description === "string" &&
+    typeof v.prompt === "string" &&
+    typeof v.model === "string" &&
+    isAgentEffort(v.effort) &&
+    (v.tools === undefined || isStringArray(v.tools)) &&
+    (v.disallowedTools === undefined || isStringArray(v.disallowedTools))
+  );
+}
+
+function isSubagentPolicy(v: unknown): boolean {
+  return (
+    isObject(v) &&
+    isStringArray(v.inherit) &&
+    typeof v.model === "string" &&
+    isAgentEffort(v.effort)
+  );
 }
 
 function isStringRecord(v: unknown): v is Record<string, string> {
@@ -162,6 +225,18 @@ export function parseStartSpec(v: unknown): StartSpec | string {
   if (s.ownerPrompt !== undefined && typeof s.ownerPrompt !== "string") {
     return "ownerPrompt";
   }
+  if (s.rolePrompt !== undefined && typeof s.rolePrompt !== "string") {
+    return "rolePrompt";
+  }
+  if (
+    s.agents !== undefined &&
+    !(isObject(s.agents) && Object.values(s.agents).every(isStartAgent))
+  ) {
+    return "agents";
+  }
+  if (s.subagentPolicy !== undefined && !isSubagentPolicy(s.subagentPolicy)) {
+    return "subagentPolicy";
+  }
   if (s.version !== undefined && typeof s.version !== "string")
     return "version";
   if (s.priorCostUsd !== undefined && typeof s.priorCostUsd !== "number")
@@ -177,6 +252,9 @@ export interface QueryState {
   model?: string;
   effort?: Effort;
   canUseTool: CanUseTool;
+  // lostAgents: the defined subagents the start check found missing, read at
+  // every subagent call (see subagentHook).
+  lostAgents: () => ReadonlySet<string>;
   // env is the sidecar's own environment, credentials included (flowd set
   // exactly one); it is passed on and never logged.
   env: Record<string, string | undefined>;
@@ -184,56 +262,128 @@ export interface QueryState {
 }
 
 // systemAppend is what goes after Claude Code's own system prompt: Flow's
-// note on the environment, then the owner's preferences, each only when it
-// has content, a blank line between. Empty when neither has any: the prompt
-// is then Claude Code's own, as before either existed.
+// note on the environment, then the owner's preferences, then the session
+// role's text, each only when it has content, a blank line between. Empty
+// when none has any: the prompt is then Claude Code's own, as before any
+// existed.
 export function systemAppend(spec: StartSpec): string {
-  return [spec.appendSystemPrompt, spec.ownerPrompt]
+  return [spec.appendSystemPrompt, spec.ownerPrompt, spec.rolePrompt]
     .filter((s): s is string => s !== undefined && s !== "")
     .join("\n\n");
 }
 
-// foregroundSubagent sets every subagent call's input to the foreground of
-// its turn. In this SDK version a subagent call without run_in_background
-// runs in the background: the turn's result then arrives before the subagent
-// is done, and the subagent's work, its cost and the final answer come in a
-// turn Claude Code starts on its own. Flow's turn model has no turn for that:
-// the status reads done while work runs, spend and changed files land in no
-// turn, a stop has no effect. canUseTool is never asked for the Agent tool and
-// background: false on an agent definition has no effect, so a PreToolUse
-// hook is the place. The matcher is a regex that also matches other tools
-// (TaskCreate, TaskStop), so the decision goes by the tool's kind; those get
-// no changed input. The hook returns updatedInput alone, no permission
-// decision: Claude Code applies the input without one, and an allow would
-// skip a check the permission mode would otherwise make. Not covered: a
-// shell command in the background, other background tasks, a SendMessage
-// that continues a subagent, a subagent whose definition says
-// background: true (it runs in the background whatever the call's input
-// says; Claude Code reports it in task_started.is_backgrounded).
-export const foregroundSubagent: HookCallback = async (input) => {
-  if (input.hook_event_name !== "PreToolUse") return {};
-  const pre: PreToolUseHookInput = input;
-  if (toolKind(pre.tool_name) !== "subagent") return {};
-  const ti = pre.tool_input;
-  if (ti === null || typeof ti !== "object" || Array.isArray(ti)) return {};
-  return {
-    hookSpecificOutput: {
-      hookEventName: "PreToolUse",
-      updatedInput: {
-        ...(ti as Record<string, unknown>),
-        run_in_background: false,
+// FORK_REFUSED is the reason the model reads when subagentHook refuses a fork.
+const FORK_REFUSED =
+  "A fork runs on this session's model and effort, which this session's role does not allow. Use a named subagent instead.";
+
+// subagentHook rewrites every subagent call's input. First, it sets the call
+// to the foreground of its turn. In this SDK version a subagent call without
+// run_in_background runs in the background: the turn's result then arrives
+// before the subagent is done, and the subagent's work, its cost and the
+// final answer come in a turn Claude Code starts on its own. Flow's turn
+// model has no turn for that: the status reads done while work runs, spend
+// and changed files land in no turn, a stop has no effect. canUseTool is
+// never asked for the Agent tool and background: false on an agent definition
+// has no effect, so a PreToolUse hook is the place. The matcher is a regex
+// that also matches other tools (TaskCreate, TaskStop), so the decision goes
+// by the tool's kind; those get no changed input. Not covered: a shell
+// command in the background, other background tasks, a SendMessage that
+// continues a subagent, a subagent whose definition says background: true (it
+// runs in the background whatever the call's input says; Claude Code reports
+// it in task_started.is_backgrounded).
+//
+// In permission mode auto a rewritten call is also allowed: Claude Code's
+// classifier reviews the call before the hook runs; a hook that then changes
+// the input leaves the review not covering what would run, and the call is
+// refused once ("a hook changed this call's input") and repeated by the
+// model (measured on Claude Code 2.1.332). The allow answers for the launch
+// only: every tool call the subagent makes goes through the permission mode
+// on its own. Given up: auto mode's review of a subagent launch's prompt. The
+// reason exists in auto only: in every other mode the output carries the
+// input alone, so ask rules and the mode's own checks stay.
+//
+// Second, with a subagentPolicy, it sets the model and effort Flow chose: the
+// session role's composition is fixed, not the main model's to pick. The
+// Agent tool's own model and effort fields take precedence over a
+// definition's (measured on Claude Code 2.1.332), so a defined type loses
+// them and runs on its definition. A type Flow did not define must not run on
+// the session's model unless the policy lists it in inherit: those lose the
+// model field (the session's applies) and take the policy's effort, or none
+// (Claude Code's own); every other type, a call without subagent_type
+// included, gets the policy's model and effort. A fork is refused.
+//
+// lost names the defined subagents the start check found missing. Claude
+// Code has built-ins of some of the same names (Explore): with Flow's
+// definition gone, a call of that name runs the built-in, which must not run
+// on its own model, so it is treated as a type Flow did not define.
+export function subagentHook(
+  spec: StartSpec,
+  lost: () => ReadonlySet<string>,
+): HookCallback {
+  return async (input) => {
+    if (input.hook_event_name !== "PreToolUse") return {};
+    const pre: PreToolUseHookInput = input;
+    if (toolKind(pre.tool_name) !== "subagent") return {};
+    const ti = pre.tool_input;
+    if (ti === null || typeof ti !== "object" || Array.isArray(ti)) return {};
+    const updated: Record<string, unknown> = {
+      ...(ti as Record<string, unknown>),
+      run_in_background: false,
+    };
+    const policy = spec.subagentPolicy;
+    if (policy !== undefined) {
+      const type = updated.subagent_type;
+      // The Agent tool ignores model and effort for a fork (sdk-tools.d.ts):
+      // it always runs on the session's, so the policy cannot steer it.
+      if (type === "fork") {
+        return {
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "deny",
+            permissionDecisionReason: FORK_REFUSED,
+          },
+        };
+      }
+      if (
+        typeof type === "string" &&
+        spec.agents !== undefined &&
+        Object.hasOwn(spec.agents, type) &&
+        !lost().has(type)
+      ) {
+        delete updated.model;
+        delete updated.effort;
+      } else if (typeof type === "string" && policy.inherit.includes(type)) {
+        delete updated.model;
+        if (policy.effort !== undefined) updated.effort = policy.effort;
+        else delete updated.effort;
+      } else {
+        updated.model = policy.model;
+        if (policy.effort !== undefined) updated.effort = policy.effort;
+        else delete updated.effort;
+      }
+    }
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        ...(pre.permission_mode === "auto" && {
+          permissionDecision: "allow" as const,
+        }),
+        updatedInput: updated,
       },
-    },
+    };
   };
-};
+}
 
 // onFailure block: with the default (continue) a failed hook lets the call
 // go ahead with the model's own input, which runs in the background whenever
 // the field was left out.
-function subagentMatcher(): HookCallbackMatcher {
+function subagentMatcher(
+  spec: StartSpec,
+  lost: () => ReadonlySet<string>,
+): HookCallbackMatcher {
   return {
     matcher: "Agent|Task",
-    hooks: [foregroundSubagent],
+    hooks: [subagentHook(spec, lost)],
     onFailure: "block",
   };
 }
@@ -257,8 +407,8 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
     allowDangerouslySkipPermissions: allowsFullAccess(st.modeCap),
     canUseTool: st.canUseTool,
     // Both names of the subagent tool: Agent, and Task from older Claude
-    // Code versions (foregroundSubagent above says why).
-    hooks: { PreToolUse: [subagentMatcher()] },
+    // Code versions (subagentHook above says why).
+    hooks: { PreToolUse: [subagentMatcher(spec, st.lostAgents)] },
     // env replaces the CLI's environment (typescript reference), so the
     // sidecar's own is spread first.
     env: {
@@ -277,6 +427,31 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
   // Code's (adaptive where the model has it).
   if (st.effort !== undefined && st.effort !== "default") {
     o.effort = st.effort;
+  }
+  if (spec.agents !== undefined) {
+    // No maxTurns: it is a soft stop the main model continues past with
+    // SendMessage, which runs in the background (subagentHook does not
+    // cover it). No background either: a definition's background wins over
+    // the call's run_in_background.
+    o.agents = Object.fromEntries(
+      Object.entries(spec.agents).map(
+        ([name, a]): [string, AgentDefinition] => {
+          const d: AgentDefinition = {
+            description: a.description,
+            prompt: a.prompt,
+            model: a.model,
+          };
+          if (a.effort !== undefined && a.effort !== "default") {
+            d.effort = a.effort;
+          }
+          if (a.tools !== undefined) d.tools = a.tools;
+          if (a.disallowedTools !== undefined) {
+            d.disallowedTools = a.disallowedTools;
+          }
+          return [name, d];
+        },
+      ),
+    );
   }
   if (spec.mcpServers !== undefined) o.mcpServers = spec.mcpServers;
   if (spec.additionalDirectories !== undefined) {

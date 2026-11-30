@@ -23,7 +23,7 @@ import type {
   QuestionResolved,
   TypedCommand,
 } from "./contract/events.gen.js";
-import { buildOptions, type StartSpec } from "./options.js";
+import { buildOptions, type StartAgent, type StartSpec } from "./options.js";
 import { toSDKMode, fromSDKMode } from "./modes.js";
 import {
   permissionResult,
@@ -180,6 +180,15 @@ export class Session {
   private modeChange: Change<PermissionMode> | undefined;
   private modelChange: Change<string | undefined> | undefined;
   private effortChange: Change<Effort> | undefined;
+  // The start check of the subagents, per query: agentsChecked once a
+  // comparison completed, agentsChecking while one runs. lostAgents are the
+  // defined subagents it found missing (the hook reads them);
+  // agentsReported the sets of missing names a notice already went out for,
+  // across queries.
+  private agentsChecked = false;
+  private agentsChecking = false;
+  private lostAgents: ReadonlySet<string> = new Set();
+  private readonly agentsReported = new Set<string>();
 
   constructor(spec: StartSpec, deps: SessionDeps) {
     this.spec = spec;
@@ -294,6 +303,7 @@ export class Session {
       ...(this.model !== undefined && { model: this.model }),
       effort: this.effort,
       canUseTool,
+      lostAgents: () => this.lostAgents,
       env: this.deps.env,
       stderr: this.deps.stderr,
     });
@@ -326,6 +336,11 @@ export class Session {
     if (this.q === q) {
       this.q = undefined;
       this.input = undefined;
+      // A re-created query is checked again: its Claude Code process loads
+      // the definitions anew.
+      this.agentsChecked = false;
+      this.agentsChecking = false;
+      this.lostAgents = new Set();
     }
     await this.lost();
   }
@@ -363,6 +378,66 @@ export class Session {
       await this.emit(d);
       if (d.kind === "tool.started")
         this.toolStarted((d.data as { toolId: string }).toolId);
+    }
+    if (
+      m.type === "system" &&
+      m.subtype === "init" &&
+      this.spec.agents !== undefined &&
+      !this.agentsChecked &&
+      !this.agentsChecking
+    ) {
+      // Once per query: init comes at the start of every turn, and a check
+      // that did not complete is tried again at the next.
+      this.agentsChecking = true;
+      // Beside the pump: the turn's events go on while the query answers.
+      void this.checkAgents(this.spec.agents);
+    }
+  }
+
+  // checkAgents reports the subagents the start defined that did not start.
+  // An invalid effort in a definition removes that subagent without an
+  // error. init's agents list has names only, and a built-in of the same
+  // name (Explore) stays listed when Flow's definition is lost, so a
+  // definition counts as started only when an agent has its name and its
+  // description (Flow's own text; a built-in's differs). A result for a
+  // query that is gone by then is dropped.
+  private async checkAgents(agents: Record<string, StartAgent>): Promise<void> {
+    const q = this.q;
+    if (q === undefined) {
+      this.agentsChecking = false;
+      this.deps.log("subagent check skipped: the query is gone");
+      return;
+    }
+    let started;
+    try {
+      started = await q.supportedAgents();
+    } catch (err) {
+      if (this.q === q) this.agentsChecking = false;
+      this.deps.log(`subagent check failed: ${errorText(err)}`);
+      return;
+    }
+    if (this.q !== q) {
+      this.deps.log("subagent check dropped: the query is gone");
+      return;
+    }
+    const missing = Object.entries(agents)
+      .filter(
+        ([name, a]) =>
+          !started.some(
+            (s) => s.name === name && s.description === a.description,
+          ),
+      )
+      .map(([name]) => name);
+    this.agentsChecking = false;
+    this.agentsChecked = true;
+    this.lostAgents = new Set(missing);
+    const key = missing.join(", ");
+    if (missing.length === 0 || this.agentsReported.has(key)) return;
+    this.agentsReported.add(key);
+    try {
+      await this.emit(notice("agents_missing", "error", { agents: key }));
+    } catch (err) {
+      this.deps.log(`subagent notice failed: ${errorText(err)}`);
     }
   }
 
