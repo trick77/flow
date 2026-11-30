@@ -26,6 +26,7 @@ var opencodeTools = map[string]event.ToolKind{
 	"todowrite": event.ToolKindTodo,
 	"todoread":  event.ToolKindTodo,
 	"task":      event.ToolKindSubagent,
+	"subagent":  event.ToolKindSubagent,
 	"question":  event.ToolKindQuestion,
 }
 
@@ -75,7 +76,7 @@ func toolFields(kind event.ToolKind, input json.RawMessage, cwd string) (path, c
 const agentTypeMax = 100
 
 // subagentType is the subagent type a call of kind subagent asked for, read off the input as the call made it (before
-// it is capped for the event): OpenCode's task tool names it "agent" (a recorded 2.4.1 call carries
+// it is capped for the event): OpenCode's subagent tool names it "agent" (a recorded 2.4.1 call carries
 // {"agent":"general","description":…,"prompt":…}). An input without "agent" takes a string "subagent_type", as other
 // versions have named it. A value of another JSON type is ignored, and the type is cut to the contract's bound on a
 // rune boundary.

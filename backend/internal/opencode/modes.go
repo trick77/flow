@@ -24,7 +24,7 @@ func rulesFor(mode event.PermissionMode) []Rule {
 	rules := []Rule{}
 	switch mode {
 	case event.PermissionModePlan:
-		// The plan agent decides what it may touch; rules on top of it would only narrow its plan.
+		// The plan agent decides what it may touch; ask rules on top of it would only narrow its plan.
 	case event.PermissionModeAsk:
 		rules = append(rules, ask("shell"), ask("edit"))
 	case event.PermissionModeAcceptEdits:
@@ -36,14 +36,28 @@ func rulesFor(mode event.PermissionMode) []Rule {
 			rules = append(rules, Rule{Action: "shell", Resource: cmd, Effect: "allow"})
 		}
 	case event.PermissionModeFullAccess:
-		// No rules: an empty list is OpenCode's default of allowing everything.
+		// No ask rules: an empty list is OpenCode's default of allowing everything.
 	}
-	return rules
+	return append(rules, noSubagent()...)
 }
 
 // ask is a rule that asks the owner before the action runs, whatever resource it names.
 func ask(action string) Rule {
 	return Rule{Action: action, Resource: "*", Effect: "ask"}
+}
+
+// noSubagent denies OpenCode's subagent tool in every mode ("task" is the name it had in other versions). The tool
+// always runs in the background: it returns at once, the session's execution ends, and the server runs the session
+// again by itself when the subagent is done. Flow's turn model has no turn the provider starts, so that second
+// execution's answer would be dropped, and the subagent's steps would be missing from the turn's usage and cost.
+// Denied on the session, the server does not offer the tool at all: asked to delegate, the model says no subagent
+// tool is available and does the work itself, in one execution. Lift this only together with turns the provider
+// starts. It ends every list, so no earlier rule of a mode can allow the action again.
+func noSubagent() []Rule {
+	return []Rule{
+		{Action: "subagent", Resource: "*", Effect: "deny"},
+		{Action: "task", Resource: "*", Effect: "deny"},
+	}
 }
 
 // variants are the models known to take a variant, by "providerID/modelID". The owner's decision is DeepSeek at high;

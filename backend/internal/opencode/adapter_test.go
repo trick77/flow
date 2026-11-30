@@ -1197,11 +1197,18 @@ func (r *rig) settings(id string, s event.SettingsSet) {
 	}
 }
 
-// askRules is what the ask mode asks for: shell and edit, the whole resource.
-var askRules = []opencode.Rule{
+// subagentDeny ends every mode's rules: OpenCode's subagent tool runs only in the background, and Flow's turn model
+// has no turn the provider starts to carry it.
+var subagentDeny = []opencode.Rule{
+	{Action: "subagent", Resource: "*", Effect: "deny"},
+	{Action: "task", Resource: "*", Effect: "deny"},
+}
+
+// askRules is what the ask mode asks for: shell and edit, the whole resource, then the subagent deny.
+var askRules = append([]opencode.Rule{
 	{Action: "shell", Resource: "*", Effect: "ask"},
 	{Action: "edit", Resource: "*", Effect: "ask"},
-}
+}, subagentDeny...)
 
 // findNotice is the first notice with the code, nil without one.
 func findNotice(t *testing.T, evs []event.Event, code string) *event.Notice {
@@ -1381,8 +1388,8 @@ func TestSettingsBeforeTheFirstTurn(t *testing.T) {
 	if b.Agent != "plan" {
 		t.Errorf("agent %q, want plan", b.Agent)
 	}
-	if b.Permissions == nil || len(*b.Permissions) != 0 {
-		t.Errorf("rules %+v, want none for the plan agent", b.Permissions)
+	if b.Permissions == nil || !slices.Equal(*b.Permissions, subagentDeny) {
+		t.Errorf("rules %+v, want the subagent deny for the plan agent", b.Permissions)
 	}
 	if b.Model == nil || b.Model.Variant != "high" {
 		t.Errorf("model %+v, want deepseek-flash at high, whatever the effort", b.Model)
@@ -1399,8 +1406,8 @@ func TestCreateCarriesSettings(t *testing.T) {
 		agent  string
 		rules  []opencode.Rule
 	}{
-		{"plan runs the plan agent without rules", event.PermissionModePlan, event.EffortDefault, "plan",
-			[]opencode.Rule{}},
+		{"plan runs the plan agent with only the subagent deny", event.PermissionModePlan, event.EffortDefault, "plan",
+			subagentDeny},
 		{"ask runs build and asks for shell and edit", event.PermissionModeAsk, event.EffortDefault, "build",
 			askRules},
 		{"max effort changes no variant", event.PermissionModeAsk, event.EffortMax, "build", askRules},
@@ -1489,8 +1496,8 @@ func TestStateWinsOverConfig(t *testing.T) {
 	if b.Agent != "build" {
 		t.Errorf("agent %q, want build", b.Agent)
 	}
-	if b.Permissions == nil || !slices.Equal(*b.Permissions, []opencode.Rule{
-		{Action: "shell", Resource: "*", Effect: "ask"}}) {
+	if b.Permissions == nil || !slices.Equal(*b.Permissions, append([]opencode.Rule{
+		{Action: "shell", Resource: "*", Effect: "ask"}}, subagentDeny...)) {
 		t.Errorf("rules %+v, want accept_edits'", b.Permissions)
 	}
 	want := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: "high"}
@@ -1631,8 +1638,9 @@ func TestSettingsSetMode(t *testing.T) {
 		// agent is set when the change also switches the agent: plan runs its own, and every other mode the session's.
 		agent string
 	}{
-		{event.PermissionModeAcceptEdits, []opencode.Rule{{Action: "shell", Resource: "*", Effect: "ask"}}, ""},
-		{event.PermissionModePlan, []opencode.Rule{}, "plan"},
+		{event.PermissionModeAcceptEdits, append([]opencode.Rule{{Action: "shell", Resource: "*", Effect: "ask"}},
+			subagentDeny...), ""},
+		{event.PermissionModePlan, subagentDeny, "plan"},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
 			f := newFake(t)
@@ -1684,8 +1692,8 @@ func TestSettingsSetModeRefused(t *testing.T) {
 	}
 	r.settings("s2", event.SettingsSet{Mode: event.PermissionModeAcceptEdits})
 	waitFor(t, "the second rules patch", func() bool { return len(f.ruleLists()) == 2 })
-	if got := f.ruleLists()[1]; !slices.Equal(got, []opencode.Rule{
-		{Action: "shell", Resource: "*", Effect: "ask"}}) {
+	if got := f.ruleLists()[1]; !slices.Equal(got, append([]opencode.Rule{
+		{Action: "shell", Resource: "*", Effect: "ask"}}, subagentDeny...)) {
 		t.Errorf("rules %+v, want accept_edits'", got)
 	}
 }
@@ -1739,8 +1747,8 @@ func TestSettingsModeUndone(t *testing.T) {
 	}
 	// The create's rules, then the refused change's, then plan's again.
 	got := f.ruleLists()
-	if len(got) != 3 || !slices.Equal(got[0], []opencode.Rule{}) || !slices.Equal(got[1], askRules) ||
-		!slices.Equal(got[2], []opencode.Rule{}) {
+	if len(got) != 3 || !slices.Equal(got[0], subagentDeny) || !slices.Equal(got[1], askRules) ||
+		!slices.Equal(got[2], subagentDeny) {
 		t.Errorf("rule sets %+v, want plan's, the change's and plan's again", got)
 	}
 	if settings := settingsBy(t, evs, "s1"); len(settings) == 0 || settings[len(settings)-1].Mode != event.PermissionModePlan {

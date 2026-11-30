@@ -202,12 +202,14 @@ sandbox (Incus system container, one per project)
   refuses `bypassPermissions`, also as a later `setPermissionMode`, unless the query started with
   `allowDangerouslySkipPermissions`, which the sidecar sets exactly when the session's mode cap allows full access.
   OpenCode:
-  plan→agent `plan` without rules (the agent decides), every other mode the session's agent (`build` when none)
+  plan→agent `plan` without ask rules (the agent decides), every other mode the session's agent (`build` when none)
   with rules per mode on session create and on every change: ask→`shell`/`edit` ask, accept_edits→`shell` ask,
   auto→`shell` ask plus allows for read-only commands (`ls`, `cat`, `head`, `tail`, `wc`, `pwd`, `git status`,
   `grep`: no option of them can write or run another command, which keeps `rg` out — its `--pre` runs a program per
   file — and every pattern with a `*` has a space before it, so it cannot match a longer command name),
-  full_access→none. OpenCode's default policy
+  full_access→no ask rules. Every mode's list ends with a deny for OpenCode's subagent tool (`subagent`, `task`): it
+  runs only in the background, which Flow's turn model has no turn for (`docs/events.md`, "Subagents"). OpenCode's
+  default policy
   allows everything, so Flow must send the ask rules, and of two matching rules the later wins, which is why auto's
   allows follow its ask; auto has no OpenCode classifier and maps to accept_edits plus those allows (**provisional**:
   how OpenCode matches a pattern against a chained or redirected command line is not measured). Flow's effort does

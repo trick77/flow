@@ -359,6 +359,12 @@ before the `turn.ended`.
 Plan mode: agent `plan`; OpenCode has no plan-approval request, so `plan.proposed` is not produced for OpenCode
 sessions (the plan arrives as text), and a `plan.reply` has no effect.
 
+Subagents: Flow denies OpenCode's subagent tool (`subagent`, `task`, the name it had in other versions) in its
+sessions, in every mode. The tool always runs in the background: it returns at once, the session's execution ends,
+and the server runs the session again by itself when the subagent is done. Flow's turn model has no turn the provider
+starts, so that execution's answer would be dropped, and the subagent's steps would be missing from the turn's usage
+and cost. Allowing it needs turns the provider starts.
+
 ## Commands
 
 | Command | From | Effect |

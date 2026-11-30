@@ -26,6 +26,7 @@ func TestToolKind(t *testing.T) {
 		"todowrite":   event.ToolKindTodo,
 		"todoread":    event.ToolKindTodo,
 		"task":        event.ToolKindSubagent,
+		"subagent":    event.ToolKindSubagent,
 		"question":    event.ToolKindQuestion,
 		"mystery":     event.ToolKindOther,
 		"docs_lookup": event.ToolKindOther,
