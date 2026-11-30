@@ -62,8 +62,8 @@ func New(model string, lookup func(string) (string, bool), meter Meter, log *slo
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	c, err := llmwire.FromEnv(model, llmwire.Config{Logger: log, Lookup: lookup,
-		HeaderTimeout: CallTimeout, IdleTimeout: CallTimeout, CallTimeout: CallTimeout})
+	// No llmwire timeouts: call bounds every call with its own context (Timeout), which ends it first.
+	c, err := llmwire.FromEnv(model, llmwire.Config{Logger: log, Lookup: lookup})
 	if err != nil {
 		return nil, err
 	}

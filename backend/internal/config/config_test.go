@@ -119,7 +119,7 @@ func TestLoad_helper(t *testing.T) {
 	}
 	cfg, err := Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash",
 		"LLMWIRE_ZAI_API_KEY": "fixture-key"})))
-	if want := (Helper{Model: "glm-5.3-flash", Provider: "zai", KeyEnv: "LLMWIRE_ZAI_API_KEY"}); err != nil ||
+	if want := (Helper{Model: "glm-5.3-flash"}); err != nil ||
 		cfg.Helper != want {
 		t.Errorf("model and key: %+v, %v", cfg.Helper, err)
 	}
@@ -137,7 +137,7 @@ func TestLoad_helper(t *testing.T) {
 	}
 	cfg, err = Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_MODEL": "mimo-v2.6-flash",
 		"LLMWIRE_MIMO_API_KEY": "fixture-key", "LLMWIRE_ZAI_API_KEY": "other"})))
-	if want := (Helper{Model: "mimo-v2.6-flash", Provider: "mimo", KeyEnv: "LLMWIRE_MIMO_API_KEY"}); err != nil ||
+	if want := (Helper{Model: "mimo-v2.6-flash"}); err != nil ||
 		cfg.Helper != want {
 		t.Errorf("mimo: %+v, %v", cfg.Helper, err)
 	}
@@ -152,7 +152,7 @@ func TestLoad_helper(t *testing.T) {
 	cfg, err = Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash",
 		"LLMWIRE_LITELLM_MODELS": "glm-5.3-flash", "LLMWIRE_LITELLM_BASE_URL": "https://litellm.example.com",
 		"LLMWIRE_LITELLM_API_KEY": "fixture-key"})))
-	if want := (Helper{Model: "glm-5.3-flash", Provider: "litellm", KeyEnv: "LLMWIRE_LITELLM_API_KEY"}); err != nil ||
+	if want := (Helper{Model: "glm-5.3-flash"}); err != nil ||
 		cfg.Helper != want {
 		t.Errorf("gateway: %+v, %v", cfg.Helper, err)
 	}

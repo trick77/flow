@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	kitauth "github.com/trick77/ship/kit/auth"
 
@@ -178,11 +177,7 @@ func capText(s string) string {
 	if len(s) <= maxLogText {
 		return s
 	}
-	n := maxLogText
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n] + "…"
+	return apitypes.CutBytes(s, maxLogText) + "…"
 }
 
 // AuthLogout implements httpapi.Auth: the session lives in the cookie alone, so clearing it is the sign-out. It

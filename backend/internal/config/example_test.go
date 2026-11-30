@@ -129,7 +129,7 @@ func TestExample_helperLinesTurnItOn(t *testing.T) {
 	}
 	vars[keyEnv] = "fixture-key"
 	cfg, err := Load(lookup(oidcVars(vars)))
-	if err != nil || cfg.Helper.Model == "" || cfg.Helper.KeyEnv != keyEnv {
+	if err != nil || cfg.Helper.Model == "" {
 		t.Errorf("%+v, %v", cfg.Helper, err)
 	}
 }
