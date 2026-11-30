@@ -78,11 +78,6 @@ type Config struct {
 type Helper struct {
 	// Model is an llmwire profile id (BACKEND_HELPER_MODEL); empty: no helper model.
 	Model string
-	// Provider is the provider llmwire reaches the model through (zai, mimo, openai; litellm when
-	// LLMWIRE_LITELLM_MODELS routes it).
-	Provider string
-	// KeyEnv names the variable llmwire reads the key from; empty for a provider that takes none.
-	KeyEnv string
 }
 
 // retiredHelperKey is the key's first name, refused at start: it did not say whose key it is, and a silent fallback
@@ -231,12 +226,12 @@ func loadHelper(r *env.Reader, getenv func(string) string) Helper {
 	if old := retiredProviderKey(keyEnv); keyEnv != "" && r.String(old, "") != "" {
 		r.Fail("%s is no longer read: %s", old, hint)
 	}
-	s, err := helper.New(model, func(name string) (string, bool) { v := getenv(name); return v, v != "" }, nil, nil)
-	if err != nil {
+	if _, err := helper.New(model, func(name string) (string, bool) { v := getenv(name); return v, v != "" }, nil,
+		nil); err != nil {
 		r.Fail("BACKEND_HELPER_MODEL: %v", err)
 		return Helper{}
 	}
-	return Helper{Model: model, Provider: s.Provider, KeyEnv: s.KeyEnv}
+	return Helper{Model: model}
 }
 
 // loadOIDC reads the oidc mode's settings; every one but the TTL and one of subject and group is required.

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/trick77/ship/kit/sse"
 
@@ -167,15 +166,9 @@ func repoDir(full string) string {
 	return dir
 }
 
-// cut shortens s to at most n bytes on a rune boundary.
-func cut(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return strings.TrimSpace(s[:n])
+// cutTitle is s trimmed and cut to apitypes.TitleMaxBytes, with no white space left at the cut.
+func cutTitle(s string) string {
+	return strings.TrimSpace(apitypes.CutBytes(strings.TrimSpace(s), apitypes.TitleMaxBytes))
 }
 
 func invalid(field string) error {
@@ -276,7 +269,7 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 	if title == "" && in.Message != nil {
 		// Derived from the message's first line, which may hold a tab or a CR: never refused for it.
 		title, _, _ = strings.Cut(strings.TrimSpace(in.Message.Text), "\n")
-		title = cut(strings.TrimSpace(title), 80)
+		title = cutTitle(title)
 	}
 	base := Slug(title)
 	name, suffix, err := s.uniqueName(ctx, in.ProjectID, base)
@@ -357,7 +350,7 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 }
 
 // retitle asks Titles for a better title than the derived one, in the background: creation never waits for it or
-// fails with it. The answer passes the owner's title rule (80 bytes, clean) and replaces the title
+// fails with it. The answer passes the owner's title rule (ownerTitle) and replaces the title
 // only while it is still the derived one; open browsers learn it as they learn a rename (session.updated). The name,
 // branch and worktree directories stay those of the derived title: they are made at creation and in use by then.
 func (s *Service) retitle(id, projectID, text string) {
@@ -415,10 +408,10 @@ func (s *Service) FlushTitles(d time.Duration) bool {
 // modeRank orders the modes from least to most permissive (the contract's order).
 func modeRank(m event.PermissionMode) int { return slices.Index(event.PermissionModeValues, m) }
 
-// ownerTitle is a title the owner gave, as stored (trimmed, at most 80 bytes); ok false for a blank or unclean one
-// (apitypes.Clean). Create and Update share it.
+// ownerTitle is a title the owner gave, as stored (trimmed, at most apitypes.TitleMaxBytes); ok false for a blank or
+// unclean one (apitypes.Clean). Create and Update share it.
 func ownerTitle(in string) (title string, ok bool) {
-	title = cut(strings.TrimSpace(in), 80)
+	title = cutTitle(in)
 	return title, title != "" && apitypes.Clean(title)
 }
 

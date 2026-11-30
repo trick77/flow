@@ -6,6 +6,25 @@ import (
 	"testing"
 )
 
+func TestCutBytes(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		n    int
+		want string
+	}{
+		{"short", 10, "short"},
+		{"exact", 5, "exact"},
+		{"abcdef", 3, "abc"},
+		{"aéb", 2, "a"}, // é is two bytes: the cut steps back to its start
+		{"éé", 1, ""},
+		{"", 0, ""},
+	} {
+		if got := CutBytes(tc.in, tc.n); got != tc.want {
+			t.Errorf("CutBytes(%q, %d) = %q, want %q", tc.in, tc.n, got, tc.want)
+		}
+	}
+}
+
 func TestErrorCodeStatus(t *testing.T) {
 	want := map[ErrorCode]int{
 		ErrorCodeNotImplemented:     http.StatusNotImplemented,

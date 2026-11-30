@@ -8,6 +8,7 @@ import (
 
 	"github.com/trick77/toolkit/llmwire"
 
+	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/metering"
 )
 
@@ -15,8 +16,6 @@ import (
 const TaskTitle = "title"
 
 const (
-	// TitleMaxBytes is the sessions area's bound on a title.
-	TitleMaxBytes = 80
 	// titleInputRunes is how much of the first message the model gets: enough to name the request, and nothing
 	// else of the session leaves the server.
 	titleInputRunes = 2000
@@ -73,8 +72,8 @@ const trailing = ".!?,;:…。！？、，；："
 
 // NormalizeTitle makes a model's answer a title: its first non-blank line without markdown line markers, a
 // "Title:" label, a pair of quotes or emphasis around all of it, or trailing punctuation, runs of white space as one
-// space, cut on a word boundary to TitleMaxBytes. Code fence lines are no title: an answer wrapped in a fence gives
-// its first line inside. Marks inside the title stay. ok false for nothing left, no letter or digit in it ("---"), or
+// space, cut on a word boundary to apitypes.TitleMaxBytes. Code fence lines are no title: an answer wrapped in a fence gives
+// its first line inside. Marks inside the title stay. ok false for nothing left, only marks in it ("---"), or
 // a control character in it.
 func NormalizeTitle(answer string) (string, bool) {
 	line := ""
@@ -94,11 +93,8 @@ func NormalizeTitle(answer string) (string, bool) {
 		}
 		line = t
 	}
-	if len(line) > TitleMaxBytes {
-		cut := TitleMaxBytes
-		for cut > 0 && !utf8.RuneStart(line[cut]) {
-			cut--
-		}
+	if len(line) > apitypes.TitleMaxBytes {
+		cut := len(apitypes.CutBytes(line, apitypes.TitleMaxBytes))
 		if line[cut] != ' ' {
 			if i := strings.LastIndexByte(line[:cut], ' '); i > 0 {
 				cut = i
@@ -106,23 +102,23 @@ func NormalizeTitle(answer string) (string, bool) {
 		}
 		line = strings.TrimRight(line[:cut], trailing+" ")
 	}
-	if !strings.ContainsFunc(line, letterOrDigit) || strings.ContainsFunc(line, unfit) {
+	// The sessions area's title rule (apitypes.Clean), and no invalid UTF-8 or U+FFFD: ContainsRune with RuneError
+	// finds both.
+	if !strings.ContainsFunc(line, content) || !apitypes.Clean(line) ||
+		strings.ContainsRune(line, utf8.RuneError) {
 		return "", false
 	}
 	return line, true
 }
 
-// letterOrDigit: a character that makes a title more than marks.
-func letterOrDigit(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+// asciiMarks are the ASCII symbols markdown builds rules, fences and emphasis from; Unicode files some of them as
+// symbols, not punctuation.
+const asciiMarks = "`~=#*_-+|"
 
-// unfit: a character no title holds. Control characters (C1 included) and invalid UTF-8, and those that make a title
-// read other than it is stored: the bidi controls (embeddings, overrides, isolates, marks), zero-width space, word
-// joiner and BOM. The zero-width (non-)joiners stay: emoji sequences and Persian or Indic script need them. The
-// sessions area's title rule refuses the same.
-func unfit(r rune) bool {
-	return r < 0x20 || (r >= 0x7f && r <= 0x9f) || r == utf8.RuneError ||
-		(r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) || r == 0x200e || r == 0x200f ||
-		r == 0x200b || r == 0x2060 || r == 0xfeff
+// content: a character that makes a title more than marks. White space, punctuation and asciiMarks are not; letters,
+// digits and every other symbol (emoji included) are.
+func content(r rune) bool {
+	return !unicode.IsSpace(r) && !unicode.IsPunct(r) && !strings.ContainsRune(asciiMarks, r)
 }
 
 // stripMarkers strips leading markdown line markers ("# ", "## ", "> ", "- "), each only before a space.

@@ -29,8 +29,8 @@ import (
 	"slices"
 	"sync"
 	"time"
-	"unicode/utf8"
 
+	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/store"
 )
@@ -193,7 +193,7 @@ func (r *Recorder) Observe(ctx context.Context, se Session, e event.Event) error
 		}
 		return r.Store.RecordSubagentStart(ctx, SubagentStart{ID: store.NewID(), SessionID: se.ID,
 			ProjectID: se.ProjectID, Seq: e.Seq, Turn: e.Turn, ToolID: p.ToolID,
-			AgentType: cutBytes(p.AgentType, maxAgentType), Background: p.Background, At: e.TS})
+			AgentType: apitypes.CutBytes(p.AgentType, maxAgentType), Background: p.Background, At: e.TS})
 	case *event.ToolFinished:
 		return r.toolFinished(ctx, se, e, p)
 	case *event.CommitsAdded:
@@ -268,19 +268,8 @@ func (r *Recorder) turnStart(ctx context.Context, se Session, e event.Event, p *
 // maxClass bounds a counter's class: a provider's message name is short, and one that is not is cut.
 const maxClass = 64
 
-// cutBytes is s cut to n bytes on a rune boundary.
-func cutBytes(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
-}
-
 // class is s cut to maxClass bytes.
-func class(s string) string { return cutBytes(s, maxClass) }
+func class(s string) string { return apitypes.CutBytes(s, maxClass) }
 
 // maxAgentType bounds a subagent's type: a name the agent uses, not a description. The event already carries it
 // apart from the (possibly cut) input; the cut here is a second guard, the column's bound.

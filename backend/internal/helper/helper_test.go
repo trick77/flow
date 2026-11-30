@@ -16,6 +16,7 @@ import (
 	"github.com/trick77/toolkit/llmwire"
 	"github.com/trick77/toolkit/llmwire/llmwiretest"
 
+	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/store"
 )
@@ -169,6 +170,8 @@ func TestNormalizeTitle(t *testing.T) {
 		"…":                                   "",
 		"":                                    "",
 		"bad \x7f char":                       "",
+		"bad \xff byte":                       "",
+		"U+FFFD \xef\xbf\xbd rune":            "",
 		strings.Repeat("x", 81):               strings.Repeat("x", 80),
 		"a " + strings.Repeat("x", 90):        "a",
 		"Session title: Umbenennen":           "Umbenennen",
@@ -213,6 +216,11 @@ func TestNormalizeTitle(t *testing.T) {
 		"```":                         "",
 		"```text":                     "",
 		"---":                         "",
+		"***":                         "",
+		"~~~":                         "",
+		"==":                          "",
+		// Symbols are content: a title of emoji stays.
+		"🚀🔥": "🚀🔥",
 		// Characters that hide or reorder text: the answer is refused.
 		"Rename " + string(rune(0x202e)) + "eman":         "",
 		"a" + string(rune(0x2067)) + "b":                  "",
@@ -229,7 +237,7 @@ func TestNormalizeTitle(t *testing.T) {
 		if got != want || ok != (want != "") {
 			t.Errorf("NormalizeTitle(%q) = %q, %v; want %q", in, got, ok, want)
 		}
-		if len(got) > TitleMaxBytes {
+		if len(got) > apitypes.TitleMaxBytes {
 			t.Errorf("NormalizeTitle(%q): %d bytes", in, len(got))
 		}
 	}

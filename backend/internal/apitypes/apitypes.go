@@ -6,10 +6,26 @@ import (
 	"net/http"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Orchestrated is the catalog id of the fixed orchestrated composition; not a model id.
 const Orchestrated = "orchestrated"
+
+// TitleMaxBytes bounds a session title, whether the owner gave it, it was derived from the first message or the
+// helper model named it.
+const TitleMaxBytes = 80
+
+// CutBytes is s cut to at most n bytes on a rune boundary: a cut string stays valid UTF-8 when s was.
+func CutBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
 
 // Clean reports whether text has no control character (it reaches the log, the spec and the agent), C1 included, and
 // no bidi control or invisible formatting character: a title or model id that reads other than it is stored.
