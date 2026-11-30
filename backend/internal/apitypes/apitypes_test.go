@@ -2,6 +2,7 @@ package apitypes
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -42,5 +43,28 @@ func TestError(t *testing.T) {
 	}
 	if got := Fail(ErrorCodeUpstream, "github 502").Error(); got != "upstream: github 502" {
 		t.Errorf("Error() = %q", got)
+	}
+}
+
+// A model id: at most 200 bytes, no white space, no control or invisible character; the zero-width joiner and
+// non-ASCII letters stay. A default model is empty, orchestrated or such an id.
+func TestValidModel(t *testing.T) {
+	r := func(c rune) string { return string(c) }
+	for m, want := range map[string]bool{
+		"claude-opus-5-5": true, "deepseek/deepseek-flash": true, "any-model-not-in-the-catalog": true,
+		strings.Repeat("m", 200): true, "zwj" + r(0x200d) + "ok": true, "umlaut" + r(0xfc): true,
+		"": false, strings.Repeat("m", 201): false, "has space": false, "tab\there": false, "line\nbreak": false,
+		"del\x7fx": false, "nbsp" + r(0xa0) + "x": false, "bidi" + r(0x202e) + "x": false,
+		"zero" + r(0x200b) + "width": false, "bom" + r(0xfeff) + "x": false, "c1" + r(0x85) + "x": false,
+	} {
+		if got := ValidModel(m); got != want {
+			t.Errorf("ValidModel(%q) = %t, want %t", m, got, want)
+		}
+		if got := ValidDefaultModel(m); got != (want || m == "") {
+			t.Errorf("ValidDefaultModel(%q) = %t", m, got)
+		}
+	}
+	if !ValidDefaultModel(Orchestrated) {
+		t.Error("orchestrated refused as a default")
 	}
 }

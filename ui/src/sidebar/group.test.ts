@@ -84,6 +84,7 @@ describe("sidebar grouping", () => {
       repos: [],
       sandbox: { state: "warm" },
       createdAt: "2026-11-26T10:00:00Z",
+      defaultModel: "",
     });
     const at = (id: string, projectId: string, t: string) => ({
       ...s(id, "idle", t),
@@ -120,6 +121,7 @@ describe("sidebar grouping", () => {
       repos: [],
       sandbox: { state: "warm", lastUsedAt },
       createdAt: "2026-11-26T10:00:00Z",
+      defaultModel: "",
     });
     const at = (id: string, projectId: string, t: string) => ({
       ...s(id, "idle", t),
@@ -181,6 +183,7 @@ describe("applyAppEvent", () => {
       repos: [],
       sandbox: { state: "setup" as const },
       createdAt: "2026-11-26T10:00:00Z",
+      defaultModel: "",
     });
     const lists = { sessions: [], projects: [p("p1"), p("p2")] };
     expect(
@@ -205,6 +208,7 @@ describe("applyAnswer", () => {
     repos: [],
     sandbox: { state },
     createdAt: "2026-11-26T10:00:00Z",
+    defaultModel: "",
   });
 
   it("never sets a project back to an answer's older state", () => {

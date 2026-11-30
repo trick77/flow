@@ -486,6 +486,7 @@ Go types:
 | `claude_attribution` | INTEGER | no | `0` |  |
 | `agent_language` | TEXT | no | `'auto'` |  |
 | `agent_instructions` | TEXT | no | `''` |  |
+| `default_model` | TEXT | no | `''` |  |
 
 Checks:
 
@@ -495,6 +496,7 @@ Checks:
 - `CHECK (claude_attribution IN (0, 1))`
 - `CHECK (agent_language IN ('auto', 'en', 'de', 'de-CH'))`
 - `CHECK (length(CAST(agent_instructions AS BLOB)) <= 4000)`
+- `CHECK (length(CAST(default_model AS BLOB)) <= 200)`
 
 ## project_repos
 
@@ -531,10 +533,15 @@ Go types:
 | `name` | TEXT | no |  |  |
 | `created_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
 | `updated_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+| `default_model` | TEXT | no | `''` |  |
 
 Indexes:
 
 - `sqlite_autoindex_projects_2` (`name`) unique
+
+Checks:
+
+- `CHECK (length(CAST(default_model AS BLOB)) <= 200)`
 
 ## sandboxes
 
@@ -938,6 +945,7 @@ erDiagram
         INTEGER claude_attribution
         TEXT agent_language
         TEXT agent_instructions
+        TEXT default_model
     }
     project_repos {
         TEXT id PK
@@ -952,6 +960,7 @@ erDiagram
         TEXT name
         TEXT created_at
         TEXT updated_at
+        TEXT default_model
     }
     sandboxes {
         TEXT id PK

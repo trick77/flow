@@ -22,6 +22,7 @@ const created: Project = {
   repos: [],
   sandbox: { state: "setup" },
   createdAt: "2026-11-28T10:00:00Z",
+  defaultModel: "",
 };
 
 const flush = () => act(async () => {});

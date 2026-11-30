@@ -64,6 +64,11 @@ export interface Profile {
    * project. Empty: none.
    */
   agentInstructions: string;
+  /**
+   * The model a new session is preselected with: a model id of the agent catalog, orchestrated, or empty
+   * for the catalog's default.
+   */
+  defaultModel: string;
 }
 
 /**
@@ -92,6 +97,11 @@ export interface ProfileUpdate {
    * LF), other control characters refused. Empty string clears it.
    */
   agentInstructions?: string;
+  /**
+   * A model id of the agent catalog or orchestrated; white space, control characters and more than 200
+   * bytes refused. Empty string clears it.
+   */
+  defaultModel?: string;
 }
 
 /**
@@ -237,6 +247,11 @@ export interface Project {
   repos: ProjectRepo[];
   sandbox: Sandbox;
   createdAt: string;
+  /**
+   * This project's own default model for a new session: a model id of the agent catalog, orchestrated,
+   * or empty for the owner's default.
+   */
+  defaultModel: string;
 }
 
 export interface ProjectList {
@@ -251,6 +266,11 @@ export interface ProjectCreate {
 
 export interface ProjectUpdate {
   name?: string;
+  /**
+   * A model id of the agent catalog or orchestrated; white space, control characters and more than 200
+   * bytes refused. Empty string clears it.
+   */
+  defaultModel?: string;
 }
 
 export interface ProjectRepoAdd {

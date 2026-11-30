@@ -111,6 +111,7 @@ describe("agent catalog", () => {
       repos: [],
       sandbox: { state: "warm" as const },
       createdAt: "",
+      defaultModel: "",
     });
     const list = [p("a"), p("b"), p("c")];
     // The session on screen first, the remembered one only without it.

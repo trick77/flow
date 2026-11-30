@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/trick77/ship/kit/sse"
@@ -195,7 +194,7 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 	if in.ClaudeAuth != "" && !slices.Contains(event.ClaudeAuthValues, event.ClaudeAuth(in.ClaudeAuth)) {
 		return apitypes.Session{}, invalid("claudeAuth")
 	}
-	if !validModel(in.Model) {
+	if !apitypes.ValidModel(in.Model) {
 		return apitypes.Session{}, invalid("model")
 	}
 	// A provider whose catalog entry has no efforts takes none: one sent for it names nothing the session could run
@@ -402,32 +401,11 @@ func (s *Service) FlushTitles(d time.Duration) bool {
 // modeRank orders the modes from least to most permissive (the contract's order).
 func modeRank(m event.PermissionMode) int { return slices.Index(event.PermissionModeValues, m) }
 
-// clean reports whether text has no control character (it reaches the log, the spec and the agent), C1 included, and
-// no bidi control or invisible formatting character: a title or model id that reads other than it is stored.
-func clean(text string) bool {
-	return !strings.ContainsFunc(text, func(r rune) bool {
-		return r < 0x20 || (r >= 0x7f && r <= 0x9f) || invisible(r)
-	})
-}
-
-// invisible: the bidi controls (embeddings, overrides, isolates, marks), zero-width space, word joiner and BOM. The
-// zero-width (non-)joiners stay: emoji sequences and Persian or Indic script need them.
-func invisible(r rune) bool {
-	return (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) || r == 0x200e || r == 0x200f ||
-		r == 0x200b || r == 0x2060 || r == 0xfeff
-}
-
-// ownerTitle is a title the owner gave, as stored (trimmed, at most 80 bytes); ok false for a blank or unclean one.
-// Create and Update share it.
+// ownerTitle is a title the owner gave, as stored (trimmed, at most 80 bytes); ok false for a blank or unclean one
+// (apitypes.Clean). Create and Update share it.
 func ownerTitle(in string) (title string, ok bool) {
 	title = cut(strings.TrimSpace(in), 80)
-	return title, title != "" && clean(title)
-}
-
-// validModel: a model id as the agent gets it (the spec, every turn.started, setModel): at most 200 bytes, no
-// whitespace or control character. Create and Update share it.
-func validModel(m string) bool {
-	return m != "" && len(m) <= 200 && !strings.ContainsFunc(m, unicode.IsSpace) && clean(m)
+	return title, title != "" && apitypes.Clean(title)
 }
 
 // validEffort: one of the contract's efforts, default (the agent's own) included. Create and Update share it; both
@@ -476,7 +454,7 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 		}
 	}
 	model := in.Model
-	if model != "" && !validModel(model) {
+	if model != "" && !apitypes.ValidModel(model) {
 		return apitypes.Session{}, invalid("model")
 	}
 	// A session whose provider takes no efforts cannot change one: the request names something that provider cannot

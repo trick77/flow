@@ -35,6 +35,7 @@ const projects: Project[] = [
     repos: [],
     sandbox: { state: "warm" },
     createdAt: "2026-11-01T00:00:00Z",
+    defaultModel: "",
   },
   {
     id: "p2",
@@ -42,6 +43,7 @@ const projects: Project[] = [
     repos: [],
     sandbox: { state: "warm" },
     createdAt: "2026-11-01T00:00:00Z",
+    defaultModel: "",
   },
 ];
 

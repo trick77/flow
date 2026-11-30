@@ -40,6 +40,7 @@ const project: Project = {
   repos: [],
   sandbox: { state: "warm" },
   createdAt: "2026-11-26T10:00:00Z",
+  defaultModel: "",
 };
 
 interface Server {

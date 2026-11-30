@@ -6,10 +6,13 @@ import "time"
 //
 // Table: projects
 type Project struct {
-	ID        string
-	Name      string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID   string
+	Name string
+	// DefaultModel is the model a new session of the project is preselected with: a model id of the agent catalog,
+	// apitypes.Orchestrated, or empty for the owner's default.
+	DefaultModel string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 // Repo is one repository of a project.
