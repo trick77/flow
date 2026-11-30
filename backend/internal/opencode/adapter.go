@@ -582,6 +582,11 @@ func (r *run) deliveryTimeout() {
 		r.a.cfg.Log.Warn("opencode prompt not cancelled", "err", err)
 	}
 	r.a.cfg.Log.Warn("opencode prompt not delivered", "message", t.message)
+	if t.interrupted {
+		// The owner stopped it, whose decision stands.
+		r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
+		return
+	}
 	r.endTurnWithTools(event.TurnOutcomeError, adapterkit.CodeStart)
 }
 
@@ -1007,18 +1012,31 @@ func (r *run) settings(c event.Command) {
 		r.a.cfg.Log.Error("opencode settings.set unreadable", "err", err)
 		return
 	}
-	if s.ModeCap != "" {
-		// The host caps the mode before it sends it, so a cap needs no call of its own.
-		r.cap = s.ModeCap
-	}
+	// The host caps the mode before it sends it, so a cap needs no call of its own: it holds once the mode it pulled
+	// down does.
 	if s.Mode != "" && s.Mode != r.mode {
 		if err := r.applyMode(s.Mode); err != nil {
 			r.a.cfg.Log.Error("opencode mode not set", "mode", s.Mode, "err", err)
+			// The host logged the new cap already and holds its view of the mode to it; a cap left there would show a
+			// mode stricter than the rules OpenCode still runs, so the frame puts the cap back too. No cap is the most
+			// permissive one, since a frame cannot clear a field.
+			back := &event.SessionSettings{Mode: r.mode}
+			if s.ModeCap != "" {
+				back.ModeCap = r.cap
+				if back.ModeCap == "" {
+					back.ModeCap = event.PermissionModeFullAccess
+				}
+			}
 			r.refused(c, event.Notice{Code: "mode_change_failed", Level: event.NoticeLevelError,
-				Params: map[string]string{"mode": string(s.Mode)}}, &event.SessionSettings{Mode: r.mode})
+				Params: map[string]string{"mode": string(s.Mode)}}, back)
 		} else {
 			r.mode = s.Mode
+			if s.ModeCap != "" {
+				r.cap = s.ModeCap
+			}
 		}
+	} else if s.ModeCap != "" {
+		r.cap = s.ModeCap
 	}
 	// The effort is tracked but reaches no call: the variant follows the provider, not the effort, so a change to it
 	// alone is nothing the session could be told. Tracking it keeps the log's owner view and the drafts that name it
@@ -1291,7 +1309,8 @@ func (r *run) interrupt() {
 		return
 	}
 	r.turn.interrupted = true
-	r.stopGrace()
+	// The grace of an earlier stop stays armed until this call succeeds: a call that fails must not take away the
+	// bound of a stop the server already took, or a lost end frame leaves the turn open for good.
 	ok, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid)
 	if err != nil {
 		if IsNotFound(err) {
