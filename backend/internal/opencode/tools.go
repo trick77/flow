@@ -9,8 +9,7 @@ import (
 )
 
 // opencodeTools maps OpenCode's tool names to Flow's kinds. OpenCode names a tool as the model calls it (lower case,
-// one word); the sidecar holds the same table for Claude's names. Both of the subagent tool's names are here: 2.4.1
-// calls it subagent, earlier versions task, and the two differ in more than the name (backgroundTool).
+// one word); the sidecar holds the same table for Claude's names.
 var opencodeTools = map[string]event.ToolKind{
 	"shell":     event.ToolKindBash,
 	"read":      event.ToolKindRead,
@@ -27,7 +26,6 @@ var opencodeTools = map[string]event.ToolKind{
 	"todowrite": event.ToolKindTodo,
 	"todoread":  event.ToolKindTodo,
 	"task":      event.ToolKindSubagent,
-	"subagent":  event.ToolKindSubagent,
 	"question":  event.ToolKindQuestion,
 }
 
@@ -77,10 +75,10 @@ func toolFields(kind event.ToolKind, input json.RawMessage, cwd string) (path, c
 const agentTypeMax = 100
 
 // subagentType is the subagent type a call of kind subagent asked for, read off the input as the call made it (before
-// it is capped for the event): the subagent tool names it "agent" (a recorded 2.4.1 call carries
-// {"agent":"general","description":…,"prompt":…}), as the older task tool does. An input without "agent" takes a
-// string "subagent_type", as other versions have named it. A value of another JSON type is ignored, and the type is cut
-// to the contract's bound on a rune boundary.
+// it is capped for the event): OpenCode's task tool names it "agent" (a recorded 2.4.1 call carries
+// {"agent":"general","description":…,"prompt":…}). An input without "agent" takes a string "subagent_type", as other
+// versions have named it. A value of another JSON type is ignored, and the type is cut to the contract's bound on a
+// rune boundary.
 func subagentType(kind event.ToolKind, input json.RawMessage) string {
 	if kind != event.ToolKindSubagent {
 		return ""
@@ -98,12 +96,6 @@ func subagentType(kind event.ToolKind, input json.RawMessage) string {
 	}
 	return cutBytes(t, agentTypeMax)
 }
-
-// backgroundTool reports whether a call returns at once and reports its work later, so that its tool.finished says the
-// launch worked rather than how the work ended. In this server version the subagent tool always does: it answers with
-// the child's session id and the child's report arrives later as a synthetic inbox item of the parent's. The older
-// task tool waited for its subagent and its result was that subagent's answer.
-func backgroundTool(name string) bool { return name == "subagent" }
 
 // outputText is a tool result's text: its content parts joined by newlines, a part of another type standing in as
 // "[type]" so a result the model can read does not vanish from the row. Content that is not an array has no text.
