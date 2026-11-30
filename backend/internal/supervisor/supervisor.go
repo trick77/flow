@@ -64,12 +64,12 @@ type Supervisor struct {
 	// ghMu serializes writing gh's files; notices holds when a session last got a GitHub notice of a code (mu).
 	ghMu    sync.Mutex
 	notices map[string]time.Time
-	// ocMu serializes the work on the sandbox's opencode serve unit; ocWorker is its worker goroutine started, ocSkipped
-	// the provider key names last left out of providers.env (both guarded by ocMu). ocNoWorker keeps the worker from
-	// running, so the tests drive the sync themselves. The restart owed itself is the marker (layout.OpenCodeRestart), so
-	// it outlives a flowd restart.
+	// ocMu serializes the work on the sandbox's opencode serve unit; ocSkipped is the provider key names last left out
+	// of providers.env (guarded by ocMu). ocWorker starts the worker goroutine once, without ocMu, so a kick never waits
+	// for a running sync. ocNoWorker keeps the worker from running, so the tests drive the sync themselves. The restart
+	// owed itself is the marker (layout.OpenCodeRestart), so it outlives a flowd restart.
 	ocMu       sync.Mutex
-	ocWorker   bool
+	ocWorker   sync.Once
 	ocNoWorker bool
 	ocSkipped  []string
 	// ocKick wakes the worker: one kick pending is enough, since it syncs the set as it stands.
@@ -770,13 +770,14 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 			return flowdproto.SessionState{}, err
 		}
 	}
-	if spec.Cwd == "" || spec.Preferences == nil {
-		if spec.Cwd == "" {
-			spec.Cwd = s.agentCwd(spec, resumed)
-		}
-		if spec.Preferences == nil {
-			spec.Preferences = agentPreferences(sp, resumed)
-		}
+	dirty := false
+	if spec.Cwd == "" {
+		spec.Cwd, dirty = s.agentCwd(spec, resumed), true
+	}
+	if spec.Preferences == nil {
+		spec.Preferences, dirty = agentPreferences(sp, resumed), true
+	}
+	if dirty {
 		if err := s.writeSpec(spec); err != nil {
 			return flowdproto.SessionState{}, err
 		}

@@ -44,11 +44,7 @@ func PullRequest(command, output string) (repo string, number int, ok bool) {
 	if !ok || len(digits) > maxPullRequestDigits {
 		return "", 0, false
 	}
-	n, err := strconv.Atoi(digits)
-	if err != nil {
-		// A number too wide for an int names no pull request a reader could open.
-		return "", 0, false
-	}
+	n, _ := strconv.Atoi(digits) // at most maxPullRequestDigits ASCII digits: always an int
 	return repo, n, true
 }
 
@@ -77,11 +73,8 @@ func runsPRCreate(command string) bool {
 		if !found {
 			continue
 		}
-		if rest == "" {
-			return true
-		}
 		// The words must be words: gh pr create2 or gh pr creators is another command.
-		if rest != "" && isBlank(rune(rest[0])) {
+		if rest == "" || isBlank(rune(rest[0])) {
 			return true
 		}
 	}

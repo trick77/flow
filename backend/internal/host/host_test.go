@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -21,6 +22,9 @@ import (
 )
 
 const sid = "0193a8f2-9000-7000-8000-0000000000d1"
+
+// draft is adapterkit.Draft under the name the tests build their drafts with.
+var draft = adapterkit.Draft
 
 func spec() Spec {
 	return Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "demo", Provider: event.ProviderClaude,

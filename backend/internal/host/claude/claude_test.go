@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -423,7 +424,7 @@ func TestCrash_midTurn(t *testing.T) {
 	r.send("m1", "crash")
 	evs := r.waitKind(event.KindTurnEnded, 1)
 	te, _ := lastTurnEnded(t, evs)
-	if te.Outcome != event.TurnOutcomeError || te.ErrorCode != claude.CodeExited {
+	if te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeExited {
 		t.Errorf("turn ended %+v", te)
 	}
 	var res event.PermissionResolved
@@ -443,7 +444,7 @@ func TestCrash_midTurn(t *testing.T) {
 		t.Error("the exit is not in the journal")
 	}
 	// The owner is told the message may not have run, and it is not sent again by itself.
-	if got := notices(evs); !slices.Contains(got, claude.NoticeNotRun+" messageId=m1") {
+	if got := notices(evs); !slices.Contains(got, adapterkit.NoticeNotRun+" messageId=m1") {
 		t.Errorf("notices %v", got)
 	}
 	time.Sleep(200 * time.Millisecond)
@@ -467,7 +468,7 @@ func TestStart_failureFailsTheTurn(t *testing.T) {
 	r := newRig(t, opts{argv: []string{filepath.Join(t.TempDir(), "no-node")}})
 	r.send("m1", "hello")
 	evs := r.waitKind(event.KindTurnEnded, 1)
-	if te, _ := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeError || te.ErrorCode != claude.CodeStart {
+	if te, _ := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeStart {
 		t.Errorf("turn ended %+v", te)
 	}
 	r.send("m2", "hello")
@@ -479,7 +480,7 @@ func TestStart_refusedStartLine(t *testing.T) {
 	r := newRig(t, opts{flags: []string{"refuse-start"}})
 	r.send("m1", "wait")
 	evs := r.waitKind(event.KindTurnEnded, 1)
-	if te, _ := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeError || te.ErrorCode != claude.CodeExited {
+	if te, _ := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeExited {
 		t.Errorf("turn ended %+v", te)
 	}
 	if got := notices(evs); !slices.Contains(got, "sidecar_bad_command") {
@@ -615,7 +616,7 @@ func TestMalformedDrafts_requestAndTurnEnd(t *testing.T) {
 	r := newRig(t, opts{})
 	r.send("m1", "badend")
 	evs := r.waitKind(event.KindTurnEnded, 1)
-	if te, _ := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeError || te.ErrorCode != claude.CodeStart {
+	if te, _ := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeStart {
 		t.Errorf("turn %+v", te)
 	}
 	reply := r.cmds("permission.reply")

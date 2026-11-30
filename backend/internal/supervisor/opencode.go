@@ -83,37 +83,58 @@ func (s *Supervisor) providersPlan(path string) (content string, has, differs bo
 // passwordLineRE matches opencode.env's first line: OPENCODE_PASSWORD with 32 bytes of hex, the only form flowd writes.
 var passwordLineRE = regexp.MustCompile(`^OPENCODE_PASSWORD=([0-9a-f]{64})$`) //nolint:gosec // a line, not a credential
 
+// openCodeEnv is the plan of opencode.env: the content it should hold, the password in it, whether that password is
+// a fresh one (the file was missing or its first line not the one flowd writes), and whether the file on disk
+// differs from the content.
+type openCodeEnv struct {
+	content, password string
+	fresh, differs    bool
+}
+
+// readOpenCodePassword is the password in the first line of the opencode.env at path, "" when the file is missing or
+// the line is not the one flowd writes, with the file's bytes (nil only for a missing file). A file that cannot be read
+// is an error, never a reason to replace it: EIO or EACCES is not a lost password.
+func readOpenCodePassword(path string) (pw string, old []byte, err error) {
+	old, err = os.ReadFile(path) //nolint:gosec // layout path
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		old = nil
+	case err != nil:
+		return "", nil, err
+	case old == nil:
+		old = []byte{}
+	}
+	first, _, _ := strings.Cut(string(old), "\n")
+	if m := passwordLineRE.FindStringSubmatch(first); m != nil {
+		return m[1], old, nil
+	}
+	return "", old, nil
+}
+
 // openCodeEnvPlan is what opencode.env should hold: the password flowd keeps (made when the file is missing or its first
 // line is not the one flowd writes) and the git identity of the set, and whether the file on disk differs from that. A
 // change restarts the unit like a changed key, so the commands OpenCode runs commit as the owner from then on. Nothing
-// is written. A file that cannot be read is an error, never a reason to replace it: EIO or EACCES is not a lost
-// password. The caller serializes calls (ocMu).
-func (s *Supervisor) openCodeEnvPlan(path string) (content string, differs bool, err error) {
+// is written. The caller serializes calls (ocMu).
+func (s *Supervisor) openCodeEnvPlan(path string) (openCodeEnv, error) {
 	s.mu.Lock()
 	e := s.envSet
 	s.mu.Unlock()
-	old, readErr := os.ReadFile(path) //nolint:gosec // layout path
-	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		return "", false, readErr
+	pw, old, err := readOpenCodePassword(path)
+	if err != nil {
+		return openCodeEnv{}, err
 	}
-	// A file that is not there is the one case a read error means nothing: its absence is why flowd writes a password.
-	existed := readErr == nil
-	first, _, _ := strings.Cut(string(old), "\n")
-	m := passwordLineRE.FindStringSubmatch(first)
-	pw := ""
-	if m != nil {
-		pw = m[1]
-	} else {
+	plan := openCodeEnv{password: pw, fresh: pw == ""}
+	if plan.fresh {
 		raw := make([]byte, 32)
 		if _, err := rand.Read(raw); err != nil {
-			return "", false, err
+			return openCodeEnv{}, err
 		}
-		pw = hex.EncodeToString(raw)
+		plan.password = hex.EncodeToString(raw)
 	}
 	// The same identity a session host's EnvironmentFile carries, in the same order: a commit OpenCode makes is the
 	// owner's, as one a session's agent makes is.
 	var b strings.Builder
-	b.WriteString("OPENCODE_PASSWORD=" + pw + "\n")
+	b.WriteString("OPENCODE_PASSWORD=" + plan.password + "\n")
 	if e.GitName != "" {
 		b.WriteString("GIT_AUTHOR_NAME=" + envQuote(e.GitName) + "\n")
 		b.WriteString("GIT_COMMITTER_NAME=" + envQuote(e.GitName) + "\n")
@@ -122,19 +143,29 @@ func (s *Supervisor) openCodeEnvPlan(path string) (content string, differs bool,
 		b.WriteString("GIT_AUTHOR_EMAIL=" + envQuote(e.GitEmail) + "\n")
 		b.WriteString("GIT_COMMITTER_EMAIL=" + envQuote(e.GitEmail) + "\n")
 	}
-	return b.String(), !existed || string(old) != b.String(), nil
+	// A file that is not there (old is nil) is the one case a read error means nothing: its absence is why flowd writes
+	// a password.
+	plan.content = b.String()
+	plan.differs = old == nil || string(old) != plan.content
+	return plan, nil
 }
 
 // openCodePassword is the password opencode serve answers with, from the first line of opencode.env: what a session
 // host gets as opencode.PasswordVar. The password is flowd's own and does not depend on provider keys, so a host of an
-// OpenCode session gets one even when opencode serve never ran in this boot. A file that is missing, or whose first
-// line is not the one flowd writes (a hand edit, a truncated write), is made here through the sync's own plan and
-// apply, under the same lock, so the unit a later sync starts reads the very same file. A file that cannot be read for
-// any other reason is an error, never a reason to replace it: EIO or EACCES is not a lost password. A fresh password
-// owes opencode serve a restart, recorded before the file is written: a unit that runs read the old file at its start
-// and would keep answering with the old password while hosts get the new one. Owing it for a unit that is not there
-// costs nothing, since the sync starts that one anyway.
+// OpenCode session gets one even when opencode serve never ran in this boot.
+//
+// A valid password line is read without ocMu, so a host start never waits behind a sync: every writer of the file
+// replaces it by a rename (applyFile), so a read sees one whole file, and a valid line is never replaced (the plan
+// keeps it). A file that is missing, or whose first line is not the one flowd writes (a hand edit, a truncated write),
+// is made under ocMu through the sync's own plan and apply, so the unit a later sync starts reads the very same file
+// and the sync and this never make two fresh passwords. A fresh password owes opencode serve a restart, recorded
+// before the file is written: a unit that runs read the old file at its start and would keep answering with the old
+// password while hosts get the new one. Owing it for a unit that is not there costs nothing, since the sync starts
+// that one anyway.
 func (s *Supervisor) openCodePassword() (string, error) {
+	if pw, _, err := readOpenCodePassword(s.p(layout.OpenCodeEnv)); err != nil || pw != "" {
+		return pw, err
+	}
 	pw, fresh, err := s.openCodePasswordLocked()
 	if fresh {
 		s.kickOpenCode()
@@ -142,37 +173,26 @@ func (s *Supervisor) openCodePassword() (string, error) {
 	return pw, err
 }
 
-// openCodePasswordLocked is openCodePassword under ocMu, and reports whether it wrote a fresh password.
+// openCodePasswordLocked is openCodePassword's write under ocMu, and reports whether it wrote a fresh password. The
+// plan reads the file again: a sync may have written it meanwhile.
 func (s *Supervisor) openCodePasswordLocked() (pw string, fresh bool, err error) {
 	s.ocMu.Lock()
 	defer s.ocMu.Unlock()
 	path := s.p(layout.OpenCodeEnv)
-	b, err := os.ReadFile(path) //nolint:gosec // layout path
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", false, err
-	}
-	first, _, _ := strings.Cut(string(b), "\n")
-	if m := passwordLineRE.FindStringSubmatch(first); m != nil {
-		return m[1], false, nil
+	plan, err := s.openCodeEnvPlan(path)
+	if err != nil || !plan.fresh {
+		return plan.password, false, err
 	}
 	if _, err := s.rootDir(layout.Credentials, 0o711); err != nil {
-		return "", false, err
-	}
-	content, _, err := s.openCodeEnvPlan(path)
-	if err != nil {
 		return "", false, err
 	}
 	if _, err := s.oweRestart(); err != nil {
 		return "", false, err
 	}
-	if err := applyFile(path, content); err != nil {
+	if err := applyFile(path, plan.content); err != nil {
 		return "", true, err
 	}
-	first, _, _ = strings.Cut(content, "\n")
-	if m := passwordLineRE.FindStringSubmatch(first); m != nil {
-		return m[1], true, nil
-	}
-	return "", true, fmt.Errorf("%s: no password line", layout.OpenCodeEnv)
+	return plan.password, true, nil
 }
 
 // ensureOpenCode makes sure the sandbox's opencode serve runs before an OpenCode session's host starts: the host's
@@ -307,14 +327,14 @@ func (s *Supervisor) syncOpenCode(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	envFile, envDiffer, err := s.openCodeEnvPlan(envPath)
+	env, err := s.openCodeEnvPlan(envPath)
 	if err != nil {
 		return err
 	}
 	// The marker comes before the files: systemd reads them at a start, so a flowd that dies between the two leaves a
 	// restart owed, never a unit started on content flowd already replaced.
 	owed, newHold := s.restartOwed(), false
-	if providersDiffer || envDiffer {
+	if providersDiffer || env.differs {
 		if newHold, err = s.oweRestart(); err != nil {
 			return err
 		}
@@ -329,48 +349,30 @@ func (s *Supervisor) syncOpenCode(ctx context.Context) error {
 			return err
 		}
 	}
-	if envDiffer {
-		if err := applyFile(envPath, envFile); err != nil {
+	if env.differs {
+		if err := applyFile(envPath, env.content); err != nil {
 			return err
 		}
 	}
+	// The provider keys are Flow's switch for OpenCode: its catalog offers OpenCode only with a stored key, so without
+	// one the unit has no business running, and a unit that is there owes a stop.
 	if !has {
-		// The provider keys are Flow's switch for OpenCode: its catalog offers OpenCode only with a stored key, so
-		// without one the unit has no business running.
 		if state == flowdproto.UnitMissing {
 			return s.setRestartOwed(false)
 		}
-		if created, err := s.oweRestart(); err != nil {
-			return err
-		} else if created {
-			newHold = true
-		}
-		var over time.Duration
-		if state == flowdproto.UnitActive || state == flowdproto.UnitActivating {
-			held, waited, err := s.openCodeHeld(ctx)
-			if err != nil {
-				return err
-			}
-			if held {
-				if newHold {
-					s.o.Log.Info("opencode serve stop held back by a running turn")
-				}
-				return nil
-			}
-			over = waited
-		}
-		if err := s.o.Units.Stop(ctx, layout.OpenCodeUnit); err != nil {
+		created, err := s.oweRestart()
+		if err != nil {
 			return err
 		}
-		if over > 0 {
-			s.o.Log.Warn("opencode serve stopped over a running turn: its keys went away " +
-				over.Round(time.Second).String() + " ago")
-		}
-		return s.setRestartOwed(false)
+		newHold, owed = newHold || created, true
 	}
 	running := state == flowdproto.UnitActive || state == flowdproto.UnitActivating
 	if running && !owed {
 		return nil
+	}
+	verb, done, why := "restart", "restarted", "changed"
+	if !has {
+		verb, done, why = "stop", "stopped", "went away"
 	}
 	var over time.Duration
 	if running {
@@ -380,7 +382,7 @@ func (s *Supervisor) syncOpenCode(ctx context.Context) error {
 		}
 		if held {
 			if newHold {
-				s.o.Log.Info("opencode serve restart held back by a running turn")
+				s.o.Log.Info("opencode serve " + verb + " held back by a running turn")
 			}
 			return nil
 		}
@@ -392,34 +394,34 @@ func (s *Supervisor) syncOpenCode(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := s.o.Units.Start(ctx, layout.OpenCodeUnit, openCodeArgv(), s.openCodeProps()); err != nil {
-		return err
+	if has {
+		if err := s.o.Units.Start(ctx, layout.OpenCodeUnit, openCodeArgv(), s.openCodeProps()); err != nil {
+			return err
+		}
 	}
 	if err := s.setRestartOwed(false); err != nil {
 		return err
 	}
 	if over > 0 {
-		s.o.Log.Warn("opencode serve restarted over a running turn: its keys changed " +
+		s.o.Log.Warn("opencode serve " + done + " over a running turn: its keys " + why + " " +
 			over.Round(time.Second).String() + " ago")
 	}
-	s.o.Log.Info("opencode serve started", "restart", running)
+	if has {
+		s.o.Log.Info("opencode serve started", "restart", running)
+	}
 	return nil
 }
 
 // kickOpenCode asks the worker to bring the unit in line, starting it on first use: a push never waits for systemctl, so
-// the GitHub token and the session environments are in effect when PutEnv returns and the unit follows. The tests set
-// ocNoWorker and drive the sync themselves.
+// the GitHub token and the session environments are in effect when PutEnv returns and the unit follows. Nor does it
+// wait for ocMu, which a running sync holds. The tests set ocNoWorker and drive the sync themselves.
 func (s *Supervisor) kickOpenCode() {
 	if s.ocNoWorker {
 		return
 	}
-	s.ocMu.Lock()
-	start := !s.ocWorker
-	s.ocWorker = true
-	s.ocMu.Unlock()
-	if start {
+	s.ocWorker.Do(func() {
 		go s.openCodeWorker() //nolint:gosec // G118: the worker lives as long as flowd
-	}
+	})
 	select {
 	case s.ocKick <- struct{}{}:
 	default: // one kick pending is enough: the worker syncs the set as it stands
@@ -457,19 +459,19 @@ func (s *Supervisor) openCodeWorker() {
 		s.ocMu.Lock()
 		owed := s.restartOwed()
 		s.ocMu.Unlock()
-		clean := err == nil && !owed
-		wait = nextRetry(wait, s.ocRetry, s.ocRetryMax, clean)
-		if clean {
+		if err == nil && !owed {
 			wait = 0 // nothing to retry: asleep until the next kick
+		} else {
+			wait = nextRetry(wait, s.ocRetry, s.ocRetryMax)
 		}
 	}
 }
 
-// nextRetry is the wait before the worker's next sync: base after a clean sync or one a kick started, else the last wait
-// doubled, capped at max. A systemctl that fails for good therefore costs one attempt per max.
-func nextRetry(last, base, max time.Duration, clean bool) time.Duration {
+// nextRetry is the wait before the worker's next retry: base after a sync a kick started, else the last wait doubled,
+// capped at max. A systemctl that fails for good therefore costs one attempt per max.
+func nextRetry(last, base, max time.Duration) time.Duration {
 	switch {
-	case clean, last == 0:
+	case last == 0:
 		return base
 	case last >= max/2:
 		return max

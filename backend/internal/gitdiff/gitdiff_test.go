@@ -1,6 +1,7 @@
 package gitdiff
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -42,5 +43,23 @@ func TestApplyPatch_bounds(t *testing.T) {
 	ApplyPatch(files, []int{1, 1}, []byte("diff --git a/a b/a\n@@ -1 +1 @@\n-x\n+y\n"), true)
 	if files[0].Truncated == false || files[1].Truncated == false {
 		t.Errorf("a cut patch left files unmarked: %+v", files)
+	}
+}
+
+// Numstat reads counts, binaries and renames, and stops at an entry the listing ends inside, past its last whole field.
+func TestNumstat(t *testing.T) {
+	b := "1\t2\ta.txt\x00-\t-\tbin\x000\t0\t\x00old\x00new\x003\t4\t\x00o"
+	var got []NumstatEntry
+	for e := range Numstat([]byte(b)) {
+		got = append(got, e)
+	}
+	want := []NumstatEntry{
+		{Added: 1, Removed: 2, Path: "a.txt", End: 10},
+		{Binary: true, Path: "bin", End: 18},
+		{Path: "new", OldPath: "old", End: 31},
+		{Added: 3, Removed: 4, OldPath: "o", End: 36, Partial: true},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("entries %+v, want %+v", got, want)
 	}
 }

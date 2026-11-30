@@ -2,11 +2,10 @@ package supervisor
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -27,15 +26,11 @@ func (s *Supervisor) Diff(ctx context.Context, id, repo string) (apitypes.Diff, 
 	if err != nil {
 		return apitypes.Diff{}, err
 	}
-	var w *flowdproto.WorktreeState
-	for i := range sp.Worktrees {
-		if sp.Worktrees[i].Repo == repo {
-			w = &sp.Worktrees[i]
-		}
-	}
-	if w == nil {
+	i := slices.IndexFunc(sp.Worktrees, func(w flowdproto.WorktreeState) bool { return w.Repo == repo })
+	if i < 0 {
 		return apitypes.Diff{}, fmt.Errorf("%w: worktree of %s in session %s", flowdproto.ErrNotFound, repo, id)
 	}
+	w := &sp.Worktrees[i]
 	dir := s.p(w.Path)
 	if _, err := os.Stat(dir); err != nil {
 		return apitypes.Diff{}, fmt.Errorf("%w: worktree %s: %w", flowdproto.ErrNotFound, w.Path, err)
@@ -55,7 +50,7 @@ func (s *Supervisor) Diff(ctx context.Context, id, repo string) (apitypes.Diff, 
 	if !filepath.IsAbs(index) {
 		index = filepath.Join(dir, index)
 	}
-	tmp := filepath.Join(filepath.Dir(index), "flow-diff-"+randomHex()+".index")
+	tmp := filepath.Join(filepath.Dir(index), "flow-diff-"+gitdiff.RandomHex()+".index")
 	defer func() { _ = os.Remove(tmp); _ = os.Remove(tmp + ".lock") }()
 	env := []string{"GIT_INDEX_FILE=" + tmp, "GIT_OPTIONAL_LOCKS=0"}
 	run := func(limit int, args ...string) ([]byte, error) {
@@ -97,10 +92,4 @@ func (s *Supervisor) Diff(ctx context.Context, id, repo string) (apitypes.Diff, 
 	gitdiff.ApplyPatch(files, sections, patch, listCut || rawCut || len(patch) > gitdiff.MaxPatch)
 	out.Files = files
 	return out, nil
-}
-
-func randomHex() string {
-	b := make([]byte, 6)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }
