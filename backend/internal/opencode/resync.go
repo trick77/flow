@@ -1,46 +1,9 @@
 package opencode
 
 import (
-	"slices"
-
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 )
-
-// turnRecord is what one read of a turn's record says about the turn, beyond the rows and sums it brings: the record
-// is the message list's entries since the turn's prompt, oldest first, as MessagesSince returns them.
-type turnRecord struct {
-	// end is true when the record's last entry is an execution's end: nothing of the parent executes or is queued after
-	// it. outcome and code are that end's — a turn that ran several executions ends as its last one did.
-	end     bool
-	outcome event.TurnOutcome
-	code    string
-	// launched are the child sessions the record's subagent calls name as still running, in the order it names them,
-	// each once: the subagents the turn started in the background, whether or not their creation frames were seen.
-	// A call that waits for its subagent names its child not running, so that child is not here.
-	launched []string
-	// reported are the children whose report the record holds, in the order it holds them, each once.
-	reported []string
-	// queued is true when a synthetic entry stands after the last execution's end: the server queued a report that no
-	// execution has answered yet.
-	queued bool
-}
-
-// over reports whether the record alone ends the turn: its last entry is an execution's end and no report follows it.
-// Whether that end is the turn's is not the record's to say — a child that still works makes the parent run again —
-// so the caller asks the active list too.
-func (rec turnRecord) over() bool { return rec.end && !rec.queued }
-
-// thisTurn cuts the message list to the turn the catch-up reads: MessagesSince returns everything that stands after the
-// turn's prompt, and a later turn's entries are newer still. That turn's prompt is the first user entry, and what
-// follows it belongs to it — its steps are not this turn's rows and its end is not this turn's end.
-func thisTurn(msgs []Message) []Message {
-	at := slices.IndexFunc(msgs, func(m Message) bool { return m.Type == "user" })
-	if at < 0 {
-		return msgs
-	}
-	return msgs[:at]
-}
 
 // resync maps the server's record of this turn to the drafts the log is missing: msgs are the message list's entries
 // since the turn's prompt, oldest first, as MessagesSince returns them. What the stream delivered before it broke is
@@ -67,57 +30,6 @@ func (t *turn) resync(msgs []Message) (drafts []event.EventDraft, ended bool) {
 	return drafts, false
 }
 
-// readRecord maps the record to the drafts the log is missing and to what it says about the turn. Every entry counts:
-// an assistant entry is a step whose parts are the rows, an idle is an execution's end (the latest one is the turn's,
-// since a turn that started subagents runs again for each report), and a synthetic entry is a report the server queued
-// from one of the turn's children, whose text repeats that child's own answer and is no draft. Nothing here ends the
-// turn: the record's last end is the turn's only when nothing the turn started still runs, so the end drafts are left
-// to the caller, which knows that, and a record that is not the turn's end leaves its tools open.
-func (t *turn) readRecord(msgs []Message) (drafts []event.EventDraft, rec turnRecord) {
-	t.sumUpAll(msgs)
-	for _, m := range msgs {
-		switch m.Type {
-		case "assistant":
-			// A step of the parent: an execution that started after the last one ended writes on with its own.
-			rec.end = false
-			drafts = append(drafts, t.resyncParts(m)...)
-			for _, id := range launchedChildren(m) {
-				if !slices.Contains(rec.launched, id) {
-					rec.launched = append(rec.launched, id)
-				}
-			}
-		case "idle":
-			rec.end = true
-			// What the server queued before this execution's end was delivered to it: the last end is the one a
-			// report must stand after to be unanswered.
-			rec.queued = false
-			rec.outcome, rec.code = idleOutcome(m.Outcome)
-		case "synthetic":
-			rec.end, rec.queued = false, true
-			if id := m.Metadata.ChildID; id != "" && !slices.Contains(rec.reported, id) {
-				rec.reported = append(rec.reported, id)
-			}
-		}
-	}
-	return drafts, rec
-}
-
-// launchedChildren are the child sessions an entry's subagent calls name as still running: the tool's own state carries
-// the child's session id from the moment the call returned, and its metadata names that child running only when the
-// launch was in the background. A call that waits for its subagent returns once the child is done and names it not
-// running, so the record names no child to await there: those children owe no report.
-func launchedChildren(m Message) []string {
-	var ids []string
-	for _, p := range m.Parts {
-		if p.Type != "tool" || p.State == nil || p.State.ChildSession == "" || p.State.ChildStatus != "running" ||
-			toolKind(p.Name) != event.ToolKindSubagent {
-			continue
-		}
-		ids = append(ids, p.State.ChildSession)
-	}
-	return ids
-}
-
 // sumUp replaces the turn's sums with the message list's: its assistant entries are the steps the turn ran, so its
 // usage, cost, step count, model and sums per model are read off them whole. What frames summed before the break is a
 // subset of the same steps and must not be counted again. A step the turn's interrupt cut off reports no tokens: it
@@ -136,49 +48,6 @@ func (t *turn) sumUp(msgs []Message) {
 		if m.Type == "idle" {
 			break
 		}
-		if m.Type != "assistant" {
-			continue
-		}
-		if m.Model.ID != "" || m.Model.ProviderID != "" {
-			model = m.Model.ProviderID + "/" + m.Model.ID
-		} else if named, ok := t.stepModels[m.ID]; ok {
-			// The frames named the step's model at its start: it is the turn's model from here, as it was on the
-			// stream, where that start advanced it.
-			model = named
-		}
-		if !m.Done || m.Tokens == nil {
-			continue
-		}
-		// The same sum the step frames make, per model too: the entry's model is what the step ran on, which is
-		// the turn's model at that point.
-		t.addStep(model, *m.Tokens, m.Cost)
-		// The step's own end frame may still come: the turn keeps its id so that frame adds nothing.
-		if t.counted == nil {
-			t.counted = map[string]bool{}
-		}
-		t.counted[m.ID] = true
-	}
-	t.model = model
-}
-
-// sumUpAll replaces the turn's sums with the message list's, every entry of it counted: a turn that started subagents
-// ran more than one execution, and an execution's end between two steps is not the turn's — the follow-up that answers
-// a child's report writes on with the same sums.
-//
-// Its assistant entries are the steps the turn ran, so its usage, cost, step count, model and sums per model are read
-// off them whole. What frames summed before the break is a subset of the same steps and must not be counted again. A
-// step the turn's interrupt cut off reports no tokens: it counts for nothing, as on the stream. An entry the list has
-// not finished still streams its tokens: it is left to its own session.step.ended frame, which brings the step whole
-// once it ends.
-//
-// An entry that names no model of its own is the model the frames named for that step at its start, else the model the
-// turn runs on at that point, which it was on before the resync at the first entry: the entry does not empty the
-// turn's model. Whichever way an entry's model is found, it is the turn's model from there on: the turn is attributed
-// to its last step, so the sums per model and the turn's own model name the same step as the one that ended it.
-func (t *turn) sumUpAll(msgs []Message) {
-	t.usage, t.cost, t.steps, t.models = event.Usage{}, 0, 0, nil
-	model := t.model
-	for _, m := range msgs {
 		if m.Type != "assistant" {
 			continue
 		}

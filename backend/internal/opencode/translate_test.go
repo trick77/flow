@@ -388,107 +388,6 @@ func TestTurn_recordedDeniedTurn(t *testing.T) {
 	}
 }
 
-// subagentRecord is the recorded message list of the subagent turn, oldest first as MessagesSince returns it: the
-// parent's own steps, the report the server queued and its two ends — nothing of the subagent's session.
-func subagentRecord(t *testing.T) []Message {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Clean(subagentTurnRecord))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var page struct {
-		Data []Message `json:"data"`
-	}
-	if err := json.Unmarshal(raw, &page); err != nil {
-		t.Fatal(err)
-	}
-	slices.Reverse(page.Data)
-	return page.Data
-}
-
-// The recorded subagent turn: the subagent's steps are the turn's, so its sums are every session.step.ended the
-// recording holds, the parent's and the child's alike. A resync of the parent's record in between keeps the child's
-// share, which that record does not hold.
-func TestTurn_recordedSubagentTurn(t *testing.T) {
-	frames := fixtureFrames(t, subagentTurnFixture)
-	var tr turn
-	var wantCost float64
-	var ends []event.TurnEnded
-	summedUp := false
-	for _, f := range frames {
-		if f.Type == "session.step.ended" {
-			var d struct {
-				Cost float64 `json:"cost"`
-			}
-			if err := json.Unmarshal(f.Data, &d); err != nil {
-				t.Fatal(err)
-			}
-			wantCost += d.Cost
-		}
-		switch f.SessionID {
-		case subagentChild:
-			// The child's steps count, and nothing else of its session is this turn's.
-			tr.subagentStep(f)
-		case subagentParent:
-			drafts, ended := tr.translate(f)
-			for _, d := range drafts {
-				if d.Kind != event.KindTurnEnded {
-					continue
-				}
-				var te event.TurnEnded
-				if err := json.Unmarshal(d.Data, &te); err != nil {
-					t.Fatal(err)
-				}
-				ends = append(ends, te)
-			}
-			if ended && !summedUp {
-				// The stream broke with this turn open and the parent's record answered it: it holds the parent's
-				// steps up to its end and none of the child's, which must survive the replacement.
-				tr.sumUp(subagentRecord(t))
-				summedUp = true
-			}
-		}
-	}
-	if !summedUp || len(ends) != 2 {
-		t.Fatalf("the recorded turn ended %d times, summed up %v", len(ends), summedUp)
-	}
-	te := ends[len(ends)-1]
-	if te.CostUSD == nil || math.Abs(*te.CostUSD-wantCost) >= 1e-9 {
-		t.Errorf("cost %v, want every step's %v", te.CostUSD, wantCost)
-	}
-	// One model ran every step, the parent's and the child's: one entry, the turn's sums whole.
-	if len(te.Models) != 1 || te.Models[0].Model != "deepseek/deepseek-flash" {
-		t.Fatalf("models %+v, want the one model", te.Models)
-	}
-	if te.Usage == nil || usageOf(te.Models[0]) != *te.Usage {
-		t.Errorf("entry %+v, want the turn's usage %+v", te.Models[0], te.Usage)
-	}
-	testModelsAddUp(t, te)
-}
-
-// A turn whose own steps reported nothing still carries the sums its subagents' steps gave it: their tokens are the
-// turn's, and their model's entry is the one entry it lists.
-func TestTurn_onlySubagentSteps(t *testing.T) {
-	var tr turn
-	tr.subagentStep(envOf(t, "session.step.started",
-		`{"assistantMessageID":"msg_1","model":{"id":"deepseek-flash","providerID":"deepseek"}}`))
-	tr.subagentStep(envOf(t, "session.step.ended",
-		`{"assistantMessageID":"msg_1","tokens":{"input":3,"output":4,"reasoning":1,`+
-			`"cache":{"read":2,"write":5}},"cost":0.5}`))
-	var te event.TurnEnded
-	if err := json.Unmarshal(tr.endedDraft(event.TurnOutcomeCompleted, "").Data, &te); err != nil {
-		t.Fatal(err)
-	}
-	want := event.Usage{InputTokens: 3, OutputTokens: 5, CacheReadTokens: 2, CacheWriteTokens: 5}
-	if te.Usage == nil || *te.Usage != want || te.CostUSD == nil || *te.CostUSD != 0.5 {
-		t.Errorf("turn.ended %+v, want usage %+v cost 0.5", te, want)
-	}
-	if len(te.Models) != 1 || te.Models[0].Model != "deepseek/deepseek-flash" {
-		t.Fatalf("models %+v, want the step's model", te.Models)
-	}
-	testModelsAddUp(t, te)
-}
-
 // The synthetic mapping cases that are translated must give exactly their recorded output; the rest are named here
 // until their translation follows, so a new case fails until it is sorted into one of the two lists. One turn takes
 // them in file order: a tool's name arrives in a frame of its own.
@@ -957,8 +856,7 @@ func TestTurn_toolCalledAfterRecordStart(t *testing.T) {
 }
 
 // A subagent call names the type it asked for, read off the input as it arrived and cut to the contract's bound on a
-// rune boundary; a call of another kind carries none. The tool that runs in the background is subagent, the one this
-// server version has; the older task tool waited for its subagent and its row is not a background one.
+// rune boundary; a call of another kind carries none.
 func TestTurn_subagentType(t *testing.T) {
 	call := func(t *testing.T, name, input string) event.ToolStarted {
 		t.Helper()
@@ -974,15 +872,9 @@ func TestTurn_subagentType(t *testing.T) {
 		return ts
 	}
 
-	ts := call(t, "subagent", `{"agent":"general","description":"find it","prompt":"look"}`)
-	if ts.Kind != event.ToolKindSubagent || ts.AgentType != "general" || !ts.Background {
-		t.Errorf("subagent call %+v", ts)
-	}
-
-	// The task tool of an earlier version: the same kind, and its call is not a background one.
-	ts = call(t, "task", `{"agent":"general","description":"find it","prompt":"look"}`)
+	ts := call(t, "task", `{"agent":"general","description":"find it","prompt":"look"}`)
 	if ts.Kind != event.ToolKindSubagent || ts.AgentType != "general" || ts.Background {
-		t.Errorf("task call %+v", ts)
+		t.Errorf("subagent call %+v", ts)
 	}
 
 	// Longer than 100 bytes: cut where a rune ends, so the type never comes back broken.

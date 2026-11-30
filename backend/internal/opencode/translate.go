@@ -31,11 +31,6 @@ type turn struct {
 	message     string
 	live        bool
 	interrupted bool
-	// execHeld: an execution of this turn ended while the turn was held open for the subagents it started, and
-	// execOutcome and execCode are that end's, the latest one's: the turn ends with them once nothing holds it.
-	execHeld    bool
-	execOutcome event.TurnOutcome
-	execCode    string
 
 	tools map[string]*openTool
 	// order is the call ids in the order the tools were started: a map has none, and a turn's open tools finish in
@@ -50,9 +45,6 @@ type turn struct {
 	// own end frame must not count the same tokens again.
 	counted map[string]bool
 	cwd     string
-	// subs are the steps of the subagent sessions the turn started: they count in the turn's sums, but the record
-	// those sums come from is this session's own, so they are kept apart from it.
-	subs subagentTotals
 }
 
 // openTool is one tool call of the turn: the name from the frame that carries it, the input the call was made with,
@@ -73,18 +65,6 @@ type modelTotal struct {
 	usage  event.Usage
 	cost   float64
 	costed bool
-}
-
-// subagentTotals are a turn's sums over its subagent sessions' steps: counted like the turn's own, but apart from
-// them, because the record a resync sums the turn up from holds this session's steps only and replaces them whole.
-type subagentTotals struct {
-	usage  event.Usage
-	cost   float64
-	steps  int
-	models []modelTotal
-	// stepModels is the model each of their steps reported at its start, by the step's assistant message id: the
-	// step's end frame names no model.
-	stepModels map[string]string
 }
 
 // translate maps one frame of the turn's session to drafts. ended is true once the frame ends the turn. A frame
@@ -291,12 +271,26 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		// A frame the turn brings that carries nothing for the log: its lifecycle, its stream bookkeeping, the
 		// input as written before it is parsed, and the settings frames this adapter does not map yet.
 		return nil, false
-	case "session.execution.succeeded", "session.execution.interrupted", "session.execution.failed":
-		end, ok := t.holdEnd(e)
-		if !ok {
+	case "session.execution.succeeded":
+		if !decodesSession(e.Data) {
 			return nil, false
 		}
-		return append(end.drafts, t.endDrafts(end.outcome, end.code, e.Created)...), true
+		return t.endDrafts(event.TurnOutcomeCompleted, "", e.Created), true
+	case "session.execution.interrupted":
+		if !decodesSession(e.Data) {
+			return nil, false
+		}
+		return t.endDrafts(event.TurnOutcomeInterrupted, "", e.Created), true
+	case "session.execution.failed":
+		if !decodesSession(e.Data) {
+			return nil, false
+		}
+		var d struct {
+			Error frameError `json:"error"`
+		}
+		_ = json.Unmarshal(e.Data, &d)
+		return append([]event.EventDraft{adapterkit.Draft(event.KindNotice, providerError(d.Error))},
+			t.endDrafts(event.TurnOutcomeError, "provider_error", e.Created)...), true
 	default:
 		if strings.HasPrefix(e.Type, "session.") {
 			// Nothing an agent emits is swallowed: a session frame this build does not map travels as it came. A
@@ -364,7 +358,6 @@ func (t *turn) toolStartedDraft(id, name string, input json.RawMessage) event.Ev
 	ts.Path, ts.Command, ts.Pattern, ts.URL, ts.Description = cutFields(toolFields(ts.Kind, input, t.cwd))
 	// A subagent's type is read before the input is capped: a cut input would lose it.
 	ts.AgentType = subagentType(ts.Kind, input)
-	ts.Background = backgroundTool(name)
 	return adapterkit.Draft(event.KindToolStarted, ts)
 }
 
@@ -433,44 +426,6 @@ func (t *turn) endDrafts(outcome event.TurnOutcome, code string, now int64) []ev
 	return append(t.closeOpenTools(now), t.endedDraft(outcome, code))
 }
 
-// heldEnd is an execution's end as a turn that stays open reads it: the outcome and error code it ends with, and what
-// the frame shows besides the turn's own end, which a later execution of the same turn still owes.
-type heldEnd struct {
-	outcome event.TurnOutcome
-	code    string
-	drafts  []event.EventDraft
-}
-
-// holdEnd reads an execution's end without ending the turn: the caller notes the outcome and emits the drafts, since
-// the turn outlives this execution and a later execution of it may be the one that answers the owner. Its drafts are
-// what the frame shows besides turn.ended — a failed execution's provider_error notice — and nothing else. False for a
-// frame that is no end of an execution, or one whose data does not decode.
-func (t *turn) holdEnd(e Envelope) (heldEnd, bool) {
-	switch e.Type {
-	case "session.execution.succeeded":
-		if !decodesSession(e.Data) {
-			return heldEnd{}, false
-		}
-		return heldEnd{outcome: event.TurnOutcomeCompleted}, true
-	case "session.execution.interrupted":
-		if !decodesSession(e.Data) {
-			return heldEnd{}, false
-		}
-		return heldEnd{outcome: event.TurnOutcomeInterrupted}, true
-	case "session.execution.failed":
-		if !decodesSession(e.Data) {
-			return heldEnd{}, false
-		}
-		var d struct {
-			Error frameError `json:"error"`
-		}
-		_ = json.Unmarshal(e.Data, &d)
-		return heldEnd{outcome: event.TurnOutcomeError, code: "provider_error",
-			drafts: []event.EventDraft{adapterkit.Draft(event.KindNotice, providerError(d.Error))}}, true
-	}
-	return heldEnd{}, false
-}
-
 // since is the time from a tool's start to now, zero when either is unknown.
 func since(now, start int64) int64 {
 	if start == 0 || now <= start {
@@ -503,105 +458,42 @@ func (t *turn) stepModel(messageID string) string {
 // entry at the end of the list the first time the model appears. cost is nil when the provider reported none for the
 // step: it then adds nothing to either cost, and the model's entry stays without one until another step reports one.
 func (t *turn) addStep(model string, tokens Tokens, cost *float64) {
-	sumStep(&t.usage, &t.cost, &t.steps, &t.models, model, tokens, cost)
-}
-
-// sumStep is the accounting the turn's own sums and its subagents' share have in common: one step's tokens and cost
-// added to the totals and to the entry of the model that ran it.
-func sumStep(usage *event.Usage, cost *float64, steps *int, models *[]modelTotal, model string, tokens Tokens,
-	stepCost *float64) {
 	u := stepUsage(tokens)
-	*usage = addUsage(*usage, u)
-	if stepCost != nil {
-		*cost += *stepCost
+	t.usage.InputTokens += u.InputTokens
+	t.usage.OutputTokens += u.OutputTokens
+	t.usage.CacheReadTokens += u.CacheReadTokens
+	t.usage.CacheWriteTokens += u.CacheWriteTokens
+	if cost != nil {
+		t.cost += *cost
 	}
-	*steps++
+	t.steps++
+	for i := range t.models {
+		if t.models[i].model == model {
+			t.models[i].usage.InputTokens += u.InputTokens
+			t.models[i].usage.OutputTokens += u.OutputTokens
+			t.models[i].usage.CacheReadTokens += u.CacheReadTokens
+			t.models[i].usage.CacheWriteTokens += u.CacheWriteTokens
+			if cost != nil {
+				t.models[i].cost += *cost
+				t.models[i].costed = true
+			}
+			return
+		}
+	}
 	total := modelTotal{model: model, usage: u}
-	if stepCost != nil {
-		total.cost, total.costed = *stepCost, true
+	if cost != nil {
+		total.cost, total.costed = *cost, true
 	}
-	*models = addModel(*models, total)
-}
-
-// addModel adds one model's share to a list of them: merged into the entry of the same model, or opened at the end of
-// the list the first time the model appears.
-func addModel(models []modelTotal, m modelTotal) []modelTotal {
-	for i := range models {
-		if models[i].model != m.model {
-			continue
-		}
-		e := &models[i]
-		e.usage = addUsage(e.usage, m.usage)
-		e.cost += m.cost
-		e.costed = e.costed || m.costed
-		return models
-	}
-	return append(models, m)
-}
-
-// addUsage is the sum of two sets of tokens.
-func addUsage(a, b event.Usage) event.Usage {
-	return event.Usage{
-		InputTokens:      a.InputTokens + b.InputTokens,
-		OutputTokens:     a.OutputTokens + b.OutputTokens,
-		CacheReadTokens:  a.CacheReadTokens + b.CacheReadTokens,
-		CacheWriteTokens: a.CacheWriteTokens + b.CacheWriteTokens,
-	}
-}
-
-// addStep adds one of those steps with the same accounting as the turn's own steps, into the subagents' tallies.
-func (s *subagentTotals) addStep(model string, tokens Tokens, cost *float64) {
-	sumStep(&s.usage, &s.cost, &s.steps, &s.models, model, tokens, cost)
-}
-
-// subagentStep adds a step of a subagent session to the turn's sums: the same accounting as the turn's own steps, into
-// tallies of their own. A start names the model its step runs on — the end frame names none — and a step's tokens
-// count with its reasoning as output. Nothing else of a subagent's session is translated: its text, its tools and its
-// executions are that session's own record, not this turn's log.
-func (t *turn) subagentStep(e Envelope) {
-	switch e.Type {
-	case "session.step.started":
-		var d struct {
-			AssistantMessageID string `json:"assistantMessageID"`
-			Model              Model  `json:"model"`
-		}
-		if json.Unmarshal(e.Data, &d) != nil || d.AssistantMessageID == "" {
-			return
-		}
-		if d.Model.ID == "" && d.Model.ProviderID == "" {
-			return
-		}
-		// The turn's model stays the one its last own step ran on: a subagent's model did not answer the owner.
-		if t.subs.stepModels == nil {
-			t.subs.stepModels = map[string]string{}
-		}
-		t.subs.stepModels[d.AssistantMessageID] = d.Model.ProviderID + "/" + d.Model.ID
-	case "session.step.ended":
-		var d struct {
-			AssistantMessageID string   `json:"assistantMessageID"`
-			Tokens             Tokens   `json:"tokens"`
-			Cost               *float64 `json:"cost"`
-		}
-		if json.Unmarshal(e.Data, &d) != nil {
-			return
-		}
-		// A step whose start this turn never saw names no model: its entry is the empty one, which the turn's model
-		// takes over when the turn lists its models, as it does for such a step of the turn's own.
-		t.subs.addStep(t.subs.stepModels[d.AssistantMessageID], d.Tokens, d.Cost)
-	}
+	t.models = append(t.models, total)
 }
 
 // modelUsage is the turn's sums per model as turn.ended lists them: one entry per model, in the order the models first
-// appeared, the entries adding up to the turn's usage and cost — its own and its subagents'. An entry of the same
-// model in both lists is one entry here. A step that ended before any model was known sits in the empty model's
-// entry, which the turn's final model takes over here: the list covers the turn whole, and only a turn that names no
-// model at all leaves those steps out. A model none of whose steps reported a cost carries none.
+// appeared, the entries adding up to the turn's own usage and cost. A step that ended before any model was known sits
+// in the empty model's entry, which the turn's final model takes over here: the list covers the turn whole, and only a
+// turn that names no model at all leaves those steps out. A model none of whose steps reported a cost carries none.
 func (t *turn) modelUsage() []event.ModelUsage {
-	totals := make([]modelTotal, 0, len(t.models)+len(t.subs.models))
-	totals = append(totals, t.models...)
-	for _, m := range t.subs.models {
-		totals = addModel(totals, m)
-	}
+	totals := make([]modelTotal, len(t.models))
+	copy(totals, t.models)
 	var loose modelTotal
 	found := false
 	for i := range totals {
@@ -623,7 +515,10 @@ func (t *turn) modelUsage() []event.ModelUsage {
 			totals = append(totals, modelTotal{model: t.model})
 			at = len(totals) - 1
 		}
-		totals[at].usage = addUsage(totals[at].usage, loose.usage)
+		totals[at].usage.InputTokens += loose.usage.InputTokens
+		totals[at].usage.OutputTokens += loose.usage.OutputTokens
+		totals[at].usage.CacheReadTokens += loose.usage.CacheReadTokens
+		totals[at].usage.CacheWriteTokens += loose.usage.CacheWriteTokens
 		totals[at].cost += loose.cost
 		totals[at].costed = totals[at].costed || loose.costed
 	}
@@ -650,16 +545,15 @@ func (t *turn) modelUsage() []event.ModelUsage {
 }
 
 // endedDraft is the turn.ended the sums so far support: usage and cost only once a step reported them (absent is
-// not the same as zero), the same sums per model, and no duration: the host fills that in. The subagents' steps are
-// the turn's too, so their tokens and cost come on top of its own, and a turn whose own steps reported none still
-// carries the sums its subagents' steps gave it. An interrupted turn carries no error code.
+// not the same as zero), the same sums per model, and no duration: the host fills that in. An interrupted turn
+// carries no error code.
 func (t *turn) endedDraft(outcome event.TurnOutcome, code string) event.EventDraft {
 	te := event.TurnEnded{Outcome: outcome, Provider: event.ProviderOpencode, Model: t.model}
 	if outcome != event.TurnOutcomeInterrupted {
 		te.ErrorCode = code
 	}
-	if t.steps+t.subs.steps > 0 {
-		usage, cost := addUsage(t.usage, t.subs.usage), t.cost+t.subs.cost
+	if t.steps > 0 {
+		usage, cost := t.usage, t.cost
 		te.Usage, te.CostUSD = &usage, &cost
 		te.Models = t.modelUsage()
 	}

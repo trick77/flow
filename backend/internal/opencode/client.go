@@ -51,9 +51,8 @@ type Tokens struct {
 }
 
 // Message is one entry of a session's message list, the server's record of a turn: the owner's prompt (user), one
-// model step (assistant), the end of an execution (idle), or a background result the server queued for a subagent of
-// the session (synthetic). A step the turn's interrupt cut off reports no cost and no tokens; a call's input, output
-// and failure sit in its parts.
+// model step (assistant), or the end of an execution (idle). A step the turn's interrupt cut off reports no cost and
+// no tokens; a call's input, output and failure sit in its parts.
 type Message struct {
 	ID     string   `json:"id"`
 	Type   string   `json:"type"`
@@ -64,33 +63,23 @@ type Message struct {
 	Tokens *Tokens  `json:"tokens"`
 	// Outcome is an idle entry's: succeeded, interrupted or failed.
 	Outcome string `json:"outcome"`
-	// Metadata is a synthetic entry's: the child session whose report it carries, and what it reports.
-	Metadata MessageMetadata `json:"metadata"`
 	// Done is the entry's time.completed: a step still streaming has none.
 	Done bool `json:"-"`
-}
-
-// MessageMetadata is a synthetic entry's metadata: the source it came from ("subagent" for a child's report) and the
-// child session that reports, which is the session the server started and queued this item for.
-type MessageMetadata struct {
-	Source  string `json:"source"`
-	ChildID string `json:"childID"`
 }
 
 // UnmarshalJSON reads an entry's time the way a part's is read: the time sits in a "time" object beside the fields
 // the row uses, so the decode lifts its completion onto the entry.
 func (m *Message) UnmarshalJSON(b []byte) error {
 	var v struct {
-		ID       string          `json:"id"`
-		Type     string          `json:"type"`
-		Text     string          `json:"text"`
-		Model    Model           `json:"model"`
-		Parts    []Part          `json:"content"`
-		Cost     *float64        `json:"cost"`
-		Tokens   *Tokens         `json:"tokens"`
-		Outcome  string          `json:"outcome"`
-		Metadata MessageMetadata `json:"metadata"`
-		Time     struct {
+		ID      string   `json:"id"`
+		Type    string   `json:"type"`
+		Text    string   `json:"text"`
+		Model   Model    `json:"model"`
+		Parts   []Part   `json:"content"`
+		Cost    *float64 `json:"cost"`
+		Tokens  *Tokens  `json:"tokens"`
+		Outcome string   `json:"outcome"`
+		Time    struct {
 			Completed int64 `json:"completed"`
 		} `json:"time"`
 	}
@@ -98,7 +87,7 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	*m = Message{ID: v.ID, Type: v.Type, Text: v.Text, Model: v.Model, Parts: v.Parts, Cost: v.Cost,
-		Tokens: v.Tokens, Outcome: v.Outcome, Metadata: v.Metadata, Done: v.Time.Completed != 0}
+		Tokens: v.Tokens, Outcome: v.Outcome, Done: v.Time.Completed != 0}
 	return nil
 }
 
@@ -147,8 +136,7 @@ func (p *Part) UnmarshalJSON(b []byte) error {
 
 // ToolState is a tool call's state as an assistant entry holds it: its status, the input it was called with, its
 // output, and the exit code of a command. A failed call's error and that exit code sit in nested objects, so the
-// decode lifts them out; so is the session a call names, which is the child a subagent call started, with the status
-// that session was left in.
+// decode lifts them out.
 type ToolState struct {
 	Status       string          `json:"status"`
 	Input        json.RawMessage `json:"input"`
@@ -156,25 +144,17 @@ type ToolState struct {
 	Exit         *float64        `json:"-"`
 	ErrorType    string          `json:"-"`
 	ErrorMessage string          `json:"-"`
-	// ChildSession is the session the call's metadata names: the subagent tool answers with the child's session id,
-	// while its call still waits for the child.
-	ChildSession string `json:"-"`
-	// ChildStatus is the status the same metadata names: "running" while the child works on in the background, which is
-	// what a call that returned at once says, while a call that waited for its subagent names the child not running.
-	ChildStatus string `json:"-"`
 }
 
-// UnmarshalJSON reads a state's nested values: the exit code, the session and its status sit in "metadata" and a
-// failure in "error", so the decode lifts them onto the state.
+// UnmarshalJSON reads a state's nested values: the exit code sits in "metadata" and a failure in "error", so the
+// decode lifts them onto the state.
 func (s *ToolState) UnmarshalJSON(b []byte) error {
 	var v struct {
 		Status   string          `json:"status"`
 		Input    json.RawMessage `json:"input"`
 		Content  json.RawMessage `json:"content"`
 		Metadata struct {
-			Exit      *float64 `json:"exit"`
-			SessionID string   `json:"sessionID"`
-			Status    string   `json:"status"`
+			Exit *float64 `json:"exit"`
 		} `json:"metadata"`
 		Error struct {
 			Type    string `json:"type"`
@@ -185,8 +165,7 @@ func (s *ToolState) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	*s = ToolState{Status: v.Status, Input: v.Input, Content: v.Content, Exit: v.Metadata.Exit,
-		ErrorType: v.Error.Type, ErrorMessage: v.Error.Message, ChildSession: v.Metadata.SessionID,
-		ChildStatus: v.Metadata.Status}
+		ErrorType: v.Error.Type, ErrorMessage: v.Error.Message}
 	return nil
 }
 
