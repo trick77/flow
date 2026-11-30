@@ -1756,6 +1756,34 @@ func TestSettingsModeUndone(t *testing.T) {
 	}
 }
 
+// A cap that pulls the mode down but whose rules the server refuses leaves both the old mode and the old cap in force:
+// the host's view must not claim a stricter mode than the rules OpenCode still runs.
+func TestSettingsCapRefused(t *testing.T) {
+	f := newFake(t)
+	// Call 0 is the first create's, call 1 the change's.
+	f.permissionsStatusFor = func(n int) int {
+		if n == 1 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	r := newRig(t, opts{serve: f, mode: event.PermissionModeAuto})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	r.settings("s1", event.SettingsSet{ModeCap: event.PermissionModeAsk})
+	evs := r.waitNotice("mode_change_failed")
+	got := settingsBy(t, evs, "s1")
+	if len(got) < 2 {
+		t.Fatalf("session.settings %+v, want the host's and the adapter's correction", got)
+	}
+	if last := got[len(got)-1]; last.Mode != event.PermissionModeAuto || last.ModeCap != event.PermissionModeAuto {
+		t.Errorf("session.settings %+v, want the auto mode and cap still in force", last)
+	}
+	if st := r.h.AgentState(); st.Mode != event.PermissionModeAuto || st.ModeCap != event.PermissionModeAuto {
+		t.Errorf("host state mode %q cap %q, want auto and auto", st.Mode, st.ModeCap)
+	}
+}
+
 // A model change is one call, with the variant its provider runs at; a change to the effort alone reaches no call, so
 // it makes none.
 func TestSettingsSetModel(t *testing.T) {
@@ -3015,6 +3043,68 @@ func TestInterruptBeforeDelivery(t *testing.T) {
 			t.Errorf("cancelled %v, want the queued prompt", got)
 		}
 	})
+	t.Run("delivery timeout after a failed cancel ends interrupted", func(t *testing.T) {
+		oldGrace, oldDeliver := opencode.InterruptGrace, opencode.DeliverTimeout
+		opencode.InterruptGrace = 100 * time.Millisecond
+		opencode.DeliverTimeout = 400 * time.Millisecond
+		t.Cleanup(func() { opencode.InterruptGrace, opencode.DeliverTimeout = oldGrace, oldDeliver })
+		f := newFake(t)
+		f.cancelStatus = http.StatusInternalServerError
+		f.onPrompt = func(int, string) {}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "hold")
+		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+			t.Fatal(err)
+		}
+		r.waitNotice("interrupt_failed")
+		// The owner's stop stands: the prompt never ran, and the delivery timeout ends the turn as they decided.
+		if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted ||
+			te.ErrorCode != "" {
+			t.Errorf("turn.ended %+v", te)
+		}
+	})
+}
+
+// A second stop whose call fails keeps the grace of the first one the server acknowledged: the end frame never
+// comes, and the grace still ends the turn.
+func TestInterruptFailedKeepsGrace(t *testing.T) {
+	old := opencode.InterruptGrace
+	opencode.InterruptGrace = 500 * time.Millisecond
+	t.Cleanup(func() { opencode.InterruptGrace = old })
+	f := newFake(t)
+	f.active = false
+	f.messageStatusFor = func(int) int { return http.StatusInternalServerError }
+	f.interruptReplyFor = func(int) bool { return true }
+	// Call 0 is the pre-post one, call 1 the first stop, call 2 the second stop, which fails.
+	f.interruptStatusFor = func(n int) int {
+		if n == 2 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "hold")
+	waitFor(t, "the turn live", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the first stop", func() bool { return f.interruptCount() >= 2 })
+	if _, err := r.h.Command(command(t, "i2", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	evs := r.waitNotice("interrupt_failed")
+	if n := count(evs, event.KindTurnEnded); n != 0 {
+		t.Fatalf("%d turn.ended before the grace", n)
+	}
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("turn.ended %+v", te)
+	}
 }
 
 // A prompt that never answers leaves a doubt whether it ran: the turn fails, and the next send stops it first.
