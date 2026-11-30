@@ -109,8 +109,8 @@ single counter that fell is not counted, its growth is 0 for the turn, and a mod
 baseline. A numeric `costUSD` is reported even at no growth, as `0`; a missing or non-numeric one leaves
 `costUsd` out. The entries can differ from `usage`, which the SDK reports per turn on its own. OpenCode: the steps'
 tokens and cost grouped by each step's model (the model of the `session.step.started` with the same
-`assistantMessageID`), and there the entries add up to `usage` and `costUsd`. Steps of a subagent's own session are
-not counted yet (a `task` subagent runs in a child session, in the background).
+`assistantMessageID`), and there the entries add up to `usage` and `costUsd`. A subagent's steps never count: Flow
+denies the tool in every mode, so no subagent runs at all ("Subagents" below).
 
 The effort goes the same way (`effort`, `Effort`): `turn.started` always carries it, `default` included, so a turn
 back on the agent's own effort is never read as the last turn's level; an absent one (logs from before) reads as
@@ -319,8 +319,9 @@ a tool waits on never stays unseen. A shown prompt something else settles (a rul
 closed with the `expired` resolution, the only resolution an adapter writes; the true one is the host's. A prompt
 that arrives while no live turn runs is rejected on the server, since nothing could show it and the agent would wait
 for good. Provisional, from the API description: a `session.created` whose `parentID` is this session's (or a
-session it created) is a subagent's, and its prompts reach this session's owner and are answered on the child's path;
-otherwise a child's prompt nobody answers blocks the parent's `task` tool.
+session it created) is a subagent's, and its prompts reach this session's owner and are answered on the child's path.
+The deny keeps a child session from existing; the routing is kept for the time the deny is lifted and for a server
+that ignores it, where otherwise a child's prompt nobody answers blocks the parent's turn.
 
 A `form.created` whose `metadata.kind` is `question` is a question the agent asks mid-turn: each field's `key` is the
 `question.asked` question id, its `description` the text every question needs — the `title` when there is none, and
@@ -359,11 +360,17 @@ before the `turn.ended`.
 Plan mode: agent `plan`; OpenCode has no plan-approval request, so `plan.proposed` is not produced for OpenCode
 sessions (the plan arrives as text), and a `plan.reply` has no effect.
 
-Subagents: Flow denies OpenCode's subagent tool (`subagent`, `task`, the name it had in other versions) in its
-sessions, in every mode. The tool always runs in the background: it returns at once, the session's execution ends,
-and the server runs the session again by itself when the subagent is done. Flow's turn model has no turn the provider
-starts, so that execution's answer would be dropped, and the subagent's steps would be missing from the turn's usage
-and cost. Allowing it needs turns the provider starts.
+Subagents: Flow denies OpenCode's subagent tool in its sessions, in every mode: `subagent` and `task`, the name it had
+in other versions. `task` is a guard, not a tool the measured server has: opencode serve 2.4.1 has no such action, and
+a rule whose action no tool asserts matches nothing. The tool always runs in the background: it returns at once, the
+session's execution ends, and the server runs the session again by itself when the subagent is done. Flow's turn model
+has no turn the provider starts, so that execution's answer would be dropped, and the subagent's steps would be missing
+from the turn's usage and cost. Allowing it needs turns the provider starts.
+
+Other background results exist and report the same way: a shell command that outlived its timeout comes back as a
+synthetic inbox item (`metadata.source: shell`), and the server starts an execution of the session for it by itself.
+Flow has no turn for that execution either: it is not shown and not counted, and it is stopped before the next message
+is posted.
 
 ## Commands
 

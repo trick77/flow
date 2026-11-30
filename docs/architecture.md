@@ -207,14 +207,15 @@ sandbox (Incus system container, one per project)
   auto→`shell` ask plus allows for read-only commands (`ls`, `cat`, `head`, `tail`, `wc`, `pwd`, `git status`,
   `grep`: no option of them can write or run another command, which keeps `rg` out — its `--pre` runs a program per
   file — and every pattern with a `*` has a space before it, so it cannot match a longer command name),
-  full_access→no ask rules. Every mode's list ends with a deny for OpenCode's subagent tool (`subagent`, `task`): it
-  runs only in the background, which Flow's turn model has no turn for (`docs/events.md`, "Subagents"). OpenCode's
-  default policy
-  allows everything, so Flow must send the ask rules, and of two matching rules the later wins, which is why auto's
-  allows follow its ask; auto has no OpenCode classifier and maps to accept_edits plus those allows (**provisional**:
-  how OpenCode matches a pattern against a chained or redirected command line is not measured). Flow's effort does
-  not apply to OpenCode sessions: Flow refuses an effort change for one, and a model runs at the variant Flow knows
-  for it (`deepseek/deepseek-flash` at `high`, the owner's decision), every other at its provider's default.
+  full_access→no ask rules. Every mode's list ends with a deny for OpenCode's subagent tool: `subagent`, and `task` as
+  a guard — the name it had in other versions, which opencode serve 2.4.1 does not have, so the rule matches nothing
+  there. The tool runs only in the background, which Flow's turn model has no turn for (`docs/events.md`,
+  "Subagents"). OpenCode's default policy allows everything, so Flow must send the ask rules, and of two matching
+  rules the later wins, which is why auto's allows follow its ask; auto has no OpenCode classifier and maps to
+  accept_edits plus those allows (**provisional**: how OpenCode matches a pattern against a chained or redirected
+  command line is not measured). Flow's effort does not apply to OpenCode sessions: Flow refuses an effort change for
+  one, and a model runs at the variant Flow knows for it (`deepseek/deepseek-flash` at `high`, the owner's decision),
+  every other at its provider's default.
 
 ### 2. Event log format
 
