@@ -3,8 +3,11 @@
 
 import type {
   CanUseTool,
+  HookCallback,
+  HookCallbackMatcher,
   McpStdioServerConfig,
   Options,
+  PreToolUseHookInput,
   Settings,
 } from "@anthropic-ai/claude-agent-sdk";
 
@@ -17,6 +20,7 @@ import {
   type PermissionMode,
 } from "./contract/events.gen.js";
 import { allowsFullAccess, toSDKMode } from "./modes.js";
+import { toolKind } from "./tools.js";
 
 // START_KIND is the sidecar's own first command, written by the host before
 // any contract command: {"v":1,"id":…,"kind":"sidecar.start","data":StartSpec}.
@@ -189,6 +193,51 @@ export function systemAppend(spec: StartSpec): string {
     .join("\n\n");
 }
 
+// foregroundSubagent sets every subagent call's input to the foreground of
+// its turn. In this SDK version a subagent call without run_in_background
+// runs in the background: the turn's result then arrives before the subagent
+// is done, and the subagent's work, its cost and the final answer come in a
+// turn Claude Code starts on its own. Flow's turn model has no turn for that:
+// the status reads done while work runs, spend and changed files land in no
+// turn, a stop has no effect. canUseTool is never asked for the Agent tool and
+// background: false on an agent definition has no effect, so a PreToolUse
+// hook is the place. The matcher is a regex that also matches other tools
+// (TaskCreate, TaskStop), so the decision goes by the tool's kind; those get
+// no changed input. The hook returns updatedInput alone, no permission
+// decision: Claude Code applies the input without one, and an allow would
+// skip a check the permission mode would otherwise make. Not covered: a
+// shell command in the background, other background tasks, a SendMessage
+// that continues a subagent, a subagent whose definition says
+// background: true (it runs in the background whatever the call's input
+// says; Claude Code reports it in task_started.is_backgrounded).
+export const foregroundSubagent: HookCallback = async (input) => {
+  if (input.hook_event_name !== "PreToolUse") return {};
+  const pre: PreToolUseHookInput = input;
+  if (toolKind(pre.tool_name) !== "subagent") return {};
+  const ti = pre.tool_input;
+  if (ti === null || typeof ti !== "object" || Array.isArray(ti)) return {};
+  return {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      updatedInput: {
+        ...(ti as Record<string, unknown>),
+        run_in_background: false,
+      },
+    },
+  };
+};
+
+// onFailure block: with the default (continue) a failed hook lets the call
+// go ahead with the model's own input, which runs in the background whenever
+// the field was left out.
+function subagentMatcher(): HookCallbackMatcher {
+  return {
+    matcher: "Agent|Task",
+    hooks: [foregroundSubagent],
+    onFailure: "block",
+  };
+}
+
 export function buildOptions(spec: StartSpec, st: QueryState): Options {
   const o: Options = {
     cwd: spec.cwd,
@@ -207,6 +256,9 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
     // bypassPermissions is refused later unless allowed at the start.
     allowDangerouslySkipPermissions: allowsFullAccess(st.modeCap),
     canUseTool: st.canUseTool,
+    // Both names of the subagent tool: Agent, and Task from older Claude
+    // Code versions (foregroundSubagent above says why).
+    hooks: { PreToolUse: [subagentMatcher()] },
     // env replaces the CLI's environment (typescript reference), so the
     // sidecar's own is spread first.
     env: {

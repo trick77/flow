@@ -482,8 +482,7 @@ export class Translator {
       name,
       kind,
       ...toolFields(name, input, this.cfg.cwd),
-      // The type a subagent call asked for and whether it runs on in the
-      // background: read off the input as it arrived, before it is capped.
+      // The type a subagent call asked for: read off the input as it arrived, before it is capped.
       ...subagentFields(name, input),
       // The whole input: fitDraft shortens it only when the line would
       // exceed the host's limit (inputTruncated).
