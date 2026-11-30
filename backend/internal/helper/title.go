@@ -73,12 +73,15 @@ const trailing = ".!?,;:…。！？、，；："
 
 // NormalizeTitle makes a model's answer a title: its first non-blank line without markdown line markers, a
 // "Title:" label, a pair of quotes or emphasis around all of it, or trailing punctuation, runs of white space as one
-// space, cut on a word boundary to TitleMaxBytes. Marks inside the title stay. ok false for nothing left or a
-// control character in it.
+// space, cut on a word boundary to TitleMaxBytes. Code fence lines are no title: an answer wrapped in a fence gives
+// its first line inside. Marks inside the title stay. ok false for nothing left, no letter or digit in it ("---"), or
+// a control character in it.
 func NormalizeTitle(answer string) (string, bool) {
 	line := ""
 	for l := range strings.Lines(answer) {
-		if line = strings.TrimSpace(l); line != "" {
+		t := strings.TrimSpace(l)
+		if t != "" && !strings.HasPrefix(t, "```") && !strings.HasPrefix(t, "~~~") {
+			line = t
 			break
 		}
 	}
@@ -103,11 +106,14 @@ func NormalizeTitle(answer string) (string, bool) {
 		}
 		line = strings.TrimRight(line[:cut], trailing+" ")
 	}
-	if line == "" || strings.ContainsFunc(line, unfit) {
+	if !strings.ContainsFunc(line, letterOrDigit) || strings.ContainsFunc(line, unfit) {
 		return "", false
 	}
 	return line, true
 }
+
+// letterOrDigit: a character that makes a title more than marks.
+func letterOrDigit(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 // unfit: a character no title holds. Control characters (C1 included) and invalid UTF-8, and those that make a title
 // read other than it is stored: the bidi controls (embeddings, overrides, isolates, marks), zero-width space, word

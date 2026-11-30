@@ -98,12 +98,14 @@ per turn: the sidecar emits the difference to the previous `result`, and only a 
 marker), so the first turn after a resume reports its own cost, not the session's.
 Readers take `turn.ended.model`, else `turn.started.model`, else the last `session.settings` / `session.started`
 model. `usage`, `costUsd` and `durationMs` stay as they are; an absent `costUsd` means the provider reported none,
-not a free turn (the generator binds optional numbers as Go pointers for this).
+not a free turn (the generator binds optional numbers as Go pointers for this). An OpenCode turn with steps reports
+`costUsd: 0` when no step carried a cost, on purpose; its `models` entries then leave `costUsd` out.
 
 `turn.ended.models` lists the turn's work per model, one entry per model (tokens as in `usage`, `costUsd` when
 reported). Claude: the growth of each `modelUsage` entry since the previous `result`. A session that was not resumed
 starts from an empty baseline; a resumed one starts with none, so it lists nothing until a result with a non-empty
-`modelUsage` has set the baseline, whatever `priorCostUsd` is. Only a restart of the cost total counts every model
+`modelUsage` has set the baseline, whatever `priorCostUsd` is; a first total below `priorCostUsd` is a restart (below)
+and lists that result's entries. Only a restart of the cost total counts every model
 from zero (the turn's `model` is then the model that worked, not one that happens to lie above its old value); a
 single counter that fell is not counted, its growth is 0 for the turn, and a model a result does not list keeps its
 baseline. A numeric `costUSD` is reported even at no growth, as `0`; a missing or non-numeric one leaves
@@ -237,7 +239,7 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 | `canUseTool("ExitPlanMode", {plan?})` | `plan.proposed` (**provisional**: approval path not documented; allow = approve, deny + message = keep planning) |
 | hook `PreToolUse`, matcher `Agent\|Task`, `onFailure: "block"` | no event: the sidecar returns `updatedInput` = the call's input plus `run_in_background: false`, and no permission decision (below, "Subagents in the foreground") |
 | `permission.reply` allow_once / allow_always / deny | `{behavior:"allow"}` / allow + `updatedPermissions` = suggestions with `destination: "session"` (the UI's "Allow for this session"; the SDK's own destination, often `localSettings`, would write a settings file into the worktree) / `{behavior:"deny", message}`. For a request without suggestions (`canAlwaysAllow` false) the host remembers the exact request itself and passes allow_once on (docs/architecture.md, "Session allow list"); a later identical request is answered by the host, `permission.resolved {allow_always, remembered: true}` |
-| `result` `success` | `turn.ended {completed}` with `usage`, `duration_ms`, `costUsd` = this turn's share of the cumulative `total_cost_usd`; `model` from `modelUsage` (largest `costUSD` growth), `models` from each entry's growth, `provider` claude |
+| `result` `success` | `turn.ended {completed}` with `usage`, `duration_ms`, `costUsd` = this turn's share of the cumulative `total_cost_usd`; `model` from `modelUsage` (largest `costUSD` growth; with no baseline, the first result after a resume, largest cumulative `costUSD`), `models` from each entry's growth, `provider` claude |
 | `assistant` content `tool_use` of a tool not in the list above | `tool.started` kind `other`, `name` and `input` as given |
 | `user` message `tool_use_result` (structured result) | `tool.finished.rawResult` |
 | any other message type or subtype | `provider.passthrough` (`name` = `type` or `type/subtype`) |
