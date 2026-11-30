@@ -1,7 +1,6 @@
 package opencode
 
 import (
-	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 )
 
@@ -87,27 +86,15 @@ func (t *turn) resyncParts(m Message) []event.EventDraft {
 		case "text":
 			id := blockID(m.ID, texts)
 			texts++
-			if !done {
-				continue
+			if done {
+				drafts = append(drafts, t.blockDraft(event.KindAssistantText, id, p.Text)...)
 			}
-			if t.blockEmitted(id) {
-				continue
-			}
-			text, _ := adapterkit.FitText(p.Text)
-			drafts = append(drafts, adapterkit.Draft(event.KindAssistantText,
-				event.AssistantText{BlockID: id, Text: text}))
 		case "reasoning":
 			id := thinkingBlockID(m.ID, thinkings)
 			thinkings++
-			if !done {
-				continue
+			if done {
+				drafts = append(drafts, t.blockDraft(event.KindAssistantThinking, id, p.Text)...)
 			}
-			if t.blockEmitted(id) {
-				continue
-			}
-			text, _ := adapterkit.FitText(p.Text)
-			drafts = append(drafts, adapterkit.Draft(event.KindAssistantThinking,
-				event.AssistantThinking{BlockID: id, Text: text}))
 		case "tool":
 			drafts = append(drafts, t.resyncTool(p)...)
 		}
@@ -153,7 +140,7 @@ func (t *turn) resyncTool(p Part) []event.EventDraft {
 	if status != event.ToolStatusError && status != event.ToolStatusDenied {
 		text, exit = outputText(p.State.Content), p.State.Exit
 	}
-	drafts = append(drafts, t.finishedDraft(p.ID, tool, status, exit, text, tool.startedMs, p.CompletedMs))
+	drafts = append(drafts, t.finishedDraft(p.ID, tool, status, exit, text, p.CompletedMs))
 	t.finish(p.ID)
 	return drafts
 }

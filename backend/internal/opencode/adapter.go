@@ -146,8 +146,6 @@ type run struct {
 	cap    event.PermissionMode
 	model  string
 	effort event.Effort
-	// applied: the setters made these settings the session's once, on this life's first create.
-	applied bool
 	// requests turns the server's permission prompts and question forms into Flow requests, one at a time; the
 	// host shows one and the owner answers it.
 	requests *requests
@@ -208,8 +206,7 @@ func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 			}
 			return r.turn.lookup(id)
 		},
-		serves: r.child,
-		log:    a.cfg.Log}
+		log: a.cfg.Log}
 	r.loop()
 	return nil
 }
@@ -441,7 +438,7 @@ func (r *run) fromRecord(msgs []Message) {
 	if !live && t.interrupted {
 		// The first stop may have found nothing yet; now that the prompt runs, ask again, since the server's answer
 		// and the end frame are what the turn waits for.
-		r.interrupt()
+		r.stopAgain()
 	}
 	r.pendingRequests(true)
 }
@@ -454,18 +451,13 @@ func (r *run) applyRecord(msgs []Message) bool {
 		return false
 	}
 	drafts, ended := r.turn.resync(msgs)
-	for _, d := range drafts {
-		if !r.emit(d) {
-			break
-		}
-	}
+	r.emitAll(drafts)
 	return ended
 }
 
-// endFromFrame ends a turn whose end frame arrived while its catch-up is still owed the rows the break hid: the record
-// is read and the turn ends from it, which holds the end and those rows. False when the record cannot be read or holds
-// no end either: the caller then ends from its frame, since an end with gaps beats a turn left open.
-func (r *run) endFromFrame() bool {
+// endFromRecord reads the open turn's record and ends the turn from it when the record holds the execution's end, its
+// rows included. False when the record cannot be read or holds no end: the caller then ends the turn its own way.
+func (r *run) endFromRecord() bool {
 	t := r.turn
 	if t == nil {
 		return false
@@ -506,9 +498,7 @@ func (r *run) executeRunning(t *turn) (runs, ok bool) {
 
 // pendingRequests shows the requests the server raised while the stream was down: a permission prompt and a form are
 // the agent's own frames, and the record holds neither, so only the server's pending lists can say what still waits
-// for the owner. Every subagent session's too: Flow's deny keeps a subagent from running, but the routing stays for
-// the time the deny is lifted and for a server that ignores it, and a child's prompt nobody answers holds the parent's
-// turn open. Each goes through the frame routing a request frame takes, so it is shown, queued or refused the same way;
+// for the owner. Every subagent session's too (see childCreated). Each goes through the frame routing a request frame takes, so it is shown, queued or refused the same way;
 // one the requests already hold is not shown a second time. retry says whether a failed read may be asked once more
 // after the reconnect wait, since a server the break left may not answer the first time.
 func (r *run) pendingRequests(retry bool) {
@@ -578,12 +568,11 @@ func (r *run) deliveryTimeout() {
 		r.fromRecord(msgs)
 		return
 	}
-	if err := r.a.cfg.Client.CancelPrompt(r.ctx, r.sid, t.prompt); err != nil {
-		r.a.cfg.Log.Warn("opencode prompt not cancelled", "err", err)
-	}
+	cancelled := r.cancelPrompt()
 	r.a.cfg.Log.Warn("opencode prompt not delivered", "message", t.message)
-	if t.interrupted {
-		// The owner stopped it, whose decision stands.
+	if t.interrupted && cancelled {
+		// The owner stopped it and the prompt is gone: their decision stands. A cancel that failed stopped nothing, so
+		// the prompt may still run and the turn fails as not started.
 		r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
 		return
 	}
@@ -600,9 +589,7 @@ func (r *run) giveUp() {
 		return
 	}
 	if !r.turn.live {
-		if err := r.a.cfg.Client.CancelPrompt(r.ctx, r.sid, r.turn.prompt); err != nil {
-			r.a.cfg.Log.Warn("opencode prompt not cancelled", "err", err)
-		}
+		r.cancelPrompt()
 	}
 	r.endUncaught()
 }
@@ -657,12 +644,8 @@ func (r *run) frame(env Envelope) {
 	// Any other frame of the session or of one of its subagents ends what a reply was settling: a subagent's prompts
 	// are answered here too, so the frames that follow such a reply carry the subagent's id, and only they can show
 	// what that reply left waiting. Other sessions' frames settle nothing.
-	if r.own(env.SessionID) {
-		for _, d := range r.requests.settle() {
-			if !r.emit(d) {
-				return
-			}
-		}
+	if r.own(env.SessionID) && !r.emitAll(r.requests.settle()) {
+		return
 	}
 	if env.SessionID != r.sid {
 		return
@@ -677,17 +660,15 @@ func (r *run) frame(env Envelope) {
 			if r.turn.interrupted {
 				// The first interrupt may have found nothing yet; now that the prompt runs, ask again, since the
 				// server's answer and the end frame are what the turn waits for.
-				r.interrupt()
+				r.stopAgain()
 			}
 		case env.Type == "session.execution.interrupted" && r.turn.interrupted:
 			// The answer to the stop, arriving before the delivery frame: waiting for a delivery that may not
 			// come would leave the turn open for good. The frame may belong to an earlier execution, so the queued
 			// prompt is cancelled first: otherwise the server delivers and runs the stopped message with no turn
 			// open. A cancel that fails leaves the grace and the delivery timeout to decide.
-			if err := r.a.cfg.Client.CancelPrompt(r.ctx, r.sid, r.turn.prompt); err != nil {
-				r.a.cfg.Log.Warn("opencode prompt not cancelled", "err", err)
-				r.emit(adapterkit.Draft(event.KindNotice, event.Notice{Code: "interrupt_failed",
-					Level: event.NoticeLevelWarning}))
+			if !r.cancelPrompt() {
+				r.stopFailed()
 				return
 			}
 			r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
@@ -697,7 +678,7 @@ func (r *run) frame(env Envelope) {
 	// The end frame of a turn whose catch-up still owes the rows the break hid does not end it from the frame alone:
 	// the record holds the end and those rows, and it is read before anything of the frame is used. A record that
 	// cannot be read leaves the frame's end, which is better than a turn left open.
-	if r.catchingUp && endsTurn(env.Type) && r.endFromFrame() {
+	if r.catchingUp && endsTurn(env.Type) && r.endFromRecord() {
 		return
 	}
 	drafts, ended := r.turn.translate(env)
@@ -706,10 +687,8 @@ func (r *run) frame(env Envelope) {
 		// diagnosed by its type: the body may be large or carry the prompt, and neither belongs in the journal.
 		r.a.cfg.Log.Debug("opencode frame without a draft", "type", env.Type, "frame", env.ID)
 	}
-	for _, d := range drafts {
-		if !r.emit(d) {
-			return
-		}
+	if !r.emitAll(drafts) {
+		return
 	}
 	if ended {
 		r.endTurnNow()
@@ -728,9 +707,8 @@ func endsTurn(typ string) bool {
 // requestFrame routes the server's permission and form frames to the request code: they are the owner's to answer,
 // not the model's to show, so the turn never translates them. live is a turn that is open and delivered, since only
 // then can the host show a request; without one the request code refuses it at once instead of leaving the agent
-// waiting. A subagent session's prompts are this session's too: a child's prompt nobody answers holds the parent's
-// turn open. The deny keeps a child from running; the routing is kept for the time it is lifted and for a server that
-// ignores it. True when the frame was one of these, this session's or not.
+// waiting. A subagent session's prompts are this session's too (see childCreated). True when the frame was one of
+// these, this session's or not.
 func (r *run) requestFrame(e Envelope) bool {
 	switch e.Type {
 	case "permission.asked", "permission.replied":
@@ -758,11 +736,7 @@ func (r *run) requestFrame(e Envelope) bool {
 		return false
 	}
 	live := r.turn != nil && r.turn.live
-	for _, d := range r.requests.frame(r.ctx, e, live) {
-		if !r.emit(d) {
-			return true
-		}
-	}
+	r.emitAll(r.requests.frame(r.ctx, e, live))
 	return true
 }
 
@@ -851,10 +825,8 @@ func (r *run) grace() {
 	}
 	// The prompt is queued but never ran: cancelling it is what stops the turn, and a cancel that fails leaves the
 	// delivery timeout to decide.
-	if err := r.a.cfg.Client.CancelPrompt(r.ctx, r.sid, r.turn.prompt); err != nil {
-		r.a.cfg.Log.Warn("opencode prompt not cancelled", "err", err)
-		r.emit(adapterkit.Draft(event.KindNotice, event.Notice{Code: "interrupt_failed",
-			Level: event.NoticeLevelWarning}))
+	if !r.cancelPrompt() {
+		r.stopFailed()
 		return
 	}
 	r.a.cfg.Log.Warn("opencode interrupt not confirmed", "message", r.turn.message)
@@ -862,12 +834,12 @@ func (r *run) grace() {
 }
 
 // graceLive is the grace of a turn the server acknowledged a stop for: the end frame is lost, so the record decides.
-// While the stream is down or the turn is catching up, the catch-up reads that record and its own bound ends the turn.
-// A stream that is up asks the active list: a call that fails or a session that still executes leaves the stop
-// winding down, and the frame it ends with is what ends the turn.
+// While the turn is catching up (a stream that is down always means it is), the catch-up reads that record and its own
+// bound ends the turn. A stream that is up asks the active list: a call that fails or a session that still executes
+// leaves the stop winding down, and the frame it ends with is what ends the turn.
 func (r *run) graceLive() {
 	t := r.turn
-	if r.frames == nil || r.catchingUp {
+	if r.catchingUp {
 		r.armGrace()
 		return
 	}
@@ -877,12 +849,7 @@ func (r *run) graceLive() {
 		return
 	}
 	// Nothing executes, so the end frame was lost: the record holds the end and the rows the stream owes the log.
-	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.prompt)
-	if err != nil {
-		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
-	}
-	if err == nil && found && r.applyRecord(msgs) {
-		r.endTurnNow()
+	if r.endFromRecord() {
 		return
 	}
 	// No end to end the turn from: the owner's stop still stands.
@@ -907,15 +874,8 @@ func (r *run) stopGiveUp() {
 
 // endTurn closes the open turn with d and emits it. Its execution may still run, so the next post stops it first.
 func (r *run) endTurn(d event.EventDraft) {
-	r.stopDelivery()
-	r.stopGrace()
-	r.stopGiveUp()
-	r.pendingRetryC = nil
-	r.catchingUp = false
+	r.endTurnNow()
 	r.dirty = true
-	r.turn = nil
-	// The host expires the request the turn showed when its end reaches it; nothing is left for this code to answer.
-	r.requests.clear()
 	r.emit(d)
 }
 
@@ -928,6 +888,7 @@ func (r *run) endTurnNow() {
 	r.pendingRetryC = nil
 	r.catchingUp = false
 	r.turn = nil
+	// The host expires the request the turn showed when its end reaches it; nothing is left for this code to answer.
 	r.requests.clear()
 }
 
@@ -938,10 +899,8 @@ func (r *run) endTurnWithTools(outcome event.TurnOutcome, code string) {
 		return
 	}
 	t := r.turn
-	for _, d := range t.closeOpenTools(time.Now().UnixMilli()) {
-		if !r.emit(d) {
-			return
-		}
+	if !r.emitAll(t.closeOpenTools(time.Now().UnixMilli())) {
+		return
 	}
 	r.endTurn(t.endedDraft(outcome, code))
 }
@@ -954,6 +913,30 @@ func (r *run) emit(d event.EventDraft) bool {
 	case <-r.ctx.Done():
 		return false
 	}
+}
+
+// emitAll passes the drafts in order; false once the host stopped, and the rest are dropped.
+func (r *run) emitAll(ds []event.EventDraft) bool {
+	for _, d := range ds {
+		if !r.emit(d) {
+			return false
+		}
+	}
+	return true
+}
+
+// stopFailed tells the owner their stop did not take: the agent may still be working.
+func (r *run) stopFailed() {
+	r.emit(adapterkit.Draft(event.KindNotice, event.Notice{Code: "interrupt_failed", Level: event.NoticeLevelWarning}))
+}
+
+// cancelPrompt takes the open turn's queued prompt back from the server; false when the call failed.
+func (r *run) cancelPrompt() bool {
+	if err := r.a.cfg.Client.CancelPrompt(r.ctx, r.sid, r.turn.prompt); err != nil {
+		r.a.cfg.Log.Warn("opencode prompt not cancelled", "err", err)
+		return false
+	}
+	return true
 }
 
 func (r *run) command(c event.Command) {
@@ -981,11 +964,7 @@ func (r *run) permissionReply(c event.Command) {
 		r.a.cfg.Log.Error("opencode permission.reply unreadable", "err", err)
 		return
 	}
-	for _, d := range r.requests.permissionReply(r.ctx, p) {
-		if !r.emit(d) {
-			return
-		}
-	}
+	r.emitAll(r.requests.permissionReply(r.ctx, p))
 }
 
 // questionReply hands the owner's answer to the request code, which answers the form and shows the next prompt.
@@ -995,11 +974,7 @@ func (r *run) questionReply(c event.Command) {
 		r.a.cfg.Log.Error("opencode question.reply unreadable", "err", err)
 		return
 	}
-	for _, d := range r.requests.questionReply(r.ctx, p) {
-		if !r.emit(d) {
-			return
-		}
-	}
+	r.emitAll(r.requests.questionReply(r.ctx, p))
 }
 
 // settings applies a settings.set: the host logged the change already and leaves out what did not change. Mode and model
@@ -1019,7 +994,8 @@ func (r *run) settings(c event.Command) {
 			r.a.cfg.Log.Error("opencode mode not set", "mode", s.Mode, "err", err)
 			// The host logged the new cap already and holds its view of the mode to it; a cap left there would show a
 			// mode stricter than the rules OpenCode still runs, so the frame puts the cap back too. No cap is the most
-			// permissive one, since a frame cannot clear a field.
+			// permissive one, since a frame cannot clear a field: host, sessions and UI compare a cap by rank, so a
+			// full_access cap holds nothing back, exactly like none.
 			back := &event.SessionSettings{Mode: r.mode}
 			if s.ModeCap != "" {
 				back.ModeCap = r.cap
@@ -1128,20 +1104,18 @@ func (r *run) send(c event.Command) {
 			return
 		}
 	}
-	id := promptID(m.MessageID)
-	posted := id
+	posted := promptID(m.MessageID)
 	id, err := r.a.cfg.Client.Prompt(r.ctx, r.sid, posted, m.Text)
 	if err != nil {
 		if IsNotFound(err) {
 			// The server no longer knows the session (it restarted): create it again, so the next turn finds it. The
 			// session that comes back holds none of this life's settings, so ensure applies them again — agent, rules,
 			// model and the owner's instruction entry.
-			r.applied = false
 			if e := r.ensure(); e != nil {
 				r.a.cfg.Log.Error("opencode session not created again", "err", e)
 				// A create that half finished leaves the session's agent, rules and model unknown, so the next
 				// ensure applies them again instead of trusting a life that may never have been set up.
-				r.ensured, r.applied = false, false
+				r.ensured = false
 			}
 		}
 		if !refused(err) {
@@ -1177,20 +1151,13 @@ func (r *run) ensure() error {
 	if m, ok := modelValue(r.model); ok {
 		ns.Model = &m
 	}
-	if _, err := r.a.cfg.Client.EnsureSession(r.ctx, ns); err != nil {
+	if err := r.a.cfg.Client.EnsureSession(r.ctx, ns); err != nil {
 		return err
-	}
-	if r.applied {
-		return nil
 	}
 	// A create under an id the server knows answers with the session as its last life left it, agent, rules, model
 	// and instructions included, so the setters make these settings the session's. A refusal here fails the turn like
 	// a refused create.
-	if err := r.adopt(); err != nil {
-		return err
-	}
-	r.applied = true
-	return nil
+	return r.adopt()
 }
 
 // adopt applies this life's agent, rules, model and owner preferences to a session that may have been found again.
@@ -1320,13 +1287,23 @@ func (r *run) interrupt() {
 		}
 		// The agent may still be working: ending the turn as interrupted would say it stopped when it did not.
 		r.a.cfg.Log.Warn("opencode interrupt failed", "err", err)
-		r.emit(adapterkit.Draft(event.KindNotice, event.Notice{Code: "interrupt_failed",
-			Level: event.NoticeLevelWarning}))
+		r.stopFailed()
 		return
 	}
 	// The answer decides which bound the grace is: whether an execution of the session stopped, or nothing ran.
 	r.stopAcked = ok
 	r.armGrace()
+}
+
+// stopAgain asks the stop once more for a stopped turn that just went live. A grace armed by a stop the server answered
+// with nothing running ends a live turn unchecked, which is right only for the execution that stop found: the one now
+// running never got a stop, so that grace goes before the call, and a call that fails leaves no bound that would call
+// the turn interrupted while it runs. The grace of a stop the server took stays until the call succeeds (interrupt).
+func (r *run) stopAgain() {
+	if !r.stopAcked {
+		r.stopGrace()
+	}
+	r.interrupt()
 }
 
 // stopTurn tells the server to stop when the host goes away; without it the agent keeps editing the worktree with

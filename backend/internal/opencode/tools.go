@@ -95,7 +95,7 @@ func subagentType(kind event.ToolKind, input json.RawMessage) string {
 	if t == "" {
 		t = in.SubagentType
 	}
-	return cutBytes(t, agentTypeMax)
+	return adapterkit.HeadBytes(t, agentTypeMax)
 }
 
 // outputText is a tool result's text: its content parts joined by newlines, a part of another type standing in as
@@ -117,15 +117,4 @@ func outputText(content json.RawMessage) string {
 		out = append(out, "["+p.Type+"]")
 	}
 	return strings.Join(out, "\n")
-}
-
-// cutField is a summary field shortened the way tool output is: head and tail with the mark when it would not fit.
-func cutField(s string) string {
-	s, _ = adapterkit.CutHeadTail(s, adapterkit.Cap)
-	return s
-}
-
-// cutFields shortens each of a tool row's summary fields to the same bound.
-func cutFields(path, command, pattern, url, description string) (string, string, string, string, string) {
-	return cutField(path), cutField(command), cutField(pattern), cutField(url), cutField(description)
 }

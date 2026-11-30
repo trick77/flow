@@ -56,9 +56,7 @@ type requests struct {
 	modes func() (mode, cap event.PermissionMode)
 	// tool is the turn's memory of a tool call: its name and the input it was called with.
 	tool func(id string) (name string, input json.RawMessage, ok bool)
-	// serves reports whether a session id is a subagent session of this one; nil without any (see childCreated).
-	serves func(id string) bool
-	log    *slog.Logger
+	log  *slog.Logger
 
 	// queue are the prompts waiting for the shown one to settle; shown is the one the owner sees (nil: none).
 	queue []*entry
@@ -214,27 +212,10 @@ func resourcesText(resources []string, cwd string, display bool) string {
 	return text
 }
 
-// own reports whether the session id is this session or one of its subagents'. Both prompts are the owner's to answer,
-// and the reply goes to the session the prompt came from.
-func (q *requests) own(id string) bool {
-	return id == q.sid || (q.serves != nil && q.serves(id))
-}
-
 // formCreated turns a question form into a request. A form of another kind is nothing the owner is shown here, and
-// leaving it open would wait for an answer that cannot come, so it is withdrawn.
+// leaving it open would wait for an answer that cannot come, so it is withdrawn. Forms of other sessions never get
+// here: the adapter drops them (requestFrame).
 func (q *requests) formCreated(ctx context.Context, e Envelope, live bool) []event.EventDraft {
-	// The form carries its session inside itself, not in the frame envelope: a form of another session must not
-	// reach this one's owner. Read first, on its own, so a frame whose other fields fail to decode is still known.
-	var head struct {
-		Form struct {
-			ID        string `json:"id"`
-			SessionID string `json:"sessionID"`
-		} `json:"form"`
-	}
-	_ = json.Unmarshal(e.Data, &head)
-	if head.Form.SessionID != "" && !q.own(head.Form.SessionID) {
-		return nil
-	}
 	var d struct {
 		Form struct {
 			ID        string `json:"id"`
@@ -259,7 +240,15 @@ func (q *requests) formCreated(ctx context.Context, e Envelope, live bool) []eve
 		} `json:"form"`
 	}
 	if json.Unmarshal(e.Data, &d) != nil || d.Form.ID == "" {
-		// A form the agent waits on too: withdrawn by the id read above rather than left open for good.
+		// A form the agent waits on too: its id and session are read on their own and it is withdrawn by them rather
+		// than left open for good.
+		var head struct {
+			Form struct {
+				ID        string `json:"id"`
+				SessionID string `json:"sessionID"`
+			} `json:"form"`
+		}
+		_ = json.Unmarshal(e.Data, &head)
 		sid := head.Form.SessionID
 		if sid == "" {
 			sid = q.sid

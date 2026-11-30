@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
@@ -82,7 +81,7 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		}
 		return []event.EventDraft{adapterkit.Draft(event.KindAssistantTextDelta, event.AssistantTextDelta{
 			BlockID: blockID(d.AssistantMessageID, d.Ordinal), Text: d.Delta})}, false
-	case "session.text.ended":
+	case "session.text.ended", "session.reasoning.ended":
 		var d struct {
 			AssistantMessageID string `json:"assistantMessageID"`
 			Ordinal            int    `json:"ordinal"`
@@ -91,30 +90,11 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		if json.Unmarshal(e.Data, &d) != nil {
 			return nil, false
 		}
-		id := blockID(d.AssistantMessageID, d.Ordinal)
-		if t.blockEmitted(id) {
-			// A block the log already holds is not added again: a resync of the same turn brought it.
-			return nil, false
+		if e.Type == "session.reasoning.ended" {
+			return t.blockDraft(event.KindAssistantThinking, thinkingBlockID(d.AssistantMessageID, d.Ordinal),
+				d.Text), false
 		}
-		text, _ := adapterkit.FitText(d.Text)
-		return []event.EventDraft{adapterkit.Draft(event.KindAssistantText, event.AssistantText{
-			BlockID: id, Text: text})}, false
-	case "session.reasoning.ended":
-		var d struct {
-			AssistantMessageID string `json:"assistantMessageID"`
-			Ordinal            int    `json:"ordinal"`
-			Text               string `json:"text"`
-		}
-		if json.Unmarshal(e.Data, &d) != nil {
-			return nil, false
-		}
-		id := thinkingBlockID(d.AssistantMessageID, d.Ordinal)
-		if t.blockEmitted(id) {
-			return nil, false
-		}
-		text, _ := adapterkit.FitText(d.Text)
-		return []event.EventDraft{adapterkit.Draft(event.KindAssistantThinking, event.AssistantThinking{
-			BlockID: id, Text: text})}, false
+		return t.blockDraft(event.KindAssistantText, blockID(d.AssistantMessageID, d.Ordinal), d.Text), false
 	case "session.step.started":
 		var d struct {
 			AssistantMessageID string `json:"assistantMessageID"`
@@ -239,10 +219,9 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		}
 		// The rule reads the output before it is cut for the event: a pull request's URL can sit past the bound. The
 		// row is built by the same helper the message list closes a call with, so a create both ways carries it.
-		row := t.finishedRow(d.ID, tool, event.ToolStatusOk, d.Metadata.Exit, outputText(d.Content), tool.startedMs,
-			e.Created)
+		draft := t.finishedDraft(d.ID, tool, event.ToolStatusOk, d.Metadata.Exit, outputText(d.Content), e.Created)
 		t.finish(d.ID)
-		return []event.EventDraft{adapterkit.Draft(event.KindToolFinished, row)}, false
+		return []event.EventDraft{draft}, false
 	case "session.tool.failed":
 		var d struct {
 			ID    string     `json:"id"`
@@ -260,7 +239,7 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		if d.Error.Type == "permission.rejected" {
 			status = event.ToolStatusDenied
 		}
-		draft := t.finishedDraft(d.ID, tool, status, nil, d.Error.Message, tool.startedMs, e.Created)
+		draft := t.finishedDraft(d.ID, tool, status, nil, d.Error.Message, e.Created)
 		t.finish(d.ID)
 		return []event.EventDraft{draft}, false
 	case "session.created", "session.renamed", "session.inbox.enqueued", "session.inbox.delivered",
@@ -271,20 +250,13 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		// A frame the turn brings that carries nothing for the log: its lifecycle, its stream bookkeeping, the
 		// input as written before it is parsed, and the settings frames this adapter does not map yet.
 		return nil, false
+	// An execution's end reached the turn by its session id, which the stream read from its data as an object: the
+	// frame carries nothing else a turn needs, so its shape is already known to be good.
 	case "session.execution.succeeded":
-		if !decodesSession(e.Data) {
-			return nil, false
-		}
 		return t.endDrafts(event.TurnOutcomeCompleted, "", e.Created), true
 	case "session.execution.interrupted":
-		if !decodesSession(e.Data) {
-			return nil, false
-		}
 		return t.endDrafts(event.TurnOutcomeInterrupted, "", e.Created), true
 	case "session.execution.failed":
-		if !decodesSession(e.Data) {
-			return nil, false
-		}
 		var d struct {
 			Error frameError `json:"error"`
 		}
@@ -350,32 +322,41 @@ func (t *turn) blockEmitted(id string) bool {
 	return false
 }
 
+// blockDraft is a durable text or thinking block (kind says which), shortened to fit the log, or nothing when the log
+// already holds it: a frame and a resync of the same turn both bring it, and only the first is added.
+func (t *turn) blockDraft(kind event.EventKind, id, text string) []event.EventDraft {
+	if t.blockEmitted(id) {
+		return nil
+	}
+	text, _ = adapterkit.FitText(text)
+	if kind == event.KindAssistantThinking {
+		return []event.EventDraft{adapterkit.Draft(kind, event.AssistantThinking{BlockID: id, Text: text})}
+	}
+	return []event.EventDraft{adapterkit.Draft(kind, event.AssistantText{BlockID: id, Text: text})}
+}
+
 // toolStartedDraft is a call's tool.started: its name, kind, summary fields and input, from the input the call was
 // made with. A frame and the message list describe the same call, so both build the row here.
 func (t *turn) toolStartedDraft(id, name string, input json.RawMessage) event.EventDraft {
 	raw, truncated := adapterkit.CapJSON(input, adapterkit.Cap)
 	ts := event.ToolStarted{ToolID: id, Name: name, Kind: toolKind(name), Input: raw, InputTruncated: truncated}
-	ts.Path, ts.Command, ts.Pattern, ts.URL, ts.Description = cutFields(toolFields(ts.Kind, input, t.cwd))
+	ts.Path, ts.Command, ts.Pattern, ts.URL, ts.Description = toolFields(ts.Kind, input, t.cwd)
+	// Each summary field is shortened the way tool output is: head and tail with the mark when it would not fit.
+	for _, f := range []*string{&ts.Path, &ts.Command, &ts.Pattern, &ts.URL, &ts.Description} {
+		*f, _ = adapterkit.CutHeadTail(*f, adapterkit.Cap)
+	}
 	// A subagent's type is read before the input is capped: a cut input would lose it.
 	ts.AgentType = subagentType(ts.Kind, input)
 	return adapterkit.Draft(event.KindToolStarted, ts)
 }
 
 // finishedDraft is a call's tool.finished: the output text, and a command's exit code, which makes a row that ran to
-// its end an error with the code in its result. startedMs and completedMs are the call's own times, zero when
-// unknown. A frame and the message list close a call here.
+// its end an error with the code in its result. It takes the call's tool, whose name, remembered input and start the
+// row needs, and the output text before it is cut for the event: a pull request's URL can sit past the bound.
+// completedMs is the call's end, zero when unknown. A frame and the message list close a call here.
 func (t *turn) finishedDraft(id string, tool *openTool, status event.ToolStatus, exit *float64, text string,
-	startedMs, completedMs int64) event.EventDraft {
-	return adapterkit.Draft(event.KindToolFinished,
-		t.finishedRow(id, tool, status, exit, text, startedMs, completedMs))
-}
-
-// finishedRow is the payload of a call's tool.finished, which a caller may still add to before it becomes a draft. It
-// takes the call's tool, whose name and remembered input the result facts need, and the output text before it is cut
-// for the event: a pull request's URL can sit past the bound.
-func (t *turn) finishedRow(id string, tool *openTool, status event.ToolStatus, exit *float64, text string,
-	startedMs, completedMs int64) event.ToolFinished {
-	tf := event.ToolFinished{ToolID: id, Status: status, DurationMs: since(completedMs, startedMs)}
+	completedMs int64) event.EventDraft {
+	tf := event.ToolFinished{ToolID: id, Status: status, DurationMs: since(completedMs, tool.startedMs)}
 	if status == event.ToolStatusOk {
 		if exit != nil && *exit != 0 {
 			tf.Status = event.ToolStatusError
@@ -391,7 +372,7 @@ func (t *turn) finishedRow(id string, tool *openTool, status event.ToolStatus, e
 		}
 	}
 	tf.Output, tf.OutputTruncated = adapterkit.CutHeadTail(text, adapterkit.Cap)
-	return tf
+	return adapterkit.Draft(event.KindToolFinished, tf)
 }
 
 // lookup is the requests' view of a call: the name and the input it was called with, false when the turn does not
@@ -445,6 +426,14 @@ func stepUsage(tokens Tokens) event.Usage {
 	}
 }
 
+// addUsage adds u's four token counts to dst.
+func addUsage(dst *event.Usage, u event.Usage) {
+	dst.InputTokens += u.InputTokens
+	dst.OutputTokens += u.OutputTokens
+	dst.CacheReadTokens += u.CacheReadTokens
+	dst.CacheWriteTokens += u.CacheWriteTokens
+}
+
 // stepModel is the model the step with this assistant message id started on: its own, or the turn's current model
 // when its start was not seen. Empty when the turn has no model at all.
 func (t *turn) stepModel(messageID string) string {
@@ -459,20 +448,14 @@ func (t *turn) stepModel(messageID string) string {
 // step: it then adds nothing to either cost, and the model's entry stays without one until another step reports one.
 func (t *turn) addStep(model string, tokens Tokens, cost *float64) {
 	u := stepUsage(tokens)
-	t.usage.InputTokens += u.InputTokens
-	t.usage.OutputTokens += u.OutputTokens
-	t.usage.CacheReadTokens += u.CacheReadTokens
-	t.usage.CacheWriteTokens += u.CacheWriteTokens
+	addUsage(&t.usage, u)
 	if cost != nil {
 		t.cost += *cost
 	}
 	t.steps++
 	for i := range t.models {
 		if t.models[i].model == model {
-			t.models[i].usage.InputTokens += u.InputTokens
-			t.models[i].usage.OutputTokens += u.OutputTokens
-			t.models[i].usage.CacheReadTokens += u.CacheReadTokens
-			t.models[i].usage.CacheWriteTokens += u.CacheWriteTokens
+			addUsage(&t.models[i].usage, u)
 			if cost != nil {
 				t.models[i].cost += *cost
 				t.models[i].costed = true
@@ -515,10 +498,7 @@ func (t *turn) modelUsage() []event.ModelUsage {
 			totals = append(totals, modelTotal{model: t.model})
 			at = len(totals) - 1
 		}
-		totals[at].usage.InputTokens += loose.usage.InputTokens
-		totals[at].usage.OutputTokens += loose.usage.OutputTokens
-		totals[at].usage.CacheReadTokens += loose.usage.CacheReadTokens
-		totals[at].usage.CacheWriteTokens += loose.usage.CacheWriteTokens
+		addUsage(&totals[at].usage, loose.usage)
 		totals[at].cost += loose.cost
 		totals[at].costed = totals[at].costed || loose.costed
 	}
@@ -560,13 +540,6 @@ func (t *turn) endedDraft(outcome event.TurnOutcome, code string) event.EventDra
 	return adapterkit.Draft(event.KindTurnEnded, te)
 }
 
-// decodesSession reports whether a frame's data is an object at all: the execution frames carry nothing but the
-// session id and a reason, so an object is all their shape needs.
-func decodesSession(data json.RawMessage) bool {
-	var d map[string]json.RawMessage
-	return json.Unmarshal(data, &d) == nil && d != nil
-}
-
 // frameError is a step's or execution's error, read loosely: the server sends at least one of these, but which one
 // is not fixed.
 type frameError struct {
@@ -586,24 +559,12 @@ func providerError(e frameError) event.Notice {
 		params["type"] = e.Code
 	}
 	if e.Message != "" {
-		params["message"] = cutBytes(e.Message, 300)
+		params["message"] = adapterkit.HeadBytes(e.Message, maxMessage)
 	}
 	if len(params) > 0 {
 		n.Params = params
 	}
 	return n
-}
-
-// cutBytes returns s shortened to at most n bytes, never inside a rune: a broken character reads worse than a
-// shorter message.
-func cutBytes(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
 }
 
 // blockID is a text block's id in Flow's form: the provider's message id and the text's ordinal in it.
