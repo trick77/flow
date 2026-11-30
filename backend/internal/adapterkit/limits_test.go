@@ -191,3 +191,22 @@ func TestCapJSONEmptyIsNull(t *testing.T) {
 		t.Fatalf("CapJSON(empty) = %s, %t; want null, false", got, truncated)
 	}
 }
+
+// HeadBytes never cuts inside a rune: a cut that would land in one leaves the whole rune out.
+func TestHeadBytes(t *testing.T) {
+	for _, tc := range []struct {
+		s    string
+		max  int
+		want string
+	}{
+		{"abc", 5, "abc"},
+		{"abc", 2, "ab"},
+		{"aéb", 2, "a"},
+		{"aéb", 3, "aé"},
+		{"abc", -1, ""},
+	} {
+		if got := adapterkit.HeadBytes(tc.s, tc.max); got != tc.want {
+			t.Errorf("HeadBytes(%q, %d) = %q, want %q", tc.s, tc.max, got, tc.want)
+		}
+	}
+}

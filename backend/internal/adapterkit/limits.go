@@ -14,8 +14,8 @@ import (
 // follow the same bound.
 const Cap = 16 << 10
 
-// CutMark stands between head and tail of a string shortened to fit a log line. The bytes are the sidecar's and
-// host.cutMark's: the host refuses to remember a request whose input holds the mark, since two requests would then
+// CutMark stands between head and tail of a string shortened to fit a log line. The bytes are the sidecar's too,
+// and the host matches them: it refuses to remember a request whose input holds the mark, since two requests would then
 // read alike, so a reader of shortened strings must match it exactly.
 const CutMark = "\n…\n"
 
@@ -28,13 +28,14 @@ func CutHeadTail(s string, max int) (text string, truncated bool) {
 		return s, false
 	}
 	room := max - len(CutMark)
-	head := headBytes(s, room/2)
+	head := HeadBytes(s, room/2)
 	tail := tailBytes(s, room-len(head))
 	return head + CutMark + tail, true
 }
 
-// headBytes is the longest prefix of s within max bytes that ends on a rune boundary; a negative max is empty.
-func headBytes(s string, max int) string {
+// HeadBytes is the longest prefix of s within max bytes that ends on a rune boundary; a negative max is empty. A cut
+// on a rune boundary keeps a shortened message readable: a broken character reads worse than a shorter text.
+func HeadBytes(s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
@@ -73,7 +74,7 @@ func CapJSON(raw json.RawMessage, max int) (value json.RawMessage, truncated boo
 	if len(raw) <= max {
 		return raw, false
 	}
-	b, _ := json.Marshal(headBytes(string(raw), max)) // a string always marshals
+	b, _ := json.Marshal(HeadBytes(string(raw), max)) // a string always marshals
 	return b, true
 }
 

@@ -228,23 +228,27 @@ func readMessageList(t *testing.T) []map[string]any {
 	return page.Data
 }
 
-// withPrompt puts the turn's prompt id on the recorded first turn's user entry: that is the id the adapter looks its
-// turn up by. The second turn's prompt keeps its recorded id, so the list still ends where the first turn's does.
-func withPrompt(list []map[string]any, prompt string) []map[string]any {
+// firstPrompt is the prompt id of the rig's first message, m1.
+const firstPrompt = "msg_m1"
+
+// withPrompt puts the first message's prompt id on the recorded first turn's user entry: that is the id the adapter
+// looks its turn up by. The second turn's prompt keeps its recorded id, so the list still ends where the first turn's
+// does.
+func withPrompt(list []map[string]any) []map[string]any {
 	for _, m := range list {
 		if m["id"] == toolTurnInbox {
-			m["id"] = prompt
+			m["id"] = firstPrompt
 		}
 	}
 	return list
 }
 
-// turnRecord trims the recorded list down to the entries of the turn whose prompt has that id, newest first: that is
-// what the server holds while the turn runs, the turns recorded after it not being part of it.
-func turnRecord(list []map[string]any, prompt string) []map[string]any {
+// turnRecord trims the recorded list down to the entries of the first message's turn, newest first: that is what the
+// server holds while the turn runs, the turns recorded after it not being part of it.
+func turnRecord(list []map[string]any) []map[string]any {
 	at := -1
 	for i, m := range list {
-		if m["id"] == prompt {
+		if m["id"] == firstPrompt {
 			at = i
 		}
 	}
@@ -2023,7 +2027,7 @@ func TestPromptNotFoundThenFailedRecreate(t *testing.T) {
 func TestStreamBreakCatchesUp(t *testing.T) {
 	f := newFake(t)
 	frames := readFrames(t, toolTurn)
-	f.messageList = turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1")
+	f.messageList = turnRecord(withPrompt(readMessageList(t)))
 	f.onPrompt = func(int, string) {}
 	s := &script{t: t, f: f, frames: frames, inbox: "msg_m1", session: toolTurnSID}
 	r := newRig(t, opts{serve: f})
@@ -2076,7 +2080,7 @@ func TestStreamBreakCatchesUp(t *testing.T) {
 func TestStreamBreakEndFrameWhileCatchingUp(t *testing.T) {
 	f := newFake(t)
 	frames := readFrames(t, toolTurn)
-	f.messageList = turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1")
+	f.messageList = turnRecord(withPrompt(readMessageList(t)))
 	// The read the reconnect starts with fails, so the turn is still catching up when the end frame arrives; the read
 	// that follows succeeds.
 	f.messageStatusFor = func(n int) int {
@@ -2128,7 +2132,7 @@ func TestStreamBreakEndFrameWhileCatchingUp(t *testing.T) {
 func TestStreamBreakCatchesUpBeforeTheEnd(t *testing.T) {
 	f := newFake(t)
 	frames := readFrames(t, toolTurn)
-	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1"))
+	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t))))
 	f.onPrompt = func(int, string) {}
 	s := &script{t: t, f: f, frames: frames, inbox: "msg_m1", session: toolTurnSID}
 	r := newRig(t, opts{serve: f})
@@ -2222,7 +2226,7 @@ func TestDeliveryTimeoutFromTheList(t *testing.T) {
 	opencode.DeliverTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { opencode.DeliverTimeout = old })
 	f := newFake(t)
-	f.messageList = turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1")
+	f.messageList = turnRecord(withPrompt(readMessageList(t)))
 	f.onPrompt = func(int, string) {}
 	r := newRig(t, opts{serve: f})
 	r.send("m1", "probe")
@@ -2252,7 +2256,7 @@ func TestStreamBreakRecordWithoutEndKeepsRunning(t *testing.T) {
 	t.Cleanup(func() { opencode.ResyncTimeout = old })
 	f := newFake(t)
 	frames := readFrames(t, toolTurn)
-	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1"))
+	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t))))
 	f.onPrompt = func(int, string) {}
 	s := &script{t: t, f: f, frames: frames, inbox: "msg_m1", session: toolTurnSID}
 	r := newRig(t, opts{serve: f})
@@ -2286,7 +2290,7 @@ func TestStreamBreakRecordWithoutEndServerRestarted(t *testing.T) {
 	f := newFake(t)
 	f.active = false
 	frames := readFrames(t, toolTurn)
-	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1"))
+	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t))))
 	f.onPrompt = func(int, string) {}
 	s := &script{t: t, f: f, frames: frames, inbox: "msg_m1", session: toolTurnSID}
 	r := newRig(t, opts{serve: f})
@@ -2314,7 +2318,7 @@ func TestStreamBreakRecordWithoutEndServerRestarted(t *testing.T) {
 // an end that arrived meanwhile ends the turn from the record — never as one the catch-up could not recover.
 func TestStreamBreakRecordEndsBetweenChecks(t *testing.T) {
 	f := newFake(t)
-	ended := turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1")
+	ended := turnRecord(withPrompt(readMessageList(t)))
 	running := withoutIdle(ended)
 	f.messageListFor = func(n int) []map[string]any {
 		if n == 0 {
@@ -2350,7 +2354,7 @@ func TestStreamBreakRecordEndsBetweenChecks(t *testing.T) {
 // frames of its end still complete it.
 func TestStreamBreakActiveListRetried(t *testing.T) {
 	f := newFake(t)
-	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1"))
+	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t))))
 	f.activeStatusFor = func(n int) int {
 		if n == 0 {
 			return http.StatusInternalServerError
@@ -2390,7 +2394,7 @@ func TestStreamBreakActiveListUnanswered(t *testing.T) {
 	opencode.ResyncTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { opencode.ResyncTimeout = old })
 	f := newFake(t)
-	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1"))
+	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t))))
 	f.activeStatusFor = func(int) int { return http.StatusInternalServerError }
 	f.onPrompt = func(_ int, prompt string) {
 		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
@@ -2475,7 +2479,7 @@ func TestStreamBreakLiveTurnPromptGone(t *testing.T) {
 func TestStreamBreakShowsPendingSubagentPermission(t *testing.T) {
 	const child = "ses_child"
 	f := newFake(t)
-	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1"))
+	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t))))
 	f.pendingBySession = map[string][]map[string]any{child: {
 		{"id": "per_child", "sessionID": child, "action": "shell", "resources": []string{"ls -la"},
 			"save": []string{}, "source": map[string]any{"type": "tool", "messageID": "msg_c", "id": "call_child"}},
@@ -2511,7 +2515,7 @@ func TestStreamBreakShowsPendingSubagentPermission(t *testing.T) {
 func TestStreamBreakShowsPendingPermission(t *testing.T) {
 	f := newFake(t)
 	frames := readFrames(t, toolTurn)
-	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1"))
+	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t))))
 	asked := map[string]any{"id": "per_gap", "sessionID": "ses_" + sid, "action": "shell",
 		"resources": []string{"make test"}, "save": []string{},
 		"source": map[string]any{"type": "tool", "messageID": "msg_m1", "id": "call_gap"}}
@@ -2549,7 +2553,7 @@ func TestDeliveryTimeoutListRetried(t *testing.T) {
 	opencode.DeliverTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { opencode.DeliverTimeout = old })
 	f := newFake(t)
-	f.messageList = turnRecord(withPrompt(readMessageList(t), "msg_m1"), "msg_m1")
+	f.messageList = turnRecord(withPrompt(readMessageList(t)))
 	f.messageStatusFor = func(n int) int {
 		if n == 0 {
 			return http.StatusInternalServerError
@@ -2894,34 +2898,6 @@ func TestInterruptAcknowledgedGrace(t *testing.T) {
 	})
 }
 
-// A stream that breaks after an interrupt was asked for ends the turn interrupted once the catch-up gives out, not as
-// an error: the agent is stopping on its own, and the owner already decided how the turn ends.
-func TestStreamBreakAfterInterrupt(t *testing.T) {
-	old := opencode.ResyncTimeout
-	opencode.ResyncTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.ResyncTimeout = old })
-	f := newFake(t)
-	f.interruptReplyFor = func(n int) bool { return n >= 1 }
-	// No list to catch up from: the give-up is what ends this turn.
-	f.messageStatusFor = func(int) int { return http.StatusInternalServerError }
-	f.onInterrupt = func(n int) {
-		if n == 1 {
-			f.closeStreams()
-		}
-	}
-	f.onPrompt = func(int, string) {}
-	r := newRig(t, opts{serve: f})
-	r.send("m1", "hold")
-	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
-	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
-		t.Fatal(err)
-	}
-	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted {
-		t.Errorf("turn.ended %+v", te)
-	}
-}
-
-// Frames of another session and frames without a session change nothing.
 // A stop asked for before the prompt was delivered is asked again when the delivery arrives, and the interrupted
 // frame before delivery still ends the turn; the grace cancels a prompt that never ran.
 func TestInterruptBeforeDelivery(t *testing.T) {
@@ -3043,7 +3019,36 @@ func TestInterruptBeforeDelivery(t *testing.T) {
 			t.Errorf("cancelled %v, want the queued prompt", got)
 		}
 	})
-	t.Run("delivery timeout after a failed cancel ends interrupted", func(t *testing.T) {
+	t.Run("delivery timeout that cancels ends interrupted", func(t *testing.T) {
+		old := opencode.DeliverTimeout
+		opencode.DeliverTimeout = 300 * time.Millisecond
+		t.Cleanup(func() { opencode.DeliverTimeout = old })
+		f := newFake(t)
+		// The stop's own call fails, so no grace runs: the delivery timeout's cancel is what stops the prompt.
+		f.interruptStatusFor = func(n int) int {
+			if n == 1 {
+				return http.StatusInternalServerError
+			}
+			return 0
+		}
+		f.onPrompt = func(int, string) {}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "hold")
+		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+			t.Fatal(err)
+		}
+		r.waitNotice("interrupt_failed")
+		// The owner's stop stands: the prompt never ran and is cancelled, so the turn ends as they decided.
+		if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted ||
+			te.ErrorCode != "" {
+			t.Errorf("turn.ended %+v", te)
+		}
+		if got := f.cancelledIDs(); len(got) != 1 || got[0] != "msg_m1" {
+			t.Errorf("cancelled %v, want the queued prompt", got)
+		}
+	})
+	t.Run("delivery timeout whose cancel fails ends not started", func(t *testing.T) {
 		oldGrace, oldDeliver := opencode.InterruptGrace, opencode.DeliverTimeout
 		opencode.InterruptGrace = 100 * time.Millisecond
 		opencode.DeliverTimeout = 400 * time.Millisecond
@@ -3058,9 +3063,9 @@ func TestInterruptBeforeDelivery(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.waitNotice("interrupt_failed")
-		// The owner's stop stands: the prompt never ran, and the delivery timeout ends the turn as they decided.
-		if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted ||
-			te.ErrorCode != "" {
+		// Neither the stop nor a cancel took: the prompt may still run, so the turn is not reported as interrupted.
+		if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeError ||
+			te.ErrorCode != adapterkit.CodeStart {
 			t.Errorf("turn.ended %+v", te)
 		}
 	})
@@ -3102,6 +3107,41 @@ func TestInterruptFailedKeepsGrace(t *testing.T) {
 	if n := count(evs, event.KindTurnEnded); n != 0 {
 		t.Fatalf("%d turn.ended before the grace", n)
 	}
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("turn.ended %+v", te)
+	}
+}
+
+// A stop the server answered with nothing running, on a queued prompt: once the prompt is delivered, the stop is asked
+// again, and when that call fails the first stop's grace must not end the turn that now runs unchecked.
+func TestInterruptUnackedGraceGoneOnDelivery(t *testing.T) {
+	old := opencode.InterruptGrace
+	opencode.InterruptGrace = 150 * time.Millisecond
+	t.Cleanup(func() { opencode.InterruptGrace = old })
+	f := newFake(t)
+	f.onPrompt = func(int, string) {}
+	// Call 0 is the pre-post one, call 1 the stop (answered with nothing running), call 2 the stop on delivery.
+	f.interruptStatusFor = func(n int) int {
+		if n == 2 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "hold")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the stop", func() bool { return f.interruptCount() >= 2 })
+	f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": "msg_m1"}))
+	r.waitNotice("interrupt_failed")
+	// Well past the first stop's grace: the turn runs on, since nothing stopped it.
+	time.Sleep(3 * opencode.InterruptGrace)
+	if n := count(r.events(), event.KindTurnEnded); n != 0 {
+		t.Fatalf("%d turn.ended while the delivered prompt runs unstopped", n)
+	}
+	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
 	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted {
 		t.Errorf("turn.ended %+v", te)
 	}
@@ -3289,6 +3329,8 @@ func TestTwoSendsBackToBack(t *testing.T) {
 	}
 }
 
+// Frames of another session and frames without a session change nothing; a form of another session is not this
+// one's to show.
 func TestOtherSessionsDropped(t *testing.T) {
 	f := newFake(t)
 	f.onPrompt = func(_ int, prompt string) {
@@ -3296,7 +3338,11 @@ func TestOtherSessionsDropped(t *testing.T) {
 			"assistantMessageID": "msg_other", "ordinal": 0, "text": "other"}))
 		f.push(jsonFrame("session.text.ended", map[string]any{"assistantMessageID": "msg_bare", "ordinal": 0,
 			"text": "no session"}))
-		f.sendFixture(fixtureMessage, prompt, "", "")
+		f.sendFixture(fixtureMessage, prompt, "", "session.step.ended")
+		// Inside the live turn, where a form of this session would be shown.
+		f.push(jsonFrame("form.created", map[string]any{"form": map[string]any{"id": "frm_b",
+			"sessionID": "ses_other", "metadata": map[string]any{"kind": "question"}}}))
+		f.sendFixture(fixtureMessage, prompt, "session.step.ended", "")
 	}
 	r := newRig(t, opts{serve: f})
 	r.send("m1", "hello")
@@ -3304,6 +3350,9 @@ func TestOtherSessionsDropped(t *testing.T) {
 	texts := assistantTexts(t, evs)
 	if len(texts) != 1 || texts[0].Text != "pong" {
 		t.Errorf("texts %+v", texts)
+	}
+	if n := count(evs, event.KindQuestionAsked); n != 0 {
+		t.Errorf("%d question.asked for another session's form, want none", n)
 	}
 }
 

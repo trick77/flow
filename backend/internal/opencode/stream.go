@@ -26,9 +26,7 @@ type Envelope struct {
 	ID        string
 	Created   int64
 	Type      string
-	Directory string
 	SessionID string
-	Seq       int64
 	Data      json.RawMessage
 	Raw       json.RawMessage
 }
@@ -143,14 +141,10 @@ func (s *Stream) frame() (Envelope, bool, error) {
 
 func (s *Stream) envelope(data []byte) (Envelope, bool, error) {
 	var wire struct {
-		ID       string          `json:"id"`
-		Created  int64           `json:"created"`
-		Type     string          `json:"type"`
-		Location *location       `json:"location"`
-		Data     json.RawMessage `json:"data"`
-		Durable  *struct {
-			Seq int64 `json:"seq"`
-		} `json:"durable"`
+		ID      string          `json:"id"`
+		Created int64           `json:"created"`
+		Type    string          `json:"type"`
+		Data    json.RawMessage `json:"data"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return Envelope{}, false, fmt.Errorf("%w: %d bytes", ErrBadFrame, len(data))
@@ -162,14 +156,8 @@ func (s *Stream) envelope(data []byte) (Envelope, bool, error) {
 		Data:    wire.Data,
 		Raw:     data,
 	}
-	if wire.Location != nil {
-		env.Directory = wire.Location.Directory
-	}
-	if wire.Durable != nil {
-		env.Seq = wire.Durable.Seq
-	}
-	// Many frames bind to no session (mcp.status.changed, provider.updated, ...) and some session ones carry no
-	// location; both stay empty here and the caller decides what to do with that.
+	// Many frames bind to no session (mcp.status.changed, provider.updated, ...): the id stays empty here and the
+	// caller decides what to do with that.
 	var d struct {
 		SessionID string `json:"sessionID"`
 	}

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // request is what one call sent, as the test server saw it.
@@ -62,14 +63,13 @@ func TestEnsureSession(t *testing.T) {
 			`"tokens":{"input":8849,"output":3,"reasoning":0,"cache":{"read":5120,"write":0}},`+
 			`"time":{"created":1795956228973},"title":"flow probe","location":{"directory":"/home/flow/work"}}}`)
 	})
-	s, err := c.EnsureSession(t.Context(), NewSession{
+	if err := c.EnsureSession(t.Context(), NewSession{
 		ID:        "ses_1",
 		Title:     "flow probe",
 		Agent:     "build",
 		Model:     &Model{ID: "deepseek-flash", ProviderID: "deepseek"},
 		Directory: "/home/flow/work",
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if got.Method != http.MethodPost || got.URI != "/api/session" {
@@ -80,16 +80,6 @@ func TestEnsureSession(t *testing.T) {
 	}
 	wantBody(t, got.Body, `{"id":"ses_1","title":"flow probe","agent":"build",`+
 		`"model":{"id":"deepseek-flash","providerID":"deepseek"},"location":{"directory":"/home/flow/work"}}`)
-	want := Session{
-		ID: "ses_1", Agent: "build", Title: "flow probe",
-		Model:     Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: "default"},
-		Directory: "/home/flow/work",
-	}
-	want.Tokens.Input, want.Tokens.Output = 8849, 3
-	want.Tokens.Cache.Read = 5120
-	if s != want {
-		t.Errorf("session = %+v, want %+v", s, want)
-	}
 }
 
 // A second create under the same id is how the session is found again: only the id may be in that body.
@@ -99,7 +89,7 @@ func TestEnsureSession_leavesEmptyFieldsOut(t *testing.T) {
 		got = record(t, r)
 		_, _ = io.WriteString(w, `{"data":{"id":"ses_1"}}`)
 	})
-	if _, err := c.EnsureSession(t.Context(), NewSession{ID: "ses_1"}); err != nil {
+	if err := c.EnsureSession(t.Context(), NewSession{ID: "ses_1"}); err != nil {
 		t.Fatal(err)
 	}
 	wantBody(t, got.Body, `{"id":"ses_1"}`)
@@ -123,7 +113,7 @@ func TestEnsureSession_permissions(t *testing.T) {
 				got = record(t, r)
 				_, _ = io.WriteString(w, `{"data":{"id":"ses_1"}}`)
 			})
-			if _, err := c.EnsureSession(t.Context(), NewSession{ID: "ses_1", Permissions: tc.rules}); err != nil {
+			if err := c.EnsureSession(t.Context(), NewSession{ID: "ses_1", Permissions: tc.rules}); err != nil {
 				t.Fatal(err)
 			}
 			wantBody(t, got.Body, tc.want)
@@ -568,8 +558,9 @@ func TestPendingForms(t *testing.T) {
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
-		_, _ = io.WriteString(w, `{"data":[{"id":"frm_1","sessionID":"ses_1","title":"Pick one",`+
-			`"fields":[{"key":"q0","type":"single","label":"Which?","options":[{"id":"a"},{"id":"b"}]}]}]}`)
+		_, _ = io.WriteString(w, `{"data":[{"id":"frm_1","sessionID":"ses_1","title":"Questions",`+
+			`"metadata":{"kind":"question"},"fields":[{"key":"q0","type":"string","title":"Which?",`+
+			`"options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}]}`)
 	})
 	pending, err := c.PendingForms(t.Context(), "ses_1")
 	if err != nil {
@@ -582,8 +573,8 @@ func TestPendingForms(t *testing.T) {
 		t.Errorf("auth %q/%q", got.User, got.Password)
 	}
 	if len(pending) != 1 || !sameJSON(t, pending[0], []byte(`{"id":"frm_1","sessionID":"ses_1",`+
-		`"title":"Pick one","fields":[{"key":"q0","type":"single","label":"Which?",`+
-		`"options":[{"id":"a"},{"id":"b"}]}]}`)) {
+		`"title":"Questions","metadata":{"kind":"question"},"fields":[{"key":"q0","type":"string","title":"Which?",`+
+		`"options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}`)) {
 		t.Errorf("pending %v", pending)
 	}
 	c = testClient(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -670,10 +661,28 @@ func TestAPIError(t *testing.T) {
 	if _, err := c.Interrupt(ctx, "ses_2"); err == nil || IsNotFound(err) {
 		t.Errorf("409: %v", err)
 	}
-	_, err = c.EnsureSession(ctx, NewSession{ID: "ses_3"})
+	err = c.EnsureSession(ctx, NewSession{ID: "ses_3"})
 	if !errors.As(err, &e) || e.Status != http.StatusInternalServerError || e.Tag != "" ||
 		e.Message != http.StatusText(http.StatusInternalServerError) {
 		t.Fatalf("a body that is not the error JSON: %v", err)
+	}
+}
+
+// An error message stays valid UTF-8 and within its bound, whatever bytes the server sent: a 0xff byte included, and
+// a cut that would land inside a rune.
+func TestAPIError_messageValidUTF8(t *testing.T) {
+	msg := "\xff" + strings.Repeat("é", maxMessage)
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"_tag":"BrokenError","message":"`+msg+`"}`)
+	})
+	err := c.EnsureSession(t.Context(), NewSession{ID: "ses_1"})
+	var e *APIError
+	if !errors.As(err, &e) || e.Tag != "BrokenError" {
+		t.Fatalf("err %v", err)
+	}
+	if !utf8.ValidString(e.Message) || len(e.Message) > maxMessage || e.Message == "" {
+		t.Errorf("message %q (%d bytes), want valid UTF-8 within %d bytes", e.Message, len(e.Message), maxMessage)
 	}
 }
 
@@ -682,7 +691,7 @@ func TestPasswordNeverInAnError(t *testing.T) {
 	ctx := t.Context()
 	dead := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	dead.Close()
-	if _, err := NewClient(dead.URL, "s3cret").EnsureSession(ctx, NewSession{ID: "ses_1"}); err == nil {
+	if err := NewClient(dead.URL, "s3cret").EnsureSession(ctx, NewSession{ID: "ses_1"}); err == nil {
 		t.Fatal("a call to a closed server succeeded")
 	} else if strings.Contains(err.Error(), "s3cret") {
 		t.Errorf("error carries the password: %v", err)
@@ -691,7 +700,7 @@ func TestPasswordNeverInAnError(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = io.WriteString(w, `{"_tag":"UnauthorizedError","message":"poor password"}`)
 	})
-	_, err := c.EnsureSession(ctx, NewSession{ID: "ses_1"})
+	err := c.EnsureSession(ctx, NewSession{ID: "ses_1"})
 	var e *APIError
 	if !errors.As(err, &e) || e.Status != http.StatusUnauthorized {
 		t.Fatalf("401: %v", err)
@@ -715,7 +724,7 @@ func TestCallTimeout(t *testing.T) {
 	}))
 	t.Cleanup(func() { close(release); srv.Close() })
 	start := time.Now()
-	_, err := NewClient(srv.URL, "s3cret").EnsureSession(t.Context(), NewSession{ID: "ses_1"})
+	err := NewClient(srv.URL, "s3cret").EnsureSession(t.Context(), NewSession{ID: "ses_1"})
 	if err == nil {
 		t.Fatal("a server that never answers ended a call")
 	}

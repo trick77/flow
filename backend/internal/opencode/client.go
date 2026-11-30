@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/trick77/flow/internal/adapterkit"
 )
 
 // CallTimeout bounds every call but the event stream, which lives until its context ends. A var for tests.
@@ -56,7 +58,6 @@ type Tokens struct {
 type Message struct {
 	ID     string   `json:"id"`
 	Type   string   `json:"type"`
-	Text   string   `json:"text"`
 	Model  Model    `json:"model"`
 	Parts  []Part   `json:"content"`
 	Cost   *float64 `json:"cost"`
@@ -73,7 +74,6 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 	var v struct {
 		ID      string   `json:"id"`
 		Type    string   `json:"type"`
-		Text    string   `json:"text"`
 		Model   Model    `json:"model"`
 		Parts   []Part   `json:"content"`
 		Cost    *float64 `json:"cost"`
@@ -86,7 +86,7 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &v); err != nil {
 		return err
 	}
-	*m = Message{ID: v.ID, Type: v.Type, Text: v.Text, Model: v.Model, Parts: v.Parts, Cost: v.Cost,
+	*m = Message{ID: v.ID, Type: v.Type, Model: v.Model, Parts: v.Parts, Cost: v.Cost,
 		Tokens: v.Tokens, Outcome: v.Outcome, Done: v.Time.Completed != 0}
 	return nil
 }
@@ -169,17 +169,6 @@ func (s *ToolState) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// Session is a session as opencode serve holds it. Directory is its workdir (location.directory).
-type Session struct {
-	ID        string
-	Agent     string
-	Title     string
-	Model     Model
-	Cost      float64
-	Tokens    Tokens
-	Directory string
-}
-
 // NewSession asks for a session under the caller's own id: opencode serve answers a second create with the same id
 // with the session it already has, which is how a restarted flowd finds its session again.
 type NewSession struct {
@@ -195,17 +184,6 @@ type NewSession struct {
 // location is where opencode serve runs things; only the workdir is of use here.
 type location struct {
 	Directory string `json:"directory"`
-}
-
-// sessionJSON is opencode serve's session shape, shared with the event stream's frame envelope.
-type sessionJSON struct {
-	ID       string   `json:"id"`
-	Title    string   `json:"title"`
-	Agent    string   `json:"agent"`
-	Model    Model    `json:"model"`
-	Cost     float64  `json:"cost"`
-	Tokens   Tokens   `json:"tokens"`
-	Location location `json:"location"`
 }
 
 // Client is the sandbox's one opencode serve (V2 API under /api). It holds the password instead of putting it in
@@ -248,9 +226,7 @@ func decodeError(resp *http.Response) error {
 	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body) == nil && body.Tag != "" {
 		e.Tag, e.Message = body.Tag, body.Message
 	}
-	if len(e.Message) > maxMessage {
-		e.Message = strings.ToValidUTF8(e.Message[:maxMessage], "")
-	}
+	e.Message = strings.ToValidUTF8(adapterkit.HeadBytes(e.Message, maxMessage), "")
 	return e
 }
 
@@ -295,8 +271,8 @@ func (c *Client) call(ctx context.Context, method, path string, body, out any) e
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
-// EnsureSession creates the session, or returns the one already under that id.
-func (c *Client) EnsureSession(ctx context.Context, s NewSession) (Session, error) {
+// EnsureSession creates the session, or finds the one already under that id.
+func (c *Client) EnsureSession(ctx context.Context, s NewSession) error {
 	body := struct {
 		ID          string    `json:"id"`
 		Title       string    `json:"title,omitempty"`
@@ -312,22 +288,8 @@ func (c *Client) EnsureSession(ctx context.Context, s NewSession) (Session, erro
 	if s.Directory != "" {
 		body.Location = &location{Directory: s.Directory}
 	}
-	var out struct {
-		Data sessionJSON `json:"data"`
-	}
-	if err := c.call(ctx, http.MethodPost, "/api/session", body, &out); err != nil {
-		return Session{}, err
-	}
-	d := out.Data
-	return Session{
-		ID:        d.ID,
-		Agent:     d.Agent,
-		Title:     d.Title,
-		Model:     d.Model,
-		Cost:      d.Cost,
-		Tokens:    d.Tokens,
-		Directory: d.Location.Directory,
-	}, nil
+	// The answer is the session, none of which is read; it still has to be the JSON object a create answers with.
+	return c.call(ctx, http.MethodPost, "/api/session", body, &struct{}{})
 }
 
 // SetPermissions replaces the session's rules. OpenCode has no separate update call for them: the session PATCH

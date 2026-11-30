@@ -65,7 +65,6 @@ func TestStream_recordedTextTurn(t *testing.T) {
 		t.Errorf("first frame = %+v", frames[0])
 	}
 	var types []string
-	seq := map[string]int64{}
 	var session []Envelope
 	for _, f := range frames {
 		if f.SessionID != fixtureSession {
@@ -73,7 +72,6 @@ func TestStream_recordedTextTurn(t *testing.T) {
 		}
 		session = append(session, f)
 		types = append(types, f.Type)
-		seq[f.Type] = f.Seq
 	}
 	want := []string{
 		"session.created", "session.inbox.enqueued", "session.execution.started", "session.instructions.updated",
@@ -83,22 +81,6 @@ func TestStream_recordedTextTurn(t *testing.T) {
 	}
 	if fmt.Sprint(types) != fmt.Sprint(want) {
 		t.Errorf("session frames = %v, want %v", types, want)
-	}
-	for _, f := range session {
-		// The session's workdir rides on the frame's location, except where opencode serve sends none.
-		if f.Type == "session.execution.started" || f.Type == "session.usage.updated" ||
-			f.Type == "session.execution.succeeded" {
-			if f.Directory != "" {
-				t.Errorf("%s: directory %q, want none", f.Type, f.Directory)
-			}
-			continue
-		}
-		if f.Directory != "/home/flow/work/.sessions/wal" {
-			t.Errorf("%s: directory %q", f.Type, f.Directory)
-		}
-	}
-	if seq["session.text.delta"] != 0 || seq["session.text.ended"] != 8 {
-		t.Errorf("seq: delta %d, ended %d", seq["session.text.delta"], seq["session.text.ended"])
 	}
 	var delta struct {
 		Delta string `json:"delta"`

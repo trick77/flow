@@ -1061,10 +1061,11 @@ func TestTurn_unknownFramePassesThrough(t *testing.T) {
 	}
 }
 
-// A frame whose data does not decode is skipped, not turned into an empty draft.
+// A frame whose data does not decode is skipped, not turned into an empty draft. An execution's end is not among them:
+// its data names the session, so one that does not decode never reaches the turn.
 func TestTurn_brokenDataSkipped(t *testing.T) {
 	for _, typ := range []string{"session.text.delta", "session.text.ended", "session.step.started",
-		"session.step.ended", "session.execution.succeeded", "session.reasoning.ended",
+		"session.step.ended", "session.reasoning.ended",
 		"session.tool.called", "session.tool.success", "session.tool.failed"} {
 		drafts, ended := through(t, &turn{}, Envelope{Type: typ, Data: json.RawMessage(`{`)})
 		if len(drafts) != 0 || ended {
