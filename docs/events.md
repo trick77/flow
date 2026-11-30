@@ -185,7 +185,9 @@ tree while it is on disk.
 A `tool.started` of kind `subagent` carries the type the call asked for (`agentType`: general-purpose, Explore, cut to
 100 bytes; the adapter reads it from the uncut `input`) and, where the provider reports one, `background` for a call
 that returns at once and whose task runs on: that call's `tool.finished` then says the launch worked, not how the task
-ended.
+ended. No adapter sets `background` today: the Claude sidecar sets every subagent call's input to the foreground
+("Subagents in the foreground" below) and does not report the exception named there, and OpenCode's subagent tool is
+denied ("Subagents" below).
 
 Both adapters set `tool.finished.result.pullRequest` (`repo` "owner/name", `number`) when a shell tool ran
 `gh pr create` successfully and its output names the pull request: the last pull request URL that stands alone on its
@@ -233,6 +235,7 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 | `canUseTool(toolName, input, {toolUseID, requestId, suggestions})` | `permission.requested` (`canAlwaysAllow` = suggestions present) |
 | `canUseTool("AskUserQuestion", {questions})` | `question.asked`; reply = allow with `updatedInput.answers` keyed by question text |
 | `canUseTool("ExitPlanMode", {plan?})` | `plan.proposed` (**provisional**: approval path not documented; allow = approve, deny + message = keep planning) |
+| hook `PreToolUse`, matcher `Agent\|Task`, `onFailure: "block"` | no event: the sidecar returns `updatedInput` = the call's input plus `run_in_background: false`, and no permission decision (below, "Subagents in the foreground") |
 | `permission.reply` allow_once / allow_always / deny | `{behavior:"allow"}` / allow + `updatedPermissions` = suggestions with `destination: "session"` (the UI's "Allow for this session"; the SDK's own destination, often `localSettings`, would write a settings file into the worktree) / `{behavior:"deny", message}`. For a request without suggestions (`canAlwaysAllow` false) the host remembers the exact request itself and passes allow_once on (docs/architecture.md, "Session allow list"); a later identical request is answered by the host, `permission.resolved {allow_always, remembered: true}` |
 | `result` `success` | `turn.ended {completed}` with `usage`, `duration_ms`, `costUsd` = this turn's share of the cumulative `total_cost_usd`; `model` from `modelUsage` (largest `costUSD` growth), `models` from each entry's growth, `provider` claude |
 | `assistant` content `tool_use` of a tool not in the list above | `tool.started` kind `other`, `name` and `input` as given |
@@ -244,6 +247,23 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 | `system`/`status` with `compact_result: failed` | `notice {context_compaction_failed}` |
 | `rate_limit_event` rejected / allowed_warning, `system`/`api_retry`, `auth_status` errors | `notice` (`rate_limited`, `rate_limit_warning`, `api_retry`, `auth_required`) |
 | `assistant` message `error` | `notice` (`rate_limited`, `auth_required`, else `provider_error`) |
+
+Subagents in the foreground: in Claude Code 2.1.332 (SDK 0.3.332) a subagent call that does not set
+`run_in_background` runs in the background, and models leave the field out about every other time. A background
+subagent ends the turn at once: the `result` arrives before the subagent is done; its steps, its report and the final
+answer then arrive in a turn Claude Code starts on its own (`task_notification`, a second `result`). Flow's turn model
+has no turn the provider starts, so the turn would read done while work runs, the subagent's spend and the files it
+changed would be in no turn, and a stop would have nothing to stop. So the sidecar registers a `PreToolUse` hook for
+every Claude session; for a call whose tool is of kind subagent (`Agent`, `Task`) it returns the input rewritten to
+`run_in_background: false` and no permission decision of its own, so the mode's checks stay as they are;
+`onFailure: "block"` makes a hook that fails block the call, where the default would let it go ahead in the
+background. Several calls in one message still run side by side, in the foreground. A hook, because `canUseTool` is
+not asked for the Agent tool, and `background: false` on an agent definition has no effect. Not covered, and reported
+as before (pass-through, the task rows described under the pass-through exceptions): a subagent whose definition says
+`background: true` (a file under `.claude/agents` of the user or the repository), which runs in the background
+whatever the call says: `task_started` reports it (`is_backgrounded: true`), `tool.started` carries no `background`,
+and its turn ends early as described above; a shell command in the background; other background tasks (a monitor, a
+scheduled wake-up); and a `SendMessage` that continues a subagent, which runs in the background by default.
 
 ## Notice codes
 

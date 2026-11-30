@@ -205,7 +205,8 @@ sandbox (Incus system container, one per project)
   object unless the session keeps the attribution (`claude.SettingsLayer`). The path is passed only by a start line without `settings`;
   the sidecar refuses a `settings` layer without `sandbox.enabled: false`, so no start loses the base key.
   `env` replaces the CLI's environment instead of adding to it, so the sidecar passes its own environment plus
-  Flow's variables. Never `--bare`.
+  Flow's variables. `hooks.PreToolUse` with matcher `Agent|Task` makes every subagent call a foreground one
+  (`docs/events.md`, "Subagents in the foreground"). Never `--bare`.
 - **SDK reporting.** `result.total_cost_usd` and `modelUsage` are cumulative over the SDK process; the sidecar
   emits per-turn differences (after a resume from the session's earlier cost, which the host passes as
   `priorCostUsd`), so `turn.ended.costUsd` is one turn's (`docs/events.md`, "Model per turn"). Bash tool results carry no exit code.
