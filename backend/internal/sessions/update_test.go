@@ -344,12 +344,12 @@ func TestUpdate_orchestratorKeepsItsModel(t *testing.T) {
 		t.Errorf("session.settings %+v, want none for a refused change", got)
 	}
 	for _, body := range []string{`{"model":"claude-fable-5-2"}`, `{"model":"orchestrated"}`, `{"effort":"medium"}`,
-		`{"title":"Renamed"}`, `{"mode":"plan"}`} {
+		`{"title":"Renamed"}`, `{"mode":"ask"}`} {
 		if w := patch(t, r, id, body); w.Code != http.StatusOK {
 			t.Errorf("%s: %d %s", body, w.Code, w.Body)
 		}
 	}
-	if got := settingsOf(t, r, id); len(got) != 1 || got[0].Mode != "plan" || got[0].Model != "" || got[0].Effort != "" {
+	if got := settingsOf(t, r, id); len(got) != 1 || got[0].Mode != "ask" || got[0].Model != "" || got[0].Effort != "" {
 		t.Errorf("session.settings %+v, want the mode change only", got)
 	}
 }

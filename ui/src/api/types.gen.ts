@@ -447,6 +447,7 @@ export interface SessionCreate {
   model: string;
   /** Absent: default. */
   effort?: Effort;
+  /** Validated as given; a composition's session (model orchestrated) starts in plan whatever mode says. */
   mode: PermissionMode;
   /** Else derived from the first message. */
   title?: string;

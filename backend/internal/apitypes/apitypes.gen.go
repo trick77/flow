@@ -612,8 +612,9 @@ type SessionCreate struct {
 	// is accepted and the session runs at the composition's effort, any other effort is invalid_request.
 	Model string `json:"model"`
 	// Absent: default.
-	Effort Effort         `json:"effort,omitempty"`
-	Mode   PermissionMode `json:"mode"`
+	Effort Effort `json:"effort,omitempty"`
+	// Validated as given; a composition's session (model orchestrated) starts in plan whatever mode says.
+	Mode PermissionMode `json:"mode"`
 	// Else derived from the first message.
 	Title   string         `json:"title,omitempty"`
 	Message *MessageCreate `json:"message,omitempty"`

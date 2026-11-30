@@ -458,9 +458,23 @@ func (a *API) ReplyPlan(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apitypes.Invalid("mode"))
 		return
 	}
-	if mode != "" && se.ModeCap != "" && sessions.ModeRank(mode) > sessions.ModeRank(event.PermissionMode(se.ModeCap)) {
+	rank := sessions.ModeRank
+	if mode != "" && se.ModeCap != "" && rank(mode) > rank(event.PermissionMode(se.ModeCap)) {
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeModeAboveCap, ""))
 		return
+	}
+	// Without a mode nothing says what the session continues in. For an orchestrator still in plan mode that is auto,
+	// the owner's decision, held to the session's cap. An owner who set another mode keeps it, as in a standard
+	// session, and a cap of plan leaves nothing above plan to continue in: no mode then either, never plan itself.
+	if mode == "" && in.Decision == apitypes.PlanReplyDecisionApproved &&
+		se.Role == string(apitypes.SessionRoleOrchestrator) && se.Mode == string(event.PermissionModePlan) {
+		next := event.PermissionModeAuto
+		if capped := event.PermissionMode(se.ModeCap); capped != "" && rank(capped) >= 0 && rank(capped) < rank(next) {
+			next = capped
+		}
+		if rank(next) > rank(event.PermissionModePlan) {
+			mode = next
+		}
 	}
 	if len(in.Feedback) > maxReplyText {
 		httpapi.WriteError(w, apitypes.Invalid("feedback"))
