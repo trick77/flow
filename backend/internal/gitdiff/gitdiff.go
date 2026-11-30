@@ -6,6 +6,9 @@ package gitdiff
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
+	"iter"
 	"regexp"
 	"strconv"
 	"strings"
@@ -57,19 +60,18 @@ func SplitDiff(b []byte) (names, counts, patch []byte, cut bool) {
 		n++
 	}
 	start := i
-	for range n {
-		f, next, ok := field(i)
-		if !ok {
-			return names, b[start:i], nil, true
-		}
-		i = next
-		if strings.HasSuffix(f, "\t") { // a rename: old and new path follow
-			for range 2 {
-				if _, next, ok = field(i); !ok {
-					return names, b[start:i], nil, true
-				}
-				i = next
+	if n > 0 {
+		for e := range Numstat(b[start:]) {
+			i = start + e.End
+			if e.Partial {
+				break
 			}
+			if n--; n == 0 {
+				break
+			}
+		}
+		if n > 0 {
+			return names, b[start:i], nil, true
 		}
 	}
 	counts = b[start:i]
@@ -124,27 +126,88 @@ func ParseNameStatus(b []byte) ([]apitypes.DiffFile, []int, bool) {
 	return out, sections, cut
 }
 
-// ApplyNumstat sets added/removed and binary from `git diff --numstat -z`, in the same order as the name list:
-// "added\tremoved\tpath\0", or "added\tremoved\t\0old\0new\0" for a rename; "-" counts are a binary file.
+// NumstatEntry is one entry of `git diff --numstat -z`.
+type NumstatEntry struct {
+	Added, Removed int
+	// Binary: git counted no lines ("-" for both).
+	Binary bool
+	// Path is the file, the new path of a rename; OldPath is set for a rename only.
+	Path, OldPath string
+	// End is the offset in the listing just past the last NUL-terminated field of the entry.
+	End int
+	// Partial: the listing ends inside the entry (a field without its NUL, or a rename's paths missing). It is the
+	// last entry yielded.
+	Partial bool
+}
+
+// Numstat walks `git diff --numstat -z`: "added\tremoved\tpath\0", or "added\tremoved\t\0old\0new\0" for a rename;
+// "-" counts are a binary file. A field that is no count line is skipped. The walk reads only as far as it is
+// iterated, so a listing followed by a patch costs nothing past the entries taken.
+func Numstat(b []byte) iter.Seq[NumstatEntry] {
+	return func(yield func(NumstatEntry) bool) {
+		// field is the field at i, where the next one starts, and whether a NUL ended it (else it runs to the end).
+		field := func(i int) (string, int, bool) {
+			if j := bytes.IndexByte(b[i:], 0); j >= 0 {
+				return string(b[i : i+j]), i + j + 1, true
+			}
+			return string(b[i:]), len(b), false
+		}
+		for i := 0; ; {
+			f, next, ok := field(i)
+			parts := strings.SplitN(f, "\t", 3)
+			if len(parts) != 3 {
+				if !ok {
+					return
+				}
+				i = next
+				continue
+			}
+			e := NumstatEntry{Path: parts[2], End: i, Partial: !ok}
+			if ok {
+				e.End = next
+			}
+			if parts[0] == "-" && parts[1] == "-" {
+				e.Binary = true
+			} else {
+				e.Added, _ = strconv.Atoi(parts[0])
+				e.Removed, _ = strconv.Atoi(parts[1])
+			}
+			if parts[2] == "" && ok { // a rename: old and new path follow
+				var oldOK, newOK bool
+				if e.OldPath, next, oldOK = field(next); oldOK {
+					e.End = next
+					if e.Path, next, newOK = field(next); newOK {
+						e.End = next
+					}
+				}
+				e.Partial = !newOK
+			}
+			if !yield(e) || e.Partial {
+				return
+			}
+			i = next
+		}
+	}
+}
+
+// ApplyNumstat sets added/removed and binary from `git diff --numstat -z` (Numstat), in the same order as the name
+// list.
 func ApplyNumstat(files []apitypes.DiffFile, b []byte) {
-	f := bytes.Split(b[:min(len(b), MaxListBytes)], []byte{0})
 	n := 0
-	for i := 0; i < len(f) && n < len(files); i++ {
-		parts := strings.SplitN(string(f[i]), "\t", 3)
-		if len(parts) != 3 {
-			continue
+	for e := range Numstat(b[:min(len(b), MaxListBytes)]) {
+		if n >= len(files) {
+			return
 		}
-		if parts[0] == "-" && parts[1] == "-" {
-			files[n].Binary = true
-		} else {
-			files[n].Added, _ = strconv.Atoi(parts[0])
-			files[n].Removed, _ = strconv.Atoi(parts[1])
-		}
-		if parts[2] == "" {
-			i += 2 // a rename: old and new path follow
-		}
+		files[n].Added, files[n].Removed, files[n].Binary = e.Added, e.Removed, e.Binary
 		n++
 	}
+}
+
+// RandomHex is a short random name part for a temporary file.
+func RandomHex() string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 var hunkHeader = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)

@@ -191,16 +191,16 @@ func TestOpenCodeEnvPlan(t *testing.T) {
 	// write plans and applies, as the sync does, and reports whether the file changed.
 	write := func(s *Supervisor) bool {
 		t.Helper()
-		content, differs, err := s.openCodeEnvPlan(path)
+		plan, err := s.openCodeEnvPlan(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if differs {
-			if err := applyFile(path, content); err != nil {
+		if plan.differs {
+			if err := applyFile(path, plan.content); err != nil {
 				t.Fatal(err)
 			}
 		}
-		return differs
+		return plan.differs
 	}
 
 	if !write(s) {
@@ -271,8 +271,8 @@ func TestOpenCodeEnvPlan(t *testing.T) {
 	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, differs, err := s.openCodeEnvPlan(path); err == nil || differs {
-		t.Errorf("an unreadable opencode.env: differs %v, err %v", differs, err)
+	if plan, err := s.openCodeEnvPlan(path); err == nil || plan.differs {
+		t.Errorf("an unreadable opencode.env: differs %v, err %v", plan.differs, err)
 	}
 	if fi, err := os.Stat(path); err != nil || !fi.IsDir() {
 		t.Errorf("the directory was replaced: %v", err)
@@ -513,22 +513,18 @@ func waitOpenCodeStarts(t *testing.T, units *procUnits, n int) {
 	}
 }
 
-// The worker's wait doubles from the base up to the cap while a sync keeps failing, and returns to the base after a
-// clean one.
+// The worker's wait doubles from the base up to the cap while a sync keeps failing.
 func TestNextRetry(t *testing.T) {
 	const base, max = 2 * time.Second, time.Minute
 	var got []time.Duration
 	for wait := time.Duration(0); len(got) < 7; {
-		wait = nextRetry(wait, base, max, false)
+		wait = nextRetry(wait, base, max)
 		got = append(got, wait)
 	}
 	want := []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 32 * time.Second,
 		time.Minute, time.Minute}
 	if !slices.Equal(got, want) {
 		t.Errorf("waits %v, want %v", got, want)
-	}
-	if wait := nextRetry(time.Minute, base, max, true); wait != base {
-		t.Errorf("after a clean sync: %v, want %v", wait, base)
 	}
 }
 
@@ -1051,6 +1047,41 @@ func TestEnsureSessionSandboxStart(t *testing.T) {
 		!slices.Contains(props, "EnvironmentFile="+envPath) {
 		t.Errorf("host start %v, props %v", started, props)
 	}
+}
+
+// A sync holds ocMu for as long as systemctl and the hosts' hellos take: a host start that reads the password the
+// file already holds, and a push that kicks the worker, do not wait for it.
+func TestOpenCodeNoWaitBehindSync(t *testing.T) {
+	root, err := os.MkdirTemp("", "oc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	units := newUnits()
+	t.Cleanup(units.stopAll)
+	s := newOCSupervisor(t, root, units, slog.New(slog.DiscardHandler))
+	pw, err := s.openCodePassword()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ocNoWorker = false
+
+	s.ocMu.Lock() // a sync that runs
+	done := make(chan string, 1)
+	go func() {
+		got, _ := s.openCodePassword()
+		s.kickOpenCode()
+		done <- got
+	}()
+	select {
+	case got := <-done:
+		if got != pw {
+			t.Errorf("password %q, want %q", got, pw)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("the password read or the kick waited for the sync")
+	}
+	s.ocMu.Unlock()
 }
 
 // The password is flowd's own and needs no provider key: on a root where no sync wrote opencode.env yet, asking for it

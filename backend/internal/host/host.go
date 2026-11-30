@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -787,16 +788,14 @@ func rememberKey(r *event.PermissionRequested) (string, bool) {
 	return string(k), err == nil
 }
 
-// cutMark is what the sidecar puts between head and tail of a string it shortened to fit a draft into a log line
-// (sidecar/src/limits.ts, cutHeadTail); a request it shortened carries no other mark.
-const cutMark = "\n…\n"
-
 // cut says whether a string in v may have been shortened: two different requests would then read the same, so such
-// a request is never remembered or matched (a string that only looks cut is merely asked again).
+// a request is never remembered or matched (a string that only looks cut is merely asked again). The mark is the one
+// the sidecar puts between head and tail of a string it shortened to fit a draft into a log line (sidecar/src/limits.ts,
+// cutHeadTail); a request it shortened carries no other mark.
 func cut(v any) bool {
 	switch v := v.(type) {
 	case string:
-		return strings.Contains(v, cutMark)
+		return strings.Contains(v, adapterkit.CutMark)
 	case []any:
 		return slices.ContainsFunc(v, cut)
 	case map[string]any:

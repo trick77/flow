@@ -234,9 +234,6 @@ func (r *Replay) stream(ctx context.Context, d event.EventDraft, emit func(event
 	return true
 }
 
-// draft is adapterkit.Draft under the name the host's tests build their drafts with.
-var draft = adapterkit.Draft
-
 // suffixIDs appends -<turn> to the ids a turn's events share (toolId, requestId, blockId), so turns never reuse one.
 func suffixIDs(data json.RawMessage, turn string) json.RawMessage {
 	var m map[string]any

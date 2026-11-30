@@ -12,8 +12,6 @@ package turnfacts
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -126,7 +124,7 @@ func takeFrom(ctx context.Context, dir string, st store, start Snapshot) (Snapsh
 	if err != nil {
 		return Snapshot{}, err
 	}
-	tmp := filepath.Join(st.dir, "index-"+randomHex())
+	tmp := filepath.Join(st.dir, "index-"+gitdiff.RandomHex())
 	defer func() { _ = os.Remove(tmp); _ = os.Remove(tmp + ".lock") }()
 	env := append(append(make([]string, 0, len(st.env)+1), st.env...), "GIT_INDEX_FILE="+tmp)
 	// A copy of the real index keeps its stat cache: only the files the turn touched are hashed again. Without one,
@@ -531,50 +529,19 @@ func numstatFor(ctx context.Context, dir string, env []string, from, to string, 
 	if err != nil {
 		return err
 	}
-	counts := numstatCounts(raw)
+	// By path, not by position: the order of a listing over several pathspecs is git's, not the pathspecs'.
+	counts := make(map[string]gitdiff.NumstatEntry)
+	for e := range gitdiff.Numstat(raw) {
+		if e.Path != "" { // a rename whose new path the listing ends before names no file
+			counts[e.Path] = e
+		}
+	}
 	for i, f := range files {
 		if c, ok := counts[f.Path]; ok {
-			files[i].Added, files[i].Removed, files[i].Binary = c.added, c.removed, c.binary
+			files[i].Added, files[i].Removed, files[i].Binary = c.Added, c.Removed, c.Binary
 		}
 	}
 	return nil
-}
-
-// numstatCount is one file's line counts from a numstat listing.
-type numstatCount struct {
-	added, removed int
-	binary         bool
-}
-
-// numstatCounts reads `git diff --numstat -z` into the counts per path: "added\tremoved\tpath", or for a rename
-// "added\tremoved\t" and the old and new path after it. By path, not by position: the order of a listing over several
-// pathspecs is git's, not the pathspecs'.
-func numstatCounts(b []byte) map[string]numstatCount {
-	out := make(map[string]numstatCount)
-	f := bytes.Split(b, []byte{0})
-	for i := 0; i < len(f); i++ {
-		parts := strings.SplitN(string(f[i]), "\t", 3)
-		if len(parts) != 3 {
-			continue
-		}
-		var c numstatCount
-		if parts[0] == "-" && parts[1] == "-" {
-			c.binary = true
-		} else {
-			c.added, _ = strconv.Atoi(parts[0])
-			c.removed, _ = strconv.Atoi(parts[1])
-		}
-		p := parts[2]
-		if p == "" { // a rename: old and new path follow
-			if i+2 >= len(f) {
-				break
-			}
-			p = string(f[i+2])
-			i += 2
-		}
-		out[p] = c
-	}
-	return out
 }
 
 // shortstat reads git's one-line summary of a comparison: the files, insertions and deletions over all of them. The
@@ -754,10 +721,4 @@ func (c *capped) Write(p []byte) (int, error) {
 		c.buf.Write(p[:min(len(p), room)])
 	}
 	return len(p), nil
-}
-
-func randomHex() string {
-	b := make([]byte, 6)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }

@@ -250,9 +250,11 @@ func TestFacts_twoWorktrees(t *testing.T) {
 	}
 }
 
-// The worktrees share the one deadline, not one position in it: the first may run into it and the later one still
-// gets its snapshot and its facts.
-func TestFacts_worktreesShareTheOneDeadline(t *testing.T) {
+// A worktree whose start snapshot ran into the deadline is off for the rest of the host's life: the next turn takes no
+// snapshot for it, so its message reaches the adapter without the wait, and another worktree keeps its facts. The
+// worktrees share the one deadline, not one position in it: the first may run into it and the later one still gets
+// its snapshot and its facts with a live context.
+func TestFacts_deadlineSwitchesTheRepoOff(t *testing.T) {
 	old := factsTimeout
 	factsTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { factsTimeout = old })
@@ -273,38 +275,6 @@ func TestFacts_worktreesShareTheOneDeadline(t *testing.T) {
 			return nil, nil, err
 		}
 		return &event.FilesChanged{Repo: repo}, &event.CommitsAdded{Repo: repo, Count: 1}, nil
-	})
-	f := newFake()
-	r := startFacts(t, specTwoWorktrees(), f, ff)
-	_, _ = r.h.Command(send(t, "m1", "go"))
-	if c := <-f.got; c.Kind != event.CmdMessageSend {
-		t.Fatalf("adapter got %s", c.Kind)
-	}
-	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
-	evs := r.waitKind(event.KindTurnEnded, 1)
-	gapless(t, evs)
-	want := []string{"files.changed=b/two", "commits.added=b/two"}
-	if got := repoOfNames(t, evs); !slices.Equal(got, want) {
-		t.Fatalf("events %v, want %v", got, want)
-	}
-	if _, asked := ff.calls(); !slices.Equal(asked, []string{"b/two"}) {
-		t.Errorf("Facts ran on %v", asked)
-	}
-}
-
-// A worktree whose start snapshot ran into the deadline is off for the rest of the host's life: the next turn takes no
-// snapshot for it, so its message reaches the adapter without the wait, and another worktree keeps its facts.
-func TestFacts_deadlineSwitchesTheRepoOff(t *testing.T) {
-	old := factsTimeout
-	factsTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { factsTimeout = old })
-	ff := newFakeFacts()
-	ff.setTakeHook(func(ctx context.Context, dir string) (turnfacts.Snapshot, error) {
-		if dir == "/w/one" {
-			<-ctx.Done()
-			return turnfacts.Snapshot{}, ctx.Err()
-		}
-		return turnfacts.Snapshot{Tree: "tree-" + dir}, nil
 	})
 	f := newFake()
 	r := startFacts(t, specTwoWorktrees(), f, ff)

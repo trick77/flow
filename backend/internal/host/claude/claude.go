@@ -18,13 +18,6 @@ import (
 	"github.com/trick77/flow/internal/event"
 )
 
-// Error codes of turns the adapter ends itself, aliased so callers and tests name them from this package.
-const (
-	CodeExited   = adapterkit.CodeExited
-	CodeStart    = adapterkit.CodeStart
-	NoticeNotRun = adapterkit.NoticeNotRun
-)
-
 // Stop bounds. The sidecar's immediate shutdown interrupts a running turn and waits up to its own grace
 // (sidecar/src/session.ts interruptGraceMs, 30 s) for the turn to end before it closes Claude Code, and its SIGTERM
 // handler awaits that same shutdown; so the host waits past that grace before SIGTERM, then KillWait before SIGKILL.
@@ -147,7 +140,7 @@ func (r *run) command(c event.Command) {
 			p, err := r.a.spawn()
 			if err != nil {
 				r.a.cfg.Log.Error("sidecar did not start", "err", err)
-				r.endTurn(event.TurnOutcomeError, CodeStart)
+				r.endTurn(event.TurnOutcomeError, adapterkit.CodeStart)
 				return
 			}
 			r.p = p
@@ -211,7 +204,7 @@ func (r *run) ended() {
 	var m event.MessageSend
 	_ = json.Unmarshal(r.sent.Data, &m)
 	r.forward(adapterkit.NotRun(m.MessageID))
-	r.endTurn(event.TurnOutcomeError, CodeExited)
+	r.endTurn(event.TurnOutcomeError, adapterkit.CodeExited)
 }
 
 // stop ends the sidecar with the host: a host.shutdown (now, unless the host already sent its own), stdin closed,
@@ -441,8 +434,7 @@ func (p *proc) refused(d event.EventDraft) event.EventDraft {
 	id := "refuse-" + req.RequestID
 	switch d.Kind {
 	case event.KindTurnEnded:
-		b, _ := json.Marshal(event.TurnEnded{Outcome: event.TurnOutcomeError, ErrorCode: CodeStart})
-		return event.EventDraft{Kind: event.KindTurnEnded, Data: b}
+		return adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart)
 	case event.KindPermissionRequested:
 		c, err = event.NewCommand(id, p.session, event.CmdPermissionReply,
 			event.PermissionReply{RequestID: req.RequestID, Decision: event.ReplyDecisionDeny, Message: why})

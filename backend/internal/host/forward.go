@@ -98,13 +98,10 @@ func (h *Host) flushForward() {
 func (h *Host) endForward() {
 	h.jobsCancel()
 	h.jobsMu.Lock()
-	if h.jobsClosed {
-		h.jobsMu.Unlock()
-		<-h.jobsDone
-		return
+	if !h.jobsClosed {
+		h.jobsClosed = true
+		close(h.jobsEnd)
 	}
-	h.jobsClosed = true
-	close(h.jobsEnd)
 	h.jobsMu.Unlock()
 	<-h.jobsDone
 }
