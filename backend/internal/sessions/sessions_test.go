@@ -632,6 +632,57 @@ func TestCreate_titleCutOnARune(t *testing.T) {
 	}
 }
 
+// The orchestrated composition in place of a model: the session runs on the orchestrator's model and effort under
+// the role orchestrator, and the host's spec carries the resolved model, never the composition's id. A plain session
+// is standard; an effort with the composition, or the composition on OpenCode, is refused.
+func TestCreate_orchestrated(t *testing.T) {
+	r := newRig(t)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"ask","title":"o"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	if s.Summary.Model != "claude-fable-5-2" || s.Summary.Effort != apitypes.EffortMedium ||
+		s.Summary.Role != apitypes.SessionRoleOrchestrator {
+		t.Errorf("summary %+v", s.Summary)
+	}
+	if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Model != "claude-fable-5-2" || se.Effort != "medium" ||
+		se.Role != "orchestrator" {
+		t.Errorf("row %+v", se)
+	}
+	spec, ok := r.sb.api.Spec(s.Summary.ID)
+	if !ok || spec.Model != "claude-fable-5-2" || spec.Effort != event.EffortMedium {
+		t.Errorf("spec %+v (found %v)", spec, ok)
+	}
+
+	w = create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"plain"}`)
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	if w.Code != http.StatusCreated || s.Summary.Role != apitypes.SessionRoleStandard {
+		t.Errorf("plain session: %d %+v", w.Code, s.Summary)
+	}
+
+	// An effort that asks for no other one: default (a picker's "nothing chosen") or the composition's own.
+	for _, effort := range []string{"default", "medium"} {
+		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"ask",
+			"title":"o-`+effort+`","effort":"`+effort+`"}`)
+		_ = json.Unmarshal(w.Body.Bytes(), &s)
+		if w.Code != http.StatusCreated || s.Summary.Effort != apitypes.EffortMedium ||
+			s.Summary.Role != apitypes.SessionRoleOrchestrator {
+			t.Errorf("effort %s: %d %+v", effort, w.Code, s.Summary)
+		}
+	}
+
+	for body, field := range map[string]string{
+		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"ask","effort":"high"}`: "effort",
+		`{"projectId":"p1","repoIds":["r1"],"provider":"opencode","model":"orchestrated","mode":"ask"}`:               "model",
+	} {
+		if w := create(t, r, body); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"field":"`+field+`"`) {
+			t.Errorf("%s: %d %s", body, w.Code, w.Body)
+		}
+	}
+}
+
 func TestCommandAndHost(t *testing.T) {
 	r := newRig(t)
 	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)

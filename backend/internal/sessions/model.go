@@ -17,18 +17,21 @@ type Session struct {
 	ProviderSessionID string
 	Model             string
 	Effort            string
-	Mode              string
-	ModeCap           string
-	Branch            string
-	Status            string
-	StatusAt          time.Time
-	Unseen            bool
-	SeenSeq           int64
-	LastSeq           int64
-	TurnStartedAt     *time.Time
-	LastActivityAt    time.Time
-	ArchivedAt        *time.Time
-	CleanupPending    bool
+	// Role is standard or orchestrator (a session of the orchestrated composition), fixed at creation; "" reads as
+	// standard.
+	Role           string
+	Mode           string
+	ModeCap        string
+	Branch         string
+	Status         string
+	StatusAt       time.Time
+	Unseen         bool
+	SeenSeq        int64
+	LastSeq        int64
+	TurnStartedAt  *time.Time
+	LastActivityAt time.Time
+	ArchivedAt     *time.Time
+	CleanupPending bool
 	// ClientID is the clientId of the message the session was created with ("" without one): a repeated create with
 	// it answers this session.
 	ClientID  string

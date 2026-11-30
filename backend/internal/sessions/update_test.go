@@ -322,6 +322,56 @@ func TestCreate_effort(t *testing.T) {
 	}
 }
 
+// An orchestrator session runs on its composition's model and effort: another model or effort is a conflict and
+// never reaches the agent; the same model is no change, and title and mode still change.
+func TestUpdate_orchestratorKeepsItsModel(t *testing.T) {
+	r := newRig(t)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"ask","title":"o"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	id := s.Summary.ID
+	for body, field := range map[string]string{`{"model":"claude-opus-5-5"}`: "model", `{"effort":"high"}`: "effort"} {
+		w := patch(t, r, id, body)
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"conflict"`) ||
+			!strings.Contains(w.Body.String(), `"field":"`+field+`"`) {
+			t.Errorf("%s: %d %s", body, w.Code, w.Body)
+		}
+	}
+	if got := settingsOf(t, r, id); len(got) != 0 {
+		t.Errorf("session.settings %+v, want none for a refused change", got)
+	}
+	for _, body := range []string{`{"model":"claude-fable-5-2"}`, `{"model":"orchestrated"}`, `{"effort":"medium"}`,
+		`{"title":"Renamed"}`, `{"mode":"plan"}`} {
+		if w := patch(t, r, id, body); w.Code != http.StatusOK {
+			t.Errorf("%s: %d %s", body, w.Code, w.Body)
+		}
+	}
+	if got := settingsOf(t, r, id); len(got) != 1 || got[0].Mode != "plan" || got[0].Model != "" || got[0].Effort != "" {
+		t.Errorf("session.settings %+v, want the mode change only", got)
+	}
+}
+
+// The composition's id is not a model: on a standard session it is a conflict (a running session keeps its role),
+// never a settings.set that would carry it to the agent and into the row.
+func TestUpdate_orchestratedOnAStandardSession(t *testing.T) {
+	r := newRig(t)
+	id := newSession(t, r)
+	w := patch(t, r, id, `{"model":"orchestrated"}`)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"conflict"`) ||
+		!strings.Contains(w.Body.String(), `"field":"model"`) {
+		t.Errorf("orchestrated on a standard session: %d %s", w.Code, w.Body)
+	}
+	if got := settingsOf(t, r, id); len(got) != 0 {
+		t.Errorf("session.settings %+v, want none", got)
+	}
+	if se, _ := r.svc.Store.Get(t.Context(), id); se.Model != "m" || se.Role != "standard" {
+		t.Errorf("row %+v", se)
+	}
+}
+
 // A provider whose catalog entry lists no efforts takes none: an effort sent at create is dropped and the session
 // keeps the default; an update of one on such a session is refused as invalid.
 func TestEffortOnlyForClaude(t *testing.T) {

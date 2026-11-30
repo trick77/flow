@@ -20,6 +20,18 @@ var claudeModels = []apitypes.ModelInfo{
 // claudeDefaultModel is the model a new Claude session gets unless the owner picks another.
 const claudeDefaultModel = "claude-opus-5-5"
 
+// orchestrated is the one composition: an orchestrator session that plans and reviews, a search subagent and an
+// implementation subagent. Fixed by decision, not configurable; read by session creation here and later by the
+// sidecar's agent definitions.
+var orchestrated = apitypes.Composition{
+	ID:           apitypes.Orchestrated,
+	Orchestrator: apitypes.CompositionRole{Name: "orchestrator", Model: "claude-fable-5-2", Effort: apitypes.EffortMedium},
+	Subagents: []apitypes.CompositionRole{
+		{Name: "Explore", Model: "claude-sonnet-5-5"},
+		{Name: "implementer", Model: "claude-opus-5-5", Effort: apitypes.EffortMedium},
+	},
+}
+
 // claudeEfforts are the efforts Claude Code takes (the SDK's EffortLevel), least to most, offered for every model:
 // the levels a model supports are only known from a running query (supportedModels), and Claude Code lowers a level
 // the model lacks by itself (max runs as high). A new session starts on Claude Code's own effort (default).
@@ -69,7 +81,8 @@ type Keys interface {
 }
 
 // Catalog is the agent catalog: Claude with the credential modes the stored keys allow, and subscription_login when
-// signedIn says the home volume holds a login (flowd's Hello; nil: not known); then OpenCode with its models always
+// signedIn says the home volume holds a login (flowd's Hello; nil: not known), and the orchestrated composition,
+// available as Claude is; then OpenCode with its models always
 // listed, available only when a stored provider key names one of their providers. The contract's available=false
 // means "no key", not "not built".
 func Catalog(ctx context.Context, keys Keys, signedIn func(context.Context) bool) (apitypes.AgentCatalog, error) {
@@ -100,6 +113,9 @@ func Catalog(ctx context.Context, keys Keys, signedIn func(context.Context) bool
 		claude.ClaudeAuths = append(claude.ClaudeAuths, apitypes.ClaudeAuthSubscriptionLogin)
 	}
 	claude.Available = len(claude.ClaudeAuths) > 0
+	comp := orchestrated
+	comp.Available = claude.Available
+	claude.Compositions = []apitypes.Composition{comp}
 	return apitypes.AgentCatalog{Providers: []apitypes.ProviderInfo{claude, opencodeInfo(keyed)}, Modes: catalogModes}, nil
 }
 

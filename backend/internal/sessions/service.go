@@ -194,12 +194,26 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 	if in.ClaudeAuth != "" && !slices.Contains(event.ClaudeAuthValues, event.ClaudeAuth(in.ClaudeAuth)) {
 		return apitypes.Session{}, invalid("claudeAuth")
 	}
-	if !apitypes.ValidModel(in.Model) {
+	// The orchestrated composition in place of a model: the session runs on its orchestrator's model and effort, under
+	// the role orchestrator. Nothing past this point sees the composition's id, only the model it resolves to.
+	model, effort, role := in.Model, string(in.Effort), string(apitypes.SessionRoleStandard)
+	if model == apitypes.Orchestrated {
+		if in.Provider != apitypes.ProviderClaude {
+			return apitypes.Session{}, invalid("model")
+		}
+		// An effort that asks for no other one is taken: none, default (what an effort picker sends when nothing was
+		// chosen) or the composition's own. The session runs at the composition's effort either way.
+		if effort != "" && effort != string(event.EffortDefault) && effort != string(orchestrated.Orchestrator.Effort) {
+			return apitypes.Session{}, invalid("effort")
+		}
+		model, effort = orchestrated.Orchestrator.Model, string(orchestrated.Orchestrator.Effort)
+		role = string(apitypes.SessionRoleOrchestrator)
+	}
+	if !apitypes.ValidModel(model) {
 		return apitypes.Session{}, invalid("model")
 	}
 	// A provider whose catalog entry has no efforts takes none: one sent for it names nothing the session could run
 	// at, so it is dropped and the session gets the default.
-	effort := string(in.Effort)
 	if !takesEffort(in.Provider) {
 		effort = ""
 	}
@@ -270,7 +284,7 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 		return apitypes.Session{}, err
 	}
 	se := Session{ID: store.NewID(), ProjectID: in.ProjectID, Title: title, TitleSource: source, Provider: string(in.Provider),
-		Model: in.Model, Effort: effort, Mode: string(in.Mode), Status: string(event.SessionStatusIdle)}
+		Model: model, Effort: effort, Role: role, Mode: string(in.Mode), Status: string(event.SessionStatusIdle)}
 	if in.Message != nil {
 		se.ClientID = in.Message.ClientID
 	}
@@ -428,6 +442,14 @@ func rowEffort(se Session) string {
 	return se.Effort
 }
 
+// rowRole is the row's role, standard for a row that holds none (a test or a store without the column).
+func rowRole(se Session) apitypes.SessionRole {
+	if se.Role == "" {
+		return apitypes.SessionRoleStandard
+	}
+	return apitypes.SessionRole(se.Role)
+}
+
 // Update changes a session's title, model, effort or permission mode; absent (empty) fields stay. A mode above the
 // session's cap is mode_above_cap. A model, effort or mode change goes to the agent as settings.set (the host logs
 // session.settings, the sidecar calls setModel / applyFlagSettings / setPermissionMode on a running query, or starts
@@ -453,7 +475,16 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 			return apitypes.Session{}, invalid("title")
 		}
 	}
+	// The composition's id is not a model, so it must never reach settings.set: the sidecar would call setModel with
+	// it and the follower would mirror it into the row. On an orchestrator session it names the composition the
+	// session already runs, no change; on any other it asks for a role a running session cannot take (conflict).
 	model := in.Model
+	if model == apitypes.Orchestrated {
+		if se.Role != string(apitypes.SessionRoleOrchestrator) {
+			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "model"}
+		}
+		model = ""
+	}
 	if model != "" && !apitypes.ValidModel(model) {
 		return apitypes.Session{}, invalid("model")
 	}
@@ -469,6 +500,16 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	}
 	if mode != "" && se.ModeCap != "" && modeRank(mode) > modeRank(event.PermissionMode(se.ModeCap)) {
 		return apitypes.Session{}, apitypes.Fail(apitypes.ErrorCodeModeAboveCap, "")
+	}
+	// An orchestrator session runs on its composition's model and effort: another one is refused, the same one is no
+	// change. Title and mode stay open.
+	if se.Role == string(apitypes.SessionRoleOrchestrator) {
+		if model != "" && model != se.Model {
+			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "model"}
+		}
+		if effort != "" && effort != rowEffort(se) {
+			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "effort"}
+		}
 	}
 	var set event.SettingsSet
 	if model != "" && model != se.Model {
@@ -904,7 +945,7 @@ func (s *Service) Summary(ctx context.Context, se Session) (apitypes.SessionSumm
 	sum := apitypes.SessionSummary{ID: se.ID, ProjectID: se.ProjectID, Title: se.Title,
 		Provider: apitypes.Provider(se.Provider), ClaudeAuth: apitypes.ClaudeAuth(se.ClaudeAuth), Model: se.Model,
 		Effort: apitypes.Effort(rowEffort(se)), Mode: apitypes.PermissionMode(se.Mode), ModeCap: apitypes.PermissionMode(se.ModeCap),
-		Status: apitypes.SessionStatus(se.Status), Unseen: se.Unseen, Repos: []string{}, Branch: se.Branch,
+		Role: rowRole(se), Status: apitypes.SessionStatus(se.Status), Unseen: se.Unseen, Repos: []string{}, Branch: se.Branch,
 		TurnStartedAt: se.TurnStartedAt, LastSeq: int(se.LastSeq), LastActivityAt: se.LastActivityAt,
 		CreatedAt: se.CreatedAt}
 	if se.ParentID != nil {

@@ -329,6 +329,32 @@ export interface ProviderInfo {
   efforts?: Effort[];
   /** The effort a new session gets unless the owner picks another. */
   defaultEffort?: Effort;
+  compositions?: Composition[];
+}
+
+/**
+ * standard: a session on one model. orchestrator: a session that plans and reviews and hands search
+ * and implementation to subagents of a fixed composition; set at creation.
+ */
+export type SessionRole = "standard" | "orchestrator";
+export const SESSION_ROLE_VALUES: readonly SessionRole[] = ["standard", "orchestrator"];
+
+export interface CompositionRole {
+  /** orchestrator for the session itself, else the subagent's name. */
+  name: string;
+  model: string;
+  effort?: Effort;
+}
+
+/**
+ * A fixed set of models a session runs with, chosen in place of a model by sending its id as model;
+ * not configurable.
+ */
+export interface Composition {
+  id: string;
+  available: boolean;
+  orchestrator: CompositionRole;
+  subagents: CompositionRole[];
 }
 
 export interface AgentCatalog {
@@ -350,6 +376,8 @@ export interface SessionSummary {
   effort?: Effort;
   mode: PermissionMode;
   modeCap?: PermissionMode;
+  /** Absent reads as standard; the server always sends it. */
+  role?: SessionRole;
   status: SessionStatus;
   unseen: boolean;
   /** Repository names (no owner). */
@@ -410,6 +438,12 @@ export interface SessionCreate {
   provider: Provider;
   /** For provider claude; default subscription_token. Never inferred from which credentials exist. */
   claudeAuth?: ClaudeAuth;
+  /**
+   * A model id, or a composition's id (orchestrated), which the server resolves to the composition's
+   * orchestrator model and effort and the role orchestrator; with it, an absent effort, default or the
+   * composition's own effort is accepted and the session runs at the composition's effort, any other
+   * effort is invalid_request.
+   */
   model: string;
   /** Absent: default. */
   effort?: Effort;
