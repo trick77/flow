@@ -722,7 +722,7 @@ describe("subagents", () => {
     expect(out[4].data).toEqual({ toolId: "toolu_N", elapsedMs: 500 });
   });
 
-  it("names the type a subagent call asked for and a launch that runs on", () => {
+  it("names the type a subagent call asked for and never reports it in the background", () => {
     const tr = translator();
     const start = (id: string, name: string, input: Record<string, unknown>) =>
       valid(
@@ -737,19 +737,17 @@ describe("subagents", () => {
       subagent_type: "Explore",
       run_in_background: true,
     });
-    expect(agent).toMatchObject({
-      kind: "subagent",
-      agentType: "Explore",
-      background: true,
-    });
+    // The hook runs every subagent call in the foreground, whatever the
+    // call asked for, so the flag the model wrote is not reported.
+    expect(agent).toMatchObject({ kind: "subagent", agentType: "Explore" });
+    expect(agent).not.toHaveProperty("background");
 
-    // A task in the foreground carries no background flag.
+    // The old name of the tool carries the type too.
     const inline = start("toolu_T", "Task", {
       prompt: "p",
       subagent_type: "general-purpose",
     });
     expect(inline.agentType).toBe("general-purpose");
-    expect(inline).not.toHaveProperty("background");
 
     // The type is cut to the contract's bound on a code point, at 100 UTF-8
     // bytes: the hundredth byte falls inside an "ä" that is left out.

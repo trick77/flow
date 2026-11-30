@@ -778,6 +778,100 @@ describe("stdio loop against a stand-in SDK", () => {
       CLAUDE_AGENT_SDK_CLIENT_APP: "flow/0.1.0",
       DISABLE_AUTOUPDATER: "1",
     });
+    // One PreToolUse matcher for both names of the subagent tool.
+    const pre = o.hooks?.PreToolUse;
+    expect(pre).toHaveLength(1);
+    expect(pre?.[0].matcher).toBe("Agent|Task");
+    expect(pre?.[0].hooks).toHaveLength(1);
+    // A failed hook blocks the call instead of letting it run as the model
+    // wrote it.
+    expect(pre?.[0].onFailure).toBe("block");
+  });
+
+  it("[docs only] runs every subagent call in the foreground and leaves other tools alone", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    await h.close();
+    const hook = sdk.calls[0].options.hooks?.PreToolUse?.[0].hooks[0];
+    expect(hook).toBeDefined();
+    const signal = new AbortController().signal;
+    const call = (tool_name: string, tool_input: unknown) =>
+      hook!(
+        {
+          session_id: SID,
+          transcript_path: "/tmp/t.jsonl",
+          cwd: CWD,
+          hook_event_name: "PreToolUse",
+          tool_name,
+          tool_input,
+          tool_use_id: "toolu_H",
+        },
+        "toolu_H",
+        { signal },
+      );
+    // Only the input is rewritten: no permission decision of the hook's own.
+    const rewritten = (updatedInput: Record<string, unknown>) => ({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        updatedInput,
+      },
+    });
+
+    // A call that asked for the background runs in the foreground; every
+    // other field, the model included, stays as the call made it.
+    expect(
+      await call("Agent", {
+        prompt: "p",
+        subagent_type: "Explore",
+        model: "opus",
+        run_in_background: true,
+      }),
+    ).toEqual(
+      rewritten({
+        prompt: "p",
+        subagent_type: "Explore",
+        model: "opus",
+        run_in_background: false,
+      }),
+    );
+    // Without the field the foreground is set explicitly.
+    expect(
+      await call("Agent", { prompt: "p", subagent_type: "Explore" }),
+    ).toEqual(
+      rewritten({
+        prompt: "p",
+        subagent_type: "Explore",
+        run_in_background: false,
+      }),
+    );
+    // The old name of the tool is treated the same.
+    expect(
+      await call("Task", { prompt: "p", subagent_type: "Explore" }),
+    ).toEqual(
+      rewritten({
+        prompt: "p",
+        subagent_type: "Explore",
+        run_in_background: false,
+      }),
+    );
+    // Tools the matcher may also match, and a shell command in the
+    // background, get neither a decision nor a changed input.
+    expect(await call("TaskCreate", { subject: "s" })).toEqual({});
+    expect(await call("TaskStop", { task_id: "t" })).toEqual({});
+    expect(
+      await call("Bash", { command: "sleep 9", run_in_background: true }),
+    ).toEqual({});
+    // An input that is no object is left alone.
+    expect(await call("Agent", null)).toEqual({});
   });
 
   it("[docs only] a resume start passes resume, never sessionId", async () => {

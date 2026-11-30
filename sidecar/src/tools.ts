@@ -119,17 +119,18 @@ export function toolFields(
 const AGENT_TYPE_MAX = 100;
 
 // subagentFields are the fields only a subagent call carries, read off the input as the call made it (before it is
-// capped for the event): the type the call asked for and, for a launch that returns at once, that the task runs on.
+// capped for the event): the type the call asked for. No background flag: the PreToolUse hook in options.ts sets the
+// call's input to the foreground, so the run_in_background the model wrote says nothing about how the call ran. A
+// subagent whose definition says background: true still runs in the background and is not reported here.
 export function subagentFields(
   name: string,
   input: Input,
-): Pick<ToolStarted, "agentType" | "background"> {
-  const out: Pick<ToolStarted, "agentType" | "background"> = {};
+): Pick<ToolStarted, "agentType"> {
+  const out: Pick<ToolStarted, "agentType"> = {};
   if (toolKind(name) !== "subagent") return out;
   const agentType = str(input.subagent_type);
   if (agentType !== undefined)
     out.agentType = headBytes(agentType, AGENT_TYPE_MAX);
-  if (input.run_in_background === true) out.background = true;
   return out;
 }
 
