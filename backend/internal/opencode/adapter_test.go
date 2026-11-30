@@ -2442,8 +2442,8 @@ func TestStreamBreakLiveTurnPromptGone(t *testing.T) {
 	})
 }
 
-// A pending request of a subagent session is the owner's too after a break: a child's prompt nobody answers holds the
-// parent's task tool open, so the catch-up asks the children's pending lists as well.
+// A pending request of a subagent session is the owner's too after a break: the deny keeps a child from running, but a
+// child's prompt nobody answers would hold the parent's turn open, so the catch-up asks the children's lists as well.
 func TestStreamBreakShowsPendingSubagentPermission(t *testing.T) {
 	const child = "ses_child"
 	f := newFake(t)
@@ -2758,6 +2758,114 @@ func TestInterrupt(t *testing.T) {
 	})
 }
 
+// interruptedRecord is the recorded second turn's record: an execution that ended interrupted, its step cut off and
+// the turn's rows with it, oldest first. The user entry carries the turn's prompt id, which is what the walk looks for.
+func interruptedRecord(t *testing.T, prompt string) []map[string]any {
+	t.Helper()
+	list := readMessageList(t)
+	if len(list) < 3 || list[0]["type"] != "idle" || list[0]["outcome"] != "interrupted" ||
+		list[2]["type"] != "user" {
+		t.Fatal("the recorded list does not hold the interrupted turn")
+	}
+	out := list[:3]
+	out[2]["id"] = prompt
+	return out
+}
+
+// A stop the server acknowledged whose end frame never comes: the grace asks the active list before it ends anything.
+// A session that no longer executes ends the turn from the record, or as interrupted when the record cannot say; one
+// that still executes leaves the turn open for the frame it ends with.
+func TestInterruptAcknowledgedGrace(t *testing.T) {
+	// stopped runs a live turn and asks the owner's stop on it; every interrupt the server answers as taken, and no
+	// end frame comes.
+	stopped := func(t *testing.T, f *fakeServe) *rig {
+		t.Helper()
+		old := opencode.InterruptGrace
+		opencode.InterruptGrace = 100 * time.Millisecond
+		t.Cleanup(func() { opencode.InterruptGrace = old })
+		f.interruptReplyFor = func(int) bool { return true }
+		f.onPrompt = func(_ int, prompt string) {
+			f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+			f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+				"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+		}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "hold")
+		waitFor(t, "the turn live", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	t.Run("ends from the record", func(t *testing.T) {
+		f := newFake(t)
+		f.active = false
+		f.messageList = interruptedRecord(t, "msg_m1")
+		r := stopped(t, f)
+		evs := r.waitKind(event.KindTurnEnded, 1)
+		if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted || te.ErrorCode != "" {
+			t.Errorf("turn.ended %+v", te)
+		}
+		// The record's own row reached the log: the turn ended from it, not from an end of its own.
+		texts := assistantTexts(t, evs)
+		if len(texts) != 2 || texts[1].BlockID == "msg_a:0" {
+			t.Errorf("texts %+v, want the frame's and the record's", texts)
+		}
+		if n := f.activeCallCount(); n == 0 {
+			t.Error("the active list was not asked")
+		}
+	})
+	t.Run("record unreadable ends as interrupted", func(t *testing.T) {
+		f := newFake(t)
+		f.active = false
+		f.messageStatusFor = func(int) int { return http.StatusInternalServerError }
+		r := stopped(t, f)
+		evs := r.waitKind(event.KindTurnEnded, 1)
+		if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted {
+			t.Errorf("turn.ended %+v", te)
+		}
+		if n := count(evs, event.KindTurnEnded); n != 1 {
+			t.Errorf("%d turn.ended, want one", n)
+		}
+	})
+	t.Run("still executing ends on the frame", func(t *testing.T) {
+		f := newFake(t)
+		f.active = true
+		r := stopped(t, f)
+		waitFor(t, "two graces", func() bool { return f.activeCallCount() >= 2 })
+		if n := count(r.events(), event.KindTurnEnded); n != 0 {
+			t.Fatalf("%d turn.ended while the session still executes", n)
+		}
+		if n := f.messageCallCount(); n != 0 {
+			t.Errorf("%d message list calls, want none while the session executes", n)
+		}
+		f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
+		if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted {
+			t.Errorf("turn.ended %+v", te)
+		}
+	})
+	t.Run("stream down lets the catch-up decide", func(t *testing.T) {
+		old := opencode.ResyncTimeout
+		opencode.ResyncTimeout = 200 * time.Millisecond
+		t.Cleanup(func() { opencode.ResyncTimeout = old })
+		f := newFake(t)
+		f.messageStatusFor = func(int) int { return http.StatusInternalServerError }
+		f.onInterrupt = func(n int) {
+			if n == 1 {
+				f.closeStreams()
+			}
+		}
+		r := stopped(t, f)
+		if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted {
+			t.Errorf("turn.ended %+v", te)
+		}
+		if strings.Contains(r.journal.String(), "opencode interrupt not confirmed") {
+			t.Error("the grace ended the turn while the stream was down")
+		}
+	})
+}
+
 // A stream that breaks after an interrupt was asked for ends the turn interrupted once the catch-up gives out, not as
 // an error: the agent is stopping on its own, and the owner already decided how the turn ends.
 func TestStreamBreakAfterInterrupt(t *testing.T) {
@@ -2837,6 +2945,57 @@ func TestInterruptBeforeDelivery(t *testing.T) {
 			t.Errorf("turn.ended %+v", te)
 		}
 	})
+	t.Run("interrupted frame of an earlier execution cancels the queued prompt", func(t *testing.T) {
+		f := newFake(t)
+		f.onPrompt = func(int, string) {}
+		f.interruptReplyFor = func(int) bool { return true }
+		f.onInterrupt = func(n int) {
+			if n == 1 {
+				// Before delivery nothing says whose execution the frame ends, so it may be an earlier one's: the
+				// queued prompt has to go with it, or the server runs the stopped message with no turn open.
+				f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid,
+					"reason": "user"}))
+			}
+		}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "hold")
+		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+			t.Fatal(err)
+		}
+		if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted {
+			t.Errorf("turn.ended %+v", te)
+		}
+		if got := f.cancelledIDs(); len(got) != 1 || got[0] != "msg_m1" {
+			t.Errorf("cancelled %v, want the queued prompt", got)
+		}
+	})
+	t.Run("a cancel that fails keeps the turn open", func(t *testing.T) {
+		old := opencode.InterruptGrace
+		opencode.InterruptGrace = 100 * time.Millisecond
+		t.Cleanup(func() { opencode.InterruptGrace = old })
+		f := newFake(t)
+		f.cancelStatus = http.StatusInternalServerError
+		f.onPrompt = func(int, string) {}
+		f.interruptReplyFor = func(int) bool { return true }
+		f.onInterrupt = func(n int) {
+			if n == 1 {
+				f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid,
+					"reason": "user"}))
+			}
+		}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "hold")
+		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+			t.Fatal(err)
+		}
+		// The frame alone does not end the turn: the queue still holds the prompt, and the grace found no way either.
+		evs := r.waitNotice("interrupt_failed")
+		if n := count(evs, event.KindTurnEnded); n != 0 {
+			t.Fatalf("%d turn.ended after a failed cancel", n)
+		}
+	})
 	t.Run("grace cancels the prompt", func(t *testing.T) {
 		old := opencode.InterruptGrace
 		opencode.InterruptGrace = 100 * time.Millisecond
@@ -2877,6 +3036,38 @@ func TestPromptTimeoutMarksDirty(t *testing.T) {
 	}
 	reqs := f.requests()
 	if len(reqs) < 4 || reqs[len(reqs)-2] != "interrupt" || reqs[len(reqs)-1] != "prompt" {
+		t.Errorf("requests %v, want the second prompt after an interrupt", reqs)
+	}
+}
+
+// An execution of the session that starts while no turn is open is the server's own: Flow has no turn for it and drops
+// its frames, so the next post stops it before it posts.
+func TestExecutionStartedOutsideTurnMarksDirty(t *testing.T) {
+	f := newFake(t)
+	f.assistantID = func(n int) string {
+		if n == 0 {
+			return fixtureMessage
+		}
+		return "msg_second"
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	// The frame of that execution, then one the request code answers: the answer is the mark that both were routed.
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	f.push(jsonFrame("permission.asked", map[string]any{"id": "per_1", "sessionID": f.sid, "action": "shell",
+		"resources": []string{"uname"}, "save": []string{"*"},
+		"source": map[string]any{"type": "tool", "messageID": "msg_1", "id": "call_9"}}))
+	waitFor(t, "the frames routed", func() bool {
+		decided, _ := f.permissionReplies()
+		return len(decided) == 1
+	})
+	r.send("m2", "two")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 2)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("second turn.ended %+v", te)
+	}
+	reqs := f.requests()
+	if len(reqs) < 2 || reqs[len(reqs)-2] != "interrupt" || reqs[len(reqs)-1] != "prompt" {
 		t.Errorf("requests %v, want the second prompt after an interrupt", reqs)
 	}
 }

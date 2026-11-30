@@ -15,7 +15,8 @@ func agentFor(mode event.PermissionMode, agent string) string {
 }
 
 // rulesFor translates a mode into OpenCode's rules. OpenCode's default allows everything, so Flow has to send the
-// ask rules; of two rules that match the later one wins, which is why the auto mode's allows follow its ask. auto has
+// ask rules; of two rules that match the later one wins, which is why the auto mode's allows follow its ask. No mode
+// returns an empty list: every list ends with the subagent deny, and full access adds no ask rule of its own. auto has
 // no classifier in OpenCode and is accept_edits plus read-only shell commands (provisional, docs/architecture.md);
 // read-only means no option of the command can write or run another command, which is why rg stays out (its --pre
 // runs a program per file), and why every pattern has a space before its *: "ls*" would allow lsblk too. How
@@ -36,7 +37,7 @@ func rulesFor(mode event.PermissionMode) []Rule {
 			rules = append(rules, Rule{Action: "shell", Resource: cmd, Effect: "allow"})
 		}
 	case event.PermissionModeFullAccess:
-		// No ask rules: an empty list is OpenCode's default of allowing everything.
+		// No ask rules of its own: everything runs. The list still ends with the subagent deny.
 	}
 	return append(rules, noSubagent()...)
 }
@@ -46,13 +47,15 @@ func ask(action string) Rule {
 	return Rule{Action: action, Resource: "*", Effect: "ask"}
 }
 
-// noSubagent denies OpenCode's subagent tool in every mode ("task" is the name it had in other versions). The tool
-// always runs in the background: it returns at once, the session's execution ends, and the server runs the session
-// again by itself when the subagent is done. Flow's turn model has no turn the provider starts, so that second
-// execution's answer would be dropped, and the subagent's steps would be missing from the turn's usage and cost.
-// Denied on the session, the server does not offer the tool at all: asked to delegate, the model says no subagent
-// tool is available and does the work itself, in one execution. Lift this only together with turns the provider
-// starts. It ends every list, so no earlier rule of a mode can allow the action again.
+// noSubagent denies OpenCode's subagent tool in every mode: `subagent`, and `task`, the name it had in other
+// versions. `task` is a guard for server versions that were not measured: opencode serve 2.4.1 has no such action, and
+// a rule whose action no tool asserts matches nothing. The tool always runs in the background: it returns at once, the
+// session's execution ends, and the server runs the session again by itself when the subagent is done. Flow's turn
+// model has no turn the provider starts, so that second execution's answer would be dropped, and the subagent's steps
+// would be missing from the turn's usage and cost. Denied on the session, the server does not offer the tool at all:
+// asked to delegate, the model says no subagent tool is available and does the work itself, in one execution. Lift
+// this only together with turns the provider starts. It ends every list, so no earlier rule of a mode can allow the
+// action again.
 func noSubagent() []Rule {
 	return []Rule{
 		{Action: "subagent", Resource: "*", Effect: "deny"},
