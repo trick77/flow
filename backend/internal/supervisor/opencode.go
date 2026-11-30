@@ -130,34 +130,49 @@ func (s *Supervisor) openCodeEnvPlan(path string) (content string, differs bool,
 // OpenCode session gets one even when opencode serve never ran in this boot. A file that is missing, or whose first
 // line is not the one flowd writes (a hand edit, a truncated write), is made here through the sync's own plan and
 // apply, under the same lock, so the unit a later sync starts reads the very same file. A file that cannot be read for
-// any other reason is an error, never a reason to replace it: EIO or EACCES is not a lost password.
+// any other reason is an error, never a reason to replace it: EIO or EACCES is not a lost password. A fresh password
+// owes opencode serve a restart, recorded before the file is written: a unit that runs read the old file at its start
+// and would keep answering with the old password while hosts get the new one. Owing it for a unit that is not there
+// costs nothing, since the sync starts that one anyway.
 func (s *Supervisor) openCodePassword() (string, error) {
+	pw, fresh, err := s.openCodePasswordLocked()
+	if fresh {
+		s.kickOpenCode()
+	}
+	return pw, err
+}
+
+// openCodePasswordLocked is openCodePassword under ocMu, and reports whether it wrote a fresh password.
+func (s *Supervisor) openCodePasswordLocked() (pw string, fresh bool, err error) {
 	s.ocMu.Lock()
 	defer s.ocMu.Unlock()
 	path := s.p(layout.OpenCodeEnv)
 	b, err := os.ReadFile(path) //nolint:gosec // layout path
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
+		return "", false, err
 	}
 	first, _, _ := strings.Cut(string(b), "\n")
 	if m := passwordLineRE.FindStringSubmatch(first); m != nil {
-		return m[1], nil
+		return m[1], false, nil
 	}
 	if _, err := s.rootDir(layout.Credentials, 0o711); err != nil {
-		return "", err
+		return "", false, err
 	}
 	content, _, err := s.openCodeEnvPlan(path)
 	if err != nil {
-		return "", err
+		return "", false, err
+	}
+	if _, err := s.oweRestart(); err != nil {
+		return "", false, err
 	}
 	if err := applyFile(path, content); err != nil {
-		return "", err
+		return "", true, err
 	}
 	first, _, _ = strings.Cut(content, "\n")
 	if m := passwordLineRE.FindStringSubmatch(first); m != nil {
-		return m[1], nil
+		return m[1], true, nil
 	}
-	return "", fmt.Errorf("%s: no password line", layout.OpenCodeEnv)
+	return "", true, fmt.Errorf("%s: no password line", layout.OpenCodeEnv)
 }
 
 // ensureOpenCode makes sure the sandbox's opencode serve runs before an OpenCode session's host starts: the host's
@@ -494,9 +509,11 @@ func (s *Supervisor) openCodeProps() []string {
 }
 
 // openCodeBusy reports whether an OpenCode session runs a turn. It answers true when it cannot tell: a listing that
-// fails, an active host that does not answer its hello, or a spec whose read failed for any reason but a missing file,
-// counts as busy, since a restart must not cut a turn that may well be running. A unit without a spec names no
-// provider, so no turn.
+// fails, an active host that does not answer its hello, or a spec whose read failed (EIO, EACCES) counts as busy, since
+// a restart must not cut a turn that may well be running. A unit without a spec names no provider, so no turn; nor does
+// one whose spec is not flowd's (errBadSpec: the file lies in the agent's directory), else the agent could hold every
+// owed restart and stop for ocHold by planting a link there. A host that does not answer and is no longer running
+// says nothing about the others: they are asked too.
 func (s *Supervisor) openCodeBusy(ctx context.Context) bool {
 	units, err := s.o.Units.List(ctx, "flow-session-*")
 	if err != nil {
@@ -505,7 +522,7 @@ func (s *Supervisor) openCodeBusy(ctx context.Context) bool {
 	for _, u := range units {
 		id := strings.TrimSuffix(strings.TrimPrefix(u, "flow-session-"), ".service")
 		sp, err := s.readSpec(id)
-		if errors.Is(err, flowdproto.ErrNotFound) {
+		if errors.Is(err, flowdproto.ErrNotFound) || errors.Is(err, errBadSpec) {
 			continue
 		} else if err != nil {
 			return true
@@ -516,7 +533,10 @@ func (s *Supervisor) openCodeBusy(ctx context.Context) bool {
 		h, err := s.hostHello(ctx, id)
 		if err != nil {
 			st, err := s.o.Units.State(ctx, layout.HostUnit(id))
-			return err != nil || st == flowdproto.UnitActive || st == flowdproto.UnitActivating
+			if err != nil || st == flowdproto.UnitActive || st == flowdproto.UnitActivating {
+				return true
+			}
+			continue
 		}
 		if h.Busy {
 			return true

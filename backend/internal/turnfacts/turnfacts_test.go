@@ -785,6 +785,38 @@ func TestFacts_filesFailCommitsStill(t *testing.T) {
 	}
 }
 
+// A side store that cannot be opened leaves no tree to compare, but the commits part needs none: the commits the turn
+// added are still counted, and the error comes along.
+func TestFacts_storeFailsCommitsStill(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	base := baseAt(t, dir)
+	s := take(t, dir)
+	write(t, dir, "b.txt", []byte("b\n"))
+	commit(t, dir, "two")
+	store := filepath.Join(dir, ".git", "flow-turn")
+	if err := os.RemoveAll(store); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(store, []byte("not a directory\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
+	defer cancel()
+	files, commits, err := Facts(ctx, dir, "owner/repo", s, base)
+	if err == nil {
+		t.Fatal("a side store that cannot be opened gave no error")
+	}
+	if files != nil {
+		t.Errorf("files %+v", files)
+	}
+	if commits == nil || commits.Count != 1 || commits.Head != head(t, dir) {
+		t.Fatalf("commits %+v", commits)
+	}
+}
+
 // A base ref that does not resolve here (a fetch that never reached this worktree) falls back to the stored commit.
 func TestFacts_baseSHA(t *testing.T) {
 	dir := repo(t)

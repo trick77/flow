@@ -531,6 +531,9 @@ func TestFacts_shutdownWhileTheEndFactsRun(t *testing.T) {
 	for _, e := range evs {
 		if e.Kind == event.KindTurnEnded {
 			_ = json.Unmarshal(e.Data, &ended)
+			if e.Cmd != "" {
+				t.Errorf("turn.ended carries the shutdown's command %q", e.Cmd)
+			}
 		}
 	}
 	if ended.Outcome != event.TurnOutcomeCompleted {

@@ -671,8 +671,9 @@ func (h *Host) apply(c event.Command, p any) error {
 			if e := h.ending; e != nil && e.turn == h.turn {
 				// The agent finished the turn and the host is reading its end facts: the adapter's own end is the
 				// one to write, with the usage and cost it reported, and there is nothing left to interrupt. The
-				// facts are dropped by withFacts, which then finds the turn gone.
-				h.endTurn(e.t, cmd)
+				// facts are dropped by withFacts, which then finds the turn gone. The end carries no shutdown id,
+				// as on the Draft path: the agent ended the turn, not this command.
+				h.endTurn(e.t, h.interruptCmd)
 			} else {
 				// The agent is told to stop, and the host records the end now: the adapter's own turn.ended would
 				// arrive after the host is gone, and the next start would call the turn lost (failed, with the

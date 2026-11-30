@@ -63,8 +63,10 @@ func (s *Supervisor) Diff(ctx context.Context, id, repo string) (apitypes.Diff, 
 			AsAgent: true, Env: append([]string{"GIT_TERMINAL_PROMPT=0"}, env...), Limit: limit})
 	}
 	// A copy of the real index keeps its stat cache (only changed files are hashed again); without one, HEAD's tree.
+	// The copy keeps the index's mtime too (-p): git trusts an entry's stat only when the file is older than the index,
+	// so a fresh mtime would hide a same-size edit made in the second the real index was written.
 	if _, err := os.Stat(index); err == nil {
-		if _, err := s.o.Run.Run(ctx, Cmd{Name: "cp", Args: []string{index, tmp}, AsAgent: true}); err != nil {
+		if _, err := s.o.Run.Run(ctx, Cmd{Name: "cp", Args: []string{"-p", index, tmp}, AsAgent: true}); err != nil {
 			return apitypes.Diff{}, err
 		}
 	} else if _, err := run(1<<10, "read-tree", "HEAD"); err != nil {
