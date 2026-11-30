@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -830,6 +831,36 @@ func TestEnsureSession_keepsTheFirstPreferences(t *testing.T) {
 	}
 	if got := kept("s1"); got == nil || *got != (flowdproto.Preferences{}) {
 		t.Errorf("session from before: %+v, want the defaults", got)
+	}
+}
+
+// Role and agents come with every start and are stored as sent: a restart with other ones has those, nothing is
+// kept from the first start.
+func TestEnsureSession_storesTheSentRoleAndAgents(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	sv := New(Options{Root: r.root})
+	spec := func(agents []flowdproto.AgentSpec) flowdproto.SessionSpec {
+		return flowdproto.SessionSpec{ID: "s1", Name: "one", Provider: event.ProviderClaude, Model: "m", Mode: "ask",
+			Replay: true, Role: "orchestrator", Agents: agents}
+	}
+	if _, err := r.api.EnsureSession(ctx, spec([]flowdproto.AgentSpec{{Name: "Explore", Model: "a"}})); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.api.StopSession(ctx, "s1", false); err != nil {
+		t.Fatal(err)
+	}
+	second := []flowdproto.AgentSpec{{Name: "Explore", Model: "b", Effort: event.EffortMedium},
+		{Name: "implementer", Model: "c", Effort: event.EffortHigh}}
+	if _, err := r.api.EnsureSession(ctx, spec(second)); err != nil {
+		t.Fatal(err)
+	}
+	sp, err := sv.readSpec("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sp.Session.Role != "orchestrator" || !slices.Equal(sp.Session.Agents, second) {
+		t.Errorf("stored role %q, agents %+v; want orchestrator, %+v", sp.Session.Role, sp.Session.Agents, second)
 	}
 }
 

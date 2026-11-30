@@ -104,7 +104,7 @@ func TestListAgents(t *testing.T) {
 		}
 		c := p.Compositions[0]
 		wantOrch := apitypes.CompositionRole{Name: "orchestrator", Model: "claude-fable-5-2", Effort: apitypes.EffortMedium}
-		wantSubs := []apitypes.CompositionRole{{Name: "Explore", Model: "claude-sonnet-5-5"},
+		wantSubs := []apitypes.CompositionRole{{Name: "Explore", Model: "claude-sonnet-5-5", Effort: apitypes.EffortMedium},
 			{Name: "implementer", Model: "claude-opus-5-5", Effort: apitypes.EffortMedium}}
 		if c.ID != "orchestrated" || c.Available != tc.available || c.Orchestrator != wantOrch ||
 			!slices.Equal(c.Subagents, wantSubs) {
