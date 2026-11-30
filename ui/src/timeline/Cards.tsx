@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { formatDateTime, formatNumber, formatTime } from "../i18n/format";
 import { Icon } from "../shell/Icon";
-import { Lines, ToolTarget, useToolVerb } from "./Activity";
+import { Lines, RunningClock, ToolTarget, useToolVerb } from "./Activity";
 import type {
   FilesItem,
   NoticeItem,
@@ -15,7 +15,6 @@ import type {
   UserItem,
 } from "./fold";
 import { Markdown } from "./Markdown";
-import { useFormatDuration, useNow } from "./time";
 import { WorkingDots } from "./WorkingDots";
 
 export function UserMessage({ item }: { item: UserItem }) {
@@ -168,16 +167,6 @@ export function NoticeRow({ item }: { item: NoticeItem }) {
   );
 }
 
-// WorkingClock is "Working for 2m 14s" since the turn started.
-function WorkingClock({ startedAt }: { startedAt: string }) {
-  const { t } = useTranslation("timeline");
-  const duration = useFormatDuration();
-  const now = useNow(true);
-  return (
-    <>{t("working", { duration: duration(now - Date.parse(startedAt)) })}</>
-  );
-}
-
 // WorkingIndicator: bouncing dots, the turn's clock and what the open tool
 // does, or, while the agent thinks, "Thinking" and its running token
 // estimate. The turn's one live indication whenever its latest group is not
@@ -203,7 +192,7 @@ export function WorkingIndicator({
       <span>
         {startedAt !== undefined && (
           <>
-            <WorkingClock startedAt={startedAt} />
+            <RunningClock startedAt={startedAt} />
             {showThinking && t("separator")}
           </>
         )}

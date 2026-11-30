@@ -550,7 +550,7 @@ describe("NewSession", () => {
     expect(posted()).not.toHaveProperty("effort");
   });
 
-  it("keeps the stored effort when an agent that takes none starts", async () => {
+  it("starts on OpenCode without an effort control, keeping the stored effort", async () => {
     window.localStorage.setItem(
       PREFS_KEY,
       JSON.stringify({
@@ -573,13 +573,23 @@ describe("NewSession", () => {
     });
     const props = view();
     await box();
+    // Before the switch Claude, which takes an effort, offers the control.
+    expect(
+      screen.getByRole("button", { name: /^Effort:/ }),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
     fireEvent.click(
       screen.getByRole("menuitemradio", { name: /DeepSeek Flash/ }),
     );
+    expect(screen.queryByRole("button", { name: /^Effort:/ })).toBeNull();
     fireEvent.change(await box(), { target: { value: "Go" } });
     fireEvent.click(startButton());
     await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+    expect(posted()).toMatchObject({
+      provider: "opencode",
+      model: "deepseek/deepseek-flash",
+    });
+    expect(posted()).not.toHaveProperty("claudeAuth");
     expect(posted()).not.toHaveProperty("effort");
     // The agent takes no effort, so it leaves the remembered one alone: the
     // next Claude session still starts on high.
@@ -647,40 +657,6 @@ describe("NewSession", () => {
     expect(
       within(menu2).getByRole("menuitemradio", { name: /DeepSeek Flash/ }),
     ).toBeEnabled();
-  });
-
-  it("starts on OpenCode without an effort control", async () => {
-    serve({
-      ...catalog,
-      providers: [
-        withEfforts.providers[0],
-        {
-          provider: "opencode",
-          available: true,
-          models: [{ id: "deepseek/deepseek-flash", label: "DeepSeek Flash" }],
-        },
-      ],
-    });
-    const props = view();
-    await box();
-    // Before the switch Claude, which takes an effort, offers the control.
-    expect(
-      screen.getByRole("button", { name: /^Effort:/ }),
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
-    fireEvent.click(
-      screen.getByRole("menuitemradio", { name: /DeepSeek Flash/ }),
-    );
-    expect(screen.queryByRole("button", { name: /^Effort:/ })).toBeNull();
-    fireEvent.change(await box(), { target: { value: "Go" } });
-    fireEvent.click(startButton());
-    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
-    expect(posted()).toMatchObject({
-      provider: "opencode",
-      model: "deepseek/deepseek-flash",
-    });
-    expect(posted()).not.toHaveProperty("claudeAuth");
-    expect(posted()).not.toHaveProperty("effort");
   });
 
   it("offers the credential when more than one can be used", async () => {

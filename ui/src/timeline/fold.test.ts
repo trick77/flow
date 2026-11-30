@@ -1302,6 +1302,63 @@ describe("groups of a turn's activity", () => {
     });
   });
 
+  it("ends a turnless turn's own group after its text", () => {
+    const start = mk("turn.started", { messageId: "m" }, { seq: 1 });
+    const f = foldGrown([
+      start,
+      mk(
+        "tool.started",
+        { toolId: "a", name: "Read", kind: "read", path: "a.go" },
+        { seq: 2 },
+      ),
+      mk("assistant.text", { blockId: "done", text: "done" }, { seq: 3 }),
+      mk("turn.ended", { outcome: "completed", durationMs: 4000 }, { seq: 4 }),
+    ]);
+    expect(f.items.map((i) => i.key)).toEqual(["fold:1", "text:done"]);
+    expect(f.items[0]).toMatchObject({
+      running: false,
+      startedAt: start.ts,
+      durationMs: 4000,
+      outcome: "completed",
+    });
+    expect(f.openTool).toBeUndefined();
+  });
+
+  it("starts a new todo list for each turnless turn", () => {
+    const todo = (text: string, seq: number) =>
+      mk("todo.updated", { items: [{ text, status: "pending" }] }, { seq });
+    const f = foldGrown([
+      mk("turn.started", { messageId: "m" }, { seq: 1 }),
+      todo("a", 2),
+      todo("a2", 3),
+      mk("turn.ended", { outcome: "completed", durationMs: 1 }, { seq: 4 }),
+      mk("turn.started", { messageId: "n" }, { seq: 5 }),
+      todo("b", 6),
+      mk("turn.ended", { outcome: "completed", durationMs: 1 }, { seq: 7 }),
+    ]);
+    const lists = f.items.filter((i) => i.type === "todo");
+    expect(lists.map((l) => [l.key, l.items[0].text])).toEqual([
+      ["todo:2", "a2"],
+      ["todo:6", "b"],
+    ]);
+  });
+
+  it("keys turnless todo lists apart without a seq", () => {
+    const todo = (text: string) =>
+      mk("todo.updated", { items: [{ text, status: "pending" }] });
+    const f = foldRaw([
+      mk("turn.started", { messageId: "m" }),
+      todo("a"),
+      mk("turn.ended", { outcome: "completed", durationMs: 1 }),
+      mk("turn.started", { messageId: "n" }),
+      todo("b"),
+      mk("turn.ended", { outcome: "completed", durationMs: 1 }),
+    ]);
+    const keys = f.items.filter((i) => i.type === "todo").map((l) => l.key);
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(2);
+  });
+
   it("keeps a turnless call open when its group turns into a turn later", () => {
     const f = foldGrown([
       mk(

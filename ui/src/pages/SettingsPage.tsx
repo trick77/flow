@@ -156,12 +156,22 @@ export function SettingsPage({
               <SecretRow
                 kind="claude_token"
                 icon="agent"
+                texts={{
+                  name: "claudeToken",
+                  hint: "claudeTokenHint",
+                  placeholder: "claudeTokenPlaceholder",
+                }}
                 stored={loaded.keys.find((k) => isSecret(k, "claude_token"))}
                 onChange={setKeys}
               />
               <SecretRow
                 kind="anthropic"
                 icon="key"
+                texts={{
+                  name: "anthropicKey",
+                  hint: "anthropicKeyHint",
+                  placeholder: "anthropicKeyPlaceholder",
+                }}
                 stored={loaded.keys.find((k) => isSecret(k, "anthropic"))}
                 onChange={setKeys}
               />
@@ -169,6 +179,11 @@ export function SettingsPage({
                 kind="opencode_provider"
                 provider="deepseek"
                 icon="key"
+                texts={{
+                  name: "deepseekKey",
+                  hint: "deepseekKeyHint",
+                  placeholder: "deepseekKeyPlaceholder",
+                }}
                 stored={loaded.keys.find((k) =>
                   isSecret(k, "opencode_provider", "deepseek"),
                 )}
@@ -182,6 +197,17 @@ export function SettingsPage({
   );
 }
 
+// Failure is a form's failed request: the field the server named, if any,
+// and its error code.
+type Failure = { field?: string; code: ErrorCode };
+
+function failureOf(err: unknown): Failure {
+  return {
+    field: err instanceof ApiError ? err.field : undefined,
+    code: errorCode(err),
+  };
+}
+
 // ProfileForm edits the git identity. It says when only half of it is set:
 // sessions then get none.
 function ProfileForm({ initial }: { initial: Profile }) {
@@ -191,7 +217,7 @@ function ProfileForm({ initial }: { initial: Profile }) {
   const [email, setEmail] = useState(initial.gitEmail);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
-  const [failure, setFailure] = useState<{ field?: string; code: ErrorCode }>();
+  const [failure, setFailure] = useState<Failure>();
 
   const dirty =
     name.trim() !== saved.gitName || email.trim() !== saved.gitEmail;
@@ -209,10 +235,7 @@ function ProfileForm({ initial }: { initial: Profile }) {
         setDone(true);
       },
       (err: unknown) => {
-        setFailure({
-          field: err instanceof ApiError ? err.field : undefined,
-          code: errorCode(err),
-        });
+        setFailure(failureOf(err));
         setBusy(false);
       },
     );
@@ -291,7 +314,7 @@ function ProfileForm({ initial }: { initial: Profile }) {
 
 // MAX_INSTRUCTIONS is the backend's bound on the standing instructions, in
 // bytes of UTF-8 (profile.MaxInstructions).
-export const MAX_INSTRUCTIONS = 4000;
+const MAX_INSTRUCTIONS = 4000;
 
 const encoder = new TextEncoder();
 
@@ -375,7 +398,7 @@ function AgentForm({ initial }: { initial: Profile }) {
   const [attribution, setAttribution] = useState(saved.claudeAttribution);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
-  const [failure, setFailure] = useState<{ field?: string; code: ErrorCode }>();
+  const [failure, setFailure] = useState<Failure>();
 
   const bytes = instructionBytes(text);
   const over = bytes > MAX_INSTRUCTIONS;
@@ -404,10 +427,7 @@ function AgentForm({ initial }: { initial: Profile }) {
         setDone(true);
       },
       (err: unknown) => {
-        setFailure({
-          field: err instanceof ApiError ? err.field : undefined,
-          code: errorCode(err),
-        });
+        setFailure(failureOf(err));
         setBusy(false);
       },
     );
@@ -536,13 +556,8 @@ function isSecret(key: ApiKey, kind: SecretKind, provider?: string): boolean {
   return key.kind === kind && key.provider === provider;
 }
 
-// rowKey names a row's texts: its kind alone, or the kind and its provider
-// together for a kind that has several. Two providers of one kind must not
-// share a name, hint and placeholder.
-function rowKey(kind: SecretKind, provider?: string): string {
-  return provider ? `${kind}:${provider}` : kind;
-}
-
+// A row's name, hint and placeholder: two providers of one kind must not
+// share them.
 type RowText = {
   name: "claudeToken" | "anthropicKey" | "deepseekKey";
   hint: "claudeTokenHint" | "anthropicKeyHint" | "deepseekKeyHint";
@@ -552,55 +567,33 @@ type RowText = {
     | "deepseekKeyPlaceholder";
 };
 
-// A row without an entry here does not render at all.
-const rowText: Record<string, RowText | undefined> = {
-  claude_token: {
-    name: "claudeToken",
-    hint: "claudeTokenHint",
-    placeholder: "claudeTokenPlaceholder",
-  },
-  anthropic: {
-    name: "anthropicKey",
-    hint: "anthropicKeyHint",
-    placeholder: "anthropicKeyPlaceholder",
-  },
-  "opencode_provider:deepseek": {
-    name: "deepseekKey",
-    hint: "deepseekKeyHint",
-    placeholder: "deepseekKeyPlaceholder",
-  },
-};
-
 // SecretRow is one stored secret: whether it is stored and since when, a
 // field to store or replace it (empty every time it opens: a stored value is
 // never shown or sent back), and its delete, which asks first. A kind that has
 // several providers names the one this row is for: such a row is its kind and
-// its provider together, and a row whose pair has no texts does not render.
-export function SecretRow({
+// its provider together.
+function SecretRow({
   kind,
   provider,
   icon,
+  texts: text,
   stored,
   onChange,
 }: {
   kind: SecretKind;
   provider?: string;
   icon: IconName;
+  texts: RowText;
   stored?: ApiKey;
   onChange: (update: (keys: ApiKey[]) => ApiKey[]) => void;
 }) {
   const { t } = useTranslation("settings");
-  const text = rowText[rowKey(kind, provider)];
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<{ field?: string; code: ErrorCode }>();
+  const [failure, setFailure] = useState<Failure>();
   const inputId = `secret-${kind}${provider ? `-${provider}` : ""}`;
-
-  // A kind and provider nobody wrote a name, hint and placeholder for would
-  // show them as a row of another provider: it shows nothing instead.
-  if (!text) return null;
 
   const close = () => {
     setEditing(false);
@@ -620,10 +613,7 @@ export function SecretRow({
         setBusy(false);
       },
       (err: unknown) => {
-        setFailure({
-          field: err instanceof ApiError ? err.field : undefined,
-          code: errorCode(err),
-        });
+        setFailure(failureOf(err));
         setBusy(false);
       },
     );
