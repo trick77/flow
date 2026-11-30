@@ -13,6 +13,7 @@ import (
 
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
 )
 
 // StartKind is the sidecar's own first command (sidecar/src/options.ts START_KIND); not a contract kind.
@@ -44,6 +45,11 @@ type StartSpec struct {
 	AppendSystemPrompt string `json:"appendSystemPrompt,omitempty"`
 	// OwnerPrompt is the owner's preferences as text (host.OwnerPrompt), appended after AppendSystemPrompt.
 	OwnerPrompt string `json:"ownerPrompt,omitempty"`
+	// RolePrompt, Agents and SubagentPolicy are the session's role (Role): its text, the subagents it defines and
+	// what any other subagent runs on. All absent for a standard session.
+	RolePrompt     string           `json:"rolePrompt,omitempty"`
+	Agents         map[string]Agent `json:"agents,omitempty"`
+	SubagentPolicy *SubagentPolicy  `json:"subagentPolicy,omitempty"`
 	// Env is added over the sidecar's own environment for Claude Code; the host leaves it empty and controls the
 	// sidecar's process environment instead (Env).
 	Env map[string]string `json:"env,omitempty"`
@@ -79,6 +85,9 @@ type Session struct {
 	// OwnerPrompt is the owner's preferences as text (the agent language among them), the same at every start of
 	// the session.
 	OwnerPrompt string
+	// Role is the session's role (empty: standard) and Agents the subagents it defines, as the spec sends them.
+	Role   string
+	Agents []flowdproto.AgentSpec
 }
 
 // BaseSettings is the part of the Flow settings layer every session shares, also written to layout.Settings by flowd:
@@ -141,6 +150,7 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 		Effort: st.Effort, ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: s.ClaudeExecutable, SettingsPath: s.SettingsPath,
 		Settings: SettingsLayer(s), OwnerPrompt: s.OwnerPrompt, Version: s.Version}
 	spec.AdditionalDirectories, spec.AppendSystemPrompt = worktreeLayout(s.Cwd, st.Worktrees)
+	spec.RolePrompt, spec.Agents, spec.SubagentPolicy = Role(s.Role, s.Agents)
 	if s.MCPCommand != "" {
 		srv := MCPServer{Type: "stdio", Command: s.MCPCommand, Args: []string{"mcp"}}
 		if s.MCPToken != "" {

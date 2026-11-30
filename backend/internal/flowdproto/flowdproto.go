@@ -235,6 +235,11 @@ type SessionSpec struct {
 	Limits            Limits               `json:"limits"`
 	// ParentID is set for a started session; flowd passes it to the MCP server's session table.
 	ParentID string `json:"parentId,omitempty"`
+	// Role is the session's role (empty: standard) and Agents the subagents it defines. Both are sent on every start
+	// (a row fact and the catalog), so flowd keeps nothing of them; an older flowd ignores both and the session runs
+	// as a standard one.
+	Role   string      `json:"role,omitempty"`
+	Agents []AgentSpec `json:"agents,omitempty"`
 	// Replay plays the recorded demo turn for every message instead of starting the provider's agent: tests and the
 	// demo mode, whichever provider the session names. Provider decides the adapter otherwise: the Claude sidecar, or
 	// the OpenCode adapter over the sandbox's opencode serve.
@@ -249,6 +254,14 @@ type SessionSpec struct {
 	// Preferences are the owner's as the profile has them now. flowd keeps the ones of the session's first start
 	// (host.Spec.Preferences) and ignores later ones: a session keeps what it started with.
 	Preferences Preferences `json:"preferences,omitzero"`
+}
+
+// AgentSpec is a subagent the session's role defines, by the name the agent calls it. Model and effort are Flow's
+// choice; the text and tools are the host's.
+type AgentSpec struct {
+	Name   string       `json:"name"`
+	Model  string       `json:"model"`
+	Effort event.Effort `json:"effort,omitempty"`
 }
 
 // Preferences are the owner's agent preferences from the profile, the same for every agent type; each adapter turns

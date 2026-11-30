@@ -189,6 +189,31 @@ func TestNewAdapter_languageOnlyInTheOwnersText(t *testing.T) {
 	}
 }
 
+// The spec's role and agents reach the Claude session as sent; a standard session has neither.
+func TestNewAdapter_roleAndAgents(t *testing.T) {
+	paths := Paths{Node: layout.NodeBin, Claude: layout.ClaudeCLI, Settings: layout.Settings}
+	mk := func(role string, agents []flowdproto.AgentSpec) claude.Session {
+		t.Helper()
+		s := spec()
+		s.Session.Replay = false
+		s.Session.Role, s.Session.Agents = role, agents
+		a, err := newAdapter(s, Pace{}, paths, filepath.Join(t.TempDir(), "events.jsonl"), "1.2.3", nil,
+			func() AgentState { return AgentState{} }, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.(*claude.Adapter).Config().Session
+	}
+	agents := []flowdproto.AgentSpec{{Name: "Explore", Model: "claude-sonnet-5-5", Effort: event.EffortMedium},
+		{Name: "implementer", Model: "claude-opus-5-5", Effort: event.EffortMedium}}
+	if got := mk(claude.RoleOrchestrator, agents); got.Role != claude.RoleOrchestrator || !slices.Equal(got.Agents, agents) {
+		t.Errorf("orchestrator: role %q, agents %+v", got.Role, got.Agents)
+	}
+	if got := mk("", nil); got.Role != "" || got.Agents != nil {
+		t.Errorf("standard: role %q, agents %+v", got.Role, got.Agents)
+	}
+}
+
 // A session from before the preferences were kept (flowd gave it the zero value) resumes with exactly one change:
 // the settings layer turns the attribution off. No owner text is appended, whatever Flow's current preferences say.
 func TestNewAdapter_sessionFromBefore(t *testing.T) {

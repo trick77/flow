@@ -897,6 +897,41 @@ func TestStartSpec_ownerPromptBesideTheNote(t *testing.T) {
 	}
 }
 
+// An orchestrator session's start line carries its role text, its subagents' definitions with the spec's models and
+// efforts, and the policy for every other subagent.
+func TestStartSpec_orchestratorRole(t *testing.T) {
+	s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: "/w", Role: claude.RoleOrchestrator,
+		Agents: []flowdproto.AgentSpec{{Name: "Explore", Model: "claude-sonnet-5-5", Effort: event.EffortMedium},
+			{Name: "implementer", Model: "claude-opus-5-5", Effort: event.EffortHigh}}}, adapterkit.AgentState{})
+	line, err := claude.StartLine("start-1", s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Data struct {
+			RolePrompt string `json:"rolePrompt"`
+			Agents     map[string]struct {
+				Model  string `json:"model"`
+				Effort string `json:"effort"`
+			} `json:"agents"`
+			SubagentPolicy struct {
+				Inherit []string `json:"inherit"`
+				Model   string   `json:"model"`
+				Effort  string   `json:"effort"`
+			} `json:"subagentPolicy"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(line, &got); err != nil {
+		t.Fatal(err)
+	}
+	d := got.Data
+	if !strings.HasPrefix(d.RolePrompt, "## Orchestrated session") || d.Agents["Explore"].Model != "claude-sonnet-5-5" ||
+		d.Agents["implementer"].Effort != "high" || !slices.Equal(d.SubagentPolicy.Inherit, []string{"Plan"}) ||
+		d.SubagentPolicy.Model != "opus" || d.SubagentPolicy.Effort != "medium" {
+		t.Errorf("start line %s", line)
+	}
+}
+
 // The real sidecar (sidecar/dist) accepts the start line and speaks the protocol. No message is sent, so the SDK's
 // query never runs and Claude Code is never started; claudeExecutable points nowhere besides.
 func TestRealSidecar_acceptsTheStartLine(t *testing.T) {

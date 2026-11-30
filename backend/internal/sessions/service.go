@@ -612,6 +612,12 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 	if se.ParentID != nil {
 		spec.ParentID = *se.ParentID
 	}
+	if se.Role == string(apitypes.SessionRoleOrchestrator) {
+		spec.Role = se.Role
+		for _, a := range orchestrated.Subagents {
+			spec.Agents = append(spec.Agents, flowdproto.AgentSpec{Name: a.Name, Model: a.Model, Effort: event.Effort(a.Effort)})
+		}
+	}
 	// The preferences count only at a session's first start: flowd keeps those and ignores later ones. A session
 	// that has run goes on without them when the profile cannot be read, so a send, stop or command does not fail
 	// for a value flowd throws away; flowd then falls back to what it kept (or, its spec and log lost, the defaults).

@@ -27,7 +27,7 @@ var orchestrated = apitypes.Composition{
 	ID:           apitypes.Orchestrated,
 	Orchestrator: apitypes.CompositionRole{Name: "orchestrator", Model: "claude-fable-5-2", Effort: apitypes.EffortMedium},
 	Subagents: []apitypes.CompositionRole{
-		{Name: "Explore", Model: "claude-sonnet-5-5"},
+		{Name: "Explore", Model: "claude-sonnet-5-5", Effort: apitypes.EffortMedium},
 		{Name: "implementer", Model: "claude-opus-5-5", Effort: apitypes.EffortMedium},
 	},
 }
