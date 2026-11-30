@@ -107,6 +107,12 @@ export interface TaskRow {
   nested: boolean;
 }
 
+// taskRuns: a background task (a call's or a row of its own) still runs: no
+// end yet, and not ambient work.
+export function taskRuns(t: ToolTask | TaskRow | undefined): boolean {
+  return t?.background === true && !t.ambient && t.status === undefined;
+}
+
 // A subagent's text (assistant.text with parentTool): under its subagent's
 // row with the steps it narrates, not a step itself.
 export interface NoteRow {
@@ -276,7 +282,7 @@ export interface Folded {
 // open: a request of this turn that has no resolution yet. A request whose
 // turn ended (an interrupt, a lost turn) can no longer be answered even
 // without its resolved event.
-export function stillOpen(
+function stillOpen(
   item: { turn?: string; resolved?: unknown },
   ended: ReadonlySet<string>,
 ): boolean {
@@ -319,7 +325,7 @@ function interruptMarker(raw: unknown): boolean {
 // keeps its generic row: nothing unknown is hidden.
 const HIDDEN_PASSTHROUGH = new Set(["command_lifecycle", "rate_limit_event"]);
 
-export function hiddenPassthrough(
+function hiddenPassthrough(
   provider: Provider,
   name: string,
   raw: unknown,
@@ -514,6 +520,9 @@ function createFolder(): Folder {
   let provider: Provider | undefined;
   let turnOpen = false;
   let openTurn: string | undefined;
+  // The group a turn without a turn id started; its end ends that group,
+  // wherever later items put it.
+  let turnlessFold: FoldItem | undefined;
   // The latest thinking estimate, until the agent does something else.
   let thinking: { turn?: string; tokens?: number } | undefined;
 
@@ -565,9 +574,7 @@ function createFolder(): Folder {
       return f && !closed.has(f) ? f : undefined;
     }
     const last = items[items.length - 1];
-    return last?.type === "fold" && last.key.startsWith("fold:")
-      ? last
-      : undefined;
+    return last?.type === "fold" && !foldTurn.has(last) ? last : undefined;
   };
 
   // foldFor finds or opens the group for the event's row, where the row
@@ -613,11 +620,11 @@ function createFolder(): Folder {
   const addRow = (e: TypedEvent, row: ActivityRow) => {
     const parent =
       e.parentTool !== undefined ? tools.get(e.parentTool) : undefined;
-    const pf = parent && rowFold.get(parent);
     let f: FoldItem;
     let at: number;
-    if (parent && pf) {
-      f = pf;
+    if (parent) {
+      // Every row went through addRow: the call's row has its group.
+      f = rowFold.get(parent)!;
       at = f.rows.indexOf(parent) + 1;
       while (at < f.rows.length && descends(f.rows[at], parent.toolId)) at++;
       rowParent.set(row, parent.toolId);
@@ -650,10 +657,7 @@ function createFolder(): Folder {
       state: "queued",
     };
     gates.push(g);
-    const f = foldFor(e);
-    f.rows.push(g);
-    rowFold.set(g, f);
-    dirty.add(f);
+    addRow(e, g);
     return g;
   };
 
@@ -726,17 +730,16 @@ function createFolder(): Folder {
       if (name === TASK_UPDATED) return true;
       // A step of its own: the thinking before it is over.
       if (!rec.ambient) thinking = undefined;
-      const f = foldFor(e);
       row = {
         type: "task",
-        key: `task:${m.taskId}:${e.seq ?? f.rows.length}`,
+        // Without a seq, the row's place in the group addRow puts it in.
+        key: `task:${m.taskId}:${e.seq ?? foldFor(e).rows.length}`,
         background: rec.background,
         ambient: rec.ambient,
         nested: false,
       };
       if (rec.description !== undefined) row.description = rec.description;
-      f.rows.push(row);
-      rowFold.set(row, f);
+      addRow(e, row);
     }
     // The task moved on to another row (a later turn's, a later call's):
     // the one it leaves says so.
@@ -826,6 +829,7 @@ function createFolder(): Folder {
           f.running = true;
           f.startedAt = e.ts;
           dirty.add(f);
+          turnlessFold = f;
         }
         turnOpen = true;
         break;
@@ -833,14 +837,17 @@ function createFolder(): Folder {
       case "turn.ended": {
         // A turn without a row still shows how long it took: its group,
         // empty, opens here.
-        if (e.turn === undefined || !groups.has(e.turn)) {
-          const f = foldFor(e);
-          if (e.turn === undefined) {
-            f.running = false;
-            f.durationMs = e.data.durationMs;
-            f.outcome = e.data.outcome;
-            dirty.add(f);
-          }
+        if (e.turn === undefined) {
+          const f = turnlessFold ?? foldFor(e);
+          f.running = false;
+          f.durationMs = e.data.durationMs;
+          f.outcome = e.data.outcome;
+          dirty.add(f);
+          turnlessFold = undefined;
+          // The turn's todo list is done: the next one is a new list.
+          todos.delete("");
+        } else if (!groups.has(e.turn)) {
+          foldFor(e);
         }
         // Lost: the host that ran the turn is gone, and its tasks with it.
         if (e.data.outcome === "lost") endTasks();
@@ -881,7 +888,7 @@ function createFolder(): Folder {
         // narrates: none of them lands above it.
         const parent =
           e.parentTool !== undefined ? tools.get(e.parentTool) : undefined;
-        if (parent && rowFold.has(parent)) {
+        if (parent) {
           const n: NoteRow = {
             type: "note",
             key: `note:${e.data.blockId}`,
@@ -1055,7 +1062,8 @@ function createFolder(): Folder {
         }
         const t: TodoListItem = {
           type: "todo",
-          key: `todo:${e.turn ?? e.seq}`,
+          // Without a turn or seq, the list's place in the timeline.
+          key: `todo:${e.turn ?? e.seq ?? items.length}`,
           items: e.data.items,
         };
         todos.set(k, t);
@@ -1196,8 +1204,7 @@ function createFolder(): Folder {
     for (const rec of tasks.values()) {
       const row = rec.row;
       if (row === undefined || rowFold.get(row)?.running === true) continue;
-      const task = row.type === "tool" ? row.task : row;
-      if (task?.background && !task.ambient && task.status === undefined) {
+      if (taskRuns(row.type === "tool" ? row.task : row)) {
         out.lateWork = true;
         break;
       }

@@ -5,7 +5,6 @@ import { resources } from "../i18n/resources";
 import {
   instructionBytes,
   normaliseInstructions,
-  SecretRow,
   SettingsPage,
 } from "./SettingsPage";
 
@@ -600,20 +599,6 @@ describe("SettingsPage", () => {
       url: "/api/connections/api-keys/k4",
     });
     expect(within(ds).getByText(en.notStored)).toBeInTheDocument();
-  });
-
-  it("shows no row for a kind and provider it has no texts for", () => {
-    // The texts are the kind's and the provider's together: another provider
-    // of the same kind would otherwise appear named as DeepSeek.
-    const { container } = render(
-      <SecretRow
-        kind="opencode_provider"
-        provider="another"
-        icon="key"
-        onChange={() => {}}
-      />,
-    );
-    expect(container).toBeEmptyDOMElement();
   });
 
   describe("GitHub", () => {

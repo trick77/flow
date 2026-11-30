@@ -4,15 +4,16 @@ import { useTranslation } from "react-i18next";
 import { TOOL_KIND_VALUES, type ToolKind } from "../contract/events.gen";
 import { formatNumber } from "../i18n/format";
 import { Icon, type IconName } from "../shell/Icon";
-import type {
-  ActivityRow,
-  FoldItem,
-  GateRow,
-  NoteRow,
-  RawRow,
-  TaskRow,
-  Thinking,
-  ToolRow,
+import {
+  type ActivityRow,
+  type FoldItem,
+  type GateRow,
+  type NoteRow,
+  type RawRow,
+  type TaskRow,
+  taskRuns,
+  type Thinking,
+  type ToolRow,
 } from "./fold";
 import { useFormatDuration, useNow } from "./time";
 import { WorkingDots } from "./WorkingDots";
@@ -34,7 +35,7 @@ const kindIcons: Record<ToolKind, IconName> = {
 
 // knownKind maps a tool kind this build does not know to other: enum values
 // may grow (docs/events.md).
-export function knownKind(kind: string): ToolKind {
+function knownKind(kind: string): ToolKind {
   return TOOL_KIND_VALUES.includes(kind as ToolKind)
     ? (kind as ToolKind)
     : "other";
@@ -94,10 +95,12 @@ function ToolSummary({ row }: { row: ToolRow }) {
     );
   }
   if (task?.background) {
-    if (!task.status && task.ambient) return null;
+    const runs = taskRuns(task);
+    // An ambient task without an end shows nothing.
+    if (!task.status && !runs) return null;
     return (
       <Summary tone={failed ? "bad" : undefined}>
-        {task.status ? t("taskStatus.completed") : t("taskRunning")}
+        {runs ? t("taskRunning") : t("taskStatus.completed")}
       </Summary>
     );
   }
@@ -305,8 +308,18 @@ function UnknownToolDetails({ row }: { row: ToolRow }) {
   );
 }
 
-function ToolRowView({ row, live }: { row: ToolRow; live: boolean }) {
+// ToolHead is a call's verb, running or done, and its target.
+function ToolHead({ row, running }: { row: ToolRow; running: boolean }) {
   const verb = useToolVerb();
+  return (
+    <>
+      <span className="verb">{verb(row, running)}</span>
+      <ToolTarget row={row} />
+    </>
+  );
+}
+
+function ToolRowView({ row, live }: { row: ToolRow; live: boolean }) {
   const [open, setOpen] = useState(false);
   // The verb says whether the call returned; the spinner whether its work,
   // a background task's included, goes on.
@@ -322,12 +335,7 @@ function ToolRowView({ row, live }: { row: ToolRow; live: boolean }) {
       fin?.output !== undefined);
   // A command: the row's line cuts it, the whole of it opens below, wrapped.
   const command = kind === "bash" && row.command !== undefined;
-  const head = (
-    <>
-      <span className="verb">{verb(row, running)}</span>
-      <ToolTarget row={row} />
-    </>
-  );
+  const head = <ToolHead row={row} running={running} />;
   return (
     <div
       className={row.nested ? "trow nested" : "trow"}
@@ -358,15 +366,13 @@ function ToolRowView({ row, live }: { row: ToolRow; live: boolean }) {
 // RawRowView is a provider message nobody maps yet: the provider's name for
 // it, the message itself on demand.
 function RawRowView({ row }: { row: RawRow }) {
-  const { t } = useTranslation("timeline");
   const [open, setOpen] = useState(false);
   return (
     <div className={row.nested ? "trow nested" : "trow"} data-testid={row.key}>
       <TraceIcon spin={false} name="box" />
       <div className="ttext">
         <Toggle open={open} onToggle={() => setOpen(!open)}>
-          <span className="verb">{t("passthrough")}</span>
-          <span className="mono">{row.name}</span>
+          <RawHead row={row} />
         </Toggle>
         {open && <RawBlock value={row.raw} truncated={row.rawTruncated} />}
       </div>
@@ -374,18 +380,42 @@ function RawRowView({ row }: { row: RawRow }) {
   );
 }
 
+// RawHead is the provider's name for a message nobody maps yet.
+function RawHead({ row }: { row: RawRow }) {
+  const { t } = useTranslation("timeline");
+  return (
+    <>
+      <span className="verb">{t("passthrough")}</span>
+      <span className="mono">{row.name}</span>
+    </>
+  );
+}
+
+// GateHead is a check's state and its repo.
+function GateHead({ row }: { row: GateRow }) {
+  const { t } = useTranslation("timeline");
+  return (
+    <>
+      <span className="verb">
+        {row.state === "queued"
+          ? t("gateWaiting")
+          : t(row.state === "finished" ? "gateRan" : "gateRunning")}
+      </span>
+      {row.repo && <span className="mono">{row.repo}</span>}
+    </>
+  );
+}
+
 function GateRowView({ row, live }: { row: GateRow; live: boolean }) {
   const { t } = useTranslation("timeline");
   const duration = useFormatDuration();
   const running = live && row.state === "started";
-  const repo = row.repo ? <span className="mono">{row.repo}</span> : null;
   if (row.state === "queued") {
     return (
       <div className="trow" data-testid={row.key}>
         <TraceIcon spin={false} name="clock" />
         <span className="ttext">
-          <span className="verb">{t("gateWaiting")}</span>
-          {repo}
+          <GateHead row={row} />
         </span>
         {row.position !== undefined && (
           <Summary>
@@ -406,8 +436,7 @@ function GateRowView({ row, live }: { row: GateRow; live: boolean }) {
     <div className="trow" data-testid={row.key}>
       <TraceIcon spin={running} name="shield" />
       <span className="ttext">
-        <span className="verb">{t(done ? "gateRan" : "gateRunning")}</span>
-        {repo}
+        <GateHead row={row} />
       </span>
       {done && (
         <Summary tone={failed ? "bad" : "ok"}>
@@ -435,7 +464,7 @@ function TaskRowView({ row, live }: { row: TaskRow; live: boolean }) {
       <span className="ttext">
         <TaskHead row={row} />
       </span>
-      {(row.status || (row.background && !row.ambient)) && (
+      {(row.status || taskRuns(row)) && (
         <Summary tone={rowFailed(row) ? "bad" : undefined}>
           {row.status ? t(`taskStatus.${row.status}`) : t("taskRunning")}
         </Summary>
@@ -484,7 +513,7 @@ function Row({ row, live }: { row: ActivityRow; live: boolean }) {
 // rowRunning: the row's work goes on: a call that has not returned, its
 // background task, a check run, a task without an end. Ambient tasks are
 // not activity (the SDK asks hosts to keep them out of activity indicators).
-export function rowRunning(row: ActivityRow): boolean {
+function rowRunning(row: ActivityRow): boolean {
   switch (row.type) {
     case "gate":
       return row.state !== "finished";
@@ -494,37 +523,29 @@ export function rowRunning(row: ActivityRow): boolean {
     case "task":
       return !row.ambient && row.status === undefined;
     case "tool":
-      if (!row.finished) return true;
-      return (
-        row.task?.background === true &&
-        !row.task.ambient &&
-        row.task.status === undefined
-      );
+      return !row.finished || taskRuns(row.task);
   }
 }
 
 // rowStep: the row counts as a step of its group; an ambient task's own row
 // and a subagent's text do not.
-export function rowStep(row: ActivityRow): boolean {
+function rowStep(row: ActivityRow): boolean {
   return !((row.type === "task" && row.ambient) || row.type === "note");
 }
 
 // lateRows are a group's rows whose work goes on after their turn ended: a
 // background task without an end, and the calls under it, at any depth,
 // that have not returned. A call cut off with its turn runs no more.
-export function lateRows(rows: ActivityRow[]): Set<ActivityRow> {
+function lateRows(rows: ActivityRow[]): Set<ActivityRow> {
   const late = new Set<ActivityRow>();
   const going = new Set<string>();
   for (const r of rows) {
     if (r.type === "task") {
-      if (r.background && rowRunning(r)) late.add(r);
+      if (taskRuns(r)) late.add(r);
       continue;
     }
     if (r.type !== "tool") continue;
-    const own =
-      r.task?.background === true &&
-      !r.task.ambient &&
-      r.task.status === undefined;
+    const own = taskRuns(r.task);
     const under = !r.finished && r.parent !== undefined && going.has(r.parent);
     if (own || under) {
       late.add(r);
@@ -538,7 +559,7 @@ export function lateRows(rows: ActivityRow[]): Set<ActivityRow> {
 // tone and the folded line's count, so a failure is never hidden in a closed
 // group. A finished check failed unless it exited 0; a call the owner denied
 // did not fail.
-export function rowFailed(row: ActivityRow): boolean {
+function rowFailed(row: ActivityRow): boolean {
   switch (row.type) {
     case "gate":
       return row.state === "finished" && row.exitCode !== 0;
@@ -562,35 +583,14 @@ export function rowFailed(row: ActivityRow): boolean {
 }
 
 // StepHead is one step as its row starts: verb and target, running or done.
-function StepHead({ row, live }: { row: ActivityRow; live: boolean }) {
-  const { t } = useTranslation("timeline");
-  const verb = useToolVerb();
+function StepHead({ row }: { row: ActivityRow }) {
   switch (row.type) {
     case "tool":
-      return (
-        <>
-          <span className="verb">{verb(row, live && !row.finished)}</span>
-          <ToolTarget row={row} />
-        </>
-      );
+      return <ToolHead row={row} running={!row.finished} />;
     case "gate":
-      return (
-        <>
-          <span className="verb">
-            {row.state === "queued"
-              ? t("gateWaiting")
-              : t(row.state === "finished" ? "gateRan" : "gateRunning")}
-          </span>
-          {row.repo && <span className="mono">{row.repo}</span>}
-        </>
-      );
+      return <GateHead row={row} />;
     case "raw":
-      return (
-        <>
-          <span className="verb">{t("passthrough")}</span>
-          <span className="mono">{row.name}</span>
-        </>
-      );
+      return <RawHead row={row} />;
     case "task":
       return <TaskHead row={row} />;
     case "note":
@@ -611,16 +611,22 @@ function currentStep(rows: ActivityRow[]): ActivityRow | undefined {
   return undefined;
 }
 
-// Clock is "Working for 2m 14s" counting from turn.started, or "Worked for
-// 2m 14s" with the outcome once the turn is over.
+// RunningClock is "Working for 2m 14s" counting from turn.started (from now
+// without it).
+export function RunningClock({ startedAt }: { startedAt?: string }) {
+  const { t } = useTranslation("timeline");
+  const duration = useFormatDuration();
+  const now = useNow(true);
+  const start = startedAt ? Date.parse(startedAt) : now;
+  return <>{t("working", { duration: duration(now - start) })}</>;
+}
+
+// Clock is the running clock, or "Worked for 2m 14s" with the outcome once
+// the turn is over.
 function Clock({ fold }: { fold: FoldItem }) {
   const { t } = useTranslation("timeline");
   const duration = useFormatDuration();
-  const now = useNow(fold.running);
-  if (fold.running) {
-    const start = fold.startedAt ? Date.parse(fold.startedAt) : now;
-    return <>{t("working", { duration: duration(now - start) })}</>;
-  }
+  if (fold.running) return <RunningClock startedAt={fold.startedAt} />;
   if (fold.durationMs === undefined) return <>{t("activity")}</>;
   const label = t("worked", { duration: duration(fold.durationMs) });
   const outcome =
@@ -686,7 +692,7 @@ function FoldLine({
                 })}
             </>
           ) : (
-            step && <StepHead row={step} live />
+            step && <StepHead row={step} />
           )}
         </span>
       )}
