@@ -662,6 +662,26 @@ func TestCreate_orchestrated(t *testing.T) {
 		t.Errorf("plain session: %d %+v", w.Code, s.Summary)
 	}
 
+	// An orchestrator starts in plan whatever mode was asked for; a plain session keeps its own.
+	w = create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"accept_edits",
+		"title":"o-mode"}`)
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	if w.Code != http.StatusCreated || s.Summary.Mode != apitypes.PermissionModePlan {
+		t.Errorf("orchestrator mode: %d %+v", w.Code, s.Summary)
+	}
+	if spec, ok := r.sb.api.Spec(s.Summary.ID); !ok || spec.Mode != event.PermissionModePlan {
+		t.Errorf("orchestrator spec mode %+v (found %v)", spec, ok)
+	}
+	w = create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"accept_edits",
+		"title":"plain-mode"}`)
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	if w.Code != http.StatusCreated || s.Summary.Mode != apitypes.PermissionModeAcceptEdits {
+		t.Errorf("plain mode: %d %+v", w.Code, s.Summary)
+	}
+	if spec, ok := r.sb.api.Spec(s.Summary.ID); !ok || spec.Mode != event.PermissionModeAcceptEdits {
+		t.Errorf("plain spec mode %+v (found %v)", spec, ok)
+	}
+
 	// An effort that asks for no other one: default (a picker's "nothing chosen") or the composition's own.
 	for _, effort := range []string{"default", "medium"} {
 		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"ask",

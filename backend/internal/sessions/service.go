@@ -198,7 +198,7 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 	}
 	// The orchestrated composition in place of a model: the session runs on its orchestrator's model and effort, under
 	// the role orchestrator. Nothing past this point sees the composition's id, only the model it resolves to.
-	model, effort, role := in.Model, string(in.Effort), string(apitypes.SessionRoleStandard)
+	model, effort, role, mode := in.Model, string(in.Effort), string(apitypes.SessionRoleStandard), string(in.Mode)
 	if model == apitypes.Orchestrated {
 		if in.Provider != apitypes.ProviderClaude {
 			return apitypes.Session{}, apitypes.Invalid("model")
@@ -210,6 +210,9 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 		}
 		model, effort = orchestrated.Orchestrator.Model, string(orchestrated.Orchestrator.Effort)
 		role = string(apitypes.SessionRoleOrchestrator)
+		// An orchestrator plans before it changes anything, whatever mode was asked for. The server enforces that at
+		// the start only; later turns follow the role's text.
+		mode = string(event.PermissionModePlan)
 	}
 	if !apitypes.ValidModel(model) {
 		return apitypes.Session{}, apitypes.Invalid("model")
@@ -287,7 +290,7 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 		return apitypes.Session{}, err
 	}
 	se := Session{ID: store.NewID(), ProjectID: in.ProjectID, Title: title, TitleSource: source, Provider: string(in.Provider),
-		Model: model, Effort: effort, Role: role, Mode: string(in.Mode), Status: string(event.SessionStatusIdle)}
+		Model: model, Effort: effort, Role: role, Mode: mode, Status: string(event.SessionStatusIdle)}
 	if in.Message != nil {
 		se.ClientID = in.Message.ClientID
 	}

@@ -364,7 +364,7 @@
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }, { "$ref": "#/components/parameters/RequestID" }],
       "post": {
         "tags": ["timeline"], "operationId": "replyPlan", "x-flow-area": "timeline",
-        "summary": "Approve or reject a plan", "description": "Approve (optionally with the mode to continue in, which becomes the session's mode) or reject with feedback, which the agent reads as the reason to keep planning. A mode with a rejection, or feedback past 64 KiB, is invalid_request; a mode above the cap is mode_above_cap. One reply per request; a request no longer open (or a stopped sandbox) is request_not_pending.",
+        "summary": "Approve or reject a plan", "description": "Approve (optionally with the mode to continue in, which becomes the session's mode; an approval without one continues an orchestrator session still in plan mode in auto, lowered to the session's cap when that ranks below auto, and not when the cap is plan; any other session keeps its mode) or reject with feedback, which the agent reads as the reason to keep planning. A mode with a rejection, or feedback past 64 KiB, is invalid_request; a mode above the cap is mode_above_cap. One reply per request; a request no longer open (or a stopped sandbox) is request_not_pending.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PlanAnswer" } } } },
         "responses": { "204": { "description": "Delivered." }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -825,7 +825,7 @@
           "claudeAuth": { "$ref": "#/components/schemas/ClaudeAuth", "description": "For provider claude; default subscription_token. Never inferred from which credentials exist." },
           "model": { "type": "string", "description": "A model id, or a composition's id (orchestrated), which the server resolves to the composition's orchestrator model and effort and the role orchestrator; with it, an absent effort, default or the composition's own effort is accepted and the session runs at the composition's effort, any other effort is invalid_request." },
           "effort": { "$ref": "#/components/schemas/Effort", "description": "Absent: default." },
-          "mode": { "$ref": "#/components/schemas/PermissionMode" },
+          "mode": { "$ref": "#/components/schemas/PermissionMode", "description": "Validated as given; a composition's session (model orchestrated) starts in plan whatever mode says." },
           "title": { "type": "string", "description": "Else derived from the first message." },
           "message": { "$ref": "#/components/schemas/MessageCreate" }
         }
