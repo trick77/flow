@@ -808,6 +808,9 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   inside the text is kept (a format character; only control characters are refused). Tabs pass, unlike in
   the git fields: the text is prose for a system prompt and reaches only the start line (JSON) and the prompt, never
   an environment file.
+- **Default model** (`defaultModel` on the profile and on a project) is checked for syntax only. The server never
+  applies it: `POST /api/sessions` requires `model`. The new-session form alone preselects, in the order project,
+  owner, last used in this browser, catalog default, skipping a value no available provider offers.
 
 ## Failures
 

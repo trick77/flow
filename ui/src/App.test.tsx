@@ -331,6 +331,12 @@ describe("App", () => {
       screen.getByText("What should we work on in scener?"),
     ).toBeInTheDocument();
     fireEvent.change(box, { target: { value: "Clamp the width" } });
+    // A start waits for the profile read of this showing.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: en.composer.start }),
+      ).toBeEnabled(),
+    );
     fireEvent.keyDown(box, { key: "Enter" });
 
     expect(
@@ -342,8 +348,12 @@ describe("App", () => {
       screen.getByRole("navigation", { name: en.sidebar.listLabel }),
     ).getByRole("button", { name: /Clamp the width/ });
     expect(row).toHaveAttribute("aria-current", "true");
-    expect(FakeEventSource.forUrl("/api/sessions/s-new/events")).toHaveLength(
-      1,
+    // The stream opens in a passive effect, which may run after the commit
+    // that shows the heading.
+    await waitFor(() =>
+      expect(FakeEventSource.forUrl("/api/sessions/s-new/events")).toHaveLength(
+        1,
+      ),
     );
   });
 
