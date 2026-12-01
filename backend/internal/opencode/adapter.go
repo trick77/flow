@@ -155,6 +155,9 @@ type run struct {
 	// unconfirmed interrupt), or the server started an execution of the session with no turn open: the next post
 	// stops it first, so its tail cannot arrive as the new turn's frames.
 	dirty bool
+	// unchecked: the stream broke with no turn open, so an execution the server started meanwhile went unseen; the
+	// reconnect asks the active list, and only a session that runs (or a list that cannot be read) marks dirty.
+	unchecked bool
 	// turn is the open turn, nil while none runs. deliverC and graceC are the two waits it may be in; deliverFails
 	// counts the delivery waits whose message list could not be read, since a server that does not answer is not a
 	// prompt that never ran.
@@ -338,6 +341,12 @@ func (r *run) broke(err error) {
 		return
 	}
 	r.a.cfg.Log.Warn("opencode event stream ended", "err", err)
+	if r.turn == nil {
+		// With no turn open, an execution the server starts while the stream is down (a background shell result) is
+		// never seen, nor the prompt it raises; the stream has no replay. The reconnect asks whether the session runs
+		// (checkIdle); one that does is stopped by the next post first.
+		r.unchecked = true
+	}
 	if r.turn != nil && !r.catchingUp {
 		// The turn keeps its open tools and its sums: its missing frames come from the record from here on. The bound
 		// runs from this break; a later break of the same catch-up does not restart it.
@@ -484,6 +493,26 @@ func (r *run) stayCatchingUp() {
 	r.resyncRetryC = time.After(r.a.cfg.Reconnect)
 }
 
+// checkIdle settles a stream break that came with no turn open, once the stream is back: the next post stops the
+// session first only when it runs now, or when the active list cannot say. Frames from here on are seen, so a later
+// execution marks dirty by its own frame.
+func (r *run) checkIdle() {
+	if !r.unchecked {
+		return
+	}
+	r.unchecked = false
+	if r.turn != nil {
+		return // a turn opened since: its own frames and stop handling cover it
+	}
+	runs, err := r.a.cfg.Client.Running(r.ctx, r.sid)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode active list not read after a reconnect", "err", err)
+	}
+	if err != nil || runs {
+		r.dirty = true
+	}
+}
+
 // executeRunning reports whether the session executes now. A turn whose record has no end is either still running or
 // was killed with the server; the active list says which. ok is false when the call itself failed: it then answers
 // neither, and the turn stays in its catch-up rather than being ended on a call that said nothing.
@@ -623,6 +652,7 @@ func (r *run) frame(env Envelope) {
 			// The stream is back: the turn's record is what its missing frames come from.
 			r.catchUp()
 		}
+		r.checkIdle()
 		return
 	}
 	if env.Type == "session.created" && r.childCreated(env) {
@@ -872,13 +902,6 @@ func (r *run) stopGiveUp() {
 	r.resyncC, r.resyncRetryC = nil, nil
 }
 
-// endTurn closes the open turn with d and emits it. Its execution may still run, so the next post stops it first.
-func (r *run) endTurn(d event.EventDraft) {
-	r.endTurnNow()
-	r.dirty = true
-	r.emit(d)
-}
-
 // endTurnNow closes a turn whose own end arrived — from the stream or from the message list: nothing about it runs
 // unseen any more, so the next post needs no stop first.
 func (r *run) endTurnNow() {
@@ -893,16 +916,16 @@ func (r *run) endTurnNow() {
 }
 
 // endTurnWithTools ends the open turn the way an end frame would: the tools it still holds finish as interrupted
-// first, since the frames that would have finished them will not come.
+// first, since the frames that would have finished them will not come. Its execution may still run, so the next post
+// stops it first.
 func (r *run) endTurnWithTools(outcome event.TurnOutcome, code string) {
 	if r.turn == nil {
 		return
 	}
-	t := r.turn
-	if !r.emitAll(t.closeOpenTools(time.Now().UnixMilli())) {
-		return
-	}
-	r.endTurn(t.endedDraft(outcome, code))
+	ds := r.turn.endDrafts(outcome, code, time.Now().UnixMilli())
+	r.endTurnNow()
+	r.dirty = true
+	r.emitAll(ds)
 }
 
 // emit passes a draft to the host, giving up when the host stops.
@@ -1083,7 +1106,7 @@ func (r *run) send(c event.Command) {
 		}
 		r.ensured = true
 	}
-	if fresh || r.dirty {
+	if fresh || r.dirty || r.unchecked {
 		// Nothing of an earlier execution may still run when this message goes in (a restarted host's first turn, or
 		// one this adapter ended by itself). Only a stop the server answered leaves the flag clear; a failed call
 		// means the earlier execution may still run, so this message is not posted at all.
@@ -1092,7 +1115,7 @@ func (r *run) send(c event.Command) {
 			r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
 			return
 		}
-		r.dirty = false
+		r.dirty, r.unchecked = false, false
 	}
 	if !r.started {
 		r.started = true
@@ -1310,7 +1333,7 @@ func (r *run) stopAgain() {
 // nobody recording it. A turn open or a flag that an earlier execution may still run both mean something may be
 // running.
 func (r *run) stopTurn() {
-	if r.turn == nil && !r.dirty {
+	if r.turn == nil && !r.dirty && !r.unchecked {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), 5*time.Second)

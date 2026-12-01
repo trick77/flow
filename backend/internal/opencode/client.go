@@ -71,23 +71,18 @@ type Message struct {
 // UnmarshalJSON reads an entry's time the way a part's is read: the time sits in a "time" object beside the fields
 // the row uses, so the decode lifts its completion onto the entry.
 func (m *Message) UnmarshalJSON(b []byte) error {
-	var v struct {
-		ID      string   `json:"id"`
-		Type    string   `json:"type"`
-		Model   Model    `json:"model"`
-		Parts   []Part   `json:"content"`
-		Cost    *float64 `json:"cost"`
-		Tokens  *Tokens  `json:"tokens"`
-		Outcome string   `json:"outcome"`
-		Time    struct {
+	type plain Message // the fields without this method
+	*m = Message{}
+	v := struct {
+		*plain
+		Time struct {
 			Completed int64 `json:"completed"`
 		} `json:"time"`
-	}
+	}{plain: (*plain)(m)}
 	if err := json.Unmarshal(b, &v); err != nil {
 		return err
 	}
-	*m = Message{ID: v.ID, Type: v.Type, Model: v.Model, Parts: v.Parts, Cost: v.Cost,
-		Tokens: v.Tokens, Outcome: v.Outcome, Done: v.Time.Completed != 0}
+	m.Done = v.Time.Completed != 0
 	return nil
 }
 
@@ -113,24 +108,21 @@ type Part struct {
 // UnmarshalJSON reads a part's times: they sit in a "time" object beside the fields the row uses, so the decode
 // lifts them onto the part itself.
 func (p *Part) UnmarshalJSON(b []byte) error {
-	var v struct {
-		Type  string     `json:"type"`
-		Text  string     `json:"text"`
-		ID    string     `json:"id"`
-		Name  string     `json:"name"`
-		State *ToolState `json:"state"`
-		Time  struct {
+	type plain Part // the fields without this method
+	*p = Part{}
+	v := struct {
+		*plain
+		Time struct {
 			Created   int64 `json:"created"`
 			Ran       int64 `json:"ran"`
 			Completed int64 `json:"completed"`
 		} `json:"time"`
-	}
+	}{plain: (*plain)(p)}
 	if err := json.Unmarshal(b, &v); err != nil {
 		return err
 	}
-	*p = Part{Type: v.Type, Text: v.Text, ID: v.ID, Name: v.Name, State: v.State,
-		CreatedMs: v.Time.Created, CompletedMs: v.Time.Completed,
-		Done: v.Time.Completed != 0, Ran: v.Time.Ran != 0}
+	p.CreatedMs, p.CompletedMs = v.Time.Created, v.Time.Completed
+	p.Done, p.Ran = v.Time.Completed != 0, v.Time.Ran != 0
 	return nil
 }
 
@@ -149,10 +141,10 @@ type ToolState struct {
 // UnmarshalJSON reads a state's nested values: the exit code sits in "metadata" and a failure in "error", so the
 // decode lifts them onto the state.
 func (s *ToolState) UnmarshalJSON(b []byte) error {
-	var v struct {
-		Status   string          `json:"status"`
-		Input    json.RawMessage `json:"input"`
-		Content  json.RawMessage `json:"content"`
+	type plain ToolState // the fields without this method
+	*s = ToolState{}
+	v := struct {
+		*plain
 		Metadata struct {
 			Exit *float64 `json:"exit"`
 		} `json:"metadata"`
@@ -160,12 +152,11 @@ func (s *ToolState) UnmarshalJSON(b []byte) error {
 			Type    string `json:"type"`
 			Message string `json:"message"`
 		} `json:"error"`
-	}
+	}{plain: (*plain)(s)}
 	if err := json.Unmarshal(b, &v); err != nil {
 		return err
 	}
-	*s = ToolState{Status: v.Status, Input: v.Input, Content: v.Content, Exit: v.Metadata.Exit,
-		ErrorType: v.Error.Type, ErrorMessage: v.Error.Message}
+	s.Exit, s.ErrorType, s.ErrorMessage = v.Metadata.Exit, v.Error.Type, v.Error.Message
 	return nil
 }
 

@@ -3202,6 +3202,53 @@ func TestExecutionStartedOutsideTurnMarksDirty(t *testing.T) {
 	}
 }
 
+// A stream that breaks while no turn is open hides whatever the server started meanwhile (the frames of an execution of
+// its own, the prompt it raised): the reconnect asks the active list, and the next post stops the session before it
+// posts when it runs or the list cannot say. An idle session is posted to straight away.
+func TestStreamBreakOutsideTurnMarksDirty(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		active    bool
+		status    int
+		interrupt bool
+	}{
+		{"running", true, 0, true},
+		{"idle", false, 0, false},
+		{"list fails", false, http.StatusInternalServerError, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			f.assistantID = func(n int) string {
+				if n == 0 {
+					return fixtureMessage
+				}
+				return "msg_second"
+			}
+			r := newRig(t, opts{serve: f})
+			r.send("m1", "one")
+			r.waitKind(event.KindTurnEnded, 1)
+			f.mu.Lock()
+			f.active, f.activeStatus = tc.active, tc.status
+			asked := f.activeCalls
+			f.mu.Unlock()
+			opened := f.eventCount()
+			f.closeStreams()
+			waitFor(t, "the reconnect and its check", func() bool {
+				return f.eventCount() > opened && f.activeCallCount() > asked
+			})
+			r.send("m2", "two")
+			if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 2)); te.Outcome != event.TurnOutcomeCompleted {
+				t.Errorf("second turn.ended %+v", te)
+			}
+			reqs := f.requests()
+			if len(reqs) < 2 || reqs[len(reqs)-1] != "prompt" ||
+				(reqs[len(reqs)-2] == "interrupt") != tc.interrupt {
+				t.Errorf("requests %v, interrupt before the second prompt: want %v", reqs, tc.interrupt)
+			}
+		})
+	}
+}
+
 // An interrupt before the post that fails does not post: the earlier execution may still run, so the new message
 // waits and the following send tries the interrupt again.
 func TestInterruptBeforePostFailure(t *testing.T) {
