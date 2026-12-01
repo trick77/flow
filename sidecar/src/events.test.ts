@@ -8,10 +8,10 @@ import {
   EPHEMERAL_EVENT_KINDS,
   EVENT_KINDS,
   SIDECAR_COMMAND_KINDS,
-  type EventDraft,
   type TypedEvent,
 } from "./contract/events.gen.js";
-import { decodeCommand, draft, encodeDraft } from "./events.js";
+import { decodeCommand } from "./events.js";
+import { parseLine } from "./stdio.js";
 
 // The shared golden fixtures (contract/fixtures), as the Go and UI suites read
 // them.
@@ -43,34 +43,6 @@ describe("event fixtures", () => {
       );
     }
   });
-
-  it("round-trip as drafts through encodeDraft", () => {
-    for (const e of events) {
-      const d: EventDraft = { kind: e.kind, data: e.data };
-      if (e.parentTool !== undefined) d.parentTool = e.parentTool;
-      expect(JSON.parse(encodeDraft(d))).toEqual(d);
-    }
-  });
-});
-
-describe("encodeDraft", () => {
-  it("writes one line, newlines inside values escaped", () => {
-    const line = encodeDraft(
-      draft("assistant.text", { blockId: "b1", text: "a\nb" }, { cmd: "c1" }),
-    );
-    expect(line.indexOf("\n")).toBe(line.length - 1);
-    expect(JSON.parse(line)).toEqual({
-      kind: "assistant.text",
-      data: { blockId: "b1", text: "a\nb" },
-      cmd: "c1",
-    });
-  });
-
-  it("refuses a kind outside the contract", () => {
-    expect(() =>
-      encodeDraft({ kind: "nope" as EventDraft["kind"], data: {} }),
-    ).toThrow("not in the contract");
-  });
 });
 
 describe("decodeCommand", () => {
@@ -79,9 +51,11 @@ describe("decodeCommand", () => {
   it("covers every command kind and passes exactly the sidecar ones", () => {
     const kinds = new Set<string>();
     for (const line of commands) {
-      const raw = JSON.parse(line) as { kind: string };
+      const raw = JSON.parse(line) as Record<string, unknown> & {
+        kind: string;
+      };
       kinds.add(raw.kind);
-      const c = decodeCommand(line);
+      const c = decodeCommand(raw);
       if (SIDECAR_COMMAND_KINDS.includes(raw.kind as never)) {
         expect(c, raw.kind).toEqual(JSON.parse(line));
       } else {
@@ -93,20 +67,29 @@ describe("decodeCommand", () => {
     }
   });
 
-  it("skips newer versions, unknown kinds and commands without an id", () => {
-    expect(
-      decodeCommand('{"v":2,"id":"c","kind":"turn.interrupt","data":{}}'),
-    ).toBeNull();
-    expect(
-      decodeCommand('{"v":1,"id":"c","kind":"nope","data":{}}'),
-    ).toBeNull();
-    expect(
-      decodeCommand('{"v":1,"kind":"turn.interrupt","data":{}}'),
-    ).toBeNull();
+  it("skips unknown kinds", () => {
+    expect(decodeCommand({ v: 1, id: "c", kind: "nope", data: {} })).toBeNull();
   });
+});
 
-  it("fails on a line that is not a JSON object", () => {
-    expect(() => decodeCommand("null")).toThrow("not a JSON object");
-    expect(() => decodeCommand("{")).toThrow();
+describe("parseLine", () => {
+  it("skips newer versions, refuses commands without an id or not an object", () => {
+    expect(
+      parseLine('{"v":2,"id":"c","kind":"turn.interrupt","data":{}}'),
+    ).toEqual({
+      type: "skipped",
+      reason: "version",
+      id: "c",
+      kind: "turn.interrupt",
+    });
+    expect(parseLine('{"v":1,"kind":"turn.interrupt","data":{}}')).toEqual({
+      type: "invalid",
+      reason: "id",
+    });
+    expect(parseLine("null")).toEqual({
+      type: "invalid",
+      reason: "not_object",
+    });
+    expect(parseLine("{")).toEqual({ type: "invalid", reason: "not_json" });
   });
 });

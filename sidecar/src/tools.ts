@@ -14,6 +14,7 @@ import type {
   ToolStarted,
 } from "./contract/events.gen.js";
 import { headBytes } from "./limits.js";
+import { numOf, obj, str } from "./util.js";
 
 const KINDS: Record<string, ToolKind> = {
   Read: "read",
@@ -67,10 +68,6 @@ export function permissionKind(name: string): PermissionKind {
 }
 
 type Input = Record<string, unknown>;
-
-function str(v: unknown): string | undefined {
-  return typeof v === "string" && v !== "" ? v : undefined;
-}
 
 // displayPath is a path relative to the agent's working directory when it lies
 // inside it, else as given (a sibling worktree's path stays absolute).
@@ -151,16 +148,6 @@ const STRUCTURED: ReadonlySet<ToolKind> = new Set([
 
 export function hasStructuredResult(kind: ToolKind): boolean {
   return STRUCTURED.has(kind);
-}
-
-function obj(v: unknown): Record<string, unknown> | undefined {
-  return v !== null && typeof v === "object" && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : undefined;
-}
-
-function num(v: unknown): number | undefined {
-  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
 }
 
 // patchCounts sums added and removed lines of a structuredPatch
@@ -336,7 +323,8 @@ export function resultFacts(
       break;
     }
     case "search": {
-      const n = num(o.numMatches) ?? num(o.totalMatches) ?? num(o.numFiles);
+      const n =
+        numOf(o.numMatches) ?? numOf(o.totalMatches) ?? numOf(o.numFiles);
       if (n !== undefined) r.matches = n;
       break;
     }

@@ -9,9 +9,9 @@ package claude
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"strings"
 
+	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 )
 
@@ -111,18 +111,6 @@ func SettingsLayer(s Session) json.RawMessage {
 	return b
 }
 
-// State is what the host's log says now (host.AgentState).
-type State struct {
-	Resume       bool
-	PriorCostUSD float64
-	Model        string
-	Effort       event.Effort
-	Mode         event.PermissionMode
-	ModeCap      event.PermissionMode
-	// Worktrees are the session's worktrees as logged, in the order they were added.
-	Worktrees []event.WorktreeAdded
-}
-
 // worktreeLayout is what the agent is told about its worktrees beyond its working directory: the ones outside cwd
 // (to pass as additional directories) and a note naming every repository's directory. Neither when cwd is the
 // session's one worktree. The note depends only on the worktrees, in their logged order, so it is the same at every
@@ -144,7 +132,7 @@ func worktreeLayout(cwd string, wts []event.WorktreeAdded) (outside []string, no
 }
 
 // NewStartSpec builds the start line's data. The MCP list is the same for every session (stable tool list).
-func NewStartSpec(s Session, st State) StartSpec {
+func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 	mode := st.Mode
 	if mode == "" {
 		mode = event.PermissionModeAsk // the sidecar refuses a start without a mode
@@ -161,7 +149,7 @@ func NewStartSpec(s Session, st State) StartSpec {
 		spec.MCPServers = map[string]MCPServer{"flow": srv}
 	}
 	if st.Resume {
-		c := math.Round(st.PriorCostUSD*1e9) / 1e9
+		c := st.PriorCostUSD // rounded by the host
 		spec.PriorCostUSD = &c
 	}
 	return spec

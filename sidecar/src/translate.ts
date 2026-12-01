@@ -39,6 +39,7 @@ import {
   toolFields,
   toolKind,
 } from "./tools.js";
+import { numOf } from "./util.js";
 
 // PASSTHROUGH is the contract's generic event for anything not mapped.
 const PASSTHROUGH = "provider.passthrough" satisfies EventKind;
@@ -190,8 +191,6 @@ export class Translator {
   // they answer (user_message_uuid); once seen, a result without the stamp
   // belongs to a turn it started itself.
   private echoes = false;
-  // model is the session model the last init reported.
-  model: string | undefined;
 
   constructor(cfg: TranslatorConfig) {
     this.cfg = cfg;
@@ -278,7 +277,6 @@ export class Translator {
       case "system":
         switch (m.subtype) {
           case "init":
-            this.model = m.model;
             return {
               drafts: [
                 draft("session.started", {
@@ -753,11 +751,6 @@ export class Translator {
   }
 }
 
-// numOf is an SDK number field, or undefined when it is missing or not finite.
-function numOf(v: unknown): number | undefined {
-  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
-}
-
 // num is an SDK number field: missing or not finite reads as 0, so a field the
 // SDK leaves out is no NaN, null or absent value downstream.
 function num(v: unknown): number {
@@ -870,15 +863,13 @@ function zeroed(m: SDKResultMessage): boolean {
 function mapUsage(u: unknown): Usage | undefined {
   if (u === null || typeof u !== "object") return undefined;
   const o = u as Record<string, unknown>;
-  const n = (v: unknown) =>
-    typeof v === "number" && Number.isFinite(v) ? v : undefined;
   const usage: Usage = {
-    inputTokens: n(o.input_tokens) ?? 0,
-    outputTokens: n(o.output_tokens) ?? 0,
+    inputTokens: numOf(o.input_tokens) ?? 0,
+    outputTokens: numOf(o.output_tokens) ?? 0,
   };
-  const read = n(o.cache_read_input_tokens);
+  const read = numOf(o.cache_read_input_tokens);
   if (read !== undefined) usage.cacheReadTokens = read;
-  const write = n(o.cache_creation_input_tokens);
+  const write = numOf(o.cache_creation_input_tokens);
   if (write !== undefined) usage.cacheWriteTokens = write;
   return usage;
 }

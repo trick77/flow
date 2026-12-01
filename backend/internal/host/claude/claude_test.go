@@ -103,12 +103,8 @@ func newRig(t *testing.T, o opts) *rig {
 		Session: claude.Session{ID: sid, Cwd: dir, ClaudeAuth: o.auth, ClaudeExecutable: layout.ClaudeCLI,
 			SettingsPath: layout.Settings, Version: "1.2.3", MCPCommand: "/opt/flow/releases/1.2.3/flowd",
 			MCPToken: "mcp-token"},
-		State: func() claude.State {
-			s := h.AgentState()
-			return claude.State{Resume: s.Resume, PriorCostUSD: s.PriorCostUSD, Model: s.Model, Effort: s.Effort,
-				Mode: s.Mode, ModeCap: s.ModeCap}
-		},
-		Log: log, ShutdownWait: o.shutdown, KillWait: o.kill, StderrCap: o.stderrCap,
+		State: func() adapterkit.AgentState { return h.AgentState() },
+		Log:   log, ShutdownWait: o.shutdown, KillWait: o.kill, StderrCap: o.stderrCap,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "demo", Provider: event.ProviderClaude,
 		ClaudeAuth: o.auth, Model: "claude-opus-5-5", Mode: event.PermissionModeAsk, ModeCap: event.PermissionModeAuto},
@@ -852,7 +848,7 @@ func TestStartSpec_worktreeLayout(t *testing.T) {
 				"(run git commands inside the repository's directory):\n" +
 				"- " + dir + "/api: acme/api, branch flow/fix, based on origin/main"},
 	} {
-		s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: tc.cwd}, claude.State{Worktrees: tc.wts})
+		s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: tc.cwd}, adapterkit.AgentState{Worktrees: tc.wts})
 		if !slices.Equal(s.AdditionalDirectories, tc.outside) || s.AppendSystemPrompt != tc.note {
 			t.Errorf("%s: additional %q, note\n%s\nwant %q\n%s", tc.name, s.AdditionalDirectories,
 				s.AppendSystemPrompt, tc.outside, tc.note)
@@ -879,7 +875,7 @@ func TestSettingsLayer(t *testing.T) {
 		if string(got) != tc.want {
 			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
 		}
-		if again := claude.NewStartSpec(tc.s, claude.State{}).Settings; string(again) != string(got) {
+		if again := claude.NewStartSpec(tc.s, adapterkit.AgentState{}).Settings; string(again) != string(got) {
 			t.Errorf("%s: start spec carries %s", tc.name, again)
 		}
 	}
@@ -891,12 +887,12 @@ func TestStartSpec_ownerPromptBesideTheNote(t *testing.T) {
 	wts := []event.WorktreeAdded{{Repo: "acme/api", Branch: "flow/fix", Path: dir + "/api", BaseRef: "origin/main"},
 		{Repo: "acme/web", Branch: "flow/fix", Path: dir + "/web", BaseRef: "origin/main"}}
 	owner := "# The owner's preferences\n\nTalk to the owner in German."
-	s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: dir, OwnerPrompt: owner}, claude.State{Worktrees: wts})
+	s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: dir, OwnerPrompt: owner}, adapterkit.AgentState{Worktrees: wts})
 	if s.OwnerPrompt != owner || s.AppendSystemPrompt == "" || strings.Contains(s.AppendSystemPrompt, "owner") {
 		t.Errorf("note %q, owner %q", s.AppendSystemPrompt, s.OwnerPrompt)
 	}
 	if s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: dir + "/api"},
-		claude.State{Worktrees: wts[:1]}); s.OwnerPrompt != "" || s.AppendSystemPrompt != "" {
+		adapterkit.AgentState{Worktrees: wts[:1]}); s.OwnerPrompt != "" || s.AppendSystemPrompt != "" {
 		t.Errorf("nothing set: note %q, owner %q", s.AppendSystemPrompt, s.OwnerPrompt)
 	}
 }
@@ -920,7 +916,7 @@ func TestRealSidecar_acceptsTheStartLine(t *testing.T) {
 	env, _ := claude.Env([]string{"PATH=" + filepath.Dir(node) + ":/usr/bin:/bin"}, event.ClaudeAuthSubscriptionLogin)
 	spec := claude.NewStartSpec(claude.Session{ID: sid, Cwd: t.TempDir(), ClaudeExecutable: "/nonexistent/claude",
 		SettingsPath: layout.Settings, Version: "test", MCPCommand: "/nonexistent/flowd", MCPToken: "x"},
-		claude.State{Resume: true, PriorCostUSD: 1.25, Model: "m", Mode: event.PermissionModeAsk,
+		adapterkit.AgentState{Resume: true, PriorCostUSD: 1.25, Model: "m", Mode: event.PermissionModeAsk,
 			Worktrees: []event.WorktreeAdded{{Repo: "a/api", Branch: "flow/x", Path: "/nonexistent/x/api",
 				BaseRef: "origin/main"}}})
 	if spec.AppendSystemPrompt == "" || len(spec.AdditionalDirectories) != 1 {

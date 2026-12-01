@@ -4,12 +4,14 @@ import (
 	"errors"
 	"os"
 	"testing"
+
+	"github.com/trick77/flow/internal/adapterkit"
 )
 
 // A spawn that fails halfway closes every pipe end it opened.
 func TestSpawn_closesPipesOnFailure(t *testing.T) {
 	for fail := 1; fail <= 3; fail++ {
-		a := New(Config{Argv: []string{"/bin/true"}, State: func() State { return State{} }})
+		a := New(Config{Argv: []string{"/bin/true"}, State: func() adapterkit.AgentState { return adapterkit.AgentState{} }})
 		var opened []*os.File
 		n := 0
 		a.pipe = func() (*os.File, *os.File, error) {

@@ -42,7 +42,7 @@ type Config struct {
 	Session Session
 	// State reads the host's log state at each sidecar start; it must not be called with the host's lock held, and
 	// the adapter never does (it calls it from Run).
-	State func() State
+	State func() adapterkit.AgentState
 	Log   *slog.Logger
 	// ShutdownWait bounds the sidecar's own shutdown after a host.shutdown (DefaultShutdownWait); then SIGTERM, then
 	// after KillWait (DefaultKillWait) SIGKILL to its process group. KillWait also bounds how long the adapter waits
@@ -428,27 +428,13 @@ func (p *proc) refused(d event.EventDraft) event.EventDraft {
 		RequestID string `json:"requestId"`
 	}
 	_ = json.Unmarshal(d.Data, &req)
-	const why = "This request could not be shown to the owner."
-	var c event.Command
-	var err error
-	id := "refuse-" + req.RequestID
 	switch d.Kind {
 	case event.KindTurnEnded:
 		return adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart)
-	case event.KindPermissionRequested:
-		c, err = event.NewCommand(id, p.session, event.CmdPermissionReply,
-			event.PermissionReply{RequestID: req.RequestID, Decision: event.ReplyDecisionDeny, Message: why})
-	case event.KindQuestionAsked:
-		c, err = event.NewCommand(id, p.session, event.CmdQuestionReply,
-			event.QuestionReply{RequestID: req.RequestID, Text: why})
-	case event.KindPlanProposed:
-		c, err = event.NewCommand(id, p.session, event.CmdPlanReply,
-			event.PlanReply{RequestID: req.RequestID, Decision: event.PlanReplyDecisionRejected, Feedback: why})
-	default:
-		return event.EventDraft{}
-	}
-	if err == nil && req.RequestID != "" {
-		p.write(c)
+	case event.KindPermissionRequested, event.KindQuestionAsked, event.KindPlanProposed:
+		if c, err := adapterkit.Refusal(p.session, d.Kind, req.RequestID); err == nil && req.RequestID != "" {
+			p.write(c)
+		}
 	}
 	return event.EventDraft{}
 }

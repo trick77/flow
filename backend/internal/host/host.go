@@ -239,7 +239,7 @@ func (h *Host) recover(events []event.Event) {
 		if err != nil {
 			continue
 		}
-		h.observe(e.Kind, e.Turn, p)
+		h.observe(e.Turn, p)
 		switch p := p.(type) {
 		case *event.SessionStarted:
 			h.started = true
@@ -346,7 +346,7 @@ func (h *Host) tryWrite(e event.Event) error {
 		return err
 	}
 	if p, err := e.Payload(); err == nil {
-		h.observe(e.Kind, e.Turn, p)
+		h.observe(e.Turn, p)
 	}
 	h.broadcast(hostproto.Frame{Appended: e.Seq})
 	return nil
@@ -361,7 +361,7 @@ const NoticeProviderSession = "provider_session"
 
 // observe keeps what a restarted agent is started with up to date with every logged event (on recovery and as
 // written): model, mode, cap, the summed cost, whether the provider has a session, and the worktrees.
-func (h *Host) observe(_ event.EventKind, turn string, p any) {
+func (h *Host) observe(turn string, p any) {
 	switch p := p.(type) {
 	case *event.Notice:
 		if p.Code == NoticeProviderSession && turn != "" {
@@ -410,21 +410,9 @@ func capped(mode, modeCap event.PermissionMode) event.PermissionMode {
 	return mode
 }
 
-// AgentState is what the host knows about the session's agent, for (re)starting it.
-type AgentState struct {
-	// Resume: the provider has the session already (NoticeProviderSession in the log).
-	Resume bool
-	// PriorCostUSD sums the costs the provider reported for its turns; turns without one add nothing, so their
-	// spend lands in the next reported turn, as within one agent process.
-	PriorCostUSD float64
-	Model        string
-	Effort       event.Effort
-	// Mode is held to ModeCap.
-	Mode    event.PermissionMode
-	ModeCap event.PermissionMode
-	// Worktrees are the session's worktrees as logged (worktree.added), in the order they were added.
-	Worktrees []event.WorktreeAdded
-}
+// AgentState is what the host knows about the session's agent, for (re)starting it; Resume follows
+// NoticeProviderSession.
+type AgentState = adapterkit.AgentState
 
 // AgentState reports the session's agent state now.
 func (h *Host) AgentState() AgentState {
@@ -975,21 +963,18 @@ func (h *Host) draft(d event.EventDraft) {
 	case event.KindLiveSnapshot:
 		return
 	case event.KindSessionStarted:
-		if h.started {
-			// The host announced the session itself; the adapter's is the provider's init: the first one inside a
-			// turn is the durable proof that the provider has the session (resume from now on).
-			if h.turn != "" && !h.provider {
-				var s event.SessionStarted
-				_ = json.Unmarshal(d.Data, &s)
-				n := event.Notice{Code: NoticeProviderSession, Level: event.NoticeLevelInfo}
-				if s.ProviderSessionID != "" {
-					n.Params = map[string]string{"providerSessionId": s.ProviderSessionID}
-				}
-				h.append(event.KindNotice, "", n)
+		// New announced the session itself; the adapter's is the provider's init: the first one inside a turn is
+		// the durable proof that the provider has the session (resume from now on).
+		if h.turn != "" && !h.provider {
+			var s event.SessionStarted
+			_ = json.Unmarshal(d.Data, &s)
+			n := event.Notice{Code: NoticeProviderSession, Level: event.NoticeLevelInfo}
+			if s.ProviderSessionID != "" {
+				n.Params = map[string]string{"providerSessionId": s.ProviderSessionID}
 			}
-			return
+			h.append(event.KindNotice, "", n)
 		}
-		h.started = true
+		return
 	case event.KindTurnEnded:
 		if h.turn == "" {
 			return
@@ -1081,22 +1066,7 @@ func (h *Host) allowRemembered(requestID string) bool {
 
 // refuse answers a request for the owner, who never saw it: deny, reject, or an empty answer that says so.
 func (h *Host) refuse(kind event.EventKind, requestID string) {
-	const why = "This request could not be shown to the owner."
-	var c event.Command
-	var err error
-	id := "refuse-" + requestID
-	switch kind {
-	case event.KindPermissionRequested:
-		c, err = event.NewCommand(id, h.cfg.Spec.Session.ID, event.CmdPermissionReply,
-			event.PermissionReply{RequestID: requestID, Decision: event.ReplyDecisionDeny, Message: why})
-	case event.KindQuestionAsked:
-		c, err = event.NewCommand(id, h.cfg.Spec.Session.ID, event.CmdQuestionReply,
-			event.QuestionReply{RequestID: requestID, Text: why})
-	default:
-		c, err = event.NewCommand(id, h.cfg.Spec.Session.ID, event.CmdPlanReply,
-			event.PlanReply{RequestID: requestID, Decision: event.PlanReplyDecisionRejected, Feedback: why})
-	}
-	if err == nil {
+	if c, err := adapterkit.Refusal(h.cfg.Spec.Session.ID, kind, requestID); err == nil {
 		h.send(c)
 	}
 }

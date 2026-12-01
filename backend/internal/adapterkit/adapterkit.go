@@ -20,6 +20,22 @@ const (
 	NoticeNotRun = "message_may_not_have_run"
 )
 
+// AgentState is what the host knows about the session's agent from its log, for (re)starting it.
+type AgentState struct {
+	// Resume: the provider has the session already (the host's provider_session notice in the log).
+	Resume bool
+	// PriorCostUSD sums the costs the provider reported for its turns, rounded to 1e-9; turns without one add
+	// nothing, so their spend lands in the next reported turn, as within one agent process.
+	PriorCostUSD float64
+	Model        string
+	Effort       event.Effort
+	// Mode is held to ModeCap.
+	Mode    event.PermissionMode
+	ModeCap event.PermissionMode
+	// Worktrees are the session's worktrees as logged (worktree.added), in the order they were added.
+	Worktrees []event.WorktreeAdded
+}
+
 // Queue holds the commands an adapter was sent and its Run has not taken yet.
 type Queue struct {
 	mu   sync.Mutex
@@ -78,4 +94,22 @@ func TurnEnded(outcome event.TurnOutcome, code string) event.EventDraft {
 func NotRun(messageID string) event.EventDraft {
 	return Draft(event.KindNotice, event.Notice{Code: NoticeNotRun, Level: event.NoticeLevelError,
 		Params: map[string]string{"messageId": messageID}})
+}
+
+// Refusal answers a request of kind (permission.requested, question.asked, anything else as a plan) for an owner
+// who never saw it: deny, an empty answer that says so, or reject. Host and adapter refuse alike.
+func Refusal(session string, kind event.EventKind, requestID string) (event.Command, error) {
+	const why = "This request could not be shown to the owner."
+	id := "refuse-" + requestID
+	switch kind {
+	case event.KindPermissionRequested:
+		return event.NewCommand(id, session, event.CmdPermissionReply,
+			event.PermissionReply{RequestID: requestID, Decision: event.ReplyDecisionDeny, Message: why})
+	case event.KindQuestionAsked:
+		return event.NewCommand(id, session, event.CmdQuestionReply,
+			event.QuestionReply{RequestID: requestID, Text: why})
+	default:
+		return event.NewCommand(id, session, event.CmdPlanReply,
+			event.PlanReply{RequestID: requestID, Decision: event.PlanReplyDecisionRejected, Feedback: why})
+	}
 }
