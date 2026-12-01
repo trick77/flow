@@ -3,6 +3,7 @@
 package apitypes
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"unicode"
@@ -66,6 +67,15 @@ func (e *Error) Error() string {
 
 // Fail returns an *Error with code and an optional detail for logs.
 func Fail(code ErrorCode, detail string) *Error { return &Error{Code: code, Detail: detail} }
+
+// OrSandboxUnavailable passes an *Error through and makes any other error sandbox_unavailable (nil stays nil).
+func OrSandboxUnavailable(err error) error {
+	var ae *Error
+	if err == nil || errors.As(err, &ae) {
+		return err
+	}
+	return Fail(ErrorCodeSandboxUnavailable, err.Error())
+}
 
 // Status is the HTTP status that goes with an error code.
 func (c ErrorCode) Status() int {

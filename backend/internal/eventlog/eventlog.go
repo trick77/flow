@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -221,6 +222,10 @@ func NewReader(path string) *Reader { return &Reader{path: path, index: []int64{
 // PollInterval is how often Follow looks for new lines when nothing wakes it.
 const PollInterval = 250 * time.Millisecond
 
+// maxReadFailures is how many failed reads in a row Follow passes over before it ends with the read's error: a
+// descriptor that keeps failing is not read again for good, the caller dials anew.
+const maxReadFailures = 10
+
 // Follow yields the events after seq after in order, then every new one as it is appended, until ctx ends or
 // yield returns false. wake (may be nil) makes it look at once. A missing file is waited for.
 func (r *Reader) Follow(ctx context.Context, after int64, wake <-chan struct{}, yield func(event.Event) bool) error {
@@ -231,7 +236,7 @@ func (r *Reader) Follow(ctx context.Context, after int64, wake <-chan struct{}, 
 		}
 	}()
 	var offset int64
-	next := after + 1
+	failed := 0 // failed reads in a row: the streak is logged once, at its first
 	for {
 		if f == nil {
 			var err error
@@ -240,13 +245,27 @@ func (r *Reader) Follow(ctx context.Context, after int64, wake <-chan struct{}, 
 				return err
 			}
 			if f != nil {
-				offset, next = r.seek(after)
+				offset = r.seek(after)
 			}
 		}
 		if f != nil {
 			var stop bool
 			var err error
-			offset, next, stop, err = r.readFrom(f, offset, next, after, yield)
+			offset, stop, err = r.readFrom(f, offset, after, yield)
+			// A failed read of the file is passed over: the next look reads again from the last complete line, up to
+			// maxReadFailures in a row, then the follow ends with it. An unreadable line or a failed seek ends the
+			// follow. Logged at the first failure of a streak only: a read that keeps failing would else log every
+			// PollInterval.
+			if errors.Is(err, errRead) {
+				if failed == 0 {
+					slog.Warn("event log read failed, retrying", "path", r.path, "err", err)
+				}
+				if failed++; failed < maxReadFailures {
+					err = nil
+				}
+			} else {
+				failed = 0
+			}
 			if err != nil || stop {
 				return err
 			}
@@ -273,47 +292,50 @@ func (r *Reader) Read(after int64, limit int) ([]event.Event, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	offset, next := r.seek(after)
 	var out []event.Event
-	_, _, _, err = r.readFrom(f, offset, next, after, func(e event.Event) bool {
+	_, _, err = r.readFrom(f, r.seek(after), after, func(e event.Event) bool {
 		out = append(out, e)
 		return limit <= 0 || len(out) < limit
 	})
 	return out, err
 }
 
-// seek returns the indexed offset at or before the line after seq after, and the seq found there.
-func (r *Reader) seek(after int64) (offset, seq int64) {
+// seek returns the indexed offset at or before the line after seq after.
+func (r *Reader) seek(after int64) int64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	i := min(int(after/indexEvery), len(r.index)-1)
-	return r.index[i], int64(i)*indexEvery + 1
+	return r.index[min(int(after/indexEvery), len(r.index)-1)]
 }
 
-// readFrom reads complete lines from offset, the line there having seq next; it yields those after after.
-func (r *Reader) readFrom(f *os.File, offset, next, after int64, yield func(event.Event) bool) (int64, int64, bool, error) {
+// errRead marks a failed read of the log file, as opposed to an unreadable line in it.
+var errRead = errors.New("eventlog: reading the log")
+
+// readFrom reads complete lines from offset, a line's start, and yields those after seq after. It returns the offset
+// after the last complete line read and stop, true when yield returned false. A failed read (errRead) returns the
+// offset of the line it cut, to read again from.
+func (r *Reader) readFrom(f *os.File, offset, after int64, yield func(event.Event) bool) (int64, bool, error) {
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return offset, next, false, err
+		return offset, false, err
 	}
 	br := bufio.NewReaderSize(f, 64<<10)
 	for {
+		// ReadBytes fails exactly when the line does not end in '\n': at the end (io.EOF, or a line still being
+		// written) or on a failed read.
 		line, err := br.ReadBytes('\n')
-		if len(line) == 0 || line[len(line)-1] != '\n' {
-			return offset, next, false, nil // end, or a line still being written
+		if errors.Is(err, io.EOF) {
+			return offset, false, nil
+		}
+		if err != nil {
+			return offset, false, fmt.Errorf("%w: %w", errRead, err)
 		}
 		e, perr := event.ParseLine(bytes.Clone(line))
 		if perr != nil {
-			return offset, next, false, perr
+			return offset, false, perr
 		}
 		r.note(e.Seq, offset)
 		offset += int64(len(line))
-		next = e.Seq + 1
 		if e.Seq > after && !yield(e) {
-			return offset, next, true, nil
-		}
-		if err != nil {
-			// EOF after a complete line: the caller follows on from offset.
-			return offset, next, false, nil //nolint:nilerr // see above
+			return offset, true, nil
 		}
 	}
 }

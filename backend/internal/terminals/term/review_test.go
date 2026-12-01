@@ -56,7 +56,7 @@ func TestBlockedInputHoldsUpNoResizeOrAttach(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("attach hung behind a blocked input write")
 	}
-	waitFor(t, func() bool { s, _ := sh.lastSize(); return s == Size{91, 21} })
+	waitFor(t, func() bool { s, _ := sh.lastSize(); return s == (Size{Cols: 91, Rows: 21}) })
 	sh.end(0)
 }
 

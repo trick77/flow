@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -21,10 +22,14 @@ import (
 type sbs struct {
 	api     flowdproto.API
 	stopped bool
+	warmErr error // Warm's answer when set
 }
 
 func (s *sbs) Ensure(context.Context, string) (flowdproto.API, error) { return s.api, nil }
 func (s *sbs) Warm(context.Context, string) (flowdproto.API, error) {
+	if s.warmErr != nil {
+		return nil, s.warmErr
+	}
 	if s.stopped {
 		return nil, sandboxes.ErrNotWarm
 	}
@@ -77,5 +82,11 @@ func TestGetSessionDiff(t *testing.T) {
 	sb.stopped = true
 	if w := get(id, "r1"); w.Code != http.StatusServiceUnavailable {
 		t.Errorf("stopped sandbox: %d", w.Code)
+	}
+	// A sandbox failure with its own code still answers sandbox_unavailable: the diff offers the start for that only.
+	sb.warmErr = apitypes.Fail(apitypes.ErrorCodeSandboxNetworkMissing, "no bridge")
+	if w := get(id, "r1"); w.Code != http.StatusServiceUnavailable ||
+		!strings.Contains(w.Body.String(), `"sandbox_unavailable"`) {
+		t.Errorf("sandbox failure: %d %s", w.Code, w.Body)
 	}
 }

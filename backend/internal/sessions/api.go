@@ -21,6 +21,20 @@ type API struct {
 	ClaudeSignedIn func(context.Context) bool
 }
 
+// FromRequest is the session the request's sessionId path value names; ok false when it has answered the request
+// already (not_found, or the store's error).
+func (s *Service) FromRequest(w http.ResponseWriter, r *http.Request) (Session, bool) {
+	se, err := s.Store.Get(r.Context(), r.PathValue("sessionId"))
+	if errors.Is(err, ErrNotFound) {
+		err = apitypes.Fail(apitypes.ErrorCodeNotFound, "")
+	}
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return se, false
+	}
+	return se, true
+}
+
 // ListSessions implements httpapi.Sessions.
 func (a *API) ListSessions(w http.ResponseWriter, r *http.Request) {
 	list, err := a.Service.Store.List(r.Context(), ListFilter{ProjectID: r.URL.Query().Get("projectId")})
@@ -42,12 +56,8 @@ func (a *API) ListSessions(w http.ResponseWriter, r *http.Request) {
 
 // GetSession implements httpapi.Sessions.
 func (a *API) GetSession(w http.ResponseWriter, r *http.Request) {
-	se, err := a.Service.Store.Get(r.Context(), r.PathValue("sessionId"))
-	if errors.Is(err, ErrNotFound) {
-		err = apitypes.Fail(apitypes.ErrorCodeNotFound, "")
-	}
-	if err != nil {
-		httpapi.WriteError(w, err)
+	se, ok := a.Service.FromRequest(w, r)
+	if !ok {
 		return
 	}
 	out, err := a.Service.Describe(r.Context(), se)

@@ -59,9 +59,6 @@ func (s SQL) List(ctx context.Context, f ListFilter) ([]Session, error) {
 	if f.CleanupPending {
 		where = append(where, "cleanup_pending = 1")
 	}
-	if f.ParentID != "" {
-		where, args = append(where, "parent_id = ?"), append(args, f.ParentID)
-	}
 	// Only constant fragments are joined; every value is a parameter.
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE `+strings.Join(where, " AND ")+ //nolint:gosec // see above
 		` ORDER BY last_activity_at DESC, id`, args...)
@@ -276,21 +273,10 @@ func addWorktree(ctx context.Context, ex interface {
 	return err
 }
 
-// AddWorktree implements Store.
-func (s SQL) AddWorktree(ctx context.Context, w Worktree) error { return addWorktree(ctx, s.DB, w) }
-
 // UpdateWorktree implements Store.
 func (s SQL) UpdateWorktree(ctx context.Context, w Worktree) error {
 	res, err := s.DB.ExecContext(ctx, `UPDATE session_worktrees SET base_sha = ?, pr_number = ?, pr_url = ?, pr_title = ?,
 		pr_state = ?, pr_order = ?, pr_note = ?, updated_at = ? WHERE id = ?`, w.BaseSHA, w.PRNumber, w.PRURL, w.PRTitle,
 		w.PRState, w.PROrder, w.PRNote, store.Format(time.Now()), w.ID)
 	return affected(res, err, "worktree "+w.ID)
-}
-
-// CountChildren implements Store.
-func (s SQL) CountChildren(ctx context.Context, parentID string) (int, error) {
-	var n int
-	err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE parent_id = ? AND archived_at IS NULL`,
-		parentID).Scan(&n)
-	return n, err
 }

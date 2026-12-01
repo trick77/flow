@@ -54,6 +54,3 @@ func (r *Ring) Bytes() []byte {
 	}
 	return out
 }
-
-// Len is the number of bytes held.
-func (r *Ring) Len() int { return r.n }

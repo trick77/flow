@@ -30,7 +30,7 @@ func TestRing(t *testing.T) {
 		t.Fatalf("full ring = %q", got)
 	}
 	r.Write([]byte("ij"))
-	if got := string(r.Bytes()); got != "cdefghij" || r.Len() != 8 {
+	if got := string(r.Bytes()); got != "cdefghij" || r.n != 8 {
 		t.Fatalf("wrapped ring = %q", got)
 	}
 	r.Write([]byte("0123456789"))
@@ -124,7 +124,7 @@ func (f *fakeShell) Close() error { return f.out.Close() }
 func (f *fakeShell) Resize(cols, rows int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.sizes = append(f.sizes, Size{cols, rows})
+	f.sizes = append(f.sizes, Size{Cols: cols, Rows: rows})
 	return nil
 }
 func (f *fakeShell) Wait() int { return <-f.exit }
@@ -169,7 +169,7 @@ func serve(t *testing.T, sh Shell, ring int) (*Server, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServer(sh, Info{ID: "t1", Session: "s1", Dir: "/home/flow", Size: Size{80, 24}}, ring)
+	srv := NewServer(sh, Info{ID: "t1", Session: "s1", Dir: "/home/flow", Size: Size{Cols: 80, Rows: 24}}, ring)
 	go func() { _ = srv.Serve(l) }()
 	t.Cleanup(func() { _ = l.Close() })
 	return srv, sock
@@ -219,7 +219,7 @@ func TestAttachReplaysTheRingThenLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = a.Close() }()
-	waitFor(t, func() bool { info, _ := Query(ctx, sock); return info.Size == Size{120, 40} })
+	waitFor(t, func() bool { info, _ := Query(ctx, sock); return info.Size == (Size{Cols: 120, Rows: 40}) })
 	readUntil(t, a, "before")
 	b, err := Attach(ctx, sock, nil)
 	if err != nil {
@@ -239,8 +239,8 @@ func TestAttachReplaysTheRingThenLive(t *testing.T) {
 	if err := b.Resize(10000, 30); err != nil { // out of bounds: ignored
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { s, n := sh.lastSize(); return s == Size{100, 30} && n == 2 })
-	if info, _ := Query(ctx, sock); info.Size != (Size{100, 30}) {
+	waitFor(t, func() bool { s, n := sh.lastSize(); return s == Size{Cols: 100, Rows: 30} && n == 2 })
+	if info, _ := Query(ctx, sock); info.Size != (Size{Cols: 100, Rows: 30}) {
 		t.Fatalf("size after resize = %+v", info.Size)
 	}
 }
@@ -543,7 +543,7 @@ func TestRunWithAFakeShell(t *testing.T) {
 	sh := newFakeShell()
 	old := StartShell
 	StartShell = func(s ShellSpec) (Shell, error) {
-		if s.Argv0[0] != '-' || s.Dir != "/work" || s.Size != (Size{100, 30}) {
+		if s.Argv0[0] != '-' || s.Dir != "/work" || s.Size != (Size{Cols: 100, Rows: 30}) {
 			t.Errorf("spec = %+v", s)
 		}
 		return sh, nil

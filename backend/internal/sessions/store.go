@@ -18,7 +18,6 @@ var ErrClientIDTaken = errors.New("sessions: client id taken")
 // ListFilter narrows List; zero values match everything that is not archived.
 type ListFilter struct {
 	ProjectID string
-	ParentID  string
 	Archived  bool
 	// CleanupPending: only sessions whose sandbox still holds their host and worktrees (with Archived).
 	CleanupPending bool
@@ -74,8 +73,5 @@ type Store interface {
 	// usable.
 	Delete(ctx context.Context, id string) error
 	Worktrees(ctx context.Context, sessionID string) ([]Worktree, error)
-	AddWorktree(ctx context.Context, w Worktree) error
 	UpdateWorktree(ctx context.Context, w Worktree) error
-	// CountChildren counts a session's non-archived started sessions, for the bound on child sessions.
-	CountChildren(ctx context.Context, parentID string) (int, error)
 }

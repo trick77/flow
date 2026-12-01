@@ -231,3 +231,30 @@ func TestFollow_waitsForTheFileAndStopsWithTheContext(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A read that fails (here: the path is a directory) is an error of Read, never a short result that looks complete.
+// Follow passes it over and looks again at its next poll, until maxReadFailures in a row end it with the read's error.
+func TestReader_failedRead(t *testing.T) {
+	dir := t.TempDir()
+	if evs, err := NewReader(dir).Read(0, 0); err == nil {
+		t.Fatalf("Read of an unreadable log: %v, no error", evs)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*PollInterval)
+	defer cancel()
+	if err := NewReader(dir).Follow(ctx, 0, nil, func(event.Event) bool { return true }); err != nil {
+		t.Errorf("Follow ended on a failed read: %v", err)
+	}
+	// A closed wake makes every look come at once: the streak reaches its bound without the polls' wait.
+	wake := make(chan struct{})
+	close(wake)
+	done := make(chan error, 1)
+	go func() { done <- NewReader(dir).Follow(t.Context(), 0, wake, func(event.Event) bool { return true }) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errRead) {
+			t.Errorf("Follow after failed reads in a row: %v, want a read error", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Follow kept retrying a read that always fails")
+	}
+}

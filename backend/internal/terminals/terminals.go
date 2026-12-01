@@ -187,7 +187,7 @@ func (a *API) CreateTerminal(w http.ResponseWriter, r *http.Request) {
 	for attempt := 0; ; attempt++ {
 		api, err := a.Sandboxes.Ensure(ctx, in.ProjectID)
 		if err != nil {
-			httpapi.WriteError(w, unavailable(err))
+			httpapi.WriteError(w, apitypes.OrSandboxUnavailable(err))
 			return
 		}
 		st, err := api.EnsureTerminal(ctx, spec)
@@ -201,7 +201,7 @@ func (a *API) CreateTerminal(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			httpapi.WriteError(w, unavailable(err))
+			httpapi.WriteError(w, apitypes.OrSandboxUnavailable(err))
 			return
 		}
 		// flowd opens a session's terminal where the session's agent works, which may be below the directory asked.
@@ -215,15 +215,6 @@ func (a *API) CreateTerminal(w http.ResponseWriter, r *http.Request) {
 		out.Cwd = spec.Dir
 	}
 	httpapi.WriteJSON(w, http.StatusCreated, out)
-}
-
-// unavailable passes API errors through and makes everything else sandbox_unavailable.
-func unavailable(err error) error {
-	var ae *apitypes.Error
-	if errors.As(err, &ae) {
-		return err
-	}
-	return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 }
 
 // AttachTerminal implements httpapi.Terminals: the WebSocket (wsterm's protocol), proxied to flowd. It never starts
@@ -304,11 +295,11 @@ func (a *API) CloseTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		httpapi.WriteError(w, unavailable(err))
+		httpapi.WriteError(w, apitypes.OrSandboxUnavailable(err))
 		return
 	}
 	if err := api.CloseTerminal(r.Context(), r.PathValue("terminalId")); err != nil {
-		httpapi.WriteError(w, unavailable(err))
+		httpapi.WriteError(w, apitypes.OrSandboxUnavailable(err))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
