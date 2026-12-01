@@ -205,12 +205,15 @@ export class TerminalSession {
     }
   }
 
-  // resize tells the terminal the emulator's size, while attached.
-  resize(cols: number, rows: number) {
+  // resize tells the terminal the emulator's size, while attached; false when
+  // the frame was dropped (not attached).
+  resize(cols: number, rows: number): boolean {
     if (this.ws && this.ws.readyState === OPEN) {
       const msg: TerminalControl = { resize: { cols, rows } };
       this.ws.send(JSON.stringify(msg));
+      return true;
     }
+    return false;
   }
 
   private clearTimer() {

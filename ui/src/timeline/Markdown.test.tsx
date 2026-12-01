@@ -92,7 +92,33 @@ describe("Markdown", () => {
       { type: "ul", items: ["a"] },
       { type: "code", lang: "", code: "x" },
       { type: "p", text: "text" },
-      { type: "ol", items: ["b"] },
+      { type: "ol", items: ["b"], start: 1 },
+    ]);
+  });
+
+  it("keeps a numbered list split by blank lines as one list", () => {
+    expect(
+      parseBlocks("1. Add the route\n\n2. Wire the handler\n\n\n3. Test"),
+    ).toEqual([
+      {
+        type: "ol",
+        items: ["Add the route", "Wire the handler", "Test"],
+        start: 1,
+      },
+    ]);
+    const el = html("1. a\n\n2. b\n\nAfter.\n\n- c\n\n- d");
+    expect(el.querySelectorAll("ol")).toHaveLength(1);
+    expect(el.querySelectorAll("ol li")).toHaveLength(2);
+    expect(el.querySelector("ol")).not.toHaveAttribute("start");
+    expect(el.querySelectorAll("ul li")).toHaveLength(2);
+    expect(el.querySelector("p")?.textContent).toBe("After.");
+  });
+
+  it("starts a numbered list at its first item's number", () => {
+    const el = html("Some text.\n\n3. foo\n4. bar");
+    expect(el.querySelector("ol")).toHaveAttribute("start", "3");
+    expect(parseBlocks("3. foo")).toEqual([
+      { type: "ol", items: ["foo"], start: 3 },
     ]);
   });
 

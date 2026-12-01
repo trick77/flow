@@ -12,7 +12,8 @@ import {
   type Provider,
 } from "../contract/events.gen";
 import { Icon } from "../shell/Icon";
-import { modeNames as modeKeys, useAgentName } from "./agentName";
+import { modeKeys } from "../composer/modes";
+import { useAgentName } from "./agentName";
 import type { PermissionItem } from "./fold";
 
 // Resolved is the compact row a request leaves once decided.
@@ -56,8 +57,9 @@ export function PermissionCard({
   const kind: PermissionKind = PERMISSION_KIND_VALUES.includes(r.kind)
     ? r.kind
     : "other";
-  const mode = modeKeys[r.mode] as
-    (typeof modeKeys)[PermissionMode] | undefined;
+  const mode = (
+    modeKeys[r.mode] as (typeof modeKeys)[PermissionMode] | undefined
+  )?.label;
 
   const answer = (decision: ReplyDecision) => {
     setSent(decision);

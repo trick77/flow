@@ -26,13 +26,12 @@ export function useFormatDuration(): (ms: number) => string {
   );
 }
 
-// useNow is the time in ms, ticking every second while active. A hidden tab
-// throttles timers to a tick a minute or less: back in view, it is read at
-// once instead of at the next tick.
-export function useNow(active: boolean): number {
+// useNow is the time in ms, ticking every second. A hidden tab throttles
+// timers to a tick a minute or less: back in view, it is read at once instead
+// of at the next tick.
+export function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!active) return;
     const tick = () => setNow(Date.now());
     const id = setInterval(tick, 1000);
     const onVisible = () => {
@@ -43,6 +42,6 @@ export function useNow(active: boolean): number {
       clearInterval(id);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [active]);
+  }, []);
   return now;
 }

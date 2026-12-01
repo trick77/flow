@@ -1,4 +1,5 @@
 import type { Effort, Provider } from "../api/types.gen";
+import { readStored, STORAGE_KEYS, writeStored } from "../shell/storage";
 
 // What a new session starts with, as this browser last used it. Only a
 // convenience: storage may be missing, full, blocked or hold anything, and
@@ -16,30 +17,27 @@ export interface StartPrefs {
   effort?: Effort;
 }
 
-export const PREFS_KEY = "flow.newSession";
+export const PREFS_KEY = STORAGE_KEYS.newSession;
 
 export function loadPrefs(storage?: Storage): StartPrefs {
+  const raw = readStored(PREFS_KEY, storage);
+  let v: unknown;
   try {
-    const raw = (storage ?? window.localStorage).getItem(PREFS_KEY);
-    const v: unknown = raw ? JSON.parse(raw) : null;
-    if (!v || typeof v !== "object") return {};
-    const o = v as Record<string, unknown>;
-    const str = (x: unknown) => (typeof x === "string" ? x : undefined);
-    return {
-      projectId: str(o.projectId),
-      provider: str(o.provider) as Provider | undefined,
-      model: str(o.model),
-      effort: str(o.effort) as Effort | undefined,
-    };
+    v = raw ? JSON.parse(raw) : null;
   } catch {
     return {};
   }
+  if (!v || typeof v !== "object") return {};
+  const o = v as Record<string, unknown>;
+  const str = (x: unknown) => (typeof x === "string" ? x : undefined);
+  return {
+    projectId: str(o.projectId),
+    provider: str(o.provider) as Provider | undefined,
+    model: str(o.model),
+    effort: str(o.effort) as Effort | undefined,
+  };
 }
 
 export function savePrefs(prefs: StartPrefs, storage?: Storage): void {
-  try {
-    (storage ?? window.localStorage).setItem(PREFS_KEY, JSON.stringify(prefs));
-  } catch {
-    // Private mode or a full store: the next start just begins from defaults.
-  }
+  writeStored(PREFS_KEY, JSON.stringify(prefs), storage);
 }

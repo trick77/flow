@@ -82,6 +82,12 @@ const paths = {
   ),
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
   x: <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />,
+  terminal: (
+    <>
+      <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+      <path d="M7.5 9.5l3 2.5-3 2.5M13 15h4" />
+    </>
+  ),
   arrowUp: <path d="M12 19V5M6.5 10.5L12 5l5.5 5.5" />,
   stop: <rect x="5" y="5" width="14" height="14" rx="2.5" />,
   signout: (

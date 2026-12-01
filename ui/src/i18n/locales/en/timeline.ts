@@ -98,9 +98,7 @@ export const timeline = {
   gatePositionAfter: "position {{n}}, after {{repo}}",
   gatePassed: "passed",
   gateFailed: "failed",
-  // Permission card.
-  agentClaude: "Claude Code",
-  agentOpencode: "OpenCode",
+  // Permission card. The agent's own name comes from the common namespace.
   agentUnknown: "The agent",
   permissionTitle: {
     command: "{{agent}} wants to run a command",
