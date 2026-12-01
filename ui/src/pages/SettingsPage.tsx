@@ -25,8 +25,10 @@ import {
   type GitHubConnection,
   type Profile,
 } from "../api/types.gen";
+import { refreshCatalog } from "../composer";
 import { formatDateTime, formatNumber } from "../i18n/format";
 import { Icon, type IconName } from "../shell";
+import { DefaultModelField } from "./DefaultModelField";
 import { GitHubRow } from "./GitHubRow";
 import { Page } from "./Page";
 
@@ -70,6 +72,9 @@ export function SettingsPage({
   // stream or the next action reads again).
   const ready = useRef(false);
   useEffect(() => {
+    // A credential stored or removed changes which models can run: the
+    // catalog is asked again with the connections.
+    refreshCatalog();
     let live = true;
     if (!ready.current) {
       Promise.all([getProfile(), getConnections()]).then(
@@ -359,12 +364,13 @@ export function instructionBytes(text: string): number {
 
 type AgentFields = Pick<
   Profile,
-  "agentLanguage" | "agentInstructions" | "claudeAttribution"
+  "defaultModel" | "agentLanguage" | "agentInstructions" | "claudeAttribution"
 >;
 
 // agentDefaults is the agent part of a profile, defaults for what it lacks.
 function agentDefaults(p: Partial<AgentFields>): AgentFields {
   return {
+    defaultModel: p.defaultModel ?? "",
     agentLanguage: p.agentLanguage ?? "auto",
     agentInstructions: p.agentInstructions ?? "",
     claudeAttribution: p.claudeAttribution ?? false,
@@ -383,13 +389,14 @@ const languageKeys: Record<
 };
 
 // AgentForm edits how the agents of new sessions work with the owner: the
-// language they talk in (independent of the UI's), the owner's standing
+// model a new session begins with, the language they talk in (independent of the UI's), the owner's standing
 // instructions, and whether Claude adds its attribution to commits and pull
 // requests (off unless turned on here).
 function AgentForm({ initial }: { initial: Profile }) {
   const { t } = useTranslation("settings");
   // A profile from a server before these fields lacks them: the defaults.
   const [saved, setSaved] = useState(() => agentDefaults(initial));
+  const [model, setModel] = useState(saved.defaultModel);
   const [language, setLanguage] = useState(saved.agentLanguage);
   const [text, setText] = useState(saved.agentInstructions);
   const [attribution, setAttribution] = useState(saved.claudeAttribution);
@@ -400,6 +407,7 @@ function AgentForm({ initial }: { initial: Profile }) {
   const bytes = instructionBytes(text);
   const over = bytes > MAX_INSTRUCTIONS;
   const dirty =
+    model !== saved.defaultModel ||
     language !== saved.agentLanguage ||
     normaliseInstructions(text) !== saved.agentInstructions ||
     attribution !== saved.claudeAttribution;
@@ -409,7 +417,10 @@ function AgentForm({ initial }: { initial: Profile }) {
     setBusy(true);
     setDone(false);
     setFailure(undefined);
+    // The default model only when changed here: the page read it once, and
+    // a save of another field must not overwrite one set elsewhere since.
     updateProfile({
+      ...(model !== saved.defaultModel && { defaultModel: model }),
       agentLanguage: language,
       agentInstructions: text,
       claudeAttribution: attribution,
@@ -417,6 +428,7 @@ function AgentForm({ initial }: { initial: Profile }) {
       (p) => {
         const a = agentDefaults(p);
         setSaved(a);
+        setModel(a.defaultModel);
         setLanguage(a.agentLanguage);
         setText(a.agentInstructions);
         setAttribution(a.claudeAttribution);
@@ -430,14 +442,25 @@ function AgentForm({ initial }: { initial: Profile }) {
     );
   };
   const edited = () => setDone(false);
-  // The language and the attribution share the error below the form: a change to either clears it, as the
-  // textarea clears its own.
+  // The default model, the language and the attribution share the error below the form: a change to any
+  // clears it, as the textarea clears its own.
   const editedOther = () => {
     if (failure && failure.field !== "agentInstructions") setFailure(undefined);
     edited();
   };
   return (
     <form onSubmit={submit} aria-label={t("agent")}>
+      <DefaultModelField
+        id="agent-default-model"
+        label={t("defaultModel")}
+        hint={t("defaultModelHint")}
+        noneLabel={t("defaultModelNone")}
+        value={model}
+        onChange={(v) => {
+          setModel(v);
+          editedOther();
+        }}
+      />
       <div className="field">
         <label htmlFor="agent-language">{t("agentLanguage")}</label>
         <select

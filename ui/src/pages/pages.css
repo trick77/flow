@@ -568,6 +568,21 @@
 .field .err {
   color: var(--color-danger);
 }
+.composition {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+.composition dt {
+  color: var(--color-muted-2);
+}
+.composition dd {
+  margin: 0;
+  min-width: 0;
+}
 .input {
   height: 34px;
   padding: 0 10px;

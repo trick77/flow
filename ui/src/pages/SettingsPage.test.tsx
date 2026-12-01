@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
-import type { ApiKey, Profile } from "../api/types.gen";
+import type { AgentCatalog, ApiKey, Profile } from "../api/types.gen";
+import { resetCatalog } from "../composer/catalog";
 import { resources } from "../i18n/resources";
 import {
   instructionBytes,
@@ -46,6 +47,37 @@ const deepseek: ApiKey = {
   createdAt: "2026-11-28T08:00:00Z",
 };
 
+// The agent catalog the default model is picked from.
+const catalog: AgentCatalog = {
+  modes: ["plan", "ask"],
+  providers: [
+    {
+      provider: "claude",
+      available: true,
+      models: [
+        { id: "opus", label: "Opus" },
+        { id: "sonnet", label: "Sonnet" },
+      ],
+      compositions: [
+        {
+          id: "orchestrated",
+          available: true,
+          orchestrator: { name: "orchestrator", model: "opus", effort: "high" },
+          subagents: [
+            { name: "explore", model: "sonnet" },
+            { name: "implementation", model: "opus" },
+          ],
+        },
+      ],
+    },
+    {
+      provider: "opencode",
+      available: false,
+      models: [{ id: "deepseek-chat", label: "DeepSeek Chat" }],
+    },
+  ],
+};
+
 interface Call {
   method: string;
   url: string;
@@ -55,8 +87,8 @@ interface Call {
 const json = (status: number, body?: unknown) =>
   new Response(body === undefined ? null : JSON.stringify(body), { status });
 
-// serve answers the first load (profile, connections), then each call with the
-// next queued response.
+// serve answers the first load (profile, connections, agent catalog), then
+// each call with the next queued response.
 function serve(p: Profile, keys: ApiKey[], answers: Response[] = []) {
   const calls: Call[] = [];
   vi.stubGlobal(
@@ -77,6 +109,7 @@ function serve(p: Profile, keys: ApiKey[], answers: Response[] = []) {
           apiKeys: keys,
         });
       }
+      if (method === "GET" && url === "/api/agents") return json(200, catalog);
       const next = answers.shift();
       if (!next) throw new Error("no answer queued for " + url);
       return next;
@@ -95,6 +128,10 @@ async function renderPage() {
 
 const row = (name: string) => screen.getByRole("group", { name });
 const form = (name: string) => within(screen.getByRole("form", { name }));
+
+beforeEach(() => {
+  resetCatalog();
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -128,7 +165,11 @@ describe("SettingsPage", () => {
   it("says when the page cannot load", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => json(503, { code: "sandbox_unavailable" })),
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input) === "/api/agents"
+          ? json(200, catalog)
+          : json(503, { code: "sandbox_unavailable" }),
+      ),
     );
     await renderPage();
     expect(screen.getByRole("alert")).toHaveTextContent(en.loadFailed);
@@ -255,6 +296,82 @@ describe("SettingsPage", () => {
       claudeAttribution: false,
     });
     expect(select).toHaveValue("de-CH");
+    expect(agent.getByText(en.saved)).toBeInTheDocument();
+  });
+
+  it("leaves the stored default model alone when saving another field", async () => {
+    // The default may have changed elsewhere since the page loaded.
+    const calls = serve(
+      { ...profile, defaultModel: "opus" },
+      [],
+      [json(200, { ...profile, defaultModel: "sonnet", agentLanguage: "en" })],
+    );
+    await renderPage();
+    const agent = form(en.agent);
+    fireEvent.change(agent.getByLabelText(en.agentLanguage), {
+      target: { value: "en" },
+    });
+    await act(async () => {
+      fireEvent.click(agent.getByRole("button", { name: en.save }));
+    });
+    expect(calls[calls.length - 1].body).not.toHaveProperty("defaultModel");
+    expect(agent.getByLabelText(en.defaultModel)).toHaveValue("sonnet");
+    expect(agent.getByText(en.saved)).toBeInTheDocument();
+  });
+
+  it("saves the default model, first field of the agent form", async () => {
+    const calls = serve(
+      profile,
+      [],
+      [
+        json(200, { ...profile, defaultModel: "sonnet" }),
+        json(200, { ...profile, defaultModel: "" }),
+      ],
+    );
+    await renderPage();
+    const agent = form(en.agent);
+    const select = agent.getByLabelText(en.defaultModel);
+    expect(agent.getAllByRole("combobox")[0]).toBe(select);
+    expect(select).toHaveValue("");
+    expect(calls).toContainEqual({
+      method: "GET",
+      url: "/api/agents",
+      body: undefined,
+    });
+    const save = () =>
+      act(async () => {
+        fireEvent.click(agent.getByRole("button", { name: en.save }));
+      });
+    fireEvent.change(select, { target: { value: "sonnet" } });
+    await save();
+    expect(calls[calls.length - 1]).toEqual({
+      method: "PATCH",
+      url: "/api/profile",
+      body: {
+        defaultModel: "sonnet",
+        agentLanguage: "auto",
+        agentInstructions: "",
+        claudeAttribution: false,
+      },
+    });
+    expect(select).toHaveValue("sonnet");
+    expect(agent.getByText(en.saved)).toBeInTheDocument();
+    expect(agent.getByRole("button", { name: en.save })).toBeDisabled();
+    // An orchestrated default shows what it is made of.
+    expect(agent.queryByLabelText(en.compositionLabel)).toBeNull();
+    fireEvent.change(select, { target: { value: "orchestrated" } });
+    const dl = agent.getByLabelText(en.compositionLabel);
+    expect(
+      within(dl)
+        .getAllByRole("term")
+        .map((x) => x.textContent),
+    ).toEqual([en.roleOrchestrator, "explore", "implementation"]);
+    expect(agent.getByText(en.orchestratedNotYet)).toBeInTheDocument();
+    // No preference clears it.
+    fireEvent.change(select, { target: { value: "" } });
+    await save();
+    expect(calls[calls.length - 1].body).toMatchObject({ defaultModel: "" });
+    expect(select).toHaveValue("");
     expect(agent.getByText(en.saved)).toBeInTheDocument();
   });
 
@@ -611,8 +728,13 @@ describe("SettingsPage", () => {
           const url = String(input);
           calls.push(`${init?.method ?? "GET"} ${url}`);
           if (url === "/api/profile") return json(200, profile);
+          if (url === "/api/agents") return json(200, catalog);
           if (url === "/api/connections") {
-            if (state.fail && calls.length > 2) {
+            // Every read after the first fails.
+            if (
+              state.fail &&
+              calls.filter((c) => c === "GET /api/connections").length > 1
+            ) {
               return json(500, { code: "internal" });
             }
             return json(200, {
@@ -631,7 +753,9 @@ describe("SettingsPage", () => {
     it("puts the GitHub row above the agent rows", async () => {
       serveGitHub({ github: { state: "disconnected" } });
       await renderPage();
-      const groups = screen
+      const groups = within(
+        screen.getByRole("region", { name: en.connections }),
+      )
         .getAllByRole("group")
         .map((g) => g.getAttribute("aria-label"));
       expect(groups).toEqual([
@@ -651,11 +775,15 @@ describe("SettingsPage", () => {
       await act(async () => undefined);
       const gh = row(en.github);
       expect(gh).toHaveTextContent("octo-user");
+      const agents = () => calls.filter((c) => c === "GET /api/agents");
+      expect(agents()).toHaveLength(1);
       state.github = { state: "expired", login: "octo-user" };
       await act(async () => {
         view.rerender(<SettingsPage nav={null} connectionsRev={1} />);
       });
       expect(gh).toHaveTextContent(en.githubExpiredHint);
+      // A credential may have changed: the catalog is asked again too.
+      expect(agents()).toHaveLength(2);
       state.github = { state: "disconnected" };
       fireEvent.click(within(gh).getByRole("button", { name: en.disconnect }));
       await act(async () => {
@@ -688,6 +816,7 @@ describe("SettingsPage", () => {
         "fetch",
         vi.fn(async (input: RequestInfo | URL) => {
           const url = String(input);
+          if (url === "/api/agents") return json(200, catalog);
           if (state.down) return json(502, { code: "internal" });
           if (url === "/api/profile") return json(200, profile);
           if (url === "/api/connections") {
@@ -723,6 +852,7 @@ describe("SettingsPage", () => {
         "fetch",
         vi.fn(async (input: RequestInfo | URL) => {
           const url = String(input);
+          if (url === "/api/agents") return json(200, catalog);
           if (url === "/api/profile") {
             await profileGate;
             return json(200, profile);
@@ -760,6 +890,7 @@ describe("SettingsPage", () => {
           const url = String(input);
           calls.push(url);
           if (url === "/api/profile") return json(200, profile);
+          if (url === "/api/agents") return json(200, catalog);
           if (url === "/api/connections") {
             return json(200, {
               github: state.github,
