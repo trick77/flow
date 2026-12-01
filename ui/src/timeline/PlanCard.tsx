@@ -3,13 +3,13 @@ import { useTranslation } from "react-i18next";
 
 import { errorCode, replyPlan } from "../api";
 import type { ErrorCode, PlanAnswer } from "../api/types.gen";
+import { modeKeys } from "../composer/modes";
 import { Picker, type PickerOption } from "../composer/Picker";
 import {
   PERMISSION_MODE_VALUES,
   type PermissionMode,
 } from "../contract/events.gen";
 import { Icon } from "../shell/Icon";
-import { modeNames } from "./agentName";
 import type { PlanItem } from "./fold";
 import { Markdown } from "./Markdown";
 
@@ -21,7 +21,7 @@ export function continueModes(
 ): PermissionMode[] {
   const capAt = cap ? modes.indexOf(cap) : -1;
   return modes.filter(
-    (m, i) => m !== "plan" && m in modeNames && (capAt < 0 || i <= capAt),
+    (m, i) => m !== "plan" && m in modeKeys && (capAt < 0 || i <= capAt),
   );
 }
 
@@ -45,11 +45,11 @@ function Resolved({ item }: { item: PlanItem }) {
         <Icon name="check" />
         <span className="what">
           {t("planApproved")}
-          {r.mode && r.mode in modeNames && (
+          {r.mode && r.mode in modeKeys && (
             <>
               {t("separator")}
               {t("planApprovedMode", {
-                mode: t(modeNames[r.mode], { ns: "composer" }),
+                mode: t(modeKeys[r.mode].label, { ns: "composer" }),
               })}
             </>
           )}
@@ -122,7 +122,7 @@ export function PlanCard({
   };
   const options: PickerOption<PermissionMode>[] = offered.map((m) => ({
     value: m,
-    label: t(modeNames[m], { ns: "composer" }),
+    label: t(modeKeys[m].label, { ns: "composer" }),
     warn: m === "full_access",
   }));
 
@@ -199,7 +199,7 @@ export function PlanCard({
           {next && options.length > 1 && (
             <Picker
               label={t("continueIn", {
-                mode: t(modeNames[next], { ns: "composer" }),
+                mode: t(modeKeys[next].label, { ns: "composer" }),
               })}
               heading={t("continueInLabel")}
               value={next}
@@ -208,7 +208,7 @@ export function PlanCard({
               disabled={sent}
             >
               <Icon name="shield" />
-              <span>{t(modeNames[next], { ns: "composer" })}</span>
+              <span>{t(modeKeys[next].label, { ns: "composer" })}</span>
             </Picker>
           )}
           <button

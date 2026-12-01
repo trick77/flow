@@ -12,12 +12,14 @@ type Block =
   | { type: "h"; text: string }
   | { type: "code"; lang: string; code: string }
   | { type: "table"; head: string[]; align: Align[]; rows: string[][] }
-  | { type: "ul" | "ol"; items: string[] };
+  | { type: "ul"; items: string[] }
+  | { type: "ol"; items: string[]; start: number };
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([\w+#.-]*)/;
 const HEADING = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
+// The item text is the last group; NUMBERED also captures the number.
 const BULLET = /^\s{0,3}[-*+]\s+(.*)$/;
-const NUMBERED = /^\s{0,3}\d{1,9}[.)]\s+(.*)$/;
+const NUMBERED = /^\s{0,3}(\d{1,9})[.)]\s+(.*)$/;
 const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
 function cells(line: string): string[] {
@@ -112,10 +114,20 @@ export function parseBlocks(src: string): Block[] {
         : null;
     if (listRe) {
       const items: string[] = [];
-      while (i < lines.length && lines[i].trim() !== "") {
+      while (i < lines.length) {
+        if (lines[i].trim() === "") {
+          // A loose list: blank lines between items keep one list going.
+          let next = i + 1;
+          while (next < lines.length && lines[next].trim() === "") next++;
+          if (next < lines.length && listRe.test(lines[next])) {
+            i = next;
+            continue;
+          }
+          break;
+        }
         const m = listRe.exec(lines[i]);
         if (m) {
-          items.push(m[1]);
+          items.push(m[m.length - 1]);
         } else if (startsBlock(lines, i)) {
           break;
         } else {
@@ -124,7 +136,12 @@ export function parseBlocks(src: string): Block[] {
         }
         i++;
       }
-      blocks.push({ type: listRe === BULLET ? "ul" : "ol", items });
+      if (listRe === BULLET) {
+        blocks.push({ type: "ul", items });
+      } else {
+        const start = Number(NUMBERED.exec(line)?.[1] ?? "1");
+        blocks.push({ type: "ol", items, start });
+      }
       continue;
     }
     const para: string[] = [line.trim()];
@@ -222,13 +239,14 @@ function renderBlock(b: Block, i: number): ReactNode {
       );
     case "ul":
     case "ol": {
-      const List = b.type;
+      const items = b.items.map((item, j) => (
+        <li key={j}>{renderInline(item, `${k}.${j}`)}</li>
+      ));
+      if (b.type === "ul") return <ul key={k}>{items}</ul>;
       return (
-        <List key={k}>
-          {b.items.map((item, j) => (
-            <li key={j}>{renderInline(item, `${k}.${j}`)}</li>
-          ))}
-        </List>
+        <ol key={k} start={b.start !== 1 ? b.start : undefined}>
+          {items}
+        </ol>
       );
     }
   }

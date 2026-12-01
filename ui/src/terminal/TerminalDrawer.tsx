@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { Icon } from "../shell/Icon";
 import { createXterm, type EmulatorFactory } from "./emulator";
-import { TerminalIcon, XIcon } from "./icons";
 import {
   TerminalSession,
   type TerminalStatus,
@@ -109,11 +109,17 @@ function TerminalPane({
     if (!el) return;
     let disposed = false;
     const emu = made.createEmulator(el);
+    // The size the server was last told, in the create call or ws URL or a
+    // resize frame: a size reached while connecting is sent once it is live.
     let last = "";
     const ts = new TerminalSession({
       projectId: tab.projectId,
       sessionId: tab.sessionId,
-      size: () => emu.fit(),
+      size: () => {
+        const size = emu.fit();
+        if (size) last = `${size.cols}x${size.rows}`;
+        return size;
+      },
       write: (b) => emu.write(b),
       reset: () => emu.reset(),
       onStatus: setStatus,
@@ -127,10 +133,7 @@ function TerminalPane({
       const size = emu.fit();
       if (!size) return; // hidden: never measured, never sent
       const key = `${size.cols}x${size.rows}`;
-      if (key !== last) {
-        last = key;
-        ts.resize(size.cols, size.rows);
-      }
+      if (key !== last && ts.resize(size.cols, size.rows)) last = key;
     };
     const ro =
       typeof ResizeObserver === "undefined"
@@ -180,7 +183,7 @@ function TerminalPane({
       data-status={status.kind}
     >
       <div className="tdr-h">
-        <TerminalIcon />
+        <Icon name="terminal" />
         <span className="ttl">{t("title")}</span>
         <span className="mono tdr-path" title={cwd}>
           {cwd}
@@ -211,7 +214,7 @@ function TerminalPane({
           title={t("close")}
           onClick={onClose}
         >
-          <XIcon />
+          <Icon name="x" />
         </button>
       </div>
       <div className="tdr-screen" ref={screenRef} aria-label={t("output")} />
@@ -237,7 +240,7 @@ export function TerminalToggle({
       title={t("title")}
       onClick={onToggle}
     >
-      <TerminalIcon />
+      <Icon name="terminal" />
     </button>
   );
 }

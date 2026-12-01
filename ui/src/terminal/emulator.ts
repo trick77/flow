@@ -72,14 +72,19 @@ export function createXterm(el: HTMLElement): Emulator {
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.open(el);
+  // A handled shortcut cancels the browser's own: xterm does not on a false
+  // return, so Ctrl+Shift+V would paste a second time through the textarea's
+  // paste event and Ctrl+Shift+C would open the devtools picker.
   term.attachCustomKeyEventHandler((ev) => {
     if (ev.type !== "keydown" || !ev.ctrlKey || !ev.shiftKey) return true;
     const key = ev.key.toLowerCase();
     if (key === "c" && term.hasSelection()) {
+      ev.preventDefault();
       void navigator.clipboard?.writeText(term.getSelection());
       return false;
     }
     if (key === "v") {
+      ev.preventDefault();
       void navigator.clipboard?.readText().then((text) => term.paste(text));
       return false;
     }

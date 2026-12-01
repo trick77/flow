@@ -616,7 +616,7 @@ function currentStep(rows: ActivityRow[]): ActivityRow | undefined {
 export function RunningClock({ startedAt }: { startedAt?: string }) {
   const { t } = useTranslation("timeline");
   const duration = useFormatDuration();
-  const now = useNow(true);
+  const now = useNow();
   const start = startedAt ? Date.parse(startedAt) : now;
   return <>{t("working", { duration: duration(now - start) })}</>;
 }

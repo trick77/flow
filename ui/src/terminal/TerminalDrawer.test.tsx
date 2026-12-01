@@ -153,6 +153,28 @@ describe("TerminalDrawer", () => {
     expect(ws.sentText()).toHaveLength(n);
   });
 
+  it("sends a size reached while connecting once the socket is open", async () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const ws = FakeWebSocket.last();
+    expect(ws.url).toContain("?cols=100&rows=30");
+    const emu = FakeEmulator.all[0];
+    emu.size = { cols: 90, rows: 20 };
+    // Hide and show again: a fit before the socket is open is dropped.
+    fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+    fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+    expect(ws.sentText()).toEqual([]);
+    act(() => ws.open());
+    expect(ws.sentText()).toEqual(['{"resize":{"cols":90,"rows":20}}']);
+  });
+
+  it("sends no resize on open when the size is the one it connected with", async () => {
+    render(<Harness />);
+    const ws = await openDrawer();
+    expect(ws.sentText()).toEqual([]);
+  });
+
   it("says when it reconnects and replays the scrollback after", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     render(<Harness />);
