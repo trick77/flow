@@ -151,34 +151,6 @@ func TestLeftoverBranches(t *testing.T) {
 	}
 }
 
-// Finding 2: a worktree added while the host is down gets its worktree.added once the host runs.
-func TestAddWorktree_whileTheHostIsDown(t *testing.T) {
-	r := newRig(t)
-	ctx := context.Background()
-	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.api.StopSession(ctx, "s1", false); err != nil {
-		t.Fatal(err)
-	}
-	w := flowdproto.WorktreeSpec{Repo: "trick77/ship", Branch: "flow/demo", BaseRef: "origin/master"}
-	if _, err := r.api.AddWorktree(ctx, "s1", w); err == nil {
-		t.Error("AddWorktree with the host down reported success")
-	}
-	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.api.AddWorktree(ctx, "s1", w); err != nil {
-		t.Fatal(err)
-	}
-	evs := collect(t, r.api, 0, func(e event.Event) bool {
-		return e.Kind == event.KindWorktreeAdded && strings.Contains(string(e.Data), "trick77/ship")
-	})
-	if len(evs) == 0 {
-		t.Error("no worktree.added for the worktree added while the host was down")
-	}
-}
-
 // Finding 10, through the real host: the command result says whether the message was queued.
 func TestCommand_reportsQueued(t *testing.T) {
 	r := newRig(t)

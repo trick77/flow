@@ -145,24 +145,33 @@ func New(o Options) *Supervisor {
 
 func (s *Supervisor) p(rel string) string { return filepath.Join(s.o.Root, rel) }
 
+// sessionIDs names the sessions that have a host unit (layout.HostUnit), running or not.
+func (s *Supervisor) sessionIDs(ctx context.Context) ([]string, error) {
+	units, err := s.o.Units.List(ctx, layout.HostUnits)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(units))
+	for i, u := range units {
+		ids[i] = layout.HostUnitSession(u)
+	}
+	return ids, nil
+}
+
 // Reattach finds the host units that survived flowd's restart and greets each.
-func (s *Supervisor) Reattach(ctx context.Context) []flowdproto.SessionState {
-	units, err := s.o.Units.List(ctx, "flow-session-*")
+func (s *Supervisor) Reattach(ctx context.Context) {
+	ids, err := s.sessionIDs(ctx)
 	if err != nil {
 		s.o.Log.Warn("listing host units", "err", err)
-		return nil
+		return
 	}
-	var out []flowdproto.SessionState
-	for _, u := range units {
-		id := strings.TrimSuffix(strings.TrimPrefix(u, "flow-session-"), ".service")
+	for _, id := range ids {
 		st, err := s.Session(ctx, id)
 		if err != nil {
 			continue
 		}
 		s.o.Log.Info("reattached host", "session", id, "unit", st.Unit, "lastSeq", st.LastSeq, "status", st.Status)
-		out = append(out, st)
 	}
-	return out
 }
 
 // Hello implements flowdproto.API.
@@ -178,7 +187,7 @@ func (s *Supervisor) Hello(ctx context.Context) (flowdproto.Hello, error) {
 	if _, err := os.Stat(s.p(layout.ClaudeConfig + "/.credentials.json")); err == nil {
 		h.ClaudeSignedIn = true
 	}
-	units, err := s.o.Units.List(ctx, "flow-session-*")
+	ids, err := s.sessionIDs(ctx)
 	if err != nil {
 		return h, err
 	}
@@ -186,8 +195,7 @@ func (s *Supervisor) Hello(ctx context.Context) (flowdproto.Hello, error) {
 	// stalled host or terminal must not cost the sandbox its flowd. One that does not answer in time is reported by
 	// its unit state alone (no log read either: after a flowd restart a long log would take the time again).
 	sctx, scancel := context.WithTimeout(ctx, helloSessionBudget)
-	for _, u := range units {
-		id := strings.TrimSuffix(strings.TrimPrefix(u, "flow-session-"), ".service")
+	for _, id := range ids {
 		if st, err := s.session(ctx, sctx, id, false); err == nil {
 			h.Sessions = append(h.Sessions, st)
 		}
@@ -313,28 +321,11 @@ func (s *Supervisor) writeSpec(sp host.Spec) error {
 	}
 	// The path is layout's, from a session id EnsureSession checked with layout.ValidName.
 	path := s.p(layout.SessionSpecFile(sp.Session.ID))
-	f, err := os.CreateTemp(filepath.Dir(path), ".spec-*") // O_EXCL: never an existing file or link
-	if err != nil {
-		return err
+	uid, gid := -1, -1
+	if os.Geteuid() == 0 {
+		uid, gid = layout.AgentUID, layout.AgentGID
 	}
-	tmp := f.Name()
-	err = f.Chmod(0o600)
-	if err == nil && os.Geteuid() == 0 {
-		err = f.Chown(layout.AgentUID, layout.AgentGID)
-	}
-	if err == nil {
-		_, err = f.Write(b)
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp, path)
-	}
-	if err != nil {
-		_ = os.Remove(tmp)
-	}
-	return err
+	return writeOwnedFile(path, string(b), 0o600, uid, gid)
 }
 
 // EnsureRepo implements flowdproto.API: a missing main checkout is cloned, an existing one fetched. A clone goes
@@ -654,8 +645,8 @@ func (s *Supervisor) agentCwd(spec host.Spec, logged bool) string {
 
 // setSpecAside moves a spec that was read but cannot be used (errBadSpec: not JSON, not flowd's; the file lies in
 // the agent's directory) to a name of its own beside it, so the start that follows writes a new one without destroying
-// what the old one kept. Refusing the start instead would leave the session stuck: Session, AddWorktree and
-// stop-with-remove all refuse it too, and only a start rewrites it. The start then rebuilds what it can, as for a
+// what the old one kept. Refusing the start instead would leave the session stuck: Session and
+// stop-with-remove both refuse it too, and only a start rewrites it. The start then rebuilds what it can, as for a
 // lost spec: the worktrees from Flow's list (an existing one is adopted), the working directory from the log's
 // session.started; the preferences are the defaults (a log exists) or Flow's current ones (none), since the kept
 // ones were only in the file. Renamed, never copied as root; the warning names the session and the error, badSpec's
@@ -788,21 +779,11 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	if sp.ResumeReason != "" {
 		argv = append(argv, "--resume", string(sp.ResumeReason))
 	}
-	var props []string
-	if sp.Limits.MemoryMaxBytes > 0 {
-		props = append(props, fmt.Sprintf("MemoryMax=%d", sp.Limits.MemoryMaxBytes))
-	}
-	if sp.Limits.CPUQuotaPercent > 0 {
-		props = append(props, fmt.Sprintf("CPUQuota=%d%%", sp.Limits.CPUQuotaPercent))
-	}
-	if sp.Limits.TasksMax > 0 {
-		props = append(props, fmt.Sprintf("TasksMax=%d", sp.Limits.TasksMax))
-	}
-	envFile, err := s.writeSessionEnv(sp)
+	envFile, err := s.writeSessionEnv(layout.SessionEnvFile(sp.ID), sp)
 	if err != nil {
 		return flowdproto.SessionState{}, err
 	}
-	props = append(props, "EnvironmentFile="+envFile)
+	props := append(limitProps(sp.Limits), "EnvironmentFile="+envFile)
 	if err := s.o.Units.Start(ctx, unit, argv, props); err != nil {
 		return flowdproto.SessionState{}, err
 	}
@@ -929,7 +910,7 @@ func (s *Supervisor) session(ctx, qctx context.Context, id string, fromLog bool)
 // ends in the log as interrupted with its open request expired, instead of staying open until a next start calls it
 // lost; then the unit is stopped and its environment file removed. Those need no spec: one that is missing or
 // unreadable (it lies in the agent's directory) must not keep a host with its credential running. Only the remove
-// step works from the spec. Under the unit's lock, as EnsureSession and AddWorktree.
+// step works from the spec. Under the unit's lock, as EnsureSession.
 func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) error {
 	if !layout.ValidName(id) {
 		return invalid("session id %q", id)
@@ -1072,31 +1053,6 @@ func (s *Supervisor) claim(name, id string) error {
 		return err
 	}
 	return os.WriteFile(path, []byte(id+"\n"), 0o600) //nolint:gosec // layout path of a checked name
-}
-
-// AddWorktree implements flowdproto.API: the worktree is created and the running host logs worktree.added.
-func (s *Supervisor) AddWorktree(ctx context.Context, id string, w flowdproto.WorktreeSpec) (flowdproto.WorktreeState, error) {
-	if !layout.ValidName(id) {
-		return flowdproto.WorktreeState{}, invalid("session id %q", id)
-	}
-	// The spec is read, extended and written back under the unit's lock: another AddWorktree, a stop or a start in
-	// between would otherwise lose one side's change.
-	defer s.lock(layout.HostUnit(id))()
-	sp, err := s.readSpec(id)
-	if err != nil {
-		return flowdproto.WorktreeState{}, err
-	}
-	st, err := s.addWorktree(ctx, sp.Session.Name, w)
-	if err != nil || hasWorktree(sp.Worktrees, w.Repo) {
-		return st, err
-	}
-	// The spec records the worktree only once the host has logged it: with the host down the call fails and a retry
-	// sends the event again (its command id is the worktree's, so a repeat is a duplicate).
-	if err := s.announceWorktree(ctx, id, st); err != nil {
-		return st, err
-	}
-	sp.Worktrees = append(sp.Worktrees, st)
-	return st, s.writeSpec(sp)
 }
 
 // Command implements flowdproto.API: relayed to the session's host.

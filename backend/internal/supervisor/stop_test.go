@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/trick77/flow/internal/event"
@@ -202,28 +201,5 @@ func TestEnsureSession_announcesWorktreesTheLogLacks(t *testing.T) {
 	}
 	if !found {
 		t.Error("ship's worktree never reached the log")
-	}
-}
-
-// Two AddWorktree calls at once both end up in the spec.
-func TestAddWorktree_concurrentCallsKeepBoth(t *testing.T) {
-	r := newRig(t)
-	ctx := context.Background()
-	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo")); err != nil {
-		t.Fatal(err)
-	}
-	var wg sync.WaitGroup
-	for _, repo := range []string{"trick77/toolkit", "trick77/ship"} {
-		wg.Go(func() {
-			if _, err := r.api.AddWorktree(ctx, "s1", flowdproto.WorktreeSpec{Repo: repo, Branch: "flow/demo",
-				BaseRef: "origin/master"}); err != nil {
-				t.Error(err)
-			}
-		})
-	}
-	wg.Wait()
-	st, err := r.api.Session(ctx, "s1")
-	if err != nil || len(st.Worktrees) != 2 {
-		t.Errorf("spec after two concurrent adds: %+v, %v", st.Worktrees, err)
 	}
 }

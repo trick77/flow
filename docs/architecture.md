@@ -136,7 +136,7 @@ sandbox (Incus system container, one per project)
   read without following a link or waiting on a FIFO, it lies in the agent's directory) is
   renamed to `spec.json.unreadable-<time>` beside it, with a warning naming the session, and the start goes on as for
   a lost spec: worktrees from Flow's list, cwd from the log, the defaults (log) or current preferences (none). Not
-  refused: `Session`, `AddWorktree` and stop-with-remove refuse such a spec too, so a refused start would leave a
+  refused: `Session` and stop-with-remove refuse such a spec too, so a refused start would leave a
   session that can neither run nor be archived. A read that fails (EIO, EMFILE, EACCES) fails the start instead, to
   be retried: it may pass, and setting the spec aside would lose its kept preferences for good.
 - **Attribution.** Off unless the owner turns it on: the session's settings layer sets

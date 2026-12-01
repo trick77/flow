@@ -140,7 +140,9 @@ func (s *Supervisor) writeGitHub() error {
 	return writeRootFile(hosts, ghHosts(login, e.GitHubToken), 0o644)
 }
 
-// rootDir makes a directory below /run/flow root's with mode, refusing a link or a non-directory at its place.
+// rootDir makes a root-owned layout directory (below /run/flow, /var/lib/flow, ...) root's with mode, refusing a link
+// or a non-directory at its place. A directory already there owned by someone else is not refused: it is handed to
+// root (chowned) and given mode.
 func (s *Supervisor) rootDir(rel string, mode fs.FileMode) (string, error) {
 	p := s.p(rel)
 	if err := os.MkdirAll(filepath.Dir(p), 0o711); err != nil { //nolint:gosec // traverse only
@@ -167,12 +169,21 @@ func (s *Supervisor) rootDir(rel string, mode fs.FileMode) (string, error) {
 // writeRootFile replaces path atomically: a new file (O_EXCL, so never through a planted link) renamed over it, so
 // a reader sees the old content or the new, never half.
 func writeRootFile(path, content string, mode fs.FileMode) error {
+	return writeOwnedFile(path, content, mode, -1, -1)
+}
+
+// writeOwnedFile is writeRootFile with the new file chowned to uid:gid through its descriptor before the rename,
+// never through the name; uid -1 leaves the owner as created.
+func writeOwnedFile(path, content string, mode fs.FileMode, uid, gid int) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
 	if err != nil {
 		return err
 	}
 	tmp := f.Name()
 	err = f.Chmod(mode)
+	if err == nil && uid >= 0 {
+		err = f.Chown(uid, gid)
+	}
 	if err == nil {
 		_, err = f.WriteString(content)
 	}

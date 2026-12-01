@@ -120,9 +120,6 @@ func TestCloneCallsOutliveTheCallTimeout(t *testing.T) {
 	if _, err := c.EnsureSession(ctx, flowdproto.SessionSpec{ID: "s"}); err != nil {
 		t.Errorf("EnsureSession: %v", err)
 	}
-	if _, err := c.AddWorktree(ctx, "s", flowdproto.WorktreeSpec{Repo: "o/r"}); err != nil {
-		t.Errorf("AddWorktree: %v", err)
-	}
 	if _, err := c.Session(ctx, "s"); !errors.Is(err, flowdproto.ErrUnavailable) {
 		t.Errorf("a short call outlived its timeout: %v", err)
 	}

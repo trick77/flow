@@ -66,14 +66,7 @@ func (s *Supervisor) writeSettings() error {
 	if err := os.Chmod(dir, 0o755); err != nil { //nolint:gosec // see above
 		return err
 	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, []byte(SettingsLayer), 0o644); err != nil { //nolint:gosec // readable on purpose
-		return err
-	}
-	if err := os.Chmod(tmp, 0o644); err != nil { //nolint:gosec // umask-proof, see above
-		return err
-	}
-	return os.Rename(tmp, p)
+	return writeRootFile(p, SettingsLayer, 0o644)
 }
 
 // homeDirs makes layout.HomeDirs agent-owned, idempotently: a missing one is created, one owned by someone else is
@@ -158,7 +151,7 @@ func (s *Supervisor) unpackSidecar() error {
 	return os.Remove(archive)
 }
 
-// untar extracts a gzip'd tar of regular files, directories and relative symlinks that stay inside dst
+// untar extracts a gzip'd tar of regular files, directories and relative symlinks with a clean target that stay inside dst
 // (node_modules/.bin); anything else, a path leaving dst or a bundle past the bounds is refused. Symlinks are made
 // last, so no file is ever written through one.
 func untar(archive, dst string) error {
@@ -239,7 +232,10 @@ func extract(archive, dst string) ([][2]string, error) {
 				return nil, err
 			}
 		case tar.TypeSymlink:
-			if path.IsAbs(h.Linkname) || h.Linkname == "" {
+			// Only a clean target: its ".." form a leading run, applied to untar's resolved parent, so the lexical
+			// check there matches what the filesystem resolves. A ".." after a link (a/s1/../x with a/s1 -> ..)
+			// would step out of where the lexical path stays.
+			if path.IsAbs(h.Linkname) || h.Linkname == "" || path.Clean(h.Linkname) != h.Linkname {
 				return nil, fmt.Errorf("bundle symlink %q -> %q leaves the bundle", h.Name, h.Linkname)
 			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // see Mkdir above

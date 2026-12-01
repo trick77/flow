@@ -73,13 +73,6 @@ func (s *Supervisor) Handler(token string) http.Handler {
 	mux.HandleFunc(flowdproto.RouteSessionDelete, func(w http.ResponseWriter, r *http.Request) {
 		reply(w, struct{}{}, s.StopSession(r.Context(), r.PathValue("id"), r.URL.Query().Get("remove") == "true"))
 	})
-	mux.HandleFunc(flowdproto.RouteWorktrees, func(w http.ResponseWriter, r *http.Request) {
-		var spec flowdproto.WorktreeSpec
-		if decode(w, r, &spec) {
-			st, err := s.AddWorktree(r.Context(), r.PathValue("id"), spec)
-			reply(w, st, err)
-		}
-	})
 	mux.HandleFunc(flowdproto.RouteCommands, func(w http.ResponseWriter, r *http.Request) {
 		var c event.Command
 		if decode(w, r, &c) {

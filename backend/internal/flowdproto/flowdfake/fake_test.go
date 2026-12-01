@@ -354,10 +354,6 @@ func TestSandboxWideCalls(t *testing.T) {
 	if !flowdproto.Compatible(h) || !h.ClaudeSignedIn || h.EnvRevision != 2 || len(h.Sessions) != 1 || len(h.Terminals) != 1 {
 		t.Errorf("hello = %+v", h)
 	}
-	ws, err := f.AddWorktree(ctx, sid, flowdproto.WorktreeSpec{Repo: "loom", Branch: "b"})
-	if err != nil || ws.Path != "/home/flow/work/.sessions/flaky/loom" {
-		t.Errorf("worktree = %+v, %v", ws, err)
-	}
 	f.SetDiff(sid, "dev/loom", apitypes.Diff{Repo: "dev/loom"})
 	if d, err := f.Diff(ctx, sid, "dev/loom"); err != nil || d.Repo != "dev/loom" {
 		t.Errorf("diff = %+v, %v", d, err)
@@ -366,7 +362,6 @@ func TestSandboxWideCalls(t *testing.T) {
 		"diff":      func() error { _, err := f.Diff(ctx, sid, "x"); return err }(),
 		"session":   func() error { _, err := f.Session(ctx, "x"); return err }(),
 		"stop":      f.StopSession(ctx, "x", false),
-		"worktree":  func() error { _, err := f.AddWorktree(ctx, "x", flowdproto.WorktreeSpec{}); return err }(),
 		"attach":    func() error { _, err := f.AttachTerminal(ctx, "x", flowdproto.TerminalSize{}); return err }(),
 		"terminals": nil,
 	} {

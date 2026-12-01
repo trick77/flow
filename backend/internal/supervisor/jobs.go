@@ -69,26 +69,11 @@ func openNoFollow(p string) (*os.File, error) {
 	return os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0) //nolint:gosec // layout path of a checked job id
 }
 
-// jobDir makes layout.JobDir root 0700 and refuses anything else at its name (a link, a file, another owner).
+// jobDir makes layout.JobDir root 0700 and refuses a link or a file at its name. Its parent is root's, so no agent
+// can own it: one owned by someone else is handed to root.
 func (s *Supervisor) jobDir() error {
-	dir := s.p(layout.JobDir)
-	if err := os.MkdirAll(filepath.Dir(dir), 0o711); err != nil { //nolint:gosec // traverse only, as mkdirAgent
-		return err
-	}
-	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
-	}
-	fi, err := os.Lstat(dir)
-	if err != nil {
-		return err
-	}
-	if !fi.IsDir() {
-		return fmt.Errorf("%s is not a directory", dir)
-	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && os.Geteuid() == 0 && st.Uid != 0 {
-		return fmt.Errorf("%s is not root's", dir)
-	}
-	return nil
+	_, err := s.rootDir(layout.JobDir, 0o700)
+	return err
 }
 
 // regularSetupScript reports whether checkout holds layout.SetupScript as a regular file below a real directory
@@ -163,7 +148,7 @@ func (s *Supervisor) StartJob(ctx context.Context, j flowdproto.JobSpec) (flowdp
 	if err := os.Remove(s.p(layout.JobLog(j.ID))); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return flowdproto.JobState{}, err
 	}
-	envFile, err := s.writeSessionEnv(flowdproto.SessionSpec{ID: "job-" + j.ID, Provider: event.ProviderClaude,
+	envFile, err := s.writeSessionEnv(layout.JobEnvFile(j.ID), flowdproto.SessionSpec{ID: "job-" + j.ID, Provider: event.ProviderClaude,
 		ClaudeAuth: event.ClaudeAuthSubscriptionLogin})
 	if err != nil {
 		return flowdproto.JobState{}, err
@@ -175,16 +160,7 @@ func (s *Supervisor) StartJob(ctx context.Context, j flowdproto.JobSpec) (flowdp
 	argv := []string{s.o.Exe, "job", "--id", j.ID, "--repo", j.Repo, "--dir", checkout, "--script", layout.SetupScript,
 		"--log", s.p(layout.JobLog(j.ID)), "--result", s.p(layout.JobResult(j.ID)), "--env-file", envFile,
 		"--timeout", timeout.String(), "--commit", commit, "--blob", blob}
-	var props []string
-	if j.Limits.MemoryMaxBytes > 0 {
-		props = append(props, fmt.Sprintf("MemoryMax=%d", j.Limits.MemoryMaxBytes))
-	}
-	if j.Limits.CPUQuotaPercent > 0 {
-		props = append(props, fmt.Sprintf("CPUQuota=%d%%", j.Limits.CPUQuotaPercent))
-	}
-	if j.Limits.TasksMax > 0 {
-		props = append(props, fmt.Sprintf("TasksMax=%d", j.Limits.TasksMax))
-	}
+	props := limitProps(j.Limits)
 	// systemd's own bound behind the runner's: the runner ends the script at the limit and needs jobGrace to kill it.
 	props = append(props, fmt.Sprintf("RuntimeMaxSec=%d", int((timeout+2*jobGrace+30*time.Second).Seconds())),
 		"EnvironmentFile="+envFile)
@@ -405,22 +381,7 @@ func writeResult(p string, r jobResult) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(p), ".result-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	_, err = f.Write(append(b, '\n'))
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp, p)
-	}
-	if err != nil {
-		_ = os.Remove(tmp)
-	}
-	return err
+	return writeRootFile(p, string(b)+"\n", 0o600)
 }
 
 // jobEnv is the script's environment from the runner's (the unit's, with its EnvironmentFile): what claude.Env

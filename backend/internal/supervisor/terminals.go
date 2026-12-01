@@ -116,7 +116,7 @@ func (s *Supervisor) EnsureTerminal(ctx context.Context, t flowdproto.TerminalSp
 	}
 	auth := termAuth(t)
 	// The terminal's own file (its id is no session's): the session's agent keeps its own and its MCP token.
-	envFile, err := s.writeSessionEnv(flowdproto.SessionSpec{ID: t.ID, Provider: event.ProviderClaude, ClaudeAuth: auth})
+	envFile, err := s.writeSessionEnv(layout.SessionEnvFile(t.ID), flowdproto.SessionSpec{ID: t.ID, Provider: event.ProviderClaude, ClaudeAuth: auth})
 	if err != nil {
 		return flowdproto.TerminalState{}, err
 	}
@@ -147,18 +147,31 @@ func (s *Supervisor) EnsureTerminal(ctx context.Context, t flowdproto.TerminalSp
 
 // termProps are a terminal unit's limits and environment.
 func termProps(l flowdproto.Limits) []string {
-	mem, cpu, tasks := l.MemoryMaxBytes, l.CPUQuotaPercent, l.TasksMax
-	if mem <= 0 {
-		mem = termMemoryMax
+	if l.MemoryMaxBytes <= 0 {
+		l.MemoryMaxBytes = termMemoryMax
 	}
-	if cpu <= 0 {
-		cpu = termCPUQuota
+	if l.CPUQuotaPercent <= 0 {
+		l.CPUQuotaPercent = termCPUQuota
 	}
-	if tasks <= 0 {
-		tasks = termTasksMax
+	if l.TasksMax <= 0 {
+		l.TasksMax = termTasksMax
 	}
-	return []string{fmt.Sprintf("MemoryMax=%d", mem), fmt.Sprintf("CPUQuota=%d%%", cpu),
-		"TasksMax=" + strconv.Itoa(tasks), "Environment=LANG=C.UTF-8"}
+	return append(limitProps(l), "Environment=LANG=C.UTF-8")
+}
+
+// limitProps are the systemd properties of a unit's limits; a limit of 0 or less is left out.
+func limitProps(l flowdproto.Limits) []string {
+	var props []string
+	if l.MemoryMaxBytes > 0 {
+		props = append(props, fmt.Sprintf("MemoryMax=%d", l.MemoryMaxBytes))
+	}
+	if l.CPUQuotaPercent > 0 {
+		props = append(props, fmt.Sprintf("CPUQuota=%d%%", l.CPUQuotaPercent))
+	}
+	if l.TasksMax > 0 {
+		props = append(props, fmt.Sprintf("TasksMax=%d", l.TasksMax))
+	}
+	return props
 }
 
 // terminal is a terminal's state: its own answer while it runs, else the exit status it left.

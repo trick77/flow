@@ -4,7 +4,6 @@
 package flowdfake
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,6 +12,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -138,18 +138,8 @@ func (f *Fake) Hello(context.Context) (flowdproto.Hello, error) {
 	for _, t := range f.terminals {
 		h.Terminals = append(h.Terminals, t.state)
 	}
-	slices.SortFunc(h.Terminals, func(a, b flowdproto.TerminalState) int { return cmpString(a.ID, b.ID) })
+	slices.SortFunc(h.Terminals, func(a, b flowdproto.TerminalState) int { return strings.Compare(a.ID, b.ID) })
 	return h, nil
-}
-
-func cmpString(a, b string) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
 }
 
 func (f *Fake) sessionIDs() []string {
@@ -211,7 +201,7 @@ func (f *Fake) EnsureRepo(_ context.Context, r flowdproto.RepoSpec) (flowdproto.
 }
 
 func repoName(full string) string {
-	if i := bytes.LastIndexByte([]byte(full), '/'); i >= 0 {
+	if i := strings.LastIndexByte(full, '/'); i >= 0 {
 		return full[i+1:]
 	}
 	return full
@@ -248,13 +238,12 @@ func (f *Fake) EnsureSession(_ context.Context, s flowdproto.SessionSpec) (flowd
 	return st, nil
 }
 
-func (f *Fake) addWorktree(h *host, w flowdproto.WorktreeSpec) flowdproto.WorktreeState {
+func (f *Fake) addWorktree(h *host, w flowdproto.WorktreeSpec) {
 	ws := flowdproto.WorktreeState{Repo: w.Repo, Branch: w.Branch, Path: h.state.Dir + "/" + repoName(w.Repo),
 		BaseRef: w.BaseRef, BaseSHA: "0000000"}
 	h.state.Worktrees = append(h.state.Worktrees, ws)
 	f.append(h, event.KindWorktreeAdded, "", event.WorktreeAdded{Repo: ws.Repo, Branch: ws.Branch, Path: ws.Path,
 		BaseRef: ws.BaseRef, BaseSHA: ws.BaseSHA})
-	return ws
 }
 
 // Session implements flowdproto.API.
@@ -296,19 +285,6 @@ func (f *Fake) StopSession(_ context.Context, id string, remove bool) error {
 	}
 	f.notify()
 	return nil
-}
-
-// AddWorktree implements flowdproto.API.
-func (f *Fake) AddWorktree(_ context.Context, id string, w flowdproto.WorktreeSpec) (flowdproto.WorktreeState, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	h, ok := f.sessions[id]
-	if !ok {
-		return flowdproto.WorktreeState{}, fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, id)
-	}
-	ws := f.addWorktree(h, w)
-	f.notify()
-	return ws, nil
 }
 
 // SetDiff sets what Diff answers for a session's repository.
