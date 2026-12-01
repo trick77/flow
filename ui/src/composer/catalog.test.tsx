@@ -9,7 +9,9 @@ import {
 import type { AgentCatalog, ProviderInfo } from "../api/types.gen";
 import {
   aboveCap,
+  anyModelLabel,
   choiceKey,
+  compositionOf,
   defaultAuth,
   defaultChoice,
   defaultEffort,
@@ -150,6 +152,100 @@ describe("agent catalog", () => {
       model: "a:b",
     });
     expect(parseChoiceKey("nokey")).toBeUndefined();
+  });
+
+  it("begins with the stored defaults before the remembered model", () => {
+    const offline: ProviderInfo = {
+      provider: "opencode",
+      available: false,
+      models: [{ id: "sonnet", label: "Sonnet" }],
+    };
+    const both: AgentCatalog = { ...catalog, providers: [claude, offline] };
+    const remembered = { model: "opus" };
+    // Project beats owner, owner beats the remembered one.
+    expect(
+      defaultChoice(both, remembered, { project: "haiku", owner: "opus" })
+        ?.model.id,
+    ).toBe("haiku");
+    expect(
+      defaultChoice(both, { model: "haiku" }, { project: "", owner: "opus" })
+        ?.model.id,
+    ).toBe("opus");
+    // Both empty: the remembered one, then the catalog's default.
+    expect(
+      defaultChoice(both, remembered, { project: "", owner: "" })?.model.id,
+    ).toBe("opus");
+    expect(defaultChoice(both, {}, { project: "", owner: "" })?.model.id).toBe(
+      "haiku",
+    );
+    // A composition, a model only an unavailable provider offers, and an
+    // unknown id are skipped.
+    expect(
+      defaultChoice(both, remembered, { project: "orchestrated" })?.model.id,
+    ).toBe("opus");
+    expect(
+      defaultChoice(both, remembered, { project: "sonnet", owner: "sonnet" })
+        ?.model.id,
+    ).toBe("opus");
+    expect(
+      defaultChoice(both, {}, { project: "gone", owner: "gone" })?.model.id,
+    ).toBe("haiku");
+    // Without stored defaults as before.
+    expect(defaultChoice(both, remembered)?.model.id).toBe("opus");
+    expect(defaultChoice(both, {})?.model.id).toBe("haiku");
+  });
+
+  it("gives a stored model two agents offer to the remembered agent", () => {
+    const sonnet = { id: "sonnet", label: "Sonnet" };
+    const twin: AgentCatalog = {
+      ...catalog,
+      providers: [
+        { ...claude, models: [sonnet] },
+        { provider: "opencode", available: true, models: [sonnet] },
+      ],
+    };
+    expect(
+      defaultChoice(
+        twin,
+        { provider: "opencode", model: "other" },
+        { project: "sonnet" },
+      )?.provider.provider,
+    ).toBe("opencode");
+    expect(
+      defaultChoice(twin, { model: "other" }, { project: "sonnet" })?.provider
+        .provider,
+    ).toBe("claude");
+  });
+
+  it("finds a composition and names a bare model id", () => {
+    const composed: AgentCatalog = {
+      ...catalog,
+      providers: [
+        {
+          ...claude,
+          available: false,
+          models: [...claude.models, { id: "sonnet", label: "Sonnet" }],
+          compositions: [
+            {
+              id: "orchestrated",
+              available: false,
+              orchestrator: { name: "orchestrator", model: "opus" },
+              subagents: [{ name: "search", model: "sonnet" }],
+            },
+          ],
+        },
+      ],
+    };
+    expect(compositionOf(composed, "orchestrated")?.orchestrator.model).toBe(
+      "opus",
+    );
+    expect(compositionOf(composed, "gone")).toBeUndefined();
+    expect(compositionOf(catalog, "orchestrated")).toBeUndefined();
+    expect(compositionOf(undefined, "orchestrated")).toBeUndefined();
+
+    expect(anyModelLabel(composed, "sonnet")).toBe("Sonnet");
+    expect(anyModelLabel(composed, "gone")).toBe("gone");
+    expect(anyModelLabel(undefined, "opus")).toBe("opus");
   });
 
   it("offers the efforts with the agent's own first, and picks the default", () => {
