@@ -23,6 +23,18 @@ export const settings = {
   agent: "Agent",
   agentHint:
     "How agents work with you, in every project. New sessions get it; running ones keep what they started with.",
+  defaultModel: "Default model",
+  defaultModelHint:
+    "What a new session begins with, in every project without a default of its own. You can still pick another model for each session.",
+  defaultModelNone: "No preference",
+  defaultModelUnavailable: "{{model}} (not available)",
+  defaultModelUnknown: "{{model}} (not in the catalog)",
+  orchestrated: "Orchestrated",
+  compositionLabel: "Models of an orchestrated session",
+  roleOrchestrator: "Orchestrator",
+  compositionEffort: "{{model}}, effort {{effort}}",
+  orchestratedNotYet:
+    "New sessions cannot begin orchestrated yet: until they can, they begin with the next default.",
   agentLanguage: "Agent language",
   agentLanguageHint:
     "What agents talk to you in, whatever the interface language; with no preference, the language you write in. Code, comments, commits, pull requests and everything on GitHub stay in the repository's language.",
