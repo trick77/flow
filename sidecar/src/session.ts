@@ -125,6 +125,21 @@ const INTERRUPTED = "Interrupted by the user.";
 const CANCELLED = "The request was cancelled.";
 const TOO_LARGE = "The request was too large to show to the user.";
 
+// Change is one settings.set value of a setting on its way to the SDK. before
+// is the value to put back if the SDK refuses it; next is a later change of
+// the same setting, which a refusal then leaves standing.
+interface Change<T> {
+  before: T;
+  next?: Change<T>;
+}
+
+// follow records a change of a setting whose value is before now, after last.
+function follow<T>(last: Change<T> | undefined, before: T): Change<T> {
+  const c: Change<T> = { before };
+  if (last !== undefined) last.next = c;
+  return c;
+}
+
 export class Session {
   private readonly deps: SessionDeps;
   private readonly spec: StartSpec;
@@ -155,6 +170,16 @@ export class Session {
   private stopping = false;
   private wakeStop: (() => void) | undefined;
   private closing: Promise<void> | undefined;
+  // settingsChain passes settings.set changes to settingsQuery one after
+  // another; each step catches its own errors, so a failed one never stops
+  // the next. A new query starts a new chain: one left waiting on a gone
+  // query holds nothing up.
+  private settingsChain: Promise<void> = Promise.resolve();
+  private settingsQuery: Query | undefined;
+  // The latest change of each setting still on the chain.
+  private modeChange: Change<PermissionMode> | undefined;
+  private modelChange: Change<string | undefined> | undefined;
+  private effortChange: Change<Effort> | undefined;
 
   constructor(spec: StartSpec, deps: SessionDeps) {
     this.spec = spec;
@@ -178,16 +203,12 @@ export class Session {
     });
   }
 
-  get shuttingDown(): boolean {
-    return this.stopping;
-  }
-
-  // handle applies one command of a sidecar kind. It never blocks the
-  // reader: what takes time (interrupt, mode changes) runs on its own.
+  // handle applies one command of a sidecar kind; host.shutdown goes to
+  // shutdown instead. It never blocks the reader: what takes time
+  // (interrupt, mode changes) runs on its own.
   handle(c: TypedCommand): void {
     const refused =
-      c.kind !== "host.shutdown" &&
-      (this.stopping || (this.draining && c.kind === "message.send"));
+      this.stopping || (this.draining && c.kind === "message.send");
     if (refused) {
       void this.emit(
         notice("sidecar_shutting_down", "warning", { kind: c.kind }),
@@ -224,10 +245,7 @@ export class Session {
         return;
       case "settings.set":
         if (c.data.modeCap !== undefined) this.modeCap = c.data.modeCap;
-        void this.settings(c.id, c.data.mode, c.data.model, c.data.effort);
-        return;
-      case "host.shutdown":
-        void this.shutdown(c.data.whenIdle === true);
+        this.settings(c.id, c.data.mode, c.data.model, c.data.effort);
         return;
       default:
         void this.emit(
@@ -405,87 +423,171 @@ export class Session {
     }
   }
 
-  private async settings(
+  // settings takes a settings.set at once: the fields change now, so the next
+  // query starts with them whatever the SDK calls do; the calls to the
+  // running query go on the chain, in order.
+  private settings(
     cmd: string,
     mode?: PermissionMode,
     model?: string,
     effort?: Effort,
-  ): Promise<void> {
+  ): void {
+    const q = this.q;
+    const steps: (() => Promise<void>)[] = [];
     if (mode !== undefined) {
-      const before = this.mode;
+      const c = follow(this.modeChange, this.mode);
+      this.modeChange = c;
       this.mode = mode;
-      if (this.q !== undefined) {
+      steps.push(() => this.modeStep(q, cmd, mode, c));
+    }
+    if (model !== undefined) {
+      const c = follow(this.modelChange, this.model);
+      this.modelChange = c;
+      this.model = model;
+      steps.push(() => this.modelStep(q, cmd, model, c));
+    }
+    if (effort !== undefined) {
+      const c = follow(this.effortChange, this.effort);
+      this.effortChange = c;
+      this.effort = effort;
+      steps.push(() => this.effortStep(q, cmd, effort, c));
+    }
+    if (this.settingsQuery !== q) {
+      this.settingsQuery = q;
+      this.settingsChain = Promise.resolve();
+    }
+    this.settingsChain = this.settingsChain.then(async () => {
+      for (const step of steps) {
         try {
-          const r = await this.q.setPermissionMode(toSDKMode(mode));
-          const now = fromSDKMode(r?.mode);
-          if (now !== undefined && now !== mode) {
+          await step();
+        } catch (err) {
+          this.deps.log(`settings change failed: ${errorText(err)}`);
+        }
+      }
+    });
+  }
+
+  // running is the query a change was made for while it still runs.
+  private running(q: Query | undefined): Query | undefined {
+    return q !== undefined && this.q === q ? q : undefined;
+  }
+
+  // restores reports whether a refused change c, made for q, puts its before
+  // value back. Not when a later change stands over it (that one falls back
+  // to before instead), nor when q is gone: the query after it started with
+  // the values as they are, and the refusal concerns only the old one.
+  private restores<T>(q: Query | undefined, c: Change<T>): boolean {
+    if (this.q !== q) return false;
+    if (c.next === undefined) return true;
+    c.next.before = c.before;
+    return false;
+  }
+
+  private async modeStep(
+    q: Query | undefined,
+    cmd: string,
+    mode: PermissionMode,
+    c: Change<PermissionMode>,
+  ): Promise<void> {
+    try {
+      const live = this.running(q);
+      if (live === undefined) return; // the next query starts with this.mode
+      try {
+        const r = await live.setPermissionMode(toSDKMode(mode));
+        const now = fromSDKMode(r?.mode);
+        if (now !== undefined && now !== mode && this.q === q) {
+          if (c.next !== undefined) {
+            c.next.before = now;
+          } else {
             this.mode = now;
             await this.emit(
               { kind: "session.settings", data: { mode: now } },
               cmd,
             );
           }
-        } catch (err) {
-          // The host logged the new mode already: put the one in force back
-          // on record.
-          this.deps.log(`setPermissionMode failed: ${errorText(err)}`);
-          this.mode = before;
-          await this.emit(notice("mode_change_failed", "error", { mode }), cmd);
+        }
+      } catch (err) {
+        // The host logged the new mode already: put the one in force back
+        // on record, unless a later change stands over it.
+        this.deps.log(`setPermissionMode failed: ${errorText(err)}`);
+        const restore = this.restores(q, c);
+        if (restore) this.mode = c.before;
+        await this.emit(notice("mode_change_failed", "error", { mode }), cmd);
+        if (restore) {
           await this.emit(
-            { kind: "session.settings", data: { mode: before } },
+            { kind: "session.settings", data: { mode: c.before } },
             cmd,
           );
         }
       }
+    } finally {
+      if (this.modeChange === c) this.modeChange = undefined;
     }
-    if (model !== undefined) {
-      const before = this.model;
-      this.model = model;
-      if (this.q !== undefined) {
-        try {
-          await this.q.setModel(model);
-        } catch (err) {
-          // As for the mode: the host logged the new model already.
-          this.deps.log(`setModel failed: ${errorText(err)}`);
-          this.model = before;
+  }
+
+  private async modelStep(
+    q: Query | undefined,
+    cmd: string,
+    model: string,
+    c: Change<string | undefined>,
+  ): Promise<void> {
+    try {
+      const live = this.running(q);
+      if (live === undefined) return;
+      try {
+        await live.setModel(model);
+      } catch (err) {
+        // As for the mode: the host logged the new model already.
+        this.deps.log(`setModel failed: ${errorText(err)}`);
+        const restore = this.restores(q, c);
+        if (restore) this.model = c.before;
+        await this.emit(notice("model_change_failed", "error", { model }), cmd);
+        if (restore && c.before !== undefined) {
           await this.emit(
-            notice("model_change_failed", "error", { model }),
+            { kind: "session.settings", data: { model: c.before } },
             cmd,
           );
-          if (before !== undefined) {
-            await this.emit(
-              { kind: "session.settings", data: { model: before } },
-              cmd,
-            );
-          }
         }
       }
+    } finally {
+      if (this.modelChange === c) this.modelChange = undefined;
     }
-    if (effort !== undefined) {
-      const before = this.effort;
-      this.effort = effort;
-      if (this.q !== undefined) {
-        try {
-          // No setter for effort: the flag settings layer takes it mid
-          // session, null goes back to the model's own (sdk.d.ts,
-          // applyFlagSettings). It holds from the next request.
-          await this.q.applyFlagSettings({
-            effortLevel: effort === "default" ? null : effort,
-          });
-        } catch (err) {
-          // As for the model, but always put back: default is a value too.
-          this.deps.log(`applyFlagSettings failed: ${errorText(err)}`);
-          this.effort = before;
+  }
+
+  private async effortStep(
+    q: Query | undefined,
+    cmd: string,
+    effort: Effort,
+    c: Change<Effort>,
+  ): Promise<void> {
+    try {
+      const live = this.running(q);
+      if (live === undefined) return;
+      try {
+        // No setter for effort: the flag settings layer takes it mid
+        // session, null goes back to the model's own (sdk.d.ts,
+        // applyFlagSettings). It holds from the next request.
+        await live.applyFlagSettings({
+          effortLevel: effort === "default" ? null : effort,
+        });
+      } catch (err) {
+        // As for the model, but always put back: default is a value too.
+        this.deps.log(`applyFlagSettings failed: ${errorText(err)}`);
+        const restore = this.restores(q, c);
+        if (restore) this.effort = c.before;
+        await this.emit(
+          notice("effort_change_failed", "error", { effort }),
+          cmd,
+        );
+        if (restore) {
           await this.emit(
-            notice("effort_change_failed", "error", { effort }),
-            cmd,
-          );
-          await this.emit(
-            { kind: "session.settings", data: { effort: before } },
+            { kind: "session.settings", data: { effort: c.before } },
             cmd,
           );
         }
       }
+    } finally {
+      if (this.effortChange === c) this.effortChange = undefined;
     }
   }
 

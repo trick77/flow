@@ -25,19 +25,9 @@ export function fromSDKMode(m: string | undefined): PermissionMode | undefined {
   return undefined;
 }
 
-const ORDER: readonly PermissionMode[] = [
-  "plan",
-  "ask",
-  "accept_edits",
-  "auto",
-  "full_access",
-];
-
 // allowsFullAccess: the SDK refuses bypassPermissions unless the query was
 // started with allowDangerouslySkipPermissions, so that flag is set exactly
-// when the session's cap (if any) lets it reach full_access.
+// when the session's cap (if any) lets it reach full_access, the highest mode.
 export function allowsFullAccess(cap: PermissionMode | undefined): boolean {
-  return (
-    cap === undefined || ORDER.indexOf(cap) >= ORDER.indexOf("full_access")
-  );
+  return cap === undefined || cap === "full_access";
 }

@@ -68,12 +68,8 @@ func newClaudeAdapter(spec Spec, paths Paths, logPath, version string, environ [
 		Session: claude.Session{ID: s.ID, Cwd: spec.AgentDir(), ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: paths.Claude,
 			SettingsPath: paths.Settings, Version: version, MCPCommand: mcpCommand, MCPToken: lookup(environ, claude.MCPTokenVar),
 			Attribution: prefs.Attribution, OwnerPrompt: OwnerPrompt(prefs)},
-		State: func() claude.State {
-			a := state()
-			return claude.State{Resume: a.Resume, PriorCostUSD: a.PriorCostUSD, Model: a.Model, Effort: a.Effort, Mode: a.Mode,
-				ModeCap: a.ModeCap, Worktrees: a.Worktrees}
-		},
-		Log: log,
+		State: state,
+		Log:   log,
 	}
 	if s.Record {
 		cfg.RecordPath = filepath.Join(filepath.Dir(logPath), layout.SDKRecording)

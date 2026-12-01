@@ -84,7 +84,7 @@ func TestNewAdapter_selection(t *testing.T) {
 		t.Errorf("state %+v", st)
 	}
 	// No MCP server until flowd mcp exists: Claude Code would start a command that is not there.
-	if s := claude.NewStartSpec(cfg.Session, claude.State{}); s.MCPServers != nil {
+	if s := claude.NewStartSpec(cfg.Session, AgentState{}); s.MCPServers != nil {
 		t.Errorf("start line names MCP servers %v", s.MCPServers)
 	}
 	if cfg.Dir != spec().Dir || cfg.Session.Cwd != spec().Dir || cfg.Session.ID != sid || cfg.Session.MCPToken != "mcp" ||
@@ -150,7 +150,7 @@ func TestNewAdapter_resumeKeepsTheOwnersText(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return claude.NewStartSpec(a.(*claude.Adapter).Config().Session, claude.State{Resume: resume})
+		return claude.NewStartSpec(a.(*claude.Adapter).Config().Session, AgentState{Resume: resume})
 	}
 	first := start(kept, false)
 	if first.OwnerPrompt != OwnerPrompt(kept) || first.OwnerPrompt == "" {
@@ -175,7 +175,7 @@ func TestNewAdapter_languageOnlyInTheOwnersText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := claude.NewStartSpec(a.(*claude.Adapter).Config().Session, claude.State{})
+	st := claude.NewStartSpec(a.(*claude.Adapter).Config().Session, AgentState{})
 	var layer map[string]any
 	if err := json.Unmarshal(st.Settings, &layer); err != nil {
 		t.Fatal(err)
@@ -203,7 +203,7 @@ func TestNewAdapter_sessionFromBefore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := claude.NewStartSpec(a.(*claude.Adapter).Config().Session, claude.State{Resume: true})
+	st := claude.NewStartSpec(a.(*claude.Adapter).Config().Session, AgentState{Resume: true})
 	want := `{"attribution":{"commit":"","pr":"","sessionUrl":false},"sandbox":{"enabled":false}}`
 	if string(st.Settings) != want {
 		t.Errorf("settings %s, want %s", st.Settings, want)

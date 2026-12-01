@@ -21,6 +21,7 @@ import type {
 } from "./contract/events.gen.js";
 import { toSDKMode } from "./modes.js";
 import { displayPath, permissionKind, toolFields } from "./tools.js";
+import { obj, str } from "./util.js";
 
 export type RequestKind = "permission" | "question" | "plan";
 
@@ -48,16 +49,6 @@ export function requestKind(toolName: string): RequestKind {
 }
 
 type Obj = Record<string, unknown>;
-
-function obj(v: unknown): Obj | undefined {
-  return v !== null && typeof v === "object" && !Array.isArray(v)
-    ? (v as Obj)
-    : undefined;
-}
-
-function str(v: unknown): string | undefined {
-  return typeof v === "string" && v !== "" ? v : undefined;
-}
 
 // questions are AskUserQuestion's questions with positional ids: q<i> and
 // o<j> are unique within the request, whose id is the provider's.

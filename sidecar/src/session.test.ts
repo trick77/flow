@@ -20,12 +20,12 @@ import type {
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import type { EventDraft } from "./contract/events.gen.js";
+import type { EventDraft, TypedCommand } from "./contract/events.gen.js";
 import { parseStartSpec, systemAppend, type StartSpec } from "./options.js";
 import type { QueryFn } from "./session.js";
-import { messageUUID } from "./session.js";
+import { messageUUID, Session } from "./session.js";
 import { DraftWriter, parseLine, runSidecar } from "./stdio.js";
 import { draftErrors, fixtureLines } from "./testing/schema.js";
 
@@ -1382,6 +1382,210 @@ describe("stdio loop against a stand-in SDK", () => {
       allowDangerouslySkipPermissions: true,
       permissionMode: "default",
     });
+  });
+
+  it("settings changes apply in order: a refused mode does not undo a later one", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        ctx.emit(result(await ctx.next()));
+        await ctx.next();
+        throw new Error("exited");
+      },
+      async (ctx) => {
+        ctx.emit(result(await ctx.next()));
+        await ctx.next();
+      },
+    ]);
+    // The refusal of bypass arrives late, after a later change could land.
+    const query: QueryFn = (params) => {
+      const q = sdk.query(params);
+      const set = q.setPermissionMode.bind(q);
+      return Object.assign(q, {
+        setPermissionMode: async (
+          mode: Parameters<Query["setPermissionMode"]>[0],
+        ) => {
+          if (mode === "bypassPermissions")
+            await new Promise((r) => setTimeout(r, 20));
+          return set(mode);
+        },
+      });
+    };
+    const h = harness(query);
+    h.start({ mode: "ask", modeCap: "accept_edits" });
+    h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
+    await h.kind("turn.ended");
+    const a = h.send("settings.set", { mode: "full_access" });
+    h.send("settings.set", { mode: "plan" });
+    expect(await h.kind("notice")).toMatchObject({
+      cmd: a,
+      data: { code: "mode_change_failed" },
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    h.send("message.send", { messageId: "m2", text: "b", origin: "user" });
+    await h.kind("turn.ended");
+    h.send("message.send", { messageId: "m3", text: "c", origin: "user" });
+    await h.kind("turn.ended");
+    await h.close();
+    // plan stands, on record too: the refused change puts nothing back.
+    expect(
+      h.drafts.filter((d) => d.kind === "session.settings" && d.cmd === a),
+    ).toEqual([]);
+    expect(sdk.calls[0].modes).toEqual(["plan"]);
+    expect(sdk.calls[1].options.permissionMode).toBe("plan");
+  });
+
+  it("settings: an SDK call that never returns holds up neither later values nor the next query's calls", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        ctx.emit(result(await ctx.next()));
+        await ctx.next();
+        throw new Error("exited");
+      },
+      async (ctx) => {
+        ctx.emit(result(await ctx.next()));
+        await ctx.next();
+      },
+    ]);
+    // The first query's mode change is left pending, as a control request
+    // to a Claude Code that went away.
+    let first = true;
+    const query: QueryFn = (params) => {
+      const q = sdk.query(params);
+      if (!first) return q;
+      first = false;
+      return Object.assign(q, {
+        setPermissionMode: () => new Promise<never>(() => {}),
+      });
+    };
+    const h = harness(query);
+    h.start({ mode: "ask" });
+    h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
+    await h.kind("turn.ended");
+    h.send("settings.set", { mode: "plan" });
+    h.send("settings.set", { model: "claude-sonnet-5", effort: "max" });
+    h.send("message.send", { messageId: "m2", text: "b", origin: "user" });
+    await h.kind("turn.ended");
+    h.send("message.send", { messageId: "m3", text: "c", origin: "user" });
+    await h.kind("turn.ended");
+    h.send("settings.set", { effort: "low" });
+    await new Promise((r) => setTimeout(r, 20));
+    await h.close();
+    expect(sdk.calls[0].models).toEqual([]);
+    expect(sdk.calls[1].options).toMatchObject({
+      permissionMode: "plan",
+      model: "claude-sonnet-5",
+      effort: "max",
+    });
+    expect(sdk.calls[1].efforts).toEqual(["low"]);
+  });
+
+  it("settings: a call refused after its query was replaced puts nothing back", async () => {
+    const exits = async (ctx: Ctx) => {
+      ctx.emit(result(await ctx.next()));
+      await ctx.next();
+      throw new Error("exited");
+    };
+    const sdk = fakeSDK([
+      exits,
+      exits,
+      async (ctx) => {
+        ctx.emit(result(await ctx.next()));
+        await ctx.next();
+      },
+    ]);
+    // The first query's mode change stays pending and is refused only once
+    // the next query runs.
+    let refuse: ((err: Error) => void) | undefined;
+    let first = true;
+    const query: QueryFn = (params) => {
+      const q = sdk.query(params);
+      if (!first) return q;
+      first = false;
+      return Object.assign(q, {
+        setPermissionMode: () =>
+          new Promise<never>((_, reject) => (refuse = reject)),
+      });
+    };
+    const h = harness(query);
+    h.start({ mode: "ask" });
+    h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
+    await h.kind("turn.ended");
+    const a = h.send("settings.set", { mode: "plan" });
+    h.send("message.send", { messageId: "m2", text: "b", origin: "user" });
+    await h.kind("turn.ended");
+    h.send("message.send", { messageId: "m3", text: "c", origin: "user" });
+    await h.kind("turn.ended");
+    refuse?.(new Error("query closed"));
+    expect(
+      await h.until((d) => d.kind === "notice" && d.cmd === a, "refusal"),
+    ).toMatchObject({ data: { code: "mode_change_failed" } });
+    h.send("message.send", { messageId: "m4", text: "d", origin: "user" });
+    await h.kind("turn.ended");
+    h.send("message.send", { messageId: "m5", text: "e", origin: "user" });
+    await h.kind("turn.ended");
+    await h.close();
+    expect(
+      h.drafts.filter((d) => d.kind === "session.settings" && d.cmd === a),
+    ).toEqual([]);
+    expect(sdk.calls[1].options.permissionMode).toBe("plan");
+    expect(sdk.calls[2].options.permissionMode).toBe("plan");
+  });
+
+  it("settings: a change whose step fails does not stop the next one", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        ctx.emit(result(await ctx.next()));
+        await ctx.next();
+      },
+    ]);
+    const query: QueryFn = (params) =>
+      Object.assign(sdk.query(params), {
+        setModel: async () => {
+          throw new Error("model not available");
+        },
+      });
+    const drafts: EventDraft[] = [];
+    const logs: string[] = [];
+    const s = new Session(
+      {
+        sessionId: SID,
+        resume: false,
+        cwd: CWD,
+        mode: "ask",
+        claudeExecutable: "/usr/local/bin/claude",
+        settingsPath: "/etc/flow/claude-settings.json",
+      },
+      {
+        query,
+        // The failure notice cannot be written: the model's step rejects.
+        emit: async (d) => {
+          if (
+            d.kind === "notice" &&
+            (d.data as { code?: string }).code === "model_change_failed"
+          ) {
+            throw new Error("stdout gone");
+          }
+          drafts.push(d);
+          return true;
+        },
+        log: (m) => logs.push(m),
+        env: {},
+        stderr: () => {},
+      },
+    );
+    const cmd = (id: string, kind: string, data: unknown) =>
+      ({ v: 1, id, session: SID, kind, data }) as TypedCommand;
+    s.handle(
+      cmd("c1", "message.send", { messageId: "m1", text: "a", origin: "user" }),
+    );
+    await vi.waitFor(() =>
+      expect(drafts.some((d) => d.kind === "turn.ended")).toBe(true),
+    );
+    s.handle(cmd("c2", "settings.set", { model: "claude-nope" }));
+    s.handle(cmd("c3", "settings.set", { effort: "max" }));
+    await vi.waitFor(() => expect(sdk.calls[0].efforts).toEqual(["max"]));
+    expect(logs.some((l) => l.includes("settings change failed"))).toBe(true);
+    await s.shutdown(false);
   });
 
   it("a refused model is undone on record and for the next query", async () => {

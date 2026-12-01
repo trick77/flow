@@ -157,7 +157,7 @@ export function parseLine(line: string): Line {
   if (typeof o.v !== "number" || o.v > VERSION) {
     return { type: "skipped", reason: "version", id, kind: String(o.kind) };
   }
-  const c = decodeCommand(line);
+  const c = decodeCommand(o);
   if (c === null)
     return { type: "skipped", reason: "kind", id, kind: String(o.kind) };
   const bad = payloadError(c);
