@@ -210,6 +210,29 @@ func RandomHex() string {
 	return hex.EncodeToString(b)
 }
 
+// Capped keeps the first max bytes written to it and drops the rest, so a command's output is read bounded and the
+// command never blocks on a full pipe.
+type Capped struct {
+	buf bytes.Buffer
+	max int
+}
+
+// NewCapped is a Capped that keeps at most max bytes.
+func NewCapped(max int) *Capped { return &Capped{max: max} }
+
+func (c *Capped) Write(p []byte) (int, error) {
+	if room := c.max - c.buf.Len(); room > 0 {
+		c.buf.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
+}
+
+// Bytes is what was kept.
+func (c *Capped) Bytes() []byte { return c.buf.Bytes() }
+
+// String is what was kept, as a string.
+func (c *Capped) String() string { return c.buf.String() }
+
 var hunkHeader = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 
 // ApplyPatch fills the hunks from the unified patch, its "diff --git" sections taken in the list's order, sections[i]

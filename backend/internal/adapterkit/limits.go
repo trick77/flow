@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 )
 
@@ -33,20 +34,10 @@ func CutHeadTail(s string, max int) (text string, truncated bool) {
 	return head + CutMark + tail, true
 }
 
-// HeadBytes is the longest prefix of s within max bytes that ends on a rune boundary; a negative max is empty. A cut
+// HeadBytes is the longest prefix of s within n bytes that ends on a rune boundary; a negative n is empty. A cut
 // on a rune boundary keeps a shortened message readable: a broken character reads worse than a shorter text.
-func HeadBytes(s string, max int) string {
-	if len(s) <= max {
-		return s
-	}
-	end := max
-	if end < 0 {
-		end = 0
-	}
-	for end > 0 && !utf8.RuneStart(s[end]) {
-		end--
-	}
-	return s[:end]
+func HeadBytes(s string, n int) string {
+	return apitypes.CutBytes(s, max(n, 0))
 }
 
 // tailBytes is the longest suffix of s within max bytes that starts on a rune boundary; a negative max is empty.

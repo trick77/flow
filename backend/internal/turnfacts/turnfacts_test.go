@@ -150,6 +150,96 @@ func blob(t *testing.T, dir, tree, path string) string {
 	return string(out)
 }
 
+// inSideStore says whether the blob of content sits as a loose object in the worktree's side store.
+func inSideStore(t *testing.T, dir, content string) bool {
+	t.Helper()
+	gitDir := strings.TrimSpace(git(t, dir, "rev-parse", "--absolute-git-dir"))
+	p := filepath.Join(dir, "hash.tmp")
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Remove(p) }()
+	id := strings.TrimSpace(git(t, dir, "hash-object", "--no-filters", p))
+	_, err := os.Stat(filepath.Join(gitDir, "flow-turn", "objects", id[:2], id[2:]))
+	return err == nil
+}
+
+// A start snapshot drops the objects earlier turns left in the side store; the turn it starts still reads its own.
+func TestTake_prunesSideStore(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	write(t, dir, "build.out", []byte("first build\n"))
+	s := take(t, dir)
+	write(t, dir, "build.out", []byte("second build\n"))
+	if files, _ := facts(t, dir, s, baseAt(t, dir)); files == nil {
+		t.Fatal("no files.changed for the first turn")
+	}
+	if !inSideStore(t, dir, "first build\n") || !inSideStore(t, dir, "second build\n") {
+		t.Fatal("the first turn's blobs are not in the side store")
+	}
+
+	write(t, dir, "build.out", []byte("third build\n"))
+	s = take(t, dir)
+	if inSideStore(t, dir, "first build\n") || inSideStore(t, dir, "second build\n") {
+		t.Error("the first turn's blobs survived the next start snapshot")
+	}
+	if !inSideStore(t, dir, "third build\n") {
+		t.Error("the new start snapshot's blob is missing")
+	}
+	write(t, dir, "build.out", []byte("fourth build\n"))
+	files, _ := facts(t, dir, s, baseAt(t, dir))
+	if files == nil || len(files.Files) != 1 || files.Files[0].Path != "build.out" {
+		t.Fatalf("files %+v", files)
+	}
+}
+
+// A start snapshot moves the old objects aside and deletes them after it answered, with what an earlier delete left.
+func TestTake_removesStaleObjects(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	write(t, dir, "build.out", []byte("first build\n"))
+	take(t, dir)
+	side := filepath.Join(dir, ".git", "flow-turn")
+	left := filepath.Join(side, staleObjects+"left")
+	if err := os.MkdirAll(filepath.Join(left, "ab"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(left, "ab", "cd"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	write(t, dir, "build.out", []byte("second build\n"))
+	s := take(t, dir)
+	write(t, dir, "build.out", []byte("third build\n"))
+	if files, _ := facts(t, dir, s, baseAt(t, dir)); files == nil || len(files.Files) != 1 {
+		t.Fatalf("files %+v", files)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		entries, err := os.ReadDir(side)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stale := 0
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), staleObjects) {
+				stale++
+			}
+		}
+		if stale == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d stale objects directories left", stale)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if inSideStore(t, dir, "first build\n") {
+		t.Error("the first turn's blob survived the next start snapshot")
+	}
+}
+
 func TestFacts_noChange(t *testing.T) {
 	dir := repo(t)
 	write(t, dir, "a.txt", []byte("one\n"))
@@ -951,9 +1041,10 @@ func TestTake_fatalAdd(t *testing.T) {
 	// A modified file: its new blob has nowhere to go, and the index stays the one before the turn.
 	write(t, dir, "a.txt", []byte("one\ntwo\n"))
 
+	// takeFrom, not Take: Take empties the side store first and so would make the directory writable again.
 	ctx, cancel = context.WithTimeout(context.Background(), Timeout)
 	defer cancel()
-	if _, err := Take(ctx, dir); err == nil {
+	if _, err := takeFrom(ctx, dir, st, Snapshot{}); err == nil {
 		t.Fatal("an add that could not write its objects gave a tree")
 	}
 }

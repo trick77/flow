@@ -100,12 +100,43 @@ func openStore(ctx context.Context, dir string) (store, error) {
 
 // Take snapshots the work tree in dir. The index it builds is a temporary one in the worktree's side store, seeded
 // from the real index, so the agent's staging is not touched: the real index is only read.
+//
+// A start snapshot empties the side store's objects first: nothing reads an earlier turn's trees once a new turn
+// starts, and every content version a turn hashed would otherwise stay there for the worktree's whole life. Only one
+// turn per worktree holds a snapshot at a time; if two could ever snapshot one worktree at once, this would have to
+// prune only objects older than a bound instead. The old objects are renamed aside and deleted in the background:
+// a large store deleted in place would eat the snapshot's deadline and leave the turn without facts.
 func Take(ctx context.Context, dir string) (Snapshot, error) {
 	st, err := openStore(ctx, dir)
 	if err != nil {
 		return Snapshot{}, err
 	}
+	objects := filepath.Join(st.dir, "objects")
+	if err := os.Rename(objects, filepath.Join(st.dir, staleObjects+gitdiff.RandomHex())); err != nil {
+		return Snapshot{}, err
+	}
+	if err := os.MkdirAll(objects, 0o700); err != nil {
+		return Snapshot{}, err
+	}
+	go removeStale(st.dir)
 	return takeFrom(ctx, dir, st, Snapshot{})
+}
+
+// staleObjects prefixes an objects directory a start snapshot renamed aside, for removeStale to delete.
+const staleObjects = "objects-old-"
+
+// removeStale deletes every objects directory renamed aside in the side store dir, also those an earlier delete left
+// (Flow stopped mid-way). A failure is left for the next start snapshot.
+func removeStale(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), staleObjects) {
+			_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 // takeFrom is Take with the start snapshot's lists applied. The end of a turn leaves out every path the start left
@@ -670,23 +701,23 @@ func runGit(ctx context.Context, c gitCall) ([]byte, error) {
 	if c.stdin != nil {
 		cmd.Stdin = bytes.NewReader(c.stdin)
 	}
-	out, errOut := &capped{max: c.limit + 1}, &capped{max: 4 << 10}
+	out, errOut := gitdiff.NewCapped(c.limit+1), gitdiff.NewCapped(4<<10)
 	cmd.Stdout, cmd.Stderr = out, errOut
 	if err := cmd.Run(); err != nil {
 		// A call the context ended keeps its cause: the host tells a deadline or a stop apart from a git that failed on
 		// its own, and the signal the process got is not that cause.
 		if cerr := ctx.Err(); cerr != nil {
-			return out.buf.Bytes(), fmt.Errorf("git %s: %w: %s", strings.Join(c.args, " "), cerr,
-				strings.TrimSpace(errOut.buf.String()))
+			return out.Bytes(), fmt.Errorf("git %s: %w: %s", strings.Join(c.args, " "), cerr,
+				strings.TrimSpace(errOut.String()))
 		}
-		e := &gitError{code: -1, args: c.args, msg: strings.TrimSpace(errOut.buf.String()), err: err}
+		e := &gitError{code: -1, args: c.args, msg: strings.TrimSpace(errOut.String()), err: err}
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			e.code = ee.ExitCode()
 		}
-		return out.buf.Bytes(), e
+		return out.Bytes(), e
 	}
-	return out.buf.Bytes(), nil
+	return out.Bytes(), nil
 }
 
 // environ is the process environment plus the given variables. The keys this package sets are dropped from the
@@ -707,18 +738,4 @@ func environ(vars ...string) []string {
 		}
 	}
 	return append(append(out, "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"), vars...)
-}
-
-// capped keeps the first max bytes written to it and drops the rest, so git's output is read bounded and git never
-// blocks on a full pipe.
-type capped struct {
-	buf bytes.Buffer
-	max int
-}
-
-func (c *capped) Write(p []byte) (int, error) {
-	if room := c.max - c.buf.Len(); room > 0 {
-		c.buf.Write(p[:min(len(p), room)])
-	}
-	return len(p), nil
 }
