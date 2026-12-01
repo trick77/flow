@@ -1,17 +1,38 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-import type { Project } from "../api/types.gen";
+import type { AgentCatalog, Project } from "../api/types.gen";
+import { resetCatalog } from "../composer/catalog";
 import { resources } from "../i18n/resources";
 import { ProjectsPage } from "./ProjectsPage";
 import { SetupLog } from "./SetupLog";
 
 const en = resources.en.projects;
 
+// The agent catalog a project card's default model is picked from.
+const catalog: AgentCatalog = {
+  modes: ["plan", "ask"],
+  providers: [
+    {
+      provider: "claude",
+      available: true,
+      models: [{ id: "opus", label: "Opus" }],
+    },
+  ],
+};
+
+// serve answers the agent catalog, then each other call with the next queued
+// response. The catalog's load is not counted among the calls.
 function serve(answers: { status: number; body: unknown }[]) {
   const calls: string[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (
+        (init?.method ?? "GET") === "GET" &&
+        String(input) === "/api/agents"
+      ) {
+        return new Response(JSON.stringify(catalog), { status: 200 });
+      }
       calls.push(String(input));
       const a = answers.shift();
       if (!a) throw new Error("no answer");
@@ -26,6 +47,10 @@ const lines = (from: number, n: number) =>
     n: from + i,
     text: `line ${from + i}`,
   }));
+
+beforeEach(() => {
+  resetCatalog();
+});
 
 afterEach(() => vi.unstubAllGlobals());
 
