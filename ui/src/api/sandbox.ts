@@ -28,3 +28,26 @@ export function sandboxStartable(sb?: SandboxLike): boolean {
   const s: SandboxState = sb.state;
   return s !== "warm" && s !== "deleting";
 }
+
+// The colour of a sandbox's dot: running, in progress, failed, or not
+// running.
+export type SandboxDot = "warm" | "busy" | "failed" | "down";
+
+// sandboxDot is the one colour rule for the sidebar's project dot and the
+// header chip, as the project card says it: in progress while an operation
+// runs (busy); a setup or stop with nothing running did not finish and reads
+// as failed.
+export function sandboxDot(sandbox: SandboxLike): SandboxDot {
+  if (sandboxBusy(sandbox)) return "busy";
+  if (sandboxStale(sandbox)) return "failed";
+  switch (sandbox.state) {
+    case "warm":
+      return "warm";
+    case "deleting":
+      return "busy";
+    case "failed":
+      return "failed";
+    default:
+      return "down";
+  }
+}

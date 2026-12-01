@@ -76,6 +76,9 @@
 .sbx-chip.tone-busy .chip-dot {
   background: var(--color-sun);
 }
+.sbx-chip.tone-failed .chip-dot {
+  background: var(--color-danger);
+}
 .repos-wrap {
   position: relative;
   flex: 0 0 auto;

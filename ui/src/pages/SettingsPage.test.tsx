@@ -682,6 +682,74 @@ describe("SettingsPage", () => {
       expect(row(en.github)).toHaveTextContent("octo-user");
     });
 
+    it("loads the whole page again after a failed first load", async () => {
+      const state = { down: true };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (state.down) return json(502, { code: "internal" });
+          if (url === "/api/profile") return json(200, profile);
+          if (url === "/api/connections") {
+            return json(200, {
+              github: { state: "connected", login: "octo-user" },
+              claude: { signedIn: false },
+              apiKeys: [],
+            });
+          }
+          throw new Error("unexpected " + url);
+        }),
+      );
+      const view = render(<SettingsPage nav={null} connectionsRev={0} />);
+      await act(async () => undefined);
+      expect(screen.getByRole("alert")).toHaveTextContent(en.loadFailed);
+      state.down = false;
+      await act(async () => {
+        view.rerender(<SettingsPage nav={null} connectionsRev={1} />);
+      });
+      expect(screen.queryByText(en.loadFailed, { exact: false })).toBeNull();
+      expect(row(en.github)).toHaveTextContent("octo-user");
+    });
+
+    it("takes a connections change that comes in during the first load", async () => {
+      const state = {
+        github: { state: "connected", login: "octo-user" } as unknown,
+      };
+      let release = () => {};
+      const profileGate = new Promise<void>((r) => {
+        release = r;
+      });
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url === "/api/profile") {
+            await profileGate;
+            return json(200, profile);
+          }
+          if (url === "/api/connections") {
+            return json(200, {
+              github: state.github,
+              claude: { signedIn: false },
+              apiKeys: [],
+            });
+          }
+          throw new Error("unexpected " + url);
+        }),
+      );
+      const view = render(<SettingsPage nav={null} connectionsRev={0} />);
+      await act(async () => undefined);
+      state.github = { state: "disconnected" };
+      await act(async () => {
+        view.rerender(<SettingsPage nav={null} connectionsRev={1} />);
+      });
+      await act(async () => {
+        release();
+      });
+      expect(row(en.github)).toHaveTextContent(en.pillNotConnected);
+      expect(row(en.github)).not.toHaveTextContent("octo-user");
+    });
+
     it("shows a confirmed connection at once", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: false });
       const state = { github: { state: "disconnected" } as unknown };

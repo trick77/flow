@@ -1,17 +1,13 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { sandboxDot, sandboxStale } from "../api";
 import type { SandboxState } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
 import { projectBadge } from "./badge";
 import { MenuButton } from "./drawer";
 import { Icon } from "./Icon";
+import { useMenu } from "./useMenu";
 
 // Title is the session's title; with onRename a click turns it into a field:
 // Enter or leaving it saves, Escape cancels. An empty or unchanged title
@@ -85,7 +81,7 @@ function Title({
 
 // sandboxKeys name a sandbox's state as the header chip and the sidebar's
 // project dot say it.
-export const sandboxKeys = {
+const sandboxKeys = {
   none: "sandboxChipNone",
   setup: "sandboxChipSetup",
   warm: "sandboxChipWarm",
@@ -95,23 +91,13 @@ export const sandboxKeys = {
   deleting: "sandboxChipDeleting",
 } as const satisfies Record<SandboxState, string>;
 
-// sandboxTone is the chip dot's colour: running, on its way (an operation
-// runs, busy), or not running. A setup or stop left behind is not running.
-export function sandboxTone(
-  state: SandboxState,
-  busy = false,
-): "warm" | "busy" | "down" {
-  if (busy || state === "deleting") return "busy";
-  if (state === "warm") return "warm";
-  return "down";
-}
-
 // sandboxLabelKey names a sandbox as the chip and the sidebar's project dot
 // say it: setup and stopping with nothing running did not finish, as the
 // project card says.
 export function sandboxLabelKey(state: SandboxState, busy: boolean) {
-  if (!busy && state === "setup") return "sandboxChipSetupStale";
-  if (!busy && state === "stopping") return "sandboxChipStopStale";
+  if (sandboxStale({ state, busy })) {
+    return state === "setup" ? "sandboxChipSetupStale" : "sandboxChipStopStale";
+  }
   return sandboxKeys[state] ?? "sandboxChipNone";
 }
 
@@ -128,7 +114,7 @@ export function SandboxChip({
   const label = t(sandboxLabelKey(state, busy));
   return (
     <span
-      className={`chip sbx-chip tone-${sandboxTone(state, busy)}`}
+      className={`chip sbx-chip tone-${sandboxDot({ state, busy })}`}
       title={label}
     >
       <span className="chip-dot" aria-hidden="true" />
@@ -163,42 +149,8 @@ export function ReposMenu({
   onOpen?: (repoId: string) => void;
 }) {
   const { t } = useTranslation("shell");
-  const [open, setOpen] = useState(false);
-  const wrap = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
+  const { open, setOpen, wrap, menu, button, onKeyDown } = useMenu();
   const n = formatNumber(repos.length);
-
-  useEffect(() => {
-    if (!open) return;
-    menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    const onDown = (e: MouseEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open]);
-
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!open) return;
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      setOpen(false);
-      button.current?.focus();
-      return;
-    }
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const items = [
-      ...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ??
-        []),
-    ];
-    if (items.length === 0) return;
-    e.preventDefault();
-    const i = items.indexOf(document.activeElement as HTMLElement);
-    const step = e.key === "ArrowDown" ? 1 : -1;
-    items[(i + step + items.length) % items.length].focus();
-  };
 
   return (
     <div className="repos-wrap" ref={wrap} onKeyDown={onKeyDown}>

@@ -6,10 +6,10 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type ReactNode,
-  type RefObject,
 } from "react";
 
 import { Icon } from "../shell/Icon";
+import { usePopup } from "../shell/useMenu";
 
 export interface PickerOption<T extends string> {
   value: T;
@@ -30,25 +30,6 @@ export interface PickerSearch {
   label: string;
   placeholder: string;
   empty: string;
-}
-
-// usePopup is a menu's open state: a mousedown outside wrap closes it.
-function usePopup(): [
-  boolean,
-  (open: boolean | ((o: boolean) => boolean)) => void,
-  RefObject<HTMLDivElement | null>,
-] {
-  const [open, setOpen] = useState(false);
-  const wrap = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open]);
-  return [open, setOpen, wrap];
 }
 
 // The least height a menu is given below its button before it opens above

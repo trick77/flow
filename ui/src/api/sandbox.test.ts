@@ -1,4 +1,10 @@
-import { sandboxBusy, sandboxStale, sandboxStartable } from "./sandbox";
+import {
+  sandboxBusy,
+  sandboxDot,
+  sandboxStale,
+  sandboxStartable,
+} from "./sandbox";
+import { SANDBOX_STATE_VALUES } from "./types.gen";
 
 describe("sandbox state for the controls", () => {
   it("reads busy only when the server says so", () => {
@@ -29,5 +35,35 @@ describe("sandbox state for the controls", () => {
     }
     expect(sandboxStartable({ state: "warm" })).toBe(false);
     expect(sandboxStartable({ state: "deleting" })).toBe(false);
+  });
+});
+
+describe("sandboxDot", () => {
+  it("colours each state as the project card does", () => {
+    expect(
+      Object.fromEntries(
+        SANDBOX_STATE_VALUES.map((state) => [state, sandboxDot({ state })]),
+      ),
+    ).toEqual({
+      none: "down",
+      // Setup or stopping with nothing running did not finish.
+      setup: "failed",
+      warm: "warm",
+      stopping: "failed",
+      stopped: "down",
+      failed: "failed",
+      deleting: "busy",
+    });
+  });
+
+  it("shows any state as in progress while an operation runs", () => {
+    expect(
+      Object.fromEntries(
+        SANDBOX_STATE_VALUES.map((state) => [
+          state,
+          sandboxDot({ state, busy: true }),
+        ]),
+      ),
+    ).toEqual(Object.fromEntries(SANDBOX_STATE_VALUES.map((s) => [s, "busy"])));
   });
 });

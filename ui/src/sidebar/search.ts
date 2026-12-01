@@ -1,4 +1,5 @@
 import type { SessionSummary } from "../api/types.gen";
+import { byActivity } from "./group";
 
 // A part of a field: matched by a search term or not.
 export interface Part {
@@ -92,10 +93,6 @@ export function searchProjects(
     .map((p) => ({ projectId: p.id, name: highlight(p.name, words) }));
 }
 
-const recency = (a: SessionSummary, b: SessionSummary) =>
-  Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt) ||
-  a.id.localeCompare(b.id);
-
 // The palette's list and how many sessions matched in all (items holds at
 // most MATCH_LIMIT of them).
 export interface SearchResults {
@@ -121,7 +118,7 @@ export function searchSessions(
   });
   if (words.length === 0) {
     const items = [...sessions]
-      .sort(recency)
+      .sort(byActivity)
       .slice(0, RECENT_LIMIT)
       .map(result);
     return { items, total: items.length };
@@ -140,7 +137,7 @@ export function searchSessions(
     }
   }
   // More of the terms in the title ranks higher; ties go by recency.
-  scored.sort((a, b) => b.inTitle - a.inTitle || recency(a.s, b.s));
+  scored.sort((a, b) => b.inTitle - a.inTitle || byActivity(a.s, b.s));
   return {
     items: scored.slice(0, MATCH_LIMIT).map(({ s }) => result(s)),
     total: scored.length,

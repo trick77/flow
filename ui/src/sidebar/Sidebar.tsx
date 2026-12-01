@@ -17,11 +17,10 @@ import { formatNumber } from "../i18n/format";
 import { AgentPill } from "../shell/AgentPill";
 import { projectBadge } from "../shell/badge";
 import { SIDEBAR_ID } from "../shell/drawer";
-import { sandboxBusy } from "../api";
+import { sandboxBusy, sandboxDot } from "../api";
 import { sandboxLabelKey } from "../shell/Header";
 import { Icon } from "../shell/Icon";
 import { UserMenu } from "../shell/UserMenu";
-import { sandboxDot } from "./sandbox";
 import {
   groupByProject,
   groupSessions,
