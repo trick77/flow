@@ -8,9 +8,10 @@ import {
   within,
 } from "@testing-library/react";
 
-import type { AgentCatalog, Project } from "../api/types.gen";
+import type { AgentCatalog, Profile, Project } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import { resetCatalog } from "./catalog";
+import { resetStartProfile } from "./identity";
 import { NewSession } from "./NewSession";
 import { PREFS_KEY } from "./prefs";
 
@@ -59,6 +60,26 @@ const catalog: AgentCatalog = {
   modes: ["plan", "ask", "accept_edits", "auto", "full_access"],
 };
 
+const profile: Profile = {
+  gitName: "Jan",
+  gitEmail: "jan@example.com",
+  language: "en",
+  formatLocale: "en-CH",
+  timeZone: "Europe/Zurich",
+  sidebarGrouping: "status",
+  configSync: { state: "never" },
+  claudeAttribution: false,
+  agentLanguage: "auto",
+  agentInstructions: "",
+  defaultModel: "",
+};
+
+// withDefaults gives riptide (p1) and harbor (p2) these stored defaults.
+const withDefaults = (p1: string, p2 = ""): Project[] => [
+  { ...projects[0], defaultModel: p1 },
+  { ...projects[1], defaultModel: p2 },
+];
+
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status });
 }
@@ -68,6 +89,7 @@ describe("NewSession", () => {
 
   beforeEach(() => {
     resetCatalog();
+    resetStartProfile();
     window.localStorage.clear();
     fetchMock.mockReset();
     vi.stubGlobal("fetch", fetchMock);
@@ -81,10 +103,24 @@ describe("NewSession", () => {
     vi.restoreAllMocks();
   });
 
+  // ownerDefault, when set, is the owner's stored default model the profile
+  // read answers with; unset, the profile cannot be read.
+  let ownerDefault: string | undefined;
+  // profileHold, when set, holds the profile read until it resolves.
+  let profileHold: Promise<void> | undefined;
+  beforeEach(() => {
+    ownerDefault = undefined;
+    profileHold = undefined;
+  });
+
   function serve(cat: AgentCatalog | { code: string } = catalog, status = 200) {
     fetchMock.mockImplementation(async (input, init) => {
       const url = String(input);
       if (url === "/api/agents") return json(status, cat);
+      if (url === "/api/profile") await profileHold;
+      if (url === "/api/profile" && ownerDefault !== undefined) {
+        return json(200, { ...profile, defaultModel: ownerDefault });
+      }
       if (url === "/api/sessions" && init?.method === "POST") {
         const body = JSON.parse(String(init.body));
         return json(201, {
@@ -262,6 +298,218 @@ describe("NewSession", () => {
     expect(
       screen.getByRole("button", { name: "Permission mode: Plan" }),
     ).toBeInTheDocument();
+  });
+
+  const modelButton = (label: string) =>
+    screen.findByRole("button", { name: `Model: Claude Code, ${label}` });
+  const profileRead = () =>
+    waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([u]) => String(u) === "/api/profile"),
+      ).toBe(true),
+    );
+  const remember = (model: string) =>
+    window.localStorage.setItem(PREFS_KEY, JSON.stringify({ model }));
+  const switchProject = (from: string, to: string) => {
+    fireEvent.click(screen.getByRole("button", { name: `Project: ${from}` }));
+    fireEvent.click(
+      within(screen.getByRole("menu")).getByRole("menuitemradio", {
+        name: new RegExp(to),
+      }),
+    );
+  };
+
+  it("begins with the project's default model over the owner's", async () => {
+    ownerDefault = "claude-opus-5-5";
+    serve();
+    view({ projects: withDefaults("claude-haiku-5-5") });
+    await box();
+    await profileRead();
+    await act(async () => {});
+    expect(await modelButton("Haiku 5.5")).toBeInTheDocument();
+  });
+
+  it("begins with the owner's default model over the remembered one", async () => {
+    remember("claude-haiku-5-5");
+    ownerDefault = "claude-opus-5-5";
+    serve();
+    view();
+    expect(await modelButton("Opus 5.5")).toBeInTheDocument();
+  });
+
+  it("begins with the remembered model when no default is stored", async () => {
+    remember("claude-haiku-5-5");
+    ownerDefault = "";
+    serve();
+    view();
+    await box();
+    await profileRead();
+    await act(async () => {});
+    expect(await modelButton("Haiku 5.5")).toBeInTheDocument();
+  });
+
+  it("skips a stored composition no picker offers", async () => {
+    ownerDefault = "claude-haiku-5-5";
+    serve();
+    view({ projects: withDefaults("orchestrated") });
+    expect(await modelButton("Haiku 5.5")).toBeInTheDocument();
+  });
+
+  it("follows the default of the project switched to", async () => {
+    ownerDefault = "";
+    serve();
+    view({ projects: withDefaults("", "claude-haiku-5-5") });
+    expect(await modelButton("Opus 5.5")).toBeInTheDocument();
+    switchProject("riptide", "harbor");
+    expect(await modelButton("Haiku 5.5")).toBeInTheDocument();
+    switchProject("harbor", "riptide");
+    expect(await modelButton("Opus 5.5")).toBeInTheDocument();
+  });
+
+  it("keeps a model picked by hand across a project switch", async () => {
+    ownerDefault = "";
+    serve();
+    view({ projects: withDefaults("claude-haiku-5-5") });
+    fireEvent.click(await modelButton("Haiku 5.5"));
+    fireEvent.click(
+      within(screen.getByRole("menu")).getByRole("menuitemradio", {
+        name: /Opus 5.5/,
+      }),
+    );
+    switchProject("riptide", "harbor");
+    expect(await modelButton("Opus 5.5")).toBeInTheDocument();
+    switchProject("harbor", "riptide");
+    expect(await modelButton("Opus 5.5")).toBeInTheDocument();
+  });
+
+  it("starts with the preselected model", async () => {
+    ownerDefault = "";
+    serve();
+    const props = view({ projects: withDefaults("claude-haiku-5-5") });
+    fireEvent.change(await box(), { target: { value: "Go" } });
+    fireEvent.click(startButton());
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+    expect(posted()).toMatchObject({
+      projectId: "p1",
+      provider: "claude",
+      model: "claude-haiku-5-5",
+    });
+  });
+
+  it("does not remember a model preselected from a stored default", async () => {
+    window.localStorage.setItem(
+      PREFS_KEY,
+      JSON.stringify({ provider: "claude", model: "claude-opus-5-5" }),
+    );
+    ownerDefault = "";
+    serve();
+    const props = view({ projects: withDefaults("claude-haiku-5-5") });
+    expect(await modelButton("Haiku 5.5")).toBeInTheDocument();
+    fireEvent.change(await box(), { target: { value: "Go" } });
+    fireEvent.click(startButton());
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+    expect(posted()).toMatchObject({ model: "claude-haiku-5-5" });
+    expect(JSON.parse(window.localStorage.getItem(PREFS_KEY)!)).toMatchObject({
+      projectId: "p1",
+      provider: "claude",
+      model: "claude-opus-5-5",
+    });
+  });
+
+  it("holds a start until the owner's default is known", async () => {
+    window.localStorage.setItem(
+      PREFS_KEY,
+      JSON.stringify({ provider: "claude", model: "claude-haiku-5-5" }),
+    );
+    ownerDefault = "claude-opus-5-5";
+    let release: () => void = () => {};
+    profileHold = new Promise<void>((r) => {
+      release = r;
+    });
+    serve();
+    const props = view();
+    fireEvent.change(await box(), { target: { value: "Go" } });
+    // Still on the remembered model: a start now would run on it.
+    expect(
+      screen.getByRole("button", { name: /^Model:/ }),
+    ).toHaveAccessibleName("Model: Claude Code, Haiku 5.5");
+    expect(startButton()).toBeDisabled();
+    fireEvent.keyDown(await box(), { key: "Enter" });
+    fireEvent.click(startButton());
+    await act(async () => {});
+    expect(posted()).toBeUndefined();
+    await act(async () => release());
+    expect(await modelButton("Opus 5.5")).toBeInTheDocument();
+    fireEvent.keyDown(await box(), { key: "Enter" });
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+    expect(posted()).toMatchObject({ model: "claude-opus-5-5" });
+  });
+
+  it("leaves the remembered effort alone on a start from a stored default", async () => {
+    window.localStorage.setItem(
+      PREFS_KEY,
+      JSON.stringify({
+        provider: "claude",
+        model: "claude-opus-5-5",
+        effort: "max",
+      }),
+    );
+    ownerDefault = "";
+    serve({
+      ...catalog,
+      providers: [
+        {
+          ...catalog.providers[0],
+          efforts: ["low", "medium", "high", "xhigh", "max"],
+          defaultEffort: "default",
+        },
+        {
+          ...catalog.providers[1],
+          available: true,
+          efforts: ["low", "medium"],
+          defaultEffort: "low",
+        },
+      ],
+    });
+    const props = view({ projects: withDefaults("qwen") });
+    expect(
+      await screen.findByRole("button", {
+        name: "Model: OpenCode, Qwen3 Coder",
+      }),
+    ).toBeInTheDocument();
+    fireEvent.change(await box(), { target: { value: "Go" } });
+    fireEvent.click(startButton());
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+    expect(posted()).toMatchObject({
+      provider: "opencode",
+      model: "qwen",
+      effort: "low",
+    });
+    expect(JSON.parse(window.localStorage.getItem(PREFS_KEY)!)).toEqual({
+      projectId: "p1",
+      provider: "claude",
+      model: "claude-opus-5-5",
+      effort: "max",
+    });
+  });
+
+  it("remembers a model picked by hand over a stored default", async () => {
+    ownerDefault = "claude-opus-5-5";
+    serve();
+    const props = view();
+    fireEvent.click(await modelButton("Opus 5.5"));
+    fireEvent.click(
+      within(screen.getByRole("menu")).getByRole("menuitemradio", {
+        name: /Haiku 5.5/,
+      }),
+    );
+    fireEvent.change(await box(), { target: { value: "Go" } });
+    fireEvent.click(startButton());
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+    expect(JSON.parse(window.localStorage.getItem(PREFS_KEY)!)).toMatchObject({
+      provider: "claude",
+      model: "claude-haiku-5-5",
+    });
   });
 
   it("takes the project of the session on screen over the remembered one", async () => {

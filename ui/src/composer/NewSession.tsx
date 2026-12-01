@@ -39,7 +39,7 @@ import {
 import "./composer.css";
 import { authKeys, effortKeys, modeKeys } from "./modes";
 import { Picker, type PickerOption } from "./Picker";
-import { useIdentityMissing } from "./identity";
+import { useStartProfile } from "./identity";
 import { loadPrefs, savePrefs } from "./prefs";
 import { RepoChoice } from "./RepoChoice";
 
@@ -51,10 +51,13 @@ export const PROJECT_SEARCH_FROM = 8;
 // first), the model, the effort, the permission mode and the first message.
 // The models, efforts and modes come from the agent catalog; without an agent
 // that can run it points to Settings instead. The project of the session on
-// screen is the default, else the one used last in this browser; the last
-// model and effort used are the default next time. Every session starts in plan mode (defaultMode), never in
-// the one picked last. onCreated gets the session the moment the server has
-// made it.
+// screen is the default, else the one used last in this browser. The model a
+// start begins with is the project's stored default, else the owner's, else
+// the last one used in this browser, else the catalog's; a stored
+// composition is skipped until the picker offers one. A model picked by hand
+// stays across a project switch. The last effort used is the default next
+// time. Every session starts in plan mode (defaultMode), never in the one
+// picked last. onCreated gets the session the moment the server has made it.
 //
 // The app keeps it mounted while another view shows (hidden): the draft and
 // a start under way survive a look elsewhere.
@@ -86,8 +89,8 @@ export function NewSession({
   lastUse?: ReadonlyMap<string, number>;
   nav?: ReactNode;
   hidden?: boolean;
-  // Counts the app stream's profile.updated frames: the git identity notice
-  // reads the profile again on each.
+  // Counts the app stream's profile.updated frames: the profile (git
+  // identity notice, owner's default model) is read again on each.
   profileRev?: number;
   onCreated: (session: Session) => void;
   // A start whose answer was lost may have made the session: the app reloads
@@ -99,7 +102,8 @@ export function NewSession({
   const { t } = useTranslation("composer");
   const agentName = useAgentName();
   const [catalogState, retry] = useCatalog(true);
-  const noIdentity = useIdentityMissing(hidden, profileRev);
+  const profile = useStartProfile(hidden, profileRev);
+  const noIdentity = profile.identityMissing;
   const [prefs] = useState(() => loadPrefs());
   const [projectId, setProjectId] = useState<string | undefined>(
     pick?.projectId,
@@ -152,10 +156,27 @@ export function NewSession({
   const catalog: AgentCatalog | undefined =
     catalogState.state === "ready" ? catalogState.catalog : undefined;
   const picked = model ? parseChoiceKey(model) : undefined;
-  const choice = catalog
-    ? (findModel(catalog, picked?.model, picked?.provider) ??
-      defaultChoice(catalog, prefs))
+  const byHand = catalog
+    ? findModel(catalog, picked?.model, picked?.provider)
     : undefined;
+  const choice = catalog
+    ? (byHand ??
+      defaultChoice(catalog, prefs, {
+        project: project?.defaultModel,
+        owner: profile.defaultModel,
+      }))
+    : undefined;
+  // Only a model picked by hand, or the one the browser would begin on
+  // anyway (remembered, else the catalog's), becomes the last one used: a
+  // project's or the owner's stored default must not preselect elsewhere.
+  const unstored =
+    catalog && !byHand ? defaultChoice(catalog, prefs) : undefined;
+  const rememberModel =
+    !!choice &&
+    (!!byHand ||
+      (!!unstored &&
+        choiceKey(unstored.provider.provider, unstored.model.id) ===
+          choiceKey(choice.provider.provider, choice.model.id)));
   const modes = (catalog?.modes ?? []).filter((m) => m in modeKeys);
   const chosenMode =
     mode ?? (catalog ? defaultMode({ ...catalog, modes }) : undefined);
@@ -200,7 +221,11 @@ export function NewSession({
     }));
   };
 
+  // A start waits for this showing's profile read: before it answers, the
+  // model shown may be the remembered one rather than the owner's default,
+  // and the session would run on the wrong model.
   const ready =
+    profile.settled &&
     !!project &&
     !!choice &&
     !!chosenMode &&
@@ -233,14 +258,21 @@ export function NewSession({
       message: { clientId: draftId.current, text: body },
     }).then(
       (session) => {
+        const stored = loadPrefs();
         savePrefs({
           projectId: project.id,
-          provider: choice.provider.provider,
-          model: choice.model.id,
+          ...(rememberModel
+            ? { provider: choice.provider.provider, model: choice.model.id }
+            : { provider: stored.provider, model: stored.model }),
           // An agent that takes no effort (chosenEffort is undefined exactly
           // then) leaves the stored one as it is: the next session of an agent
-          // that has efforts still starts on it.
-          effort: chosenEffort ?? loadPrefs().effort,
+          // that has efforts still starts on it. So does a start on a stored
+          // default without an effort picked by hand: the effort shown
+          // followed that default's agent, not the owner's own choice.
+          effort:
+            !rememberModel && !effort
+              ? stored.effort
+              : (chosenEffort ?? stored.effort),
         });
         onCreated(session);
       },
