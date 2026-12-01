@@ -59,7 +59,7 @@ func TestDelete(t *testing.T) {
 		t.Error("instance still there")
 	}
 	sb, err := r.m.Store.ByProject(ctx, pid)
-	if err != nil || sb.State != StateDeleting || sb.IPv4 != "" {
+	if err != nil || sb.State != StateDeleting {
 		t.Errorf("row %+v, %v", sb, err)
 	}
 	if _, err := r.m.Ensure(ctx, pid); code(err) != apitypes.ErrorCodeSandboxUnavailable {
@@ -309,12 +309,13 @@ func TestMarkSetup(t *testing.T) {
 func TestAPI_RebuildSandbox(t *testing.T) {
 	r := newRig(t)
 	active := 1
-	a := &API{Manager: r.m, ActiveSessions: func(context.Context, string) (int, error) {
+	r.m.ActiveSessions = func(context.Context, string) (int, error) {
 		if active < 0 {
 			return 0, errors.New("down")
 		}
 		return active, nil
-	}}
+	}
+	a := &API{Manager: r.m}
 	do := func(id string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "/", nil)
 		req.SetPathValue("projectId", id)

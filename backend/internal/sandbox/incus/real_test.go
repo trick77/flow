@@ -42,16 +42,12 @@ func TestReal(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	name, clone := "flow-itest", "flow-itest-copy"
-	for _, n := range []string{name, clone} {
-		_ = c.Stop(ctx, n, 5*time.Second)
-		_ = c.Delete(ctx, n)
-	}
+	name := "flow-itest"
+	_ = c.Stop(ctx, name, 5*time.Second)
+	_ = c.Delete(ctx, name)
 	defer func() {
-		for _, n := range []string{name, clone} {
-			_ = c.Stop(context.Background(), n, 5*time.Second)
-			_ = c.Delete(context.Background(), n)
-		}
+		_ = c.Stop(context.Background(), name, 5*time.Second)
+		_ = c.Delete(context.Background(), name)
 	}()
 	if _, err := c.BridgePorts(ctx, "nosuchbr0"); !errors.Is(err, sandbox.ErrNetworkMissing) {
 		t.Errorf("BridgePorts of a missing bridge: %v", err)
@@ -117,17 +113,5 @@ func TestReal(t *testing.T) {
 	up(addrs[1])
 	if err := c.Stop(ctx, name, 10*time.Second); err != nil {
 		t.Fatal(err)
-	}
-	if err := c.Clone(ctx, name, clone); err != nil {
-		t.Fatal(err)
-	}
-	if st, err := c.State(ctx, clone); err != nil || st.Address.IsValid() {
-		t.Errorf("clone kept the address: %+v, %v", st, err)
-	}
-	if err := c.SetNIC(ctx, clone, nic(addrs[0])); err != nil {
-		t.Fatal(err)
-	}
-	if st, err := c.State(ctx, clone); err != nil || st.Address.String() != addrs[0] {
-		t.Errorf("clone after SetNIC: %+v, %v", st, err)
 	}
 }

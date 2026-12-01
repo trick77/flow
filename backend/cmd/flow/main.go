@@ -257,7 +257,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	areas.Connections = &credentials.API{Service: creds, GitHub: gh}
 	areas.Projects = &projects.API{Store: projectStore, Sandboxes: manager, DefaultBranch: gh.DefaultBranch,
 		ActiveSessions: active, Publish: publish}
-	areas.Sandboxes = &sandboxes.API{Manager: manager, ActiveSessions: active}
+	areas.Sandboxes = &sandboxes.API{Manager: manager}
 	areas.Sessions = &sessions.API{Service: svc, Keys: creds, ClaudeSignedIn: manager.ClaudeSignedIn}
 	areas.Timeline = &timeline.API{Sessions: svc, Hub: hub}
 	areas.Review = &review.API{Sessions: svc}

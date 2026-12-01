@@ -97,6 +97,14 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	r.d.fake.SetRelease(rel)
+	// A delivery's activation switches the fake flowd to the release it links, as flowd's restart does.
+	r.rt.ExecFunc = func(_ string, c sandbox.Command) (sandbox.Result, error) {
+		if s := c.Args[len(c.Args)-1]; strings.Contains(s, "ln -sfn "+layout.Releases+"/") {
+			s = s[strings.Index(s, "ln -sfn "+layout.Releases+"/")+len("ln -sfn "+layout.Releases+"/"):]
+			r.d.fake.SetRelease(strings.Fields(s)[0])
+		}
+		return sandbox.Result{}, nil
+	}
 	return r
 }
 
@@ -414,17 +422,15 @@ func TestSQLAndInstanceName(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
 	s := r.m.Store.(SQL)
-	if err := s.Put(ctx, Sandbox{ID: "s1", ProjectID: pid, Instance: "i", State: StateSetup}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Touch(ctx, "s1"); err != nil {
+	now := time.Now()
+	if err := s.Put(ctx, Sandbox{ID: "s1", ProjectID: pid, Instance: "i", State: StateSetup, LastUsedAt: &now}); err != nil {
 		t.Fatal(err)
 	}
 	list, err := s.List(ctx)
 	if err != nil || len(list) != 1 || list[0].LastUsedAt == nil {
 		t.Errorf("List = %+v, %v", list, err)
 	}
-	if err := s.SetState(ctx, "nope", "warm", "", ""); !errors.Is(err, ErrNotFound) {
+	if err := s.SetState(ctx, "nope", "warm", ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("SetState missing: %v", err)
 	}
 	if n := InstanceName("01a21998-5a4f-7828-81be-b679dbb3324e"); n != "flow-b679dbb3324e" {

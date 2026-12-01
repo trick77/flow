@@ -159,14 +159,6 @@ func TestSQLAddresses_oneProject(t *testing.T) {
 	if got, _ := s.Assign(ctx, sb.ID, nil); got != a("172.30.128.1") {
 		t.Errorf("after Put the row holds %s", got)
 	}
-	if again, _ := r.m.Store.ByProject(ctx, pid); again.IPv4 != "172.30.128.1" {
-		t.Errorf("row IPv4 = %q", again.IPv4)
-	}
-	sb.IPv4 = "172.30.128.77" // Put must not write it either
-	_ = r.m.Store.Put(ctx, sb)
-	if again, _ := r.m.Store.ByProject(ctx, pid); again.IPv4 != "172.30.128.1" {
-		t.Errorf("Put wrote IPv4: %q", again.IPv4)
-	}
 }
 
 // Switching from the in-memory assignment to the column moves no sandbox: the rows adopt what the NICs carry

@@ -72,7 +72,7 @@ func TestEnsure_homeVolume(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if v, ok := r.rt.Volume("flow-home"); !ok || v.Shifted {
+	if v, ok := r.rt.Volume("flow-home"); !ok {
 		t.Errorf("volume %+v %v", v, ok)
 	}
 	want := sandbox.Mount{Volume: "flow-home", Path: layout.HomeVolume}
@@ -261,7 +261,7 @@ func TestToken_rotatesWhenUnreadable(t *testing.T) {
 	old := r.d.endpoints[0].Token
 	r.m.Sealer, _ = credentials.NewAESSealer(bytes.Repeat([]byte{2}, 32))
 	r.m.Forget(pid)
-	r.d.fake.SetRelease("") // flowd refuses the new token: it answers nothing Flow can use
+	r.m.Dialer = tokenDialer{d: r.d} // flowd refuses the new token until its config carries it
 	if _, err := r.m.Ensure(ctx, pid); err != nil {
 		t.Fatal(err)
 	}
@@ -276,8 +276,7 @@ func TestToken_rotatesWhenUnreadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.m.Sealer, _ = credentials.NewAESSealer(bytes.Repeat([]byte{3}, 32))
-	r.d.fake.SetRelease(r.release(t))
-	r.m.Dialer, r.m.Wait = tokenDialer{d: r.d}, 5*time.Second
+	r.m.Wait = 5 * time.Second
 	t0 := time.Now()
 	if _, err := r.m.Ensure(ctx, pid); err != nil {
 		t.Fatal(err)
@@ -395,8 +394,7 @@ func TestCredentialPush_logsNoSecret(t *testing.T) {
 
 	r := newRig(t)
 	ctx := t.Context()
-	flowd := supervisor.New(supervisor.Options{Version: "test", Sandbox: "flow-b679dbb3324e", Root: t.TempDir(),
-		Units: fakeUnits{}, Log: log})
+	flowd := r.installedFlowd(t, log)
 	var refuseEnv atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		// flowd's real handler, under whichever token Flow made for the sandbox.
@@ -420,7 +418,7 @@ func TestCredentialPush_logsNoSecret(t *testing.T) {
 	r.m.Env = creds.Env
 	creds.Changed = func() { r.m.PushEnv(ctx) }
 	api := &credentials.API{Service: creds}
-	// flowd reports no release, so the bring-up delivers into the fake runtime, then finds flowd answering.
+	// flowd runs this build's release: the bring-up finds it answering and pushes the set.
 	if _, err := r.m.Ensure(ctx, pid); err != nil {
 		t.Fatal(err)
 	}
@@ -462,8 +460,7 @@ func TestFlowdRestart_setPushedBeforeTheNextHost(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
 	newFlowd := func() *supervisor.Supervisor {
-		return supervisor.New(supervisor.Options{Version: "test", Sandbox: "flow-b679dbb3324e", Root: t.TempDir(),
-			Units: fakeUnits{}, Log: slog.New(slog.DiscardHandler)})
+		return r.installedFlowd(t, slog.New(slog.DiscardHandler))
 	}
 	var flowd atomic.Pointer[supervisor.Supervisor]
 	flowd.Store(newFlowd())
@@ -501,4 +498,33 @@ func TestFlowdRestart_setPushedBeforeTheNextHost(t *testing.T) {
 	if _, err := api.EnsureSession(ctx, spec); errors.Is(err, flowdproto.ErrUnavailable) {
 		t.Errorf("still refused after the push: %v", err)
 	}
+}
+
+// A delivery after which the old flowd still answers (its release switch failed in the instance) fails the
+// bring-up instead of recording the old release.
+func TestDeliver_oldReleaseStillAnswers(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx, pid); err != nil {
+		t.Fatal(err)
+	}
+	r.m.Forget(pid)
+	r.d.fake.SetRelease("old")
+	r.rt.ExecFunc = nil // the activation exits 0, the switch never happens
+	_, err := r.m.Ensure(ctx, pid)
+	if err == nil || !strings.Contains(err.Error(), `"old" answers`) {
+		t.Fatalf("Ensure: %v", err)
+	}
+	sb, _ := r.m.Store.ByProject(ctx, pid)
+	if sb.FlowdVersion == "old" {
+		t.Errorf("old release recorded: %+v", sb)
+	}
+}
+
+// installedFlowd is a real flowd running from this build's release, as one delivered before does.
+func (r *rig) installedFlowd(t *testing.T, log *slog.Logger) *supervisor.Supervisor {
+	t.Helper()
+	root := t.TempDir()
+	return supervisor.New(supervisor.Options{Version: "test", Sandbox: "flow-b679dbb3324e", Root: root,
+		Exe: filepath.Join(root, layout.Release(r.release(t)), "flowd"), Units: fakeUnits{}, Log: log})
 }
