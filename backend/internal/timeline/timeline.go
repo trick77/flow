@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +18,6 @@ import (
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/httpapi"
-	sbx "github.com/trick77/flow/internal/sandboxes"
 	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/ssewire"
 	"github.com/trick77/flow/internal/store"
@@ -57,18 +55,6 @@ func (a *API) heartbeat() time.Duration {
 	return 15 * time.Second
 }
 
-func (a *API) session(w http.ResponseWriter, r *http.Request) (sessions.Session, bool) {
-	se, err := a.Sessions.Store.Get(r.Context(), r.PathValue("sessionId"))
-	if errors.Is(err, sessions.ErrNotFound) {
-		err = apitypes.Fail(apitypes.ErrorCodeNotFound, "")
-	}
-	if err != nil {
-		httpapi.WriteError(w, err)
-		return se, false
-	}
-	return se, true
-}
-
 // position is where a stream starts: the larger of ?after and Last-Event-ID, 0 without either. An EventSource that
 // reconnects by itself keeps the URL it opened with, so its ?after lags behind the Last-Event-ID it sends.
 func position(r *http.Request) (int64, bool) {
@@ -90,7 +76,7 @@ func position(r *http.Request) (int64, bool) {
 // events named "flow" with the seq as id. When the stream from flowd breaks (flowd restart, sandbox restart) it is
 // dialled again from the last seq sent, so the browser sees neither a gap nor a repeat.
 func (a *API) StreamSessionEvents(w http.ResponseWriter, r *http.Request) {
-	se, ok := a.session(w, r)
+	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -124,15 +110,15 @@ func (a *API) StreamSessionEvents(w http.ResponseWriter, r *http.Request) {
 	// A sandbox that does not run (stopped, failed, none: the browser shows its state from the app stream and offers
 	// the start) is asked again ever more rarely, each time a lock and a look at the instance; a change of the
 	// project's sandbox (a start) asks at once.
-	changes, unsubscribe := a.sandboxChanges()
+	changes, unsubscribe := sessions.SandboxChanges(a.Hub)
 	defer unsubscribe()
 	wait := a.retry()
 	for ctx.Err() == nil {
-		drain(changes) // only changes after this look count
+		sessions.DrainChanges(changes) // only changes after this look count
 		api, err := a.Sessions.Sandboxes.Warm(ctx, se.ProjectID)
 		if err != nil {
-			waitForSandbox(ctx, changes, se.ProjectID, wait)
-			if errors.Is(err, sbx.ErrNotWarm) || errors.Is(err, sbx.ErrMayRun) || errors.Is(err, sbx.ErrNotFound) {
+			sessions.WaitForSandbox(ctx, changes, se.ProjectID, wait)
+			if sessions.NotRunning(err) {
 				wait = min(wait*2, a.maxRetry())
 			} // any other failure (a busy store) is asked again at the plain retry
 			continue
@@ -174,7 +160,7 @@ const (
 // page is one forward read from flowd's stream between two known seqs. The log lives in the sandbox: one that is not
 // running is never started for it and answers sandbox_unavailable (the timeline offers the start).
 func (a *API) ReadSessionLog(w http.ResponseWriter, r *http.Request) {
-	se, ok := a.session(w, r)
+	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -208,6 +194,8 @@ func (a *API) ReadSessionLog(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	api, err := a.Sessions.Sandboxes.Warm(ctx, se.ProjectID)
 	if err != nil {
+		// Whatever keeps the sandbox from answering (its own failure codes too) is sandbox_unavailable: the timeline
+		// offers the start only for that.
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error()))
 		return
 	}
@@ -215,10 +203,8 @@ func (a *API) ReadSessionLog(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, flowdproto.ErrNotFound) {
 			err = apitypes.Fail(apitypes.ErrorCodeNotFound, "")
-		} else {
-			err = apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 		}
-		httpapi.WriteError(w, err)
+		httpapi.WriteError(w, apitypes.OrSandboxUnavailable(err))
 		return
 	}
 	// Past the end there is nothing to read; clamped, after+limit cannot overflow into a negative page.
@@ -267,52 +253,6 @@ func (a *API) ReadSessionLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, page)
-}
-
-// sandboxChanges subscribes to the app stream for sandbox changes; without a hub (or one at its cap) the channel
-// never delivers and the waits run to their end.
-func (a *API) sandboxChanges() (<-chan apitypes.AppEvent, func()) {
-	if a.Hub != nil {
-		if ch, unsubscribe, ok := a.Hub.Subscribe(""); ok {
-			return ch, unsubscribe
-		}
-	}
-	return nil, func() {}
-}
-
-func drain(ch <-chan apitypes.AppEvent) {
-	for {
-		select {
-		case _, ok := <-ch:
-			if !ok {
-				return
-			}
-		default:
-			return
-		}
-	}
-}
-
-// waitForSandbox waits up to d, less when the project's sandbox changes or ctx ends.
-func waitForSandbox(ctx context.Context, changes <-chan apitypes.AppEvent, projectID string, d time.Duration) {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-			return
-		case e, ok := <-changes:
-			if !ok {
-				changes = nil // the hub closed: the timer alone
-				continue
-			}
-			if e.Kind == apitypes.AppEventKindSandboxUpdated && e.ProjectID == projectID {
-				return
-			}
-		}
-	}
 }
 
 func send(sw *ssewire.Writer, e event.Event) error {
@@ -365,7 +305,7 @@ func (a *API) StreamAppEvents(w http.ResponseWriter, r *http.Request) {
 // SendMessage implements httpapi.Timeline: the browser's clientId is the message id and the command id, so a retry
 // is acknowledged as a duplicate.
 func (a *API) SendMessage(w http.ResponseWriter, r *http.Request) {
-	se, ok := a.session(w, r)
+	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -374,12 +314,8 @@ func (a *API) SendMessage(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	if in.ClientID == "" || len(in.ClientID) > 64 {
-		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "clientId"})
-		return
-	}
-	if strings.TrimSpace(in.Text) == "" || !event.TextFits(in.Text) {
-		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "text"})
+	if field, ok := sessions.ValidMessage(in.ClientID, in.Text); !ok {
+		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: field})
 		return
 	}
 	whenBusy := event.WhenBusyQueue
@@ -399,7 +335,7 @@ func (a *API) SendMessage(w http.ResponseWriter, r *http.Request) {
 // InterruptTurn implements httpapi.Timeline. Nothing runs in a stopped sandbox: there the interrupt is a no-op,
 // never a start of it.
 func (a *API) InterruptTurn(w http.ResponseWriter, r *http.Request) {
-	se, ok := a.session(w, r)
+	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -415,7 +351,7 @@ func (a *API) InterruptTurn(w http.ResponseWriter, r *http.Request) {
 // click or a retry changes nothing. In a stopped sandbox no request is pending (request_not_pending): the sandbox
 // is not started for it.
 func (a *API) ReplyPermission(w http.ResponseWriter, r *http.Request) {
-	se, ok := a.session(w, r)
+	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -454,7 +390,7 @@ func (a *API) reply(w http.ResponseWriter, r *http.Request, se sessions.Session,
 // the composer; the sidecar turns them into AskUserQuestion's answers (keyed by question text). A reply that answers
 // nothing is refused: the agent would hear "no answer" while the log says answered.
 func (a *API) ReplyQuestion(w http.ResponseWriter, r *http.Request) {
-	se, ok := a.session(w, r)
+	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -502,7 +438,7 @@ const maxReplyText = 64 << 10
 // ReplyPlan implements httpapi.Timeline: approve (optionally with the mode to go on in: the session's mode changes,
 // held to its cap by the host) or reject with feedback, which the agent reads as the reason to keep planning.
 func (a *API) ReplyPlan(w http.ResponseWriter, r *http.Request) {
-	se, ok := a.session(w, r)
+	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -518,12 +454,11 @@ func (a *API) ReplyPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mode := event.PermissionMode(in.Mode)
-	if mode != "" && (!slices.Contains(event.PermissionModeValues, mode) || in.Decision != apitypes.PlanReplyDecisionApproved) {
+	if mode != "" && (sessions.ModeRank(mode) < 0 || in.Decision != apitypes.PlanReplyDecisionApproved) {
 		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "mode"})
 		return
 	}
-	if mode != "" && se.ModeCap != "" &&
-		slices.Index(event.PermissionModeValues, mode) > slices.Index(event.PermissionModeValues, event.PermissionMode(se.ModeCap)) {
+	if mode != "" && se.ModeCap != "" && sessions.ModeRank(mode) > sessions.ModeRank(event.PermissionMode(se.ModeCap)) {
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeModeAboveCap, ""))
 		return
 	}
@@ -541,7 +476,7 @@ func (a *API) ReplyPlan(w http.ResponseWriter, r *http.Request) {
 // no longer queued (sent or removed already) is not_found. The command id is the message's, so a retry or second
 // click is acknowledged, not applied twice.
 func (a *API) SendQueuedNow(w http.ResponseWriter, r *http.Request) {
-	se, ok := a.session(w, r)
+	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -556,7 +491,7 @@ func (a *API) SendQueuedNow(w http.ResponseWriter, r *http.Request) {
 // which leaves queues as they are) is started without sending its queue's head, then stopped again. Never starts a
 // stopped sandbox: the answer there is sandbox_unavailable. A message no longer queued is not_found.
 func (a *API) RemoveQueued(w http.ResponseWriter, r *http.Request) {
-	se, ok := a.session(w, r)
+	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
 		return
 	}

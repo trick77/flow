@@ -3,6 +3,7 @@ package review
 import (
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -20,12 +21,8 @@ type API struct {
 // not run answers sandbox_unavailable; it is never started for a diff.
 func (a *API) GetSessionDiff(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	se, err := a.Sessions.Store.Get(ctx, r.PathValue("sessionId"))
-	if errors.Is(err, sessions.ErrNotFound) {
-		err = apitypes.Fail(apitypes.ErrorCodeNotFound, "")
-	}
-	if err != nil {
-		httpapi.WriteError(w, err)
+	se, ok := a.Sessions.FromRequest(w, r)
+	if !ok {
 		return
 	}
 	wts, err := a.Sessions.Store.Worktrees(ctx, se.ID)
@@ -34,35 +31,28 @@ func (a *API) GetSessionDiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	repoID := r.PathValue("repoId")
-	var full string
-	for _, wt := range wts {
-		if wt.RepoID == repoID {
-			repo, err := a.Sessions.Projects.Repo(ctx, repoID)
-			if err != nil {
-				httpapi.WriteError(w, err)
-				return
-			}
-			full = repo.FullName
-		}
-	}
-	if full == "" {
+	if !slices.ContainsFunc(wts, func(wt sessions.Worktree) bool { return wt.RepoID == repoID }) {
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeNotFound, "no worktree of this repository"))
+		return
+	}
+	repo, err := a.Sessions.Projects.Repo(ctx, repoID)
+	if err != nil {
+		httpapi.WriteError(w, err)
 		return
 	}
 	api, err := a.Sessions.Sandboxes.Warm(ctx, se.ProjectID)
 	if err != nil {
+		// Whatever keeps the sandbox from answering (its own failure codes too) is sandbox_unavailable: the diff
+		// offers the start only for that.
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error()))
 		return
 	}
-	d, err := api.Diff(ctx, se.ID, full)
-	switch {
-	case errors.Is(err, flowdproto.ErrNotFound):
+	d, err := api.Diff(ctx, se.ID, repo.FullName)
+	if errors.Is(err, flowdproto.ErrNotFound) {
 		err = apitypes.Fail(apitypes.ErrorCodeNotFound, err.Error())
-	case err != nil:
-		err = apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 	}
 	if err != nil {
-		httpapi.WriteError(w, err)
+		httpapi.WriteError(w, apitypes.OrSandboxUnavailable(err))
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, d)

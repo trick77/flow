@@ -1,6 +1,8 @@
 package apitypes
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -85,5 +87,20 @@ func TestValidModel(t *testing.T) {
 	}
 	if !ValidDefaultModel(Orchestrated) {
 		t.Error("orchestrated refused as a default")
+	}
+}
+
+func TestOrSandboxUnavailable(t *testing.T) {
+	if OrSandboxUnavailable(nil) != nil {
+		t.Error("nil not kept")
+	}
+	own := Fail(ErrorCodeConflict, "x")
+	if got := OrSandboxUnavailable(fmt.Errorf("wrapped: %w", own)); !errors.Is(got, own) {
+		t.Errorf("an *Error not passed through: %v", got)
+	}
+	var ae *Error
+	if got := OrSandboxUnavailable(errors.New("dial")); !errors.As(got, &ae) || ae.Code != ErrorCodeSandboxUnavailable ||
+		ae.Detail != "dial" {
+		t.Errorf("other error: %v", got)
 	}
 }

@@ -283,7 +283,7 @@ func (s *Supervisor) AttachTerminal(ctx context.Context, id string, size flowdpr
 	}
 	var sz *term.Size
 	if flowdproto.ValidTerminalSize(size.Cols, size.Rows) {
-		sz = &term.Size{Cols: size.Cols, Rows: size.Rows}
+		sz = &size
 	}
 	return s.attach(ctx, id, sz)
 }

@@ -750,11 +750,8 @@ func TestSQL(t *testing.T) {
 		Mode: "ask", Branch: "b"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := s.CountChildren(ctx, "p"); err != nil || n != 1 {
-		t.Errorf("CountChildren = %d, %v", n, err)
-	}
-	if list, _ := s.List(ctx, ListFilter{ParentID: "p"}); len(list) != 1 || *list[0].ParentID != "p" {
-		t.Errorf("children %+v", list)
+	if se, _ := s.Get(ctx, "c"); se.ParentID == nil || *se.ParentID != "p" {
+		t.Errorf("child %+v", se)
 	}
 	if err := s.Update(ctx, "c", Patch{Title: "new"}); err != nil {
 		t.Fatal(err)
@@ -794,9 +791,6 @@ func TestSQL(t *testing.T) {
 	}
 	if se, _ := s.Get(ctx, "c"); !se.Unseen {
 		t.Error("a turn cut off by a stop not marked unseen")
-	}
-	if err := s.AddWorktree(ctx, Worktree{ID: "w", SessionID: "c", RepoID: "r1", Branch: "b", Path: "/p", BaseRef: "origin/master"}); err != nil {
-		t.Fatal(err)
 	}
 	for _, err := range []error{s.Update(ctx, "x", Patch{}), s.ApplyMirror(ctx, "x", Mirror{}), s.MarkSeen(ctx, "x", 1),
 		s.Archive(ctx, "x", false), s.CleanedUp(ctx, "x"), s.UpdateWorktree(ctx, Worktree{ID: "x"})} {

@@ -171,6 +171,19 @@ func cutTitle(s string) string {
 	return strings.TrimSpace(apitypes.CutBytes(strings.TrimSpace(s), apitypes.TitleMaxBytes))
 }
 
+// ValidMessage checks a message the owner sends, the first one at creation and every later one: a clientId of 1 to
+// 64 bytes, a text that is not blank and fits a log line (event.TextFits). field names the first one that fails,
+// "clientId" or "text".
+func ValidMessage(clientID, text string) (field string, ok bool) {
+	if clientID == "" || len(clientID) > 64 {
+		return "clientId", false
+	}
+	if strings.TrimSpace(text) == "" || !event.TextFits(text) {
+		return "text", false
+	}
+	return "", true
+}
+
 func invalid(field string) error {
 	return &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: field}
 }
@@ -223,9 +236,10 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 			return apitypes.Session{}, invalid("title")
 		}
 	}
-	if in.Message != nil && (in.Message.ClientID == "" || len(in.Message.ClientID) > 64 ||
-		strings.TrimSpace(in.Message.Text) == "" || !event.TextFits(in.Message.Text)) {
-		return apitypes.Session{}, invalid("message")
+	if in.Message != nil {
+		if _, ok := ValidMessage(in.Message.ClientID, in.Message.Text); !ok {
+			return apitypes.Session{}, invalid("message")
+		}
 	}
 	// A create with a first message is idempotent by its clientId: a retry after a lost response (or a second
 	// identical request at the same moment, which waits here for the first) answers the session the first made, never
@@ -405,8 +419,9 @@ func (s *Service) FlushTitles(d time.Duration) bool {
 	}
 }
 
-// modeRank orders the modes from least to most permissive (the contract's order).
-func modeRank(m event.PermissionMode) int { return slices.Index(event.PermissionModeValues, m) }
+// ModeRank orders the modes from least to most permissive (the contract's order); -1 for one the contract does not
+// list. A mode above a session's cap ranks higher than the cap.
+func ModeRank(m event.PermissionMode) int { return slices.Index(event.PermissionModeValues, m) }
 
 // ownerTitle is a title the owner gave, as stored (trimmed, at most apitypes.TitleMaxBytes); ok false for a blank or
 // unclean one (apitypes.Clean). Create and Update share it.
@@ -488,10 +503,10 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 		return apitypes.Session{}, invalid("effort")
 	}
 	mode := event.PermissionMode(in.Mode)
-	if mode != "" && modeRank(mode) < 0 {
+	if mode != "" && ModeRank(mode) < 0 {
 		return apitypes.Session{}, invalid("mode")
 	}
-	if mode != "" && se.ModeCap != "" && modeRank(mode) > modeRank(event.PermissionMode(se.ModeCap)) {
+	if mode != "" && se.ModeCap != "" && ModeRank(mode) > ModeRank(event.PermissionMode(se.ModeCap)) {
 		return apitypes.Session{}, apitypes.Fail(apitypes.ErrorCodeModeAboveCap, "")
 	}
 	// An orchestrator session runs on its composition's model and effort: another one is refused, the same one is no
@@ -648,27 +663,41 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 	if se.ArchivedAt != nil {
 		return nil, false, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
 	}
+	sandbox := func() (flowdproto.API, error) {
+		if mayStart {
+			return s.Sandboxes.Ensure(ctx, se.ProjectID)
+		}
+		api, err := s.Sandboxes.Warm(ctx, se.ProjectID)
+		if err != nil && !errors.Is(err, sandboxes.ErrNotWarm) && !errors.Is(err, sandboxes.ErrNotFound) {
+			return nil, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+		}
+		return api, err
+	}
+	// A call that may not start the sandbox asks it first: one that does not run answers so without the spec's
+	// reads, which could fail (the preferences of a session that never ran) for a call that does nothing there. One
+	// that may start it builds the spec first: a first start that fails on its preferences must not start a stopped
+	// sandbox on the way.
+	var api flowdproto.API
+	if !mayStart {
+		if api, err = sandbox(); err != nil {
+			return nil, false, err
+		}
+	}
 	spec, err := s.Spec(ctx, se)
 	if err != nil {
 		return nil, false, err
 	}
 	spec.ResumeReason = reason
 	for attempt := 0; ; attempt++ {
-		var api flowdproto.API
-		if mayStart {
-			api, err = s.Sandboxes.Ensure(ctx, se.ProjectID)
-		} else {
-			api, err = s.Sandboxes.Warm(ctx, se.ProjectID)
-			if err != nil && !errors.Is(err, sandboxes.ErrNotWarm) && !errors.Is(err, sandboxes.ErrNotFound) {
-				return nil, false, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+		if api == nil {
+			if api, err = sandbox(); err != nil {
+				return nil, false, err
 			}
-		}
-		if err != nil {
-			return nil, false, err
 		}
 		st, err := api.EnsureSession(ctx, spec)
 		if errors.Is(err, flowdproto.ErrUnavailable) && attempt == 0 {
 			s.Sandboxes.Forget(se.ProjectID) // a sandbox that stopped or restarted behind Flow's back
+			api = nil
 			continue
 		}
 		if errors.Is(err, flowdproto.ErrNotImplemented) {
@@ -906,11 +935,7 @@ func commandError(err error) error {
 	case errors.Is(err, flowdproto.ErrInvalid):
 		return apitypes.Fail(apitypes.ErrorCodeInvalidRequest, err.Error())
 	}
-	var ae *apitypes.Error
-	if errors.As(err, &ae) {
-		return err
-	}
-	return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+	return apitypes.OrSandboxUnavailable(err)
 }
 
 // CommandIfRunning sends a command that only matters to a running session (an interrupt, a reply): a stopped
@@ -919,13 +944,6 @@ func commandError(err error) error {
 // cut-off turn lost, which closes what the owner still sees open, and leaves the queue as it is; it is stopped
 // again right after, as closeLostTurn does. A Stop or a stale reply must not start the queued messages.
 func (s *Service) CommandIfRunning(ctx context.Context, id, cmdID string, kind event.CommandKind, payload any) (flowdproto.CommandResult, bool, error) {
-	se, err := s.Store.Get(ctx, id)
-	if err != nil {
-		return flowdproto.CommandResult{}, false, err
-	}
-	if se.ArchivedAt != nil {
-		return flowdproto.CommandResult{}, false, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
-	}
 	return s.CommandHeld(ctx, id, cmdID, kind, payload, false, true)
 }
 
@@ -935,6 +953,11 @@ func (s *Service) Summary(ctx context.Context, se Session) (apitypes.SessionSumm
 	if err != nil {
 		return apitypes.SessionSummary{}, err
 	}
+	return summary(se, wts), nil
+}
+
+// summary is Summary with the session's worktrees read already.
+func summary(se Session, wts []Worktree) apitypes.SessionSummary {
 	sum := apitypes.SessionSummary{ID: se.ID, ProjectID: se.ProjectID, Title: se.Title,
 		Provider: apitypes.Provider(se.Provider), ClaudeAuth: apitypes.ClaudeAuth(se.ClaudeAuth), Model: se.Model,
 		Effort: apitypes.Effort(rowEffort(se)), Mode: apitypes.PermissionMode(se.Mode), ModeCap: apitypes.PermissionMode(se.ModeCap),
@@ -950,20 +973,16 @@ func (s *Service) Summary(ctx context.Context, se Session) (apitypes.SessionSumm
 	for _, w := range wts {
 		sum.Repos = append(sum.Repos, path.Base(w.Path))
 	}
-	return sum, nil
+	return sum
 }
 
 // Describe is the API's view of one session.
 func (s *Service) Describe(ctx context.Context, se Session) (apitypes.Session, error) {
-	sum, err := s.Summary(ctx, se)
-	if err != nil {
-		return apitypes.Session{}, err
-	}
 	wts, err := s.Store.Worktrees(ctx, se.ID)
 	if err != nil {
 		return apitypes.Session{}, err
 	}
-	out := apitypes.Session{Summary: sum, Dir: layout.SessionDir(se.Name), LastSeq: se.LastSeq, Worktrees: []apitypes.Worktree{}}
+	out := apitypes.Session{Summary: summary(se, wts), Dir: layout.SessionDir(se.Name), LastSeq: se.LastSeq, Worktrees: []apitypes.Worktree{}}
 	for _, w := range wts {
 		r, err := s.Projects.Repo(ctx, w.RepoID)
 		if err != nil {
@@ -1025,12 +1044,12 @@ func (s *Service) follow(ctx context.Context, id string, f *follower) {
 	}
 	// A sandbox that does not run is asked again ever more rarely, each time a lock and a look at the instance; a
 	// change of the project's sandbox (a start) asks at once.
-	changes, unsubscribe := s.sandboxChanges()
+	changes, unsubscribe := SandboxChanges(s.Hub)
 	defer unsubscribe()
 	wait := retry
 	unknown := map[string]bool{}
 	for ctx.Err() == nil {
-		drainChanges(changes) // only changes after this look count
+		DrainChanges(changes) // only changes after this look count
 		next := retry
 		se, err := s.Store.Get(ctx, id)
 		switch {
@@ -1047,28 +1066,37 @@ func (s *Service) follow(ctx context.Context, id string, f *follower) {
 			case errors.Is(err, sandboxes.ErrNotWarm):
 				s.turnCutOff(ctx, se)
 			}
-			if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrMayRun) ||
-				errors.Is(err, sandboxes.ErrNotFound) {
+			if NotRunning(err) {
 				next, wait = wait, min(wait*2, maxRetry)
 			} else {
 				wait = retry
 			}
 		}
-		waitForSandbox(ctx, changes, se.ProjectID, next)
+		WaitForSandbox(ctx, changes, se.ProjectID, next)
 	}
 }
 
-// sandboxChanges subscribes to the app events, for waitForSandbox; nil (the timer alone) without a hub or a place.
-func (s *Service) sandboxChanges() (<-chan apitypes.AppEvent, func()) {
-	if s.Hub != nil {
-		if ch, unsubscribe, ok := s.Hub.Subscribe(""); ok {
+// NotRunning reports whether a Warm failed because the sandbox does not run as far as Flow knows (not warm, none
+// yet, or not warm while its instance may run): a follower asks again ever more rarely, not at the plain retry.
+func NotRunning(err error) bool {
+	return errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrMayRun) ||
+		errors.Is(err, sandboxes.ErrNotFound)
+}
+
+// SandboxChanges subscribes to hub's app events, for WaitForSandbox; nil (the timer alone) without a hub or a place
+// on it.
+func SandboxChanges(hub *sse.Hub[apitypes.AppEvent]) (<-chan apitypes.AppEvent, func()) {
+	if hub != nil {
+		if ch, unsubscribe, ok := hub.Subscribe(""); ok {
 			return ch, unsubscribe
 		}
 	}
 	return nil, func() {}
 }
 
-func drainChanges(ch <-chan apitypes.AppEvent) {
+// DrainChanges drops the changes delivered so far: called before each look at the sandbox, so only changes after
+// it end the next WaitForSandbox early.
+func DrainChanges(ch <-chan apitypes.AppEvent) {
 	for {
 		select {
 		case _, ok := <-ch:
@@ -1081,8 +1109,8 @@ func drainChanges(ch <-chan apitypes.AppEvent) {
 	}
 }
 
-// waitForSandbox waits up to d, less when the project's sandbox changes or ctx ends.
-func waitForSandbox(ctx context.Context, changes <-chan apitypes.AppEvent, projectID string, d time.Duration) {
+// WaitForSandbox waits up to d, less when the project's sandbox changes or ctx ends.
+func WaitForSandbox(ctx context.Context, changes <-chan apitypes.AppEvent, projectID string, d time.Duration) {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	for {
@@ -1141,8 +1169,8 @@ func (s *Service) dropUnknown(id string, m *Mirror, unknown map[string]bool) {
 		*v = ""
 	}
 	drop("status", &m.Status, slices.Contains(event.SessionStatusValues, event.SessionStatus(m.Status)))
-	drop("mode", &m.Mode, modeRank(event.PermissionMode(m.Mode)) >= 0)
-	drop("modeCap", &m.ModeCap, modeRank(event.PermissionMode(m.ModeCap)) >= 0)
+	drop("mode", &m.Mode, ModeRank(event.PermissionMode(m.Mode)) >= 0)
+	drop("modeCap", &m.ModeCap, ModeRank(event.PermissionMode(m.ModeCap)) >= 0)
 	drop("effort", &m.Effort, validEffort(m.Effort))
 }
 

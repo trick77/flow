@@ -16,6 +16,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/trick77/flow/internal/flowdproto"
 )
 
 // Protocol is the socket protocol version a client names in its Hello.
@@ -51,11 +53,8 @@ type Hello struct {
 	Size *Size `json:"size,omitempty"`
 }
 
-// Size is a PTY window size in character cells.
-type Size struct {
-	Cols int `json:"cols"`
-	Rows int `json:"rows"`
-}
+// Size is a PTY window size in character cells: the same wire shape as flowd's.
+type Size = flowdproto.TerminalSize
 
 // Info describes a running terminal.
 type Info struct {
@@ -69,10 +68,8 @@ type Info struct {
 	Code     int    `json:"code,omitempty"`
 }
 
-// Exit is the shell's exit status: its exit code, or 128 + the signal that ended it.
-type Exit struct {
-	Code int `json:"code"`
-}
+// Exit is the shell's exit status: its exit code, or 128 + the signal that ended it. The same wire shape as flowd's.
+type Exit = flowdproto.TerminalEnd
 
 // WriteFrame writes one frame.
 func WriteFrame(w io.Writer, typ byte, payload []byte) error {

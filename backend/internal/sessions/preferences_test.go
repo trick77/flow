@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/sandboxes"
 )
 
 // Every spec carries the owner's preferences as they are now (flowd keeps the first); without a reader the
@@ -47,5 +49,26 @@ func TestSpec_preferences(t *testing.T) {
 		if sp, err := r.svc.Spec(t.Context(), started); err != nil || sp.Preferences != (flowdproto.Preferences{}) {
 			t.Errorf("a failed read, %s, log not mirrored: %+v, %v; want a spec without preferences", name, sp, err)
 		}
+	}
+}
+
+// A command that only matters to a running session asks the sandbox before building the spec: on a stopped
+// sandbox it is a no-op (ran false), never a failure of the owner's preferences, which a session that never ran
+// would otherwise need first.
+func TestCommandIfRunning_stoppedSandboxBeforeSpec(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if err := r.svc.Store.Create(ctx, Session{ID: "s1", ProjectID: "p1", Name: "one", Provider: "claude", Model: "m",
+		Mode: "ask", Status: "idle", Branch: "flow/one"}, []Worktree{{ID: "w1", SessionID: "s1", RepoID: "r1",
+		Branch: "flow/one", Path: "/home/flow/work/.sessions/one/toolkit", BaseRef: "origin/master"}}); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.Preferences = func(context.Context) (flowdproto.Preferences, error) {
+		return flowdproto.Preferences{}, errors.New("profile unreadable")
+	}
+	r.sb.warmErr = sandboxes.ErrNotWarm
+	_, ran, err := r.svc.CommandIfRunning(ctx, "s1", "interrupt-1", event.CmdTurnInterrupt, event.TurnInterrupt{})
+	if err != nil || ran {
+		t.Fatalf("interrupt on a stopped sandbox: ran %v, %v; want a no-op", ran, err)
 	}
 }

@@ -87,6 +87,7 @@ type sandboxes struct {
 	api     flowdproto.API
 	mu      sync.Mutex
 	stopped bool
+	warmErr error // Warm's answer when set
 	ensures int
 	warms   int
 }
@@ -103,6 +104,9 @@ func (s *sandboxes) Warm(context.Context, string) (flowdproto.API, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.warms++
+	if s.warmErr != nil {
+		return nil, s.warmErr
+	}
 	if s.stopped {
 		return nil, errNotWarm
 	}

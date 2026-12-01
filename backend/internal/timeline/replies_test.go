@@ -214,4 +214,13 @@ func TestReadSessionLog(t *testing.T) {
 		!strings.Contains(string(body), "sandbox_unavailable") {
 		t.Errorf("stopped sandbox: %d %s", code, body)
 	}
+	// A sandbox failure with its own code still answers sandbox_unavailable: the timeline offers the start for that
+	// only.
+	r.sb.mu.Lock()
+	r.sb.warmErr = apitypes.Fail(apitypes.ErrorCodeSandboxNetworkMissing, "no bridge")
+	r.sb.mu.Unlock()
+	if code, body := r.do(t, "GET", "/s/"+r.id+"/log", ""); code != http.StatusServiceUnavailable ||
+		!strings.Contains(string(body), `"sandbox_unavailable"`) {
+		t.Errorf("sandbox failure: %d %s", code, body)
+	}
 }
