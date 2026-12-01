@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
+import { sandboxDot } from "../api";
 import { resources } from "../i18n/resources";
 import { DrawerContext } from "./drawer";
-import { Header, sandboxTone } from "./Header";
+import { Header } from "./Header";
 
 const en = resources.en;
 
@@ -77,13 +78,13 @@ describe("Header", () => {
   });
 
   it("shows the sandbox chip for every state", () => {
-    expect(sandboxTone("warm")).toBe("warm");
-    expect(sandboxTone("setup", true)).toBe("busy");
-    expect(sandboxTone("warm", true)).toBe("busy");
-    expect(sandboxTone("deleting")).toBe("busy");
-    expect(sandboxTone("stopped")).toBe("down");
-    // A setup with nothing running was left behind: not on its way.
-    expect(sandboxTone("setup")).toBe("down");
+    expect(sandboxDot({ state: "warm" })).toBe("warm");
+    expect(sandboxDot({ state: "setup", busy: true })).toBe("busy");
+    expect(sandboxDot({ state: "warm", busy: true })).toBe("busy");
+    expect(sandboxDot({ state: "deleting" })).toBe("busy");
+    expect(sandboxDot({ state: "stopped" })).toBe("down");
+    // A setup with nothing running was left behind: it did not finish.
+    expect(sandboxDot({ state: "setup" })).toBe("failed");
     const { rerender } = render(<Header title="T" branch="b" sandbox="warm" />);
     expect(screen.getByTitle(en.shell.sandboxChipWarm)).toHaveClass(
       "tone-warm",
@@ -94,14 +95,18 @@ describe("Header", () => {
     );
     rerender(<Header title="T" branch="b" sandbox="setup" />);
     expect(screen.getByTitle(en.shell.sandboxChipSetupStale)).toHaveClass(
-      "tone-down",
+      "tone-failed",
     );
     rerender(<Header title="T" branch="b" sandbox="stopping" />);
     expect(screen.getByTitle(en.shell.sandboxChipStopStale)).toHaveClass(
-      "tone-down",
+      "tone-failed",
     );
     rerender(<Header title="T" branch="b" sandbox="failed" />);
     expect(screen.getByTitle(en.shell.sandboxChipFailed)).toHaveClass(
+      "tone-failed",
+    );
+    rerender(<Header title="T" branch="b" sandbox="stopped" />);
+    expect(screen.getByTitle(en.shell.sandboxChipStopped)).toHaveClass(
       "tone-down",
     );
     rerender(<Header title="T" branch="b" />);

@@ -38,7 +38,7 @@ export function sectionOf(
 export type Sections = Record<SectionId, SessionSummary[]>;
 
 // byActivity: most recent activity first, the id breaking ties.
-const byActivity = (a: SessionSummary, b: SessionSummary) =>
+export const byActivity = (a: SessionSummary, b: SessionSummary) =>
   Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt) ||
   a.id.localeCompare(b.id);
 

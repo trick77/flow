@@ -63,37 +63,34 @@ export function SettingsPage({
   // Bumped to read the connections again after an action of this page.
   const [refetch, setRefetch] = useState(0);
 
+  // Until the page has loaded once, each read (the first, a connections
+  // change, an action) loads the whole page: a failed load gets another try,
+  // and a change during the first load replaces its answer. Once loaded, a
+  // read changes only the connections; a failed one keeps what is shown (the
+  // stream or the next action reads again).
+  const ready = useRef(false);
   useEffect(() => {
     let live = true;
-    Promise.all([getProfile(), getConnections()]).then(
-      ([profile, connections]) => {
-        if (live) {
+    if (!ready.current) {
+      Promise.all([getProfile(), getConnections()]).then(
+        ([profile, connections]) => {
+          if (!live) return;
+          ready.current = true;
           setLoaded({
             kind: "ready",
             profile,
             keys: connections.apiKeys,
             github: connections.github,
           });
-        }
-      },
-      (err: unknown) => {
-        if (live) setLoaded({ kind: "failed", code: errorCode(err) });
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  // A later read changes only the connections; a failed one keeps what is
-  // shown (the stream or the next action reads again).
-  const first = useRef(true);
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
+        },
+        (err: unknown) => {
+          if (live) setLoaded({ kind: "failed", code: errorCode(err) });
+        },
+      );
+      return () => {
+        live = false;
+      };
     }
-    let live = true;
     getConnections().then(
       (c) => {
         if (live) {

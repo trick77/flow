@@ -4,7 +4,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -14,7 +13,6 @@ import {
   archiveSession,
   errorCode,
   getSession,
-  sandboxAction,
   sandboxBusy,
   sandboxStale,
   sandboxStartable,
@@ -43,7 +41,9 @@ import { foldEvents, hostGone, Timeline, useSessionStream } from "../timeline";
 import { Header, type RepoEntry } from "./Header";
 import { Icon } from "./Icon";
 import { useMarkSeen } from "./useMarkSeen";
+import { useMenu } from "./useMenu";
 import { NARROW, useMediaQuery } from "./useMediaQuery";
+import { useSandboxStart } from "./useSandboxStart";
 
 // SandboxNotice stands in for a session's history while its sandbox does not
 // run: the log lives in the sandbox, so the timeline stays empty until it
@@ -60,16 +60,7 @@ function SandboxNotice({
   busy: boolean;
 }) {
   const { t } = useTranslation("shell");
-  const [starting, setStarting] = useState(false);
-  const [failed, setFailed] = useState<ErrorCode | null>(null);
-  const start = () => {
-    setStarting(true);
-    setFailed(null);
-    sandboxAction(projectId, "start").catch((err: unknown) => {
-      setFailed(errorCode(err));
-      setStarting(false);
-    });
-  };
+  const { starting, failed, start } = useSandboxStart(projectId);
   const sb = { state, busy };
   const text = sandboxStale(sb)
     ? state === "setup"
@@ -120,44 +111,12 @@ function MoreMenu({
   onArchive: () => void;
 }) {
   const { t } = useTranslation("shell");
-  const [open, setOpen] = useState(false);
-  const wrap = useRef<HTMLDivElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    menu.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
-    const onDown = (e: MouseEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open]);
+  const { open, setOpen, wrap, menu, onKeyDown } = useMenu({ buttonRef });
 
   const choose = (action: () => void) => {
     setOpen(false);
     buttonRef.current?.focus();
     action();
-  };
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!open) return;
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      setOpen(false);
-      buttonRef.current?.focus();
-      return;
-    }
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const items = [
-      ...(menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ??
-        []),
-    ];
-    if (items.length === 0) return;
-    e.preventDefault();
-    const i = items.indexOf(document.activeElement as HTMLElement);
-    const step = e.key === "ArrowDown" ? 1 : -1;
-    items[(i + step + items.length) % items.length].focus();
   };
 
   return (

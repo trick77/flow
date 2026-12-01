@@ -621,7 +621,7 @@ describe("App", () => {
       screen.getByRole("button", { name: en.shell.startSandbox }),
     ).toBeVisible();
     expect(screen.getByTitle(en.shell.sandboxChipSetupStale)).toHaveClass(
-      "tone-down",
+      "tone-failed",
     );
     act(() => {
       app.emit("app", {

@@ -42,14 +42,16 @@ export {
   updateSession,
   type SandboxAction,
 } from "./client";
-export { sandboxBusy, sandboxStale, sandboxStartable } from "./sandbox";
+export {
+  sandboxBusy,
+  sandboxDot,
+  sandboxStale,
+  sandboxStartable,
+} from "./sandbox";
 export {
   onStreamGaveUp,
   streamAppEvents,
   streamSessionEvents,
-  type AppStreamOptions,
   type EventSourceCtor,
   type EventSourceLike,
-  type SessionStreamOptions,
-  type StreamOptions,
 } from "./stream";

@@ -47,7 +47,6 @@ export const shell = {
   more: "More actions",
   moreMenu: "Session actions",
   panelItem: "Diff panel",
-  panelTitle: "Diff",
   projects: "Projects",
   settings: "Settings",
   backToSession: "Back to session",

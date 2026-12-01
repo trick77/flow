@@ -9,7 +9,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
-import { errorCode, sandboxAction, sandboxStartable } from "../api";
+import { sandboxStartable } from "../api";
 import type {
   Diff,
   DiffFile,
@@ -20,6 +20,7 @@ import type {
 import { formatNumber } from "../i18n/format";
 import { Icon } from "../shell/Icon";
 import { readStored, STORAGE_KEYS, writeStored } from "../shell/storage";
+import { useSandboxStart } from "../shell/useSandboxStart";
 import {
   clampWidth,
   diffTotals,
@@ -197,8 +198,7 @@ function DiffError({
   onRetry: () => void;
 }) {
   const { t } = useTranslation("panel");
-  const [starting, setStarting] = useState(false);
-  const [failed, setFailed] = useState<ErrorCode | null>(null);
+  const { starting, failed, start } = useSandboxStart(projectId);
   if (code !== "sandbox_unavailable") {
     return (
       <div className="rp-empty" role="alert">
@@ -211,14 +211,6 @@ function DiffError({
       </div>
     );
   }
-  const start = () => {
-    setStarting(true);
-    setFailed(null);
-    sandboxAction(projectId, "start").catch((err: unknown) => {
-      setFailed(errorCode(err));
-      setStarting(false);
-    });
-  };
   // A start helps as the session's sandbox notice says (sandboxStartable):
   // never while an operation runs on the sandbox.
   const sb =
