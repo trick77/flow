@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
-import type { AppEvent, Project, Sandbox } from "../api/types.gen";
+import type { AgentCatalog, Project, Sandbox } from "../api/types.gen";
+import { resetCatalog } from "../composer/catalog";
 import { resources } from "../i18n/resources";
+import type { Answer } from "../sidebar/useSessions";
 import { ProjectsPage } from "./ProjectsPage";
 
 const en = resources.en.projects;
@@ -32,13 +34,33 @@ interface Call {
   body?: unknown;
 }
 
-// serve answers each call with the next queued response.
+// The agent catalog the default model is picked from.
+const catalog: AgentCatalog = {
+  modes: ["plan", "ask"],
+  providers: [
+    {
+      provider: "claude",
+      available: true,
+      models: [
+        { id: "opus", label: "Opus" },
+        { id: "sonnet", label: "Sonnet" },
+      ],
+    },
+  ],
+};
+
+// serve answers the agent catalog, then each other call with the next
+// queued response. The catalog's load is not counted among the calls.
 function serve(answers: Response[]) {
   const calls: Call[] = [];
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (method === "GET" && String(input) === "/api/agents") {
+        return json(200, catalog);
+      }
       calls.push({
-        method: init?.method ?? "GET",
+        method,
         url: String(input),
         body: init?.body ? JSON.parse(String(init.body)) : undefined,
       });
@@ -55,7 +77,7 @@ const json = (status: number, body?: unknown) =>
   new Response(body === undefined ? null : JSON.stringify(body), { status });
 
 function renderPage(projects: Project[], over: { error?: "internal" } = {}) {
-  const events: AppEvent[] = [];
+  const events: Answer[] = [];
   const onBack = vi.fn();
   const view = render(
     <ProjectsPage
@@ -69,6 +91,11 @@ function renderPage(projects: Project[], over: { error?: "internal" } = {}) {
   );
   return { events, onBack, view };
 }
+
+beforeEach(() => {
+  resetCatalog();
+  serve([]);
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -364,7 +391,13 @@ describe("ProjectsPage", () => {
       { method: "PATCH", url: "/api/projects/p1", body: { name: "tools" } },
     ]);
     expect(events).toEqual([
-      { kind: "project.updated", project: renamed, projectId: "p1" },
+      {
+        kind: "project.updated",
+        project: renamed,
+        projectId: "p1",
+        set: ["name"],
+        was: { name: "apps" },
+      },
     ]);
     expect(screen.queryByRole("textbox")).toBeNull();
   });
@@ -426,5 +459,191 @@ describe("ProjectsPage", () => {
     );
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button", { name: "Rename apps" })).toBeNull();
+  });
+
+  describe("default model", () => {
+    const select = () =>
+      screen.getByRole("combobox", { name: "Default model of apps" });
+
+    it("is a row of the card's facts, no Save of its own", async () => {
+      await act(async () => {
+        renderPage([project({ defaultModel: "sonnet" })]);
+      });
+      expect(select()).toHaveValue("sonnet");
+      expect(select().closest("dd")).toHaveClass("pcard-model");
+      expect(select().closest("dd")?.previousElementSibling).toHaveTextContent(
+        en.defaultModel,
+      );
+      expect(screen.queryByRole("button", { name: en.save })).toBeNull();
+    });
+
+    it("saves a chosen model at once and names the field set", async () => {
+      const saved = project({ defaultModel: "opus" });
+      const calls = serve([json(200, saved)]);
+      let events: Answer[] = [];
+      await act(async () => {
+        events = renderPage([project()]).events;
+      });
+      await act(async () => {
+        fireEvent.change(select(), { target: { value: "opus" } });
+      });
+      expect(calls).toEqual([
+        {
+          method: "PATCH",
+          url: "/api/projects/p1",
+          body: { defaultModel: "opus" },
+        },
+      ]);
+      expect(events).toEqual([
+        {
+          kind: "project.updated",
+          project: saved,
+          projectId: "p1",
+          set: ["defaultModel"],
+          was: { defaultModel: "" },
+        },
+      ]);
+      expect(select()).toBeEnabled();
+    });
+
+    // hold answers the catalog and keeps every other call open until the
+    // test answers it.
+    function hold() {
+      const calls: Call[] = [];
+      const pending: ((r: Response) => void)[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const method = init?.method ?? "GET";
+          if (method === "GET" && String(input) === "/api/agents") {
+            return json(200, catalog);
+          }
+          calls.push({
+            method,
+            url: String(input),
+            body: init?.body ? JSON.parse(String(init.body)) : undefined,
+          });
+          return new Promise<Response>((resolve) => pending.push(resolve));
+        }),
+      );
+      return { calls, pending };
+    }
+
+    it("stays enabled while saving and lets the last choice win", async () => {
+      const { calls, pending } = hold();
+      let events: Answer[] = [];
+      await act(async () => {
+        events = renderPage([project()]).events;
+      });
+      // Arrow keys on a closed select: each step is a change.
+      await act(async () => {
+        fireEvent.change(select(), { target: { value: "opus" } });
+      });
+      expect(select()).toBeEnabled();
+      await act(async () => {
+        fireEvent.change(select(), { target: { value: "sonnet" } });
+      });
+      expect(select()).toBeEnabled();
+      expect(select()).toHaveValue("sonnet");
+      // One request at a time.
+      expect(calls.map((c) => c.body)).toEqual([{ defaultModel: "opus" }]);
+      await act(async () => {
+        pending[0](json(200, project({ defaultModel: "opus" })));
+      });
+      expect(calls.map((c) => c.body)).toEqual([
+        { defaultModel: "opus" },
+        { defaultModel: "sonnet" },
+      ]);
+      expect(events).toEqual([]);
+      expect(select()).toHaveValue("sonnet");
+      const saved = project({ defaultModel: "sonnet" });
+      await act(async () => {
+        pending[1](json(200, saved));
+      });
+      expect(events).toEqual([
+        {
+          kind: "project.updated",
+          project: saved,
+          projectId: "p1",
+          set: ["defaultModel"],
+          was: { defaultModel: "" },
+        },
+      ]);
+      expect(calls).toHaveLength(2);
+    });
+
+    it("shows the stored model again and says why a save is refused", async () => {
+      serve([json(500, { code: "internal" }), json(200, project())]);
+      await act(async () => {
+        renderPage([project({ defaultModel: "sonnet" })]);
+      });
+      await act(async () => {
+        fireEvent.change(select(), { target: { value: "opus" } });
+      });
+      expect(select()).toHaveValue("sonnet");
+      const alert = screen.getByRole("alert");
+      expect(alert.textContent).toBe(errors.internal);
+      // Its own line, right below the facts.
+      expect(alert.previousElementSibling?.tagName).toBe("DL");
+      // The next change clears it.
+      await act(async () => {
+        fireEvent.change(select(), { target: { value: "" } });
+      });
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("keeps its error apart from the card's other one", async () => {
+      serve([
+        json(500, { code: "internal" }),
+        json(409, { code: "sandbox_busy" }),
+        json(200, project({ defaultModel: "opus" })),
+      ]);
+      await act(async () => {
+        renderPage([project({}, { state: "stopped" })]);
+      });
+      await act(async () => {
+        fireEvent.change(select(), { target: { value: "opus" } });
+      });
+      // A sandbox action does not clear the model's error.
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: en.start }));
+      });
+      expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual([
+        errors.internal,
+        errors.sandbox_busy,
+      ]);
+      // A model change clears its own error only.
+      await act(async () => {
+        fireEvent.change(select(), { target: { value: "opus" } });
+      });
+      expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual([
+        errors.sandbox_busy,
+      ]);
+    });
+
+    it("follows the stored default while nothing is sent", async () => {
+      let view!: ReturnType<typeof render>;
+      await act(async () => {
+        view = renderPage([project()]).view;
+      });
+      view.rerender(
+        <ProjectsPage
+          projects={[project({ defaultModel: "sonnet" })]}
+          loaded
+          error={null}
+          onEvent={() => {}}
+          nav={null}
+        />,
+      );
+      expect(select()).toHaveValue("sonnet");
+    });
+
+    it("is absent while the project is being deleted", async () => {
+      await act(async () => {
+        renderPage([project({}, { state: "deleting", busy: true })]);
+      });
+      expect(screen.queryByRole("combobox")).toBeNull();
+      expect(screen.queryByText(en.defaultModel)).toBeNull();
+    });
   });
 });

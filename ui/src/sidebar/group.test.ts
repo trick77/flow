@@ -240,6 +240,86 @@ describe("applyAnswer", () => {
     expect(renamed.projects).toEqual([{ ...p("failed"), name: "tools" }]);
   });
 
+  it("takes only the fields the answer's request set", () => {
+    // The stream showed another tab's default (sonnet) and name (lab).
+    const lists = {
+      sessions: [],
+      projects: [{ ...p("failed"), name: "lab", defaultModel: "sonnet" }],
+    };
+    // A rename's answer read before the other tab's default changed.
+    const renamed = applyAnswer(lists, {
+      kind: "project.updated",
+      projectId: "p1",
+      project: { ...p("setup"), name: "tools" },
+      set: ["name"],
+    });
+    expect(renamed.projects).toEqual([
+      { ...p("failed"), name: "tools", defaultModel: "sonnet" },
+    ]);
+    // A default's answer read before the other tab's rename.
+    const changed = applyAnswer(lists, {
+      kind: "project.updated",
+      projectId: "p1",
+      project: { ...p("setup"), defaultModel: "opus" },
+      set: ["defaultModel"],
+    });
+    expect(changed.projects).toEqual([
+      { ...p("failed"), name: "lab", defaultModel: "opus" },
+    ]);
+    // The set fields unchanged: the lists stay the same object.
+    expect(
+      applyAnswer(changed, {
+        kind: "project.updated",
+        projectId: "p1",
+        project: { ...p("setup"), name: "other", defaultModel: "opus" },
+        set: ["defaultModel"],
+      }),
+    ).toBe(changed);
+    expect(
+      applyAnswer(changed, {
+        kind: "project.updated",
+        projectId: "p1",
+        project: { ...p("setup"), name: "lab", defaultModel: "" },
+      }),
+    ).toBe(changed);
+  });
+
+  it("leaves a set field the stream has changed since the request", () => {
+    const lists = {
+      sessions: [],
+      projects: [{ ...p("failed"), defaultModel: "sonnet" }],
+    };
+    const answer = (was: string | undefined) =>
+      applyAnswer(lists, {
+        kind: "project.updated",
+        projectId: "p1",
+        project: { ...p("setup"), defaultModel: "opus" },
+        set: ["defaultModel"],
+        was: was === undefined ? undefined : { defaultModel: was },
+      });
+    // The list still holds what the request saw: the answer applies.
+    expect(answer("sonnet").projects).toEqual([
+      { ...p("failed"), defaultModel: "opus" },
+    ]);
+    // The stream showed another tab's choice (sonnet) after the request saw
+    // none: the stream's value stays.
+    expect(answer("")).toBe(lists);
+    // No was: applied as before.
+    expect(answer(undefined).projects).toEqual([
+      { ...p("failed"), defaultModel: "opus" },
+    ]);
+    // A rename's was is checked the same way.
+    expect(
+      applyAnswer(lists, {
+        kind: "project.updated",
+        projectId: "p1",
+        project: { ...p("setup"), name: "tools" },
+        set: ["name"],
+        was: { name: "old" },
+      }),
+    ).toBe(lists);
+  });
+
   it("adds a created project and applies removals", () => {
     const empty = {
       sessions: [s("a", "idle", "2026-11-26T10:00:00Z")],

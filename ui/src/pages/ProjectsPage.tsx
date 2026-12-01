@@ -1,4 +1,10 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -13,7 +19,6 @@ import {
   updateProject,
 } from "../api";
 import type {
-  AppEvent,
   ErrorCode,
   Project,
   Sandbox,
@@ -21,15 +26,18 @@ import type {
 } from "../api/types.gen";
 import { formatDate, formatDateTime, formatNumber } from "../i18n/format";
 import { Icon, projectBadge } from "../shell";
+import type { Answer } from "../sidebar/useSessions";
 import { AddProject } from "./AddProject";
+import { DefaultModelSelect } from "./DefaultModelField";
 import { Page } from "./Page";
 import { SetupLog } from "./SetupLog";
 
 // ProjectsPage lists the projects with their sandboxes and creates, renames,
 // starts, stops, rebuilds and deletes them. The list is the app's (kept by the app
-// event stream). A creation's and a deletion's answer go to onEvent at once;
-// a sandbox's state comes from the stream alone (an answer may be older than
-// an event the stream has shown already).
+// event stream). A creation's, a deletion's and a change's answer go to
+// onEvent at once, a change's naming the fields it set; a sandbox's state comes
+// from the stream alone (an answer may be older than an event the stream has
+// shown already).
 export function ProjectsPage({
   projects,
   openSessions = {},
@@ -44,7 +52,7 @@ export function ProjectsPage({
   openSessions?: Record<string, number>;
   loaded: boolean;
   error: ErrorCode | null;
-  onEvent: (e: AppEvent) => void;
+  onEvent: (e: Answer) => void;
   nav: ReactNode;
   onBack?: () => void;
 }) {
@@ -161,7 +169,8 @@ type Pending = "rebuild" | "delete" | null;
 
 // ProjectCard is one project: its repositories, its sandbox's state and what
 // can be done with it now. Rebuild and delete ask first. The name is renamed
-// in place, while the sandbox is busy too (a rename does not touch it).
+// in place and the default model picked in the facts, while the sandbox is
+// busy too (neither touches it).
 function ProjectCard({
   project,
   open,
@@ -169,7 +178,7 @@ function ProjectCard({
 }: {
   project: Project;
   open: number;
-  onEvent: (e: AppEvent) => void;
+  onEvent: (e: Answer) => void;
 }) {
   const { t } = useTranslation("projects");
   // sending: this card's own request is under way.
@@ -220,6 +229,57 @@ function ProjectCard({
         onEvent({ kind: "project.removed", projectId: project.id }),
       ),
     );
+  // The default model saves on change. The select stays enabled while saving:
+  // a closed native select commits every arrow-key step, and disabling it
+  // would take the focus away. wantedModel is the value the owner wants while
+  // a save is under way; otherwise the select shows the stored one (the
+  // stream keeps it current). One request at a time: when its answer comes
+  // and the owner has picked another meanwhile, that one is sent next; only
+  // the last answer is handed on. A refusal ends the chain, shows the stored
+  // value again and says why, in a line of its own.
+  const [wantedModel, setWantedModel] = useState<string | null>(null);
+  const [modelFailed, setModelFailed] = useState<ErrorCode | null>(null);
+  const wanted = useRef<string | null>(null);
+  const inFlight = useRef(false);
+  // stored is the default the list holds now, read when a request is sent.
+  const stored = useRef(project.defaultModel);
+  useEffect(() => {
+    stored.current = project.defaultModel;
+  }, [project.defaultModel]);
+  const sendModel = (v: string) => {
+    inFlight.current = true;
+    const was = stored.current;
+    updateProject(project.id, { defaultModel: v }).then(
+      (p) => {
+        if (wanted.current !== null && wanted.current !== v) {
+          sendModel(wanted.current);
+          return;
+        }
+        inFlight.current = false;
+        wanted.current = null;
+        setWantedModel(null);
+        onEvent({
+          kind: "project.updated",
+          project: p,
+          projectId: p.id,
+          set: ["defaultModel"],
+          was: { defaultModel: was },
+        });
+      },
+      (err: unknown) => {
+        inFlight.current = false;
+        wanted.current = null;
+        setWantedModel(null);
+        setModelFailed(errorCode(err));
+      },
+    );
+  };
+  const chooseModel = (v: string) => {
+    setModelFailed(null);
+    wanted.current = v;
+    setWantedModel(v);
+    if (!inFlight.current) sendModel(v);
+  };
 
   const badge = projectBadge(project.name);
   return (
@@ -255,9 +315,15 @@ function ProjectCard({
       {renaming && (
         <RenameForm
           project={project}
-          onDone={(p) => {
+          onDone={(p, was) => {
             if (p)
-              onEvent({ kind: "project.updated", project: p, projectId: p.id });
+              onEvent({
+                kind: "project.updated",
+                project: p,
+                projectId: p.id,
+                set: ["name"],
+                was: was === undefined ? undefined : { name: was },
+              });
             setRenaming(false);
           }}
         />
@@ -285,7 +351,25 @@ function ProjectCard({
             </dd>
           </>
         )}
+        {state !== "deleting" && (
+          <>
+            <dt>{t("defaultModel")}</dt>
+            <dd className="pcard-model">
+              <DefaultModelSelect
+                aria-label={t("defaultModelLabel", { name: project.name })}
+                noneLabel={t("defaultModelNone")}
+                value={wantedModel ?? project.defaultModel}
+                onChange={chooseModel}
+              />
+            </dd>
+          </>
+        )}
       </dl>
+      {modelFailed && (
+        <p className="pcard-err" role="alert">
+          {t(modelFailed, { ns: "errors" })}
+        </p>
+      )}
       {sb.errorCode && state === "failed" && (
         <p className="pcard-err">{t(sb.errorCode, { ns: "errors" })}</p>
       )}
@@ -386,13 +470,14 @@ type RenameFailure = "invalidName" | "nameTaken" | { code: ErrorCode };
 
 // RenameForm asks for a project's new name: Enter or Save sends it, Escape or
 // Cancel leaves the name as it is. An unchanged name sends nothing. onDone
-// gets the renamed project, or nothing when the owner leaves.
+// gets the renamed project and the name it had when the rename was sent, or
+// nothing when the owner leaves.
 function RenameForm({
   project,
   onDone,
 }: {
   project: Project;
-  onDone: (p?: Project) => void;
+  onDone: (p?: Project, was?: string) => void;
 }) {
   const { t } = useTranslation("projects");
   const [name, setName] = useState(project.name);
@@ -411,14 +496,18 @@ function RenameForm({
     }
     setSending(true);
     setFailed(null);
-    updateProject(project.id, { name: next }).then(onDone, (err: unknown) => {
-      setSending(false);
-      if (err instanceof ApiError && err.field === "name") {
-        setFailed(err.code === "conflict" ? "nameTaken" : "invalidName");
-      } else {
-        setFailed({ code: errorCode(err) });
-      }
-    });
+    const was = project.name;
+    updateProject(project.id, { name: next }).then(
+      (p) => onDone(p, was),
+      (err: unknown) => {
+        setSending(false);
+        if (err instanceof ApiError && err.field === "name") {
+          setFailed(err.code === "conflict" ? "nameTaken" : "invalidName");
+        } else {
+          setFailed({ code: errorCode(err) });
+        }
+      },
+    );
   };
   return (
     <form

@@ -20,6 +20,17 @@ export type SessionPatch = Partial<
   Pick<SessionSummary, "title" | "model" | "effort" | "mode">
 >;
 
+// The fields of a project the owner's own request sets (updateProject).
+export type ProjectField = "name" | "defaultModel";
+
+// Answer is the answer to the owner's own request as an event. set names the
+// project fields that request set; an answer applies only those. was holds
+// the value each set field had in the list when the request was sent.
+export type Answer = AppEvent & {
+  set?: readonly ProjectField[];
+  was?: Partial<Pick<Project, ProjectField>>;
+};
+
 export interface Lists {
   sessions: SessionSummary[];
   projects: Project[];
@@ -72,24 +83,39 @@ export function applyAppEvent(lists: Lists, e: AppEvent): Lists {
 // An answer is no event: one that comes back after the stream has shown a
 // newer state must not set it back. So a project or session already known is
 // left as the stream keeps it (a creation's answer only adds it), and removals
-// are applied as they are (they cannot be stale). A known project takes the
-// answer's name alone: a rename's answer shows at once, its sandbox does not.
-export function applyAnswer(lists: Lists, e: AppEvent): Lists {
+// are applied as they are (they cannot be stale). A known project takes only
+// the fields the request set (e.set; none named: the name) from the answer:
+// what the owner set shows at once. The rest of the answer may be older than
+// the stream (another tab's change, the sandbox) and is left alone. A set
+// field whose value in the list is no longer the one it had when the request
+// was sent (e.was) has been changed by the stream meanwhile: the stream's
+// value stays.
+export function applyAnswer(lists: Lists, e: Answer): Lists {
   switch (e.kind) {
     case "project.updated": {
-      const name = e.project?.name;
+      const answer = e.project;
       if (!lists.projects.some((p) => p.id === e.projectId)) {
         return applyAppEvent(lists, e);
       }
-      return name === undefined ||
-        lists.projects.every((p) => p.id !== e.projectId || p.name === name)
-        ? lists
-        : {
-            ...lists,
-            projects: lists.projects.map((p) =>
-              p.id === e.projectId ? { ...p, name } : p,
-            ),
-          };
+      if (!answer) return lists;
+      const set = e.set ?? ["name"];
+      const was = e.was ?? {};
+      const taken = (p: Project) =>
+        set.filter(
+          (f) =>
+            p[f] !== answer[f] && (was[f] === undefined || p[f] === was[f]),
+        );
+      const known = lists.projects.find((p) => p.id === e.projectId);
+      if (!known || taken(known).length === 0) return lists;
+      return {
+        ...lists,
+        projects: lists.projects.map((p) => {
+          if (p.id !== e.projectId) return p;
+          const next = { ...p };
+          for (const f of taken(p)) next[f] = answer[f];
+          return next;
+        }),
+      };
     }
     case "session.updated":
       return !e.session || lists.sessions.some((s) => s.id === e.session?.id)
@@ -120,7 +146,7 @@ export interface SessionsState extends Lists {
   setStatus: (sessionId: string, status: SessionStatus) => void;
   // apply changes the lists by an answer of the owner's own request, without
   // waiting for the stream to echo it (applyAnswer).
-  apply: (e: AppEvent) => void;
+  apply: (e: Answer) => void;
   setSeen: (sessionId: string) => void;
   patch: (sessionId: string, fields: SessionPatch) => void;
   // reload asks for both lists again; it settles when they are applied.
@@ -131,7 +157,7 @@ const empty: Lists = { sessions: [], projects: [] };
 
 // A change made while a load is under way, applied again on top of its
 // answer: a stream event, or an answer of the owner's own request.
-type Change = { e: AppEvent; answer: boolean };
+type Change = { e: Answer; answer: boolean };
 
 const replayChange = (lists: Lists, c: Change) =>
   c.answer ? applyAnswer(lists, c.e) : applyAppEvent(lists, c.e);
@@ -216,7 +242,7 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
     [],
   );
 
-  const apply = useCallback((e: AppEvent) => {
+  const apply = useCallback((e: Answer) => {
     during.current?.push({ e, answer: true });
     setLists((prev) => applyAnswer(prev, e));
   }, []);
