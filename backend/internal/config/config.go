@@ -157,10 +157,10 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	checkAddrOffSandboxNetwork(r, cfg.Addr, cfg.SandboxNetwork)
 	// net.Listen would refuse it too, but only after the rest of startup ran.
-	host, _, err := net.SplitHostPort(cfg.Addr)
+	_, _, err := net.SplitHostPort(cfg.Addr)
 	if err != nil {
 		r.Fail("BACKEND_ADDR %q: want host:port, e.g. %s", cfg.Addr, DefaultAddr)
-	} else if cfg.AuthMode == AuthDev && !loopback(host) {
+	} else if cfg.AuthMode == AuthDev && !Loopback(cfg.Addr) {
 		r.Fail("BACKEND_AUTH_MODE=dev admits everyone: BACKEND_ADDR must be a loopback address, not %q", cfg.Addr)
 	}
 	if k := r.String("BACKEND_SEAL_KEY", ""); k != "" {
@@ -290,7 +290,14 @@ func hostNameRune(c rune) bool {
 	return c == '-' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-func loopback(host string) bool {
+// Loopback reports whether host (a bare host, host:port, or a bracketed IPv6 address with or without a port) names
+// this machine's loopback: "localhost" or a loopback IP. One rule for the dev mode's listen address and its Host
+// check (auth.Dev), so the two cannot drift apart; a rebound name is not loopback.
+func Loopback(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}

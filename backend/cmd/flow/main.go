@@ -318,21 +318,17 @@ func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, ru
 		Flowd: func(arch string) ([]byte, error) {
 			return os.ReadFile(filepath.Join(cfg.FlowdDir, fmt.Sprintf("flowd-linux-%s", arch)))
 		}}
-	m.Changed = sandboxChanged(m, hub)
+	m.Changed = serialChanges(m.Lookup, hub.Publish)
 	return m
 }
 
-// sandboxChanged publishes a sandbox's change. The event carries the state, so the UI shows a setup turning warm
-// without asking again; a row that cannot be read publishes nothing (a made-up none would show a warm sandbox as not
-// set up), the next change or a reload brings the truth.
 // changeLookupTimeout bounds the row read of one sandbox change.
 const changeLookupTimeout = 10 * time.Second
 
-func sandboxChanged(m *sandboxes.Manager, hub *sse.Hub[apitypes.AppEvent]) func(projectID string) {
-	return serialChanges(m.Lookup, hub.Publish)
-}
-
-// serialChanges reads and publishes as one step, one change of a project at a time: changes come from several
+// serialChanges publishes a sandbox's change. The event carries the state, so the UI shows a setup turning warm
+// without asking again; a row that cannot be read publishes nothing (a made-up none would show a warm sandbox as not
+// set up), the next change or a reload brings the truth.
+// It reads and publishes as one step, one change of a project at a time: changes come from several
 // goroutines (an operation's start in one, another's end in the next), and two that read in one order and published
 // in the other would leave the older state (busy or not) shown until the next change, maybe a whole bring-up later.
 // Projects do not wait for each other, and a read that hangs gives up after changeLookupTimeout. publish must not

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -92,8 +93,10 @@ type Service struct {
 	failing  bool
 	backoff  time.Time
 
-	flowMu sync.Mutex
-	flow   *deviceFlow
+	// flowMu guards flow; published is its copy for Connection (publishFlow).
+	flowMu    sync.Mutex
+	flow      *deviceFlow
+	published atomic.Pointer[deviceFlow]
 
 	// scanMu guards scan: the last full read a search made (repos with a query), reused for scanTTL by the token
 	// that made it, so the searches of one typing cost one read of the installations. Held while reading: a
@@ -130,6 +133,29 @@ type deviceFlow struct {
 	// tok: GitHub confirmed the code (at confirmed), the account is not read yet.
 	tok       *Token
 	confirmed time.Time
+}
+
+// waiting: the flow still counts as under way at now: its code is out, or GitHub confirmed it and the account read
+// is still within accountWait. A confirmed code outlives its expiry: the tokens it brought are good for hours.
+func (f *deviceFlow) waiting(now time.Time) bool {
+	return f.tok != nil && now.Before(f.confirmed.Add(accountWait)) || now.Before(f.expiresAt)
+}
+
+// setFlow replaces the flow and publishes it; callers hold flowMu.
+func (s *Service) setFlow(f *deviceFlow) {
+	s.flow = f
+	s.publishFlow()
+}
+
+// publishFlow publishes a copy of the flow for Connection, which so never waits for flowMu: a start or a poll
+// holds that across its calls to GitHub. Callers hold flowMu.
+func (s *Service) publishFlow() {
+	if s.flow == nil {
+		s.published.Store(nil)
+		return
+	}
+	f := *s.flow
+	s.published.Store(&f)
 }
 
 func (s *Service) now() time.Time {
@@ -348,7 +374,9 @@ func (s *Service) tokenOnce(ctx context.Context, run bool) (t credentials.GitHub
 			return t, true, true
 		}
 		s.failing, s.backoff = true, now.Add(cmp.Or(s.Tick, DefaultTick))
-		if !Transient(err) && errors.As(err, &oe) && oe.Code != "incorrect_client_credentials" {
+		if errors.As(err, &oe) && oe.Code != "incorrect_client_credentials" {
+			// GitHub answered with an OAuth error that Refused does not take. A failure without an OAuth error
+			// (network, GitHub's 5xx, rate limits) may pass by itself and is tried again at the next tick, below.
 			// A code Flow does not know is never taken as a refusal (that would drop a refresh token that may still
 			// be good): kept, and GitHub is asked again only after a pause. incorrect_client_credentials is Flow's
 			// configuration (a wrong BACKEND_GITHUB_CLIENT_ID), not the authorization: kept for when it is fixed.
@@ -426,12 +454,9 @@ func (s *Service) Run(ctx context.Context) {
 func (s *Service) Connection(ctx context.Context) apitypes.GitHubConnection {
 	c, has := s.connection(ctx)
 	if !has {
-		s.flowMu.Lock()
-		if f, now := s.flow, s.now(); s.Client != nil && f != nil &&
-			(f.tok != nil && now.Before(f.confirmed.Add(accountWait)) || now.Before(f.expiresAt)) {
+		if f := s.published.Load(); s.Client != nil && f != nil && f.waiting(s.now()) {
 			c.State = apitypes.GitHubStatePending
 		}
-		s.flowMu.Unlock()
 	}
 	return c
 }
@@ -487,7 +512,8 @@ func detail(err error) string {
 }
 
 // StartDeviceFlow implements credentials.GitHub: one flow at a time; a start while a code is out hands out the
-// same code, so the route cannot be used to make GitHub issue codes.
+// same code, so the route cannot be used to make GitHub issue codes. A code GitHub confirmed is kept while its
+// account read is still tried (accountWait), even past its expiry: a new code would drop the tokens it brought.
 func (s *Service) StartDeviceFlow(w http.ResponseWriter, r *http.Request) {
 	if s.Client == nil {
 		httpapi.NotImplemented{}.StartGitHubDeviceFlow(w, r)
@@ -496,7 +522,8 @@ func (s *Service) StartDeviceFlow(w http.ResponseWriter, r *http.Request) {
 	s.flowMu.Lock()
 	defer s.flowMu.Unlock()
 	now := s.now()
-	if f := s.flow; f == nil || !now.Before(f.expiresAt.Add(-reuseFlow)) {
+	if f := s.flow; f == nil || !now.Before(f.expiresAt.Add(-reuseFlow)) &&
+		(f.tok == nil || !now.Before(f.confirmed.Add(accountWait))) {
 		ctx, cancel := context.WithTimeout(r.Context(), callTimeout)
 		dc, err := s.Client.RequestDeviceCode(ctx)
 		cancel()
@@ -507,15 +534,21 @@ func (s *Service) StartDeviceFlow(w http.ResponseWriter, r *http.Request) {
 		}
 		interval := time.Duration(max(dc.Interval, 5)) * time.Second
 		expires := time.Duration(cmp.Or(dc.ExpiresIn, 900)) * time.Second
-		s.flow = &deviceFlow{deviceCode: dc.DeviceCode, userCode: dc.UserCode, uri: dc.VerificationURI,
-			expiresAt: now.Add(expires), next: now.Add(interval), interval: interval}
+		s.setFlow(&deviceFlow{deviceCode: dc.DeviceCode, userCode: dc.UserCode, uri: dc.VerificationURI,
+			expiresAt: now.Add(expires), next: now.Add(interval), interval: interval})
 		if s.Publish != nil {
 			s.Publish()
 		}
 	}
 	f := s.flow
+	// A confirmed flow lasts while its account read is still tried, past the code's expiry too: answering the code's
+	// end would show 0:00 and end it on the first poll that fails for a moment.
+	until := f.expiresAt
+	if wait := f.confirmed.Add(accountWait); f.tok != nil && wait.After(until) {
+		until = wait
+	}
 	httpapi.WriteJSON(w, http.StatusOK, apitypes.DeviceFlow{UserCode: f.userCode, VerificationURI: f.uri,
-		ExpiresAt: f.expiresAt.UTC(), ExpiresInSeconds: max(0, int(f.expiresAt.Sub(now)/time.Second)),
+		ExpiresAt: until.UTC(), ExpiresInSeconds: max(0, int(until.Sub(now)/time.Second)),
 		IntervalSeconds: int(f.interval / time.Second)})
 }
 
@@ -560,7 +593,7 @@ func (s *Service) poll(w http.ResponseWriter, r *http.Request) (connected bool) 
 		return false
 	case !now.Before(f.expiresAt) && f.tok == nil:
 		// A confirmed code outlives its expiry: the tokens it brought are good for hours.
-		s.flow = nil
+		s.setFlow(nil)
 		answer(apitypes.GitHubStateExpired)
 		return
 	case now.Before(f.next):
@@ -589,16 +622,16 @@ func (s *Service) poll(w http.ResponseWriter, r *http.Request) (connected bool) 
 		answer(apitypes.GitHubStatePending)
 		return
 	case errors.As(err, &oe) && (oe.Code == "expired_token" || oe.Code == "token_expired"):
-		s.flow = nil
+		s.setFlow(nil)
 		answer(apitypes.GitHubStateExpired)
 		return
 	case errors.As(err, &oe) && oe.Code == "access_denied":
-		s.flow = nil
+		s.setFlow(nil)
 		answer(apitypes.GitHubStateDisconnected)
 		return
 	case errors.As(err, &oe):
 		// incorrect_device_code, device_flow_disabled, incorrect_client_credentials, ...: this code is done.
-		s.flow = nil
+		s.setFlow(nil)
 		s.log().Warn("GitHub device flow failed", "err", err)
 		httpapi.WriteError(w, upstream(detail(err)))
 		return
@@ -612,6 +645,7 @@ func (s *Service) poll(w http.ResponseWriter, r *http.Request) (connected bool) 
 	if f.tok == nil {
 		// GitHub spent the device code: from here the tokens are what is kept, their lifetimes counted from now.
 		f.tok, f.confirmed = &tok, now
+		s.publishFlow()
 	}
 	u, err := s.Client.User(ctx, tok.AccessToken)
 	if err != nil {
@@ -619,7 +653,7 @@ func (s *Service) poll(w http.ResponseWriter, r *http.Request) (connected bool) 
 		refused := errors.As(err, &se) && se.Status >= 400 && se.Status < 500 && se.Status != http.StatusTooManyRequests
 		if refused || !now.Before(f.confirmed.Add(accountWait)) {
 			// GitHub refused the account read, or its API stayed away too long: this code is done.
-			s.flow = nil
+			s.setFlow(nil)
 			s.log().Warn("reading the connected GitHub account failed; giving up the code", "err", err)
 			httpapi.WriteError(w, upstream(detail(err)))
 			return
@@ -630,8 +664,10 @@ func (s *Service) poll(w http.ResponseWriter, r *http.Request) (connected bool) 
 		answer(apitypes.GitHubStatePending)
 		return
 	}
-	s.flow = nil
-	if err := s.connect(ctx, u, tok, f.confirmed); err != nil {
+	// Connected first, the flow dropped after: Connection never reads the gap between them as disconnected.
+	err = s.connect(ctx, u, tok, f.confirmed)
+	s.setFlow(nil)
+	if err != nil {
 		httpapi.WriteError(w, err)
 		return
 	}
@@ -674,12 +710,12 @@ func (s *Service) Disconnect(w http.ResponseWriter, r *http.Request) {
 		err = nil
 	}
 	if err == nil {
+		// The flow goes under mu too: Connection, reading the connection and then the flow without flowMu, never
+		// sees the connection gone with the flow still out.
 		s.cur, s.unsaved, s.loaded = nil, false, true
+		s.setFlow(nil)
 	}
 	s.mu.Unlock()
-	if err == nil {
-		s.flow = nil
-	}
 	s.flowMu.Unlock()
 	if err != nil {
 		httpapi.WriteError(w, err)

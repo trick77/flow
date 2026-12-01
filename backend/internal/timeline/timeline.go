@@ -82,7 +82,7 @@ func (a *API) StreamSessionEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	last, ok := position(r)
 	if !ok {
-		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "after"})
+		httpapi.WriteError(w, apitypes.Invalid("after"))
 		return
 	}
 	sw, err := ssewire.Open(w)
@@ -178,13 +178,13 @@ func (a *API) ReadSessionLog(w http.ResponseWriter, r *http.Request) {
 	limit, hasLimit, ok3 := param("limit")
 	switch {
 	case !ok1 || hasAfter && hasBefore:
-		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "after"})
+		httpapi.WriteError(w, apitypes.Invalid("after"))
 		return
 	case !ok2:
-		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "before"})
+		httpapi.WriteError(w, apitypes.Invalid("before"))
 		return
 	case !ok3 || hasLimit && (limit < 1 || limit > logMaxLimit):
-		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "limit"})
+		httpapi.WriteError(w, apitypes.Invalid("limit"))
 		return
 	}
 	if !hasLimit {
@@ -315,7 +315,7 @@ func (a *API) SendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if field, ok := sessions.ValidMessage(in.ClientID, in.Text); !ok {
-		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: field})
+		httpapi.WriteError(w, apitypes.Invalid(field))
 		return
 	}
 	whenBusy := event.WhenBusyQueue
@@ -363,7 +363,7 @@ func (a *API) ReplyPermission(w http.ResponseWriter, r *http.Request) {
 	switch in.Decision {
 	case apitypes.ReplyDecisionAllowOnce, apitypes.ReplyDecisionAllowAlways, apitypes.ReplyDecisionDeny:
 	default:
-		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "decision"})
+		httpapi.WriteError(w, apitypes.Invalid("decision"))
 		return
 	}
 	req := r.PathValue("requestId")
@@ -404,7 +404,7 @@ func (a *API) ReplyQuestion(w http.ResponseWriter, r *http.Request) {
 	answers := make([]event.Answer, 0, len(in.Answers))
 	for _, ans := range in.Answers {
 		if ans.QuestionID == "" {
-			httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "answers"})
+			httpapi.WriteError(w, apitypes.Invalid("answers"))
 			return
 		}
 		answered = answered || len(ans.OptionIds) > 0 || strings.TrimSpace(ans.Text) != ""
@@ -416,11 +416,11 @@ func (a *API) ReplyQuestion(w http.ResponseWriter, r *http.Request) {
 		answers = append(answers, event.Answer{QuestionID: ans.QuestionID, OptionIds: ids, Text: ans.Text})
 	}
 	if !answered {
-		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "answers"})
+		httpapi.WriteError(w, apitypes.Invalid("answers"))
 		return
 	}
 	if size > maxReplyText {
-		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "text"})
+		httpapi.WriteError(w, apitypes.Invalid("text"))
 		return
 	}
 	req := r.PathValue("requestId")
@@ -450,12 +450,12 @@ func (a *API) ReplyPlan(w http.ResponseWriter, r *http.Request) {
 	switch in.Decision {
 	case apitypes.PlanReplyDecisionApproved, apitypes.PlanReplyDecisionRejected:
 	default:
-		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "decision"})
+		httpapi.WriteError(w, apitypes.Invalid("decision"))
 		return
 	}
 	mode := event.PermissionMode(in.Mode)
 	if mode != "" && (sessions.ModeRank(mode) < 0 || in.Decision != apitypes.PlanReplyDecisionApproved) {
-		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "mode"})
+		httpapi.WriteError(w, apitypes.Invalid("mode"))
 		return
 	}
 	if mode != "" && se.ModeCap != "" && sessions.ModeRank(mode) > sessions.ModeRank(event.PermissionMode(se.ModeCap)) {
@@ -463,7 +463,7 @@ func (a *API) ReplyPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(in.Feedback) > maxReplyText {
-		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "feedback"})
+		httpapi.WriteError(w, apitypes.Invalid("feedback"))
 		return
 	}
 	req := r.PathValue("requestId")

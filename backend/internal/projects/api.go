@@ -186,11 +186,11 @@ func (a *API) CreateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	name, ok := validName(in.Name)
 	if !ok {
-		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "name"})
+		httpapi.WriteError(w, apitypes.Invalid("name"))
 		return
 	}
 	if len(in.Repos) == 0 {
-		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "repos"})
+		httpapi.WriteError(w, apitypes.Invalid("repos"))
 		return
 	}
 	p := Project{ID: store.NewID(), Name: name}
@@ -273,13 +273,13 @@ func (a *API) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		if in.Name != nil {
 			name, ok := validName(*in.Name)
 			if !ok {
-				httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "name"})
+				httpapi.WriteError(w, apitypes.Invalid("name"))
 				return
 			}
 			patch.Name = &name
 		}
 		if in.DefaultModel != nil && !apitypes.ValidDefaultModel(*in.DefaultModel) {
-			httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "defaultModel"})
+			httpapi.WriteError(w, apitypes.Invalid("defaultModel"))
 			return
 		}
 		if err = a.Store.Update(r.Context(), id, patch); err != nil && strings.Contains(err.Error(), "UNIQUE") {

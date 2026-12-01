@@ -1,11 +1,10 @@
 package auth
 
 import (
-	"net"
 	"net/http"
-	"strings"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/config"
 	"github.com/trick77/flow/internal/httpapi"
 )
 
@@ -18,25 +17,12 @@ type Dev struct{ httpapi.NotImplemented }
 // Require implements httpapi.Guard.
 func (Dev) Require(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !loopbackHost(r.Host) || !sameOrigin(r, hostOrigin(r.Host), true) {
+		if !config.Loopback(r.Host) || !sameOrigin(r, hostOrigin(r.Host), true) {
 			httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeForbidden, ""))
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// loopbackHost reports whether a Host header names this machine's loopback: a rebound name does not.
-func loopbackHost(host string) bool {
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	host = strings.Trim(host, "[]")
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
 
 // GetAuthSession implements httpapi.Auth.
