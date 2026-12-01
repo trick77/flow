@@ -124,27 +124,6 @@ func (r *Runtime) Create(_ context.Context, s sandbox.Spec) error {
 	return nil
 }
 
-// Clone implements sandbox.Runtime: the copy has the source's files and mounts, stopped, and no NIC.
-func (r *Runtime) Clone(_ context.Context, from, to string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	src, err := r.get(from)
-	if err != nil {
-		return err
-	}
-	if _, ok := r.instances[to]; ok {
-		return fmt.Errorf("%w: %s", sandbox.ErrExists, to)
-	}
-	cp := *src
-	cp.Spec.Name, cp.Status, cp.IPv4, cp.HostIface, cp.Attached, cp.Created = to, sandbox.StatusStopped, "", "", false, r.Now()
-	cp.NIC = sandbox.NIC{}
-	cp.Mounts = slices.Clone(src.Mounts)
-	cp.Files = maps.Clone(src.Files)
-	cp.Guest = slices.Clone(src.Guest) // the guest's file is copied with the rest; SetNIC rewrites it
-	r.instances[to] = &cp
-	return nil
-}
-
 // SetNIC implements sandbox.Runtime.
 func (r *Runtime) SetNIC(_ context.Context, name string, n sandbox.NIC) error {
 	r.mu.Lock()
@@ -325,8 +304,7 @@ func (r *Runtime) state(in *Instance) sandbox.State {
 	s := sandbox.State{Name: in.Spec.Name, Status: in.Status, Arch: r.Arch, IPv4: in.IPv4, CreatedAt: in.Created,
 		Address: in.NIC.Address.Addr()}
 	if in.Status == sandbox.StatusRunning {
-		s.MAC, s.HostIface = "00:16:3e:00:00:01", in.HostIface
-		s.MemoryBytes, s.Processes = 114<<20, 14
+		s.HostIface, s.MemoryBytes = in.HostIface, 114<<20
 	}
 	return s
 }

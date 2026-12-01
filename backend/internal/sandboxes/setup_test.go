@@ -274,3 +274,77 @@ type cutOff struct{ flowdproto.API }
 func (cutOff) StartJob(context.Context, flowdproto.JobSpec) (flowdproto.JobState, error) {
 	return flowdproto.JobState{ID: "setup-x", Unit: flowdproto.UnitMissing}, nil
 }
+
+// A sandbox recorded warm whose instance is gone (deleted outside Flow) is made anew by the next start, connection
+// cached or not, and that new instance runs the setup scripts: their results lived in the one that is gone.
+func TestSetup_runsOnARecreatedWarmInstance(t *testing.T) {
+	fastSetupPoll(t)
+	for _, forget := range []bool{false, true} {
+		r := newRig(t)
+		ctx := t.Context()
+		if _, err := r.m.Ensure(ctx, pid); err != nil {
+			t.Fatal(err)
+		}
+		r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
+		_ = r.rt.Stop(ctx, "flow-b679dbb3324e", time.Second)
+		_ = r.rt.Delete(ctx, "flow-b679dbb3324e")
+		if forget {
+			r.m.Forget(pid)
+		}
+		if _, err := r.m.Ensure(ctx, pid); err != nil {
+			t.Fatal(err)
+		}
+		if specs := r.d.fake.JobSpecs(); len(specs) != 1 || specs[0].ID != "setup-toolkit" {
+			t.Errorf("forget %v: jobs %+v", forget, specs)
+		}
+	}
+}
+
+// Recreating a warm sandbox's gone instance records setup before the new instance is greeted: a bring-up cut off
+// there (a Flow restart) is reconciled failed, and the next start runs the setup scripts again.
+func TestSetup_recreateRecordsSetupBeforeGreet(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx, pid); err != nil {
+		t.Fatal(err)
+	}
+	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
+	_ = r.rt.Stop(ctx, "flow-b679dbb3324e", time.Second)
+	_ = r.rt.Delete(ctx, "flow-b679dbb3324e")
+	// The row as a Flow restart would find it: the first one recorded in setup, before greet settles warm.
+	var cut *Sandbox
+	r.m.Changed = func(string) {
+		if cut != nil {
+			return
+		}
+		if sb, err := r.m.Store.ByProject(context.WithoutCancel(ctx), pid); err == nil && sb.State == StateSetup {
+			cut = &sb
+		}
+	}
+	if _, err := r.m.Ensure(ctx, pid); err != nil {
+		t.Fatal(err)
+	}
+	if cut == nil || cut.State != StateSetup {
+		t.Fatalf("row before greet: %+v", cut)
+	}
+	r.m.Changed = nil
+	if err := r.m.Store.SetState(ctx, cut.ID, cut.State, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d := r.m.Describe(ctx, pid); d.State != apitypes.SandboxStateFailed {
+		t.Fatalf("after reconcile: %s", d.State)
+	}
+	// Cut off before its setup ran: the new instance holds no job yet.
+	r.d.fake.ForgetJobs()
+	r.m.Forget(pid)
+	if _, err := r.m.Ensure(ctx, pid); err != nil {
+		t.Fatal(err)
+	}
+	if specs := r.d.fake.JobSpecs(); len(specs) != 2 {
+		t.Errorf("setup after a cut-off recreate: jobs %+v", specs)
+	}
+}

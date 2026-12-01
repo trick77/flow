@@ -273,7 +273,7 @@ func TestWarm_notWarmButRunningIsNotStopped(t *testing.T) {
 		t.Fatal(err)
 	}
 	sb, _ := r.m.Store.ByProject(ctx, pid)
-	if err := r.m.Store.SetState(ctx, sb.ID, StateFailed, "", "sandbox_unavailable"); err != nil {
+	if err := r.m.Store.SetState(ctx, sb.ID, StateFailed, "sandbox_unavailable"); err != nil {
 		t.Fatal(err)
 	}
 	r.m.Forget(pid)

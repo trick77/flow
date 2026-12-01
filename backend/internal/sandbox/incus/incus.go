@@ -299,34 +299,6 @@ func limits(config map[string]string, l sandbox.Limits) {
 	if l.MemoryBytes > 0 {
 		config["limits.memory"] = strconv.FormatInt(l.MemoryBytes, 10)
 	}
-	if l.Processes > 0 {
-		config["limits.processes"] = strconv.Itoa(l.Processes)
-	}
-}
-
-// Clone implements sandbox.Runtime: the copy loses the source's eth0, so it has no network until SetNIC. Keeping
-// the device without its address is not possible: Incus refuses IPv4 filtering on an unmanaged parent without a
-// manually specified ipv4.address (measured), and a NIC without filtering could spoof.
-func (c *Client) Clone(ctx context.Context, from, to string) error {
-	if err := c.sync(ctx, http.MethodPost, "/1.0/instances", map[string]any{"name": to,
-		"source": map[string]string{"type": "copy", "source": from}}); err != nil {
-		return err
-	}
-	r, err := c.do(ctx, http.MethodGet, inst(to), nil, nil, nil)
-	if err != nil {
-		return err
-	}
-	var in instance
-	if err := json.Unmarshal(r.Metadata, &in); err != nil {
-		return err
-	}
-	if _, ok := in.Devices["eth0"]; !ok {
-		return nil
-	}
-	delete(in.Devices, "eth0")
-	// PUT, not PATCH: PATCH keeps every device it is not given.
-	return c.sync(ctx, http.MethodPut, inst(to), map[string]any{"architecture": in.Architecture, "config": in.Config,
-		"devices": in.Devices, "profiles": in.Profiles, "ephemeral": in.Ephemeral, "description": in.Description})
 }
 
 func (c *Client) state(ctx context.Context, name, action string, timeout time.Duration, force bool) error {
@@ -346,17 +318,28 @@ func (c *Client) Start(ctx context.Context, name string) error {
 	return err
 }
 
-// Stop implements sandbox.Runtime: a clean shutdown within timeout, then a forced one.
+// Stop implements sandbox.Runtime: a clean shutdown within timeout, then a forced one. An instance that finished
+// stopping meanwhile (between the look and the request, or as the clean stop timed out) is stopped, not an error.
 func (c *Client) Stop(ctx context.Context, name string, timeout time.Duration) error {
 	if st, err := c.State(ctx, name); err != nil {
 		return err
 	} else if st.Status == sandbox.StatusStopped {
 		return nil
 	}
-	if err := c.state(ctx, name, "stop", timeout, false); err == nil {
+	stopped := func(err error) bool {
+		if !errors.Is(err, sandbox.ErrState) {
+			return false
+		}
+		st, serr := c.State(ctx, name)
+		return serr == nil && st.Status == sandbox.StatusStopped
+	}
+	if err := c.state(ctx, name, "stop", timeout, false); err == nil || stopped(err) {
 		return nil
 	}
-	return c.state(ctx, name, "stop", timeout, true)
+	if err := c.state(ctx, name, "stop", timeout, true); err != nil && !stopped(err) {
+		return err
+	}
+	return nil
 }
 
 // Delete implements sandbox.Runtime.
@@ -381,11 +364,8 @@ func (c *Client) EnsureVolume(ctx context.Context, v sandbox.Volume) error {
 	if !errors.Is(err, sandbox.ErrNotFound) {
 		return err
 	}
-	config := map[string]string{}
-	if v.Shifted {
-		config["security.shifted"] = "true"
-	}
-	err = c.sync(ctx, http.MethodPost, vols, map[string]any{"name": v.Name, "type": "custom", "config": config})
+	err = c.sync(ctx, http.MethodPost, vols, map[string]any{"name": v.Name, "type": "custom",
+		"config": map[string]string{}})
 	if errors.Is(err, sandbox.ErrExists) {
 		return nil
 	}
@@ -398,26 +378,16 @@ type instance struct {
 	Architecture string                       `json:"architecture"`
 	CreatedAt    time.Time                    `json:"created_at"`
 	LastUsedAt   time.Time                    `json:"last_used_at"`
-	Config       map[string]string            `json:"config"`
 	Devices      map[string]map[string]string `json:"devices"`
-	Profiles     []string                     `json:"profiles"`
-	Ephemeral    bool                         `json:"ephemeral"`
-	Description  string                       `json:"description"`
 	State        *instanceState               `json:"state"`
 }
 
 type instanceState struct {
 	Status string `json:"status"`
 	Memory struct {
-		Usage     int64 `json:"usage"`
-		UsagePeak int64 `json:"usage_peak"`
-	} `json:"memory"`
-	CPU struct {
 		Usage int64 `json:"usage"`
-	} `json:"cpu"`
-	Disk    map[string]struct{ Usage int64 } `json:"disk"`
+	} `json:"memory"`
 	Network map[string]struct {
-		Hwaddr    string `json:"hwaddr"`
 		HostName  string `json:"host_name"`
 		Addresses []struct {
 			Family  string `json:"family"`
@@ -425,7 +395,6 @@ type instanceState struct {
 			Scope   string `json:"scope"`
 		} `json:"addresses"`
 	} `json:"network"`
-	Processes int `json:"processes"`
 }
 
 // Attach implements sandbox.Runtime; the device is named after the volume.
@@ -501,15 +470,8 @@ func (c *Client) Exec(ctx context.Context, name string, cmd sandbox.Command) (sa
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
-	env := cmd.Env
-	if env == nil {
-		env = map[string]string{}
-	}
-	body := map[string]any{"command": cmd.Args, "environment": env, "record-output": true,
-		"wait-for-websocket": false, "interactive": false, "user": cmd.UID, "group": cmd.UID}
-	if cmd.Dir != "" {
-		body["cwd"] = cmd.Dir
-	}
+	body := map[string]any{"command": cmd.Args, "environment": map[string]string{}, "record-output": true,
+		"wait-for-websocket": false, "interactive": false, "user": 0, "group": 0}
 	r, err := c.do(ctx, http.MethodPost, inst(name)+"/exec", nil, body, nil)
 	if err != nil {
 		return sandbox.Result{}, err
@@ -597,12 +559,9 @@ func toState(in instance) sandbox.State {
 		s.Address = a
 	}
 	if st := in.State; st != nil {
-		s.MemoryBytes, s.MemoryPeakBytes, s.CPUNanos, s.Processes = st.Memory.Usage, st.Memory.UsagePeak, st.CPU.Usage, st.Processes
-		if d, ok := st.Disk["root"]; ok {
-			s.DiskBytes = d.Usage
-		}
+		s.MemoryBytes = st.Memory.Usage
 		if n, ok := st.Network["eth0"]; ok {
-			s.MAC, s.HostIface = n.Hwaddr, n.HostName
+			s.HostIface = n.HostName
 			for _, a := range n.Addresses {
 				if a.Family == "inet" && a.Scope == "global" {
 					s.IPv4 = a.Address

@@ -35,7 +35,7 @@ func TestLifecycle(t *testing.T) {
 	if err := r.EnsureVolume(ctx, sandbox.Volume{Name: "home"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.EnsureVolume(ctx, sandbox.Volume{Name: "home", Shifted: true}); err != nil {
+	if err := r.EnsureVolume(ctx, sandbox.Volume{Name: "home"}); err != nil {
 		t.Fatal(err)
 	}
 	m := sandbox.Mount{Volume: "home", Path: "/srv/flow-home"}
@@ -47,17 +47,11 @@ func TestLifecycle(t *testing.T) {
 	if err := r.Attach(ctx, "base", sandbox.Mount{Volume: "nope"}); !errors.Is(err, sandbox.ErrNotFound) {
 		t.Errorf("attach a missing volume: %v", err)
 	}
-	if err := r.Clone(ctx, "base", "p1"); err != nil {
+	if err := r.Create(ctx, sandbox.Spec{Name: "p1", Image: "flow-base"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Clone(ctx, "base", "p1"); !errors.Is(err, sandbox.ErrExists) {
-		t.Errorf("clone onto an existing name: %v", err)
-	}
-	if err := r.Clone(ctx, "nope", "p2"); !errors.Is(err, sandbox.ErrNotFound) {
-		t.Errorf("clone of a missing instance: %v", err)
-	}
-	if in, _ := r.Instance("p1"); in.NIC.Bridge != "" || in.NIC.Address.IsValid() {
-		t.Errorf("clone NIC %+v: want none", in.NIC)
+	if err := r.Attach(ctx, "p1", m); err != nil {
+		t.Fatal(err)
 	}
 	_ = r.Create(ctx, sandbox.Spec{Name: "unaddressed", NIC: sandbox.NIC{Bridge: "flowbr0"}})
 	if err := r.Start(ctx, "unaddressed"); err == nil {

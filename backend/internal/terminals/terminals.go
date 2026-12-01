@@ -184,7 +184,6 @@ func (a *API) CreateTerminal(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: field})
 		return
 	}
-	restarted := false
 	for attempt := 0; ; attempt++ {
 		api, err := a.Sandboxes.Ensure(ctx, in.ProjectID)
 		if err != nil {
@@ -194,16 +193,6 @@ func (a *API) CreateTerminal(w http.ResponseWriter, r *http.Request) {
 		st, err := api.EnsureTerminal(ctx, spec)
 		if errors.Is(err, flowdproto.ErrUnavailable) && attempt == 0 {
 			a.Sandboxes.Forget(in.ProjectID) // a sandbox that stopped or restarted behind Flow's back
-			continue
-		}
-		if err == nil && st.Exited && !restarted {
-			// The old shell ended but its unit is still winding down (a flowd that reports it as it is): close it and
-			// start the new one, rather than answer "created" for the ended terminal.
-			restarted = true
-			if err := api.CloseTerminal(ctx, spec.ID); err != nil {
-				httpapi.WriteError(w, unavailable(err))
-				return
-			}
 			continue
 		}
 		if errors.Is(err, flowdproto.ErrNotFound) {

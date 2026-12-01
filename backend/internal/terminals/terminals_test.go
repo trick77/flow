@@ -559,49 +559,6 @@ func TestWarmFailuresAreNotStopped(t *testing.T) {
 	}
 }
 
-// exitedOnce reports the terminal's shell as exited with its unit still up, once, as an older flowd does while the
-// unit winds down.
-type exitedOnce struct {
-	*flowdfake.Fake
-	mu      sync.Mutex
-	ensures int
-	closes  int
-}
-
-func (e *exitedOnce) EnsureTerminal(ctx context.Context, t flowdproto.TerminalSpec) (flowdproto.TerminalState, error) {
-	e.mu.Lock()
-	e.ensures++
-	n := e.ensures
-	e.mu.Unlock()
-	if n == 1 {
-		return flowdproto.TerminalState{ID: t.ID, Unit: flowdproto.UnitActive, Exited: true, ExitCode: 3}, nil
-	}
-	return e.Fake.EnsureTerminal(ctx, t)
-}
-
-func (e *exitedOnce) CloseTerminal(ctx context.Context, id string) error {
-	e.mu.Lock()
-	e.closes++
-	e.mu.Unlock()
-	return e.Fake.CloseTerminal(ctx, id)
-}
-
-// A restart that finds the old shell exited but its unit not yet gone closes it and starts a new one, instead of
-// answering "created" for a terminal that is still the ended one.
-func TestRestartOfAnEndingTerminal(t *testing.T) {
-	r := newRig(t)
-	e := &exitedOnce{Fake: r.fake}
-	r.sb.api = e
-	resp, out := r.post(`{"projectId":"` + pid + `","sessionId":"` + sid + `","cols":80,"rows":24}`)
-	if resp.StatusCode != http.StatusCreated || e.closes != 1 || e.ensures != 2 {
-		t.Fatalf("restart = %d %v, closes %d, ensures %d", resp.StatusCode, out, e.closes, e.ensures)
-	}
-	h, _ := r.fake.Hello(context.Background())
-	if len(h.Terminals) != 1 || h.Terminals[0].Exited {
-		t.Fatalf("terminals after restart: %+v", h.Terminals)
-	}
-}
-
 // Refusals name the field at fault.
 func TestFieldNames(t *testing.T) {
 	r := newRig(t)

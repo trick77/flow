@@ -128,7 +128,7 @@ func TestReconcile(t *testing.T) {
 	}
 	sb, _ := r.m.Store.ByProject(ctx, pid)
 	for _, state := range []string{StateSetup, StateStopping, StateDeleting, StateWarm, StateStopped} {
-		if err := r.m.Store.SetState(ctx, sb.ID, state, "", ""); err != nil {
+		if err := r.m.Store.SetState(ctx, sb.ID, state, ""); err != nil {
 			t.Fatal(err)
 		}
 		if err := r.m.Reconcile(ctx); err != nil {
@@ -142,7 +142,7 @@ func TestReconcile(t *testing.T) {
 			t.Errorf("%s: %s, want %s", state, d.State, want)
 		}
 	}
-	_ = r.m.Store.SetState(ctx, sb.ID, StateSetup, "", "")
+	_ = r.m.Store.SetState(ctx, sb.ID, StateSetup, "")
 	if err := r.m.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}

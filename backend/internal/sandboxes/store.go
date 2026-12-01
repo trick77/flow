@@ -27,6 +27,6 @@ type Store interface {
 	ByProject(ctx context.Context, projectID string) (Sandbox, error)
 	List(ctx context.Context) ([]Sandbox, error)
 	Put(ctx context.Context, s Sandbox) error
-	SetState(ctx context.Context, id, state, progressCode, errorCode string) error
-	Touch(ctx context.Context, id string) error
+	// SetState sets the state and error code and clears the progress code.
+	SetState(ctx context.Context, id, state, errorCode string) error
 }

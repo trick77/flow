@@ -41,7 +41,6 @@ const (
 type Limits struct {
 	CPUs        int
 	MemoryBytes int64
-	Processes   int
 }
 
 // Spec describes an instance to create from the base image.
@@ -60,8 +59,6 @@ type Spec struct {
 // Volume is a custom storage volume, such as the one home volume.
 type Volume struct {
 	Name string
-	// Shifted maps uids through an idmapped mount (security.shifted), for instances with isolated idmaps.
-	Shifted bool
 }
 
 // Mount attaches a volume to an instance at Path.
@@ -83,9 +80,6 @@ type File struct {
 // running when the call returns.
 type Command struct {
 	Args    []string
-	Env     map[string]string
-	Dir     string
-	UID     int
 	Timeout time.Duration
 }
 
@@ -104,28 +98,20 @@ type State struct {
 	Arch string
 	// IPv4 is the address the guest reports on eth0, empty until its network is up.
 	IPv4 string
-	MAC  string
 	// Address is the static address configured on the NIC (invalid when it has none); HostIface is the NIC's host
 	// side while running, a port of the bridge unless the bridge was deleted and made again under it.
 	Address   netip.Addr
 	HostIface string
-	// Usage, present while running.
-	MemoryBytes     int64
-	MemoryPeakBytes int64
-	CPUNanos        int64
-	DiskBytes       int64
-	Processes       int
-	CreatedAt       time.Time
-	LastUsedAt      time.Time
+	// MemoryBytes is the cgroup's memory usage, present while running.
+	MemoryBytes int64
+	CreatedAt   time.Time
+	LastUsedAt  time.Time
 }
 
 // Runtime is everything Flow does with Incus.
 type Runtime interface {
 	// Create makes a stopped instance from the base image, its NIC and guest network configured.
 	Create(ctx context.Context, s Spec) error
-	// Clone makes a copy-on-write copy of a stopped or running instance under a new name. The copy has no NIC, so
-	// it can never come up on the source's address: SetNIC gives it its own.
-	Clone(ctx context.Context, from, to string) error
 	// SetNIC replaces a stopped instance's NIC and rewrites its guest network configuration (NIC.GuestFiles)
 	// through the file API: no exec, nothing running inside. Setting the same NIC again changes nothing.
 	SetNIC(ctx context.Context, name string, n NIC) error

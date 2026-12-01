@@ -130,23 +130,9 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, 409, "Instance \""+name+"\" already exists")
 			return
 		}
-		src := body["source"].(map[string]any)
 		in := &fakeInst{status: "Stopped", config: map[string]string{}, devices: map[string]map[string]string{},
 			files: map[string]string{}, dirs: map[string]bool{"/": true, "/etc": true, "/opt": true,
 				"/etc/systemd/network": true}}
-		if src["type"] == "copy" {
-			orig, ok := f.instances[src["source"].(string)]
-			if !ok {
-				f.async(w, "Instance not found", nil)
-				return
-			}
-			*in = *orig
-			in.status = "Stopped"
-			in.devices = map[string]map[string]string{}
-			for k, d := range orig.devices {
-				in.devices[k] = maps.Clone(d)
-			}
-		}
 		if c, ok := body["config"].(map[string]any); ok {
 			for k, v := range c {
 				in.config[k] = v.(string)
@@ -275,6 +261,15 @@ func (f *fake) instance(w http.ResponseWriter, r *http.Request, parts []string, 
 			}
 			in.status = "Running"
 		case "stop":
+			if in.status == "Stopped" {
+				f.async(w, "The instance is already stopped", nil)
+				return
+			}
+			if body["force"] != true && in.config["late"] == "true" { // the shutdown ends just past the timeout
+				in.status = "Stopped"
+				f.async(w, "shutdown timed out", nil)
+				return
+			}
 			if body["force"] != true && in.config["stuck"] == "true" {
 				f.async(w, "shutdown timed out", nil)
 				return
@@ -350,7 +345,7 @@ func TestLifecycle(t *testing.T) {
 	_, c := serve(t, f)
 	ctx := context.Background()
 	spec := sandbox.Spec{Name: "sb1", Image: "flow-base", NIC: testNIC("172.30.128.1"), Nesting: true,
-		Limits: sandbox.Limits{CPUs: 2, MemoryBytes: 1 << 30, Processes: 500}}
+		Limits: sandbox.Limits{CPUs: 2, MemoryBytes: 1 << 30}}
 	if err := c.Create(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +373,7 @@ func TestLifecycle(t *testing.T) {
 	}
 	st, err := c.State(ctx, "sb1")
 	if err != nil || st.Status != sandbox.StatusRunning || st.IPv4 != "172.30.128.1" || st.Arch != "arm64" ||
-		st.DiskBytes != 5 || st.Address.String() != "172.30.128.1" || st.HostIface != "veth0" {
+		st.MemoryBytes != 1000 || st.Address.String() != "172.30.128.1" || st.HostIface != "veth0" {
 		t.Fatalf("State = %+v, %v", st, err)
 	}
 	if err := c.SetNIC(ctx, "sb1", testNIC("172.30.128.2")); !errors.Is(err, sandbox.ErrState) {
@@ -396,7 +391,7 @@ func TestLifecycle(t *testing.T) {
 	if err := c.Push(ctx, "sb1", sandbox.File{Path: "relative"}); err == nil {
 		t.Error("relative path pushed")
 	}
-	res, err := c.Exec(ctx, "sb1", sandbox.Command{Args: []string{"sh", "-c", "true"}, Dir: "/", Timeout: time.Second})
+	res, err := c.Exec(ctx, "sb1", sandbox.Command{Args: []string{"sh", "-c", "true"}, Timeout: time.Second})
 	if err != nil || res.ExitCode != 3 || string(res.Stdout) != "out:true" || string(res.Stderr) != "err" {
 		t.Fatalf("Exec = %+v, %v", res, err)
 	}
@@ -406,7 +401,7 @@ func TestLifecycle(t *testing.T) {
 	if _, err := c.Exec(ctx, "sb1", sandbox.Command{Args: []string{"hang"}, Timeout: time.Millisecond}); err == nil {
 		t.Error("a hanging exec returned no error")
 	}
-	if err := c.EnsureVolume(ctx, sandbox.Volume{Name: "home", Shifted: true}); err != nil {
+	if err := c.EnsureVolume(ctx, sandbox.Volume{Name: "home"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.EnsureVolume(ctx, sandbox.Volume{Name: "home"}); err != nil {
@@ -450,17 +445,11 @@ func TestLifecycle(t *testing.T) {
 		!strings.Contains(g, "Address=172.30.128.9/16\n") {
 		t.Errorf("SetNIC: device %v, guest %q", d, g)
 	}
-	if err := c.Clone(ctx, "sb1", "sb2"); err != nil {
-		t.Fatal(err)
-	}
-	if d, ok := f.instances["sb2"].devices["eth0"]; ok || f.instances["sb1"].devices["eth0"]["ipv4.address"] != "172.30.128.9" {
-		t.Errorf("clone kept the NIC: %v", d)
-	}
-	if err := c.SetNIC(ctx, "sb2", sandbox.NIC{Bridge: "flowbr0"}); err == nil {
+	if err := c.SetNIC(ctx, "sb1", sandbox.NIC{Bridge: "flowbr0"}); err == nil {
 		t.Error("a filtered NIC without address was accepted")
 	}
-	if err := c.Clone(ctx, "nope", "sb3"); err == nil {
-		t.Error("clone of a missing instance")
+	if err := c.Create(ctx, sandbox.Spec{Name: "sb2", Image: "flow-base", NIC: testNIC("172.30.128.10")}); err != nil {
+		t.Fatal(err)
 	}
 	list, err := c.List(ctx)
 	if err != nil || len(list) != 2 {
@@ -476,6 +465,27 @@ func TestLifecycle(t *testing.T) {
 		if p != "flow" {
 			t.Fatalf("a request outside the project: %q", p)
 		}
+	}
+}
+
+// A guest that finishes its shutdown just past the clean stop's timeout is stopped: the forced stop's "already
+// stopped" is no failure.
+func TestStop_finishedMeanwhile(t *testing.T) {
+	f := newFake()
+	_, c := serve(t, f)
+	ctx := context.Background()
+	if err := c.Create(ctx, sandbox.Spec{Name: "sb1", Image: "flow-base", NIC: testNIC("172.30.128.1")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Start(ctx, "sb1"); err != nil {
+		t.Fatal(err)
+	}
+	f.instances["sb1"].config["late"] = "true"
+	if err := c.Stop(ctx, "sb1", time.Second); err != nil {
+		t.Errorf("Stop: %v", err)
+	}
+	if st, err := c.State(ctx, "sb1"); err != nil || st.Status != sandbox.StatusStopped {
+		t.Errorf("State = %+v, %v", st, err)
 	}
 }
 
@@ -540,15 +550,6 @@ func TestBridge(t *testing.T) {
 	}
 	if err := c.SetNIC(ctx, "missing", testNIC("172.30.128.1")); !errors.Is(err, sandbox.ErrNotFound) {
 		t.Errorf("SetNIC of a missing instance: %v", err)
-	}
-	if err := c.Clone(ctx, "sb", "sb-copy"); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Create(ctx, sandbox.Spec{Name: "plain", Image: "flow-base"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Clone(ctx, "plain", "plain-copy"); err != nil {
-		t.Errorf("clone without address: %v", err)
 	}
 }
 
