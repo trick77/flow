@@ -4,6 +4,7 @@ import { errorCode, listAgents } from "../api";
 import type {
   AgentCatalog,
   ClaudeAuth,
+  Composition,
   Effort,
   ErrorCode,
   ModelInfo,
@@ -111,9 +112,41 @@ export function modelLabel(
   return p?.models.find((m) => m.id === model)?.label ?? model;
 }
 
+// anyModelLabel names a bare model id (no provider): the label of the first
+// provider that lists it, available or not, else the id.
+export function anyModelLabel(
+  catalog: AgentCatalog | undefined,
+  model: string,
+): string {
+  for (const p of catalog?.providers ?? []) {
+    const m = p.models.find((x) => x.id === model);
+    if (m) return m.label;
+  }
+  return model;
+}
+
+// compositionOf is the composition with that id, available or not.
+export function compositionOf(
+  catalog: AgentCatalog | undefined,
+  id: string,
+): Composition | undefined {
+  for (const p of catalog?.providers ?? []) {
+    const c = p.compositions?.find((x) => x.id === id);
+    if (c) return c;
+  }
+  return undefined;
+}
+
 export interface Choice {
   provider: ProviderInfo;
   model: ModelInfo;
+}
+
+// StoredDefaults are the default models kept on the server: a bare model
+// id (no provider), a composition's id, or empty for none.
+export interface StoredDefaults {
+  project?: string;
+  owner?: string;
 }
 
 // choiceKey identifies a model across providers: two agents may offer the
@@ -146,13 +179,27 @@ export function findModel(
   return undefined;
 }
 
-// defaultChoice is the model a start begins with: the remembered one while an
-// available provider still offers it, else the first available provider's
-// default (or its first model). Undefined when no provider is available.
+// defaultChoice is the model a start begins with, the first an available
+// provider offers of: the project's stored default, the owner's, the
+// remembered one, else the first available provider's default (or its first
+// model). A stored id two agents offer goes to the remembered agent first. A
+// stored composition id matches no model and is skipped: a start cannot pick
+// one yet. Undefined when no provider is available.
 export function defaultChoice(
   catalog: AgentCatalog,
   prefs: StartPrefs,
+  stored: StoredDefaults = {},
 ): Choice | undefined {
+  const storedChoice = (id: string | undefined) => {
+    if (!id) return undefined;
+    return (
+      (prefs.provider !== undefined
+        ? findModel(catalog, id, prefs.provider)
+        : undefined) ?? findModel(catalog, id)
+    );
+  };
+  const fromStore = storedChoice(stored.project) ?? storedChoice(stored.owner);
+  if (fromStore) return fromStore;
   const remembered = findModel(catalog, prefs.model, prefs.provider);
   if (remembered) return remembered;
   const provider = catalog.providers.find(
