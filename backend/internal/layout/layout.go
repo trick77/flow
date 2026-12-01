@@ -194,7 +194,17 @@ const (
 )
 
 // HostUnit is a session host's unit.
-func HostUnit(sessionID string) string { return "flow-session-" + sessionID + ".service" }
+func HostUnit(sessionID string) string { return hostUnitPrefix + sessionID + ".service" }
+
+// HostUnits is the unit pattern that lists every HostUnit.
+const HostUnits = hostUnitPrefix + "*"
+
+// HostUnitSession is the session id of a HostUnit name.
+func HostUnitSession(unit string) string {
+	return strings.TrimSuffix(strings.TrimPrefix(unit, hostUnitPrefix), ".service")
+}
+
+const hostUnitPrefix = "flow-session-"
 
 // JobUnit is a job's unit (setup script, config sync).
 func JobUnit(id string) string { return "flow-job-" + id + ".service" }

@@ -3,10 +3,7 @@ package supervisor
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/trick77/flow/internal/event"
@@ -27,13 +24,13 @@ func checkProvider(sp flowdproto.SessionSpec) error {
 	return invalid("provider %q", sp.Provider)
 }
 
-// writeSessionEnv writes the host unit's EnvironmentFile (layout.SessionEnvFile, tmpfs, root 0600 in a root 0700
-// directory) and returns its
-// path: the one Claude credential of the session's mode (never another: Claude Code prefers an API key over a token
-// over a stored login, so a second one would switch who pays), the sandbox's OpenCode password for an OpenCode
-// session, the git identity, and a fresh MCP token. Written on
-// every host start, so a replaced credential reaches the session then. Never in spec.json, which is on disk.
-func (s *Supervisor) writeSessionEnv(sp flowdproto.SessionSpec) (string, error) {
+// writeSessionEnv writes a unit's EnvironmentFile at rel, a layout path in layout.SessionEnvDir (tmpfs, root 0600
+// in a root 0700 directory; layout.SessionEnvFile for a session or terminal, layout.JobEnvFile for a job) and
+// returns its path: the one Claude credential of the session's mode (never another: Claude Code prefers an API key
+// over a token over a stored login, so a second one would switch who pays), the sandbox's OpenCode password for an
+// OpenCode session, the git identity, and a fresh MCP token. Written on every host start, so a replaced credential
+// reaches the session then. Never in spec.json, which is on disk.
+func (s *Supervisor) writeSessionEnv(rel string, sp flowdproto.SessionSpec) (string, error) {
 	s.mu.Lock()
 	e := s.envSet
 	s.mu.Unlock()
@@ -72,25 +69,12 @@ func (s *Supervisor) writeSessionEnv(sp flowdproto.SessionSpec) (string, error) 
 	for _, v := range vars {
 		b.WriteString(v[0] + "=" + envQuote(v[1]) + "\n")
 	}
-	path := s.p(layout.SessionEnvFile(sp.ID))
-	dir := filepath.Dir(path)
 	// /run/flow, if this makes it, stays traversable for the agent user's sockets below it (as mkdirAgent).
-	if err := os.MkdirAll(filepath.Dir(dir), 0o711); err != nil { //nolint:gosec // traverse only
+	if _, err := s.rootDir(layout.SessionEnvDir, 0o700); err != nil {
 		return "", err
 	}
-	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return "", err
-	}
-	tmp := path + ".tmp"
-	// The path is layout's, from a session id EnsureSession checked with layout.ValidName.
-	if err := os.WriteFile(tmp, []byte(b.String()), 0o600); err != nil { //nolint:gosec // see above
-		return "", err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return "", err
-	}
-	return path, nil
+	path := s.p(rel)
+	return path, writeRootFile(path, b.String(), 0o600)
 }
 
 // envQuote is a value for a systemd EnvironmentFile: double quotes, inside which systemd unescapes \" \\ \` \$, and

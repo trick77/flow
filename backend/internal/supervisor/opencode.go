@@ -517,12 +517,11 @@ func (s *Supervisor) openCodeProps() []string {
 // owed restart and stop for ocHold by planting a link there. A host that does not answer and is no longer running
 // says nothing about the others: they are asked too.
 func (s *Supervisor) openCodeBusy(ctx context.Context) bool {
-	units, err := s.o.Units.List(ctx, "flow-session-*")
+	ids, err := s.sessionIDs(ctx)
 	if err != nil {
 		return true
 	}
-	for _, u := range units {
-		id := strings.TrimSuffix(strings.TrimPrefix(u, "flow-session-"), ".service")
+	for _, id := range ids {
 		sp, err := s.readSpec(id)
 		if errors.Is(err, flowdproto.ErrNotFound) || errors.Is(err, errBadSpec) {
 			continue

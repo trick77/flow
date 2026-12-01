@@ -385,10 +385,6 @@ func TestSessionLifecycle(t *testing.T) {
 	if err != nil || st2.Status != event.SessionStatusDone || st2.LastSeq != all[len(all)-1].Seq {
 		t.Errorf("Session = %+v, %v", st2, err)
 	}
-	if _, err := r.api.AddWorktree(ctx, "s1", flowdproto.WorktreeSpec{Repo: "trick77/ship", Branch: "flow/demo",
-		BaseRef: "origin/master"}); err != nil {
-		t.Errorf("AddWorktree of an existing worktree: %v", err)
-	}
 	if err := r.api.StopSession(ctx, "s1", false); err != nil {
 		t.Fatal(err)
 	}
@@ -443,10 +439,6 @@ func TestRefusals(t *testing.T) {
 		"bad session": func() error { _, err := r.api.EnsureSession(ctx, flowdproto.SessionSpec{ID: "A/B"}); return err }(),
 		"unknown":     func() error { _, err := r.api.Session(ctx, "nope"); return err }(),
 		"stop":        r.api.StopSession(ctx, "nope", false),
-		"worktree": func() error {
-			_, err := r.api.AddWorktree(ctx, "nope", flowdproto.WorktreeSpec{})
-			return err
-		}(),
 		"missing repo": func() error {
 			_, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: "trick77/missing"})
 			return err
@@ -584,7 +576,7 @@ func TestSpec_plantedLinkAndTamperedFields(t *testing.T) {
 	if got, err := s.readSpec("s1"); err != nil || got.Cwd != withCwd.Cwd {
 		t.Errorf("spec with a worktree cwd: %+v, %v", got, err)
 	}
-	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".spec-*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".tmp-*")); len(left) != 0 {
 		t.Errorf("temporary files left: %v", left)
 	}
 	for _, bad := range []host.Spec{
@@ -713,14 +705,10 @@ func TestEnsureSession_agentCwd(t *testing.T) {
 	if got := cwd("s1"); got != wt || started("s1") != wt {
 		t.Errorf("one repository: spec cwd %q, session.started cwd %q, want %q", got, started("s1"), wt)
 	}
-	if _, err := r.api.AddWorktree(ctx, "s1", flowdproto.WorktreeSpec{Repo: "trick77/ship", Branch: "flow/one",
-		BaseRef: "origin/master"}); err != nil {
-		t.Fatal(err)
-	}
 	if err := r.api.StopSession(ctx, "s1", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.api.EnsureSession(ctx, spec("s1", "one", "trick77/toolkit")); err != nil {
+	if _, err := r.api.EnsureSession(ctx, spec("s1", "one", "trick77/toolkit", "trick77/ship")); err != nil {
 		t.Fatal(err)
 	}
 	if got := cwd("s1"); got != wt {

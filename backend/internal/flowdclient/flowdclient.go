@@ -61,7 +61,7 @@ var _ flowdproto.API = (*Client)(nil)
 // callTimeout bounds a request/response call. A var for tests.
 var callTimeout = 5 * time.Minute
 
-// cloneTimeout bounds the calls that clone or fetch (EnsureRepo, EnsureSession, AddWorktree): as long as a
+// cloneTimeout bounds the calls that clone or fetch (EnsureRepo, EnsureSession): as long as a
 // sandbox bring-up may take (sandboxes' bringTimeout), or a large repository on a slow link is cut off mid-clone
 // and starts from zero on every try. A var for tests.
 var cloneTimeout = 15 * time.Minute
@@ -193,12 +193,6 @@ func (c *Client) Session(ctx context.Context, id string) (flowdproto.SessionStat
 // StopSession implements flowdproto.API.
 func (c *Client) StopSession(ctx context.Context, id string, remove bool) error {
 	return c.call(ctx, http.MethodDelete, "/v1/sessions/"+url.PathEscape(id)+"?remove="+strconv.FormatBool(remove), nil, nil)
-}
-
-// AddWorktree implements flowdproto.API.
-func (c *Client) AddWorktree(ctx context.Context, id string, w flowdproto.WorktreeSpec) (flowdproto.WorktreeState, error) {
-	var st flowdproto.WorktreeState
-	return st, c.callWithin(ctx, cloneTimeout, http.MethodPost, "/v1/sessions/"+url.PathEscape(id)+"/worktrees", w, &st)
 }
 
 // Command implements flowdproto.API.

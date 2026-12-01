@@ -193,8 +193,10 @@ func TestUnpackSidecar_refusals(t *testing.T) {
 		"escaping symlink": {{name: "a/l", link: "../../x", typ: tar.TypeSymlink}},
 		// d -> . makes d/l's ../x point beside the bundle, which a lexical check of d/l alone misses.
 		"through a symlink": {{name: "d", link: ".", typ: tar.TypeSymlink}, {name: "d/l", link: "../x", typ: tar.TypeSymlink}},
-		"hard link":         {{name: "f", body: "x", typ: tar.TypeReg, mode: 0o644}, {name: "h", link: "f", typ: tar.TypeLink}},
-		"device":            {{name: "dev", typ: tar.TypeChar}},
+		// a/s1 -> .. is the bundle root, so s2's a/s1/../x resolves beside the bundle, lexically it is a/x.
+		"through a link chain": {{name: "a/s1", link: "..", typ: tar.TypeSymlink}, {name: "s2", link: "a/s1/../x", typ: tar.TypeSymlink}},
+		"hard link":            {{name: "f", body: "x", typ: tar.TypeReg, mode: 0o644}, {name: "h", link: "f", typ: tar.TypeLink}},
+		"device":               {{name: "dev", typ: tar.TypeChar}},
 	} {
 		s, dir := release(t, archive(t, entries...))
 		if err := s.unpackSidecar(); err == nil {

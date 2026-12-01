@@ -140,7 +140,7 @@ func TestSessionEnv_oneCredentialPerMode(t *testing.T) {
 		{"s-oc-replay", event.ProviderOpencode, true},
 		{"s-claude-again", event.ProviderClaude, false},
 	} {
-		path, err := s.writeSessionEnv(flowdproto.SessionSpec{ID: tc.id, Name: tc.id, Provider: tc.provider,
+		path, err := s.writeSessionEnv(layout.SessionEnvFile(tc.id), flowdproto.SessionSpec{ID: tc.id, Name: tc.id, Provider: tc.provider,
 			ClaudeAuth: event.ClaudeAuthSubscriptionToken, Replay: tc.replay})
 		if err != nil {
 			t.Fatalf("%s: %v", tc.id, err)

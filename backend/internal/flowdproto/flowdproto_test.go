@@ -21,7 +21,7 @@ func TestCompatible(t *testing.T) {
 func TestRoutesAreServeMuxPatterns(t *testing.T) {
 	mux := http.NewServeMux()
 	for _, r := range []string{RouteHello, RouteEnv, RouteRepos, RouteSessionPut, RouteSessionGet,
-		RouteSessionDelete, RouteCommands, RouteEvents, RouteWorktrees, RouteDiff, RouteControl, RouteControlReply,
+		RouteSessionDelete, RouteCommands, RouteEvents, RouteDiff, RouteControl, RouteControlReply,
 		RouteTerminalPut, RouteTerminalAttach, RouteTerminalDelete, RoutePort, RouteJobPut, RouteJobGet, RouteJobLog} {
 		if !strings.Contains(r, "/v1/") {
 			t.Errorf("%q is outside /v1", r)

@@ -50,7 +50,6 @@ const (
 	RouteSessionDelete  = "DELETE /v1/sessions/{id}"
 	RouteCommands       = "POST /v1/sessions/{id}/commands"
 	RouteEvents         = "GET /v1/sessions/{id}/events"
-	RouteWorktrees      = "POST /v1/sessions/{id}/worktrees"
 	RouteDiff           = "GET /v1/sessions/{id}/diff"
 	RouteControl        = "GET /v1/control"
 	RouteControlReply   = "POST /v1/control/{id}"
@@ -524,7 +523,6 @@ type API interface {
 	// session directory's claim (layout.SessionClaim) for another session (the log stays). A worktree with
 	// uncommitted or untracked work is kept, with its claim. On the wire: DELETE ...?remove=true.
 	StopSession(ctx context.Context, id string, remove bool) error
-	AddWorktree(ctx context.Context, sessionID string, w WorktreeSpec) (WorktreeState, error)
 	Command(ctx context.Context, c event.Command) (CommandResult, error)
 	// Events yields the durable events after seq after, then follows live (ephemeral ones included) until ctx
 	// ends or the stream fails; a failure is the last item.
