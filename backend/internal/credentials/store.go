@@ -68,21 +68,3 @@ type Store interface {
 	Put(ctx context.Context, c Credential) error
 	Delete(ctx context.Context, id string) error
 }
-
-// Env is the credential set flowd needs in a sandbox, plain. Flow builds it fresh for every push to flowd.
-type Env struct {
-	GitHubToken          string
-	GitHubTokenExpiresAt time.Time
-	GitHubLogin          string
-	// GitHubState: connected, expired or disconnected (flowdproto.GitHub*).
-	GitHubState      string
-	ClaudeOAuthToken string
-	AnthropicAPIKey  string
-	// ProviderKeys maps OpenCode provider environment variable names (OPENROUTER_API_KEY, ...) to values.
-	ProviderKeys map[string]string
-}
-
-// Source yields the current Env (Service implements it; the GitHub part comes from GitHub, package github).
-type Source interface {
-	Current(ctx context.Context) (Env, error)
-}

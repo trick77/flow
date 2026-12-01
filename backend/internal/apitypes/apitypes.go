@@ -68,6 +68,9 @@ func (e *Error) Error() string {
 // Fail returns an *Error with code and an optional detail for logs.
 func Fail(code ErrorCode, detail string) *Error { return &Error{Code: code, Detail: detail} }
 
+// Invalid returns an invalid_request *Error naming the request field at fault.
+func Invalid(field string) *Error { return &Error{Code: ErrorCodeInvalidRequest, Field: field} }
+
 // OrSandboxUnavailable passes an *Error through and makes any other error sandbox_unavailable (nil stays nil).
 func OrSandboxUnavailable(err error) error {
 	var ae *Error

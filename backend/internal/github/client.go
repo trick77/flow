@@ -57,14 +57,6 @@ type StatusError struct {
 
 func (e *StatusError) Error() string { return fmt.Sprintf("github: %s: status %d", e.Path, e.Status) }
 
-// Transient reports whether a refresh failure may pass by itself (network, GitHub's 5xx, rate limits, an answer
-// without an OAuth error): the stored authorization is kept and tried again. An OAuth error answer is a refusal;
-// only Refused ones drop the authorization.
-func Transient(err error) bool {
-	var oe *OAuthError
-	return !errors.As(err, &oe)
-}
-
 // Refused reports whether a refresh failure says the refresh token is dead for good. GitHub's docs list no error
 // codes for a refresh ("Refreshing user access tokens" names none; "Troubleshooting OAuth app access token request
 // errors" covers only the code exchange): bad_refresh_token is what GitHub answers for a used, expired or revoked

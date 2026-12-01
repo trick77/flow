@@ -184,39 +184,35 @@ func ValidMessage(clientID, text string) (field string, ok bool) {
 	return "", true
 }
 
-func invalid(field string) error {
-	return &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: field}
-}
-
 // Create makes a session: its row and worktrees, the host in the sandbox, and its first turn when a message is
 // given.
 func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apitypes.Session, error) {
 	if !slices.Contains(event.ProviderValues, event.Provider(in.Provider)) {
-		return apitypes.Session{}, invalid("provider")
+		return apitypes.Session{}, apitypes.Invalid("provider")
 	}
 	if !slices.Contains(event.PermissionModeValues, event.PermissionMode(in.Mode)) {
-		return apitypes.Session{}, invalid("mode")
+		return apitypes.Session{}, apitypes.Invalid("mode")
 	}
 	if in.ClaudeAuth != "" && !slices.Contains(event.ClaudeAuthValues, event.ClaudeAuth(in.ClaudeAuth)) {
-		return apitypes.Session{}, invalid("claudeAuth")
+		return apitypes.Session{}, apitypes.Invalid("claudeAuth")
 	}
 	// The orchestrated composition in place of a model: the session runs on its orchestrator's model and effort, under
 	// the role orchestrator. Nothing past this point sees the composition's id, only the model it resolves to.
 	model, effort, role := in.Model, string(in.Effort), string(apitypes.SessionRoleStandard)
 	if model == apitypes.Orchestrated {
 		if in.Provider != apitypes.ProviderClaude {
-			return apitypes.Session{}, invalid("model")
+			return apitypes.Session{}, apitypes.Invalid("model")
 		}
 		// An effort that asks for no other one is taken: none, default (what an effort picker sends when nothing was
 		// chosen) or the composition's own. The session runs at the composition's effort either way.
 		if effort != "" && effort != string(event.EffortDefault) && effort != string(orchestrated.Orchestrator.Effort) {
-			return apitypes.Session{}, invalid("effort")
+			return apitypes.Session{}, apitypes.Invalid("effort")
 		}
 		model, effort = orchestrated.Orchestrator.Model, string(orchestrated.Orchestrator.Effort)
 		role = string(apitypes.SessionRoleOrchestrator)
 	}
 	if !apitypes.ValidModel(model) {
-		return apitypes.Session{}, invalid("model")
+		return apitypes.Session{}, apitypes.Invalid("model")
 	}
 	// A provider whose catalog entry has no efforts takes none: one sent for it names nothing the session could run
 	// at, so it is dropped and the session gets the default.
@@ -227,18 +223,18 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 		effort = string(event.EffortDefault)
 	}
 	if !validEffort(effort) {
-		return apitypes.Session{}, invalid("effort")
+		return apitypes.Session{}, apitypes.Invalid("effort")
 	}
 	title := ""
 	if in.Title != "" {
 		var ok bool
 		if title, ok = ownerTitle(in.Title); !ok {
-			return apitypes.Session{}, invalid("title")
+			return apitypes.Session{}, apitypes.Invalid("title")
 		}
 	}
 	if in.Message != nil {
 		if _, ok := ValidMessage(in.Message.ClientID, in.Message.Text); !ok {
-			return apitypes.Session{}, invalid("message")
+			return apitypes.Session{}, apitypes.Invalid("message")
 		}
 	}
 	// A create with a first message is idempotent by its clientId: a retry after a lost response (or a second
@@ -256,7 +252,7 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 	}
 	if _, err := s.Projects.Get(ctx, in.ProjectID); err != nil {
 		if errors.Is(err, projects.ErrNotFound) {
-			return apitypes.Session{}, invalid("projectId")
+			return apitypes.Session{}, apitypes.Invalid("projectId")
 		}
 		return apitypes.Session{}, err
 	}
@@ -268,12 +264,12 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 	for _, id := range in.RepoIds {
 		i := slices.IndexFunc(repos, func(r projects.Repo) bool { return r.ID == id })
 		if i < 0 || slices.ContainsFunc(chosen, func(r projects.Repo) bool { return r.ID == id }) {
-			return apitypes.Session{}, invalid("repoIds")
+			return apitypes.Session{}, apitypes.Invalid("repoIds")
 		}
 		chosen = append(chosen, repos[i])
 	}
 	if len(chosen) == 0 {
-		return apitypes.Session{}, invalid("repoIds")
+		return apitypes.Session{}, apitypes.Invalid("repoIds")
 	}
 	// Only a derived title may be replaced by the helper model's (HelperTitle).
 	source := "derived"
@@ -480,7 +476,7 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	if in.Title != "" {
 		var ok bool
 		if title, ok = ownerTitle(in.Title); !ok {
-			return apitypes.Session{}, invalid("title")
+			return apitypes.Session{}, apitypes.Invalid("title")
 		}
 	}
 	// The composition's id is not a model, so it must never reach settings.set: the sidecar would call setModel with
@@ -494,17 +490,17 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 		model = ""
 	}
 	if model != "" && !apitypes.ValidModel(model) {
-		return apitypes.Session{}, invalid("model")
+		return apitypes.Session{}, apitypes.Invalid("model")
 	}
 	// A session whose provider takes no efforts cannot change one: the request names something that provider cannot
 	// run at, so it is refused as invalid rather than silently dropped.
 	effort := string(in.Effort)
 	if effort != "" && (!validEffort(effort) || !takesEffort(apitypes.Provider(se.Provider))) {
-		return apitypes.Session{}, invalid("effort")
+		return apitypes.Session{}, apitypes.Invalid("effort")
 	}
 	mode := event.PermissionMode(in.Mode)
 	if mode != "" && ModeRank(mode) < 0 {
-		return apitypes.Session{}, invalid("mode")
+		return apitypes.Session{}, apitypes.Invalid("mode")
 	}
 	if mode != "" && se.ModeCap != "" && ModeRank(mode) > ModeRank(event.PermissionMode(se.ModeCap)) {
 		return apitypes.Session{}, apitypes.Fail(apitypes.ErrorCodeModeAboveCap, "")
@@ -570,7 +566,7 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 // MarkSeen records that the owner has seen the session up to seq; unseen clears once that reaches its last seq.
 func (s *Service) MarkSeen(ctx context.Context, id string, seq int64) error {
 	if seq < 0 {
-		return invalid("seq")
+		return apitypes.Invalid("seq")
 	}
 	if err := s.Store.MarkSeen(ctx, id, seq); err != nil {
 		if errors.Is(err, ErrNotFound) {

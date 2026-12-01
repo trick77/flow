@@ -40,7 +40,7 @@ func WriteError(w http.ResponseWriter, err error) {
 // sends without asking) away from every handler that takes a body.
 func Decode(r *http.Request, v any) error {
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
-		return &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "Content-Type"}
+		return apitypes.Invalid("Content-Type")
 	}
 	dec := json.NewDecoder(io.LimitReader(r.Body, MaxBody+1))
 	dec.DisallowUnknownFields()

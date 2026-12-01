@@ -57,10 +57,10 @@ func TestService(t *testing.T) {
 	if len(keys) != 3 {
 		t.Errorf("keys %+v", keys)
 	}
-	e, err := s.Current(ctx)
+	e, err := s.current(ctx)
 	if err != nil || e.ClaudeOAuthToken != "fake-token-2" || e.AnthropicAPIKey != "fake-key" ||
 		e.ProviderKeys["OPEN_ROUTER_API_KEY"] != "fake-or" || e.GitHubState != "disconnected" {
-		t.Errorf("Current = %+v, %v", e, err)
+		t.Errorf("current = %+v, %v", e, err)
 	}
 	e1, _ := s.Env(ctx)
 	e2, _ := s.Env(ctx)
@@ -73,12 +73,12 @@ func TestService(t *testing.T) {
 	if err := s.Delete(ctx, key.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("second Delete: %v", err)
 	}
-	if e, _ := s.Current(ctx); e.AnthropicAPIKey != "" {
+	if e, _ := s.current(ctx); e.AnthropicAPIKey != "" {
 		t.Error("a deleted key is still delivered")
 	}
 	// A row sealed under another key is skipped and logged by kind, never its value.
 	s.Sealer, _ = NewAESSealer(bytes.Repeat([]byte{4}, 32))
-	if e, err := s.Current(ctx); err != nil || e.ClaudeOAuthToken != "" {
+	if e, err := s.current(ctx); err != nil || e.ClaudeOAuthToken != "" {
 		t.Errorf("unreadable rows: %+v %v", e, err)
 	}
 	if out := logged.String(); strings.Contains(out, "fake-") || !strings.Contains(out, "does not open") {

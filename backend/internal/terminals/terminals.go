@@ -135,7 +135,7 @@ func (a *API) CreateTerminal(w http.ResponseWriter, r *http.Request) {
 		if !flowdproto.ValidTerminalSize(in.Cols, 1) {
 			field = "cols"
 		}
-		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: field})
+		httpapi.WriteError(w, apitypes.Invalid(field))
 		return
 	}
 	ctx := r.Context()
@@ -150,7 +150,7 @@ func (a *API) CreateTerminal(w http.ResponseWriter, r *http.Request) {
 			se, err = a.Sessions.Get(ctx, in.SessionID)
 		}
 		if errors.Is(err, sessions.ErrNotFound) || err == nil && se.ProjectID != in.ProjectID {
-			httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "sessionId"})
+			httpapi.WriteError(w, apitypes.Invalid("sessionId"))
 			return
 		}
 		if err != nil {
@@ -169,7 +169,7 @@ func (a *API) CreateTerminal(w http.ResponseWriter, r *http.Request) {
 	} else {
 		if _, err := a.Projects.Get(ctx, in.ProjectID); err != nil {
 			if errors.Is(err, projects.ErrNotFound) {
-				err = &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "projectId"}
+				err = apitypes.Invalid("projectId")
 			}
 			httpapi.WriteError(w, err)
 			return
@@ -181,7 +181,7 @@ func (a *API) CreateTerminal(w http.ResponseWriter, r *http.Request) {
 		if spec.Session != "" {
 			field = "sessionId"
 		}
-		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: field})
+		httpapi.WriteError(w, apitypes.Invalid(field))
 		return
 	}
 	for attempt := 0; ; attempt++ {

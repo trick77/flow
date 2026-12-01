@@ -82,10 +82,6 @@ func EnvName(kind, provider string) string {
 	return ""
 }
 
-func invalid(field string) error {
-	return &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: field}
-}
-
 // Set stores or replaces the secret of a kind (and provider, for opencode_provider). The value is trimmed; one with
 // a control character (a pasted line break inside it) or past MaxSecret is refused without echoing it.
 func (s *Service) Set(ctx context.Context, in apitypes.ApiKeyCreate) (apitypes.ApiKey, error) {
@@ -93,25 +89,25 @@ func (s *Service) Set(ctx context.Context, in apitypes.ApiKeyCreate) (apitypes.A
 	switch kind {
 	case KindClaudeToken, KindAnthropic:
 		if provider != "" {
-			return apitypes.ApiKey{}, invalid("provider")
+			return apitypes.ApiKey{}, apitypes.Invalid("provider")
 		}
 	case KindOpenCodeProvider:
 		// A provider whose variable is a Claude credential's (anthropic → ANTHROPIC_API_KEY) would hand that key to
 		// sessions of another Claude mode.
 		if !providerRE.MatchString(provider) || slices.Contains([]string{ClaudeTokenEnv, AnthropicEnv},
 			EnvName(kind, provider)) {
-			return apitypes.ApiKey{}, invalid("provider")
+			return apitypes.ApiKey{}, apitypes.Invalid("provider")
 		}
 	default:
-		return apitypes.ApiKey{}, invalid("kind")
+		return apitypes.ApiKey{}, apitypes.Invalid("kind")
 	}
 	value := strings.TrimSpace(in.Value)
 	if value == "" || len(value) > MaxSecret || strings.IndexFunc(value, unicode.IsControl) >= 0 {
-		return apitypes.ApiKey{}, invalid("value")
+		return apitypes.ApiKey{}, apitypes.Invalid("value")
 	}
 	label := strings.TrimSpace(in.Label)
 	if len(label) > 200 || strings.IndexFunc(label, unicode.IsControl) >= 0 {
-		return apitypes.ApiKey{}, invalid("label")
+		return apitypes.ApiKey{}, apitypes.Invalid("label")
 	}
 	sealed, err := s.Sealer.Seal([]byte(value))
 	if err != nil {
@@ -150,8 +146,8 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 }
 
 // Keys lists the stored keys and tokens, never their values. A row that does not open with this seal key is left
-// out, as Current leaves it out of what sandboxes get: listing it would show a credential as configured that no
-// session receives. Current logs it.
+// out, as Env leaves it out of what sandboxes get: listing it would show a credential as configured that no
+// session receives. Env logs it.
 func (s *Service) Keys(ctx context.Context) ([]apitypes.ApiKey, error) {
 	list, err := s.Store.List(ctx)
 	if err != nil {
@@ -182,14 +178,15 @@ func (s *Service) log() *slog.Logger {
 	return slog.Default()
 }
 
-// Current implements Source: the stored secrets, opened. One that does not open (sealed under another
-// BACKEND_SEAL_KEY) is left out and logged by kind, so the rest still reaches the sandboxes.
-func (s *Service) Current(ctx context.Context) (Env, error) {
+// current is Env's credentials: the stored secrets, opened, and the GitHub token (no revision, no git identity).
+// One that does not open (sealed under another BACKEND_SEAL_KEY) is left out and logged by kind, so the rest still
+// reaches the sandboxes.
+func (s *Service) current(ctx context.Context) (flowdproto.Env, error) {
 	list, err := s.Store.List(ctx)
 	if err != nil {
-		return Env{}, err
+		return flowdproto.Env{}, err
 	}
-	e := Env{GitHubState: flowdproto.GitHubDisconnected}
+	e := flowdproto.Env{GitHubState: flowdproto.GitHubDisconnected}
 	for _, c := range list {
 		if c.Kind == KindGitHub {
 			continue // the GitHub App area's: tokens, renewal and state
@@ -230,13 +227,11 @@ func (s *Service) Env(ctx context.Context) (flowdproto.Env, error) {
 	rev := max(s.now().UnixMicro(), s.rev+1)
 	s.rev = rev
 	s.mu.Unlock()
-	c, err := s.Current(ctx)
+	e, err := s.current(ctx)
 	if err != nil {
 		return flowdproto.Env{}, err
 	}
-	e := flowdproto.Env{Revision: rev, GitHubToken: c.GitHubToken, GitHubTokenExpiresAt: c.GitHubTokenExpiresAt,
-		GitHubState: c.GitHubState, GitHubLogin: c.GitHubLogin, ClaudeOAuthToken: c.ClaudeOAuthToken, AnthropicAPIKey: c.AnthropicAPIKey,
-		ProviderKeys: c.ProviderKeys}
+	e.Revision = rev
 	if s.Profile != nil {
 		p, err := s.Profile.Get(ctx)
 		if err != nil {

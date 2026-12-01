@@ -64,7 +64,7 @@ func instructions(v *string) (*string, error) {
 	s := normaliseInstructions(*v)
 	if len(s) > MaxInstructions || !utf8.ValidString(s) ||
 		strings.IndexFunc(s, func(r rune) bool { return r != '\n' && r != '\t' && unicode.IsControl(r) }) >= 0 {
-		return nil, invalid("agentInstructions")
+		return nil, apitypes.Invalid("agentInstructions")
 	}
 	return &s, nil
 }
@@ -93,10 +93,6 @@ type update struct {
 	DefaultModel      *string `json:"defaultModel"`
 }
 
-func invalid(field string) error {
-	return &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: field}
-}
-
 // text trims a field and checks its length and characters.
 func text(v *string, field string, maxLen int) (*string, error) {
 	if v == nil {
@@ -104,7 +100,7 @@ func text(v *string, field string, maxLen int) (*string, error) {
 	}
 	s := strings.TrimSpace(*v)
 	if utf8.RuneCountInString(s) > maxLen || !utf8.ValidString(s) || strings.IndexFunc(s, unicode.IsControl) >= 0 {
-		return nil, invalid(field)
+		return nil, apitypes.Invalid(field)
 	}
 	return &s, nil
 }
@@ -119,7 +115,7 @@ func matching(v *string, field string, maxLen int, re *regexp.Regexp, emptyOK bo
 		return s, nil
 	}
 	if !re.MatchString(*s) {
-		return nil, invalid(field)
+		return nil, apitypes.Invalid(field)
 	}
 	return s, nil
 }
@@ -146,7 +142,7 @@ func (u update) patch() (Patch, error) {
 	if u.SidebarGrouping != nil {
 		g := apitypes.SidebarGrouping(*u.SidebarGrouping)
 		if g != apitypes.SidebarGroupingStatus && g != apitypes.SidebarGroupingProject {
-			return p, invalid("sidebarGrouping")
+			return p, apitypes.Invalid("sidebarGrouping")
 		}
 		p.SidebarGrouping = u.SidebarGrouping
 	}
@@ -155,7 +151,7 @@ func (u update) patch() (Patch, error) {
 		if repo != "" {
 			full, ok := projects.NormalizeRepo(repo)
 			if !ok {
-				return p, invalid("configRepo")
+				return p, apitypes.Invalid("configRepo")
 			}
 			repo = full
 		}
@@ -164,7 +160,7 @@ func (u update) patch() (Patch, error) {
 	p.ClaudeAttribution = u.ClaudeAttribution
 	if u.AgentLanguage != nil {
 		if !slices.Contains(apitypes.AgentLanguageValues, apitypes.AgentLanguage(*u.AgentLanguage)) {
-			return p, invalid("agentLanguage")
+			return p, apitypes.Invalid("agentLanguage")
 		}
 		p.AgentLanguage = u.AgentLanguage
 	}
@@ -173,7 +169,7 @@ func (u update) patch() (Patch, error) {
 	}
 	if u.DefaultModel != nil {
 		if !apitypes.ValidDefaultModel(*u.DefaultModel) {
-			return p, invalid("defaultModel")
+			return p, apitypes.Invalid("defaultModel")
 		}
 		p.DefaultModel = u.DefaultModel
 	}

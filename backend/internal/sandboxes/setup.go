@@ -272,7 +272,7 @@ func (a *API) GetSetupLog(w http.ResponseWriter, r *http.Request) {
 	if v := r.URL.Query().Get("after"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {
-			httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "after"})
+			httpapi.WriteError(w, apitypes.Invalid("after"))
 			return
 		}
 		after = n
@@ -281,7 +281,7 @@ func (a *API) GetSetupLog(w http.ResponseWriter, r *http.Request) {
 	if v := r.URL.Query().Get("tail"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 || r.URL.Query().Has("after") {
-			httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "tail"})
+			httpapi.WriteError(w, apitypes.Invalid("tail"))
 			return
 		}
 		tail = n

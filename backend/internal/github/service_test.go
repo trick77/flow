@@ -1244,3 +1244,74 @@ func TestToken_lostWriteFails(t *testing.T) {
 		t.Errorf("refreshes %d: the refused refresh token was sent again", n)
 	}
 }
+
+// The owner confirms near the code's end and GET /user is briefly away: a start meanwhile (Connect clicked again)
+// keeps the confirmed flow, past the code's expiry too, instead of dropping the tokens GitHub issued for a new code.
+// Its answer counts down to the end of the account read's wait, not the code's expiry.
+func TestDeviceFlow_startKeepsConfirmed(t *testing.T) {
+	h := newHarness(t)
+	h.f.polls, h.f.userFails = []string{"ok"}, 1000
+	call(t, h.s.StartDeviceFlow, http.MethodPost)
+	h.clock.add(13 * time.Minute)
+	if c := pollState(t, h.s); c.State != apitypes.GitHubStatePending {
+		t.Fatalf("poll with /user failing: %+v", c)
+	}
+	end := h.clock.now().Add(accountWait)
+	for _, step := range []struct {
+		after time.Duration
+		left  int
+	}{{90 * time.Second, 510}, {2 * time.Minute, 390}} {
+		h.clock.add(step.after)
+		w := call(t, h.s.StartDeviceFlow, http.MethodPost)
+		var df apitypes.DeviceFlow
+		if err := json.Unmarshal(w.Body.Bytes(), &df); err != nil || w.Code != http.StatusOK ||
+			df.ExpiresInSeconds != step.left || !df.ExpiresAt.Equal(end) || h.f.deviceCalls != 1 {
+			t.Fatalf("start: %d %s, device codes requested %d", w.Code, w.Body, h.f.deviceCalls)
+		}
+		if c := h.s.Connection(t.Context()); c.State != apitypes.GitHubStatePending {
+			t.Errorf("connection: %+v", c)
+		}
+	}
+	h.f.mu.Lock()
+	h.f.userFails = 0
+	h.f.mu.Unlock()
+	if c := pollState(t, h.s); c.State != apitypes.GitHubStateConnected || h.f.pollCalls != 1 {
+		t.Fatalf("poll after /user is back: %+v (GitHub polled %d)", c, h.f.pollCalls)
+	}
+	if got := h.s.Token(t.Context()); got.Token != "ghu_access1" {
+		t.Errorf("token %+v", got)
+	}
+}
+
+// A poll waiting on GitHub holds the flow: the connection's state is answered meanwhile, not after the call.
+func TestConnection_duringPoll(t *testing.T) {
+	h := newHarness(t)
+	gate, entered := make(chan struct{}), make(chan struct{}, 1)
+	h.f.polls, h.f.userGate, h.f.userEntered = []string{"ok"}, gate, entered
+	call(t, h.s.StartDeviceFlow, http.MethodPost)
+	h.clock.add(5 * time.Second)
+	polled := make(chan int, 1)
+	go func() { polled <- call(t, h.s.PollDeviceFlow, http.MethodPost).Code }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("poll never read the account")
+	}
+	got := make(chan apitypes.GitHubConnection, 1)
+	go func() { got <- h.s.Connection(t.Context()) }()
+	select {
+	case c := <-got:
+		if c.State != apitypes.GitHubStatePending {
+			t.Errorf("connection during the poll: %+v", c)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("Connection waits for the poll's call to GitHub")
+	}
+	close(gate)
+	if code := <-polled; code != http.StatusOK {
+		t.Errorf("poll: %d", code)
+	}
+	if c := h.s.Connection(t.Context()); c.State != apitypes.GitHubStateConnected {
+		t.Errorf("after the poll: %+v", c)
+	}
+}
