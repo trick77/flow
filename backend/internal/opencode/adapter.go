@@ -154,6 +154,11 @@ type run struct {
 	requests *requests
 	// children are the subagent sessions this one created, by their ids; nil until one is seen (childCreated).
 	children map[string]bool
+	// subs are the subagent sessions a call of this session started, by their ids: the call the child's work nests
+	// under, and the child's own translator (subagentCall, subFrame). nil until a call names one.
+	subs map[string]*subagent
+	// carry is what subagents' steps summed while no turn was open: the next turn the adapter opens takes it in.
+	carry sums
 	// dirty: the previous turn ended here while its execution may still run (a catch-up that gave out, an
 	// unconfirmed interrupt, a prompt that may have been taken and started): the next post stops it first, so its tail
 	// cannot arrive as the new turn's frames. A stop does not reach a prompt still queued: unsure covers that one.
@@ -206,6 +211,14 @@ type run struct {
 	jobsListed bool
 	reported   map[string]bool
 	missing    map[string]bool
+}
+
+// subagent is one child session's work as this session shows it: call is the tool call of this session that started
+// the child's current round, and tr translates the child's frames as a turn's are translated. It is a translator only:
+// it opens, ends and anchors nothing, and the sums of its steps go on to the turn that counts them (countChild).
+type subagent struct {
+	call string
+	tr   *turn
 }
 
 // The provider.passthrough names of the adapter's own job reports: a background job seen running, and its end.
@@ -887,9 +900,10 @@ func (r *run) endUncaught() {
 }
 
 // frame routes one frame: server.connected makes the stream usable; inside a turn, a frame of this session or of a
-// subagent session ends what a reply was settling, and only this session's frames are translated once the server
-// delivered this turn's prompt, while other sessions', frames without a session, frames outside a turn and the tail
-// of an earlier execution are dropped.
+// subagent session ends what a reply was settling, and this session's frames are translated once the server delivered
+// this turn's prompt. A subagent's frames are translated once a call of this session named the subagent, turn or not
+// (subFrame). Other sessions', frames without a session, this session's frames outside a turn and the tail of an
+// earlier execution are dropped.
 func (r *run) frame(env Envelope) {
 	if env.Type == "server.connected" {
 		r.connected = true
@@ -910,6 +924,9 @@ func (r *run) frame(env Envelope) {
 		return
 	}
 	if r.requestFrame(env) {
+		return
+	}
+	if r.subFrame(env) {
 		return
 	}
 	unsure := false
@@ -1014,6 +1031,10 @@ func (r *run) frame(env Envelope) {
 	if env.Type == "session.tool.progress" {
 		r.shellProgress(env)
 	}
+	if env.Type == "session.tool.progress" || env.Type == "session.tool.success" {
+		// Read before the translate: a success forgets the call, and with it the name that says it is a subagent's.
+		r.subagentCall(env)
+	}
 	drafts, ended := r.turn.translate(env)
 	if len(drafts) == 0 && !ended {
 		// A frame that decoded into nothing useful (a shape this build does not read, or not one at all) is
@@ -1057,6 +1078,7 @@ func (r *run) finish(ds []event.EventDraft, jobs bool) {
 // is live at once, and its end is marked as one the adapter announced (endedDraft).
 func (r *run) startProviderTurn() {
 	r.turn = &turn{provider: true, live: true, cwd: r.a.cfg.Dir}
+	r.takeCarry()
 	r.deliverFails = 0
 	r.stopAcked = false
 	r.stopDelivery()
@@ -1166,11 +1188,12 @@ func (r *run) own(id string) bool { return id == r.sid || r.child(id) }
 // child reports whether the id names a subagent session this one created.
 func (r *run) child(id string) bool { return id != "" && r.children[id] }
 
-// childCreated records a session created under this one, or under a session it already created, as its parentID —
-// provisional: from the API description, not from a server seen spawning one. Flow's deny keeps a subagent from
-// running, so such a session does not exist; the routing stays for the time the deny is lifted and for a server that
-// ignores it, and it matters because a subagent's prompt is the owner's to answer too: a child's question nobody
-// answers blocks the parent's turn. True when the frame named such a session, which then has nothing to translate.
+// childCreated records a session created under this one, or under a session it already created, as its parentID: the
+// server creates a subagent's session that way, with this session's id as its parentID, before the call that started
+// it reports it. Flow's deny keeps a subagent from running; the routing stays for the time the deny is lifted and for a
+// server that ignores it, and it matters because a subagent's prompt is the owner's to answer too: a child's question
+// nobody answers blocks the parent's turn. True when the frame named such a session, which then has nothing to
+// translate.
 func (r *run) childCreated(e Envelope) bool {
 	var d struct {
 		SessionID string `json:"sessionID"`
@@ -1187,6 +1210,81 @@ func (r *run) childCreated(e Envelope) bool {
 	}
 	r.children[d.SessionID] = true
 	return true
+}
+
+// subagentCall ties a subagent's session to the call of this session that started it: the call's progress and success
+// frames name the child (metadata.sessionID), the success at once, while the child still runs. A child used again by a
+// later call (a second round) is tied to that call from there on. Only a call the open turn holds as a subagent's
+// counts.
+func (r *run) subagentCall(env Envelope) {
+	var d struct {
+		ID       string `json:"id"`
+		Metadata struct {
+			SessionID string `json:"sessionID"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal(env.Data, &d) != nil || d.ID == "" || d.Metadata.SessionID == "" || d.Metadata.SessionID == r.sid {
+		return
+	}
+	tool, ok := r.turn.tools[d.ID]
+	if !ok || toolKind(tool.name) != event.ToolKindSubagent {
+		return
+	}
+	if r.subs == nil {
+		r.subs = map[string]*subagent{}
+	}
+	if s := r.subs[d.Metadata.SessionID]; s != nil {
+		s.call = d.ID
+		return
+	}
+	r.subs[d.Metadata.SessionID] = &subagent{call: d.ID, tr: &turn{cwd: r.a.cfg.Dir}}
+}
+
+// subFrame translates a frame of a subagent session a call of this one started (subagentCall), with or without a turn
+// open: its drafts carry that call as their parent, which is where the timeline nests them. The child's frames are
+// translated like a turn's, with its own open tools, step models and seen blocks, but they never open, end or anchor a
+// turn: the child's execution end closes the child's open tools and yields no turn.ended. Its steps count into the
+// open turn, or into the carry the next turn takes in (countChild). False for any other frame; a child's frames before
+// its call named it fall through and are dropped there.
+func (r *run) subFrame(env Envelope) bool {
+	s := r.subs[env.SessionID]
+	if s == nil || !r.child(env.SessionID) {
+		return false
+	}
+	if r.turn != nil && !r.emitAll(r.requests.settle()) {
+		// A child's frame ends what a reply was settling, as one of this session's does.
+		return true
+	}
+	drafts, ended := s.tr.translate(env)
+	if ended && len(drafts) > 0 && drafts[len(drafts)-1].Kind == event.KindTurnEnded {
+		// The child's execution ended, not a turn of this session's.
+		drafts = drafts[:len(drafts)-1]
+	}
+	r.countChild(s.tr.takeSums())
+	for i := range drafts {
+		drafts[i].ParentTool = s.call
+	}
+	r.emitAll(drafts)
+	return true
+}
+
+// countChild counts a subagent's steps into the turn open now, whichever kind it is, or, with none open, into the carry
+// the next turn the adapter opens takes in (takeCarry).
+func (r *run) countChild(s sums) {
+	if s.steps == 0 {
+		return
+	}
+	if r.turn != nil {
+		r.turn.addSums(s)
+		return
+	}
+	r.carry.add(s)
+}
+
+// takeCarry hands the subagents' steps counted while no turn was open to the turn just opened.
+func (r *run) takeCarry() {
+	r.turn.addSums(r.carry)
+	r.carry = sums{}
 }
 
 // inboxID is the prompt id a session.inbox.delivered frame names.
@@ -1804,6 +1902,7 @@ func (r *run) send(c event.Command) {
 		return
 	}
 	r.turn = &turn{prompt: id, anchor: id, message: m.MessageID, cwd: r.a.cfg.Dir}
+	r.takeCarry()
 	r.deliverFails = 0
 	r.stopAcked = false
 	r.armDelivery()

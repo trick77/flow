@@ -1,0 +1,182 @@
+: recorded from opencode serve 2.4.2 (Linux), paths and ids rewritten, deltas thinned: a turn whose subagent call starts a child session; the call reports the child at once, the turn ends, the child's steps, tools and text arrive under its own session id, and its result comes back as a synthetic inbox item the server runs the session for by itself
+
+data: {"id":"evt_237fd28d20015oeVCrzs57fEJu","type":"server.connected","data":{}}
+
+data: {"id":"evt_237fd28dc001GNjyjnYdR5R8G3","created":1796235667676,"type":"session.created","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","slug":"shiny-squid","version":"2.4.2","projectID":"3ddc67a97222451b9c05715e941c71ffab72fd98","location":{"directory":"/home/flow/work/.sessions/wal"},"subpath":""},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":0,"version":1}}
+
+data: {"id":"evt_237fd28e1001pU63b7FgneRvj1","created":1796235667681,"type":"session.model.selected","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","model":{"id":"deepseek-flash","providerID":"deepseek"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":1,"version":1}}
+
+data: {"id":"evt_237fd28e8001TccjitslRmcOL5","created":1796235667689,"type":"project.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"id":"3ddc67a97222451b9c05715e941c71ffab72fd98","canonical":"/home/flow/work/.sessions/wal","time":{"created":1796218071917,"updated":1796218071917,"active":1796235667688},"sandboxes":[]}}
+
+data: {"id":"evt_237fd292f001LefA9EYds22XkQ","created":1796235667759,"type":"integration.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_237fd2931001FciRu85N8JOvSB","created":1796235667761,"type":"provider.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_237fd2934001KCit8ADfv6LfJN","created":1796235667764,"type":"model.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_237fd29350013EWqfEirtTX4I9","created":1796235667765,"type":"agent.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_237fd29350020FA0yktUwZ4kjs","created":1796235667766,"type":"command.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_237fd2936001jgeJ10qJaIayth","created":1796235667766,"type":"skill.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_237fd2941001Ww7UF6LmJCoFiV","created":1796235667777,"type":"artifact.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_237fd2947001qqZeW8Bn9Rs2i5","created":1796235667783,"type":"websearch.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_237fd2947003IJ5UJEkP3XoIxe","created":1796235667783,"type":"reference.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_237fd294d001KAk64pKVN2Y9B9","created":1796235667789,"type":"plugin.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{}}
+
+data: {"id":"evt_237fd294d0026HauDj1sTqizwv","created":1796235667789,"type":"session.inbox.enqueued","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"inboxID":"msg_237fd28fc001uvcruoSxox7wKl","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","item":{"type":"user","payload":{"text":"Use the subagent tool once: have a subagent run the shell command `sleep 8; echo sub-done`, then read the file /etc/hostname, and report both outputs. When you have the subagent's result, tell me the outputs in one sentence."},"delivery":"steer"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":2,"version":1}}
+
+data: {"id":"evt_237fd294f001Nylwn7tZR3hEA3","created":1796235667791,"type":"session.execution.started","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":3,"version":1}}
+
+data: {"id":"evt_237fd2953001TwcDIZzQ0AW0nP","created":1796235667795,"metadata":{"instructions":{"initial":true}},"type":"session.instructions.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","delta":{"core/codemode":"16f5908742f291740137db31af2fae51c7cc57352763b4b0086a8677a0f2ac5e","core/skill-guidance":"8394362d28c82fa4d13c7a9f5568c05680f6687e07db8f426a0e3c92f3027dc9","core/date":"28484ce394dd08ccb444d7fc5f1c31ff0fa1867e8a0dae9199707f04e54aef01","core/environment":"d203f40a79603df3586d8a6b703b22c4d9a1383e4bd4f108c6425f8de318441b"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":4,"version":2}}
+
+data: {"id":"evt_237fd29540016oRt0OcxgJNxH7","created":1796235667796,"type":"session.inbox.delivered","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","inboxID":"msg_237fd28fc001uvcruoSxox7wKl"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":5,"version":1}}
+
+data: {"id":"evt_237fd2c18001M42dQ6rgpbZbvb","created":1796235668504,"type":"session.step.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","agent":"build","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},"assistantMessageID":"msg_237fd29560011uDqxH7HvUp3mW","started":1796235667801},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":6,"version":1}}
+
+data: {"id":"evt_237fd2c1d001LSdP0oyyrDh5yp","created":1796235668509,"type":"session.step.first-token","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd29560011uDqxH7HvUp3mW"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":7,"version":1}}
+
+data: {"id":"evt_237fd2c1f001ebTShRf6O5bdi6","created":1796235668512,"type":"session.text.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd29560011uDqxH7HvUp3mW","ordinal":0},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":8,"version":1}}
+
+data: {"id":"evt_237fd2c64001HygqY75qJmSgwp","created":1796235668580,"type":"session.text.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd29560011uDqxH7HvUp3mW","ordinal":0,"delta":"I'll launch a subagent to do that."}}
+
+data: {"id":"evt_237fd2c64002AxyQfKeQUCRgFI","created":1796235668580,"type":"session.tool.input.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd29560011uDqxH7HvUp3mW","id":"call_00_ET_UAIeisjMnm8TIGdf8z3i1726","name":"subagent"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":9,"version":1}}
+
+data: {"id":"evt_237fd2de200127D4P1DgDPRBEs","created":1796235668962,"type":"session.tool.input.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd29560011uDqxH7HvUp3mW","id":"call_00_ET_UAIeisjMnm8TIGdf8z3i1726","text":"{\"agent\": \"general\", \"description\": \"Run shell and read hostname\", \"prompt\": \"Do two things and report both raw outputs:\\n\\n1. Run the shell command: sleep 8; echo sub-done\\n2. Read the file /etc/hostname and report its contents.\\n\\nReport both outputs verbatim, clearly labeled.\"}"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":10,"version":1}}
+
+data: {"id":"evt_237fd2de6001GCBieLUSy1kiXp","created":1796235668966,"type":"session.tool.called","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd29560011uDqxH7HvUp3mW","id":"call_00_ET_UAIeisjMnm8TIGdf8z3i1726","input":{"agent":"general","description":"Run shell and read hostname","prompt":"Do two things and report both raw outputs:\n\n1. Run the shell command: sleep 8; echo sub-done\n2. Read the file /etc/hostname and report its contents.\n\nReport both outputs verbatim, clearly labeled."},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":11,"version":1}}
+
+data: {"id":"evt_237fd2de8001PX634ri8eJ7VQ1","created":1796235668968,"type":"session.text.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd29560011uDqxH7HvUp3mW","ordinal":0,"text":"I'll launch a subagent to do that."},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":12,"version":1}}
+
+data: {"id":"evt_237fd2deb001m6c7eOltRzi4ye","created":1796235668971,"type":"session.step.streamed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd29560011uDqxH7HvUp3mW"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":13,"version":1}}
+
+data: {"id":"evt_237fd2df2001CqdAFhjHVGtMZZ","created":1796235668978,"type":"session.created","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","slug":"crisp-otter","version":"2.4.2","projectID":"3ddc67a97222451b9c05715e941c71ffab72fd98","parentID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","location":{"directory":"/home/flow/work/.sessions/wal"},"subpath":"","title":"Run shell and read hostname","agent":"general","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":0,"version":1}}
+
+data: {"id":"evt_237fd2df4001HmmCa3DB7R2aJx","created":1796235668980,"type":"session.tool.progress","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd29560011uDqxH7HvUp3mW","id":"call_00_ET_UAIeisjMnm8TIGdf8z3i1726","metadata":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","status":"running"}}}
+
+data: {"id":"evt_237fd2df5001f3XMHaJRGGZc6F","created":1796235668981,"type":"session.inbox.enqueued","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"inboxID":"msg_237fd2df4002rC76G4Da58KcSC","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","item":{"type":"user","payload":{"text":"You are a subagent spawned by another session.\nDo two things and report both raw outputs:\n\n1. Run the shell command: sleep 8; echo sub-done\n2. Read the file /etc/hostname and report its contents.\n\nReport both outputs verbatim, clearly labeled."},"delivery":"steer"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":1,"version":1}}
+
+data: {"id":"evt_237fd2df80014TM3ZOGF1PEBLw","created":1796235668984,"type":"experimental.job.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"info":{"kind":"subagent","id":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","status":"running","title":"Run shell and read hostname","time":{"started":1796235668983},"childSessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","agent":"General","description":"Run shell and read hostname"}}}
+
+data: {"id":"evt_237fd2df80021dh5aUVbenNS3s","created":1796235668984,"type":"session.tool.success","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd29560011uDqxH7HvUp3mW","id":"call_00_ET_UAIeisjMnm8TIGdf8z3i1726","content":[{"type":"text","text":"The subagent is working in the background (sessionID: ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62). You will receive a <background-result kind=\"subagent\"> message when it goes idle, and again after each later round of work.\nDO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.\nWork on non-overlapping tasks, or briefly tell the user what you launched and end your response.\nTo send it follow-ups or change its instructions while it runs, call subagent again with this sessionID."}],"metadata":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","status":"running","truncated":false},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":14,"version":2}}
+
+data: {"id":"evt_237fd2dfa001TIJ1lRgmsh6Jg4","created":1796235668986,"type":"session.step.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd29560011uDqxH7HvUp3mW","finish":"tool-calls","rawFinish":"tool_calls","tokens":{"input":3734,"output":132,"reasoning":0,"cache":{"read":2816,"write":0}},"cost":0.0006477480000000001},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":15,"version":1}}
+
+data: {"id":"evt_237fd2dfc001TVKblN8JCAZ4IQ","created":1796235668988,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","cost":0.0006477480000000001,"tokens":{"input":3734,"output":132,"reasoning":0,"cache":{"read":2816,"write":0}}}}
+
+data: {"id":"evt_237fd2e13001eL2Ticni0WvmCF","created":1796235669011,"type":"session.execution.started","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":2,"version":1}}
+
+data: {"id":"evt_237fd2e16001mXoGVI4BeQpL0Q","created":1796235669014,"metadata":{"instructions":{"initial":true}},"type":"session.instructions.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","delta":{"core/codemode":"16f5908742f291740137db31af2fae51c7cc57352763b4b0086a8677a0f2ac5e","core/skill-guidance":"8394362d28c82fa4d13c7a9f5568c05680f6687e07db8f426a0e3c92f3027dc9","core/date":"28484ce394dd08ccb444d7fc5f1c31ff0fa1867e8a0dae9199707f04e54aef01","core/environment":"d203f40a79603df3586d8a6b703b22c4d9a1383e4bd4f108c6425f8de318441b"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":3,"version":2}}
+
+data: {"id":"evt_237fd2e16002dZhcUO11UNhVyc","created":1796235669014,"type":"session.inbox.delivered","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","inboxID":"msg_237fd2df4002rC76G4Da58KcSC"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":4,"version":1}}
+
+data: {"id":"evt_237fd301a001gN8636S7PgvSPf","created":1796235669530,"type":"session.step.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","agent":"build","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},"assistantMessageID":"msg_237fd2e06001rvfflsQceCEP1p","started":1796235669009},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":16,"version":1}}
+
+data: {"id":"evt_237fd301e001sX7Py4sTCPZAtL","created":1796235669534,"type":"session.step.first-token","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd2e06001rvfflsQceCEP1p"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":17,"version":1}}
+
+data: {"id":"evt_237fd3021001gCpqj9bVrEDdt8","created":1796235669537,"type":"session.text.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd2e06001rvfflsQceCEP1p","ordinal":0},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":18,"version":1}}
+
+data: {"id":"evt_237fd308a001lj3KZ8M6N2Mkyt","created":1796235669642,"type":"session.text.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd2e06001rvfflsQceCEP1p","ordinal":0,"delta":"I've launched the subagent to run the command and read `/etc/hostname`. I'll report both"}}
+
+data: {"id":"evt_237fd309b001Ijl3Cnh1gkmh0H","created":1796235669659,"type":"session.text.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd2e06001rvfflsQceCEP1p","ordinal":0,"delta":" outputs once it finishes."}}
+
+data: {"id":"evt_237fd309c001LeWw7NI2Bw5WwG","created":1796235669660,"type":"session.text.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd2e06001rvfflsQceCEP1p","ordinal":0,"text":"I've launched the subagent to run the command and read `/etc/hostname`. I'll report both outputs once it finishes."},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":19,"version":1}}
+
+data: {"id":"evt_237fd309f001Oi2hC8bXjWryqj","created":1796235669663,"type":"session.step.streamed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd2e06001rvfflsQceCEP1p"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":20,"version":1}}
+
+data: {"id":"evt_237fd30a1001tdxbnEO6w6l8ti","created":1796235669665,"type":"session.step.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd2e06001rvfflsQceCEP1p","finish":"stop","rawFinish":"stop","tokens":{"input":156,"output":28,"reasoning":0,"cache":{"read":6656,"write":0}},"cost":6.0168000000000004e-05},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":21,"version":1}}
+
+data: {"id":"evt_237fd30a3001HiLCPN6r3v3Kj5","created":1796235669667,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","cost":0.0007079160000000001,"tokens":{"input":3890,"output":160,"reasoning":0,"cache":{"read":9472,"write":0}}}}
+
+data: {"id":"evt_237fd30a7001N1upIa7Bq2jFe1","created":1796235669671,"type":"session.execution.succeeded","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":22,"version":1}}
+
+data: {"id":"evt_237fd30ab001vIhLYue0GrD2LJ","created":1796235669675,"type":"session.step.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","agent":"general","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},"assistantMessageID":"msg_237fd2e18001TaBcU07ZCOhRsp","started":1796235669018},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":5,"version":1}}
+
+data: {"id":"evt_237fd30ad001ZTbR23nmiBaXSI","created":1796235669677,"type":"session.step.first-token","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd2e18001TaBcU07ZCOhRsp"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":6,"version":1}}
+
+data: {"id":"evt_237fd30ae0012rp6E2VNUKso1C","created":1796235669678,"type":"session.text.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd2e18001TaBcU07ZCOhRsp","ordinal":0},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":7,"version":1}}
+
+data: {"id":"evt_237fd3115001dtGFX2n8Lxf2G2","created":1796235669781,"type":"session.text.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd2e18001TaBcU07ZCOhRsp","ordinal":0,"delta":"I"}}
+
+data: {"id":"evt_237fd31940010Y0Br0v3IIANv0","created":1796235669908,"type":"session.text.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd2e18001TaBcU07ZCOhRsp","ordinal":0,"delta":"'ll run both concurrently."}}
+
+data: {"id":"evt_237fd3194002fGhuzLUupfTi8I","created":1796235669908,"type":"session.tool.input.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd2e18001TaBcU07ZCOhRsp","id":"call_00_ET_6Wr9WcoODrWaDWDD9cws1687","name":"shell"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":8,"version":1}}
+
+data: {"id":"evt_237fd3198001Du0BO6uJs9YDcB","created":1796235669913,"type":"session.tool.input.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd2e18001TaBcU07ZCOhRsp","id":"call_01_ET_kLQTQrAWyktezfL3PgaS9778","name":"read"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":9,"version":1}}
+
+data: {"id":"evt_237fd319c001uONcrWfADNrDFN","created":1796235669916,"type":"session.tool.input.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd2e18001TaBcU07ZCOhRsp","id":"call_00_ET_6Wr9WcoODrWaDWDD9cws1687","text":"{\"command\": \"sleep 8; echo sub-done\"}"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":10,"version":1}}
+
+data: {"id":"evt_237fd319e001WbEha0xBrQ5PMG","created":1796235669918,"type":"session.tool.called","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd2e18001TaBcU07ZCOhRsp","id":"call_00_ET_6Wr9WcoODrWaDWDD9cws1687","input":{"command":"sleep 8; echo sub-done"},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":11,"version":1}}
+
+data: {"id":"evt_237fd319f00150wYpbRSvJj2o0","created":1796235669919,"type":"session.tool.input.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd2e18001TaBcU07ZCOhRsp","id":"call_01_ET_kLQTQrAWyktezfL3PgaS9778","text":"{\"path\": \"/etc/hostname\"}"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":12,"version":1}}
+
+data: {"id":"evt_237fd31a0001fVGEnwwCEaSIpN","created":1796235669920,"type":"session.tool.called","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd2e18001TaBcU07ZCOhRsp","id":"call_01_ET_kLQTQrAWyktezfL3PgaS9778","input":{"path":"/etc/hostname"},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":13,"version":1}}
+
+data: {"id":"evt_237fd31a1001JKxob0XGK5qr2d","created":1796235669921,"type":"session.text.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd2e18001TaBcU07ZCOhRsp","ordinal":0,"text":"I'll run both concurrently."},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":14,"version":1}}
+
+data: {"id":"evt_237fd31a2001amzpLIBonVioG7","created":1796235669922,"type":"session.step.streamed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd2e18001TaBcU07ZCOhRsp"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":15,"version":1}}
+
+data: {"id":"evt_237fd31ab001sqKW79JwxNcStv","created":1796235669931,"type":"session.tool.success","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd2e18001TaBcU07ZCOhRsp","id":"call_01_ET_kLQTQrAWyktezfL3PgaS9778","content":[{"type":"text","text":"Read file /etc/hostname, lines 1-1\n1: flow-sandbox"}],"metadata":{"truncated":false},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":16,"version":2}}
+
+data: {"id":"evt_237fd31af002r8njAiNfaOKcYe","created":1796235669935,"type":"session.tool.progress","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd2e18001TaBcU07ZCOhRsp","id":"call_00_ET_6Wr9WcoODrWaDWDD9cws1687","metadata":{"shellID":"sh_237fd31a7001Of7AAEaFSUuaek"}}}
+
+data: {"id":"evt_237fd50f4001Jb3Oo7Wbu7eEDM","created":1796235677940,"type":"shell.exited","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"id":"sh_237fd31a7001Of7AAEaFSUuaek","exit":0,"status":"exited"}}
+
+data: {"id":"evt_237fd50fd0017NUd87splgi0xh","created":1796235677949,"type":"session.tool.success","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd2e18001TaBcU07ZCOhRsp","id":"call_00_ET_6Wr9WcoODrWaDWDD9cws1687","content":[{"type":"text","text":"sub-done\n"}],"metadata":{"status":"completed","truncated":false,"exit":0},"executed":false},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":17,"version":2}}
+
+data: {"id":"evt_237fd51000016G37l9eyR9E7p6","created":1796235677952,"type":"session.step.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd2e18001TaBcU07ZCOhRsp","finish":"tool-calls","rawFinish":"tool_calls","tokens":{"input":1637,"output":80,"reasoning":0,"cache":{"read":3968,"write":0}},"cost":0.0003054539999999999},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":18,"version":1}}
+
+data: {"id":"evt_237fd5102001b62XlTHXk7MaZI","created":1796235677954,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","cost":0.0003054539999999999,"tokens":{"input":1637,"output":80,"reasoning":0,"cache":{"read":3968,"write":0}}}}
+
+data: {"id":"evt_237fd5404001EyljTOnpngxJh8","created":1796235678724,"type":"session.step.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","agent":"general","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},"assistantMessageID":"msg_237fd510d001UszvLBUto5cB4y","started":1796235677968},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":19,"version":1}}
+
+data: {"id":"evt_237fd540800167dSKMx2bfBJVY","created":1796235678729,"type":"session.step.first-token","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd510d001UszvLBUto5cB4y"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":20,"version":1}}
+
+data: {"id":"evt_237fd540b001G3lxnlB4E5MU5U","created":1796235678731,"type":"session.text.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd510d001UszvLBUto5cB4y","ordinal":0},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":21,"version":1}}
+
+data: {"id":"evt_237fd547100146bP8sHcq2ZFPH","created":1796235678833,"type":"session.text.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd510d001UszvLBUto5cB4y","ordinal":0,"delta":"Both tasks done.\n\n**1. Shell command output** (`sleep 8; echo sub-done`):\n```\nsub-done\n"}}
+
+data: {"id":"evt_237fd54d90013lLh1UnOKV637m","created":1796235678937,"type":"session.text.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd510d001UszvLBUto5cB4y","ordinal":0,"delta":"```\n\n**2. Contents of `/etc/hostname`** (verbatim):\n```\nflow-sandbox\n```"}}
+
+data: {"id":"evt_237fd552a001inNEBUboCgLh80","created":1796235679018,"type":"session.text.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd510d001UszvLBUto5cB4y","ordinal":0,"text":"Both tasks done.\n\n**1. Shell command output** (`sleep 8; echo sub-done`):\n```\nsub-done\n```\n\n**2. Contents of `/etc/hostname`** (verbatim):\n```\nflow-sandbox\n```"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":22,"version":1}}
+
+data: {"id":"evt_237fd552d001jiUNMscDY7s06T","created":1796235679021,"type":"session.step.streamed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd510d001UszvLBUto5cB4y"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":23,"version":1}}
+
+data: {"id":"evt_237fd55300010ORJYYIoky6KRB","created":1796235679024,"type":"session.step.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","assistantMessageID":"msg_237fd510d001UszvLBUto5cB4y","finish":"stop","rawFinish":"stop","tokens":{"input":229,"output":56,"reasoning":0,"cache":{"read":5504,"write":0}},"cost":8.4462e-05},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":24,"version":1}}
+
+data: {"id":"evt_237fd5532001wSx2k1OSg2vuUD","created":1796235679026,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","cost":0.0003899159999999999,"tokens":{"input":1866,"output":136,"reasoning":0,"cache":{"read":9472,"write":0}}}}
+
+data: {"id":"evt_237fd5537001TaIE8qDR6EDVAn","created":1796235679032,"type":"session.execution.succeeded","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":25,"version":1}}
+
+data: {"id":"evt_237fd554a001sfZRJJo8VVkE4G","created":1796235679050,"type":"session.inbox.enqueued","data":{"inboxID":"msg_237fd2df7001fnEdvqFYaGwbRM","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","item":{"type":"synthetic","payload":{"text":"<background-result kind=\"subagent\" sessionID=\"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62\" state=\"completed\" description=\"Run shell and read hostname\">\nBoth tasks done.\n\n**1. Shell command output** (`sleep 8; echo sub-done`):\n```\nsub-done\n```\n\n**2. Contents of `/etc/hostname`** (verbatim):\n```\nflow-sandbox\n```\n</background-result>","description":"Run shell and read hostname","metadata":{"source":"subagent","childID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","agent":"General","state":"completed"}},"delivery":"steer"}},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":23,"version":1}}
+
+data: {"id":"evt_237fd554c001sD6a6D20JfuN4i","created":1796235679052,"type":"experimental.job.updated","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"info":{"kind":"subagent","id":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","status":"completed","title":"Run shell and read hostname","time":{"started":1796235668983,"completed":1796235679052},"childSessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","agent":"General","description":"Run shell and read hostname"}}}
+
+data: {"id":"evt_237fd554c0025azPQkx640XRfy","created":1796235679052,"type":"session.execution.started","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":24,"version":1}}
+
+data: {"id":"evt_237fd5552001AGIVZM3V773hIg","created":1796235679058,"type":"session.inbox.delivered","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","inboxID":"msg_237fd2df7001fnEdvqFYaGwbRM"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":25,"version":1}}
+
+data: {"id":"evt_237fd577f001c9BMemcdHefoOf","created":1796235679615,"type":"session.step.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","agent":"build","model":{"id":"deepseek-flash","providerID":"deepseek","variant":"default"},"assistantMessageID":"msg_237fd5555001fprPM9dMbo6Czb","started":1796235679063},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":26,"version":1}}
+
+data: {"id":"evt_237fd5783001Y345y74Uln2Lv1","created":1796235679619,"type":"session.step.first-token","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd5555001fprPM9dMbo6Czb"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":27,"version":1}}
+
+data: {"id":"evt_237fd5784001I17GmTKPgEOr2c","created":1796235679620,"type":"session.text.started","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd5555001fprPM9dMbo6Czb","ordinal":0},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":28,"version":1}}
+
+data: {"id":"evt_237fd57dc001t1RNv0bZMpiqBA","created":1796235679708,"type":"session.text.delta","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd5555001fprPM9dMbo6Czb","ordinal":0,"delta":"The shell command printed `sub-done` and `/etc/hostname` contains `flow-sandbox`."}}
+
+data: {"id":"evt_237fd57dc0027Uys3Ts1LY7ShM","created":1796235679708,"type":"session.text.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd5555001fprPM9dMbo6Czb","ordinal":0,"text":"The shell command printed `sub-done` and `/etc/hostname` contains `flow-sandbox`."},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":29,"version":1}}
+
+data: {"id":"evt_237fd57e0001H2EbSnaJzHzOzW","created":1796235679712,"type":"session.step.streamed","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd5555001fprPM9dMbo6Czb"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":30,"version":1}}
+
+data: {"id":"evt_237fd57e2001DZMZdrSEP9ceGt","created":1796235679714,"type":"session.step.ended","location":{"directory":"/home/flow/work/.sessions/wal"},"data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","assistantMessageID":"msg_237fd5555001fprPM9dMbo6Czb","finish":"stop","rawFinish":"stop","tokens":{"input":162,"output":28,"reasoning":0,"cache":{"read":6784,"write":0}},"cost":6.1452e-05},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":31,"version":1}}
+
+data: {"id":"evt_237fd57e4001MQvspnnGv4MDJp","created":1796235679716,"type":"session.usage.updated","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","cost":0.0007693680000000001,"tokens":{"input":4052,"output":188,"reasoning":0,"cache":{"read":16256,"write":0}}}}
+
+data: {"id":"evt_237fd57e7001G0q8Vvi93xOBB0","created":1796235679719,"type":"session.execution.succeeded","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61","seq":32,"version":1}}
+
+data: {"id":"evt_237fd63d20015xowZFbdmSrlq9","created":1796235682770,"type":"session.deleted","data":{"sessionID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62"},"durable":{"aggregateID":"ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62","seq":26,"version":2}}
+
