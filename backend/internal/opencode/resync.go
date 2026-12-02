@@ -45,6 +45,19 @@ func (t *turn) resync(msgs []Message) (drafts []event.EventDraft, ended bool) {
 // to its last step, so the sums per model and the turn's own model name the same step as the one that ended it.
 func (t *turn) sumUp(msgs []Message) {
 	t.usage, t.cost, t.steps, t.models = t.base.usage, t.base.cost, t.base.steps, slices.Clone(t.base.models)
+	t.recordSteps(msgs, false)
+}
+
+// sumNew adds the record's finished steps the turn has not counted yet to its sums, and leaves the ones it has: a
+// subagent's translator hands every step on as it comes (takeSums), so it holds no sums the record could replace, and a
+// step its frames or an earlier read counted is in its counted set. The models are found as sumUp finds them.
+func (t *turn) sumNew(msgs []Message) {
+	t.recordSteps(msgs, true)
+}
+
+// recordSteps walks the record's assistant entries up to the execution's end and adds each finished step to the sums,
+// marking it counted; onlyNew skips a step already counted. The turn's model follows the entries (sumUp).
+func (t *turn) recordSteps(msgs []Message, onlyNew bool) {
 	model := t.model
 	for _, m := range msgs {
 		if m.Type == "idle" {
@@ -60,7 +73,7 @@ func (t *turn) sumUp(msgs []Message) {
 			// stream, where that start advanced it.
 			model = named
 		}
-		if !m.Done || m.Tokens == nil {
+		if !m.Done || m.Tokens == nil || (onlyNew && t.counted[m.ID]) {
 			continue
 		}
 		// The same sum the step frames make, per model too: the entry's model is what the step ran on, which is
@@ -73,6 +86,24 @@ func (t *turn) sumUp(msgs []Message) {
 		t.counted[m.ID] = true
 	}
 	t.model = model
+}
+
+// resyncChild maps a subagent's record to the drafts the log is missing, as resync does for a turn: msgs are the
+// child's entries since its round's trigger, oldest first. The steps the translator has not counted yet are added to
+// its sums (sumNew), for the caller to hand on. The child's end ends no turn: an idle entry closes the calls the child
+// left open and says the round ended, with the outcome the entry carries.
+func (t *turn) resyncChild(msgs []Message) (drafts []event.EventDraft, ended bool, outcome string) {
+	t.sumNew(msgs)
+	for _, m := range msgs {
+		switch m.Type {
+		case "assistant":
+			drafts = append(drafts, t.resyncParts(m)...)
+		case "idle":
+			// No time to measure an open call's duration from, as in resync.
+			return append(drafts, t.closeOpenTools(0)...), true, m.Outcome
+		}
+	}
+	return drafts, false, ""
 }
 
 // resyncParts is one assistant entry: its parts in order, each the block or the call it is. The ordinal of a text or
