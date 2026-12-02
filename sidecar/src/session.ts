@@ -155,6 +155,9 @@ export class Session {
   private input: Channel<SDKUserMessage> | undefined;
   private pump: Promise<void> | undefined;
   private turn: RunningTurn | undefined;
+  // background: the background tasks Claude Code runs right now, as its last
+  // background_tasks_changed listed them.
+  private background: string[] = [];
   private active: Pending | undefined;
   private readonly queue: Pending[] = [];
   private readonly answered = new Set<string>();
@@ -353,6 +356,8 @@ export class Session {
     if (this.q === q) {
       this.q = undefined;
       this.input = undefined;
+      // The background tasks went with the process.
+      this.background = [];
       // A re-created query is checked again: its Claude Code process loads
       // the definitions anew.
       this.agentsChecked = false;
@@ -367,6 +372,15 @@ export class Session {
     if (m.type === "system" && m.subtype === "init") {
       // The session exists now: a restarted query resumes it.
       this.resumeNext = true;
+    }
+    if (m.type === "system" && m.subtype === "background_tasks_changed") {
+      // Each message lists every live task: it replaces the last list.
+      const tasks: unknown = (m as { tasks?: unknown }).tasks;
+      this.background = Array.isArray(tasks)
+        ? tasks
+            .map((t: unknown) => (t as { task_id?: unknown } | null)?.task_id)
+            .filter((id): id is string => typeof id === "string")
+        : [];
     }
     if (
       this.turn === undefined &&
@@ -514,9 +528,15 @@ export class Session {
     return new Promise((resolve) => this.idleWaiters.push(resolve));
   }
 
+  // interrupt: one stop, one thing. A running turn is interrupted and its
+  // background tasks stay (a dev server outlives the turn that started it);
+  // only a stop with no turn running ends them.
   private async interrupt(): Promise<void> {
     const turn = this.turn;
-    if (turn === undefined) return;
+    if (turn === undefined) {
+      await this.stopBackground();
+      return;
+    }
     turn.interrupted = true;
     // Requests waiting for the owner are answered as the interrupt they are.
     this.cancelRequests(INTERRUPTED, true);
@@ -533,6 +553,21 @@ export class Session {
       await q.interrupt();
     } catch (err) {
       this.deps.log(`interrupt failed: ${errorText(err)}`);
+    }
+  }
+
+  // stopBackground ends every background task Claude Code still runs. It
+  // reports nothing itself: each task's own task_notification tells it
+  // stopped. One failing stop does not keep the next from going out.
+  private async stopBackground(): Promise<void> {
+    const q = this.q;
+    if (q === undefined) return;
+    for (const id of [...this.background]) {
+      try {
+        await q.stopTask(id);
+      } catch (err) {
+        this.deps.log(`stopping task ${id} failed: ${errorText(err)}`);
+      }
     }
   }
 

@@ -109,6 +109,11 @@ interface Ctx {
   supportedAgents: () => Promise<AgentInfo[]>;
   agentQueries: number;
   closed: boolean;
+  // interrupts counts the query's interrupt() calls; stopped lists every
+  // stopTask id in call order, failStop the ids whose stopTask rejects.
+  interrupts: number;
+  stopped: string[];
+  failStop: Set<string>;
 }
 
 function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
@@ -126,6 +131,9 @@ function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
       supportedAgents: async () => [],
       agentQueries: 0,
       closed: false,
+      interrupts: 0,
+      stopped: [],
+      failStop: new Set(),
       next: async () => (await it.next()).value as SDKUserMessage | undefined,
       emit: (m) => out.push(m),
       ask: (toolName, input, o) => {
@@ -153,8 +161,13 @@ function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
     })();
     return Object.assign(gen, {
       interrupt: async () => {
+        ctx.interrupts++;
         onInterrupt?.();
         return undefined;
+      },
+      stopTask: async (taskId: string) => {
+        ctx.stopped.push(taskId);
+        if (ctx.failStop.has(taskId)) throw new Error(`no task ${taskId}`);
       },
       setPermissionMode: async (mode: string) => {
         // As the SDK: bypassPermissions only when allowed at the start.
@@ -327,6 +340,34 @@ function result(
     }),
     ...over,
   };
+}
+
+// backgroundTasks is Claude Code's list of the live background tasks.
+function backgroundTasks(ids: string[]) {
+  return {
+    ...base,
+    type: "system",
+    subtype: "background_tasks_changed",
+    tasks: ids.map((id) => ({
+      task_id: id,
+      task_type: "local_bash",
+      description: `task ${id}`,
+    })),
+  };
+}
+
+// settle gives the sidecar time for work that writes no draft.
+function settle(ms = 100): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+// waitFor polls until pred holds.
+async function waitFor(pred: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 3000;
+  while (!pred()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await settle(10);
+  }
 }
 
 function messageText(u: SDKUserMessage | undefined): unknown {
@@ -1382,6 +1423,120 @@ describe("stdio loop against a stand-in SDK", () => {
         "subagentPolicy",
       );
     }
+  });
+
+  it("turn.interrupt with no turn running stops each background task, not the query", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(backgroundTasks(["bash_1", "bash_2"]));
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    h.send("turn.interrupt", {});
+    await waitFor(
+      () => sdk.calls[0].stopped.length === 2,
+      "two stopTask calls",
+    );
+    expect(sdk.calls[0].stopped).toEqual(["bash_1", "bash_2"]);
+    expect(sdk.calls[0].interrupts).toBe(0);
+    await h.close();
+    expect(sdk.calls[0].interrupts).toBe(0);
+  });
+
+  it("turn.interrupt during a turn interrupts it and leaves the background tasks running", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        const interrupted = ctx.interrupted();
+        ctx.emit(backgroundTasks(["bash_1"]));
+        await interrupted;
+        ctx.emit(
+          result(u, {
+            subtype: "error_during_execution",
+            is_error: true,
+            errors: [],
+          }),
+        );
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await h.kind("provider.passthrough");
+    h.send("turn.interrupt", {});
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      outcome: "interrupted",
+    });
+    expect(sdk.calls[0].interrupts).toBe(1);
+    expect(sdk.calls[0].stopped).toEqual([]);
+    await h.close();
+    expect(sdk.calls[0].stopped).toEqual([]);
+  });
+
+  it("an empty background_tasks_changed leaves nothing for turn.interrupt to stop", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(backgroundTasks(["bash_1"]));
+        ctx.emit(backgroundTasks([]));
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    h.send("turn.interrupt", {});
+    await settle();
+    expect(sdk.calls[0].stopped).toEqual([]);
+    expect(sdk.calls[0].interrupts).toBe(0);
+    await h.close();
+  });
+
+  it("a failing stopTask does not keep the next task from being stopped", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        ctx.failStop.add("bash_1");
+        const u = await ctx.next();
+        ctx.emit(backgroundTasks(["bash_1", "bash_2"]));
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    h.send("turn.interrupt", {});
+    await waitFor(
+      () => sdk.calls[0].stopped.length === 2,
+      "two stopTask calls",
+    );
+    expect(sdk.calls[0].stopped).toEqual(["bash_1", "bash_2"]);
+    await waitFor(
+      () => h.stderr().includes("stopping task bash_1 failed"),
+      "the failure logged",
+    );
+    await h.close();
+  });
+
+  it("turn.interrupt before the first message does nothing", async () => {
+    const sdk = fakeSDK([]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("turn.interrupt", {});
+    await settle();
+    expect(sdk.calls).toHaveLength(0);
+    expect(h.drafts).toEqual([]);
+    await h.close();
   });
 
   it("[docs only] a resume start passes resume, never sessionId", async () => {

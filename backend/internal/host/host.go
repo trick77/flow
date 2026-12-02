@@ -573,6 +573,14 @@ func (h *Host) apply(c event.Command, p any) error {
 	case *event.TurnInterrupt:
 		if h.turn != "" {
 			h.interrupt(cmd)
+		} else if !h.stopped {
+			// No turn to interrupt, but the provider may still run background work only it can stop: the adapter
+			// decides (Claude stops its background tasks, OpenCode ignores it). Nothing is logged and no status
+			// changes: what the provider stops reports itself.
+			if c, err := event.NewCommand(cmd, h.cfg.Spec.Session.ID, event.CmdTurnInterrupt,
+				event.TurnInterrupt{}); err == nil {
+				h.send(c)
+			}
 		}
 	case *event.PermissionReply:
 		req := h.pendingPerm
