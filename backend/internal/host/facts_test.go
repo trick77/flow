@@ -69,19 +69,26 @@ func (f *fakeFacts) Take(ctx context.Context, dir string) (turnfacts.Snapshot, e
 	return turnfacts.Snapshot{Head: "head-" + dir, Tree: "tree-" + dir}, nil
 }
 
+// Facts answers with the hook's facts, or one change and one commit; a call without an error also returns the end
+// snapshot "end-head-<dir>"/"end-tree-<dir>", as the real one does once its end snapshot is taken.
 func (f *fakeFacts) Facts(ctx context.Context, dir, repo string, start turnfacts.Snapshot,
-	base turnfacts.Base) (*event.FilesChanged, *event.CommitsAdded, error) {
+	base turnfacts.Base) (*event.FilesChanged, *event.CommitsAdded, *turnfacts.Snapshot, error) {
 	f.mu.Lock()
 	f.asked = append(f.asked, repo)
 	hook := f.factHook
 	f.mu.Unlock()
 	f.factCalls <- factCall{dir: dir, repo: repo, start: start, base: base}
+	files := &event.FilesChanged{Repo: repo, Files: []event.FileChange{{Path: "x.txt",
+		Change: event.FileChangeKindModified, Added: 1}}}
+	commits := &event.CommitsAdded{Repo: repo, Count: 1, Ahead: 1, Head: "commit"}
+	var err error
 	if hook != nil {
-		return hook(ctx, dir, repo, start, base)
+		files, commits, err = hook(ctx, dir, repo, start, base)
 	}
-	return &event.FilesChanged{Repo: repo, Files: []event.FileChange{{Path: "x.txt",
-			Change: event.FileChangeKindModified, Added: 1}}},
-		&event.CommitsAdded{Repo: repo, Count: 1, Ahead: 1, Head: "commit"}, nil
+	if err != nil {
+		return files, commits, nil, err
+	}
+	return files, commits, &turnfacts.Snapshot{Head: "end-head-" + dir, Tree: "end-tree-" + dir}, nil
 }
 
 // calls are the dirs Take ran on and the repos Facts ran on, in order.
@@ -829,5 +836,184 @@ func TestFacts_realGit(t *testing.T) {
 	}
 	if commits.Repo != "local/repo" || commits.Count != 1 || commits.Head == "" {
 		t.Errorf("commits.added = %+v", commits)
+	}
+}
+
+// waitSnaps waits until the open turn holds a start snapshot for every one of n worktrees.
+func waitSnaps(t *testing.T, h *Host, turn string, n int) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		h.mu.Lock()
+		ok := h.snapTurn == turn && len(h.snaps) == n
+		h.mu.Unlock()
+		if ok {
+			return
+		}
+	}
+	t.Fatalf("turn %s never got its %d start snapshots", turn, n)
+}
+
+// A provider turn right after a turn whose end facts were read starts from that end's snapshot: no Take, and its
+// facts compare against where the last turn ended.
+func TestFacts_providerTurnStartsWhereTheLastEnded(t *testing.T) {
+	ff := newFakeFacts()
+	f := newFake()
+	r := startFacts(t, spec(), f, ff)
+	dir := "/home/flow/work/.sessions/demo/toolkit"
+	_, _ = r.h.Command(send(t, "m1", "go"))
+	<-ff.taking
+	<-f.got
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	r.waitKind(event.KindTurnEnded, 1)
+	if call := <-ff.factCalls; call.start.Tree != "tree-"+dir {
+		t.Fatalf("first turn compared against %+v", call.start)
+	}
+
+	f.out <- providerTurn()
+	r.waitKind(event.KindTurnStarted, 2)
+	waitSnaps(t, r.h, "t-2", 1)
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	gapless(t, evs)
+	if call := <-ff.factCalls; call.start.Tree != "end-tree-"+dir || call.start.Head != "end-head-"+dir {
+		t.Errorf("provider turn compared against %+v, want the last end", call.start)
+	}
+	if took, _ := ff.calls(); len(took) != 1 {
+		t.Errorf("Take ran on %v, want only the first turn's", took)
+	}
+	var second []string
+	for _, e := range evs {
+		if (e.Kind == event.KindFilesChanged || e.Kind == event.KindCommitsAdded) && e.Turn == "t-2" {
+			second = append(second, string(e.Kind))
+		}
+	}
+	if !slices.Equal(second, []string{"files.changed", "commits.added"}) {
+		t.Errorf("provider turn's facts %v", second)
+	}
+}
+
+// A provider turn with no end snapshot to start from (the host's first turn) takes its own, and its facts still come.
+// A worktree with one keeps it; only the other is taken.
+func TestFacts_providerTurnTakesWhatItLacks(t *testing.T) {
+	t.Run("first turn", func(t *testing.T) {
+		ff := newFakeFacts()
+		f := newFake()
+		r := startFacts(t, spec(), f, ff)
+		dir := "/home/flow/work/.sessions/demo/toolkit"
+		f.out <- providerTurn()
+		if got := <-ff.taking; got != dir {
+			t.Fatalf("Take on %q", got)
+		}
+		waitSnaps(t, r.h, "t-1", 1)
+		f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+		evs := r.waitKind(event.KindTurnEnded, 1)
+		gapless(t, evs)
+		if call := <-ff.factCalls; call.start.Tree != "tree-"+dir {
+			t.Errorf("compared against %+v", call.start)
+		}
+		if got := repoOfNames(t, evs); !slices.Equal(got, []string{"files.changed=trick77/toolkit",
+			"commits.added=trick77/toolkit"}) {
+			t.Errorf("events %v", got)
+		}
+	})
+	t.Run("facts failed for one", func(t *testing.T) {
+		ff := newFakeFacts()
+		ff.setFactHook(func(_ context.Context, _, repo string, _ turnfacts.Snapshot,
+			_ turnfacts.Base) (*event.FilesChanged, *event.CommitsAdded, error) {
+			if repo == "a/one" {
+				return nil, nil, errors.New("git broke")
+			}
+			return &event.FilesChanged{Repo: repo}, nil, nil
+		})
+		f := newFake()
+		r := startFacts(t, specTwoWorktrees(), f, ff)
+		_, _ = r.h.Command(send(t, "m1", "go"))
+		<-ff.taking
+		<-ff.taking
+		<-f.got
+		f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+		r.waitKind(event.KindTurnEnded, 1)
+		<-ff.factCalls
+		<-ff.factCalls
+
+		f.out <- providerTurn()
+		if got := <-ff.taking; got != "/w/one" {
+			t.Fatalf("Take on %q, want only the worktree without an end snapshot", got)
+		}
+		waitSnaps(t, r.h, "t-2", 2)
+		f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+		evs := r.waitKind(event.KindTurnEnded, 2)
+		gapless(t, evs)
+		calls := []factCall{<-ff.factCalls, <-ff.factCalls}
+		slices.SortFunc(calls, func(a, b factCall) int { return strings.Compare(a.repo, b.repo) })
+		if calls[0].start.Tree != "tree-/w/one" || calls[1].start.Tree != "end-tree-/w/two" {
+			t.Errorf("provider turn compared against %+v and %+v", calls[0].start, calls[1].start)
+		}
+		if took, _ := ff.calls(); len(took) != 3 {
+			t.Errorf("Take ran on %v", took)
+		}
+	})
+}
+
+// The real implementation: a file a background command writes after a turn ended counts for the provider turn that
+// follows, and what the turn before did does not come again.
+func TestFacts_realGitProviderTurn(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is not installed")
+	}
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		c := exec.Command(git, append([]string{"-C", dir, "-c", "user.name=flow", "-c", "user.email=flow@example.com",
+			"-c", "commit.gpgsign=false"}, args...)...)
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("init")
+	write("a.txt", "one\n")
+	run("add", "-A")
+	run("commit", "-m", "start")
+
+	sp := spec()
+	sp.Session.Replay = false
+	sp.Worktrees = []flowdproto.WorktreeState{{Repo: "local/repo", Branch: "flow/demo", Path: dir}}
+	f := newFake()
+	r := startFacts(t, sp, f, gitFacts{})
+	_, _ = r.h.Command(send(t, "m1", "go"))
+	<-f.got
+	write("a.txt", "one\ntwo\n")
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	r.waitKind(event.KindTurnEnded, 1)
+
+	write("late.txt", "from the background\n") // between the turns
+	f.out <- providerTurn()
+	r.waitKind(event.KindTurnStarted, 2)
+	waitSnaps(t, r.h, "t-2", 1)
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	gapless(t, evs)
+	var paths []string
+	for _, e := range evs {
+		if e.Kind != event.KindFilesChanged || e.Turn != "t-2" {
+			continue
+		}
+		var files event.FilesChanged
+		if err := json.Unmarshal(e.Data, &files); err != nil {
+			t.Fatal(err)
+		}
+		for _, fc := range files.Files {
+			paths = append(paths, fc.Path)
+		}
+	}
+	if !slices.Equal(paths, []string{"late.txt"}) {
+		t.Errorf("provider turn's files %v, want only late.txt", paths)
 	}
 }

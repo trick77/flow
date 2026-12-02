@@ -246,9 +246,25 @@ type MessageDequeued struct {
 	Reason    DequeueReason `json:"reason"`
 }
 
+// TurnOrigin is part of the contract.
+type TurnOrigin string
+
+// TurnOrigin values.
+const (
+	TurnOriginUser     TurnOrigin = "user"
+	TurnOriginProvider TurnOrigin = "provider"
+)
+
+// TurnOriginValues lists every TurnOrigin.
+var TurnOriginValues = []TurnOrigin{TurnOriginUser, TurnOriginProvider}
+
 // TurnStarted is part of the contract.
 type TurnStarted struct {
-	MessageID string `json:"messageId"`
+	// The user message the turn answers; absent on a turn the provider started.
+	MessageID string `json:"messageId,omitempty"`
+	// Who started the turn; absent means user. provider: the agent went on by itself (a background task ended, a
+	// wake-up), announced by the adapter.
+	Origin TurnOrigin `json:"origin,omitempty"`
 	// The session's provider, written by the host.
 	Provider Provider `json:"provider,omitempty"`
 	// The model the session is set to as the turn starts, written by the host. A session can change model between

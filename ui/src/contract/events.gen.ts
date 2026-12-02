@@ -147,8 +147,17 @@ export interface MessageDequeued {
   reason: DequeueReason;
 }
 
+export type TurnOrigin = "user" | "provider";
+export const TURN_ORIGIN_VALUES: readonly TurnOrigin[] = ["user", "provider"];
+
 export interface TurnStarted {
-  messageId: string;
+  /** The user message the turn answers; absent on a turn the provider started. */
+  messageId?: string;
+  /**
+   * Who started the turn; absent means user. provider: the agent went on by itself (a background task
+   * ended, a wake-up), announced by the adapter.
+   */
+  origin?: TurnOrigin;
   /** The session's provider, written by the host. */
   provider?: Provider;
   /**

@@ -428,11 +428,20 @@ func splitNUL(b []byte) []string {
 // commits it added to the branch, counted against the base. It takes the end snapshot itself, so a turn that changed
 // nothing gives two nils. The two answers are independent where they can be: the commits part runs also when the work
 // tree cannot be compared, and both results come with the errors joined.
-func Facts(ctx context.Context, dir, repo string, start Snapshot, base Base) (*event.FilesChanged, *event.CommitsAdded, error) {
+//
+// The end snapshot comes back too, so a turn that follows can start from it: what changed between the two turns then
+// counts for the later one. It is nil when the work tree could not be snapshotted; the HEAD-only fallback the commits
+// part uses has no tree and is no start for a turn.
+func Facts(ctx context.Context, dir, repo string, start Snapshot, base Base) (*event.FilesChanged, *event.CommitsAdded, *Snapshot, error) {
 	var end Snapshot
+	var snap *Snapshot
 	st, err := openStore(ctx, dir)
 	if err == nil {
 		end, err = takeFrom(ctx, dir, st, start)
+		if err == nil {
+			s := end
+			snap = &s
+		}
 	}
 	if err != nil {
 		// The commits part needs neither a tree nor an index nor the side store: only HEAD and the branch it names.
@@ -446,7 +455,7 @@ func Facts(ctx context.Context, dir, repo string, start Snapshot, base Base) (*e
 		files, err = changedFiles(ctx, dir, st.env, repo, start, end)
 	}
 	commits, cerr := addedCommits(ctx, dir, repo, start, end, base)
-	return files, commits, errors.Join(err, cerr)
+	return files, commits, snap, errors.Join(err, cerr)
 }
 
 // changedFiles compares the two trees. No index, no patch: the names, the kinds and the line counts. Both trees are in
