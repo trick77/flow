@@ -77,6 +77,10 @@ type Service struct {
 	// Titles, when set, names a session created with a first message and no title of the owner's after that
 	// message, in the background (internal/helper); nil keeps the title derived from the message.
 	Titles Titler
+	// BeforeHost runs, with the session's flowd and its provider, before a call starts a session's host that does not
+	// run yet (a create, the first message after a stop), never for a host already running. It bounds its own work and
+	// cannot fail the start: the config sync. nil: none.
+	BeforeHost func(ctx context.Context, api flowdproto.API, provider string)
 
 	// titling holds the background title calls (FlushTitles and tests wait for them).
 	titling sync.WaitGroup
@@ -693,10 +697,21 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 		return nil, false, err
 	}
 	spec.ResumeReason = reason
+	before := s.BeforeHost == nil
 	for attempt := 0; ; attempt++ {
 		if api == nil {
 			if api, err = sandbox(); err != nil {
 				return nil, false, err
+			}
+		}
+		if !before {
+			// An unreachable flowd gets nothing run on it: EnsureSession below fails the same way, and the retry runs
+			// it on the fresh flowd.
+			if running, err := hostRunning(ctx, api, se.ID); !errors.Is(err, flowdproto.ErrUnavailable) {
+				before = true
+				if !running {
+					s.BeforeHost(ctx, api, se.Provider)
+				}
 			}
 		}
 		st, err := api.EnsureSession(ctx, spec)
@@ -721,6 +736,13 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 		s.recordWorktrees(ctx, se.ID, st.Worktrees)
 		return api, st.Started, nil
 	}
+}
+
+// hostRunning reports whether flowd says the session's host runs, with flowd's error: one (none there yet) counts as
+// not running.
+func hostRunning(ctx context.Context, api flowdproto.API, id string) (bool, error) {
+	st, err := api.Session(ctx, id)
+	return err == nil && (st.Unit == flowdproto.UnitActive || st.Unit == flowdproto.UnitActivating), err
 }
 
 // CommandHeld sends a command that must not set the session's queue moving. A host Command starts drains the queue

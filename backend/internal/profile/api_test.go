@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/store"
@@ -253,4 +254,66 @@ type failingUpdate struct{ SQL }
 
 func (failingUpdate) Update(context.Context, Patch) (Profile, error) {
 	return Profile{}, errors.New("disk full")
+}
+
+// The sync route answers the state Sync starts with (202), conflict without a repository, not_implemented without
+// a Sync; a PATCH that changes the repository (clearing it too) starts a sync, one that keeps it does not.
+func TestAPI_syncConfigRepo(t *testing.T) {
+	s := openSQL(t)
+	if w := call(t, (&API{Store: s}).SyncConfigRepo, "POST", ""); w.Code != http.StatusNotImplemented {
+		t.Errorf("without Sync: %d", w.Code)
+	}
+	syncs := make(chan struct{}, 10)
+	a := &API{Store: s, Sync: func(ctx context.Context) (ConfigSync, bool, error) {
+		syncs <- struct{}{}
+		p, err := s.Get(ctx)
+		if err != nil || p.ConfigRepo == "" {
+			return ConfigSync{}, false, err
+		}
+		return ConfigSync{State: "syncing", Commit: "abc", Files: 3}, true, nil
+	}}
+	w := call(t, a.SyncConfigRepo, "POST", "")
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"conflict"`) {
+		t.Errorf("no repository: %d %s", w.Code, w.Body)
+	}
+	<-syncs
+	if w := call(t, a.UpdateProfile, "PATCH", `{"configRepo":"dev/agent-config"}`); w.Code != http.StatusOK {
+		t.Fatalf("patch: %d %s", w.Code, w.Body)
+	}
+	select {
+	case <-syncs:
+	case <-time.After(5 * time.Second):
+		t.Fatal("setting a repository started no sync")
+	}
+	if w := call(t, a.UpdateProfile, "PATCH", `{"configRepo":"dev/agent-config","gitName":"Jan"}`); w.Code != http.StatusOK {
+		t.Fatalf("patch: %d %s", w.Code, w.Body)
+	}
+	w = call(t, a.SyncConfigRepo, "POST", "")
+	var cs apitypes.ConfigSync
+	if err := json.Unmarshal(w.Body.Bytes(), &cs); err != nil || w.Code != http.StatusAccepted ||
+		cs.State != apitypes.ConfigSyncStateSyncing || cs.Commit != "abc" || cs.Files != 3 {
+		t.Errorf("sync: %d %s", w.Code, w.Body)
+	}
+	<-syncs
+	select {
+	case <-syncs:
+		t.Error("a PATCH that kept the repository started a sync")
+	default:
+	}
+	if w := call(t, a.UpdateProfile, "PATCH", `{"configRepo":""}`); w.Code != http.StatusOK {
+		t.Fatalf("clear: %d", w.Code)
+	}
+	select {
+	case <-syncs: // the unlink
+	case <-time.After(5 * time.Second):
+		t.Error("clearing the repository started no sync")
+	}
+	if w := call(t, a.UpdateProfile, "PATCH", `{"configRepo":""}`); w.Code != http.StatusOK {
+		t.Fatalf("clear again: %d", w.Code)
+	}
+	select {
+	case <-syncs:
+		t.Error("a PATCH that kept the repository cleared started a sync")
+	case <-time.After(50 * time.Millisecond):
+	}
 }

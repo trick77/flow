@@ -1,0 +1,318 @@
+// Package configsync runs the owner's agent config sync: flowd's config_sync job (flowdproto.JobConfigSync) on the
+// home volume every sandbox mounts, its outcome recorded in the profile (owner: profile and settings area,
+// docs/ownership.md).
+package configsync
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/layout"
+	"github.com/trick77/flow/internal/profile"
+)
+
+// Jobs is what a sync needs of the sandboxes area (*sandboxes.Manager is one).
+type Jobs interface {
+	// RunJob starts the job on api and waits until it ended or ctx did.
+	RunJob(ctx context.Context, api flowdproto.API, spec flowdproto.JobSpec) (flowdproto.JobState, error)
+	// AnyWarm returns the flowd of any warm sandbox, never starting one; an error when none is warm.
+	AnyWarm(ctx context.Context) (flowdproto.API, error)
+}
+
+// Sync states as the profile records them (apitypes.ConfigSyncState).
+const (
+	stateNever   = string(apitypes.ConfigSyncStateNever)
+	stateSyncing = string(apitypes.ConfigSyncStateSyncing)
+	stateSynced  = string(apitypes.ConfigSyncStateSynced)
+	stateFailed  = string(apitypes.ConfigSyncStateFailed)
+)
+
+// Exit codes of the config_sync job (flowdproto.JobConfigSync).
+const exitNoFastForward = 2
+
+// jobTimeout is the job's own limit in flowd; runTimeout bounds a whole run past it (flowd ends the job at its limit
+// and needs a moment to record the result).
+const (
+	jobTimeout = 2 * time.Minute
+	runTimeout = 3 * time.Minute
+	// recordTimeout bounds writing the outcome.
+	recordTimeout = 10 * time.Second
+)
+
+// Service runs one sync at a time, sandbox-wide: the home volume holds one checkout. A sync of the profile's
+// repository fetches it; one after the repository was cleared unlinks it (a job with no repository: flowd removes
+// the memory file Flow wrote and keeps the checkout) and records the state never.
+type Service struct {
+	Profile profile.Store
+	Jobs    Jobs
+	// Publish sends an app event (profile.updated); nil: none.
+	Publish func(apitypes.AppEvent)
+	Log     *slog.Logger
+	// Now is the clock of the job ids; nil: time.Now.
+	Now func() time.Time
+
+	mu sync.Mutex
+	// running is the sync under way, nil when none. follow is the run marked to start when it ends, because the
+	// profile's repository changed under it (followAPI the flowd last offered for it, nil: any warm sandbox).
+	running   *run
+	follow    *run
+	followAPI flowdproto.API
+	// lastSeq is the last job id's number given out.
+	lastSeq int64
+}
+
+// run is one sync of repo ("": the unlink). done is closed once it ended; result is its outcome, recorded only
+// when the profile's repository was still repo.
+type run struct {
+	repo   string
+	start  profile.ConfigSync
+	done   chan struct{}
+	result profile.ConfigSync
+	// next is the follow-up that started as this run ended: a caller waiting for this run waits for it instead.
+	next *run
+}
+
+// Start begins a sync on api (nil: Jobs.AnyWarm) unless one of the same repository runs; it returns at once with
+// the state to show ("syncing"), or (zero, false, nil) when there is nothing to do: no repository set and none
+// synced before.
+func (s *Service) Start(ctx context.Context, api flowdproto.API) (profile.ConfigSync, bool, error) {
+	r, err := s.begin(ctx, api)
+	if err != nil || r == nil {
+		return profile.ConfigSync{}, false, err
+	}
+	return r.start, true, nil
+}
+
+// Sync starts (or joins) a sync and waits for its end, or its follow-up's, or ctx's, whichever comes first. A caller
+// that stops waiting leaves the sync running: its outcome is recorded all the same. Nothing to do: (zero, nil).
+func (s *Service) Sync(ctx context.Context, api flowdproto.API) (profile.ConfigSync, error) {
+	r, err := s.begin(ctx, api)
+	if err != nil || r == nil {
+		return profile.ConfigSync{}, err
+	}
+	for {
+		select {
+		case <-r.done:
+			if r.next != nil {
+				r = r.next
+				continue
+			}
+			return r.result, nil
+		case <-ctx.Done():
+			return r.start, ctx.Err()
+		}
+	}
+}
+
+// Recover ends a sync the last process left recorded as running: it can never finish, so it becomes failed
+// (internal), keeping the last good commit and files. Called once before serving.
+func (s *Service) Recover(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.running != nil {
+		return nil
+	}
+	p, err := s.Profile.Get(ctx)
+	if err != nil || p.ConfigSyncState != stateSyncing {
+		return err
+	}
+	s.log().Warn("config sync cut off by a restart: recorded failed")
+	return s.Profile.SetConfigSync(ctx, profile.ConfigSync{State: stateFailed, Commit: p.ConfigCommit,
+		Files: p.ConfigFiles, ErrorCode: string(apitypes.ErrorCodeInternal)})
+}
+
+// needed reports whether the profile asks for a run: a repository to sync, or one cleared after a sync (the unlink).
+func needed(p profile.Profile) bool {
+	return p.ConfigRepo != "" || p.ConfigSyncState != stateNever || p.ConfigCommit != ""
+}
+
+// syncing is the state shown while a run for p runs: the last good commit and files stay.
+func syncing(p profile.Profile) profile.ConfigSync {
+	return profile.ConfigSync{State: stateSyncing, Commit: p.ConfigCommit, Files: p.ConfigFiles}
+}
+
+// begin returns the run of the profile's repository under way, the follow-up marked when another one runs, or a new
+// run; nil when there is nothing to do.
+func (s *Service) begin(ctx context.Context, api flowdproto.API) (*run, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, err := s.Profile.Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if s.running != nil {
+		if s.running.repo == p.ConfigRepo {
+			return s.running, nil
+		}
+		if s.follow == nil {
+			s.follow = &run{start: syncing(p), done: make(chan struct{})}
+		}
+		if api != nil {
+			s.followAPI = api
+		}
+		return s.follow, nil
+	}
+	if !needed(p) {
+		return nil, nil
+	}
+	r := &run{done: make(chan struct{})}
+	if err := s.launch(ctx, r, api, p); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// launch records "syncing" and starts r for p's repository. The caller holds mu.
+func (s *Service) launch(ctx context.Context, r *run, api flowdproto.API, p profile.Profile) error {
+	r.repo, r.start = p.ConfigRepo, syncing(p)
+	if err := s.Profile.SetConfigSync(ctx, r.start); err != nil {
+		return err
+	}
+	s.publish()
+	seq := s.now().UnixMilli()
+	if seq <= s.lastSeq {
+		seq = s.lastSeq + 1 // every sync is a new job
+	}
+	s.lastSeq = seq
+	s.running = r
+	spec := flowdproto.JobSpec{ID: layout.ConfigSyncJobID(strconv.FormatInt(seq, 10)), Kind: flowdproto.JobConfigSync,
+		Repo: p.ConfigRepo, TimeoutSeconds: int(jobTimeout / time.Second)}
+	prev := profile.ConfigSync{Commit: p.ConfigCommit, Files: p.ConfigFiles}
+	// Detached from the caller: one that stops waiting (a session's start) must never leave the state at syncing.
+	go s.run(context.WithoutCancel(ctx), r, api, spec, prev)
+	return nil
+}
+
+// run runs the job, records its outcome when the profile's repository is still the one it synced, publishes it and
+// starts the follow-up marked meanwhile.
+func (s *Service) run(ctx context.Context, r *run, api flowdproto.API, spec flowdproto.JobSpec, prev profile.ConfigSync) {
+	jctx, cancel := context.WithTimeout(ctx, runTimeout)
+	defer cancel()
+	t0 := time.Now()
+	res := s.job(jctx, api, spec, prev)
+	// Recorded on a bound of its own: a job that used up runTimeout still leaves its outcome.
+	rctx, rcancel := context.WithTimeout(ctx, recordTimeout)
+	defer rcancel()
+	s.mu.Lock()
+	p, err := s.Profile.Get(rctx)
+	current := err == nil && p.ConfigRepo == r.repo
+	if current {
+		if err := s.Profile.SetConfigSync(rctx, res); err != nil {
+			s.log().Error("config sync not recorded", "job", spec.ID, "err", err)
+		}
+	}
+	r.result = res
+	s.running = nil
+	if !current && s.follow == nil {
+		// Nobody asked for the new repository yet: the state must not stay at syncing.
+		s.follow = &run{start: r.start, done: make(chan struct{})}
+	}
+	if f := s.follow; f != nil {
+		r.next = f
+		s.startFollow(rctx, f)
+	}
+	s.mu.Unlock()
+	close(r.done)
+	attrs := []any{"job", spec.ID, "repo", spec.Repo, "state", res.State, "commit", res.Commit, "files", res.Files,
+		"ms", time.Since(t0).Milliseconds()}
+	switch {
+	case !current:
+		s.log().Info("config sync outcome dropped: the repository changed meanwhile", attrs...)
+	case res.State == stateFailed:
+		s.publish()
+		s.log().Warn("config sync", append(attrs, "error_code", res.ErrorCode)...)
+	default:
+		s.publish()
+		s.log().Info("config sync", attrs...)
+	}
+}
+
+// startFollow starts the follow-up f for the profile's repository as it is now. The caller holds mu.
+func (s *Service) startFollow(ctx context.Context, f *run) {
+	api := s.followAPI
+	s.follow, s.followAPI = nil, nil
+	p, err := s.Profile.Get(ctx)
+	if err == nil && !needed(p) {
+		f.result = profile.ConfigSync{State: stateNever}
+		close(f.done)
+		return
+	}
+	if err == nil {
+		err = s.launch(context.WithoutCancel(ctx), f, api, p)
+	}
+	if err != nil {
+		s.log().Error("config sync follow-up not started", "err", err)
+		f.result = f.start
+		f.result.State, f.result.ErrorCode = stateFailed, string(apitypes.ErrorCodeInternal)
+		close(f.done)
+	}
+}
+
+// job runs the sync on api (nil: any warm sandbox, asked once more when the one it gave is gone) and is its
+// outcome. A failure keeps prev's commit and files: the last good checkout stays in use. A finished unlink (no
+// repository) is the state never.
+func (s *Service) job(ctx context.Context, api flowdproto.API, spec flowdproto.JobSpec, prev profile.ConfigSync) profile.ConfigSync {
+	failed := func(code apitypes.ErrorCode, err error) profile.ConfigSync {
+		if err != nil {
+			s.log().Warn("config sync failed", "job", spec.ID, "err", err)
+		}
+		return profile.ConfigSync{State: stateFailed, Commit: prev.Commit, Files: prev.Files, ErrorCode: string(code)}
+	}
+	anyWarm := api == nil
+	if anyWarm {
+		var err error
+		if api, err = s.Jobs.AnyWarm(ctx); err != nil {
+			return failed(apitypes.ErrorCodeSandboxUnavailable, err)
+		}
+	}
+	st, err := s.Jobs.RunJob(ctx, api, spec)
+	if anyWarm && errors.Is(err, flowdproto.ErrUnavailable) {
+		if again, werr := s.Jobs.AnyWarm(ctx); werr == nil {
+			st, err = s.Jobs.RunJob(ctx, again, spec)
+		}
+	}
+	switch {
+	case errors.Is(err, flowdproto.ErrNotImplemented):
+		return failed(apitypes.ErrorCodeNotImplemented, err)
+	case errors.Is(err, flowdproto.ErrUnavailable):
+		return failed(apitypes.ErrorCodeSandboxUnavailable, err)
+	case err != nil:
+		return failed(apitypes.ErrorCodeUpstream, err)
+	case st.TimedOut:
+		return failed(apitypes.ErrorCodeUpstream, nil)
+	case st.ExitCode == 0 && spec.Repo == "":
+		return profile.ConfigSync{State: stateNever}
+	case st.ExitCode == 0:
+		return profile.ConfigSync{State: stateSynced, Commit: st.Commit, Files: st.Files}
+	case st.ExitCode == exitNoFastForward:
+		return failed(apitypes.ErrorCodeConflict, nil)
+	default:
+		return failed(apitypes.ErrorCodeUpstream, nil)
+	}
+}
+
+func (s *Service) publish() {
+	if s.Publish != nil {
+		s.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindProfileUpdated})
+	}
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+func (s *Service) log() *slog.Logger {
+	if s.Log != nil {
+		return s.Log
+	}
+	return slog.Default()
+}

@@ -58,14 +58,16 @@ func (s SQL) Update(ctx context.Context, p Patch) (Profile, error) {
 	return s.Get(ctx)
 }
 
-// SetConfigSync implements Store: the state of the last config sync; a synced one records when.
+// SetConfigSync implements Store: the state of the last config sync; a synced one records when, never (the
+// repository cleared and unlinked) clears when.
 func (s SQL) SetConfigSync(ctx context.Context, c ConfigSync) error {
 	var synced any
 	if c.State == "synced" {
 		synced = store.Format(nowFunc())
 	}
 	_, err := s.DB.ExecContext(ctx, `UPDATE owner_profile SET config_sync_state = ?, config_commit = ?,
-		config_files = ?, config_error_code = ?, config_synced_at = coalesce(?, config_synced_at), updated_at = ?
-		WHERE id = 1`, c.State, c.Commit, c.Files, c.ErrorCode, synced, store.Format(nowFunc()))
+		config_files = ?, config_error_code = ?,
+		config_synced_at = CASE WHEN ? = 'never' THEN NULL ELSE coalesce(?, config_synced_at) END, updated_at = ?
+		WHERE id = 1`, c.State, c.Commit, c.Files, c.ErrorCode, c.State, synced, store.Format(nowFunc()))
 	return err
 }

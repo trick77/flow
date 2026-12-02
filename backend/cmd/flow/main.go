@@ -23,7 +23,9 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/auth"
 	"github.com/trick77/flow/internal/config"
+	"github.com/trick77/flow/internal/configsync"
 	"github.com/trick77/flow/internal/credentials"
+	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/github"
@@ -49,6 +51,9 @@ const shutdownTimeout = 15 * time.Second
 // titleFlushTimeout bounds the wait for background title calls after the drain: they end with the base context, so
 // this is only their way out (a metering write under way ends with it too).
 const titleFlushTimeout = 5 * time.Second
+
+// configSyncWait bounds how long a Claude session's start waits for the config sync.
+const configSyncWait = 30 * time.Second
 
 // discoveryTimeout bounds reading the OIDC provider's discovery document at start.
 const discoveryTimeout = 15 * time.Second
@@ -231,6 +236,22 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.CloseTerminals = func(ctx context.Context, api flowdproto.API, id string) error {
 		return api.CloseTerminal(ctx, terminals.SessionTerminalID(id, 1))
 	}
+	publish := func(e apitypes.AppEvent) { hub.Publish(e) }
+	cs := &configsync.Service{Profile: profile.SQL{DB: db}, Jobs: manager, Publish: publish, Log: slog.Default()}
+	// A sync the last process left running never ends: recorded failed before anything serves.
+	if err := cs.Recover(ctx); err != nil {
+		return nil, err
+	}
+	// A Claude host starts with the owner's config as fresh as it gets in a bounded wait; a sync that takes longer
+	// finishes on its own, a failed one leaves the last good checkout.
+	svc.BeforeHost = func(ctx context.Context, api flowdproto.API, provider string) {
+		if provider != string(event.ProviderClaude) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(ctx, configSyncWait)
+		defer cancel()
+		_, _ = cs.Sync(ctx, api)
+	}
 	// Archives made while a sandbox was stopped are finished when it is up again, and turns its stop cut off are
 	// closed.
 	manager.Warmed = func(projectID string, api flowdproto.API) {
@@ -252,8 +273,8 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	}
 	// After Reconcile: a renewal due at start pushes to sandbox rows that are settled.
 	go gh.Run(ctx)
-	publish := func(e apitypes.AppEvent) { hub.Publish(e) }
-	areas.Profile = &profile.API{Store: profile.SQL{DB: db}, Changed: creds.Changed, Publish: publish}
+	areas.Profile = &profile.API{Store: profile.SQL{DB: db}, Changed: creds.Changed, Publish: publish,
+		Sync: func(ctx context.Context) (profile.ConfigSync, bool, error) { return cs.Start(ctx, nil) }}
 	areas.Connections = &credentials.API{Service: creds, GitHub: gh}
 	areas.Projects = &projects.API{Store: projectStore, Sandboxes: manager, DefaultBranch: gh.DefaultBranch,
 		ActiveSessions: active, Publish: publish}
