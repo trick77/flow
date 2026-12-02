@@ -280,9 +280,10 @@ const FORK_REFUSED =
 // to the foreground of its turn. In this SDK version a subagent call without
 // run_in_background runs in the background: the turn's result then arrives
 // before the subagent is done, and the subagent's work, its cost and the
-// final answer come in a turn Claude Code starts on its own. Flow's turn
-// model has no turn for that: the status reads done while work runs, spend
-// and changed files land in no turn, a stop has no effect. canUseTool is
+// final answer come in a turn Claude Code starts on its own. That turn
+// exists in Flow, but the launching turn would read done while the subagent
+// works, and the subagent's start and end would fall into different turns,
+// which metering does not join. canUseTool is
 // never asked for the Agent tool and background: false on an agent definition
 // has no effect, so a PreToolUse hook is the place. The matcher is a regex
 // that also matches other tools (TaskCreate, TaskStop), so the decision goes

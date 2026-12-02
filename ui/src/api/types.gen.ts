@@ -497,6 +497,14 @@ export interface MessageCreate {
   interrupt?: boolean;
 }
 
+export interface InterruptRequest {
+  /**
+   * Stop the provider's background tasks instead of the running turn; acted on only while no turn is
+   * open.
+   */
+  background?: boolean;
+}
+
 export interface MessageAccepted {
   messageId: string;
   queued: boolean;

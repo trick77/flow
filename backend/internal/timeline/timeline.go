@@ -333,14 +333,22 @@ func (a *API) SendMessage(w http.ResponseWriter, r *http.Request) {
 }
 
 // InterruptTurn implements httpapi.Timeline. Nothing runs in a stopped sandbox: there the interrupt is a no-op,
-// never a start of it.
+// never a start of it. The body is optional: without one it is a plain stop of the running turn, as it was before
+// the background intent existed.
 func (a *API) InterruptTurn(w http.ResponseWriter, r *http.Request) {
 	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
 		return
 	}
+	var in apitypes.InterruptRequest
+	if r.ContentLength != 0 {
+		if err := httpapi.Decode(r, &in); err != nil {
+			httpapi.WriteError(w, err)
+			return
+		}
+	}
 	if _, _, err := a.Sessions.CommandIfRunning(r.Context(), se.ID, "interrupt-"+store.NewID(), event.CmdTurnInterrupt,
-		event.TurnInterrupt{}); err != nil {
+		event.TurnInterrupt{Background: in.Background}); err != nil {
 		httpapi.WriteError(w, err)
 		return
 	}

@@ -682,6 +682,12 @@ type MessageCreate struct {
 	Interrupt bool `json:"interrupt,omitempty"`
 }
 
+// InterruptRequest is part of the contract.
+type InterruptRequest struct {
+	// Stop the provider's background tasks instead of the running turn; acted on only while no turn is open.
+	Background bool `json:"background,omitempty"`
+}
+
 // MessageAccepted is part of the contract.
 type MessageAccepted struct {
 	MessageID string `json:"messageId"`

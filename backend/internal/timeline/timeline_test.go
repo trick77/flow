@@ -307,6 +307,37 @@ func TestCommandsAndRefusals(t *testing.T) {
 	}
 }
 
+// An interrupt without a body stays a plain stop of the turn; a body may ask for the background tasks instead, and a
+// body that does not read is refused rather than taken as either.
+func TestInterruptTurn_backgroundIntent(t *testing.T) {
+	r := newRig(t)
+	path := r.srv.URL + "/s/" + r.id + "/interrupt"
+	resp, err := http.Post(path, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("interrupt without a body: %d", resp.StatusCode)
+	}
+	var p event.TurnInterrupt
+	if c := r.fake.last(); c.Kind != event.CmdTurnInterrupt || json.Unmarshal(c.Data, &p) != nil || p.Background {
+		t.Errorf("plain interrupt sent %s %s", c.Kind, c.Data)
+	}
+	if c := r.post(t, "/s/"+r.id+"/interrupt", `{"background":true}`); c != http.StatusNoContent {
+		t.Fatalf("background stop: %d", c)
+	}
+	p = event.TurnInterrupt{}
+	if c := r.fake.last(); c.Kind != event.CmdTurnInterrupt || json.Unmarshal(c.Data, &p) != nil || !p.Background {
+		t.Errorf("background stop sent %s %s", c.Kind, c.Data)
+	}
+	for _, body := range []string{`nope`, `{"background":"yes"}`, `{"turn":true}`} {
+		if c := r.post(t, "/s/"+r.id+"/interrupt", body); c != http.StatusBadRequest {
+			t.Errorf("interrupt %s: %d, want 400", body, c)
+		}
+	}
+}
+
 // A stream of a session whose sandbox is stopped asks for the sandbox ever more rarely (each look takes the
 // project's lock and asks Incus), and at once when the project's sandbox changes (the owner started it).
 func TestStream_stoppedSandboxBacksOffAndWakesOnAChange(t *testing.T) {

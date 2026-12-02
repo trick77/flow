@@ -66,8 +66,8 @@ func (h *Host) factWorktrees() []event.WorktreeAdded {
 	return out
 }
 
-// snapshots is the step startTurn puts before the turn's message.send (startProviderTurn runs it on its own, for the
-// worktrees the last turn's end left no snapshot of): it takes the start snapshot of every
+// snapshots is the step startTurn puts before the turn's message.send (startProviderTurn queues it as a step with no
+// command, for the worktrees the last turn's end left no snapshot of): it takes the start snapshot of every
 // worktree, and only then does the adapter get the message, so nothing the agent does in the turn is missed. It runs
 // on the forwarder's goroutine, without the host's lock (git may be slow, and the lock's readers must not wait for
 // it). The snapshots are stored only while the turn they were taken for is still open: a turn the host ended or
@@ -141,6 +141,11 @@ func (h *Host) withFacts(ctx context.Context, d event.EventDraft) {
 		return
 	}
 	h.mu.Lock()
+	if h.strayEnd(d) {
+		// Not the open turn's end (strayEnd): no facts read, no ending recorded, nothing written.
+		h.mu.Unlock()
+		return
+	}
 	turn, wts := h.turn, h.factWorktrees()
 	// A copy: a provider turn's late snapshots merge into h.snaps while git runs below without the lock.
 	snaps := maps.Clone(h.snaps)

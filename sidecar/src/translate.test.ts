@@ -2038,11 +2038,24 @@ describe("turns Claude Code begins itself", () => {
   // stamped is a frame that shows the CLI stamps its frames.
   const stamped = (tr: Translator) =>
     tr.translate(status("requesting", { user_message_uuids: [U] }), turn());
+  // init is the frame Claude Code sends right before the status of a turn it
+  // begins itself.
+  const init = (tr: Translator) =>
+    tr.translate({
+      type: "system",
+      subtype: "init",
+      model: "claude-opus-5-5",
+      permissionMode: "default",
+      cwd: "/w",
+      uuid: U,
+      session_id: SID,
+    } as unknown as SDKMessage);
 
   it("only a request status that names no message, once the CLI stamps, is one", () => {
     const tr = translator();
     expect(tr.selfStarted(status("requesting"))).toBe(false);
     stamped(tr);
+    init(tr);
     expect(tr.selfStarted(status("requesting"))).toBe(true);
     expect(
       tr.selfStarted(status("requesting", { user_message_uuids: [] })),
@@ -2063,6 +2076,18 @@ describe("turns Claude Code begins itself", () => {
         session_id: SID,
       } as unknown as SDKMessage),
     ).toBe(false);
+  });
+
+  it("a status counts only with an init since the last result", () => {
+    const tr = translator();
+    stamped(tr);
+    // A stray status, no init before it: it would open a turn nothing ends.
+    expect(tr.selfStarted(status("requesting"))).toBe(false);
+    init(tr);
+    expect(tr.selfStarted(status("requesting"))).toBe(true);
+    // The result closes what the init began: a status after it is stray.
+    tr.translate(result({ user_message_uuids: [U] }), turn());
+    expect(tr.selfStarted(status("requesting"))).toBe(false);
   });
 
   it("asking changes nothing", () => {
@@ -2105,6 +2130,7 @@ describe("turns Claude Code begins itself", () => {
     expect(ended?.kind).toBe("turn.ended");
     expect(ended?.data).toMatchObject({
       outcome: "completed",
+      origin: "provider",
       costUsd: 0.2,
       provider: "claude",
       model: "claude-opus-5-5",
@@ -2117,6 +2143,19 @@ describe("turns Claude Code begins itself", () => {
         },
       ],
     });
+  });
+
+  it("the end of a turn a message joined is not marked", () => {
+    const tr = translator();
+    stamped(tr);
+    const t = tr.translate(
+      result({ user_message_uuids: [U] }),
+      turn({ uuid: U, provider: false }),
+    );
+    expect(t.endsTurn).toBe(true);
+    const ended = valid(t.drafts).at(-1);
+    expect(ended?.kind).toBe("turn.ended");
+    expect(ended?.data).not.toHaveProperty("origin");
   });
 
   it("a stamped result is not its own", () => {

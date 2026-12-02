@@ -342,17 +342,34 @@ function result(
   };
 }
 
-// backgroundTasks is Claude Code's list of the live background tasks.
-function backgroundTasks(ids: string[]) {
+// backgroundTasks is Claude Code's list of the live background tasks; those
+// in ambient carry the flag, each task its run.
+function backgroundTasks(ids: string[], ambient: string[] = []) {
   return {
     ...base,
     type: "system",
     subtype: "background_tasks_changed",
     tasks: ids.map((id) => ({
       task_id: id,
+      run_id: `run_${id}`,
       task_type: "local_bash",
       description: `task ${id}`,
+      ...(ambient.includes(id) && { ambient: true }),
     })),
+  };
+}
+
+// taskStarted is a task's start, from the call that launched it.
+function taskStarted(id: string, over: Record<string, unknown> = {}) {
+  return {
+    ...base,
+    type: "system",
+    subtype: "task_started",
+    task_id: id,
+    run_id: `run_${id}`,
+    tool_use_id: `toolu_${id}`,
+    description: `task ${id}`,
+    ...over,
   };
 }
 
@@ -1425,7 +1442,7 @@ describe("stdio loop against a stand-in SDK", () => {
     }
   });
 
-  it("turn.interrupt with no turn running stops each background task, not the query", async () => {
+  it("a background stop with no turn running stops each background task, not the query; a plain stop stops nothing", async () => {
     const sdk = fakeSDK([
       async (ctx) => {
         const u = await ctx.next();
@@ -1438,7 +1455,12 @@ describe("stdio loop against a stand-in SDK", () => {
     h.start();
     h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
     await h.kind("turn.ended");
+    // A turn's stop that came after its turn ended ends no background work.
     h.send("turn.interrupt", {});
+    await settle();
+    expect(sdk.calls[0].stopped).toEqual([]);
+    expect(sdk.calls[0].interrupts).toBe(0);
+    h.send("turn.interrupt", { background: true });
     await waitFor(
       () => sdk.calls[0].stopped.length === 2,
       "two stopTask calls",
@@ -1470,6 +1492,12 @@ describe("stdio loop against a stand-in SDK", () => {
     h.start();
     h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
     await h.kind("provider.passthrough");
+    // A background stop while the turn runs does nothing: no interrupt, no
+    // task stopped.
+    h.send("turn.interrupt", { background: true });
+    await settle();
+    expect(sdk.calls[0].interrupts).toBe(0);
+    expect(sdk.calls[0].stopped).toEqual([]);
     h.send("turn.interrupt", {});
     expect((await h.kind("turn.ended")).data).toMatchObject({
       outcome: "interrupted",
@@ -1494,7 +1522,7 @@ describe("stdio loop against a stand-in SDK", () => {
     h.start();
     h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
     await h.kind("turn.ended");
-    h.send("turn.interrupt", {});
+    h.send("turn.interrupt", { background: true });
     await settle();
     expect(sdk.calls[0].stopped).toEqual([]);
     expect(sdk.calls[0].interrupts).toBe(0);
@@ -1515,7 +1543,7 @@ describe("stdio loop against a stand-in SDK", () => {
     h.start();
     h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
     await h.kind("turn.ended");
-    h.send("turn.interrupt", {});
+    h.send("turn.interrupt", { background: true });
     await waitFor(
       () => sdk.calls[0].stopped.length === 2,
       "two stopTask calls",
@@ -1525,6 +1553,106 @@ describe("stdio loop against a stand-in SDK", () => {
       () => h.stderr().includes("stopping task bash_1 failed"),
       "the failure logged",
     );
+    await h.close();
+  });
+
+  it("a background stop leaves ambient tasks: flagged in the list or at their start", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(taskStarted("bash_1"));
+        ctx.emit(taskStarted("watch_1", { ambient: true }));
+        ctx.emit(taskStarted("hk_1", { skip_transcript: true }));
+        ctx.emit(
+          backgroundTasks(["bash_1", "watch_1", "hk_1", "mon_1"], ["mon_1"]),
+        );
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    h.send("turn.interrupt", { background: true });
+    await waitFor(() => sdk.calls[0].stopped.length === 1, "one stopTask");
+    await settle();
+    expect(sdk.calls[0].stopped).toEqual(["bash_1"]);
+    await h.close();
+  });
+
+  it("the tasks that die with the query each get an end the UI reads", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(taskStarted("bash_1"));
+        ctx.emit(backgroundTasks(["bash_1", "bash_2"]));
+        ctx.emit(result(u));
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    const ends = () =>
+      h.drafts.filter(
+        (d) =>
+          d.kind === "provider.passthrough" &&
+          (d.data as { name: string }).name === "system/task_notification",
+      );
+    await waitFor(() => ends().length === 2, "two task ends");
+    await settle();
+    expect(ends()).toHaveLength(2);
+    const [a, b] = ends();
+    expect(a.parentTool).toBe("toolu_bash_1");
+    expect(a.data).toMatchObject({
+      provider: "claude",
+      raw: {
+        type: "system",
+        subtype: "task_notification",
+        task_id: "bash_1",
+        run_id: "run_bash_1",
+        tool_use_id: "toolu_bash_1",
+        status: "stopped",
+        summary: "",
+        synthetic: true,
+      },
+    });
+    // No task_started seen: no call to show it on.
+    expect(b.parentTool).toBeUndefined();
+    expect((b.data as { raw: Record<string, unknown> }).raw).toMatchObject({
+      task_id: "bash_2",
+      run_id: "run_bash_2",
+      status: "stopped",
+    });
+    expect((b.data as { raw: Record<string, unknown> }).raw).not.toHaveProperty(
+      "tool_use_id",
+    );
+    for (const d of ends()) expect(draftErrors(d), d.kind).toEqual([]);
+    await h.close();
+  });
+
+  it("a query that ends with no live task reports no task end", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(backgroundTasks(["bash_1"]));
+        ctx.emit(backgroundTasks([]));
+        ctx.emit(result(u));
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    await settle();
+    expect(
+      h.drafts.some(
+        (d) =>
+          d.kind === "provider.passthrough" &&
+          (d.data as { name: string }).name === "system/task_notification",
+      ),
+    ).toBe(false);
     await h.close();
   });
 
@@ -2618,7 +2746,9 @@ describe("turns Claude Code begins itself", () => {
     const h = harness(sdk.query);
     h.start();
     h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
-    expect((await h.kind("turn.ended")).data).toMatchObject({ costUsd: 0.1 });
+    const first = (await h.kind("turn.ended")).data;
+    expect(first).toMatchObject({ costUsd: 0.1 });
+    expect(first).not.toHaveProperty("origin");
     expect((await h.kind("turn.started")).data).toEqual({
       origin: "provider",
     });
@@ -2628,12 +2758,12 @@ describe("turns Claude Code begins itself", () => {
     expect((await h.kind("turn.ended")).data).toMatchObject({
       outcome: "completed",
       costUsd: 0.15,
+      origin: "provider",
     });
     h.send("message.send", { messageId: "m2", text: "more", origin: "user" });
-    expect((await h.kind("turn.ended")).data).toMatchObject({
-      outcome: "completed",
-      costUsd: 0.05,
-    });
+    const last = (await h.kind("turn.ended")).data;
+    expect(last).toMatchObject({ outcome: "completed", costUsd: 0.05 });
+    expect(last).not.toHaveProperty("origin");
     await h.close();
     expect(next).toBe("more");
     const kinds = h.drafts
@@ -2700,10 +2830,10 @@ describe("turns Claude Code begins itself", () => {
     await h.kind("turn.ended");
     await h.kind("assistant.text");
     h.send("message.send", { messageId: "m2", text: "also", origin: "user" });
-    expect((await h.kind("turn.ended")).data).toMatchObject({
-      outcome: "completed",
-      costUsd: 0.3,
-    });
+    const ended = (await h.kind("turn.ended")).data;
+    expect(ended).toMatchObject({ outcome: "completed", costUsd: 0.3 });
+    // The owner's message made it the owner's turn: its end is not marked.
+    expect(ended).not.toHaveProperty("origin");
     await h.close();
     expect(joined).toBe("also");
     expect(h.drafts.filter((d) => d.kind === "turn.ended")).toHaveLength(2);
@@ -2726,7 +2856,72 @@ describe("turns Claude Code begins itself", () => {
     expect((await h.kind("turn.ended")).data).toMatchObject({
       outcome: "error",
       errorCode: "provider_exited",
+      origin: "provider",
     });
+    await h.close();
+  });
+
+  it("a turn a message joined ends unmarked when Claude Code dies in it", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        await userTurn(ctx, 0.1);
+        selfTurn(ctx, "working");
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
+    await h.kind("turn.ended");
+    await h.kind("assistant.text");
+    h.send("message.send", { messageId: "m2", text: "also", origin: "user" });
+    const ended = (await h.kind("turn.ended")).data;
+    expect(ended).toMatchObject({
+      outcome: "error",
+      errorCode: "provider_exited",
+    });
+    expect(ended).not.toHaveProperty("origin");
+    await h.close();
+  });
+
+  it("a message that joins an interrupted turn does not inherit the interrupt", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        await userTurn(ctx, 0.1);
+        selfTurn(ctx, "working");
+        await ctx.interrupted();
+        const u = await ctx.next();
+        // The interrupted run's own result, unstamped, then the joined
+        // message's, which takes longer than the interrupt's grace (500ms in
+        // the harness).
+        ctx.emit(
+          result(undefined, {
+            subtype: "error_during_execution",
+            is_error: true,
+            errors: [],
+          }),
+        );
+        ctx.emit(requesting(u));
+        await settle(700);
+        if (ctx.closed) return;
+        ctx.emit(result(u, { total_cost_usd: 0.4 }));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
+    await h.kind("turn.ended");
+    await h.kind("assistant.text");
+    h.send("turn.interrupt", {});
+    await waitFor(() => sdk.calls[0].interrupts === 1, "the interrupt");
+    h.send("message.send", { messageId: "m2", text: "also", origin: "user" });
+    const ended = (await h.kind("turn.ended")).data;
+    expect(ended).toMatchObject({ outcome: "completed" });
+    expect(ended).not.toHaveProperty("origin");
+    // The grace passed while the joined turn ran: the query stayed open.
+    expect(sdk.calls[0].closed).toBe(false);
+    expect(h.drafts.filter((d) => d.kind === "turn.ended")).toHaveLength(2);
     await h.close();
   });
 

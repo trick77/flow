@@ -194,6 +194,10 @@ export class Translator {
   // they answer (user_message_uuid); once seen, a result without the stamp
   // belongs to a turn it started itself.
   private echoes = false;
+  // initSeen: a system/init came since the last result. Claude Code sends
+  // one right before the request status of every turn it begins by itself;
+  // a status without it opens no turn (selfStarted).
+  private initSeen = false;
 
   constructor(cfg: TranslatorConfig) {
     this.cfg = cfg;
@@ -217,11 +221,16 @@ export class Translator {
   // selfStarted: m opens a turn Claude Code began by itself (a background
   // task ended, a wake-up). Its request status names the user messages it
   // answers; one that names none answers nobody. A CLI that never stamped a
-  // frame gives no way to tell, so it never counts. Reads no state it
-  // changes: the session asks before it translates m.
+  // frame gives no way to tell, so it never counts. A status alone is not
+  // enough either: such a turn always begins with a system/init right before
+  // its status, and a stray status without one would open a turn nothing
+  // ends. Reads no state it changes: the session asks before it translates
+  // m (the init mark was set translating the init before it).
   selfStarted(m: SDKMessage): boolean {
     if (m.type !== "system" || m.subtype !== "status") return false;
-    if (m.status !== "requesting" || !this.echoes) return false;
+    if (m.status !== "requesting" || !this.echoes || !this.initSeen) {
+      return false;
+    }
     const echo = m as {
       user_message_uuid?: unknown;
       user_message_uuids?: unknown;
@@ -244,6 +253,8 @@ export class Translator {
     ) {
       this.echoes = true;
     }
+    if (m.type === "system" && m.subtype === "init") this.initSeen = true;
+    if (m.type === "result") this.initSeen = false;
     switch (m.type) {
       case "assistant":
         return { drafts: this.assistant(m, turn), endsTurn: false };
@@ -754,6 +765,10 @@ export class Translator {
       t.provider = "claude";
       t.model = model;
     }
+    // The end of a turn the session announced is marked: the host may have
+    // dropped the announcement for a turn of the owner's, and this end must
+    // not close that one. A turn a message joined is the owner's: unmarked.
+    if (turn.provider === true) t.origin = "provider";
     return {
       drafts: [...this.closeOpenTools(), draft("turn.ended", t)],
       endsTurn: true,

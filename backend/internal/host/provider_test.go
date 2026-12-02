@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,8 +220,21 @@ func TestProviderTurn_restartContinuesTheCount(t *testing.T) {
 	}
 }
 
-// An interrupt with no turn open still reaches the adapter: the provider may run background work only it can stop.
-// The host writes nothing for it and keeps its status.
+// adapterGot is the next command the adapter gets.
+func adapterGot(t *testing.T, f *fakeAdapter) event.Command {
+	t.Helper()
+	select {
+	case c := <-f.got:
+		return c
+	case <-time.After(3 * time.Second):
+		t.Fatal("no command reached the adapter")
+	}
+	return event.Command{}
+}
+
+// A stop of the background work with no turn open reaches the adapter, marked as such: the provider may run work
+// only it can stop. A plain stop with no turn open reaches it not: a turn's stop that came late must not end a dev
+// server. The host writes nothing for either and keeps its status.
 func TestInterrupt_noTurnReachesTheAdapter(t *testing.T) {
 	f := newFake()
 	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
@@ -237,13 +251,14 @@ func TestInterrupt_noTurnReachesTheAdapter(t *testing.T) {
 	if _, err := r.h.Command(cmd(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case c := <-f.got:
-		if c.Kind != event.CmdTurnInterrupt || c.ID != "i1" {
-			t.Fatalf("adapter got %+v, want the interrupt", c)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("the interrupt never reached the adapter")
+	if _, err := r.h.Command(cmd(t, "i2", event.CmdTurnInterrupt, event.TurnInterrupt{Background: true})); err != nil {
+		t.Fatal(err)
+	}
+	// The forwarder keeps the order: the first command the adapter gets is the second stop.
+	c := adapterGot(t, f)
+	var p event.TurnInterrupt
+	if c.Kind != event.CmdTurnInterrupt || c.ID != "i2" || json.Unmarshal(c.Data, &p) != nil || !p.Background {
+		t.Fatalf("adapter got %+v, want the background stop i2", c)
 	}
 	time.Sleep(20 * time.Millisecond)
 	if after := r.events(); len(after) != len(before) {
@@ -251,5 +266,70 @@ func TestInterrupt_noTurnReachesTheAdapter(t *testing.T) {
 	}
 	if hello := r.h.Hello(0); hello.Status != status || hello.Busy {
 		t.Errorf("hello %+v after the interrupt, want status %s", hello, status)
+	}
+}
+
+// A stop of the background work while a turn runs does nothing: the owner asked for no interrupt. A plain stop
+// behind it still interrupts the turn.
+func TestInterrupt_backgroundStopLeavesTheTurn(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	if _, err := r.h.Command(send(t, "m1", "go")); err != nil {
+		t.Fatal(err)
+	}
+	<-f.got
+	if _, err := r.h.Command(cmd(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Background: true})); err != nil {
+		t.Fatal(err)
+	}
+	r.h.mu.Lock()
+	interrupting := r.h.interruptCmd
+	r.h.mu.Unlock()
+	if interrupting != "" {
+		t.Errorf("the background stop interrupts the turn (%s)", interrupting)
+	}
+	if _, err := r.h.Command(cmd(t, "i2", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	c := adapterGot(t, f)
+	var p event.TurnInterrupt
+	if c.Kind != event.CmdTurnInterrupt || c.ID != "i2" || json.Unmarshal(c.Data, &p) != nil || p.Background {
+		t.Fatalf("adapter got %+v, want the plain stop i2", c)
+	}
+}
+
+// A turn.ended the adapter marks as the end of a turn it announced does not end a turn a message started: the host
+// dropped that announcement, and the owner's turn runs on until its own end. The marker is never logged.
+func TestProviderTurn_markedEndLeavesTheUserTurn(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	if _, err := r.h.Command(send(t, "m1", "go")); err != nil {
+		t.Fatal(err)
+	}
+	<-f.got
+	f.out <- providerTurn()
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted,
+		Origin: event.TurnOriginProvider})
+	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "tool-1", Name: "Bash", Kind: event.ToolKindBash})
+	evs := r.waitKind(event.KindToolStarted, 1) // drafts are taken in order: the end is behind
+	if n := count(evs, event.KindTurnEnded); n != 0 {
+		t.Fatalf("the marked end closed the owner's turn: %v", kinds(evs))
+	}
+	if hello := r.h.Hello(0); !hello.Busy {
+		t.Errorf("hello %+v, want the turn still running", hello)
+	}
+
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	r.waitKind(event.KindTurnEnded, 1)
+	// A provider turn is ended by its marked end, and the marker stays out of the log.
+	f.out <- providerTurn()
+	r.waitKind(event.KindTurnStarted, 2)
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted,
+		Origin: event.TurnOriginProvider})
+	evs = r.waitKind(event.KindTurnEnded, 2)
+	gapless(t, evs)
+	for _, e := range evs {
+		if e.Kind == event.KindTurnEnded && strings.Contains(string(e.Data), "origin") {
+			t.Errorf("turn.ended logged with its marker: %s", e.Data)
+		}
 	}
 }

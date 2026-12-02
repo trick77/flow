@@ -218,6 +218,8 @@ export interface TurnEnded {
    * several (subagents). Absent when the adapter cannot tell; readers fall back to turn.started.model.
    */
   model?: string;
+  /** Set by an adapter on the end of a turn it announced itself; the host reads it and does not log it. */
+  origin?: TurnOrigin;
 }
 
 /**
@@ -598,7 +600,10 @@ export interface MessageRemove {
   messageId: string;
 }
 
-export type TurnInterrupt = Record<string, never>;
+export interface TurnInterrupt {
+  /** Stop the provider's background tasks instead of a turn; only acted on while no turn is open. */
+  background?: boolean;
+}
 
 export type ReplyDecision = "allow_once" | "allow_always" | "deny";
 export const REPLY_DECISION_VALUES: readonly ReplyDecision[] = ["allow_once", "allow_always", "deny"];
