@@ -96,7 +96,7 @@ func TestHelperTitle_ownerRenameFirstWins(t *testing.T) {
 	titles := &fakeTitler{title: "Helper title", ok: true, gate: make(chan struct{})}
 	r.svc.Titles = titles
 	s := createWithMessage(t, r, "rename the project")
-	if _, err := r.svc.Update(t.Context(), s.Summary.ID, apitypes.SessionUpdate{Title: "Owner title"}); err != nil {
+	if _, err := r.svc.Update(t.Context(), s.Summary.ID, apitypes.SessionUpdate{Title: "Owner title"}, Flags{}); err != nil {
 		t.Fatal(err)
 	}
 	close(titles.gate)
@@ -115,7 +115,7 @@ func TestHelperTitle_ownerRenameAfterWins(t *testing.T) {
 	if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Title != "Helper title" {
 		t.Fatalf("row %+v", se)
 	}
-	if _, err := r.svc.Update(t.Context(), s.Summary.ID, apitypes.SessionUpdate{Title: "Owner title"}); err != nil {
+	if _, err := r.svc.Update(t.Context(), s.Summary.ID, apitypes.SessionUpdate{Title: "Owner title"}, Flags{}); err != nil {
 		t.Fatal(err)
 	}
 	if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Title != "Owner title" || se.TitleSource != "owner" {

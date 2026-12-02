@@ -347,7 +347,28 @@ type Project struct {
 	// This project's own default model for a new session: a model id of the agent catalog, orchestrated, or empty
 	// for the owner's default.
 	DefaultModel string `json:"defaultModel"`
+	// Absent reads as auto; the server always sends it.
+	Color ProjectColor `json:"color,omitempty"`
 }
+
+// ProjectColor: The badge colour; auto lets the UI derive one from the project id.
+type ProjectColor string
+
+// ProjectColor values.
+const (
+	ProjectColorAuto   ProjectColor = "auto"
+	ProjectColorClay   ProjectColor = "clay"
+	ProjectColorAmber  ProjectColor = "amber"
+	ProjectColorOlive  ProjectColor = "olive"
+	ProjectColorGreen  ProjectColor = "green"
+	ProjectColorTeal   ProjectColor = "teal"
+	ProjectColorBlue   ProjectColor = "blue"
+	ProjectColorPurple ProjectColor = "purple"
+	ProjectColorRose   ProjectColor = "rose"
+)
+
+// ProjectColorValues lists every ProjectColor.
+var ProjectColorValues = []ProjectColor{ProjectColorAuto, ProjectColorClay, ProjectColorAmber, ProjectColorOlive, ProjectColorGreen, ProjectColorTeal, ProjectColorBlue, ProjectColorPurple, ProjectColorRose}
 
 // ProjectList is part of the contract.
 type ProjectList struct {
@@ -366,7 +387,8 @@ type ProjectUpdate struct {
 	Name string `json:"name,omitempty"`
 	// A model id of the agent catalog or orchestrated; white space, control characters and more than 200 bytes
 	// refused. Empty string clears it.
-	DefaultModel string `json:"defaultModel,omitempty"`
+	DefaultModel string       `json:"defaultModel,omitempty"`
+	Color        ProjectColor `json:"color,omitempty"`
 }
 
 // ProjectRepoAdd is part of the contract.
@@ -547,6 +569,11 @@ type SessionSummary struct {
 	LastSeq        int       `json:"lastSeq,omitempty"`
 	LastActivityAt time.Time `json:"lastActivityAt"`
 	CreatedAt      time.Time `json:"createdAt"`
+	Pinned         bool      `json:"pinned,omitempty"`
+	// Set aside by the owner or by the idle rule: out of the sidebar's main list, not archived.
+	Settled bool `json:"settled,omitempty"`
+	// Only on an archived session.
+	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
 }
 
 // SessionList is part of the contract.
@@ -622,10 +649,12 @@ type SessionCreate struct {
 
 // SessionUpdate is part of the contract.
 type SessionUpdate struct {
-	Title  string         `json:"title,omitempty"`
-	Model  string         `json:"model,omitempty"`
-	Effort Effort         `json:"effort,omitempty"`
-	Mode   PermissionMode `json:"mode,omitempty"`
+	Title   string         `json:"title,omitempty"`
+	Model   string         `json:"model,omitempty"`
+	Effort  Effort         `json:"effort,omitempty"`
+	Mode    PermissionMode `json:"mode,omitempty"`
+	Pinned  bool           `json:"pinned,omitempty"`
+	Settled bool           `json:"settled,omitempty"`
 }
 
 // SeenMark is part of the contract.

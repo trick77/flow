@@ -461,14 +461,19 @@ func rowRole(se Session) apitypes.SessionRole {
 	return apitypes.SessionRole(se.Role)
 }
 
+// Flags are the owner's sidebar flags in an update; nil keeps one. Both true is invalid (field settled).
+type Flags struct {
+	Pinned, Settled *bool
+}
+
 // Update changes a session's title, model, effort or permission mode; absent (empty) fields stay. A mode above the
 // session's cap is mode_above_cap. A model, effort or mode change goes to the agent as settings.set (the host logs
 // session.settings, the sidecar calls setModel / applyFlagSettings / setPermissionMode on a running query, or starts
 // its next one with them): the log is
 // the record a restarted host takes its settings from, over the spec, so a change only written to the row would be
 // undone at the next start. It therefore starts a stopped sandbox and host, as sending a message does. A title
-// change alone touches only the row.
-func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpdate) (apitypes.Session, error) {
+// change alone touches only the row, as do the flags f.
+func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpdate, f Flags) (apitypes.Session, error) {
 	se, err := s.Store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
 		return apitypes.Session{}, apitypes.Fail(apitypes.ErrorCodeNotFound, "")
@@ -478,6 +483,9 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	}
 	if se.ArchivedAt != nil {
 		return apitypes.Session{}, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
+	}
+	if f.Pinned != nil && *f.Pinned && f.Settled != nil && *f.Settled {
+		return apitypes.Session{}, apitypes.Invalid("settled")
 	}
 	title := ""
 	if in.Title != "" {
@@ -538,11 +546,12 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 			return apitypes.Session{}, err
 		}
 	}
-	// Only the title: model, effort and mode reach the row through the session.settings the host logged for the command,
-	// which the follower mirrors, as it mirrors the agent's correction after it. Written here as well, a write landing
-	// after a mirrored correction would put the refused value back.
-	if title != "" {
-		err = s.Store.Update(ctx, id, Patch{Title: title})
+	// Only the title and the flags: model, effort and mode reach the row through the session.settings the host logged
+	// for the command, which the follower mirrors, as it mirrors the agent's correction after it. Written here as
+	// well, a write landing after a mirrored correction would put the refused value back.
+	rowChange := title != "" || f.Pinned != nil || f.Settled != nil
+	if rowChange {
+		err = s.Store.Update(ctx, id, Patch{Title: title, Pinned: f.Pinned, Settled: f.Settled})
 	}
 	if err == nil {
 		se, err = s.Store.Get(ctx, id)
@@ -550,7 +559,7 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	if err != nil {
 		return apitypes.Session{}, err
 	}
-	if title != "" {
+	if rowChange {
 		s.Publish(ctx, id) // a settings change is announced by the follower's mirror, with the values in force
 	}
 	out, err := s.Describe(ctx, se)
@@ -1000,7 +1009,7 @@ func summary(se Session, wts []Worktree) apitypes.SessionSummary {
 		Effort: apitypes.Effort(rowEffort(se)), Mode: apitypes.PermissionMode(se.Mode), ModeCap: apitypes.PermissionMode(se.ModeCap),
 		Role: rowRole(se), Status: apitypes.SessionStatus(se.Status), Unseen: se.Unseen, Repos: []string{}, Branch: se.Branch,
 		TurnStartedAt: se.TurnStartedAt, LastSeq: int(se.LastSeq), LastActivityAt: se.LastActivityAt,
-		CreatedAt: se.CreatedAt}
+		CreatedAt: se.CreatedAt, Pinned: se.Pinned, Settled: se.SettledAt != nil, ArchivedAt: se.ArchivedAt}
 	if se.ParentID != nil {
 		sum.ParentID = *se.ParentID
 	}

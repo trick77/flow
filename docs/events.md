@@ -151,7 +151,9 @@ host logs the turn `lost` on its next start, which the sandbox's next bring-up m
 
 Sidebar sections (UI derivation, mock): Needs you = approval, question, plan; Working = working, queued; Unseen
 (id `done`) = done, failed while `unseen`; Seen (id `idle`) = the rest. A group of a parent and its children sorts under its most urgent
-member. The spec's "waiting" is `question`/`plan`; "needs approval" is `approval`.
+member. The spec's "waiting" is `question`/`plan`; "needs approval" is `approval`. Two owner flags on the summary
+sit above the status: `pinned` sessions lead the list in their own section, `settled` ones (set aside, not archived)
+sit in a folded section below it.
 
 ## Mock elements
 

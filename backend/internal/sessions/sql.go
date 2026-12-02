@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/store"
 )
 
@@ -18,23 +19,42 @@ var _ Store = SQL{}
 
 const cols = `id, project_id, parent_id, name, title, title_source, provider, claude_auth, provider_session_id, model,
 	effort, role, mode, mode_cap, branch, status, status_at, unseen, seen_seq, last_seq, turn_started_at,
-	last_activity_at, archived_at, cleanup_pending, client_id, created_at, updated_at`
+	last_activity_at, archived_at, cleanup_pending, pinned, settled_at, unsettled_at, client_id, created_at, updated_at`
 
 func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	var s Session
-	var parent, turn, archived, clientID sql.NullString
+	var parent, turn, archived, settled, unsettled, clientID sql.NullString
 	var statusAt, activity, created, updated string
 	err := sc.Scan(&s.ID, &s.ProjectID, &parent, &s.Name, &s.Title, &s.TitleSource, &s.Provider, &s.ClaudeAuth,
 		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
-		&s.Unseen, &s.SeenSeq, &s.LastSeq, &turn, &activity, &archived, &s.CleanupPending, &clientID, &created, &updated)
+		&s.Unseen, &s.SeenSeq, &s.LastSeq, &turn, &activity, &archived, &s.CleanupPending, &s.Pinned, &settled,
+		&unsettled, &clientID, &created, &updated)
 	if parent.Valid {
 		s.ParentID = &parent.String
 	}
 	s.ClientID = clientID.String
 	s.TurnStartedAt, s.ArchivedAt = store.ParseNull(turn), store.ParseNull(archived)
+	s.SettledAt, s.UnsettledAt = store.ParseNull(settled), store.ParseNull(unsettled)
 	s.StatusAt, s.LastActivityAt = store.Parse(statusAt), store.Parse(activity)
 	s.CreatedAt, s.UpdatedAt = store.Parse(created), store.Parse(updated)
 	return s, err
+}
+
+// nullTime is a nullable time column's value: NULL for nil.
+func nullTime(t *time.Time) sql.NullString {
+	if t == nil {
+		return sql.NullString{}
+	}
+	return sql.NullString{String: store.Format(*t), Valid: true}
+}
+
+// needsOwner: a status that waits for the owner or reports a failure to them.
+func needsOwner(status string) bool {
+	switch event.SessionStatus(status) {
+	case event.SessionStatusApproval, event.SessionStatusQuestion, event.SessionStatusPlan, event.SessionStatusFailed:
+		return true
+	}
+	return false
 }
 
 func notFound(err error, what string) error {
@@ -113,10 +133,11 @@ func (s SQL) Create(ctx context.Context, se Session, worktrees []Worktree) error
 		clientID = sql.NullString{String: se.ClientID, Valid: true}
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO sessions (id, project_id, parent_id, name, title, title_source, provider,
-		claude_auth, provider_session_id, model, effort, role, mode, mode_cap, branch, status, client_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		claude_auth, provider_session_id, model, effort, role, mode, mode_cap, branch, status, pinned, settled_at,
+		unsettled_at, client_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		se.ID, se.ProjectID, se.ParentID, se.Name, se.Title, se.TitleSource, se.Provider, se.ClaudeAuth,
-		se.ProviderSessionID, se.Model, se.Effort, se.Role, se.Mode, se.ModeCap, se.Branch, se.Status, clientID)
+		se.ProviderSessionID, se.Model, se.Effort, se.Role, se.Mode, se.ModeCap, se.Branch, se.Status, se.Pinned,
+		nullTime(se.SettledAt), nullTime(se.UnsettledAt), clientID)
 	if err != nil {
 		if strings.Contains(err.Error(), "sessions.client_id") {
 			return fmt.Errorf("%w: %w", ErrClientIDTaken, err)
@@ -137,6 +158,21 @@ func (s SQL) Update(ctx context.Context, id string, p Patch) error {
 	args := []any{store.Format(time.Now())}
 	if p.Title != "" {
 		q, args = q+`, title = ?, title_source = 'owner'`, append(args, p.Title)
+	}
+	// Pinning and setting aside exclude each other; last_activity_at stays, as for the title.
+	switch {
+	case p.Pinned == nil:
+	case *p.Pinned:
+		q, args = q+`, pinned = 1, settled_at = NULL, unsettled_at = ?`, append(args, args[0])
+	default:
+		q, args = q+`, pinned = 0, unsettled_at = ?`, append(args, args[0])
+	}
+	switch {
+	case p.Settled == nil:
+	case *p.Settled:
+		q, args = q+`, settled_at = ?, pinned = 0`, append(args, args[0])
+	default:
+		q, args = q+`, settled_at = NULL, unsettled_at = ?`, append(args, args[0])
 	}
 	res, err := s.DB.ExecContext(ctx, q+` WHERE id = ?`, append(args, id)...)
 	return affected(res, err, "session "+id)
@@ -192,6 +228,10 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 	}
 	if m.TurnEnded {
 		q += `, turn_started_at = NULL`
+	}
+	// A set-aside session never hides something that needs the owner: it comes back to the main list.
+	if m.Unseen || m.TurnStarted || needsOwner(m.Status) {
+		q += `, settled_at = NULL`
 	}
 	if m.Model != "" {
 		q, args = q+`, model = ?`, append(args, m.Model)

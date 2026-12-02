@@ -252,7 +252,13 @@ export interface Project {
    * or empty for the owner's default.
    */
   defaultModel: string;
+  /** Absent reads as auto; the server always sends it. */
+  color?: ProjectColor;
 }
+
+/** The badge colour; auto lets the UI derive one from the project id. */
+export type ProjectColor = "auto" | "clay" | "amber" | "olive" | "green" | "teal" | "blue" | "purple" | "rose";
+export const PROJECT_COLOR_VALUES: readonly ProjectColor[] = ["auto", "clay", "amber", "olive", "green", "teal", "blue", "purple", "rose"];
 
 export interface ProjectList {
   items: Project[];
@@ -271,6 +277,7 @@ export interface ProjectUpdate {
    * bytes refused. Empty string clears it.
    */
   defaultModel?: string;
+  color?: ProjectColor;
 }
 
 export interface ProjectRepoAdd {
@@ -395,6 +402,11 @@ export interface SessionSummary {
   lastSeq?: number;
   lastActivityAt: string;
   createdAt: string;
+  pinned?: boolean;
+  /** Set aside by the owner or by the idle rule: out of the sidebar's main list, not archived. */
+  settled?: boolean;
+  /** Only on an archived session. */
+  archivedAt?: string;
 }
 
 export interface SessionList {
@@ -459,6 +471,8 @@ export interface SessionUpdate {
   model?: string;
   effort?: Effort;
   mode?: PermissionMode;
+  pinned?: boolean;
+  settled?: boolean;
 }
 
 export interface SeenMark {

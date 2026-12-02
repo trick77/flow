@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -124,7 +125,7 @@ func (a *API) project(ctx context.Context, p Project) (apitypes.Project, error) 
 		return apitypes.Project{}, err
 	}
 	out := apitypes.Project{ID: p.ID, Name: p.Name, CreatedAt: p.CreatedAt, Repos: []apitypes.ProjectRepo{},
-		Sandbox: a.Sandboxes.Describe(ctx, p.ID), DefaultModel: p.DefaultModel}
+		Sandbox: a.Sandboxes.Describe(ctx, p.ID), DefaultModel: p.DefaultModel, Color: apitypes.ProjectColor(p.Color)}
 	for _, r := range repos {
 		out.Repos = append(out.Repos, apitypes.ProjectRepo{ID: r.ID, FullName: r.FullName, DefaultBranch: r.DefaultBranch})
 	}
@@ -254,13 +255,14 @@ func (a *API) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name         *string `json:"name"`
 		DefaultModel *string `json:"defaultModel"`
+		Color        *string `json:"color"`
 	}
 	if err := httpapi.Decode(r, &in); err != nil {
 		httpapi.WriteError(w, err)
 		return
 	}
 	id := r.PathValue("projectId")
-	changed := in.Name != nil || in.DefaultModel != nil
+	changed := in.Name != nil || in.DefaultModel != nil || in.Color != nil
 	p, err := a.Store.Get(r.Context(), id)
 	if err == nil && changed {
 		// A project on its way out is not changed: the change's project.updated could follow the delete's
@@ -269,7 +271,7 @@ func (a *API) UpdateProject(w http.ResponseWriter, r *http.Request) {
 			httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSandboxBusy, ""))
 			return
 		}
-		patch := Patch{DefaultModel: in.DefaultModel}
+		patch := Patch{DefaultModel: in.DefaultModel, Color: in.Color}
 		if in.Name != nil {
 			name, ok := validName(*in.Name)
 			if !ok {
@@ -280,6 +282,10 @@ func (a *API) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.DefaultModel != nil && !apitypes.ValidDefaultModel(*in.DefaultModel) {
 			httpapi.WriteError(w, apitypes.Invalid("defaultModel"))
+			return
+		}
+		if in.Color != nil && !slices.Contains(apitypes.ProjectColorValues, apitypes.ProjectColor(*in.Color)) {
+			httpapi.WriteError(w, apitypes.Invalid("color"))
 			return
 		}
 		if err = a.Store.Update(r.Context(), id, patch); err != nil && strings.Contains(err.Error(), "UNIQUE") {

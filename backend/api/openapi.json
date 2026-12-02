@@ -150,7 +150,7 @@
       },
       "patch": {
         "tags": ["projects"], "operationId": "updateProject", "x-flow-area": "projects",
-        "summary": "Update a project", "description": "Absent fields stay as they are. The name is trimmed: invalid_request (field name) when empty or longer than 64 characters, conflict (field name) when another project has it, sandbox_busy while the project is being deleted. An empty defaultModel clears it (the owner's default applies); one with white space or a control character, or longer than 200 bytes, is invalid_request (field defaultModel).",
+        "summary": "Update a project", "description": "Absent fields stay as they are. The name is trimmed: invalid_request (field name) when empty or longer than 64 characters, conflict (field name) when another project has it, sandbox_busy while the project is being deleted. An empty defaultModel clears it (the owner's default applies); one with white space or a control character, or longer than 200 bytes, is invalid_request (field defaultModel). A color outside ProjectColor is invalid_request (field color).",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectUpdate" } } } },
         "responses": { "200": { "$ref": "#/components/responses/Project" }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       },
@@ -229,8 +229,8 @@
     "/api/sessions": {
       "get": {
         "tags": ["sessions"], "operationId": "listSessions", "x-flow-area": "sessions",
-        "summary": "Sessions", "description": "Everything the sidebar shows, archived sessions left out.",
-        "parameters": [{ "name": "projectId", "in": "query", "required": false, "description": "Only this project.", "schema": { "type": "string" } }],
+        "summary": "Sessions", "description": "Everything the sidebar shows, archived sessions left out; with archived=true only the archived ones.",
+        "parameters": [{ "name": "projectId", "in": "query", "required": false, "description": "Only this project.", "schema": { "type": "string" } }, { "name": "archived", "in": "query", "required": false, "description": "Only archived sessions, instead of the sidebar's.", "schema": { "type": "boolean" } }],
         "responses": { "200": { "description": "The sessions.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionList" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       },
       "post": {
@@ -249,7 +249,7 @@
       },
       "patch": {
         "tags": ["sessions"], "operationId": "updateSession", "x-flow-area": "sessions",
-        "summary": "Change a session", "description": "Title, model, effort or permission mode; absent or empty fields stay as they are (effort default puts the agent back on its own). A mode above the cap is mode_above_cap; an empty title after trimming, a title or model id with a control (C1 included), bidi control, zero-width space, word joiner or BOM, or a model id with white space is invalid_request. A model, effort or mode change reaches the agent as a settings change (logged as session.settings, applied to a running agent at once, else at its next start); like sending a message it starts a stopped sandbox, since the log is what a restarted agent takes its settings from. A title change touches only the session. A session with role orchestrator refuses a model or effort that differs from its own with conflict (field model or effort). A model that is a composition's id is conflict (field model) on a session without the role orchestrator, and no change on one with it. session.updated follows on the app stream.",
+        "summary": "Change a session", "description": "Title, model, effort or permission mode; absent or empty fields stay as they are (effort default puts the agent back on its own). A mode above the cap is mode_above_cap; an empty title after trimming, a title or model id with a control (C1 included), bidi control, zero-width space, word joiner or BOM, or a model id with white space is invalid_request. A model, effort or mode change reaches the agent as a settings change (logged as session.settings, applied to a running agent at once, else at its next start); like sending a message it starts a stopped sandbox, since the log is what a restarted agent takes its settings from. A title change touches only the session. A session with role orchestrator refuses a model or effort that differs from its own with conflict (field model or effort). A model that is a composition's id is conflict (field model) on a session without the role orchestrator, and no change on one with it. pinned and settled touch only the session and never start a sandbox; setting settled clears pinned, setting pinned clears settled, both true in one request is invalid_request (field settled). session.updated follows on the app stream.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionUpdate" } } } },
         "responses": { "200": { "$ref": "#/components/responses/Session" }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       },
@@ -673,8 +673,14 @@
           "repos": { "type": "array", "items": { "$ref": "#/components/schemas/ProjectRepo" } },
           "sandbox": { "$ref": "#/components/schemas/Sandbox" },
           "createdAt": { "type": "string", "format": "date-time" },
-          "defaultModel": { "type": "string", "description": "This project's own default model for a new session: a model id of the agent catalog, orchestrated, or empty for the owner's default." }
+          "defaultModel": { "type": "string", "description": "This project's own default model for a new session: a model id of the agent catalog, orchestrated, or empty for the owner's default." },
+          "color": { "$ref": "#/components/schemas/ProjectColor", "description": "Absent reads as auto; the server always sends it." }
         }
+      },
+      "ProjectColor": {
+        "type": "string",
+        "description": "The badge colour; auto lets the UI derive one from the project id.",
+        "enum": ["auto", "clay", "amber", "olive", "green", "teal", "blue", "purple", "rose"]
       },
       "ProjectList": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Project" } } } },
       "ProjectCreate": {
@@ -688,7 +694,8 @@
         "type": "object",
         "properties": {
           "name": { "type": "string" },
-          "defaultModel": { "type": "string", "description": "A model id of the agent catalog or orchestrated; white space, control characters and more than 200 bytes refused. Empty string clears it." }
+          "defaultModel": { "type": "string", "description": "A model id of the agent catalog or orchestrated; white space, control characters and more than 200 bytes refused. Empty string clears it." },
+          "color": { "$ref": "#/components/schemas/ProjectColor" }
         }
       },
       "ProjectRepoAdd": { "type": "object", "required": ["fullName"], "properties": { "fullName": { "type": "string" } } },
@@ -781,7 +788,10 @@
           "turnStartedAt": { "type": "string", "format": "date-time" },
           "lastSeq": { "type": "integer", "description": "The last seq of the session's log Flow has mirrored: what a mark as seen names while the log cannot be read (sandbox stopped)." },
           "lastActivityAt": { "type": "string", "format": "date-time" },
-          "createdAt": { "type": "string", "format": "date-time" }
+          "createdAt": { "type": "string", "format": "date-time" },
+          "pinned": { "type": "boolean" },
+          "settled": { "type": "boolean", "description": "Set aside by the owner or by the idle rule: out of the sidebar's main list, not archived." },
+          "archivedAt": { "type": "string", "format": "date-time", "description": "Only on an archived session." }
         }
       },
       "SessionList": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/SessionSummary" } } } },
@@ -837,7 +847,9 @@
           "title": { "type": "string" },
           "model": { "type": "string" },
           "effort": { "$ref": "#/components/schemas/Effort" },
-          "mode": { "$ref": "#/components/schemas/PermissionMode" }
+          "mode": { "$ref": "#/components/schemas/PermissionMode" },
+          "pinned": { "type": "boolean" },
+          "settled": { "type": "boolean" }
         }
       },
       "SeenMark": { "type": "object", "required": ["seq"], "properties": { "seq": { "type": "integer", "format": "int64" } } },
