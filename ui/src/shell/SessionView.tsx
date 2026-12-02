@@ -459,6 +459,7 @@ export function SessionView({
             modes={catalog?.modes}
             modeCap={session.modeCap}
             mode={session.mode}
+            role={session.role}
             onAnswerInComposer={() => composerInput.current?.focus()}
           />
           <Composer

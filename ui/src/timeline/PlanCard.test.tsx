@@ -71,6 +71,59 @@ describe("PlanCard", () => {
     expect(posted(fetchMock)).toEqual({ decision: "approved", mode: "auto" });
   });
 
+  it("approves an orchestrator session in auto by default", () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    render(
+      <PlanCard item={item()} sessionId="s1" mode="plan" role="orchestrator" />,
+    );
+    expect(
+      screen.getByRole("button", { name: "Continue in: Auto" }),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: en.timeline.approvePlan }),
+    );
+    expect(posted(fetchMock)).toEqual({ decision: "approved", mode: "auto" });
+  });
+
+  it("holds an orchestrator session's default to the cap", () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    render(
+      <PlanCard
+        item={item()}
+        sessionId="s1"
+        mode="plan"
+        modeCap="accept_edits"
+        role="orchestrator"
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: en.timeline.approvePlan }),
+    );
+    expect(posted(fetchMock)).toEqual({
+      decision: "approved",
+      mode: "accept_edits",
+    });
+  });
+
+  it("lets an orchestrator session pick another mode", () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    render(
+      <PlanCard
+        item={item()}
+        sessionId="s1"
+        mode="plan"
+        modeCap="auto"
+        role="orchestrator"
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Continue in/ }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Ask" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: en.timeline.approvePlan }),
+    );
+    expect(posted(fetchMock)).toEqual({ decision: "approved", mode: "ask" });
+  });
+
   it("keeps planning with feedback", () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     render(<PlanCard item={item()} sessionId="s1" />);
@@ -204,5 +257,16 @@ describe("PlanCard", () => {
     expect(defaultContinueMode(["ask", "auto"], "auto")).toBe("auto");
     expect(defaultContinueMode(["ask", "auto"], "plan")).toBe("ask");
     expect(defaultContinueMode([])).toBeUndefined();
+    const offered = ["ask", "accept_edits", "auto"] as const;
+    expect(defaultContinueMode(offered, "plan")).toBe("accept_edits");
+    expect(defaultContinueMode(offered, "plan", "standard")).toBe(
+      "accept_edits",
+    );
+    expect(defaultContinueMode(offered, "plan", "orchestrator")).toBe("auto");
+    expect(defaultContinueMode(offered, "ask", "orchestrator")).toBe("ask");
+    expect(
+      defaultContinueMode(["ask", "accept_edits"], "plan", "orchestrator"),
+    ).toBe("accept_edits");
+    expect(defaultContinueMode(["ask"], "plan", "orchestrator")).toBe("ask");
   });
 });
