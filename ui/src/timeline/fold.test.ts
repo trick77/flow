@@ -1992,6 +1992,89 @@ describe("a subagent's text", () => {
   });
 });
 
+describe("the agent's thinking", () => {
+  const t = "t";
+  const started = mk("turn.started", { messageId: "m" }, { seq: 1, turn: t });
+  const read = (id: string, seq: number, parent?: string) =>
+    mk(
+      "tool.started",
+      { toolId: id, name: "Read", kind: "read", path: `${id}.go` },
+      { seq, turn: t, ...(parent && { parentTool: parent }) },
+    );
+  const thought = (id: string, text: string, seq: number, parent?: string) =>
+    mk(
+      "assistant.thinking",
+      { blockId: id, text },
+      { seq, turn: t, ...(parent && { parentTool: parent }) },
+    );
+
+  it("is a row of its turn's group that closes no group", () => {
+    const f = foldGrown([
+      started,
+      read("a", 2),
+      thought("b", "Where is the store?\nMaybe in db.", 3),
+      read("c", 4),
+    ]);
+    expect(f.items.map((i) => i.key)).toEqual(["turn:t"]);
+    const rows = (f.items[0] as FoldItem).rows;
+    expect(rows.map((r) => r.key)).toEqual(["tool:a", "thought:b", "tool:c"]);
+    expect(rows[1]).toEqual({
+      type: "thought",
+      key: "thought:b",
+      text: "Where is the store?\nMaybe in db.",
+      nested: false,
+    });
+  });
+
+  it("adds no row for empty thinking", () => {
+    const f = foldGrown([started, thought("e", "", 2), thought("w", " \n", 3)]);
+    expect(f.items).toEqual([]);
+  });
+
+  it("is updated in place when it comes again", () => {
+    let s = stateOf([started, read("a", 2), thought("b", "First.", 3)]);
+    const before = foldEvents(s);
+    s = reduceStream(s, {
+      type: "event",
+      event: thought("b", "First, then more.", 4),
+    });
+    const f = foldEvents(s);
+    const rows = (f.items[0] as FoldItem).rows;
+    expect(rows.map((r) => r.key)).toEqual(["tool:a", "thought:b"]);
+    expect(rows[1]).toMatchObject({ text: "First, then more." });
+    expect(rows[0]).toBe((before.items[0] as FoldItem).rows[0]);
+  });
+
+  it("goes under its subagent's row", () => {
+    const agent = mk(
+      "tool.started",
+      { toolId: "ag", name: "Agent", kind: "subagent", description: "dig" },
+      { seq: 2, turn: t },
+    );
+    const f = foldGrown([
+      started,
+      agent,
+      read("n1", 3, "ag"),
+      read("r1", 4),
+      thought("s", "Look at the store.", 5, "ag"),
+    ]);
+    const rows = (f.items[0] as FoldItem).rows;
+    expect(rows.map((r) => r.key)).toEqual([
+      "tool:ag",
+      "tool:n1",
+      "thought:s",
+      "tool:r1",
+    ]);
+    expect(rows[2]).toEqual({
+      type: "thought",
+      key: "thought:s",
+      text: "Look at the store.",
+      nested: true,
+      parent: "ag",
+    });
+  });
+});
+
 describe("a task resumed in a later turn", () => {
   const pt = (raw: object, seq: number, turn: string, parent?: string) =>
     mk(

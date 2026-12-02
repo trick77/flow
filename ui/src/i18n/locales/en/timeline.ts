@@ -176,6 +176,8 @@ export const timeline = {
   thinkingNow: "Thinking…",
   thinkingTokens_one: "about {{n}} token",
   thinkingTokens_other: "about {{n}} tokens",
+  // A row of the agent's thinking, folded to its first line.
+  thought: "Thought",
   // One sentence per notice code (docs/events.md, "Notice codes"). Codes are
   // free-form strings: an unknown one shows noticeUnknown.
   notices: {

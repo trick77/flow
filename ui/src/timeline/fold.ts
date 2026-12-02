@@ -122,7 +122,19 @@ export interface NoteRow {
   nested: true;
 }
 
-export type ActivityRow = ToolRow | GateRow | RawRow | TaskRow | NoteRow;
+// The agent's thinking (assistant.thinking): in its turn's group, or under
+// its subagent's row; not a step, and it closes no group.
+export interface ThoughtRow {
+  type: "thought";
+  key: string;
+  text: string;
+  nested: boolean;
+  // The subagent call it sits under, when that call has a row.
+  parent?: string;
+}
+
+export type ActivityRow =
+  ToolRow | GateRow | RawRow | TaskRow | NoteRow | ThoughtRow;
 
 export interface UserItem {
   type: "user";
@@ -564,6 +576,8 @@ function createFolder(): Folder {
   const tools = new Map<string, ToolRow>();
   // Subagents' texts on their subagent's row, by block id.
   const notes = new Map<string, NoteRow>();
+  // Thinking rows by block id.
+  const thoughts = new Map<string, ThoughtRow>();
   const rowFold = new Map<ActivityRow, FoldItem>();
   // A row's subagent call (parentTool), when that call has a row.
   const rowParent = new Map<ActivityRow, string>();
@@ -741,7 +755,9 @@ function createFolder(): Folder {
       at = f.rows.indexOf(parent) + 1;
       while (at < f.rows.length && descends(f.rows[at], parent.toolId)) at++;
       rowParent.set(row, parent.toolId);
-      if (row.type === "tool") row.parent = parent.toolId;
+      if (row.type === "tool" || row.type === "thought") {
+        row.parent = parent.toolId;
+      }
     } else {
       f = foldFor(e);
       at = f.rows.length;
@@ -1048,6 +1064,28 @@ function createFolder(): Folder {
         closeTurnFold(e.turn);
         break;
       }
+      case "assistant.thinking": {
+        // Claude sessions started before thinking display was requested
+        // logged empty thinking text: those show nothing.
+        if (e.data.text.trim() === "") break;
+        const prev = thoughts.get(e.data.blockId);
+        if (prev) {
+          prev.text = e.data.text;
+          touchRow(prev);
+          break;
+        }
+        // In the turn's open group, or under its subagent's row; it closes
+        // no group, the turn's next step lands right below it.
+        const row: ThoughtRow = {
+          type: "thought",
+          key: `thought:${e.data.blockId}`,
+          text: e.data.text,
+          nested: e.parentTool !== undefined && tools.has(e.parentTool),
+        };
+        thoughts.set(e.data.blockId, row);
+        addRow(e, row);
+        break;
+      }
       case "tool.started": {
         if (tools.has(e.data.toolId)) break;
         const d = e.data;
@@ -1293,7 +1331,7 @@ function createFolder(): Folder {
         break;
       }
       default:
-        // No row: settings, worktrees, thinking, started sessions, pull
+        // No row: settings, worktrees, started sessions, pull
         // requests (later areas).
         break;
     }
