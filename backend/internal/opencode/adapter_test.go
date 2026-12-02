@@ -1053,6 +1053,17 @@ type rig struct {
 
 func newRig(t *testing.T, o opts) *rig {
 	t.Helper()
+	r, _ := buildRig(t, o)
+	ctx, cancel := context.WithCancel(context.Background())
+	r.cancel = cancel
+	go func() { r.done <- r.h.Pump(ctx) }()
+	t.Cleanup(func() { r.stop() })
+	return r
+}
+
+// buildRig builds the adapter and its host; nothing runs yet.
+func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
+	t.Helper()
 	dir := t.TempDir()
 	if o.serve == nil {
 		o.serve = newFake(t)
@@ -1086,11 +1097,7 @@ func newRig(t *testing.T, o opts) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	r := &rig{t: t, h: h, f: o.serve, logPath: logPath, journal: journal, cancel: cancel, done: make(chan error, 1)}
-	go func() { r.done <- h.Pump(ctx) }()
-	t.Cleanup(func() { r.stop() })
-	return r
+	return &rig{t: t, h: h, f: o.serve, logPath: logPath, journal: journal, done: make(chan error, 1)}, a
 }
 
 // stop ends the host as Run does on ctx; it returns how long the adapter took.
@@ -4157,5 +4164,256 @@ func TestSubagentSecondRequestShown(t *testing.T) {
 	}
 	if !slices.Equal(ids, []string{"per_child1", "per_child2"}) {
 		t.Errorf("requests %v, want the child's two prompts one after the other", ids)
+	}
+}
+
+// crossRig is a rig whose drafts reach the host through the test's own pump instead of the host's, which parks the
+// first turn.started until the test releases it: the host opens the owner's turn before it reads the announcement of
+// the run the server started, as when the owner's message.send and that announcement cross.
+type crossRig struct {
+	*rig
+	held    chan struct{}
+	release chan struct{}
+}
+
+func newCrossRig(t *testing.T, f *fakeServe) *crossRig {
+	t.Helper()
+	r, a := buildRig(t, opts{serve: f})
+	c := &crossRig{rig: r, held: make(chan struct{}), release: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	r.cancel = cancel
+	out := make(chan event.EventDraft, 64)
+	errc := make(chan error, 1)
+	go func() { errc <- a.Run(ctx, out) }()
+	go func() {
+		parked := false
+		for {
+			select {
+			case d := <-out:
+				if !parked && d.Kind == event.KindTurnStarted {
+					parked = true
+					close(c.held)
+					select {
+					case <-c.release:
+					case <-ctx.Done():
+					}
+				}
+				r.h.Draft(d)
+			case err := <-errc:
+				r.done <- err
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() { r.stop() })
+	return c
+}
+
+// cross starts a run of the server's own, lets the adapter announce it, then sends the owner's message through the
+// host before the host reads that announcement: the host opens the message's turn and drops the announcement, while
+// the adapter has the run open when the message reaches it. It returns once the message was posted.
+func (c *crossRig) cross(id, text string) {
+	c.t.Helper()
+	waitFor(c.t, "the stream", func() bool { return c.f.connectedCount() > 0 })
+	c.f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": c.f.sid}))
+	select {
+	case <-c.held:
+	case <-time.After(15 * time.Second):
+		c.t.Fatal("the run was not announced")
+	}
+	n := c.f.promptCount()
+	c.send(id, text)
+	waitFor(c.t, "the post", func() bool { return c.f.promptCount() > n })
+	close(c.release)
+}
+
+func (f *fakeServe) connectedCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.connected
+}
+
+// enqueueOnly answers a prompt the way the server answers one posted during a run: queued, nothing delivered yet.
+func enqueueOnly(f *fakeServe) {
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.enqueued", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+	}
+}
+
+// pushStep pushes one model step of the session: its text, then its end with the step's tokens and cost.
+func pushStep(f *fakeServe, messageID, text string, input, output int) {
+	f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid, "assistantMessageID": messageID,
+		"ordinal": 0, "text": text}))
+	f.push(jsonFrame("session.step.ended", map[string]any{"sessionID": f.sid, "assistantMessageID": messageID,
+		"tokens": map[string]any{"input": input, "output": output, "reasoning": 0,
+			"cache": map[string]any{"read": 0, "write": 0}}, "cost": 0.01}))
+}
+
+// textsIn are the block ids of the assistant texts logged in the turn.
+func textsIn(t *testing.T, evs []event.Event, turn string) []string {
+	t.Helper()
+	var out []string
+	for _, e := range evs {
+		if e.Kind != event.KindAssistantText || e.Turn != turn {
+			continue
+		}
+		var p event.AssistantText
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, p.BlockID)
+	}
+	return out
+}
+
+// A message that crosses a run the server started is posted into it without a stop, and the server's delivery makes
+// the run the message's turn: the host logs one turn, the message's, ended completed with the usage of the whole run.
+func TestCrossedMessageDelivered(t *testing.T) {
+	f := newFake(t)
+	enqueueOnly(f)
+	c := newCrossRig(t, f)
+	c.cross("m1", "one")
+	pushStep(f, "msg_run", "before the delivery", 100, 10)
+	f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": "msg_m1"}))
+	pushStep(f, "msg_next", "after the delivery", 200, 20)
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	evs := c.waitKind(event.KindTurnEnded, 1)
+	starts, turns := turnStarts(t, evs)
+	if len(starts) != 1 || starts[0].MessageID != "m1" || starts[0].Origin != "" {
+		t.Fatalf("turn.started %+v, want the message's alone", starts)
+	}
+	te := lastTurnEnded(t, evs)
+	want := event.Usage{InputTokens: 300, OutputTokens: 30}
+	if te.Outcome != event.TurnOutcomeCompleted || te.Usage == nil || *te.Usage != want {
+		t.Errorf("turn.ended %+v, want completed with the whole run's usage %+v", te, want)
+	}
+	if got := textsIn(t, evs, turns[0]); !slices.Equal(got, []string{"msg_run:0", "msg_next:0"}) {
+		t.Errorf("texts in the message's turn %v, want both steps'", got)
+	}
+	if got := f.requests(); slices.Contains(got, "interrupt") {
+		t.Errorf("requests %v, want the post without a stop", got)
+	}
+	if got := f.promptIDs(); !slices.Equal(got, []string{"msg_m1"}) {
+		t.Errorf("prompts %v", got)
+	}
+}
+
+// A run that ends before it took the crossed message in hands the turn over: its marked end is dropped by the host,
+// the run the server starts for the queued message is not announced, and the message's turn ends with the sums of
+// both runs.
+func TestCrossedMessageAfterRun(t *testing.T) {
+	f := newFake(t)
+	enqueueOnly(f)
+	c := newCrossRig(t, f)
+	c.cross("m1", "one")
+	pushStep(f, "msg_run", "the run's own", 100, 10)
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": "msg_m1"}))
+	pushStep(f, "msg_next", "the message's", 200, 20)
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	evs := c.waitKind(event.KindTurnEnded, 1)
+	starts, turns := turnStarts(t, evs)
+	if len(starts) != 1 || starts[0].MessageID != "m1" || starts[0].Origin != "" {
+		t.Fatalf("turn.started %+v, want the message's alone", starts)
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want one", n)
+	}
+	te := lastTurnEnded(t, evs)
+	want := event.Usage{InputTokens: 300, OutputTokens: 30}
+	if te.Outcome != event.TurnOutcomeCompleted || te.Usage == nil || *te.Usage != want {
+		t.Errorf("turn.ended %+v, want completed with both runs' usage %+v", te, want)
+	}
+	if got := textsIn(t, evs, turns[0]); !slices.Equal(got, []string{"msg_run:0", "msg_next:0"}) {
+		t.Errorf("texts in the message's turn %v, want both runs'", got)
+	}
+	if got := f.requests(); slices.Contains(got, "interrupt") || slices.Contains(got, "cancel") {
+		t.Errorf("requests %v, want neither a stop nor a cancel", got)
+	}
+}
+
+// The owner stops their turn while the crossed message is still queued: one stop for the run, the queued message is
+// taken back, and the run's end is the end of the owner's turn.
+func TestCrossedMessageInterrupt(t *testing.T) {
+	f := newFake(t)
+	enqueueOnly(f)
+	f.interruptReplyFor = func(int) bool { return true }
+	f.onInterrupt = func(int) {
+		f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
+	}
+	c := newCrossRig(t, f)
+	c.cross("m1", "one")
+	before := f.interruptCount()
+	if _, err := c.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	evs := c.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("turn.ended %+v", te)
+	}
+	if n := f.interruptCount() - before; n != 1 {
+		t.Errorf("%d interrupts, want one", n)
+	}
+	if got := f.cancelledIDs(); !slices.Equal(got, []string{"msg_m1"}) {
+		t.Errorf("cancelled %v, want the crossed message", got)
+	}
+	if starts, _ := turnStarts(t, evs); len(starts) != 1 || starts[0].MessageID != "m1" {
+		t.Errorf("turn.started %+v, want the message's alone", starts)
+	}
+}
+
+// A post that fails while a run of the server's own is open ends the owner's turn as not started; the run is announced
+// again, and its remaining frames land in a turn of the provider's.
+func TestCrossedMessagePostFails(t *testing.T) {
+	f := newFake(t)
+	f.promptStatusFor = func(int) int { return http.StatusBadRequest }
+	c := newCrossRig(t, f)
+	c.cross("m1", "one")
+	first := lastTurnEnded(t, c.waitKind(event.KindTurnEnded, 1))
+	if first.Outcome != event.TurnOutcomeError || first.ErrorCode != adapterkit.CodeStart {
+		t.Errorf("message's turn.ended %+v, want not started", first)
+	}
+	c.waitKind(event.KindTurnStarted, 2)
+	pushStep(f, "msg_run", "the rest of the run", 100, 10)
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	evs := c.waitKind(event.KindTurnEnded, 2)
+	starts, turns := turnStarts(t, evs)
+	if len(starts) != 2 || starts[0].MessageID != "m1" || starts[1].Origin != event.TurnOriginProvider {
+		t.Fatalf("turn.started %+v, want the message's, then the provider's", starts)
+	}
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted || te.Usage == nil ||
+		te.Usage.InputTokens != 100 {
+		t.Errorf("provider's turn.ended %+v", te)
+	}
+	if got := textsIn(t, evs, turns[1]); !slices.Equal(got, []string{"msg_run:0"}) {
+		t.Errorf("texts in the provider's turn %v", got)
+	}
+}
+
+// A stream that breaks while the crossed message waits for its delivery takes the run as the message's turn: the
+// catch-up finds the record by the message's prompt and ends the turn from it, with nothing said about a message that
+// did not run.
+func TestCrossedMessageStreamBreak(t *testing.T) {
+	f := newFake(t)
+	f.messageList = turnRecord(withPrompt(readMessageList(t)))
+	enqueueOnly(f)
+	c := newCrossRig(t, f)
+	c.cross("m1", "probe")
+	f.closeStreams()
+	evs := c.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	wantUsage := event.Usage{InputTokens: 5214, OutputTokens: 100, CacheReadTokens: 36992}
+	if te.Outcome != event.TurnOutcomeCompleted || te.Origin != "" || te.Usage == nil || *te.Usage != wantUsage {
+		t.Errorf("turn.ended %+v, want completed from the record %+v", te, wantUsage)
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n != nil {
+		t.Errorf("notice %+v, want none once the record was read", n)
+	}
+	if starts, _ := turnStarts(t, evs); len(starts) != 1 || starts[0].MessageID != "m1" {
+		t.Errorf("turn.started %+v, want the message's alone", starts)
+	}
+	if f.messageCallCount() == 0 {
+		t.Error("the record was never read")
 	}
 }

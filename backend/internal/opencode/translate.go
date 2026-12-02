@@ -33,6 +33,10 @@ type turn struct {
 	// provider: the server started this run by itself (a background result came back), so the turn has no prompt of
 	// Flow's and no message, is live from its start, and its end is marked as the end of a turn the adapter announced.
 	provider bool
+	// crossed is the owner's message that reached the adapter while this run of the server's own was open (the host
+	// had opened the message's turn before it read the run's announcement), posted and not yet delivered; empty when
+	// none. Once the server delivers it, the run is that message's turn (adopt).
+	crossed crossing
 
 	tools map[string]*openTool
 	// order is the call ids in the order the tools were started: a map has none, and a turn's open tools finish in
@@ -47,6 +51,24 @@ type turn struct {
 	// own end frame must not count the same tokens again.
 	counted map[string]bool
 	cwd     string
+}
+
+// crossing is a message posted into a run the server started: prompt is the inbox id the server answered the post
+// with, message is Flow's message id.
+type crossing struct {
+	prompt  string
+	message string
+}
+
+// hasCrossed reports whether a message that crossed this run is still waiting for its delivery.
+func (t *turn) hasCrossed() bool { return t.crossed.prompt != "" }
+
+// adopt makes the run the crossed message's own turn: from here it is an ordinary turn of that message, its end is
+// not marked, and its sums so far stay, since the host showed those steps in the message's turn already.
+func (t *turn) adopt() {
+	t.provider = false
+	t.prompt, t.message = t.crossed.prompt, t.crossed.message
+	t.crossed = crossing{}
 }
 
 // openTool is one tool call of the turn: the name from the frame that carries it, the input the call was made with,
