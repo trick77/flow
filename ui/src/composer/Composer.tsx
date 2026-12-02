@@ -106,7 +106,7 @@ export function Composer({
   const stop = () => {
     setStopping(true);
     setError(null);
-    interruptTurn(sessionId)
+    interruptTurn(sessionId, !running && background)
       .catch((err: unknown) => setError(errorCode(err)))
       .finally(() => setStopping(false));
   };

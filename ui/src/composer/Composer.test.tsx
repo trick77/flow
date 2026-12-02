@@ -124,6 +124,7 @@ describe("Composer", () => {
     fireEvent.click(stop);
     expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1/interrupt");
     expect(fetchMock.mock.calls[0][1]?.method).toBe("POST");
+    expect(fetchMock.mock.calls[0][1]?.body).toBeUndefined();
     await waitFor(() => expect(stop).toBeEnabled());
 
     fireEvent.click(stop);
@@ -284,16 +285,23 @@ describe("Composer", () => {
     expect(stop).toHaveTextContent(en.composer.stopLabel);
     fireEvent.click(stop);
     expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1/interrupt");
-    expect(fetchMock.mock.calls[0][1]?.method).toBe("POST");
+    const init = fetchMock.mock.calls[0][1];
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBe('{"background":true}');
+    expect((init?.headers as Record<string, string>)["Content-Type"]).toBe(
+      "application/json",
+    );
   });
 
-  it("names the stop button for the turn while one runs", () => {
+  it("names the stop button for the turn while one runs and stops the turn", () => {
+    fetchMock.mockResolvedValueOnce(reply(204));
     render(<Composer sessionId="s1" running background />);
-    expect(
-      screen.getByRole("button", { name: en.composer.stop }),
-    ).toBeInTheDocument();
+    const stop = screen.getByRole("button", { name: en.composer.stop });
     expect(
       screen.queryByRole("button", { name: en.composer.stopBackground }),
     ).toBeNull();
+    fireEvent.click(stop);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1/interrupt");
+    expect(fetchMock.mock.calls[0][1]?.body).toBeUndefined();
   });
 });

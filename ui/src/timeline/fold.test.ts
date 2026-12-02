@@ -1182,6 +1182,69 @@ describe("a turn the agent began by itself", () => {
     expect(f.durationMs).toBe(5);
     foldGrown(quiet);
   });
+
+  const started = mk(
+    "turn.started",
+    { origin: "provider" },
+    { seq: 1, turn: "q" },
+  );
+  const text = mk(
+    "assistant.text",
+    { blockId: "qa", text: "hi" },
+    { seq: 2, turn: "q" },
+  );
+  const end = (seq: number) =>
+    mk(
+      "turn.ended",
+      { outcome: "completed", durationMs: 5 },
+      { seq, turn: "q" },
+    );
+  const shape = (events: TypedEvent[]) =>
+    foldRaw(events).items.map((i) =>
+      i.type === "fold" ? `fold:${i.selfStarted === true}` : i.type,
+    );
+
+  it("opens the first group of a turn it began at its start", () => {
+    const running = foldRaw([started]);
+    const [f] = running.items as FoldItem[];
+    expect(f.key).toBe("turn:q");
+    expect(f.selfStarted).toBe(true);
+    expect(f.running).toBe(true);
+    expect(f.latest).toBe(true);
+    expect(f.rows).toEqual([]);
+    foldGrown([started]);
+  });
+
+  it("notes a turn of text only above its text", () => {
+    expect(shape([started, text])).toEqual(["fold:true", "text"]);
+    const events = [started, text, end(3)];
+    expect(shape(events)).toEqual(["fold:true", "text"]);
+    const [f] = foldRaw(events).items as FoldItem[];
+    expect(f.durationMs).toBe(5);
+    foldGrown(events);
+  });
+
+  it("notes a turn that writes before its steps above its text", () => {
+    const events = [started, text, read("q1", 3, "q"), end(4)];
+    expect(shape(events)).toEqual(["fold:true", "text", "fold:false"]);
+    const folds = foldRaw(events).items.filter(
+      (i): i is FoldItem => i.type === "fold",
+    );
+    expect(folds.map((f) => [f.key, f.rows.length, f.latest])).toEqual([
+      ["turn:q", 0, false],
+      ["turn:q:2", 1, true],
+    ]);
+    foldGrown(events);
+  });
+
+  it("puts a turn's first steps in the group it opened", () => {
+    const events = [started, read("q1", 2, "q"), end(3)];
+    expect(shape(events)).toEqual(["fold:true"]);
+    const [f] = foldRaw(events).items as FoldItem[];
+    expect(f.key).toBe("turn:q");
+    expect(f.rows.map((r) => r.key)).toEqual(["tool:q1"]);
+    foldGrown(events);
+  });
 });
 
 describe("folding a log as it grows", () => {

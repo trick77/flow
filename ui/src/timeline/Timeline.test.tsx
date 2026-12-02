@@ -204,6 +204,46 @@ describe("Timeline", () => {
     ).toBeNull();
   });
 
+  it("notes a turn of text only above its text", () => {
+    const started = mk(
+      "turn.started",
+      { origin: "provider" },
+      { seq: 1, turn: "p" },
+    );
+    const text = mk(
+      "assistant.text",
+      { blockId: "pa", text: "Done by myself" },
+      { seq: 2, turn: "p" },
+    );
+    const above = () => {
+      const note = screen.getByText(en.timeline.selfStarted);
+      expect(
+        note.compareDocumentPosition(screen.getByText("Done by myself")) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    };
+    // While it runs the note stands alone above the text, the clock below.
+    const { unmount } = show(foldEvents(stateOf([started, text])));
+    above();
+    expect(within(row("turn:p")).queryByRole("button")).toBeNull();
+    unmount();
+    show(
+      foldEvents(
+        stateOf([
+          started,
+          text,
+          mk(
+            "turn.ended",
+            { outcome: "completed", durationMs: 20 },
+            { seq: 3, turn: "p" },
+          ),
+        ]),
+      ),
+    );
+    above();
+    expect(screen.getAllByText(en.timeline.selfStarted)).toHaveLength(1);
+  });
+
   it("opens a command row to the whole command, wrapped", () => {
     const command = `go test -race -count=50 -run 'TestMigrations' ./${"pkg/".repeat(40)}...`;
     show(

@@ -725,9 +725,21 @@ export function ActivityFold({
   const hasRows = fold.rows.length > 0;
   // An ended turn's group: only work that outlived the turn runs.
   const late = fold.running ? undefined : lateRows(fold.rows);
+  const note = fold.selfStarted && (
+    <div className="fold-note">{t("selfStarted")}</div>
+  );
+  // A turn the agent began opens its group before any row: until a row, the
+  // live clock or its end gives it a line, the note stands alone.
+  if (!hasRows && !live && (fold.running || !fold.latest) && note) {
+    return (
+      <div className="fold" data-testid={fold.key}>
+        {note}
+      </div>
+    );
+  }
   return (
     <div className="fold" data-testid={fold.key}>
-      {fold.selfStarted && <div className="fold-note">{t("selfStarted")}</div>}
+      {note}
       <button
         className={live ? "fold-btn fold-head live" : "fold-btn fold-head"}
         type="button"
