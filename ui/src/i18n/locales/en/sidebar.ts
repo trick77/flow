@@ -99,4 +99,11 @@ export const sidebar = {
   noticeUnsettled: "Reopened: {{title}}",
   noticeArchived: "Archived: {{title}}",
   actionFailed: "That did not work. {{error}}",
+  // The archived sessions: the sidebar's last entry and the page it opens
+  // (a list only; an archived session does not open).
+  archived: "Archived sessions",
+  archivedLead: "Sessions taken out of work, newest first.",
+  archivedEmpty: "No archived sessions.",
+  archivedAt: "Archived {{at}}",
+  archivedLoading: "Loading archived sessions…",
 };

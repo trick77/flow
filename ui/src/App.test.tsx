@@ -906,6 +906,53 @@ describe("App", () => {
     ).toBeInTheDocument();
   });
 
+  it("opens the archived sessions from the sidebar, and goes back", async () => {
+    const server: Server = {
+      sessions: [summary({})],
+      projects: [project],
+      calls: [],
+      extra: (url) =>
+        url === "/api/sessions?archived=true"
+          ? new Response(
+              JSON.stringify({
+                items: [
+                  summary({
+                    id: "s-old",
+                    title: "Archived one",
+                    archivedAt: "2026-11-25T10:00:00Z",
+                  }),
+                ],
+              }),
+            )
+          : undefined,
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Persist the sidebar width",
+    });
+    fireEvent.click(screen.getByRole("button", { name: en.sidebar.archived }));
+    expect(
+      screen.getByRole("heading", { level: 1, name: en.sidebar.archived }),
+    ).toBeInTheDocument();
+    const list = await screen.findByRole("list", { name: en.sidebar.archived });
+    expect(list).toHaveTextContent("Archived one");
+    expect(server.calls).toContain("/api/sessions?archived=true");
+    fireEvent.click(
+      screen.getByRole("button", { name: en.shell.backToSession }),
+    );
+    expect(
+      screen.queryByRole("heading", { level: 1, name: en.sidebar.archived }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("heading", {
+        level: 2,
+        name: "Persist the sidebar width",
+      }),
+    ).toBeVisible();
+  });
+
   const withRepo: Project = {
     ...project,
     repos: [{ id: "r1", fullName: "dev/scener", defaultBranch: "master" }],

@@ -601,6 +601,7 @@ export function Sidebar({
   onCloseDrawer,
   onOpenSettings,
   onOpenProjects,
+  onOpenArchived,
   projectsError = null,
   onPin,
   onSettle,
@@ -616,6 +617,8 @@ export function Sidebar({
   // new session's own default.
   onNewSession?: (projectId?: string) => void;
   onOpenProjects?: () => void;
+  // The archived sessions' page: the list's last entry (not in the rail).
+  onOpenArchived?: () => void;
   // The project list failed to load: an empty list is not "no projects".
   projectsError?: ErrorCode | null;
   // newSessionOpen marks New session as the view shown.
@@ -701,6 +704,12 @@ export function Sidebar({
   const startNew = onNewSession
     ? (projectId?: string) => {
         onNewSession(projectId);
+        if (narrow) onCloseDrawer?.();
+      }
+    : undefined;
+  const openArchived = onOpenArchived
+    ? () => {
+        onOpenArchived();
         if (narrow) onCloseDrawer?.();
       }
     : undefined;
@@ -1037,6 +1046,16 @@ export function Sidebar({
             )}
             {!loaded && <p className="sb-empty">{t("loading")}</p>}
             {loaded && sectionList()}
+            {openArchived && (
+              <button
+                type="button"
+                className="nav-row arch"
+                onClick={openArchived}
+              >
+                <Icon name="archive" />
+                <span>{t("archived")}</span>
+              </button>
+            )}
           </nav>
           {notice && <NoticeBar notice={notice} onDismiss={onDismissNotice} />}
           <UserMenu onOpenSettings={settings} />

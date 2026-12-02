@@ -782,6 +782,38 @@ describe("Sidebar", () => {
     expect([...orphan.classList].some((c) => c.startsWith("bc-"))).toBe(false);
   });
 
+  it("ends the list with Archived sessions, not in the rail", () => {
+    const onOpenArchived = vi.fn();
+    const { props, rerender } = renderSidebar({ onOpenArchived });
+    const list = screen.getByRole("navigation", { name: en.listLabel });
+    const entry = within(list).getByRole("button", { name: en.archived });
+    expect(entry).toHaveClass("nav-row", "arch");
+    expect(list.lastElementChild).toBe(entry);
+    fireEvent.click(entry);
+    expect(onOpenArchived).toHaveBeenCalledTimes(1);
+    expect(props.onCloseDrawer).not.toHaveBeenCalled();
+    // The drawer closes on it, like the other entries.
+    rerender(
+      <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
+        <Sidebar {...props} narrow drawerOpen />
+      </AccountContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: en.archived }));
+    expect(onOpenArchived).toHaveBeenCalledTimes(2);
+    expect(props.onCloseDrawer).toHaveBeenCalledTimes(1);
+    // The rail has none.
+    rerender(
+      <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
+        <Sidebar {...props} rail />
+      </AccountContext.Provider>,
+    );
+    expect(screen.queryByRole("button", { name: en.archived })).toBeNull();
+    // Without the handler there is no entry.
+    cleanup();
+    renderSidebar();
+    expect(screen.queryByRole("button", { name: en.archived })).toBeNull();
+  });
+
   it("has no row actions without handlers or in the rail", () => {
     const { container } = renderSidebar();
     expect(container.querySelector(".row-acts")).toBeNull();
