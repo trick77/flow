@@ -216,9 +216,15 @@ type fakeServe struct {
 	instructionStatusFor func(n int) int
 	instructionRequests  int
 	onInterrupt          func(n int)
-	onPrompt             func(n int, prompt string)
-	assistantID          func(n int) string
-	gate                 chan struct{}
+	// childInterruptStatus refuses another session's interrupt with that status; onChildInterrupt runs after one was
+	// answered.
+	childInterruptStatus map[string]int
+	onChildInterrupt     func(session string)
+	// messageBySession answers another session's message list (a subagent's), newest first.
+	messageBySession map[string][]map[string]any
+	onPrompt         func(n int, prompt string)
+	assistantID      func(n int) string
+	gate             chan struct{}
 }
 
 func newFake(t *testing.T) *fakeServe {
@@ -704,7 +710,17 @@ func (f *fakeServe) prompt(w http.ResponseWriter, r *http.Request) {
 
 // message answers the message list: one page of the entries the test set, newest first, and an empty cursor — one
 // page is all these tests need.
-func (f *fakeServe) message(w http.ResponseWriter, _ *http.Request) {
+func (f *fakeServe) message(w http.ResponseWriter, r *http.Request) {
+	if id := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/session/"), "/")[0]; id != f.sid {
+		f.mu.Lock()
+		list := f.messageBySession[id]
+		f.mu.Unlock()
+		if list == nil {
+			list = []map[string]any{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": list, "cursor": map[string]any{}})
+		return
+	}
 	f.mu.Lock()
 	n := f.messageCalls
 	f.messageCalls++
@@ -862,7 +878,11 @@ func (f *fakeServe) cancel(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(status)
 }
 
-func (f *fakeServe) interrupt(w http.ResponseWriter, _ *http.Request) {
+func (f *fakeServe) interrupt(w http.ResponseWriter, r *http.Request) {
+	if id := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/session/"), "/")[0]; id != f.sid {
+		f.childInterrupt(w, id)
+		return
+	}
 	f.mu.Lock()
 	n := f.interruptCalls
 	f.interruptCalls++
@@ -893,6 +913,42 @@ func (f *fakeServe) interrupt(w http.ResponseWriter, _ *http.Request) {
 	if onInterrupt != nil {
 		onInterrupt(n)
 	}
+}
+
+// childInterrupt answers the interrupt of another session than this one (a subagent's): "interrupt <id>" in the request
+// order, its own status and answer, and the hook that pushes what the server sends for it. The parent's count and
+// knobs are not touched.
+func (f *fakeServe) childInterrupt(w http.ResponseWriter, id string) {
+	f.mu.Lock()
+	f.order = append(f.order, "interrupt "+id)
+	status := f.childInterruptStatus[id]
+	onChild := f.onChildInterrupt
+	f.mu.Unlock()
+	if status != 0 {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, `{"_tag":"InterruptError","message":"no"}`)
+		return
+	}
+	_, _ = io.WriteString(w, `{"interrupted":true}`)
+	if fl, ok := w.(http.Flusher); ok {
+		fl.Flush()
+	}
+	if onChild != nil {
+		onChild(id)
+	}
+}
+
+// childInterrupts are the sessions other than this one whose interrupt was asked, in order.
+func (f *fakeServe) childInterrupts() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, o := range f.order {
+		if id, ok := strings.CutPrefix(o, "interrupt "); ok {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // sendFixture replays the recorded turn's session frames, rewritten to this session's id, assistant message id and
@@ -6078,11 +6134,11 @@ func TestSubagentEndClosesTools(t *testing.T) {
 			"input": map[string]any{"command": "sleep 9"}}))
 		f.push(jsonFrame("session.step.ended", map[string]any{"sessionID": child, "assistantMessageID": "msg_c1",
 			"tokens": map[string]any{"input": 100, "output": 10, "reasoning": 0, "cache": map[string]any{"read": 50, "write": 0}},
-			"cost": 0.5}))
+			"cost":   0.5}))
 		f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": child}))
 		f.push(jsonFrame("session.step.ended", map[string]any{"sessionID": f.sid, "assistantMessageID": "msg_p1",
 			"tokens": map[string]any{"input": 7, "output": 3, "reasoning": 0, "cache": map[string]any{"read": 0, "write": 0}},
-			"cost": 0.25}))
+			"cost":   0.25}))
 	})
 	evs := r.events()
 	if n := count(evs, event.KindTurnEnded); n != 1 {
@@ -6498,11 +6554,13 @@ func TestSubagentCoverTurnCrossedMessage(t *testing.T) {
 
 // A run woken for a cancelled job's result while a provider turn covers a child's work is stopped before the model is
 // called, and the cover turn ends completed with that run's end; the child's next frame opens the next provider turn.
+// The background stop asks the child to stop too; the server refuses it here, so the child goes on working.
 func TestSubagentCoverTurnMutedRun(t *testing.T) {
 	const child = "ses_child"
 	f := newFake(t)
 	f.jobs = []map[string]any{runningJob(f, "sh_1")}
 	f.interruptReplyFor = func(int) bool { return true }
+	f.childInterruptStatus = map[string]int{child: http.StatusInternalServerError}
 	r := subagentRigWith(t, opts{serve: f}, func(f *fakeServe) { launch(f, "call_sub", child) })
 	r.backgroundStop("i1")
 	waitFor(t, "the cancel", func() bool { return len(f.jobCancelIDs()) == 1 })
@@ -6531,4 +6589,479 @@ func TestSubagentCoverTurnMutedRun(t *testing.T) {
 		_, turn, ok := parentOf(r.events(), "msg_c2:0")
 		return ok && turn == turns[2]
 	})
+}
+
+// plainStop sends the owner's stop of the open turn.
+func (r *rig) plainStop(id string) {
+	r.t.Helper()
+	if _, err := r.h.Command(command(r.t, id, event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// childStep pushes one finished step of a subagent session: a text block and the step's end with its tokens.
+func childStep(f *fakeServe, child, message, text string, input, output int) {
+	childText(f, child, message, text)
+	f.push(jsonFrame("session.step.ended", map[string]any{"sessionID": child, "assistantMessageID": message,
+		"tokens": map[string]any{"input": input, "output": output, "reasoning": 0,
+			"cache": map[string]any{"read": 0, "write": 0}}, "cost": 0.01}))
+}
+
+// childStopped pushes what the server sends for a subagent its own interrupt stopped: the aborted step, then the
+// interrupted end.
+func childStopped(f *fakeServe, child string) {
+	f.push(jsonFrame("session.step.failed", map[string]any{"sessionID": child, "assistantMessageID": "msg_cut",
+		"error": map[string]any{"type": "aborted", "message": "Step interrupted"}}))
+	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": child, "reason": "user"}))
+}
+
+// childResult is the item the server enqueues for the parent with a subagent's result.
+func childResult(f *fakeServe, child, inbox, state string) string {
+	return jsonFrame("session.inbox.enqueued", map[string]any{"inboxID": inbox, "sessionID": f.sid,
+		"item": map[string]any{"type": "synthetic", "delivery": "steer", "payload": map[string]any{
+			"text":     "<background-result kind=\"subagent\">\n</background-result>",
+			"metadata": map[string]any{"source": "subagent", "childID": child, "agent": "General", "state": state}}}})
+}
+
+// muteWakeUp pushes the run the server starts for a muted result, waits for the adapter's stop of it, and pushes the
+// run's interrupted end.
+func muteWakeUp(t *testing.T, f *fakeServe, inbox string) {
+	t.Helper()
+	interrupts := f.interruptCount()
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	f.push(delivered(f, inbox))
+	waitFor(t, "the stop of the wake-up", func() bool { return f.interruptCount() > interrupts })
+	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
+}
+
+// coverText waits until the child's text block is logged inside a turn.
+func coverText(t *testing.T, r *rig, block string) {
+	t.Helper()
+	waitFor(t, "the child's text in a turn", func() bool {
+		_, turn, ok := parentOf(r.events(), block)
+		return ok && turn != ""
+	})
+}
+
+// A stop in a cover turn while the child runs and the parent is idle: the child is stopped on its own session before
+// the parent, the turn ends interrupted once the child ended, the child's open call closes and its job row ends
+// stopped, and the run its result wakes is stopped and not announced: the next message is the only turn after.
+func TestSubagentStopCoverTurn(t *testing.T) {
+	const child = "ses_child"
+	r := subagentRig(t, func(f *fakeServe) { launch(f, "call_sub", child) })
+	f := r.f
+	f.push(jsonFrame("session.tool.input.started", map[string]any{"sessionID": child, "id": "call_c", "name": "shell"}))
+	f.push(jsonFrame("session.tool.called", map[string]any{"sessionID": child, "id": "call_c",
+		"input": map[string]any{"command": "sleep 90"}}))
+	childText(f, child, "msg_c", "child at work")
+	coverText(t, r, "msg_c:0")
+	n := len(f.requests())
+	interrupts := f.interruptCount()
+	f.mu.Lock()
+	// The parent's stop finds nothing running; the stop of the wake-up stops the run.
+	f.interruptReplyFor = func(i int) bool { return i > interrupts }
+	f.mu.Unlock()
+	r.plainStop("i1")
+	waitFor(t, "the parent's stop", func() bool { return f.interruptCount() == interrupts+1 })
+	if got := f.orderSince(n); len(got) < 2 || !slices.Equal(got[:2], []string{"interrupt " + child, "interrupt"}) {
+		t.Errorf("requests %v, want the child's stop, then the parent's", got)
+	}
+	childStopped(f, child)
+	f.push(childResult(f, child, "msg_res", "cancelled"))
+	muteWakeUp(t, f, "msg_res")
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	starts, turns := turnStarts(t, evs)
+	ends, endTurns := turnEnds(t, evs)
+	if len(ends) != 2 || endTurns[1] != turns[1] || ends[1].Outcome != event.TurnOutcomeInterrupted ||
+		starts[1].Origin != event.TurnOriginProvider {
+		t.Errorf("turn.ended %+v in %v, want the cover turn interrupted", ends, endTurns)
+	}
+	var closed bool
+	for _, e := range evs {
+		var tf event.ToolFinished
+		if e.Kind == event.KindToolFinished && json.Unmarshal(e.Data, &tf) == nil && tf.ToolID == "call_c" {
+			closed = tf.Status == event.ToolStatusInterrupted && e.ParentTool == "call_sub" && e.Turn == turns[1]
+		}
+	}
+	if !closed {
+		t.Error("the child's open call was not closed as interrupted in the cover turn")
+	}
+	if ended := jobReports(t, evs, opencode.JobEndedName); len(ended) != 1 || ended[0].raw["status"] != "stopped" ||
+		ended[0].ev.Turn != turns[1] {
+		t.Errorf("job/ended %+v, want the child's stopped in the cover turn", ended)
+	}
+	r.send("m2", "next")
+	evs = r.waitKind(event.KindTurnEnded, 3)
+	if starts, _ = turnStarts(t, evs); len(starts) != 3 || starts[2].MessageID != "m2" {
+		t.Errorf("turn.started %+v, want no turn for the wake-up", starts)
+	}
+}
+
+// A stop in the turn that launched the child, the parent still running: both are stopped, the child first, the turn
+// ends interrupted once, and the run the child's result wakes is stopped and not announced.
+func TestSubagentStopLaunchingTurn(t *testing.T) {
+	const child = "ses_child"
+	f := newFake(t)
+	f.interruptReplyFor = func(int) bool { return true }
+	f.onPrompt = func(n int, prompt string) {
+		f.push(delivered(f, prompt))
+		if n == 0 {
+			launch(f, "call_sub", child)
+			childText(f, child, "msg_c", "child at work")
+			return
+		}
+		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "use a subagent")
+	coverText(t, r, "msg_c:0")
+	n := len(f.requests())
+	interrupts := f.interruptCount()
+	r.plainStop("i1")
+	waitFor(t, "the parent's stop", func() bool { return f.interruptCount() > interrupts })
+	if got := f.orderSince(n); len(got) < 2 || !slices.Equal(got[:2], []string{"interrupt " + child, "interrupt"}) {
+		t.Errorf("requests %v, want the child's stop, then the parent's", got)
+	}
+	childStopped(f, child)
+	f.push(childResult(f, child, "msg_res", "cancelled"))
+	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("turn.ended %+v, want interrupted", te)
+	}
+	muteWakeUp(t, f, "msg_res")
+	r.send("m2", "next")
+	evs = r.waitKind(event.KindTurnEnded, 2)
+	starts, _ := turnStarts(t, evs)
+	if len(starts) != 2 || starts[1].MessageID != "m2" {
+		t.Errorf("turn.started %+v, want the two messages' alone", starts)
+	}
+	if ends, _ := turnEnds(t, evs); ends[0].Outcome != event.TurnOutcomeInterrupted || len(ends) != 2 {
+		t.Errorf("turn.ended %+v, want one interrupted end of the stopped turn", ends)
+	}
+	if ended := jobReports(t, evs, opencode.JobEndedName); len(ended) != 1 || ended[0].raw["status"] != "stopped" {
+		t.Errorf("job/ended %+v, want the child's stopped", ended)
+	}
+}
+
+// Two children run under a cover turn and the owner stops it: both are stopped, the first result's wake-up is stopped
+// with the turn open and ends it interrupted, the second's with none open; neither is announced.
+func TestSubagentStopTwoChildren(t *testing.T) {
+	r := subagentRig(t, func(f *fakeServe) {
+		launch(f, "call_a", "ses_a")
+		launch(f, "call_b", "ses_b")
+	})
+	f := r.f
+	childText(f, "ses_a", "msg_a", "a at work")
+	coverText(t, r, "msg_a:0")
+	interrupts := f.interruptCount()
+	f.mu.Lock()
+	f.interruptReplyFor = func(i int) bool { return i > interrupts }
+	f.mu.Unlock()
+	r.plainStop("i1")
+	waitFor(t, "the parent's stop", func() bool { return f.interruptCount() == interrupts+1 })
+	if got := f.childInterrupts(); !slices.Equal(got, []string{"ses_a", "ses_b"}) {
+		t.Errorf("children stopped %v, want both", got)
+	}
+	childStopped(f, "ses_a")
+	f.push(childResult(f, "ses_a", "msg_ra", "cancelled"))
+	muteWakeUp(t, f, "msg_ra")
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("cover turn.ended %+v, want interrupted", te)
+	}
+	childStopped(f, "ses_b")
+	f.push(childResult(f, "ses_b", "msg_rb", "cancelled"))
+	muteWakeUp(t, f, "msg_rb")
+	if got := f.interruptCount(); got != interrupts+3 {
+		t.Errorf("%d stops of the parent after the owner's, want one per wake-up", got-interrupts-1)
+	}
+	r.send("m2", "next")
+	evs = r.waitKind(event.KindTurnEnded, 3)
+	starts, _ := turnStarts(t, evs)
+	if len(starts) != 3 || starts[2].MessageID != "m2" {
+		t.Errorf("turn.started %+v, want no turn for either wake-up", starts)
+	}
+	ended := jobReports(t, evs, opencode.JobEndedName)
+	if len(ended) != 2 || ended[0].raw["status"] != "stopped" || ended[1].raw["status"] != "stopped" {
+		t.Errorf("job/ended %+v, want both children stopped", ended)
+	}
+}
+
+// The background stop with no turn open while a child runs (the cover turn of another child ended before this one's
+// next frame): the child is stopped on its own session, its end opens no turn, and its result's wake-up is stopped.
+func TestSubagentBackgroundStopNoTurn(t *testing.T) {
+	const child = "ses_child"
+	r := subagentRig(t, func(f *fakeServe) { launch(f, "call_sub", child) })
+	f := r.f
+	f.mu.Lock()
+	f.interruptReplyFor = func(int) bool { return true }
+	f.mu.Unlock()
+	n := len(f.requests())
+	r.backgroundStop("i1")
+	waitFor(t, "the job list", func() bool { return slices.Contains(f.orderSince(n), "jobs") })
+	if got := f.orderSince(n); !slices.Equal(got, []string{"interrupt " + child, "jobs"}) {
+		t.Errorf("requests %v, want the child's stop, then the job list", got)
+	}
+	childStopped(f, child)
+	f.push(childResult(f, child, "msg_res", "cancelled"))
+	muteWakeUp(t, f, "msg_res")
+	r.send("m2", "next")
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	starts, _ := turnStarts(t, evs)
+	if len(starts) != 2 || starts[1].MessageID != "m2" {
+		t.Errorf("turn.started %+v, want the two messages' alone", starts)
+	}
+	if ended := jobReports(t, evs, opencode.JobEndedName); len(ended) != 1 || ended[0].raw["status"] != "stopped" ||
+		ended[0].ev.Turn != "" {
+		t.Errorf("job/ended %+v, want the child's stopped outside a turn", ended)
+	}
+}
+
+// A child the owner stopped and a later call uses again works for that call: its next result is not muted, and the
+// report run it wakes is shown.
+func TestSubagentStoppedChildMappedAgain(t *testing.T) {
+	const child = "ses_child"
+	f := newFake(t)
+	f.onPrompt = func(n int, prompt string) {
+		f.push(delivered(f, prompt))
+		if n == 0 {
+			launch(f, "call_one", child)
+		} else {
+			subagentStart(f, "call_two", child, false)
+			f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": child}))
+		}
+		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "use a subagent")
+	r.waitKind(event.KindTurnEnded, 1)
+	r.backgroundStop("i1")
+	waitFor(t, "the child's stop", func() bool { return len(f.childInterrupts()) == 1 })
+	r.send("m2", "use it again")
+	r.waitKind(event.KindTurnEnded, 2)
+	interrupts := f.interruptCount()
+	childText(f, child, "msg_r2", "round two")
+	childEnds(f, child, "msg_result")
+	reportRun(f, "msg_result", "msg_report", "the report")
+	evs := r.waitKind(event.KindTurnEnded, 3)
+	_, turns := turnStarts(t, evs)
+	if got := textsIn(t, evs, turns[2]); !slices.Equal(got, []string{"msg_r2:0", "msg_report:0"}) {
+		t.Errorf("texts in the provider's turn %v, want the child's work and the report", got)
+	}
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want the report run's completed end", te)
+	}
+	if got := f.interruptCount(); got != interrupts {
+		t.Errorf("%d stops of the parent, want the report run left alone", got-interrupts)
+	}
+}
+
+// The child's stop fails: the parent's stop still goes out, and the turn ends interrupted with the parent's end.
+func TestSubagentStopChildFails(t *testing.T) {
+	const child = "ses_child"
+	f := newFake(t)
+	f.interruptReplyFor = func(int) bool { return true }
+	f.childInterruptStatus = map[string]int{child: http.StatusInternalServerError}
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(delivered(f, prompt))
+		launch(f, "call_sub", child)
+		childText(f, child, "msg_c", "child at work")
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "use a subagent")
+	coverText(t, r, "msg_c:0")
+	n := len(f.requests())
+	r.plainStop("i1")
+	waitFor(t, "the parent's stop", func() bool { return slices.Contains(f.orderSince(n), "interrupt") })
+	if got := f.orderSince(n); !slices.Equal(got, []string{"interrupt " + child, "interrupt"}) {
+		t.Errorf("requests %v, want the failed stop of the child, then the parent's", got)
+	}
+	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("turn.ended %+v, want interrupted", te)
+	}
+}
+
+// breakRig opens a cover turn for a child whose round's delivery and one step were seen, and returns with the turn
+// open: the owner's turn launched it and ended.
+func breakRig(t *testing.T, o opts) *rig {
+	t.Helper()
+	const child = "ses_child"
+	r := subagentRigWith(t, o, func(f *fakeServe) {
+		launch(f, "call_sub", child)
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": child, "inboxID": "msg_cp"}))
+	})
+	childStep(r.f, child, "msg_c1", "child at work", 100, 10)
+	coverText(t, r, "msg_c1:0")
+	return r
+}
+
+// childPrompt is the user entry a subagent's round starts with in its record.
+func childPrompt() map[string]any {
+	return map[string]any{"id": "msg_cp", "type": "user", "time": map[string]any{"created": 1}}
+}
+
+// idleEntry is the record's execution end.
+func idleEntry(id, outcome string) map[string]any {
+	return map[string]any{"id": id, "type": "idle", "outcome": outcome, "time": map[string]any{"created": 3}}
+}
+
+// blockCount is how often the text block is logged.
+func blockCount(evs []event.Event, block string) int {
+	n := 0
+	for _, e := range evs {
+		var p event.AssistantText
+		if e.Kind == event.KindAssistantText && json.Unmarshal(e.Data, &p) == nil && p.BlockID == block {
+			n++
+		}
+	}
+	return n
+}
+
+// A break while a cover turn carries a child that goes on running: the child's step the break hid comes from its record
+// under the child's call, the turn stays open, and the same frames arriving after are not shown or counted again.
+func TestSubagentBreakChildRuns(t *testing.T) {
+	const child = "ses_child"
+	f := newFake(t)
+	f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running", "title": "probe"}}
+	f.messageBySession = map[string][]map[string]any{child: {
+		recordStep("msg_c2", "after the break", 200, 20),
+		recordStep("msg_c1", "child at work", 100, 10),
+		childPrompt(),
+	}}
+	r := breakRig(t, opts{serve: f})
+	f.closeStreams()
+	waitFor(t, "the child's step from the record", func() bool { return blockCount(r.events(), "msg_c2:0") == 1 })
+	evs := r.events()
+	_, turns := turnStarts(t, evs)
+	if parent, turn, _ := parentOf(evs, "msg_c2:0"); parent != "call_sub" || turn != turns[1] {
+		t.Errorf("text from the record: parent %q turn %q, want the call in the cover turn", parent, turn)
+	}
+	childStep(f, child, "msg_c2", "after the break", 200, 20)
+	childText(f, child, "msg_c3", "still at work")
+	waitFor(t, "the child's next text", func() bool { return blockCount(r.events(), "msg_c3:0") == 1 })
+	evs = r.events()
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Fatalf("%d turn.ended, want the cover turn open", n)
+	}
+	if n := blockCount(evs, "msg_c2:0"); n != 1 {
+		t.Errorf("text msg_c2:0 logged %d times, want once", n)
+	}
+	childEnds(f, child, "msg_res")
+	reportRun(f, "msg_res", "msg_rep", "the report")
+	evs = r.waitKind(event.KindTurnEnded, 2)
+	te := lastTurnEnded(t, evs)
+	if want := (event.Usage{InputTokens: 310, OutputTokens: 31}); te.Usage == nil || *te.Usage != want ||
+		te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want each child step and the report counted once", te)
+	}
+}
+
+// A break during which the child ended and its report run ran and ended: the child's rest and its end come from its
+// record, the report run's from the parent's, and the cover turn ends once with the sums of both.
+func TestSubagentBreakChildAndReportEnded(t *testing.T) {
+	const child = "ses_child"
+	f := newFake(t)
+	f.active = false
+	f.messageBySession = map[string][]map[string]any{child: {
+		idleEntry("msg_cidle", "succeeded"),
+		recordStep("msg_c2", "after the break", 200, 20),
+		recordStep("msg_c1", "child at work", 100, 10),
+		childPrompt(),
+	}}
+	f.messageList = []map[string]any{
+		idleEntry("msg_ridle", "succeeded"),
+		recordStep("msg_rep", "the report", 10, 1),
+		{"id": "msg_res", "type": "synthetic",
+			"metadata": map[string]any{"source": "subagent", "childID": child, "state": "completed"}},
+		idleEntry("msg_lidle", "succeeded"),
+		{"id": firstPrompt, "type": "user"},
+	}
+	r := breakRig(t, opts{serve: f})
+	f.closeStreams()
+	r.waitKind(event.KindTurnEnded, 2)
+	// Long enough for a second end to show, should the turn end twice.
+	time.Sleep(100 * time.Millisecond)
+	evs := r.events()
+	ends, endTurns := turnEnds(t, evs)
+	_, turns := turnStarts(t, evs)
+	if len(ends) != 2 || endTurns[1] != turns[1] || ends[1].Outcome != event.TurnOutcomeCompleted {
+		t.Fatalf("turn.ended %+v in %v, want the cover turn's one end", ends, endTurns)
+	}
+	if want := (event.Usage{InputTokens: 310, OutputTokens: 31}); ends[1].Usage == nil || *ends[1].Usage != want {
+		t.Errorf("turn.ended usage %+v, want %+v: the child's steps and the report's", ends[1].Usage, want)
+	}
+	if got := textsIn(t, evs, turns[1]); !slices.Equal(got, []string{"msg_c1:0", "msg_c2:0", "msg_rep:0"}) {
+		t.Errorf("texts in the cover turn %v, want the child's, then the report", got)
+	}
+	if ended := jobReports(t, evs, opencode.JobEndedName); len(ended) != 1 || ended[0].raw["status"] != "completed" ||
+		ended[0].ev.Turn != turns[1] {
+		t.Errorf("job/ended %+v, want the child's completed in the cover turn", ended)
+	}
+}
+
+// A break during which the child ended and no report came: the child's job row ends, and the cover turn ends completed,
+// not as a run that may not have run; the next message is posted without a stop first.
+func TestSubagentBreakChildEndedNoReport(t *testing.T) {
+	const child = "ses_child"
+	f := newFake(t)
+	f.active = false
+	f.messageBySession = map[string][]map[string]any{child: {
+		idleEntry("msg_cidle", "succeeded"),
+		recordStep("msg_c1", "child at work", 100, 10),
+		childPrompt(),
+	}}
+	f.messageList = []map[string]any{idleEntry("msg_lidle", "succeeded"), {"id": firstPrompt, "type": "user"}}
+	r := breakRig(t, opts{serve: f})
+	f.closeStreams()
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	ends, _ := turnEnds(t, evs)
+	if ends[1].Outcome != event.TurnOutcomeCompleted || ends[1].ErrorCode != "" {
+		t.Errorf("cover turn.ended %+v, want completed", ends[1])
+	}
+	if ended := jobReports(t, evs, opencode.JobEndedName); len(ended) != 1 || ended[0].raw["status"] != "completed" {
+		t.Errorf("job/ended %+v, want the child's completed", ended)
+	}
+	if nt := findNotice(t, evs, "not_run"); nt != nil {
+		t.Errorf("notice %+v, want none", nt)
+	}
+	n := len(f.requests())
+	f.mu.Lock()
+	f.active = true
+	f.mu.Unlock()
+	r.send("m2", "next")
+	r.waitKind(event.KindTurnEnded, 3)
+	if got := f.orderSince(n); slices.Contains(got, "interrupt") {
+		t.Errorf("requests %v, want the post without a stop first", got)
+	}
+}
+
+// A subagent that runs when the adapter starts is reported as a job with no parent call, its frames are not shown,
+// and it ends once the job list missed it twice.
+func TestSubagentAtLifeStart(t *testing.T) {
+	const child = "ses_child"
+	f := newFake(t)
+	f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running", "title": "probe"}}
+	r := newRig(t, opts{serve: f})
+	started := r.waitJobReports(opencode.JobStartedName, 1)
+	if s := started[0]; s.raw["id"] != child || s.raw["kind"] != "subagent" || s.ev.ParentTool != "" || s.ev.Turn != "" {
+		t.Errorf("job/started %+v parent %q turn %q, want the child's with no parent outside a turn", s.raw,
+			s.ev.ParentTool, s.ev.Turn)
+	}
+	childText(f, child, "msg_c", "not translated")
+	f.mu.Lock()
+	f.jobs = nil
+	f.mu.Unlock()
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	r.send("m2", "two")
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	if _, _, ok := parentOf(evs, "msg_c:0"); ok {
+		t.Error("the child's text was logged, want its frames dropped")
+	}
+	if ended := r.waitJobReports(opencode.JobEndedName, 1); ended[0].raw["id"] != child || ended[0].raw["status"] != "stopped" {
+		t.Errorf("job/ended %+v, want the child's stopped", ended[0].raw)
+	}
 }
