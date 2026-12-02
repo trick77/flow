@@ -384,7 +384,7 @@ describe("App", () => {
   it("selects the most urgent session and renders its stream", async () => {
     const server: Server = {
       sessions: [
-        // Done while unseen: a seen done session sits in Idle.
+        // A done session sits in Unseen while unseen, in Seen once seen.
         summary({ unseen: true }),
         summary({
           id: "s-ask",
@@ -890,7 +890,7 @@ describe("App", () => {
       screen.queryByRole("heading", { level: 1, name: en.projects.title }),
     ).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: en.shell.settings }));
-    // Seen done sessions sit in Idle.
+    // Seen done sessions sit in the Seen section.
     const sidebar = screen.getByRole("region", {
       name: en.sidebar.sectionIdle,
     });
@@ -1130,7 +1130,7 @@ describe("App", () => {
         ),
       { timeout: 3000 },
     );
-    // Seen, the done row moves from Done to Idle: a new element there.
+    // Seen, the done row moves from Unseen to Seen: a new element there.
     await waitFor(() =>
       expect(
         within(
@@ -1165,7 +1165,7 @@ describe("App", () => {
         ),
       { timeout: 3000 },
     );
-    // Seen, the done row moves from Done to Idle: a new element there.
+    // Seen, the done row moves from Unseen to Seen: a new element there.
     await waitFor(() =>
       expect(
         within(

@@ -37,8 +37,8 @@ export const sidebar = {
   timeNow: "now",
   sectionNeeds: "Needs you",
   sectionWorking: "Working",
-  sectionDone: "Done",
-  sectionIdle: "Idle",
+  sectionDone: "Unseen",
+  sectionIdle: "Seen",
   empty: "Nothing here",
   // Grouped by project: a project without sessions, its "+" button, and the
   // list without any project.

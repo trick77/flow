@@ -14,8 +14,9 @@ export const SECTION_ORDER: readonly SectionId[] = [
 ];
 
 // sectionOf follows docs/events.md: Needs you = approval, question, plan;
-// Working = working, queued; Done = done, failed while unseen; Idle = the
-// rest (a done or failed session the owner has seen among them).
+// Working = working, queued; Unseen (id done) = done, failed while unseen;
+// Seen (id idle) = the rest (a done or failed session the owner has seen
+// among them).
 export function sectionOf(
   s: Pick<SessionSummary, "status" | "unseen">,
 ): SectionId {
