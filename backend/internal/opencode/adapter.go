@@ -158,10 +158,16 @@ type run struct {
 	// unconfirmed interrupt, a prompt that may have been taken and started): the next post stops it first, so its tail
 	// cannot arrive as the new turn's frames. A stop does not reach a prompt still queued: unsure covers that one.
 	dirty bool
-	// unsure are the prompts of turns that ended as not started while the server may still hold them queued (a post
-	// without a definite answer, a cancel that failed): the next post's stop does not reach a queued prompt, so a run
-	// the server starts for one later is stopped when its delivery names it (frame).
+	// unsure are the prompts of turns that ended as not started while the server may still hold them queued, whose
+	// cancel failed: the next post's stop does not reach a queued prompt, so the next post takes them back first
+	// (takeBackAllUnsure), and a run the server starts for one before that is stopped when its delivery names it
+	// (frame). A mark goes once taken back or delivered.
 	unsure map[string]bool
+	// stale is the anchor of the last turn that ended while its execution may still run: the record of a running
+	// execution that starts with it is that same run, already shown, and is not taken up again (resumeProviderRun).
+	// lastAnchor is the anchor of the last turn that ended: the record since it holds every background result that
+	// came after (checkIdle).
+	stale, lastAnchor string
 	// unchecked: the stream broke with no turn open, so an execution the server started meanwhile went unseen; the
 	// reconnect asks the active list, and only a session that runs (or a list that cannot be read) marks dirty.
 	unchecked bool
@@ -633,6 +639,7 @@ func (r *run) checkIdle() {
 		r.a.cfg.Log.Warn("opencode active list not read after a reconnect", "err", err)
 	}
 	if err == nil && !runs {
+		r.jobEndsSinceLastTurn()
 		return
 	}
 	if err == nil && r.resumeProviderRun() {
@@ -641,13 +648,39 @@ func (r *run) checkIdle() {
 	r.dirty = true
 }
 
+// jobEndsSinceLastTurn reports the ends of reported jobs whose results came in while the stream was down and whose
+// runs began and ended there too: no frame and no turn of this life shows them, but the record since the last turn's
+// anchor holds their synthetic entries. Read only while jobs are reported running; a read that fails reports nothing,
+// and the job list concludes such a job later.
+func (r *run) jobEndsSinceLastTurn() {
+	if len(r.reported) == 0 || r.lastAnchor == "" {
+		return
+	}
+	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, r.lastAnchor)
+	if err != nil || !found {
+		if err != nil {
+			r.a.cfg.Log.Warn("opencode message list not read after a reconnect", "err", err)
+		}
+		return
+	}
+	for _, m := range msgs {
+		if m.Type != "synthetic" {
+			continue
+		}
+		if d, ok := r.jobEnded(m.Metadata.JobID, m.Metadata.State, m.Metadata.Exit); ok && !r.emit(d) {
+			return
+		}
+	}
+}
+
 // resumeProviderRun takes up an execution the server started by itself while the stream was down: the record's
 // entries since the last idle one are the running execution's, and when the oldest of them is a synthetic inbox item,
 // the server ran the session for that item. The run opens as a turn of the provider's with that item as its anchor,
 // the rows and sums the break hid come from the record, and its own frames take it on from here; a step the record
 // already gave is not shown or counted again when its frames follow. False when the record cannot be read, holds no
-// execution bounded by an idle entry, or the execution's first entry is anything but a synthetic item (a run this build
-// cannot tell the trigger of, or a prompt of Flow's): the caller then stops the session before the next post. A run
+// execution bounded by an idle entry, the execution's first entry is anything but a synthetic item (a run this build
+// cannot tell the trigger of, or a prompt of Flow's), or that item is the anchor of a turn that already ended while its
+// execution ran on (stale): the caller then stops the session before the next post. A run
 // whose trigger is the result of a job a background stop cancelled is not announced: it is stopped at once (muteRun),
 // and true says it was settled.
 func (r *run) resumeProviderRun() bool {
@@ -657,6 +690,11 @@ func (r *run) resumeProviderRun() bool {
 		return false
 	}
 	if !found || len(msgs) == 0 || msgs[0].Type != "synthetic" {
+		return false
+	}
+	if msgs[0].ID == r.stale {
+		// The run of a turn that ended here while its execution still ran: shown already, its rows and steps would come
+		// twice. The caller stops it before the next post instead.
 		return false
 	}
 	if trigger := msgs[0]; r.muted[trigger.ID] ||
@@ -781,7 +819,8 @@ func (r *run) deliveryTimeout() {
 	r.endTurnWithTools(event.TurnOutcomeError, adapterkit.CodeStart)
 }
 
-// unsureOf remembers the prompt of a turn that ended as not started while the server may still hold it queued.
+// unsureOf remembers the prompt of a turn that ended as not started while the server may still hold it queued; the
+// caller tried to take it back already (cancelPrompt, takeBackUnsure) and failed.
 func (r *run) unsureOf(prompt string) {
 	if prompt == "" {
 		return
@@ -790,6 +829,25 @@ func (r *run) unsureOf(prompt string) {
 		r.unsure = map[string]bool{}
 	}
 	r.unsure[prompt] = true
+}
+
+// takeBackUnsure takes a prompt that may still sit queued back from the server: one taken back (or already gone)
+// cannot run any more, so only a cancel that fails leaves it remembered (unsureOf).
+func (r *run) takeBackUnsure(prompt string) {
+	if err := r.a.cfg.Client.CancelPrompt(r.ctx, r.sid, prompt); err != nil {
+		r.a.cfg.Log.Warn("opencode prompt not taken back", "inbox", prompt, "err", err)
+		r.unsureOf(prompt)
+		return
+	}
+	delete(r.unsure, prompt)
+}
+
+// takeBackAllUnsure takes back every remembered prompt before a new message is posted: one still queued would be
+// delivered with or before it and answered inside the new message's turn.
+func (r *run) takeBackAllUnsure() {
+	for _, p := range slices.Sorted(maps.Keys(r.unsure)) {
+		r.takeBackUnsure(p)
+	}
 }
 
 // giveUp ends a turn whose catch-up went on too long: no record of it, so nothing can tell what its execution did. A
@@ -856,10 +914,15 @@ func (r *run) frame(env Envelope) {
 	}
 	unsure := false
 	if env.SessionID == r.sid {
-		if env.Type == "session.inbox.delivered" {
-			id := inboxID(env.Data)
-			unsure = r.unsure[id]
+		if id := inboxID(env.Data); env.Type == "session.inbox.delivered" && r.unsure[id] {
+			// A marked prompt is acted on at its delivery, whatever the run: only the first delivery into a run the
+			// server started can still be undone (stopped below); delivered anywhere else, it ran, and there is nothing
+			// to say to the owner that would be true.
+			unsure = true
 			delete(r.unsure, id)
+			if r.turn == nil || !r.turn.provider || r.turn.anchor != "" {
+				r.a.cfg.Log.Warn("opencode message reported not started was delivered into a run", "inbox", id)
+			}
 		}
 		// With a turn open or not: a message.send can race a background stop, and then the muted item is delivered into
 		// that turn and forgotten.
@@ -894,6 +957,12 @@ func (r *run) frame(env Envelope) {
 	if r.turn.hasCrossed() && env.Type == "session.inbox.delivered" && inboxID(env.Data) == r.turn.crossed.prompt {
 		// The server took the crossed message into the run: the run is that message's turn from here (send).
 		r.turn.adopt()
+		if r.turn.selfStopped {
+			// The run is one the adapter stopped (selfStop), and its stop went out before this delivery: the message went
+			// into a run that answers nothing. Its turn ends here, and the owner hears it may not have run.
+			r.emit(adapterkit.NotRun(r.turn.message))
+			r.endOpen(event.TurnOutcomeError, adapterkit.CodeExited, true)
+		}
 		return
 	}
 	if r.turn.provider && r.turn.anchor == "" && env.Type == "session.inbox.delivered" {
@@ -905,8 +974,7 @@ func (r *run) frame(env Envelope) {
 			// The trigger is the prompt of a message the owner was told did not start: the run must not answer it. It
 			// is stopped at once, and ends as an interrupted turn of the provider's.
 			r.a.cfg.Log.Warn("opencode run of a message reported not started is stopped", "inbox", r.turn.anchor)
-			r.turn.selfStopped = true
-			r.stopOpenTurn()
+			r.selfStop()
 			return
 		}
 	}
@@ -1012,11 +1080,11 @@ func (r *run) handOver(ds []event.EventDraft, jobs bool) {
 	r.stopGiveUp()
 	r.catchingUp = false
 	r.pendingRetryC = nil
-	r.requests.clear()
 	if jobs {
 		ds = r.withJobs(ds)
 	}
-	if !r.emitAll(ds) {
+	// The host drops the run's marked end, so it expires no request the run showed: the request is closed here.
+	if !r.emitAll(append(r.requests.expire(), ds...)) {
 		return
 	}
 	t.handOff()
@@ -1446,6 +1514,9 @@ func (r *run) endTurnNow() {
 	r.stopGiveUp()
 	r.pendingRetryC = nil
 	r.catchingUp = false
+	if r.turn != nil && r.turn.anchor != "" {
+		r.lastAnchor = r.turn.anchor
+	}
 	r.turn = nil
 	// The host expires the request the turn showed when its end reaches it; nothing is left for this code to answer.
 	r.requests.clear()
@@ -1471,6 +1542,7 @@ func (r *run) endOpen(outcome event.TurnOutcome, code string, jobs bool) {
 		r.handOver(ds, jobs)
 		return
 	}
+	r.stale = r.turn.anchor
 	r.finish(ds, jobs)
 }
 
@@ -1682,7 +1754,7 @@ func (r *run) send(c event.Command) {
 			r.sendFailed()
 			return
 		}
-		r.dirty, r.unchecked = false, false
+		r.dirty, r.unchecked, r.stale = false, false, ""
 	}
 	if !r.started {
 		r.started = true
@@ -1694,6 +1766,7 @@ func (r *run) send(c event.Command) {
 			return
 		}
 	}
+	r.takeBackAllUnsure()
 	posted := promptID(m.MessageID)
 	id, err := r.a.cfg.Client.Prompt(r.ctx, r.sid, posted, m.Text)
 	if err != nil {
@@ -1710,9 +1783,10 @@ func (r *run) send(c event.Command) {
 		}
 		if !refused(err) {
 			// Anything but a definite refusal may still have been accepted: started already, the next post stops it;
-			// still queued, the run the server starts for it is stopped when its delivery shows (frame).
+			// still queued, it is taken back here, and when that fails, before the next post or, should the server run it
+			// first, when its delivery shows (frame).
 			r.dirty = true
-			r.unsureOf(posted)
+			r.takeBackUnsure(posted)
 		}
 		r.a.cfg.Log.Error("opencode prompt failed", "message", m.MessageID, "err", err)
 		r.sendFailed()
@@ -1929,6 +2003,28 @@ func (r *run) stopOpenTurn() {
 		return
 	}
 	// The answer decides which bound the grace is: whether an execution of the session stopped, or nothing ran.
+	r.stopAcked = ok
+	r.armGrace()
+}
+
+// selfStop stops the open run of the server's own for the adapter's sake, not the owner's: its trigger is the prompt of
+// a message the owner was told did not start. The turn counts as interrupted only once the server took the stop
+// (selfStopped marks it as the adapter's), and then waits for its end frame under the grace like any stopped turn. A
+// session that is gone ends the turn there. A call that fails says nothing to the owner, who stopped nothing: the run
+// goes on as the provider turn it is, and the next post stops the session first.
+func (r *run) selfStop() {
+	t := r.turn
+	ok, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid)
+	if err != nil && !IsNotFound(err) {
+		r.a.cfg.Log.Warn("opencode run of a message reported not started not stopped", "err", err)
+		r.dirty = true
+		return
+	}
+	t.interrupted, t.selfStopped = true, true
+	if err != nil {
+		r.endOpen(event.TurnOutcomeInterrupted, "", false)
+		return
+	}
 	r.stopAcked = ok
 	r.armGrace()
 }

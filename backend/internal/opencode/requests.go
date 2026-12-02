@@ -557,6 +557,18 @@ func (q *requests) clear() {
 	q.settling = false
 }
 
+// expire drops everything the turn held, like clear, for an end the host never sees as the end of the turn that showed
+// the request (a run's marked end the host drops): the shown request is closed as expired here, since nothing else
+// would close it.
+func (q *requests) expire() []event.EventDraft {
+	var drafts []event.EventDraft
+	if q.shown != nil {
+		drafts = append(drafts, expired(q.shown))
+	}
+	q.clear()
+	return drafts
+}
+
 // formSession is the session a form frame belongs to. A form keeps its session inside itself, not in data.sessionID,
 // so the envelope's SessionID is empty for these frames.
 func formSession(e Envelope) string {

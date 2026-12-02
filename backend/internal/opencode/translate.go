@@ -108,6 +108,10 @@ func (t *turn) handOff() {
 	t.rebase(t.crossed.prompt)
 	t.adopt()
 	t.live = false
+	if t.selfStopped {
+		// The stop was the adapter's, for the run: the message's own run is nothing anyone stopped.
+		t.interrupted, t.selfStopped = false, false
+	}
 }
 
 // rebase moves the record's anchor to a later entry and keeps what the turn summed so far as the base a resync adds

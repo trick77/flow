@@ -442,9 +442,12 @@ one already there, which is how a host that restarted finds its session.
 The prompt is posted under `msg_` + Flow's message id: the server refuses a bare id, and the same id again is
 answered with the same message without running it twice. A turn runs only from the `session.inbox.delivered` frame
 that names its prompt id, so the tail of an earlier execution is never its answer; without that frame the turn
-fails after two minutes. A prompt whose post got no definite answer, or whose cancel failed, may still sit queued
-after its turn failed as not started: the run the server starts for it later is stopped at its first
-`session.inbox.delivered` naming it, and ends as an interrupted provider turn. An interrupt keeps the turn open until the server's own end frame, the call failed
+fails after two minutes. A prompt whose post got no definite answer is taken back at once (a
+404 counts as gone). One whose take-back failed may still sit queued after its turn failed as not started: the next
+post takes it back first; a run the server starts for it before that is stopped at its first
+`session.inbox.delivered` naming it and ends as an interrupted provider turn (a stop that fails says nothing to the
+owner, the run goes on and the next post stops the session first); delivered into any other run it ran, which is only
+logged. An interrupt keeps the turn open until the server's own end frame, the call failed
 (`notice {interrupt_failed}`, so the owner can press stop again) or the server said nothing runs and ten seconds
 passed; a step or execution the provider failed reports `notice {provider_error}` (`type` or `code`, `message`)
 before the `turn.ended`.
@@ -473,7 +476,10 @@ next step boundary (no delivery bound, a long tool can hold it back), and from i
 its entry in the run's record, before the run's end) the run is the message's turn, its end unmarked, its sums so far
 kept; the record still finds the run by its trigger. A run that ends before that delivery, whichever way its end is
 seen (frame, record, a stop's grace, a catch-up that gave out), hands its sums to the message's own turn, which then
-waits for its delivery as any turn does and is found in the record by the message from there. A stop in between takes
+waits for its delivery as any turn does and is found in the record by the message from there; a request the run showed
+is resolved `expired` first, since the host drops the run's marked end. A message delivered into a run the adapter
+stopped itself (a prompt reported not started, above) ends at once with `notice {message_may_not_have_run}` and
+`turn.ended {error, adapter_exited}`. A stop in between takes
 the queued message back (`DELETE /api/session/{id}/inbox/{inboxID}`) and the run ends as the owner's turn; a take-back
 that fails reports `notice {interrupt_failed}` and the message keeps its turn. A post that fails ends the message's
 turn and announces the run again.
@@ -485,9 +491,11 @@ while the session runs; with neither it ends as a catch-up that gave out (`turn.
 `message_may_not_have_run`: no message of the owner's) and the next post stops what still runs. A break with no turn open: once back, the adapter asks
 whether the session runs (`GET /api/session/active`). If it does and the message list since the last idle entry
 starts with a synthetic item, that run is announced with the item as its anchor and filled from the list (rows,
-usage, cost), its own frames go on from there; any other running session, or a list that cannot say, is stopped
-before the next post as before. A run that begins and ends wholly inside a break is not reconstructed: not shown,
-not counted.
+usage, cost), its own frames go on from there, unless the item is the anchor of a turn that already ended while its
+execution ran on (that run was shown); any other running session, or a list that cannot say, is stopped before the
+next post as before. A run that begins and ends wholly inside a break is not reconstructed: not shown, not counted;
+with jobs reported running, an idle session's record since the last turn's anchor is read once for the job results
+it holds (`job/ended`).
 
 Background jobs: `GET /api/experimental/job?sessionID=<id>&descendants=true` lists a session's jobs, its subagent
 sessions' included (`kind` `shell` or `subagent`, `id`, `sessionID`, `status` `running` while it runs, `title`; a job

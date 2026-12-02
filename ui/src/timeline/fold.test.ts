@@ -2343,6 +2343,40 @@ describe("OpenCode's background jobs", () => {
     },
   );
 
+  it("leaves a Claude task that starts again after a new host to its turn", () => {
+    const claude = (seq: number, turn: string) =>
+      mk(
+        "provider.passthrough",
+        {
+          provider: "claude",
+          name: TASK_STARTED,
+          raw: {
+            type: "system",
+            subtype: "task_started",
+            task_id: "k",
+            description: "watch",
+          },
+        },
+        { seq, turn },
+      );
+    const f = foldGrown([
+      mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t1" }),
+      claude(2, "t1"),
+      mk(
+        "turn.ended",
+        { outcome: "completed", durationMs: 1 },
+        { seq: 3, turn: "t1" },
+      ),
+      mk("session.resumed", { reason: "message" }, { seq: 4 }),
+      mk("turn.started", { messageId: "m2" }, { seq: 5, turn: "t2" }),
+      claude(6, "t2"),
+    ]);
+    const rows = f.items.flatMap((i) => (i.type === "fold" ? i.rows : []));
+    expect(rows.map((r) => r.key)).toEqual(["task:k:2", "task:k:6"]);
+    expect((rows[0] as TaskRow).status).toBe("stopped");
+    expect((rows[1] as TaskRow).status).toBeUndefined();
+  });
+
   it.each([
     ["no id", JOB_STARTED, { title: "x" }],
     ["an unknown status", JOB_ENDED, { id: "sh_1", status: "lost" }],

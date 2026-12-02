@@ -190,6 +190,8 @@ type fakeServe struct {
 	promptStatusFor    func(n int) int
 	holdPromptFor      func(n int) bool
 	cancelStatus       int
+	cancelStatusFor    func(n int) int
+	cancelCalls        int
 	interruptStatusFor func(n int) int
 	interruptReplyFor  func(n int) bool
 	// permissionsStatus, agentStatus and modelStatus refuse the rules PATCH and the two setting POSTs; the counts
@@ -836,6 +838,10 @@ func (f *fakeServe) cancel(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.order = append(f.order, "cancel")
 	status := f.cancelStatus
+	if f.cancelStatusFor != nil {
+		status = f.cancelStatusFor(f.cancelCalls)
+	}
+	f.cancelCalls++
 	if status == 0 {
 		status = http.StatusNoContent
 	}
@@ -5484,8 +5490,9 @@ func TestJobReportsAtLifeStart(t *testing.T) {
 	}
 }
 
-// A message whose post got no answer ends as not started, yet the server may have queued it: the run the server starts
-// for it later is stopped as soon as its delivery shows, and ends as an interrupted turn of the provider's.
+// A message whose post got no answer ends as not started, yet the server may have queued it, and taking it back failed:
+// the run the server starts for it later is stopped as soon as its delivery shows, and ends as an interrupted turn of
+// the provider's.
 func TestUnsurePromptRunStopped(t *testing.T) {
 	old := opencode.CallTimeout
 	opencode.CallTimeout = 200 * time.Millisecond
@@ -5493,6 +5500,7 @@ func TestUnsurePromptRunStopped(t *testing.T) {
 	f := newFake(t)
 	f.holdPromptFor = func(n int) bool { return n == 0 }
 	f.interruptReplyFor = func(int) bool { return true }
+	f.cancelStatus = http.StatusInternalServerError
 	r := newRig(t, opts{serve: f})
 	r.send("m1", "one")
 	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.ErrorCode != adapterkit.CodeStart {
@@ -5608,5 +5616,228 @@ func TestJobReportsEndStates(t *testing.T) {
 				t.Errorf("job/ended %+v, want %s", e.raw, tc.status)
 			}
 		})
+	}
+}
+
+// selfStopRig: m1's post gets no answer and cannot be taken back, so it ends as not started; the server then runs m1
+// by itself, the adapter stops that run at m1's delivery, and m2 crosses the run while it winds down. It returns once
+// m2 is posted.
+func selfStopRig(t *testing.T) (*fakeServe, *crossRig) {
+	t.Helper()
+	old := opencode.CallTimeout
+	opencode.CallTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { opencode.CallTimeout = old })
+	f := newFake(t)
+	f.holdPromptFor = func(n int) bool { return n == 0 }
+	f.cancelStatus = http.StatusInternalServerError
+	f.interruptReplyFor = func(int) bool { return true }
+	enqueueOnly(f)
+	c := newCrossRig(t, f)
+	c.send("m1", "one")
+	if te := lastTurnEnded(t, c.waitKind(event.KindTurnEnded, 1)); te.ErrorCode != adapterkit.CodeStart {
+		t.Fatalf("m1's turn.ended %+v, want not started", te)
+	}
+	interrupts := f.interruptCount()
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	select {
+	case <-c.held:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the run was not announced")
+	}
+	f.push(delivered(f, "msg_m1"))
+	waitFor(t, "the stop of m1's run", func() bool { return f.interruptCount() > interrupts })
+	n := f.promptCount()
+	c.send("m2", "two")
+	waitFor(t, "m2's post", func() bool { return f.promptCount() > n })
+	close(c.release)
+	return f, c
+}
+
+// The adapter's own stop of a run is not the owner's: a message that crossed that run and is handed its own run once
+// the stopped one ends is not stopped in turn.
+func TestSelfStopHandOverNotStopped(t *testing.T) {
+	f, c := selfStopRig(t)
+	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
+	interrupts := f.interruptCount()
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	f.push(delivered(f, "msg_m2"))
+	pushStep(f, "msg_next", "m2's answer", 200, 20)
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	evs := c.waitKind(event.KindTurnEnded, 2)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted || te.Origin != "" {
+		t.Errorf("m2's turn.ended %+v, want completed", te)
+	}
+	if n := f.interruptCount() - interrupts; n != 0 {
+		t.Errorf("%d interrupts after the hand-over, want none: nobody stopped m2", n)
+	}
+}
+
+// A message delivered into a run the adapter already stopped went into a run that answers nothing: its turn ends at
+// once, and the owner hears it may not have run.
+func TestSelfStopCrossedDeliveredIntoStoppedRun(t *testing.T) {
+	f, c := selfStopRig(t)
+	f.push(delivered(f, "msg_m2"))
+	evs := c.waitKind(event.KindTurnEnded, 2)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeExited ||
+		te.Origin != "" {
+		t.Errorf("m2's turn.ended %+v, want an error", te)
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n == nil || n.Params["messageId"] != "m2" {
+		t.Errorf("notices %+v, want the not-run one for m2", notices(t, evs))
+	}
+}
+
+// A post without a definite answer is taken back at once; when that fails, the next post takes it back first, so it
+// cannot be delivered with the new message and answered in its turn.
+func TestUnsurePromptTakenBackBeforeNextPost(t *testing.T) {
+	old := opencode.CallTimeout
+	opencode.CallTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { opencode.CallTimeout = old })
+	f := newFake(t)
+	f.holdPromptFor = func(n int) bool { return n == 0 }
+	f.cancelStatusFor = func(n int) int {
+		if n == 0 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	if got := f.requests(); got[len(got)-1] != "cancel" {
+		t.Errorf("requests %v, want the take-back after the post", got)
+	}
+	n := len(f.requests())
+	r.send("m2", "two")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 2)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("m2's turn.ended %+v", te)
+	}
+	if got := f.orderSince(n); !slices.Equal(got, []string{"interrupt", "cancel", "prompt"}) {
+		t.Errorf("requests %v, want the stop, the take-back, the post", got)
+	}
+	if got := f.cancelledIDs(); !slices.Equal(got, []string{"msg_m1"}) {
+		t.Errorf("cancelled %v, want m1's prompt", got)
+	}
+}
+
+// A run of the server's own that ends while a crossed message waits closes the request it showed: the host drops the
+// run's marked end, so nothing else would.
+func TestHandOverExpiresRequest(t *testing.T) {
+	f := newFake(t)
+	enqueueOnly(f)
+	c := newCrossRig(t, f)
+	c.cross("m1", "one")
+	f.push(jsonFrame("permission.asked", map[string]any{"id": "per_1", "sessionID": f.sid, "action": "shell",
+		"resources": []string{"uname"}, "save": []string{"*"},
+		"source": map[string]any{"type": "tool", "messageID": "msg_run", "id": "call_9"}}))
+	c.waitKind(event.KindPermissionRequested, 1)
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	evs := c.waitKind(event.KindPermissionResolved, 1)
+	for _, e := range evs {
+		if e.Kind != event.KindPermissionResolved {
+			continue
+		}
+		var p event.PermissionResolved
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.RequestID != "per_1" || p.Decision != event.PermissionDecisionExpired {
+			t.Errorf("permission.resolved %+v, want per_1 expired", p)
+		}
+	}
+	if n := count(evs, event.KindTurnEnded); n != 0 {
+		t.Errorf("%d turn.ended, want the message's turn open", n)
+	}
+}
+
+// The adapter's own stop that fails tells the owner nothing (they stopped nothing): the run goes on as the provider's,
+// and the next post stops the session first.
+func TestSelfStopFails(t *testing.T) {
+	old := opencode.CallTimeout
+	opencode.CallTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { opencode.CallTimeout = old })
+	f := newFake(t)
+	f.holdPromptFor = func(n int) bool { return n == 0 }
+	f.cancelStatus = http.StatusInternalServerError
+	f.interruptStatusFor = func(n int) int {
+		if n == 1 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	f.push(delivered(f, "msg_m1"))
+	waitFor(t, "the failed stop", func() bool { return f.interruptCount() == 2 })
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("provider's turn.ended %+v, want completed", te)
+	}
+	if n := findNotice(t, evs, "interrupt_failed"); n != nil {
+		t.Errorf("notice %+v: the owner stopped nothing", n)
+	}
+	n := len(f.requests())
+	r.send("m2", "two")
+	r.waitKind(event.KindTurnEnded, 3)
+	if got := f.orderSince(n); !slices.Equal(got, []string{"interrupt", "prompt"}) {
+		t.Errorf("requests %v, want the post after a stop", got)
+	}
+}
+
+// A provider turn the owner stopped that the grace ended while its execution ran on is not announced again when a
+// break with no turn open finds that same run going: the next post stops it instead.
+func TestStaleProviderRunNotResumed(t *testing.T) {
+	old := opencode.InterruptGrace
+	opencode.InterruptGrace = 100 * time.Millisecond
+	t.Cleanup(func() { opencode.InterruptGrace = old })
+	f := newFake(t)
+	r := providerRig(t, f)
+	startProviderRun(t, r)
+	f.push(delivered(f, "msg_trigger"))
+	texts := count(r.events(), event.KindAssistantText)
+	pushStep(f, "msg_bg", "the run's own", 100, 10)
+	r.waitKind(event.KindAssistantText, texts+1)
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 2)); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Fatalf("provider's turn.ended %+v", te)
+	}
+	f.mu.Lock()
+	f.messageList = []map[string]any{recordStep("msg_bg", "the run's own", 100, 10), recordTrigger("msg_trigger"),
+		{"id": "msg_idle", "type": "idle", "outcome": "succeeded"}}
+	f.active = true
+	lists := f.messageCalls
+	f.mu.Unlock()
+	f.closeStreams()
+	waitFor(t, "the reconnect's record read", func() bool { return f.messageCallCount() > lists })
+	n := len(f.requests())
+	r.send("m3", "three")
+	evs := r.waitKind(event.KindTurnEnded, 3)
+	if starts, _ := turnStarts(t, evs); len(starts) != 3 || starts[2].MessageID != "m3" {
+		t.Errorf("turn.started %+v, want m3's third", starts)
+	}
+	if got := f.orderSince(n); !slices.Equal(got, []string{"interrupt", "prompt"}) {
+		t.Errorf("requests %v, want the post after a stop", got)
+	}
+}
+
+// A job whose result came, and whose result run began and ended, while the stream was down with no turn open is
+// reported ended from the record once the stream is back.
+func TestJobReportsEndDuringIdleBreak(t *testing.T) {
+	f := newFake(t)
+	r := jobShellRig(t, f)
+	list := readMessages(t, backgroundShellMessages)
+	list[len(list)-1]["id"] = "msg_m1" // the owner's prompt, the anchor of the last turn
+	f.mu.Lock()
+	f.messageList, f.active = list, false
+	f.mu.Unlock()
+	f.closeStreams()
+	ended := r.waitJobReports(opencode.JobEndedName, 1)
+	if e := ended[0]; e.raw["status"] != "completed" || e.raw["exit"] != float64(0) || e.ev.Turn != "" {
+		t.Errorf("job/ended %+v in turn %q, want completed outside a turn", e.raw, e.ev.Turn)
 	}
 }
