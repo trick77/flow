@@ -585,7 +585,8 @@ function createFolder(): Folder {
   };
 
   // foldFor finds or opens the group for the event's row, where the row
-  // sits: a turn's first group is created by its first row, the next one
+  // sits: a turn's first group is created by its first row (by turn.started
+  // for a turn the agent began), the next one
   // after each text of the turn. Events outside a turn share a group with
   // the turnless rows right before them.
   const foldFor = (e: TypedEvent): FoldItem => {
@@ -829,6 +830,9 @@ function createFolder(): Folder {
             selfStarted: e.data.origin === "provider" ? true : undefined,
           });
           syncTurn(e.turn);
+          // No user message stands above a turn the agent began: its first
+          // group opens here and says so above all the turn writes.
+          if (e.data.origin === "provider") foldFor(e);
           openTurn = e.turn;
         } else {
           // The envelope does not require a turn id: without one the turn

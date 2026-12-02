@@ -10,6 +10,7 @@ import {
   type ErrorCode,
   type GitHubConnection,
   type GitHubRepoList,
+  type InterruptRequest,
   type MessageAccepted,
   type MessageCreate,
   type PlanAnswer,
@@ -280,8 +281,20 @@ export function archiveSession(sessionId: string): Promise<void> {
   return request<void>("DELETE", `/api/sessions/${seg(sessionId)}`);
 }
 
-export function interruptTurn(sessionId: string): Promise<void> {
-  return request<void>("POST", `/api/sessions/${seg(sessionId)}/interrupt`);
+// interruptTurn stops the running turn; background stops the provider's
+// background tasks instead, while no turn is open.
+export function interruptTurn(
+  sessionId: string,
+  background = false,
+): Promise<void> {
+  const body: InterruptRequest | undefined = background
+    ? { background: true }
+    : undefined;
+  return request<void>(
+    "POST",
+    `/api/sessions/${seg(sessionId)}/interrupt`,
+    body,
+  );
 }
 
 export function getProfile(): Promise<Profile> {
