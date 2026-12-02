@@ -158,6 +158,52 @@ describe("Timeline", () => {
     );
   });
 
+  it("notes a turn the agent began by itself above its group", () => {
+    const read = (id: string, seq: number, turn: string) =>
+      mk(
+        "tool.started",
+        { toolId: id, name: "Read", kind: "read", path: `${id}.go` },
+        { seq, turn },
+      );
+    show(
+      foldEvents(
+        stateOf([
+          mk("turn.started", { messageId: "m" }, { seq: 1, turn: "u" }),
+          read("u1", 2, "u"),
+          mk(
+            "turn.ended",
+            { outcome: "completed", durationMs: 10 },
+            {
+              seq: 3,
+              turn: "u",
+            },
+          ),
+          mk("turn.started", { origin: "provider" }, { seq: 4, turn: "p" }),
+          read("p1", 5, "p"),
+          mk(
+            "turn.ended",
+            { outcome: "completed", durationMs: 20 },
+            {
+              seq: 6,
+              turn: "p",
+            },
+          ),
+        ]),
+      ),
+    );
+    expect(screen.getAllByText(en.timeline.selfStarted)).toHaveLength(1);
+    const own = row("turn:p");
+    const note = within(own).getByText(en.timeline.selfStarted);
+    expect(note).toBe(own.firstElementChild);
+    expect(
+      note.compareDocumentPosition(within(own).getByRole("button")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      within(row("turn:u")).queryByText(en.timeline.selfStarted),
+    ).toBeNull();
+  });
+
   it("opens a command row to the whole command, wrapped", () => {
     const command = `go test -race -count=50 -run 'TestMigrations' ./${"pkg/".repeat(40)}...`;
     show(

@@ -5,6 +5,9 @@ export const timeline = {
   worked: "Worked for {{duration}}",
   working: "Working for {{duration}}",
   activity: "Activity",
+  // Above a turn the agent began by itself: a background task ended or a
+  // wake-up fired, no message asked for it.
+  selfStarted: "Continued on its own",
   // A group's size and its failed steps, on its folded line.
   steps_one: "{{n}} step",
   steps_other: "{{n}} steps",

@@ -1109,6 +1109,81 @@ describe("subagent steps after the agent's text", () => {
   });
 });
 
+describe("a turn the agent began by itself", () => {
+  const read = (id: string, seq: number, turn: string) =>
+    mk(
+      "tool.started",
+      { toolId: id, name: "Read", kind: "read", path: `${id}.go` },
+      { seq, turn },
+    );
+  const events = [
+    mk(
+      "message.user",
+      { messageId: "m", text: "go", origin: "user" },
+      {
+        seq: 1,
+      },
+    ),
+    mk("turn.started", { messageId: "m" }, { seq: 2, turn: "u" }),
+    read("u1", 3, "u"),
+    mk("assistant.text", { blockId: "ua", text: "a" }, { seq: 4, turn: "u" }),
+    read("u2", 5, "u"),
+    mk(
+      "turn.ended",
+      { outcome: "completed", durationMs: 10 },
+      {
+        seq: 6,
+        turn: "u",
+      },
+    ),
+    mk("turn.started", { origin: "provider" }, { seq: 7, turn: "p" }),
+    read("p1", 8, "p"),
+    mk("assistant.text", { blockId: "pa", text: "b" }, { seq: 9, turn: "p" }),
+    read("p2", 10, "p"),
+    mk(
+      "turn.ended",
+      { outcome: "completed", durationMs: 20 },
+      {
+        seq: 11,
+        turn: "p",
+      },
+    ),
+  ];
+
+  it("marks only the turn's first group", () => {
+    const folds = foldRaw(events).items.filter(
+      (i): i is FoldItem => i.type === "fold",
+    );
+    expect(folds.map((f) => [f.key, f.selfStarted === true])).toEqual([
+      ["turn:u", false],
+      ["turn:u:2", false],
+      ["turn:p", true],
+      ["turn:p:2", false],
+    ]);
+    foldGrown(events);
+  });
+
+  it("marks the empty group of a turn without rows at its end", () => {
+    const quiet = [
+      mk("turn.started", { origin: "provider" }, { seq: 1, turn: "q" }),
+      mk(
+        "turn.ended",
+        { outcome: "completed", durationMs: 5 },
+        {
+          seq: 2,
+          turn: "q",
+        },
+      ),
+    ];
+    const [f] = foldRaw(quiet).items as FoldItem[];
+    expect(f.key).toBe("turn:q");
+    expect(f.rows).toEqual([]);
+    expect(f.selfStarted).toBe(true);
+    expect(f.durationMs).toBe(5);
+    foldGrown(quiet);
+  });
+});
+
 describe("folding a log as it grows", () => {
   const demo = fixtureEvents("demo.jsonl");
 

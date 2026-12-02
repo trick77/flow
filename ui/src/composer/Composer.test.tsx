@@ -266,5 +266,34 @@ describe("Composer", () => {
   it("has no stop button while idle", () => {
     render(<Composer sessionId="s1" running={false} />);
     expect(screen.queryByRole("button", { name: en.composer.stop })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: en.composer.stopBackground }),
+    ).toBeNull();
+  });
+
+  it("stops background work while no turn runs, and sends, not queues", () => {
+    fetchMock.mockResolvedValueOnce(reply(204));
+    render(<Composer sessionId="s1" running={false} background />);
+    expect(screen.queryByRole("button", { name: en.composer.stop })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: en.composer.send }),
+    ).toBeInTheDocument();
+    const stop = screen.getByRole("button", {
+      name: en.composer.stopBackground,
+    });
+    expect(stop).toHaveTextContent(en.composer.stopLabel);
+    fireEvent.click(stop);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1/interrupt");
+    expect(fetchMock.mock.calls[0][1]?.method).toBe("POST");
+  });
+
+  it("names the stop button for the turn while one runs", () => {
+    render(<Composer sessionId="s1" running background />);
+    expect(
+      screen.getByRole("button", { name: en.composer.stop }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: en.composer.stopBackground }),
+    ).toBeNull();
   });
 });

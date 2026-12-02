@@ -481,6 +481,7 @@ export function SessionView({
                 ? status === "working"
                 : folded.turnOpen || status === "working"
             }
+            background={!down && folded.lateWork}
           />
           <TerminalDrawer
             tab={tab}
