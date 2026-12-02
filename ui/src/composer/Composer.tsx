@@ -40,6 +40,7 @@ export function Composer({
   catalog,
   projectName,
   queue = [],
+  toolSince,
   questionId,
   inputRef,
   onUpdated,
@@ -61,6 +62,8 @@ export function Composer({
   modeCap?: PermissionMode;
   catalog?: AgentCatalog;
   queue?: readonly Queued[];
+  // The earliest start of a foreground tool the running turn still runs.
+  toolSince?: string;
   // The request id of the question waiting for an answer, if any.
   questionId?: string;
   inputRef?: Ref<HTMLTextAreaElement>;
@@ -126,7 +129,7 @@ export function Composer({
   const placeholder = questionId ? t("answerPlaceholder") : t("placeholder");
   return (
     <div className="dock-in">
-      <QueueBar sessionId={sessionId} queue={queue} />
+      <QueueBar sessionId={sessionId} queue={queue} toolSince={toolSince} />
       <form className="composer" onSubmit={onSubmit}>
         <label className="sr" htmlFor={inputId}>
           {placeholder}

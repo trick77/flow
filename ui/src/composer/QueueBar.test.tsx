@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 
 import { resources } from "../i18n/resources";
 import { QueueBar } from "./QueueBar";
@@ -41,6 +47,86 @@ describe("QueueBar", () => {
     // Until the stream drops them, their buttons stay off.
     await waitFor(() => expect(sendNow[0]).toBeDisabled());
     expect(remove[1]).toBeDisabled();
+  });
+
+  describe("with a running tool", () => {
+    const now = Date.parse("2026-12-03T10:00:00Z");
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(now);
+    });
+    afterEach(() => vi.useRealTimers());
+    const ago = (ms: number) => new Date(now - ms).toISOString();
+
+    it("sends at once while the tool is young", () => {
+      fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+      render(
+        <QueueBar
+          sessionId="s1"
+          queue={queue.slice(0, 1)}
+          toolSince={ago(30_000)}
+        />,
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: en.composer.sendNow }),
+      );
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(fetchMock.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([
+        ["/api/sessions/s1/queue/m1/send-now", "POST"],
+      ]);
+    });
+
+    it("asks before interrupting a long one", () => {
+      fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+      render(
+        <QueueBar
+          sessionId="s1"
+          queue={queue.slice(0, 1)}
+          toolSince={ago((4 * 60 + 12) * 1000)}
+        />,
+      );
+      const sendNow = screen.getByRole("button", {
+        name: en.composer.sendNow,
+      });
+      fireEvent.click(sendNow);
+      const dialog = screen.getByRole("alertdialog", {
+        name: en.composer.interruptConfirmLabel,
+      });
+      expect(dialog).toHaveAccessibleName("Confirm interrupt");
+      expect(dialog).toHaveTextContent("4m 12s");
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: en.composer.cancel }),
+      );
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      fireEvent.click(sendNow);
+      fireEvent.click(
+        within(screen.getByRole("alertdialog")).getByRole("button", {
+          name: en.composer.interruptAction,
+        }),
+      );
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(fetchMock.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([
+        ["/api/sessions/s1/queue/m1/send-now", "POST"],
+      ]);
+    });
+
+    it("drops the question once the command finished", () => {
+      const props = { sessionId: "s1", queue: queue.slice(0, 1) };
+      const { rerender } = render(
+        <QueueBar {...props} toolSince={ago((4 * 60 + 12) * 1000)} />,
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: en.composer.sendNow }),
+      );
+      expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+      rerender(<QueueBar {...props} toolSince={undefined} />);
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
   });
 
   it("says why an action failed and lets it be tried again", async () => {

@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, removeQueued, sendQueuedNow } from "../api";
 import type { ErrorCode } from "../api/types.gen";
+import { useFormatDuration } from "../timeline/time";
 
 // What the bar shows of a queued message (the timeline's QueuedMessage).
 export interface Queued {
@@ -10,22 +11,52 @@ export interface Queued {
   text: string;
 }
 
+// LONG_TOOL_MS: from this age on, a running foreground tool is asked about
+// before Interrupt & send kills it (a gate, a build).
+const LONG_TOOL_MS = 60_000;
+
+// toolAge: how long a tool started at since has run, NaN without a start.
+function toolAge(since?: string): number {
+  return since ? Date.now() - Date.parse(since) : NaN;
+}
+
 // QueueBar lists the messages waiting while a turn runs, above the composer:
-// Send now interrupts the turn and sends one at once, Remove drops it. A
-// message leaves the bar when the stream says it was dequeued; until then its
-// buttons stay disabled after a click.
+// Interrupt & send interrupts the turn and sends one at once, Remove drops it.
+// When a foreground tool of the turn has run for LONG_TOOL_MS or more, the
+// interrupt is confirmed inline first. A message leaves the bar when the
+// stream says it was dequeued; until then its buttons stay disabled after a
+// click.
 export function QueueBar({
   sessionId,
   queue,
+  toolSince,
 }: {
   sessionId: string;
   queue: readonly Queued[];
+  // The earliest start of a foreground tool the running turn still runs.
+  toolSince?: string;
 }) {
   const { t } = useTranslation("composer");
+  const formatDuration = useFormatDuration();
   // Messages an action is under way or done for: their buttons stay off
   // until the stream drops them from the queue.
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<ErrorCode | null>(null);
+  // The message whose interrupt waits for a confirmation, with how long the
+  // tool had run when it was asked.
+  const [confirming, setConfirming] = useState<{
+    messageId: string;
+    duration: string;
+  } | null>(null);
+  // The question is moot once the command finished or its message left the
+  // queue: drop it.
+  if (
+    confirming &&
+    (toolSince === undefined ||
+      !queue.some((q) => q.messageId === confirming.messageId))
+  ) {
+    setConfirming(null);
+  }
   if (queue.length === 0) return null;
 
   const act = (
@@ -44,33 +75,72 @@ export function QueueBar({
     });
   };
 
+  const sendNow = (messageId: string) => {
+    const ran = toolAge(toolSince);
+    if (ran >= LONG_TOOL_MS) {
+      setConfirming({ messageId, duration: formatDuration(ran) });
+      return;
+    }
+    act(messageId, sendQueuedNow);
+  };
+
   return (
     <div className="queue" aria-label={t("queueLabel")} role="group">
       {queue.map((q) => (
-        <div className="queued" key={q.messageId}>
-          <span className="lbl">{t("queued")}</span>
-          <span className="txt" title={q.text}>
-            {q.text}
-          </span>
-          <span className="acts">
-            <button
-              className="btn sm"
-              type="button"
-              disabled={busy.has(q.messageId)}
-              onClick={() => act(q.messageId, sendQueuedNow)}
+        <Fragment key={q.messageId}>
+          <div className="queued">
+            <span className="lbl">{t("queued")}</span>
+            <span className="txt" title={q.text}>
+              {q.text}
+            </span>
+            <span className="acts">
+              <button
+                className="btn sm"
+                type="button"
+                disabled={busy.has(q.messageId)}
+                onClick={() => sendNow(q.messageId)}
+              >
+                {t("sendNow")}
+              </button>
+              <button
+                className="btn sm ghost"
+                type="button"
+                disabled={busy.has(q.messageId)}
+                onClick={() => act(q.messageId, removeQueued)}
+              >
+                {t("remove")}
+              </button>
+            </span>
+          </div>
+          {toolSince !== undefined && confirming?.messageId === q.messageId && (
+            <div
+              className="confirm queue-confirm"
+              role="alertdialog"
+              aria-label={t("interruptConfirmLabel")}
             >
-              {t("sendNow")}
-            </button>
-            <button
-              className="btn sm ghost"
-              type="button"
-              disabled={busy.has(q.messageId)}
-              onClick={() => act(q.messageId, removeQueued)}
-            >
-              {t("remove")}
-            </button>
-          </span>
-        </div>
+              {t("interruptRunning", { duration: confirming.duration })}
+              <div className="row-inline">
+                <button
+                  type="button"
+                  className="btn sm danger"
+                  onClick={() => {
+                    setConfirming(null);
+                    act(q.messageId, sendQueuedNow);
+                  }}
+                >
+                  {t("interruptAction")}
+                </button>
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  onClick={() => setConfirming(null)}
+                >
+                  {t("cancel")}
+                </button>
+              </div>
+            </div>
+          )}
+        </Fragment>
       ))}
       {error && (
         <p className="comp-error queue-error" role="alert">

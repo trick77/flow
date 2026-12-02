@@ -473,6 +473,7 @@ export function SessionView({
                 catalog={catalog}
                 projectName={projectName}
                 queue={folded.queue}
+                toolSince={oldestCommandStart(folded.runningTools)}
                 questionId={folded.pendingQuestion?.request.requestId}
                 inputRef={composerInput}
                 onUpdated={onUpdated}
@@ -514,6 +515,26 @@ export function SessionView({
       )}
     </section>
   );
+}
+
+// oldestCommandStart gives the earliest startedAt among the running shell
+// commands (kind bash), undefined if none has one. A waiting plan or question
+// call, a subagent or an MCP or web call is no command the interrupt would
+// kill.
+function oldestCommandStart(
+  tools?: readonly { kind: string; startedAt?: string }[],
+): string | undefined {
+  let oldest: string | undefined;
+  for (const tool of tools ?? []) {
+    if (tool.kind !== "bash" || !tool.startedAt) continue;
+    if (
+      oldest === undefined ||
+      Date.parse(tool.startedAt) < Date.parse(oldest)
+    ) {
+      oldest = tool.startedAt;
+    }
+  }
+  return oldest;
 }
 
 // OVERLAY: up to this width the review panel lies over the session.
