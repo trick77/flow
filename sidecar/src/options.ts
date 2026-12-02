@@ -422,10 +422,14 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
       CLAUDE_AGENT_SDK_CLIENT_APP: `flow/${spec.version ?? "dev"}`,
     },
     stderr: st.stderr,
+    // Without a display the API returns thinking blocks with empty text. Not
+    // the thinking option: it would also force --thinking=adaptive over
+    // Claude Code's own choice and the user's settings.
+    extraArgs: { "thinking-display": "summarized" },
   };
   if (st.model !== undefined) o.model = st.model;
   // The SDK's effort option; thinking and maxThinkingTokens stay Claude
-  // Code's (adaptive where the model has it).
+  // Code's (extraArgs above sets only the display).
   if (st.effort !== undefined && st.effort !== "default") {
     o.effort = st.effort;
   }
