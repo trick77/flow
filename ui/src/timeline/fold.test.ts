@@ -1381,7 +1381,8 @@ describe("groups of a turn's activity", () => {
       "tool:b",
       "note:sub",
     ]);
-    // A card is not a split: one step per approval would make one group each.
+    // A permission card is no split (one step per approval would make one
+    // group each); a plan card and a question card are.
     expect(second.rows.map((r) => r.key)).toEqual(["tool:c", "tool:d"]);
     expect([first.running, second.running]).toEqual([true, true]);
     expect([first.latest, second.latest]).toEqual([false, true]);
@@ -1521,6 +1522,386 @@ describe("groups of a turn's activity", () => {
     ]);
     expect(f.items.map((i) => i.key)).toEqual(["text:only", "turn:t"]);
     expect(f.items[1]).toMatchObject({ rows: [], durationMs: 41000 });
+  });
+});
+
+describe("plan and question cards in a turn's activity", () => {
+  const t = "t";
+  const started = mk("turn.started", { messageId: "m" }, { seq: 1, turn: t });
+  const tool = (id: string, seq: number) =>
+    mk(
+      "tool.started",
+      { toolId: id, name: "Bash", kind: "bash", command: id },
+      { seq, turn: t },
+    );
+  const done = (id: string, seq: number) =>
+    mk(
+      "tool.finished",
+      { toolId: id, status: "ok", durationMs: 1 },
+      { seq, turn: t },
+    );
+  const plan = (id: string, seq: number, toolId?: string) =>
+    mk(
+      "plan.proposed",
+      { requestId: id, plan: "1. Do it", ...(toolId && { toolId }) },
+      { seq, turn: t },
+    );
+  const planned = (
+    id: string,
+    seq: number,
+    decision: "approved" | "rejected" | "expired",
+  ) => mk("plan.resolved", { requestId: id, decision }, { seq, turn: t });
+  const ask = (id: string, seq: number) =>
+    mk(
+      "question.asked",
+      {
+        requestId: id,
+        questions: [
+          {
+            id: "k",
+            text: "Which key?",
+            multiSelect: false,
+            options: [{ id: "o1", label: "SHA" }],
+          },
+        ],
+      },
+      { seq, turn: t },
+    );
+  const answered = (id: string, seq: number) =>
+    mk(
+      "question.resolved",
+      { requestId: id, outcome: "answered", text: "SHA" },
+      { seq, turn: t },
+    );
+  const ended = (seq: number) =>
+    mk(
+      "turn.ended",
+      { outcome: "completed", durationMs: 53000 },
+      { seq, turn: t },
+    );
+  const folds = (f: ReturnType<typeof foldRaw>) =>
+    f.items.filter((i): i is FoldItem => i.type === "fold");
+  const rowKeys = (g: FoldItem) => g.rows.map((r) => r.key);
+
+  it("puts the steps after a plan card below it, in a group of their own", () => {
+    const f = foldGrown([
+      started,
+      tool("a", 2),
+      done("a", 3),
+      // The plan's own call: still open while the owner decides.
+      tool("exit", 4),
+      plan("p", 5),
+      planned("p", 6, "approved"),
+      done("exit", 7),
+      tool("b", 8),
+      done("b", 9),
+      tool("c", 10),
+      mk(
+        "assistant.text",
+        { blockId: "end", text: "end" },
+        { seq: 11, turn: t },
+      ),
+      ended(12),
+    ]);
+    expect(f.items.map((i) => i.key)).toEqual([
+      "turn:t",
+      "plan:p",
+      "turn:t:2",
+      "text:end",
+    ]);
+    const [first, second] = folds(f);
+    expect(rowKeys(first)).toEqual(["tool:a", "tool:exit"]);
+    expect(rowKeys(second)).toEqual(["tool:b", "tool:c"]);
+    // The plan's call ends in its own, earlier group.
+    expect((first.rows[1] as ToolRow).finished?.status).toBe("ok");
+    expect([first.latest, second.latest]).toEqual([false, true]);
+    expect([first.durationMs, second.durationMs]).toEqual([undefined, 53000]);
+    expect([first.outcome, second.outcome]).toEqual([undefined, "completed"]);
+  });
+
+  it("keeps the clock and the running call on the right group while the turn runs", () => {
+    const f = foldGrown([
+      started,
+      tool("a", 2),
+      done("a", 3),
+      tool("exit", 4),
+      plan("p", 5),
+      planned("p", 6, "approved"),
+      tool("b", 7),
+    ]);
+    const [first, second] = folds(f);
+    expect([first.key, second.key]).toEqual(["turn:t", "turn:t:2"]);
+    expect([first.latest, second.latest]).toEqual([false, true]);
+    expect(first.startedAt).toBeUndefined();
+    expect(second.startedAt).toBe(started.ts);
+    // The plan's call has not returned yet: it still spins where it began.
+    expect((first.rows[1] as ToolRow).finished).toBeUndefined();
+    expect(f.openTool?.toolId).toBe("b");
+  });
+
+  it("puts the steps after a question card below it, in a group of their own", () => {
+    const f = foldGrown([
+      started,
+      tool("a", 2),
+      tool("ask", 3),
+      mk(
+        "question.asked",
+        {
+          requestId: "q",
+          questions: [
+            {
+              id: "k",
+              text: "Which key?",
+              multiSelect: false,
+              options: [{ id: "o1", label: "SHA" }],
+            },
+          ],
+        },
+        { seq: 4, turn: t },
+      ),
+      mk(
+        "question.resolved",
+        { requestId: "q", outcome: "answered", text: "SHA" },
+        { seq: 5, turn: t },
+      ),
+      done("ask", 6),
+      tool("b", 7),
+      ended(8),
+    ]);
+    expect(f.items.map((i) => i.key)).toEqual([
+      "turn:t",
+      "question:q",
+      "turn:t:2",
+    ]);
+    const [first, second] = folds(f);
+    expect(rowKeys(first)).toEqual(["tool:a", "tool:ask"]);
+    expect((first.rows[1] as ToolRow).finished?.status).toBe("ok");
+    expect(rowKeys(second)).toEqual(["tool:b"]);
+    expect([first.durationMs, second.durationMs]).toEqual([undefined, 53000]);
+  });
+
+  it("leaves one group and no empty one when nothing follows a plan card", () => {
+    const f = foldGrown([
+      started,
+      tool("a", 2),
+      plan("p", 3),
+      planned("p", 4, "approved"),
+      ended(5),
+    ]);
+    expect(f.items.map((i) => i.key)).toEqual(["turn:t", "plan:p"]);
+    const [only] = folds(f);
+    expect(rowKeys(only)).toEqual(["tool:a"]);
+    expect(only).toMatchObject({ latest: true, durationMs: 53000 });
+  });
+
+  it("puts a step sent while a question is open in the group above it", () => {
+    // One message with [AskUserQuestion, Read]: the Read comes after the card.
+    const open = [
+      started,
+      tool("a", 2),
+      tool("ask", 3),
+      ask("q", 4),
+      tool("read", 5),
+    ];
+    const f = foldGrown(open);
+    expect(f.items.map((i) => i.key)).toEqual(["turn:t", "question:q"]);
+    expect(rowKeys(folds(f)[0])).toEqual(["tool:a", "tool:ask", "tool:read"]);
+    // Answered: the next step opens the group below the card.
+    const g = foldGrown([...open, answered("q", 6), tool("b", 7)]);
+    expect(g.items.map((i) => i.key)).toEqual([
+      "turn:t",
+      "question:q",
+      "turn:t:2",
+    ]);
+    const [first, second] = folds(g);
+    expect(rowKeys(first)).toEqual(["tool:a", "tool:ask", "tool:read"]);
+    expect(rowKeys(second)).toEqual(["tool:b"]);
+  });
+
+  it("puts the plan's own call arriving after its card in the group above it", () => {
+    const f = foldGrown([
+      started,
+      tool("a", 2),
+      plan("p", 3),
+      tool("exit", 4),
+      planned("p", 5, "approved"),
+      done("exit", 6),
+      tool("b", 7),
+    ]);
+    expect(f.items.map((i) => i.key)).toEqual(["turn:t", "plan:p", "turn:t:2"]);
+    const [first, second] = folds(f);
+    expect(rowKeys(first)).toEqual(["tool:a", "tool:exit"]);
+    expect((first.rows[1] as ToolRow).finished?.status).toBe("ok");
+    expect(rowKeys(second)).toEqual(["tool:b"]);
+  });
+
+  it("leaves one group while a card is open, whatever comes", () => {
+    const f = foldGrown([
+      started,
+      tool("a", 2),
+      plan("p", 3),
+      tool("b", 4),
+      ask("q", 5),
+      tool("c", 6),
+      ended(7),
+    ]);
+    expect(f.items.map((i) => i.key)).toEqual([
+      "turn:t",
+      "plan:p",
+      "question:q",
+    ]);
+    const [only] = folds(f);
+    expect(rowKeys(only)).toEqual(["tool:a", "tool:b", "tool:c"]);
+    expect(only).toMatchObject({ latest: true, durationMs: 53000 });
+  });
+
+  it("splits at the card's turn when the resolution carries none", () => {
+    const f = foldGrown([
+      started,
+      tool("a", 2),
+      plan("p", 3),
+      mk("plan.resolved", { requestId: "p", decision: "approved" }, { seq: 4 }),
+      tool("b", 5),
+    ]);
+    expect(f.items.map((i) => i.key)).toEqual(["turn:t", "plan:p", "turn:t:2"]);
+  });
+
+  it("splits once per card, however often it is resolved", () => {
+    const f = foldGrown([
+      started,
+      tool("a", 2),
+      ask("q", 3),
+      answered("q", 4),
+      tool("b", 5),
+      answered("q", 6),
+      tool("c", 7),
+    ]);
+    expect(f.items.map((i) => i.key)).toEqual([
+      "turn:t",
+      "question:q",
+      "turn:t:2",
+    ]);
+    expect(rowKeys(folds(f)[1])).toEqual(["tool:b", "tool:c"]);
+  });
+
+  it("keeps one group below a card shown before the turn's first step", () => {
+    const f = foldGrown([
+      started,
+      ask("q", 2),
+      tool("a", 3),
+      answered("q", 4),
+      tool("b", 5),
+    ]);
+    // The group opened below the card already: the answer does not split it.
+    expect(f.items.map((i) => i.key)).toEqual(["question:q", "turn:t"]);
+    expect(rowKeys(folds(f)[0])).toEqual(["tool:a", "tool:b"]);
+  });
+
+  it("orders group, card, group, card when the owner keeps planning", () => {
+    const f = foldGrown([
+      started,
+      tool("a", 2),
+      plan("p1", 3),
+      planned("p1", 4, "rejected"),
+      tool("b", 5),
+      plan("p2", 6),
+    ]);
+    expect(f.items.map((i) => i.key)).toEqual([
+      "turn:t",
+      "plan:p1",
+      "turn:t:2",
+      "plan:p2",
+    ]);
+    const [first, second] = folds(f);
+    expect(rowKeys(first)).toEqual(["tool:a"]);
+    expect(rowKeys(second)).toEqual(["tool:b"]);
+  });
+
+  it("puts a card's own late call above it after a text closed that group", () => {
+    const f = foldGrown([
+      started,
+      tool("a", 2),
+      plan("p", 3, "exit"),
+      mk(
+        "assistant.text",
+        { blockId: "note", text: "note" },
+        { seq: 4, turn: t },
+      ),
+      tool("exit", 5),
+      tool("b", 6),
+    ]);
+    expect(f.items.map((i) => i.key)).toEqual([
+      "turn:t",
+      "plan:p",
+      "text:note",
+      "turn:t:2",
+    ]);
+    const [first, second] = folds(f);
+    expect(rowKeys(first)).toEqual(["tool:a", "tool:exit"]);
+    expect(rowKeys(second)).toEqual(["tool:b"]);
+  });
+
+  it("puts a card's own late call above it after a sibling's answer", () => {
+    const f = foldGrown([
+      started,
+      tool("a", 2),
+      ask("q", 3),
+      plan("p", 4, "exit"),
+      answered("q", 5),
+      tool("exit", 6),
+      tool("b", 7),
+    ]);
+    expect(f.items.map((i) => i.key)).toEqual([
+      "turn:t",
+      "question:q",
+      "plan:p",
+      "turn:t:2",
+    ]);
+    const [first, second] = folds(f);
+    expect(rowKeys(first)).toEqual(["tool:a", "tool:exit"]);
+    expect(rowKeys(second)).toEqual(["tool:b"]);
+  });
+
+  it("puts a card's own call above it when the card was resolved first", () => {
+    const f = foldGrown([
+      started,
+      tool("a", 2),
+      plan("p", 3, "exit"),
+      planned("p", 4, "expired"),
+      tool("exit", 5),
+      done("exit", 6),
+      tool("b", 7),
+      ended(8),
+    ]);
+    expect(f.items.map((i) => i.key)).toEqual(["turn:t", "plan:p", "turn:t:2"]);
+    const [first, second] = folds(f);
+    expect(rowKeys(first)).toEqual(["tool:a", "tool:exit"]);
+    expect((first.rows[1] as ToolRow).finished?.status).toBe("ok");
+    expect(rowKeys(second)).toEqual(["tool:b"]);
+    // The clock stays on the group with the later steps.
+    expect([first.latest, second.latest]).toEqual([false, true]);
+    expect([first.durationMs, second.durationMs]).toEqual([undefined, 53000]);
+  });
+
+  it("opens a group right before a card for its own call when none is above", () => {
+    const f = foldGrown([
+      started,
+      plan("p", 2, "exit"),
+      planned("p", 3, "expired"),
+      tool("exit", 4),
+      tool("b", 5),
+      ended(6),
+    ]);
+    expect(f.items.map((i) => i.key)).toEqual([
+      "turn:t:plan:p",
+      "plan:p",
+      "turn:t:2",
+    ]);
+    const [first, second] = folds(f);
+    expect(rowKeys(first)).toEqual(["tool:exit"]);
+    expect(rowKeys(second)).toEqual(["tool:b"]);
+    expect([first.latest, second.latest]).toEqual([false, true]);
+    expect(second.durationMs).toBe(53000);
   });
 });
 

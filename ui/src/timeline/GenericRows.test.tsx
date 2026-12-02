@@ -59,7 +59,7 @@ describe("generic rows", () => {
       ]),
     );
     const r = screen.getByTestId("raw:2");
-    expect(r).toHaveTextContent(`${en.passthrough}system/workspace_indexed`);
+    expect(r).toHaveTextContent(`${en.passthrough} system/workspace_indexed`);
     const toggle = within(r).getByRole("button");
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(r.querySelector("pre")).toBeNull();
@@ -124,7 +124,7 @@ describe("generic rows", () => {
       ]),
     );
     const u1 = screen.getByTestId("tool:u1");
-    expect(u1).toHaveTextContent(`${en.verbs.other}Workbench`);
+    expect(u1).toHaveTextContent(`${en.verbs.other} Workbench`);
     fireEvent.click(within(u1).getByRole("button"));
     const blocks = [...u1.querySelectorAll("pre")].map((p) => p.textContent);
     expect(blocks).toEqual([

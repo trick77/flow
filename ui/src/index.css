@@ -732,6 +732,12 @@ svg.i {
   color: var(--color-trace);
   margin-right: 6px;
 }
+/* A verb followed by a real space: the margin gives up about the space's
+   width (~0.25em in a sans text face), so the gap stays about 6px. */
+.fold-step .verb.spaced,
+.ttext .verb.spaced {
+  margin-right: calc(6px - 0.25em);
+}
 .ttext .mono {
   font-size: 0.75rem;
 }

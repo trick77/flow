@@ -96,18 +96,18 @@ describe("Timeline", () => {
     fireEvent.click(fold);
     expect(fold).toHaveAttribute("aria-expanded", "true");
     expect(row("tool:toolu_d1")).toHaveTextContent(
-      "Readscener/backend/internal/httpapi/prefs.go",
+      "Read scener/backend/internal/httpapi/prefs.go",
     );
     expect(row("tool:toolu_d2")).toHaveTextContent(
-      "Searched for--ui-sidebar-pref in scener/ui/src9 results",
+      "Searched for --ui-sidebar-pref in scener/ui/src9 results",
     );
     expect(row("tool:toolu_d3")).toHaveTextContent("Created");
     expect(row("tool:toolu_d3")).toHaveTextContent(/\+5$/);
     expect(row("tool:toolu_d4")).toHaveTextContent("+15 −4");
-    expect(row("tool:toolu_d6")).toHaveTextContent("Ranmake check");
+    expect(row("tool:toolu_d6")).toHaveTextContent("Ran make check");
     expect(row("gate:22")).toHaveTextContent(
       // toHaveTextContent folds the en spaces around the middot to spaces.
-      "Ran the checksdev/scenerpassed · 1m 01s",
+      "Ran the checks dev/scenerpassed · 1m 01s",
     );
     expect(row("gate:22").querySelector(".tsrc.ok")).not.toBeNull();
 
@@ -144,7 +144,7 @@ describe("Timeline", () => {
     expect(fold.querySelector(".spin")).toBeNull();
     expect(screen.queryByTestId("tool:toolu_d6")).toBeNull();
     fireEvent.click(fold);
-    expect(row("tool:toolu_d6")).toHaveTextContent("Runningmake check");
+    expect(row("tool:toolu_d6")).toHaveTextContent("Running make check");
     expect(row("tool:toolu_d6").querySelector(".spin")).not.toBeNull();
     const working = container.querySelector(".working") as HTMLElement;
     expect(working).toHaveTextContent(/^Working for .* · Run the gate$/);
@@ -310,9 +310,13 @@ describe("Timeline", () => {
     );
     expect(row("tool:toolu_03")).toHaveTextContent("2 of 20 failed");
     expect(row("tool:toolu_03").querySelector(".tsrc.bad")).not.toBeNull();
-    expect(row("tool:toolu_05")).toHaveTextContent("Subagentreview migrations");
+    expect(row("tool:toolu_05")).toHaveTextContent(
+      "Subagent review migrations",
+    );
     expect(row("tool:toolu_06")).toHaveClass("nested");
-    expect(row("gate:24")).toHaveTextContent("Ran the checksdev/riptidepassed");
+    expect(row("gate:24")).toHaveTextContent(
+      "Ran the checks dev/riptidepassed",
+    );
     expect(screen.getByRole("separator")).toHaveTextContent(
       "Session resumed · 26.11.2026",
     );
@@ -442,17 +446,24 @@ describe("Timeline", () => {
       name: line("Worked for 1h 02m", "interrupted", "10 steps", "3 failed"),
     });
     fireEvent.click(fold);
-    expect(row("tool:a")).toHaveTextContent("Ranfalseexit 2");
-    expect(row("tool:b")).toHaveTextContent("Rantests24 passed");
+    expect(row("tool:a")).toHaveTextContent("Ran falseexit 2");
+    expect(row("tool:b")).toHaveTextContent("Ran tests24 passed");
     expect(row("tool:b").querySelector(".tsrc.ok")).not.toBeNull();
-    expect(row("tool:c")).toHaveTextContent("Reada.godenied");
-    expect(row("tool:d")).toHaveTextContent("Fetchedhttps://x.testinterrupted");
-    expect(row("tool:e")).toHaveTextContent(
-      "Calledmcp__gh__prpull request #212",
+    expect(row("tool:c")).toHaveTextContent("Read a.godenied");
+    expect(row("tool:d")).toHaveTextContent(
+      "Fetched https://x.testinterrupted",
     );
-    expect(row("tool:f")).toHaveTextContent("UsedTeleportfailed");
+    expect(row("tool:e")).toHaveTextContent(
+      "Called mcp__gh__prpull request #212",
+    );
+    expect(row("tool:f")).toHaveTextContent("Used Teleportfailed");
     expect(row("tool:g")).toHaveTextContent(/^Updated the todo list$/);
-    expect(row("tool:h")).toHaveTextContent("Searched forsrc1 result");
+    // No target: no space after the verb, and the verb keeps its margin.
+    const todoText = row("tool:g").querySelector(".ttext");
+    expect(todoText?.textContent).toBe("Updated the todo list");
+    expect(row("tool:g").querySelector(".verb")).not.toHaveClass("spaced");
+    expect(row("tool:h").querySelector(".verb")).toHaveClass("spaced");
+    expect(row("tool:h")).toHaveTextContent("Searched for src1 result");
     expect(row("tool:i").querySelector(".tsrc.bad")).toHaveTextContent(
       "3 passed",
     );
@@ -465,7 +476,7 @@ describe("Timeline", () => {
         name: line("Activity", "1 step", "1 failed"),
       }),
     );
-    expect(row("gate:22")).toHaveTextContent("Ran the checkso/rfailed");
+    expect(row("gate:22")).toHaveTextContent("Ran the checks o/rfailed");
     expect(screen.getByText("Notice: brand_new")).toBeInTheDocument();
     expect(screen.getByText(en.timeline.fromParent)).toBeInTheDocument();
   });
@@ -562,11 +573,11 @@ describe("Timeline while a turn runs", () => {
   it("folds the steps on one line that shows the latest", () => {
     const { rerender } = show(running(3), true);
     expect(head()).toHaveAttribute("aria-expanded", "false");
-    expect(head()).toHaveTextContent(/ · Runningstep 3$/);
+    expect(head()).toHaveTextContent(/ · Running step 3$/);
     expect(screen.queryByTestId("tool:s1")).toBeNull();
     rerender(<Timeline sessionId="s1" folded={running(4)} working />);
     expect(head()).toHaveAttribute("aria-expanded", "false");
-    expect(head()).toHaveTextContent(/ · Runningstep 4$/);
+    expect(head()).toHaveTextContent(/ · Running step 4$/);
     expect(screen.queryByTestId("tool:s4")).toBeNull();
     // The line is the working indicator: no second one below it.
     expect(document.querySelector(".working")).toBeNull();
@@ -583,7 +594,7 @@ describe("Timeline while a turn runs", () => {
     expect(order).toEqual(["text", "turn:t", "text", "turn:t:2"]);
     // The earlier group has its size, the latest the clock and the step.
     expect(screen.getByRole("button", { name: line("5 steps") })).toBeVisible();
-    expect(head()).toHaveTextContent(/ · Runningstep 7$/);
+    expect(head()).toHaveTextContent(/ · Running step 7$/);
   });
 
   it("keeps the owner's choice as steps arrive", () => {
@@ -641,7 +652,7 @@ describe("Timeline while a turn runs", () => {
       ]),
       true,
     );
-    expect(head()).toHaveTextContent(/ · Thinking…about 300 tokens$/);
+    expect(head()).toHaveTextContent(/ · Thinking… about 300 tokens$/);
   });
 
   it("keeps requests, plans, questions and errors outside the folded groups", () => {
@@ -684,29 +695,78 @@ describe("Timeline while a turn runs", () => {
           { code: "provider_error", level: "error", params: { error: "x" } },
           { seq: 93, turn: "t" },
         ),
+        // Sent while the cards are open: no split yet.
         mk(
           "tool.started",
-          { toolId: "late", name: "Read", kind: "read", path: "a.go" },
+          { toolId: "early", name: "Read", kind: "read", path: "a.go" },
           { seq: 94, turn: "t" },
+        ),
+        mk(
+          "tool.finished",
+          { toolId: "early", status: "ok" },
+          { seq: 95, turn: "t" },
+        ),
+        // The plan is decided, the question stays open.
+        mk(
+          "plan.resolved",
+          { requestId: "p", decision: "approved" },
+          { seq: 96, turn: "t" },
+        ),
+        mk(
+          "tool.started",
+          { toolId: "late", name: "Read", kind: "read", path: "b.go" },
+          { seq: 97, turn: "t" },
         ),
       ]),
       true,
     );
-    for (const key of ["perm:r", "question:q", "plan:p"]) {
+    for (const key of ["perm:r", "question:q"]) {
       expect(row(key)).toBeVisible();
       expect(row(key).closest(".fold")).toBeNull();
     }
+    // The decided plan shows as its one-line outcome.
+    const decided = screen.getByText(en.timeline.planApproved);
+    expect(decided).toBeVisible();
+    expect(decided.closest(".fold")).toBeNull();
     const notice = screen.getByText(en.timeline.notices.provider_error);
     expect(notice.closest(".fold")).toBeNull();
-    // The step after them went into the folded group above them; the live
-    // indication is below the cards, at the bottom.
-    const fold = screen.getByRole("button", {
-      name: line("4 steps", "2 running"),
-    });
-    expect(fold).toHaveAttribute("aria-expanded", "false");
-    expect(document.querySelector(".working")).toHaveTextContent(
-      /^Working for [^·]+ · Reading a\.go$/,
+    // A step while the cards are open joins the group above them; a resolved
+    // plan splits, so the step after it opens a new group below the cards,
+    // which carries the clock.
+    const order = [...document.querySelectorAll(".tl > *")].map((el) =>
+      el.classList.contains("answer")
+        ? "text"
+        : el.classList.contains("notice-error")
+          ? "notice"
+          : el.contains(decided)
+            ? "plan:p"
+            : el.getAttribute("data-testid"),
     );
+    expect(order).toEqual([
+      "text",
+      "turn:t",
+      "perm:r",
+      "question:q",
+      "plan:p",
+      "notice",
+      "turn:t:2",
+    ]);
+    // The earlier group keeps its steps, the one sent while the cards were
+    // open included, its own running step and no clock.
+    const earlier = screen.getByRole("button", {
+      name: line("4 steps", "1 running"),
+    });
+    expect(earlier).toHaveAttribute("aria-expanded", "false");
+    expect(row("turn:t")).toContainElement(earlier);
+    fireEvent.click(earlier);
+    expect(row("turn:t")).toContainElement(row("tool:early"));
+    // The later group holds only the late step and is the live line itself.
+    expect(row("turn:t:2")).toContainElement(head());
+    expect(head()).toHaveTextContent(/^Working for [^·]+ · Reading b\.go$/);
+    expect(
+      screen.getAllByRole("button", { name: /^Working for / }),
+    ).toHaveLength(1);
+    expect(document.querySelector(".working")).toBeNull();
   });
 });
 
@@ -770,10 +830,10 @@ describe("Timeline task bookends", () => {
       true,
     );
     fireEvent.click(screen.getByRole("button", { name: /^Working for / }));
-    expect(row("tool:ag")).toHaveTextContent("Subagentreviewfailed");
+    expect(row("tool:ag")).toHaveTextContent("Subagent reviewfailed");
     expect(row("tool:ag")).toHaveAttribute("title", "Agent crashed");
     expect(row("task:w:6")).toHaveTextContent(
-      "Background taskwatch the logsrunning in background",
+      "Background task watch the logsrunning in background",
     );
     expect(row("task:w:6").querySelector(".spin")).not.toBeNull();
     expect(screen.queryByText(en.timeline.passthrough)).toBeNull();
@@ -820,7 +880,7 @@ describe("Timeline task bookends", () => {
     const { rerender } = show(foldEvents(stateOf(events)), true);
     fireEvent.click(screen.getByRole("button", { name: /^Working for / }));
     expect(row("tool:bg")).toHaveTextContent(
-      "Ranmake watchrunning in background",
+      "Ran make watchrunning in background",
     );
     expect(row("tool:bg").querySelector(".spin")).not.toBeNull();
     rerender(
@@ -830,11 +890,11 @@ describe("Timeline task bookends", () => {
         working
       />,
     );
-    expect(row("tool:bg")).toHaveTextContent("Ranmake watchfinished");
+    expect(row("tool:bg")).toHaveTextContent("Ran make watchfinished");
     expect(row("tool:bg").querySelector(".spin")).toBeNull();
     expect(
       screen.getByRole("button", { name: /^Working for / }),
-    ).toHaveTextContent(/Provider messagesystem\/brand_new$/);
+    ).toHaveTextContent(/Provider message system\/brand_new$/);
   });
 });
 
@@ -1050,7 +1110,7 @@ describe("Timeline: one live indication, at the bottom", () => {
     );
     expect(container.querySelector(".working")).toBeNull();
     expect(
-      screen.getByRole("button", { name: /^Working for .*·\s*Runningc$/ }),
+      screen.getByRole("button", { name: /^Working for .*·\s*Running c$/ }),
     ).toBeVisible();
     expect(screen.getByRole("button", { name: line("2 steps") })).toBeVisible();
   });
@@ -1095,7 +1155,7 @@ describe("Timeline: one live indication, at the bottom", () => {
     });
     expect(earlier.querySelector(".spin")).toBeNull();
     const live = screen.getByRole("button", {
-      name: /^Working for .*·\s*Runningc$/,
+      name: /^Working for .*·\s*Running c$/,
     });
     expect(spinners()).toHaveLength(0);
     expect(document.querySelectorAll(".dots")).toHaveLength(1);
@@ -1122,7 +1182,7 @@ describe("Timeline: one live indication, at the bottom", () => {
     expect(screen.getAllByRole("button")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: line("1 step") }));
     expect(row("task:w:2")).toHaveTextContent(
-      "Background taskwatch the logsfinished",
+      "Background task watch the logsfinished",
     );
     expect(spinners()).toHaveLength(0);
   });
@@ -1149,11 +1209,11 @@ describe("Timeline: one live indication, at the bottom", () => {
     show(foldEvents(stateOf(events)), true);
     // The line's step is the last call, not the patch.
     const head = screen.getByRole("button", {
-      name: /^Working for .*·\s*Ranb$/,
+      name: /^Working for .*·\s*Ran b$/,
     });
     fireEvent.click(head);
     expect(row("tool:ag")).toHaveTextContent(
-      "Subagentdigrunning in background",
+      "Subagent digrunning in background",
     );
     expect(row("tool:ag").querySelector(".spin")).not.toBeNull();
     expect(screen.queryByText(en.timeline.passthrough)).toBeNull();
@@ -1185,13 +1245,13 @@ describe("Timeline: one live indication, at the bottom", () => {
     ];
     const { rerender } = show(foldEvents(stateOf(events)), true);
     const head = screen.getByRole("button", {
-      name: /^Working for .*·\s*Ranbg$/,
+      name: /^Working for .*·\s*Ran bg$/,
     });
     fireEvent.click(head);
     expect(row("tool:bg").querySelector(".spin")).toBeNull();
-    expect(row("tool:bg")).toHaveTextContent(/^Ranbg$/);
+    expect(row("tool:bg")).toHaveTextContent(/^Ran bg$/);
     expect(row("task:m:7").querySelector(".spin")).toBeNull();
-    expect(row("task:m:7")).toHaveTextContent(/^Subagentwatch CI$/);
+    expect(row("task:m:7")).toHaveTextContent(/^Subagent watch CI$/);
     rerender(
       <Timeline
         sessionId="s1"
@@ -1403,7 +1463,7 @@ describe("Timeline: subagents and tasks across turns", () => {
     expect(container.querySelector(".answer")).toBeNull();
     expect(indications()).toBe(1);
     const head = screen.getByRole("button", { name: /^Working for / });
-    expect(head).toHaveTextContent(/Readingdeep\.go$/);
+    expect(head).toHaveTextContent(/Reading deep\.go$/);
     fireEvent.click(head);
     const note = row("note:s:0");
     expect(note).toHaveClass("nested");
@@ -1431,7 +1491,7 @@ describe("Timeline: subagents and tasks across turns", () => {
       true,
     );
     fireEvent.click(screen.getByRole("button", { name: /^Working for / }));
-    expect(row("task:w:2")).toHaveTextContent(/^Subagentdig$/);
+    expect(row("task:w:2")).toHaveTextContent(/^Subagent dig$/);
     expect(row("task:w:2").querySelector(".spin")).not.toBeNull();
   });
 
@@ -1469,12 +1529,12 @@ describe("Timeline: subagents and tasks across turns", () => {
     });
     fireEvent.click(earlier);
     expect(row("task:w:2")).toHaveTextContent(
-      "Background taskwatchcontinued below",
+      "Background task watchcontinued below",
     );
     expect(row("task:w:2").querySelector(".spin")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Working for / }));
     expect(row("task:w:5")).toHaveTextContent(
-      "Background taskwatchrunning in background",
+      "Background task watchrunning in background",
     );
   });
 
@@ -1517,7 +1577,7 @@ describe("Timeline: subagents and tasks across turns", () => {
     expect(container.querySelector(".tl")?.lastElementChild).toBe(working);
     expect(indications()).toBe(1);
     fireEvent.click(earlier);
-    expect(row("tool:n")).toHaveTextContent("Readingdeep.go");
+    expect(row("tool:n")).toHaveTextContent("Reading deep.go");
     expect(row("tool:n").querySelector(".spin")).not.toBeNull();
     expect(row("tool:ag").querySelector(".spin")).not.toBeNull();
   });
@@ -1544,7 +1604,7 @@ describe("Timeline: subagents and tasks across turns", () => {
       }),
     ).toBeVisible();
     expect(
-      screen.getByRole("button", { name: /^Working for .*Runningmake$/ }),
+      screen.getByRole("button", { name: /^Working for .*Running make$/ }),
     ).toBeVisible();
     expect(indications()).toBe(1);
   });
