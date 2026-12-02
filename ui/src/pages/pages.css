@@ -216,8 +216,44 @@
 .pcard dl:has(dd.pcard-model) {
   align-items: center;
 }
-.pcard dd.pcard-model {
+.pcard dd.pcard-model,
+.pcard dd.pcard-color {
   overflow: visible;
+}
+/* The badge colour: nine swatches in the facts' row, right-aligned like
+   the other values; auto shows the derived colour, outlined dashed. */
+.swatches {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 4px 4px 4px 0;
+  vertical-align: middle;
+}
+.swatch {
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  background: var(--color-track);
+  box-shadow: 0 0 0 1px transparent;
+  transition: box-shadow 0.12s;
+}
+.swatch.swatch-auto {
+  outline: 1px dashed var(--color-muted);
+  outline-offset: 2px;
+}
+.swatch[aria-checked="true"] {
+  box-shadow:
+    0 0 0 2px var(--color-panel),
+    0 0 0 3.5px var(--color-ink-bright);
+}
+.swatch.swatch-auto[aria-checked="true"] {
+  outline-color: transparent;
+}
+.swatch:focus-visible {
+  outline: 2px solid var(--color-accent-strong);
+  outline-offset: 3px;
 }
 .pcard dd.pcard-model .input {
   display: block;

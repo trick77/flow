@@ -92,6 +92,15 @@
   --color-ink-btn: #eeeae2;
   --color-ink-icon: #aaa79e;
   --color-badge-ink: #d5d2c9;
+  /* Project badge colours (BADGE_COLORS); the letters on them are --color-sel. */
+  --color-badge-clay: #d97757;
+  --color-badge-amber: #e0b46a;
+  --color-badge-olive: #b5c46a;
+  --color-badge-green: #5fa97a;
+  --color-badge-teal: #5fb3a8;
+  --color-badge-blue: #7fb0de;
+  --color-badge-purple: #b98ad6;
+  --color-badge-rose: #e08a9c;
   --color-trace: #858178;
   --color-trace-hover: #b4b1a8;
   --color-trace-line: #4a4741;
@@ -340,6 +349,42 @@ svg.i {
   font-weight: 650;
   letter-spacing: 0.02em;
   line-height: 1;
+}
+/* A project badge's colour (ProjectBadge, the project card, the colour
+   picker's swatches). [class] lifts these to three classes' weight: they win
+   over context rules such as .rail-sess .mono-badge, .pal-opt .mono-badge,
+   .opt .mono-badge whichever file loads last. */
+:is(.mono-badge, .pbadge, .swatch)[class].bc-clay {
+  background: var(--color-badge-clay);
+  color: var(--color-sel);
+}
+:is(.mono-badge, .pbadge, .swatch)[class].bc-amber {
+  background: var(--color-badge-amber);
+  color: var(--color-sel);
+}
+:is(.mono-badge, .pbadge, .swatch)[class].bc-olive {
+  background: var(--color-badge-olive);
+  color: var(--color-sel);
+}
+:is(.mono-badge, .pbadge, .swatch)[class].bc-green {
+  background: var(--color-badge-green);
+  color: var(--color-sel);
+}
+:is(.mono-badge, .pbadge, .swatch)[class].bc-teal {
+  background: var(--color-badge-teal);
+  color: var(--color-sel);
+}
+:is(.mono-badge, .pbadge, .swatch)[class].bc-blue {
+  background: var(--color-badge-blue);
+  color: var(--color-sel);
+}
+:is(.mono-badge, .pbadge, .swatch)[class].bc-purple {
+  background: var(--color-badge-purple);
+  color: var(--color-sel);
+}
+:is(.mono-badge, .pbadge, .swatch)[class].bc-rose {
+  background: var(--color-badge-rose);
+  color: var(--color-sel);
 }
 .s-title {
   grid-column: 1 / -1;

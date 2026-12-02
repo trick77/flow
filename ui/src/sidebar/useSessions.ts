@@ -24,7 +24,7 @@ export type SessionPatch = Partial<
 >;
 
 // The fields of a project the owner's own request sets (updateProject).
-export type ProjectField = "name" | "defaultModel";
+export type ProjectField = "name" | "defaultModel" | "color";
 
 // Answer is the answer to the owner's own request as an event. set names the
 // project fields that request set; an answer applies only those. was holds
@@ -114,8 +114,9 @@ export function applyAnswer(lists: Lists, e: Answer): Lists {
         ...lists,
         projects: lists.projects.map((p) => {
           if (p.id !== e.projectId) return p;
+          // One field at a time; color is optional, the others are not.
           const next = { ...p };
-          for (const f of taken(p)) next[f] = answer[f];
+          for (const f of taken(p)) Object.assign(next, { [f]: answer[f] });
           return next;
         }),
       };
