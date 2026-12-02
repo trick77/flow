@@ -84,8 +84,15 @@ type Config struct {
 	State func() State
 	// Reconnect is the first wait before the event stream is opened again; it doubles up to 30 s (1 s when zero).
 	Reconnect time.Duration
-	Log       *slog.Logger
+	// ReportTimeout is how long a turn opened for a subagent's work (coverChild) waits, once the last running child
+	// ended, for the run the server starts to report the result; when none starts, the turn ends there. 5 s when zero.
+	ReportTimeout time.Duration
+	Log           *slog.Logger
 }
+
+// defaultReportTimeout is Config.ReportTimeout when unset: measured, the server starts the report run in the same
+// millisecond the child ends, so the bound only has to outlast a slow server.
+const defaultReportTimeout = 5 * time.Second
 
 // Adapter drives one OpenCode session through the sandbox's opencode serve (host.Adapter).
 type Adapter struct {
@@ -103,6 +110,9 @@ func New(cfg Config) *Adapter {
 	}
 	if cfg.Reconnect > maxReconnect {
 		cfg.Reconnect = maxReconnect
+	}
+	if cfg.ReportTimeout <= 0 {
+		cfg.ReportTimeout = defaultReportTimeout
 	}
 	return &Adapter{cfg: cfg, q: adapterkit.NewQueue()}
 }
@@ -159,6 +169,20 @@ type run struct {
 	subs map[string]*subagent
 	// carry is what subagents' steps summed while no turn was open: the next turn the adapter opens takes it in.
 	carry sums
+	// running are the subagent sessions whose execution runs now, by their own start and end frames; parentRuns says
+	// the same of this session's. A child goes on working after the turn that launched it ended, so its work needs a
+	// turn of its own (coverChild).
+	running    map[string]bool
+	parentRuns bool
+	// muting: a run this session's server woke for a cancelled job's result was stopped (muteRun) and has not ended
+	// yet; a subagent's frame opens no turn meanwhile, as that run's end would end it.
+	muting bool
+	// cover is the turn the adapter opened for a subagent's work while no turn was open (coverChild), nil once it ended;
+	// the parent's run that reports the child's result goes on inside it. reportC fires when that run did not start in
+	// ReportTimeout after the last running child ended (childEnded), and the turn ends there.
+	cover       *turn
+	reportC     <-chan time.Time
+	reportTimer *time.Timer
 	// dirty: the previous turn ended here while its execution may still run (a catch-up that gave out, an
 	// unconfirmed interrupt, a prompt that may have been taken and started): the next post stops it first, so its tail
 	// cannot arrive as the new turn's frames. A stop does not reach a prompt still queued: unsure covers that one.
@@ -320,6 +344,9 @@ func (r *run) loop() {
 		case <-r.pendingRetryC:
 			r.pendingRetryC = nil
 			r.pendingRequests(false)
+		case <-r.reportC:
+			r.reportC, r.reportTimer = nil, nil
+			r.reportDue()
 		}
 	}
 }
@@ -551,6 +578,10 @@ func (r *run) applyRecord(msgs []Message) bool {
 	}
 	jobs := r.recordJobs(msgs)
 	ended := recordEnds(msgs)
+	if ended {
+		// The record holds this session's execution end, which the stream may never bring.
+		r.parentRuns = false
+	}
 	hand := ended && r.settle()
 	drafts, _ := t.resync(msgs)
 	drafts = append(jobs, drafts...)
@@ -652,6 +683,8 @@ func (r *run) checkIdle() {
 		r.a.cfg.Log.Warn("opencode active list not read after a reconnect", "err", err)
 	}
 	if err == nil && !runs {
+		// Whatever end frame the break took, nothing of this session runs now.
+		r.parentRuns, r.muting = false, false
 		r.jobEndsSinceLastTurn()
 		return
 	}
@@ -923,10 +956,24 @@ func (r *run) frame(env Envelope) {
 	if env.Type == "session.created" && r.childCreated(env) {
 		return
 	}
+	if env.SessionID == r.sid {
+		switch {
+		case env.Type == "session.execution.started":
+			// The report run a cover turn waits for, or any other: the turn's end is the run's end from here.
+			r.parentRuns = true
+			r.stopReport()
+		case endsTurn(env.Type):
+			// Cleared once the frame is handled: ending a cover turn reads whether the run was muted (frame below).
+			defer func() { r.parentRuns, r.muting = false, false }()
+		}
+	}
+	r.coverChild(env)
 	if r.requestFrame(env) {
 		return
 	}
-	if r.subFrame(env) {
+	sub := r.subFrame(env)
+	r.childEnded(env)
+	if sub {
 		return
 	}
 	unsure := false
@@ -970,6 +1017,17 @@ func (r *run) frame(env Envelope) {
 	}
 	if env.SessionID != r.sid {
 		return
+	}
+	if r.coverOpen() && r.muting && endsTurn(env.Type) {
+		// The run the cover turn took in was woken for a cancelled job's result and stopped before the model was called
+		// (below): its interrupted end is the adapter's stop, and the turn ends as the subagent's work it was opened for.
+		r.endCover(env.Created)
+		return
+	}
+	if r.coverOpen() && env.Type == "session.execution.started" && len(r.muted) > 0 {
+		// A run woken for a cancelled job's result while a cover turn is open: stopped as with no turn open, but the
+		// turn stays, since the subagent's work it carries is not what was muted.
+		r.muteRun()
 	}
 	if r.turn.hasCrossed() && env.Type == "session.inbox.delivered" && inboxID(env.Data) == r.turn.crossed.prompt {
 		// The server took the crossed message into the run: the run is that message's turn from here (send).
@@ -1078,6 +1136,7 @@ func (r *run) finish(ds []event.EventDraft, jobs bool) {
 // is live at once, and its end is marked as one the adapter announced (endedDraft).
 func (r *run) startProviderTurn() {
 	r.turn = &turn{provider: true, live: true, cwd: r.a.cfg.Dir}
+	r.cover = nil
 	r.takeCarry()
 	r.deliverFails = 0
 	r.stopAcked = false
@@ -1102,6 +1161,9 @@ func (r *run) handOver(ds []event.EventDraft, jobs bool) {
 	r.stopGiveUp()
 	r.catchingUp = false
 	r.pendingRetryC = nil
+	// The message's turn that takes the run's place is no cover of a subagent's work any more.
+	r.stopReport()
+	r.cover = nil
 	if jobs {
 		ds = r.withJobs(ds)
 	}
@@ -1230,14 +1292,123 @@ func (r *run) subagentCall(env Envelope) {
 	if !ok || toolKind(tool.name) != event.ToolKindSubagent {
 		return
 	}
+	child := d.Metadata.SessionID
 	if r.subs == nil {
 		r.subs = map[string]*subagent{}
 	}
-	if s := r.subs[d.Metadata.SessionID]; s != nil {
+	switch s := r.subs[child]; {
+	case s == nil:
+		r.subs[child] = &subagent{call: d.ID, tr: &turn{cwd: r.a.cfg.Dir}}
+	case s.call == d.ID:
+		return // the call's second frame naming the same child
+	default:
 		s.call = d.ID
+	}
+	// The child's row in the jobs runs from here: its own end frame ends it (childEnded), a later round starts it again.
+	if r.reported == nil {
+		r.reported = map[string]bool{}
+	}
+	r.reported[child] = true
+	delete(r.missing, child)
+	r.emit(r.jobDraft(JobStartedName, child, jobStarted{ID: child, Kind: "subagent", Title: callDescription(tool.input)}))
+}
+
+// callDescription is the description a subagent call's input gives its task, empty when it gives none.
+func callDescription(input json.RawMessage) string {
+	var in struct {
+		Description string `json:"description"`
+	}
+	_ = json.Unmarshal(input, &in)
+	return in.Description
+}
+
+// coverChild opens a turn of the provider's for a subagent's work: a child goes on after the turn that launched it
+// ended (the parent's run ends once the call returns), and without a turn open the session shows idle and the host
+// refuses every request the child raises. A frame of a mapped child whose execution runs (its start frame included),
+// or a request it raises, arriving with no turn open opens the turn first, like a run the server started (announced,
+// live at once, its end marked), without an anchor; the frame is then handled inside it. The parent's run that reports
+// the child's result goes on inside that turn, its first delivery anchors it, and its end ends it; an end of the
+// parent's ends it whatever children still run, and the next frame of one that does opens the next. Not while a muted
+// run winds down, while Run stops, or before the session was started. A child's start frame is what adds it to the
+// running set; it also ends a wait for a report run (childEnded), as more work is coming.
+func (r *run) coverChild(env Envelope) {
+	id := env.SessionID
+	if env.Type == "form.created" {
+		id = formSession(env)
+	}
+	if !r.child(id) {
 		return
 	}
-	r.subs[d.Metadata.SessionID] = &subagent{call: d.ID, tr: &turn{cwd: r.a.cfg.Dir}}
+	if env.Type == "session.execution.started" {
+		if r.running == nil {
+			r.running = map[string]bool{}
+		}
+		r.running[id] = true
+		r.stopReport()
+	}
+	switch {
+	case r.turn != nil, r.subs[id] == nil, !r.running[id], env.Type == "permission.replied", env.Type == "form.replied":
+		return
+	case r.muting, r.ctx.Err() != nil, !r.started:
+		return
+	}
+	r.startProviderTurn()
+	r.cover = r.turn
+}
+
+// childEnded follows a subagent's execution end: the child's job row ends (completed, stopped or failed), and when the
+// last running child ended while a cover turn is open and this session does not run, the run that reports the result
+// is due: the wait for it is armed (reportDue). The child's end ends no turn by itself.
+func (r *run) childEnded(env Envelope) {
+	id := env.SessionID
+	if !endsTurn(env.Type) || !r.child(id) {
+		return
+	}
+	if r.reported[id] {
+		delete(r.reported, id)
+		delete(r.missing, id)
+		status := "completed"
+		switch env.Type {
+		case "session.execution.interrupted":
+			status = "stopped"
+		case "session.execution.failed":
+			status = "failed"
+		}
+		r.emit(r.jobDraft(JobEndedName, id, jobEnded{ID: id, Status: status}))
+	}
+	if !r.running[id] {
+		return
+	}
+	delete(r.running, id)
+	if len(r.running) == 0 && r.coverOpen() && !r.parentRuns {
+		r.armReport()
+	}
+}
+
+// coverOpen reports whether the open turn is one coverChild opened and still a run of the provider's: a message that
+// crossed it and was taken in made it that message's turn.
+func (r *run) coverOpen() bool {
+	return r.turn != nil && r.turn == r.cover && r.turn.provider
+}
+
+// reportDue ends a cover turn whose report run did not start in time after the last child ended: nothing more is
+// coming for it.
+func (r *run) reportDue() {
+	if !r.coverOpen() || r.parentRuns {
+		return
+	}
+	r.endCover(time.Now().UnixMilli())
+}
+
+// endCover ends the cover turn as completed, its end marked as the provider's: what it carried is a subagent's work,
+// which ended. A message that crossed it and was not taken in yet gets the turn instead (settle, handOver).
+func (r *run) endCover(now int64) {
+	ds := r.turn.endDrafts(event.TurnOutcomeCompleted, "", now)
+	if r.settle() {
+		r.handOver(ds, true)
+		return
+	}
+	r.finish(ds, true)
 }
 
 // subFrame translates a frame of a subagent session a call of this one started (subagentCall), with or without a turn
@@ -1314,8 +1485,11 @@ func (r *run) inboxFrame(env Envelope) {
 			return
 		}
 		md := d.Item.Payload.Metadata
-		if ended, ok := r.jobEnded(md.JobID, md.State, md.Exit); ok {
-			r.emit(ended)
+		// A subagent's result item ends no job: the child's own end frame did (childEnded).
+		if md.ChildID == "" {
+			if ended, ok := r.jobEnded(md.JobID, md.State, md.Exit); ok {
+				r.emit(ended)
+			}
 		}
 		if md.State != "cancelled" || !r.cancelledJobs[md.JobID] {
 			return
@@ -1339,6 +1513,7 @@ func (r *run) inboxFrame(env Envelope) {
 // may leave the run going, so the next post stops it first.
 func (r *run) muteRun() {
 	r.muted = nil
+	r.muting = true
 	ok, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid)
 	switch {
 	case err != nil && !IsNotFound(err):
@@ -1447,6 +1622,10 @@ func (r *run) jobDrafts() []event.EventDraft {
 		if j.Status != "running" || j.ID == "" || (j.SessionID != "" && j.SessionID != r.sid) {
 			continue
 		}
+		if r.subs[j.ID] != nil {
+			// A subagent a call of this life started: its own frames report it (subagentCall, childEnded).
+			continue
+		}
 		listed[j.ID] = true
 		delete(r.missing, j.ID)
 		if r.reported[j.ID] {
@@ -1459,7 +1638,7 @@ func (r *run) jobDrafts() []event.EventDraft {
 		ds = append(ds, r.jobDraft(JobStartedName, j.ID, jobStarted{ID: j.ID, Kind: j.Kind, Title: j.Title}))
 	}
 	for _, id := range slices.Sorted(maps.Keys(r.reported)) {
-		if listed[id] {
+		if listed[id] || r.subs[id] != nil {
 			continue
 		}
 		if !r.missing[id] {
@@ -1501,13 +1680,32 @@ func (r *run) jobEnded(id, state string, exit *float64) (event.EventDraft, bool)
 	return r.jobDraft(JobEndedName, id, p), true
 }
 
-// jobDraft is one job report, its parent the tool call the job went to the background from when that is known.
+// jobDraft is one job report, its parent the tool call the job went to the background from, or the call a subagent's
+// current round runs under, when that is known.
 func (r *run) jobDraft(name, id string, raw any) event.EventDraft {
 	b, _ := json.Marshal(raw) // plain structs always marshal
 	d := adapterkit.Draft(event.KindProviderPassthrough, event.ProviderPassthrough{
 		Provider: event.ProviderOpencode, Name: name, Raw: b})
 	d.ParentTool = r.shellCalls[id]
+	if s := r.subs[id]; s != nil && d.ParentTool == "" {
+		d.ParentTool = s.call
+	}
 	return d
+}
+
+// armReport waits for the run that reports the last child's result (childEnded); stopReport ends the wait.
+func (r *run) armReport() {
+	r.stopReport()
+	r.reportTimer = time.NewTimer(r.a.cfg.ReportTimeout)
+	r.reportC = r.reportTimer.C
+}
+
+func (r *run) stopReport() {
+	if r.reportTimer != nil {
+		r.reportTimer.Stop()
+		r.reportTimer = nil
+	}
+	r.reportC = nil
 }
 
 func (r *run) armDelivery() {
@@ -1612,10 +1810,11 @@ func (r *run) endTurnNow() {
 	r.stopGiveUp()
 	r.pendingRetryC = nil
 	r.catchingUp = false
+	r.stopReport()
 	if r.turn != nil && r.turn.anchor != "" {
 		r.lastAnchor = r.turn.anchor
 	}
-	r.turn = nil
+	r.turn, r.cover = nil, nil
 	// The host expires the request the turn showed when its end reaches it; nothing is left for this code to answer.
 	r.requests.clear()
 }
