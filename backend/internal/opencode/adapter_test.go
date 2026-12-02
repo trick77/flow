@@ -180,6 +180,8 @@ type fakeServe struct {
 	jobsStatus         int
 	jobCancelStatusFor func(id string) int
 	jobCancels         []string
+	// jobsDelay holds the job list's answer back that long, or until the caller gives up.
+	jobsDelay time.Duration
 
 	// Knobs, all set before the rig starts (the server has no request yet). The *For knobs are per call, from zero.
 	createStatus       int
@@ -784,10 +786,17 @@ func (f *fakeServe) pendingAskedSessions() []string {
 func (f *fakeServe) jobList(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.order = append(f.order, "jobs")
-	status, jobs := f.jobsStatus, f.jobs
+	status, jobs, delay := f.jobsStatus, f.jobs, f.jobsDelay
 	f.mu.Unlock()
 	if q := r.URL.Query(); q.Get("sessionID") != f.sid || q.Get("descendants") != "true" {
 		f.t.Errorf("job list %s, want this session's with its descendants", r.URL.RawQuery)
+	}
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-r.Context().Done():
+			return
+		}
 	}
 	if status != 0 {
 		w.WriteHeader(status)
@@ -3238,10 +3247,9 @@ func TestPromptTimeoutMarksDirty(t *testing.T) {
 	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 2)); te.Outcome != event.TurnOutcomeCompleted {
 		t.Errorf("second turn.ended %+v", te)
 	}
-	// The life's first turn end reads the job list last.
+	// The life's start read the job list, so no turn end reads it here.
 	reqs := f.requests()
-	if len(reqs) < 5 || reqs[len(reqs)-3] != "interrupt" || reqs[len(reqs)-2] != "prompt" ||
-		reqs[len(reqs)-1] != "jobs" {
+	if len(reqs) < 4 || reqs[0] != "jobs" || reqs[len(reqs)-2] != "interrupt" || reqs[len(reqs)-1] != "prompt" {
 		t.Errorf("requests %v, want the second prompt after an interrupt", reqs)
 	}
 }
@@ -4722,6 +4730,8 @@ func TestBackgroundStopCancelsJobs(t *testing.T) {
 			done := runningJob(f, "sh_done")
 			done["status"] = "completed"
 			f.jobs = append(f.jobs, done)
+			// The server answers the stop of the wake-up with the run it stopped.
+			f.interruptReplyFor = func(int) bool { return true }
 			f.mu.Unlock()
 			n := len(f.requests())
 			interrupts := f.interruptCount()
@@ -4861,11 +4871,13 @@ func TestBackgroundStopInTurnIgnored(t *testing.T) {
 		Origin: event.MessageOriginUser}))
 	waitFor(t, "the post", func() bool { return f.promptCount() == 1 })
 	before := f.interruptCount()
+	// The life's start read the job list already; the stops read none.
+	n := len(f.requests())
 	_ = a.Send(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Background: true}))
 	_ = a.Send(event.Command{V: event.Version, ID: "i2", Session: sid, Kind: event.CmdTurnInterrupt,
 		Data: json.RawMessage(`{"background":"yes"}`)})
 	waitFor(t, "the plain stop", func() bool { return f.interruptCount() > before })
-	if got := f.requests(); slices.Contains(got, "jobs") || len(f.jobCancelIDs()) != 0 {
+	if got := f.orderSince(n); slices.Contains(got, "jobs") || len(f.jobCancelIDs()) != 0 {
 		t.Errorf("requests %v, cancels %v: want no job touched", got, f.jobCancelIDs())
 	}
 }
@@ -4877,6 +4889,8 @@ func TestBackgroundStopWakeDuringBreak(t *testing.T) {
 	r := providerRig(t, f)
 	f.mu.Lock()
 	f.jobs = []map[string]any{runningJob(f, "sh_1")}
+	// The server answers the stop of the wake-up with the run it stopped.
+	f.interruptReplyFor = func(int) bool { return true }
 	f.mu.Unlock()
 	n := len(f.requests())
 	r.backgroundStop("i1")
@@ -4971,10 +4985,7 @@ func shellResult(f *fakeServe, inbox, job, state string, exit *int) string {
 func jobShellRig(t *testing.T, f *fakeServe) *rig {
 	t.Helper()
 	owner, _, _ := shellRun(t)
-	f.mu.Lock()
-	f.jobs = []map[string]any{runningJob(f, shellJob)}
-	f.mu.Unlock()
-	r := shellRig(t, f, owner)
+	r := shellJobRig(t, f, owner)
 	evs := r.events()
 	started := jobReports(t, evs, opencode.JobStartedName)
 	if len(started) != 1 {
@@ -4998,6 +5009,26 @@ func jobShellRig(t *testing.T, f *fakeServe) *rig {
 	f.mu.Lock()
 	f.jobs = nil // the job ended: the list no longer holds it
 	f.mu.Unlock()
+	return r
+}
+
+// shellJobRig is shellRig whose job list holds the shell as a running job from the owner's prompt on: the life's start
+// reads the list before any turn, when the job does not exist yet.
+func shellJobRig(t *testing.T, f *fakeServe, owner []fixtureFrame) *rig {
+	t.Helper()
+	f.onPrompt = func(n int, prompt string) {
+		if n == 0 {
+			f.mu.Lock()
+			f.jobs = []map[string]any{runningJob(f, shellJob)}
+			f.mu.Unlock()
+			f.replay(owner, backgroundShellSID, backgroundShellInbox, prompt, "")
+			return
+		}
+		f.sendFixture(fmt.Sprintf("msg_second%d", n), prompt, "", "")
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "run it in the background")
+	r.waitKind(event.KindTurnEnded, 1)
 	return r
 }
 
@@ -5081,34 +5112,501 @@ func TestJobReportsListFails(t *testing.T) {
 }
 
 // A job reported running that the list no longer holds, with no result enqueued (the server lost it), is reported
-// stopped at the next turn's end, inside that turn.
+// stopped once a second read misses it too, inside the turn whose end made that read: the first miss may be a job that
+// just completed, whose result is still on its way.
 func TestJobReportsLostJob(t *testing.T) {
 	f := newFake(t)
 	r := jobShellRig(t, f)
 	r.send("m2", "two")
 	evs := r.waitKind(event.KindTurnEnded, 2)
+	if ended := jobReports(t, evs, opencode.JobEndedName); len(ended) != 0 {
+		t.Fatalf("job/ended %+v after the first read that missed the job, want none", ended[0].raw)
+	}
+	r.send("m3", "three")
+	evs = r.waitKind(event.KindTurnEnded, 3)
 	ended := jobReports(t, evs, opencode.JobEndedName)
 	if len(ended) != 1 {
 		t.Fatalf("%d job/ended, want one: %v", len(ended), kinds(evs))
 	}
 	_, turns := turnStarts(t, evs)
-	if e := ended[0]; e.raw["status"] != "stopped" || e.raw["id"] != shellJob || e.ev.Turn != turns[1] ||
+	if e := ended[0]; e.raw["status"] != "stopped" || e.raw["id"] != shellJob || e.ev.Turn != turns[2] ||
 		e.ev.ParentTool != backgroundCall {
-		t.Errorf("job/ended %+v in turn %q parent %q, want stopped in %q", e.raw, e.ev.Turn, e.ev.ParentTool, turns[1])
+		t.Errorf("job/ended %+v in turn %q parent %q, want stopped in %q", e.raw, e.ev.Turn, e.ev.ParentTool, turns[2])
 	}
 }
 
-// After the life's first turn end, a turn with nothing to list reads no job list.
+// A job that completed between two reads of the list, whose result frame comes only after the next turn's end read
+// it, is reported completed from that result, not stopped.
+func TestJobReportsCompletedNotStopped(t *testing.T) {
+	f := newFake(t)
+	r := jobShellRig(t, f)
+	r.send("m2", "two")
+	r.waitKind(event.KindTurnEnded, 2)
+	exit := 0
+	f.push(shellResult(f, "msg_result", shellJob, "completed", &exit))
+	ended := r.waitJobReports(opencode.JobEndedName, 1)
+	if e := ended[0]; e.raw["status"] != "completed" {
+		t.Errorf("job/ended %+v, want completed", e.raw)
+	}
+	r.send("m3", "three")
+	evs := r.waitKind(event.KindTurnEnded, 3)
+	if n := len(jobReports(t, evs, opencode.JobEndedName)); n != 1 {
+		t.Errorf("%d job/ended, want the one result's", n)
+	}
+}
+
+// After the life's first read of the job list, a turn with nothing to list reads none.
 func TestJobReportsListOnlyWhenNeeded(t *testing.T) {
 	f := newFake(t)
 	r := providerRig(t, f)
 	if !slices.Contains(f.requests(), "jobs") {
-		t.Errorf("requests %v, want the job list at the life's first turn end", f.requests())
+		t.Errorf("requests %v, want the job list at the life's start", f.requests())
 	}
 	n := len(f.requests())
 	r.send("m2", "two")
 	r.waitKind(event.KindTurnEnded, 2)
 	if got := f.orderSince(n); !slices.Equal(got, []string{"prompt"}) {
 		t.Errorf("requests %v, want the post alone", got)
+	}
+}
+
+// recordStep is a finished model step as the message list holds it: one text block and the step's tokens and cost.
+func recordStep(id, text string, input, output int) map[string]any {
+	return map[string]any{"id": id, "type": "assistant",
+		"content": []map[string]any{{"type": "text", "text": text, "time": map[string]any{"completed": 2}}},
+		"tokens": map[string]any{"input": input, "output": output, "reasoning": 0,
+			"cache": map[string]any{"read": 0, "write": 0}},
+		"cost": 0.01, "time": map[string]any{"created": 1, "completed": 2}}
+}
+
+// recordTrigger is the synthetic item a run the server started was delivered for.
+func recordTrigger(id string) map[string]any {
+	return map[string]any{"id": id, "type": "synthetic",
+		"metadata": map[string]any{"source": "shell", "jobID": "sh_other", "state": "completed", "exit": 0}}
+}
+
+// delivered is the frame that says the server took the inbox item into the running execution.
+func delivered(f *fakeServe, inbox string) string {
+	return jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": inbox})
+}
+
+// A run of the server's own whose crossed message is still queued, the owner stopped, and whose end frame is lost:
+// the grace ends it from the record, and the message is taken back first, so that end is the end of the owner's turn
+// and not a marked one the host drops.
+func TestCrossedMessageStopEndFromRecord(t *testing.T) {
+	old := opencode.InterruptGrace
+	opencode.InterruptGrace = 100 * time.Millisecond
+	t.Cleanup(func() { opencode.InterruptGrace = old })
+	f := newFake(t)
+	enqueueOnly(f)
+	f.interruptReplyFor = func(int) bool { return true }
+	f.messageList = []map[string]any{
+		{"id": "msg_end", "type": "idle", "outcome": "interrupted"},
+		recordStep("msg_run", "the run's own", 100, 10),
+		recordTrigger("msg_trigger"),
+	}
+	c := newCrossRig(t, f)
+	c.cross("m1", "one")
+	f.push(delivered(f, "msg_trigger"))
+	pushStep(f, "msg_run", "the run's own", 100, 10)
+	c.waitKind(event.KindAssistantText, 1)
+	f.mu.Lock()
+	f.active = false
+	f.mu.Unlock()
+	if _, err := c.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	evs := c.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted || te.Origin != "" {
+		t.Errorf("turn.ended %+v, want the owner's turn interrupted", te)
+	}
+	if got := f.cancelledIDs(); !slices.Equal(got, []string{"msg_m1"}) {
+		t.Errorf("cancelled %v, want the crossed message", got)
+	}
+	if starts, _ := turnStarts(t, evs); len(starts) != 1 || starts[0].MessageID != "m1" {
+		t.Errorf("turn.started %+v, want the message's alone", starts)
+	}
+}
+
+// A message crosses a run of the server's own whose catch-up is still pending, and the record then shows the run ended
+// without taking the message in: the run's end is handed over, and the message's turn goes on to the run the server
+// starts for it, with the sums of both runs.
+func TestCrossedMessageRecordEndHandsOver(t *testing.T) {
+	f := newFake(t)
+	enqueueOnly(f)
+	var ready atomic.Bool
+	f.messageStatusFor = func(int) int {
+		if ready.Load() {
+			return 0
+		}
+		return http.StatusInternalServerError
+	}
+	f.messageList = []map[string]any{
+		{"id": "msg_end", "type": "idle", "outcome": "succeeded"},
+		recordStep("msg_run", "the run's own", 100, 10),
+		recordTrigger("msg_trigger"),
+	}
+	f.active = false
+	c := newCrossRig(t, f)
+	waitFor(t, "the stream", func() bool { return f.connectedCount() > 0 })
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	select {
+	case <-c.held:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the run was not announced")
+	}
+	f.push(delivered(f, "msg_trigger"))
+	connected := f.connectedCount()
+	f.closeStreams()
+	waitFor(t, "a failed catch-up read", func() bool {
+		return f.connectedCount() > connected && f.messageCallCount() > 0
+	})
+	c.send("m1", "one")
+	waitFor(t, "the post", func() bool { return f.promptCount() == 1 })
+	close(c.release)
+	reads := f.messageCallCount()
+	ready.Store(true)
+	waitFor(t, "the record read", func() bool { return f.messageCallCount() > reads })
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	f.push(delivered(f, "msg_m1"))
+	pushStep(f, "msg_next", "the message's", 200, 20)
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	evs := c.waitKind(event.KindTurnEnded, 1)
+	te := lastTurnEnded(t, evs)
+	want := event.Usage{InputTokens: 300, OutputTokens: 30}
+	if te.Outcome != event.TurnOutcomeCompleted || te.Origin != "" || te.Usage == nil || *te.Usage != want {
+		t.Errorf("turn.ended %+v, want the message's completed with both runs' usage %+v", te, want)
+	}
+	starts, turns := turnStarts(t, evs)
+	if len(starts) != 1 || starts[0].MessageID != "m1" {
+		t.Fatalf("turn.started %+v, want the message's alone", starts)
+	}
+	if got := textsIn(t, evs, turns[0]); !slices.Equal(got, []string{"msg_run:0", "msg_next:0"}) {
+		t.Errorf("texts in the message's turn %v, want both runs'", got)
+	}
+	if got := f.cancelledIDs(); len(got) != 0 {
+		t.Errorf("cancelled %v, want nothing", got)
+	}
+}
+
+// A stream that breaks while a crossed message waits for its delivery and the run it crossed goes on keeps the run
+// live past the delivery bound: with the run's trigger known it catches up as the provider's and is the message's turn
+// once the delivery shows; without it the message's turn waits for the delivery for as long as the session runs. The
+// message is not cancelled either way.
+func TestCrossedMessageStreamBreakRunGoesOn(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		trigger bool
+		texts   []string
+		usage   event.Usage
+	}{
+		{"trigger known", true, []string{"msg_run:0", "msg_next:0"}, event.Usage{InputTokens: 300, OutputTokens: 30}},
+		{"no trigger", false, []string{"msg_next:0"}, event.Usage{InputTokens: 200, OutputTokens: 20}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := opencode.DeliverTimeout
+			opencode.DeliverTimeout = 150 * time.Millisecond
+			t.Cleanup(func() { opencode.DeliverTimeout = old })
+			f := newFake(t)
+			enqueueOnly(f)
+			if tc.trigger {
+				// The record of the run going on: the step the break hid, above its trigger, no end yet.
+				f.messageList = []map[string]any{recordStep("msg_run", "during the break", 100, 10),
+					recordTrigger("msg_trigger")}
+			}
+			c := newCrossRig(t, f)
+			c.cross("m1", "one")
+			if tc.trigger {
+				f.push(delivered(f, "msg_trigger"))
+			}
+			connected := f.connectedCount()
+			f.closeStreams()
+			waitFor(t, "the reconnect's record read", func() bool {
+				return f.connectedCount() > connected && f.messageCallCount() > 0
+			})
+			time.Sleep(4 * opencode.DeliverTimeout)
+			f.push(delivered(f, "msg_m1"))
+			pushStep(f, "msg_next", "after the delivery", 200, 20)
+			f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+			evs := c.waitKind(event.KindTurnEnded, 1)
+			te := lastTurnEnded(t, evs)
+			if te.Outcome != event.TurnOutcomeCompleted || te.Origin != "" || te.Usage == nil || *te.Usage != tc.usage {
+				t.Errorf("turn.ended %+v, want completed with %+v", te, tc.usage)
+			}
+			starts, turns := turnStarts(t, evs)
+			if len(starts) != 1 || starts[0].MessageID != "m1" {
+				t.Fatalf("turn.started %+v, want the message's alone", starts)
+			}
+			if got := textsIn(t, evs, turns[0]); !slices.Equal(got, tc.texts) {
+				t.Errorf("texts %v, want %v", got, tc.texts)
+			}
+			if got := f.cancelledIDs(); len(got) != 0 {
+				t.Errorf("cancelled %v, want the message left to the run", got)
+			}
+		})
+	}
+}
+
+// The sums of a turn a crossed message took over cover the whole run after a catch-up: the steps before the message
+// went in (adopted) or before the run ended and handed it over are not lost when the record is read.
+func TestCrossedMessageSumsAfterCatchUp(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// run pushes what the stream shows before the break.
+		run  func(f *fakeServe)
+		list []map[string]any
+	}{
+		{"adopted", func(f *fakeServe) {
+			f.push(delivered(f, "msg_trigger"))
+			pushStep(f, "msg_run", "before the delivery", 100, 10)
+			f.push(delivered(f, "msg_m1"))
+		}, []map[string]any{
+			{"id": "msg_end", "type": "idle", "outcome": "succeeded"},
+			recordStep("msg_next", "after the delivery", 200, 20),
+			{"id": "msg_m1", "type": "user"},
+			recordStep("msg_run", "before the delivery", 100, 10),
+			recordTrigger("msg_trigger"),
+		}},
+		{"handed over", func(f *fakeServe) {
+			f.push(delivered(f, "msg_trigger"))
+			pushStep(f, "msg_run", "the run's own", 100, 10)
+			f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+			f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+			f.push(delivered(f, "msg_m1"))
+		}, []map[string]any{
+			{"id": "msg_end", "type": "idle", "outcome": "succeeded"},
+			recordStep("msg_next", "the message's", 200, 20),
+			{"id": "msg_m1", "type": "user"},
+			{"id": "msg_end0", "type": "idle", "outcome": "succeeded"},
+			recordStep("msg_run", "the run's own", 100, 10),
+			recordTrigger("msg_trigger"),
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			enqueueOnly(f)
+			c := newCrossRig(t, f)
+			c.cross("m1", "one")
+			f.mu.Lock()
+			f.messageList, f.active = tc.list, false
+			f.mu.Unlock()
+			tc.run(f)
+			f.closeStreams()
+			evs := c.waitKind(event.KindTurnEnded, 1)
+			want := event.Usage{InputTokens: 300, OutputTokens: 30}
+			if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted || te.Usage == nil ||
+				*te.Usage != want || te.Origin != "" {
+				t.Errorf("turn.ended %+v, want completed with %+v", te, want)
+			}
+			_, turns := turnStarts(t, evs)
+			if got := textsIn(t, evs, turns[0]); !slices.Equal(got, []string{"msg_run:0", "msg_next:0"}) {
+				t.Errorf("texts %v, want both steps' once", got)
+			}
+		})
+	}
+}
+
+// A run the server started for a job's result while the stream was down is taken up from the record, and the record's
+// result reports that job's end: the inbox frame that carried it was lost in the break.
+func TestJobReportsEndFromRecord(t *testing.T) {
+	f := newFake(t)
+	r := jobShellRig(t, f)
+	f.mu.Lock()
+	f.messageList = readMessages(t, backgroundShellMessages)[1:] // the run still going: no idle above it yet
+	f.active = true
+	f.mu.Unlock()
+	f.closeStreams()
+	ended := r.waitJobReports(opencode.JobEndedName, 1)
+	_, turns := turnStarts(t, r.waitKind(event.KindTurnStarted, 2))
+	if e := ended[0]; e.raw["status"] != "completed" || e.raw["exit"] != float64(0) || e.raw["id"] != shellJob ||
+		e.ev.ParentTool != backgroundCall || e.ev.Turn != turns[1] {
+		t.Errorf("job/ended %+v parent %q turn %q, want completed in the run's turn %q", e.raw, e.ev.ParentTool,
+			e.ev.Turn, turns[1])
+	}
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	if n := len(jobReports(t, evs, opencode.JobEndedName)); n != 1 {
+		t.Errorf("%d job/ended, want one", n)
+	}
+}
+
+// A shell the turn moved to the background while the stream was down, its progress frame lost, shows from the record:
+// the turn that caught up reads the job list at its end, and the record's call is the job's parent.
+func TestJobReportsShellDuringBreak(t *testing.T) {
+	owner, _, _ := shellRun(t)
+	f := newFake(t)
+	list := readMessages(t, backgroundShellMessages)[3:] // the owner's turn: its end, two steps, its prompt
+	list[len(list)-1]["id"] = "msg_m2"
+	f.messageList = list
+	f.active = false
+	f.onPrompt = func(n int, prompt string) {
+		if n == 0 {
+			f.sendFixture(fixtureMessage, prompt, "", "")
+			return
+		}
+		f.mu.Lock()
+		f.jobs = []map[string]any{runningJob(f, shellJob)}
+		f.mu.Unlock()
+		f.replay(owner, backgroundShellSID, backgroundShellInbox, prompt, "session.tool.called")
+		f.closeStreams()
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	r.send("m2", "run it in the background")
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	started := jobReports(t, evs, opencode.JobStartedName)
+	if len(started) != 1 {
+		t.Fatalf("%d job/started, want one: %v", len(started), kinds(evs))
+	}
+	_, turns := turnStarts(t, evs)
+	if s := started[0]; s.raw["id"] != shellJob || s.ev.ParentTool != backgroundCall || s.ev.Turn != turns[1] {
+		t.Errorf("job/started %+v parent %q turn %q, want under %q in %q", s.raw, s.ev.ParentTool, s.ev.Turn,
+			backgroundCall, turns[1])
+	}
+}
+
+// A life's start reports the session's jobs that still run, which a host restart left running in the server, and
+// their ends follow like any job's.
+func TestJobReportsAtLifeStart(t *testing.T) {
+	f := newFake(t)
+	f.jobs = []map[string]any{runningJob(f, "sh_1")}
+	r := newRig(t, opts{serve: f})
+	started := r.waitJobReports(opencode.JobStartedName, 1)
+	if s := started[0]; s.raw["id"] != "sh_1" || s.ev.Turn != "" {
+		t.Errorf("job/started %+v in turn %q, want sh_1 outside a turn", s.raw, s.ev.Turn)
+	}
+	exit := 0
+	f.push(shellResult(f, "msg_result", "sh_1", "completed", &exit))
+	ended := r.waitJobReports(opencode.JobEndedName, 1)
+	if e := ended[0]; e.raw["id"] != "sh_1" || e.raw["status"] != "completed" {
+		t.Errorf("job/ended %+v", e.raw)
+	}
+}
+
+// A message whose post got no answer ends as not started, yet the server may have queued it: the run the server starts
+// for it later is stopped as soon as its delivery shows, and ends as an interrupted turn of the provider's.
+func TestUnsurePromptRunStopped(t *testing.T) {
+	old := opencode.CallTimeout
+	opencode.CallTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { opencode.CallTimeout = old })
+	f := newFake(t)
+	f.holdPromptFor = func(n int) bool { return n == 0 }
+	f.interruptReplyFor = func(int) bool { return true }
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "one")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.ErrorCode != adapterkit.CodeStart {
+		t.Fatalf("first turn.ended %+v, want not started", te)
+	}
+	interrupts := f.interruptCount()
+	f.mu.Lock()
+	f.onInterrupt = func(int) {
+		f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
+	}
+	f.mu.Unlock()
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	f.push(delivered(f, "msg_m1"))
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("turn.ended %+v, want the run stopped", te)
+	}
+	if starts, _ := turnStarts(t, evs); len(starts) != 2 || starts[1].Origin != event.TurnOriginProvider {
+		t.Errorf("turn.started %+v, want the provider's second", starts)
+	}
+	if f.interruptCount() == interrupts {
+		t.Error("the run was never stopped")
+	}
+}
+
+// A run woken by a cancelled job's result that the server answers with nothing stopped may still run: the next post
+// stops the session first.
+func TestBackgroundStopWakeNotConfirmed(t *testing.T) {
+	f := newFake(t)
+	r := providerRig(t, f)
+	f.mu.Lock()
+	f.jobs = []map[string]any{runningJob(f, "sh_1")}
+	f.mu.Unlock()
+	n := len(f.requests())
+	interrupts := f.interruptCount()
+	r.backgroundStop("i1")
+	waitFor(t, "the cancel", func() bool { return len(f.jobCancelIDs()) == 1 })
+	f.push(jobResult(f, "msg_wake", "sh_1", "cancelled"))
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	waitFor(t, "the stop of the wake-up", func() bool { return f.interruptCount() > interrupts })
+	r.send("m2", "two")
+	r.waitKind(event.KindTurnEnded, 2)
+	want := []string{"jobs", "jobcancel", "interrupt", "interrupt", "prompt"}
+	if got := f.orderSince(n); !slices.Equal(got, want) {
+		t.Errorf("requests %v, want %v: the post after another stop", got, want)
+	}
+}
+
+// A slow job list holds a turn's end no longer than its own short bound, and an end reached because the server is
+// unreachable does not ask for it at all.
+func TestJobListBounded(t *testing.T) {
+	old := opencode.JobListTimeout
+	opencode.JobListTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { opencode.JobListTimeout = old })
+	shell := func(f *fakeServe) {
+		f.push(jsonFrame("session.tool.progress", map[string]any{"sessionID": f.sid, "id": "call_bg",
+			"metadata": map[string]any{"shellID": "sh_bg"}}))
+	}
+	t.Run("slow", func(t *testing.T) {
+		f := newFake(t)
+		r := providerRig(t, f)
+		f.mu.Lock()
+		f.jobsDelay = 10 * time.Second
+		f.mu.Unlock()
+		startProviderRun(t, r)
+		shell(f)
+		n := len(f.requests())
+		t0 := time.Now()
+		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+		r.waitKind(event.KindTurnEnded, 2)
+		if d := time.Since(t0); d > 3*time.Second {
+			t.Errorf("the end took %v, want it bounded by the job list's own timeout", d)
+		}
+		if !slices.Contains(f.orderSince(n), "jobs") {
+			t.Error("the job list was never asked")
+		}
+	})
+	t.Run("unreachable", func(t *testing.T) {
+		f := newFake(t)
+		r := providerRig(t, f)
+		startProviderRun(t, r)
+		shell(f)
+		n := len(f.requests())
+		opened := f.eventCount()
+		f.closeStreams()
+		r.waitKind(event.KindTurnEnded, 2)
+		waitFor(t, "the reconnect", func() bool { return f.connectedCount() > 1 && f.eventCount() > opened })
+		if got := f.orderSince(n); slices.Contains(got, "jobs") {
+			t.Errorf("requests %v, want no job list for an end the break forced", got)
+		}
+	})
+}
+
+// A job's end state maps to the row's: completed with exit 0 or none is completed, any other exit failed, cancelled
+// stopped, and a state this build does not know failed.
+func TestJobReportsEndStates(t *testing.T) {
+	one := 1
+	for _, tc := range []struct {
+		name, state string
+		exit        *int
+		status      string
+	}{
+		{"completed without exit", "completed", nil, "completed"},
+		{"completed exit 1", "completed", &one, "failed"},
+		{"cancelled", "cancelled", nil, "stopped"},
+		{"unknown", "killed", nil, "failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			r := jobShellRig(t, f)
+			f.push(shellResult(f, "msg_result", shellJob, tc.state, tc.exit))
+			if e := r.waitJobReports(opencode.JobEndedName, 1)[0]; e.raw["status"] != tc.status {
+				t.Errorf("job/ended %+v, want %s", e.raw, tc.status)
+			}
+		})
 	}
 }

@@ -1,6 +1,8 @@
 package opencode
 
 import (
+	"slices"
+
 	"github.com/trick77/flow/internal/event"
 )
 
@@ -29,9 +31,10 @@ func (t *turn) resync(msgs []Message) (drafts []event.EventDraft, ended bool) {
 	return drafts, false
 }
 
-// sumUp replaces the turn's sums with the message list's: its assistant entries are the steps the turn ran, so its
-// usage, cost, step count, model and sums per model are read off them whole. What frames summed before the break is a
-// subset of the same steps and must not be counted again. A step the turn's interrupt cut off reports no tokens: it
+// sumUp replaces the turn's sums with the message list's: its assistant entries are the steps the turn ran since its
+// anchor, so its usage, cost, step count, model and sums per model are read off them whole, on top of the base the turn
+// summed before its anchor moved (rebase), which the list since the anchor does not hold. What frames summed since the
+// anchor is a subset of the same steps and must not be counted again. A step the turn's interrupt cut off reports no tokens: it
 // counts for nothing, as on the stream. An entry the list has not finished still streams its tokens: it is left to
 // its own session.step.ended frame, which brings the step whole once it ends. The sums stop at the execution's end, as
 // the drafts do: a later turn's entries in the list belong to that turn, not to this one.
@@ -41,7 +44,7 @@ func (t *turn) resync(msgs []Message) (drafts []event.EventDraft, ended bool) {
 // turn's model. Whichever way an entry's model is found, it is the turn's model from there on: the turn is attributed
 // to its last step, so the sums per model and the turn's own model name the same step as the one that ended it.
 func (t *turn) sumUp(msgs []Message) {
-	t.usage, t.cost, t.steps, t.models = event.Usage{}, 0, 0, nil
+	t.usage, t.cost, t.steps, t.models = t.base.usage, t.base.cost, t.base.steps, slices.Clone(t.base.models)
 	model := t.model
 	for _, m := range msgs {
 		if m.Type == "idle" {
@@ -161,6 +164,25 @@ func finalStatus(st *ToolState) (event.ToolStatus, bool) {
 		return event.ToolStatusError, true
 	}
 	return "", false
+}
+
+// recordEnds reports whether the entries hold an execution's end: the idle entry a resync ends the turn at.
+func recordEnds(msgs []Message) bool {
+	return slices.ContainsFunc(msgs, func(m Message) bool { return m.Type == "idle" })
+}
+
+// deliveredIn reports whether the inbox item id was taken into the execution the entries start with: its entry sits
+// above the anchor and below that execution's end. An entry after the end went into a later execution.
+func deliveredIn(msgs []Message, id string) bool {
+	for _, m := range msgs {
+		if m.Type == "idle" {
+			return false
+		}
+		if m.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // idleOutcome is the turn.ended an execution's end calls for: a failure is the error the provider reported.
