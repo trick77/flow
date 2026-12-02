@@ -125,79 +125,77 @@ export function Composer({
 
   const placeholder = questionId ? t("answerPlaceholder") : t("placeholder");
   return (
-    <div className="dock">
-      <div className="dock-in">
-        <QueueBar sessionId={sessionId} queue={queue} />
-        <form className="composer" onSubmit={onSubmit}>
-          <label className="sr" htmlFor={inputId}>
-            {placeholder}
-          </label>
-          <textarea
-            id={inputId}
-            ref={inputRef}
-            rows={2}
-            placeholder={placeholder}
-            value={text}
-            readOnly={sending}
-            aria-busy={sending}
-            onChange={(e) => edit(e.target.value)}
-            onKeyDown={onKeyDown}
-          />
-          <div className="comp-bar">
-            {provider && model && mode && (
-              <SessionPickers
-                sessionId={sessionId}
-                provider={provider}
-                role={role}
-                model={model}
-                effort={effort}
-                mode={mode}
-                modeCap={modeCap}
-                catalog={catalog}
-                turnRunning={running}
-                onUpdated={onUpdated}
-                onError={setSettingsError}
-              />
-            )}
-            <span className="grow" />
-            {(running || background) && (
-              <button
-                className="send stop"
-                type="button"
-                aria-label={running ? t("stop") : t("stopBackground")}
-                disabled={stopping}
-                onClick={stop}
-              >
-                <Icon name="stop" />
-                <span>{t("stopLabel")}</span>
-              </button>
-            )}
+    <div className="dock-in">
+      <QueueBar sessionId={sessionId} queue={queue} />
+      <form className="composer" onSubmit={onSubmit}>
+        <label className="sr" htmlFor={inputId}>
+          {placeholder}
+        </label>
+        <textarea
+          id={inputId}
+          ref={inputRef}
+          rows={2}
+          placeholder={placeholder}
+          value={text}
+          readOnly={sending}
+          aria-busy={sending}
+          onChange={(e) => edit(e.target.value)}
+          onKeyDown={onKeyDown}
+        />
+        <div className="comp-bar">
+          {provider && model && mode && (
+            <SessionPickers
+              sessionId={sessionId}
+              provider={provider}
+              role={role}
+              model={model}
+              effort={effort}
+              mode={mode}
+              modeCap={modeCap}
+              catalog={catalog}
+              turnRunning={running}
+              onUpdated={onUpdated}
+              onError={setSettingsError}
+            />
+          )}
+          <span className="grow" />
+          {(running || background) && (
             <button
-              className="send"
-              type="submit"
-              aria-label={
-                questionId ? t("answer") : running ? t("queue") : t("send")
-              }
-              disabled={sending || text.trim() === ""}
+              className="send stop"
+              type="button"
+              aria-label={running ? t("stop") : t("stopBackground")}
+              disabled={stopping}
+              onClick={stop}
             >
-              <Icon name="arrowUp" />
+              <Icon name="stop" />
+              <span>{t("stopLabel")}</span>
             </button>
-          </div>
-        </form>
-        {error && (
-          <p className="comp-error" role="alert">
-            {t(error, { ns: "errors" })}
-          </p>
-        )}
-        {settingsError && (
-          <p className="comp-error" role="alert">
-            {t("settingsFailed")} {t(settingsError, { ns: "errors" })}
-          </p>
-        )}
-        {projectName && (
-          <p className="comp-note">{t("runsIn", { project: projectName })}</p>
-        )}
-      </div>
+          )}
+          <button
+            className="send"
+            type="submit"
+            aria-label={
+              questionId ? t("answer") : running ? t("queue") : t("send")
+            }
+            disabled={sending || text.trim() === ""}
+          >
+            <Icon name="arrowUp" />
+          </button>
+        </div>
+      </form>
+      {error && (
+        <p className="comp-error" role="alert">
+          {t(error, { ns: "errors" })}
+        </p>
+      )}
+      {settingsError && (
+        <p className="comp-error" role="alert">
+          {t("settingsFailed")} {t(settingsError, { ns: "errors" })}
+        </p>
+      )}
+      {projectName && (
+        <p className="comp-note">{t("runsIn", { project: projectName })}</p>
+      )}
     </div>
   );
 }

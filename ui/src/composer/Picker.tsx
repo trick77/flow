@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type FocusEvent,
@@ -36,13 +37,10 @@ export interface PickerSearch {
 // instead, in px.
 const MIN_BELOW = 220;
 
-// fitPopup is where a menu opened under el fits: the room between el and
-// the bottom of the nearest clipping ancestor (the timeline ends at the
-// composer) or, when that is short and the room above is larger, above el.
-export function fitPopup(el: HTMLElement): {
-  placement: "up" | "down";
-  maxHeight: number;
-} {
+// popupRoom is the room above and below el inside the nearest clipping
+// ancestor. The timeline runs down behind the composer pinned to its bottom
+// (its .dock child): the room below ends at the composer's top.
+function popupRoom(el: HTMLElement): { above: number; below: number } {
   const r = el.getBoundingClientRect();
   let top = 0;
   let bottom = window.innerHeight;
@@ -52,15 +50,40 @@ export function fitPopup(el: HTMLElement): {
       const ar = a.getBoundingClientRect();
       top = Math.max(top, ar.top);
       bottom = Math.min(bottom, ar.bottom);
+      const dock = Array.from(a.children).find((c) =>
+        c.classList.contains("dock"),
+      );
+      if (dock) bottom -= dock.getBoundingClientRect().height;
       break;
     }
   }
   const gap = 14;
-  const below = bottom - r.bottom - gap;
-  const above = r.top - top - gap;
+  return {
+    above: Math.max(r.top - top - gap, 0),
+    below: Math.max(bottom - r.bottom - gap, 0),
+  };
+}
+
+// fitPopup is where a menu opened under el fits: the room between el and
+// the bottom of the nearest clipping ancestor or, when that is short and the
+// room above is larger, above el.
+export function fitPopup(el: HTMLElement): {
+  placement: "up" | "down";
+  maxHeight: number;
+} {
+  const { above, below } = popupRoom(el);
   return below >= MIN_BELOW || below >= above
-    ? { placement: "down", maxHeight: Math.max(below, 0) }
-    : { placement: "up", maxHeight: Math.max(above, 0) };
+    ? { placement: "down", maxHeight: below }
+    : { placement: "up", maxHeight: above };
+}
+
+// revealIn scrolls box, and only box, so that el inside it shows: a menu
+// inside the timeline must not scroll the timeline.
+function revealIn(box: HTMLElement, el: HTMLElement) {
+  const b = box.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  if (r.top < b.top) box.scrollTop -= b.top - r.top;
+  else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom;
 }
 
 // matches: every word of the query occurs in the option's label or
@@ -123,12 +146,15 @@ function SearchList<T extends string>({
   const current = Math.min(active, Math.max(shown.length - 1, 0));
   const activeId = shown.length > 0 ? optionId(current) : undefined;
 
+  const list = useRef<HTMLUListElement>(null);
+  // Neither focusing the field nor showing the active option may scroll
+  // anything outside the menu (the timeline it opens in).
   useEffect(() => {
-    input.current?.focus();
+    input.current?.focus({ preventScroll: true });
   }, []);
   useEffect(() => {
-    if (activeId)
-      document.getElementById(activeId)?.scrollIntoView?.({ block: "nearest" });
+    const el = activeId ? document.getElementById(activeId) : null;
+    if (el && list.current) revealIn(list.current, el);
   }, [activeId]);
 
   const move = (step: number) => {
@@ -194,6 +220,7 @@ function SearchList<T extends string>({
         </p>
       )}
       <ul
+        ref={list}
         className="pop-list"
         role="listbox"
         id={listId}
@@ -282,13 +309,28 @@ export function Picker<T extends string>({
       ) ?? [],
     );
 
-  // On open, focus the checked option (or the first one).
+  // On open, the menu gets no more height than the room on its side inside
+  // the area it opens in: the composer's menus open up inside the timeline,
+  // whose top would cut their heading or search field.
+  useLayoutEffect(() => {
+    const m = menu.current;
+    if (!open || !m || !button.current) return;
+    const room = popupRoom(button.current);
+    const max = placement === "up" ? room.above : room.below;
+    if (max < parseFloat(getComputedStyle(m).maxHeight))
+      m.style.maxHeight = `${max}px`;
+  }, [open, placement]);
+
+  // On open, focus the checked option (or the first one), scrolling only
+  // the menu to it, not the timeline around it.
   useEffect(() => {
     if (!open || search) return;
     const all = items();
-    (
-      all.find((b) => b.getAttribute("aria-checked") === "true") ?? all[0]
-    )?.focus();
+    const first =
+      all.find((b) => b.getAttribute("aria-checked") === "true") ?? all[0];
+    if (!first) return;
+    first.focus({ preventScroll: true });
+    if (menu.current) revealIn(menu.current, first);
   }, [open, search]);
 
   const close = () => {

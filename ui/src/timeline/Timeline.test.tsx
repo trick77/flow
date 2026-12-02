@@ -1015,6 +1015,31 @@ describe("Timeline scroll", () => {
     expect(el.scrollTop).toBe(2100);
   });
 
+  it("pins the composer inside the scroller, a wheel up over it reads up", () => {
+    const composer = <textarea aria-label="Message" />;
+    const { container, rerender } = render(
+      <Timeline sessionId="s1" folded={running(2)} working dock={composer} />,
+    );
+    const el = container.querySelector(".timeline") as HTMLElement;
+    const input = screen.getByRole("textbox", { name: "Message" });
+    expect(input.parentElement).toHaveClass("dock");
+    expect(input.parentElement?.parentElement).toBe(el);
+    const height = { scroll: 2000 };
+    layout(el, height);
+    const at = (n: number) =>
+      rerender(
+        <Timeline sessionId="s1" folded={running(n)} working dock={composer} />,
+      );
+    at(3);
+    expect(el.scrollTop).toBe(1500);
+    // The wheel over the composer scrolls the timeline: reading up.
+    fireEvent.wheel(input, { deltaY: -120 });
+    el.scrollTop = 1400;
+    height.scroll = 2400;
+    at(4);
+    expect(el.scrollTop).toBe(1400);
+  });
+
   describe("with a ResizeObserver", () => {
     let resized: (() => void)[] = [];
     beforeEach(() => {

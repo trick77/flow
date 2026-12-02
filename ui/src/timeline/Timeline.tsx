@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
+  type ReactNode,
   type TouchEvent,
   type UIEvent,
   type WheelEvent,
@@ -203,10 +204,13 @@ function useReveal(folded: Folded): boolean {
 // scroll it causes: a render landing between the input and its scroll event
 // would pull the view back down. Opening a group or row is the owner
 // reading: it stops following too, so what they opened stays where they
-// clicked.
-function useFollow() {
+// clicked. The composer lives inside the scroller: a click in it opens
+// nothing in the flow, its growth (more lines, a queue) keeps a following
+// view at the bottom. A wheel or drag over it still scrolls the timeline.
+function useFollow(hasDock: boolean) {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  const dock = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const lastTop = useRef(0);
 
@@ -236,8 +240,9 @@ function useFollow() {
       follow();
     });
     ro.observe(el);
+    if (hasDock && dock.current) ro.observe(dock.current);
     return () => ro.disconnect();
-  }, [follow]);
+  }, [follow, hasDock]);
 
   const onScroll = useCallback((e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
@@ -248,6 +253,7 @@ function useFollow() {
 
   const onClickCapture = useCallback((e: MouseEvent<HTMLDivElement>) => {
     const target = e.target as Element;
+    if (dock.current?.contains(target)) return;
     // Toggles that open content in the flow; a picker's popover does not.
     if (target.closest(OPENS)) stick.current = false;
   }, []);
@@ -292,8 +298,8 @@ function useFollow() {
     },
     [leave],
   );
-  // A press on the scroller itself, not its content: its scrollbar. A
-  // release at the bottom (a drag back down, a click that moved nothing)
+  // A press on the scroller itself, not its content or the composer: its
+  // scrollbar. A release at the bottom (a drag back down, a click that moved nothing)
   // follows again; it can come anywhere, so the window hears it. A cancelled
   // press ends the same way.
   const onPointerDown = useCallback(
@@ -315,6 +321,7 @@ function useFollow() {
   return {
     scroller,
     content,
+    dock,
     pin,
     handlers: {
       onScroll,
@@ -357,15 +364,25 @@ export function Timeline({
   folded,
   working,
   provider,
+  dock,
   ...ctx
 }: {
   sessionId: string;
   folded: Folded;
   working: boolean;
   provider?: Provider;
+  // The composer, pinned to the scroller's bottom: the scrollbar runs the
+  // full height behind it.
+  dock?: ReactNode;
 } & CardContext) {
   const { t } = useTranslation("timeline");
-  const { scroller, content, pin, handlers } = useFollow();
+  const {
+    scroller,
+    content,
+    dock: dockRef,
+    pin,
+    handlers,
+  } = useFollow(dock != null);
   const shown = useReveal(folded);
   // Input on the blank pane while hidden (a wheel, a key) must not leave the
   // view mid-log: it appears at the bottom.
@@ -447,6 +464,11 @@ export function Timeline({
       <div className="sr" role="status" aria-live="polite">
         {next.moved && state && t(`workState.${state}`)}
       </div>
+      {dock != null && (
+        <div className="dock" ref={dockRef}>
+          {dock}
+        </div>
+      )}
     </div>
   );
 }

@@ -639,9 +639,9 @@ export function NewSession({
               </div>
             )}
           </div>
-        </div>
-        <div className="dock">
-          <div className="dock-in">{dock}</div>
+          <div className="dock">
+            <div className="dock-in">{dock}</div>
+          </div>
         </div>
       </div>
     </section>

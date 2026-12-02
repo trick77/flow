@@ -537,23 +537,30 @@ svg.i {
   flex: 1 1 auto;
   min-height: 0;
 }
-.center-body::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 1;
-  height: 32px;
-  background: linear-gradient(to bottom, var(--color-bg), transparent);
-  pointer-events: none;
-}
+/* The scroller runs down behind the composer: its scrollbar spans the whole
+   center, the fades lie inside it and cover only the content. */
 .timeline {
   flex: 1 1 auto;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   overflow-x: hidden;
+  /* A classic scrollbar appearing (the reveal, a growing log) moves neither
+     the column nor the composer; both edges keep the centre. */
+  scrollbar-gutter: stable both-edges;
   padding: 0 16px;
+}
+.timeline::before {
+  content: "";
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex: none;
+  height: 32px;
+  margin: 0 -16px -32px;
+  background: linear-gradient(to bottom, var(--color-bg), transparent);
+  pointer-events: none;
 }
 /* No thumb slides down while the read-back runs unseen. */
 .timeline-pending {
@@ -563,6 +570,8 @@ svg.i {
   display: none;
 }
 .tl {
+  flex: 1 0 auto;
+  width: 100%;
   max-width: 760px;
   margin: 0 auto;
   padding: 40px 0 32px;
@@ -1422,10 +1431,15 @@ svg.i {
 }
 
 /* composer */
+/* Pinned to the bottom of the timeline's scroller, across its padding. */
 .dock {
-  position: relative;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
   flex: 0 0 auto;
+  margin: 0 -16px;
   padding: 0 16px 16px;
+  background: var(--color-bg);
 }
 .dock::before {
   content: "";
