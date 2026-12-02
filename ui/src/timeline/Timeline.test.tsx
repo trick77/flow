@@ -1854,6 +1854,131 @@ describe("Timeline live region at mount", () => {
   });
 });
 
+describe("Timeline reveal", () => {
+  const demo = fixtureEvents("demo.jsonl");
+  // The demo log and status events after it, one seq each.
+  const events = [
+    ...demo,
+    ...Array.from({ length: 60 }, (_, i) =>
+      mk("session.status", { status: "working" }, { seq: 29 + i }),
+    ),
+  ];
+  const at = (n: number, replayTo?: number, live: StreamState["live"] = []) =>
+    foldEvents({ ...stateOf(events.slice(0, n), live), replayTo });
+  const view = (folded: Folded) => (
+    <Timeline sessionId="s1" folded={folded} working={false} />
+  );
+  const log = () => screen.getByRole("log");
+  const pending = () => log().classList.contains("tl-pending");
+  const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("shows once read back to the summary's seq and quiet", () => {
+    const { container, rerender } = render(view(at(0, 20)));
+    const el = container.querySelector(".timeline") as HTMLElement;
+    expect(pending()).toBe(true);
+    expect(log()).toHaveAttribute("aria-busy", "true");
+    expect(el).toHaveClass("timeline-pending");
+    rerender(view(at(10, 20)));
+    rerender(view(at(20, 20)));
+    // Caught up, not quiet yet.
+    expect(pending()).toBe(true);
+    wait(100);
+    // The log went on past the summary's seq: the gap starts again.
+    rerender(view(at(24, 20)));
+    wait(100);
+    expect(pending()).toBe(true);
+    wait(50);
+    expect(pending()).toBe(false);
+    expect(log()).not.toHaveAttribute("aria-busy");
+    expect(el).not.toHaveClass("timeline-pending");
+    // Once shown, it stays.
+    rerender(view(at(25, 20)));
+    expect(pending()).toBe(false);
+  });
+
+  it("short of the summary's seq, waits out a pause in the burst", () => {
+    const { rerender } = render(view(at(0, 99)));
+    rerender(view(at(10, 99)));
+    wait(300);
+    expect(pending()).toBe(true);
+    rerender(view(at(20, 99)));
+    wait(599);
+    expect(pending()).toBe(true);
+    wait(1);
+    expect(pending()).toBe(false);
+  });
+
+  it("does not count live text as the read-back going on", () => {
+    const { rerender } = render(view(at(10, 99)));
+    wait(400);
+    rerender(view(at(10, 99, [{ blockId: "z", text: "a" }])));
+    wait(100);
+    rerender(view(at(10, 99, [{ blockId: "z", text: "ab" }])));
+    wait(99);
+    expect(pending()).toBe(true);
+    wait(1);
+    expect(pending()).toBe(false);
+  });
+
+  it("shows an empty stream after a while", () => {
+    render(view(at(0, 28)));
+    wait(1499);
+    expect(pending()).toBe(true);
+    wait(1);
+    expect(pending()).toBe(false);
+  });
+
+  it("shows after the longest wait while events keep coming", () => {
+    const { rerender } = render(view(at(0, 999)));
+    for (let n = 1; n <= 50; n++) {
+      wait(n === 50 ? 99 : 100);
+      rerender(view(at(n, 999)));
+    }
+    expect(pending()).toBe(true);
+    wait(1);
+    expect(pending()).toBe(false);
+  });
+
+  it("shows at once with no read-back", () => {
+    const { unmount } = render(view(at(10)));
+    expect(pending()).toBe(false);
+    unmount();
+    // An empty log: the summary's seq is 0, nothing to read back.
+    render(view(foldEvents({ ...emptyStream, replayTo: 0 })));
+    expect(pending()).toBe(false);
+  });
+
+  it("appears at the bottom, whatever input came while hidden", () => {
+    const { container, rerender } = render(view(at(0, 28)));
+    const el = container.querySelector(".timeline") as HTMLElement;
+    const height = { scroll: 500 };
+    let top = 0;
+    Object.defineProperty(el, "clientHeight", { value: 500 });
+    Object.defineProperty(el, "scrollHeight", { get: () => height.scroll });
+    Object.defineProperty(el, "scrollTop", {
+      get: () => top,
+      set: (v: number) => {
+        top = Math.max(0, Math.min(v, height.scroll - 500));
+      },
+    });
+    height.scroll = 1500;
+    rerender(view(at(10, 28)));
+    expect(el.scrollTop).toBe(1000);
+    // A wheel up on the blank pane stops following.
+    fireEvent.wheel(el, { deltaY: -120 });
+    height.scroll = 3300;
+    rerender(view(at(28, 28)));
+    expect(el.scrollTop).toBe(1000);
+    expect(pending()).toBe(true);
+    wait(150);
+    expect(pending()).toBe(false);
+    expect(el.scrollTop).toBe(height.scroll - el.clientHeight);
+  });
+});
+
 function Probe({
   id,
   onStatus,
