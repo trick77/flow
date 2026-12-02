@@ -670,11 +670,15 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   `sandbox_unavailable`) → the next bring-up restarts it onto the bridge (`Warm` only reports it). A cached flowd
   connection is handed out only while the instance runs, carries its address and is a port of the bridge.
 - **Limits.** Per sandbox `BACKEND_SANDBOX_MEMORY_MIB` 6144 (one project's full check peaks at about 4 GiB, page
-  cache included; 4 GiB was the floor) and `BACKEND_SANDBOX_CPUS` 4 (half the target host's threads), set at create
-  and again before every start, so a changed setting reaches a stopped sandbox (0 lifts the limit there). Per session unit (the host
-  and everything its agent runs): `BACKEND_SESSION_MEMORY_MIB` (default the sandbox's less 1 GiB: a check plus
-  Claude Code, with room for flowd, Docker's daemon and a terminal), `BACKEND_SESSION_CPU_PERCENT` (default all but
-  one of the sandbox's CPUs × 100), `BACKEND_SESSION_TASKS_MAX` 4096, `MemorySwapMax=0`; never above the sandbox's.
+  cache included; 4 GiB was the floor) and `BACKEND_SANDBOX_CPUS` 0 (no cap; a 4-CPU cap held a race-enabled gate
+  at its quota for about 10 min), set at create and again before every start, so a changed setting reaches a stopped
+  sandbox (0 lifts the limit there); the CPU limit also live at every bring-up of a running instance, memory not (a
+  lower memory limit live would OOM-kill running work). Per session unit (the host and
+  everything its agent runs): `BACKEND_SESSION_MEMORY_MIB` (default the sandbox's less 1 GiB: a check plus Claude
+  Code, with room for flowd, Docker's daemon and a terminal), `BACKEND_SESSION_CPU_PERCENT` (default none; all but
+  one of the sandbox's CPUs × 100 when the sandbox has a limit), `BACKEND_SESSION_TASKS_MAX` 4096,
+  `MemorySwapMax=0`; never above the sandbox's. Session units already running keep the quota they started with
+  until their host restarts.
 - **Memory admission.** A limit is a cap, not a reservation (owner decision: no fixed allocation): idle sandboxes
   hold a fraction of theirs (measured: empty 96 MiB, one idle session 240 MiB, three 763 MiB). A sandbox is created
   and started only while the measured memory of all running sandboxes plus `BACKEND_SANDBOX_MEMORY_HEADROOM_MIB`

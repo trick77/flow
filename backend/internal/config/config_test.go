@@ -56,11 +56,18 @@ func TestLoad_limits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.SandboxMemory != 6<<30 || cfg.SandboxCPUs != 4 || cfg.SandboxMemoryTotal != 14<<30 {
+	if cfg.SandboxMemory != 6<<30 || cfg.SandboxCPUs != 0 || cfg.SandboxMemoryTotal != 14<<30 {
 		t.Errorf("sandbox defaults: memory %d, cpus %d, total %d", cfg.SandboxMemory, cfg.SandboxCPUs, cfg.SandboxMemoryTotal)
 	}
-	if want := (SessionLimits{MemoryBytes: 5 << 30, CPUPercent: 300, Tasks: 4096}); cfg.Session != want {
+	if want := (SessionLimits{MemoryBytes: 5 << 30, CPUPercent: 0, Tasks: 4096}); cfg.Session != want {
 		t.Errorf("session defaults %+v, want %+v", cfg.Session, want)
+	}
+	cfg, err = Load(lookup(oidcVars(map[string]string{"BACKEND_SANDBOX_CPUS": "4"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SandboxCPUs != 4 || cfg.Session.CPUPercent != 300 {
+		t.Errorf("sandbox cpus %d, session cpu %d%%, want 4 and 300%%", cfg.SandboxCPUs, cfg.Session.CPUPercent)
 	}
 	if cfg.SessionReplay || cfg.HomeVolume != "flow-home" || cfg.FlowdDir != "/opt/flow" ||
 		cfg.SidecarDir != "/opt/flow/sidecar" || cfg.IncusPool != "default" {
@@ -76,7 +83,7 @@ func TestLoad_limits(t *testing.T) {
 	}
 	for name, extra := range map[string]map[string]string{
 		"session above the sandbox": {"BACKEND_SESSION_MEMORY_MIB": "7000"},
-		"cpu above the sandbox":     {"BACKEND_SESSION_CPU_PERCENT": "401"},
+		"cpu above the sandbox":     {"BACKEND_SANDBOX_CPUS": "4", "BACKEND_SESSION_CPU_PERCENT": "401"},
 		"negative tasks":            {"BACKEND_SESSION_TASKS_MAX": "-1"},
 		"negative cpus":             {"BACKEND_SANDBOX_CPUS": "-1"},
 		"bad replay":                {"BACKEND_SESSION_REPLAY": "maybe"},

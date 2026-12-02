@@ -47,7 +47,7 @@ type Config struct {
 	// swapping (spike finding 7). A sandbox starts while the running ones' measured memory plus
 	// SandboxMemoryHeadroom fits under SandboxMemoryTotal (0: no check).
 	SandboxMemory, SandboxMemoryTotal, SandboxMemoryHeadroom int64
-	// SandboxCPUs is each sandbox's limits.cpu (0: all of the host's).
+	// SandboxCPUs is each sandbox's limits.cpu (0, the default: all of the host's).
 	SandboxCPUs int
 	// Session bounds each session host unit and everything its agent runs (systemd MemoryMax, CPUQuota, TasksMax;
 	// MemorySwapMax=0 always).

@@ -223,6 +223,18 @@ func (r *Runtime) SetLimits(_ context.Context, name string, l sandbox.Limits) er
 	return nil
 }
 
+// SetCPULimit implements sandbox.Runtime.
+func (r *Runtime) SetCPULimit(_ context.Context, name string, cpus int) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	in, err := r.get(name)
+	if err != nil {
+		return err
+	}
+	in.Limits.CPUs = cpus
+	return nil
+}
+
 // EnsureVolume implements sandbox.Runtime.
 func (r *Runtime) EnsureVolume(_ context.Context, v sandbox.Volume) error {
 	r.mu.Lock()
