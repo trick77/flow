@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, replyPlan } from "../api";
-import type { ErrorCode, PlanAnswer } from "../api/types.gen";
+import type { ErrorCode, PlanAnswer, SessionRole } from "../api/types.gen";
 import { modeKeys } from "../composer/modes";
 import { Picker, type PickerOption } from "../composer/Picker";
 import {
@@ -25,13 +25,16 @@ export function continueModes(
   );
 }
 
-// defaultContinueMode: the session's mode when it is not plan, else accept
-// edits, else the most careful one offered.
+// defaultContinueMode: the session's mode when it is not plan, else auto for
+// an orchestrator session (offered only within the cap), else accept edits,
+// else the most careful one offered.
 export function defaultContinueMode(
   offered: readonly PermissionMode[],
   current?: PermissionMode,
+  role?: SessionRole,
 ): PermissionMode | undefined {
   if (current && offered.includes(current)) return current;
+  if (role === "orchestrator" && offered.includes("auto")) return "auto";
   if (offered.includes("accept_edits")) return "accept_edits";
   return offered[0];
 }
@@ -91,6 +94,7 @@ export function PlanCard({
   modes = PERMISSION_MODE_VALUES,
   modeCap,
   mode,
+  role,
 }: {
   item: PlanItem;
   sessionId: string;
@@ -99,6 +103,8 @@ export function PlanCard({
   modeCap?: PermissionMode;
   // The session's mode now.
   mode?: PermissionMode;
+  // The session's role: an orchestrator session continues in auto.
+  role?: SessionRole;
 }) {
   const { t } = useTranslation("timeline");
   const offered = continueModes(modes, modeCap);
@@ -109,7 +115,7 @@ export function PlanCard({
   const [error, setError] = useState<ErrorCode | null>(null);
   if (!item.open) return <Resolved item={item} />;
 
-  const next = chosen ?? defaultContinueMode(offered, mode);
+  const next = chosen ?? defaultContinueMode(offered, mode, role);
   const reply = (answer: PlanAnswer) => {
     setSent(true);
     setError(null);

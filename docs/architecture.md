@@ -127,7 +127,10 @@ sandbox (Incus system container, one per project)
   while the session is still in plan mode, held to the cap, never when the cap is `plan`. The server tells "still in
   plan mode" from the mirrored mode alone, so a plan the agent enters by itself later (the row says `plan` again) is
   continued in `auto` too when the approval names no mode, even if the owner had set another mode in between; Flow's
-  own plan card always names a mode, so only an API client reaches this. Start check: the sidecar
+  own plan card always names a mode, so only an API client reaches this. The card's default for an orchestrator
+  session is `auto` within the cap (else as on any session); the owner can pick another. The new-session form offers
+  the composition as a model entry and sends its id with no effort; a session with the role shows the pill `OR`, its
+  model and effort are not offered for change. Start check: the sidecar
   asks the running query for its agents and compares name and description with every subagent the start defined
   (Claude Code has a built-in `Explore` that a name check cannot tell from Flow's); one missing →
   `notice {agents_missing}`, once. What is only the role's text, kept by the model or not: who searches and who
