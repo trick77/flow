@@ -369,7 +369,7 @@ to the session's `sessionID`; envelope `{id, type, location, data}`.
 | `session.tool.called` (`id`, `input`) | `tool.started` |
 | `session.tool.progress` | `tool.progress` |
 | `session.tool.success` (`content`, `metadata`) | `tool.finished` ok, or error with `result.exitCode` when `metadata.exit` is non-zero |
-| `session.tool.failed` (`error.type`) | `tool.finished` denied when `error.type` is `permission.rejected`; interrupted when it is `aborted` (a stop cut the call off), as the calls a stop's end closes end; else error, also after a stop (one whose interrupt failed stopped nothing). The message list reads a tool part's error type the same way |
+| `session.tool.failed` (`error.type`, `error.message`) | `tool.finished` denied when `error.type` is `permission.rejected`; interrupted when a stop cut the call off, as the calls a stop's end closes end: `error.type` `aborted`, or a shell call the interrupt killed, which opencode serve 2.4.2 sends (parent and child sessions alike) as `{"type":"tool.execution","message":"[no output; output file: /…/sh_….out]\n\nCommand interrupted by the user (shell ID: sh_…)."}` (matched on `Command interrupted by the user`); else error, also after a stop (one whose interrupt failed stopped nothing). The message list reads a tool part's error the same way |
 | `permission.asked` (`id`, `action`, `resources`, `save`, `source.id`) | `permission.requested`; reply `POST /api/session/{id}/permission/{requestID}/reply {decision: once\|always\|reject}` |
 | `form.created` with `metadata.kind = question` | `question.asked`; reply `POST /api/session/{id}/form/{formID}/reply {answer}`, withdraw `DELETE /api/session/{id}/form/{formID}` |
 | `todowrite` tool calls | `todo.updated` — opencode serve 2.4.1 has no such tool and no todo event, so this adapter does not produce it |
@@ -505,7 +505,7 @@ the stop's grace while it runs. A stopped child's result item would wake the par
 cancelled job's (the run it wakes is stopped, not announced), also when a stream break hid the item and the run is
 found running at the reconnect. A turn opened for a child, with no parent run, ends `interrupted` once the last child
 ended; stopped while it waits for a report, it ends at once and that report is muted. A stopped child's call the
-stop cut off (`aborted`) ends `interrupted`, like the calls of a stopped turn; one that failed otherwise is an
+stop cut off (`aborted`, or a shell call's `tool.execution` with the interrupt's message) ends `interrupted`, like the calls of a stopped turn; one that failed otherwise is an
 `error`. The background stop with no turn open stops the running
 children the same way before it cancels the jobs; it cancels this session's own jobs only, not a child's (its
 background shell), whose result would wake the stopped child and through it the parent's model. While a turn opened

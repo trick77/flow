@@ -7875,13 +7875,14 @@ func TestSubagentJobRowInStep(t *testing.T) {
 	}
 }
 
-// A child the owner stopped ends the call the stop cut off (error type aborted) interrupted, as the session's own calls
-// end on a stop; a call that failed otherwise while the stop stood failed on its own and stays an error.
+// A child the owner stopped ends the calls the stop cut off (error type aborted, or a shell call's tool.execution with
+// the interrupt's message) interrupted, as the session's own calls end on a stop; a call that failed otherwise while
+// the stop stood failed on its own and stays an error.
 func TestSubagentStoppedChildToolsInterrupted(t *testing.T) {
 	const child = "ses_child"
 	r := subagentRig(t, func(f *fakeServe) { launch(f, "call_sub", child) })
 	f := r.f
-	for _, call := range []string{"call_a", "call_b"} {
+	for _, call := range []string{"call_a", "call_b", "call_c"} {
 		f.push(jsonFrame("session.tool.input.started", map[string]any{"sessionID": child, "id": call, "name": "shell"}))
 		f.push(jsonFrame("session.tool.called", map[string]any{"sessionID": child, "id": call,
 			"input": map[string]any{"command": "sleep 90"}}))
@@ -7898,6 +7899,10 @@ func TestSubagentStoppedChildToolsInterrupted(t *testing.T) {
 		"error": map[string]any{"type": "aborted", "message": "Tool execution aborted"}}))
 	f.push(jsonFrame("session.tool.failed", map[string]any{"sessionID": child, "id": "call_b",
 		"error": map[string]any{"type": "tool.execution", "message": "killed"}}))
+	// The shell call the interrupt killed, as the server sends it.
+	f.push(jsonFrame("session.tool.failed", map[string]any{"sessionID": child, "id": "call_c",
+		"error": map[string]any{"type": "tool.execution", "message": "[no output; output file: " +
+			"/root/.local/share/opencode/shell/sh_01KC.out]\n\nCommand interrupted by the user (shell ID: sh_01KC)."}}))
 	childStopped(f, child)
 	f.push(childResult(f, child, "msg_res", "cancelled"))
 	muteWakeUp(t, f, "msg_res")
@@ -7909,7 +7914,8 @@ func TestSubagentStoppedChildToolsInterrupted(t *testing.T) {
 			got[tf.ToolID] = tf.Status
 		}
 	}
-	want := map[string]event.ToolStatus{"call_a": event.ToolStatusInterrupted, "call_b": event.ToolStatusError}
+	want := map[string]event.ToolStatus{"call_a": event.ToolStatusInterrupted, "call_b": event.ToolStatusError,
+		"call_c": event.ToolStatusInterrupted}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("child's tool ends %v, want %v", got, want)
 	}

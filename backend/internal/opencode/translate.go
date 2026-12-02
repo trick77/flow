@@ -358,10 +358,10 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 			return nil, false
 		}
 		status := event.ToolStatusError
-		switch d.Error.Type {
-		case "permission.rejected":
+		switch {
+		case d.Error.Type == "permission.rejected":
 			status = event.ToolStatusDenied
-		case "aborted":
+		case toolAborted(d.Error.Type, d.Error.Message):
 			// The call was cut off by a stop: it ends as the stop ends a call the end frame closes, not as a failure of
 			// its own. Any other failure is the call's own, also after a stop: one whose interrupt failed stopped
 			// nothing.
@@ -514,6 +514,23 @@ func (t *turn) lookup(id string) (string, json.RawMessage, bool) {
 		return "", nil, false
 	}
 	return tool.name, tool.input, true
+}
+
+// shellInterrupted is what a shell call's failure says when a stop cut the command off.
+const shellInterrupted = "Command interrupted by the user"
+
+// toolAborted reports whether a failed tool call was cut off by a stop, read from its error's type and message: type
+// aborted, or a shell call the interrupt killed. opencode serve 2.4.2 sends that one, parent and child sessions alike,
+// as type tool.execution with the message "[no output; output file: /…/sh_….out]\n\nCommand interrupted by the user
+// (shell ID: sh_…)." Any other tool.execution failure is the call's own.
+func toolAborted(errType, message string) bool {
+	switch errType {
+	case "aborted":
+		return true
+	case "tool.execution":
+		return strings.Contains(message, shellInterrupted)
+	}
+	return false
 }
 
 // closeOpenTools closes every tool the turn left open as interrupted, in the order the tools were started: the frame

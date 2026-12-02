@@ -319,6 +319,46 @@ func TestResync_failedTool(t *testing.T) {
 	}
 }
 
+// A shell call an interrupt cut off is recorded with type tool.execution and the interrupt's message: it ends
+// interrupted in a turn's record and a child's alike, while a tool.execution failure with another message stays an
+// error.
+func TestResync_interruptedShell(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		err   string
+		child bool
+		want  event.ToolStatus
+	}{
+		{"interrupted shell", shellInterruptedError, false, event.ToolStatusInterrupted},
+		{"interrupted shell of a child", shellInterruptedError, true, event.ToolStatusInterrupted},
+		{"failure", `{"type":"tool.execution","message":"killed"}`, false, event.ToolStatusError},
+		{"failure of a child", `{"type":"tool.execution","message":"killed"}`, true, event.ToolStatusError},
+	} {
+		var st ToolState
+		if err := json.Unmarshal([]byte(`{"status":"error","input":{"command":"sleep 90"},"error":`+tc.err+`}`),
+			&st); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		msgs := []Message{{ID: "msg_sh", Type: "assistant", Parts: []Part{{Type: "tool", ID: "call_sh", Name: "shell",
+			CreatedMs: 10, CompletedMs: 20, State: &st}}}}
+		var tr turn
+		var drafts []event.EventDraft
+		if tc.child {
+			drafts, _, _ = tr.resyncChild(msgs)
+		} else {
+			drafts, _ = tr.resync(msgs)
+		}
+		if !slices.Equal(kinds(drafts), []event.EventKind{event.KindToolStarted, event.KindToolFinished}) {
+			t.Fatalf("%s: %v", tc.name, kinds(drafts))
+		}
+		var done event.ToolFinished
+		_ = json.Unmarshal(drafts[1].Data, &done)
+		if done.Status != tc.want {
+			t.Errorf("%s: status %s, want %s", tc.name, done.Status, tc.want)
+		}
+	}
+}
+
 // A command whose exit code is not zero is an error row with that code, the same rule the success frame follows.
 func TestResync_exitCode(t *testing.T) {
 	exit := 3.0
