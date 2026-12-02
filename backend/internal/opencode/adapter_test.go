@@ -6164,6 +6164,34 @@ func TestSubagentEndClosesTools(t *testing.T) {
 	}
 }
 
+// A child's step the interrupt cut off after the model answered is counted in the owner's open turn, once even when
+// its frame repeats; a cut-off step that carries nothing adds nothing.
+func TestSubagentFailedStepCounted(t *testing.T) {
+	const child = "ses_child"
+	failed := map[string]any{"sessionID": child, "assistantMessageID": "msg_c1",
+		"error": map[string]any{"type": "aborted", "message": "Step interrupted"}, "rawFinish": "tool_calls",
+		"tokens": map[string]any{"input": 100, "output": 10, "reasoning": 0, "cache": map[string]any{"read": 50, "write": 0}},
+		"cost":   0.5}
+	r := subagentRig(t, func(f *fakeServe) {
+		subagentStart(f, "call_sub", child, true)
+		f.push(jsonFrame("session.step.started", map[string]any{"sessionID": child, "assistantMessageID": "msg_c1",
+			"model": map[string]any{"id": "deepseek-flash", "providerID": "deepseek"}}))
+		f.push(jsonFrame("session.step.failed", failed))
+		f.push(jsonFrame("session.step.failed", failed))
+		f.push(jsonFrame("session.step.failed", map[string]any{"sessionID": child, "assistantMessageID": "msg_c2",
+			"error": map[string]any{"type": "aborted", "message": "Step interrupted"}}))
+		f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": child}))
+		f.push(jsonFrame("session.step.ended", map[string]any{"sessionID": f.sid, "assistantMessageID": "msg_p1",
+			"tokens": map[string]any{"input": 7, "output": 3, "reasoning": 0, "cache": map[string]any{"read": 0, "write": 0}},
+			"cost":   0.25}))
+	})
+	te := lastTurnEnded(t, r.events())
+	want := event.Usage{InputTokens: 107, OutputTokens: 13, CacheReadTokens: 50}
+	if te.Usage == nil || *te.Usage != want || te.CostUSD == nil || !near(*te.CostUSD, 0.75) {
+		t.Errorf("turn.ended %+v, want the child's failed step counted once with the parent's", te)
+	}
+}
+
 // Two subagents at once: each child's rows carry the call that started it.
 func TestSubagentTwoChildren(t *testing.T) {
 	r := subagentRig(t, func(f *fakeServe) {
