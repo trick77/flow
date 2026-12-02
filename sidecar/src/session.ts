@@ -270,11 +270,28 @@ export class Session {
   }
 
   private send(cmd: string, messageId: string, text: string): void {
+    const uuid = messageUUID(messageId, cmd);
+    if (this.turn?.provider === true) {
+      // The host started this message's turn before it read the announcement
+      // of the turn Claude Code began itself, and dropped the announcement:
+      // both sides now mean the same turn. Claude Code pulls the message into
+      // it and stamps its one result with this uuid.
+      this.turn.uuid = uuid;
+      this.turn.cmd = cmd;
+      this.turn.provider = false;
+      this.ensureQuery();
+      this.input?.push({
+        type: "user",
+        message: { role: "user", content: text },
+        parent_tool_use_id: null,
+        uuid: uuid as SDKUserMessage["uuid"],
+      });
+      return;
+    }
     if (this.turn !== undefined) {
       void this.emit(notice("sidecar_busy", "error", { messageId }), cmd);
       return;
     }
-    const uuid = messageUUID(messageId, cmd);
     this.turn = {
       uuid,
       cmd,
@@ -350,6 +367,27 @@ export class Session {
     if (m.type === "system" && m.subtype === "init") {
       // The session exists now: a restarted query resumes it.
       this.resumeNext = true;
+    }
+    if (
+      this.turn === undefined &&
+      !this.stopping &&
+      !this.draining &&
+      this.translator.selfStarted(m)
+    ) {
+      // Claude Code began a turn by itself (a background task ended, a
+      // wake-up): announced before any draft of it, so the host opens a turn
+      // and the result can end it. The request status tells, not init: init
+      // comes at the start of every turn, the user's too, while the status
+      // names the messages it answers.
+      this.turn = {
+        uuid: "",
+        cmd: "",
+        startedAt: this.now(),
+        interrupted: false,
+        denied: new Set(),
+        provider: true,
+      };
+      await this.emit({ kind: "turn.started", data: { origin: "provider" } });
     }
     let t;
     try {

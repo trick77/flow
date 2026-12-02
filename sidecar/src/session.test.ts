@@ -2399,6 +2399,244 @@ describe("stdio loop against a stand-in SDK", () => {
   });
 });
 
+// init and requesting are the frames a turn opens with; requesting names the
+// user messages the turn answers, none on a turn Claude Code began itself.
+function init() {
+  return {
+    ...base,
+    type: "system",
+    subtype: "init",
+    cwd: CWD,
+    model: "claude-opus-5-5",
+    permissionMode: "default",
+    tools: [],
+    mcp_servers: [],
+    apiKeySource: "none",
+    claude_code_version: "2.1.332",
+    slash_commands: [],
+    output_style: "default",
+    skills: [],
+    plugins: [],
+  };
+}
+
+function requesting(u?: SDKUserMessage) {
+  return {
+    ...base,
+    type: "system",
+    subtype: "status",
+    status: "requesting",
+    ...(u?.uuid !== undefined && { user_message_uuids: [u.uuid] }),
+  };
+}
+
+// userTurn runs one stamped turn for the next message.
+async function userTurn(ctx: Ctx, cost: number): Promise<void> {
+  const u = await ctx.next();
+  ctx.emit(init());
+  ctx.emit(requesting(u));
+  ctx.emit(result(u, { total_cost_usd: cost }));
+}
+
+// selfTurn is the start of a turn Claude Code began by itself.
+function selfTurn(ctx: Ctx, text: string): void {
+  ctx.emit(init());
+  ctx.emit(requesting());
+  ctx.emit(assistant("msg_self", [{ type: "text", text }]));
+}
+
+describe("turns Claude Code begins itself", () => {
+  it("announces the turn, ends it with its own cost, and the next message runs as usual", async () => {
+    let next: unknown;
+    const sdk = fakeSDK([
+      async (ctx) => {
+        await userTurn(ctx, 0.1);
+        selfTurn(ctx, "the build finished");
+        ctx.emit(result(undefined, { total_cost_usd: 0.25 }));
+        const u = await ctx.next();
+        next = messageText(u);
+        ctx.emit(requesting(u));
+        ctx.emit(result(u, { total_cost_usd: 0.3 }));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
+    expect((await h.kind("turn.ended")).data).toMatchObject({ costUsd: 0.1 });
+    expect((await h.kind("turn.started")).data).toEqual({
+      origin: "provider",
+    });
+    expect((await h.kind("assistant.text")).data).toMatchObject({
+      text: "the build finished",
+    });
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      outcome: "completed",
+      costUsd: 0.15,
+    });
+    h.send("message.send", { messageId: "m2", text: "more", origin: "user" });
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      outcome: "completed",
+      costUsd: 0.05,
+    });
+    await h.close();
+    expect(next).toBe("more");
+    const kinds = h.drafts
+      .map((d) => d.kind)
+      .filter((k) => k !== "provider.passthrough" && k !== "session.settings");
+    expect(kinds).toEqual([
+      "session.started",
+      "turn.ended",
+      "session.started",
+      "turn.started",
+      "assistant.text",
+      "turn.ended",
+      "turn.ended",
+    ]);
+    expect(h.drafts.some((d) => d.kind === "notice")).toBe(false);
+    for (const d of h.drafts) expect(draftErrors(d), d.kind).toEqual([]);
+  });
+
+  it("an interrupt reaches Claude Code and ends the turn interrupted", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        await userTurn(ctx, 0.1);
+        selfTurn(ctx, "working");
+        await ctx.interrupted();
+        ctx.emit(
+          result(undefined, {
+            subtype: "error_during_execution",
+            is_error: true,
+            errors: [],
+          }),
+        );
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
+    await h.kind("turn.ended");
+    await h.kind("turn.started");
+    await h.kind("assistant.text");
+    h.send("turn.interrupt", {});
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      outcome: "interrupted",
+    });
+    await h.close();
+  });
+
+  it("a message sent during the turn joins it, and its stamped result ends it once", async () => {
+    let joined: unknown;
+    const sdk = fakeSDK([
+      async (ctx) => {
+        await userTurn(ctx, 0.1);
+        selfTurn(ctx, "working");
+        const u = await ctx.next();
+        joined = messageText(u);
+        ctx.emit(requesting(u));
+        ctx.emit(result(u, { total_cost_usd: 0.4 }));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
+    await h.kind("turn.ended");
+    await h.kind("assistant.text");
+    h.send("message.send", { messageId: "m2", text: "also", origin: "user" });
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      outcome: "completed",
+      costUsd: 0.3,
+    });
+    await h.close();
+    expect(joined).toBe("also");
+    expect(h.drafts.filter((d) => d.kind === "turn.ended")).toHaveLength(2);
+    expect(h.drafts.filter((d) => d.kind === "turn.started")).toHaveLength(1);
+    expect(h.drafts.some((d) => d.kind === "notice")).toBe(false);
+  });
+
+  it("ends the turn as an exit when Claude Code dies in it", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        await userTurn(ctx, 0.1);
+        selfTurn(ctx, "working");
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
+    await h.kind("turn.ended");
+    await h.kind("turn.started");
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      outcome: "error",
+      errorCode: "provider_exited",
+    });
+    await h.close();
+  });
+
+  it.each([
+    ["draining", true],
+    ["stopping", false],
+  ])("announces nothing while %s", async (_, whenIdle) => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(requesting(u));
+        ctx.emit(assistant("msg_u", [{ type: "text", text: "on it" }]));
+        if (whenIdle) {
+          await gate;
+          ctx.emit(result(u));
+        } else {
+          await ctx.interrupted();
+          ctx.emit(
+            result(u, {
+              subtype: "error_during_execution",
+              is_error: true,
+              errors: [],
+            }),
+          );
+        }
+        selfTurn(ctx, "late");
+        ctx.emit(result(undefined, { total_cost_usd: 0.2 }));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
+    await h.kind("assistant.text");
+    h.send("host.shutdown", { reason: "upgrade", whenIdle });
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    await h.done;
+    expect(h.drafts.some((d) => d.kind === "turn.started")).toBe(false);
+    expect(h.drafts.filter((d) => d.kind === "turn.ended")).toHaveLength(1);
+  });
+
+  it("a status without uuids inside a user's turn announces nothing", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(requesting(u));
+        ctx.emit(requesting());
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      outcome: "completed",
+    });
+    await h.close();
+    expect(h.drafts.some((d) => d.kind === "turn.started")).toBe(false);
+  });
+});
+
 describe("protocol", () => {
   it("passes exactly the sidecar kinds of commands.jsonl", () => {
     for (const c of fixtureLines<{ id: string; kind: string }>(

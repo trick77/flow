@@ -1433,7 +1433,7 @@ describe("turn results", () => {
     }
   });
 
-  it("[docs only] a result for another message (a turn Claude Code started itself) passes through", () => {
+  it("[docs only] a result for another message passes through", () => {
     const tr = translator();
     const t = tr.translate(
       result({
@@ -2019,5 +2019,117 @@ describe("review findings in the translator", () => {
       ["tool.finished", "toolu_A"],
       ["todo.updated", "toolu_A"],
     ]);
+  });
+});
+
+describe("turns Claude Code begins itself", () => {
+  const status = (
+    s: string | null,
+    over: Record<string, unknown> = {},
+  ): SDKMessage =>
+    ({
+      type: "system",
+      subtype: "status",
+      status: s,
+      uuid: U,
+      session_id: SID,
+      ...over,
+    }) as unknown as SDKMessage;
+  // stamped is a frame that shows the CLI stamps its frames.
+  const stamped = (tr: Translator) =>
+    tr.translate(status("requesting", { user_message_uuids: [U] }), turn());
+
+  it("only a request status that names no message, once the CLI stamps, is one", () => {
+    const tr = translator();
+    expect(tr.selfStarted(status("requesting"))).toBe(false);
+    stamped(tr);
+    expect(tr.selfStarted(status("requesting"))).toBe(true);
+    expect(
+      tr.selfStarted(status("requesting", { user_message_uuids: [] })),
+    ).toBe(true);
+    expect(
+      tr.selfStarted(status("requesting", { user_message_uuids: [U] })),
+    ).toBe(false);
+    expect(tr.selfStarted(status("requesting", { user_message_uuid: U }))).toBe(
+      false,
+    );
+    expect(tr.selfStarted(status("compacting"))).toBe(false);
+    expect(tr.selfStarted(status(null))).toBe(false);
+    expect(
+      tr.selfStarted({
+        type: "system",
+        subtype: "init",
+        uuid: U,
+        session_id: SID,
+      } as unknown as SDKMessage),
+    ).toBe(false);
+  });
+
+  it("asking changes nothing", () => {
+    const tr = translator();
+    expect(
+      tr.selfStarted(status("requesting", { user_message_uuids: [U] })),
+    ).toBe(false);
+    expect(tr.selfStarted(status("requesting"))).toBe(false);
+  });
+
+  it("its unstamped result ends it with its own cost and models", () => {
+    const tr = translator();
+    const mu = (cost: number) => ({
+      "claude-opus-5-5": {
+        inputTokens: cost * 1000,
+        outputTokens: cost * 100,
+        cacheReadInputTokens: 0,
+        cacheCreationInputTokens: 0,
+        webSearchRequests: 0,
+        costUSD: cost,
+        contextWindow: 1,
+        maxOutputTokens: 1,
+      },
+    });
+    stamped(tr);
+    tr.translate(
+      result({
+        user_message_uuids: [U],
+        total_cost_usd: 0.3,
+        modelUsage: mu(0.3),
+      }),
+      turn(),
+    );
+    const t = tr.translate(
+      result({ total_cost_usd: 0.5, modelUsage: mu(0.5) }),
+      turn({ uuid: "", provider: true }),
+    );
+    expect(t.endsTurn).toBe(true);
+    const ended = valid(t.drafts).at(-1);
+    expect(ended?.kind).toBe("turn.ended");
+    expect(ended?.data).toMatchObject({
+      outcome: "completed",
+      costUsd: 0.2,
+      provider: "claude",
+      model: "claude-opus-5-5",
+      models: [
+        {
+          model: "claude-opus-5-5",
+          inputTokens: 200,
+          outputTokens: 20,
+          costUsd: 0.2,
+        },
+      ],
+    });
+  });
+
+  it("a stamped result is not its own", () => {
+    const tr = translator();
+    stamped(tr);
+    const t = tr.translate(
+      result({ user_message_uuid: U, user_message_uuids: [U] }),
+      turn({ uuid: "", provider: true }),
+    );
+    expect(t.endsTurn).toBe(false);
+    expect(valid(t.drafts)[0]).toMatchObject({
+      kind: "provider.passthrough",
+      data: { name: "result" },
+    });
   });
 });
