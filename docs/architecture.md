@@ -173,8 +173,8 @@ sandbox (Incus system container, one per project)
   2.1.332 (read from the bundled binary, same version as `deploy/image/versions.sh`) a text left unset falls back to
   its default `Co-Authored-By: … <noreply@anthropic.com>`; whether `attribution: false` is normalised to empty texts
   before that path was not traced, and the type definitions say older versions reject a boolean, so the object form. The deprecated `includeCoAuthoredBy` is not set (the object
-  wins over it). On: the key is absent and Claude Code's default, or the owner's synced user settings, apply. The flag
-  layer outranks user and project settings, so neither a synced config nor a repository turns it back on. Whether the
+  wins over it). On: the key is absent and Claude Code's default, or the user settings on the home volume, apply. The flag
+  layer outranks user and project settings, so neither user settings nor a repository turns it back on. Whether the
   model writes a trailer on its own when not told to is not verified.
 - **System prompt append, three layers kept apart.** (a) Flow's note on the environment (`appendSystemPrompt`, the
   worktree note above; nothing about the agent's behaviour), (b) the owner's preferences (`ownerPrompt`,
@@ -385,7 +385,7 @@ sandbox (Incus system container, one per project)
 | root fs `/var/lib/flow/sessions/<id>/spec.json`, `/var/lib/flow/session-dirs/<name>` | host spec; which session id owns a session directory | the log is served with no host running; no session adopts another's worktrees |
 | root fs `/var/lib/flow/jobs/<id>.{log,json}` (root 0700) | setup scripts' logs and results | the result is the marker that a script ran; root's, so no planted link is followed |
 | root fs `/opt/flow/releases/<v>/`, `/etc/flow/` | flowd, sidecar, config, Claude settings layer | versioned, root-owned |
-| home volume `/srv/flow-home/` | `claude/` (`CLAUDE_CONFIG_DIR`), `config/` + `data/` (XDG for OpenCode), `agent-config/`, `cache/{go-mod,npm}` | one volume, all sandboxes |
+| home volume `/srv/flow-home/` | `claude/` (`CLAUDE_CONFIG_DIR`), `config/` + `data/` (XDG for OpenCode), `agent-config/` (config sync), `cache/{go-mod,npm}` | one volume, all sandboxes |
 | image `/opt/ms-playwright` | Playwright's browsers | the volume is not mounted when the image is built |
 | tmpfs `/run/flow/` | sockets, `credentials/` (gh hosts.yml, provider env), `session-env/<id>.env` (root 0700: each host unit's EnvironmentFile) | gone at reboot, never on disk |
 
@@ -459,8 +459,9 @@ sandbox (Incus system container, one per project)
   `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, `apiKeyHelper`, `CLAUDE_CODE_OAUTH_TOKEN`, profile credentials,
   `/login` credentials ([authentication](https://code.claude.com/docs/en/authentication),
   [env-vars](https://code.claude.com/docs/en/env-vars)). So flowd also removes the cloud-provider variables and
-  `ANTHROPIC_AUTH_TOKEN` from host environments, and an `apiKeyHelper` in the owner's synced config would win over
-  a subscription token: the config sync warns about it. Neither secret rotates; a replaced one reaches a session at
+  `ANTHROPIC_AUTH_TOKEN` from host environments. An `apiKeyHelper` in the user settings on the home volume would win
+  over a subscription token; the config sync links only `CLAUDE.md` and never writes settings, so only the owner
+  puts one there. Neither secret rotates; a replaced one reaches a session at
   its next host start.
 - OpenCode provider keys: the keys are Flow's switch for the sandbox's `opencode serve` unit (transient,
   `flow-opencode.service`): flowd starts it while `providers.env` holds one and stops it without. Both files are
@@ -778,7 +779,21 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   them once, at its next start. `getSetupLog` reads the jobs in project order without the project's lock (the
   bring-up holds it): a header line per repository, numbered across all; 1000 lines per answer, from `after` or the
   last `tail` lines (the UI reads the end first: a failed script's error is there); for `setup`, `warm`
-  and `failed` only (`sandbox_unavailable` otherwise). Config sync, the other job kind, answers `not_implemented`.
+  and `failed` only (`sandbox_unavailable` otherwise). Config sync, the other job kind, is not in it.
+- **Config sync** (`configsync`, `supervisor/configsync.go`). The owner's config repository (profile `configRepo`,
+  owner/name) is cloned into `/srv/flow-home/agent-config` (home volume: one checkout serves every sandbox), and
+  Claude Code's user memory `/srv/flow-home/claude/CLAUDE.md` gets an import line of the repository's `common.md`.
+  `common.md`, not the repository's `CLAUDE.md`: the owner's `CLAUDE.md` holds Mac-only rules (local tooling) that
+  are wrong in a sandbox; `common.md` is the part that holds everywhere. The memory file is Flow's only while its
+  first line is Flow's marker: written, rewritten, or removed when the repository has no `common.md`; a file without
+  the marker is the owner's and never touched. Only the memory is linked; settings are not synced. Runs: before a
+  Claude session's host starts (not for a host already running, not for OpenCode), waited for at most 30 s and never
+  failing the start (a longer sync finishes on its own); on Sync now (`POST /api/profile/config-sync`); when the
+  repository changes. One sync at a time, on any warm sandbox; each is a new flowd job, older results pruned. Never
+  discards: local changes or commits in the checkout (agents may edit the config) refuse the fast-forward (exit 2 →
+  `conflict`), and the last good commit stays in use, as on every failure. Other failures: `upstream` (git, auth:
+  the GitHub App must be installed on the repository; time limit), `sandbox_unavailable` (no warm sandbox),
+  `not_implemented` (an older flowd). Auth: git's credential helper as for every clone, no token in a URL.
 - Delete and rebuild never wait for a bring-up: a project lock still held after `LockWait` (2 s) answers
   `sandbox_busy` (`tryLock`). The short wait lets a `Warm` (session followers, an environment push) pass. A
   follower whose sandbox does not run asks again after 2 s, doubling to 30 s, and at once on the project's
