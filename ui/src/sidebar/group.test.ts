@@ -1,16 +1,31 @@
 import type { Project, SessionStatus, SessionSummary } from "../api/types.gen";
 import { SESSION_STATUS_VALUES } from "../api/types.gen";
 import {
+  cutRows,
   groupByProject,
   groupSessions,
   isGrouping,
+  isPinned,
+  isSettled,
   lastUse,
+  layoutByProject,
+  layoutByStatus,
+  nest,
   orderSessions,
+  rowSection,
   sectionOf,
+  type Row,
 } from "./group";
 import { applyAnswer, applyAppEvent } from "./useSessions";
 
-function s(id: string, status: SessionStatus, at: string): SessionSummary {
+function s(
+  id: string,
+  status: SessionStatus,
+  at: string,
+  extra: Partial<
+    Pick<SessionSummary, "parentId" | "pinned" | "settled" | "projectId">
+  > = {},
+): SessionSummary {
   return {
     id,
     projectId: "p",
@@ -24,6 +39,7 @@ function s(id: string, status: SessionStatus, at: string): SessionSummary {
     branch: "b",
     lastActivityAt: at,
     createdAt: at,
+    ...extra,
   };
 }
 
@@ -152,6 +168,185 @@ describe("sidebar grouping", () => {
     expect(isGrouping("project")).toBe(true);
     expect(isGrouping("repo")).toBe(false);
     expect(isGrouping(null)).toBe(false);
+  });
+
+  it("orders pinned sessions first and leaves settled ones out", () => {
+    const list = [
+      s("ask", "approval", "2026-11-26T09:00:00Z"),
+      s("pin-old", "idle", "2026-11-26T08:00:00Z", { pinned: true }),
+      s("gone", "question", "2026-11-26T15:00:00Z", { settled: true }),
+      s("pin-new", "working", "2026-11-26T10:00:00Z", { pinned: true }),
+      s("idle", "idle", "2026-11-26T13:00:00Z"),
+      s("both", "idle", "2026-11-26T14:00:00Z", {
+        pinned: true,
+        settled: true,
+      }),
+    ];
+    expect(orderSessions(list).map((x) => x.id)).toEqual([
+      "pin-new",
+      "pin-old",
+      "ask",
+      "idle",
+    ]);
+    expect(isPinned(list[1])).toBe(true);
+    expect(isPinned(list[0])).toBe(false);
+    expect(isSettled(list[2])).toBe(true);
+    expect(isSettled({})).toBe(false);
+  });
+});
+
+const ids = (rows: readonly Row[]) =>
+  rows.map((r) => [r.session.id, r.children.map((c) => c.id)]);
+
+describe("nest", () => {
+  it("nests a session under a parent in the same list, children by activity", () => {
+    const got = nest([
+      s("c1", "idle", "2026-11-26T09:00:00Z", { parentId: "p" }),
+      s("p", "idle", "2026-11-26T08:00:00Z"),
+      s("c2", "idle", "2026-11-26T10:00:00Z", { parentId: "p" }),
+      s("x", "idle", "2026-11-26T11:00:00Z"),
+    ]);
+    expect(ids(got)).toEqual([
+      ["p", ["c2", "c1"]],
+      ["x", []],
+    ]);
+  });
+
+  it("keeps a session whose parent is not in the list as a row", () => {
+    const got = nest([
+      s("c", "idle", "2026-11-26T09:00:00Z", { parentId: "elsewhere" }),
+    ]);
+    expect(ids(got)).toEqual([["c", []]]);
+  });
+
+  it("nests one level deep: a grandchild is a row of its own", () => {
+    const got = nest([
+      s("p", "idle", "2026-11-26T08:00:00Z"),
+      s("c", "idle", "2026-11-26T09:00:00Z", { parentId: "p" }),
+      s("g", "idle", "2026-11-26T10:00:00Z", { parentId: "c" }),
+    ]);
+    expect(ids(got)).toEqual([
+      ["p", ["c"]],
+      ["g", []],
+    ]);
+  });
+
+  it("sections a row by its most urgent session", () => {
+    const [row] = nest([
+      s("p", "idle", "2026-11-26T08:00:00Z"),
+      s("c1", "working", "2026-11-26T09:00:00Z", { parentId: "p" }),
+      s("c2", "question", "2026-11-26T10:00:00Z", { parentId: "p" }),
+    ]);
+    expect(rowSection(row)).toBe("needs");
+    expect(rowSection({ session: row.session, children: [] })).toBe("idle");
+  });
+});
+
+describe("layouts", () => {
+  const proj = (id: string): Project => ({
+    id,
+    name: id,
+    repos: [],
+    sandbox: { state: "warm" },
+    createdAt: "2026-11-26T10:00:00Z",
+    defaultModel: "",
+  });
+  const list = [
+    s("pin", "approval", "2026-11-26T08:00:00Z", { pinned: true }),
+    s("pin-child", "idle", "2026-11-26T08:30:00Z", { parentId: "pin" }),
+    // A settled parent whose child needs the owner.
+    s("sp", "idle", "2026-11-26T09:00:00Z", { settled: true }),
+    s("sp-child", "question", "2026-11-26T09:30:00Z", { parentId: "sp" }),
+    // A parent whose child is settled.
+    s("op", "working", "2026-11-26T10:00:00Z"),
+    s("op-child", "idle", "2026-11-26T10:30:00Z", {
+      parentId: "op",
+      settled: true,
+    }),
+    s("quiet", "idle", "2026-11-26T11:00:00Z", { projectId: "pb" }),
+    s("lost", "idle", "2026-11-26T12:00:00Z", { projectId: "gone" }),
+  ];
+
+  it("lays out by status: pinned only in pinned, settled apart", () => {
+    const got = layoutByStatus(list);
+    expect(ids(got.pinned)).toEqual([["pin", ["pin-child"]]]);
+    expect(ids(got.sections.needs)).toEqual([["sp-child", []]]);
+    expect(ids(got.sections.working)).toEqual([["op", []]]);
+    expect(ids(got.sections.done)).toEqual([]);
+    expect(ids(got.sections.idle)).toEqual([
+      ["lost", []],
+      ["quiet", []],
+    ]);
+    expect(ids(got.settled)).toEqual([
+      ["op-child", []],
+      ["sp", []],
+    ]);
+  });
+
+  it("lays out by project: empty project kept, unknown project last", () => {
+    const got = layoutByProject(list, [proj("pb"), proj("p"), proj("pc")]);
+    expect(ids(got.pinned)).toEqual([["pin", ["pin-child"]]]);
+    expect(
+      got.projects.map((g) => [g.projectId, g.project?.id, ids(g.sessions)]),
+    ).toEqual([
+      ["pb", "pb", [["quiet", []]]],
+      [
+        "p",
+        "p",
+        [
+          ["op", []],
+          ["sp-child", []],
+        ],
+      ],
+      ["pc", "pc", []],
+      [null, undefined, [["lost", []]]],
+    ]);
+    expect(ids(got.settled)).toEqual([
+      ["op-child", []],
+      ["sp", []],
+    ]);
+    expect(
+      layoutByProject([], [proj("pc")]).projects.map((g) => g.projectId),
+    ).toEqual(["pc"]);
+  });
+});
+
+describe("cutRows", () => {
+  const row = (id: string, status: SessionStatus, children: string[] = []) => ({
+    session: s(id, status, "2026-11-26T10:00:00Z"),
+    children: children.map((c) => s(c, "idle", "2026-11-26T10:00:00Z")),
+  });
+  const shownIds = (r: { shown: Row[] }) => r.shown.map((x) => x.session.id);
+
+  it("shows every loud row, quiet ones only up to the limit, in order", () => {
+    const rows = [
+      row("q1", "idle"),
+      row("w1", "working"),
+      row("q2", "idle"),
+      row("n1", "approval"),
+      row("q3", "idle"),
+      row("w2", "queued"),
+    ];
+    const got = cutRows(rows, undefined, 3);
+    expect(shownIds(got)).toEqual(["w1", "n1", "w2"]);
+    expect(got.hidden).toBe(3);
+    const roomy = cutRows(rows, undefined, 5);
+    expect(shownIds(roomy)).toEqual(["q1", "w1", "q2", "n1", "w2"]);
+    expect(roomy.hidden).toBe(1);
+  });
+
+  it("always shows the selected session's row", () => {
+    const rows = [
+      row("q1", "idle"),
+      row("q2", "idle"),
+      row("q3", "idle", ["q3-child"]),
+      row("q4", "idle"),
+    ];
+    const got = cutRows(rows, "q3-child", 2);
+    expect(shownIds(got)).toEqual(["q1", "q3"]);
+    expect(got.hidden).toBe(2);
+    expect(shownIds(cutRows(rows, "q4", 1))).toEqual(["q4"]);
+    expect(cutRows(rows, undefined).hidden).toBe(0);
   });
 });
 
