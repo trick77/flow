@@ -955,6 +955,35 @@ func TestFacts_providerTurnTakesWhatItLacks(t *testing.T) {
 	})
 }
 
+// A worktree added for a repo after the last end drops that end's snapshot of the repo: it is of the old work tree,
+// whose side store the new one does not share, so the provider turn takes its own start in the new one.
+func TestFacts_worktreeAddedDropsTheLastEnd(t *testing.T) {
+	ff := newFakeFacts()
+	f := newFake()
+	r := startFacts(t, spec(), f, ff)
+	_, _ = r.h.Command(send(t, "m1", "go"))
+	<-ff.taking
+	<-f.got
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	r.waitKind(event.KindTurnEnded, 1)
+	<-ff.factCalls
+
+	if _, err := r.h.Command(cmd(t, "w1", event.CmdWorktreeAdd, event.WorktreeAdd{Repo: "trick77/toolkit",
+		Branch: "flow/demo-2", Path: "/w/toolkit-2", BaseRef: "origin/master", BaseSHA: "def"})); err != nil {
+		t.Fatal(err)
+	}
+	f.out <- providerTurn()
+	if got := <-ff.taking; got != "/w/toolkit-2" {
+		t.Fatalf("Take on %q, want the new worktree", got)
+	}
+	waitSnaps(t, r.h, "t-2", 1)
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	gapless(t, r.waitKind(event.KindTurnEnded, 2))
+	if call := <-ff.factCalls; call.dir != "/w/toolkit-2" || call.start.Tree != "tree-/w/toolkit-2" {
+		t.Errorf("provider turn compared %s against %+v, want the new worktree's own start", call.dir, call.start)
+	}
+}
+
 // The real implementation: a file a background command writes after a turn ended counts for the provider turn that
 // follows, and what the turn before did does not come again.
 func TestFacts_realGitProviderTurn(t *testing.T) {

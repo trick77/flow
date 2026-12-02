@@ -407,6 +407,9 @@ func (h *Host) observe(turn string, p any) {
 		} else {
 			h.worktrees = append(h.worktrees, *p)
 		}
+		// The last end's snapshot of the repo was taken in the worktree before: the new one's side store does not
+		// hold that tree, so a provider turn takes a fresh start snapshot there instead.
+		delete(h.lastSnaps, p.Repo)
 	}
 }
 

@@ -165,6 +165,24 @@ func TestQuestionPlanInterruptAndStop(t *testing.T) {
 	}
 }
 
+// A stop of the background work leaves the open turn running, as the host does; a plain stop then ends it.
+func TestBackgroundStopLeavesTheTurn(t *testing.T) {
+	f := newSession(t)
+	f.Script = func(string) []event.EventDraft {
+		return []event.EventDraft{draft(t, event.KindPermissionRequested, event.PermissionRequested{RequestID: "p1"})}
+	}
+	send(t, f, cmd(t, "m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "x",
+		Origin: event.MessageOriginUser}))
+	send(t, f, cmd(t, "bg", event.CmdTurnInterrupt, event.TurnInterrupt{Background: true}))
+	if got := strings.Join(kinds(t, f), " "); strings.Contains(got, "turn.ended") {
+		t.Fatalf("a background stop ended the turn:\n%s", got)
+	}
+	send(t, f, cmd(t, "int", event.CmdTurnInterrupt, event.TurnInterrupt{}))
+	if got := strings.Join(kinds(t, f), " "); !strings.HasSuffix(got, "turn.ended status:done") {
+		t.Errorf("the plain stop did not end the turn:\n%s", got)
+	}
+}
+
 func TestInjectedCommands(t *testing.T) {
 	f := newSession(t)
 	for i, c := range []event.Command{

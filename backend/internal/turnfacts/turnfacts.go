@@ -101,11 +101,14 @@ func openStore(ctx context.Context, dir string) (store, error) {
 // Take snapshots the work tree in dir. The index it builds is a temporary one in the worktree's side store, seeded
 // from the real index, so the agent's staging is not touched: the real index is only read.
 //
-// A start snapshot empties the side store's objects first: nothing reads an earlier turn's trees once a new turn
-// starts, and every content version a turn hashed would otherwise stay there for the worktree's whole life. Only one
-// turn per worktree holds a snapshot at a time; if two could ever snapshot one worktree at once, this would have to
-// prune only objects older than a bound instead. The old objects are renamed aside and deleted in the background:
-// a large store deleted in place would eat the snapshot's deadline and leave the turn without facts.
+// A start snapshot empties the side store's objects first: once a turn takes its own start, nothing reads an earlier
+// snapshot of the worktree again (a message's turn always takes one; a turn the provider began takes one only where
+// no end snapshot is left to start from, and then there is none to keep), and every content version a turn hashed
+// would otherwise stay there for the worktree's whole life. A provider turn that starts from the last end's snapshot
+// calls no Take, so provider turns in a row grow the store until the next turn that takes a start (the next
+// message's). Only one turn per worktree holds a snapshot at a time; if two could ever snapshot one worktree at once,
+// this would have to prune only objects older than a bound instead. The old objects are renamed aside and deleted in
+// the background: a large store deleted in place would eat the snapshot's deadline and leave the turn without facts.
 func Take(ctx context.Context, dir string) (Snapshot, error) {
 	st, err := openStore(ctx, dir)
 	if err != nil {

@@ -392,7 +392,8 @@ func (f *Fake) apply(h *host, cmd string, p any) {
 				Reason: event.DequeueReasonRemoved})
 		}
 	case *event.TurnInterrupt:
-		if h.turn != "" {
+		// As the host: a stop of the background work interrupts no turn.
+		if h.turn != "" && !p.Background {
 			f.endTurn(h, event.TurnOutcomeInterrupted, cmd)
 		}
 	case *event.PermissionReply:

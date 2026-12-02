@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -39,10 +40,28 @@ func WriteError(w http.ResponseWriter, err error) {
 // data and oversize bodies are invalid_request. The Content-Type rule keeps cross-site form posts (which a browser
 // sends without asking) away from every handler that takes a body.
 func Decode(r *http.Request, v any) error {
+	return decode(r, io.LimitReader(r.Body, MaxBody+1), v)
+}
+
+// DecodeOptional is Decode for a body the client may leave out. Read, not judged by Content-Length: a chunked or
+// HTTP/2 request without a declared length may still carry nothing. An empty or blank body, whatever its
+// Content-Type, leaves v as it is; any other body is decoded as Decode does.
+func DecodeOptional(r *http.Request, v any) error {
+	b, err := io.ReadAll(io.LimitReader(r.Body, MaxBody+1))
+	if err != nil {
+		return apitypes.Fail(apitypes.ErrorCodeInvalidRequest, err.Error())
+	}
+	if len(b) <= MaxBody && len(bytes.TrimSpace(b)) == 0 {
+		return nil
+	}
+	return decode(r, bytes.NewReader(b), v)
+}
+
+func decode(r *http.Request, body io.Reader, v any) error {
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 		return apitypes.Invalid("Content-Type")
 	}
-	dec := json.NewDecoder(io.LimitReader(r.Body, MaxBody+1))
+	dec := json.NewDecoder(body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		return apitypes.Fail(apitypes.ErrorCodeInvalidRequest, err.Error())

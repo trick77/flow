@@ -1656,6 +1656,107 @@ describe("stdio loop against a stand-in SDK", () => {
     await h.close();
   });
 
+  it("a task that reported its own end and ambient tasks get no end when the query goes", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(taskStarted("bash_1"));
+        ctx.emit(taskStarted("hk_1", { skip_transcript: true }));
+        ctx.emit(
+          backgroundTasks(["bash_1", "bash_2", "hk_1", "mon_1"], ["mon_1"]),
+        );
+        // bash_1 ends by itself; the list has not caught up yet.
+        ctx.emit({
+          ...base,
+          type: "system",
+          subtype: "task_notification",
+          task_id: "bash_1",
+          run_id: "run_bash_1",
+          tool_use_id: "toolu_bash_1",
+          status: "completed",
+          summary: "done",
+        });
+        ctx.emit(result(u));
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    const synthetic = () =>
+      h.drafts.filter(
+        (d) =>
+          d.kind === "provider.passthrough" &&
+          (d.data as { raw: { synthetic?: boolean } }).raw.synthetic === true,
+      );
+    await waitFor(() => synthetic().length === 1, "one task end");
+    await settle();
+    expect(synthetic()).toHaveLength(1);
+    expect(
+      (synthetic()[0].data as { raw: Record<string, unknown> }).raw,
+    ).toMatchObject({ task_id: "bash_2", status: "stopped" });
+    await h.close();
+  });
+
+  it("a task end that cannot be written keeps neither the next one nor the turn's end", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        await ctx.next();
+        ctx.emit(backgroundTasks(["bash_1", "bash_2"]));
+        throw new Error("exited");
+      },
+    ]);
+    const drafts: EventDraft[] = [];
+    const tried: string[] = [];
+    const logs: string[] = [];
+    const s = new Session(
+      {
+        sessionId: SID,
+        resume: false,
+        cwd: CWD,
+        mode: "ask",
+        claudeExecutable: "/usr/local/bin/claude",
+        settingsPath: "/etc/flow/claude-settings.json",
+      },
+      {
+        query: sdk.query,
+        emit: async (d) => {
+          const raw = (
+            d.data as { raw?: { synthetic?: boolean; task_id?: string } }
+          ).raw;
+          if (raw?.synthetic === true && raw.task_id !== undefined) {
+            tried.push(raw.task_id);
+            if (raw.task_id === "bash_1") throw new Error("stdout gone");
+          }
+          drafts.push(d);
+          return true;
+        },
+        log: (m) => logs.push(m),
+        env: {},
+        stderr: () => {},
+      },
+    );
+    s.handle({
+      v: 1,
+      id: "c1",
+      session: SID,
+      kind: "message.send",
+      data: { messageId: "m1", text: "a", origin: "user" },
+    } as TypedCommand);
+    await vi.waitFor(() =>
+      expect(drafts.some((d) => d.kind === "turn.ended")).toBe(true),
+    );
+    expect(tried).toEqual(["bash_1", "bash_2"]);
+    expect(drafts.find((d) => d.kind === "turn.ended")?.data).toMatchObject({
+      outcome: "error",
+      errorCode: "provider_exited",
+    });
+    expect(logs.some((l) => l.includes("task bash_1 end not written"))).toBe(
+      true,
+    );
+    await s.shutdown(false);
+  });
+
   it("turn.interrupt before the first message does nothing", async () => {
     const sdk = fakeSDK([]);
     const h = harness(sdk.query);
