@@ -794,8 +794,14 @@ function createFolder(): Folder {
   // too. A patch never opens a row and is not a step. A message of an
   // earlier run than the one shown is late and changes nothing. false: the
   // fold has no task to apply it to (a patch of a task it never saw), the
-  // caller shows it as it is.
-  const foldTask = (e: TypedEvent, name: string, m: TaskMessage): boolean => {
+  // caller shows it as it is. job: the message is OpenCode's job report
+  // (jobMessage), the only kind whose task outlives the host.
+  const foldTask = (
+    e: TypedEvent,
+    name: string,
+    m: TaskMessage,
+    job = false,
+  ): boolean => {
     let rec = tasks.get(m.taskId);
     // The SDK promises that a task's run ids sort, by plain string
     // comparison, in the order the runs opened (run_id in sdk.d.ts).
@@ -827,9 +833,10 @@ function createFolder(): Folder {
     const id = e.parentTool ?? m.toolUseId;
     const tool = id !== undefined ? tools.get(id) : undefined;
     let row: ToolRow | TaskRow | undefined = tool ?? rec.row;
-    // A start of a task a new host ended runs on the row it ended on: the
-    // task outlived the host (OpenCode's jobs run in its server).
-    const revived = name === TASK_STARTED && rec.resumed === true;
+    // A job start for a job a new host ended runs on the row it ended on:
+    // OpenCode's jobs run in its server and outlive the host. A Claude task
+    // that starts again is a new run, which shows in its own turn.
+    const revived = job && name === TASK_STARTED && rec.resumed === true;
     rec.resumed = undefined;
     // A run started in a later turn shows there, not on last turn's row.
     if (
@@ -1110,7 +1117,7 @@ function createFolder(): Folder {
           d.rawTruncated !== true
         ) {
           const j = jobMessage(d.name, d.raw, e.parentTool);
-          if (j !== undefined && foldTask(e, j.name, j.m)) break;
+          if (j !== undefined && foldTask(e, j.name, j.m, true)) break;
         }
         thinking = undefined;
         addRow(e, {
