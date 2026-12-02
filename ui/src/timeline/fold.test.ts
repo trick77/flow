@@ -6,6 +6,8 @@ import {
   type FoldItem,
   type GateRow,
   hostGone,
+  JOB_ENDED,
+  JOB_STARTED,
   type PermissionItem,
   type PlanItem,
   type QuestionItem,
@@ -2222,5 +2224,111 @@ describe("work that runs after its turn ended", () => {
     expect(((f.items[0] as FoldItem).rows[0] as ToolRow).task?.status).toBe(
       undefined,
     );
+  });
+});
+
+describe("OpenCode's background jobs", () => {
+  const job = (name: string, raw: object, seq: number, extra: object = {}) =>
+    mk(
+      "provider.passthrough",
+      { provider: "opencode", name, raw },
+      {
+        seq,
+        ...extra,
+      },
+    );
+  const shell = mk(
+    "tool.started",
+    { toolId: "call_1", name: "bash", kind: "bash", command: "sleep 40" },
+    { seq: 2, turn: "t1" },
+  );
+  const head = (parent?: string) => [
+    mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t1" }),
+    shell,
+    mk(
+      "tool.finished",
+      { toolId: "call_1", status: "ok" },
+      { seq: 3, turn: "t1" },
+    ),
+    job(JOB_STARTED, { id: "sh_1", kind: "shell", title: "sleep 40" }, 4, {
+      turn: "t1",
+      ...(parent && { parentTool: parent }),
+    }),
+  ];
+  const ended = mk(
+    "turn.ended",
+    { outcome: "completed", durationMs: 5000 },
+    { seq: 5, turn: "t1" },
+  );
+  const end = (status: string, seq = 6, parent?: string) =>
+    job(JOB_ENDED, { id: "sh_1", status }, seq, {
+      ...(parent && { parentTool: parent }),
+    });
+
+  it("runs on the shell call's row and is late work after the turn", () => {
+    expect(foldGrown(head("call_1")).lateWork).toBe(false);
+    const f = foldGrown([...head("call_1"), ended]);
+    expect(f.lateWork).toBe(true);
+    const rows = (f.items[0] as FoldItem).rows;
+    expect(rows.map((r) => r.key)).toEqual(["tool:call_1"]);
+    expect((rows[0] as ToolRow).task).toEqual({
+      background: true,
+      ambient: false,
+    });
+  });
+
+  it.each(["completed", "failed", "stopped"])(
+    "is over once the job ends %s",
+    (status) => {
+      const f = foldGrown([...head("call_1"), ended, end(status, 6, "call_1")]);
+      expect(f.lateWork).toBe(false);
+      const row = (f.items[0] as FoldItem).rows[0] as ToolRow;
+      expect(row.task?.status).toBe(status);
+    },
+  );
+
+  it("gets a task row of its own without its call", () => {
+    let f = foldGrown([...head(), ended]);
+    expect(f.lateWork).toBe(true);
+    const rows = (f.items[0] as FoldItem).rows;
+    expect(rows.map((r) => r.key)).toEqual(["tool:call_1", "task:sh_1:4"]);
+    expect(rows[1]).toMatchObject({
+      type: "task",
+      description: "sleep 40",
+      background: true,
+    });
+    expect((rows[1] as TaskRow).status).toBeUndefined();
+    f = foldGrown([...head(), ended, end("completed")]);
+    expect(f.lateWork).toBe(false);
+    expect(((f.items[0] as FoldItem).rows[1] as TaskRow).status).toBe(
+      "completed",
+    );
+  });
+
+  it.each([
+    ["no id", JOB_STARTED, { title: "x" }],
+    ["an unknown status", JOB_ENDED, { id: "sh_1", status: "lost" }],
+    ["no object", JOB_ENDED, "sh_1"],
+  ])("keeps its generic row with %s", (_, name, raw) => {
+    const f = foldRaw([
+      mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t1" }),
+      job(name, raw as object, 2, { turn: "t1" }),
+    ]);
+    const rows = (f.items[0] as FoldItem).rows;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ type: "raw", provider: "opencode", name });
+    expect(f.lateWork).toBe(false);
+  });
+
+  it("is no raw row besides its task row", () => {
+    const f = foldRaw([
+      ...head("call_1"),
+      ended,
+      end("completed", 6, "call_1"),
+    ]);
+    const raws = f.items.flatMap((i) =>
+      i.type === "fold" ? i.rows.filter((r) => r.type === "raw") : [],
+    );
+    expect(raws).toEqual([]);
   });
 });

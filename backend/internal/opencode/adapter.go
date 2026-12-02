@@ -183,6 +183,33 @@ type run struct {
 	// result wakes the model: the run the server starts for a muted item is stopped instead of announced (muteRun).
 	cancelledJobs map[string]bool
 	muted         map[string]bool
+	// shellCalls is the tool call each backgrounded shell came from, by shell id, for the run's life: a job's drafts
+	// name that call as their parent. shellSeen: a turn's tool moved a shell to the background since the job list was
+	// last read. jobsListed: the job list was read once this life. reported is the jobs reported started whose end was
+	// not reported yet (jobDrafts, jobEnded).
+	shellCalls map[string]string
+	shellSeen  bool
+	jobsListed bool
+	reported   map[string]bool
+}
+
+// The provider.passthrough names of the adapter's own job reports: a background job seen running, and its end.
+const (
+	JobStartedName = "job/started"
+	JobEndedName   = "job/ended"
+)
+
+// jobStarted and jobEnded are the raw payloads of the two job reports.
+type jobStarted struct {
+	ID    string `json:"id"`
+	Kind  string `json:"kind"`
+	Title string `json:"title"`
+}
+
+type jobEnded struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	Exit   *int   `json:"exit,omitempty"`
 }
 
 // Run relays commands and the event stream, and returns only once ctx ends.
@@ -486,6 +513,9 @@ func (r *run) applyRecord(msgs []Message) bool {
 		return false
 	}
 	drafts, ended := r.turn.resync(msgs)
+	if ended {
+		drafts = r.withJobs(drafts)
+	}
 	r.emitAll(drafts)
 	return ended
 }
@@ -813,6 +843,9 @@ func (r *run) frame(env Envelope) {
 	if endsTurn(env.Type) && r.turn.hasCrossed() {
 		handOver = !r.turn.interrupted || !r.takeBack()
 	}
+	if env.Type == "session.tool.progress" {
+		r.shellProgress(env)
+	}
 	drafts, ended := r.turn.translate(env)
 	if len(drafts) == 0 && !ended {
 		// A frame that decoded into nothing useful (a shape this build does not read, or not one at all) is
@@ -822,6 +855,9 @@ func (r *run) frame(env Envelope) {
 	if ended && handOver {
 		r.handOver(drafts)
 		return
+	}
+	if ended {
+		drafts = r.withJobs(drafts)
 	}
 	if !r.emitAll(drafts) {
 		return
@@ -859,7 +895,7 @@ func (r *run) handOver(ds []event.EventDraft) {
 	r.catchingUp = false
 	r.pendingRetryC = nil
 	r.requests.clear()
-	if !r.emitAll(ds) {
+	if !r.emitAll(r.withJobs(ds)) {
 		return
 	}
 	t.adopt()
@@ -979,8 +1015,9 @@ func inboxID(data json.RawMessage) string {
 	return d.InboxID
 }
 
-// inboxFrame follows the inbox items that carry the result of a job a background stop cancelled: the item the server
-// enqueues for such a job is muted until it is delivered, in whatever run that is. Frames of this session only.
+// inboxFrame follows the inbox items that carry a background job's result: a job reported running is reported ended
+// (jobEnded), and the item the server enqueues for a job a background stop cancelled is muted until it is delivered, in
+// whatever run that is. Frames of this session only.
 func (r *run) inboxFrame(env Envelope) {
 	switch env.Type {
 	case "session.inbox.enqueued":
@@ -988,7 +1025,10 @@ func (r *run) inboxFrame(env Envelope) {
 			InboxID string `json:"inboxID"`
 			Item    struct {
 				Payload struct {
-					Metadata ItemMetadata `json:"metadata"`
+					Metadata struct {
+						ItemMetadata
+						Exit *float64 `json:"exit"`
+					} `json:"metadata"`
 				} `json:"payload"`
 			} `json:"item"`
 		}
@@ -996,6 +1036,7 @@ func (r *run) inboxFrame(env Envelope) {
 			return
 		}
 		md := d.Item.Payload.Metadata
+		r.jobEnded(md.JobID, md.State, md.Exit)
 		if md.State != "cancelled" || !r.cancelledJobs[md.JobID] {
 			return
 		}
@@ -1052,6 +1093,113 @@ func (r *run) stopJobs() {
 	if failed {
 		r.stopFailed()
 	}
+}
+
+// shellProgress remembers the tool call a shell went to the background from: the call's progress frame names the
+// shell (metadata.shellID) once the command outlived its timeout. The stream brings no frame of the job itself for a
+// shell, so the turn's end reads the job list (jobDrafts).
+func (r *run) shellProgress(env Envelope) {
+	var d struct {
+		ID       string `json:"id"`
+		Metadata struct {
+			ShellID string `json:"shellID"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal(env.Data, &d) != nil || d.ID == "" || d.Metadata.ShellID == "" {
+		return
+	}
+	if r.shellCalls == nil {
+		r.shellCalls = map[string]string{}
+	}
+	r.shellCalls[d.Metadata.ShellID] = d.ID
+	r.shellSeen = true
+}
+
+// withJobs puts the job reports a turn's end owes in front of its turn.ended, the last of ds: a job the turn sent to
+// the background then shows in that turn.
+func (r *run) withJobs(ds []event.EventDraft) []event.EventDraft {
+	if len(ds) == 0 || ds[len(ds)-1].Kind != event.KindTurnEnded {
+		return ds
+	}
+	jobs := r.jobDrafts()
+	if len(jobs) == 0 {
+		return ds
+	}
+	out := slices.Clone(ds[:len(ds)-1])
+	out = append(out, jobs...)
+	return append(out, ds[len(ds)-1])
+}
+
+// jobDrafts reads the job list at a turn's end and reports what changed: a running job of this session not reported
+// yet as started, and a job reported running that the list no longer holds as stopped, since its result will never
+// come (the server lost it, a restart). The list is read only when there can be something to report: a turn that
+// moved a shell to the background, jobs reported running, or a life that never read it. A list that cannot be read is
+// logged and reports nothing: the turn's end must not wait on it.
+func (r *run) jobDrafts() []event.EventDraft {
+	if !r.shellSeen && len(r.reported) == 0 && r.jobsListed {
+		return nil
+	}
+	jobs, err := r.a.cfg.Client.Jobs(r.ctx, r.sid)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode background jobs not listed", "err", err)
+		return nil
+	}
+	r.jobsListed, r.shellSeen = true, false
+	var ds []event.EventDraft
+	listed := map[string]bool{}
+	for _, j := range jobs {
+		// The list holds the subagent sessions' jobs too; a job of another session is that session's to report.
+		if j.Status != "running" || j.ID == "" || (j.SessionID != "" && j.SessionID != r.sid) {
+			continue
+		}
+		listed[j.ID] = true
+		if r.reported[j.ID] {
+			continue
+		}
+		if r.reported == nil {
+			r.reported = map[string]bool{}
+		}
+		r.reported[j.ID] = true
+		ds = append(ds, r.jobDraft(JobStartedName, j.ID, jobStarted{ID: j.ID, Kind: j.Kind, Title: j.Title}))
+	}
+	for _, id := range slices.Sorted(maps.Keys(r.reported)) {
+		if listed[id] {
+			continue
+		}
+		delete(r.reported, id)
+		ds = append(ds, r.jobDraft(JobEndedName, id, jobEnded{ID: id, Status: "stopped"}))
+	}
+	return ds
+}
+
+// jobEnded reports the end of a job reported running, from the inbox item that carries its result: cancelled is a
+// stop, a non-zero exit a failure. A job never reported started is not reported ended either.
+func (r *run) jobEnded(id, state string, exit *float64) {
+	if id == "" || !r.reported[id] {
+		return
+	}
+	delete(r.reported, id)
+	p := jobEnded{ID: id, Status: "completed"}
+	if exit != nil {
+		x := int(*exit)
+		p.Exit = &x
+	}
+	switch {
+	case state == "cancelled":
+		p.Status = "stopped"
+	case p.Exit != nil && *p.Exit != 0:
+		p.Status = "failed"
+	}
+	r.emit(r.jobDraft(JobEndedName, id, p))
+}
+
+// jobDraft is one job report, its parent the tool call the job went to the background from when that is known.
+func (r *run) jobDraft(name, id string, raw any) event.EventDraft {
+	b, _ := json.Marshal(raw) // plain structs always marshal
+	d := adapterkit.Draft(event.KindProviderPassthrough, event.ProviderPassthrough{
+		Provider: event.ProviderOpencode, Name: name, Raw: b})
+	d.ParentTool = r.shellCalls[id]
+	return d
 }
 
 func (r *run) armDelivery() {
@@ -1168,7 +1316,7 @@ func (r *run) endTurnWithTools(outcome event.TurnOutcome, code string) {
 	if r.turn == nil {
 		return
 	}
-	ds := r.turn.endDrafts(outcome, code, time.Now().UnixMilli())
+	ds := r.withJobs(r.turn.endDrafts(outcome, code, time.Now().UnixMilli()))
 	r.endTurnNow()
 	r.dirty = true
 	r.emitAll(ds)

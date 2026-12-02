@@ -458,6 +458,46 @@ function taskMessage(name: string, raw: unknown): TaskMessage | undefined {
   }
 }
 
+// OpenCode's background jobs, as its adapter reports them: a job that went
+// to the background and its end. parentTool names the call that started the
+// job when the adapter knows it. They fold into the same rows as Claude's
+// background tasks.
+export const JOB_STARTED = "job/started";
+export const JOB_ENDED = "job/ended";
+
+const JOB_MESSAGES = new Set([JOB_STARTED, JOB_ENDED]);
+
+// jobMessage reads a job message as the task message of Claude's it stands
+// for (its name included), or nothing when its raw does not have the
+// adapter's shape: such a message keeps its generic row.
+function jobMessage(
+  name: string,
+  raw: unknown,
+  parentTool: string | undefined,
+): { name: string; m: TaskMessage } | undefined {
+  if (raw === null || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const taskId = str(r.id);
+  if (taskId === undefined) return undefined;
+  const m: TaskMessage = {
+    taskId,
+    toolUseId: parentTool,
+    ambient: false,
+    skip: false,
+  };
+  if (name === JOB_STARTED) {
+    m.description = str(r.title);
+    m.background = true;
+    m.status = "running";
+    return { name: TASK_STARTED, m };
+  }
+  if (typeof r.status !== "string" || !TASK_ENDS.has(r.status)) {
+    return undefined;
+  }
+  m.status = r.status as TaskStatus;
+  return { name: TASK_NOTIFICATION, m };
+}
+
 // What the fold knows of one task across its messages and groups.
 interface TaskRecord {
   runId?: string;
@@ -1048,6 +1088,14 @@ function createFolder(): Folder {
         ) {
           const m = taskMessage(d.name, d.raw);
           if (m !== undefined && foldTask(e, d.name, m)) break;
+        }
+        if (
+          d.provider === "opencode" &&
+          JOB_MESSAGES.has(d.name) &&
+          d.rawTruncated !== true
+        ) {
+          const j = jobMessage(d.name, d.raw, e.parentTool);
+          if (j !== undefined && foldTask(e, j.name, j.m)) break;
         }
         thinking = undefined;
         addRow(e, {

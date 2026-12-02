@@ -3238,8 +3238,10 @@ func TestPromptTimeoutMarksDirty(t *testing.T) {
 	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 2)); te.Outcome != event.TurnOutcomeCompleted {
 		t.Errorf("second turn.ended %+v", te)
 	}
+	// The life's first turn end reads the job list last.
 	reqs := f.requests()
-	if len(reqs) < 4 || reqs[len(reqs)-2] != "interrupt" || reqs[len(reqs)-1] != "prompt" {
+	if len(reqs) < 5 || reqs[len(reqs)-3] != "interrupt" || reqs[len(reqs)-2] != "prompt" ||
+		reqs[len(reqs)-1] != "jobs" {
 		t.Errorf("requests %v, want the second prompt after an interrupt", reqs)
 	}
 }
@@ -4898,5 +4900,215 @@ func TestBackgroundStopWakeDuringBreak(t *testing.T) {
 	}
 	if got := f.orderSince(n); !slices.Equal(got, []string{"jobs", "jobcancel", "interrupt", "prompt"}) {
 		t.Errorf("requests %v, want one stop of the wake-up, the post without another", got)
+	}
+}
+
+// The recorded background shell's call and the shell it moved to the background.
+const (
+	backgroundCall = "call_ff0ac2dd6a084940a4255c43"
+	shellJob       = "sh_236f582fa001X7KFM26MvtVCxm"
+)
+
+// jobReport is one job report the adapter logged: the event and its raw payload.
+type jobReport struct {
+	ev  event.Event
+	raw map[string]any
+}
+
+// jobReports are the logged job reports of one name, in order.
+func jobReports(t *testing.T, evs []event.Event, name string) []jobReport {
+	t.Helper()
+	var out []jobReport
+	for _, e := range evs {
+		if e.Kind != event.KindProviderPassthrough {
+			continue
+		}
+		var p event.ProviderPassthrough
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Provider != event.ProviderOpencode || p.Name != name {
+			continue
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(p.Raw, &raw); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, jobReport{ev: e, raw: raw})
+	}
+	return out
+}
+
+// waitJobReports waits until n job reports of the name are logged.
+func (r *rig) waitJobReports(name string, n int) []jobReport {
+	r.t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if got := jobReports(r.t, r.events(), name); len(got) >= n {
+			return got
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	r.t.Fatalf("no %d× %s in %v", n, name, kinds(r.events()))
+	return nil
+}
+
+// shellResult is the inbox item the server enqueues with a background shell's result; exit nil leaves it out, as
+// for a cancelled one.
+func shellResult(f *fakeServe, inbox, job, state string, exit *int) string {
+	md := map[string]any{"source": "shell", "shellID": job, "jobID": job, "state": state, "truncated": false}
+	if exit != nil {
+		md["exit"] = *exit
+	}
+	return jsonFrame("session.inbox.enqueued", map[string]any{"inboxID": inbox, "sessionID": f.sid,
+		"item": map[string]any{"type": "synthetic", "delivery": "steer", "payload": map[string]any{
+			"text":        "<background-result kind=\"shell\" id=\"" + job + "\" state=\"" + state + "\">\n</background-result>",
+			"description": "sleep 40", "metadata": md}}})
+}
+
+// jobShellRig runs the recorded owner's turn of the background shell with its shell listed as a running job, and
+// checks the job is reported started inside that turn, before its end, under the call that started it.
+func jobShellRig(t *testing.T, f *fakeServe) *rig {
+	t.Helper()
+	owner, _, _ := shellRun(t)
+	f.mu.Lock()
+	f.jobs = []map[string]any{runningJob(f, shellJob)}
+	f.mu.Unlock()
+	r := shellRig(t, f, owner)
+	evs := r.events()
+	started := jobReports(t, evs, opencode.JobStartedName)
+	if len(started) != 1 {
+		t.Fatalf("%d job/started, want one: %v", len(started), kinds(evs))
+	}
+	s := started[0]
+	if s.ev.ParentTool != backgroundCall || s.raw["id"] != shellJob || s.raw["kind"] != "shell" ||
+		s.raw["title"] != "sleep 300; echo finished" {
+		t.Errorf("job/started %+v parent %q", s.raw, s.ev.ParentTool)
+	}
+	_, turns := turnStarts(t, evs)
+	var endSeq int64
+	for _, e := range evs {
+		if e.Kind == event.KindTurnEnded {
+			endSeq = e.Seq
+		}
+	}
+	if s.ev.Turn != turns[0] || s.ev.Seq > endSeq {
+		t.Errorf("job/started in turn %q at %d, want in %q before its end at %d", s.ev.Turn, s.ev.Seq, turns[0], endSeq)
+	}
+	f.mu.Lock()
+	f.jobs = nil // the job ended: the list no longer holds it
+	f.mu.Unlock()
+	return r
+}
+
+// A shell the owner's turn moved to the background is reported started at that turn's end, and ended when its result
+// is enqueued, with no turn open: a non-zero exit is a failure.
+func TestJobReportsBackgroundShell(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		exit   int
+		status string
+	}{
+		{"exit 0", 0, "completed"},
+		{"exit 3", 3, "failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			r := jobShellRig(t, f)
+			f.push(shellResult(f, "msg_result", shellJob, "completed", &tc.exit))
+			ended := r.waitJobReports(opencode.JobEndedName, 1)
+			e := ended[0]
+			if e.ev.ParentTool != backgroundCall || e.ev.Turn != "" || e.raw["id"] != shellJob ||
+				e.raw["status"] != tc.status || e.raw["exit"] != float64(tc.exit) {
+				t.Errorf("job/ended %+v parent %q turn %q", e.raw, e.ev.ParentTool, e.ev.Turn)
+			}
+			// A second result of the same job reports nothing more.
+			f.push(shellResult(f, "msg_again", shellJob, "completed", &tc.exit))
+			f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+			r.waitKind(event.KindTurnStarted, 2)
+			if n := len(jobReports(t, r.events(), opencode.JobEndedName)); n != 1 {
+				t.Errorf("%d job/ended, want one", n)
+			}
+		})
+	}
+}
+
+// A job the owner's background stop cancelled is reported stopped, and the run its result wakes is still not
+// announced.
+func TestJobReportsCancelled(t *testing.T) {
+	f := newFake(t)
+	r := jobShellRig(t, f)
+	f.mu.Lock()
+	f.jobs = []map[string]any{runningJob(f, shellJob)}
+	f.mu.Unlock()
+	r.backgroundStop("i1")
+	waitFor(t, "the cancel", func() bool { return len(f.jobCancelIDs()) == 1 })
+	interrupts := f.interruptCount()
+	f.push(shellResult(f, "msg_wake", shellJob, "cancelled", nil))
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	waitFor(t, "the stop of the wake-up", func() bool { return f.interruptCount() > interrupts })
+	ended := r.waitJobReports(opencode.JobEndedName, 1)
+	if e := ended[0]; e.raw["status"] != "stopped" || e.ev.ParentTool != backgroundCall {
+		t.Errorf("job/ended %+v parent %q", e.raw, e.ev.ParentTool)
+	}
+	if _, ok := ended[0].raw["exit"]; ok {
+		t.Errorf("job/ended %+v carries an exit", ended[0].raw)
+	}
+	if n := count(r.events(), event.KindTurnStarted); n != 1 {
+		t.Errorf("%d turn.started, want the owner's alone", n)
+	}
+}
+
+// A job list that cannot be read reports nothing, and the turn ends as it would without one.
+func TestJobReportsListFails(t *testing.T) {
+	owner, _, _ := shellRun(t)
+	f := newFake(t)
+	f.mu.Lock()
+	f.jobs = []map[string]any{runningJob(f, shellJob)}
+	f.jobsStatus = http.StatusInternalServerError
+	f.mu.Unlock()
+	r := shellRig(t, f, owner)
+	evs := r.events()
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v", te)
+	}
+	if n := len(jobReports(t, evs, opencode.JobStartedName)); n != 0 {
+		t.Errorf("%d job/started from a list that failed", n)
+	}
+	if !slices.Contains(f.requests(), "jobs") {
+		t.Error("the job list was never asked")
+	}
+}
+
+// A job reported running that the list no longer holds, with no result enqueued (the server lost it), is reported
+// stopped at the next turn's end, inside that turn.
+func TestJobReportsLostJob(t *testing.T) {
+	f := newFake(t)
+	r := jobShellRig(t, f)
+	r.send("m2", "two")
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	ended := jobReports(t, evs, opencode.JobEndedName)
+	if len(ended) != 1 {
+		t.Fatalf("%d job/ended, want one: %v", len(ended), kinds(evs))
+	}
+	_, turns := turnStarts(t, evs)
+	if e := ended[0]; e.raw["status"] != "stopped" || e.raw["id"] != shellJob || e.ev.Turn != turns[1] ||
+		e.ev.ParentTool != backgroundCall {
+		t.Errorf("job/ended %+v in turn %q parent %q, want stopped in %q", e.raw, e.ev.Turn, e.ev.ParentTool, turns[1])
+	}
+}
+
+// After the life's first turn end, a turn with nothing to list reads no job list.
+func TestJobReportsListOnlyWhenNeeded(t *testing.T) {
+	f := newFake(t)
+	r := providerRig(t, f)
+	if !slices.Contains(f.requests(), "jobs") {
+		t.Errorf("requests %v, want the job list at the life's first turn end", f.requests())
+	}
+	n := len(f.requests())
+	r.send("m2", "two")
+	r.waitKind(event.KindTurnEnded, 2)
+	if got := f.orderSince(n); !slices.Equal(got, []string{"prompt"}) {
+		t.Errorf("requests %v, want the post alone", got)
 	}
 }
