@@ -720,12 +720,14 @@ export function ActivityFold({
   live?: boolean;
   thinking?: Thinking;
 }) {
+  const { t } = useTranslation("timeline");
   const [open, setOpen] = useState(false);
   const hasRows = fold.rows.length > 0;
   // An ended turn's group: only work that outlived the turn runs.
   const late = fold.running ? undefined : lateRows(fold.rows);
   return (
     <div className="fold" data-testid={fold.key}>
+      {fold.selfStarted && <div className="fold-note">{t("selfStarted")}</div>}
       <button
         className={live ? "fold-btn fold-head live" : "fold-btn fold-head"}
         type="button"

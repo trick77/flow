@@ -30,6 +30,7 @@ import { SessionPickers, type SettingsPatch } from "./SessionPickers";
 export function Composer({
   sessionId,
   running,
+  background = false,
   provider,
   role,
   model,
@@ -45,6 +46,9 @@ export function Composer({
 }: {
   sessionId: string;
   running: boolean;
+  // No turn runs, a background task still does: stop ends it. A message
+  // sent meanwhile is sent, not queued.
+  background?: boolean;
   // projectName names the sandbox in the note under the box.
   projectName?: string;
   // The session's agent, model, effort and permission mode: pickers in the bar.
@@ -156,11 +160,11 @@ export function Composer({
               />
             )}
             <span className="grow" />
-            {running && (
+            {(running || background) && (
               <button
                 className="send stop"
                 type="button"
-                aria-label={t("stop")}
+                aria-label={running ? t("stop") : t("stopBackground")}
                 disabled={stopping}
                 onClick={stop}
               >

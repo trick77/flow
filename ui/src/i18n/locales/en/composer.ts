@@ -6,6 +6,7 @@ export const composer = {
   queue: "Queue message",
   stop: "Stop the running turn",
   stopLabel: "Stop",
+  stopBackground: "Stop background work",
   queued: "Queued",
   queueLabel: "Queued messages",
   sendNow: "Send now",

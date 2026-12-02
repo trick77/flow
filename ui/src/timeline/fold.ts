@@ -149,6 +149,9 @@ export interface FoldItem {
   startedAt?: string;
   durationMs?: number;
   outcome?: TurnOutcome;
+  // The agent began this turn by itself: its first group says so, as no
+  // user message stands above it.
+  selfStarted?: boolean;
   rows: ActivityRow[];
 }
 
@@ -478,6 +481,8 @@ interface TurnInfo {
   startedAt?: string;
   durationMs?: number;
   outcome?: TurnOutcome;
+  // turn.started's origin was provider.
+  selfStarted?: boolean;
 }
 
 interface Folder {
@@ -538,8 +543,8 @@ function createFolder(): Folder {
     if (f) dirty.add(f);
   };
 
-  // syncTurn gives every group of a turn its running state and the latest
-  // one the clock.
+  // syncTurn gives every group of a turn its running state, the latest one
+  // the clock, the first one whether the agent began the turn by itself.
   const syncTurn = (turn: string) => {
     const info = turns.get(turn);
     const gs = groups.get(turn) ?? [];
@@ -551,13 +556,15 @@ function createFolder(): Folder {
         startedAt: latest ? info?.startedAt : undefined,
         durationMs: latest ? info?.durationMs : undefined,
         outcome: latest ? info?.outcome : undefined,
+        selfStarted: i === 0 && info?.selfStarted ? true : undefined,
       };
       if (
         f.running !== next.running ||
         f.latest !== next.latest ||
         f.startedAt !== next.startedAt ||
         f.durationMs !== next.durationMs ||
-        f.outcome !== next.outcome
+        f.outcome !== next.outcome ||
+        f.selfStarted !== next.selfStarted
       ) {
         Object.assign(f, next);
         dirty.add(f);
@@ -819,6 +826,7 @@ function createFolder(): Folder {
             ...turns.get(e.turn),
             running: true,
             startedAt: e.ts,
+            selfStarted: e.data.origin === "provider" ? true : undefined,
           });
           syncTurn(e.turn);
           openTurn = e.turn;
@@ -828,6 +836,7 @@ function createFolder(): Folder {
           const f = foldFor(e);
           f.running = true;
           f.startedAt = e.ts;
+          if (e.data.origin === "provider") f.selfStarted = true;
           dirty.add(f);
           turnlessFold = f;
         }
