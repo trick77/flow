@@ -11,6 +11,7 @@ import {
   aboveCap,
   anyModelLabel,
   choiceKey,
+  compositionModels,
   compositionOf,
   defaultAuth,
   defaultChoice,
@@ -178,8 +179,8 @@ describe("agent catalog", () => {
     expect(defaultChoice(both, {}, { project: "", owner: "" })?.model.id).toBe(
       "haiku",
     );
-    // A composition, a model only an unavailable provider offers, and an
-    // unknown id are skipped.
+    // A composition the catalog lacks, a model only an unavailable provider
+    // offers, and an unknown id are skipped.
     expect(
       defaultChoice(both, remembered, { project: "orchestrated" })?.model.id,
     ).toBe("opus");
@@ -246,6 +247,89 @@ describe("agent catalog", () => {
     expect(anyModelLabel(composed, "sonnet")).toBe("Sonnet");
     expect(anyModelLabel(composed, "gone")).toBe("gone");
     expect(anyModelLabel(undefined, "opus")).toBe("opus");
+  });
+
+  it("picks an available composition like a model", () => {
+    const orchestrated = {
+      id: "orchestrated",
+      available: true,
+      orchestrator: { name: "orchestrator", model: "opus" },
+      subagents: [
+        { name: "explore", model: "sonnet" },
+        { name: "implementation", model: "opus" },
+        { name: "other", model: "gone" },
+      ],
+    };
+    const withSonnet = {
+      ...claude,
+      models: [...claude.models, { id: "sonnet", label: "Sonnet" }],
+    };
+    const composed: AgentCatalog = {
+      ...catalog,
+      providers: [{ ...withSonnet, compositions: [orchestrated] }],
+    };
+    const found = findModel(composed, "orchestrated");
+    expect(found?.provider.provider).toBe("claude");
+    expect(found?.model).toEqual({ id: "orchestrated", label: "orchestrated" });
+    expect(found?.composition).toBe(orchestrated);
+    const key = choiceKey("claude", "orchestrated");
+    const parsed = parseChoiceKey(key);
+    expect(
+      findModel(composed, parsed?.model, parsed?.provider)?.composition,
+    ).toBe(orchestrated);
+    expect(findModel(composed, "orchestrated", "opencode")).toBeUndefined();
+    // A model is no composition.
+    expect(findModel(composed, "opus")?.composition).toBeUndefined();
+
+    // Not an unavailable one, nor one of an unavailable provider.
+    const off: AgentCatalog = {
+      ...catalog,
+      providers: [
+        {
+          ...withSonnet,
+          compositions: [{ ...orchestrated, available: false }],
+        },
+      ],
+    };
+    expect(findModel(off, "orchestrated")).toBeUndefined();
+    const down: AgentCatalog = {
+      ...catalog,
+      providers: [
+        { ...withSonnet, available: false, compositions: [orchestrated] },
+      ],
+    };
+    expect(findModel(down, "orchestrated")).toBeUndefined();
+
+    // A stored one, the project's or the owner's, is what a start begins
+    // with; an unavailable one is skipped.
+    expect(
+      defaultChoice(composed, { model: "haiku" }, { project: "orchestrated" })
+        ?.composition,
+    ).toBe(orchestrated);
+    expect(
+      defaultChoice(composed, { model: "haiku" }, { owner: "orchestrated" })
+        ?.composition,
+    ).toBe(orchestrated);
+    expect(
+      defaultChoice(composed, { provider: "claude", model: "orchestrated" })
+        ?.composition,
+    ).toBe(orchestrated);
+    expect(
+      defaultChoice(off, { model: "opus" }, { project: "orchestrated" })?.model
+        .id,
+    ).toBe("opus");
+
+    // Its models' labels, orchestrator first, each once.
+    expect(compositionModels(composed, orchestrated)).toEqual([
+      "Opus",
+      "Sonnet",
+      "gone",
+    ]);
+    expect(compositionModels(undefined, orchestrated)).toEqual([
+      "opus",
+      "sonnet",
+      "gone",
+    ]);
   });
 
   it("offers the efforts with the agent's own first, and picks the default", () => {

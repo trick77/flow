@@ -366,7 +366,6 @@ describe("SettingsPage", () => {
         .getAllByRole("term")
         .map((x) => x.textContent),
     ).toEqual([en.roleOrchestrator, "explore", "implementation"]);
-    expect(agent.getByText(en.orchestratedNotYet)).toBeInTheDocument();
     // No preference clears it.
     fireEvent.change(select, { target: { value: "" } });
     await save();

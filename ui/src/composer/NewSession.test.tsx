@@ -348,11 +348,190 @@ describe("NewSession", () => {
     expect(await modelButton("Haiku 5.5")).toBeInTheDocument();
   });
 
-  it("skips a stored composition no picker offers", async () => {
+  // composed: Claude with efforts and an orchestrated composition of three
+  // models, available or not.
+  const composed = (available = true): AgentCatalog => ({
+    ...catalog,
+    providers: [
+      {
+        ...catalog.providers[0],
+        models: [
+          ...catalog.providers[0].models,
+          { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
+        ],
+        efforts: ["low", "high", "xhigh"],
+        defaultEffort: "default",
+        compositions: [
+          {
+            id: "orchestrated",
+            available,
+            orchestrator: {
+              name: "orchestrator",
+              model: "claude-opus-5-5",
+              effort: "high",
+            },
+            subagents: [
+              { name: "explore", model: "claude-sonnet-5-5" },
+              { name: "search", model: "claude-haiku-5-5" },
+              {
+                name: "implementation",
+                model: "claude-opus-5-5",
+                effort: "xhigh",
+              },
+            ],
+          },
+        ],
+      },
+      catalog.providers[1],
+    ],
+  });
+
+  // fixedPlan is the read-only mode of an orchestrated start.
+  const fixedPlan = () =>
+    screen.getByRole("img", {
+      name: `Permission mode: Plan. ${en.composer.orchestratedPlans}`,
+    });
+  // pickModel opens the model picker showing from and picks the option
+  // named to.
+  const pickModel = (from: string, to: RegExp) => {
+    fireEvent.click(
+      screen.getByRole("button", { name: `Model: Claude Code, ${from}` }),
+    );
+    fireEvent.click(
+      within(screen.getByRole("menu")).getByRole("menuitemradio", {
+        name: to,
+      }),
+    );
+  };
+
+  it("lists an orchestrated session with its models", async () => {
+    ownerDefault = "";
+    serve(composed());
+    view();
+    fireEvent.click(await modelButton("Opus 5.5"));
+    const item = within(screen.getByRole("menu")).getByRole("menuitemradio", {
+      name: new RegExp(en.common.agentOrchestrated),
+    });
+    expect(item).toBeEnabled();
+    expect(item).toHaveTextContent("Opus 5.5, Sonnet 5.5, Haiku 5.5");
+    fireEvent.click(item);
+    expect(await modelButton(en.common.agentOrchestrated)).toBeInTheDocument();
+  });
+
+  it("begins orchestrated on a stored default and starts it in plan without an effort", async () => {
+    remember("claude-haiku-5-5");
+    ownerDefault = "";
+    serve(composed());
+    const props = view({ projects: withDefaults("orchestrated") });
+    expect(await modelButton(en.common.agentOrchestrated)).toBeInTheDocument();
+    await profileRead();
+    await act(async () => {});
+    expect(screen.queryByRole("button", { name: /^Effort:/ })).toBeNull();
+    expect(fixedPlan()).toHaveAttribute("title", en.composer.orchestratedPlans);
+    expect(fixedPlan()).toHaveTextContent("Plan");
+    expect(
+      screen.queryByRole("button", { name: /^Permission mode:/ }),
+    ).toBeNull();
+
+    fireEvent.change(await box(), { target: { value: "Go" } });
+    fireEvent.click(startButton());
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+    const body = posted();
+    expect(body).toMatchObject({
+      provider: "claude",
+      model: "orchestrated",
+      mode: "plan",
+    });
+    expect(body).not.toHaveProperty("effort");
+  });
+
+  it("starts an orchestrated session in plan after another mode was picked", async () => {
+    ownerDefault = "";
+    serve(composed());
+    const props = view();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Permission mode: Plan" }),
+    );
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Auto/ }));
+    fireEvent.click(await modelButton("Opus 5.5"));
+    fireEvent.click(
+      within(screen.getByRole("menu")).getByRole("menuitemradio", {
+        name: new RegExp(en.common.agentOrchestrated),
+      }),
+    );
+    expect(fixedPlan()).toBeInTheDocument();
+    fireEvent.change(await box(), { target: { value: "Go" } });
+    fireEvent.click(startButton());
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+    expect(posted()).toMatchObject({ model: "orchestrated", mode: "plan" });
+  });
+
+  it("drops a picked mode once a composition is picked", async () => {
+    ownerDefault = "";
+    serve(composed());
+    view();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Permission mode: Plan" }),
+    );
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Auto/ }));
+    pickModel("Opus 5.5", new RegExp(en.common.agentOrchestrated));
+    expect(fixedPlan()).toBeInTheDocument();
+    pickModel(en.common.agentOrchestrated, /^Haiku 5\.5/);
+    expect(
+      await screen.findByRole("button", { name: "Permission mode: Plan" }),
+    ).toBeInTheDocument();
+  });
+
+  it("closes an open mode menu and drops its pick when the owner's composition arrives", async () => {
+    ownerDefault = "orchestrated";
+    let release: () => void = () => {};
+    profileHold = new Promise<void>((r) => {
+      release = r;
+    });
+    serve(composed());
+    view();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Permission mode: Plan" }),
+    );
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Auto/ }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Permission mode: Auto" }),
+    );
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    await act(async () => release());
+    expect(await modelButton(en.common.agentOrchestrated)).toBeInTheDocument();
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(fixedPlan()).toBeInTheDocument();
+    // The Auto picked before the composition took over does not come back.
+    pickModel(en.common.agentOrchestrated, /^Haiku 5\.5/);
+    expect(
+      await screen.findByRole("button", { name: "Permission mode: Plan" }),
+    ).toBeInTheDocument();
+  });
+
+  it("sends plan for a composition when the catalog offers no plan", async () => {
+    ownerDefault = "";
+    serve({ ...composed(), modes: ["ask", "auto"] });
+    const props = view();
+    await modelButton("Opus 5.5");
+    pickModel("Opus 5.5", new RegExp(en.common.agentOrchestrated));
+    expect(fixedPlan()).toBeInTheDocument();
+    fireEvent.change(await box(), { target: { value: "Go" } });
+    fireEvent.click(startButton());
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+    expect(posted()).toMatchObject({ model: "orchestrated", mode: "plan" });
+  });
+
+  it("lists an unavailable composition disabled and does not begin on it", async () => {
     ownerDefault = "claude-haiku-5-5";
-    serve();
+    serve(composed(false));
     view({ projects: withDefaults("orchestrated") });
-    expect(await modelButton("Haiku 5.5")).toBeInTheDocument();
+    fireEvent.click(await modelButton("Haiku 5.5"));
+    const item = within(screen.getByRole("menu")).getByRole("menuitemradio", {
+      name: new RegExp(en.common.agentOrchestrated),
+    });
+    expect(item).toBeDisabled();
+    expect(item).toHaveTextContent(en.composer.agentUnavailable);
   });
 
   it("follows the default of the project switched to", async () => {

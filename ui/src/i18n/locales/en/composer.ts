@@ -99,4 +99,5 @@ export const composer = {
   authSubscriptionToken: "Subscription token",
   authSubscriptionLogin: "Subscription login",
   authApiKey: "API key",
+  orchestratedPlans: "An orchestrated session plans first",
 };
