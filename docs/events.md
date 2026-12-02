@@ -453,7 +453,10 @@ passed; a step or execution the provider failed reports `notice {provider_error}
 before the `turn.ended`.
 
 Plan mode: agent `plan`; OpenCode has no plan-approval request, so `plan.proposed` is not produced for OpenCode
-sessions (the plan arrives as text), and a `plan.reply` has no effect.
+sessions (the plan arrives as text), and a `plan.reply` has no effect. Plan denies the subagent tool (`subagent`, and
+`task`, its name in other versions): a child runs its own agent (`general`) and inherits only the session's rules,
+which plan leaves empty, so whether it could edit or run shell commands is not measured, and Flow could not show it
+read-only.
 
 Subagents (measured against opencode serve 2.4.2, `subagent.sse`): the `subagent` tool always runs in the
 background. Its call returns at once: `tool.finished` says the child was launched, and `metadata.sessionID` names the
@@ -462,33 +465,46 @@ child session. The child's frames arrive under that session's id and are transla
 and its end closes only its own open tools. The child's run is a job row: `job/started {id: child session id, kind:
 subagent, title: the call's description}` when the call names the child, `job/ended` at the child's end frame
 (`completed`, `stopped` when interrupted, `failed`); the call's subagent row runs in between. A child inherits the
-parent session's permission rules (a parent's `shell: ask` made the child ask), so Flow's rules deny nothing and
-need no copy for it; the server gives a child no subagent tool, so there is one level only. A later call may reuse a
+parent session's permission rules at its creation (a parent's `shell: ask` made the child ask), so Flow's rules need
+no copy for it; a mode change sets the parent's rules alone, and a child that exists keeps what it inherited (not
+measured otherwise). The server gives a child no subagent tool, so there is one level only. A later call may reuse a
 child session: its job row starts again, its rows go under the new call.
 
-Turns: the launching turn ends with the parent's run, which does not wait for the child. A frame of a running child
-with no turn open opens a turn first (`turn.started {origin: provider}`, live at once, no anchor), so the session
-does not read idle while the child works and the host takes its requests. When a child ends the server enqueues its
-result for the parent (synthetic item, `metadata.childID`) and starts the parent's report run for it; that run goes on
-inside the open turn, its first delivery anchors it, and its end ends the turn, whatever other children still run (the
-next frame of one opens the next turn). Each child's report is a parent run of its own. When the last running child
-has ended and no report run starts within `ReportTimeout` (5 s; measured, the run starts in the same millisecond),
-the turn ends `completed`. A child's step counts into the turn open when the step ends, else into the next turn the
-adapter opens. A child's prompts go to the owner in the open turn and are answered on the child's path.
+Turns: the launching turn ends with the parent's run, which does not wait for the child. Whenever a turn ends while a
+mapped child still runs, a turn opens at once (`turn.started {origin: provider}`, live at once, no anchor), so the
+session does not read idle while the child works (a long shell call sends no frame) and the host takes its requests;
+not when the owner's stop ended the turn, nor while a muted run winds down or the stream is down (the reconnect opens
+it). A child's prompt shown in the turn that ended was expired with it while the server still holds it: the new turn
+reads the child's pending lists and shows it again. A frame of a running child with no turn open (the cases above)
+opens such a turn too. When a child ends the server enqueues its result for the parent (synthetic item,
+`metadata.childID`) and starts the parent's report run for it; that run goes on inside the open turn, its first
+delivery anchors it, and its end ends the turn, whatever other children still run (the next turn opens at once for
+them). Each child's report is a parent run of its own. When the last running child has ended and no report run starts
+within `ReportTimeout` (5 s; measured, the run starts in the same millisecond), the turn ends `completed`. A child's
+step counts into the turn open when the step ends, else into the next turn the adapter opens. A child's prompts go to
+the owner in the open turn and are answered on the child's path.
 
 Stop: with a turn open, the running children are interrupted first, each on its own session (a parent's interrupt
-answers `interrupted: false` while only its child runs, and the child goes on), then the parent. A stopped child's
-result item would wake the parent's model: it is muted like a cancelled job's (the run it wakes is stopped, not
-announced). A turn opened for a child, with no parent run, ends `interrupted` once the last child ended; stopped while
-it waits for a report, it ends at once and that report is muted. The background stop with no turn open stops the
-running children the same way before it cancels the jobs.
+answers `interrupted: false` while only its child runs, and the child goes on), then the parent. A child whose
+interrupt fails gets the `interrupt_failed` notice, and a turn opened for the children does not end `interrupted` by
+the stop's grace while it runs. A stopped child's result item would wake the parent's model: it is muted like a
+cancelled job's (the run it wakes is stopped, not announced), also when a stream break hid the item and the run is
+found running at the reconnect. A turn opened for a child, with no parent run, ends `interrupted` once the last child
+ended; stopped while it waits for a report, it ends at once and that report is muted. The background stop with no turn
+open stops the running children the same way before it cancels the jobs. When the host goes away, the running
+children are interrupted on their own sessions, turn or not.
 
 Stream break: a running child is caught up from its own message list, from the inbox item its round was last
-delivered with; its steps already shown or counted are not again. A turn opened for a child and broken before its
-report run was seen delivered asks on reconnect what still runs: a report run going on is taken up from its record, one
-that began and ended in the break ends the turn from its record, and with nothing running and no report it ends
-`completed` (`interrupted` when stopped). Adapter restart: a child that still runs is listed as a job (`job/started`
-with no parent call) and ends as any listed job; its steps are neither shown nor counted.
+delivered with; its steps already shown or counted are not again. A subagent call whose frames the break took is found
+in the record: when exactly one such call and exactly one running subagent job no call maps exist, the job (its id is
+the child's session id) is mapped to the call and caught up like any child. A running child no call maps that the job
+list no longer holds ended in the break. The report wait stops at a break; the reconnect decides. A turn opened for a
+child and broken before its report run was seen delivered asks on reconnect whether the parent runs, also while a child
+still runs: a report run going on is taken up from its record, one that began and ended in the break ends the turn from
+its record, and with nothing running and no report it ends `completed` (`interrupted` when stopped). Adapter restart: a
+child that still runs is listed as a job (`job/started` with no parent call) and ends as any listed job; its steps are
+neither shown nor counted. It is a child from there: its prompts are routed (shown in a turn, refused outside one), and
+a prompt it raised before the restart is read from its pending list at the life's start and refused.
 
 Runs the server starts by itself: a shell command that outlived its timeout comes back as a synthetic inbox item
 (`metadata.source: shell`, `jobID`, `state`, `exit`), and the server starts an execution of the session for it. Its

@@ -16,17 +16,21 @@ func agentFor(mode event.PermissionMode, agent string) string {
 
 // rulesFor translates a mode into OpenCode's rules. OpenCode's default allows everything, so Flow has to send the
 // ask rules; of two rules that match the later one wins, which is why the auto mode's allows follow its ask. No mode
-// returns nil: plan and full access return an empty list, which the PATCH needs to clear an earlier mode's rules. The
-// subagent tool is not denied: a child session inherits the parent session's rules (measured, opencode serve 2.4.2: a
-// parent's `shell: ask` made the child ask), so no rule needs a copy for the child. auto has no classifier in OpenCode and is accept_edits plus read-only shell commands (provisional, docs/architecture.md);
-// read-only means no option of the command can write or run another command, which is why rg stays out (its --pre
-// runs a program per file), and why every pattern has a space before its *: "ls*" would allow lsblk too. How
-// OpenCode matches a pattern against a chained or redirected command line is not measured (provisional).
+// returns nil: full access returns an empty list, which the PATCH needs to clear an earlier mode's rules. Outside plan
+// the subagent tool is not denied: a child session inherits the parent session's rules (measured, opencode serve
+// 2.4.2: a parent's `shell: ask` made the child ask), so no rule needs a copy for the child. Plan denies it (planRules).
+// The rules a mode change sends reach the parent session only: a child that exists keeps the rules it inherited at its
+// creation (not measured otherwise). auto has no classifier in OpenCode and is accept_edits plus read-only shell
+// commands (provisional, docs/architecture.md); read-only means no option of the command can write or run another
+// command, which is why rg stays out (its --pre runs a program per file), and why every pattern has a space before its
+// *: "ls*" would allow lsblk too. How OpenCode matches a pattern against a chained or redirected command line is not
+// measured (provisional).
 func rulesFor(mode event.PermissionMode) []Rule {
 	rules := []Rule{}
 	switch mode {
 	case event.PermissionModePlan:
 		// The plan agent decides what it may touch; ask rules on top of it would only narrow its plan.
+		rules = append(rules, planRules()...)
 	case event.PermissionModeAsk:
 		rules = append(rules, ask("shell"), ask("edit"))
 	case event.PermissionModeAcceptEdits:
@@ -41,6 +45,17 @@ func rulesFor(mode event.PermissionMode) []Rule {
 		// No ask rules of its own: everything runs.
 	}
 	return rules
+}
+
+// planRules deny OpenCode's subagent tool in plan: `subagent`, and `task`, the name it had in other versions. A child
+// session runs its own agent (`general`), not `plan`, and inherits only the session's rules, which plan leaves empty:
+// whether a plan session's child could edit files or run shell commands is not measured, and Flow could not show a
+// child as read-only either way, so plan keeps the tool from starting one.
+func planRules() []Rule {
+	return []Rule{
+		{Action: "subagent", Resource: "*", Effect: "deny"},
+		{Action: "task", Resource: "*", Effect: "deny"},
+	}
 }
 
 // ask is a rule that asks the owner before the action runs, whatever resource it names.
