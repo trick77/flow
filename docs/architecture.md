@@ -254,10 +254,9 @@ sandbox (Incus system container, one per project)
   auto→`shell` ask plus allows for read-only commands (`ls`, `cat`, `head`, `tail`, `wc`, `pwd`, `git status`,
   `grep`: no option of them can write or run another command, which keeps `rg` out — its `--pre` runs a program per
   file — and every pattern with a `*` has a space before it, so it cannot match a longer command name),
-  full_access→no ask rules. Every mode's list ends with a deny for OpenCode's subagent tool: `subagent`, and `task` as
-  a guard — the name it had in other versions, which opencode serve 2.4.1 does not have, so the rule matches nothing
-  there. The tool runs only in the background, and the OpenCode adapter announces no turn the provider starts yet (`docs/events.md`,
-  "Subagents"). OpenCode's default policy allows everything, so Flow must send the ask rules, and of two matching
+  full_access→no ask rules. OpenCode's subagent tool is not denied: a child session inherits the parent's rules, and
+  the adapter carries a subagent's background run in a turn the provider starts (`docs/events.md`, "Subagents").
+  OpenCode's default policy allows everything, so Flow must send the ask rules, and of two matching
   rules the later wins, which is why auto's allows follow its ask; auto has no OpenCode classifier and maps to
   accept_edits plus those allows (**provisional**: how OpenCode matches a pattern against a chained or redirected
   command line is not measured). Flow's effort does not apply to OpenCode sessions: Flow refuses an effort change for

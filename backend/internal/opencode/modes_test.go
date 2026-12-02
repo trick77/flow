@@ -30,22 +30,17 @@ func TestAgentFor(t *testing.T) {
 }
 
 func TestRulesFor(t *testing.T) {
-	// deny is what every mode's list ends with, whatever else the mode allows.
-	deny := []Rule{
-		{Action: "subagent", Resource: "*", Effect: "deny"},
-		{Action: "task", Resource: "*", Effect: "deny"},
-	}
 	askRules := []Rule{{Action: "shell", Resource: "*", Effect: "ask"}}
 	for _, tc := range []struct {
 		mode event.PermissionMode
 		want []Rule
 	}{
-		{event.PermissionModePlan, slices.Clone(deny)},
-		{event.PermissionModeAsk, append([]Rule{
+		{event.PermissionModePlan, []Rule{}},
+		{event.PermissionModeAsk, []Rule{
 			{Action: "shell", Resource: "*", Effect: "ask"},
 			{Action: "edit", Resource: "*", Effect: "ask"},
-		}, deny...)},
-		{event.PermissionModeAcceptEdits, append(slices.Clone(askRules), deny...)},
+		}},
+		{event.PermissionModeAcceptEdits, slices.Clone(askRules)},
 		{event.PermissionModeAuto, append(slices.Clone(askRules),
 			Rule{Action: "shell", Resource: "ls", Effect: "allow"},
 			Rule{Action: "shell", Resource: "ls *", Effect: "allow"},
@@ -57,10 +52,9 @@ func TestRulesFor(t *testing.T) {
 			Rule{Action: "shell", Resource: "git status", Effect: "allow"},
 			Rule{Action: "shell", Resource: "git status *", Effect: "allow"},
 			Rule{Action: "shell", Resource: "grep *", Effect: "allow"},
-			deny[0], deny[1],
 		)},
-		{event.PermissionModeFullAccess, slices.Clone(deny)},
-		{"", slices.Clone(deny)},
+		{event.PermissionModeFullAccess, []Rule{}},
+		{"", []Rule{}},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
 			got := rulesFor(tc.mode)
@@ -72,17 +66,9 @@ func TestRulesFor(t *testing.T) {
 			}
 		})
 	}
-	// Every mode's list ends with the subagent deny, and no rule after it can allow the action again.
-	for _, mode := range []event.PermissionMode{event.PermissionModePlan, event.PermissionModeAsk,
-		event.PermissionModeAcceptEdits, event.PermissionModeAuto, event.PermissionModeFullAccess, ""} {
-		got := rulesFor(mode)
-		if len(got) < len(deny) || !slices.Equal(got[len(got)-len(deny):], deny) {
-			t.Errorf("rulesFor(%q) = %v, want the subagent deny at the end", mode, got)
-		}
-	}
 	// Of two rules that match, OpenCode applies the later one, so the auto mode's allows must come after the ask.
 	auto := rulesFor(event.PermissionModeAuto)
-	allows := auto[1 : len(auto)-len(deny)]
+	allows := auto[1:]
 	if auto[0].Effect != "ask" {
 		t.Errorf("auto's first rule is %v, want the ask", auto[0])
 	}
@@ -110,6 +96,19 @@ func TestRulesFor(t *testing.T) {
 	for _, r := range allows {
 		if i := strings.Index(r.Resource, "*"); i >= 0 && r.Resource[i-1] != ' ' {
 			t.Errorf("auto allows %q, whose pattern needs a space before the *", r.Resource)
+		}
+	}
+}
+
+// The subagent tool runs in every mode: Flow carries a subagent's work in a turn the provider starts, and a child
+// session inherits the parent's rules, so no mode denies `subagent`, or `task`, the name it had in other versions.
+func TestRulesForAllowSubagent(t *testing.T) {
+	for _, mode := range []event.PermissionMode{event.PermissionModePlan, event.PermissionModeAsk,
+		event.PermissionModeAcceptEdits, event.PermissionModeAuto, event.PermissionModeFullAccess, ""} {
+		for _, r := range rulesFor(mode) {
+			if (r.Action == "subagent" || r.Action == "task") && r.Effect == "deny" {
+				t.Errorf("rulesFor(%q) has %v, want the subagent tool allowed", mode, r)
+			}
 		}
 	}
 }
