@@ -57,6 +57,9 @@ type Config struct {
 	// SessionReplay makes session hosts play the recorded demo turn instead of starting the agent: demos, and
 	// machines without a Claude credential. Read at each host start.
 	SessionReplay bool
+	// SessionSettleDays: a session quiet that many days is set aside by the server (sessions.Service.RunSettle);
+	// 0 turns the rule off.
+	SessionSettleDays int
 	// HomeVolume is the custom volume mounted into every sandbox (layout.HomeVolume); IncusPool holds it.
 	HomeVolume, IncusPool string
 	// FlowdDir holds flowd-linux-amd64 and flowd-linux-arm64, the binaries Flow pushes into sandboxes; SidecarDir
@@ -119,6 +122,10 @@ const DefaultSessionTTL = 12 * time.Hour
 // working session.
 const DefaultSetupTimeout = 20 * time.Minute
 
+// DefaultSessionSettleDays is how many quiet days set a session aside when BACKEND_SESSION_SETTLE_DAYS is unset: a
+// working week and a weekend.
+const DefaultSessionSettleDays = 7
+
 // Addr is BACKEND_ADDR as Load reads it (trimmed, empty is unset). The healthcheck subcommand probes it before
 // anything else is set up, so a broken rest of the environment cannot fail the probe.
 func Addr(getenv func(string) string) string {
@@ -129,23 +136,24 @@ func Addr(getenv func(string) string) string {
 func Load(getenv func(string) string) (Config, error) {
 	r := env.New(getenv)
 	cfg := Config{
-		Addr:            r.String("BACKEND_ADDR", DefaultAddr),
-		AuthMode:        r.Enum("BACKEND_AUTH_MODE", AuthOIDC, AuthOIDC, AuthDev),
-		DBPath:          r.String("BACKEND_DB_PATH", "/data/flow.db"),
-		IncusURL:        r.String("BACKEND_INCUS_URL", ""),
-		IncusProject:    r.String("BACKEND_INCUS_PROJECT", "flow"),
-		IncusCert:       r.String("BACKEND_INCUS_CERT", ""),
-		IncusKey:        r.String("BACKEND_INCUS_KEY", ""),
-		IncusServerCert: r.String("BACKEND_INCUS_SERVER_CERT", ""),
-		IncusPool:       r.String("BACKEND_INCUS_POOL", "default"),
-		SandboxImage:    r.String("BACKEND_SANDBOX_IMAGE", "flow-base"),
-		SandboxNetwork:  loadSandboxNetwork(r),
-		SandboxMemory:   int64(r.Int("BACKEND_SANDBOX_MEMORY_MIB", DefaultSandboxMemoryMiB)) << 20,
-		SandboxCPUs:     r.Int("BACKEND_SANDBOX_CPUS", DefaultSandboxCPUs),
-		SessionReplay:   r.Bool("BACKEND_SESSION_REPLAY", false),
-		GitHubClientID:  r.String("BACKEND_GITHUB_CLIENT_ID", ""),
-		SetupTimeout:    r.Duration("BACKEND_SETUP_TIMEOUT", DefaultSetupTimeout),
-		HomeVolume:      r.String("BACKEND_HOME_VOLUME", "flow-home"),
+		Addr:              r.String("BACKEND_ADDR", DefaultAddr),
+		AuthMode:          r.Enum("BACKEND_AUTH_MODE", AuthOIDC, AuthOIDC, AuthDev),
+		DBPath:            r.String("BACKEND_DB_PATH", "/data/flow.db"),
+		IncusURL:          r.String("BACKEND_INCUS_URL", ""),
+		IncusProject:      r.String("BACKEND_INCUS_PROJECT", "flow"),
+		IncusCert:         r.String("BACKEND_INCUS_CERT", ""),
+		IncusKey:          r.String("BACKEND_INCUS_KEY", ""),
+		IncusServerCert:   r.String("BACKEND_INCUS_SERVER_CERT", ""),
+		IncusPool:         r.String("BACKEND_INCUS_POOL", "default"),
+		SandboxImage:      r.String("BACKEND_SANDBOX_IMAGE", "flow-base"),
+		SandboxNetwork:    loadSandboxNetwork(r),
+		SandboxMemory:     int64(r.Int("BACKEND_SANDBOX_MEMORY_MIB", DefaultSandboxMemoryMiB)) << 20,
+		SandboxCPUs:       r.Int("BACKEND_SANDBOX_CPUS", DefaultSandboxCPUs),
+		SessionReplay:     r.Bool("BACKEND_SESSION_REPLAY", false),
+		SessionSettleDays: r.Int("BACKEND_SESSION_SETTLE_DAYS", DefaultSessionSettleDays),
+		GitHubClientID:    r.String("BACKEND_GITHUB_CLIENT_ID", ""),
+		SetupTimeout:      r.Duration("BACKEND_SETUP_TIMEOUT", DefaultSetupTimeout),
+		HomeVolume:        r.String("BACKEND_HOME_VOLUME", "flow-home"),
 		// Where backend/Containerfile puts them.
 		FlowdDir:   r.String("BACKEND_FLOWD_DIR", "/opt/flow"),
 		SidecarDir: r.String("BACKEND_SIDECAR_DIR", "/opt/flow/sidecar"),
@@ -154,6 +162,9 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg.Session = loadSessionLimits(r, cfg.SandboxMemory, cfg.SandboxCPUs)
 	if cfg.SetupTimeout <= 0 {
 		r.Fail("BACKEND_SETUP_TIMEOUT: want a duration above zero")
+	}
+	if cfg.SessionSettleDays < 0 {
+		r.Fail("BACKEND_SESSION_SETTLE_DAYS: want 0 (off) or more")
 	}
 	checkAddrOffSandboxNetwork(r, cfg.Addr, cfg.SandboxNetwork)
 	// net.Listen would refuse it too, but only after the rest of startup ran.

@@ -741,7 +741,10 @@ after an archive. A stopped host restarts on the next message with resume and lo
 other (setting one clears the other; both in one request is `invalid_request`). Set aside is not archived: host,
 agent and worktrees stay as they are. The mirror clears `settled_at` on whatever needs the owner: a turn start, an
 unseen mark, a status approval, question, plan or failed; a set-aside session never hides one. Bringing a session
-back or pinning it stamps `unsettled_at`. Archived sessions are out of the sidebar's list and come from
+back or pinning it stamps `unsettled_at`. The server sets aside by itself, hourly, a session quiet for
+`BACKEND_SESSION_SETTLE_DAYS` days (default 7, 0 off; `sessions.Service.RunSettle`) and announces it. It skips one
+that is pinned, unseen, working, queued or waiting for the owner, and one the owner brought back within those days.
+Archived sessions are out of the sidebar's list and come from
 `GET /api/sessions?archived=true`, each with its `archivedAt`.
 
 **Session title (helper model).** Without an owner's title it is the first message's first line (`title_source`
