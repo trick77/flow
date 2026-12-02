@@ -104,6 +104,133 @@ type run struct {
 	provider bool
 	// sent is the turn's message.send.
 	sent event.Command
+	// tasks are the sidecar's live background tasks, read from the passthrough drafts as the sidecar reads Claude
+	// Code's messages: a sidecar process that dies takes them along and reports none of their ends, so ended does.
+	tasks tasks
+}
+
+// task is one background task of Claude Code's: its run, the call that started it (the UI shows the task on that
+// call's row) and whether it is ambient (a watcher, housekeeping: no run to end, no stop for it).
+type task struct {
+	id, runID, toolUseID string
+	ambient              bool
+}
+
+// tasks follows the background tasks as session.ts trackTask does: each system/background_tasks_changed lists every
+// live task and replaces the last list; system/task_started adds what the list does not say; a
+// system/task_notification ends a task, while the list may still hold it for a while.
+type tasks struct {
+	live []task
+	// starts: per task id what its task_started said.
+	starts map[string]task
+	// ended: tasks whose own end came while the list still holds them; an id leaves with the task's last entry.
+	ended map[string]bool
+}
+
+// taskMessage is the part of a passthrough's raw Claude Code message the task tracking reads.
+type taskMessage struct {
+	TaskID         string            `json:"task_id"`
+	RunID          string            `json:"run_id"`
+	ToolUseID      string            `json:"tool_use_id"`
+	Ambient        bool              `json:"ambient"`
+	SkipTranscript bool              `json:"skip_transcript"`
+	Tasks          []json.RawMessage `json:"tasks"`
+}
+
+// see takes one draft on its way to the host.
+func (ts *tasks) see(d event.EventDraft) {
+	if d.Kind != event.KindProviderPassthrough {
+		return
+	}
+	var p event.ProviderPassthrough
+	if json.Unmarshal(d.Data, &p) != nil || p.RawTruncated {
+		return
+	}
+	var m taskMessage
+	if json.Unmarshal(p.Raw, &m) != nil {
+		return
+	}
+	switch p.Name {
+	case "system/background_tasks_changed":
+		ts.live = ts.live[:0]
+		for _, raw := range m.Tasks {
+			var e taskMessage
+			if json.Unmarshal(raw, &e) != nil || e.TaskID == "" {
+				continue
+			}
+			ts.live = append(ts.live, task{id: e.TaskID, runID: e.RunID, ambient: e.Ambient})
+		}
+		for id := range ts.ended {
+			if !ts.listed(id) {
+				delete(ts.ended, id)
+			}
+		}
+	case "system/task_started":
+		if m.TaskID == "" {
+			return
+		}
+		if ts.starts == nil {
+			ts.starts = map[string]task{}
+		}
+		// As the UI reads it: skip_transcript is ambient too.
+		ts.starts[m.TaskID] = task{toolUseID: m.ToolUseID, ambient: m.Ambient || m.SkipTranscript}
+	case "system/task_notification":
+		if m.TaskID == "" {
+			return
+		}
+		delete(ts.starts, m.TaskID)
+		if ts.listed(m.TaskID) {
+			if ts.ended == nil {
+				ts.ended = map[string]bool{}
+			}
+			ts.ended[m.TaskID] = true
+		}
+	}
+}
+
+func (ts *tasks) listed(id string) bool {
+	for _, t := range ts.live {
+		if t.id == id {
+			return true
+		}
+	}
+	return false
+}
+
+// unreported takes the live tasks that still owe an end and that are work, and forgets all of them.
+func (ts *tasks) unreported() []task {
+	var out []task
+	for _, t := range ts.live {
+		s := ts.starts[t.id]
+		if ts.ended[t.id] || t.ambient || s.ambient {
+			continue
+		}
+		t.toolUseID = s.toolUseID
+		out = append(out, t)
+	}
+	*ts = tasks{}
+	return out
+}
+
+// taskStopped is the end of a task that died with its process, in the shape the sidecar gives the ends it writes
+// for the tasks of a query that ended (session.ts consume): a system/task_notification passthrough, stopped, marked
+// synthetic, on the row of the call that started the task.
+func taskStopped(t task) event.EventDraft {
+	raw := struct {
+		Type      string `json:"type"`
+		Subtype   string `json:"subtype"`
+		TaskID    string `json:"task_id"`
+		RunID     string `json:"run_id,omitempty"`
+		ToolUseID string `json:"tool_use_id,omitempty"`
+		Status    string `json:"status"`
+		Summary   string `json:"summary"`
+		Synthetic bool   `json:"synthetic"`
+	}{"system", "task_notification", t.id, t.runID, t.toolUseID, "stopped", "", true}
+	b, _ := json.Marshal(raw) // a struct of strings always marshals
+	d := adapterkit.Draft(event.KindProviderPassthrough, event.ProviderPassthrough{Provider: event.ProviderClaude,
+		Name: "system/task_notification", Raw: b})
+	d.ParentTool = t.toolUseID
+	return d
 }
 
 // Run implements host.Adapter: it relays commands and drafts, restarts the sidecar on the next message after it
@@ -185,8 +312,16 @@ func (r *run) forward(d event.EventDraft) {
 			r.turn, r.interrupted, r.provider = true, false, true
 		}
 	case event.KindTurnEnded:
-		r.turn, r.provider = false, false
+		// The end of a provider turn while the owner's message opened the turn (the host dropped the
+		// announcement): the host drops this end too (strayEnd), so the owner's turn stays open here as well, and a
+		// sidecar that dies in it still ends it.
+		var t event.TurnEnded
+		stray := r.turn && !r.provider && json.Unmarshal(d.Data, &t) == nil && t.Origin == event.TurnOriginProvider
+		if !stray {
+			r.turn, r.provider = false, false
+		}
 	}
+	r.tasks.see(d)
 	select {
 	case r.out <- d:
 	case <-r.ctx.Done(): // the host stops: it writes nothing more
@@ -217,6 +352,12 @@ func (r *run) ended() {
 	p.reap(r.a.cfg.KillWait, r.forward)
 	r.p = nil
 	r.a.cfg.Log.Warn("sidecar ended", "exit", p.exitText(), "turnOpen", r.turn)
+	// The background tasks went with the process. A sidecar that ended its query cleanly reported them itself, and
+	// those ends passed above; the rest get theirs here, or the UI shows them running with nothing behind them.
+	// Before the turn's end, so they land inside a turn still open, as the sidecar's own do.
+	for _, t := range r.tasks.unreported() {
+		r.forward(taskStopped(t))
+	}
 	if !r.turn {
 		return
 	}
@@ -259,6 +400,7 @@ func (r *run) stop() {
 	}
 	p.reap(r.a.cfg.KillWait, discard)
 	r.p = nil
+	r.tasks = tasks{}
 }
 
 // spawn starts a sidecar and queues its start line.

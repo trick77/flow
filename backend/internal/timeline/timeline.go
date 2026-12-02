@@ -341,11 +341,9 @@ func (a *API) InterruptTurn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in apitypes.InterruptRequest
-	if r.ContentLength != 0 {
-		if err := httpapi.Decode(r, &in); err != nil {
-			httpapi.WriteError(w, err)
-			return
-		}
+	if err := httpapi.DecodeOptional(r, &in); err != nil {
+		httpapi.WriteError(w, err)
+		return
 	}
 	if _, _, err := a.Sessions.CommandIfRunning(r.Context(), se.ID, "interrupt-"+store.NewID(), event.CmdTurnInterrupt,
 		event.TurnInterrupt{Background: in.Background}); err != nil {

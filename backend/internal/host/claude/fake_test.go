@@ -57,6 +57,11 @@ func (f *fake) emit(kind event.EventKind, payload any) {
 	f.raw(string(b))
 }
 
+func (f *fake) passthrough(name string, raw any) {
+	f.emit(event.KindProviderPassthrough, event.ProviderPassthrough{Provider: event.ProviderClaude, Name: name,
+		Raw: mustJSON(raw)})
+}
+
 func mustJSON(v any) json.RawMessage {
 	b, _ := json.Marshal(v)
 	return b
@@ -185,6 +190,40 @@ func (f *fake) turn(id, text string) (code int, stop bool) {
 				return 3, true
 			}
 		}
+	case "announce": // the turn ends, Claude Code begins one by itself, and the sidecar waits for the next command
+		f.emit(event.KindTurnEnded, ended(event.TurnOutcomeCompleted, 0.5))
+		f.emit(event.KindTurnStarted, event.TurnStarted{Origin: event.TurnOriginProvider})
+	case "marked-crash": // the provider turn's end, marked, then the sidecar dies in the owner's turn
+		t := ended(event.TurnOutcomeCompleted, 0)
+		t.Origin = event.TurnOriginProvider
+		f.emit(event.KindTurnEnded, t)
+		return 3, true
+	case "tasks", "tasks-ended", "tasks-reported":
+		// Background tasks: bash_1 started by a call, bash_2 without a start seen, mon_1 ambient. tasks-ended: bash_2
+		// ends by itself while the list still holds it. Then the turn ends and the process goes; tasks-reported:
+		// cleanly, with the ends the sidecar writes for the tasks of its query.
+		f.passthrough("system/task_started", map[string]any{"type": "system", "subtype": "task_started",
+			"task_id": "bash_1", "run_id": "run_bash_1", "tool_use_id": "toolu_bash_1"})
+		f.passthrough("system/background_tasks_changed", map[string]any{"type": "system",
+			"subtype": "background_tasks_changed", "tasks": []map[string]any{
+				{"task_id": "bash_1", "run_id": "run_bash_1"},
+				{"task_id": "bash_2", "run_id": "run_bash_2"},
+				{"task_id": "mon_1", "run_id": "run_mon_1", "ambient": true},
+			}})
+		if text == "tasks-ended" {
+			f.passthrough("system/task_notification", map[string]any{"type": "system", "subtype": "task_notification",
+				"task_id": "bash_2", "run_id": "run_bash_2", "status": "completed", "summary": "done"})
+		}
+		f.emit(event.KindTurnEnded, ended(event.TurnOutcomeCompleted, 0.5))
+		if text == "tasks-reported" {
+			for _, id := range []string{"bash_1", "bash_2"} {
+				f.passthrough("system/task_notification", map[string]any{"type": "system",
+					"subtype": "task_notification", "task_id": id, "run_id": "run_" + id, "status": "stopped",
+					"summary": "", "synthetic": true})
+			}
+			return 0, true
+		}
+		return 3, true
 	case "lastwords": // much stderr right before it exits: the tail must still reach the journal
 		f.emit(event.KindTurnEnded, ended(event.TurnOutcomeCompleted, 0.5))
 		line := strings.Repeat("w", 99) + "\n"

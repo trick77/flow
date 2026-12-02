@@ -336,6 +336,34 @@ func TestInterruptTurn_backgroundIntent(t *testing.T) {
 			t.Errorf("interrupt %s: %d, want 400", body, c)
 		}
 	}
+	// A body without a declared length that carries nothing (chunked, empty or blank) is no body either, whatever its
+	// Content-Type.
+	for _, c := range []struct{ body, contentType string }{{"", ""}, {" \n\t", "text/plain"}, {"", "application/json"}} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(c.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.ContentLength = -1
+		req.TransferEncoding = []string{"chunked"}
+		if c.contentType != "" {
+			req.Header.Set("Content-Type", c.contentType)
+		}
+		// The background stop before: the plain stop must come from this request.
+		_ = r.post(t, "/s/"+r.id+"/interrupt", `{"background":true}`)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("chunked interrupt %q (%s): %d", c.body, c.contentType, resp.StatusCode)
+		}
+		p = event.TurnInterrupt{}
+		if cmd := r.fake.last(); cmd.Kind != event.CmdTurnInterrupt || json.Unmarshal(cmd.Data, &p) != nil ||
+			p.Background {
+			t.Errorf("chunked interrupt %q sent %s %s, want a plain stop", c.body, cmd.Kind, cmd.Data)
+		}
+	}
 }
 
 // A stream of a session whose sandbox is stopped asks for the sandbox ever more rarely (each look takes the

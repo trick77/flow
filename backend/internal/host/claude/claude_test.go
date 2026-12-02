@@ -1090,3 +1090,201 @@ func TestCrash_providerTurnEndIsMarked(t *testing.T) {
 		t.Errorf("the provider turn ended %+v, want marked, adapter_exited", ends[1])
 	}
 }
+
+// adapterRun runs an adapter on the fake sidecar without a host: the test sees every draft it forwards, and its
+// journal.
+type adapterRun struct {
+	t       *testing.T
+	a       *claude.Adapter
+	out     chan event.EventDraft
+	journal *syncBuffer
+}
+
+func newAdapterRun(t *testing.T) *adapterRun {
+	t.Helper()
+	dir := t.TempDir()
+	env, _ := claude.Env(baseEnviron(), "")
+	journal := &syncBuffer{}
+	a := claude.New(claude.Config{
+		Argv: []string{os.Args[0], "-test.run=^TestFakeSidecar$", "--", fakeMarker, filepath.Join(dir, "dump.jsonl")},
+		Dir:  dir, Env: env,
+		Session: claude.Session{ID: sid, Cwd: dir, ClaudeExecutable: layout.ClaudeCLI, SettingsPath: layout.Settings,
+			Version: "1.2.3", MCPCommand: "/opt/flow/releases/1.2.3/flowd", MCPToken: "mcp-token"},
+		State: func() adapterkit.AgentState { return adapterkit.AgentState{} },
+		Log:   slog.New(slog.NewTextHandler(journal, nil)),
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	out := make(chan event.EventDraft, 64)
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx, out) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return &adapterRun{t: t, a: a, out: out, journal: journal}
+}
+
+func (r *adapterRun) send(id, text string) {
+	r.t.Helper()
+	if err := r.a.Send(command(r.t, id, event.CmdMessageSend, event.MessageSend{MessageID: id, Text: text,
+		Origin: event.MessageOriginUser})); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// until takes drafts until done says the last one completes the set, and returns them all.
+func (r *adapterRun) until(done func(event.EventDraft) bool) []event.EventDraft {
+	r.t.Helper()
+	var got []event.EventDraft
+	for {
+		select {
+		case d := <-r.out:
+			got = append(got, d)
+			if done(d) {
+				return got
+			}
+		case <-time.After(10 * time.Second):
+			r.t.Fatalf("drafts so far %s", raw(r.t, got))
+		}
+	}
+}
+
+func (r *adapterRun) waitJournal(s string) {
+	r.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(r.journal.String(), s) {
+		if time.Now().After(deadline) {
+			r.t.Fatalf("journal has no %q:\n%s", s, r.journal.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func kindIs(k event.EventKind) func(event.EventDraft) bool {
+	return func(d event.EventDraft) bool { return d.Kind == k }
+}
+
+// A message.send reaches the sidecar after it announced a turn of its own: the host drops the announcement and the
+// marked end, and the owner's turn stays open. The adapter must agree: when the sidecar then dies, the owner's
+// message is reported as not run and its turn fails.
+func TestCrash_afterStrayProviderEnd(t *testing.T) {
+	r := newAdapterRun(t)
+	r.send("m1", "announce")
+	r.until(kindIs(event.KindTurnStarted))
+	r.send("m2", "marked-crash")
+	var ends []event.TurnEnded
+	got := r.until(func(d event.EventDraft) bool {
+		if d.Kind != event.KindTurnEnded {
+			return false
+		}
+		var te event.TurnEnded
+		if err := json.Unmarshal(d.Data, &te); err != nil {
+			t.Fatal(err)
+		}
+		ends = append(ends, te)
+		return te.Origin == ""
+	})
+	if len(ends) != 2 || ends[0].Origin != event.TurnOriginProvider {
+		t.Fatalf("turn.ended drafts %s, want the marked one forwarded, then the owner's turn's", raw(t, ends))
+	}
+	if ends[1].Outcome != event.TurnOutcomeError || ends[1].ErrorCode != adapterkit.CodeExited {
+		t.Errorf("the owner's turn ended %+v, want error, adapter_exited", ends[1])
+	}
+	notRun := false
+	for _, d := range got {
+		if d.Kind != event.KindNotice {
+			continue
+		}
+		var n event.Notice
+		_ = json.Unmarshal(d.Data, &n)
+		if n.Code == adapterkit.NoticeNotRun && n.Params["messageId"] == "m2" {
+			notRun = true
+		}
+	}
+	if !notRun {
+		t.Errorf("no %s notice for m2 in %s", adapterkit.NoticeNotRun, raw(t, got))
+	}
+}
+
+// taskEnds are the system/task_notification passthroughs among drafts, by task id.
+func taskEnds(t *testing.T, drafts []event.EventDraft) map[string]event.EventDraft {
+	t.Helper()
+	out := map[string]event.EventDraft{}
+	for _, d := range drafts {
+		if d.Kind != event.KindProviderPassthrough {
+			continue
+		}
+		var p event.ProviderPassthrough
+		if err := json.Unmarshal(d.Data, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Name != "system/task_notification" {
+			continue
+		}
+		var m struct {
+			TaskID    string `json:"task_id"`
+			Synthetic bool   `json:"synthetic"`
+		}
+		_ = json.Unmarshal(p.Raw, &m)
+		if !m.Synthetic {
+			continue // a task's own end
+		}
+		if _, dup := out[m.TaskID]; dup {
+			t.Errorf("task %s ended twice", m.TaskID)
+		}
+		out[m.TaskID] = d
+	}
+	return out
+}
+
+// The background tasks die with a sidecar process that goes between turns: each one that is work and did not end by
+// itself gets the end the sidecar would have written; an ambient task and one that reported its own end get none,
+// and nor does any after the sidecar wrote them itself.
+func TestCrash_backgroundTasksEnded(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		// want: the synthetic ends, by task id, whoever wrote them (the sidecar's own pass through unchanged).
+		want []string
+	}{
+		{"tasks", []string{"bash_1", "bash_2"}},
+		{"tasks-ended", []string{"bash_1"}},
+		{"tasks-reported", []string{"bash_1", "bash_2"}},
+	} {
+		t.Run(c.text, func(t *testing.T) {
+			r := newAdapterRun(t)
+			r.send("m1", c.text)
+			got := r.until(kindIs(event.KindTurnEnded))
+			r.waitJournal("sidecar ended")
+			// Run handles the next message only once ended is done: everything it forwards comes before.
+			r.send("m2", "hello")
+			got = append(got, r.until(kindIs(event.KindTurnEnded))...)
+			ends := taskEnds(t, got)
+			if len(ends) != len(c.want) {
+				t.Fatalf("synthetic task ends %s, want %v", raw(t, ends), c.want)
+			}
+			if c.text == "tasks-reported" {
+				return // the sidecar's own, checked above for no second end
+			}
+			for _, id := range c.want {
+				d, ok := ends[id]
+				if !ok {
+					t.Fatalf("no end for %s in %s", id, raw(t, got))
+				}
+				var p event.ProviderPassthrough
+				_ = json.Unmarshal(d.Data, &p)
+				tool, wantParent := "", ""
+				if id == "bash_1" {
+					tool, wantParent = `"tool_use_id":"toolu_bash_1",`, "toolu_bash_1"
+				}
+				wantRaw := `{"type":"system","subtype":"task_notification","task_id":"` + id + `","run_id":"run_` + id +
+					`",` + tool + `"status":"stopped","summary":"","synthetic":true}`
+				if p.Provider != event.ProviderClaude || string(p.Raw) != wantRaw {
+					t.Errorf("end of %s: %s, want raw %s", id, raw(t, p), wantRaw)
+				}
+				if d.ParentTool != wantParent {
+					t.Errorf("end of %s on %q, want %q", id, d.ParentTool, wantParent)
+				}
+			}
+		})
+	}
+}

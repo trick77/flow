@@ -175,6 +175,10 @@ export class Session {
     string,
     { toolUseId?: string; ambient: boolean }
   >();
+  // endedTasks: tasks whose own task_notification came while the list still
+  // holds them (it lags the end): they get no second end when the query
+  // goes. An id leaves with the task's last list entry.
+  private readonly endedTasks = new Set<string>();
   private active: Pending | undefined;
   private readonly queue: Pending[] = [];
   private readonly answered = new Set<string>();
@@ -380,15 +384,17 @@ export class Session {
     if (this.q === q) {
       this.q = undefined;
       this.input = undefined;
-      // The background tasks went with the process.
+      // The background tasks went with the process. One that reported its
+      // own end already has it, and an ambient one shows no run to end.
       for (const task of this.background) {
-        ended.push({
-          task,
-          toolUseId: this.taskStarts.get(task.id)?.toolUseId,
-        });
+        const start = this.taskStarts.get(task.id);
+        if (this.endedTasks.has(task.id)) continue;
+        if (task.ambient || start?.ambient === true) continue;
+        ended.push({ task, toolUseId: start?.toolUseId });
       }
       this.background = [];
       this.taskStarts.clear();
+      this.endedTasks.clear();
       // A re-created query is checked again: its Claude Code process loads
       // the definitions anew.
       this.agentsChecked = false;
@@ -396,24 +402,31 @@ export class Session {
       this.lostAgents = new Set();
     }
     // None of them reports its own end now: each gets one here, or the UI
-    // would show it running (and a stop for it) with nothing behind it.
+    // would show it running (and a stop for it) with nothing behind it. They
+    // go before the end of a turn still open, so they land inside it; one
+    // that cannot be written keeps neither the next one nor the turn's end
+    // from going out.
     for (const { task: t, toolUseId } of ended) {
-      await this.emit(
-        passthrough(
-          "system/task_notification",
-          {
-            type: "system",
-            subtype: "task_notification",
-            task_id: t.id,
-            ...(t.runId !== undefined && { run_id: t.runId }),
-            ...(toolUseId !== undefined && { tool_use_id: toolUseId }),
-            status: "stopped",
-            summary: "",
-            synthetic: true,
-          },
-          toolUseId,
-        ),
-      );
+      try {
+        await this.emit(
+          passthrough(
+            "system/task_notification",
+            {
+              type: "system",
+              subtype: "task_notification",
+              task_id: t.id,
+              ...(t.runId !== undefined && { run_id: t.runId }),
+              ...(toolUseId !== undefined && { tool_use_id: toolUseId }),
+              status: "stopped",
+              summary: "",
+              synthetic: true,
+            },
+            toolUseId,
+          ),
+        );
+      } catch (err) {
+        this.deps.log(`task ${t.id} end not written: ${errorText(err)}`);
+      }
     }
     await this.lost();
   }
@@ -555,6 +568,11 @@ export class Session {
             ambient: e.ambient === true,
           });
         }
+        for (const ended of [...this.endedTasks]) {
+          if (!this.background.some((b) => b.id === ended)) {
+            this.endedTasks.delete(ended);
+          }
+        }
         return;
       }
       case "task_started":
@@ -568,7 +586,9 @@ export class Session {
         });
         return;
       case "task_notification":
-        if (id !== undefined) this.taskStarts.delete(id);
+        if (id === undefined) return;
+        this.taskStarts.delete(id);
+        if (this.background.some((b) => b.id === id)) this.endedTasks.add(id);
         return;
     }
   }
