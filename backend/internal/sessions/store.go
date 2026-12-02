@@ -67,6 +67,10 @@ type Store interface {
 	// ApplyMirror records progress through the log; it never moves LastSeq backwards.
 	ApplyMirror(ctx context.Context, id string, m Mirror) error
 	MarkSeen(ctx context.Context, id string, seq int64) error
+	// SettleIdle sets aside (settled_at = now) every session quiet since before that nothing keeps in the main
+	// list: not archived, not set aside already, not pinned, seen, idle, done or failed, and not brought back by the
+	// owner since before. Returns their ids.
+	SettleIdle(ctx context.Context, before, now time.Time) ([]string, error)
 	// Archive marks a session archived; cleanupPending: its sandbox was stopped, so its host and worktrees are still
 	// there, to be removed at the next bring-up (CleanedUp then).
 	Archive(ctx context.Context, id string, cleanupPending bool) error

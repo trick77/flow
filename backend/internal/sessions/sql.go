@@ -249,6 +249,29 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 	return affected(res, err, "session "+id)
 }
 
+// SettleIdle implements Store in one statement, so a mirror or an owner's change between a read and the write cannot
+// be overwritten: the guard is the UPDATE's own.
+func (s SQL) SettleIdle(ctx context.Context, before, now time.Time) ([]string, error) {
+	b := store.Format(before)
+	rows, err := s.DB.QueryContext(ctx, `UPDATE sessions SET settled_at = ?
+		WHERE archived_at IS NULL AND settled_at IS NULL AND pinned = 0 AND unseen = 0
+		AND status IN ('idle', 'done', 'failed') AND last_activity_at < ? AND (unsettled_at IS NULL OR unsettled_at < ?)
+		RETURNING id`, store.Format(now), b, b)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // MarkSeen implements Store.
 func (s SQL) MarkSeen(ctx context.Context, id string, seq int64) error {
 	res, err := s.DB.ExecContext(ctx, `UPDATE sessions SET seen_seq = max(seen_seq, ?),

@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -81,7 +82,14 @@ type Service struct {
 	// run yet (a create, the first message after a stop), never for a host already running. It bounds its own work and
 	// cannot fail the start: the config sync. nil: none.
 	BeforeHost func(ctx context.Context, api flowdproto.API, provider string)
+	// Now is the idle rule's clock; nil: time.Now.
+	Now func() time.Time
+	// SettleAfter is how long a session stays quiet before the server sets it aside (BACKEND_SESSION_SETTLE_DAYS);
+	// 0 turns the rule off. SettleTick is how often RunSettle looks (0: DefaultSettleTick).
+	SettleAfter, SettleTick time.Duration
 
+	// settling holds RunSettle started by GoSettle (WaitSettle waits for it).
+	settling sync.WaitGroup
 	// titling holds the background title calls (FlushTitles and tests wait for them).
 	titling sync.WaitGroup
 
@@ -421,6 +429,61 @@ func (s *Service) FlushTitles(d time.Duration) bool {
 		return false
 	}
 }
+
+// DefaultSettleTick is how often RunSettle looks when SettleTick is 0: the rule counts days, an hour late is nothing.
+const DefaultSettleTick = time.Hour
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+// SettleIdle sets aside every session quiet for SettleAfter that nothing keeps in the main list (Store.SettleIdle)
+// and announces each; the count of them. A no-op while SettleAfter is 0.
+func (s *Service) SettleIdle(ctx context.Context) (int, error) {
+	if s.SettleAfter <= 0 {
+		return 0, nil
+	}
+	now := s.now()
+	ids, err := s.Store.SettleIdle(ctx, now.Add(-s.SettleAfter), now)
+	for _, id := range ids {
+		s.Publish(ctx, id)
+	}
+	return len(ids), err
+}
+
+// RunSettle applies the idle rule at once and then every SettleTick until ctx ends; at once returns while SettleAfter
+// is 0. A failed pass is logged and the next one tries again.
+func (s *Service) RunSettle(ctx context.Context) {
+	if s.SettleAfter <= 0 {
+		return
+	}
+	t := time.NewTicker(cmp.Or(s.SettleTick, DefaultSettleTick))
+	defer t.Stop()
+	for {
+		if n, err := s.SettleIdle(ctx); err != nil {
+			if ctx.Err() == nil {
+				s.Log.Error("settle idle sessions", "err", err)
+			}
+		} else if n > 0 {
+			s.Log.Info("settled idle sessions", "count", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// GoSettle runs RunSettle in the background, held for WaitSettle.
+func (s *Service) GoSettle(ctx context.Context) { s.settling.Go(func() { s.RunSettle(ctx) }) }
+
+// WaitSettle waits for the RunSettle that GoSettle started to return (after its ctx ended): no write of it lands
+// after the database closed.
+func (s *Service) WaitSettle() { s.settling.Wait() }
 
 // ModeRank orders the modes from least to most permissive (the contract's order); -1 for one the contract does not
 // list. A mode above a session's cap ranks higher than the cap.

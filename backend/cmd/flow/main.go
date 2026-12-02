@@ -116,10 +116,11 @@ func serve() error {
 		if err != nil {
 			return err
 		}
-		// Runs before db.Close (defers run last first): background title calls end with base and are waited for,
-		// so none touches the database after it closed.
+		// Runs before db.Close (defers run last first): background title calls and the idle rule end with base and
+		// are waited for, so none touches the database after it closed.
 		defer func() {
 			cancel()
+			svc.WaitSettle()
 			if !svc.FlushTitles(titleFlushTimeout) {
 				slog.Warn("helper title calls still running at shutdown")
 			}
@@ -223,6 +224,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.Limits = flowdproto.Limits{MemoryMaxBytes: cfg.Session.MemoryBytes, CPUQuotaPercent: cfg.Session.CPUPercent,
 		TasksMax: cfg.Session.Tasks}
 	svc.Replay = cfg.SessionReplay
+	svc.SettleAfter = time.Duration(cfg.SessionSettleDays) * 24 * time.Hour
 	if err := attachHelper(svc, cfg.Helper, os.LookupEnv, meter, slog.Default()); err != nil {
 		return nil, err
 	}
@@ -273,6 +275,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	}
 	// After Reconcile: a renewal due at start pushes to sandbox rows that are settled.
 	go gh.Run(ctx)
+	svc.GoSettle(ctx)
 	areas.Profile = &profile.API{Store: profile.SQL{DB: db}, Changed: creds.Changed, Publish: publish,
 		Sync: func(ctx context.Context) (profile.ConfigSync, bool, error) { return cs.Start(ctx, nil) }}
 	areas.Connections = &credentials.API{Service: creds, GitHub: gh}
