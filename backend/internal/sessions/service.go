@@ -768,6 +768,13 @@ func (s *Service) CommandHeld(ctx context.Context, id, cmdID string, kind event.
 		return flowdproto.CommandResult{}, false, err
 	}
 	res, err := api.Command(ctx, c)
+	if err == nil {
+		attrs := []any{"session", id, "kind", kind, "cmd", cmdID}
+		if started {
+			attrs = append(attrs, "started", true)
+		}
+		s.Log.Info("session command", attrs...)
+	}
 	if started && stopAfter {
 		if serr := api.StopSession(ctx, id, false); serr != nil && !errors.Is(serr, flowdproto.ErrNotFound) {
 			s.Log.Warn("stopping the host started for a command", "session", id, "err", serr)
@@ -949,6 +956,9 @@ func (s *Service) Command(ctx context.Context, id, cmdID string, kind event.Comm
 			res, err = api.Command(ctx, c)
 		}
 	}
+	if err == nil {
+		s.Log.Info("session command", "session", id, "kind", kind, "cmd", cmdID)
+	}
 	return res, commandError(err)
 }
 
@@ -1075,6 +1085,7 @@ func (s *Service) follow(ctx context.Context, id string, f *follower) {
 	defer unsubscribe()
 	wait := retry
 	unknown := map[string]bool{}
+	tools := map[string]toolInfo{} // open tools, kept across stream reconnects
 	for ctx.Err() == nil {
 		DrainChanges(changes) // only changes after this look count
 		next := retry
@@ -1089,7 +1100,7 @@ func (s *Service) follow(ctx context.Context, id string, f *follower) {
 			api, err := s.Sandboxes.Warm(ctx, se.ProjectID)
 			switch {
 			case err == nil:
-				s.mirror(ctx, api, se, unknown)
+				s.mirror(ctx, api, se, unknown, tools)
 			case errors.Is(err, sandboxes.ErrNotWarm):
 				s.turnCutOff(ctx, se)
 			}
@@ -1201,8 +1212,10 @@ func (s *Service) dropUnknown(id string, m *Mirror, unknown map[string]bool) {
 	drop("effort", &m.Effort, validEffort(m.Effort))
 }
 
-// mirror follows one stream from the row's last seq until it fails; unknown is dropUnknown's, kept by the follower.
-func (s *Service) mirror(ctx context.Context, api flowdproto.API, se Session, unknown map[string]bool) {
+// mirror follows one stream from the row's last seq until it fails; unknown is dropUnknown's, tools logEvent's,
+// both kept by the follower.
+func (s *Service) mirror(ctx context.Context, api flowdproto.API, se Session, unknown map[string]bool,
+	tools map[string]toolInfo) {
 	last := se.LastSeq
 	ms := metering.Session{ID: se.ID, ProjectID: se.ProjectID, ParentID: se.ParentID, Provider: se.Provider,
 		ClaudeAuth: se.ClaudeAuth, Model: se.Model, Effort: rowEffort(se)}
@@ -1261,8 +1274,93 @@ func (s *Service) mirror(ctx context.Context, api flowdproto.API, se Session, un
 			s.Log.Error("mirror", "session", se.ID, "err", err)
 			return
 		}
+		// After the apply: a failed one replays the event from the stored seq, which would log it twice.
+		s.logEvent(se, e, tools)
 		if publish {
 			s.Publish(ctx, se.ID)
+		}
+	}
+}
+
+// toolInfo is what the follower keeps of a started tool until it finishes, for its finish line.
+type toolInfo struct {
+	name       string
+	kind       event.ToolKind
+	background bool
+	started    time.Time // the tool.started event's time
+}
+
+// slowTool is the duration from which a finished tool is logged even when it went well.
+const slowTool = 60_000 // ms
+
+// logEvent writes what a session does to the server log: turns, bash tools starting, slow or failed tools
+// finishing. Never content (messages, commands, paths, output): ids, names, codes and numbers only. tools holds
+// the turn's open tools, kept by the follower across stream reconnects; only a tool started before a server
+// restart finishes with an empty name.
+func (s *Service) logEvent(se Session, e event.Event, tools map[string]toolInfo) {
+	attrs := []any{"session", se.ID, "project", se.ProjectID}
+	if e.Turn != "" {
+		attrs = append(attrs, "turn", e.Turn)
+	}
+	switch e.Kind {
+	case event.KindTurnStarted:
+		if p, err := e.Payload(); err == nil {
+			ts := p.(*event.TurnStarted)
+			origin := ts.Origin
+			if origin == "" {
+				origin = event.TurnOriginUser
+			}
+			s.Log.Info("turn started", append(attrs, "origin", origin, "model", ts.Model, "effort", ts.Effort)...)
+		}
+	case event.KindTurnEnded:
+		if p, err := e.Payload(); err == nil {
+			te := p.(*event.TurnEnded)
+			attrs = append(attrs, "outcome", te.Outcome, "durationMs", te.DurationMs)
+			if te.ErrorCode != "" {
+				attrs = append(attrs, "errorCode", te.ErrorCode)
+			}
+			if e.Cmd != "" {
+				attrs = append(attrs, "cmd", e.Cmd)
+			}
+			if te.Usage != nil {
+				attrs = append(attrs, "inputTokens", te.Usage.InputTokens, "outputTokens", te.Usage.OutputTokens)
+			}
+			s.Log.Info("turn ended", attrs...)
+		}
+		clear(tools)
+	case event.KindToolStarted:
+		if p, err := e.Payload(); err == nil {
+			ts := p.(*event.ToolStarted)
+			tools[ts.ToolID] = toolInfo{name: ts.Name, kind: ts.Kind, background: ts.Background, started: e.TS}
+			if ts.Kind == event.ToolKindBash {
+				attrs = append(attrs, "tool", ts.Name, "kind", ts.Kind)
+				if ts.Background {
+					attrs = append(attrs, "background", true)
+				}
+				s.Log.Info("tool started", attrs...)
+			}
+		}
+	case event.KindToolFinished:
+		if p, err := e.Payload(); err == nil {
+			tf := p.(*event.ToolFinished)
+			t := tools[tf.ToolID]
+			delete(tools, tf.ToolID)
+			dur := tf.DurationMs
+			if dur == 0 && !t.started.IsZero() {
+				// durationMs is optional: the difference of the two event times (host write times, so approximate).
+				dur = e.TS.Sub(t.started).Milliseconds()
+			}
+			if dur < slowTool && tf.Status == event.ToolStatusOk {
+				return
+			}
+			attrs = append(attrs, "tool", t.name, "kind", t.kind, "status", tf.Status, "durationMs", dur)
+			if tf.Result != nil && tf.Result.ExitCode != 0 {
+				attrs = append(attrs, "exitCode", tf.Result.ExitCode)
+			}
+			if t.background {
+				attrs = append(attrs, "background", true)
+			}
+			s.Log.Info("tool finished", attrs...)
 		}
 	}
 }
