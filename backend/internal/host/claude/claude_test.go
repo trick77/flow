@@ -459,6 +459,50 @@ func TestCrash_midTurn(t *testing.T) {
 	gapless(t, evs)
 }
 
+// The sidecar dies in a turn Claude Code began by itself: the turn fails as adapter_exited, or ends interrupted
+// after an interrupt, and no message is reported as not run: the owner sent none.
+func TestCrash_inProviderTurn(t *testing.T) {
+	for _, c := range []struct {
+		text    string
+		outcome event.TurnOutcome
+		code    string
+	}{
+		{"self", event.TurnOutcomeError, adapterkit.CodeExited},
+		{"self-interrupt", event.TurnOutcomeInterrupted, ""},
+	} {
+		t.Run(c.text, func(t *testing.T) {
+			r := newRig(t, opts{})
+			r.send("m1", c.text)
+			evs := r.waitKind(event.KindTurnStarted, 2)
+			var st event.TurnStarted
+			for _, e := range evs {
+				if e.Kind == event.KindTurnStarted {
+					_ = json.Unmarshal(e.Data, &st)
+				}
+			}
+			if st.Origin != event.TurnOriginProvider {
+				t.Fatalf("second turn started %s", raw(t, st))
+			}
+			if c.outcome == event.TurnOutcomeInterrupted {
+				if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			evs = r.waitKind(event.KindTurnEnded, 2)
+			te, _ := lastTurnEnded(t, evs)
+			if te.Outcome != c.outcome || te.ErrorCode != c.code {
+				t.Errorf("provider turn ended %+v", te)
+			}
+			for _, n := range notices(evs) {
+				if strings.HasPrefix(n, adapterkit.NoticeNotRun) {
+					t.Errorf("notice %q for a turn the owner did not start", n)
+				}
+			}
+			gapless(t, evs)
+		})
+	}
+}
+
 // A sidecar that cannot start fails the turn; the host lives on.
 func TestStart_failureFailsTheTurn(t *testing.T) {
 	r := newRig(t, opts{argv: []string{filepath.Join(t.TempDir(), "no-node")}})

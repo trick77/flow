@@ -168,6 +168,23 @@ func (f *fake) turn(id, text string) (code int, stop bool) {
 		f.emit(event.KindAssistantText, event.AssistantText{BlockID: id + ":0", Text: "Hello"})
 		f.emit(event.KindTurnEnded, ended(event.TurnOutcomeCompleted, 0.5))
 		return 0, text == "exit"
+	case "self", "self-interrupt": // the turn ends, Claude Code begins one by itself, then the sidecar dies in it
+		f.emit(event.KindAssistantText, event.AssistantText{BlockID: id + ":0", Text: "Hello"})
+		f.emit(event.KindTurnEnded, ended(event.TurnOutcomeCompleted, 0.5))
+		f.emit(event.KindTurnStarted, event.TurnStarted{Origin: event.TurnOriginProvider})
+		f.emit(event.KindAssistantText, event.AssistantText{BlockID: id + ":self", Text: "The build finished."})
+		if text == "self" {
+			return 3, true
+		}
+		for {
+			m, ok := f.next()
+			if !ok {
+				return f.exit(), true
+			}
+			if str(m, "kind") == "turn.interrupt" {
+				return 3, true
+			}
+		}
 	case "lastwords": // much stderr right before it exits: the tail must still reach the journal
 		f.emit(event.KindTurnEnded, ended(event.TurnOutcomeCompleted, 0.5))
 		line := strings.Repeat("w", 99) + "\n"

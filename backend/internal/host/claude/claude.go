@@ -99,6 +99,9 @@ type run struct {
 	// turn: a message.send went to the sidecar and its turn.ended has not come back; interrupted: a turn.interrupt
 	// followed it.
 	turn, interrupted bool
+	// provider: the open turn is one the sidecar announced (Claude Code began it by itself): no message.send to
+	// report as not run.
+	provider bool
 	// sent is the turn's message.send.
 	sent event.Command
 }
@@ -145,7 +148,7 @@ func (r *run) command(c event.Command) {
 			}
 			r.p = p
 		}
-		r.turn, r.interrupted = true, false
+		r.turn, r.interrupted, r.provider = true, false, false
 		r.sent = c
 	case event.CmdTurnInterrupt:
 		if r.turn {
@@ -172,8 +175,15 @@ func (r *run) draft(d event.EventDraft) {
 }
 
 func (r *run) forward(d event.EventDraft) {
-	if d.Kind == event.KindTurnEnded {
-		r.turn = false
+	switch d.Kind {
+	case event.KindTurnStarted:
+		// The sidecar announces a turn Claude Code began by itself; with a turn open the host drops the
+		// announcement, and so does this state.
+		if !r.turn {
+			r.turn, r.interrupted, r.provider = true, false, true
+		}
+	case event.KindTurnEnded:
+		r.turn, r.provider = false, false
 	}
 	select {
 	case r.out <- d:
@@ -183,7 +193,7 @@ func (r *run) forward(d event.EventDraft) {
 
 // endTurn ends the turn the sidecar can no longer end.
 func (r *run) endTurn(outcome event.TurnOutcome, code string) {
-	r.turn, r.interrupted = false, false
+	r.turn, r.interrupted, r.provider = false, false, false
 	r.forward(adapterkit.TurnEnded(outcome, code))
 }
 
@@ -199,6 +209,11 @@ func (r *run) ended() {
 	}
 	if r.interrupted {
 		r.endTurn(event.TurnOutcomeInterrupted, "")
+		return
+	}
+	if r.provider {
+		// Claude Code began the turn itself: no message of the owner's went unanswered.
+		r.endTurn(event.TurnOutcomeError, adapterkit.CodeExited)
 		return
 	}
 	var m event.MessageSend

@@ -53,6 +53,9 @@ export interface Turn {
   denied: Set<string>;
   // The last assistant error code seen in the turn.
   lastError?: string;
+  // provider: Claude Code began this turn itself: no user message went out,
+  // so no uuid is echoed.
+  provider?: boolean;
 }
 
 export interface TranslatorConfig {
@@ -209,6 +212,25 @@ export class Translator {
   // (tests that start mid-stream).
   seedStreamMessage(id: string, parentTool = ""): void {
     this.streamMessages.set(parentTool, id);
+  }
+
+  // selfStarted: m opens a turn Claude Code began by itself (a background
+  // task ended, a wake-up). Its request status names the user messages it
+  // answers; one that names none answers nobody. A CLI that never stamped a
+  // frame gives no way to tell, so it never counts. Reads no state it
+  // changes: the session asks before it translates m.
+  selfStarted(m: SDKMessage): boolean {
+    if (m.type !== "system" || m.subtype !== "status") return false;
+    if (m.status !== "requesting" || !this.echoes) return false;
+    const echo = m as {
+      user_message_uuid?: unknown;
+      user_message_uuids?: unknown;
+    };
+    if (typeof echo.user_message_uuid === "string") return false;
+    return !(
+      Array.isArray(echo.user_message_uuids) &&
+      echo.user_message_uuids.length > 0
+    );
   }
 
   translate(m: SDKMessage, turn?: Turn): Translation {
@@ -639,21 +661,24 @@ export class Translator {
   // stamp out on a turn without a client uuid (one Claude Code started
   // itself), on a crashed worker's zeroed result, and in older CLIs. So an
   // unstamped result is the running turn's only when it is zeroed or this
-  // CLI has never stamped a frame.
+  // CLI has never stamped a frame. A turn Claude Code began itself has no
+  // uuid to echo: the unstamped result is its own, a stamped one is not.
   private belongs(m: SDKResultMessage, turn: Turn): boolean {
     const uuids =
       m.user_message_uuids ??
       (m.user_message_uuid ? [m.user_message_uuid] : []);
+    if (turn.provider === true) return uuids.length === 0;
     if (uuids.length > 0) return uuids.includes(turn.uuid);
     return zeroed(m) || !this.echoes;
   }
 
   private result(m: SDKResultMessage, turn?: Turn): Translation {
     if (turn === undefined || !this.belongs(m, turn)) {
-      // A turn Claude Code started on its own (a background task's
-      // notification): no message.send to end, so its result is shown as is.
-      // The totals stay where they are: its spend is counted in the next
-      // turn that ends, the only place the contract has for it.
+      // No turn to end: a CLI that does not stamp its frames started one the
+      // session could not announce, or the session took none while it shuts
+      // down; or the result answers another turn. It is shown as is. The
+      // totals stay where they are: its spend is counted in the next turn
+      // that ends, the only place the contract has for it.
       return { drafts: [passthrough("result", m)], endsTurn: false };
     }
     // A zeroed result (crash, startup failure) says nothing about the spend:
