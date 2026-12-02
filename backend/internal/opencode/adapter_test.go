@@ -174,6 +174,12 @@ type fakeServe struct {
 	pendingBySession   map[string][]map[string]any
 	pendingAsked       []string
 	pendingStatus      int
+	// jobs is what the job list answers, each element in the server's shape; jobsStatus refuses that read and
+	// jobCancelStatusFor a job's cancel. jobCancels are the job ids the cancels named, refused ones included.
+	jobs               []map[string]any
+	jobsStatus         int
+	jobCancelStatusFor func(id string) int
+	jobCancels         []string
 
 	// Knobs, all set before the rig starts (the server has no request yet). The *For knobs are per call, from zero.
 	createStatus       int
@@ -329,6 +335,11 @@ func (f *fakeServe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/api/event":
 		f.events(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/api/experimental/job":
+		f.jobList(w, r)
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/experimental/job/") &&
+		strings.HasSuffix(r.URL.Path, "/cancel"):
+		f.jobCancel(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/session/active":
 		f.activeList(w)
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/permission"):
@@ -767,6 +778,47 @@ func (f *fakeServe) pendingAskedSessions() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.pendingAsked)
+}
+
+// jobList answers the job list ("jobs" in the request order): the jobs the test set, for this session only.
+func (f *fakeServe) jobList(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.order = append(f.order, "jobs")
+	status, jobs := f.jobsStatus, f.jobs
+	f.mu.Unlock()
+	if q := r.URL.Query(); q.Get("sessionID") != f.sid || q.Get("descendants") != "true" {
+		f.t.Errorf("job list %s, want this session's with its descendants", r.URL.RawQuery)
+	}
+	if status != 0 {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, `{"_tag":"InternalError","message":"no"}`)
+		return
+	}
+	if jobs == nil {
+		jobs = []map[string]any{}
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": jobs})
+}
+
+// jobCancel answers a job's cancel ("jobcancel" in the request order) with 204, or the status the test set for it.
+func (f *fakeServe) jobCancel(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/experimental/job/"), "/cancel")
+	f.mu.Lock()
+	f.order = append(f.order, "jobcancel")
+	f.jobCancels = append(f.jobCancels, id)
+	status := 0
+	if f.jobCancelStatusFor != nil {
+		status = f.jobCancelStatusFor(id)
+	}
+	f.mu.Unlock()
+	answer(w, status)
+}
+
+// jobCancelIDs are the job ids the cancels named, in order.
+func (f *fakeServe) jobCancelIDs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.jobCancels)
 }
 
 // cancel answers the inbox DELETE: the queued prompt is dropped, or already gone.
@@ -4619,5 +4671,232 @@ func TestCrossedMessageStreamBreak(t *testing.T) {
 	}
 	if f.messageCallCount() == 0 {
 		t.Error("the record was never read")
+	}
+}
+
+// runningJob is a job as the job list serves a running shell command.
+func runningJob(f *fakeServe, id string) map[string]any {
+	return map[string]any{"kind": "shell", "id": id, "sessionID": f.sid, "status": "running",
+		"title": "sleep 300; echo finished", "time": map[string]any{"started": 1796218990989}, "shellID": id,
+		"command": "sleep 300; echo finished"}
+}
+
+// backgroundStop sends the owner's stop of the background work.
+func (r *rig) backgroundStop(id string) {
+	r.t.Helper()
+	if _, err := r.h.Command(command(r.t, id, event.CmdTurnInterrupt, event.TurnInterrupt{Background: true})); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// jobResult is the inbox item the server enqueues with a background job's result, as it did for a cancelled one.
+func jobResult(f *fakeServe, inbox, job, state string) string {
+	return jsonFrame("session.inbox.enqueued", map[string]any{"inboxID": inbox, "sessionID": f.sid,
+		"item": map[string]any{"type": "synthetic", "delivery": "steer", "payload": map[string]any{
+			"text":        "<background-result kind=\"shell\" id=\"" + job + "\" state=\"" + state + "\">\n</background-result>",
+			"description": "sleep 300; echo finished",
+			"metadata":    map[string]any{"source": "shell", "shellID": job, "jobID": job, "state": state}}}})
+}
+
+// The owner's background stop with no turn open cancels the session's running jobs, and the run the server starts for
+// a cancelled job's result is stopped before the model is called: no turn is announced, and the next message is posted
+// without a stop first.
+func TestBackgroundStopCancelsJobs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		jobs []string
+	}{
+		{"one job", []string{"sh_1"}},
+		{"two jobs", []string{"sh_1", "sh_2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			r := providerRig(t, f)
+			f.mu.Lock()
+			for _, id := range tc.jobs {
+				f.jobs = append(f.jobs, runningJob(f, id))
+			}
+			// A job that ended meanwhile is listed with its end: it is not cancelled.
+			done := runningJob(f, "sh_done")
+			done["status"] = "completed"
+			f.jobs = append(f.jobs, done)
+			f.mu.Unlock()
+			n := len(f.requests())
+			interrupts := f.interruptCount()
+			r.backgroundStop("i1")
+			waitFor(t, "the cancels", func() bool { return len(f.jobCancelIDs()) == len(tc.jobs) })
+			if got := f.jobCancelIDs(); !slices.Equal(got, tc.jobs) {
+				t.Errorf("cancelled %v, want %v", got, tc.jobs)
+			}
+			// The server enqueues each result, starts one run, and delivers the results into it.
+			for i, id := range tc.jobs {
+				f.push(jobResult(f, fmt.Sprintf("msg_wake%d", i), id, "cancelled"))
+			}
+			f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+			for i := range tc.jobs {
+				f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid,
+					"inboxID": fmt.Sprintf("msg_wake%d", i)}))
+			}
+			waitFor(t, "the stop of the wake-up", func() bool { return f.interruptCount() > interrupts })
+			f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
+			r.send("m2", "two")
+			evs := r.waitKind(event.KindTurnEnded, 2)
+			if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+				t.Errorf("next turn.ended %+v", te)
+			}
+			starts, _ := turnStarts(t, evs)
+			if len(starts) != 2 || starts[0].MessageID != "m1" || starts[1].MessageID != "m2" {
+				t.Errorf("turn.started %+v, want the two messages' alone", starts)
+			}
+			want := []string{"jobs"}
+			for range tc.jobs {
+				want = append(want, "jobcancel")
+			}
+			want = append(want, "interrupt", "prompt")
+			if got := f.orderSince(n); !slices.Equal(got, want) {
+				t.Errorf("requests %v, want %v: one stop of the wake-up, the post without another", got, want)
+			}
+			for _, nt := range notices(t, evs) {
+				if nt.Code == "interrupt_failed" {
+					t.Errorf("notice %+v", nt)
+				}
+			}
+		})
+	}
+}
+
+// A run the server starts for a result it did not get from a cancel is the provider's like any other, after a
+// background stop that found nothing to cancel too.
+func TestBackgroundStopLeavesOtherRuns(t *testing.T) {
+	f := newFake(t)
+	r := providerRig(t, f)
+	n := len(f.requests())
+	r.backgroundStop("i1")
+	waitFor(t, "the job list", func() bool { return slices.Contains(f.orderSince(n), "jobs") })
+	f.push(jobResult(f, "msg_result", "sh_9", "completed"))
+	startProviderRun(t, r)
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	r.waitKind(event.KindTurnEnded, 2)
+	if got := f.orderSince(n); !slices.Equal(got, []string{"jobs"}) {
+		t.Errorf("requests %v, want the job list alone", got)
+	}
+}
+
+// A plain stop with no turn open touches no background job.
+func TestPlainStopLeavesJobs(t *testing.T) {
+	f := newFake(t)
+	r := providerRig(t, f)
+	f.mu.Lock()
+	f.jobs = []map[string]any{runningJob(f, "sh_1")}
+	f.mu.Unlock()
+	n := len(f.requests())
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	r.send("m2", "two")
+	r.waitKind(event.KindTurnEnded, 2)
+	if got := f.orderSince(n); !slices.Equal(got, []string{"prompt"}) {
+		t.Errorf("requests %v, want the post alone", got)
+	}
+}
+
+// A job list or a cancel that fails is a stop that did not take; the other jobs are still cancelled.
+func TestBackgroundStopFails(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		list    int
+		cancel  func(id string) int
+		cancels []string
+	}{
+		{"list fails", http.StatusInternalServerError, nil, nil},
+		{"cancel fails", 0, func(id string) int {
+			if id == "sh_1" {
+				return http.StatusInternalServerError
+			}
+			return 0
+		}, []string{"sh_1", "sh_2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			r := providerRig(t, f)
+			f.mu.Lock()
+			f.jobs = []map[string]any{runningJob(f, "sh_1"), runningJob(f, "sh_2")}
+			f.jobsStatus, f.jobCancelStatusFor = tc.list, tc.cancel
+			f.mu.Unlock()
+			r.backgroundStop("i1")
+			r.waitNotice("interrupt_failed")
+			if got := f.jobCancelIDs(); !slices.Equal(got, tc.cancels) {
+				t.Errorf("cancels %v, want %v", got, tc.cancels)
+			}
+		})
+	}
+}
+
+// A background stop the adapter gets while a turn is open is ignored: the turn's work is not what the owner stopped.
+// The host never forwards one then, so the adapter is driven on its own here. A stop whose payload cannot be read
+// counts as the plain one.
+func TestBackgroundStopInTurnIgnored(t *testing.T) {
+	f := newFake(t)
+	f.mu.Lock()
+	f.jobs = []map[string]any{runningJob(f, "sh_1")}
+	f.mu.Unlock()
+	f.onPrompt = func(int, string) {} // the prompt stays queued: the turn stays open
+	a := opencode.New(opencode.Config{Client: opencode.NewClient(f.URL(), password), Session: sid,
+		Dir: t.TempDir(), Model: model, Reconnect: 10 * time.Millisecond,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	ctx, cancel := context.WithCancel(context.Background())
+	out := make(chan event.EventDraft, 64)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = a.Run(ctx, out)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	_ = a.Send(command(t, "c1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "one",
+		Origin: event.MessageOriginUser}))
+	waitFor(t, "the post", func() bool { return f.promptCount() == 1 })
+	before := f.interruptCount()
+	_ = a.Send(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Background: true}))
+	_ = a.Send(event.Command{V: event.Version, ID: "i2", Session: sid, Kind: event.CmdTurnInterrupt,
+		Data: json.RawMessage(`{"background":"yes"}`)})
+	waitFor(t, "the plain stop", func() bool { return f.interruptCount() > before })
+	if got := f.requests(); slices.Contains(got, "jobs") || len(f.jobCancelIDs()) != 0 {
+		t.Errorf("requests %v, cancels %v: want no job touched", got, f.jobCancelIDs())
+	}
+}
+
+// A cancelled job's result whose run the server started while the stream was down is found by the reconnect's record
+// read and stopped there, not taken up as a turn of the provider's.
+func TestBackgroundStopWakeDuringBreak(t *testing.T) {
+	f := newFake(t)
+	r := providerRig(t, f)
+	f.mu.Lock()
+	f.jobs = []map[string]any{runningJob(f, "sh_1")}
+	f.mu.Unlock()
+	n := len(f.requests())
+	r.backgroundStop("i1")
+	waitFor(t, "the cancel", func() bool { return len(f.jobCancelIDs()) == 1 })
+	f.mu.Lock()
+	f.messageList = []map[string]any{
+		{"id": "msg_wake", "type": "synthetic", "time": map[string]any{"created": 1796219023912},
+			"metadata": map[string]any{"source": "shell", "shellID": "sh_1", "jobID": "sh_1", "state": "cancelled"}},
+		{"id": "msg_idle", "type": "idle", "outcome": "succeeded"},
+	}
+	f.active = true
+	interrupts := f.interruptCalls
+	f.mu.Unlock()
+	f.closeStreams()
+	waitFor(t, "the stop of the wake-up", func() bool { return f.interruptCount() > interrupts })
+	r.send("m2", "two")
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	starts, _ := turnStarts(t, evs)
+	if len(starts) != 2 || starts[1].MessageID != "m2" {
+		t.Errorf("turn.started %+v, want the two messages' alone", starts)
+	}
+	if got := f.orderSince(n); !slices.Equal(got, []string{"jobs", "jobcancel", "interrupt", "prompt"}) {
+		t.Errorf("requests %v, want one stop of the wake-up, the post without another", got)
 	}
 }

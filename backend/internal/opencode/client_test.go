@@ -380,6 +380,103 @@ func TestCancelPrompt_notFoundIsGone(t *testing.T) {
 	}
 }
 
+// The job list as opencode serve 2.4.2 answered it: the session's jobs, its subagents' included.
+func TestJobs(t *testing.T) {
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		got.URI = r.URL.RequestURI()
+		_, _ = io.WriteString(w, `{"data":[{"kind":"shell","id":"sh_1","sessionID":"ses_1","status":"running",`+
+			`"title":"sleep 300; echo finished","time":{"started":1796218990989},"shellID":"sh_1",`+
+			`"command":"sleep 300; echo finished"},{"kind":"subagent","id":"sub_2","sessionID":"ses_child",`+
+			`"status":"completed","title":"look around"}]}`)
+	})
+	jobs, err := c.Jobs(t.Context(), "ses_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodGet || got.URI != "/api/experimental/job?descendants=true&sessionID=ses_1" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	if got.User != "opencode" || got.Password != "s3cret" {
+		t.Errorf("auth %q/%q", got.User, got.Password)
+	}
+	want := []Job{
+		{Kind: "shell", ID: "sh_1", SessionID: "ses_1", Status: "running", Title: "sleep 300; echo finished"},
+		{Kind: "subagent", ID: "sub_2", SessionID: "ses_child", Status: "completed", Title: "look around"},
+	}
+	if !slices.Equal(jobs, want) {
+		t.Errorf("jobs %+v, want %+v", jobs, want)
+	}
+}
+
+func TestJobs_empty(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"data":[]}`)
+	})
+	jobs, err := c.Jobs(t.Context(), "ses_1")
+	if err != nil || len(jobs) != 0 {
+		t.Errorf("jobs %+v, %v", jobs, err)
+	}
+}
+
+func TestJobs_refused(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	if _, err := c.Jobs(t.Context(), "ses_1"); err == nil {
+		t.Error("a refused list read as no jobs")
+	}
+}
+
+func TestCancelJob(t *testing.T) {
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if err := c.CancelJob(t.Context(), "sh_1"); err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodPost || got.URI != "/api/experimental/job/sh_1/cancel" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	if got.User != "opencode" || got.Password != "s3cret" {
+		t.Errorf("auth %q/%q", got.User, got.Password)
+	}
+}
+
+func TestCancelJob_notFoundIsGone(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"_tag":"NotFound"}`)
+	})
+	if err := c.CancelJob(t.Context(), "sh_1"); err != nil {
+		t.Errorf("a job already ended: %v", err)
+	}
+}
+
+func TestCancelJob_refused(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	if err := c.CancelJob(t.Context(), "sh_1"); err == nil {
+		t.Error("a refused cancel read as done")
+	}
+}
+
+// A synthetic entry carries the metadata of the background result it holds.
+func TestMessageMetadata(t *testing.T) {
+	var m Message
+	if err := json.Unmarshal([]byte(`{"id":"msg_1","type":"synthetic","metadata":{"source":"shell",`+
+		`"shellID":"sh_1","jobID":"sh_1","state":"cancelled"},"time":{"created":1796219023912}}`), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Metadata != (ItemMetadata{Source: "shell", JobID: "sh_1", State: "cancelled"}) {
+		t.Errorf("metadata %+v", m.Metadata)
+	}
+}
+
 // Three pages, newest first: the entries newer than the prompt come back oldest first, and the walk stops at the
 // message it looked for.
 func TestMessagesSince(t *testing.T) {

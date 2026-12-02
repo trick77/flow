@@ -178,6 +178,11 @@ type run struct {
 	resyncTimer   *time.Timer
 	resyncRetryC  <-chan time.Time
 	pendingRetryC <-chan time.Time
+	// cancelledJobs are the background jobs a background stop cancelled whose result the server has not enqueued yet
+	// (stopJobs); muted are the inbox items that carry such a result and were not delivered yet. A cancelled job's
+	// result wakes the model: the run the server starts for a muted item is stopped instead of announced (muteRun).
+	cancelledJobs map[string]bool
+	muted         map[string]bool
 }
 
 // Run relays commands and the event stream, and returns only once ctx ends.
@@ -529,6 +534,9 @@ func (r *run) checkIdle() {
 	if r.turn != nil {
 		return // a turn opened since: its own frames and stop handling cover it
 	}
+	// A muted item whose run the break hid is settled here, by the record of what runs now: one still outstanding
+	// afterwards was delivered unseen, and must not stop a later run of the server's.
+	defer func() { r.muted = nil }()
 	runs, err := r.a.cfg.Client.Running(r.ctx, r.sid)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode active list not read after a reconnect", "err", err)
@@ -548,7 +556,9 @@ func (r *run) checkIdle() {
 // the rows and sums the break hid come from the record, and its own frames take it on from here; a step the record
 // already gave is not shown or counted again when its frames follow. False when the record cannot be read, holds no
 // execution bounded by an idle entry, or the execution's first entry is anything but a synthetic item (a run this build
-// cannot tell the trigger of, or a prompt of Flow's): the caller then stops the session before the next post.
+// cannot tell the trigger of, or a prompt of Flow's): the caller then stops the session before the next post. A run
+// whose trigger is the result of a job a background stop cancelled is not announced: it is stopped at once (muteRun),
+// and true says it was settled.
 func (r *run) resumeProviderRun() bool {
 	msgs, found, err := r.a.cfg.Client.MessagesSinceIdle(r.ctx, r.sid)
 	if err != nil {
@@ -557,6 +567,12 @@ func (r *run) resumeProviderRun() bool {
 	}
 	if !found || len(msgs) == 0 || msgs[0].Type != "synthetic" {
 		return false
+	}
+	if trigger := msgs[0]; r.muted[trigger.ID] ||
+		(trigger.Metadata.State == "cancelled" && r.cancelledJobs[trigger.Metadata.JobID]) {
+		delete(r.cancelledJobs, trigger.Metadata.JobID)
+		r.muteRun()
+		return true
 	}
 	r.startProviderTurn()
 	r.turn.prompt = msgs[0].ID
@@ -717,13 +733,24 @@ func (r *run) frame(env Envelope) {
 	if r.requestFrame(env) {
 		return
 	}
+	if env.SessionID == r.sid {
+		// With a turn open or not: a message.send can race a background stop, and then the muted item is delivered into
+		// that turn and forgotten.
+		r.inboxFrame(env)
+	}
 	if r.turn == nil {
 		// The server can run the session by itself: a background result of a shell command that outlived its timeout
 		// reports as a synthetic inbox item (metadata.source: shell), and the server starts an execution for it. That
 		// execution's start, seen with no turn open, is a turn the provider began: it is announced, and the frames
 		// that follow are its own like any turn's. An own prompt never gets here, as send opens its turn before the
-		// start frame is read; the tail of an earlier execution has no start frame, so it is dropped.
+		// start frame is read; the tail of an earlier execution has no start frame, so it is dropped. While the result
+		// of a job a background stop cancelled is outstanding, the start is that result's wake-up: it is stopped
+		// instead (muteRun).
 		if env.Type == "session.execution.started" && env.SessionID == r.sid {
+			if len(r.muted) > 0 {
+				r.muteRun()
+				return
+			}
 			r.startProviderTurn()
 		}
 		return
@@ -952,6 +979,81 @@ func inboxID(data json.RawMessage) string {
 	return d.InboxID
 }
 
+// inboxFrame follows the inbox items that carry the result of a job a background stop cancelled: the item the server
+// enqueues for such a job is muted until it is delivered, in whatever run that is. Frames of this session only.
+func (r *run) inboxFrame(env Envelope) {
+	switch env.Type {
+	case "session.inbox.enqueued":
+		var d struct {
+			InboxID string `json:"inboxID"`
+			Item    struct {
+				Payload struct {
+					Metadata ItemMetadata `json:"metadata"`
+				} `json:"payload"`
+			} `json:"item"`
+		}
+		if json.Unmarshal(env.Data, &d) != nil || d.InboxID == "" {
+			return
+		}
+		md := d.Item.Payload.Metadata
+		if md.State != "cancelled" || !r.cancelledJobs[md.JobID] {
+			return
+		}
+		delete(r.cancelledJobs, md.JobID)
+		if r.muted == nil {
+			r.muted = map[string]bool{}
+		}
+		r.muted[d.InboxID] = true
+	case "session.inbox.delivered":
+		delete(r.muted, inboxID(env.Data))
+	}
+}
+
+// muteRun stops a run the server started for the result of a job a background stop cancelled, before the model is
+// called: the owner stopped that work and did not ask for the agent to act on it. The server ends such a run as
+// interrupted at once; its frames find no turn open and are dropped. The result stays in the agent's history, and
+// every muted item is forgotten: what the interrupt left undelivered goes into the next run by itself. A run the
+// server starts for another reason while a muted item is outstanding cannot be told apart and is stopped with it; its
+// result stays in the agent's history too. An interrupt that fails leaves the run going, so the next post stops it
+// first.
+func (r *run) muteRun() {
+	r.muted = nil
+	if _, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid); err != nil && !IsNotFound(err) {
+		r.a.cfg.Log.Warn("opencode run of a cancelled job not stopped", "err", err)
+		r.dirty = true
+	}
+}
+
+// stopJobs is a background stop: it cancels every background job of the session that still runs and remembers the
+// cancelled ones, so the run each one's result wakes is stopped (inboxFrame, muteRun). A list or cancel that fails is
+// reported as a stop that did not take; the jobs cancelled before it stay remembered, and the others are still tried.
+func (r *run) stopJobs() {
+	jobs, err := r.a.cfg.Client.Jobs(r.ctx, r.sid)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode background jobs not listed", "err", err)
+		r.stopFailed()
+		return
+	}
+	failed := false
+	for _, j := range jobs {
+		if j.Status != "running" {
+			continue
+		}
+		if err := r.a.cfg.Client.CancelJob(r.ctx, j.ID); err != nil {
+			r.a.cfg.Log.Warn("opencode background job not cancelled", "job", j.ID, "kind", j.Kind, "err", err)
+			failed = true
+			continue
+		}
+		if r.cancelledJobs == nil {
+			r.cancelledJobs = map[string]bool{}
+		}
+		r.cancelledJobs[j.ID] = true
+	}
+	if failed {
+		r.stopFailed()
+	}
+}
+
 func (r *run) armDelivery() {
 	r.stopDelivery()
 	r.deliverTimer = time.NewTimer(DeliverTimeout)
@@ -1115,7 +1217,15 @@ func (r *run) command(c event.Command) {
 	case event.CmdMessageSend:
 		r.send(c)
 	case event.CmdTurnInterrupt:
-		r.interrupt()
+		var p event.TurnInterrupt
+		if len(c.Data) > 0 {
+			if err := json.Unmarshal(c.Data, &p); err != nil {
+				// A stop that cannot be read still stops: it is taken as the plain one, the turn's.
+				r.a.cfg.Log.Warn("opencode turn.interrupt unreadable, taken as a plain stop", "err", err)
+				p = event.TurnInterrupt{}
+			}
+		}
+		r.interrupt(p)
 	case event.CmdSettingsSet:
 		r.settings(c)
 	case event.CmdPermissionReply:
@@ -1472,10 +1582,23 @@ func modelValue(model string) (Model, bool) {
 	return m, true
 }
 
-// interrupt asks for the open turn to stop and keeps the turn open until its own end frame says so. Only a session
+// interrupt takes a turn.interrupt. A plain one stops the open turn (stopOpenTurn) and touches no background job. One
+// for the background work stops the session's background jobs (stopJobs), and only while no turn is open: a turn
+// that began since is not what the owner asked to stop, and its work is its own.
+func (r *run) interrupt(p event.TurnInterrupt) {
+	if !p.Background {
+		r.stopOpenTurn()
+		return
+	}
+	if r.turn == nil {
+		r.stopJobs()
+	}
+}
+
+// stopOpenTurn asks for the open turn to stop and keeps the turn open until its own end frame says so. Only a session
 // that is gone ends the turn here. Every successful call arms a grace: after a stop the server answered with nothing
 // running the grace ends the turn itself, after one it acknowledged it looks at the record before ending it (grace).
-func (r *run) interrupt() {
+func (r *run) stopOpenTurn() {
 	if r.turn == nil {
 		return
 	}
@@ -1506,12 +1629,13 @@ func (r *run) interrupt() {
 // stopAgain asks the stop once more for a stopped turn that just went live. A grace armed by a stop the server answered
 // with nothing running ends a live turn unchecked, which is right only for the execution that stop found: the one now
 // running never got a stop, so that grace goes before the call, and a call that fails leaves no bound that would call
-// the turn interrupted while it runs. The grace of a stop the server took stays until the call succeeds (interrupt).
+// the turn interrupted while it runs. The grace of a stop the server took stays until the call succeeds
+// (stopOpenTurn).
 func (r *run) stopAgain() {
 	if !r.stopAcked {
 		r.stopGrace()
 	}
-	r.interrupt()
+	r.stopOpenTurn()
 }
 
 // stopTurn tells the server to stop when the host goes away; without it the agent keeps editing the worktree with

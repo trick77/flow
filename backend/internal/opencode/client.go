@@ -65,8 +65,18 @@ type Message struct {
 	Tokens *Tokens  `json:"tokens"`
 	// Outcome is an idle entry's: succeeded, interrupted or failed.
 	Outcome string `json:"outcome"`
+	// Metadata is a synthetic entry's: what the background result it carries came from.
+	Metadata ItemMetadata `json:"metadata"`
 	// Done is the entry's time.completed: a step still streaming has none.
 	Done bool `json:"-"`
+}
+
+// ItemMetadata is what a synthetic inbox item says about the background result it carries: the job it is the result
+// of, and the state that job ended in (completed, cancelled, …).
+type ItemMetadata struct {
+	Source string `json:"source"`
+	JobID  string `json:"jobID"`
+	State  string `json:"state"`
 }
 
 // UnmarshalJSON reads an entry's time the way a part's is read: the time sits in a "time" object beside the fields
@@ -418,6 +428,44 @@ func (c *Client) Running(ctx context.Context, sessionID string) (bool, error) {
 	}
 	_, ok := out.Data[sessionID]
 	return ok, nil
+}
+
+// Job is one background job of a session as the job list serves it: a shell command that outlived its timeout
+// (kind shell) or a subagent (kind subagent). Status is running while it runs; a job that ended is no longer listed.
+type Job struct {
+	Kind      string `json:"kind"`
+	ID        string `json:"id"`
+	SessionID string `json:"sessionID"`
+	Status    string `json:"status"`
+	Title     string `json:"title"`
+}
+
+// Jobs returns the session's background jobs, its subagent sessions' included. The job API sits under
+// /api/experimental/ and may change with a server version; Flow pins the server's version, so a change shows up as a
+// failing call here, not silently.
+func (c *Client) Jobs(ctx context.Context, sessionID string) ([]Job, error) {
+	q := url.Values{}
+	q.Set("sessionID", sessionID)
+	q.Set("descendants", "true")
+	var out struct {
+		Data []Job `json:"data"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/api/experimental/job?"+q.Encode(), nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Data, nil
+}
+
+// CancelJob stops a background job. The server then reports the job's result to the session as a synthetic inbox
+// item (metadata.state: cancelled) and starts a run for it, which wakes the model: the caller has to stop that run. A
+// job the server no longer has ended meanwhile, so a 404 is no error. Experimental like Jobs: Flow pins the server's
+// version.
+func (c *Client) CancelJob(ctx context.Context, id string) error {
+	err := c.call(ctx, http.MethodPost, "/api/experimental/job/"+url.PathEscape(id)+"/cancel", nil, nil)
+	if IsNotFound(err) {
+		return nil
+	}
+	return err
 }
 
 // PendingPermissions returns the session's permission requests nobody answered yet, each as the data of a
