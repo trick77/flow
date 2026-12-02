@@ -2,7 +2,6 @@ import type { Project, SessionStatus, SessionSummary } from "../api/types.gen";
 import { SESSION_STATUS_VALUES } from "../api/types.gen";
 import {
   cutRows,
-  groupByProject,
   groupSessions,
   isGrouping,
   isPinned,
@@ -106,7 +105,7 @@ describe("sidebar grouping", () => {
       ...s(id, "idle", t),
       projectId,
     });
-    const got = groupByProject(
+    const got = layoutByProject(
       [
         at("a1", "pa", "2026-11-26T10:00:00Z"),
         at("x", "gone", "2026-11-26T10:00:00Z"),
@@ -114,9 +113,13 @@ describe("sidebar grouping", () => {
         at("a2", "pa", "2026-11-26T12:00:00Z"),
       ],
       [proj("pb", "beta"), proj("pa", "alpha"), proj("pc", "empty")],
-    );
+    ).projects;
     expect(
-      got.map((g) => [g.projectId, g.name, g.sessions.map((x) => x.id)]),
+      got.map((g) => [
+        g.projectId,
+        g.project?.name,
+        g.sessions.map((r) => r.session.id),
+      ]),
     ).toEqual([
       ["pb", "beta", ["b1"]],
       ["pa", "alpha", ["a2", "a1"]],
@@ -124,10 +127,6 @@ describe("sidebar grouping", () => {
       [null, undefined, ["x"]],
     ]);
     expect(got[2].project?.sandbox.state).toBe("warm");
-    // Without sessions of unknown projects there is no "Other".
-    expect(
-      groupByProject([], [proj("pc", "empty")]).map((g) => g.projectId),
-    ).toEqual(["pc"]);
   });
 
   it("knows when each project was last worked in", () => {

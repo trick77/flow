@@ -39,7 +39,30 @@ export const sidebar = {
   sectionWorking: "Working",
   sectionDone: "Unseen",
   sectionIdle: "Seen",
+  // Sessions the owner pinned: above the sections, in both groupings.
+  sectionPinned: "Pinned",
+  // The shelf of settled sessions at the end, folded until opened.
+  sectionSettled: "Done",
+  settledHint:
+    "Out of the list, not archived. Anything that needs you brings a session back; quiet sessions land here on their own.",
   empty: "Nothing here",
+  // Below a list cut to its loud rows and the first quiet ones.
+  showMore_one: "Show {{n}} more",
+  showMore_other: "Show {{n}} more",
+  showLess: "Show less",
+  // A project head's count, as its tooltip.
+  sessionCount_one: "{{n}} session",
+  sessionCount_other: "{{n}} sessions",
+  // After the branch of a session that started others.
+  childCount_one: "· {{n}} subagent",
+  childCount_other: "· {{n}} subagents",
+  // A folded project head: what its hidden rows hold, the most urgent kind.
+  foldedNeeds_one: "{{n}} needs you",
+  foldedNeeds_other: "{{n}} need you",
+  foldedWorking_one: "{{n}} working",
+  foldedWorking_other: "{{n}} working",
+  foldedUnseen_one: "{{n}} unseen",
+  foldedUnseen_other: "{{n}} unseen",
   // Grouped by project: a project without sessions, its "+" button, and the
   // list without any project.
   noSessionsYet: "No sessions yet",

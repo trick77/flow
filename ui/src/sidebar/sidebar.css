@@ -79,17 +79,125 @@
   background: var(--color-active);
   color: var(--color-ink-bright);
 }
+/* The grouping switch in the top bar: two icons, no labels. */
+.seg.seg-icons {
+  display: flex;
+  flex: 0 0 auto;
+  margin: 0 6px 0 0;
+}
+.seg.seg-icons button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 26px;
+}
 
-/* Grouped by project: a project's head (badge, name, count, the sandbox
-   dot and the "+" at the right), and the projects without sessions, one
-   line each, at the end. */
+/* A foldable heading: the whole heading is its button (chevron, label,
+   count). Two classes: index.css (loaded after this file) has a .fold-btn
+   and a .chev of its own for the transcript. */
+.sb-section-h.is-fold {
+  padding: 0;
+}
+.sb-section-h .fold-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px 0 2px;
+  border-radius: 6px;
+  color: var(--color-muted-2);
+  transition:
+    color 0.12s,
+    background-color 0.12s;
+}
+.sb-section-h .fold-btn:not(:disabled):hover {
+  background: var(--color-raised);
+  color: var(--color-ink-bright);
+}
+.sidebar svg.chev {
+  display: block;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  color: var(--color-faint);
+  transform: none;
+  transition: transform 0.15s;
+}
+.sidebar svg.chev.open {
+  transform: rotate(90deg);
+}
+
+/* A folded project head: how many of its hidden rows need the owner (or
+   work, or hold unseen activity). */
+.head-urg {
+  flex: 0 0 auto;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+.st-unseen {
+  color: var(--color-unread);
+}
+
+/* Below a cut list. */
+.sb-more {
+  display: block;
+  height: 26px;
+  margin-top: 2px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  transition:
+    color 0.12s,
+    background-color 0.12s;
+}
+.sb-more:hover {
+  background: var(--color-raised);
+  color: var(--color-ink-bright);
+}
+
+/* A session started by the row above: indented, a guide line at its left.
+   Two classes: index.css sets the row's width. */
+.srow.child {
+  position: relative;
+  width: calc(100% - 22px);
+  margin-left: 22px;
+}
+.srow.child::before {
+  content: "";
+  position: absolute;
+  top: -2px;
+  bottom: 0;
+  left: -11px;
+  width: 1px;
+  background: var(--color-border-strong);
+}
+/* A settled session: out of the main list, its title quiet. */
+.srow.settled .s-title {
+  color: var(--color-muted-2);
+}
+/* The settled shelf's hint above its rows. */
+.sb-settled .sb-empty {
+  margin-bottom: 4px;
+  color: var(--color-muted-2);
+}
+
+/* Grouped by project: a project's head (its fold button with chevron,
+   badge, name and count; the sandbox dot and the "+" at the right), and
+   the projects without sessions, one line each, at the end. */
 .sb-proj-head {
   display: flex;
   align-items: center;
   gap: 7px;
   height: 24px;
   margin-bottom: 2px;
-  padding: 0 0 0 8px;
+  padding: 0;
+}
+.sb-proj-h .fold-btn {
+  gap: 7px;
 }
 /* Two classes: index.css (loaded after this file) sets the head's margin
    and padding. */

@@ -83,6 +83,13 @@ function renderSidebar(over: Partial<Parameters<typeof Sidebar>[0]> = {}) {
   return { ...view, props };
 }
 
+// head is a project's head: its heading (the fold button), what it hides
+// while folded, the sandbox dot and the "+".
+const head = (name: string) =>
+  screen
+    .getByRole("heading", { level: 2, name: new RegExp(`^${name}`) })
+    .closest(".sb-proj-head") as HTMLElement;
+
 describe("Sidebar", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -90,6 +97,7 @@ describe("Sidebar", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+    window.localStorage.clear();
   });
 
   it("groups by status: done only while unseen, idle rows with their time", () => {
@@ -171,7 +179,7 @@ describe("Sidebar", () => {
     const heads = screen
       .getAllByRole("heading", { level: 2 })
       .map((h) => h.querySelector(".nm")?.textContent ?? h.textContent);
-    expect(heads).toEqual(["alpha", "beta", `${en.otherProjects}1`]);
+    expect(heads).toEqual(["alpha", "beta", en.otherProjects]);
     fireEvent.keyDown(screen.getByRole("radio", { name: en.groupByProject }), {
       key: "ArrowLeft",
     });
@@ -189,8 +197,8 @@ describe("Sidebar", () => {
         { ...proj("pc", "gamma"), sandbox: { state: "setup", busy: true } },
       ],
     });
-    // beta has a session: its own section, its dot named.
-    const beta = screen.getByRole("region", { name: "beta" });
+    // beta has a session: its own head, its dot named.
+    const beta = head("beta");
     expect(within(beta).getByRole("img", { name: "Sandbox warm" })).toHaveClass(
       "dot-warm",
     );
@@ -228,12 +236,18 @@ describe("Sidebar", () => {
   it("keeps the dot and the + out of the heading, the project out of its rows", () => {
     renderSidebar({ grouping: "project" });
     const alpha = screen.getByRole("region", { name: "alpha" });
+    const h = screen.getByRole("heading", { level: 2, name: /^alpha/ });
+    expect(h).toHaveAccessibleName(/^alpha\s*3$/);
+    // The heading holds its fold button only.
+    const fold = within(h).getByRole("button");
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+    expect(within(h).getByTitle("3 sessions")).toHaveTextContent("3");
+    expect(within(h).queryByRole("img")).not.toBeInTheDocument();
     expect(
-      within(alpha).getByRole("heading", { level: 2 }),
-    ).toHaveAccessibleName(/^alpha\s*3$/);
-    const head = within(alpha).getByRole("heading", { level: 2 });
-    expect(within(head).queryByRole("button")).not.toBeInTheDocument();
-    expect(within(head).queryByRole("img")).not.toBeInTheDocument();
+      within(head("alpha")).getByRole("button", {
+        name: "New session in alpha",
+      }),
+    ).toBeInTheDocument();
     const row = within(alpha).getByRole("button", { name: /Needs an answer/ });
     expect(row).toHaveClass("in-proj");
     expect(row).not.toHaveTextContent("alpha");
@@ -373,16 +387,17 @@ describe("Sidebar", () => {
     const dialog = screen.getByRole("dialog", { name: en.label });
     expect(dialog).toHaveAttribute("aria-modal", "true");
     const close = screen.getByRole("button", { name: en.closeSidebar });
-    const search = screen.getByRole("button", { name: en.search });
-    expect(search).toHaveFocus();
+    // The drawer has the grouping switch too: its checked radio comes first.
+    const first = screen.getByRole("radio", { name: en.groupByStatus });
+    expect(first).toHaveFocus();
     expect(close).not.toHaveAttribute("aria-pressed");
 
     // Tab from the last control wraps to the first, Shift+Tab back.
     const account = screen.getByRole("button", { name: "Account: owner" });
     account.focus();
     fireEvent.keyDown(account, { key: "Tab" });
-    expect(search).toHaveFocus();
-    fireEvent.keyDown(search, { key: "Tab", shiftKey: true });
+    expect(first).toHaveFocus();
+    fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
     expect(account).toHaveFocus();
     fireEvent.keyDown(account, { key: "a" });
 
@@ -423,6 +438,213 @@ describe("Sidebar", () => {
     expect(
       screen.getByPlaceholderText(en.searchPlaceholder),
     ).toBeInTheDocument();
+  });
+
+  it("puts the grouping switch in the top bar, New session alone below", () => {
+    const { container, props } = renderSidebar();
+    const group = screen.getByRole("radiogroup", { name: en.groupLabel });
+    expect(group.closest(".sb-top-btns")).not.toBeNull();
+    expect(container.querySelector(".sb-tools [role=radiogroup]")).toBeNull();
+    const byProject = within(group).getByRole("radio", {
+      name: en.groupByProject,
+    });
+    expect(byProject).toHaveAttribute("title", en.groupByProject);
+    expect(byProject).toHaveTextContent("");
+    fireEvent.keyDown(byProject, { key: "ArrowDown" });
+    expect(props.onGrouping).toHaveBeenLastCalledWith("project");
+    fireEvent.click(byProject);
+    expect(props.onGrouping).toHaveBeenCalledTimes(2);
+  });
+
+  it("lists pinned sessions first, with their project, in both groupings", () => {
+    const list = [
+      ...sessions,
+      s({ id: "pin", title: "Pinned one", status: "approval", pinned: true }),
+    ];
+    for (const grouping of ["status", "project"] as const) {
+      renderSidebar({ sessions: list, grouping });
+      const pinned = screen.getByRole("region", { name: en.sectionPinned });
+      const row = within(pinned).getByRole("button", { name: /Pinned one/ });
+      expect(row).toHaveTextContent("alpha");
+      expect(row).not.toHaveClass("in-proj");
+      expect(
+        screen.getAllByRole("button", { name: /Pinned one/ }),
+      ).toHaveLength(1);
+      // The heading does not fold.
+      const h = screen.getByRole("heading", { name: /^Pinned/ });
+      expect(within(h).queryByRole("button")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("folds a status section", () => {
+    renderSidebar();
+    const fold = screen.getByRole("button", { name: /^Seen/ });
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+    expect(fold.querySelector(".chev.open")).not.toBeNull();
+    fireEvent.click(fold);
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(fold.querySelector(".chev.open")).toBeNull();
+    expect(screen.queryByRole("region", { name: en.sectionIdle })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Tidy seen/ })).toBeNull();
+    // The others stay open.
+    expect(
+      screen.getByRole("region", { name: en.sectionWorking }),
+    ).toBeInTheDocument();
+  });
+
+  it("folds a project, says what it hides, and keeps it folded", () => {
+    const list = [
+      ...sessions,
+      s({ id: "run", title: "Running", status: "working" }),
+    ];
+    renderSidebar({ sessions: list, grouping: "project" });
+    fireEvent.click(
+      within(head("alpha")).getByRole("button", { name: /^alpha/ }),
+    );
+    expect(screen.queryByRole("region", { name: "alpha" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Needs an answer/ }),
+    ).toBeNull();
+    // Needs you wins over working and unseen.
+    const hint = within(head("alpha")).getByTitle("1 needs you");
+    expect(hint).toHaveClass("status", "st-approval", "head-urg");
+    expect(hint).toHaveTextContent("1");
+    // beta, open, shows no hint.
+    expect(head("beta").querySelector(".head-urg")).toBeNull();
+    // A new mount (a reload) reads the fold back.
+    cleanup();
+    renderSidebar({ sessions: list, grouping: "project" });
+    expect(screen.queryByRole("region", { name: "alpha" })).toBeNull();
+    expect(
+      within(head("alpha")).getByRole("button", { name: /^alpha/ }),
+    ).toHaveAttribute("aria-expanded", "false");
+    // Folded beta: working, no one waits.
+    fireEvent.click(
+      within(head("beta")).getByRole("button", { name: /^beta/ }),
+    );
+    expect(within(head("beta")).getByTitle("1 working")).toHaveClass(
+      "st-working",
+    );
+  });
+
+  it("names unseen rows on a folded head when nothing needs or works", () => {
+    renderSidebar({
+      sessions: [sessions[1], sessions[2]],
+      grouping: "project",
+    });
+    fireEvent.click(
+      within(head("alpha")).getByRole("button", { name: /^alpha/ }),
+    );
+    expect(within(head("alpha")).getByTitle("1 unseen")).toHaveClass(
+      "st-unseen",
+    );
+  });
+
+  const quiet = (n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      s({ id: `q${i}`, title: `Quiet ${i}`, lastActivityAt: ago(10 + i) }),
+    );
+
+  it("cuts a long quiet list to Show N more and back", () => {
+    renderSidebar({ sessions: quiet(8) });
+    const seen = () => screen.getByRole("region", { name: en.sectionIdle });
+    const titles = () =>
+      within(seen())
+        .getAllByRole("button")
+        .filter((b) => b.classList.contains("srow"))
+        .map((b) => b.querySelector(".s-title")?.textContent);
+    expect(titles()).toEqual([
+      "Quiet 0",
+      "Quiet 1",
+      "Quiet 2",
+      "Quiet 3",
+      "Quiet 4",
+    ]);
+    const more = within(seen()).getByRole("button", { name: "Show 3 more" });
+    expect(more).toHaveClass("sb-more");
+    fireEvent.click(more);
+    expect(titles()).toHaveLength(8);
+    fireEvent.click(within(seen()).getByRole("button", { name: en.showLess }));
+    expect(titles()).toHaveLength(5);
+  });
+
+  it("keeps loud rows and the selected one beyond the limit", () => {
+    const loud = Array.from({ length: 6 }, (_, i) =>
+      s({
+        id: `w${i}`,
+        title: `Busy ${i}`,
+        status: "working",
+        lastActivityAt: ago(i),
+      }),
+    );
+    renderSidebar({
+      sessions: [...loud, ...quiet(4)],
+      grouping: "project",
+      selectedId: "q3",
+    });
+    const alpha = screen.getByRole("region", { name: "alpha" });
+    for (let i = 0; i < 6; i++)
+      expect(
+        within(alpha).getByRole("button", { name: new RegExp(`Busy ${i}`) }),
+      );
+    // No room left for quiet rows, but the selected one stays.
+    expect(
+      within(alpha).getByRole("button", { name: /Quiet 3/ }),
+    ).toHaveAttribute("aria-current", "true");
+    expect(within(alpha).queryByRole("button", { name: /Quiet 0/ })).toBeNull();
+    expect(
+      within(alpha).getByRole("button", { name: "Show 3 more" }),
+    ).toBeInTheDocument();
+  });
+
+  it("indents a started session under its parent", () => {
+    const { container } = renderSidebar({
+      sessions: [
+        s({
+          id: "lead",
+          title: "Lead",
+          status: "working",
+          role: "orchestrator",
+        }),
+        s({ id: "kid", title: "Kid", status: "question", parentId: "lead" }),
+      ],
+    });
+    // The child's question pulls the row into Needs you.
+    const needs = screen.getByRole("region", { name: en.sectionNeeds });
+    const [parent, child] = within(needs).getAllByRole("button");
+    expect(parent).toHaveTextContent("Lead");
+    expect(parent).toHaveTextContent("· 1 subagent");
+    expect(parent).toHaveTextContent("alpha");
+    expect(child).toHaveTextContent("Kid");
+    expect(child).toHaveClass("srow", "in-proj", "child");
+    expect(child).not.toHaveTextContent("alpha");
+    expect(container.querySelectorAll(".srow")).toHaveLength(2);
+  });
+
+  it("shelves settled sessions under a folded Done", () => {
+    const list = [
+      ...sessions,
+      s({
+        id: "set",
+        title: "Set aside",
+        status: "question",
+        settled: true,
+        lastActivityAt: ago(9 * 1440),
+      }),
+    ];
+    renderSidebar({ sessions: list });
+    expect(screen.queryByRole("button", { name: /Set aside/ })).toBeNull();
+    const fold = screen.getByRole("button", { name: /^Done/ });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(fold).toHaveTextContent("1");
+    fireEvent.click(fold);
+    const shelf = screen.getByRole("region", { name: en.sectionSettled });
+    expect(within(shelf).getByText(en.settledHint)).toHaveClass("sb-empty");
+    const row = within(shelf).getByRole("button", { name: /Set aside/ });
+    expect(row).toHaveClass("settled");
+    expect(row).toHaveTextContent("1w");
+    expect(row).not.toHaveTextContent(en.statusQuestion);
   });
 
   it("leaves keys from the search palette to the palette", () => {
