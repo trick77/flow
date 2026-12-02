@@ -55,12 +55,14 @@ const (
 // Home volume, mounted at HomeVolume in every sandbox.
 const (
 	HomeVolume   = "/srv/flow-home"
-	ClaudeConfig = HomeVolume + "/claude"       // CLAUDE_CONFIG_DIR: login, settings, transcripts
-	XDGConfig    = HomeVolume + "/config"       // XDG_CONFIG_HOME: opencode/ (gh uses GHConfigDir)
-	XDGData      = HomeVolume + "/data"         // XDG_DATA_HOME: opencode's data
-	AgentConfig  = HomeVolume + "/agent-config" // the config sync's checkout of the owner's config repository
-	GoModCache   = HomeVolume + "/cache/go-mod" // GOMODCACHE
-	NPMCache     = HomeVolume + "/cache/npm"    // npm_config_cache
+	ClaudeConfig = HomeVolume + "/claude"              // CLAUDE_CONFIG_DIR: login, settings, transcripts
+	XDGConfig    = HomeVolume + "/config"              // XDG_CONFIG_HOME: opencode/ (gh uses GHConfigDir)
+	XDGData      = HomeVolume + "/data"                // XDG_DATA_HOME: opencode's data
+	AgentConfig  = HomeVolume + "/agent-config"        // the config sync's checkout of the owner's config repository
+	GoModCache   = HomeVolume + "/cache/go-mod"        // GOMODCACHE
+	NPMCache     = HomeVolume + "/cache/npm"           // npm_config_cache
+	GoBuildCache = HomeVolume + "/cache/go-build"      // GOCACHE
+	LintCache    = HomeVolume + "/cache/golangci-lint" // GOLANGCI_LINT_CACHE
 	// ClaudeMemory is Claude Code's user memory under CLAUDE_CONFIG_DIR: the config sync points it at
 	// AgentConfigEntry through an import line, unless the owner keeps a file of their own there.
 	ClaudeMemory = ClaudeConfig + "/CLAUDE.md"
@@ -79,6 +81,7 @@ var HomeDirs = []struct {
 }{
 	{ClaudeConfig, 0o700}, {XDGConfig, 0o755}, {XDGData, 0o755}, {AgentConfig, 0o755},
 	{HomeVolume + "/cache", 0o755}, {GoModCache, 0o755}, {NPMCache, 0o755},
+	{GoBuildCache, 0o755}, {LintCache, 0o755},
 }
 
 // PlaywrightDir holds Playwright's browsers: in the image (owned by the agent user), not on the home volume, which

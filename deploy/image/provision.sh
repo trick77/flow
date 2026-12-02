@@ -19,6 +19,8 @@ XDG_DATA=$HOME_VOLUME/data
 AGENT_CONFIG=$HOME_VOLUME/agent-config
 GO_MOD_CACHE=$HOME_VOLUME/cache/go-mod
 NPM_CACHE=$HOME_VOLUME/cache/npm
+GO_BUILD_CACHE=$HOME_VOLUME/cache/go-build
+LINT_CACHE=$HOME_VOLUME/cache/golangci-lint
 # layout.PlaywrightDir: browsers live in the image, the home volume is not there at build time.
 BROWSERS=/opt/ms-playwright
 
@@ -120,7 +122,7 @@ install -d -o "$AGENT" -g "$AGENT" -m 0755 "$HOME_DIR/work" "$HOME_DIR/work/.ses
 install -d -m 0755 "$HOME_VOLUME"
 install -d -o "$AGENT" -g "$AGENT" -m 0700 "$CLAUDE_CONFIG"
 install -d -o "$AGENT" -g "$AGENT" -m 0755 "$XDG_CONFIG" "$XDG_DATA" "$AGENT_CONFIG" "$HOME_VOLUME/cache" \
-	"$GO_MOD_CACHE" "$NPM_CACHE"
+	"$GO_MOD_CACHE" "$NPM_CACHE" "$GO_BUILD_CACHE" "$LINT_CACHE"
 
 step "Go $GO_VERSION"
 fetch "https://go.dev/dl/go$GO_VERSION.linux-$ARCH.tar.gz" "$(pinned GO)" go.tar.gz
@@ -191,9 +193,10 @@ install -d -m 0755 /etc/systemd/system.conf.d
 } >/etc/systemd/system.conf.d/flow-environment.conf
 # The shared caches only for the agent user: root's go and npm keep their own under /root, so nothing root runs
 # leaves root-owned files in the caches every sandbox shares. Set in the agent's own tool configuration, which go
-# and npm read in any process of that user (units without these variables included), and for its shells.
+# and npm read in any process of that user (units without these variables included), and for its shells;
+# golangci-lint has no such file, its cache comes from the shells and claude.Env.
 install -d -o "$AGENT" -g "$AGENT" -m 0755 "$HOME_DIR/.config" "$HOME_DIR/.config/go"
-printf 'GOMODCACHE=%s\n' "$GO_MOD_CACHE" >"$HOME_DIR/.config/go/env"
+printf 'GOMODCACHE=%s\nGOCACHE=%s\n' "$GO_MOD_CACHE" "$GO_BUILD_CACHE" >"$HOME_DIR/.config/go/env"
 printf 'cache=%s\n' "$NPM_CACHE" >"$HOME_DIR/.npmrc"
 chown "$AGENT:$AGENT" "$HOME_DIR/.config/go/env" "$HOME_DIR/.npmrc"
 cat >/etc/profile.d/flow-environment.sh <<EOF
@@ -203,7 +206,7 @@ set -a
 . /etc/environment
 set +a
 if [ "\$(id -u)" = $AGENT_UID ]; then
-	export GOMODCACHE=$GO_MOD_CACHE npm_config_cache=$NPM_CACHE
+	export GOMODCACHE=$GO_MOD_CACHE GOCACHE=$GO_BUILD_CACHE GOLANGCI_LINT_CACHE=$LINT_CACHE npm_config_cache=$NPM_CACHE
 fi
 EOF
 install -d -m 0755 /etc/systemd/journald.conf.d

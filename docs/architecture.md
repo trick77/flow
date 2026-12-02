@@ -198,11 +198,12 @@ sandbox (Incus system container, one per project)
   language and contradicts the scope in the same prompt.
 - **Sidecar environment.** Built from an allow-list of the host unit's own environment (PATH, HOME, user, shell,
   locale, TZ, TMPDIR, TERM, git identity, and the image's unit defaults GOMODCACHE, GOPATH, GOCACHE,
-  npm_config_cache, PLAYWRIGHT_BROWSERS_PATH, DISABLE_AUTOUPDATER, OPENCODE_DISABLE_AUTOUPDATE; layout values fill in
-  what the unit lacks), Flow's own locations set always (`CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
-  `GH_CONFIG_DIR`), and the one credential variable of the session's mode. Nothing else passes: no other credential,
-  no cloud-provider switch, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `GH_TOKEN` or MCP token. The sidecar spreads
-  this environment into the SDK's `env`, which replaces Claude Code's, so it is also what every agent command sees.
+  GOLANGCI_LINT_CACHE, npm_config_cache, PLAYWRIGHT_BROWSERS_PATH, DISABLE_AUTOUPDATER, OPENCODE_DISABLE_AUTOUPDATE;
+  layout values fill in what the unit lacks), Flow's own locations set always (`CLAUDE_CONFIG_DIR`,
+  `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `GH_CONFIG_DIR`), and the one credential variable of the session's mode.
+  Nothing else passes: no other credential, no cloud-provider switch, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`,
+  `GH_TOKEN` or MCP token. The sidecar spreads this environment into the SDK's `env`, which replaces Claude Code's,
+  so it is also what every agent command sees.
 - **Sidecar supervision.** stdin and stdout each have their own goroutine and an unbounded queue: `Send` never blocks,
   a sidecar flooding stdout while not reading stdin stalls nothing. Draft lines that are not JSON, name no contract
   kind, carry no object `data`, do not decode into their kind's payload, or exceed `event.MaxLine` are dropped and
@@ -385,7 +386,7 @@ sandbox (Incus system container, one per project)
 | root fs `/var/lib/flow/sessions/<id>/spec.json`, `/var/lib/flow/session-dirs/<name>` | host spec; which session id owns a session directory | the log is served with no host running; no session adopts another's worktrees |
 | root fs `/var/lib/flow/jobs/<id>.{log,json}` (root 0700) | setup scripts' logs and results | the result is the marker that a script ran; root's, so no planted link is followed |
 | root fs `/opt/flow/releases/<v>/`, `/etc/flow/` | flowd, sidecar, config, Claude settings layer | versioned, root-owned |
-| home volume `/srv/flow-home/` | `claude/` (`CLAUDE_CONFIG_DIR`), `config/` + `data/` (XDG for OpenCode), `agent-config/` (config sync), `cache/{go-mod,npm}` | one volume, all sandboxes |
+| home volume `/srv/flow-home/` | `claude/` (`CLAUDE_CONFIG_DIR`), `config/` + `data/` (XDG for OpenCode), `agent-config/` (config sync), `cache/{go-mod,go-build,golangci-lint,npm}` | one volume, all sandboxes; the build and lint caches are shared so a gate in a new sandbox starts warm (measured: a per-container GOCACHE left every new sandbox compiling ship, the project and the lint analysis cold), both are safe for concurrent use and Go trims unused build-cache entries itself |
 | image `/opt/ms-playwright` | Playwright's browsers | the volume is not mounted when the image is built |
 | tmpfs `/run/flow/` | sockets, `credentials/` (gh hosts.yml, provider env), `session-env/<id>.env` (root 0700: each host unit's EnvironmentFile) | gone at reboot, never on disk |
 
@@ -767,10 +768,11 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   uid/gid would drop them), its own process group, stdin `/dev/null`, a session's limits (`BACKEND_SESSION_*`,
   `MemorySwapMax=0`, `OOMPolicy=continue`) and `BACKEND_SETUP_TIMEOUT` (default 20 min; SIGTERM, 10 s, SIGKILL to the
   group; `RuntimeMaxSec` behind it). Environment (the spec says nothing about setup credentials; decided): what a
-  `subscription_login` terminal gets (`claude.Env`: PATH, the caches, Playwright, git identity, `GH_CONFIG_DIR`, so
-  git and gh reach GitHub through the helper and hosts file), never a Claude credential or the MCP token. Bash, not
-  the file's own shebang: no executable bit needed. The log keeps whole lines only, each cut at 4 KiB, and the first
-  4 MiB (a closing line counts what was dropped), so line numbers never move. At the end the runner writes
+  `subscription_login` terminal gets (`claude.Env`: PATH, the caches incl. GOCACHE and GOLANGCI_LINT_CACHE,
+  Playwright, git identity, `GH_CONFIG_DIR`, so git and gh reach GitHub through the helper and hosts file), never a
+  Claude credential or the MCP token. Bash, not the file's own shebang: no executable bit needed. The log keeps
+  whole lines only, each cut at 4 KiB, and the first 4 MiB (a closing line counts what was dropped), so line numbers
+  never move. At the end the runner writes
   `layout.JobResult` (temp file + rename: repository, HEAD commit, script blob, exit status, timed out, lines). That
   result is the marker: flowd never starts a job that has one, so a stop and start, Flow's or flowd's restart, or a
   second bring-up find it (or the still running unit, which outlives both) instead of running the script twice. A

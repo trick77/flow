@@ -758,7 +758,8 @@ func TestEnvironment_allowList(t *testing.T) {
 		"PATH=/home/flow/go/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/home/flow", "LANG=C.UTF-8",
 		"GIT_AUTHOR_NAME=Jan", "CLAUDE_CONFIG_DIR=" + layout.ClaudeConfig, "GH_CONFIG_DIR=" + layout.GHConfigDir,
 		"DISABLE_AUTOUPDATER=1", "OPENCODE_DISABLE_AUTOUPDATE=1", "GOMODCACHE=/srv/flow-home/cache/go-mod",
-		"npm_config_cache=/srv/flow-home/cache/npm", "PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright"} {
+		"npm_config_cache=/srv/flow-home/cache/npm", "PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright",
+		"GOCACHE=" + layout.GoBuildCache, "GOLANGCI_LINT_CACHE=" + layout.LintCache} {
 		if !has(kv) {
 			t.Errorf("missing %s in %v", kv, env)
 		}
@@ -813,6 +814,12 @@ func TestEnv_perMode(t *testing.T) {
 		return strings.HasPrefix(s, "PATH=/")
 	}) {
 		t.Errorf("defaults missing: %v", env)
+	}
+	// The shared build and lint caches are fallbacks: a value the unit has wins.
+	env, _ = claude.Env([]string{"GOCACHE=/tmp/go-build", "GOLANGCI_LINT_CACHE=/tmp/lint"},
+		event.ClaudeAuthSubscriptionLogin)
+	if !slices.Contains(env, "GOCACHE=/tmp/go-build") || !slices.Contains(env, "GOLANGCI_LINT_CACHE=/tmp/lint") {
+		t.Errorf("unit caches replaced: %v", env)
 	}
 }
 

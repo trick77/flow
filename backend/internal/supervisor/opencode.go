@@ -502,6 +502,8 @@ func (s *Supervisor) openCodeProps() []string {
 		"Environment=XDG_DATA_HOME=" + layout.XDGData,
 		"Environment=GH_CONFIG_DIR=" + layout.GHConfigDir,
 		"Environment=GOMODCACHE=" + layout.GoModCache,
+		"Environment=GOCACHE=" + layout.GoBuildCache,
+		"Environment=GOLANGCI_LINT_CACHE=" + layout.LintCache,
 		"Environment=npm_config_cache=" + layout.NPMCache,
 		"WorkingDirectory=" + layout.Home,
 		"Restart=always",
