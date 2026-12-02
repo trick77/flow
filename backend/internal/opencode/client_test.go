@@ -809,6 +809,32 @@ func TestMessagesSinceIdle_pages(t *testing.T) {
 	}
 }
 
+// MessagesOfLastExecution gives the newest execution's entries, oldest first: up to an idle entry on top, which is its
+// own end, and back to the idle entry before it, across pages; a list with no earlier execution is given whole.
+func TestMessagesOfLastExecution(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("cursor") {
+		case "":
+			_, _ = io.WriteString(w, `{"data":[{"id":"msg_end","type":"idle"},{"id":"msg_b","type":"assistant"}],`+
+				`"cursor":{"next":"p2"}}`)
+		case "p2":
+			_, _ = io.WriteString(w, `{"data":[{"id":"msg_a","type":"user"},{"id":"msg_old","type":"idle"},`+
+				`{"id":"msg_older","type":"assistant"}],"cursor":{"next":"p3"}}`)
+		}
+	})
+	msgs, err := c.MessagesOfLastExecution(t.Context(), "ses_1")
+	if err != nil || !slices.Equal(entryIDs(msgs), []string{"msg_a", "msg_b", "msg_end"}) {
+		t.Errorf("an ended execution: %v, %v", entryIDs(msgs), err)
+	}
+	c = testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"data":[{"id":"msg_b","type":"assistant"},{"id":"msg_a","type":"user"}],"cursor":{}}`)
+	})
+	msgs, err = c.MessagesOfLastExecution(t.Context(), "ses_1")
+	if err != nil || !slices.Equal(entryIDs(msgs), []string{"msg_a", "msg_b"}) {
+		t.Errorf("a first execution still running: %v, %v", entryIDs(msgs), err)
+	}
+}
+
 // A page past the last entry answers with no entries and may still carry a next: the walk stops there instead of
 // reading on into a list that holds nothing.
 func TestMessagesSince_stopsAtAnEmptyPage(t *testing.T) {

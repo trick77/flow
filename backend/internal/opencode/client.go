@@ -533,9 +533,33 @@ func (c *Client) MessagesSinceIdle(ctx context.Context, sessionID string) ([]Mes
 	return c.walkBack(ctx, sessionID, func(m Message) bool { return m.Type == "idle" })
 }
 
+// MessagesOfLastExecution returns the entries of the session's newest execution, oldest first, whether it still runs or
+// just ended: the entries above the newest idle entry that ends an earlier execution, the newest execution's own end
+// included when the list's newest entry is that end. A session with no earlier execution gives its whole list, as far
+// as the page bound reaches back.
+func (c *Client) MessagesOfLastExecution(ctx context.Context, sessionID string) ([]Message, error) {
+	newest := true
+	msgs, _, err := c.walk(ctx, sessionID, func(m Message) bool {
+		top := newest
+		newest = false
+		return m.Type == "idle" && !top
+	})
+	return msgs, err
+}
+
 // walkBack reads the message list from its newest end until an entry matches stop, and returns the entries above that
 // one, oldest first; false when the walk ends without a match (see MessagesSince).
 func (c *Client) walkBack(ctx context.Context, sessionID string, stop func(Message) bool) ([]Message, bool, error) {
+	msgs, found, err := c.walk(ctx, sessionID, stop)
+	if err != nil || !found {
+		return nil, false, err
+	}
+	return msgs, true, nil
+}
+
+// walk is walkBack that also returns the entries it passed when no entry matched: the whole list, or as much of it as
+// the page bound reaches back, oldest first.
+func (c *Client) walk(ctx context.Context, sessionID string, stop func(Message) bool) ([]Message, bool, error) {
 	var newer []Message
 	cursor := ""
 	for page := 0; page < maxMessagePages; page++ {
@@ -564,5 +588,6 @@ func (c *Client) walkBack(ctx context.Context, sessionID string, stop func(Messa
 		}
 		cursor = out.Cursor.Next
 	}
-	return nil, false, nil
+	slices.Reverse(newer)
+	return newer, false, nil
 }

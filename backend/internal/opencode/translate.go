@@ -152,7 +152,7 @@ func (t *turn) handOff() {
 }
 
 // rebase moves the record's anchor to a later entry and keeps what the turn summed so far as the base a resync adds
-// to.
+// to; the same anchor keeps it where it is and only takes the sums in.
 func (t *turn) rebase(anchor string) {
 	t.anchor = anchor
 	t.base = sums{usage: t.usage, cost: t.cost, steps: t.steps, models: slices.Clone(t.models)}
@@ -355,8 +355,13 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 			return nil, false
 		}
 		status := event.ToolStatusError
-		if d.Error.Type == "permission.rejected" {
+		switch {
+		case d.Error.Type == "permission.rejected":
 			status = event.ToolStatusDenied
+		case d.Error.Type == "aborted" || t.interrupted:
+			// The call was cut off by a stop: it ends as the stop ends a call the end frame closes, not as a failure of
+			// its own. A subagent's translator is interrupted while the owner's stop of the child stands (subFrame).
+			status = event.ToolStatusInterrupted
 		}
 		draft := t.finishedDraft(d.ID, tool, status, nil, d.Error.Message, e.Created)
 		t.finish(d.ID)
@@ -466,6 +471,9 @@ func (t *turn) toolStartedDraft(id, name string, input json.RawMessage) event.Ev
 	}
 	// A subagent's type is read before the input is capped: a cut input would lose it.
 	ts.AgentType = subagentType(ts.Kind, input)
+	// OpenCode's subagent call always returns at once and the child runs on (its job row shows it): the call's end says
+	// the child was launched, not how it ended.
+	ts.Background = ts.Kind == event.ToolKindSubagent
 	return adapterkit.Draft(event.KindToolStarted, ts)
 }
 
