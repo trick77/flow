@@ -280,6 +280,13 @@ export interface Folded {
   // The stream still reads the log back to where the session stood when it
   // was opened (StreamState.replayTo).
   replay: boolean;
+  // The stream has read the log back to where the session stood when it was
+  // opened. Not !replay: replay stays true on an idle session once read back
+  // (lastSeq == replayTo), so it never marks the end of the read-back.
+  caughtUp: boolean;
+  // The last durable seq folded: the reveal times its quiet gap on it, so
+  // live text deltas do not count as the read-back going on.
+  readSeq: number;
   provider?: Provider;
   // The queue, head first.
   queue: QueuedMessage[];
@@ -534,9 +541,12 @@ interface TurnInfo {
   selfStarted?: boolean;
 }
 
+// How far the stream has read the log: the Folded fields of the same names.
+type ReadState = Pick<Folded, "replay" | "caughtUp" | "readSeq">;
+
 interface Folder {
   apply(e: TypedEvent): void;
-  snapshot(live: OpenBlock[], replay: boolean): Folded;
+  snapshot(live: OpenBlock[], read: ReadState): Folded;
 }
 
 // createFolder folds a log event by event. Each snapshot hands out new
@@ -1305,7 +1315,7 @@ function createFolder(): Folder {
     return next;
   };
 
-  const snapshot = (live: OpenBlock[], replay: boolean): Folded => {
+  const snapshot = (live: OpenBlock[], read: ReadState): Folded => {
     const out: Folded = {
       items: items.map(emit),
       turnOpen,
@@ -1313,7 +1323,7 @@ function createFolder(): Folder {
       status,
       provider,
       lateWork: false,
-      replay,
+      ...read,
     };
     const nextLive = new Map<string, TextItem>();
     for (const b of live) {
@@ -1429,10 +1439,13 @@ function extendsLog(
 // are the very objects of the call before.
 export function foldEvents(state: StreamState): Folded {
   const { events } = state;
-  const replay =
-    state.replayTo !== undefined && state.lastSeq <= state.replayTo;
+  const read: ReadState = {
+    replay: state.replayTo !== undefined && state.lastSeq <= state.replayTo,
+    caughtUp: state.replayTo === undefined || state.lastSeq >= state.replayTo,
+    readSeq: state.lastSeq,
+  };
   const first = events[0];
-  if (first === undefined) return createFolder().snapshot(state.live, replay);
+  if (first === undefined) return createFolder().snapshot(state.live, read);
   let c = folders.get(first);
   if (c === undefined || !extendsLog(events, c.events)) {
     c = { folder: createFolder(), events: [] };
@@ -1442,5 +1455,5 @@ export function foldEvents(state: StreamState): Folded {
     c.folder.apply(events[i]);
   }
   c.events = events;
-  return c.folder.snapshot(state.live, replay);
+  return c.folder.snapshot(state.live, read);
 }

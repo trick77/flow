@@ -151,6 +151,51 @@ function editable(target: EventTarget | null): boolean {
   );
 }
 
+// Read back to the summary's seq and no new event for this long: the
+// read-back is over. The summary's seq can lag behind the log, so reaching
+// it alone is not the end.
+const QUIET_MS = 150;
+// Short of the summary's seq, a pause this long ends the read-back: a
+// network pause inside the burst is shorter, a summary seq ahead of the log
+// never comes.
+const STALL_MS = 600;
+// No item at all this long after mount: a stopped sandbox or an empty
+// stream shows its empty timeline rather than nothing.
+const EMPTY_MS = 1500;
+// The longest the timeline stays hidden, whatever the stream does.
+const REVEAL_MAX_MS = 5000;
+
+// useReveal: whether the timeline shows yet. Hidden while the stream reads
+// the log back, so the view does not race down from the top; it follows to
+// the bottom unseen and appears there. The read-back ends with a quiet gap
+// in durable events (live text deltas do not count): a short one once the
+// summary's seq is reached, a longer one before. A stream with no read-back
+// (no summary seq, or an empty log) shows at once. Once shown, it stays.
+function useReveal(folded: Folded): boolean {
+  const { caughtUp, readSeq } = folded;
+  const [shown, setShown] = useState(
+    caughtUp && (!folded.replay || readSeq === 0),
+  );
+  const hasItems = folded.items.length > 0;
+  // Every new durable event restarts the gap.
+  useEffect(() => {
+    if (shown || (!caughtUp && !hasItems)) return;
+    const id = setTimeout(() => setShown(true), caughtUp ? QUIET_MS : STALL_MS);
+    return () => clearTimeout(id);
+  }, [shown, caughtUp, hasItems, readSeq]);
+  useEffect(() => {
+    if (shown || hasItems) return;
+    const id = setTimeout(() => setShown(true), EMPTY_MS);
+    return () => clearTimeout(id);
+  }, [shown, hasItems]);
+  useEffect(() => {
+    if (shown) return;
+    const id = setTimeout(() => setShown(true), REVEAL_MAX_MS);
+    return () => clearTimeout(id);
+  }, [shown]);
+  return shown;
+}
+
 // useFollow keeps the view at the bottom while the owner is there and leaves
 // it alone once they scroll up: any scroll upwards stops following, reaching
 // the bottom again resumes it. The owner's input stops it at once (wheel or
@@ -171,6 +216,11 @@ function useFollow() {
     if (stick.current) el.scrollTop = el.scrollHeight;
     lastTop.current = el.scrollTop;
   }, []);
+  // pin follows again from the bottom, whatever input came before.
+  const pin = useCallback(() => {
+    stick.current = true;
+    follow();
+  }, [follow]);
 
   // Every render: new events, live text.
   useLayoutEffect(follow);
@@ -265,6 +315,7 @@ function useFollow() {
   return {
     scroller,
     content,
+    pin,
     handlers: {
       onScroll,
       onClickCapture,
@@ -314,7 +365,13 @@ export function Timeline({
   provider?: Provider;
 } & CardContext) {
   const { t } = useTranslation("timeline");
-  const { scroller, content, handlers } = useFollow();
+  const { scroller, content, pin, handlers } = useFollow();
+  const shown = useReveal(folded);
+  // Input on the blank pane while hidden (a wheel, a key) must not leave the
+  // view mid-log: it appears at the bottom.
+  useLayoutEffect(() => {
+    if (shown) pin();
+  }, [shown, pin]);
   // The running turn's latest group, when it is the last item: its line is
   // the working indicator, with the clock and the step or the thinking
   // estimate. Anything below it (the agent's text, a card) hands that to the
@@ -349,8 +406,18 @@ export function Timeline({
   const late = !working && folded.lateWork;
 
   return (
-    <div className="timeline" ref={scroller} {...handlers}>
-      <div className="tl" role="log" aria-label={t("label")} ref={content}>
+    <div
+      className={shown ? "timeline" : "timeline timeline-pending"}
+      ref={scroller}
+      {...handlers}
+    >
+      <div
+        className={shown ? "tl" : "tl tl-pending"}
+        role="log"
+        aria-label={t("label")}
+        aria-busy={shown ? undefined : true}
+        ref={content}
+      >
         {folded.items.map((item) => (
           <Item
             key={item.key}

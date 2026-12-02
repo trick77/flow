@@ -555,6 +555,13 @@ svg.i {
   overflow-x: hidden;
   padding: 0 16px;
 }
+/* No thumb slides down while the read-back runs unseen. */
+.timeline-pending {
+  scrollbar-width: none;
+}
+.timeline-pending::-webkit-scrollbar {
+  display: none;
+}
 .tl {
   max-width: 760px;
   margin: 0 auto;
@@ -565,6 +572,10 @@ svg.i {
 }
 .tl > * {
   min-width: 0;
+}
+/* The read-back of an opened session runs unseen; it appears at the bottom. */
+.tl-pending {
+  visibility: hidden;
 }
 
 /* user bubble */
