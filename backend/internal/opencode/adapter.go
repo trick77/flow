@@ -342,11 +342,19 @@ func (r *run) broke(err error) {
 	}
 	r.a.cfg.Log.Warn("opencode event stream ended", "err", err)
 	if r.turn != nil && r.turn.provider {
-		// A turn the server started has no prompt of Flow's, and the record is found by that prompt: nothing can catch
-		// it up. It ends here as a catch-up that gave out ends, and the next post stops whatever of it still runs.
-		r.endUncaught()
-		r.scheduleRetry()
-		return
+		if !r.turn.hasCrossed() {
+			// A turn the server started has no prompt of Flow's, and the record is found by that prompt: nothing can
+			// catch it up. It ends here as a catch-up that gave out ends, and the next post stops whatever of it still
+			// runs.
+			r.endUncaught()
+			r.scheduleRetry()
+			return
+		}
+		// A message crossed the run, and the host holds that message's turn open: the run is taken as the message's
+		// turn, and the message's prompt is what its record is found by. Whether the prompt was delivered is not
+		// known, so the turn waits for it like a turn whose delivery the stream has not shown yet.
+		r.turn.adopt()
+		r.turn.live = false
 	}
 	if r.turn == nil {
 		// With no turn open, an execution the server starts while the stream is down (a background shell result) is
@@ -369,7 +377,8 @@ func (r *run) broke(err error) {
 // the reconnect wait, while the catch-up's bound runs.
 func (r *run) catchUp() {
 	if r.turn == nil || r.turn.provider {
-		// A turn the server started never catches up: the break ended it (broke).
+		// A turn the server started never catches up: the break ended it, or made it the turn of the message that
+		// crossed it (broke).
 		return
 	}
 	t := r.turn
@@ -693,6 +702,11 @@ func (r *run) frame(env Envelope) {
 	if env.SessionID != r.sid {
 		return
 	}
+	if r.turn.hasCrossed() && env.Type == "session.inbox.delivered" && inboxID(env.Data) == r.turn.crossed.prompt {
+		// The server took the crossed message into the run: the run is that message's turn from here (send).
+		r.turn.adopt()
+		return
+	}
 	if !r.turn.live {
 		// The turn is not this execution's until its own prompt is delivered: what arrives before belongs to an
 		// earlier execution that outlived its turn.
@@ -724,11 +738,22 @@ func (r *run) frame(env Envelope) {
 	if r.catchingUp && endsTurn(env.Type) && r.endFromRecord() {
 		return
 	}
+	// A run of the server's own that ends while a message that crossed it waits for its delivery: when the owner
+	// stopped their turn, the message is taken back and the run ends as their turn; otherwise the message gets a run of
+	// its own, and its turn takes the run's place (handOver).
+	handOver := false
+	if endsTurn(env.Type) && r.turn.hasCrossed() {
+		handOver = !r.turn.interrupted || !r.takeBack()
+	}
 	drafts, ended := r.turn.translate(env)
 	if len(drafts) == 0 && !ended {
 		// A frame that decoded into nothing useful (a shape this build does not read, or not one at all) is
 		// diagnosed by its type: the body may be large or carry the prompt, and neither belongs in the journal.
 		r.a.cfg.Log.Debug("opencode frame without a draft", "type", env.Type, "frame", env.ID)
+	}
+	if ended && handOver {
+		r.handOver(drafts)
+		return
 	}
 	if !r.emitAll(drafts) {
 		return
@@ -746,7 +771,61 @@ func (r *run) startProviderTurn() {
 	r.deliverFails = 0
 	r.stopAcked = false
 	r.stopDelivery()
+	r.announce()
+}
+
+// announce tells the host that a run the server started is open: the host opens a turn for it, unless one is open.
+func (r *run) announce() {
 	r.emit(adapterkit.Draft(event.KindTurnStarted, event.TurnStarted{Origin: event.TurnOriginProvider}))
+}
+
+// handOver ends a run the server started while the message that crossed it is still undelivered: ds are the run's
+// end drafts, its marked end last, which the host drops, as it holds the message's turn open. In the run's place the
+// message's own turn opens, waiting for its delivery: the server starts a run for the queued message, whose start
+// frame is dropped like any frame before the delivery, as that turn is open and not live. The run's sums carry over
+// into it, since the host showed the run's steps in the message's turn.
+func (r *run) handOver(ds []event.EventDraft) {
+	t := r.turn
+	r.stopGrace()
+	r.stopGiveUp()
+	r.catchingUp = false
+	r.pendingRetryC = nil
+	r.requests.clear()
+	if !r.emitAll(ds) {
+		return
+	}
+	t.adopt()
+	t.live = false
+	r.deliverFails = 0
+	r.stopAcked = false
+	r.armDelivery()
+}
+
+// takeBack cancels the message that crossed the open run, the owner having stopped their turn, and makes the run that
+// message's turn, so its end is the end of the owner's turn. A cancel that failed leaves the message queued: the owner
+// hears the stop did not take, and false says the run is not the message's.
+func (r *run) takeBack() bool {
+	t := r.turn
+	if err := r.a.cfg.Client.CancelPrompt(r.ctx, r.sid, t.crossed.prompt); err != nil {
+		r.a.cfg.Log.Warn("opencode prompt not cancelled", "message", t.crossed.message, "err", err)
+		r.stopFailed()
+		return false
+	}
+	t.adopt()
+	return true
+}
+
+// endStopped ends the open turn as the owner's stop decided, when no end frame came. A run the server started whose
+// crossed message is still queued has that message taken back first, so the end closes the owner's turn; when the
+// message cannot be taken back, it is handed the turn instead (the stop did not take for it), and the next post stops
+// whatever of the run still runs.
+func (r *run) endStopped() {
+	if r.turn.hasCrossed() && !r.takeBack() {
+		r.dirty = true
+		r.handOver(r.turn.endDrafts(event.TurnOutcomeInterrupted, "", time.Now().UnixMilli()))
+		return
+	}
+	r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
 }
 
 // endsTurn reports whether a frame is one of the execution's ends, the frames that close a turn.
@@ -871,7 +950,7 @@ func (r *run) grace() {
 	if r.turn.live {
 		if !r.stopAcked {
 			r.a.cfg.Log.Warn("opencode interrupt not confirmed", "message", r.turn.message)
-			r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
+			r.endStopped()
 			return
 		}
 		r.graceLive()
@@ -908,7 +987,7 @@ func (r *run) graceLive() {
 	}
 	// No end to end the turn from: the owner's stop still stands.
 	r.a.cfg.Log.Warn("opencode interrupt not confirmed", "message", t.message)
-	r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
+	r.endStopped()
 }
 
 func (r *run) armGiveUp() {
@@ -1105,14 +1184,19 @@ func (r *run) refused(c event.Command, n event.Notice, s *event.SessionSettings)
 
 // send runs one message.send as a turn, ending it here on any failure up to the prompt. Every message.send ends in
 // exactly one turn.ended.
+//
+// A message can reach the adapter while a run the server started by itself is open: the host sent it before it read
+// that run's announcement, so the host holds the message's turn open and dropped the announcement. Such a message
+// crosses the run: it is posted without a stop first, and the server delivers it into the run at its next step
+// boundary, which makes the run the message's turn (frame); until then the run stays the server's.
 func (r *run) send(c event.Command) {
 	var m event.MessageSend
 	if err := json.Unmarshal(c.Data, &m); err != nil {
 		r.a.cfg.Log.Error("opencode message.send unreadable", "err", err)
-		r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
+		r.sendFailed()
 		return
 	}
-	if r.turn != nil {
+	if r.turn != nil && !r.crossable() {
 		// The host queues a message while a turn runs, so this is a bug in the host; both the open turn and this
 		// message get their own end, since every message.send has one.
 		r.a.cfg.Log.Error("opencode message.send while a turn runs", "message", m.MessageID)
@@ -1122,25 +1206,29 @@ func (r *run) send(c event.Command) {
 	}
 	if !r.awaitConnected() {
 		r.a.cfg.Log.Warn("opencode event stream not connected", "message", m.MessageID)
-		r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
+		r.sendFailed()
 		return
 	}
 	fresh := !r.ensured
 	if !r.ensured {
 		if err := r.ensure(); err != nil {
 			r.a.cfg.Log.Error("opencode session not ensured", "err", err)
-			r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
+			r.sendFailed()
 			return
 		}
 		r.ensured = true
 	}
-	if fresh || r.dirty || r.unchecked {
-		// Nothing of an earlier execution may still run when this message goes in (a restarted host's first turn, or
-		// one this adapter ended by itself). Only a stop the server answered leaves the flag clear; a failed call
-		// means the earlier execution may still run, so this message is not posted at all.
+	// Decided here, after the wait for the stream: the frames read during it may have opened a run of the server's
+	// own, or ended the one open before.
+	cross := r.crossable()
+	// Nothing of an earlier execution may still run when this message goes in (a restarted host's first turn, or one
+	// this adapter ended by itself). Only a stop the server answered leaves the flag clear; a failed call means the
+	// earlier execution may still run, so this message is not posted at all. A message that crosses a run of the
+	// server's own stops nothing: that run is the one it goes into, and the flags stay for the post after it.
+	if !cross && (fresh || r.dirty || r.unchecked) {
 		if _, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid); err != nil && !IsNotFound(err) {
 			r.a.cfg.Log.Error("opencode interrupt before the post failed", "err", err)
-			r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
+			r.sendFailed()
 			return
 		}
 		r.dirty, r.unchecked = false, false
@@ -1174,7 +1262,7 @@ func (r *run) send(c event.Command) {
 			r.dirty = true
 		}
 		r.a.cfg.Log.Error("opencode prompt failed", "message", m.MessageID, "err", err)
-		r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
+		r.sendFailed()
 		return
 	}
 	// A message id the server already knows is answered without a second run, so no delivered frame follows; the
@@ -1182,10 +1270,34 @@ func (r *run) send(c event.Command) {
 	if id == "" {
 		id = posted
 	}
+	if cross {
+		// The run takes the message in at its next step boundary, which a long tool can hold back for longer than any
+		// delivery bound: no timer here. The run's end or a break decides when the delivery is not seen first.
+		r.turn.crossed = crossing{prompt: id, message: m.MessageID}
+		return
+	}
 	r.turn = &turn{prompt: id, message: m.MessageID, cwd: r.a.cfg.Dir}
 	r.deliverFails = 0
 	r.stopAcked = false
 	r.armDelivery()
+}
+
+// crossable reports whether the open turn is a run the server started that no message crossed yet: a message.send now
+// goes into it instead of ending it.
+func (r *run) crossable() bool {
+	return r.turn != nil && r.turn.provider && !r.turn.hasCrossed()
+}
+
+// sendFailed ends the message.send's turn at the host as not started. When a run of the server's own is open, the
+// host had the message's turn open in its place (send), so that run is announced again: the host opens a turn for the
+// rest of it, which goes on as the server's.
+func (r *run) sendFailed() {
+	if !r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart)) {
+		return
+	}
+	if r.crossable() {
+		r.announce()
+	}
 }
 
 // refused reports whether the server certainly did not take the prompt: an answer with a 4xx status is a refusal,
@@ -1333,6 +1445,10 @@ func (r *run) interrupt() {
 	if err != nil {
 		if IsNotFound(err) {
 			r.a.cfg.Log.Warn("opencode interrupt: the session is gone", "err", err)
+			if r.turn.hasCrossed() {
+				// The message that crossed the run went with the session: the run ends as the owner's turn.
+				r.turn.adopt()
+			}
 			r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
 			return
 		}
