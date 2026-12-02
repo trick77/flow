@@ -1,8 +1,10 @@
 import {
+  Fragment,
   useEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -19,19 +21,24 @@ import { projectBadge } from "../shell/badge";
 import { SIDEBAR_ID } from "../shell/drawer";
 import { sandboxBusy, sandboxDot } from "../api";
 import { sandboxLabelKey } from "../shell/Header";
-import { Icon } from "../shell/Icon";
+import { Icon, type IconName } from "../shell/Icon";
 import { UserMenu } from "../shell/UserMenu";
 import {
-  groupByProject,
-  groupSessions,
+  cutRows,
+  isSettled,
+  layoutByProject,
+  layoutByStatus,
   orderSessions,
+  rowSection,
   SECTION_ORDER,
+  type Row,
   type SectionId,
 } from "./group";
 import { RelativeTime } from "./RelativeTime";
 import { SearchPalette } from "./SearchPalette";
 import { isSearchShortcut, shortcutKey } from "./shortcut";
 import { showsTime, statusClass, statusKey } from "./status";
+import { useFolds } from "./useFolds";
 import "./sidebar.css";
 
 const sectionKeys = {
@@ -42,10 +49,11 @@ const sectionKeys = {
 } as const satisfies Record<SectionId, string>;
 
 // RowStatus is the row's top right: the status word, or for an idle or a
-// seen done row how long ago its last activity was (showsTime).
+// seen done row how long ago its last activity was (showsTime). A settled
+// session always shows its time: the owner set it aside, its word is moot.
 function RowStatus({ session }: { session: SessionSummary }) {
   const { t } = useTranslation("sidebar");
-  if (showsTime(session)) {
+  if (showsTime(session) || isSettled(session)) {
     return <RelativeTime className="s-time" at={session.lastActivityAt} />;
   }
   return (
@@ -57,22 +65,31 @@ function RowStatus({ session }: { session: SessionSummary }) {
 
 // SessionRow is one session. Under its project's head (inProject) the
 // project line would repeat the head: the title takes its place, beside
-// the status.
+// the status. A child (a session another one started) sits indented under
+// its parent in that two-line layout too; a parent says how many it started
+// (childCount).
 function SessionRow({
   session,
   project,
   selected,
   onSelect,
   inProject = false,
+  child = false,
+  childCount = 0,
 }: {
   session: SessionSummary;
   project?: Project;
   selected: boolean;
   onSelect: (id: string) => void;
   inProject?: boolean;
+  child?: boolean;
+  childCount?: number;
 }) {
   const { t } = useTranslation("sidebar");
   const name = project?.name ?? "";
+  const settled = isSettled(session);
+  const unseen = session.unseen && !settled;
+  const twoLine = inProject || child;
   const status = (
     <span className="s-right">
       <RowStatus session={session} />
@@ -83,15 +100,17 @@ function SessionRow({
     <button
       className={
         "srow" +
-        (session.unseen ? " unseen" : "") +
-        (inProject ? " in-proj" : "")
+        (unseen ? " unseen" : "") +
+        (twoLine ? " in-proj" : "") +
+        (child ? " child" : "") +
+        (settled ? " settled" : "")
       }
       type="button"
       aria-current={selected ? "true" : undefined}
-      aria-description={session.unseen ? t("unseen") : undefined}
+      aria-description={unseen ? t("unseen") : undefined}
       onClick={() => onSelect(session.id)}
     >
-      {inProject ? (
+      {twoLine ? (
         <>
           {title}
           {status}
@@ -116,6 +135,14 @@ function SessionRow({
             {t("repoCount", {
               count: session.repos.length,
               n: formatNumber(session.repos.length),
+            })}
+          </span>
+        )}
+        {childCount > 0 && (
+          <span className="s-repos">
+            {t("childCount", {
+              count: childCount,
+              n: formatNumber(childCount),
             })}
           </span>
         )}
@@ -167,30 +194,113 @@ function AddButton({
   );
 }
 
-// ProjectHead is a project with sessions in the "By project" grouping: its
-// badge, name and session count, the sandbox dot and the "+".
+// Chevron is a fold button's mark, turned down while open.
+function Chevron({ open }: { open: boolean }) {
+  return <Icon name="chevRight" className={open ? "chev open" : "chev"} />;
+}
+
+// FoldHeading is a section's heading as its fold button: chevron, label,
+// count.
+function FoldHeading({
+  label,
+  count,
+  open,
+  onToggle,
+}: {
+  label: string;
+  count: number;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <h2 className="sb-section-h is-fold">
+      <button
+        type="button"
+        className="fold-btn"
+        aria-expanded={open}
+        onClick={onToggle}
+      >
+        <Chevron open={open} />
+        <span>{label}</span>
+        <span className="n">{formatNumber(count)}</span>
+      </button>
+    </h2>
+  );
+}
+
+// FoldedHint is what a folded project head hides, the most urgent kind
+// only: rows that need the owner, else working ones, else unseen ones.
+function FoldedHint({ rows }: { rows: readonly Row[] }) {
+  const { t } = useTranslation("sidebar");
+  const count = (id: SectionId) =>
+    rows.filter((r) => rowSection(r) === id).length;
+  const kinds = [
+    ["needs", "st-approval", "foldedNeeds"],
+    ["working", "st-working", "foldedWorking"],
+    ["done", "st-unseen", "foldedUnseen"],
+  ] as const;
+  for (const [id, cls, key] of kinds) {
+    const n = count(id);
+    if (n === 0) continue;
+    const words = t(key, { count: n, n: formatNumber(n) });
+    return (
+      <span className={`status ${cls} head-urg`} title={words}>
+        <span aria-hidden="true">{formatNumber(n)}</span>
+        <span className="sr">{words}</span>
+      </span>
+    );
+  }
+  return null;
+}
+
+// ProjectHead is a project with sessions in the "By project" grouping: a
+// fold button with the badge, name and session count, then (folded) what
+// it hides, the sandbox dot and the "+". Without a project it is the head
+// of the sessions of unknown projects.
 function ProjectHead({
   project,
-  count,
+  rows,
+  open,
+  onToggle,
   onAdd,
 }: {
-  project: Project;
-  count: number;
+  project?: Project;
+  rows: readonly Row[];
+  open: boolean;
+  onToggle: () => void;
   onAdd?: (projectId: string) => void;
 }) {
-  // The heading holds the name and count only; the dot and the "+" sit
-  // beside it, not inside (no control in a heading).
+  const { t } = useTranslation("sidebar");
+  const count = rows.length;
+  // The heading holds the fold button only; the dot and the "+" sit beside
+  // it, not inside.
   return (
     <div className="sb-proj-head">
-      <h2 className="sb-section-h sb-proj-h">
-        <span className="mono-badge" aria-hidden="true">
-          {projectBadge(project.name)}
-        </span>
-        <span className="nm">{project.name}</span>
-        <span className="n">{formatNumber(count)}</span>
+      <h2 className="sb-section-h sb-proj-h is-fold">
+        <button
+          type="button"
+          className="fold-btn"
+          aria-expanded={open}
+          onClick={onToggle}
+        >
+          <Chevron open={open} />
+          {project && (
+            <span className="mono-badge" aria-hidden="true">
+              {projectBadge(project.name)}
+            </span>
+          )}
+          <span className="nm">{project?.name ?? t("otherProjects")}</span>
+          <span
+            className="n"
+            title={t("sessionCount", { count, n: formatNumber(count) })}
+          >
+            {formatNumber(count)}
+          </span>
+        </button>
       </h2>
-      <SandboxDotMark project={project} />
-      {onAdd && <AddButton project={project} onAdd={onAdd} />}
+      {!open && <FoldedHint rows={rows} />}
+      {project && <SandboxDotMark project={project} />}
+      {project && onAdd && <AddButton project={project} onAdd={onAdd} />}
     </div>
   );
 }
@@ -240,8 +350,9 @@ function IdleProjects({
   );
 }
 
-// GroupingSwitch is the "By status" / "By project" radio group; Left, Right,
-// Up and Down move between the two as in any radio group.
+// GroupingSwitch is the "By status" / "By project" radio group, two icons
+// in the top bar; Left, Right, Up and Down move between the two as in any
+// radio group.
 function GroupingSwitch({
   grouping,
   onChange,
@@ -250,11 +361,11 @@ function GroupingSwitch({
   onChange: (g: SidebarGrouping) => void;
 }) {
   const { t } = useTranslation("sidebar");
-  const options: [SidebarGrouping, string][] = [
-    ["status", t("groupByStatus")],
-    ["project", t("groupByProject")],
+  const options: [SidebarGrouping, string, IconName][] = [
+    ["status", t("groupByStatus"), "list"],
+    ["project", t("groupByProject"), "folder"],
   ];
-  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLSpanElement>) => {
     if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key))
       return;
     e.preventDefault();
@@ -265,26 +376,28 @@ function GroupingSwitch({
       ?.focus();
   };
   return (
-    <div
-      className="seg"
+    <span
+      className="seg seg-icons"
       role="radiogroup"
       aria-label={t("groupLabel")}
       onKeyDown={onKeyDown}
     >
-      {options.map(([g, label]) => (
+      {options.map(([g, label, icon]) => (
         <button
           key={g}
           type="button"
           role="radio"
           data-grouping={g}
           aria-checked={grouping === g}
+          aria-label={label}
+          title={label}
           tabIndex={grouping === g ? 0 : -1}
           onClick={() => onChange(g)}
         >
-          {label}
+          <Icon name={icon} />
         </button>
       ))}
-    </div>
+    </span>
   );
 }
 
@@ -341,8 +454,10 @@ function RailList({
   );
 }
 
+// A radio group's unchecked radios (tabindex -1) are reached by arrow keys,
+// not Tab: they are not the drawer's first or last stop.
 const FOCUSABLE =
-  'button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  'button:not([disabled]):not([tabindex="-1"]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 // Sidebar: the wordmark with the search and collapse buttons, New session,
 // the grouping and the sessions in their sections; the account at the foot.
@@ -395,6 +510,9 @@ export function Sidebar({
 }) {
   const { t } = useTranslation("sidebar");
   const [searching, setSearching] = useState(false);
+  const folds = useFolds();
+  // The cut lists the owner expanded, keyed like the folds; not kept.
+  const [more, setMore] = useState<Record<string, boolean>>({});
   const projectOf = new Map(projects.map((p) => [p.id, p]));
   const compact = rail && !narrow;
   const modal = narrow && drawerOpen;
@@ -483,17 +601,112 @@ export function Sidebar({
     </button>
   );
 
-  const rows = (list: SessionSummary[], inProject = false) =>
-    list.map((s) => (
+  // A row: its session, then the sessions it started, indented.
+  const rowView = (row: Row, inProject: boolean) => (
+    <Fragment key={row.session.id}>
       <SessionRow
-        key={s.id}
-        session={s}
-        project={projectOf.get(s.projectId)}
-        selected={s.id === selectedId}
+        session={row.session}
+        project={projectOf.get(row.session.projectId)}
+        selected={row.session.id === selectedId}
         onSelect={select}
         inProject={inProject}
+        childCount={row.children.length}
       />
-    ));
+      {row.children.map((c) => (
+        <SessionRow
+          key={c.id}
+          session={c}
+          selected={c.id === selectedId}
+          onSelect={select}
+          child
+        />
+      ))}
+    </Fragment>
+  );
+
+  // rows is a list cut to its loud rows and the first quiet ones, with
+  // "Show N more" below while rows are hidden, "Show less" once expanded.
+  const rows = (key: string, list: readonly Row[], inProject = false) => {
+    const cut = cutRows(list, selectedId);
+    const expanded = more[key] === true;
+    const shown = expanded ? list : cut.shown;
+    return (
+      <>
+        {shown.map((r) => rowView(r, inProject))}
+        {cut.hidden > 0 && (
+          <button
+            type="button"
+            className="sb-more"
+            aria-expanded={expanded}
+            onClick={() => setMore((m) => ({ ...m, [key]: !expanded }))}
+          >
+            {expanded
+              ? t("showLess")
+              : t("showMore", {
+                  count: cut.hidden,
+                  n: formatNumber(cut.hidden),
+                })}
+          </button>
+        )}
+      </>
+    );
+  };
+
+  // Pinned rows, above the sections in both groupings, with their project
+  // line; the heading does not fold.
+  const pinnedSection = (pinned: Row[]) =>
+    pinned.length > 0 && (
+      <section className="sb-section" aria-label={t("sectionPinned")}>
+        <h2 className="sb-section-h">
+          <span>{t("sectionPinned")}</span>
+          <span className="n">{formatNumber(pinned.length)}</span>
+        </h2>
+        {rows("pinned", pinned)}
+      </section>
+    );
+
+  // A foldable section: its heading (the fold button), then while open the
+  // region of its rows, named like the section. The heading stays outside
+  // the region: the region holds the rows only.
+  const foldable = (
+    key: string,
+    className: string,
+    label: string,
+    head: ReactNode,
+    body: ReactNode,
+  ) => (
+    <div className={`sb-section ${className}`.trim()} key={key}>
+      {head}
+      {body !== null && (
+        <section className="sb-rows" aria-label={label}>
+          {body}
+        </section>
+      )}
+    </div>
+  );
+
+  // The settled sessions' shelf at the end, folded until opened.
+  const settledSection = (settled: Row[]) => {
+    if (settled.length === 0) return null;
+    const open = !folds.isFolded("settled", true);
+    return foldable(
+      "settled",
+      "sb-settled",
+      t("sectionSettled"),
+      <FoldHeading
+        label={t("sectionSettled")}
+        count={settled.length}
+        open={open}
+        onToggle={() => folds.toggle("settled", true)}
+      />,
+      open ? (
+        <>
+          <p className="sb-empty">{t("settledHint")}</p>
+          {rows("settled", settled)}
+        </>
+      ) : null,
+    );
+  };
 
   // Without any project there is nothing to start: say so and point to the
   // projects page (unless the list failed to load; the error shows then).
@@ -511,66 +724,75 @@ export function Sidebar({
 
   const sectionList = () => {
     if (grouping === "project") {
-      const groups = groupByProject(sessions, projects);
-      if (groups.length === 0)
+      const layout = layoutByProject(sessions, projects);
+      if (
+        layout.projects.length === 0 &&
+        layout.pinned.length === 0 &&
+        layout.settled.length === 0
+      )
         return (
           noProjects ??
           (error ? null : <p className="sb-empty">{t("empty")}</p>)
         );
-      const idle = groups.flatMap((g) =>
+      const idle = layout.projects.flatMap((g) =>
         g.project && g.sessions.length === 0 ? [g.project] : [],
       );
       return (
         <>
-          {groups.map((g) => {
+          {pinnedSection(layout.pinned)}
+          {layout.projects.map((g) => {
             if (g.sessions.length === 0) return null;
-            if (!g.project) {
-              const label = t("otherProjects");
-              return (
-                <section className="sb-section" key="" aria-label={label}>
-                  <h2 className="sb-section-h">
-                    <span>{label}</span>
-                    <span className="n">{formatNumber(g.sessions.length)}</span>
-                  </h2>
-                  {rows(g.sessions)}
-                </section>
-              );
-            }
-            return (
-              <section
-                className="sb-section"
-                key={g.project.id}
-                aria-label={g.project.name}
-              >
-                <ProjectHead
-                  project={g.project}
-                  count={g.sessions.length}
-                  onAdd={startNew}
-                />
-                {rows(g.sessions, true)}
-              </section>
+            const key = `project:${g.projectId ?? "other"}`;
+            const open = !folds.isFolded(key);
+            return foldable(
+              key,
+              "",
+              g.project?.name ?? t("otherProjects"),
+              <ProjectHead
+                project={g.project}
+                rows={g.sessions}
+                open={open}
+                onToggle={() => folds.toggle(key)}
+                onAdd={startNew}
+              />,
+              open ? rows(key, g.sessions, true) : null,
             );
           })}
           {idle.length > 0 && <IdleProjects projects={idle} onAdd={startNew} />}
+          {settledSection(layout.settled)}
         </>
       );
     }
     // By status stays as it was without sessions: New session sits right
     // above, and the centre says "No sessions yet" with its own button.
-    const sections = groupSessions(sessions);
-    return SECTION_ORDER.map((id) => (
-      <section className="sb-section" key={id} aria-label={t(sectionKeys[id])}>
-        <h2 className="sb-section-h">
-          <span>{t(sectionKeys[id])}</span>
-          <span className="n">{formatNumber(sections[id].length)}</span>
-        </h2>
-        {sections[id].length === 0 ? (
-          <p className="sb-empty">{t("empty")}</p>
-        ) : (
-          rows(sections[id])
-        )}
-      </section>
-    ));
+    const layout = layoutByStatus(sessions);
+    return (
+      <>
+        {pinnedSection(layout.pinned)}
+        {SECTION_ORDER.map((id) => {
+          const key = `section:${id}`;
+          const open = !folds.isFolded(key);
+          const list = layout.sections[id];
+          return foldable(
+            key,
+            "",
+            t(sectionKeys[id]),
+            <FoldHeading
+              label={t(sectionKeys[id])}
+              count={list.length}
+              open={open}
+              onToggle={() => folds.toggle(key)}
+            />,
+            !open ? null : list.length === 0 ? (
+              <p className="sb-empty">{t("empty")}</p>
+            ) : (
+              rows(key, list)
+            ),
+          );
+        })}
+        {settledSection(layout.settled)}
+      </>
+    );
   };
 
   const searchTitle = t("searchTitle", { shortcut: t(shortcutKey()) });
@@ -593,6 +815,9 @@ export function Sidebar({
           collapse
         ) : (
           <span className="sb-top-btns">
+            {onGrouping && (
+              <GroupingSwitch grouping={grouping} onChange={onGrouping} />
+            )}
             <button
               type="button"
               className="icon-btn"
@@ -661,9 +886,6 @@ export function Sidebar({
                 </span>
                 <span>{t("newSession")}</span>
               </button>
-            )}
-            {onGrouping && (
-              <GroupingSwitch grouping={grouping} onChange={onGrouping} />
             )}
           </div>
           <nav className="sb-list" aria-label={t("listLabel")}>
