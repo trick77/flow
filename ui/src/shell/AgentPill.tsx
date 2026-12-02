@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 
-import type { Provider } from "../api/types.gen";
+import type { Provider, SessionRole } from "../api/types.gen";
 
 const names = {
   claude: { long: "agentClaude", short: "agentClaudeShort", cls: "prov-cc" },
@@ -11,6 +11,12 @@ const names = {
   },
 } as const satisfies Record<Provider, unknown>;
 
+const orchestrated = {
+  long: "agentOrchestrated",
+  short: "agentOrchestratedShort",
+  cls: "prov-or",
+} as const;
+
 // agentName is the full name of a session's agent.
 export function useAgentName(): (provider: Provider) => string {
   const { t } = useTranslation("common");
@@ -18,10 +24,18 @@ export function useAgentName(): (provider: Provider) => string {
 }
 
 // AgentPill is the small mark naming a session's agent: CC for Claude Code,
-// OC for OpenCode. The short form is shown, the full name is read out.
-export function AgentPill({ provider }: { provider: Provider }) {
+// OC for OpenCode, OR for an orchestrated session whatever its agent. The
+// short form is shown, the full name is read out.
+export function AgentPill({
+  provider,
+  role,
+}: {
+  provider: Provider;
+  role?: SessionRole;
+}) {
   const { t } = useTranslation("common");
-  const n = names[provider] ?? names.claude;
+  const n =
+    role === "orchestrator" ? orchestrated : (names[provider] ?? names.claude);
   return (
     <span className={`prov ${n.cls}`} title={t(n.long)}>
       <span aria-hidden="true">{t(n.short)}</span>

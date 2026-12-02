@@ -15,6 +15,7 @@ import type {
   ErrorCode,
   PermissionMode,
   Provider,
+  SessionRole,
 } from "../api/types.gen";
 import { Icon } from "../shell/Icon";
 import "./composer.css";
@@ -30,6 +31,7 @@ export function Composer({
   sessionId,
   running,
   provider,
+  role,
   model,
   effort,
   mode,
@@ -47,6 +49,8 @@ export function Composer({
   projectName?: string;
   // The session's agent, model, effort and permission mode: pickers in the bar.
   provider?: Provider;
+  // An orchestrator's model and effort are fixed by its role.
+  role?: SessionRole;
   model?: string;
   effort?: Effort;
   mode?: PermissionMode;
@@ -140,6 +144,7 @@ export function Composer({
               <SessionPickers
                 sessionId={sessionId}
                 provider={provider}
+                role={role}
                 model={model}
                 effort={effort}
                 mode={mode}

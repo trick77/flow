@@ -35,6 +35,13 @@ button.picker:hover,
 .picker.picker-ro {
   cursor: default;
 }
+/* Its visible content, hidden from the a11y tree in one wrapper, keeps the
+   picker's gap between pill or icon and text. */
+.picker-ro > [aria-hidden] {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+}
 button.picker:disabled {
   cursor: default;
   opacity: 0.6;

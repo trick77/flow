@@ -228,6 +228,40 @@ describe("SessionPickers", () => {
     expect(screen.queryByRole("button", { name: /^Effort:/ })).toBeNull();
   });
 
+  it("fixes an orchestrated session's model and effort, the mode still changes", async () => {
+    fetchMock.mockResolvedValueOnce(
+      json(200, { summary: { model: "claude-opus-5-5", mode: "auto" } }),
+    );
+    const props = view({ catalog: withEfforts, role: "orchestrator" });
+    expect(screen.queryByRole("button", { name: /^Model:/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Effort:/ })).toBeNull();
+    const model = screen.getByRole("img", {
+      name: "Model: Claude Code, Orchestrated",
+    });
+    expect(model).toHaveTextContent("OR");
+    expect(model).toHaveTextContent("Orchestrated");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Permission mode: Ask" }),
+    );
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Auto/ }));
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      mode: "auto",
+    });
+    await waitFor(() =>
+      expect(props.onUpdated).toHaveBeenCalledWith({ mode: "auto" }),
+    );
+  });
+
+  it("offers model and effort to a standard session", () => {
+    view({ catalog: withEfforts, role: "standard" });
+    expect(
+      screen.getByRole("button", { name: "Model: Claude Code, Opus 5.5" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Effort: Agent default" }),
+    ).toBeInTheDocument();
+  });
+
   it("is read-only for an agent the catalog does not list", () => {
     view({
       provider: "opencode",
