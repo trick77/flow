@@ -1416,11 +1416,9 @@ func (r *rig) settings(id string, s event.SettingsSet) {
 	}
 }
 
-// planRules is what plan sends: the subagent tool denied, nothing else, since the plan agent decides what it touches.
-var planRules = []opencode.Rule{
-	{Action: "subagent", Resource: "*", Effect: "deny"},
-	{Action: "task", Resource: "*", Effect: "deny"},
-}
+// planRules is what plan sends: file changes denied, nothing else, since the plan agent decides what it touches and
+// its children inherit the deny.
+var planRules = []opencode.Rule{{Action: "edit", Resource: "*", Effect: "deny"}}
 
 // askRules is what the ask mode asks for: shell and edit, the whole resource.
 var askRules = []opencode.Rule{
@@ -1627,7 +1625,7 @@ func TestCreateCarriesSettings(t *testing.T) {
 		agent  string
 		rules  []opencode.Rule
 	}{
-		{"plan runs the plan agent with the subagent denied", event.PermissionModePlan, event.EffortDefault, "plan", planRules},
+		{"plan runs the plan agent with edits denied", event.PermissionModePlan, event.EffortDefault, "plan", planRules},
 		{"ask runs build and asks for shell and edit", event.PermissionModeAsk, event.EffortDefault, "build",
 			askRules},
 		{"max effort changes no variant", event.PermissionModeAsk, event.EffortMax, "build", askRules},

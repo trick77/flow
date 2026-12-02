@@ -2895,8 +2895,10 @@ func (r *run) applyMode(mode event.PermissionMode) error {
 
 // modeToChildren hands a mode change the session took to the subagents that run now: a child keeps the rules it inherited
 // at its creation, so each gets the mode's rules on its own session (the child runs its own agent, which the mode does
-// not change). A call that fails is logged; the mode change stands, as it holds for the session. Plan denies the
-// subagent tool, so the running children are stopped instead, their results muted as for a stop (stopChildren).
+// not change). A call that fails is logged; the mode change stands, as it holds for the session. A change to plan
+// stops the running children instead, their results muted as for a stop (stopChildren): a running child was started
+// under another mode's rules with a task that may write, so it is stopped rather than re-ruled in mid-run. A child
+// started in plan is not affected.
 func (r *run) modeToChildren(mode event.PermissionMode) {
 	if mode == event.PermissionModePlan {
 		r.stopChildren()

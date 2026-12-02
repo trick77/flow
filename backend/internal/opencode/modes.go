@@ -16,20 +16,21 @@ func agentFor(mode event.PermissionMode, agent string) string {
 
 // rulesFor translates a mode into OpenCode's rules. OpenCode's default allows everything, so Flow has to send the
 // ask rules; of two rules that match the later one wins, which is why the auto mode's allows follow its ask. No mode
-// returns nil: full access returns an empty list, which the PATCH needs to clear an earlier mode's rules. Outside plan
-// the subagent tool is not denied: a child session inherits the parent session's rules (measured, opencode serve
-// 2.4.2: a parent's `shell: ask` made the child ask), so no rule needs a copy for the child. Plan denies it (planRules).
-// A child keeps what it inherited at its creation, so a mode change sends its rules to every running child too, and
-// plan stops the running children instead (modeToChildren). auto has no classifier in OpenCode and is accept_edits plus
-// read-only shell commands (provisional, docs/architecture.md); read-only means no option of the command can write or
-// run another command, which is why rg stays out (its --pre runs a program per file), and why every pattern has a space
-// before its *: "ls*" would allow lsblk too. How OpenCode matches a pattern against a chained or redirected command
-// line is not measured (provisional).
+// returns nil: full access returns an empty list, which the PATCH needs to clear an earlier mode's rules. No mode
+// denies the subagent tool: a child session inherits the parent session's rules (measured, opencode serve 2.4.2: a
+// parent's `shell: ask` made the child ask), so no rule needs a copy for the child, and plan's edit deny holds for a
+// child of plan as well (planRules). A child keeps what it inherited at its creation, so a mode change sends its rules
+// to every running child too, and a change to plan stops the running children instead (modeToChildren). auto has no
+// classifier in OpenCode and is accept_edits plus read-only shell commands (provisional, docs/architecture.md);
+// read-only means no option of the command can write or run another command, which is why rg stays out (its --pre runs
+// a program per file), and why every pattern has a space before its *: "ls*" would allow lsblk too. How OpenCode
+// matches a pattern against a chained or redirected command line is not measured (provisional).
 func rulesFor(mode event.PermissionMode) []Rule {
 	rules := []Rule{}
 	switch mode {
 	case event.PermissionModePlan:
-		// The plan agent decides what it may touch; ask rules on top of it would only narrow its plan.
+		// The plan agent decides what it may touch; the edit deny is for its children, which run another agent, and ask
+		// rules on top of it would only narrow its plan.
 		rules = append(rules, planRules()...)
 	case event.PermissionModeAsk:
 		rules = append(rules, ask("shell"), ask("edit"))
@@ -47,15 +48,16 @@ func rulesFor(mode event.PermissionMode) []Rule {
 	return rules
 }
 
-// planRules deny OpenCode's subagent tool in plan: `subagent`, and `task`, the name it had in other versions. A child
-// session runs its own agent (`general`), not `plan`, and inherits only the session's rules, which plan leaves empty:
-// whether a plan session's child could edit files or run shell commands is not measured, and Flow could not show a
-// child as read-only either way, so plan keeps the tool from starting one.
+// planRules deny file changes in plan, so that plan can start subagents: reading is part of planning. A child session
+// runs its own agent (`general`), not `plan`, and inherits the session's rules. Measured, opencode serve 2.4.2: the
+// edit deny removes the tools `edit` and `write` from the plan agent and from its child; the child keeps `read`,
+// `glob`, `grep`, `shell`, `webfetch` and `websearch`, and read a file and ran a shell command. Without the rule the
+// plan agent has `edit` and `write`, but `write` failed even inside its plan directory ("Cannot use write to modify
+// files outside the Plan directory"), so the rule takes nothing that works. The shell stays, for the plan agent and
+// for the child: the plan agent is held back only by its prompt, and the child, on agent `general`, has no such
+// prompt. Plan is therefore not read-only for a child's shell.
 func planRules() []Rule {
-	return []Rule{
-		{Action: "subagent", Resource: "*", Effect: "deny"},
-		{Action: "task", Resource: "*", Effect: "deny"},
-	}
+	return []Rule{{Action: "edit", Resource: "*", Effect: "deny"}}
 }
 
 // ask is a rule that asks the owner before the action runs, whatever resource it names.
