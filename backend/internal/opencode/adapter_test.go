@@ -46,6 +46,11 @@ const (
 	// toolShell and toolRead are the two calls of the recorded turn, in the order they ran.
 	toolShell = "call_00_ET_o5KsyTeHza1JsIOTNRGf6482"
 	toolRead  = "call_00_ET_4gnMigbEe3XsEmroZ7Co9190"
+	// backgroundShell is the recorded turn whose shell command moves to the background, then the run the server
+	// starts by itself once the command's result comes back.
+	backgroundShell      = "../../../contract/fixtures/opencode/background-shell.sse"
+	backgroundShellSID   = "ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a60"
+	backgroundShellInbox = "msg_236f51e0f001lE0E2Js672KacQ"
 )
 
 // syncBuffer is the journal: what the adapter logs.
@@ -3170,35 +3175,258 @@ func TestPromptTimeoutMarksDirty(t *testing.T) {
 	}
 }
 
-// An execution of the session that starts while no turn is open is the server's own: Flow has no turn for it and drops
-// its frames, so the next post stops it before it posts.
-func TestExecutionStartedOutsideTurnMarksDirty(t *testing.T) {
-	f := newFake(t)
+// turnStarts are the logged turn.started payloads and the turns they opened, in order.
+func turnStarts(t *testing.T, evs []event.Event) ([]event.TurnStarted, []string) {
+	t.Helper()
+	var out []event.TurnStarted
+	var turns []string
+	for _, e := range evs {
+		if e.Kind != event.KindTurnStarted {
+			continue
+		}
+		var p event.TurnStarted
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, p)
+		turns = append(turns, e.Turn)
+	}
+	return out, turns
+}
+
+// providerRig is a rig whose first message ran to its end, so the session is set up and no turn is open: what the
+// server runs next by itself is a turn of its own. Later prompts reply with their own assistant message id.
+func providerRig(t *testing.T, f *fakeServe) *rig {
+	t.Helper()
 	f.assistantID = func(n int) string {
 		if n == 0 {
 			return fixtureMessage
 		}
-		return "msg_second"
+		return fmt.Sprintf("msg_second%d", n)
 	}
 	r := newRig(t, opts{serve: f})
 	r.send("m1", "one")
 	r.waitKind(event.KindTurnEnded, 1)
-	// The frame of that execution, then one the request code answers: the answer is the mark that both were routed.
-	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
-	f.push(jsonFrame("permission.asked", map[string]any{"id": "per_1", "sessionID": f.sid, "action": "shell",
-		"resources": []string{"uname"}, "save": []string{"*"},
-		"source": map[string]any{"type": "tool", "messageID": "msg_1", "id": "call_9"}}))
-	waitFor(t, "the frames routed", func() bool {
-		decided, _ := f.permissionReplies()
-		return len(decided) == 1
-	})
-	r.send("m2", "two")
-	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 2)); te.Outcome != event.TurnOutcomeCompleted {
-		t.Errorf("second turn.ended %+v", te)
+	return r
+}
+
+// startProviderRun pushes the start of an execution the server began by itself and waits for the host to open its
+// turn, which it checks is marked as the provider's; it returns that turn's id.
+func startProviderRun(t *testing.T, r *rig) string {
+	t.Helper()
+	before := count(r.events(), event.KindTurnStarted)
+	r.f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": r.f.sid}))
+	starts, turns := turnStarts(t, r.waitKind(event.KindTurnStarted, before+1))
+	if got := starts[len(starts)-1]; got.Origin != event.TurnOriginProvider || got.MessageID != "" {
+		t.Fatalf("turn.started %+v, want one the provider began", got)
 	}
-	reqs := f.requests()
-	if len(reqs) < 2 || reqs[len(reqs)-2] != "interrupt" || reqs[len(reqs)-1] != "prompt" {
-		t.Errorf("requests %v, want the second prompt after an interrupt", reqs)
+	return turns[len(turns)-1]
+}
+
+// An execution of the session that starts while no turn is open is the server's own: it is announced as a turn the
+// provider began, its frames are that turn's, and its own end closes it, so the next post needs no stop first.
+func TestExecutionStartedOutsideTurnAnnounced(t *testing.T) {
+	f := newFake(t)
+	r := providerRig(t, f)
+	turn := startProviderRun(t, r)
+	f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid, "assistantMessageID": "msg_bg",
+		"ordinal": 0, "text": "the job is done"}))
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	te := lastTurnEnded(t, evs)
+	if te.Outcome != event.TurnOutcomeCompleted || te.Origin != "" {
+		t.Errorf("provider turn.ended %+v", te)
+	}
+	var found bool
+	for _, e := range evs {
+		if e.Kind == event.KindAssistantText && e.Turn == turn {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no assistant.text in the provider's turn %s: %v", turn, kinds(evs))
+	}
+	n := len(f.requests())
+	r.send("m2", "two")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 3)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("third turn.ended %+v", te)
+	}
+	if got := f.orderSince(n); !slices.Equal(got, []string{"prompt"}) {
+		t.Errorf("requests %v, want the prompt alone: the provider's run ended by its own frame", got)
+	}
+}
+
+// The recorded background shell: the owner's turn starts a command that outlives its timeout and ends; the command's
+// result comes back as a synthetic inbox item, and the run the server starts for it is a turn of its own, with its
+// text and usage.
+func TestBackgroundShellReplay(t *testing.T) {
+	frames := readFrames(t, backgroundShell)
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		f.replay(frames, backgroundShellSID, backgroundShellInbox, prompt, "")
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "run it in the background")
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	starts, turns := turnStarts(t, evs)
+	if len(starts) != 2 || starts[0].MessageID != "m1" || starts[0].Origin != "" ||
+		starts[1].Origin != event.TurnOriginProvider || starts[1].MessageID != "" {
+		t.Fatalf("turn.started %+v", starts)
+	}
+	var ends []event.TurnEnded
+	for _, e := range evs {
+		if e.Kind == event.KindTurnEnded {
+			var te event.TurnEnded
+			if err := json.Unmarshal(e.Data, &te); err != nil {
+				t.Fatal(err)
+			}
+			ends = append(ends, te)
+		}
+	}
+	if ends[0].Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("owner's turn.ended %+v", ends[0])
+	}
+	want := event.Usage{InputTokens: 409, OutputTokens: 47 + 653, CacheReadTokens: 18432}
+	if te := ends[1]; te.Outcome != event.TurnOutcomeCompleted || te.Origin != "" || te.Usage == nil ||
+		*te.Usage != want || te.Model != "opencode/seaglass-alpha-free" {
+		t.Errorf("provider's turn.ended %+v, want completed with the run's usage and no origin", te)
+	}
+	var texts []string
+	for _, e := range evs {
+		if e.Kind == event.KindAssistantText && e.Turn == turns[1] {
+			var p event.AssistantText
+			_ = json.Unmarshal(e.Data, &p)
+			texts = append(texts, p.Text)
+		}
+	}
+	if len(texts) != 1 || !strings.HasPrefix(texts[0], "The command finished after its 40-second sleep") {
+		t.Errorf("provider turn's texts %q", texts)
+	}
+}
+
+// A run the server started ends with its own end frame, whichever it is.
+func TestProviderTurnEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		frame   string
+		data    map[string]any
+		outcome event.TurnOutcome
+		code    string
+	}{
+		{"interrupted", "session.execution.interrupted", map[string]any{"reason": "user"},
+			event.TurnOutcomeInterrupted, ""},
+		{"failed", "session.execution.failed", map[string]any{"error": map[string]any{"type": "boom"}},
+			event.TurnOutcomeError, "provider_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			r := providerRig(t, f)
+			startProviderRun(t, r)
+			tc.data["sessionID"] = f.sid
+			f.push(jsonFrame(tc.frame, tc.data))
+			te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 2))
+			if te.Outcome != tc.outcome || te.ErrorCode != tc.code {
+				t.Errorf("turn.ended %+v, want %s %q", te, tc.outcome, tc.code)
+			}
+		})
+	}
+}
+
+// The owner's stop reaches a run the server started like any live turn: one interrupt, no prompt to cancel, and the
+// frame the stop brings ends the turn interrupted.
+func TestProviderTurnInterrupt(t *testing.T) {
+	f := newFake(t)
+	r := providerRig(t, f)
+	startProviderRun(t, r)
+	f.mu.Lock()
+	f.interruptReplyFor = func(int) bool { return true }
+	f.onInterrupt = func(int) {
+		f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
+	}
+	f.mu.Unlock()
+	before := f.interruptCount()
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 2)); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("turn.ended %+v", te)
+	}
+	if n := f.interruptCount() - before; n != 1 {
+		t.Errorf("%d interrupts, want one", n)
+	}
+	if got := f.cancelledIDs(); len(got) != 0 {
+		t.Errorf("cancelled %v, want nothing: the server queued no prompt of Flow's", got)
+	}
+}
+
+// An own prompt's execution is never announced: the turn is open before its start frame is read, so the owner's turn
+// is the only one.
+func TestOwnPromptNotAnnounced(t *testing.T) {
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.enqueued", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.sendFixture(fixtureMessage, prompt, "", "")
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "one")
+	r.send("m2", "two")
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	starts, _ := turnStarts(t, evs)
+	if len(starts) != 2 || starts[0].MessageID != "m1" || starts[1].MessageID != "m2" {
+		t.Errorf("turn.started %+v, want the two messages' own", starts)
+	}
+	for _, s := range starts {
+		if s.Origin != "" {
+			t.Errorf("turn.started %+v announced as the provider's", s)
+		}
+	}
+	if n := count(evs, event.KindTurnEnded); n != 2 {
+		t.Errorf("%d turn.ended, want two", n)
+	}
+}
+
+// A stream that breaks while a run the server started is open cannot catch it up from the record, which is found by a
+// prompt of Flow's: the turn ends there as a catch-up that gave out ends, its open tool closed, no message named, and
+// the next post stops whatever of it may still run.
+func TestProviderTurnStreamBreak(t *testing.T) {
+	f := newFake(t)
+	r := providerRig(t, f)
+	startProviderRun(t, r)
+	f.push(jsonFrame("session.tool.input.started", map[string]any{"sessionID": f.sid, "id": "call_bg", "name": "shell"}))
+	f.push(jsonFrame("session.tool.called", map[string]any{"sessionID": f.sid, "id": "call_bg",
+		"input": map[string]any{"command": "sleep 9"}}))
+	r.waitKind(event.KindToolStarted, 1)
+	lists := f.messageCallCount()
+	opened := f.eventCount()
+	f.closeStreams()
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	te := lastTurnEnded(t, evs)
+	if te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeExited {
+		t.Errorf("turn.ended %+v", te)
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n != nil {
+		t.Errorf("notice %+v: a run the server started has no message", n)
+	}
+	var tf event.ToolFinished
+	for _, e := range evs {
+		if e.Kind == event.KindToolFinished {
+			_ = json.Unmarshal(e.Data, &tf)
+		}
+	}
+	if tf.ToolID != "call_bg" || tf.Status != event.ToolStatusInterrupted {
+		t.Errorf("tool.finished %+v, want the open call closed as interrupted", tf)
+	}
+	waitFor(t, "the reconnect", func() bool { return f.eventCount() > opened })
+	n := len(f.requests())
+	r.send("m2", "two")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 3)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("next turn.ended %+v", te)
+	}
+	if got := f.orderSince(n); !slices.Equal(got, []string{"interrupt", "prompt"}) {
+		t.Errorf("requests %v, want the post after a stop", got)
+	}
+	if got := f.messageCallCount(); got != lists {
+		t.Errorf("%d message list reads after the break, want none", got-lists)
 	}
 }
 
