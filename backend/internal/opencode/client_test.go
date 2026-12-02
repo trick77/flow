@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -582,6 +583,120 @@ func TestPendingForms(t *testing.T) {
 	})
 	if pending, err = c.PendingForms(t.Context(), "ses_1"); err != nil || len(pending) != 0 {
 		t.Errorf("no form pending: %v, %v", pending, err)
+	}
+}
+
+// backgroundShellMessages is a recorded message list, newest first: an owner's turn, then a run the server started for
+// a synthetic item (a background shell result), whose entry carries the inbox id the run was delivered for.
+const backgroundShellMessages = "../../../contract/fixtures/opencode/background-shell.messages.json"
+
+// serveRecorded answers every message list call with the recorded list as one page.
+func serveRecorded(t *testing.T, edit func(page map[string]any)) *Client {
+	t.Helper()
+	b, err := os.ReadFile(backgroundShellMessages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page map[string]any
+	if err := json.Unmarshal(b, &page); err != nil {
+		t.Fatal(err)
+	}
+	page["cursor"] = map[string]any{}
+	if edit != nil {
+		edit(page)
+	}
+	return testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(page)
+	})
+}
+
+// entryIDs are the entries' ids, in order.
+func entryIDs(msgs []Message) []string {
+	var out []string
+	for _, m := range msgs {
+		out = append(out, m.ID)
+	}
+	return out
+}
+
+// A run the server started is found by its synthetic trigger: the entries above it are the run's, its end included.
+func TestMessagesSince_syntheticAnchor(t *testing.T) {
+	c := serveRecorded(t, nil)
+	msgs, found, err := c.MessagesSince(t.Context(), "ses_1", "msg_236f59690001BBIMdE9fP6WHC7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found {
+		t.Fatal("the synthetic entry is in the list")
+	}
+	if got := entryIDs(msgs); !slices.Equal(got, []string{"msg_236f61f6c001N2S7CSfdZbqoRM", "msg_236f659d7001DBAFzCKJE2umnK"}) {
+		t.Errorf("entries %v, want the run's step, then its end", got)
+	}
+	if msgs[1].Type != "idle" || msgs[1].Outcome != "succeeded" {
+		t.Errorf("end %+v", msgs[1])
+	}
+}
+
+// MessagesSinceIdle stops at the newest idle entry: above it are the entries of the execution running now, its trigger
+// the oldest of them; an idle entry on top is an execution that ended, with nothing running above it.
+func TestMessagesSinceIdle(t *testing.T) {
+	c := serveRecorded(t, nil)
+	msgs, found, err := c.MessagesSinceIdle(t.Context(), "ses_1")
+	if err != nil || !found || len(msgs) != 0 {
+		t.Errorf("an ended execution on top: %v, found %v, %v", entryIDs(msgs), found, err)
+	}
+	c = serveRecorded(t, func(page map[string]any) {
+		// The run still going: no idle entry above its entries yet.
+		page["data"] = page["data"].([]any)[1:]
+	})
+	msgs, found, err = c.MessagesSinceIdle(t.Context(), "ses_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found {
+		t.Fatal("the owner's turn ended with an idle entry")
+	}
+	if got := entryIDs(msgs); !slices.Equal(got, []string{"msg_236f59690001BBIMdE9fP6WHC7", "msg_236f61f6c001N2S7CSfdZbqoRM"}) {
+		t.Errorf("entries %v, want the trigger, then the run's step", got)
+	}
+	if msgs[0].Type != "synthetic" {
+		t.Errorf("trigger %+v, want the synthetic entry", msgs[0])
+	}
+}
+
+// The walk to the newest idle entry crosses pages, and it has MessagesSince's bounds: a list with no idle entry is read
+// up to the page bound or its end, and gives nothing.
+func TestMessagesSinceIdle_pages(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("cursor") {
+		case "":
+			_, _ = io.WriteString(w, `{"data":[{"id":"msg_b","type":"assistant"}],"cursor":{"next":"p2"}}`)
+		case "p2":
+			_, _ = io.WriteString(w, `{"data":[{"id":"msg_a","type":"synthetic"},{"id":"msg_end","type":"idle"},`+
+				`{"id":"msg_old","type":"assistant"}],"cursor":{"next":"p3"}}`)
+		}
+	})
+	msgs, found, err := c.MessagesSinceIdle(t.Context(), "ses_1")
+	if err != nil || !found || !slices.Equal(entryIDs(msgs), []string{"msg_a", "msg_b"}) {
+		t.Errorf("across pages: %v, found %v, %v", entryIDs(msgs), found, err)
+	}
+	pages := 0
+	c = testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		pages++
+		_, _ = io.WriteString(w, `{"data":[{"id":"msg_a","type":"assistant"}],"cursor":{"next":"more"}}`)
+	})
+	msgs, found, err = c.MessagesSinceIdle(t.Context(), "ses_1")
+	if err != nil || found || len(msgs) != 0 || pages != maxMessagePages {
+		t.Errorf("no idle entry: %d entries, found %v, %d pages, %v", len(msgs), found, pages, err)
+	}
+	pages = 0
+	c = testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		pages++
+		_, _ = io.WriteString(w, `{"data":[{"id":"msg_a","type":"assistant"}],"cursor":{}}`)
+	})
+	msgs, found, err = c.MessagesSinceIdle(t.Context(), "ses_1")
+	if err != nil || found || len(msgs) != 0 || pages != 1 {
+		t.Errorf("a list that ended: %d entries, found %v, %d pages, %v", len(msgs), found, pages, err)
 	}
 }
 

@@ -52,7 +52,8 @@ type Tokens struct {
 	} `json:"cache"`
 }
 
-// Message is one entry of a session's message list, the server's record of a turn: the owner's prompt (user), one
+// Message is one entry of a session's message list, the server's record of a turn: the owner's prompt (user), an item
+// the server put in the inbox by itself (synthetic: a background result, under the inbox id that delivered it), one
 // model step (assistant), or the end of an execution (idle). A step the turn's interrupt cut off reports no cost and
 // no tokens; a call's input, output and failure sit in its parts.
 type Message struct {
@@ -458,13 +459,29 @@ type messagePage struct {
 	} `json:"cursor"`
 }
 
-// MessagesSince returns the message list's entries newer than the user message messageID, oldest first, and whether
-// that message was in the list. The list is newest first, so the walk collects every entry it passes on the way back
-// and turns the collection around once it reaches the message. A page's cursor.next leads further back and carries
-// the order itself, so only the first page asks for desc. false comes back once the list ends, a page holds no
-// entries, or the walk hits its bound; no entries come with it, since what lies before a message that is not there
+// MessagesSince returns the message list's entries newer than the entry messageID, oldest first, and whether that
+// entry was in the list. The entry is a turn's trigger: the owner's prompt (user), or the inbox item a run the server
+// started was delivered for (synthetic). The list is newest first, so the walk collects every entry it passes on the
+// way back and turns the collection around once it reaches the entry. A page's cursor.next leads further back and
+// carries the order itself, so only the first page asks for desc. false comes back once the list ends, a page holds no
+// entries, or the walk hits its bound; no entries come with it, since what lies before an entry that is not there
 // cannot be placed.
 func (c *Client) MessagesSince(ctx context.Context, sessionID, messageID string) ([]Message, bool, error) {
+	return c.walkBack(ctx, sessionID, func(m Message) bool { return m.ID == messageID })
+}
+
+// MessagesSinceIdle returns the entries of the execution running now, oldest first: the entries newer than the newest
+// idle entry, which is the end of the execution before it. While an execution runs, no idle entry sits above its
+// entries yet, so its trigger is the oldest of them. false comes back as MessagesSince's does when no idle entry is
+// reached (a list that ends first, an empty page, the page bound); an idle entry at the very top gives true with no
+// entries, an execution that ended already.
+func (c *Client) MessagesSinceIdle(ctx context.Context, sessionID string) ([]Message, bool, error) {
+	return c.walkBack(ctx, sessionID, func(m Message) bool { return m.Type == "idle" })
+}
+
+// walkBack reads the message list from its newest end until an entry matches stop, and returns the entries above that
+// one, oldest first; false when the walk ends without a match (see MessagesSince).
+func (c *Client) walkBack(ctx context.Context, sessionID string, stop func(Message) bool) ([]Message, bool, error) {
 	var newer []Message
 	cursor := ""
 	for page := 0; page < maxMessagePages; page++ {
@@ -481,7 +498,7 @@ func (c *Client) MessagesSince(ctx context.Context, sessionID, messageID string)
 			return nil, false, err
 		}
 		for _, m := range out.Data {
-			if m.ID == messageID {
+			if stop(m) {
 				slices.Reverse(newer)
 				return newer, true, nil
 			}

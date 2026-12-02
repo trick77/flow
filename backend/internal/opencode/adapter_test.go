@@ -51,6 +51,10 @@ const (
 	backgroundShell      = "../../../contract/fixtures/opencode/background-shell.sse"
 	backgroundShellSID   = "ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a60"
 	backgroundShellInbox = "msg_236f51e0f001lE0E2Js672KacQ"
+	// backgroundShellMessages is the same session's message list read after both runs ended, newest first: the run
+	// the server started sits above its synthetic trigger, whose id is the inbox id it was delivered under.
+	backgroundShellMessages = "../../../contract/fixtures/opencode/background-shell.messages.json"
+	backgroundShellTrigger  = "msg_236f59690001BBIMdE9fP6WHC7"
 )
 
 // syncBuffer is the journal: what the adapter logs.
@@ -220,7 +224,13 @@ func readFixture(t *testing.T) []fixtureFrame {
 // rewrite ids in place.
 func readMessageList(t *testing.T) []map[string]any {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Clean(toolTurnMessages))
+	return readMessages(t, toolTurnMessages)
+}
+
+// readMessages reads a recorded message list, newest first.
+func readMessages(t *testing.T, path string) []map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3392,9 +3402,9 @@ func TestOwnPromptNotAnnounced(t *testing.T) {
 	}
 }
 
-// A stream that breaks while a run the server started is open cannot catch it up from the record, which is found by a
-// prompt of Flow's: the turn ends there as a catch-up that gave out ends, its open tool closed, no message named, and
-// the next post stops whatever of it may still run.
+// A stream that breaks while a run the server started is open, before its trigger was seen delivered, cannot catch it
+// up from the record, which is found by that trigger: the turn ends there as a catch-up that gave out ends, its open
+// tool closed, no message named, and the next post stops whatever of it may still run.
 func TestProviderTurnStreamBreak(t *testing.T) {
 	f := newFake(t)
 	r := providerRig(t, f)
@@ -3434,6 +3444,200 @@ func TestProviderTurnStreamBreak(t *testing.T) {
 	}
 	if got := f.messageCallCount(); got != lists {
 		t.Errorf("%d message list reads after the break, want none", got-lists)
+	}
+}
+
+// shellRun splits the recorded background shell: owner is the owner's turn through its end, start the frames of the
+// run the server started up to and including its trigger's delivery, rest that run's frames after it.
+func shellRun(t *testing.T) (owner, start, rest []fixtureFrame) {
+	t.Helper()
+	frames := readFrames(t, backgroundShell)
+	ownerEnd := slices.IndexFunc(frames, func(fr fixtureFrame) bool { return fr.typ == "session.execution.succeeded" })
+	delivered := -1
+	for i := ownerEnd + 1; i < len(frames); i++ {
+		if frames[i].typ == "session.inbox.delivered" {
+			delivered = i
+			break
+		}
+	}
+	if ownerEnd < 0 || delivered < 0 {
+		t.Fatal("the recording holds no run of the server's own after the owner's turn")
+	}
+	return frames[:ownerEnd+1], frames[ownerEnd+1 : delivered+1], frames[delivered+1:]
+}
+
+// shellRig runs the recorded owner's turn of the background shell to its end; a later prompt runs the text turn under
+// its own assistant message id.
+func shellRig(t *testing.T, f *fakeServe, owner []fixtureFrame) *rig {
+	t.Helper()
+	f.onPrompt = func(n int, prompt string) {
+		if n == 0 {
+			f.replay(owner, backgroundShellSID, backgroundShellInbox, prompt, "")
+			return
+		}
+		f.sendFixture(fmt.Sprintf("msg_second%d", n), prompt, "", "")
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "run it in the background")
+	r.waitKind(event.KindTurnEnded, 1)
+	return r
+}
+
+// providerRunEnded checks the second turn: the provider's, its one text and one thinking block, and its end with the
+// recorded run's usage counted once.
+func providerRunEnded(t *testing.T, evs []event.Event) {
+	t.Helper()
+	starts, turns := turnStarts(t, evs)
+	if len(starts) != 2 || starts[1].Origin != event.TurnOriginProvider || starts[1].MessageID != "" {
+		t.Fatalf("turn.started %+v, want the owner's, then the provider's", starts)
+	}
+	if got := textsIn(t, evs, turns[1]); !slices.Equal(got, []string{"msg_236f61f6c001N2S7CSfdZbqoRM:0"}) {
+		t.Errorf("texts in the provider's turn %v, want the run's one block once", got)
+	}
+	thinking := 0
+	for _, e := range evs {
+		if e.Kind == event.KindAssistantThinking && e.Turn == turns[1] {
+			thinking++
+		}
+	}
+	if thinking != 1 {
+		t.Errorf("%d thinking blocks in the provider's turn, want one", thinking)
+	}
+	if n := count(evs, event.KindTurnEnded); n != 2 {
+		t.Errorf("%d turn.ended, want two", n)
+	}
+	want := event.Usage{InputTokens: 409, OutputTokens: 47 + 653, CacheReadTokens: 18432}
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted || te.ErrorCode != "" ||
+		te.Usage == nil || *te.Usage != want || te.Model != "opencode/seaglass-alpha-free" {
+		t.Errorf("provider's turn.ended %+v, want completed with the run's usage %+v", te, want)
+	}
+	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n != nil {
+		t.Errorf("notice %+v: a run the server started has no message", n)
+	}
+}
+
+// A stream that breaks while a run the server started is open, after its trigger was delivered, catches the run up
+// like any live turn: the record found by the trigger brings the step the break hid, the run goes on live, and the
+// frames that follow for that same step add no second row and no second count before its end frame ends it.
+func TestProviderTurnStreamBreakCatchesUp(t *testing.T) {
+	owner, start, rest := shellRun(t)
+	f := newFake(t)
+	f.messageList = readMessages(t, backgroundShellMessages)[1:] // the run still going: no idle above it yet
+	r := shellRig(t, f, owner)
+	f.replay(start, backgroundShellSID, "", "", "")
+	r.waitKind(event.KindTurnStarted, 2)
+	lists := f.messageCallCount()
+	f.closeStreams()
+	// The owner's turn holds one text; the run's comes from the record.
+	r.waitKind(event.KindAssistantText, 2)
+	if n := count(r.events(), event.KindTurnEnded); n != 1 {
+		t.Fatalf("%d turn.ended, want the break to leave the run open", n)
+	}
+	if f.messageCallCount() == lists {
+		t.Error("the record was never read")
+	}
+	f.replay(rest, backgroundShellSID, "", "", "")
+	providerRunEnded(t, r.waitKind(event.KindTurnEnded, 2))
+}
+
+// A run the server started that ends while the stream is down ends from the record once the stream is back, with the
+// record's outcome and sums, and leaves nothing for the next post to stop.
+func TestProviderTurnStreamBreakRecordEnds(t *testing.T) {
+	owner, start, _ := shellRun(t)
+	f := newFake(t)
+	f.messageList = readMessages(t, backgroundShellMessages)
+	r := shellRig(t, f, owner)
+	f.replay(start, backgroundShellSID, "", "", "")
+	r.waitKind(event.KindTurnStarted, 2)
+	f.mu.Lock()
+	f.active = false
+	f.mu.Unlock()
+	f.closeStreams()
+	providerRunEnded(t, r.waitKind(event.KindTurnEnded, 2))
+	n := len(f.requests())
+	r.send("m2", "two")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 3)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("next turn.ended %+v", te)
+	}
+	if got := f.orderSince(n); !slices.Equal(got, []string{"prompt"}) {
+		t.Errorf("requests %v, want the post alone: the record ended the run", got)
+	}
+}
+
+// A stream that breaks with no turn open while the server starts a run of its own: the reconnect finds the session
+// running and the record's running execution triggered by a synthetic item, so the run opens as the provider's, the
+// step the break hid comes from the record, the frames that follow add nothing twice, and their end ends it. The next
+// post needs no stop first.
+func TestStreamBreakOutsideTurnResumesProviderRun(t *testing.T) {
+	owner, _, rest := shellRun(t)
+	f := newFake(t)
+	r := shellRig(t, f, owner)
+	f.mu.Lock()
+	f.messageList = readMessages(t, backgroundShellMessages)[1:]
+	f.active = true
+	f.mu.Unlock()
+	f.closeStreams()
+	starts, _ := turnStarts(t, r.waitKind(event.KindTurnStarted, 2))
+	if starts[1].Origin != event.TurnOriginProvider {
+		t.Fatalf("turn.started %+v, want the provider's", starts[1])
+	}
+	r.waitKind(event.KindAssistantText, 2)
+	f.replay(rest, backgroundShellSID, "", "", "")
+	providerRunEnded(t, r.waitKind(event.KindTurnEnded, 2))
+	n := len(f.requests())
+	r.send("m2", "two")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 3)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("next turn.ended %+v", te)
+	}
+	if got := f.orderSince(n); !slices.Equal(got, []string{"prompt"}) {
+		t.Errorf("requests %v, want the post alone: the run was seen to its end", got)
+	}
+}
+
+// A session that runs after a break with no turn open, whose record does not show a run the server started for a
+// synthetic item, or cannot be read, is not taken up: no turn is announced, and the next post stops it first.
+func TestStreamBreakOutsideTurnRunNotResumed(t *testing.T) {
+	recorded := func(t *testing.T) []map[string]any { return readMessages(t, backgroundShellMessages) }
+	for _, tc := range []struct {
+		name   string
+		list   func(t *testing.T) []map[string]any
+		status int
+	}{
+		{"user first", func(t *testing.T) []map[string]any {
+			// A run whose first entry is a prompt, above the owner's ended turn.
+			return append([]map[string]any{{"id": "msg_run", "type": "assistant"},
+				{"id": "msg_other", "type": "user", "text": "x"}}, recorded(t)[3:]...)
+		}, 0},
+		{"no idle", func(t *testing.T) []map[string]any {
+			// The list ends before any execution's end.
+			return recorded(t)[4:]
+		}, 0},
+		{"list fails", recorded, http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			owner, _, _ := shellRun(t)
+			f := newFake(t)
+			r := shellRig(t, f, owner)
+			f.mu.Lock()
+			f.messageList, f.messageStatus, f.active = tc.list(t), tc.status, true
+			lists := f.messageCalls
+			f.mu.Unlock()
+			f.closeStreams()
+			waitFor(t, "the reconnect's read of the record", func() bool { return f.messageCallCount() > lists })
+			n := len(f.requests())
+			r.send("m2", "two")
+			evs := r.waitKind(event.KindTurnEnded, 2)
+			if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+				t.Errorf("second turn.ended %+v", te)
+			}
+			starts, _ := turnStarts(t, evs)
+			if len(starts) != 2 || starts[1].MessageID != "m2" {
+				t.Errorf("turn.started %+v, want the two messages' alone", starts)
+			}
+			if got := f.orderSince(n); !slices.Equal(got, []string{"interrupt", "prompt"}) {
+				t.Errorf("requests %v, want the post after a stop", got)
+			}
+		})
 	}
 }
 

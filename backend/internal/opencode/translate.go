@@ -26,6 +26,8 @@ type turn struct {
 	// frame names no model, so only its start knows which model ran it.
 	stepModels map[string]string
 
+	// prompt is the inbox id the record finds the turn by: the posted message's, or, in a run the server started, the
+	// id of the synthetic item that set it off (empty until that item's delivery is seen).
 	prompt      string
 	message     string
 	live        bool
