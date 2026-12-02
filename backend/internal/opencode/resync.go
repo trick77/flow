@@ -180,8 +180,8 @@ func (t *turn) resyncTool(p Part) []event.EventDraft {
 }
 
 // finalStatus is a tool part's state as its row reads: a completed call is ok until its exit code says otherwise,
-// and an error state is a denial when a permission rejected the call, interrupted when a stop cut it off (aborted), as
-// the stream's tool.failed reads. A state that is not final yet is not one.
+// and an error state is a denial when a permission rejected the call, interrupted when a stop cut it off (toolAborted),
+// as the stream's tool.failed reads. A state that is not final yet is not one.
 func finalStatus(st *ToolState) (event.ToolStatus, bool) {
 	if st == nil {
 		return "", false
@@ -190,10 +190,10 @@ func finalStatus(st *ToolState) (event.ToolStatus, bool) {
 	case "completed":
 		return event.ToolStatusOk, true
 	case "error":
-		switch st.ErrorType {
-		case "permission.rejected":
+		switch {
+		case st.ErrorType == "permission.rejected":
 			return event.ToolStatusDenied, true
-		case "aborted":
+		case toolAborted(st.ErrorType, st.ErrorMessage):
 			return event.ToolStatusInterrupted, true
 		}
 		return event.ToolStatusError, true

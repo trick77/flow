@@ -1081,25 +1081,35 @@ func TestTurn_toolPullRequest(t *testing.T) {
 	}
 }
 
-// A call a stop cut off fails with error type aborted: its row ends interrupted, as a call the end frame closes does,
-// not as a failure. Any other failure is the call's own, also in a turn that was stopped (a stop whose interrupt failed
-// stopped nothing), and a denial stays a denial.
+// shellInterruptedError is the error of a shell call an interrupt cut off, as opencode serve 2.4.2 sends it on
+// session.tool.failed and in the record, in a parent's session and a child's alike.
+const shellInterruptedError = `{"type":"tool.execution","message":"[no output; output file: ` +
+	`/root/.local/share/opencode/shell/sh_01KB.out]\n\nCommand interrupted by the user (shell ID: sh_01KB)."}`
+
+// A call a stop cut off fails with error type aborted, or as a shell call with type tool.execution and the interrupt's
+// message: its row ends interrupted, as a call the end frame closes does, not as a failure. Any other failure is the
+// call's own, also in a turn that was stopped (a stop whose interrupt failed stopped nothing), and a denial stays a
+// denial.
 func TestTurn_toolFailedByStop(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
-		errType     string
+		session     string
+		err         string
 		interrupted bool
 		want        event.ToolStatus
 	}{
-		{"aborted", "aborted", false, event.ToolStatusInterrupted},
-		{"aborted after a stop", "aborted", true, event.ToolStatusInterrupted},
-		{"failure after a stop", "tool.execution", true, event.ToolStatusError},
-		{"failure", "tool.execution", false, event.ToolStatusError},
-		{"denial after a stop", "permission.rejected", true, event.ToolStatusDenied},
+		{"aborted", "ses_1", `{"type":"aborted","message":"stopped"}`, false, event.ToolStatusInterrupted},
+		{"aborted after a stop", "ses_1", `{"type":"aborted","message":"stopped"}`, true, event.ToolStatusInterrupted},
+		{"interrupted shell", "ses_1", shellInterruptedError, true, event.ToolStatusInterrupted},
+		{"interrupted shell of a child", "ses_child", shellInterruptedError, false, event.ToolStatusInterrupted},
+		{"failure after a stop", "ses_1", `{"type":"tool.execution","message":"stopped"}`, true, event.ToolStatusError},
+		{"failure", "ses_1", `{"type":"tool.execution","message":"stopped"}`, false, event.ToolStatusError},
+		{"denial after a stop", "ses_1", `{"type":"permission.rejected","message":"stopped"}`, true,
+			event.ToolStatusDenied},
 	} {
 		drafts, _ := through(t, &turn{interrupted: tc.interrupted},
-			envAt(t, "session.tool.called", 1, `{"id":"c","input":{"command":"sleep 9"}}`),
-			envAt(t, "session.tool.failed", 9, `{"id":"c","error":{"type":"`+tc.errType+`","message":"stopped"}}`),
+			envAt(t, "session.tool.called", 1, `{"sessionID":"`+tc.session+`","id":"c","input":{"command":"sleep 9"}}`),
+			envAt(t, "session.tool.failed", 9, `{"sessionID":"`+tc.session+`","id":"c","error":`+tc.err+`}`),
 		)
 		if len(drafts) != 2 || drafts[1].Kind != event.KindToolFinished {
 			t.Fatalf("%s: drafts %v, want the call and its finish", tc.name, kinds(drafts))
