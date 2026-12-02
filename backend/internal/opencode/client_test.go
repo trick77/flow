@@ -477,6 +477,18 @@ func TestMessageMetadata(t *testing.T) {
 	}
 }
 
+// A subagent's result names the child session it came from.
+func TestMessageMetadataSubagent(t *testing.T) {
+	var m Message
+	if err := json.Unmarshal([]byte(`{"id":"msg_1","type":"synthetic","metadata":{"source":"subagent",`+
+		`"childID":"ses_child","agent":"general","state":"completed"},"time":{"created":1796235679052}}`), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Metadata != (ItemMetadata{Source: "subagent", ChildID: "ses_child", State: "completed"}) {
+		t.Errorf("metadata %+v", m.Metadata)
+	}
+}
+
 // Three pages, newest first: the entries newer than the prompt come back oldest first, and the walk stops at the
 // message it looked for.
 func TestMessagesSince(t *testing.T) {

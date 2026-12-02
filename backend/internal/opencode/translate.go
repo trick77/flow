@@ -85,6 +85,43 @@ type sums struct {
 	models []modelTotal
 }
 
+// add adds o to the sums, o's models merged into the entries of the same model, a model new to the list appended.
+func (s *sums) add(o sums) {
+	addUsage(&s.usage, o.usage)
+	s.cost += o.cost
+	s.steps += o.steps
+	for _, m := range o.models {
+		at := slices.IndexFunc(s.models, func(x modelTotal) bool { return x.model == m.model })
+		if at < 0 {
+			s.models = append(s.models, m)
+			continue
+		}
+		addUsage(&s.models[at].usage, m.usage)
+		s.models[at].cost += m.cost
+		s.models[at].costed = s.models[at].costed || m.costed
+	}
+}
+
+// takeSums is what the turn summed so far, its sums emptied: a subagent's translator hands each step's sums on to the
+// turn that counts them, and keeps none itself.
+func (t *turn) takeSums() sums {
+	s := sums{usage: t.usage, cost: t.cost, steps: t.steps, models: t.models}
+	t.usage, t.cost, t.steps, t.models = event.Usage{}, 0, 0, nil
+	return s
+}
+
+// addSums takes sums that ran outside the turn's own session (a subagent's steps) into the turn: into its sums, and
+// into the base a resync adds to, since the record of this session holds none of those steps.
+func (t *turn) addSums(o sums) {
+	if o.steps == 0 {
+		return
+	}
+	s := sums{usage: t.usage, cost: t.cost, steps: t.steps, models: t.models}
+	s.add(o)
+	t.usage, t.cost, t.steps, t.models = s.usage, s.cost, s.steps, s.models
+	t.base.add(o)
+}
+
 // hasCrossed reports whether a message that crossed this run is still waiting for its delivery.
 func (t *turn) hasCrossed() bool { return t.crossed.prompt != "" }
 

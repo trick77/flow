@@ -55,6 +55,16 @@ const (
 	// the server started sits above its synthetic trigger, whose id is the inbox id it was delivered under.
 	backgroundShellMessages = "../../../contract/fixtures/opencode/background-shell.messages.json"
 	backgroundShellTrigger  = "msg_236f59690001BBIMdE9fP6WHC7"
+	// subagentTurn is the recorded turn whose subagent call starts a child session: the turn ends while the child
+	// runs, and the server runs the session by itself once the child's result is back.
+	subagentTurn  = "../../../contract/fixtures/opencode/subagent.sse"
+	subagentSID   = "ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61"
+	subagentChild = "ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62"
+	subagentInbox = "msg_237fd28fc001uvcruoSxox7wKl"
+	// subagentCall is the parent's subagent call; subagentShell and subagentRead are the child's two calls.
+	subagentCall  = "call_00_ET_UAIeisjMnm8TIGdf8z3i1726"
+	subagentShell = "call_00_ET_6Wr9WcoODrWaDWDD9cws1687"
+	subagentRead  = "call_01_ET_kLQTQrAWyktezfL3PgaS9778"
 )
 
 // syncBuffer is the journal: what the adapter logs.
@@ -957,6 +967,22 @@ func (f *fakeServe) replay(frames []fixtureFrame, sessionID, oldInbox, inboxID, 
 		if through != "" && fr.typ == through {
 			return
 		}
+	}
+}
+
+// replayAll pushes every frame of a recording that holds more than one session, after its server.connected: frames of
+// the parent session rewritten to this rig's session id and the prompt's inbox id, a child's and frames without a
+// session kept as recorded.
+func (f *fakeServe) replayAll(frames []fixtureFrame, parentID, oldInbox, inboxID string) {
+	for _, fr := range frames {
+		if fr.typ == "server.connected" {
+			continue
+		}
+		raw := strings.ReplaceAll(fr.raw, parentID, f.sid)
+		if oldInbox != "" {
+			raw = strings.ReplaceAll(raw, oldInbox, inboxID)
+		}
+		f.push(raw)
 	}
 }
 
@@ -5839,5 +5865,305 @@ func TestJobReportsEndDuringIdleBreak(t *testing.T) {
 	ended := r.waitJobReports(opencode.JobEndedName, 1)
 	if e := ended[0]; e.raw["status"] != "completed" || e.raw["exit"] != float64(0) || e.ev.Turn != "" {
 		t.Errorf("job/ended %+v in turn %q, want completed outside a turn", e.raw, e.ev.Turn)
+	}
+}
+
+// stepSums are the usage and cost of the recorded step.ended frames, split the way the adapter counts them: steps of
+// the parent session and of the child up to the parent's first execution end go into the owner's turn, everything after
+// it into the run the server starts for the child's result.
+func stepSums(t *testing.T, frames []fixtureFrame) (owner, provider event.Usage, ownerCost, providerCost float64) {
+	t.Helper()
+	ended := false
+	for _, fr := range frames {
+		if fr.typ == "session.execution.succeeded" && fr.session == subagentSID {
+			ended = true
+		}
+		if fr.typ != "session.step.ended" {
+			continue
+		}
+		var d struct {
+			Data struct {
+				Tokens opencode.Tokens `json:"tokens"`
+				Cost   float64         `json:"cost"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(fr.raw), &d); err != nil {
+			t.Fatal(err)
+		}
+		u, c := &owner, &ownerCost
+		if ended {
+			u, c = &provider, &providerCost
+		}
+		u.InputTokens += d.Data.Tokens.Input
+		u.OutputTokens += d.Data.Tokens.Output + d.Data.Tokens.Reasoning
+		u.CacheReadTokens += d.Data.Tokens.Cache.Read
+		u.CacheWriteTokens += d.Data.Tokens.Cache.Write
+		*c += d.Data.Cost
+	}
+	return owner, provider, ownerCost, providerCost
+}
+
+func near(a, b float64) bool { return a-b < 1e-12 && b-a < 1e-12 }
+
+// The recorded subagent: the child's rows and text nest under the call that started it, those that come after the
+// owner's turn ended outside any turn; the child's steps that arrived with no turn open count into the run the server
+// starts for its result, and the two turns together count every step of both sessions.
+func TestSubagentReplay(t *testing.T) {
+	frames := readFrames(t, subagentTurn)
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		f.replayAll(frames, subagentSID, subagentInbox, prompt)
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "use a subagent")
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	starts, turns := turnStarts(t, evs)
+	if len(starts) != 2 || starts[0].MessageID != "m1" || starts[1].Origin != event.TurnOriginProvider {
+		t.Fatalf("turn.started %+v, want the owner's, then the provider's", starts)
+	}
+	childTools := map[string]int{}
+	var childTexts []string
+	for _, e := range evs {
+		switch e.Kind {
+		case event.KindToolStarted, event.KindToolFinished:
+			var p struct {
+				ToolID string `json:"toolId"`
+			}
+			_ = json.Unmarshal(e.Data, &p)
+			if p.ToolID != subagentShell && p.ToolID != subagentRead {
+				if e.ParentTool != "" {
+					t.Errorf("%s of %s with parent %q, want none", e.Kind, p.ToolID, e.ParentTool)
+				}
+				continue
+			}
+			childTools[p.ToolID]++
+			if e.ParentTool != subagentCall || e.Turn != "" {
+				t.Errorf("child's %s of %s: parent %q turn %q, want the subagent call outside a turn", e.Kind,
+					p.ToolID, e.ParentTool, e.Turn)
+			}
+		case event.KindAssistantText:
+			if e.ParentTool == "" {
+				continue
+			}
+			var p event.AssistantText
+			_ = json.Unmarshal(e.Data, &p)
+			childTexts = append(childTexts, p.BlockID)
+			if e.ParentTool != subagentCall || e.Turn != "" {
+				t.Errorf("child's text %s: parent %q turn %q", p.BlockID, e.ParentTool, e.Turn)
+			}
+		}
+	}
+	if childTools[subagentShell] != 2 || childTools[subagentRead] != 2 {
+		t.Errorf("child's tool rows %v, want a start and an end of each call", childTools)
+	}
+	if want := []string{"msg_237fd2e18001TaBcU07ZCOhRsp:0", "msg_237fd510d001UszvLBUto5cB4y:0"}; !slices.Equal(childTexts, want) {
+		t.Errorf("child's texts %v, want %v", childTexts, want)
+	}
+	if got := textsIn(t, evs, turns[1]); !slices.Equal(got, []string{"msg_237fd5555001fprPM9dMbo6Czb:0"}) {
+		t.Errorf("texts in the provider's turn %v, want the parent's report", got)
+	}
+	var ends []event.TurnEnded
+	for _, e := range evs {
+		if e.Kind == event.KindTurnEnded {
+			var te event.TurnEnded
+			_ = json.Unmarshal(e.Data, &te)
+			ends = append(ends, te)
+		}
+	}
+	owner, provider, ownerCost, providerCost := stepSums(t, frames)
+	for i, want := range []struct {
+		usage event.Usage
+		cost  float64
+	}{{owner, ownerCost}, {provider, providerCost}} {
+		te := ends[i]
+		if te.Outcome != event.TurnOutcomeCompleted || te.Usage == nil || *te.Usage != want.usage ||
+			te.CostUSD == nil || !near(*te.CostUSD, want.cost) {
+			t.Errorf("turn.ended %d %+v, want usage %+v cost %v", i, te, want.usage, want.cost)
+		}
+	}
+	if *ends[0].CostUSD+*ends[1].CostUSD <= ownerCost {
+		t.Errorf("costs %v + %v hold no child step", *ends[0].CostUSD, *ends[1].CostUSD)
+	}
+	if n := len(ends); n != 2 {
+		t.Errorf("%d turn.ended, want two: the child's end ends no turn", n)
+	}
+}
+
+// subagentStart pushes a parent call that starts a subagent: the call's name and input, the child's session when
+// created, and the call's success, which names the child at once.
+func subagentStart(f *fakeServe, call, child string, created bool) {
+	f.push(jsonFrame("session.tool.input.started", map[string]any{"sessionID": f.sid, "id": call, "name": "subagent"}))
+	f.push(jsonFrame("session.tool.called", map[string]any{"sessionID": f.sid, "id": call,
+		"input": map[string]any{"agent": "general", "description": "probe", "prompt": "do it"}}))
+	if created {
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
+	}
+	f.push(jsonFrame("session.tool.success", map[string]any{"sessionID": f.sid, "id": call,
+		"content":  []any{map[string]any{"type": "text", "text": "working in the background"}},
+		"metadata": map[string]any{"sessionID": child, "status": "running"}}))
+}
+
+// childText pushes a text block of a session.
+func childText(f *fakeServe, session, message, text string) {
+	f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": session, "assistantMessageID": message,
+		"ordinal": 0, "text": text}))
+}
+
+// parentOf is the parent tool of the logged text block, false when the log does not hold it.
+func parentOf(evs []event.Event, block string) (parent, turn string, ok bool) {
+	for _, e := range evs {
+		if e.Kind != event.KindAssistantText {
+			continue
+		}
+		var p event.AssistantText
+		_ = json.Unmarshal(e.Data, &p)
+		if p.BlockID == block {
+			return e.ParentTool, e.Turn, true
+		}
+	}
+	return "", "", false
+}
+
+// subagentRig runs a turn whose frames the test pushes from the prompt on: the delivery first, then what push sends,
+// then the end of the parent's execution.
+func subagentRig(t *testing.T, push func(f *fakeServe)) *rig {
+	t.Helper()
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		push(f)
+		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "use a subagent")
+	r.waitKind(event.KindTurnEnded, 1)
+	return r
+}
+
+// A child's execution end closes the child's open calls as interrupted and ends no turn: the owner's turn goes on to its
+// own end, which counts the child's step that arrived while it was open.
+func TestSubagentEndClosesTools(t *testing.T) {
+	const child = "ses_child"
+	r := subagentRig(t, func(f *fakeServe) {
+		subagentStart(f, "call_sub", child, true)
+		f.push(jsonFrame("session.step.started", map[string]any{"sessionID": child, "assistantMessageID": "msg_c1",
+			"model": map[string]any{"id": "deepseek-flash", "providerID": "deepseek"}}))
+		f.push(jsonFrame("session.tool.input.started", map[string]any{"sessionID": child, "id": "call_c", "name": "shell"}))
+		f.push(jsonFrame("session.tool.called", map[string]any{"sessionID": child, "id": "call_c",
+			"input": map[string]any{"command": "sleep 9"}}))
+		f.push(jsonFrame("session.step.ended", map[string]any{"sessionID": child, "assistantMessageID": "msg_c1",
+			"tokens": map[string]any{"input": 100, "output": 10, "reasoning": 0, "cache": map[string]any{"read": 50, "write": 0}},
+			"cost": 0.5}))
+		f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": child}))
+		f.push(jsonFrame("session.step.ended", map[string]any{"sessionID": f.sid, "assistantMessageID": "msg_p1",
+			"tokens": map[string]any{"input": 7, "output": 3, "reasoning": 0, "cache": map[string]any{"read": 0, "write": 0}},
+			"cost": 0.25}))
+	})
+	evs := r.events()
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want the owner's alone", n)
+	}
+	_, turns := turnStarts(t, evs)
+	var closed *event.ToolFinished
+	for _, e := range evs {
+		if e.Kind != event.KindToolFinished {
+			continue
+		}
+		var tf event.ToolFinished
+		_ = json.Unmarshal(e.Data, &tf)
+		if tf.ToolID == "call_c" {
+			closed = &tf
+			if e.ParentTool != "call_sub" || e.Turn != turns[0] {
+				t.Errorf("child's tool.finished parent %q turn %q, want the subagent call in the owner's turn",
+					e.ParentTool, e.Turn)
+			}
+		}
+	}
+	if closed == nil || closed.Status != event.ToolStatusInterrupted {
+		t.Errorf("child's tool.finished %+v, want its open call closed as interrupted", closed)
+	}
+	te := lastTurnEnded(t, evs)
+	want := event.Usage{InputTokens: 107, OutputTokens: 13, CacheReadTokens: 50}
+	if te.Usage == nil || *te.Usage != want || te.CostUSD == nil || !near(*te.CostUSD, 0.75) {
+		t.Errorf("turn.ended %+v, want the child's step counted with the parent's", te)
+	}
+}
+
+// Two subagents at once: each child's rows carry the call that started it.
+func TestSubagentTwoChildren(t *testing.T) {
+	r := subagentRig(t, func(f *fakeServe) {
+		subagentStart(f, "call_a", "ses_a", true)
+		subagentStart(f, "call_b", "ses_b", true)
+		childText(f, "ses_b", "msg_b", "from b")
+		childText(f, "ses_a", "msg_a", "from a")
+	})
+	evs := r.events()
+	for block, want := range map[string]string{"msg_a:0": "call_a", "msg_b:0": "call_b"} {
+		if parent, _, ok := parentOf(evs, block); !ok || parent != want {
+			t.Errorf("text %s parent %q (logged %t), want %q", block, parent, ok, want)
+		}
+	}
+}
+
+// A child used again by a later call is tied to that call: the second round's rows carry the new call.
+func TestSubagentSecondRound(t *testing.T) {
+	r := subagentRig(t, func(f *fakeServe) {
+		subagentStart(f, "call_one", "ses_child", true)
+		childText(f, "ses_child", "msg_r1", "round one")
+		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": "ses_child"}))
+		// No session.created: the server runs the same child again.
+		subagentStart(f, "call_two", "ses_child", false)
+		childText(f, "ses_child", "msg_r2", "round two")
+	})
+	evs := r.events()
+	for block, want := range map[string]string{"msg_r1:0": "call_one", "msg_r2:0": "call_two"} {
+		if parent, _, ok := parentOf(evs, block); !ok || parent != want {
+			t.Errorf("text %s parent %q (logged %t), want %q", block, parent, ok, want)
+		}
+	}
+}
+
+// A child's frames before its call named it, and frames of a session this one never created, are dropped, even one a
+// subagent call named.
+func TestSubagentUnmappedDropped(t *testing.T) {
+	r := subagentRig(t, func(f *fakeServe) {
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": "ses_child", "parentID": f.sid}))
+		childText(f, "ses_child", "msg_early", "before the call named it")
+		childText(f, "ses_other", "msg_other", "another session")
+		subagentStart(f, "call_stranger", "ses_stranger", false)
+		childText(f, "ses_stranger", "msg_stranger", "never created")
+		subagentStart(f, "call_sub", "ses_child", false)
+		childText(f, "ses_child", "msg_late", "after the call named it")
+	})
+	evs := r.events()
+	for _, block := range []string{"msg_early:0", "msg_other:0", "msg_stranger:0"} {
+		if _, _, ok := parentOf(evs, block); ok {
+			t.Errorf("text %s logged, want it dropped", block)
+		}
+	}
+	if parent, _, ok := parentOf(evs, "msg_late:0"); !ok || parent != "call_sub" {
+		t.Errorf("text msg_late:0 parent %q (logged %t), want call_sub", parent, ok)
+	}
+}
+
+// A child's execution start with no turn open is the child's, not a run of this session's: nothing is announced, and
+// the child's frames go out outside any turn.
+func TestSubagentStartNotAnnounced(t *testing.T) {
+	r := subagentRig(t, func(f *fakeServe) {
+		subagentStart(f, "call_sub", "ses_child", true)
+	})
+	r.f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": "ses_child"}))
+	childText(r.f, "ses_child", "msg_c", "child at work")
+	var evs []event.Event
+	waitFor(t, "the child's text", func() bool {
+		evs = r.events()
+		_, _, ok := parentOf(evs, "msg_c:0")
+		return ok
+	})
+	if n := count(evs, event.KindTurnStarted); n != 1 {
+		t.Errorf("%d turn.started, want the owner's alone", n)
+	}
+	if parent, turn, _ := parentOf(evs, "msg_c:0"); parent != "call_sub" || turn != "" {
+		t.Errorf("child's text parent %q turn %q, want the call outside a turn", parent, turn)
 	}
 }

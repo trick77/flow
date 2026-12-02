@@ -72,12 +72,14 @@ type Message struct {
 }
 
 // ItemMetadata is what a synthetic inbox item says about the background result it carries: the job it is the result
-// of, the state that job ended in (completed, cancelled, …), and a shell's exit code when it has one.
+// of, the state that job ended in (completed, cancelled, …), a shell's exit code when it has one, and the subagent
+// session whose result it is (source subagent).
 type ItemMetadata struct {
-	Source string   `json:"source"`
-	JobID  string   `json:"jobID"`
-	State  string   `json:"state"`
-	Exit   *float64 `json:"exit"`
+	Source  string   `json:"source"`
+	JobID   string   `json:"jobID"`
+	State   string   `json:"state"`
+	Exit    *float64 `json:"exit"`
+	ChildID string   `json:"childID"`
 }
 
 // UnmarshalJSON reads an entry's time the way a part's is read: the time sits in a "time" object beside the fields
