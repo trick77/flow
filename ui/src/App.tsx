@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { EventSourceCtor } from "./api";
 import type { Session, SessionStatus } from "./api/types.gen";
 import { NewSession, useKnownCatalog } from "./composer";
-import { ProjectsPage, SettingsPage } from "./pages";
+import { ArchivedPage, ProjectsPage, SettingsPage } from "./pages";
 import {
   DrawerContext,
   MenuButton,
@@ -211,6 +211,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
           onCloseDrawer={closeDrawer}
           onOpenSettings={() => setView("settings")}
           onOpenProjects={() => setView("projects")}
+          onOpenArchived={() => setView("archived")}
           projectsError={projectsError ?? error}
           onPin={actions.pin}
           onSettle={actions.settle}
@@ -258,6 +259,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
               connectionsRev={connectionsRev}
               profileRev={profileRev}
             />
+          )}
+          {view === "archived" && (
+            <ArchivedPage projects={projects} nav={nav} onBack={back} />
           )}
           {/* The session stays mounted under a page: its draft, terminal and
             stream survive a look at Projects or Settings. */}

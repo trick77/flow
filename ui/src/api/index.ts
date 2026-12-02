@@ -22,6 +22,7 @@ export {
   listAgents,
   listGitHubRepos,
   listProjects,
+  listArchivedSessions,
   listSessions,
   LOGIN_PATH,
   logout,

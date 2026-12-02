@@ -4,8 +4,8 @@ import { Icon } from "./Icon";
 import "./shell.css";
 
 // View is what the centre column shows: a session, the start of a new one,
-// or one of the two pages.
-export type View = "session" | "new" | "projects" | "settings";
+// or one of the pages (archived: opened from the sidebar, not from here).
+export type View = "session" | "new" | "projects" | "settings" | "archived";
 
 // Nav is the header's right end: a divider, then Projects and Settings. The
 // button of the page shown is marked current; pressing it again goes back.

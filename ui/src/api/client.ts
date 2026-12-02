@@ -159,6 +159,11 @@ export function listSessions(): Promise<SessionList> {
   return request<SessionList>("GET", "/api/sessions");
 }
 
+// listArchivedSessions lists the archived sessions (each with archivedAt).
+export function listArchivedSessions(): Promise<SessionList> {
+  return request<SessionList>("GET", "/api/sessions?archived=true");
+}
+
 export function getSession(sessionId: string): Promise<Session> {
   return request<Session>("GET", `/api/sessions/${seg(sessionId)}`);
 }

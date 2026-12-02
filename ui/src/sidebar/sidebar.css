@@ -24,6 +24,15 @@
   background: var(--color-raised);
   color: var(--color-ink);
 }
+/* "Archived sessions" at the end of the list (mock: .nav-row.arch). */
+.nav-row.arch {
+  margin-top: 16px;
+  color: var(--color-muted-2);
+  font-size: 0.8125rem;
+}
+.nav-row.arch:hover {
+  color: var(--color-ink);
+}
 .nav-row[aria-current="page"] {
   background: var(--color-active);
   color: var(--color-ink);
