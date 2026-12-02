@@ -725,6 +725,85 @@ func TestCommandAndHost(t *testing.T) {
 	}
 }
 
+// BeforeHost runs once when a session's host starts (its create), with the session's provider, and not for a
+// message to the running host.
+func TestBeforeHost_onlyForAHostNotRunning(t *testing.T) {
+	r := newRig(t)
+	var calls []string
+	r.svc.BeforeHost = func(_ context.Context, api flowdproto.API, provider string) {
+		if api == nil {
+			t.Error("BeforeHost without a flowd")
+		}
+		calls = append(calls, provider)
+	}
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	if !slices.Equal(calls, []string{"claude"}) {
+		t.Fatalf("after create: %q", calls)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	if _, err := r.svc.Command(t.Context(), s.Summary.ID, "m1", event.CmdMessageSend,
+		event.MessageSend{MessageID: "m1", Text: "again", Origin: event.MessageOriginUser}); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 {
+		t.Errorf("a message to the running host ran BeforeHost again: %q", calls)
+	}
+}
+
+// unreachable is a flowd that stopped behind Flow's back.
+type unreachable struct{ *flowdfake.Fake }
+
+func (unreachable) Session(context.Context, string) (flowdproto.SessionState, error) {
+	return flowdproto.SessionState{}, flowdproto.ErrUnavailable
+}
+
+func (unreachable) EnsureSession(context.Context, flowdproto.SessionSpec) (flowdproto.SessionState, error) {
+	return flowdproto.SessionState{}, flowdproto.ErrUnavailable
+}
+
+// staleSandboxes hands out the unreachable flowd until it is forgotten, then the live one.
+type staleSandboxes struct {
+	*fakeSandboxes
+	dead   flowdproto.API
+	forgot bool
+}
+
+func (f *staleSandboxes) Ensure(ctx context.Context, id string) (flowdproto.API, error) {
+	if !f.forgot {
+		return f.dead, nil
+	}
+	return f.fakeSandboxes.Ensure(ctx, id)
+}
+
+func (f *staleSandboxes) Forget(id string) {
+	f.forgot = true
+	f.fakeSandboxes.Forget(id)
+}
+
+// A cached flowd that does not answer gets no BeforeHost (whose sync would wait out its bound there): it runs once,
+// on the fresh flowd the retry gets.
+func TestBeforeHost_skipsAnUnreachableFlowd(t *testing.T) {
+	r := newRig(t)
+	r.svc.Sandboxes = &staleSandboxes{fakeSandboxes: r.sb, dead: unreachable{r.sb.api}}
+	var got []flowdproto.API
+	r.svc.BeforeHost = func(_ context.Context, api flowdproto.API, _ string) { got = append(got, api) }
+	t0 := time.Now()
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	if len(got) != 1 || got[0] != flowdproto.API(r.sb.api) {
+		t.Errorf("BeforeHost ran on %v, want once on the fresh flowd", got)
+	}
+	if d := time.Since(t0); d > 5*time.Second {
+		t.Errorf("create took %s", d)
+	}
+}
+
 func TestSlug(t *testing.T) {
 	for in, want := range map[string]string{"": "session", "Fix: the flaky test!": "fix-the-flaky-test",
 		strings.Repeat("word ", 20): "word-word-word-word-word-word-word-word",

@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"context"
 	"net/http"
 	"regexp"
 	"slices"
@@ -14,8 +15,7 @@ import (
 	"github.com/trick77/flow/internal/projects"
 )
 
-// API implements httpapi.Profile: read and change the profile (the config sync answers not_implemented until
-// flowd runs jobs).
+// API implements httpapi.Profile: read and change the profile, and start the config repository's sync.
 type API struct {
 	httpapi.NotImplemented
 	Store Store
@@ -24,6 +24,10 @@ type API struct {
 	Changed func()
 	// Publish sends an app event (profile.updated); nil: none.
 	Publish func(apitypes.AppEvent)
+	// Sync starts the config repository's sync unless one runs and returns at once with the state to show; ok false:
+	// nothing to sync (no repository set, none synced before). An update that changes the repository starts one too:
+	// a cleared one unlinks the last checkout. nil: the sync answers not_implemented.
+	Sync func(ctx context.Context) (s ConfigSync, ok bool, err error)
 }
 
 var _ httpapi.Profile = (*API)(nil)
@@ -234,5 +238,33 @@ func (a *API) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 	if a.Publish != nil {
 		a.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindProfileUpdated})
 	}
+	if after.ConfigRepo != before.ConfigRepo && a.Sync != nil {
+		// In the background, past this request: the sync records and publishes its own outcome.
+		go func(ctx context.Context) { _, _, _ = a.Sync(ctx) }(context.WithoutCancel(r.Context()))
+	}
 	httpapi.WriteJSON(w, http.StatusOK, View(after))
+}
+
+// SyncConfigRepo implements httpapi.Profile: starts the sync (or finds the one under way) and answers its state at
+// once; the outcome follows as profile.updated.
+func (a *API) SyncConfigRepo(w http.ResponseWriter, r *http.Request) {
+	if a.Sync == nil {
+		a.NotImplemented.SyncConfigRepo(w, r)
+		return
+	}
+	s, ok, err := a.Sync(r.Context())
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	if !ok {
+		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeConflict, "no config repository set"))
+		return
+	}
+	out := apitypes.ConfigSync{State: apitypes.ConfigSyncState(s.State), Commit: s.Commit, Files: s.Files,
+		ErrorCode: apitypes.ErrorCode(s.ErrorCode)}
+	if p, err := a.Store.Get(r.Context()); err == nil {
+		out.SyncedAt = p.ConfigSyncedAt
+	}
+	httpapi.WriteJSON(w, http.StatusAccepted, out)
 }
