@@ -867,9 +867,10 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   `todo.updated` for both.
 - OpenCode has two release lines (v1.19.6 marked latest, v2.4.2 newest, both 2026-11); Flow pins a v2.x for the
   V2 API (`/api/*`, HTTP Basic user `opencode`, `OPENCODE_PASSWORD`; questions arrive as forms; no todo events).
-  Everything this document says about the OpenCode API was measured against opencode serve 2.4.1 on macOS through
-  recordings (`contract/fixtures/opencode/`). The unit's systemd properties (`Restart=always` over the transient
-  default, `StartLimitIntervalSec=0`, the optional `EnvironmentFile=-`) and the image's 2.4.2 are not verified on a
-  sandbox yet.
+  The OpenCode API facts were measured through recordings (`contract/fixtures/opencode/`): the older ones against
+  opencode serve 2.4.1 on macOS; the runs the server starts by itself, the inbox frames, the job API and the
+  interrupt behaviour in `docs/events.md` against the image's 2.4.2 in a Linux sandbox (`background-shell.sse`,
+  `background-shell.messages.json`). The unit's systemd properties (`Restart=always` over the transient default,
+  `StartLimitIntervalSec=0`, the optional `EnvironmentFile=-`) are not verified on a sandbox yet.
 - Incus facts come from `rest-api.yaml` on `main`, newer than the spike's 6.0.4 LTS: fields added after 6.0 are
   provisional until checked against the deployed version.
