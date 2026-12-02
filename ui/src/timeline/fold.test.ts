@@ -2306,6 +2306,44 @@ describe("OpenCode's background jobs", () => {
   });
 
   it.each([
+    ["its call's row", "call_1", "tool:call_1"],
+    ["its own row", undefined, "task:sh_1:4"],
+  ])(
+    "runs again on %s when a new host reports it running",
+    (_, parent, key) => {
+      const resumed = mk("session.resumed", { reason: "message" }, { seq: 6 });
+      const status = (f: ReturnType<typeof foldGrown>) => {
+        const row = (f.items[0] as FoldItem).rows.find((r) => r.key === key);
+        return row?.type === "tool"
+          ? row.task?.status
+          : (row as TaskRow).status;
+      };
+      let f = foldGrown([...head(parent), ended, resumed]);
+      expect(status(f)).toBe("stopped");
+      expect(f.lateWork).toBe(false);
+      // The new host's adapter reports it at the life's start, outside a
+      // turn and without the call.
+      const again = job(
+        JOB_STARTED,
+        { id: "sh_1", kind: "shell", title: "sleep 40" },
+        7,
+      );
+      f = foldGrown([...head(parent), ended, resumed, again]);
+      const keys = f.items.flatMap((i) =>
+        i.type === "fold" ? i.rows.map((r) => r.key) : [],
+      );
+      expect(keys.filter((k) => k.includes("sh_1") || k === key)).toEqual([
+        key,
+      ]);
+      expect(status(f)).toBeUndefined();
+      expect(f.lateWork).toBe(true);
+      f = foldGrown([...head(parent), ended, resumed, again, end("failed", 8)]);
+      expect(status(f)).toBe("failed");
+      expect(f.lateWork).toBe(false);
+    },
+  );
+
+  it.each([
     ["no id", JOB_STARTED, { title: "x" }],
     ["an unknown status", JOB_ENDED, { id: "sh_1", status: "lost" }],
     ["no object", JOB_ENDED, "sh_1"],

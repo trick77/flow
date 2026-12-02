@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -26,9 +27,13 @@ type turn struct {
 	// frame names no model, so only its start knows which model ran it.
 	stepModels map[string]string
 
-	// prompt is the inbox id the record finds the turn by: the posted message's, or, in a run the server started, the
-	// id of the synthetic item that set it off (empty until that item's delivery is seen).
-	prompt      string
+	// prompt is the inbox id the turn's message was posted under: what its delivery frame names and what a cancel
+	// takes back. Empty in a run the server started until a message of the owner's goes into it (adopt).
+	prompt string
+	// anchor is the inbox id the record finds the turn by: the posted message's, or, in a run the server started, the
+	// id of the synthetic item that set it off (empty until that item's delivery is seen). A run a crossed message went
+	// into keeps its trigger as the anchor, so the record still covers the whole run.
+	anchor      string
 	message     string
 	live        bool
 	interrupted bool
@@ -39,6 +44,16 @@ type turn struct {
 	// had opened the message's turn before it read the run's announcement), posted and not yet delivered; empty when
 	// none. Once the server delivers it, the run is that message's turn (adopt).
 	crossed crossing
+	// crossedRun: the turn waits for the delivery of a message that crossed a run of the server's own, and that run
+	// may still be going (a stream break took the run's anchorless record with it). The run holds the delivery back
+	// for as long as it goes, so the delivery bound waits while the session runs.
+	crossedRun bool
+	// selfStopped: interrupted is the adapter's own stop, not the owner's (a run the server started for a prompt the
+	// owner was told did not start). It takes no crossed message back, as the owner stopped nothing.
+	selfStopped bool
+	// base is what the turn summed before its anchor moved to a later entry (rebase): the record since the new anchor
+	// holds none of those steps, so a resync adds to it instead of starting from nothing.
+	base sums
 
 	tools map[string]*openTool
 	// order is the call ids in the order the tools were started: a map has none, and a turn's open tools finish in
@@ -62,15 +77,44 @@ type crossing struct {
 	message string
 }
 
+// sums is a turn's usage, cost, step count and sums per model.
+type sums struct {
+	usage  event.Usage
+	cost   float64
+	steps  int
+	models []modelTotal
+}
+
 // hasCrossed reports whether a message that crossed this run is still waiting for its delivery.
 func (t *turn) hasCrossed() bool { return t.crossed.prompt != "" }
 
 // adopt makes the run the crossed message's own turn: from here it is an ordinary turn of that message, its end is
-// not marked, and its sums so far stay, since the host showed those steps in the message's turn already.
+// not marked, and its sums so far stay, since the host showed those steps in the message's turn already. The record
+// still finds the run by its trigger, which covers the steps before the message went in too; a run whose trigger was
+// never seen is found by the message from here, and what it summed before is the base the record adds to.
 func (t *turn) adopt() {
+	if t.anchor == "" {
+		t.rebase(t.crossed.prompt)
+	}
 	t.provider = false
 	t.prompt, t.message = t.crossed.prompt, t.crossed.message
 	t.crossed = crossing{}
+}
+
+// handOff makes the crossed message's turn take the place of a run that ended before it took the message in: the
+// message waits for a run of its own, which the record finds by the message, and the run's sums carry over as the base,
+// since the host showed the run's steps in the message's turn.
+func (t *turn) handOff() {
+	t.rebase(t.crossed.prompt)
+	t.adopt()
+	t.live = false
+}
+
+// rebase moves the record's anchor to a later entry and keeps what the turn summed so far as the base a resync adds
+// to.
+func (t *turn) rebase(anchor string) {
+	t.anchor = anchor
+	t.base = sums{usage: t.usage, cost: t.cost, steps: t.steps, models: slices.Clone(t.models)}
 }
 
 // openTool is one tool call of the turn: the name from the frame that carries it, the input the call was made with,

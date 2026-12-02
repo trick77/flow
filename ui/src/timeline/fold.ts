@@ -507,6 +507,9 @@ interface TaskRecord {
   background: boolean;
   ambient: boolean;
   skip: boolean;
+  // A new host ended its row (session.resumed): a start that follows says
+  // the task outlived the host, and runs on that row again.
+  resumed?: boolean;
 }
 
 // Kinds that show the agent doing something else than thinking: an estimate
@@ -768,17 +771,19 @@ function createFolder(): Folder {
 
   // endTask gives a task's row an end when it shows none (paused is none):
   // a run that is over spins nowhere.
-  const endTask = (row: ToolRow | TaskRow, status: TaskStatus) => {
+  // true when it ended the row.
+  const endTask = (row: ToolRow | TaskRow, status: TaskStatus): boolean => {
     const cur = row.type === "tool" ? row.task : row;
-    if (cur === undefined) return;
-    if (cur.status !== undefined && cur.status !== "paused") return;
+    if (cur === undefined) return false;
+    if (cur.status !== undefined && cur.status !== "paused") return false;
     if (row.type === "tool") row.task = { ...cur, status };
     else row.status = status;
     touchRow(row);
+    return true;
   };
   const endTasks = () => {
     for (const rec of tasks.values()) {
-      if (rec.row) endTask(rec.row, "stopped");
+      if (rec.row && endTask(rec.row, "stopped")) rec.resumed = true;
     }
   };
 
@@ -822,8 +827,18 @@ function createFolder(): Folder {
     const id = e.parentTool ?? m.toolUseId;
     const tool = id !== undefined ? tools.get(id) : undefined;
     let row: ToolRow | TaskRow | undefined = tool ?? rec.row;
+    // A start of a task a new host ended runs on the row it ended on: the
+    // task outlived the host (OpenCode's jobs run in its server).
+    const revived = name === TASK_STARTED && rec.resumed === true;
+    rec.resumed = undefined;
     // A run started in a later turn shows there, not on last turn's row.
-    if (name === TASK_STARTED && !tool && row && rowTurn(row) !== e.turn) {
+    if (
+      name === TASK_STARTED &&
+      !tool &&
+      !revived &&
+      row &&
+      rowTurn(row) !== e.turn
+    ) {
       row = undefined;
     }
     if (row === undefined) {

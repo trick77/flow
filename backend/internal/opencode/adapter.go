@@ -33,6 +33,9 @@ var (
 	// ResyncTimeout bounds the catch-up a broken stream leaves a turn in: how long its record may take to show up
 	// in the message list before the turn ends as one whose execution ran unseen.
 	ResyncTimeout = 2 * time.Minute
+	// JobListTimeout bounds a read of the job list a turn's end or a life's start makes: the end waits for it, and a
+	// list that is slow to answer must not hold the turn open as long as any other call may take.
+	JobListTimeout = 3 * time.Second
 )
 
 // PasswordVar is the variable holding the password opencode serve answers with, set in the host's environment by
@@ -152,9 +155,13 @@ type run struct {
 	// children are the subagent sessions this one created, by their ids; nil until one is seen (childCreated).
 	children map[string]bool
 	// dirty: the previous turn ended here while its execution may still run (a catch-up that gave out, an
-	// unconfirmed interrupt, a prompt that may have been taken): the next post stops it first, so its tail cannot
-	// arrive as the new turn's frames.
+	// unconfirmed interrupt, a prompt that may have been taken and started): the next post stops it first, so its tail
+	// cannot arrive as the new turn's frames. A stop does not reach a prompt still queued: unsure covers that one.
 	dirty bool
+	// unsure are the prompts of turns that ended as not started while the server may still hold them queued (a post
+	// without a definite answer, a cancel that failed): the next post's stop does not reach a queued prompt, so a run
+	// the server starts for one later is stopped when its delivery names it (frame).
+	unsure map[string]bool
 	// unchecked: the stream broke with no turn open, so an execution the server started meanwhile went unseen; the
 	// reconnect asks the active list, and only a session that runs (or a list that cannot be read) marks dirty.
 	unchecked bool
@@ -185,12 +192,14 @@ type run struct {
 	muted         map[string]bool
 	// shellCalls is the tool call each backgrounded shell came from, by shell id, for the run's life: a job's drafts
 	// name that call as their parent. shellSeen: a turn's tool moved a shell to the background since the job list was
-	// last read. jobsListed: the job list was read once this life. reported is the jobs reported started whose end was
-	// not reported yet (jobDrafts, jobEnded).
+	// last read, or the turn took rows from the record, which the stream's progress frames did not show. jobsListed:
+	// the job list was read once this life. reported is the jobs reported started whose end was not reported yet
+	// (jobDrafts, jobEnded); missing is those of them the last read of the list did not hold.
 	shellCalls map[string]string
 	shellSeen  bool
 	jobsListed bool
 	reported   map[string]bool
+	missing    map[string]bool
 }
 
 // The provider.passthrough names of the adapter's own job reports: a background job seen running, and its end.
@@ -373,24 +382,25 @@ func (r *run) broke(err error) {
 		return
 	}
 	r.a.cfg.Log.Warn("opencode event stream ended", "err", err)
-	if r.turn != nil && r.turn.provider {
-		switch {
-		case r.turn.hasCrossed():
-			// A message crossed the run, and the host holds that message's turn open: the run is taken as the message's
-			// turn, and the message's prompt is what its record is found by. Whether the prompt was delivered is not
-			// known, so the turn waits for it like a turn whose delivery the stream has not shown yet.
-			r.turn.adopt()
-			r.turn.live = false
-		case r.turn.prompt == "":
-			// The run's trigger was not seen delivered yet (the break came between its start frame and its delivery),
-			// and the record is found by that trigger: nothing can catch it up. It ends here as a catch-up that gave
-			// out ends, and the next post stops whatever of it still runs.
+	if t := r.turn; t != nil && t.provider && t.anchor == "" {
+		// The run's trigger was not seen delivered yet (the break came between its start frame and its delivery), and
+		// the record is found by that trigger: nothing can catch the run up.
+		if !t.hasCrossed() {
+			// It ends here as a catch-up that gave out ends, and the next post stops whatever of it still runs.
 			r.endUncaught()
 			r.scheduleRetry()
 			return
 		}
-		// Otherwise the run's trigger is the turn's anchor (frame): it catches up like any live turn.
+		// A message crossed the run, and the host holds that message's turn open: the run is taken as the message's
+		// turn, and the message's prompt is what its record is found by. Whether the prompt was delivered is not known,
+		// so the turn waits for it like a turn whose delivery the stream has not shown yet; the run it crossed may hold
+		// that delivery back for as long as it goes, so the delivery bound waits while the session runs.
+		t.adopt()
+		t.live = false
+		t.crossedRun = true
 	}
+	// Otherwise a run of the server's own has its trigger as the anchor (frame): it catches up like any live turn, a
+	// message that crossed it included, which the record or the delivery frame makes the run's own (applyRecord).
 	if r.turn == nil {
 		// With no turn open, an execution the server starts while the stream is down (a background shell result) is
 		// never seen, nor the prompt it raises; the stream has no replay. The reconnect asks whether the session runs
@@ -412,13 +422,13 @@ func (r *run) broke(err error) {
 // its anchor, the inbox item it was delivered for, and is live from its start. A failed read is tried again after the
 // reconnect wait, while the catch-up's bound runs.
 func (r *run) catchUp() {
-	if r.turn == nil || r.turn.prompt == "" {
+	if r.turn == nil || r.turn.anchor == "" {
 		// A run the server started whose trigger was never seen delivered has nothing to find its record by: the break
 		// ended it (broke).
 		return
 	}
 	t := r.turn
-	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.prompt)
+	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.anchor)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
 		r.resyncRetryC = time.After(r.a.cfg.Reconnect)
@@ -462,12 +472,11 @@ func (r *run) fromRecord(msgs []Message) {
 	}
 	live := t.live
 	if !live {
-		t.live = true
+		t.live, t.crossedRun = true, false
 		r.stopDelivery()
 	}
 	if r.applyRecord(msgs) {
-		// The record holds the end: the turn ends here, whatever the stream still holds for it.
-		r.endTurnNow()
+		// The record holds the end: the turn ended there, whatever the stream still holds for it.
 		return
 	}
 	runs, ok := r.executeRunning(t)
@@ -481,14 +490,13 @@ func (r *run) fromRecord(msgs []Message) {
 		// Nothing executes: either the server restarted over this turn, which never gets its end entry, or the
 		// execution ended between the record read and this check. Only the second of the two has an end to end the
 		// turn from, so the list is read once more.
-		again, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.prompt)
+		again, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.anchor)
 		if err != nil {
 			r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
 			r.stayCatchingUp()
 			return
 		}
 		if found && r.applyRecord(again) {
-			r.endTurnNow()
 			return
 		}
 		r.endUncaught()
@@ -505,38 +513,91 @@ func (r *run) fromRecord(msgs []Message) {
 	r.pendingRequests(true)
 }
 
-// applyRecord hands the record to the turn and emits the rows the log lost in the break; ended reports whether the
-// record holds the execution's end, which the caller ends the turn with. The turn and the frame path share it, so both
-// close a turn on the record's rows.
+// applyRecord hands the record to the turn and emits the rows the log lost in the break, and when the record holds the
+// execution's end, ends the turn there the way an end frame ends it; true then. The turn and the frame path share it,
+// so both close a turn on the record's rows.
+//
+// A message that crossed a run of the server's own and shows in the run's record before its end went into the run:
+// the run is that message's turn (adopt). One that did not is settled before the end is built (settle); a hand-over
+// whose message the record already shows taken into a later execution goes on from that execution's entries. The
+// record's background results end the jobs they carry, and a shell a call of the record moved to the background is
+// tied to that call, so the job list read at the end names it.
 func (r *run) applyRecord(msgs []Message) bool {
-	if r.turn == nil {
+	t := r.turn
+	if t == nil {
 		return false
 	}
-	drafts, ended := r.turn.resync(msgs)
-	if ended {
-		drafts = r.withJobs(drafts)
+	if t.hasCrossed() && deliveredIn(msgs, t.crossed.prompt) {
+		t.adopt()
 	}
-	r.emitAll(drafts)
-	return ended
+	jobs := r.recordJobs(msgs)
+	ended := recordEnds(msgs)
+	hand := ended && r.settle()
+	drafts, _ := t.resync(msgs)
+	drafts = append(jobs, drafts...)
+	if !ended {
+		r.emitAll(drafts)
+		return false
+	}
+	if !hand {
+		r.finish(drafts, true)
+		return true
+	}
+	r.handOver(drafts, true)
+	if rest, ok := entriesAfter(msgs, t.anchor); ok && r.turn == t {
+		r.fromRecord(rest)
+	}
+	return true
+}
+
+// entriesAfter is the entries newer than the entry id, as MessagesSince would read them; false when the entries do not
+// hold it.
+func entriesAfter(msgs []Message, id string) ([]Message, bool) {
+	for i, m := range msgs {
+		if m.ID == id {
+			return msgs[i+1:], true
+		}
+	}
+	return nil, false
+}
+
+// recordJobs reads the background jobs off a record: a synthetic entry carries a job's result, which reports that job's
+// end (the stream's inbox frame for it may be lost in the break), and a tool call whose state names a shell moved that
+// shell to the background. A turn that took rows from the record reads the job list at its end, since the progress frame
+// that would have said so may be lost too.
+func (r *run) recordJobs(msgs []Message) []event.EventDraft {
+	r.shellSeen = true
+	var ds []event.EventDraft
+	for _, m := range msgs {
+		switch m.Type {
+		case "synthetic":
+			if d, ok := r.jobEnded(m.Metadata.JobID, m.Metadata.State, m.Metadata.Exit); ok {
+				ds = append(ds, d)
+			}
+		case "assistant":
+			for _, p := range m.Parts {
+				if p.Type == "tool" && p.ID != "" && p.State != nil && p.State.ShellID != "" {
+					r.shellCall(p.State.ShellID, p.ID)
+				}
+			}
+		}
+	}
+	return ds
 }
 
 // endFromRecord reads the open turn's record and ends the turn from it when the record holds the execution's end, its
 // rows included. False when the record cannot be read or holds no end: the caller then ends the turn its own way.
 func (r *run) endFromRecord() bool {
 	t := r.turn
-	if t == nil || t.prompt == "" {
+	if t == nil || t.anchor == "" {
 		// A run the server started whose trigger was never seen delivered has nothing to find its record by.
 		return false
 	}
-	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.prompt)
+	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.anchor)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
 	}
-	if err != nil || !found || !r.applyRecord(msgs) {
-		return false
-	}
-	r.endTurnNow()
-	return true
+	return err == nil && found && r.applyRecord(msgs)
 }
 
 // stayCatchingUp puts the turn back into its catch-up after a check that could not answer: the record is read again
@@ -605,7 +666,7 @@ func (r *run) resumeProviderRun() bool {
 		return true
 	}
 	r.startProviderTurn()
-	r.turn.prompt = msgs[0].ID
+	r.turn.anchor = msgs[0].ID
 	// The entries stop above the last idle one, so they hold no end: the run goes on live, and its end frame ends it.
 	r.applyRecord(msgs)
 	r.pendingRequests(true)
@@ -677,14 +738,22 @@ func (r *run) ownSessions() []string {
 // prompt still waiting. Only a prompt that is not in the list at all is cancelled and the turn failed as not started.
 // A list that cannot be read says nothing about the prompt, so the wait is armed again and the read repeated: a server
 // under load must not fail a turn whose prompt may run, but a list that stays unreadable is no answer either, and the
-// third failure decides.
+// third failure decides. A message that crossed a run of the server's own waits for as long as the session runs, since
+// that run takes it in only at a step boundary; an active list that cannot be read counts as a failed read.
 func (r *run) deliveryTimeout() {
 	t := r.turn
 	if r.catchingUp {
 		// The catch-up's own bound decides how this turn ends.
 		return
 	}
-	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.prompt)
+	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.anchor)
+	if err == nil && !found && t.crossedRun {
+		var runs bool
+		if runs, err = r.a.cfg.Client.Running(r.ctx, r.sid); err == nil && runs {
+			r.armDelivery()
+			return
+		}
+	}
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
 		r.deliverFails++
@@ -698,6 +767,11 @@ func (r *run) deliveryTimeout() {
 	}
 	cancelled := r.cancelPrompt()
 	r.a.cfg.Log.Warn("opencode prompt not delivered", "message", t.message)
+	if !cancelled {
+		// The prompt may still be queued, and the turn ends as not started: a run the server starts for it is stopped
+		// when its delivery shows (frame).
+		r.unsureOf(t.prompt)
+	}
 	if t.interrupted && cancelled {
 		// The owner stopped it and the prompt is gone: their decision stands. A cancel that failed stopped nothing, so
 		// the prompt may still run and the turn fails as not started.
@@ -707,24 +781,36 @@ func (r *run) deliveryTimeout() {
 	r.endTurnWithTools(event.TurnOutcomeError, adapterkit.CodeStart)
 }
 
+// unsureOf remembers the prompt of a turn that ended as not started while the server may still hold it queued.
+func (r *run) unsureOf(prompt string) {
+	if prompt == "" {
+		return
+	}
+	if r.unsure == nil {
+		r.unsure = map[string]bool{}
+	}
+	r.unsure[prompt] = true
+}
+
 // giveUp ends a turn whose catch-up went on too long: no record of it, so nothing can tell what its execution did. A
 // prompt it never saw delivered is cancelled first, as the delivery timeout does: one delivered later would run with
-// nobody recording it. The next post stops whatever else of it may still run. The bound belongs to the catch-up
-// alone: a turn whose record was read goes on without one, and a timer left over from an earlier catch-up must not
-// end it.
+// nobody recording it, so a cancel that fails leaves it remembered (unsureOf). The next post stops whatever else of it
+// may still run. The bound belongs to the catch-up alone: a turn whose record was read goes on without one, and a timer
+// left over from an earlier catch-up must not end it.
 func (r *run) giveUp() {
 	if r.turn == nil || !r.catchingUp {
 		return
 	}
-	if !r.turn.live {
-		r.cancelPrompt()
+	if !r.turn.live && !r.cancelPrompt() {
+		r.unsureOf(r.turn.prompt)
 	}
 	r.endUncaught()
 }
 
 // endUncaught closes a turn whose execution is gone and whose end frame never came: the rows and sums are what the
 // record gave it, and the owner hears the message may not have run — unless they stopped it, whose decision stands.
-// A turn the server started carries no message of the owner's, so there is none to name.
+// A turn the server started carries no message of the owner's, so there is none to name; a message that crossed it is
+// settled like at any end of the run (settle). The server may be unreachable here, so the end reads no job list.
 func (r *run) endUncaught() {
 	t := r.turn
 	if t == nil {
@@ -733,13 +819,13 @@ func (r *run) endUncaught() {
 	r.catchingUp = false
 	r.stopGiveUp()
 	if t.interrupted {
-		r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
+		r.endOpen(event.TurnOutcomeInterrupted, "", false)
 		return
 	}
 	if !t.provider {
 		r.emit(adapterkit.NotRun(t.message))
 	}
-	r.endTurnWithTools(event.TurnOutcomeError, adapterkit.CodeExited)
+	r.endOpen(event.TurnOutcomeError, adapterkit.CodeExited, false)
 }
 
 // frame routes one frame: server.connected makes the stream usable; inside a turn, a frame of this session or of a
@@ -750,6 +836,11 @@ func (r *run) frame(env Envelope) {
 	if env.Type == "server.connected" {
 		r.connected = true
 		r.delay = r.a.cfg.Reconnect
+		if !r.jobsListed {
+			// A life's start: the server's background jobs outlive a host, so the jobs of the session that still run
+			// are reported running again, and their ends follow as for any job this life reported.
+			r.emitAll(r.jobDrafts())
+		}
 		if r.turn != nil && r.catchingUp {
 			// The stream is back: the turn's record is what its missing frames come from.
 			r.catchUp()
@@ -763,7 +854,13 @@ func (r *run) frame(env Envelope) {
 	if r.requestFrame(env) {
 		return
 	}
+	unsure := false
 	if env.SessionID == r.sid {
+		if env.Type == "session.inbox.delivered" {
+			id := inboxID(env.Data)
+			unsure = r.unsure[id]
+			delete(r.unsure, id)
+		}
 		// With a turn open or not: a message.send can race a background stop, and then the muted item is delivered into
 		// that turn and forgotten.
 		r.inboxFrame(env)
@@ -772,10 +869,10 @@ func (r *run) frame(env Envelope) {
 		// The server can run the session by itself: a background result of a shell command that outlived its timeout
 		// reports as a synthetic inbox item (metadata.source: shell), and the server starts an execution for it. That
 		// execution's start, seen with no turn open, is a turn the provider began: it is announced, and the frames
-		// that follow are its own like any turn's. An own prompt never gets here, as send opens its turn before the
-		// start frame is read; the tail of an earlier execution has no start frame, so it is dropped. While the result
-		// of a job a background stop cancelled is outstanding, the start is that result's wake-up: it is stopped
-		// instead (muteRun).
+		// that follow are its own like any turn's. An own prompt gets here only when its turn already ended as not
+		// started while the server may still have held it (unsure): its delivery stops that run below. The tail of an
+		// earlier execution has no start frame, so it is dropped. While the result of a job a background stop cancelled
+		// is outstanding, the start is that result's wake-up: it is stopped instead (muteRun).
 		if env.Type == "session.execution.started" && env.SessionID == r.sid {
 			if len(r.muted) > 0 {
 				r.muteRun()
@@ -799,11 +896,19 @@ func (r *run) frame(env Envelope) {
 		r.turn.adopt()
 		return
 	}
-	if r.turn.provider && r.turn.prompt == "" && env.Type == "session.inbox.delivered" {
+	if r.turn.provider && r.turn.anchor == "" && env.Type == "session.inbox.delivered" {
 		// The first item the server delivers into a run it started is the run's trigger (a synthetic item: a
 		// background result), and the record lists the run's entries above it under the same id: it is the anchor a
 		// catch-up finds the run's record by. A crossed message's delivery never gets here, as it adopted above.
-		r.turn.prompt = inboxID(env.Data)
+		r.turn.anchor = inboxID(env.Data)
+		if unsure {
+			// The trigger is the prompt of a message the owner was told did not start: the run must not answer it. It
+			// is stopped at once, and ends as an interrupted turn of the provider's.
+			r.a.cfg.Log.Warn("opencode run of a message reported not started is stopped", "inbox", r.turn.anchor)
+			r.turn.selfStopped = true
+			r.stopOpenTurn()
+			return
+		}
 	}
 	if !r.turn.live {
 		// The turn is not this execution's until its own prompt is delivered: what arrives before belongs to an
@@ -836,13 +941,8 @@ func (r *run) frame(env Envelope) {
 	if r.catchingUp && endsTurn(env.Type) && r.endFromRecord() {
 		return
 	}
-	// A run of the server's own that ends while a message that crossed it waits for its delivery: when the owner
-	// stopped their turn, the message is taken back and the run ends as their turn; otherwise the message gets a run of
-	// its own, and its turn takes the run's place (handOver).
-	handOver := false
-	if endsTurn(env.Type) && r.turn.hasCrossed() {
-		handOver = !r.turn.interrupted || !r.takeBack()
-	}
+	// A run of the server's own that ends while a message that crossed it waits for its delivery is settled first.
+	handOver := endsTurn(env.Type) && r.settle()
 	if env.Type == "session.tool.progress" {
 		r.shellProgress(env)
 	}
@@ -852,19 +952,36 @@ func (r *run) frame(env Envelope) {
 		// diagnosed by its type: the body may be large or carry the prompt, and neither belongs in the journal.
 		r.a.cfg.Log.Debug("opencode frame without a draft", "type", env.Type, "frame", env.ID)
 	}
-	if ended && handOver {
-		r.handOver(drafts)
-		return
+	switch {
+	case ended && handOver:
+		r.handOver(drafts, true)
+	case ended:
+		r.finish(drafts, true)
+	default:
+		r.emitAll(drafts)
 	}
-	if ended {
-		drafts = r.withJobs(drafts)
+}
+
+// settle settles a message that crossed the open run before an end of the run is built, whichever path ends it: when
+// the owner stopped their turn, the message is taken back and the run ends as their turn; otherwise the message gets a
+// run of its own, and true says its turn takes the run's place (handOver), the run's end being the server's alone. A
+// stop the adapter made by itself (selfStopped) is not the owner's, so it takes nothing back.
+func (r *run) settle() bool {
+	t := r.turn
+	if t == nil || !t.hasCrossed() {
+		return false
 	}
-	if !r.emitAll(drafts) {
-		return
+	return !t.interrupted || t.selfStopped || !r.takeBack()
+}
+
+// finish closes the open turn with its end drafts, its turn.ended last: the job reports the end owes go in front of it
+// when jobs (a server that is unreachable is not asked for them).
+func (r *run) finish(ds []event.EventDraft, jobs bool) {
+	if jobs {
+		ds = r.withJobs(ds)
 	}
-	if ended {
-		r.endTurnNow()
-	}
+	r.endTurnNow()
+	r.emitAll(ds)
 }
 
 // startProviderTurn opens the turn of an execution the server started by itself and announces it: the host opens a
@@ -887,19 +1004,22 @@ func (r *run) announce() {
 // end drafts, its marked end last, which the host drops, as it holds the message's turn open. In the run's place the
 // message's own turn opens, waiting for its delivery: the server starts a run for the queued message, whose start
 // frame is dropped like any frame before the delivery, as that turn is open and not live. The run's sums carry over
-// into it, since the host showed the run's steps in the message's turn.
-func (r *run) handOver(ds []event.EventDraft) {
+// into it, since the host showed the run's steps in the message's turn, and the message's record is what a catch-up
+// reads from here (handOff). jobs: the end reads the job list, as finish does.
+func (r *run) handOver(ds []event.EventDraft, jobs bool) {
 	t := r.turn
 	r.stopGrace()
 	r.stopGiveUp()
 	r.catchingUp = false
 	r.pendingRetryC = nil
 	r.requests.clear()
-	if !r.emitAll(r.withJobs(ds)) {
+	if jobs {
+		ds = r.withJobs(ds)
+	}
+	if !r.emitAll(ds) {
 		return
 	}
-	t.adopt()
-	t.live = false
+	t.handOff()
 	r.deliverFails = 0
 	r.stopAcked = false
 	r.armDelivery()
@@ -920,15 +1040,10 @@ func (r *run) takeBack() bool {
 }
 
 // endStopped ends the open turn as the owner's stop decided, when no end frame came. A run the server started whose
-// crossed message is still queued has that message taken back first, so the end closes the owner's turn; when the
-// message cannot be taken back, it is handed the turn instead (the stop did not take for it), and the next post stops
-// whatever of the run still runs.
+// crossed message is still queued has that message settled first (settle, in endTurnWithTools): taken back, so the end
+// closes the owner's turn, or, when it cannot be taken back, handed the turn instead (the stop did not take for it),
+// and the next post stops whatever of the run still runs.
 func (r *run) endStopped() {
-	if r.turn.hasCrossed() && !r.takeBack() {
-		r.dirty = true
-		r.handOver(r.turn.endDrafts(event.TurnOutcomeInterrupted, "", time.Now().UnixMilli()))
-		return
-	}
 	r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
 }
 
@@ -1025,10 +1140,7 @@ func (r *run) inboxFrame(env Envelope) {
 			InboxID string `json:"inboxID"`
 			Item    struct {
 				Payload struct {
-					Metadata struct {
-						ItemMetadata
-						Exit *float64 `json:"exit"`
-					} `json:"metadata"`
+					Metadata ItemMetadata `json:"metadata"`
 				} `json:"payload"`
 			} `json:"item"`
 		}
@@ -1036,7 +1148,9 @@ func (r *run) inboxFrame(env Envelope) {
 			return
 		}
 		md := d.Item.Payload.Metadata
-		r.jobEnded(md.JobID, md.State, md.Exit)
+		if ended, ok := r.jobEnded(md.JobID, md.State, md.Exit); ok {
+			r.emit(ended)
+		}
 		if md.State != "cancelled" || !r.cancelledJobs[md.JobID] {
 			return
 		}
@@ -1055,12 +1169,17 @@ func (r *run) inboxFrame(env Envelope) {
 // interrupted at once; its frames find no turn open and are dropped. The result stays in the agent's history, and
 // every muted item is forgotten: what the interrupt left undelivered goes into the next run by itself. A run the
 // server starts for another reason while a muted item is outstanding cannot be told apart and is stopped with it; its
-// result stays in the agent's history too. An interrupt that fails leaves the run going, so the next post stops it
-// first.
+// result stays in the agent's history too. An interrupt that fails, or that the server answers with nothing stopped,
+// may leave the run going, so the next post stops it first.
 func (r *run) muteRun() {
 	r.muted = nil
-	if _, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid); err != nil && !IsNotFound(err) {
+	ok, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid)
+	switch {
+	case err != nil && !IsNotFound(err):
 		r.a.cfg.Log.Warn("opencode run of a cancelled job not stopped", "err", err)
+		r.dirty = true
+	case err == nil && !ok:
+		r.a.cfg.Log.Warn("opencode run of a cancelled job not confirmed stopped")
 		r.dirty = true
 	}
 }
@@ -1108,10 +1227,15 @@ func (r *run) shellProgress(env Envelope) {
 	if json.Unmarshal(env.Data, &d) != nil || d.ID == "" || d.Metadata.ShellID == "" {
 		return
 	}
+	r.shellCall(d.Metadata.ShellID, d.ID)
+}
+
+// shellCall remembers the call a shell went to the background from, and that the job list has a job to show.
+func (r *run) shellCall(shell, call string) {
 	if r.shellCalls == nil {
 		r.shellCalls = map[string]string{}
 	}
-	r.shellCalls[d.Metadata.ShellID] = d.ID
+	r.shellCalls[shell] = call
 	r.shellSeen = true
 }
 
@@ -1130,16 +1254,21 @@ func (r *run) withJobs(ds []event.EventDraft) []event.EventDraft {
 	return append(out, ds[len(ds)-1])
 }
 
-// jobDrafts reads the job list at a turn's end and reports what changed: a running job of this session not reported
-// yet as started, and a job reported running that the list no longer holds as stopped, since its result will never
-// come (the server lost it, a restart). The list is read only when there can be something to report: a turn that
-// moved a shell to the background, jobs reported running, or a life that never read it. A list that cannot be read is
-// logged and reports nothing: the turn's end must not wait on it.
+// jobDrafts reads the job list at a turn's end, or at a life's start, and reports what changed: a running job of this
+// session not reported yet as started, and a job reported running that the list no longer holds as stopped, since its
+// result will never come (the server lost it, a restart). A job that just completed is missing from the list too while
+// the frame with its result may still be on its way, or was lost in a break: only a job the previous read missed as
+// well, with no result in between (jobEnded), is concluded stopped. The list is read only when there can be something to
+// report: a turn that moved a shell to the background or took rows from the record, jobs reported running, or a life
+// that never read it. A list that cannot be read in JobListTimeout is logged and reports nothing: the turn's end must
+// not wait on it.
 func (r *run) jobDrafts() []event.EventDraft {
 	if !r.shellSeen && len(r.reported) == 0 && r.jobsListed {
 		return nil
 	}
-	jobs, err := r.a.cfg.Client.Jobs(r.ctx, r.sid)
+	ctx, cancel := context.WithTimeout(r.ctx, JobListTimeout)
+	defer cancel()
+	jobs, err := r.a.cfg.Client.Jobs(ctx, r.sid)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode background jobs not listed", "err", err)
 		return nil
@@ -1153,6 +1282,7 @@ func (r *run) jobDrafts() []event.EventDraft {
 			continue
 		}
 		listed[j.ID] = true
+		delete(r.missing, j.ID)
 		if r.reported[j.ID] {
 			continue
 		}
@@ -1166,31 +1296,43 @@ func (r *run) jobDrafts() []event.EventDraft {
 		if listed[id] {
 			continue
 		}
+		if !r.missing[id] {
+			// Missing for the first time: its result may still come.
+			if r.missing == nil {
+				r.missing = map[string]bool{}
+			}
+			r.missing[id] = true
+			continue
+		}
 		delete(r.reported, id)
+		delete(r.missing, id)
 		ds = append(ds, r.jobDraft(JobEndedName, id, jobEnded{ID: id, Status: "stopped"}))
 	}
 	return ds
 }
 
-// jobEnded reports the end of a job reported running, from the inbox item that carries its result: cancelled is a
-// stop, a non-zero exit a failure. A job never reported started is not reported ended either.
-func (r *run) jobEnded(id, state string, exit *float64) {
+// jobEnded is the end of a job reported running, from the item that carries its result (an inbox frame, or a
+// synthetic entry of the record): completed with no exit or exit 0 is completed, completed with any other exit is a
+// failure, cancelled is a stop, and a state this build does not know is a failure rather than a success it cannot
+// vouch for. False for a job never reported started, or one whose end was reported already.
+func (r *run) jobEnded(id, state string, exit *float64) (event.EventDraft, bool) {
 	if id == "" || !r.reported[id] {
-		return
+		return event.EventDraft{}, false
 	}
 	delete(r.reported, id)
-	p := jobEnded{ID: id, Status: "completed"}
+	delete(r.missing, id)
+	p := jobEnded{ID: id, Status: "failed"}
 	if exit != nil {
 		x := int(*exit)
 		p.Exit = &x
 	}
 	switch {
+	case state == "completed" && (p.Exit == nil || *p.Exit == 0):
+		p.Status = "completed"
 	case state == "cancelled":
 		p.Status = "stopped"
-	case p.Exit != nil && *p.Exit != 0:
-		p.Status = "failed"
 	}
-	r.emit(r.jobDraft(JobEndedName, id, p))
+	return r.jobDraft(JobEndedName, id, p), true
 }
 
 // jobDraft is one job report, its parent the tool call the job went to the background from when that is known.
@@ -1313,13 +1455,23 @@ func (r *run) endTurnNow() {
 // first, since the frames that would have finished them will not come. Its execution may still run, so the next post
 // stops it first.
 func (r *run) endTurnWithTools(outcome event.TurnOutcome, code string) {
+	r.endOpen(outcome, code, true)
+}
+
+// endOpen is endTurnWithTools, with jobs saying whether the end reads the job list: an end reached because the server
+// is unreachable does not wait on it. A message that crossed the run is settled before the end is built (settle).
+func (r *run) endOpen(outcome event.TurnOutcome, code string, jobs bool) {
 	if r.turn == nil {
 		return
 	}
-	ds := r.withJobs(r.turn.endDrafts(outcome, code, time.Now().UnixMilli()))
-	r.endTurnNow()
+	handOver := r.settle()
+	ds := r.turn.endDrafts(outcome, code, time.Now().UnixMilli())
 	r.dirty = true
-	r.emitAll(ds)
+	if handOver {
+		r.handOver(ds, jobs)
+		return
+	}
+	r.finish(ds, jobs)
 }
 
 // emit passes a draft to the host, giving up when the host stops.
@@ -1557,8 +1709,10 @@ func (r *run) send(c event.Command) {
 			}
 		}
 		if !refused(err) {
-			// Anything but a definite refusal may still have been accepted and started: the next post stops it.
+			// Anything but a definite refusal may still have been accepted: started already, the next post stops it;
+			// still queued, the run the server starts for it is stopped when its delivery shows (frame).
 			r.dirty = true
+			r.unsureOf(posted)
 		}
 		r.a.cfg.Log.Error("opencode prompt failed", "message", m.MessageID, "err", err)
 		r.sendFailed()
@@ -1575,7 +1729,7 @@ func (r *run) send(c event.Command) {
 		r.turn.crossed = crossing{prompt: id, message: m.MessageID}
 		return
 	}
-	r.turn = &turn{prompt: id, message: m.MessageID, cwd: r.a.cfg.Dir}
+	r.turn = &turn{prompt: id, anchor: id, message: m.MessageID, cwd: r.a.cfg.Dir}
 	r.deliverFails = 0
 	r.stopAcked = false
 	r.armDelivery()
@@ -1735,6 +1889,10 @@ func modelValue(model string) (Model, bool) {
 // that began since is not what the owner asked to stop, and its work is its own.
 func (r *run) interrupt(p event.TurnInterrupt) {
 	if !p.Background {
+		if r.turn != nil {
+			// The owner's own stop, whatever the adapter stopped the turn for before.
+			r.turn.selfStopped = false
+		}
 		r.stopOpenTurn()
 		return
 	}
@@ -1761,7 +1919,8 @@ func (r *run) stopOpenTurn() {
 				// The message that crossed the run went with the session: the run ends as the owner's turn.
 				r.turn.adopt()
 			}
-			r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
+			// The session is gone, so no job list is asked for either.
+			r.endOpen(event.TurnOutcomeInterrupted, "", false)
 			return
 		}
 		// The agent may still be working: ending the turn as interrupted would say it stopped when it did not.

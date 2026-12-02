@@ -72,11 +72,12 @@ type Message struct {
 }
 
 // ItemMetadata is what a synthetic inbox item says about the background result it carries: the job it is the result
-// of, and the state that job ended in (completed, cancelled, …).
+// of, the state that job ended in (completed, cancelled, …), and a shell's exit code when it has one.
 type ItemMetadata struct {
-	Source string `json:"source"`
-	JobID  string `json:"jobID"`
-	State  string `json:"state"`
+	Source string   `json:"source"`
+	JobID  string   `json:"jobID"`
+	State  string   `json:"state"`
+	Exit   *float64 `json:"exit"`
 }
 
 // UnmarshalJSON reads an entry's time the way a part's is read: the time sits in a "time" object beside the fields
@@ -138,13 +139,14 @@ func (p *Part) UnmarshalJSON(b []byte) error {
 }
 
 // ToolState is a tool call's state as an assistant entry holds it: its status, the input it was called with, its
-// output, and the exit code of a command. A failed call's error and that exit code sit in nested objects, so the
-// decode lifts them out.
+// output, the exit code of a command, and the shell a command that outlived its timeout went on in the background
+// as. A failed call's error, that exit code and the shell sit in nested objects, so the decode lifts them out.
 type ToolState struct {
 	Status       string          `json:"status"`
 	Input        json.RawMessage `json:"input"`
 	Content      json.RawMessage `json:"content"`
 	Exit         *float64        `json:"-"`
+	ShellID      string          `json:"-"`
 	ErrorType    string          `json:"-"`
 	ErrorMessage string          `json:"-"`
 }
@@ -157,7 +159,8 @@ func (s *ToolState) UnmarshalJSON(b []byte) error {
 	v := struct {
 		*plain
 		Metadata struct {
-			Exit *float64 `json:"exit"`
+			Exit    *float64 `json:"exit"`
+			ShellID string   `json:"shellID"`
 		} `json:"metadata"`
 		Error struct {
 			Type    string `json:"type"`
@@ -167,7 +170,8 @@ func (s *ToolState) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &v); err != nil {
 		return err
 	}
-	s.Exit, s.ErrorType, s.ErrorMessage = v.Metadata.Exit, v.Error.Type, v.Error.Message
+	s.Exit, s.ShellID = v.Metadata.Exit, v.Metadata.ShellID
+	s.ErrorType, s.ErrorMessage = v.Error.Type, v.Error.Message
 	return nil
 }
 

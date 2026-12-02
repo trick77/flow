@@ -90,7 +90,8 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   its row quiet: no spinner, no step count, not the line's current step, not running work. OpenCode's job reports
   (provider `opencode`, names the adapter's own) fold into the same rows: `job/started` as a background
   `task_started` (`id` the task id, `title` the description, `parentTool` the call), `job/ended` as a
-  `task_notification` with its `status` (completed, failed, stopped). Mapped in the fold, not
+  `task_notification` with its `status` (completed, failed, stopped). OpenCode's jobs run in its server and outlive
+  the host: a `job/started` for a task `session.resumed` ended runs it again on the row it ended on. Mapped in the fold, not
   the sidecar: logs already hold them as pass-through. Every other name, any `user` message with more content, a
   truncated `raw`, a task message without `task_id` (a job report without `id`), with an unknown `status` or an
   unreadable `patch`, and a `task_updated` for a task the log never started keep the generic row.
@@ -373,7 +374,7 @@ to the session's `sessionID`; envelope `{id, type, location, data}`.
 | `todowrite` tool calls | `todo.updated` — opencode serve 2.4.1 has no such tool and no todo event, so this adapter does not produce it |
 | `session.execution.started` | with a turn open: nothing (host already wrote `turn.started`); with none: a run the server started, announced as a `turn.started {origin: provider}` draft, its `turn.ended` marked `origin: provider` |
 | `session.inbox.enqueued` (`item.payload.metadata`: `jobID`, `state`, `exit`) | a synthetic item with the `jobID` of a job reported running: `provider.passthrough` `job/ended` |
-| `session.inbox.delivered` (`inboxID` = the prompt id) | starts the turn: only from here are its frames translated. A crossed message's delivery makes the run its turn; the first delivery in a provider turn names the run's trigger, the anchor its record is found by |
+| `session.inbox.delivered` (`inboxID` = the prompt id) | starts the turn: only from here are its frames translated. A crossed message's delivery makes the run its turn; the first delivery in a provider turn names the run's trigger, the anchor its record is found by, and stops the run when it names a prompt whose turn ended as not started |
 | `session.execution.succeeded` / `.interrupted` / `.failed` | `turn.ended` completed / interrupted / error |
 | `session.step.ended` (`cost`, `tokens`) | summed into `turn.ended.usage`, `costUsd`, and per model into `models` |
 | `session.retry.scheduled`, `session.compaction.ended` | no mapping yet: neither was seen in a recording, so they travel like any other `session.*` frame (`provider.passthrough`) |
@@ -441,7 +442,9 @@ one already there, which is how a host that restarted finds its session.
 The prompt is posted under `msg_` + Flow's message id: the server refuses a bare id, and the same id again is
 answered with the same message without running it twice. A turn runs only from the `session.inbox.delivered` frame
 that names its prompt id, so the tail of an earlier execution is never its answer; without that frame the turn
-fails after two minutes. An interrupt keeps the turn open until the server's own end frame, the call failed
+fails after two minutes. A prompt whose post got no definite answer, or whose cancel failed, may still sit queued
+after its turn failed as not started: the run the server starts for it later is stopped at its first
+`session.inbox.delivered` naming it, and ends as an interrupted provider turn. An interrupt keeps the turn open until the server's own end frame, the call failed
 (`notice {interrupt_failed}`, so the owner can press stop again) or the server said nothing runs and ten seconds
 passed; a step or execution the provider failed reports `notice {provider_error}` (`type` or `code`, `message`)
 before the `turn.ended`.
@@ -466,17 +469,20 @@ earlier execution has no start frame and is still dropped.
 
 A message can cross such a run: the host sent it before it read the announcement, so it holds the message's turn open
 and dropped the draft. The adapter posts the message without a stop first; the server takes it into the run at its
-next step boundary (no delivery bound, a long tool can hold it back), and from its `session.inbox.delivered` on the
-run is the message's turn, its end unmarked, its sums so far kept. A run that ends before that delivery hands its
-sums to the message's own turn, which then waits for its delivery as any turn does. A stop in between takes the
-queued message back (`DELETE /api/session/{id}/inbox/{inboxID}`) and the run ends as the owner's turn; a take-back that fails reports
-`notice {interrupt_failed}` and the message keeps its turn. A post that fails ends the message's turn and announces
-the run again.
+next step boundary (no delivery bound, a long tool can hold it back), and from its `session.inbox.delivered` on (or
+its entry in the run's record, before the run's end) the run is the message's turn, its end unmarked, its sums so far
+kept; the record still finds the run by its trigger. A run that ends before that delivery, whichever way its end is
+seen (frame, record, a stop's grace, a catch-up that gave out), hands its sums to the message's own turn, which then
+waits for its delivery as any turn does and is found in the record by the message from there. A stop in between takes
+the queued message back (`DELETE /api/session/{id}/inbox/{inboxID}`) and the run ends as the owner's turn; a take-back
+that fails reports `notice {interrupt_failed}` and the message keeps its turn. A post that fails ends the message's
+turn and announces the run again.
 
-Stream break in a provider turn: a crossed message still queued makes the run its turn, caught up by its prompt; a
-trigger seen delivered is the anchor, and the turn catches up like any turn from the trigger's inbox id; with neither
-it ends as a catch-up that gave out (`turn.ended {error, adapter_exited}`, no `message_may_not_have_run`: no message
-of the owner's) and the next post stops what still runs. A break with no turn open: once back, the adapter asks
+Stream break in a provider turn: a trigger seen delivered is the anchor, and the turn stays the provider's and catches
+up like any turn from the trigger's inbox id, a crossed message still queued included (settled as above). Without a
+trigger, a crossed message still queued makes the run its turn, caught up by its prompt, whose delivery bound waits
+while the session runs; with neither it ends as a catch-up that gave out (`turn.ended {error, adapter_exited}`, no
+`message_may_not_have_run`: no message of the owner's) and the next post stops what still runs. A break with no turn open: once back, the adapter asks
 whether the session runs (`GET /api/session/active`). If it does and the message list since the last idle entry
 starts with a synthetic item, that run is announced with the item as its anchor and filled from the list (rows,
 usage, cost), its own frames go on from there; any other running session, or a list that cannot say, is stopped
@@ -488,15 +494,21 @@ sessions' included (`kind` `shell` or `subagent`, `id`, `sessionID`, `status` `r
 that ended is no longer listed); `POST /api/experimental/job/{id}/cancel` stops one (a 404, the job ended meanwhile,
 is no error). Experimental, may change with a server version; Flow pins the version, so a change shows as a failing
 call. The adapter reports jobs as `provider.passthrough` of its own names, `parentTool` the call the job went to the
-background from when known (the call's `session.tool.progress` names it in `metadata.shellID`):
+background from when known (the call's `session.tool.progress` names it in `metadata.shellID`, a record's tool part
+in `state.metadata.shellID`):
 
-- `job/started` `{id, kind, title}`: at a turn's end, before its `turn.ended`, for a running job of this session not
-  reported yet. The job list is read then only when the turn moved a shell to the background, a reported job has no
-  end yet, or the host's life has not read it once; a list that cannot be read reports nothing.
-- `job/ended` `{id, status, exit?}`: from the `session.inbox.enqueued` synthetic item whose `jobID` is a reported job
-  (`state: cancelled` → `stopped`, non-zero `exit` → `failed`, else `completed`; `exit` when the item has one), or
-  `stopped` at a turn's end for a reported job the list no longer holds. A job never reported started is not
-  reported ended.
+- `job/started` `{id, kind, title}`: at a life's start (its first `server.connected`), outside a turn, for every
+  running job of this session, since jobs outlive the host; and at a turn's end, before its `turn.ended`, for a
+  running job not reported yet. The list is read at a turn's end only when the turn moved a shell to the background
+  or took rows from the record, a reported job has no end yet, or the life's start could not read it. The read has a
+  bound of its own (3 s) and is skipped on an end the server's absence forced (a catch-up that gave out, a stop that
+  found the session gone); a list that cannot be read reports nothing.
+- `job/ended` `{id, status, exit?}`: from the synthetic item whose `jobID` is a reported job, its
+  `session.inbox.enqueued` frame or its entry in a record a catch-up or a resume reads (`state: completed` with no
+  `exit` or `0` → `completed`, with another `exit` → `failed`, `cancelled` → `stopped`, any other state → `failed`;
+  `exit` when the item has one), or `stopped` at a turn's end for a reported job two list reads in a row no longer
+  hold with no result in between: a job that just completed is missing too while its result is on its way. A job
+  never reported started is not reported ended.
 
 The UI's fold reads both into the same task rows as Claude's task messages (Pass-through).
 
@@ -504,7 +516,8 @@ Background stop (`turn.interrupt {background: true}`, no turn open): the adapter
 the running ones; a list or cancel that fails reports `notice {interrupt_failed}`, the other jobs are still
 cancelled. The server answers each cancel with a synthetic item (`state: cancelled`) and starts a run for it, which
 would call the model: the adapter interrupts that run at once and announces nothing, also when it finds it only
-after a stream break. A run the server starts for another reason while such an item is outstanding is stopped with
+after a stream break; an interrupt that fails or answers `interrupted: false` leaves the next post to stop the
+session first. A run the server starts for another reason while such an item is outstanding is stopped with
 it. The result stays in the agent's history and goes in with the next run.
 
 Measured against opencode serve 2.4.2 on Linux: a background result that arrives while a run is going is taken into
