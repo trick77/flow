@@ -65,7 +65,7 @@ export const sidebar = {
   foldedUnseen_other: "{{n}} unseen",
   // Grouped by project: a project without sessions, its "+" button, and the
   // list without any project.
-  noSessionsYet: "No sessions yet",
+  noSessionsYet: "No open sessions",
   newSessionIn: "New session in {{project}}",
   noProjects: "No projects yet.",
   addProject: "Add a project",
@@ -84,4 +84,19 @@ export const sidebar = {
   repoCount_other: "· {{n}} repos",
   // A session with activity the owner has not seen (its title is bold).
   unseen: "New activity",
+  // A row's actions (on hover or focus; on touch behind its "more" button).
+  pin: "Pin",
+  unpin: "Unpin",
+  settle: "Mark done",
+  unsettle: "Reopen",
+  archiveRow: "Archive",
+  rowActions: "Session actions",
+  // The notice at the sidebar's foot after an action, undoable for a while.
+  undo: "Undo",
+  noticePinned: "Pinned: {{title}}",
+  noticeUnpinned: "Unpinned: {{title}}",
+  noticeSettled: "Marked done: {{title}}",
+  noticeUnsettled: "Reopened: {{title}}",
+  noticeArchived: "Archived: {{title}}",
+  actionFailed: "That did not work. {{error}}",
 };

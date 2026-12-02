@@ -22,6 +22,7 @@ import {
   orderSessions,
   Sidebar,
   useGrouping,
+  useSessionActions,
   useSessions,
   type SessionPatch,
 } from "./sidebar";
@@ -43,8 +44,12 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     setSeen,
     patch,
     apply,
+    hide,
+    unhide,
     reload,
   } = useSessions(EventSource);
+  // A row's pin, mark done and archive, each undoable from the notice.
+  const actions = useSessionActions({ sessions, patch, apply, hide, unhide });
   const [picked, setPicked] = useState<string | null>(null);
   const [view, setView] = useState<View>("session");
   // New session mounts on first open and then stays mounted, hidden under
@@ -207,6 +212,11 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
           onOpenSettings={() => setView("settings")}
           onOpenProjects={() => setView("projects")}
           projectsError={projectsError ?? error}
+          onPin={actions.pin}
+          onSettle={actions.settle}
+          onArchive={actions.archive}
+          notice={actions.notice}
+          onDismissNotice={actions.dismiss}
         />
         {narrow && drawerOpen && (
           <div className="scrim" aria-hidden="true" onClick={closeDrawer} />

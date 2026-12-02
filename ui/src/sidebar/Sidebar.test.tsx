@@ -103,7 +103,7 @@ describe("Sidebar", () => {
   it("groups by status: done only while unseen, idle rows with their time", () => {
     renderSidebar();
     const sec = (name: string) => screen.getByRole("region", { name });
-    expect(within(sec(en.sectionDone)).getAllByRole("button")).toHaveLength(1);
+    expect(sec(en.sectionDone).querySelectorAll(".srow")).toHaveLength(1);
     const idle = sec(en.sectionIdle);
     const seen = within(idle).getByRole("button", { name: /Tidy seen/ });
     expect(seen).toHaveTextContent("2h");
@@ -111,9 +111,11 @@ describe("Sidebar", () => {
     expect(
       within(idle).getByRole("button", { name: /Orphan/ }),
     ).toHaveTextContent("3d");
-    expect(within(sec(en.sectionNeeds)).getByRole("button")).toHaveTextContent(
-      en.statusQuestion,
-    );
+    expect(
+      within(sec(en.sectionNeeds)).getByRole("button", {
+        name: /Needs an answer/,
+      }),
+    ).toHaveTextContent(en.statusQuestion);
   });
 
   it("keeps a seen failed session's status word and colour; only the bold title goes", () => {
@@ -485,11 +487,17 @@ describe("Sidebar", () => {
     fireEvent.click(fold);
     expect(fold).toHaveAttribute("aria-expanded", "false");
     expect(fold.querySelector(".chev.open")).toBeNull();
-    expect(screen.queryByRole("region", { name: en.sectionIdle })).toBeNull();
+    // The section keeps its heading, inside it, and drops its rows.
+    const seen = screen.getByRole("region", { name: en.sectionIdle });
+    expect(within(seen).getByRole("heading")).toContainElement(fold);
+    expect(within(seen).getAllByRole("button")).toEqual([fold]);
     expect(screen.queryByRole("button", { name: /Tidy seen/ })).toBeNull();
     // The others stay open.
     expect(
-      screen.getByRole("region", { name: en.sectionWorking }),
+      within(screen.getByRole("region", { name: en.sectionWorking })).getByRole(
+        "button",
+        { name: /Beta work/ },
+      ),
     ).toBeInTheDocument();
   });
 
@@ -502,7 +510,9 @@ describe("Sidebar", () => {
     fireEvent.click(
       within(head("alpha")).getByRole("button", { name: /^alpha/ }),
     );
-    expect(screen.queryByRole("region", { name: "alpha" })).toBeNull();
+    expect(
+      screen.getByRole("region", { name: "alpha" }).querySelector(".srow"),
+    ).toBeNull();
     expect(
       screen.queryByRole("button", { name: /Needs an answer/ }),
     ).toBeNull();
@@ -515,7 +525,9 @@ describe("Sidebar", () => {
     // A new mount (a reload) reads the fold back.
     cleanup();
     renderSidebar({ sessions: list, grouping: "project" });
-    expect(screen.queryByRole("region", { name: "alpha" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Needs an answer/ }),
+    ).toBeNull();
     expect(
       within(head("alpha")).getByRole("button", { name: /^alpha/ }),
     ).toHaveAttribute("aria-expanded", "false");
@@ -612,12 +624,15 @@ describe("Sidebar", () => {
     });
     // The child's question pulls the row into Needs you.
     const needs = screen.getByRole("region", { name: en.sectionNeeds });
-    const [parent, child] = within(needs).getAllByRole("button");
+    const [parent, child] = [...needs.querySelectorAll(".srow")];
     expect(parent).toHaveTextContent("Lead");
     expect(parent).toHaveTextContent("· 1 subagent");
     expect(parent).toHaveTextContent("alpha");
     expect(child).toHaveTextContent("Kid");
-    expect(child).toHaveClass("srow", "in-proj", "child");
+    expect(child).toHaveClass("srow", "in-proj");
+    // Indent and guide line are the wrapper's.
+    expect(child.parentElement).toHaveClass("srow-wrap", "child");
+    expect(parent.parentElement).not.toHaveClass("child");
     expect(child).not.toHaveTextContent("alpha");
     expect(container.querySelectorAll(".srow")).toHaveLength(2);
   });
@@ -645,6 +660,108 @@ describe("Sidebar", () => {
     expect(row).toHaveClass("settled");
     expect(row).toHaveTextContent("1w");
     expect(row).not.toHaveTextContent(en.statusQuestion);
+  });
+
+  const acts = () => ({
+    onPin: vi.fn(),
+    onSettle: vi.fn(),
+    onArchive: vi.fn(),
+  });
+
+  it("offers pin, mark done and archive beside each row", () => {
+    const handlers = acts();
+    const list = [
+      s({ id: "p", title: "Pinned row", pinned: true }),
+      s({ id: "x", title: "Shelved", settled: true }),
+      s({ id: "o", title: "Open row" }),
+    ];
+    renderSidebar({ sessions: list, ...handlers });
+    const wrapOf = (name: RegExp) =>
+      screen.getByRole("button", { name }).parentElement as HTMLElement;
+    const open = wrapOf(/Open row/);
+    expect(open).toHaveClass("srow-wrap", "has-acts");
+    // The row itself stays one button, the actions are its siblings.
+    expect(within(open).getByRole("button", { name: /Open row/ })).toHaveClass(
+      "srow",
+    );
+    fireEvent.click(within(open).getByRole("button", { name: en.pin }));
+    expect(handlers.onPin).toHaveBeenCalledWith("o", true);
+    fireEvent.click(within(open).getByRole("button", { name: en.settle }));
+    expect(handlers.onSettle).toHaveBeenCalledWith("o", true);
+    fireEvent.click(within(open).getByRole("button", { name: en.archiveRow }));
+    expect(handlers.onArchive).toHaveBeenCalledWith("o");
+    expect(
+      within(open).getByRole("button", { name: en.archiveRow }),
+    ).toHaveAttribute("title", en.archiveRow);
+    // The labels follow the row's flags.
+    fireEvent.click(
+      within(wrapOf(/Pinned row/)).getByRole("button", { name: en.unpin }),
+    );
+    expect(handlers.onPin).toHaveBeenLastCalledWith("p", false);
+    fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
+    fireEvent.click(
+      within(wrapOf(/Shelved/)).getByRole("button", { name: en.unsettle }),
+    );
+    expect(handlers.onSettle).toHaveBeenLastCalledWith("x", false);
+    // Selecting stays the row's own click.
+    expect(handlers.onArchive).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens one row's actions at a time from its more button", () => {
+    renderSidebar({ ...acts() });
+    const [first, second] = screen.getAllByRole("button", {
+      name: en.rowActions,
+    });
+    expect(first).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(first);
+    expect(first).toHaveAttribute("aria-expanded", "true");
+    expect(first.parentElement).toHaveClass("acts-open");
+    fireEvent.click(second);
+    expect(first).toHaveAttribute("aria-expanded", "false");
+    expect(second).toHaveAttribute("aria-expanded", "true");
+    // An action closes them.
+    fireEvent.click(
+      within(second.parentElement as HTMLElement).getByRole("button", {
+        name: en.pin,
+      }),
+    );
+    expect(second).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("has no row actions without handlers or in the rail", () => {
+    const { container } = renderSidebar();
+    expect(container.querySelector(".row-acts")).toBeNull();
+    cleanup();
+    const view = renderSidebar({ ...acts(), rail: true });
+    expect(view.container.querySelector(".row-acts")).toBeNull();
+    expect(screen.queryByRole("button", { name: en.pin })).toBeNull();
+  });
+
+  it("shows the notice with its Undo, an error as an alert", () => {
+    const undo = vi.fn();
+    const onDismissNotice = vi.fn();
+    const { props, rerender } = renderSidebar({
+      notice: { text: "Archived: Tidy seen", undo },
+      onDismissNotice,
+    });
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveClass("sb-notice");
+    expect(notice).toHaveTextContent("Archived: Tidy seen");
+    fireEvent.click(within(notice).getByRole("button", { name: en.undo }));
+    expect(undo).toHaveBeenCalled();
+    fireEvent.keyDown(notice, { key: "Escape" });
+    expect(onDismissNotice).toHaveBeenCalled();
+    rerender(
+      <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
+        <Sidebar
+          {...props}
+          notice={{ text: "That did not work.", error: true }}
+        />
+      </AccountContext.Provider>,
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveClass("is-error");
+    expect(within(alert).queryByRole("button")).toBeNull();
   });
 
   it("leaves keys from the search palette to the palette", () => {

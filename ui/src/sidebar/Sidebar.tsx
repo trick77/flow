@@ -39,6 +39,7 @@ import { SearchPalette } from "./SearchPalette";
 import { isSearchShortcut, shortcutKey } from "./shortcut";
 import { showsTime, statusClass, statusKey } from "./status";
 import { useFolds } from "./useFolds";
+import type { Notice } from "./useSessionActions";
 import "./sidebar.css";
 
 const sectionKeys = {
@@ -63,11 +64,78 @@ function RowStatus({ session }: { session: SessionSummary }) {
   );
 }
 
+// RowActionHandlers are a row's actions; without them a row has none.
+export interface RowActionHandlers {
+  onPin: (id: string, pinned: boolean) => void;
+  onSettle: (id: string, settled: boolean) => void;
+  onArchive: (id: string) => void;
+}
+
+// RowActions is pin, mark done and archive over the row's status cell, on
+// hover or focus. Without hover (touch) a "more" button there opens them
+// (open), one row at a time.
+function RowActions({
+  session,
+  handlers,
+  open,
+  onToggle,
+}: {
+  session: SessionSummary;
+  handlers: RowActionHandlers;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const { t } = useTranslation("sidebar");
+  const pinned = session.pinned === true;
+  const settled = isSettled(session);
+  const act = (fn: () => void) => () => {
+    if (open) onToggle();
+    fn();
+  };
+  const button = (label: string, icon: IconName, onClick: () => void) => (
+    <button
+      type="button"
+      className="icon-btn"
+      aria-label={label}
+      title={label}
+      onClick={act(onClick)}
+    >
+      <Icon name={icon} />
+    </button>
+  );
+  return (
+    <>
+      <span className="row-acts">
+        {button(t(pinned ? "unpin" : "pin"), "pin", () =>
+          handlers.onPin(session.id, !pinned),
+        )}
+        {button(t(settled ? "unsettle" : "settle"), "check", () =>
+          handlers.onSettle(session.id, !settled),
+        )}
+        {button(t("archiveRow"), "archive", () =>
+          handlers.onArchive(session.id),
+        )}
+      </span>
+      <button
+        type="button"
+        className="icon-btn row-more"
+        aria-label={t("rowActions")}
+        title={t("rowActions")}
+        aria-expanded={open}
+        onClick={onToggle}
+      >
+        <Icon name="more" />
+      </button>
+    </>
+  );
+}
+
 // SessionRow is one session. Under its project's head (inProject) the
 // project line would repeat the head: the title takes its place, beside
 // the status. A child (a session another one started) sits indented under
 // its parent in that two-line layout too; a parent says how many it started
-// (childCount).
+// (childCount). The row is one button; its actions (handlers) sit beside
+// it in the wrapper, not inside.
 function SessionRow({
   session,
   project,
@@ -76,6 +144,9 @@ function SessionRow({
   inProject = false,
   child = false,
   childCount = 0,
+  handlers,
+  actsOpen = false,
+  onToggleActs,
 }: {
   session: SessionSummary;
   project?: Project;
@@ -84,6 +155,9 @@ function SessionRow({
   inProject?: boolean;
   child?: boolean;
   childCount?: number;
+  handlers?: RowActionHandlers;
+  actsOpen?: boolean;
+  onToggleActs?: (id: string) => void;
 }) {
   const { t } = useTranslation("sidebar");
   const name = project?.name ?? "";
@@ -97,60 +171,111 @@ function SessionRow({
   );
   const title = <span className="s-title">{session.title}</span>;
   return (
-    <button
+    <div
       className={
-        "srow" +
-        (unseen ? " unseen" : "") +
-        (twoLine ? " in-proj" : "") +
+        "srow-wrap" +
         (child ? " child" : "") +
-        (settled ? " settled" : "")
+        (selected ? " is-current" : "") +
+        (handlers ? " has-acts" : "") +
+        (actsOpen ? " acts-open" : "")
       }
-      type="button"
-      aria-current={selected ? "true" : undefined}
-      aria-description={unseen ? t("unseen") : undefined}
-      onClick={() => onSelect(session.id)}
     >
-      {twoLine ? (
-        <>
-          {title}
-          {status}
-        </>
-      ) : (
-        <>
-          <span className="s-proj">
-            <span className="mono-badge" aria-hidden="true">
-              {projectBadge(name)}
+      <button
+        className={
+          "srow" +
+          (unseen ? " unseen" : "") +
+          (twoLine ? " in-proj" : "") +
+          (settled ? " settled" : "")
+        }
+        type="button"
+        aria-current={selected ? "true" : undefined}
+        aria-description={unseen ? t("unseen") : undefined}
+        onClick={() => onSelect(session.id)}
+      >
+        {twoLine ? (
+          <>
+            {title}
+            {status}
+          </>
+        ) : (
+          <>
+            <span className="s-proj">
+              <span className="mono-badge" aria-hidden="true">
+                {projectBadge(name)}
+              </span>
+              <span>{name}</span>
             </span>
-            <span>{name}</span>
-          </span>
-          {status}
-          {title}
-        </>
+            {status}
+            {title}
+          </>
+        )}
+        <span className="s-branch">
+          <Icon name="branch" />
+          <span>{session.branch}</span>
+          {session.repos.length > 1 && (
+            <span className="s-repos">
+              {t("repoCount", {
+                count: session.repos.length,
+                n: formatNumber(session.repos.length),
+              })}
+            </span>
+          )}
+          {childCount > 0 && (
+            <span className="s-repos">
+              {t("childCount", {
+                count: childCount,
+                n: formatNumber(childCount),
+              })}
+            </span>
+          )}
+        </span>
+        <span className="s-right">
+          <AgentPill provider={session.provider} role={session.role} />
+        </span>
+      </button>
+      {handlers && (
+        <RowActions
+          session={session}
+          handlers={handlers}
+          open={actsOpen}
+          onToggle={() => onToggleActs?.(session.id)}
+        />
       )}
-      <span className="s-branch">
-        <Icon name="branch" />
-        <span>{session.branch}</span>
-        {session.repos.length > 1 && (
-          <span className="s-repos">
-            {t("repoCount", {
-              count: session.repos.length,
-              n: formatNumber(session.repos.length),
-            })}
-          </span>
+    </div>
+  );
+}
+
+// NoticeBar is the line at the sidebar's foot after a row's action, with
+// its Undo while the action can be taken back; Escape on it dismisses it.
+function NoticeBar({
+  notice,
+  onDismiss,
+}: {
+  notice: Notice;
+  onDismiss?: () => void;
+}) {
+  const { t } = useTranslation("sidebar");
+  return (
+    <div className="sb-notice-slot">
+      <div
+        className={notice.error ? "sb-notice is-error" : "sb-notice"}
+        role={notice.error ? "alert" : "status"}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape" || !onDismiss) return;
+          e.stopPropagation();
+          onDismiss();
+        }}
+      >
+        <span className="tx" title={notice.text}>
+          {notice.text}
+        </span>
+        {notice.undo && (
+          <button type="button" onClick={notice.undo}>
+            {t("undo")}
+          </button>
         )}
-        {childCount > 0 && (
-          <span className="s-repos">
-            {t("childCount", {
-              count: childCount,
-              n: formatNumber(childCount),
-            })}
-          </span>
-        )}
-      </span>
-      <span className="s-right">
-        <AgentPill provider={session.provider} role={session.role} />
-      </span>
-    </button>
+      </div>
+    </div>
   );
 }
 
@@ -483,6 +608,11 @@ export function Sidebar({
   onOpenSettings,
   onOpenProjects,
   projectsError = null,
+  onPin,
+  onSettle,
+  onArchive,
+  notice = null,
+  onDismissNotice,
 }: {
   sessions: SessionSummary[];
   projects: Project[];
@@ -507,12 +637,20 @@ export function Sidebar({
   drawerOpen?: boolean;
   onCloseDrawer?: () => void;
   onOpenSettings?: () => void;
+  // A row's actions (all three, or none) and the notice they leave.
+  onPin?: (id: string, pinned: boolean) => void;
+  onSettle?: (id: string, settled: boolean) => void;
+  onArchive?: (id: string) => void;
+  notice?: Notice | null;
+  onDismissNotice?: () => void;
 }) {
   const { t } = useTranslation("sidebar");
   const [searching, setSearching] = useState(false);
   const folds = useFolds();
   // The cut lists the owner expanded, keyed like the folds; not kept.
   const [more, setMore] = useState<Record<string, boolean>>({});
+  // The row whose actions its "more" button opened (no hover: touch).
+  const [actsFor, setActsFor] = useState<string | null>(null);
   const projectOf = new Map(projects.map((p) => [p.id, p]));
   const compact = rail && !narrow;
   const modal = narrow && drawerOpen;
@@ -601,26 +739,36 @@ export function Sidebar({
     </button>
   );
 
+  // A row's actions, when all three are wired.
+  const handlers: RowActionHandlers | undefined =
+    onPin && onSettle && onArchive ? { onPin, onSettle, onArchive } : undefined;
+  const toggleActs = (id: string) =>
+    setActsFor((cur) => (cur === id ? null : id));
+  const sessionRow = (
+    s: SessionSummary,
+    over: { inProject?: boolean; child?: boolean; childCount?: number },
+  ) => (
+    <SessionRow
+      key={s.id}
+      session={s}
+      project={over.child ? undefined : projectOf.get(s.projectId)}
+      selected={s.id === selectedId}
+      onSelect={select}
+      handlers={handlers}
+      actsOpen={actsFor === s.id}
+      onToggleActs={toggleActs}
+      {...over}
+    />
+  );
+
   // A row: its session, then the sessions it started, indented.
   const rowView = (row: Row, inProject: boolean) => (
     <Fragment key={row.session.id}>
-      <SessionRow
-        session={row.session}
-        project={projectOf.get(row.session.projectId)}
-        selected={row.session.id === selectedId}
-        onSelect={select}
-        inProject={inProject}
-        childCount={row.children.length}
-      />
-      {row.children.map((c) => (
-        <SessionRow
-          key={c.id}
-          session={c}
-          selected={c.id === selectedId}
-          onSelect={select}
-          child
-        />
-      ))}
+      {sessionRow(row.session, {
+        inProject,
+        childCount: row.children.length,
+      })}
+      {row.children.map((c) => sessionRow(c, { child: true }))}
     </Fragment>
   );
 
@@ -665,9 +813,8 @@ export function Sidebar({
       </section>
     );
 
-  // A foldable section: its heading (the fold button), then while open the
-  // region of its rows, named like the section. The heading stays outside
-  // the region: the region holds the rows only.
+  // A foldable section: its heading (the fold button) first, then while
+  // open its rows.
   const foldable = (
     key: string,
     className: string,
@@ -675,14 +822,14 @@ export function Sidebar({
     head: ReactNode,
     body: ReactNode,
   ) => (
-    <div className={`sb-section ${className}`.trim()} key={key}>
+    <section
+      className={`sb-section ${className}`.trim()}
+      key={key}
+      aria-label={label}
+    >
       {head}
-      {body !== null && (
-        <section className="sb-rows" aria-label={label}>
-          {body}
-        </section>
-      )}
-    </div>
+      {body}
+    </section>
   );
 
   // The settled sessions' shelf at the end, folded until opened.
@@ -897,6 +1044,7 @@ export function Sidebar({
             {!loaded && <p className="sb-empty">{t("loading")}</p>}
             {loaded && sectionList()}
           </nav>
+          {notice && <NoticeBar notice={notice} onDismiss={onDismissNotice} />}
           <UserMenu onOpenSettings={settings} />
         </>
       )}

@@ -159,14 +159,18 @@
   color: var(--color-ink-bright);
 }
 
-/* A session started by the row above: indented, a guide line at its left.
-   Two classes: index.css sets the row's width. */
-.srow.child {
+/* A session row with its actions beside it (the row stays one button). */
+.srow-wrap {
   position: relative;
-  width: calc(100% - 22px);
+}
+.srow-wrap + .srow-wrap {
+  margin-top: 2px;
+}
+/* A session started by the row above: indented, a guide line at its left. */
+.srow-wrap.child {
   margin-left: 22px;
 }
-.srow.child::before {
+.srow-wrap.child::before {
   content: "";
   position: absolute;
   top: -2px;
@@ -174,6 +178,131 @@
   left: -11px;
   width: 1px;
   background: var(--color-border-strong);
+}
+
+/* A row's pin, mark done and archive: over its status cell, on hover or
+   focus, on the row's own background (mock: .row-acts). */
+.row-acts {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 2;
+  display: none;
+  gap: 2px;
+  padding-left: 8px;
+  border-radius: 6px;
+  background: var(--color-raised);
+}
+.srow-wrap.has-acts:hover > .srow,
+.srow-wrap.has-acts:focus-within > .srow {
+  background: var(--color-raised);
+}
+.srow-wrap.has-acts.is-current > .srow,
+.srow-wrap.is-current > .row-acts {
+  background: var(--color-sel);
+}
+.srow-wrap:hover > .row-acts,
+.srow-wrap:focus-within > .row-acts {
+  display: flex;
+}
+.row-acts .icon-btn {
+  width: 26px;
+  height: 26px;
+}
+.row-acts .icon-btn:hover {
+  background: var(--color-track);
+}
+.sidebar .row-acts .icon-btn svg.i {
+  width: 15px;
+  height: 15px;
+}
+/* Touch: no hover. A "more" button in the status cell's place opens the
+   actions of one row; the row's content keeps clear of it. */
+.icon-btn.row-more {
+  display: none;
+}
+@media (hover: none) {
+  .srow-wrap.has-acts > .srow {
+    padding-right: 38px;
+  }
+  .srow-wrap > .icon-btn.row-more {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    z-index: 2;
+    display: grid;
+    width: 28px;
+    height: 28px;
+  }
+  .srow-wrap.has-acts:hover > .srow,
+  .srow-wrap.has-acts:focus-within > .srow {
+    background: transparent;
+  }
+  .srow-wrap.has-acts.is-current > .srow {
+    background: var(--color-sel);
+  }
+  .srow-wrap:hover > .row-acts,
+  .srow-wrap:focus-within > .row-acts {
+    display: none;
+  }
+  .srow-wrap.acts-open > .row-acts {
+    right: 34px;
+    display: flex;
+  }
+  .srow-wrap.acts-open > .row-more {
+    background: var(--color-track);
+    color: var(--color-ink);
+  }
+}
+
+/* The notice after a row's action, over the list just above the footer
+   (mock: .toast; the popover surface). */
+.sidebar {
+  position: relative;
+}
+.sb-notice-slot {
+  position: relative;
+  flex: 0 0 auto;
+  height: 0;
+}
+.sb-notice {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  left: 10px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 10px;
+  background: var(--color-popover);
+  box-shadow: 0 18px 32px rgba(0, 0, 0, 0.38);
+  color: var(--color-ink-bright);
+  font-size: 0.8125rem;
+}
+.sb-notice.is-error {
+  color: var(--color-danger);
+}
+.sb-notice .tx {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-notice button {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--color-accent-strong);
+  font-weight: 500;
+}
+.sb-notice button:hover {
+  background: var(--color-active);
 }
 /* A settled session: out of the main list, its title quiet. */
 .srow.settled .s-title {
