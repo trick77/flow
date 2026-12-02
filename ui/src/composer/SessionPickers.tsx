@@ -8,6 +8,7 @@ import type {
   ErrorCode,
   PermissionMode,
   Provider,
+  SessionRole,
   SessionUpdate,
 } from "../api/types.gen";
 import { AgentPill, useAgentName } from "../shell/AgentPill";
@@ -27,9 +28,12 @@ export type SettingsPatch = Pick<SessionUpdate, "model" | "effort" | "mode">;
 // Model and effort change between turns (docs/events.md, "Model per turn"):
 // picked while one runs, they apply to the next, and the menu says so.
 // Without a catalog they are a read-only display (no effort then).
+// An orchestrated session's model and effort are fixed by its role: the
+// model shows read-only as "Orchestrated", no effort, the mode still changes.
 export function SessionPickers({
   sessionId,
   provider,
+  role,
   model,
   effort = "default",
   mode,
@@ -41,6 +45,7 @@ export function SessionPickers({
 }: {
   sessionId: string;
   provider: Provider;
+  role?: SessionRole;
   model: string;
   // Absent: the agent's own (a session from before efforts).
   effort?: Effort;
@@ -121,10 +126,26 @@ export function SessionPickers({
   );
   const modelName = t("modelOf", { agent: agentName(provider), model: label });
   const known = shownMode in modeKeys;
+  const orchestrated = role === "orchestrator";
+  const orchestratedName = t("agentOrchestrated", { ns: "common" });
 
   return (
     <>
-      {modelOptions.length > 0 ? (
+      {orchestrated ? (
+        <span
+          className="picker picker-ro"
+          role="img"
+          aria-label={t("modelOf", {
+            agent: agentName(provider),
+            model: orchestratedName,
+          })}
+        >
+          <span aria-hidden="true">
+            <AgentPill provider={provider} role={role} />
+            <span>{orchestratedName}</span>
+          </span>
+        </span>
+      ) : modelOptions.length > 0 ? (
         <Picker
           label={modelName}
           heading={agentName(provider)}
@@ -142,7 +163,7 @@ export function SessionPickers({
           <span aria-hidden="true">{modelContent}</span>
         </span>
       )}
-      {effortOptions.length > 0 && (
+      {!orchestrated && effortOptions.length > 0 && (
         <Picker
           label={effortName}
           heading={t("effort")}

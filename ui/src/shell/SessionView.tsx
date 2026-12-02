@@ -464,6 +464,7 @@ export function SessionView({
           <Composer
             sessionId={session.id}
             provider={session.provider}
+            role={session.role}
             model={session.model}
             effort={session.effort}
             mode={session.mode}

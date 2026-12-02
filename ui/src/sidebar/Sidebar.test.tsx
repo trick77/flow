@@ -131,6 +131,23 @@ describe("Sidebar", () => {
     expect(container.querySelectorAll(".srow.unseen")).toHaveLength(1);
   });
 
+  it("marks an orchestrated session OR, a standard one by its agent", () => {
+    renderSidebar({
+      sessions: [
+        s({ id: "o", title: "Lead", role: "orchestrator" }),
+        s({ id: "w", title: "Worker", role: "standard" }),
+      ],
+    });
+    const lead = screen.getByRole("button", { name: /Lead/ });
+    expect(within(lead).getByText("OR")).toHaveAttribute("aria-hidden", "true");
+    expect(within(lead).getByTitle("Orchestrated")).toHaveClass("prov-or");
+    expect(lead).toHaveAccessibleName(expect.stringContaining("Orchestrated"));
+    expect(within(lead).queryByText("CC")).toBeNull();
+    const worker = screen.getByRole("button", { name: /Worker/ });
+    expect(within(worker).getByText("CC")).toBeInTheDocument();
+    expect(within(worker).getByTitle("Claude Code")).toHaveClass("prov-cc");
+  });
+
   it("switches the grouping with clicks and arrow keys", () => {
     const { props, rerender } = renderSidebar();
     const group = screen.getByRole("radiogroup", { name: en.groupLabel });

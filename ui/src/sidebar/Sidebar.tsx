@@ -121,7 +121,7 @@ function SessionRow({
         )}
       </span>
       <span className="s-right">
-        <AgentPill provider={session.provider} />
+        <AgentPill provider={session.provider} role={session.role} />
       </span>
     </button>
   );

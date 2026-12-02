@@ -6,4 +6,7 @@ export const common = {
   agentClaudeShort: "CC",
   agentOpencode: "OpenCode",
   agentOpencodeShort: "OC",
+  // An orchestrated session, whatever its agent.
+  agentOrchestrated: "Orchestrated",
+  agentOrchestratedShort: "OR",
 };

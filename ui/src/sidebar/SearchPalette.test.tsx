@@ -97,6 +97,22 @@ describe("SearchPalette", () => {
     expect(within(opts[1]).getByText("Approval")).toBeInTheDocument();
   });
 
+  it("marks an orchestrated session OR, a standard one by its agent", () => {
+    palette({
+      sessions: [
+        s("o", "Lead", "2026-11-27T10:00:00Z", { role: "orchestrator" }),
+        s("w", "Worker", "2026-11-26T10:00:00Z", { role: "standard" }),
+      ],
+    });
+    const [lead, worker] = options();
+    expect(within(lead).getByText("OR")).toHaveAttribute("aria-hidden", "true");
+    expect(within(lead).getByTitle("Orchestrated")).toHaveClass("prov-or");
+    expect(lead).toHaveAccessibleName(expect.stringContaining("Orchestrated"));
+    expect(within(lead).queryByText("CC")).toBeNull();
+    expect(within(worker).getByText("CC")).toBeInTheDocument();
+    expect(within(worker).getByTitle("Claude Code")).toHaveClass("prov-cc");
+  });
+
   it("filters by every term, marks the matches and puts titles first", () => {
     palette();
     fireEvent.change(input(), { target: { value: "MIGRATION" } });

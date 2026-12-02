@@ -357,7 +357,8 @@ svg.i {
   line-height: 16px;
   white-space: nowrap;
 }
-/* The agent of a session: CC filled, OC outlined. */
+/* The agent of a session: CC filled, OC outlined, OR (orchestrated) outlined
+   in the accent. */
 .prov {
   display: inline-grid;
   place-items: center;
@@ -377,6 +378,10 @@ svg.i {
 .prov-oc {
   border: 1px solid var(--color-border-strong);
   color: var(--color-muted);
+}
+.prov-or {
+  border: 1px solid var(--color-accent);
+  color: var(--color-accent-strong);
 }
 .status {
   display: inline-flex;

@@ -270,7 +270,10 @@ export function SearchPalette({
                     <span className={`status ${statusClass(r.session.status)}`}>
                       {t(statusKey(r.session.status))}
                     </span>
-                    <AgentPill provider={r.session.provider} />
+                    <AgentPill
+                      provider={r.session.provider}
+                      role={r.session.role}
+                    />
                   </span>
                 </li>
               ))}
