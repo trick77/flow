@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next";
 import type { Project, SessionSummary } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
 import { AgentPill } from "../shell/AgentPill";
-import { projectBadge } from "../shell/badge";
+import { ProjectBadge } from "../shell/ProjectBadge";
 import { Icon } from "../shell/Icon";
 import { searchProjects, searchSessions, type Part } from "./search";
 import { statusClass, statusKey } from "./status";
@@ -71,6 +71,11 @@ export function SearchPalette({
 
   const names = useMemo(
     () => new Map(projects.map((p) => [p.id, p.name])),
+    [projects],
+  );
+  // The projects by id, for their badges' colours.
+  const byId = useMemo(
+    () => new Map(projects.map((p) => [p.id, p])),
     [projects],
   );
   const { items: results, total } = useMemo(
@@ -249,9 +254,10 @@ export function SearchPalette({
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => choose(i)}
                 >
-                  <span className="mono-badge" aria-hidden="true">
-                    {projectBadge(names.get(r.session.projectId) ?? "")}
-                  </span>
+                  <ProjectBadge
+                    project={byId.get(r.session.projectId)}
+                    name={names.get(r.session.projectId) ?? ""}
+                  />
                   <span className="pal-main">
                     <span className="pal-title">
                       <Marked parts={r.title} />
@@ -297,9 +303,7 @@ export function SearchPalette({
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => choose(i)}
                   >
-                    <span className="mono-badge" aria-hidden="true">
-                      {projectBadge(name)}
-                    </span>
+                    <ProjectBadge project={byId.get(p.projectId)} name={name} />
                     <span className="pal-main">
                       <span className="pal-title">
                         <Marked parts={p.name} />

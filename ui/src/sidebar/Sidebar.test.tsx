@@ -728,6 +728,60 @@ describe("Sidebar", () => {
     expect(second).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("offers no Mark done on a row that waits for the owner", () => {
+    renderSidebar({
+      sessions: [
+        s({ id: "a", title: "Asks", status: "question" }),
+        s({ id: "p", title: "Plans", status: "plan" }),
+        s({ id: "o", title: "Quiet one" }),
+      ],
+      ...acts(),
+    });
+    const wrapOf = (name: RegExp) =>
+      screen.getByRole("button", { name }).parentElement as HTMLElement;
+    for (const name of [/Asks/, /Plans/]) {
+      const wrap = wrapOf(name);
+      expect(
+        within(wrap).queryByRole("button", { name: en.settle }),
+      ).toBeNull();
+      expect(within(wrap).getByRole("button", { name: en.pin })).toBeVisible();
+      expect(
+        within(wrap).getByRole("button", { name: en.archiveRow }),
+      ).toBeInTheDocument();
+    }
+    expect(
+      within(wrapOf(/Quiet one/)).getByRole("button", { name: en.settle }),
+    ).toBeInTheDocument();
+  });
+
+  it("colours a project head's badge", () => {
+    renderSidebar({
+      grouping: "project",
+      projects: [{ ...proj("pa", "alpha"), color: "teal" }, proj("pb", "beta")],
+    });
+    expect(head("alpha").querySelector(".mono-badge")).toHaveClass("bc-teal");
+    // beta is on auto: a derived colour, not the grey default.
+    const beta = head("beta").querySelector(".mono-badge") as HTMLElement;
+    expect([...beta.classList].some((c) => c.startsWith("bc-"))).toBe(true);
+    // A session row's project line carries the same colour.
+    const row = screen.getByRole("button", { name: /Needs an answer/ });
+    expect(row.querySelector(".mono-badge")).toBeNull();
+    cleanup();
+    renderSidebar({
+      projects: [{ ...proj("pa", "alpha"), color: "teal" }, proj("pb", "beta")],
+    });
+    expect(
+      screen
+        .getByRole("button", { name: /Needs an answer/ })
+        .querySelector(".mono-badge"),
+    ).toHaveClass("bc-teal");
+    // An unknown project's badge stays grey.
+    const orphan = screen
+      .getByRole("button", { name: /Orphan/ })
+      .querySelector(".mono-badge") as HTMLElement;
+    expect([...orphan.classList].some((c) => c.startsWith("bc-"))).toBe(false);
+  });
+
   it("has no row actions without handlers or in the rail", () => {
     const { container } = renderSidebar();
     expect(container.querySelector(".row-acts")).toBeNull();

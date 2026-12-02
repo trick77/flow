@@ -3,6 +3,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -21,11 +22,12 @@ import {
 import type {
   ErrorCode,
   Project,
+  ProjectColor,
   Sandbox,
   SandboxState,
 } from "../api/types.gen";
 import { formatDate, formatDateTime, formatNumber } from "../i18n/format";
-import { Icon, projectBadge } from "../shell";
+import { BADGE_COLORS, badgeColor, Icon, projectBadge } from "../shell";
 import type { Answer } from "../sidebar/useSessions";
 import { AddProject } from "./AddProject";
 import { DefaultModelSelect } from "./DefaultModelField";
@@ -167,10 +169,84 @@ function stateLabel(sb: Sandbox): Label {
 
 type Pending = "rebuild" | "delete" | null;
 
+const colorKeys = {
+  auto: "colorAuto",
+  clay: "colorClay",
+  amber: "colorAmber",
+  olive: "colorOlive",
+  green: "colorGreen",
+  teal: "colorTeal",
+  blue: "colorBlue",
+  purple: "colorPurple",
+  rose: "colorRose",
+} as const satisfies Record<ProjectColor, string>;
+
+// ColorPicker is the badge colour as a radio group of swatches: auto first
+// (the derived colour, outlined dashed), then the eight. Left, Right, Up and
+// Down move the choice as in any radio group.
+function ColorPicker({
+  project,
+  value,
+  onChange,
+}: {
+  project: Project;
+  value: ProjectColor;
+  onChange: (c: ProjectColor) => void;
+}) {
+  const { t } = useTranslation("projects");
+  const options: ProjectColor[] = ["auto", ...BADGE_COLORS];
+  const auto = badgeColor({ id: project.id });
+  const onKeyDown = (e: KeyboardEvent<HTMLSpanElement>) => {
+    const step =
+      e.key === "ArrowRight" || e.key === "ArrowDown"
+        ? 1
+        : e.key === "ArrowLeft" || e.key === "ArrowUp"
+          ? -1
+          : 0;
+    if (step === 0) return;
+    e.preventDefault();
+    const at = Math.max(0, options.indexOf(value));
+    const next = options[(at + step + options.length) % options.length];
+    onChange(next);
+    e.currentTarget
+      .querySelector<HTMLElement>(`[data-color="${next}"]`)
+      ?.focus();
+  };
+  return (
+    <span
+      className="swatches"
+      role="radiogroup"
+      aria-label={t("colorLabel")}
+      onKeyDown={onKeyDown}
+    >
+      {options.map((c) => {
+        const shown = c === "auto" ? auto : c;
+        const label = t(colorKeys[c]);
+        return (
+          <button
+            key={c}
+            type="button"
+            role="radio"
+            data-color={c}
+            className={
+              `swatch bc-${shown}` + (c === "auto" ? " swatch-auto" : "")
+            }
+            aria-checked={value === c}
+            aria-label={label}
+            title={label}
+            tabIndex={value === c ? 0 : -1}
+            onClick={() => onChange(c)}
+          />
+        );
+      })}
+    </span>
+  );
+}
+
 // ProjectCard is one project: its repositories, its sandbox's state and what
 // can be done with it now. Rebuild and delete ask first. The name is renamed
-// in place and the default model picked in the facts, while the sandbox is
-// busy too (neither touches it).
+// in place, the default model and the badge colour picked in the facts,
+// while the sandbox is busy too (none touches it).
 function ProjectCard({
   project,
   open,
@@ -281,11 +357,34 @@ function ProjectCard({
     if (!inFlight.current) sendModel(v);
   };
 
+  // The badge colour saves on choice; a refusal says why in the line the
+  // default model uses.
+  const chooseColor = (color: ProjectColor) => {
+    const before = project.color ?? "auto";
+    if (color === before) return;
+    setModelFailed(null);
+    updateProject(project.id, { color }).then(
+      (p) =>
+        onEvent({
+          kind: "project.updated",
+          project: p,
+          projectId: p.id,
+          set: ["color"],
+          was: { color: before },
+        }),
+      (err: unknown) => setModelFailed(errorCode(err)),
+    );
+  };
+
   const badge = projectBadge(project.name);
+  const color = badgeColor(project);
   return (
     <article className="pcard" aria-label={project.name}>
       <div className="pcard-h">
-        <span className="pbadge" aria-hidden="true">
+        <span
+          className={color ? `pbadge bc-${color}` : "pbadge"}
+          aria-hidden="true"
+        >
           {badge}
         </span>
         <div className="nm">
@@ -360,6 +459,14 @@ function ProjectCard({
                 noneLabel={t("defaultModelNone")}
                 value={wantedModel ?? project.defaultModel}
                 onChange={chooseModel}
+              />
+            </dd>
+            <dt>{t("colorLabel")}</dt>
+            <dd className="pcard-color">
+              <ColorPicker
+                project={project}
+                value={project.color ?? "auto"}
+                onChange={chooseColor}
               />
             </dd>
           </>

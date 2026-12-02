@@ -402,6 +402,72 @@ describe("ProjectsPage", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
+  it("picks a badge colour and hands the answer on, or says why not", async () => {
+    const blue = project({ color: "blue" });
+    const calls = serve([
+      json(200, blue),
+      json(503, { code: "sandbox_unavailable" }),
+    ]);
+    const { events } = renderPage([project()]);
+    const group = screen.getByRole("radiogroup", { name: en.colorLabel });
+    const swatches = within(group).getAllByRole("radio");
+    expect(swatches.map((b) => b.getAttribute("aria-label"))).toEqual([
+      en.colorAuto,
+      en.colorClay,
+      en.colorAmber,
+      en.colorOlive,
+      en.colorGreen,
+      en.colorTeal,
+      en.colorBlue,
+      en.colorPurple,
+      en.colorRose,
+    ]);
+    // Absent reads as auto; auto shows the colour the badge has.
+    const auto = swatches[0];
+    expect(auto).toHaveAttribute("aria-checked", "true");
+    const badge = document.querySelector(".pbadge") as HTMLElement;
+    const derived = [...badge.classList].find((c) => c.startsWith("bc-"));
+    expect(derived).toBeDefined();
+    expect(auto).toHaveClass("swatch-auto", derived as string);
+
+    await act(async () => {
+      fireEvent.click(within(group).getByRole("radio", { name: en.colorBlue }));
+    });
+    expect(calls).toEqual([
+      { method: "PATCH", url: "/api/projects/p1", body: { color: "blue" } },
+    ]);
+    expect(events).toEqual([
+      {
+        kind: "project.updated",
+        project: blue,
+        projectId: "p1",
+        set: ["color"],
+        was: { color: "auto" },
+      },
+    ]);
+    // Arrow keys move the choice; a refusal says why.
+    await act(async () => {
+      fireEvent.keyDown(auto, { key: "ArrowRight" });
+    });
+    expect(calls[1]).toEqual({
+      method: "PATCH",
+      url: "/api/projects/p1",
+      body: { color: "clay" },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      errors.sandbox_unavailable,
+    );
+  });
+
+  it("shows a picked badge colour on the card", () => {
+    renderPage([project({ color: "rose" })]);
+    expect(document.querySelector(".pbadge")).toHaveClass("bc-rose");
+    expect(screen.getByRole("radio", { name: en.colorRose })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+  });
+
   it("leaves the name on Escape, Cancel or no change", () => {
     const calls = serve([]);
     renderPage([project()]);

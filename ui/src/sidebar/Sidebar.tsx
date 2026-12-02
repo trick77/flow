@@ -17,7 +17,7 @@ import type {
 } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
 import { AgentPill } from "../shell/AgentPill";
-import { projectBadge } from "../shell/badge";
+import { ProjectBadge } from "../shell/ProjectBadge";
 import { SIDEBAR_ID } from "../shell/drawer";
 import { sandboxBusy, sandboxDot } from "../api";
 import { sandboxLabelKey } from "../shell/Header";
@@ -31,6 +31,7 @@ import {
   orderSessions,
   rowSection,
   SECTION_ORDER,
+  sectionOf,
   type Row,
   type SectionId,
 } from "./group";
@@ -109,9 +110,12 @@ function RowActions({
         {button(t(pinned ? "unpin" : "pin"), "pin", () =>
           handlers.onPin(session.id, !pinned),
         )}
-        {button(t(settled ? "unsettle" : "settle"), "check", () =>
-          handlers.onSettle(session.id, !settled),
-        )}
+        {/* A session waiting for the owner (approval, question, plan) is
+            not put out of sight by hand: no Mark done. Reopen stays. */}
+        {(settled || sectionOf(session) !== "needs") &&
+          button(t(settled ? "unsettle" : "settle"), "check", () =>
+            handlers.onSettle(session.id, !settled),
+          )}
         {button(t("archiveRow"), "archive", () =>
           handlers.onArchive(session.id),
         )}
@@ -200,9 +204,7 @@ function SessionRow({
         ) : (
           <>
             <span className="s-proj">
-              <span className="mono-badge" aria-hidden="true">
-                {projectBadge(name)}
-              </span>
+              <ProjectBadge project={project} name={name} />
               <span>{name}</span>
             </span>
             {status}
@@ -409,11 +411,7 @@ function ProjectHead({
           onClick={onToggle}
         >
           <Chevron open={open} />
-          {project && (
-            <span className="mono-badge" aria-hidden="true">
-              {projectBadge(project.name)}
-            </span>
-          )}
+          {project && <ProjectBadge project={project} />}
           <span className="nm">{project?.name ?? t("otherProjects")}</span>
           <span
             className="n"
@@ -462,9 +460,7 @@ function IdleProjects({
                 : undefined
             }
           >
-            <span className="mono-badge" aria-hidden="true">
-              {projectBadge(p.name)}
-            </span>
+            <ProjectBadge project={p} />
             <span className="nm">{p.name}</span>
             <SandboxDotMark project={p} />
             {onAdd && <AddButton project={p} onAdd={onAdd} />}
@@ -563,9 +559,7 @@ function RailList({
             title={s.title}
             onClick={() => onSelect(s.id)}
           >
-            <span className="mono-badge" aria-hidden="true">
-              {projectBadge(name)}
-            </span>
+            <ProjectBadge project={projects.get(s.projectId)} name={name} />
             {!idle && (
               <span
                 className={`rail-dot ${statusClass(s.status)}`}

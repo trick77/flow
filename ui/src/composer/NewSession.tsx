@@ -20,7 +20,7 @@ import type {
   Session,
 } from "../api/types.gen";
 import { AgentPill, useAgentName } from "../shell/AgentPill";
-import { projectBadge } from "../shell/badge";
+import { ProjectBadge } from "../shell/ProjectBadge";
 import { MenuButton } from "../shell/drawer";
 import { Icon } from "../shell/Icon";
 import {
@@ -329,11 +329,7 @@ export function NewSession({
   const projectOptions: PickerOption<string>[] = byUse.map((p) => ({
     value: p.id,
     label: p.name,
-    lead: (
-      <span className="mono-badge" aria-hidden="true">
-        {projectBadge(p.name)}
-      </span>
-    ),
+    lead: <ProjectBadge project={p} />,
   }));
   const modelOptions: PickerOption<string>[] = (
     catalog?.providers ?? []
@@ -600,9 +596,7 @@ export function NewSession({
                     : undefined
                 }
               >
-                <span className="mono-badge" aria-hidden="true">
-                  {projectBadge(project.name)}
-                </span>
+                <ProjectBadge project={project} />
                 <span>{project.name}</span>
               </Picker>
               <span className="sep" aria-hidden="true">
