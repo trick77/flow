@@ -143,8 +143,8 @@ host logs the turn `lost` on its next start, which the sandbox's next bring-up m
 | approval / question / plan | a permission request / question / plan waits for the owner |
 | done / failed | the last turn ended completed or interrupted / error or lost, or its last `gate.finished` had a non-zero exit |
 
-Sidebar sections (UI derivation, mock): Needs you = approval, question, plan; Working = working, queued; Done =
-done, failed while `unseen`; Idle = the rest. A group of a parent and its children sorts under its most urgent
+Sidebar sections (UI derivation, mock): Needs you = approval, question, plan; Working = working, queued; Unseen
+(id `done`) = done, failed while `unseen`; Seen (id `idle`) = the rest. A group of a parent and its children sorts under its most urgent
 member. The spec's "waiting" is `question`/`plan`; "needs approval" is `approval`.
 
 ## Mock elements
