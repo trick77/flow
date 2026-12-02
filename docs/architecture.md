@@ -46,7 +46,8 @@ sandbox (Incus system container, one per project)
   no flock, product logic would creep into it); flowd translates OpenCode in-process (flowd restarts would drop
   events and need resync every time).
 - **Adapter boundary** (`host.Adapter`): sidecar-marked `Command`s in, `EventDraft`s out, `Send` never blocks, one
-  `turn.ended` per `message.send`. The host writes `session.started` (from its spec, on the first start) and
+  `turn.ended` per `message.send` and one per turn it announced itself (`turn.started` draft, a turn the provider
+  began; `docs/events.md`, "Envelope, ids, ordering"). The host writes `session.started` (from its spec, on the first start) and
   `worktree.added` itself; an adapter's own `session.started` draft is dropped. Ids an adapter puts into drafts
   (`toolId`, `requestId`, `blockId`) must be unique across the whole log, also across host restarts: Flow derives
   reply command ids from request ids, so a reused one turns a new reply into a duplicate. The host holds one
@@ -254,7 +255,7 @@ sandbox (Incus system container, one per project)
   file — and every pattern with a `*` has a space before it, so it cannot match a longer command name),
   full_access→no ask rules. Every mode's list ends with a deny for OpenCode's subagent tool: `subagent`, and `task` as
   a guard — the name it had in other versions, which opencode serve 2.4.1 does not have, so the rule matches nothing
-  there. The tool runs only in the background, which Flow's turn model has no turn for (`docs/events.md`,
+  there. The tool runs only in the background, and the OpenCode adapter announces no turn the provider starts yet (`docs/events.md`,
   "Subagents"). OpenCode's default policy allows everything, so Flow must send the ask rules, and of two matching
   rules the later wins, which is why auto's allows follow its ask; auto has no OpenCode classifier and maps to
   accept_edits plus those allows (**provisional**: how OpenCode matches a pattern against a chained or redirected
@@ -823,7 +824,7 @@ server waits up to 5 s for it before the database closes, and it stores neither 
 | Flow restart or update | hosts keep running turns; control requests wait | Flow reads `last_seq` per session, re-dials flowd, re-follows from there; re-reads pending control requests |
 | flowd restart or update | no unit is its child; turns go on, logs keep growing | flowd reattaches by unit name and socket; Flow's streams reconnect |
 | host crash | sidecar dies with it; turn lost | flowd restarts it on the next message: `turn.ended {lost}`, open requests `expired`, `session.resumed` |
-| sidecar exit or broken pipe | during a turn: `notice {message_may_not_have_run}`, `turn.ended {error, adapter_exited}`, open request `expired`; between turns: nothing | the host lives on; the owner re-sends if needed; the next message starts a sidecar with `resume` |
+| sidecar exit or broken pipe | during a turn: `notice {message_may_not_have_run}` (not for a turn the provider began), `turn.ended {error, adapter_exited}`, open request `expired`; between turns: nothing | the host lives on; the owner re-sends if needed; the next message starts a sidecar with `resume` |
 | opencode serve restart | the host's event stream breaks; the turn stays open | once the stream is back the adapter reads the message list from the turn's prompt on (OpenCode's `/api/event` has no replay, [openapi.json](https://github.com/anomalyco/opencode/blob/dev/packages/protocol/openapi.json)), emits what it missed, takes usage and cost from the list and ends the turn if the list shows its end; after two minutes without the list the turn ends with `message_may_not_have_run` and `adapter_exited` |
 | sandbox stop | all units end | Flow sets a cut-off turn's row `failed` and keeps it open (`turn_started_at`); on start, only the hosts of those sessions start at once (two at a time, after the sandbox is warm), log the turn `lost` and `session.resumed {sandbox_start}`, leave queued messages queued and are stopped again; every other host starts when needed, and a message's start drains the queue |
 | host (machine) reboot | Incus starts nothing by default; Flow reconciles | sandboxes start on demand; `BootID` change tells Flow every unit is gone |
