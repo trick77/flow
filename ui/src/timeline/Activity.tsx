@@ -339,6 +339,21 @@ function ToolHead({ row, running }: { row: ToolRow; running: boolean }) {
   );
 }
 
+// A running call shows its clock only past this: a quick one stays quiet.
+const TOOL_ELAPSED_AFTER_MS = 10_000;
+
+// ToolElapsed is how long a running call has run, once that is long enough
+// to be worth saying: a long command is visibly alive.
+function ToolElapsed({ startedAt }: { startedAt: string }) {
+  const now = useNow();
+  const duration = useFormatDuration();
+  const start = Date.parse(startedAt);
+  if (Number.isNaN(start)) return null;
+  const ms = now - start;
+  if (ms < TOOL_ELAPSED_AFTER_MS) return null;
+  return <Summary>{duration(ms)}</Summary>;
+}
+
 function ToolRowView({ row, live }: { row: ToolRow; live: boolean }) {
   const [open, setOpen] = useState(false);
   // The verb says whether the call returned; the spinner whether its work,
@@ -378,7 +393,11 @@ function ToolRowView({ row, live }: { row: ToolRow; live: boolean }) {
       ) : (
         <span className="ttext">{head}</span>
       )}
-      <ToolSummary row={row} />
+      {running && row.startedAt !== undefined ? (
+        <ToolElapsed startedAt={row.startedAt} />
+      ) : (
+        <ToolSummary row={row} />
+      )}
     </div>
   );
 }

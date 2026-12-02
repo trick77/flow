@@ -37,6 +37,10 @@ export interface ToolRow {
   inputTruncated?: boolean;
   // Called by a subagent (parentTool).
   nested: boolean;
+  // The tool.started envelope's time, for a running call's clock.
+  startedAt?: string;
+  // The call returns at once and its task runs on (ToolStarted.background).
+  background?: boolean;
   // That subagent's call, when it has a row: its work goes on while the
   // subagent's does.
   parent?: string;
@@ -286,6 +290,9 @@ export interface Folded {
   turnStartedAt?: string;
   // The tool the open turn runs right now, for the working indicator.
   openTool?: ToolRow;
+  // The open turn's running foreground calls: no background launch, no
+  // call whose task runs on, no subagent's own calls.
+  runningTools?: readonly ToolRow[];
   // A background task still runs whose turn is over: the session's work goes
   // on with no turn showing it.
   lateWork: boolean;
@@ -1103,6 +1110,8 @@ function createFolder(): Folder {
           input: d.input,
           inputTruncated: d.inputTruncated,
           nested: e.parentTool !== undefined,
+          startedAt: e.ts,
+          background: d.background || undefined,
         };
         // A plan's or question's own call goes above its card, whenever it
         // comes; one that came first is there already.
@@ -1396,6 +1405,7 @@ function createFolder(): Folder {
       out.thinking =
         thinking.tokens === undefined ? {} : { tokens: thinking.tokens };
     }
+    const runningTools: ToolRow[] = [];
     for (const row of openTools) {
       const f = rowFold.get(row);
       const turn = f && foldTurn.get(f);
@@ -1405,8 +1415,18 @@ function createFolder(): Folder {
         openTools.delete(row);
         continue;
       }
-      if (f?.running === true) out.openTool = snaps.get(row) as ToolRow;
+      if (f?.running !== true) continue;
+      const snap = snaps.get(row) as ToolRow;
+      out.openTool = snap;
+      if (
+        row.background !== true &&
+        !row.nested &&
+        !(row.task !== undefined && taskRuns(row.task))
+      ) {
+        runningTools.push(snap);
+      }
     }
+    if (runningTools.length > 0) out.runningTools = runningTools;
     // One record per task: a background task that runs on while no turn
     // of its row does.
     for (const rec of tasks.values()) {

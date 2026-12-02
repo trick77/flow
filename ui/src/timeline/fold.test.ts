@@ -2487,3 +2487,67 @@ describe("OpenCode's background jobs", () => {
     expect(raws).toEqual([]);
   });
 });
+
+describe("foldEvents running tools", () => {
+  const t = "t1";
+  const start = mk("turn.started", { messageId: "m" }, { seq: 1, turn: t });
+  const events = [
+    start,
+    mk(
+      "tool.started",
+      { toolId: "sub", name: "Task", kind: "subagent" },
+      { seq: 2, turn: t, ts: "2026-11-26T12:00:01Z" },
+    ),
+    mk(
+      "tool.started",
+      { toolId: "inner", name: "Read", kind: "read", path: "a.go" },
+      { seq: 3, turn: t, ts: "2026-11-26T12:00:02Z", parentTool: "sub" },
+    ),
+    mk(
+      "tool.started",
+      {
+        toolId: "bg",
+        name: "Bash",
+        kind: "bash",
+        command: "npm run dev",
+        background: true,
+      },
+      { seq: 4, turn: t, ts: "2026-11-26T12:00:03Z" },
+    ),
+    mk(
+      "tool.started",
+      { toolId: "make", name: "Bash", kind: "bash", command: "make check" },
+      { seq: 5, turn: t, ts: "2026-11-26T12:00:04Z" },
+    ),
+  ];
+
+  it("keeps a call's start time and background flag", () => {
+    const f = foldGrown(events);
+    const rows = (f.items[0] as FoldItem).rows as ToolRow[];
+    const byId = new Map(rows.map((r) => [r.toolId, r]));
+    expect(byId.get("bg")).toMatchObject({
+      startedAt: "2026-11-26T12:00:03Z",
+      background: true,
+    });
+    expect(byId.get("make")?.startedAt).toBe("2026-11-26T12:00:04Z");
+    expect(byId.get("make")?.background).toBeUndefined();
+  });
+
+  it("lists the open turn's running foreground calls", () => {
+    const f = foldGrown(events);
+    expect(f.runningTools?.map((r) => r.toolId)).toEqual(["sub", "make"]);
+    expect(f.runningTools?.[1].startedAt).toBe("2026-11-26T12:00:04Z");
+  });
+
+  it("lists none once the turn is over", () => {
+    const f = foldGrown([
+      ...events,
+      mk(
+        "turn.ended",
+        { outcome: "completed", durationMs: 5000 },
+        { seq: 6, turn: t },
+      ),
+    ]);
+    expect(f.runningTools).toBeUndefined();
+  });
+});
