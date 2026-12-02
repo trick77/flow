@@ -124,8 +124,8 @@ single counter that fell is not counted, its growth is 0 for the turn, and a mod
 baseline. A numeric `costUSD` is reported even at no growth, as `0`; a missing or non-numeric one leaves
 `costUsd` out. The entries can differ from `usage`, which the SDK reports per turn on its own. OpenCode: the steps'
 tokens and cost grouped by each step's model (the model of the `session.step.started` with the same
-`assistantMessageID`), and there the entries add up to `usage` and `costUsd`. A subagent's steps never count: Flow
-denies the tool in every mode, so no subagent runs at all ("Subagents" below).
+`assistantMessageID`), and there the entries add up to `usage` and `costUsd`. A subagent's steps count into the turn
+open when the step ends, else into the next turn ("Subagents" below).
 
 The effort goes the same way (`effort`, `Effort`): `turn.started` always carries it, `default` included, so a turn
 back on the agent's own effort is never read as the last turn's level; an absent one (logs from before) reads as
@@ -202,8 +202,9 @@ A `tool.started` of kind `subagent` carries the type the call asked for (`agentT
 100 bytes; the adapter reads it from the uncut `input`) and, where the provider reports one, `background` for a call
 that returns at once and whose task runs on: that call's `tool.finished` then says the launch worked, not how the task
 ended. No adapter sets `background` today: the Claude sidecar sets every subagent call's input to the foreground
-("Subagents in the foreground" below) and does not report the exception named there, and OpenCode's subagent tool is
-denied ("Subagents" below).
+("Subagents in the foreground" below) and does not report the exception named there, and OpenCode's subagent call
+always returns at once, so its `tool.finished` means launched and the task's run shows as a job row ("Subagents"
+below).
 
 Both adapters set `tool.finished.result.pullRequest` (`repo` "owner/name", `number`) when a shell tool ran
 `gh pr create` successfully and its output names the pull request: the last pull request URL that stands alone on its
@@ -407,10 +408,9 @@ flashes up. A new prompt ends that wait as well: the answered frames come before
 a tool waits on never stays unseen. A shown prompt something else settles (a rule, another prompt's "always") is
 closed with the `expired` resolution, the only resolution an adapter writes; the true one is the host's. A prompt
 that arrives while no live turn runs is rejected on the server, since nothing could show it and the agent would wait
-for good. Provisional, from the API description: a `session.created` whose `parentID` is this session's (or a
-session it created) is a subagent's, and its prompts reach this session's owner and are answered on the child's path.
-The deny keeps a child session from existing; the routing is kept for the time the deny is lifted and for a server
-that ignores it, where otherwise a child's prompt nobody answers blocks the parent's turn.
+for good. A `session.created` whose `parentID` is this session's (or a session it created) is a subagent's; its
+prompts reach this session's owner in the open turn and are answered on the child's path, since a child's prompt
+nobody answers blocks the parent's report ("Subagents" below).
 
 A `form.created` whose `metadata.kind` is `question` is a question the agent asks mid-turn: each field's `key` is the
 `question.asked` question id, its `description` the text every question needs — the `title` when there is none, and
@@ -455,12 +455,40 @@ before the `turn.ended`.
 Plan mode: agent `plan`; OpenCode has no plan-approval request, so `plan.proposed` is not produced for OpenCode
 sessions (the plan arrives as text), and a `plan.reply` has no effect.
 
-Subagents: Flow denies OpenCode's subagent tool in its sessions, in every mode: `subagent` and `task`, the name it had
-in other versions. `task` is a guard, not a tool the measured server has: opencode serve 2.4.1 has no such action, and
-a rule whose action no tool asserts matches nothing. The tool always runs in the background: it returns at once, the
-session's execution ends, and the server runs the session again by itself when the subagent is done. The adapter
-announces that run (below), but the subagent's steps and cost arrive under the child session's id, which the adapter
-does not attribute to a turn: they would be missing from the turn's rows, usage and cost. That keeps the tool denied.
+Subagents (measured against opencode serve 2.4.2, `subagent.sse`): the `subagent` tool always runs in the
+background. Its call returns at once: `tool.finished` says the child was launched, and `metadata.sessionID` names the
+child session. The child's frames arrive under that session's id and are translated like a turn's, every event with
+`parentTool` = the launching call, a turn open or not; nothing of the child opens, anchors or ends a turn by itself,
+and its end closes only its own open tools. The child's run is a job row: `job/started {id: child session id, kind:
+subagent, title: the call's description}` when the call names the child, `job/ended` at the child's end frame
+(`completed`, `stopped` when interrupted, `failed`); the call's subagent row runs in between. A child inherits the
+parent session's permission rules (a parent's `shell: ask` made the child ask), so Flow's rules deny nothing and
+need no copy for it; the server gives a child no subagent tool, so there is one level only. A later call may reuse a
+child session: its job row starts again, its rows go under the new call.
+
+Turns: the launching turn ends with the parent's run, which does not wait for the child. A frame of a running child
+with no turn open opens a turn first (`turn.started {origin: provider}`, live at once, no anchor), so the session
+does not read idle while the child works and the host takes its requests. When a child ends the server enqueues its
+result for the parent (synthetic item, `metadata.childID`) and starts the parent's report run for it; that run goes on
+inside the open turn, its first delivery anchors it, and its end ends the turn, whatever other children still run (the
+next frame of one opens the next turn). Each child's report is a parent run of its own. When the last running child
+has ended and no report run starts within `ReportTimeout` (5 s; measured, the run starts in the same millisecond),
+the turn ends `completed`. A child's step counts into the turn open when the step ends, else into the next turn the
+adapter opens. A child's prompts go to the owner in the open turn and are answered on the child's path.
+
+Stop: with a turn open, the running children are interrupted first, each on its own session (a parent's interrupt
+answers `interrupted: false` while only its child runs, and the child goes on), then the parent. A stopped child's
+result item would wake the parent's model: it is muted like a cancelled job's (the run it wakes is stopped, not
+announced). A turn opened for a child, with no parent run, ends `interrupted` once the last child ended; stopped while
+it waits for a report, it ends at once and that report is muted. The background stop with no turn open stops the
+running children the same way before it cancels the jobs.
+
+Stream break: a running child is caught up from its own message list, from the inbox item its round was last
+delivered with; its steps already shown or counted are not again. A turn opened for a child and broken before its
+report run was seen delivered asks on reconnect what still runs: a report run going on is taken up from its record, one
+that began and ended in the break ends the turn from its record, and with nothing running and no report it ends
+`completed` (`interrupted` when stopped). Adapter restart: a child that still runs is listed as a job (`job/started`
+with no parent call) and ends as any listed job; its steps are neither shown nor counted.
 
 Runs the server starts by itself: a shell command that outlived its timeout comes back as a synthetic inbox item
 (`metadata.source: shell`, `jobID`, `state`, `exit`), and the server starts an execution of the session for it. Its

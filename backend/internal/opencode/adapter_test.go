@@ -1374,18 +1374,17 @@ func (r *rig) settings(id string, s event.SettingsSet) {
 	}
 }
 
-// subagentDeny ends every mode's rules: OpenCode's subagent tool runs only in the background, and Flow's turn model
-// has no turn the provider starts to carry it.
-var subagentDeny = []opencode.Rule{
-	{Action: "subagent", Resource: "*", Effect: "deny"},
-	{Action: "task", Resource: "*", Effect: "deny"},
-}
+// noRules is what plan and full access send: an empty list, which allows everything the agent does.
+var noRules = []opencode.Rule{}
 
-// askRules is what the ask mode asks for: shell and edit, the whole resource, then the subagent deny.
-var askRules = append([]opencode.Rule{
+// askRules is what the ask mode asks for: shell and edit, the whole resource.
+var askRules = []opencode.Rule{
 	{Action: "shell", Resource: "*", Effect: "ask"},
 	{Action: "edit", Resource: "*", Effect: "ask"},
-}, subagentDeny...)
+}
+
+// acceptEditsRules is what accept_edits asks for: shell only.
+var acceptEditsRules = []opencode.Rule{{Action: "shell", Resource: "*", Effect: "ask"}}
 
 // findNotice is the first notice with the code, nil without one.
 func findNotice(t *testing.T, evs []event.Event, code string) *event.Notice {
@@ -1565,8 +1564,8 @@ func TestSettingsBeforeTheFirstTurn(t *testing.T) {
 	if b.Agent != "plan" {
 		t.Errorf("agent %q, want plan", b.Agent)
 	}
-	if b.Permissions == nil || !slices.Equal(*b.Permissions, subagentDeny) {
-		t.Errorf("rules %+v, want the subagent deny for the plan agent", b.Permissions)
+	if b.Permissions == nil || !slices.Equal(*b.Permissions, noRules) {
+		t.Errorf("rules %+v, want an empty list for the plan agent", b.Permissions)
 	}
 	if b.Model == nil || b.Model.Variant != "high" {
 		t.Errorf("model %+v, want deepseek-flash at high, whatever the effort", b.Model)
@@ -1583,8 +1582,7 @@ func TestCreateCarriesSettings(t *testing.T) {
 		agent  string
 		rules  []opencode.Rule
 	}{
-		{"plan runs the plan agent with only the subagent deny", event.PermissionModePlan, event.EffortDefault, "plan",
-			subagentDeny},
+		{"plan runs the plan agent with no rules", event.PermissionModePlan, event.EffortDefault, "plan", noRules},
 		{"ask runs build and asks for shell and edit", event.PermissionModeAsk, event.EffortDefault, "build",
 			askRules},
 		{"max effort changes no variant", event.PermissionModeAsk, event.EffortMax, "build", askRules},
@@ -1673,8 +1671,7 @@ func TestStateWinsOverConfig(t *testing.T) {
 	if b.Agent != "build" {
 		t.Errorf("agent %q, want build", b.Agent)
 	}
-	if b.Permissions == nil || !slices.Equal(*b.Permissions, append([]opencode.Rule{
-		{Action: "shell", Resource: "*", Effect: "ask"}}, subagentDeny...)) {
+	if b.Permissions == nil || !slices.Equal(*b.Permissions, acceptEditsRules) {
 		t.Errorf("rules %+v, want accept_edits'", b.Permissions)
 	}
 	want := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: "high"}
@@ -1815,9 +1812,8 @@ func TestSettingsSetMode(t *testing.T) {
 		// agent is set when the change also switches the agent: plan runs its own, and every other mode the session's.
 		agent string
 	}{
-		{event.PermissionModeAcceptEdits, append([]opencode.Rule{{Action: "shell", Resource: "*", Effect: "ask"}},
-			subagentDeny...), ""},
-		{event.PermissionModePlan, subagentDeny, "plan"},
+		{event.PermissionModeAcceptEdits, acceptEditsRules, ""},
+		{event.PermissionModePlan, noRules, "plan"},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
 			f := newFake(t)
@@ -1869,8 +1865,7 @@ func TestSettingsSetModeRefused(t *testing.T) {
 	}
 	r.settings("s2", event.SettingsSet{Mode: event.PermissionModeAcceptEdits})
 	waitFor(t, "the second rules patch", func() bool { return len(f.ruleLists()) == 2 })
-	if got := f.ruleLists()[1]; !slices.Equal(got, append([]opencode.Rule{
-		{Action: "shell", Resource: "*", Effect: "ask"}}, subagentDeny...)) {
+	if got := f.ruleLists()[1]; !slices.Equal(got, acceptEditsRules) {
 		t.Errorf("rules %+v, want accept_edits'", got)
 	}
 }
@@ -1924,8 +1919,8 @@ func TestSettingsModeUndone(t *testing.T) {
 	}
 	// The create's rules, then the refused change's, then plan's again.
 	got := f.ruleLists()
-	if len(got) != 3 || !slices.Equal(got[0], subagentDeny) || !slices.Equal(got[1], askRules) ||
-		!slices.Equal(got[2], subagentDeny) {
+	if len(got) != 3 || !slices.Equal(got[0], noRules) || !slices.Equal(got[1], askRules) ||
+		!slices.Equal(got[2], noRules) {
 		t.Errorf("rule sets %+v, want plan's, the change's and plan's again", got)
 	}
 	if settings := settingsBy(t, evs, "s1"); len(settings) == 0 || settings[len(settings)-1].Mode != event.PermissionModePlan {
@@ -2647,8 +2642,7 @@ func TestStreamBreakLiveTurnPromptGone(t *testing.T) {
 	})
 }
 
-// A pending request of a subagent session is the owner's too after a break: the deny keeps a child from running, but a
-// child's prompt nobody answers would hold the parent's turn open, so the catch-up asks the children's lists as well.
+// A pending request of a subagent session is the owner's too after a break: a child's prompt nobody answers would hold the parent's turn open, so the catch-up asks the children's lists as well.
 func TestStreamBreakShowsPendingSubagentPermission(t *testing.T) {
 	const child = "ses_child"
 	f := newFake(t)
@@ -6785,6 +6779,57 @@ func TestSubagentStopTwoChildren(t *testing.T) {
 	ended := jobReports(t, evs, opencode.JobEndedName)
 	if len(ended) != 2 || ended[0].raw["status"] != "stopped" || ended[1].raw["status"] != "stopped" {
 		t.Errorf("job/ended %+v, want both children stopped", ended)
+	}
+}
+
+// A stop in a cover turn after the last child ended and before its report run started: no child is left to stop, the
+// turn ends interrupted at once, and the report run the server starts next is stopped and not announced, whether the
+// child's result item was enqueued before the stop or after it.
+func TestSubagentStopReportWait(t *testing.T) {
+	const child = "ses_child"
+	for _, tc := range []struct {
+		name     string
+		enqueued bool
+	}{
+		{"result enqueued before the stop", true},
+		{"result enqueued after the stop", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := subagentRig(t, func(f *fakeServe) { launch(f, "call_sub", child) })
+			f := r.f
+			childText(f, child, "msg_c", "child at work")
+			coverText(t, r, "msg_c:0")
+			if tc.enqueued {
+				// Pushed ahead of the child's end, so the job row's end below says the adapter read the item too.
+				f.push(childResult(f, child, "msg_res", "completed"))
+			}
+			f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": child}))
+			waitFor(t, "the child's end", func() bool {
+				return len(jobReports(t, r.events(), opencode.JobEndedName)) == 1
+			})
+			interrupts := f.interruptCount()
+			f.mu.Lock()
+			// The parent's stop finds nothing running; the stop of the wake-up stops the run.
+			f.interruptReplyFor = func(i int) bool { return i > interrupts }
+			f.mu.Unlock()
+			r.plainStop("i1")
+			evs := r.waitKind(event.KindTurnEnded, 2)
+			if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted {
+				t.Errorf("cover turn.ended %+v, want interrupted", te)
+			}
+			if got := f.childInterrupts(); len(got) != 0 {
+				t.Errorf("children stopped %v, want none: the child had ended", got)
+			}
+			if !tc.enqueued {
+				f.push(childResult(f, child, "msg_res", "completed"))
+			}
+			muteWakeUp(t, f, "msg_res")
+			r.send("m2", "next")
+			evs = r.waitKind(event.KindTurnEnded, 3)
+			if starts, _ := turnStarts(t, evs); len(starts) != 3 || starts[2].MessageID != "m2" {
+				t.Errorf("turn.started %+v, want no turn for the report run", starts)
+			}
+		})
 	}
 }
 

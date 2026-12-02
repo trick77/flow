@@ -183,6 +183,11 @@ type run struct {
 	cover       *turn
 	reportC     <-chan time.Time
 	reportTimer *time.Timer
+	// reportChild is the child whose end armed the wait (childDone), "" without one; childItems are the result items
+	// the server enqueued for children and did not deliver yet, by child id. A stop during the wait mutes that child's
+	// report (muteReport).
+	reportChild string
+	childItems  map[string]string
 	// coverBroke: the stream broke with a cover turn open whose report run was not seen delivered, so the turn has no
 	// anchor to find its record by: the reconnect asks what still runs instead (coverCatchUp).
 	coverBroke bool
@@ -1382,8 +1387,7 @@ func (r *run) child(id string) bool { return id != "" && r.children[id] }
 
 // childCreated records a session created under this one, or under a session it already created, as its parentID: the
 // server creates a subagent's session that way, with this session's id as its parentID, before the call that started
-// it reports it. Flow's deny keeps a subagent from running; the routing stays for the time the deny is lifted and for a
-// server that ignores it, and it matters because a subagent's prompt is the owner's to answer too: a child's question
+// it reports it. The routing matters because a subagent's prompt is the owner's to answer too: a child's question
 // nobody answers blocks the parent's turn. True when the frame named such a session, which then has nothing to
 // translate.
 func (r *run) childCreated(e Envelope) bool {
@@ -1532,6 +1536,7 @@ func (r *run) childDone(id, status string, now int64) {
 		return
 	}
 	r.armReport()
+	r.reportChild = id
 }
 
 // childStatus is the job status a subagent's record end says: the idle entry's outcome.
@@ -1759,6 +1764,13 @@ func (r *run) inboxFrame(env Envelope) {
 				r.emit(ended)
 			}
 		}
+		if md.ChildID != "" && !r.stoppedChildren[md.ChildID] {
+			// Kept until delivered: a stop while the report wait is armed mutes it (muteReport).
+			if r.childItems == nil {
+				r.childItems = map[string]string{}
+			}
+			r.childItems[md.ChildID] = d.InboxID
+		}
 		switch {
 		case md.ChildID != "" && r.stoppedChildren[md.ChildID]:
 			// The result of a subagent the owner stopped, whatever state it carries: muted like a cancelled job's.
@@ -1773,7 +1785,9 @@ func (r *run) inboxFrame(env Envelope) {
 		}
 		r.muted[d.InboxID] = true
 	case "session.inbox.delivered":
-		delete(r.muted, inboxID(env.Data))
+		id := inboxID(env.Data)
+		delete(r.muted, id)
+		maps.DeleteFunc(r.childItems, func(_, item string) bool { return item == id })
 	}
 }
 
@@ -2017,6 +2031,27 @@ func (r *run) stopReport() {
 		r.reportTimer = nil
 	}
 	r.reportC = nil
+	r.reportChild = ""
+}
+
+// muteReport mutes the report a cover turn waits for when the owner stops it there: the last child already ended, so
+// stopChildren finds none to stop, and the report run the server starts next would open a turn and call the model.
+// Its result item is muted when already enqueued, else the child is marked stopped, which mutes the item once it is
+// (inboxFrame); either way the run it wakes is stopped (muteRun).
+func (r *run) muteReport() {
+	id := r.reportChild
+	if id == "" {
+		return
+	}
+	if item, ok := r.childItems[id]; ok {
+		delete(r.childItems, id)
+		if r.muted == nil {
+			r.muted = map[string]bool{}
+		}
+		r.muted[item] = true
+		return
+	}
+	r.markStopped(id)
 }
 
 func (r *run) armDelivery() {
@@ -2588,7 +2623,8 @@ func (r *run) interrupt(p event.TurnInterrupt) {
 		}
 		if r.stopOpenTurn() && !r.stopAcked && r.coverOpen() && len(r.running) == 0 && !r.parentRuns {
 			// A cover turn with no child running and no run of the parent's: nothing the stop could end is left, and
-			// the wait for a report run is not the owner's to sit through.
+			// the wait for a report run is not the owner's to sit through. The report that run would bring is muted.
+			r.muteReport()
 			r.endCover(time.Now().UnixMilli())
 		}
 		return
