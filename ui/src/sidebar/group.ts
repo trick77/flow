@@ -51,13 +51,170 @@ export function groupSessions(sessions: readonly SessionSummary[]): Sections {
   return out;
 }
 
+export const isSettled = (s: Pick<SessionSummary, "settled">) =>
+  s.settled === true;
+export const isPinned = (s: Pick<SessionSummary, "pinned">) =>
+  s.pinned === true;
+
 // orderSessions is the sidebar's top-to-bottom order by status (also the
-// rail's order).
+// rail's order and the default selection's): pinned sessions first, then the
+// sections; settled sessions are left out, they must not be picked by
+// default.
 export function orderSessions(
   sessions: readonly SessionSummary[],
 ): SessionSummary[] {
-  const g = groupSessions(sessions);
-  return SECTION_ORDER.flatMap((id) => g[id]);
+  const open = sessions.filter((s) => !isSettled(s));
+  const pinned = open.filter(isPinned).sort(byActivity);
+  const g = groupSessions(open.filter((s) => !isPinned(s)));
+  return [...pinned, ...SECTION_ORDER.flatMap((id) => g[id])];
+}
+
+// Row is a session with the sessions it started, one level deep: a child's
+// own children are rows of their own.
+export interface Row {
+  session: SessionSummary;
+  children: SessionSummary[];
+}
+
+// nest makes a session a child only when its parent is in the same list
+// (a parent elsewhere, settled or not loaded, must not hide it); rows keep
+// the input's order, children by latest activity.
+export function nest(sessions: readonly SessionSummary[]): Row[] {
+  const ids = new Set(sessions.map((s) => s.id));
+  const hasParent = (s: SessionSummary) =>
+    s.parentId !== undefined && s.parentId !== s.id && ids.has(s.parentId);
+  // Roots: no parent in the list. Only a root takes children (depth 1); a
+  // child's own children are rows of their own.
+  const roots = new Set(sessions.filter((s) => !hasParent(s)).map((s) => s.id));
+  const children = new Map<string, SessionSummary[]>();
+  const rows: Row[] = [];
+  for (const s of sessions) {
+    const p = s.parentId;
+    if (p !== undefined && hasParent(s) && roots.has(p)) {
+      const list = children.get(p);
+      if (list) list.push(s);
+      else children.set(p, [s]);
+    } else {
+      rows.push({ session: s, children: [] });
+    }
+  }
+  for (const r of rows) {
+    r.children = (children.get(r.session.id) ?? []).sort(byActivity);
+  }
+  return rows;
+}
+
+// rowSection is the most urgent section among a row's session and children.
+export function rowSection(row: Row): SectionId {
+  let best = SECTION_ORDER.indexOf(sectionOf(row.session));
+  for (const c of row.children) {
+    best = Math.min(best, SECTION_ORDER.indexOf(sectionOf(c)));
+  }
+  return SECTION_ORDER[best];
+}
+
+const byRowActivity = (a: Row, b: Row) => byActivity(a.session, b.session);
+
+// splitRows separates settled sessions first and nests each part on its own:
+// a child that needs the owner is never buried under a settled parent, and a
+// settled child leaves its parent.
+function splitRows(sessions: readonly SessionSummary[]): {
+  pinned: Row[];
+  open: Row[];
+  settled: Row[];
+} {
+  const settled = nest(sessions.filter(isSettled)).sort(byRowActivity);
+  const rest = nest(sessions.filter((s) => !isSettled(s)));
+  return {
+    pinned: rest.filter((r) => isPinned(r.session)).sort(byRowActivity),
+    open: rest.filter((r) => !isPinned(r.session)),
+    settled,
+  };
+}
+
+export interface StatusLayout {
+  pinned: Row[];
+  sections: Record<SectionId, Row[]>;
+  settled: Row[];
+}
+
+// layoutByStatus is the "By status" layout: pinned rows, the sections by
+// each row's most urgent session, settled rows apart.
+export function layoutByStatus(
+  sessions: readonly SessionSummary[],
+): StatusLayout {
+  const { pinned, open, settled } = splitRows(sessions);
+  const sections: Record<SectionId, Row[]> = {
+    needs: [],
+    working: [],
+    done: [],
+    idle: [],
+  };
+  for (const r of open) sections[rowSection(r)].push(r);
+  for (const id of SECTION_ORDER) sections[id].sort(byRowActivity);
+  return { pinned, sections, settled };
+}
+
+export interface ProjectRows {
+  // The project's id; null for sessions of projects the list does not hold
+  // (not loaded, or failed to load): they must not vanish.
+  projectId: string | null;
+  project?: Project;
+  sessions: Row[];
+}
+
+export interface ProjectLayout {
+  pinned: Row[];
+  projects: ProjectRows[];
+  settled: Row[];
+}
+
+// layoutByProject is the "By project" layout: pinned rows, one section per
+// project in the project list's order (an empty one too), the rows of
+// unknown projects last and only when there are any, settled rows apart.
+export function layoutByProject(
+  sessions: readonly SessionSummary[],
+  projects: readonly Project[],
+): ProjectLayout {
+  const { pinned, open, settled } = splitRows(sessions);
+  const known = new Map<string, ProjectRows>(
+    projects.map((p) => [p.id, { projectId: p.id, project: p, sessions: [] }]),
+  );
+  const other: ProjectRows = { projectId: null, sessions: [] };
+  for (const r of open) {
+    (known.get(r.session.projectId) ?? other).sessions.push(r);
+  }
+  const out = [...known.values(), other]
+    .filter((sec) => sec.projectId !== null || sec.sessions.length > 0)
+    .map((sec) => ({ ...sec, sessions: sec.sessions.sort(byRowActivity) }));
+  return { pinned, projects: out, settled };
+}
+
+export const QUIET_LIMIT = 5;
+
+// cutRows keeps a long list short: loud rows (not seen-idle, or holding the
+// selected session) always show, quiet ones fill what the limit leaves, in
+// order; the rest is counted as hidden.
+export function cutRows(
+  rows: readonly Row[],
+  selectedId: string | undefined,
+  limit = QUIET_LIMIT,
+): { shown: Row[]; hidden: number } {
+  const loud = (r: Row) =>
+    rowSection(r) !== "idle" ||
+    (selectedId !== undefined &&
+      (r.session.id === selectedId ||
+        r.children.some((c) => c.id === selectedId)));
+  let room = Math.max(0, limit - rows.filter(loud).length);
+  const shown: Row[] = [];
+  for (const r of rows) {
+    if (loud(r)) shown.push(r);
+    else if (room > 0) {
+      shown.push(r);
+      room--;
+    }
+  }
+  return { shown, hidden: rows.length - shown.length };
 }
 
 export interface ProjectSection {
