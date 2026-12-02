@@ -32,6 +32,13 @@ type Session struct {
 	LastActivityAt time.Time
 	ArchivedAt     *time.Time
 	CleanupPending bool
+	// Pinned: the owner put the session at the top of the sidebar.
+	Pinned bool
+	// SettledAt is when the session was set aside (nil: it is not): out of the sidebar's main list, not archived.
+	// Anything that needs the owner clears it.
+	SettledAt *time.Time
+	// UnsettledAt is when the owner last brought the session back or pinned it.
+	UnsettledAt *time.Time
 	// ClientID is the clientId of the message the session was created with ("" without one): a repeated create with
 	// it answers this session.
 	ClientID  string

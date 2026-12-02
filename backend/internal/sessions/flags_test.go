@@ -1,0 +1,215 @@
+package sessions
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/event"
+)
+
+// updatesOf is the session.updated events for id waiting on the subscription now.
+func updatesOf(updates <-chan apitypes.AppEvent, id string) []apitypes.SessionSummary {
+	var out []apitypes.SessionSummary
+	for {
+		select {
+		case e := <-updates:
+			if e.Kind == apitypes.AppEventKindSessionUpdated && e.SessionID == id && e.Session != nil {
+				out = append(out, *e.Session)
+			}
+		default:
+			return out
+		}
+	}
+}
+
+// Pin, unpin, set aside and bring back touch only the row, exclude each other and announce the session once each.
+func TestUpdateSession_flags(t *testing.T) {
+	r := newRig(t)
+	id := newSession(t, r)
+	updates, unsub, _ := r.hub.Subscribe("")
+	defer unsub()
+	for _, c := range []struct {
+		body             string
+		pinned, settled  bool
+		unsettledWritten bool
+	}{
+		{`{"pinned":true}`, true, false, true},
+		{`{"settled":true}`, false, true, false},
+		{`{"pinned":true}`, true, false, true},
+		{`{"pinned":false}`, false, false, true},
+		{`{"settled":true}`, false, true, false},
+		{`{"settled":false}`, false, false, true},
+		{`{"pinned":false,"settled":false}`, false, false, true},
+	} {
+		before, _ := r.svc.Store.Get(t.Context(), id)
+		time.Sleep(2 * time.Millisecond) // a later unsettled_at than the last write
+		w := patch(t, r, id, c.body)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", c.body, w.Code, w.Body)
+		}
+		var s apitypes.Session
+		_ = json.Unmarshal(w.Body.Bytes(), &s)
+		se, _ := r.svc.Store.Get(t.Context(), id)
+		if se.Pinned != c.pinned || (se.SettledAt != nil) != c.settled || s.Summary.Pinned != c.pinned ||
+			s.Summary.Settled != c.settled {
+			t.Errorf("%s: row pinned %v settled %v, answer %+v", c.body, se.Pinned, se.SettledAt, s.Summary)
+		}
+		moved := se.UnsettledAt != nil && (before.UnsettledAt == nil || se.UnsettledAt.After(*before.UnsettledAt))
+		if moved != c.unsettledWritten {
+			t.Errorf("%s: unsettled_at %v -> %v", c.body, before.UnsettledAt, se.UnsettledAt)
+		}
+		if !se.LastActivityAt.Equal(before.LastActivityAt) {
+			t.Errorf("%s: last activity moved", c.body)
+		}
+		if got := updatesOf(updates, id); len(got) != 1 || got[0].Pinned != c.pinned || got[0].Settled != c.settled {
+			t.Errorf("%s: session.updated %+v", c.body, got)
+		}
+	}
+	if len(settingsOf(t, r, id)) != 0 {
+		t.Error("a flag reached the agent")
+	}
+
+	if w := patch(t, r, id, `{"pinned":true,"settled":true}`); w.Code != http.StatusBadRequest ||
+		!strings.Contains(w.Body.String(), `"field":"settled"`) {
+		t.Errorf("both true: %d %s", w.Code, w.Body)
+	}
+	if len(updatesOf(updates, id)) != 0 {
+		t.Error("a refused update was announced")
+	}
+	if err := r.svc.Archive(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{`{"pinned":true}`, `{"settled":true}`} {
+		if w := patch(t, r, id, body); w.Code != http.StatusConflict ||
+			!strings.Contains(w.Body.String(), "session_archived") {
+			t.Errorf("archived %s: %d %s", body, w.Code, w.Body)
+		}
+	}
+}
+
+// What the log mirrors into a set-aside session brings it back when the owner is needed: a turn start, an unseen
+// end, a status waiting for the owner, a failure. Anything else leaves it set aside.
+func TestApplyMirror_bringsBackASettledSession(t *testing.T) {
+	r := newRig(t)
+	id := newSession(t, r)
+	settled := true
+	for _, c := range []struct {
+		name string
+		m    Mirror
+		back bool
+	}{
+		{"working", Mirror{Status: "working"}, false},
+		{"done", Mirror{Status: "done"}, false},
+		{"idle", Mirror{Status: "idle"}, false},
+		{"settings", Mirror{Model: "x"}, false},
+		{"approval", Mirror{Status: "approval"}, true},
+		{"question", Mirror{Status: "question"}, true},
+		{"plan", Mirror{Status: "plan"}, true},
+		{"failed", Mirror{Status: "failed"}, true},
+		{"turn start", Mirror{TurnStarted: true}, true},
+		{"unseen", Mirror{Unseen: true}, true},
+	} {
+		if err := r.svc.Store.Update(t.Context(), id, Patch{Settled: &settled}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.svc.Store.ApplyMirror(t.Context(), id, c.m); err != nil {
+			t.Fatal(err)
+		}
+		if se, _ := r.svc.Store.Get(t.Context(), id); (se.SettledAt == nil) != c.back {
+			t.Errorf("%s: settled_at %v", c.name, se.SettledAt)
+		}
+	}
+}
+
+// Through the follower: a set-aside session whose log shows a turn start and then an approval is back in the main
+// list, and the sidebar hears it.
+func TestFollow_bringsBackASettledSession(t *testing.T) {
+	r := newRig(t)
+	r.sb.api.Script = func(string) []event.EventDraft {
+		d, _ := json.Marshal(event.PermissionRequested{RequestID: "p1", Tool: "Bash", Kind: event.PermissionKindCommand,
+			Mode: event.PermissionModeAsk})
+		return []event.EventDraft{{Kind: event.KindPermissionRequested, Data: d}}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := r.svc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	id := newSession(t, r)
+	if w := patch(t, r, id, `{"settled":true}`); w.Code != http.StatusOK {
+		t.Fatalf("settle: %d %s", w.Code, w.Body)
+	}
+	updates, unsub, _ := r.hub.Subscribe("")
+	defer unsub()
+	if _, err := r.svc.Command(ctx, id, "m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "go",
+		Origin: event.MessageOriginUser}); err != nil {
+		t.Fatal(err)
+	}
+	waitRow(t, r, id, func(se Session) bool { return se.Status == "approval" && se.SettledAt == nil })
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case e := <-updates:
+			if e.Session != nil && e.SessionID == id && e.Session.Status == apitypes.SessionStatusApproval {
+				if e.Session.Settled {
+					t.Errorf("announced still settled: %+v", e.Session)
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatal("no session.updated with status approval")
+		}
+	}
+}
+
+// The archived list holds only archived sessions with their archive time; the sidebar's list carries the flags.
+func TestListSessions_archivedAndFlags(t *testing.T) {
+	r := newRig(t)
+	kept, pinned, gone := newSession(t, r), newSession(t, r), newSession(t, r)
+	if w := patch(t, r, kept, `{"settled":true}`); w.Code != http.StatusOK {
+		t.Fatalf("settle: %d %s", w.Code, w.Body)
+	}
+	if w := patch(t, r, pinned, `{"pinned":true}`); w.Code != http.StatusOK {
+		t.Fatalf("pin: %d %s", w.Code, w.Body)
+	}
+	if err := r.svc.Archive(t.Context(), gone); err != nil {
+		t.Fatal(err)
+	}
+	list := func(url string) map[string]apitypes.SessionSummary {
+		t.Helper()
+		w := httptest.NewRecorder()
+		(&API{Service: r.svc}).ListSessions(w, httptest.NewRequest("GET", url, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", url, w.Code, w.Body)
+		}
+		var l apitypes.SessionList
+		_ = json.Unmarshal(w.Body.Bytes(), &l)
+		out := map[string]apitypes.SessionSummary{}
+		for _, s := range l.Items {
+			out[s.ID] = s
+		}
+		return out
+	}
+	side := list("/api/sessions")
+	if len(side) != 2 || !side[kept].Settled || side[kept].Pinned || !side[pinned].Pinned || side[pinned].Settled ||
+		side[kept].ArchivedAt != nil || side[pinned].ArchivedAt != nil {
+		t.Errorf("sidebar list %+v", side)
+	}
+	for _, url := range []string{"/api/sessions?archived=true", "/api/sessions?archived=true&projectId=p1"} {
+		if arch := list(url); len(arch) != 1 || arch[gone].ArchivedAt == nil {
+			t.Errorf("%s: %+v", url, arch)
+		}
+	}
+	if arch := list("/api/sessions?archived=true&projectId=nope"); len(arch) != 0 {
+		t.Errorf("archived of another project: %+v", arch)
+	}
+	if side := list("/api/sessions?archived=false"); len(side) != 2 {
+		t.Errorf("archived=false: %+v", side)
+	}
+}

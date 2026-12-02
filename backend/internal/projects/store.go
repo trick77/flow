@@ -12,9 +12,10 @@ var ErrNotFound = errors.New("projects: not found")
 // ErrHasSessions means a project still has a session that is not archived: it is not deleted.
 var ErrHasSessions = errors.New("projects: a session is not archived")
 
-// Patch changes the fields of a project that are set: the name, and the default model (empty clears it).
+// Patch changes the fields of a project that are set: the name, the default model (empty clears it) and the badge
+// colour.
 type Patch struct {
-	Name, DefaultModel *string
+	Name, DefaultModel, Color *string
 }
 
 // Store keeps projects and their repositories.

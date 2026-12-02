@@ -736,6 +736,14 @@ or move its instance, or it is cut off from its bridge or on another address. Ar
 whatever starts the session's host or terminal hold one per-session lock, so a send in flight cannot recreate them
 after an archive. A stopped host restarts on the next message with resume and logs `session.resumed`.
 
+**Session flags.** The owner pins a session (`pinned`) or sets it aside (`settled_at`) through `PATCH
+/api/sessions/{id}`: both touch only the row, never start a sandbox or move `last_activity_at`, and exclude each
+other (setting one clears the other; both in one request is `invalid_request`). Set aside is not archived: host,
+agent and worktrees stay as they are. The mirror clears `settled_at` on whatever needs the owner: a turn start, an
+unseen mark, a status approval, question, plan or failed; a set-aside session never hides one. Bringing a session
+back or pinning it stamps `unsettled_at`. Archived sessions are out of the sidebar's list and come from
+`GET /api/sessions?archived=true`, each with its `archivedAt`.
+
 **Session title (helper model).** Without an owner's title it is the first message's first line (`title_source`
 derived), and name, branch and worktree directories are made from it at creation. With a helper model
 (`BACKEND_HELPER_MODEL`, the key in llmwire's own `LLMWIRE_<PROVIDER>_API_KEY`, read by llmwire and checked at
@@ -760,6 +768,9 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   instance, so no bring-up comes between the two; when they cannot (a session made after the count, a store error)
   the row turns `stopped` and the project stays usable without an instance (a start makes it anew). A failed removal
   leaves the row `failed` and the project in place, to be tried again. The home volume stays (every sandbox shares it); metering rows stay (no foreign keys).
+- **Project colour** (`PATCH /api/projects/{id}`, `color`). The badge colour, one of a fixed palette
+  (`ProjectColor`); `auto`, the default, lets the UI derive one from the project id. An unknown value is
+  `invalid_request`; a change publishes `project.updated`.
 - **Rebuild** (`POST .../sandbox/rebuild`) re-creates the instance from the base image: it is deleted, the row keeps
   its id, address and flowd token, and a background bring-up creates it, delivers flowd and clones every repository
   afresh, then runs every repository's `.flow/setup.sh` again (the new instance holds no job results). Same

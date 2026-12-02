@@ -44,9 +44,11 @@ type Mirror struct {
 }
 
 // Patch is what the owner changes on a session row directly; "" keeps a field. A title is the owner's (title_source
-// owner). Model and mode are the log's, written by the mirror only.
+// owner). Model and mode are the log's, written by the mirror only. Pinned and Settled: nil keeps; pinning clears
+// settled, setting aside clears pinned.
 type Patch struct {
-	Title string
+	Title           string
+	Pinned, Settled *bool
 }
 
 // Store keeps session and worktree rows.

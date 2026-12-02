@@ -534,6 +534,7 @@ Go types:
 | `created_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
 | `updated_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
 | `default_model` | TEXT | no | `''` |  |
+| `color` | TEXT | no | `'auto'` |  |
 
 Indexes:
 
@@ -542,6 +543,7 @@ Indexes:
 Checks:
 
 - `CHECK (length(CAST(default_model AS BLOB)) <= 200)`
+- `CHECK (color IN ('auto', 'clay', 'amber', 'olive', 'green', 'teal', 'blue', 'purple', 'rose'))`
 
 ## sandboxes
 
@@ -654,6 +656,9 @@ Go types:
 | `client_id` | TEXT | yes |  |  |
 | `effort` | TEXT | no | `'default'` |  |
 | `role` | TEXT | no | `'standard'` |  |
+| `pinned` | INTEGER | no | `0` |  |
+| `settled_at` | TEXT | yes |  |  |
+| `unsettled_at` | TEXT | yes |  |  |
 
 Foreign keys:
 
@@ -679,6 +684,7 @@ Checks:
 - `CHECK (cleanup_pending IN (0, 1))`
 - `CHECK (effort IN ('default', 'low', 'medium', 'high', 'xhigh', 'max'))`
 - `CHECK (role IN ('standard', 'orchestrator'))`
+- `CHECK (pinned IN (0, 1))`
 
 ## Diagram
 
@@ -963,6 +969,7 @@ erDiagram
         TEXT created_at
         TEXT updated_at
         TEXT default_model
+        TEXT color
     }
     sandboxes {
         TEXT id PK
@@ -1026,6 +1033,9 @@ erDiagram
         TEXT client_id
         TEXT effort
         TEXT role
+        INTEGER pinned
+        TEXT settled_at
+        TEXT unsettled_at
     }
     project_repos }o--|| projects : "project_id"
     sandboxes |o--|| projects : "project_id"

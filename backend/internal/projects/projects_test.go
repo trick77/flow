@@ -569,3 +569,46 @@ func TestAPI_UpdateProject(t *testing.T) {
 		t.Errorf("closed database: %d", w.Code)
 	}
 }
+
+// The badge colour: auto until the owner picks one; a pick publishes the project, an unknown colour is refused.
+func TestAPI_UpdateProject_color(t *testing.T) {
+	s := open(t)
+	ctx := t.Context()
+	if err := s.Create(ctx, Project{ID: "p1", Name: "demo"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var events []apitypes.AppEvent
+	a := &API{Store: s, Sandboxes: &fakeSandboxes{}, Publish: func(e apitypes.AppEvent) { events = append(events, e) }}
+	patch := func(body string) *httptest.ResponseRecorder {
+		return call(t, a.UpdateProject, "PATCH", "/", body, map[string]string{"projectId": "p1"})
+	}
+	w := call(t, a.GetProject, "GET", "/", "", map[string]string{"projectId": "p1"})
+	var p apitypes.Project
+	_ = json.Unmarshal(w.Body.Bytes(), &p)
+	if got, _ := s.Get(ctx, "p1"); w.Code != http.StatusOK || p.Color != apitypes.ProjectColorAuto || got.Color != "auto" {
+		t.Errorf("new project: %d %s, stored %q", w.Code, w.Body, got.Color)
+	}
+	for _, c := range []apitypes.ProjectColor{apitypes.ProjectColorTeal, apitypes.ProjectColorRose, apitypes.ProjectColorAuto} {
+		events = nil
+		w := patch(`{"color":"` + string(c) + `"}`)
+		p = apitypes.Project{}
+		_ = json.Unmarshal(w.Body.Bytes(), &p)
+		if got, _ := s.Get(ctx, "p1"); w.Code != http.StatusOK || p.Color != c || got.Color != string(c) {
+			t.Errorf("color %s: %d %s, stored %q", c, w.Code, w.Body, got.Color)
+		}
+		if len(events) != 1 || events[0].Kind != apitypes.AppEventKindProjectUpdated || events[0].Project == nil ||
+			events[0].Project.Color != c {
+			t.Errorf("color %s: events %+v", c, events)
+		}
+	}
+	for _, body := range []string{`{"color":"red"}`, `{"color":""}`, `{"color":"Teal"}`, `{"name":"x","color":"pink"}`} {
+		events = nil
+		w := patch(body)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"color"`) || len(events) != 0 {
+			t.Errorf("%s: %d %s, events %+v", body, w.Code, w.Body, events)
+		}
+	}
+	if got, _ := s.Get(ctx, "p1"); got.Color != "auto" || got.Name != "demo" {
+		t.Errorf("after refusals: %+v", got)
+	}
+}

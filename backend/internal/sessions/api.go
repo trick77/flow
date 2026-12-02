@@ -37,7 +37,9 @@ func (s *Service) FromRequest(w http.ResponseWriter, r *http.Request) (Session, 
 
 // ListSessions implements httpapi.Sessions.
 func (a *API) ListSessions(w http.ResponseWriter, r *http.Request) {
-	list, err := a.Service.Store.List(r.Context(), ListFilter{ProjectID: r.URL.Query().Get("projectId")})
+	q := r.URL.Query()
+	list, err := a.Service.Store.List(r.Context(), ListFilter{ProjectID: q.Get("projectId"),
+		Archived: q.Get("archived") == "true"})
 	if err != nil {
 		httpapi.WriteError(w, err)
 		return
@@ -86,12 +88,22 @@ func (a *API) CreateSession(w http.ResponseWriter, r *http.Request) {
 
 // UpdateSession implements httpapi.Sessions.
 func (a *API) UpdateSession(w http.ResponseWriter, r *http.Request) {
-	var in apitypes.SessionUpdate
+	// Pointers for the flags, unlike the generated type's omitempty bools: an absent flag is no change, false clears.
+	var in struct {
+		Title   string                  `json:"title"`
+		Model   string                  `json:"model"`
+		Effort  apitypes.Effort         `json:"effort"`
+		Mode    apitypes.PermissionMode `json:"mode"`
+		Pinned  *bool                   `json:"pinned"`
+		Settled *bool                   `json:"settled"`
+	}
 	if err := httpapi.Decode(r, &in); err != nil {
 		httpapi.WriteError(w, err)
 		return
 	}
-	out, err := a.Service.Update(r.Context(), r.PathValue("sessionId"), in)
+	out, err := a.Service.Update(r.Context(), r.PathValue("sessionId"),
+		apitypes.SessionUpdate{Title: in.Title, Model: in.Model, Effort: in.Effort, Mode: in.Mode},
+		Flags{Pinned: in.Pinned, Settled: in.Settled})
 	if err != nil {
 		httpapi.WriteError(w, err)
 		return
