@@ -859,7 +859,7 @@ describe("stdio loop against a stand-in SDK", () => {
       },
     });
     expect(o.resume).toBeUndefined();
-    expect(o.extraArgs).toBeUndefined();
+    expect(o.extraArgs).toEqual({ "thinking-display": "summarized" });
     // A start without a role: no subagent definitions, Claude Code's own
     // prompt.
     expect(o.agents).toBeUndefined();
@@ -1882,6 +1882,25 @@ describe("stdio loop against a stand-in SDK", () => {
     await h.kind("turn.ended");
     await h.close();
     expect(sdk.calls[0].options.settings).toEqual(layer);
+  });
+
+  it("asks for a summarized thinking display only, leaving thinking itself to Claude Code", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    await h.close();
+    expect(sdk.calls[0].options.thinking).toBeUndefined();
+    expect(sdk.calls[0].options.extraArgs).toEqual({
+      "thinking-display": "summarized",
+    });
   });
 
   it("refuses a start whose settings are not an object or leave Claude Code's sandbox on", () => {
