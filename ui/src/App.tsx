@@ -246,6 +246,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
               nav={nav}
               onBack={back}
               connectionsRev={connectionsRev}
+              profileRev={profileRev}
             />
           )}
           {/* The session stays mounted under a page: its draft, terminal and

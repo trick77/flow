@@ -4,6 +4,7 @@ import {
   type ApiKey,
   type ApiKeyCreate,
   type AuthSession,
+  type ConfigSync,
   type Connections,
   type DeviceFlow,
   type Diff,
@@ -305,6 +306,13 @@ export function getProfile(): Promise<Profile> {
 // field.
 export function updateProfile(update: ProfileUpdate): Promise<Profile> {
   return request<Profile>("PATCH", "/api/profile", update);
+}
+
+// syncConfigRepo starts a sync of the agent config repository into the
+// sandboxes; the answer is the state it started in. conflict while no
+// repository is set.
+export function syncConfigRepo(): Promise<ConfigSync> {
+  return request<ConfigSync>("POST", "/api/profile/config-sync");
 }
 
 export function getConnections(): Promise<Connections> {
