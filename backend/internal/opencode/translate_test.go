@@ -788,6 +788,96 @@ func TestTurn_stepFailed(t *testing.T) {
 	}
 }
 
+// billedFailure is a step the interrupt cut off after the model answered: the frame carries what the step cost.
+const billedFailure = `{"sessionID":"ses_1","assistantMessageID":"msg_2","error":{"type":"aborted",` +
+	`"message":"Step interrupted"},"rawFinish":"tool_calls","tokens":{"input":231,"output":62,"reasoning":0,` +
+	`"cache":{"read":5376,"write":0}},"cost":0.5}`
+
+// A failed step that was billed counts like a step that ended: into the turn's usage, cost and step count, and into
+// the entry of the model it started on. The aborted step still drafts nothing.
+func TestTurn_stepFailedBilled(t *testing.T) {
+	var tr turn
+	drafts, ended := through(t, &tr,
+		envOf(t, "session.step.started",
+			`{"assistantMessageID":"msg_1","model":{"id":"deepseek-flash","providerID":"deepseek"}}`),
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_1","tokens":{"input":10,"output":2,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":0.25}`),
+		envOf(t, "session.step.started", `{"assistantMessageID":"msg_2","model":{"id":"other","providerID":"prov"}}`),
+		envOf(t, "session.step.failed", billedFailure),
+	)
+	if len(drafts) != 0 || ended {
+		t.Fatalf("drafts %v ended %v before the execution's end", kinds(drafts), ended)
+	}
+	if tr.steps != 2 {
+		t.Errorf("%d steps, want the failed one counted", tr.steps)
+	}
+	drafts, _ = through(t, &tr, envOf(t, "session.execution.interrupted", `{"sessionID":"ses_1"}`))
+	te := endedOf(t, drafts)
+	want := event.Usage{InputTokens: 241, OutputTokens: 64, CacheReadTokens: 5376}
+	if te.Usage == nil || *te.Usage != want || te.CostUSD == nil || *te.CostUSD != 0.75 {
+		t.Errorf("turn.ended %+v, want usage %+v cost 0.75", te, want)
+	}
+	if len(te.Models) != 2 || te.Models[1].Model != "prov/other" {
+		t.Fatalf("models %+v, want the failed step under its own model", te.Models)
+	}
+	failed := event.Usage{InputTokens: 231, OutputTokens: 62, CacheReadTokens: 5376}
+	if usageOf(te.Models[1]) != failed || te.Models[1].CostUSD == nil || *te.Models[1].CostUSD != 0.5 {
+		t.Errorf("failed step's entry %+v, want usage %+v cost 0.5", te.Models[1], failed)
+	}
+	testModelsAddUp(t, te)
+}
+
+// A failed step that carries neither tokens nor cost (cut off before the model was called) adds nothing and is no
+// step.
+func TestTurn_stepFailedUnbilled(t *testing.T) {
+	var tr turn
+	through(t, &tr,
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_1","tokens":{"input":10,"output":2,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":0.25}`),
+	)
+	usage, cost, models := tr.usage, tr.cost, slices.Clone(tr.models)
+	through(t, &tr, envOf(t, "session.step.failed",
+		`{"sessionID":"ses_1","assistantMessageID":"msg_2","error":{"type":"aborted","message":"Step interrupted"}}`))
+	if tr.steps != 1 || tr.usage != usage || tr.cost != cost || !slices.Equal(tr.models, models) {
+		t.Errorf("sums %d %+v %v %+v, want them unchanged", tr.steps, tr.usage, tr.cost, tr.models)
+	}
+}
+
+// The same billed failed step's frame arriving twice counts once; a failure that is not the interrupt's still reports
+// its error each time.
+func TestTurn_stepFailedTwice(t *testing.T) {
+	var tr turn
+	through(t, &tr, envOf(t, "session.step.failed", billedFailure), envOf(t, "session.step.failed", billedFailure))
+	want := event.Usage{InputTokens: 231, OutputTokens: 62, CacheReadTokens: 5376}
+	if tr.steps != 1 || tr.usage != want || tr.cost != 0.5 {
+		t.Errorf("sums %d %+v %v, want the step once", tr.steps, tr.usage, tr.cost)
+	}
+	failure := `{"assistantMessageID":"msg_3","error":{"type":"rate_limit","message":"slow down"},` +
+		`"tokens":{"input":1,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0.125}`
+	drafts, _ := through(t, &tr, envOf(t, "session.step.failed", failure), envOf(t, "session.step.failed", failure))
+	if len(drafts) != 2 || drafts[0].Kind != event.KindNotice || drafts[1].Kind != event.KindNotice {
+		t.Errorf("drafts %v, want the error reported by each frame", kinds(drafts))
+	}
+	if tr.steps != 2 || tr.cost != 0.625 {
+		t.Errorf("sums %d %v, want the second failed step once", tr.steps, tr.cost)
+	}
+}
+
+// A child's billed failed step with no turn open goes into the carry the next turn takes in, once even when its frame
+// repeats.
+func TestTurn_childFailedStepCarried(t *testing.T) {
+	var child turn
+	r := &run{}
+	child.translate(envOf(t, "session.step.failed", billedFailure))
+	r.countChild(child.takeSums())
+	child.translate(envOf(t, "session.step.failed", billedFailure))
+	r.countChild(child.takeSums())
+	want := event.Usage{InputTokens: 231, OutputTokens: 62, CacheReadTokens: 5376}
+	if r.carry.steps != 1 || r.carry.usage != want || r.carry.cost != 0.5 {
+		t.Errorf("carry %+v, want the failed step once", r.carry)
+	}
+}
+
 // Only the end of a turn the server started carries the provider mark, whatever way the turn ends: the host tells it
 // from the end of the owner's turn by that mark alone.
 func TestTurn_endedOrigin(t *testing.T) {

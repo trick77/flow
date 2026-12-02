@@ -64,8 +64,8 @@ type turn struct {
 	// finished is the tool calls whose end the log holds. A call leaves tools once it closes, so without this set a
 	// resync could not tell a call it started and ended from one it never saw.
 	finished map[string]bool
-	// counted is the assistant message of every step whose usage the turn took from the message list: that step's
-	// own end frame must not count the same tokens again.
+	// counted is the assistant message of every step whose usage the turn took from the message list or a step frame:
+	// that step's end frame, repeated or arriving after the list, must not count the same tokens again.
 	counted map[string]bool
 	cwd     string
 }
@@ -239,19 +239,26 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		if json.Unmarshal(e.Data, &d) != nil {
 			return nil, false
 		}
-		if t.counted[d.AssistantMessageID] {
-			// The list already summed this step: a frame the new stream buffered while the list was read would
-			// count its step twice, in the sums and in its model's entry alike.
-			return nil, false
-		}
-		t.addStep(t.stepModel(d.AssistantMessageID), d.Tokens, d.Cost)
+		t.countStep(d.AssistantMessageID, d.Tokens, d.Cost)
 		return nil, false
 	case "session.step.failed":
 		var d struct {
-			Error frameError `json:"error"`
+			AssistantMessageID string     `json:"assistantMessageID"`
+			Error              frameError `json:"error"`
+			// Tokens and Cost are there when the model answered before the step failed: the provider billed it.
+			// A step cut off before the model was called carries neither.
+			Tokens *Tokens  `json:"tokens"`
+			Cost   *float64 `json:"cost"`
 		}
 		if json.Unmarshal(e.Data, &d) != nil {
 			return nil, false
+		}
+		if d.Tokens != nil || d.Cost != nil {
+			var tokens Tokens
+			if d.Tokens != nil {
+				tokens = *d.Tokens
+			}
+			t.countStep(d.AssistantMessageID, tokens, d.Cost)
 		}
 		if d.Error.Type == "aborted" {
 			// The interrupt's own step: the execution frame that follows says the turn ended.
@@ -553,6 +560,17 @@ func (t *turn) stepModel(messageID string) string {
 		return m
 	}
 	return t.model
+}
+
+// countStep adds the step a step frame reports to the sums, once: a step the list or an earlier frame already summed
+// adds nothing, as a frame the new stream buffered while the list was read, or the same frame twice, would count its
+// step twice, in the sums and in its model's entry alike. The step is then marked counted.
+func (t *turn) countStep(messageID string, tokens Tokens, cost *float64) {
+	if t.counted[messageID] {
+		return
+	}
+	t.addStep(t.stepModel(messageID), tokens, cost)
+	t.markCounted(messageID)
 }
 
 // addStep adds one step's tokens and cost to the turn's sums and to the entry of the model that ran it, opening that

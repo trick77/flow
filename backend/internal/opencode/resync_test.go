@@ -460,6 +460,33 @@ func TestResync_modelsRebuilt(t *testing.T) {
 	}
 }
 
+// A billed failed step the list already counted adds nothing when its frame comes after the read, and a frame that
+// counted it before a later read is replaced by the list's sum, not added to it.
+func TestResync_failedStepCountedOnce(t *testing.T) {
+	var tr turn
+	through(t, &tr, envOf(t, "session.step.failed", billedFailure))
+	cost := 0.5
+	msgs := []Message{
+		{ID: "msg_2", Type: "assistant", Done: true, Cost: &cost,
+			Tokens: &Tokens{Input: 231, Output: 62, Cache: struct {
+				Read  int64 `json:"read"`
+				Write int64 `json:"write"`
+			}{Read: 5376}}},
+	}
+	tr.resync(msgs)
+	want := event.Usage{InputTokens: 231, OutputTokens: 62, CacheReadTokens: 5376}
+	if tr.steps != 1 || tr.usage != want || tr.cost != 0.5 {
+		t.Errorf("after the read: %d %+v %v, want the step once", tr.steps, tr.usage, tr.cost)
+	}
+	drafts, _ := through(t, &tr, envOf(t, "session.step.failed", billedFailure))
+	if len(drafts) != 0 {
+		t.Errorf("the counted step's frame: %v", kinds(drafts))
+	}
+	if tr.steps != 1 || tr.usage != want || tr.cost != 0.5 {
+		t.Errorf("after the frame: %d %+v %v, want the step once", tr.steps, tr.usage, tr.cost)
+	}
+}
+
 // An entry of the list that names no model of its own is the model the frames named for that step at its start: it
 // does not land in an entry naming no model, and the turn keeps that model.
 func TestResync_stepModelFromTheFrames(t *testing.T) {
