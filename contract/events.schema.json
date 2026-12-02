@@ -259,7 +259,8 @@
         "costUsd": { "type": "number", "description": "The turn's cost as the provider reports it; absent when it reports none (not the same as 0)." },
         "errorCode": { "type": "string", "description": "A code, never a sentence: max_turns, budget, provider_error, ..." },
         "provider": { "$ref": "#/$defs/Provider" },
-        "model": { "type": "string", "description": "The model the provider reports for this turn: the one that carried most of its cost when it used several (subagents). Absent when the adapter cannot tell; readers fall back to turn.started.model." }
+        "model": { "type": "string", "description": "The model the provider reports for this turn: the one that carried most of its cost when it used several (subagents). Absent when the adapter cannot tell; readers fall back to turn.started.model." },
+        "origin": { "$ref": "#/$defs/TurnOrigin", "description": "Set by an adapter on the end of a turn it announced itself; the host reads it and does not log it." }
       }
     },
     "ProviderPassthrough": {
@@ -638,7 +639,12 @@
       "required": ["messageId"],
       "properties": { "messageId": { "type": "string" } }
     },
-    "TurnInterrupt": { "type": "object", "properties": {} },
+    "TurnInterrupt": {
+      "type": "object",
+      "properties": {
+        "background": { "type": "boolean", "description": "Stop the provider's background tasks instead of a turn; only acted on while no turn is open." }
+      }
+    },
     "ReplyDecision": { "type": "string", "enum": ["allow_once", "allow_always", "deny"] },
     "PermissionReply": {
       "type": "object",

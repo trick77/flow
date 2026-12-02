@@ -1041,3 +1041,52 @@ func TestRealSidecar_acceptsTheStartLine(t *testing.T) {
 		t.Errorf("notices %v (the start line must be accepted)\n%s", notices, stderr.String())
 	}
 }
+
+// The end the adapter writes for a provider turn the sidecar died in is marked as that turn's, as the sidecar marks
+// its own: a host that dropped the announcement for a turn of the owner's must not close that turn with it. The end
+// of the owner's turn before it carries no mark.
+func TestCrash_providerTurnEndIsMarked(t *testing.T) {
+	dir := t.TempDir()
+	env, _ := claude.Env(baseEnviron(), "")
+	a := claude.New(claude.Config{
+		Argv: []string{os.Args[0], "-test.run=^TestFakeSidecar$", "--", fakeMarker, filepath.Join(dir, "dump.jsonl")},
+		Dir:  dir, Env: env,
+		Session: claude.Session{ID: sid, Cwd: dir, ClaudeExecutable: layout.ClaudeCLI, SettingsPath: layout.Settings,
+			Version: "1.2.3", MCPCommand: "/opt/flow/releases/1.2.3/flowd", MCPToken: "mcp-token"},
+		State: func() adapterkit.AgentState { return adapterkit.AgentState{} },
+		Log:   slog.New(slog.DiscardHandler),
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	out := make(chan event.EventDraft, 64)
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx, out) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	if err := a.Send(command(t, "m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "self",
+		Origin: event.MessageOriginUser})); err != nil {
+		t.Fatal(err)
+	}
+	var ends []event.TurnEnded
+	for len(ends) < 2 {
+		select {
+		case d := <-out:
+			if d.Kind == event.KindTurnEnded {
+				var te event.TurnEnded
+				if err := json.Unmarshal(d.Data, &te); err != nil {
+					t.Fatal(err)
+				}
+				ends = append(ends, te)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("turn.ended drafts %+v, want two", ends)
+		}
+	}
+	if ends[0].Origin != "" {
+		t.Errorf("the owner's turn ended marked: %+v", ends[0])
+	}
+	if ends[1].Origin != event.TurnOriginProvider || ends[1].ErrorCode != adapterkit.CodeExited {
+		t.Errorf("the provider turn ended %+v, want marked, adapter_exited", ends[1])
+	}
+}

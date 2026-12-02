@@ -247,7 +247,7 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 | `canUseTool("ExitPlanMode", {plan?})` | `plan.proposed` (**provisional**: approval path not documented; allow = approve, deny + message = keep planning); an orchestrator session is created in `plan`; an approval without `mode` continues it in `auto` while it is still in plan mode, held to the cap, not when the cap is `plan` |
 | hook `PreToolUse`, matcher `Agent\|Task`, `onFailure: "block"` | no event: the sidecar returns `updatedInput` = the call's input plus `run_in_background: false`, in a session with a role also with the model and effort rewritten, and, only when the call's permission mode is `auto`, the permission decision allow, for the launch only (in a session with a role a `fork` call is denied instead; below, "Subagents in the foreground") |
 | `permission.reply` allow_once / allow_always / deny | `{behavior:"allow"}` / allow + `updatedPermissions` = suggestions with `destination: "session"` (the UI's "Allow for this session"; the SDK's own destination, often `localSettings`, would write a settings file into the worktree) / `{behavior:"deny", message}`. For a request without suggestions (`canAlwaysAllow` false) the host remembers the exact request itself and passes allow_once on (docs/architecture.md, "Session allow list"); a later identical request is answered by the host, `permission.resolved {allow_always, remembered: true}` |
-| `system`/`status` `requesting` that names no `user_message_uuids`, on a CLI that stamps its frames, with no turn running | `turn.started {origin: provider}` draft, before any draft of that turn (below, "Turns Claude Code begins by itself") |
+| `system`/`status` `requesting` that names no `user_message_uuids`, after a `system/init` since the last `result`, on a CLI that stamps its frames, with no turn running | `turn.started {origin: provider}` draft, before any draft of that turn (below, "Turns Claude Code begins by itself") |
 | `result` `success` | `turn.ended {completed}` with `usage`, `duration_ms`, `costUsd` = this turn's share of the cumulative `total_cost_usd`; `model` from `modelUsage` (largest `costUSD` growth; with no baseline, the first result after a resume, largest cumulative `costUSD`), `models` from each entry's growth, `provider` claude |
 | `assistant` content `tool_use` of a tool not in the list above | `tool.started` kind `other`, `name` and `input` as given |
 | `user` message `tool_use_result` (structured result) | `tool.finished.rawResult` |
@@ -261,17 +261,24 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 | `assistant` message `error` | `notice` (`rate_limited`, `auth_required`, else `provider_error`) |
 
 Turns Claude Code begins by itself: a background shell command ended, a scheduled wake-up, a `SendMessage` that
-continues a subagent. The signal is the `system/status {status: requesting}` that names no `user_message_uuids`, on a
-CLI that stamps its frames (one that never stamped gives no way to tell, so its turns stay unannounced). Not
-`system/init`: it comes at the start of every turn, the user's too. Not `system/task_notification`: a wake-up sends
-none, and one also arrives in the middle of a turn. The sidecar announces the turn (`turn.started {origin: provider}`)
-before it translates the status; its unstamped `result` ends it as `turn.ended` with `costUsd` and `models` as the
+continues a subagent. The signal is a `system/init` followed by the `system/status {status: requesting}` that names
+no `user_message_uuids`, on a CLI that stamps its frames (one that never stamped gives no way to tell, so its turns
+stay unannounced). Measured: such a turn always sends `system/init` right before that status; the sidecar requires an
+init since the last `result`, so a stray status alone opens no turn that nothing would end. `system/init` alone is no
+signal: it comes at the start of every turn, the user's too. Not `system/task_notification`: a wake-up sends none, and
+one also arrives in the middle of a turn. The sidecar announces the turn (`turn.started {origin: provider}`) before
+it translates the status; its unstamped `result` ends it as `turn.ended` with `costUsd` and `models` as the
 difference to the previous `result`, like any turn, and a stamped one is not its own. A notification that arrives
 while a turn runs is part of that turn. A user message sent while such a turn runs is queued by the host as in any
 turn. When host and sidecar cross (the host started the message's turn before it read the announcement), the host
-drops the announcement, the message joins the running turn at the sidecar, and Claude Code stamps the one `result`
-with the message's uuid. A sidecar that exits during such a turn ends it `{error, adapter_exited}` without
-`notice {message_may_not_have_run}`: no message of the owner's went unanswered.
+drops the announcement, the message joins the running turn at the sidecar (dropping an interrupt the announced turn
+had got), and Claude Code stamps the one `result` with the message's uuid. The end of a turn the sidecar announced
+and no message joined carries `origin: provider` (also the adapter's end when the sidecar exits in it): the host
+ends only a turn it opened from an announcement with such an end, and drops it while a message's turn is open (the
+announcement was dropped, the message still on its way to the sidecar); that turn's spend is then lost to the
+turns, the smaller harm than closing the owner's turn early. The host never logs the marker. A sidecar that exits
+during such a turn ends it `{error, adapter_exited}` without `notice {message_may_not_have_run}`: no message of the
+owner's went unanswered.
 
 Subagents in the foreground: in Claude Code 2.1.332 (SDK 0.3.332) a subagent call that does not set
 `run_in_background` runs in the background, and models leave the field out about every other time. A background
@@ -453,7 +460,7 @@ next message is posted.
 |---|---|---|
 | `message.send` | Flow (browser message, parent session) | idle: `message.user`, `turn.started`, deliver; busy: `message.queued` (or with interrupt `message.queued {front}`, then interrupt) |
 | `message.send_now`, `message.remove` | Flow | send now: `message.queued {front}` again under the message's id (it moves to the head; the queue holds each id once, where its last `message.queued` put it), interrupt + deliver; remove: drop it |
-| `turn.interrupt` | Flow | a turn open: `interrupt()` / OpenCode interrupt; background tasks keep running (a dev server outlives the turn that started it). No turn open: the host logs nothing and hands it to the adapter; Claude stops every background task Claude Code lists (the last `system/background_tasks_changed`, each one the whole list), each reporting `task_notification {stopped}`; OpenCode ignores it |
+| `turn.interrupt` | Flow | Without `background` (a turn's stop): a turn open → `interrupt()` / OpenCode interrupt; background tasks keep running (a dev server outlives the turn that started it). No turn open → nothing, so a stop that came late ends no background work. With `background: true` (the API's `{"background": true}`): no turn open → the host logs nothing and hands it to the adapter; Claude stops every background task Claude Code lists (the last `system/background_tasks_changed`, each one the whole list) except ambient ones (`ambient`, or `ambient`/`skip_transcript` on its `task_started`), each reporting `task_notification {stopped}`; OpenCode ignores it. A turn open → nothing. Tasks still listed when the query ends get a synthetic `task_notification {stopped, synthetic: true}` passthrough each |
 | `permission.reply`, `question.reply`, `plan.reply` | Flow (owner only) | resolve the open request; a `plan.reply` approval without `mode` in an orchestrator session still in plan mode continues it in `auto`, held to the cap, not when the cap is `plan` |
 | `settings.set` | Flow | `setModel`/`applyFlagSettings` (effort)/`setPermissionMode`, `session.settings` |
 | `gate.update` | Flow's gate queue | `gate.*`, status `queued`/`working` |

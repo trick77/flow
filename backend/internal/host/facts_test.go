@@ -1017,3 +1017,59 @@ func TestFacts_realGitProviderTurn(t *testing.T) {
 		t.Errorf("provider turn's files %v, want only late.txt", paths)
 	}
 }
+
+// The owner's turn is open and its message still waits behind its start snapshot when the adapter announces a turn
+// of its own and ends it: the announcement is dropped, and so is its marked end, which reads no facts and ends
+// nothing. The owner's turn ends with its own turn.ended.
+func TestFacts_markedEndWhileTheMessageWaits(t *testing.T) {
+	ff := newFakeFacts()
+	release := make(chan struct{})
+	ff.setTakeHook(func(context.Context, string) (turnfacts.Snapshot, error) {
+		<-release
+		return turnfacts.Snapshot{Tree: "tree"}, nil
+	})
+	f := newFake()
+	r := startFacts(t, spec(), f, ff)
+	_, _ = r.h.Command(send(t, "m1", "go"))
+	<-ff.taking
+	f.out <- providerTurn()
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted,
+		Origin: event.TurnOriginProvider})
+	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "tool-1", Name: "Bash", Kind: event.ToolKindBash})
+	evs := r.waitKind(event.KindToolStarted, 1)
+	if n := count(evs, event.KindTurnEnded); n != 0 {
+		t.Fatalf("the marked end closed the owner's turn: %v", kinds(evs))
+	}
+	if n := count(evs, event.KindTurnStarted); n != 1 {
+		t.Fatalf("%d turn.started: %v", n, kinds(evs))
+	}
+	select {
+	case c := <-ff.factCalls:
+		t.Fatalf("facts read for the marked end: %+v", c)
+	default:
+	}
+	r.h.mu.Lock()
+	ending := r.h.ending
+	r.h.mu.Unlock()
+	if ending != nil {
+		t.Errorf("the marked end is recorded as ending the turn: %+v", ending)
+	}
+
+	close(release)
+	if c := <-f.got; c.Kind != event.CmdMessageSend || c.ID != "m1" {
+		t.Fatalf("adapter got %+v, want the message", c)
+	}
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	evs = r.waitKind(event.KindTurnEnded, 1)
+	gapless(t, evs)
+	<-ff.factCalls
+	if got := repoOfNames(t, evs); !slices.Equal(got, []string{"files.changed=trick77/toolkit",
+		"commits.added=trick77/toolkit"}) {
+		t.Errorf("the owner's turn's facts %v", got)
+	}
+	for _, e := range evs {
+		if e.Kind == event.KindTurnEnded && e.Turn != "t-1" {
+			t.Errorf("turn.ended on %q", e.Turn)
+		}
+	}
+}

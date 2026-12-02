@@ -151,7 +151,9 @@ func (r *run) command(c event.Command) {
 		r.turn, r.interrupted, r.provider = true, false, false
 		r.sent = c
 	case event.CmdTurnInterrupt:
-		if r.turn {
+		// A stop of the background work interrupts no turn: the sidecar ignores it while one is open.
+		var p event.TurnInterrupt
+		if r.turn && (json.Unmarshal(c.Data, &p) != nil || !p.Background) {
 			r.interrupted = true
 		}
 	case event.CmdHostShutdown:
@@ -191,10 +193,21 @@ func (r *run) forward(d event.EventDraft) {
 	}
 }
 
-// endTurn ends the turn the sidecar can no longer end.
+// endTurn ends the turn the sidecar can no longer end. The end of a turn the sidecar announced is marked as such, as
+// the sidecar marks its own: the host may have dropped the announcement for a turn of the owner's that this end must
+// not close.
 func (r *run) endTurn(outcome event.TurnOutcome, code string) {
+	provider := r.provider
 	r.turn, r.interrupted, r.provider = false, false, false
-	r.forward(adapterkit.TurnEnded(outcome, code))
+	d := adapterkit.TurnEnded(outcome, code)
+	if provider {
+		var t event.TurnEnded
+		if json.Unmarshal(d.Data, &t) == nil {
+			t.Origin = event.TurnOriginProvider
+			d = adapterkit.Draft(event.KindTurnEnded, t)
+		}
+	}
+	r.forward(d)
 }
 
 // ended takes the rest of a sidecar's output once it exited or closed its stdout, makes sure it is gone and ends

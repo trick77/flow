@@ -338,8 +338,9 @@
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
       "post": {
         "tags": ["timeline"], "operationId": "interruptTurn", "x-flow-area": "timeline",
-        "summary": "Stop the running turn", "description": "The turn ends with outcome interrupted.",
-        "responses": { "204": { "description": "Requested." }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+        "summary": "Stop the running turn or the background tasks", "description": "Without background (or without a body) it stops the running turn, which ends with outcome interrupted; with no turn running it does nothing. With background and no turn open it stops the provider's background tasks instead, each reporting itself stopped; while a turn runs it does nothing.",
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/InterruptRequest" } } } },
+        "responses": { "204": { "description": "Requested." }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
     "/api/sessions/{sessionId}/permissions/{requestId}": {
@@ -870,6 +871,12 @@
           "clientId": { "type": "string", "description": "UUID the browser picks; becomes the message id and the command id." },
           "text": { "type": "string" },
           "interrupt": { "type": "boolean", "description": "Interrupt a running turn instead of queueing." }
+        }
+      },
+      "InterruptRequest": {
+        "type": "object",
+        "properties": {
+          "background": { "type": "boolean", "description": "Stop the provider's background tasks instead of the running turn; acted on only while no turn is open." }
         }
       },
       "MessageAccepted": {

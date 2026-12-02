@@ -117,6 +117,9 @@ type Host struct {
 	worktrees []event.WorktreeAdded
 	started   bool
 	turn      string
+	// providerTurn: the open turn is one the adapter announced (startProviderTurn), not one a message started. Only
+	// such a turn is ended by a turn.ended the adapter marks as its announced turn's (strayEnd).
+	providerTurn bool
 	// snaps are the open turn's start snapshots by repo, and snapTurn the turn they were taken for (facts.go): a
 	// turn's end compares against them, and endTurn drops them.
 	snaps    map[string]turnfacts.Snapshot
@@ -256,8 +259,9 @@ func (h *Host) recover(events []event.Event) {
 		case *event.TurnStarted:
 			h.turns++
 			h.turn, h.turnStart, h.gateFailed = e.Turn, e.TS, false
+			h.providerTurn = p.Origin == event.TurnOriginProvider
 		case *event.TurnEnded:
-			h.turn, h.gateFailed = "", false
+			h.turn, h.gateFailed, h.providerTurn = "", false, false
 			h.pendingID, h.pendingKind, h.pendingPerm = "", "", nil
 		case *event.GateFinished:
 			h.gateFailed = p.ExitCode != 0
@@ -571,14 +575,19 @@ func (h *Host) apply(c event.Command, p any) error {
 		h.append(event.KindMessageDequeued, cmd, event.MessageDequeued{MessageID: p.MessageID,
 			Reason: event.DequeueReasonRemoved})
 	case *event.TurnInterrupt:
-		if h.turn != "" {
-			h.interrupt(cmd)
-		} else if !h.stopped {
-			// No turn to interrupt, but the provider may still run background work only it can stop: the adapter
-			// decides (Claude stops its background tasks, OpenCode ignores it). Nothing is logged and no status
-			// changes: what the provider stops reports itself.
+		// Each stop does what it was meant for and nothing else: a turn's stop that arrives after the turn ended
+		// must not end background work, and a stop of background work must not interrupt a turn that began since.
+		switch {
+		case h.turn != "":
+			if !p.Background {
+				h.interrupt(cmd)
+			}
+		case p.Background && !h.stopped:
+			// The provider may run background work only it can stop: the adapter decides (Claude stops its
+			// background tasks, OpenCode ignores it). Nothing is logged and no status changes: what the provider
+			// stops reports itself.
 			if c, err := event.NewCommand(cmd, h.cfg.Spec.Session.ID, event.CmdTurnInterrupt,
-				event.TurnInterrupt{}); err == nil {
+				event.TurnInterrupt{Background: true}); err == nil {
 				h.send(c)
 			}
 		}
@@ -846,7 +855,7 @@ func (h *Host) startTurn(cmd string, m event.MessageSend) error {
 		return &CommandError{Code: hostproto.CodeInvalid, Detail: err.Error()}
 	}
 	h.turns++
-	h.turn, h.gateFailed = turn, false
+	h.turn, h.gateFailed, h.providerTurn = turn, false, false
 	h.turnStart = h.cfg.Now()
 	h.append(event.KindTurnStarted, cmd, event.TurnStarted{MessageID: m.MessageID, Provider: h.cfg.Spec.Session.Provider,
 		Model: h.model, Effort: h.effort})
@@ -879,7 +888,8 @@ func (h *Host) startTurn(cmd string, m event.MessageSend) error {
 //
 // Its start snapshot is the end snapshot of the turn before, where withFacts left one: the provider went on because
 // something ran on between the turns, and that change belongs to this turn. A worktree without one gets its snapshot
-// now, off the lock; whatever the agent does before it is taken is missed, as there is no message to hold back.
+// as a step on the forwarder, off the lock and in order with the other turns' snapshots (two Takes of one worktree
+// must not overlap); whatever the agent does before it is taken is missed, as there is no message to hold back.
 func (h *Host) startProviderTurn() {
 	turn := "t-" + strconv.Itoa(h.turns+1)
 	h.turns++
@@ -892,6 +902,7 @@ func (h *Host) startProviderTurn() {
 		h.turn = ""
 		return
 	}
+	h.providerTurn = true
 	h.setStatus(event.SessionStatusWorking)
 	if h.cfg.Facts == nil {
 		return
@@ -907,7 +918,7 @@ func (h *Host) startProviderTurn() {
 	}
 	h.snapTurn, h.snaps = turn, snaps
 	if len(missing) > 0 {
-		go h.snapshots(turn, missing)(h.jobsCtx)
+		h.runStep(h.snapshots(turn, missing))
 	}
 }
 
@@ -949,8 +960,10 @@ func (h *Host) endTurn(t event.TurnEnded, cmd string) {
 	if t.DurationMs == 0 && !h.turnStart.IsZero() {
 		t.DurationMs = h.cfg.Now().Sub(h.turnStart).Milliseconds()
 	}
+	// The adapter's marker is for the host alone: the log's turn.started already says who began the turn.
+	t.Origin = ""
 	h.append(event.KindTurnEnded, cmd, t)
-	h.turn, h.interruptCmd = "", ""
+	h.turn, h.interruptCmd, h.providerTurn = "", "", false
 	// The turn's end is written: an end the adapter reported for it waits no longer.
 	h.ending = nil
 	// A turn's snapshots are its own: the next turn takes new ones. An end without facts leaves no end snapshots
@@ -980,6 +993,15 @@ func (h *Host) expire(cmd string) {
 			Decision: event.PlanDecisionExpired})
 	}
 	h.pendingID, h.pendingKind, h.pendingPerm = "", "", nil
+}
+
+// strayEnd reports a turn.ended draft the adapter marked as the end of a turn it announced, while the open turn is
+// not such a turn; callers hold mu. It ends a turn whose announcement the host dropped (a turn of the owner's was
+// open, its message still on the way to the adapter): it must not close the owner's turn. Its spend is the
+// adapter's to account and is lost to the turns, the smaller harm than ending a turn that still runs.
+func (h *Host) strayEnd(d event.EventDraft) bool {
+	return d.Kind == event.KindTurnEnded && h.turn != "" && !h.providerTurn &&
+		turnEnded(d).Origin == event.TurnOriginProvider
 }
 
 // turnEnded is a turn.ended draft's payload; one that does not read is the adapter's failure.
@@ -1032,7 +1054,7 @@ func (h *Host) draft(d event.EventDraft) {
 		}
 		return
 	case event.KindTurnEnded:
-		if h.turn == "" {
+		if h.turn == "" || h.strayEnd(d) {
 			return
 		}
 		h.endTurn(turnEnded(d), h.interruptCmd)

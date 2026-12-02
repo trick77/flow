@@ -193,3 +193,29 @@ func TestClose_endsTheForwarder(t *testing.T) {
 	}
 	t.Errorf("%d goroutines before, %d after: the forwarders are not gone", before, runtime.NumGoroutine())
 }
+
+// A step without a command runs in its place in the order: a command queued after it waits for it, and the adapter
+// hears nothing for the step itself.
+func TestForward_stepWithoutACommand(t *testing.T) {
+	f := newFake()
+	h := newHost(t, f)
+	running, release := make(chan struct{}), make(chan struct{})
+	ran := false
+	h.runStep(func(context.Context) {
+		close(running)
+		<-release
+		ran = true
+	})
+	<-running
+	h.send(cmd(t, "s1", event.CmdSettingsSet, event.SettingsSet{Model: "m"}))
+	select {
+	case c := <-f.got:
+		t.Fatalf("adapter got %s while the step ran", c.ID)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	nextCommand(t, f, "s1")
+	if !ran {
+		t.Error("the step did not finish before the command went out")
+	}
+}

@@ -327,6 +327,8 @@ type TurnEnded struct {
 	// The model the provider reports for this turn: the one that carried most of its cost when it used several
 	// (subagents). Absent when the adapter cannot tell; readers fall back to turn.started.model.
 	Model string `json:"model,omitempty"`
+	// Set by an adapter on the end of a turn it announced itself; the host reads it and does not log it.
+	Origin TurnOrigin `json:"origin,omitempty"`
 }
 
 // ProviderPassthrough: A provider message the adapter does not know, passed through instead of dropped. Readers
@@ -831,6 +833,8 @@ type MessageRemove struct {
 
 // TurnInterrupt is part of the contract.
 type TurnInterrupt struct {
+	// Stop the provider's background tasks instead of a turn; only acted on while no turn is open.
+	Background bool `json:"background,omitempty"`
 }
 
 // ReplyDecision is part of the contract.

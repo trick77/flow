@@ -21,6 +21,7 @@ import type {
   PermissionResolved,
   PlanResolved,
   QuestionResolved,
+  TurnEnded,
   TypedCommand,
 } from "./contract/events.gen.js";
 import { buildOptions, type StartAgent, type StartSpec } from "./options.js";
@@ -102,6 +103,15 @@ interface RunningTurn extends Turn {
   startedAt: number;
 }
 
+// BackgroundTask is one entry of background_tasks_changed: the run, so a
+// synthetic end matches the run the UI shows, and ambient (not activity:
+// watchers, housekeeping), which no stop ends.
+interface BackgroundTask {
+  id: string;
+  runId?: string;
+  ambient: boolean;
+}
+
 interface Pending {
   req: ToolRequest;
   kind: RequestKind;
@@ -157,7 +167,14 @@ export class Session {
   private turn: RunningTurn | undefined;
   // background: the background tasks Claude Code runs right now, as its last
   // background_tasks_changed listed them.
-  private background: string[] = [];
+  private background: BackgroundTask[] = [];
+  // taskStarts: what a task's system/task_started said that the list does
+  // not: the call that started it (the UI shows the task on that call's row)
+  // and whether it is ambient. Dropped with the task's end.
+  private readonly taskStarts = new Map<
+    string,
+    { toolUseId?: string; ambient: boolean }
+  >();
   private active: Pending | undefined;
   private readonly queue: Pending[] = [];
   private readonly answered = new Set<string>();
@@ -233,7 +250,7 @@ export class Session {
         this.send(c.id, c.data.messageId, c.data.text);
         return;
       case "turn.interrupt":
-        void this.interrupt();
+        void this.interrupt(c.data.background === true);
         return;
       case "permission.reply":
         this.settle(c.id, "permission", c.data.requestId, (req) => {
@@ -282,6 +299,12 @@ export class Session {
       this.turn.uuid = uuid;
       this.turn.cmd = cmd;
       this.turn.provider = false;
+      // The owner's message did not ask for the stop the provider turn got:
+      // its result ends the turn as it comes, and the grace that would close
+      // the query is off.
+      this.turn.interrupted = false;
+      if (this.interruptTimer !== undefined) clearTimeout(this.interruptTimer);
+      this.interruptTimer = undefined;
       this.ensureQuery();
       this.input?.push({
         type: "user",
@@ -353,16 +376,44 @@ export class Session {
       this.deps.log(`query ended with an error: ${errorText(err)}`);
     }
     input.close();
+    const ended: { task: BackgroundTask; toolUseId?: string }[] = [];
     if (this.q === q) {
       this.q = undefined;
       this.input = undefined;
       // The background tasks went with the process.
+      for (const task of this.background) {
+        ended.push({
+          task,
+          toolUseId: this.taskStarts.get(task.id)?.toolUseId,
+        });
+      }
       this.background = [];
+      this.taskStarts.clear();
       // A re-created query is checked again: its Claude Code process loads
       // the definitions anew.
       this.agentsChecked = false;
       this.agentsChecking = false;
       this.lostAgents = new Set();
+    }
+    // None of them reports its own end now: each gets one here, or the UI
+    // would show it running (and a stop for it) with nothing behind it.
+    for (const { task: t, toolUseId } of ended) {
+      await this.emit(
+        passthrough(
+          "system/task_notification",
+          {
+            type: "system",
+            subtype: "task_notification",
+            task_id: t.id,
+            ...(t.runId !== undefined && { run_id: t.runId }),
+            ...(toolUseId !== undefined && { tool_use_id: toolUseId }),
+            status: "stopped",
+            summary: "",
+            synthetic: true,
+          },
+          toolUseId,
+        ),
+      );
     }
     await this.lost();
   }
@@ -373,15 +424,7 @@ export class Session {
       // The session exists now: a restarted query resumes it.
       this.resumeNext = true;
     }
-    if (m.type === "system" && m.subtype === "background_tasks_changed") {
-      // Each message lists every live task: it replaces the last list.
-      const tasks: unknown = (m as { tasks?: unknown }).tasks;
-      this.background = Array.isArray(tasks)
-        ? tasks
-            .map((t: unknown) => (t as { task_id?: unknown } | null)?.task_id)
-            .filter((id): id is string => typeof id === "string")
-        : [];
-    }
+    if (m.type === "system") this.trackTask(m);
     if (
       this.turn === undefined &&
       !this.stopping &&
@@ -493,24 +536,58 @@ export class Session {
     }
   }
 
+  // trackTask follows the background tasks from Claude Code's task messages:
+  // the live list (each background_tasks_changed lists every live task and
+  // replaces the last list), and per task what its task_started said.
+  private trackTask(m: SDKMessage): void {
+    const raw = m as Record<string, unknown>;
+    const id = typeof raw.task_id === "string" ? raw.task_id : undefined;
+    switch (raw.subtype) {
+      case "background_tasks_changed": {
+        const tasks = Array.isArray(raw.tasks) ? (raw.tasks as unknown[]) : [];
+        this.background = [];
+        for (const t of tasks) {
+          const e = (t ?? {}) as Record<string, unknown>;
+          if (typeof e.task_id !== "string") continue;
+          this.background.push({
+            id: e.task_id,
+            ...(typeof e.run_id === "string" && { runId: e.run_id }),
+            ambient: e.ambient === true,
+          });
+        }
+        return;
+      }
+      case "task_started":
+        if (id === undefined) return;
+        this.taskStarts.set(id, {
+          ...(typeof raw.tool_use_id === "string" && {
+            toolUseId: raw.tool_use_id,
+          }),
+          // As the UI reads it: skip_transcript is ambient too.
+          ambient: raw.ambient === true || raw.skip_transcript === true,
+        });
+        return;
+      case "task_notification":
+        if (id !== undefined) this.taskStarts.delete(id);
+        return;
+    }
+  }
+
   // lost ends a turn whose query is gone (Claude Code exited or the SDK
   // failed): the next message starts a new query that resumes the session.
+  // The end of a turn the session announced is marked, as the result's is.
   private async lost(): Promise<void> {
     this.cancelRequests(CANCELLED);
     const turn = this.turn;
     if (turn === undefined) return;
     for (const d of this.translator.closeOpenTools()) await this.emit(d);
     this.endTurn();
-    await this.emit({
-      kind: "turn.ended",
-      data: turn.interrupted
-        ? { outcome: "interrupted", durationMs: this.now() - turn.startedAt }
-        : {
-            outcome: "error",
-            durationMs: this.now() - turn.startedAt,
-            errorCode: "provider_exited",
-          },
-    });
+    const durationMs = this.now() - turn.startedAt;
+    const data: TurnEnded = turn.interrupted
+      ? { outcome: "interrupted", durationMs }
+      : { outcome: "error", durationMs, errorCode: "provider_exited" };
+    if (turn.provider === true) data.origin = "provider";
+    await this.emit({ kind: "turn.ended", data });
   }
 
   private endTurn(): void {
@@ -528,15 +605,18 @@ export class Session {
     return new Promise((resolve) => this.idleWaiters.push(resolve));
   }
 
-  // interrupt: one stop, one thing. A running turn is interrupted and its
-  // background tasks stay (a dev server outlives the turn that started it);
-  // only a stop with no turn running ends them.
-  private async interrupt(): Promise<void> {
+  // interrupt: one stop, one thing, as the command says. A turn's stop
+  // interrupts the running turn and leaves its background tasks (a dev
+  // server outlives the turn that started it); with no turn it does nothing,
+  // so a stop that came late ends no background work. A stop of the
+  // background work ends the tasks only while no turn runs.
+  private async interrupt(background: boolean): Promise<void> {
     const turn = this.turn;
-    if (turn === undefined) {
-      await this.stopBackground();
+    if (background) {
+      if (turn === undefined) await this.stopBackground();
       return;
     }
+    if (turn === undefined) return;
     turn.interrupted = true;
     // Requests waiting for the owner are answered as the interrupt they are.
     this.cancelRequests(INTERRUPTED, true);
@@ -556,13 +636,18 @@ export class Session {
     }
   }
 
-  // stopBackground ends every background task Claude Code still runs. It
-  // reports nothing itself: each task's own task_notification tells it
-  // stopped. One failing stop does not keep the next from going out.
+  // stopBackground ends every background task Claude Code still runs that
+  // is work: an ambient one (a watcher, housekeeping) is not, the UI shows no
+  // stop for it, and it stays. It reports nothing itself: each task's own
+  // task_notification tells it stopped. One failing stop does not keep the
+  // next from going out.
   private async stopBackground(): Promise<void> {
     const q = this.q;
     if (q === undefined) return;
-    for (const id of [...this.background]) {
+    const work = this.background.filter(
+      (t) => !t.ambient && this.taskStarts.get(t.id)?.ambient !== true,
+    );
+    for (const { id } of work) {
       try {
         await q.stopTask(id);
       } catch (err) {
@@ -932,7 +1017,7 @@ export class Session {
       }
       this.stopping = true;
       if (this.turn !== undefined) {
-        await this.interrupt();
+        await this.interrupt(false);
         let timer: ReturnType<typeof setTimeout> | undefined;
         const grace = new Promise<void>((r) => {
           timer = setTimeout(r, this.deps.interruptGraceMs ?? 30_000);
