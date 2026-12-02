@@ -94,6 +94,11 @@ button.picker:disabled:hover {
 .queue .queue-error {
   margin: 0;
 }
+/* Interrupt & send asks first under its row; the .queue gap spaces it. */
+.queue .confirm.queue-confirm {
+  margin: 0;
+  font-size: 0.8125rem;
+}
 
 .crumb .crumb-pick {
   display: inline-flex;

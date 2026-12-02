@@ -9,8 +9,14 @@ export const composer = {
   stopBackground: "Stop background work",
   queued: "Queued",
   queueLabel: "Queued messages",
-  sendNow: "Send now",
+  sendNow: "Interrupt & send",
   remove: "Remove",
+  // Send now while a foreground command has run for a while: asked first.
+  interruptRunning:
+    "A command has been running for {{duration}}. Interrupt it?",
+  interruptAction: "Interrupt & send",
+  interruptConfirmLabel: "Confirm interrupt",
+  cancel: "Cancel",
   // While the agent waits on a question, the composer answers it.
   answerPlaceholder: "Answer the question",
   answer: "Send answer",
