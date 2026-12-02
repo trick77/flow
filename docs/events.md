@@ -23,8 +23,10 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   contract tests replace them with recorded real streams (`opencode/text-turn.sse` is one recorded OpenCode turn;
   `opencode/tool-turn.sse` a tool turn and a reasoning turn that is interrupted; `opencode/denied-turn.sse` one with a
   failed read, a rule-allowed command and a rejected permission; `opencode/request-turn.sse` two writes asking for
-  permission at once, a failing shell command and a question answered through the form API; and
-  `opencode/tool-turn.messages.json` the message list of that tool turn).
+  permission at once, a failing shell command and a question answered through the form API;
+  `opencode/tool-turn.messages.json` the message list of that tool turn; `opencode/background-shell.sse` a shell
+  command that outlives its timeout and the run the server starts for its result, and
+  `opencode/background-shell.messages.json` that session's message list).
 
 ## Envelope, ids, ordering
 
@@ -85,10 +87,13 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   it is down: once warm again the log still shows the task running until the next `session.resumed`.
   Flags: `skip_transcript` (housekeeping the SDK asks hosts to keep out of the transcript) hides the task, every
   message of it, no row (a task already shown keeps its row as it is, which still ends); `ambient` (not activity, the SDK asks hosts to keep it out of activity indicators) keeps
-  its row quiet: no spinner, no step count, not the line's current step, not running work. Mapped in the fold, not
+  its row quiet: no spinner, no step count, not the line's current step, not running work. OpenCode's job reports
+  (provider `opencode`, names the adapter's own) fold into the same rows: `job/started` as a background
+  `task_started` (`id` the task id, `title` the description, `parentTool` the call), `job/ended` as a
+  `task_notification` with its `status` (completed, failed, stopped). Mapped in the fold, not
   the sidecar: logs already hold them as pass-through. Every other name, any `user` message with more content, a
-  truncated `raw`, a task message without `task_id`, with an unknown `status` or an unreadable `patch`, and a
-  `task_updated` for a task the log never started keep the generic row.
+  truncated `raw`, a task message without `task_id` (a job report without `id`), with an unknown `status` or an
+  unreadable `patch`, and a `task_updated` for a task the log never started keep the generic row.
 - Every pass-through is counted in Flow's metering ledger (`internal/metering`, counter `passthrough`, class = name),
   so a new provider capability shows up in the numbers before anyone maps it.
 
@@ -366,8 +371,9 @@ to the session's `sessionID`; envelope `{id, type, location, data}`.
 | `permission.asked` (`id`, `action`, `resources`, `save`, `source.id`) | `permission.requested`; reply `POST /api/session/{id}/permission/{requestID}/reply {decision: once\|always\|reject}` |
 | `form.created` with `metadata.kind = question` | `question.asked`; reply `POST /api/session/{id}/form/{formID}/reply {answer}`, withdraw `DELETE /api/session/{id}/form/{formID}` |
 | `todowrite` tool calls | `todo.updated` — opencode serve 2.4.1 has no such tool and no todo event, so this adapter does not produce it |
-| `session.execution.started` | (host already wrote `turn.started`) |
-| `session.inbox.delivered` (`inboxID` = the prompt id) | starts the turn: only from here are its frames translated |
+| `session.execution.started` | with a turn open: nothing (host already wrote `turn.started`); with none: a run the server started, announced as a `turn.started {origin: provider}` draft, its `turn.ended` marked `origin: provider` |
+| `session.inbox.enqueued` (`item.payload.metadata`: `jobID`, `state`, `exit`) | a synthetic item with the `jobID` of a job reported running: `provider.passthrough` `job/ended` |
+| `session.inbox.delivered` (`inboxID` = the prompt id) | starts the turn: only from here are its frames translated. A crossed message's delivery makes the run its turn; the first delivery in a provider turn names the run's trigger, the anchor its record is found by |
 | `session.execution.succeeded` / `.interrupted` / `.failed` | `turn.ended` completed / interrupted / error |
 | `session.step.ended` (`cost`, `tokens`) | summed into `turn.ended.usage`, `costUsd`, and per model into `models` |
 | `session.retry.scheduled`, `session.compaction.ended` | no mapping yet: neither was seen in a recording, so they travel like any other `session.*` frame (`provider.passthrough`) |
@@ -413,8 +419,9 @@ provisional). A question the owner refuses is withdrawn instead of answered (`DE
 provisional: from the API description, not measured), and so is a form of another kind: Flow shows nobody a form it
 has no owner question for, and the agent would wait.
 
-These frames carry nothing for the log and produce no draft: `session.created`, `session.renamed`,
-`session.inbox.enqueued`, `session.inbox.delivered`, `session.execution.started`, `session.instructions.updated`,
+These frames carry nothing for the log and produce no draft (bar the inbox and start cases in the table above):
+`session.created`, `session.renamed`, `session.inbox.enqueued`, `session.inbox.delivered`,
+`session.execution.started`, `session.instructions.updated`,
 `session.step.started`, `session.step.first-token`, `session.step.streamed`, `session.text.started`,
 `session.reasoning.started`, `session.reasoning.delta`, `session.tool.input.started`, `session.tool.input.ended`,
 `session.usage.updated`, `session.permissions`, `session.agent.selected`, `session.model.selected`.
@@ -445,14 +452,64 @@ sessions (the plan arrives as text), and a `plan.reply` has no effect.
 Subagents: Flow denies OpenCode's subagent tool in its sessions, in every mode: `subagent` and `task`, the name it had
 in other versions. `task` is a guard, not a tool the measured server has: opencode serve 2.4.1 has no such action, and
 a rule whose action no tool asserts matches nothing. The tool always runs in the background: it returns at once, the
-session's execution ends, and the server runs the session again by itself when the subagent is done. The OpenCode
-adapter announces no such turn yet, so that execution's answer would be dropped, and the subagent's steps would be
-missing from the turn's usage and cost. Allowing it needs the adapter to announce turns the provider starts.
+session's execution ends, and the server runs the session again by itself when the subagent is done. The adapter
+announces that run (below), but the subagent's steps and cost arrive under the child session's id, which the adapter
+does not attribute to a turn: they would be missing from the turn's rows, usage and cost. That keeps the tool denied.
 
-Other background results exist and report the same way: a shell command that outlived its timeout comes back as a
-synthetic inbox item (`metadata.source: shell`), and the server starts an execution of the session for it by itself.
-The adapter announces no turn for that execution either: it is not shown and not counted, and it is stopped before the
-next message is posted.
+Runs the server starts by itself: a shell command that outlived its timeout comes back as a synthetic inbox item
+(`metadata.source: shell`, `jobID`, `state`, `exit`), and the server starts an execution of the session for it. Its
+`session.execution.started`, seen with no turn open, is announced (`turn.started {origin: provider}` draft); the turn
+is live at once, no prompt to wait for. Its frames translate like any turn's, and every `turn.ended` of it carries
+`origin: provider`, the mark the host tells it from the owner's turn by. Its first `session.inbox.delivered` names
+the trigger, the synthetic item's inbox id, which the message list files the run's entries under. A tail of an
+earlier execution has no start frame and is still dropped.
+
+A message can cross such a run: the host sent it before it read the announcement, so it holds the message's turn open
+and dropped the draft. The adapter posts the message without a stop first; the server takes it into the run at its
+next step boundary (no delivery bound, a long tool can hold it back), and from its `session.inbox.delivered` on the
+run is the message's turn, its end unmarked, its sums so far kept. A run that ends before that delivery hands its
+sums to the message's own turn, which then waits for its delivery as any turn does. A stop in between takes the
+queued message back (`DELETE /api/session/{id}/inbox/{inboxID}`) and the run ends as the owner's turn; a take-back that fails reports
+`notice {interrupt_failed}` and the message keeps its turn. A post that fails ends the message's turn and announces
+the run again.
+
+Stream break in a provider turn: a crossed message still queued makes the run its turn, caught up by its prompt; a
+trigger seen delivered is the anchor, and the turn catches up like any turn from the trigger's inbox id; with neither
+it ends as a catch-up that gave out (`turn.ended {error, adapter_exited}`, no `message_may_not_have_run`: no message
+of the owner's) and the next post stops what still runs. A break with no turn open: once back, the adapter asks
+whether the session runs (`GET /api/session/active`). If it does and the message list since the last idle entry
+starts with a synthetic item, that run is announced with the item as its anchor and filled from the list (rows,
+usage, cost), its own frames go on from there; any other running session, or a list that cannot say, is stopped
+before the next post as before. A run that begins and ends wholly inside a break is not reconstructed: not shown,
+not counted.
+
+Background jobs: `GET /api/experimental/job?sessionID=<id>&descendants=true` lists a session's jobs, its subagent
+sessions' included (`kind` `shell` or `subagent`, `id`, `sessionID`, `status` `running` while it runs, `title`; a job
+that ended is no longer listed); `POST /api/experimental/job/{id}/cancel` stops one (a 404, the job ended meanwhile,
+is no error). Experimental, may change with a server version; Flow pins the version, so a change shows as a failing
+call. The adapter reports jobs as `provider.passthrough` of its own names, `parentTool` the call the job went to the
+background from when known (the call's `session.tool.progress` names it in `metadata.shellID`):
+
+- `job/started` `{id, kind, title}`: at a turn's end, before its `turn.ended`, for a running job of this session not
+  reported yet. The job list is read then only when the turn moved a shell to the background, a reported job has no
+  end yet, or the host's life has not read it once; a list that cannot be read reports nothing.
+- `job/ended` `{id, status, exit?}`: from the `session.inbox.enqueued` synthetic item whose `jobID` is a reported job
+  (`state: cancelled` → `stopped`, non-zero `exit` → `failed`, else `completed`; `exit` when the item has one), or
+  `stopped` at a turn's end for a reported job the list no longer holds. A job never reported started is not
+  reported ended.
+
+The UI's fold reads both into the same task rows as Claude's task messages (Pass-through).
+
+Background stop (`turn.interrupt {background: true}`, no turn open): the adapter lists the session's jobs and cancels
+the running ones; a list or cancel that fails reports `notice {interrupt_failed}`, the other jobs are still
+cancelled. The server answers each cancel with a synthetic item (`state: cancelled`) and starts a run for it, which
+would call the model: the adapter interrupts that run at once and announces nothing, also when it finds it only
+after a stream break. A run the server starts for another reason while such an item is outstanding is stopped with
+it. The result stays in the agent's history and goes in with the next run.
+
+Measured against opencode serve 2.4.2 on Linux: a background result that arrives while a run is going is taken into
+that run; an interrupt leaves an undelivered inbox item queued, delivered with the next run; the stream carries no
+frame of a shell job itself (`experimental.job.updated` was not seen for one), so nothing builds on it.
 
 ## Commands
 
@@ -460,7 +517,7 @@ next message is posted.
 |---|---|---|
 | `message.send` | Flow (browser message, parent session) | idle: `message.user`, `turn.started`, deliver; busy: `message.queued` (or with interrupt `message.queued {front}`, then interrupt) |
 | `message.send_now`, `message.remove` | Flow | send now: `message.queued {front}` again under the message's id (it moves to the head; the queue holds each id once, where its last `message.queued` put it), interrupt + deliver; remove: drop it |
-| `turn.interrupt` | Flow | Without `background` (a turn's stop): a turn open → `interrupt()` / OpenCode interrupt; background tasks keep running (a dev server outlives the turn that started it). No turn open → nothing, so a stop that came late ends no background work. With `background: true` (the API's `{"background": true}`): no turn open → the host logs nothing and hands it to the adapter; Claude stops every background task Claude Code lists (the last `system/background_tasks_changed`, each one the whole list) except ambient ones (`ambient`, or `ambient`/`skip_transcript` on its `task_started`), each reporting `task_notification {stopped}`; OpenCode ignores it. A turn open → nothing. Tasks still listed when the query ends get a synthetic `task_notification {stopped, synthetic: true}` passthrough each, before the end of a turn still open, except ambient ones and those whose own `task_notification` already came; when the sidecar process dies the Claude adapter writes the same ends for the tasks it saw listed and the sidecar did not end |
+| `turn.interrupt` | Flow | Without `background` (a turn's stop): a turn open → `interrupt()` / OpenCode interrupt; background tasks keep running (a dev server outlives the turn that started it). No turn open → nothing, so a stop that came late ends no background work. With `background: true` (the API's `{"background": true}`): no turn open → the host logs nothing and hands it to the adapter; Claude stops every background task Claude Code lists (the last `system/background_tasks_changed`, each one the whole list) except ambient ones (`ambient`, or `ambient`/`skip_transcript` on its `task_started`), each reporting `task_notification {stopped}`; OpenCode cancels the session's running jobs and interrupts the run each cancelled result wakes, announcing none (OpenCode section), each reported job ending `job/ended {stopped}`. A turn open → nothing. Tasks still listed when the query ends get a synthetic `task_notification {stopped, synthetic: true}` passthrough each, before the end of a turn still open, except ambient ones and those whose own `task_notification` already came; when the sidecar process dies the Claude adapter writes the same ends for the tasks it saw listed and the sidecar did not end |
 | `permission.reply`, `question.reply`, `plan.reply` | Flow (owner only) | resolve the open request; a `plan.reply` approval without `mode` in an orchestrator session still in plan mode continues it in `auto`, held to the cap, not when the cap is `plan` |
 | `settings.set` | Flow | `setModel`/`applyFlagSettings` (effort)/`setPermissionMode`, `session.settings` |
 | `gate.update` | Flow's gate queue | `gate.*`, status `queued`/`working` |
