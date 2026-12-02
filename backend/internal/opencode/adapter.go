@@ -342,19 +342,22 @@ func (r *run) broke(err error) {
 	}
 	r.a.cfg.Log.Warn("opencode event stream ended", "err", err)
 	if r.turn != nil && r.turn.provider {
-		if !r.turn.hasCrossed() {
-			// A turn the server started has no prompt of Flow's, and the record is found by that prompt: nothing can
-			// catch it up. It ends here as a catch-up that gave out ends, and the next post stops whatever of it still
-			// runs.
+		switch {
+		case r.turn.hasCrossed():
+			// A message crossed the run, and the host holds that message's turn open: the run is taken as the message's
+			// turn, and the message's prompt is what its record is found by. Whether the prompt was delivered is not
+			// known, so the turn waits for it like a turn whose delivery the stream has not shown yet.
+			r.turn.adopt()
+			r.turn.live = false
+		case r.turn.prompt == "":
+			// The run's trigger was not seen delivered yet (the break came between its start frame and its delivery),
+			// and the record is found by that trigger: nothing can catch it up. It ends here as a catch-up that gave
+			// out ends, and the next post stops whatever of it still runs.
 			r.endUncaught()
 			r.scheduleRetry()
 			return
 		}
-		// A message crossed the run, and the host holds that message's turn open: the run is taken as the message's
-		// turn, and the message's prompt is what its record is found by. Whether the prompt was delivered is not
-		// known, so the turn waits for it like a turn whose delivery the stream has not shown yet.
-		r.turn.adopt()
-		r.turn.live = false
+		// Otherwise the run's trigger is the turn's anchor (frame): it catches up like any live turn.
 	}
 	if r.turn == nil {
 		// With no turn open, an execution the server starts while the stream is down (a background shell result) is
@@ -373,12 +376,13 @@ func (r *run) broke(err error) {
 
 // catchUp reads the open turn's record from the message list and emits what the stream lost before the break. The
 // prompt being in the list is what says the turn ran, whether or not its delivery frame was seen; a list that does not
-// hold it means the server still has it queued, unless the turn is live already. A failed read is tried again after
-// the reconnect wait, while the catch-up's bound runs.
+// hold it means the server still has it queued, unless the turn is live already. A run the server started is found by
+// its anchor, the inbox item it was delivered for, and is live from its start. A failed read is tried again after the
+// reconnect wait, while the catch-up's bound runs.
 func (r *run) catchUp() {
-	if r.turn == nil || r.turn.provider {
-		// A turn the server started never catches up: the break ended it, or made it the turn of the message that
-		// crossed it (broke).
+	if r.turn == nil || r.turn.prompt == "" {
+		// A run the server started whose trigger was never seen delivered has nothing to find its record by: the break
+		// ended it (broke).
 		return
 	}
 	t := r.turn
@@ -485,8 +489,8 @@ func (r *run) applyRecord(msgs []Message) bool {
 // rows included. False when the record cannot be read or holds no end: the caller then ends the turn its own way.
 func (r *run) endFromRecord() bool {
 	t := r.turn
-	if t == nil || t.provider {
-		// A turn the server started has no prompt to find its record by.
+	if t == nil || t.prompt == "" {
+		// A run the server started whose trigger was never seen delivered has nothing to find its record by.
 		return false
 	}
 	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.prompt)
@@ -511,9 +515,12 @@ func (r *run) stayCatchingUp() {
 	r.resyncRetryC = time.After(r.a.cfg.Reconnect)
 }
 
-// checkIdle settles a stream break that came with no turn open, once the stream is back: the next post stops the
-// session first only when it runs now, or when the active list cannot say. Frames from here on are seen, so a later
-// execution opens a turn by its own start frame.
+// checkIdle settles a stream break that came with no turn open, once the stream is back. A session that runs now may
+// run an execution the server started during the break: when the record shows one, it is taken up as a turn of the
+// provider's (resumeProviderRun). Any other running session, or an active list that cannot say, is stopped by the
+// next post first. Frames from here on are seen, so a later execution opens a turn by its own start frame. An
+// execution that began and ended wholly inside the break is not rebuilt: the session is idle by now, and nothing of it
+// is shown or counted.
 func (r *run) checkIdle() {
 	if !r.unchecked {
 		return
@@ -526,9 +533,37 @@ func (r *run) checkIdle() {
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode active list not read after a reconnect", "err", err)
 	}
-	if err != nil || runs {
-		r.dirty = true
+	if err == nil && !runs {
+		return
 	}
+	if err == nil && r.resumeProviderRun() {
+		return
+	}
+	r.dirty = true
+}
+
+// resumeProviderRun takes up an execution the server started by itself while the stream was down: the record's
+// entries since the last idle one are the running execution's, and when the oldest of them is a synthetic inbox item,
+// the server ran the session for that item. The run opens as a turn of the provider's with that item as its anchor,
+// the rows and sums the break hid come from the record, and its own frames take it on from here; a step the record
+// already gave is not shown or counted again when its frames follow. False when the record cannot be read, holds no
+// execution bounded by an idle entry, or the execution's first entry is anything but a synthetic item (a run this build
+// cannot tell the trigger of, or a prompt of Flow's): the caller then stops the session before the next post.
+func (r *run) resumeProviderRun() bool {
+	msgs, found, err := r.a.cfg.Client.MessagesSinceIdle(r.ctx, r.sid)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode message list not read after a reconnect", "err", err)
+		return false
+	}
+	if !found || len(msgs) == 0 || msgs[0].Type != "synthetic" {
+		return false
+	}
+	r.startProviderTurn()
+	r.turn.prompt = msgs[0].ID
+	// The entries stop above the last idle one, so they hold no end: the run goes on live, and its end frame ends it.
+	r.applyRecord(msgs)
+	r.pendingRequests(true)
+	return true
 }
 
 // executeRunning reports whether the session executes now. A turn whose record has no end is either still running or
@@ -706,6 +741,12 @@ func (r *run) frame(env Envelope) {
 		// The server took the crossed message into the run: the run is that message's turn from here (send).
 		r.turn.adopt()
 		return
+	}
+	if r.turn.provider && r.turn.prompt == "" && env.Type == "session.inbox.delivered" {
+		// The first item the server delivers into a run it started is the run's trigger (a synthetic item: a
+		// background result), and the record lists the run's entries above it under the same id: it is the anchor a
+		// catch-up finds the run's record by. A crossed message's delivery never gets here, as it adopted above.
+		r.turn.prompt = inboxID(env.Data)
 	}
 	if !r.turn.live {
 		// The turn is not this execution's until its own prompt is delivered: what arrives before belongs to an
