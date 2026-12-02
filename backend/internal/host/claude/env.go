@@ -27,7 +27,7 @@ const MCPTokenVar = "BACKEND_MCP_TOKEN" //nolint:gosec // a variable's name, not
 // the unit has it; the layout values below fill in only what the unit lacks.
 var passed = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ",
 	"TMPDIR", "TERM", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL",
-	"GOMODCACHE", "GOPATH", "GOCACHE", "npm_config_cache", "PLAYWRIGHT_BROWSERS_PATH", "DISABLE_AUTOUPDATER",
+	"GOMODCACHE", "GOPATH", "GOCACHE", "GOLANGCI_LINT_CACHE", "npm_config_cache", "PLAYWRIGHT_BROWSERS_PATH", "DISABLE_AUTOUPDATER",
 	"OPENCODE_DISABLE_AUTOUPDATE"}
 
 // defaultPath is systemd's PATH, for a host started without one.
@@ -66,6 +66,8 @@ func Env(base []string, auth event.ClaudeAuth) (env []string, ok bool) {
 		"PATH":                     defaultPath,
 		"HOME":                     layout.Home,
 		"GOMODCACHE":               layout.GoModCache,
+		"GOCACHE":                  layout.GoBuildCache,
+		"GOLANGCI_LINT_CACHE":      layout.LintCache,
 		"npm_config_cache":         layout.NPMCache,
 		"PLAYWRIGHT_BROWSERS_PATH": layout.PlaywrightDir,
 		"DISABLE_AUTOUPDATER":      "1",

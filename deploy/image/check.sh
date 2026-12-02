@@ -101,12 +101,15 @@ for v in PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright DISABLE_AUTOUPDATER=1 OPENC
 done
 have="$(go env GOMODCACHE)"
 is go-modcache "$have" "$have" [ "$have" = /srv/flow-home/cache/go-mod ]
+have="$(go env GOCACHE)"
+is go-cache "$have" "$have" [ "$have" = /srv/flow-home/cache/go-build ]
 have="$(npm config get cache)"
 is npm-cache "$have" "$have" [ "$have" = /srv/flow-home/cache/npm ]
 # Every home-volume directory layout names (CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME, XDG_DATA_HOME, the config
 # checkout, the caches), the browsers and the home.
 for d in /srv/flow-home/claude /srv/flow-home/config /srv/flow-home/data /srv/flow-home/agent-config \
-	/srv/flow-home/cache /srv/flow-home/cache/go-mod /srv/flow-home/cache/npm /opt/ms-playwright "$HOME"; do
+	/srv/flow-home/cache /srv/flow-home/cache/go-mod /srv/flow-home/cache/npm /srv/flow-home/cache/go-build \
+	/srv/flow-home/cache/golangci-lint /opt/ms-playwright "$HOME"; do
 	is writable "$d" "$d is missing or not writable for $(id -un)" writable_dir "$d"
 done
 
