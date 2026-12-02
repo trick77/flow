@@ -357,6 +357,16 @@ func (c *Client) SetLimits(ctx context.Context, name string, l sandbox.Limits) e
 	return err
 }
 
+// SetCPULimit implements sandbox.Runtime. The PATCH carries limits.cpu alone, so limits.memory stays as it is; 0
+// is sent empty, which Incus takes as unset.
+func (c *Client) SetCPULimit(ctx context.Context, name string, cpus int) error {
+	v := ""
+	if cpus > 0 {
+		v = strconv.Itoa(cpus)
+	}
+	return c.sync(ctx, http.MethodPatch, inst(name), map[string]any{"config": map[string]string{"limits.cpu": v}})
+}
+
 // EnsureVolume implements sandbox.Runtime.
 func (c *Client) EnsureVolume(ctx context.Context, v sandbox.Volume) error {
 	vols := "/1.0/storage-pools/" + url.PathEscape(c.pool) + "/volumes"

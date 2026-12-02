@@ -428,6 +428,25 @@ func TestLifecycle(t *testing.T) {
 	if got := f.instances["sb1"].config; got["limits.cpu"] != "" || got["limits.memory"] != "" {
 		t.Errorf("limits after SetLimits{}: %v", got)
 	}
+	// SetCPULimit touches limits.cpu alone: a memory limit set before stays.
+	if err := c.SetLimits(ctx, "sb1", sandbox.Limits{MemoryBytes: 1 << 30}); err != nil {
+		t.Error(err)
+	}
+	if err := c.SetCPULimit(ctx, "sb1", 2); err != nil {
+		t.Error(err)
+	}
+	if got := f.instances["sb1"].config; got["limits.cpu"] != "2" || got["limits.memory"] != "1073741824" {
+		t.Errorf("limits after SetCPULimit(2): %v", got)
+	}
+	if err := c.SetCPULimit(ctx, "sb1", 0); err != nil {
+		t.Error(err)
+	}
+	if got := f.instances["sb1"].config; got["limits.cpu"] != "" || got["limits.memory"] != "1073741824" {
+		t.Errorf("limits after SetCPULimit(0): %v", got)
+	}
+	if err := c.SetLimits(ctx, "sb1", sandbox.Limits{}); err != nil {
+		t.Error(err)
+	}
 	if err := c.Delete(ctx, "sb1"); !errors.Is(err, sandbox.ErrState) {
 		t.Errorf("delete of a running instance: %v", err)
 	}

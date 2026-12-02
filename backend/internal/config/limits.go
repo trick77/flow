@@ -7,9 +7,9 @@ import "github.com/trick77/ship/kit/env"
 // image lab). 4 GiB was the floor, so a sandbox gets 6 GiB.
 const (
 	DefaultSandboxMemoryMiB = 6 << 10
-	// DefaultSandboxCPUs: half of the target host's 8 threads, so one sandbox's build leaves the other half to Flow,
-	// the host's other containers and a second sandbox.
-	DefaultSandboxCPUs = 4
+	// DefaultSandboxCPUs: no CPU cap, a build may use all of the host's threads (measured: a race-enabled Go test
+	// run held exactly the 3-core session quota for about 10 min). The memory and tasks bounds stay.
+	DefaultSandboxCPUs = 0
 	// DefaultSessionTasks bounds the threads and processes of one session (agent, its builds, test binaries,
 	// browsers): far above a race-enabled Go build or a Playwright run, low enough to stop a fork bomb before the
 	// sandbox's own units (flowd, terminals, other sessions) starve.
@@ -25,8 +25,8 @@ type SessionLimits struct {
 
 // loadSessionLimits reads BACKEND_SESSION_MEMORY_MIB, _CPU_PERCENT and _TASKS_MAX. The defaults follow the
 // sandbox's: memory is the sandbox's less 1 GiB (5 GiB of 6: a full check plus Claude Code and the sidecar, and room
-// left for flowd, Docker's daemon and a terminal), CPU all but one of its CPUs, so the session past its bound is
-// what the kernel kills or throttles, never the sandbox.
+// left for flowd, Docker's daemon and a terminal), CPU all but one of its CPUs only when the sandbox has a CPU limit
+// (none by default), so the session past its bound is what the kernel kills or throttles, never the sandbox.
 func loadSessionLimits(r *env.Reader, sandboxMemory int64, sandboxCPUs int) SessionLimits {
 	defMem := 0
 	if mib := int(sandboxMemory >> 20); mib > 0 {

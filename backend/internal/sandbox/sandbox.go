@@ -123,6 +123,8 @@ type Runtime interface {
 	Stop(ctx context.Context, name string, timeout time.Duration) error
 	Delete(ctx context.Context, name string) error
 	SetLimits(ctx context.Context, name string, l Limits) error
+	// SetCPULimit sets only the CPU limit (0: none), leaving memory as it is; safe on a running instance.
+	SetCPULimit(ctx context.Context, name string, cpus int) error
 	// EnsureVolume creates the volume when missing; an existing one is left as it is.
 	EnsureVolume(ctx context.Context, v Volume) error
 	// Attach mounts a volume into an instance; attaching the same volume at the same path again is a no-op.

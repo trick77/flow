@@ -102,6 +102,30 @@ func TestStart_setsLimits(t *testing.T) {
 	}
 }
 
+// A running instance gets the settings' CPU limit live at its next bring-up, without a restart; its memory limit
+// waits for the next start (a lower one live would OOM-kill running work).
+func TestBring_setsLimitsLive(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx, pid); err != nil {
+		t.Fatal(err)
+	}
+	r.m.Forget(pid)
+	starts := r.rt.Starts
+	mem := r.m.Memory
+	r.m.Memory, r.m.CPUs = mem/2, 2
+	if _, err := r.m.Ensure(ctx, pid); err != nil {
+		t.Fatal(err)
+	}
+	in, _ := r.rt.Instance("flow-b679dbb3324e")
+	if in.Status != sandbox.StatusRunning || r.rt.Starts != starts {
+		t.Errorf("status %s, starts %d → %d: restarted", in.Status, starts, r.rt.Starts)
+	}
+	if in.Limits != (sandbox.Limits{MemoryBytes: mem, CPUs: 2}) {
+		t.Errorf("limits %+v, want cpus 2 live, memory %d kept", in.Limits, mem)
+	}
+}
+
 // Every bring-up pushes the current set; PushEnv reaches warm sandboxes and starts no stopped one.
 func TestPushEnv(t *testing.T) {
 	r := newRig(t)
