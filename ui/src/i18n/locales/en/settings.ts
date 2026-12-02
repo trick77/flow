@@ -50,6 +50,28 @@ export const settings = {
     "Too long: at most {{max}} bytes, this is {{over}} over. Shorten it to save.",
   invalidInstructions:
     "Not saved: the text holds a control character, such as a terminal escape sequence. Line breaks and tabs are fine; at most {{max}} bytes.",
+  configRepo: "Config repository",
+  configRepoPlaceholder: "owner/name",
+  configRepoHint:
+    "Your agent configuration repository. Flow keeps a checkout in the sandboxes and adds its common.md to every new Claude session's instructions.",
+  invalidConfigRepo: "Not a GitHub repository (owner/name).",
+  configSyncNow: "Sync now",
+  configSyncNever: "Not synced yet.",
+  configSyncing: "Syncing…",
+  configSynced_one: "Synced {{commit}} · {{n}} file · {{time}}",
+  configSynced_other: "Synced {{commit}} · {{n}} files · {{time}}",
+  // A sync state without its time.
+  configSyncedUndated_one: "Synced {{commit}} · {{n}} file",
+  configSyncedUndated_other: "Synced {{commit}} · {{n}} files",
+  configSyncConflict:
+    "The checkout in the sandbox has local changes or commits; Flow left it as it is.",
+  configSyncUpstream:
+    "Could not fetch the repository. Is the GitHub App installed on it?",
+  configSyncNoSandbox: "No sandbox is running. Open a session and sync again.",
+  configSyncOldSandbox:
+    "The sandbox runs an older Flow. Restart it and sync again.",
+  configSyncFailed: "Sync failed.",
+  configSyncUsing: "Using {{commit}}.",
   attribution: "Add Claude attribution to commits and pull requests",
   attributionHint:
     "When off, commits and pull requests carry no Co-Authored-By trailer or Claude line.",

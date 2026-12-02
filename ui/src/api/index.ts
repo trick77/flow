@@ -37,6 +37,7 @@ export {
   sendMessage,
   sendQueuedNow,
   startGitHubDeviceFlow,
+  syncConfigRepo,
   updateProfile,
   updateProject,
   updateSession,

@@ -15,12 +15,14 @@ import {
   errorCode,
   getConnections,
   getProfile,
+  syncConfigRepo,
   updateProfile,
 } from "../api";
 import {
   AGENT_LANGUAGE_VALUES,
   type AgentLanguage,
   type ApiKey,
+  type ConfigSync,
   type ErrorCode,
   type GitHubConnection,
   type Profile,
@@ -50,15 +52,19 @@ type Loaded =
 // subscription token and API key, and the DeepSeek key OpenCode uses, shown
 // only as stored or not, never as their values).
 // connectionsRev counts the app stream's connections.updated frames: each
-// one reads the connections again.
+// one reads the connections again. profileRev counts its profile.updated
+// frames: each one reads the profile again for the config sync state (the
+// forms keep what is being edited).
 export function SettingsPage({
   nav,
   onBack,
   connectionsRev = 0,
+  profileRev = 0,
 }: {
   nav: ReactNode;
   onBack?: () => void;
   connectionsRev?: number;
+  profileRev?: number;
 }) {
   const { t } = useTranslation("settings");
   const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
@@ -113,6 +119,45 @@ export function SettingsPage({
     };
   }, [connectionsRev, refetch]);
 
+  // The config sync state, newest answer wins: the profile read on a
+  // profile.updated, a Sync now.
+  const syncSeq = useRef(0);
+  const setSync = useCallback((configSync: ConfigSync, wins = true) => {
+    if (wins) syncSeq.current++;
+    setLoaded((l) =>
+      l.kind === "ready" ? { ...l, profile: { ...l.profile, configSync } } : l,
+    );
+  }, []);
+  // Bumped to read the profile again after a save changed the repository.
+  const [reread, setReread] = useState(0);
+  // A save of the agent form answers with the state from before the sync it
+  // may have started; the server publishes that sync's states right after,
+  // possibly before this answer. Shown, but it drops no read in flight, and
+  // a changed repository reads the profile once more: a read that landed
+  // before this answer is not left overwritten.
+  const onSaved = useCallback(
+    (configSync: ConfigSync, repoChanged: boolean) => {
+      setSync(configSync, false);
+      if (repoChanged) setReread((n) => n + 1);
+    },
+    [setSync],
+  );
+  useEffect(() => {
+    // The first load reads the profile itself.
+    if (!ready.current) return;
+    let live = true;
+    const asked = syncSeq.current;
+    getProfile().then(
+      (p) => {
+        if (live && asked === syncSeq.current) setSync(p.configSync);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [profileRev, reread, setSync]);
+
   const setKeys = (update: (keys: ApiKey[]) => ApiKey[]) =>
     setLoaded((l) => (l.kind === "ready" ? { ...l, keys: update(l.keys) } : l));
   const onConnected = useCallback((github: GitHubConnection) => {
@@ -142,7 +187,12 @@ export function SettingsPage({
               <h2 id="set-agent">{t("agent")}</h2>
               <p className="sec-hint">{t("agentHint")}</p>
             </div>
-            <AgentForm initial={loaded.profile} />
+            <AgentForm
+              initial={loaded.profile}
+              sync={loaded.profile.configSync}
+              onSync={setSync}
+              onSaved={onSaved}
+            />
           </section>
           <section className="set-sec" aria-labelledby="set-connections">
             <div>
@@ -364,17 +414,74 @@ export function instructionBytes(text: string): number {
 
 type AgentFields = Pick<
   Profile,
-  "defaultModel" | "agentLanguage" | "agentInstructions" | "claudeAttribution"
+  | "defaultModel"
+  | "agentLanguage"
+  | "agentInstructions"
+  | "claudeAttribution"
+  | "configRepo"
 >;
 
 // agentDefaults is the agent part of a profile, defaults for what it lacks.
-function agentDefaults(p: Partial<AgentFields>): AgentFields {
+function agentDefaults(p: Partial<AgentFields>): Required<AgentFields> {
   return {
     defaultModel: p.defaultModel ?? "",
     agentLanguage: p.agentLanguage ?? "auto",
     agentInstructions: p.agentInstructions ?? "",
     claudeAttribution: p.claudeAttribution ?? false,
+    configRepo: p.configRepo ?? "",
   };
+}
+
+// syncFailureKeys says why a config sync failed, by its error code.
+const syncFailureKeys: Partial<
+  Record<
+    ErrorCode,
+    | "configSyncConflict"
+    | "configSyncUpstream"
+    | "configSyncNoSandbox"
+    | "configSyncOldSandbox"
+  >
+> = {
+  conflict: "configSyncConflict",
+  upstream: "configSyncUpstream",
+  sandbox_unavailable: "configSyncNoSandbox",
+  not_implemented: "configSyncOldSandbox",
+};
+
+// ConfigSyncLine is the config repository's sync state in one line.
+function ConfigSyncLine({ sync }: { sync: ConfigSync }) {
+  const { t } = useTranslation("settings");
+  const commit = sync.commit?.slice(0, 7) ?? "";
+  if (sync.state === "failed") {
+    const why = t(
+      (sync.errorCode && syncFailureKeys[sync.errorCode]) ?? "configSyncFailed",
+    );
+    return (
+      <span className="err" role="status">
+        {commit === "" ? why : `${why} ${t("configSyncUsing", { commit })}`}
+      </span>
+    );
+  }
+  let text: string;
+  if (sync.state === "syncing") {
+    text = t("configSyncing");
+  } else if (sync.state === "synced") {
+    const files = sync.files ?? 0;
+    const args = { count: files, n: formatNumber(files), commit };
+    text = sync.syncedAt
+      ? t("configSynced", {
+          ...args,
+          time: formatDateTime(new Date(sync.syncedAt)),
+        })
+      : t("configSyncedUndated", args);
+  } else {
+    text = t("configSyncNever");
+  }
+  return (
+    <span className="form-status" role="status">
+      {text}
+    </span>
+  );
 }
 
 // The agent languages offered, labelled as each names itself.
@@ -391,8 +498,19 @@ const languageKeys: Record<
 // AgentForm edits how the agents of new sessions work with the owner: the
 // model a new session begins with, the language they talk in (independent of the UI's), the owner's standing
 // instructions, and whether Claude adds its attribution to commits and pull
-// requests (off unless turned on here).
-function AgentForm({ initial }: { initial: Profile }) {
+// requests (off unless turned on here), and the config repository with its
+// sync state (sync, onSync: the page holds it, a profile.updated changes it).
+function AgentForm({
+  initial,
+  sync,
+  onSync,
+  onSaved,
+}: {
+  initial: Profile;
+  sync: ConfigSync;
+  onSync: (s: ConfigSync) => void;
+  onSaved: (s: ConfigSync, repoChanged: boolean) => void;
+}) {
   const { t } = useTranslation("settings");
   // A profile from a server before these fields lacks them: the defaults.
   const [saved, setSaved] = useState(() => agentDefaults(initial));
@@ -400,17 +518,36 @@ function AgentForm({ initial }: { initial: Profile }) {
   const [language, setLanguage] = useState(saved.agentLanguage);
   const [text, setText] = useState(saved.agentInstructions);
   const [attribution, setAttribution] = useState(saved.claudeAttribution);
+  const [repo, setRepo] = useState(saved.configRepo);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [failure, setFailure] = useState<Failure>();
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncFailure, setSyncFailure] = useState<ErrorCode>();
 
   const bytes = instructionBytes(text);
   const over = bytes > MAX_INSTRUCTIONS;
+  const repoDirty = repo.trim() !== saved.configRepo;
   const dirty =
     model !== saved.defaultModel ||
     language !== saved.agentLanguage ||
     normaliseInstructions(text) !== saved.agentInstructions ||
-    attribution !== saved.claudeAttribution;
+    attribution !== saved.claudeAttribution ||
+    repoDirty;
+  const syncNow = () => {
+    setSyncBusy(true);
+    setSyncFailure(undefined);
+    syncConfigRepo().then(
+      (s) => {
+        onSync(s);
+        setSyncBusy(false);
+      },
+      (err: unknown) => {
+        setSyncFailure(failureOf(err).code);
+        setSyncBusy(false);
+      },
+    );
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (over) return;
@@ -419,11 +556,13 @@ function AgentForm({ initial }: { initial: Profile }) {
     setFailure(undefined);
     // The default model only when changed here: the page read it once, and
     // a save of another field must not overwrite one set elsewhere since.
+    // The config repository likewise.
     updateProfile({
       ...(model !== saved.defaultModel && { defaultModel: model }),
       agentLanguage: language,
       agentInstructions: text,
       claudeAttribution: attribution,
+      ...(repoDirty && { configRepo: repo.trim() }),
     }).then(
       (p) => {
         const a = agentDefaults(p);
@@ -432,6 +571,8 @@ function AgentForm({ initial }: { initial: Profile }) {
         setLanguage(a.agentLanguage);
         setText(a.agentInstructions);
         setAttribution(a.claudeAttribution);
+        setRepo(a.configRepo);
+        if (p.configSync) onSaved(p.configSync, repoDirty);
         setBusy(false);
         setDone(true);
       },
@@ -445,9 +586,19 @@ function AgentForm({ initial }: { initial: Profile }) {
   // The default model, the language and the attribution share the error below the form: a change to any
   // clears it, as the textarea clears its own.
   const editedOther = () => {
-    if (failure && failure.field !== "agentInstructions") setFailure(undefined);
+    if (
+      failure &&
+      failure.field !== "agentInstructions" &&
+      failure.field !== "configRepo"
+    ) {
+      setFailure(undefined);
+    }
     edited();
   };
+  // Fields with an error of their own: the shared error below the form
+  // leaves them out.
+  const ownError =
+    failure?.field === "agentInstructions" || failure?.field === "configRepo";
   return (
     <form onSubmit={submit} aria-label={t("agent")}>
       <DefaultModelField
@@ -531,6 +682,51 @@ function AgentForm({ initial }: { initial: Profile }) {
         )}
       </div>
       <div className="field">
+        <label htmlFor="agent-config-repo">{t("configRepo")}</label>
+        <input
+          id="agent-config-repo"
+          className="input mono"
+          type="text"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={t("configRepoPlaceholder")}
+          value={repo}
+          aria-describedby="agent-config-repo-hint"
+          aria-invalid={failure?.field === "configRepo" || undefined}
+          onChange={(e) => {
+            setRepo(e.target.value);
+            if (failure?.field === "configRepo") setFailure(undefined);
+            edited();
+          }}
+        />
+        <span className="hint" id="agent-config-repo-hint">
+          {t("configRepoHint")}
+        </span>
+        {failure?.field === "configRepo" && (
+          <span className="err" role="alert">
+            {t("invalidConfigRepo")}
+          </span>
+        )}
+        {saved.configRepo !== "" && !repoDirty && (
+          <div className="row-inline">
+            <ConfigSyncLine sync={sync} />
+            <button
+              type="button"
+              className="btn sm"
+              disabled={syncBusy || sync.state === "syncing" || repoDirty}
+              onClick={syncNow}
+            >
+              {t("configSyncNow")}
+            </button>
+          </div>
+        )}
+        {syncFailure && (
+          <span className="err" role="alert">
+            {t(syncFailure, { ns: "errors" })}
+          </span>
+        )}
+      </div>
+      <div className="field">
         <label className="check">
           <input
             type="checkbox"
@@ -549,7 +745,7 @@ function AgentForm({ initial }: { initial: Profile }) {
           </span>
         </label>
       </div>
-      {failure && failure.field !== "agentInstructions" && (
+      {failure && !ownError && (
         <p className="page-error" role="alert">
           {t(failure.code, { ns: "errors" })}
         </p>

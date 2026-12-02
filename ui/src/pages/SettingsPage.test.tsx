@@ -88,8 +88,13 @@ const json = (status: number, body?: unknown) =>
   new Response(body === undefined ? null : JSON.stringify(body), { status });
 
 // serve answers the first load (profile, connections, agent catalog), then
-// each call with the next queued response.
-function serve(p: Profile, keys: ApiKey[], answers: Response[] = []) {
+// each call with the next queued response. A profile given as a function is
+// asked at every read: what the server holds now.
+function serve(
+  p: Profile | (() => Profile),
+  keys: ApiKey[],
+  answers: Response[] = [],
+) {
   const calls: Call[] = [];
   vi.stubGlobal(
     "fetch",
@@ -101,7 +106,9 @@ function serve(p: Profile, keys: ApiKey[], answers: Response[] = []) {
         url,
         body: init?.body ? JSON.parse(String(init.body)) : undefined,
       });
-      if (method === "GET" && url === "/api/profile") return json(200, p);
+      if (method === "GET" && url === "/api/profile") {
+        return json(200, typeof p === "function" ? p() : p);
+      }
       if (method === "GET" && url === "/api/connections") {
         return json(200, {
           github: { state: "disconnected" },
@@ -715,6 +722,294 @@ describe("SettingsPage", () => {
       url: "/api/connections/api-keys/k4",
     });
     expect(within(ds).getByText(en.notStored)).toBeInTheDocument();
+  });
+
+  describe("config repository", () => {
+    const withRepo: Profile = { ...profile, configRepo: "jan/agent-config" };
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    const syncNow = () =>
+      form(en.agent).getByRole("button", { name: en.configSyncNow });
+    const statusLine = () =>
+      form(en.agent)
+        .getAllByRole("status")
+        .find((s) => s.closest(".field")?.querySelector("#agent-config-repo"));
+
+    it("saves the repository with the agent form, and an empty one clears it", async () => {
+      // A changed repository reads the profile again after the save.
+      let current = profile;
+      const calls = serve(
+        () => current,
+        [],
+        [
+          json(200, { ...withRepo, configSync: { state: "syncing" } }),
+          json(200, { ...profile, configSync: { state: "never" } }),
+        ],
+      );
+      const lastPatch = () => calls.filter((c) => c.method === "PATCH").pop();
+      await renderPage();
+      const agent = form(en.agent);
+      const input = agent.getByLabelText(en.configRepo);
+      expect(input).toHaveValue("");
+      expect(input).toHaveAttribute("placeholder", en.configRepoPlaceholder);
+      expect(agent.getByText(en.configRepoHint)).toBeInTheDocument();
+      // No repository: no sync line.
+      expect(
+        agent.queryByRole("button", { name: en.configSyncNow }),
+      ).toBeNull();
+      const save = () =>
+        act(async () => {
+          fireEvent.click(agent.getByRole("button", { name: en.save }));
+        });
+      fireEvent.change(input, { target: { value: " jan/agent-config " } });
+      current = { ...withRepo, configSync: { state: "syncing" } };
+      await save();
+      expect(lastPatch()).toEqual({
+        method: "PATCH",
+        url: "/api/profile",
+        body: {
+          agentLanguage: "auto",
+          agentInstructions: "",
+          claudeAttribution: false,
+          configRepo: "jan/agent-config",
+        },
+      });
+      expect(input).toHaveValue("jan/agent-config");
+      expect(agent.getByText(en.configSyncing)).toBeInTheDocument();
+      expect(agent.getByText(en.saved)).toBeInTheDocument();
+      fireEvent.change(input, { target: { value: "" } });
+      current = profile;
+      await save();
+      expect(lastPatch()?.body).toMatchObject({ configRepo: "" });
+      expect(input).toHaveValue("");
+      expect(
+        agent.queryByRole("button", { name: en.configSyncNow }),
+      ).toBeNull();
+    });
+
+    it("puts a refused repository at its field", async () => {
+      serve(
+        profile,
+        [],
+        [json(400, { code: "invalid_request", field: "configRepo" })],
+      );
+      await renderPage();
+      const agent = form(en.agent);
+      const input = agent.getByLabelText(en.configRepo);
+      fireEvent.change(input, { target: { value: "not a repo" } });
+      await act(async () => {
+        fireEvent.click(agent.getByRole("button", { name: en.save }));
+      });
+      expect(agent.getByRole("alert")).toHaveTextContent(en.invalidConfigRepo);
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      fireEvent.change(input, { target: { value: "jan/x" } });
+      expect(agent.queryByRole("alert")).toBeNull();
+    });
+
+    it.each([
+      [{ state: "never" }, en.configSyncNever],
+      [{ state: "syncing" }, en.configSyncing],
+      [
+        {
+          state: "synced",
+          commit: sha,
+          files: 1234,
+          syncedAt: "2026-11-26T13:05:00Z",
+        },
+        "Synced 0123456 · 1'234 files · 26.11.2026, 14:05",
+      ],
+      [
+        {
+          state: "synced",
+          commit: sha,
+          files: 1,
+          syncedAt: "2026-11-26T13:05:00Z",
+        },
+        "Synced 0123456 · 1 file · 26.11.2026, 14:05",
+      ],
+      [{ state: "failed", errorCode: "upstream" }, en.configSyncUpstream],
+      [
+        { state: "failed", errorCode: "sandbox_unavailable" },
+        en.configSyncNoSandbox,
+      ],
+      [
+        { state: "failed", errorCode: "not_implemented" },
+        en.configSyncOldSandbox,
+      ],
+      [{ state: "failed", errorCode: "internal" }, en.configSyncFailed],
+      [{ state: "failed" }, en.configSyncFailed],
+      [
+        { state: "failed", errorCode: "conflict", commit: sha },
+        `${en.configSyncConflict} Using 0123456.`,
+      ],
+    ] as [Profile["configSync"], string][])(
+      "shows the sync state %o",
+      async (configSync, line) => {
+        serve({ ...withRepo, configSync }, []);
+        await renderPage();
+        expect(statusLine()?.textContent).toBe(line);
+        expect(statusLine()).toHaveClass(
+          configSync.state === "failed" ? "err" : "form-status",
+        );
+      },
+    );
+
+    it("syncs on Sync now, shows Syncing at once and holds the button while it runs", async () => {
+      const calls = serve(withRepo, [], [json(202, { state: "syncing" })]);
+      await renderPage();
+      expect(syncNow()).toBeEnabled();
+      await act(async () => {
+        fireEvent.click(syncNow());
+      });
+      expect(calls[calls.length - 1]).toEqual({
+        method: "POST",
+        url: "/api/profile/config-sync",
+        body: undefined,
+      });
+      expect(statusLine()).toHaveTextContent(en.configSyncing);
+      expect(syncNow()).toBeDisabled();
+    });
+
+    it("holds Sync now while syncing", async () => {
+      serve({ ...withRepo, configSync: { state: "syncing" } }, []);
+      await renderPage();
+      expect(syncNow()).toBeDisabled();
+    });
+
+    it("hides the sync line and Sync now while the repository is edited", async () => {
+      serve(withRepo, []);
+      await renderPage();
+      expect(syncNow()).toBeEnabled();
+      fireEvent.change(form(en.agent).getByLabelText(en.configRepo), {
+        target: { value: "jan/other" },
+      });
+      expect(
+        form(en.agent).queryByRole("button", { name: en.configSyncNow }),
+      ).toBeNull();
+    });
+
+    it("says why Sync now was refused", async () => {
+      serve(withRepo, [], [json(409, { code: "conflict" })]);
+      await renderPage();
+      await act(async () => {
+        fireEvent.click(syncNow());
+      });
+      expect(form(en.agent).getByRole("alert")).toHaveTextContent(
+        errors.conflict,
+      );
+      expect(syncNow()).toBeEnabled();
+    });
+
+    it("reads the sync state again on profile.updated", async () => {
+      let current: Profile = withRepo;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url === "/api/profile") return json(200, current);
+          if (url === "/api/agents") return json(200, catalog);
+          return json(200, {
+            github: { state: "disconnected" },
+            claude: { signedIn: false },
+            apiKeys: [],
+          });
+        }),
+      );
+      const { rerender } = await act(async () =>
+        render(<SettingsPage nav={null} profileRev={0} />),
+      );
+      expect(statusLine()).toHaveTextContent(en.configSyncNever);
+      current = {
+        ...withRepo,
+        configSync: { state: "synced", commit: sha, files: 2 },
+      };
+      await act(async () => {
+        rerender(<SettingsPage nav={null} profileRev={1} />);
+      });
+      expect(statusLine()?.textContent).toBe("Synced 0123456 · 2 files");
+    });
+
+    describe("a save racing the reads of profile.updated", () => {
+      const failed: Profile = {
+        ...withRepo,
+        configSync: { state: "failed", errorCode: "sandbox_unavailable" },
+      };
+      // serveHeld answers the first load at once; every later call waits
+      // until the test answers it.
+      function serveHeld() {
+        const held: {
+          method: string;
+          url: string;
+          answer: (r: Response) => void;
+        }[] = [];
+        let first = true;
+        vi.stubGlobal(
+          "fetch",
+          vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = String(input);
+            const method = init?.method ?? "GET";
+            if (url === "/api/agents") return json(200, catalog);
+            if (url === "/api/connections") {
+              return json(200, {
+                github: { state: "disconnected" },
+                claude: { signedIn: false },
+                apiKeys: [],
+              });
+            }
+            if (first && method === "GET" && url === "/api/profile") {
+              first = false;
+              return json(200, profile);
+            }
+            return new Promise<Response>((answer) =>
+              held.push({ method, url, answer }),
+            );
+          }),
+        );
+        const answer = (method: string, r: Response) =>
+          act(async () => {
+            const i = held.findIndex((h) => h.method === method);
+            expect(i).toBeGreaterThanOrEqual(0);
+            held.splice(i, 1)[0].answer(r);
+          });
+        return { held, answer };
+      }
+
+      async function start() {
+        const server = serveHeld();
+        const { rerender } = await act(async () =>
+          render(<SettingsPage nav={null} profileRev={0} />),
+        );
+        // The sync the save starts publishes profile.updated: a read in
+        // flight.
+        await act(async () => {
+          rerender(<SettingsPage nav={null} profileRev={1} />);
+        });
+        const agent = form(en.agent);
+        fireEvent.change(agent.getByLabelText(en.configRepo), {
+          target: { value: "jan/agent-config" },
+        });
+        await act(async () => {
+          fireEvent.click(agent.getByRole("button", { name: en.save }));
+        });
+        return server;
+      }
+
+      it("shows the failed sync a read answers after the save", async () => {
+        const { held, answer } = await start();
+        // The save's answer holds the state from before its sync.
+        await answer("PATCH", json(200, withRepo));
+        expect(statusLine()?.textContent).toBe(en.configSyncNever);
+        while (held.length > 0) await answer("GET", json(200, failed));
+        expect(statusLine()?.textContent).toBe(en.configSyncNoSandbox);
+      });
+
+      it("shows the failed sync a read answered before the save did", async () => {
+        const { held, answer } = await start();
+        await answer("GET", json(200, failed));
+        await answer("PATCH", json(200, withRepo));
+        while (held.length > 0) await answer("GET", json(200, failed));
+        expect(statusLine()?.textContent).toBe(en.configSyncNoSandbox);
+      });
+    });
   });
 
   describe("GitHub", () => {

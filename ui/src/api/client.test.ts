@@ -18,6 +18,7 @@ import {
   listGitHubRepos,
   pollGitHubDeviceFlow,
   startGitHubDeviceFlow,
+  syncConfigRepo,
   getConnections,
   getProfile,
   getSession,
@@ -216,6 +217,13 @@ describe("API client", () => {
       ],
       ["/api/connections/api-keys/k%2F1", "DELETE", undefined],
     ]);
+  });
+
+  it("starts a config repository sync and returns its state", async () => {
+    fetchMock.mockResolvedValueOnce(respond(202, { state: "syncing" }));
+    await expect(syncConfigRepo()).resolves.toEqual({ state: "syncing" });
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/profile/config-sync");
+    expect(fetchMock.mock.calls[0][1]?.method).toBe("POST");
   });
 
   it("drives the GitHub connection and lists its repositories", async () => {
