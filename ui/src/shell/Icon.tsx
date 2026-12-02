@@ -107,6 +107,7 @@ const paths = {
   back: <path d="M14.5 6l-6 6 6 6" />,
   chevDown: <path d="M6.5 9.5l5.5 5.5 5.5-5.5" />,
   chevRight: <path d="M9.5 6.5l5.5 5.5-5.5 5.5" />,
+  pin: <path d="M9 4h6l-1 6 3 3.5H7l3-3.5-1-6zM12 13.5V20" />,
   plus: <path d="M12 5v14M5 12h14" />,
   key: (
     <>

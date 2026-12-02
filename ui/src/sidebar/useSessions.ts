@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   errorCode,
@@ -17,7 +17,10 @@ import type {
 
 // The fields of a session the owner changes with updateSession.
 export type SessionPatch = Partial<
-  Pick<SessionSummary, "title" | "model" | "effort" | "mode">
+  Pick<
+    SessionSummary,
+    "title" | "model" | "effort" | "mode" | "pinned" | "settled"
+  >
 >;
 
 // The fields of a project the owner's own request sets (updateProject).
@@ -149,8 +152,27 @@ export interface SessionsState extends Lists {
   apply: (e: Answer) => void;
   setSeen: (sessionId: string) => void;
   patch: (sessionId: string, fields: SessionPatch) => void;
+  // hide takes a session out of the returned sessions until unhide (an
+  // archive the owner can still undo); a reload does not bring it back.
+  hide: (sessionId: string) => void;
+  unhide: (sessionId: string) => void;
   // reload asks for both lists again; it settles when they are applied.
   reload: () => Promise<void>;
+}
+
+const noneHidden: ReadonlySet<string> = new Set();
+
+// withoutHidden drops a removed session from the hidden set: it is gone for
+// good, its id must not hide a later one.
+function withoutHidden(
+  hidden: ReadonlySet<string>,
+  e: AppEvent,
+): ReadonlySet<string> {
+  if (e.kind !== "session.removed" || !e.sessionId) return hidden;
+  if (!hidden.has(e.sessionId)) return hidden;
+  const next = new Set(hidden);
+  next.delete(e.sessionId);
+  return next;
 }
 
 const empty: Lists = { sessions: [], projects: [] };
@@ -173,6 +195,8 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
   const [projectsError, setProjectsError] = useState<ErrorCode | null>(null);
   const [profileRev, setProfileRev] = useState(0);
   const [connectionsRev, setConnectionsRev] = useState(0);
+  // Kept apart from the lists: a load replaces those, not this.
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(noneHidden);
   const generation = useRef(0);
   // Changes since the newest load started; null while no load is under way.
   const during = useRef<Change[] | null>(null);
@@ -227,6 +251,7 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
         }
         during.current?.push({ e, answer: false });
         setLists((prev) => applyAppEvent(prev, e));
+        setHidden((h) => withoutHidden(h, e));
       },
     });
   }, [EventSource, reload]);
@@ -245,7 +270,31 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
   const apply = useCallback((e: Answer) => {
     during.current?.push({ e, answer: true });
     setLists((prev) => applyAnswer(prev, e));
+    setHidden((h) => withoutHidden(h, e));
   }, []);
+
+  const hide = useCallback(
+    (sessionId: string) =>
+      setHidden((h) => (h.has(sessionId) ? h : new Set(h).add(sessionId))),
+    [],
+  );
+  const unhide = useCallback(
+    (sessionId: string) =>
+      setHidden((h) => {
+        if (!h.has(sessionId)) return h;
+        const next = new Set(h);
+        next.delete(sessionId);
+        return next;
+      }),
+    [],
+  );
+  const sessions = useMemo(
+    () =>
+      hidden.size === 0
+        ? lists.sessions
+        : lists.sessions.filter((s) => !hidden.has(s.id)),
+    [lists.sessions, hidden],
+  );
 
   // setSeen clears a session's unseen mark once the owner has seen it, before
   // the stream's session.updated says so.
@@ -279,6 +328,7 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
 
   return {
     ...lists,
+    sessions,
     loaded,
     error,
     projectsError,
@@ -287,6 +337,8 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
     setStatus,
     setSeen,
     patch,
+    hide,
+    unhide,
     apply,
     reload,
   };

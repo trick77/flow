@@ -4,6 +4,7 @@
 export { groupSessions, lastUse, orderSessions, sectionOf } from "./group";
 export { Sidebar } from "./Sidebar";
 export { useGrouping } from "./useGrouping";
+export { useSessionActions, type Notice } from "./useSessionActions";
 export {
   useSessions,
   type SessionPatch,

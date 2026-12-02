@@ -409,17 +409,18 @@ describe("App", () => {
     expect(header).toHaveTextContent("scener");
     expect(header).toHaveTextContent("fix/flaky");
     const needs = screen.getByRole("region", { name: en.sidebar.sectionNeeds });
-    expect(within(needs).getByRole("button")).toHaveAttribute(
-      "aria-current",
-      "true",
-    );
+    expect(
+      within(needs).getByRole("button", { name: /Fix the flaky/ }),
+    ).toHaveAttribute("aria-current", "true");
     expect(within(needs).getByText(en.sidebar.statusApproval)).toBeVisible();
     const ask = FakeEventSource.forUrl("/api/sessions/s-ask/events");
     expect(ask).toHaveLength(1);
 
     // Switch to the done session: the old stream closes, a new one opens.
     const done = screen.getByRole("region", { name: en.sidebar.sectionDone });
-    fireEvent.click(within(done).getByRole("button"));
+    fireEvent.click(
+      within(done).getByRole("button", { name: /Persist the sidebar width/ }),
+    );
     expect(ask[0].closed).toBe(true);
     const es = await doneStream();
     emitDemo(es);
@@ -449,9 +450,11 @@ describe("App", () => {
     const working = screen.getByRole("region", {
       name: en.sidebar.sectionWorking,
     });
-    expect(within(working).getByRole("button")).toHaveTextContent(
-      en.sidebar.statusWorking,
-    );
+    expect(
+      within(working).getByRole("button", {
+        name: /Persist the sidebar width/,
+      }),
+    ).toHaveTextContent(en.sidebar.statusWorking);
     expect(
       screen.getByRole("button", { name: en.composer.stop }),
     ).toBeInTheDocument();
@@ -760,8 +763,11 @@ describe("App", () => {
 
     const confirm = async () => {
       await act(async () => {
+        // In the dialog: a sidebar row's own Archive has the same name.
         fireEvent.click(
-          screen.getByRole("button", { name: en.shell.confirmArchiveAction }),
+          within(screen.getByRole("alertdialog")).getByRole("button", {
+            name: en.shell.confirmArchiveAction,
+          }),
         );
       });
     };
