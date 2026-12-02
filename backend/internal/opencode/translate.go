@@ -30,6 +30,9 @@ type turn struct {
 	message     string
 	live        bool
 	interrupted bool
+	// provider: the server started this run by itself (a background result came back), so the turn has no prompt of
+	// Flow's and no message, is live from its start, and its end is marked as the end of a turn the adapter announced.
+	provider bool
 
 	tools map[string]*openTool
 	// order is the call ids in the order the tools were started: a map has none, and a turn's open tools finish in
@@ -526,11 +529,15 @@ func (t *turn) modelUsage() []event.ModelUsage {
 
 // endedDraft is the turn.ended the sums so far support: usage and cost only once a step reported them (absent is
 // not the same as zero), the same sums per model, and no duration: the host fills that in. An interrupted turn
-// carries no error code.
+// carries no error code. Every end of a turn is built here, so the end of a turn the server started is always marked:
+// the host tells it from the end of the owner's turn by that mark alone.
 func (t *turn) endedDraft(outcome event.TurnOutcome, code string) event.EventDraft {
 	te := event.TurnEnded{Outcome: outcome, Provider: event.ProviderOpencode, Model: t.model}
 	if outcome != event.TurnOutcomeInterrupted {
 		te.ErrorCode = code
+	}
+	if t.provider {
+		te.Origin = event.TurnOriginProvider
 	}
 	if t.steps > 0 {
 		usage, cost := t.usage, t.cost

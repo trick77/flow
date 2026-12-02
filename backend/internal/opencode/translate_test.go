@@ -788,6 +788,41 @@ func TestTurn_stepFailed(t *testing.T) {
 	}
 }
 
+// Only the end of a turn the server started carries the provider mark, whatever way the turn ends: the host tells it
+// from the end of the owner's turn by that mark alone.
+func TestTurn_endedOrigin(t *testing.T) {
+	for _, outcome := range []event.TurnOutcome{event.TurnOutcomeCompleted, event.TurnOutcomeInterrupted,
+		event.TurnOutcomeError} {
+		for _, provider := range []bool{false, true} {
+			var te event.TurnEnded
+			if err := json.Unmarshal((&turn{provider: provider}).endedDraft(outcome, "x").Data, &te); err != nil {
+				t.Fatal(err)
+			}
+			want := event.TurnOrigin("")
+			if provider {
+				want = event.TurnOriginProvider
+			}
+			if te.Origin != want || te.Outcome != outcome {
+				t.Errorf("%s, provider %v: turn.ended %+v, want origin %q", outcome, provider, te, want)
+			}
+		}
+	}
+	// Through the frame path too, open tools and all.
+	tr := &turn{provider: true, live: true}
+	drafts, ended := through(t, tr,
+		envAt(t, "session.tool.input.started", 100, `{"id":"a","name":"shell"}`),
+		envAt(t, "session.tool.called", 110, `{"id":"a","input":{"command":"one"}}`),
+		envAt(t, "session.execution.failed", 300, `{"sessionID":"ses_1","error":{"type":"boom"}}`))
+	if !ended || len(drafts) == 0 || drafts[len(drafts)-1].Kind != event.KindTurnEnded {
+		t.Fatalf("drafts %v ended %v", drafts, ended)
+	}
+	var te event.TurnEnded
+	_ = json.Unmarshal(drafts[len(drafts)-1].Data, &te)
+	if te.Origin != event.TurnOriginProvider || te.Outcome != event.TurnOutcomeError {
+		t.Errorf("turn.ended %+v", te)
+	}
+}
+
 // A turn that ended without a step reported has neither usage nor cost: absent is not the same as zero.
 func TestTurn_noStepReported(t *testing.T) {
 	drafts, ended := through(t, &turn{}, envOf(t, "session.execution.interrupted", `{"sessionID":"ses_1"}`))

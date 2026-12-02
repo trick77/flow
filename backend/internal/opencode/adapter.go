@@ -152,8 +152,8 @@ type run struct {
 	// children are the subagent sessions this one created, by their ids; nil until one is seen (childCreated).
 	children map[string]bool
 	// dirty: the previous turn ended here while its execution may still run (a catch-up that gave out, an
-	// unconfirmed interrupt), or the server started an execution of the session with no turn open: the next post
-	// stops it first, so its tail cannot arrive as the new turn's frames.
+	// unconfirmed interrupt, a prompt that may have been taken): the next post stops it first, so its tail cannot
+	// arrive as the new turn's frames.
 	dirty bool
 	// unchecked: the stream broke with no turn open, so an execution the server started meanwhile went unseen; the
 	// reconnect asks the active list, and only a session that runs (or a list that cannot be read) marks dirty.
@@ -341,6 +341,13 @@ func (r *run) broke(err error) {
 		return
 	}
 	r.a.cfg.Log.Warn("opencode event stream ended", "err", err)
+	if r.turn != nil && r.turn.provider {
+		// A turn the server started has no prompt of Flow's, and the record is found by that prompt: nothing can catch
+		// it up. It ends here as a catch-up that gave out ends, and the next post stops whatever of it still runs.
+		r.endUncaught()
+		r.scheduleRetry()
+		return
+	}
 	if r.turn == nil {
 		// With no turn open, an execution the server starts while the stream is down (a background shell result) is
 		// never seen, nor the prompt it raises; the stream has no replay. The reconnect asks whether the session runs
@@ -361,7 +368,8 @@ func (r *run) broke(err error) {
 // hold it means the server still has it queued, unless the turn is live already. A failed read is tried again after
 // the reconnect wait, while the catch-up's bound runs.
 func (r *run) catchUp() {
-	if r.turn == nil {
+	if r.turn == nil || r.turn.provider {
+		// A turn the server started never catches up: the break ended it (broke).
 		return
 	}
 	t := r.turn
@@ -468,7 +476,8 @@ func (r *run) applyRecord(msgs []Message) bool {
 // rows included. False when the record cannot be read or holds no end: the caller then ends the turn its own way.
 func (r *run) endFromRecord() bool {
 	t := r.turn
-	if t == nil {
+	if t == nil || t.provider {
+		// A turn the server started has no prompt to find its record by.
 		return false
 	}
 	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.prompt)
@@ -495,7 +504,7 @@ func (r *run) stayCatchingUp() {
 
 // checkIdle settles a stream break that came with no turn open, once the stream is back: the next post stops the
 // session first only when it runs now, or when the active list cannot say. Frames from here on are seen, so a later
-// execution marks dirty by its own frame.
+// execution opens a turn by its own start frame.
 func (r *run) checkIdle() {
 	if !r.unchecked {
 		return
@@ -625,6 +634,7 @@ func (r *run) giveUp() {
 
 // endUncaught closes a turn whose execution is gone and whose end frame never came: the rows and sums are what the
 // record gave it, and the owner hears the message may not have run — unless they stopped it, whose decision stands.
+// A turn the server started carries no message of the owner's, so there is none to name.
 func (r *run) endUncaught() {
 	t := r.turn
 	if t == nil {
@@ -636,7 +646,9 @@ func (r *run) endUncaught() {
 		r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
 		return
 	}
-	r.emit(adapterkit.NotRun(t.message))
+	if !t.provider {
+		r.emit(adapterkit.NotRun(t.message))
+	}
 	r.endTurnWithTools(event.TurnOutcomeError, adapterkit.CodeExited)
 }
 
@@ -663,11 +675,12 @@ func (r *run) frame(env Envelope) {
 	}
 	if r.turn == nil {
 		// The server can run the session by itself: a background result of a shell command that outlived its timeout
-		// reports as a synthetic inbox item (metadata.source: shell), and the execution it starts has no turn here,
-		// so its frames are dropped. It must at least not run on unnoticed into the next message: that post stops it
-		// first, and a host that goes away stops it too.
+		// reports as a synthetic inbox item (metadata.source: shell), and the server starts an execution for it. That
+		// execution's start, seen with no turn open, is a turn the provider began: it is announced, and the frames
+		// that follow are its own like any turn's. An own prompt never gets here, as send opens its turn before the
+		// start frame is read; the tail of an earlier execution has no start frame, so it is dropped.
 		if env.Type == "session.execution.started" && env.SessionID == r.sid {
-			r.dirty = true
+			r.startProviderTurn()
 		}
 		return
 	}
@@ -723,6 +736,17 @@ func (r *run) frame(env Envelope) {
 	if ended {
 		r.endTurnNow()
 	}
+}
+
+// startProviderTurn opens the turn of an execution the server started by itself and announces it: the host opens a
+// turn with its own id, model and effort for it. No prompt was posted, so there is no delivery to wait for: the turn
+// is live at once, and its end is marked as one the adapter announced (endedDraft).
+func (r *run) startProviderTurn() {
+	r.turn = &turn{provider: true, live: true, cwd: r.a.cfg.Dir}
+	r.deliverFails = 0
+	r.stopAcked = false
+	r.stopDelivery()
+	r.emit(adapterkit.Draft(event.KindTurnStarted, event.TurnStarted{Origin: event.TurnOriginProvider}))
 }
 
 // endsTurn reports whether a frame is one of the execution's ends, the frames that close a turn.
@@ -953,8 +977,12 @@ func (r *run) stopFailed() {
 	r.emit(adapterkit.Draft(event.KindNotice, event.Notice{Code: "interrupt_failed", Level: event.NoticeLevelWarning}))
 }
 
-// cancelPrompt takes the open turn's queued prompt back from the server; false when the call failed.
+// cancelPrompt takes the open turn's queued prompt back from the server; false when the call failed. A turn the server
+// started queued nothing of Flow's, so there is nothing to take back.
 func (r *run) cancelPrompt() bool {
+	if r.turn.provider {
+		return true
+	}
 	if err := r.a.cfg.Client.CancelPrompt(r.ctx, r.sid, r.turn.prompt); err != nil {
 		r.a.cfg.Log.Warn("opencode prompt not cancelled", "err", err)
 		return false
