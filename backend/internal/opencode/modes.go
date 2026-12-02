@@ -19,12 +19,12 @@ func agentFor(mode event.PermissionMode, agent string) string {
 // returns nil: full access returns an empty list, which the PATCH needs to clear an earlier mode's rules. Outside plan
 // the subagent tool is not denied: a child session inherits the parent session's rules (measured, opencode serve
 // 2.4.2: a parent's `shell: ask` made the child ask), so no rule needs a copy for the child. Plan denies it (planRules).
-// The rules a mode change sends reach the parent session only: a child that exists keeps the rules it inherited at its
-// creation (not measured otherwise). auto has no classifier in OpenCode and is accept_edits plus read-only shell
-// commands (provisional, docs/architecture.md); read-only means no option of the command can write or run another
-// command, which is why rg stays out (its --pre runs a program per file), and why every pattern has a space before its
-// *: "ls*" would allow lsblk too. How OpenCode matches a pattern against a chained or redirected command line is not
-// measured (provisional).
+// A child keeps what it inherited at its creation, so a mode change sends its rules to every running child too, and
+// plan stops the running children instead (modeToChildren). auto has no classifier in OpenCode and is accept_edits plus
+// read-only shell commands (provisional, docs/architecture.md); read-only means no option of the command can write or
+// run another command, which is why rg stays out (its --pre runs a program per file), and why every pattern has a space
+// before its *: "ls*" would allow lsblk too. How OpenCode matches a pattern against a chained or redirected command
+// line is not measured (provisional).
 func rulesFor(mode event.PermissionMode) []Rule {
 	rules := []Rule{}
 	switch mode {

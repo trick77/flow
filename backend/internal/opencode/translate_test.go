@@ -981,7 +981,8 @@ func TestTurn_toolCalledAfterRecordStart(t *testing.T) {
 }
 
 // A subagent call names the type it asked for, read off the input as it arrived and cut to the contract's bound on a
-// rune boundary; a call of another kind carries none.
+// rune boundary, and is marked background, since OpenCode's call returns at once; a call of another kind carries
+// neither.
 func TestTurn_subagentType(t *testing.T) {
 	call := func(t *testing.T, name, input string) event.ToolStarted {
 		t.Helper()
@@ -998,7 +999,7 @@ func TestTurn_subagentType(t *testing.T) {
 	}
 
 	ts := call(t, "task", `{"agent":"general","description":"find it","prompt":"look"}`)
-	if ts.Kind != event.ToolKindSubagent || ts.AgentType != "general" || ts.Background {
+	if ts.Kind != event.ToolKindSubagent || ts.AgentType != "general" || !ts.Background {
 		t.Errorf("subagent call %+v", ts)
 	}
 
@@ -1014,7 +1015,7 @@ func TestTurn_subagentType(t *testing.T) {
 	}
 
 	ts = call(t, "shell", `{"command":"gh pr create","agent":"general"}`)
-	if ts.Kind != event.ToolKindBash || ts.AgentType != "" {
+	if ts.Kind != event.ToolKindBash || ts.AgentType != "" || ts.Background {
 		t.Errorf("a shell call %+v", ts)
 	}
 	ts = call(t, "task", `{"agent":7,"description":"find it"}`)
@@ -1077,6 +1078,36 @@ func TestTurn_toolPullRequest(t *testing.T) {
 	if tf.Status != event.ToolStatusError || tf.Result == nil || tf.Result.PullRequest != nil ||
 		tf.Result.ExitCode != 1 {
 		t.Errorf("failed finish %+v result %+v", tf, tf.Result)
+	}
+}
+
+// A call a stop cut off fails with error type aborted: its row ends interrupted, as a call the end frame closes does,
+// not as a failure. Any failure of a turn that was stopped is the stop's too; one of a turn nobody stopped stays an
+// error, and a denial stays a denial.
+func TestTurn_toolFailedByStop(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		errType     string
+		interrupted bool
+		want        event.ToolStatus
+	}{
+		{"aborted", "aborted", false, event.ToolStatusInterrupted},
+		{"failure after a stop", "tool.execution", true, event.ToolStatusInterrupted},
+		{"failure", "tool.execution", false, event.ToolStatusError},
+		{"denial after a stop", "permission.rejected", true, event.ToolStatusDenied},
+	} {
+		drafts, _ := through(t, &turn{interrupted: tc.interrupted},
+			envAt(t, "session.tool.called", 1, `{"id":"c","input":{"command":"sleep 9"}}`),
+			envAt(t, "session.tool.failed", 9, `{"id":"c","error":{"type":"`+tc.errType+`","message":"stopped"}}`),
+		)
+		if len(drafts) != 2 || drafts[1].Kind != event.KindToolFinished {
+			t.Fatalf("%s: drafts %v, want the call and its finish", tc.name, kinds(drafts))
+		}
+		var tf event.ToolFinished
+		_ = json.Unmarshal(drafts[1].Data, &tf)
+		if tf.Status != tc.want {
+			t.Errorf("%s: status %s, want %s", tc.name, tf.Status, tc.want)
+		}
 	}
 }
 
