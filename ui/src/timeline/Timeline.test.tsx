@@ -1422,6 +1422,28 @@ describe("Timeline line upkeep", () => {
     expect(head).toHaveTextContent(/^Working for 7m 10s/);
   });
 
+  it("shows a long running call's time on its row", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    vi.setSystemTime(new Date("2026-11-26T12:00:05Z"));
+    show(running(2), true);
+    fireEvent.click(screen.getByRole("button", { name: /^Working for / }));
+    // A quick call stays quiet.
+    expect(row("tool:s2").querySelector(".tsrc")).toBeNull();
+    expect(row("tool:s2")).not.toHaveTextContent(/\d+s$/);
+    vi.setSystemTime(new Date("2026-11-26T12:04:12Z"));
+    Object.defineProperty(document, "visibilityState", {
+      value: "visible",
+      configurable: true,
+    });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(row("tool:s2")).toHaveTextContent(/4m 12s$/);
+    // A finished call has its result there, no clock.
+    expect(row("tool:s1").querySelector(".tsrc")).toBeNull();
+    expect(row("tool:s1")).not.toHaveTextContent(/\d+s$/);
+  });
+
   it("keeps focus, name and expanded state on the toggle as steps arrive", () => {
     const { rerender } = show(running(3), true);
     const head = screen.getByRole("button", { name: /^Working for .*step 3$/ });
