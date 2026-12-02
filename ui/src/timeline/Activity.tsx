@@ -13,8 +13,10 @@ import {
   type TaskRow,
   taskRuns,
   type Thinking,
+  type ThoughtRow,
   type ToolRow,
 } from "./fold";
+import { Markdown } from "./Markdown";
 import { useFormatDuration, useNow } from "./time";
 import { WorkingDots } from "./WorkingDots";
 
@@ -504,6 +506,60 @@ function NoteRowView({ row }: { row: NoteRow }) {
   );
 }
 
+// ThoughtRowView is the agent's thinking: its first line on the row, the
+// whole of it on demand.
+function ThoughtRowView({ row }: { row: ThoughtRow }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={row.nested ? "trow nested" : "trow"} data-testid={row.key}>
+      <TraceIcon spin={false} name="info" />
+      <div className="ttext">
+        <Toggle open={open} onToggle={() => setOpen(!open)}>
+          <ThoughtHead row={row} open={open} />
+        </Toggle>
+        {open && (
+          <div className="answer thought">
+            <Markdown text={row.text} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// thoughtExcerpt is the thinking's first non-empty line as plain text: its
+// heading, list or quote markers, emphasis and backticks taken off.
+function thoughtExcerpt(text: string): string {
+  let line =
+    text
+      .split("\n")
+      .find((l) => l.trim() !== "")
+      ?.trim() ?? "";
+  for (let prev = ""; prev !== line;) {
+    prev = line;
+    line = line.replace(/^(?:#+|[-*>])\s+/, "");
+  }
+  return line
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/__(.+?)__/g, "$1")
+    .replace(/\*(\S(?:.*?\S)?)\*/g, "$1")
+    .replace(/(^|\W)_(\S(?:.*?\S)?)_(?=\W|$)/g, "$1$2")
+    .replace(/`/g, "");
+}
+
+// ThoughtHead is "Thought" and, folded, the thinking's first line; open, the
+// text below shows that line.
+function ThoughtHead({ row, open }: { row: ThoughtRow; open: boolean }) {
+  const { t } = useTranslation("timeline");
+  if (open) return <Verb text={t("thought")} followed={false} />;
+  return (
+    <>
+      <Verb text={t("thought")} followed />
+      <span>{thoughtExcerpt(row.text)}</span>
+    </>
+  );
+}
+
 function TaskHead({ row }: { row: TaskRow }) {
   const { t } = useTranslation("timeline");
   return (
@@ -529,6 +585,8 @@ function Row({ row, live }: { row: ActivityRow; live: boolean }) {
       return <ToolRowView row={row} live={live} />;
     case "note":
       return <NoteRowView row={row} />;
+    case "thought":
+      return <ThoughtRowView row={row} />;
   }
 }
 
@@ -541,6 +599,7 @@ function rowRunning(row: ActivityRow): boolean {
       return row.state !== "finished";
     case "raw":
     case "note":
+    case "thought":
       return false;
     case "task":
       return !row.ambient && row.status === undefined;
@@ -549,10 +608,14 @@ function rowRunning(row: ActivityRow): boolean {
   }
 }
 
-// rowStep: the row counts as a step of its group; an ambient task's own row
-// and a subagent's text do not.
+// rowStep: the row counts as a step of its group; an ambient task's own row,
+// a subagent's text and a thought do not.
 function rowStep(row: ActivityRow): boolean {
-  return !((row.type === "task" && row.ambient) || row.type === "note");
+  return !(
+    (row.type === "task" && row.ambient) ||
+    row.type === "note" ||
+    row.type === "thought"
+  );
 }
 
 // lateRows are a group's rows whose work goes on after their turn ended: a
@@ -587,6 +650,7 @@ function rowFailed(row: ActivityRow): boolean {
       return row.state === "finished" && row.exitCode !== 0;
     case "raw":
     case "note":
+    case "thought":
       return false;
     case "task":
       return row.status === "failed";
@@ -617,6 +681,9 @@ function StepHead({ row }: { row: ActivityRow }) {
       return <TaskHead row={row} />;
     case "note":
       return <span>{row.text}</span>;
+    case "thought":
+      // Never a step: currentStep does not pick it.
+      return null;
   }
 }
 
