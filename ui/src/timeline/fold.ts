@@ -133,8 +133,14 @@ export interface UserItem {
 }
 
 // A group of a turn's activity: the tool, gate and task rows between two of
-// the agent's texts. A turn's text splits its activity, so a step always lands
-// below the newest text and never pushes it down; a subagent's step and text
+// the agent's texts, resolved plans or resolved questions. Each of them splits
+// the turn's activity, so a step always lands below the newest of them and
+// never pushes it down. A plan or question splits only once resolved: while
+// it is open, a row (a call sent along with it) joins the group above it if
+// that group is still open; after a text or another card's resolution it
+// opens one below the open card. The card's own call always sits above its
+// card, whenever it comes. A permission card does not split (one group per
+// approval would cut a turn into one-step groups). A subagent's step and text
 // land under its subagent's row, in that row's group (a subagent's text
 // without that row splits like the agent's). The turn's latest group carries
 // its clock, "Working for ..." / "Worked for ...".
@@ -499,8 +505,8 @@ function createFolder(): Folder {
   const groups = new Map<string, FoldItem[]>();
   const turns = new Map<string, TurnInfo>();
   const foldTurn = new Map<FoldItem, string>();
-  // Groups an assistant text of their turn followed: closed, the turn's next
-  // row opens a new group below that text.
+  // Groups an assistant text, a resolved plan or a resolved question of their
+  // turn followed: closed, the turn's next row opens a new group below it.
   const closed = new Set<FoldItem>();
   const tools = new Map<string, ToolRow>();
   // Subagents' texts on their subagent's row, by block id.
@@ -517,6 +523,8 @@ function createFolder(): Folder {
   const gates: GateRow[] = [];
   const questions = new Map<string, QuestionItem>();
   const plans = new Map<string, PlanItem>();
+  // Shown plans and questions by their own call's tool id.
+  const cardCalls = new Map<string, QuestionItem | PlanItem>();
   const ended = new Set<string>();
   // The queue by message id, in insertion order; the head is moved to the
   // front by rebuilding.
@@ -573,7 +581,8 @@ function createFolder(): Folder {
   };
 
   // openFold is the group the event's next row goes into, if there is one
-  // yet: its turn's latest group unless a text of the turn followed it.
+  // yet: its turn's latest group unless a text, a resolved plan or a resolved
+  // question of the turn followed it.
   const openFold = (e: TypedEvent): FoldItem | undefined => {
     if (e.turn !== undefined) {
       const gs = groups.get(e.turn);
@@ -584,10 +593,26 @@ function createFolder(): Folder {
     return last?.type === "fold" && !foldTurn.has(last) ? last : undefined;
   };
 
+  // closeTurnFold closes the turn's open group, so the turn's next row opens
+  // a new group below everything shown so far. It opens no group itself: with
+  // nothing after it, no empty group shows. Rows already in the closed group
+  // stay there and update there. With a card, only a group above that card is
+  // closed: one that opened below it already sits where the next rows belong.
+  const closeTurnFold = (turn: string | undefined, card?: TimelineItem) => {
+    if (turn === undefined) return;
+    const gs = groups.get(turn);
+    const open = gs?.[gs.length - 1];
+    if (open === undefined || closed.has(open)) return;
+    if (card !== undefined && items.indexOf(open) > items.indexOf(card)) {
+      return;
+    }
+    closed.add(open);
+  };
+
   // foldFor finds or opens the group for the event's row, where the row
   // sits: a turn's first group is created by its first row (by turn.started
-  // for a turn the agent began), the next one
-  // after each text of the turn. Events outside a turn share a group with
+  // for a turn the agent began), the next one after each text, resolved plan
+  // and resolved question of the turn. Events outside a turn share a group with
   // the turnless rows right before them.
   const foldFor = (e: TypedEvent): FoldItem => {
     const open = openFold(e);
@@ -609,6 +634,33 @@ function createFolder(): Folder {
       foldTurn.set(f, e.turn);
       syncTurn(e.turn);
     }
+    return f;
+  };
+
+  // foldAbove is the group for a card's own call that arrives after its card
+  // (the host shows a held request before the call comes through): the
+  // turn's last group above the card, closed or not, else a new one right
+  // before the card. It reopens nothing: the turn's next rows go where they
+  // would go without the call.
+  const foldAbove = (turn: string, card: QuestionItem | PlanItem): FoldItem => {
+    const at = items.indexOf(card);
+    const gs = groups.get(turn) ?? [];
+    let i = gs.length;
+    while (i > 0 && items.indexOf(gs[i - 1]) > at) i--;
+    if (i > 0) return gs[i - 1];
+    const f: FoldItem = {
+      type: "fold",
+      key: `turn:${turn}:${card.key}`,
+      running: false,
+      latest: false,
+      rows: [],
+    };
+    items.splice(at, 0, f);
+    gs.unshift(f);
+    groups.set(turn, gs);
+    foldTurn.set(f, turn);
+    closed.add(f);
+    syncTurn(turn);
     return f;
   };
 
@@ -921,8 +973,7 @@ function createFolder(): Folder {
         texts.set(e.data.blockId, t);
         items.push(t);
         // Text closes its turn's group: the next step lands below it.
-        const open = e.turn !== undefined ? openFold(e) : undefined;
-        if (open) closed.add(open);
+        closeTurnFold(e.turn);
         break;
       }
       case "tool.started": {
@@ -943,7 +994,19 @@ function createFolder(): Folder {
           inputTruncated: d.inputTruncated,
           nested: e.parentTool !== undefined,
         };
-        addRow(e, row);
+        // A plan's or question's own call goes above its card, whenever it
+        // comes; one that came first is there already.
+        const card =
+          e.parentTool === undefined ? cardCalls.get(d.toolId) : undefined;
+        const cardTurn = card?.turn ?? e.turn;
+        if (card && cardTurn !== undefined) {
+          const f = foldAbove(cardTurn, card);
+          f.rows.push(row);
+          rowFold.set(row, f);
+          dirty.add(f);
+        } else {
+          addRow(e, row);
+        }
         tools.set(d.toolId, row);
         openTools.add(row);
         break;
@@ -1030,12 +1093,19 @@ function createFolder(): Folder {
         };
         q.open = stillOpen(q, ended);
         questions.set(e.data.requestId, q);
+        // While it is open, the turn's rows still join the group above it,
+        // as long as that group is open (a text or another card's
+        // resolution closes it; the next rows then open one below the card).
         items.push(q);
+        if (e.data.toolId !== undefined) cardCalls.set(e.data.toolId, q);
         break;
       }
       case "question.resolved": {
         const q = questions.get(e.data.requestId);
         if (q) {
+          // Resolved, whatever the outcome: the steps after it land below
+          // the card, like after a text. Only the first resolution splits.
+          if (q.resolved === undefined) closeTurnFold(e.turn ?? q.turn, q);
           q.resolved = e.data;
           q.open = false;
           dirty.add(q);
@@ -1053,12 +1123,19 @@ function createFolder(): Folder {
         };
         p.open = stillOpen(p, ended);
         plans.set(e.data.requestId, p);
+        // While it is open, the turn's rows still join the group above it,
+        // as long as that group is open (as for a question).
         items.push(p);
+        if (e.data.toolId !== undefined) cardCalls.set(e.data.toolId, p);
         break;
       }
       case "plan.resolved": {
         const p = plans.get(e.data.requestId);
         if (p) {
+          // Decided, whatever the outcome (approved, kept planning): the
+          // steps after it land below the card, like after a text. Only the
+          // first resolution splits.
+          if (p.resolved === undefined) closeTurnFold(e.turn ?? p.turn, p);
           p.resolved = e.data;
           p.open = false;
           dirty.add(p);

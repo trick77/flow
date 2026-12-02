@@ -164,10 +164,17 @@ function ToolSummary({ row }: { row: ToolRow }) {
   return null;
 }
 
+// toolHasTarget: ToolTarget shows something for the row. The todo list has
+// no target, its verb says it all.
+function toolHasTarget(row: ToolRow): boolean {
+  return knownKind(row.kind) !== "todo";
+}
+
 // ToolTarget is what the tool works on: the path, command, pattern, URL, or
 // for agents and tools without one, their name.
 export function ToolTarget({ row }: { row: ToolRow }) {
   const { t } = useTranslation("timeline");
+  if (!toolHasTarget(row)) return null;
   const kind = knownKind(row.kind);
   switch (kind) {
     case "search":
@@ -192,8 +199,6 @@ export function ToolTarget({ row }: { row: ToolRow }) {
       return <span className="mono">{row.url ?? row.pattern ?? row.name}</span>;
     case "subagent":
       return <span>{row.description ?? row.name}</span>;
-    case "todo":
-      return null;
     case "mcp":
     case "question":
     case "plan":
@@ -308,12 +313,25 @@ function UnknownToolDetails({ row }: { row: ToolRow }) {
   );
 }
 
+// Verb is a step's verb. followed: something comes after it on the line,
+// and a real space separates the two, so the line's accessible name and a
+// copy of it read as words; .verb.spaced takes the space's width off the
+// margin. Without anything after it, neither space nor class.
+function Verb({ text, followed }: { text: string; followed: boolean }) {
+  if (!followed) return <span className="verb">{text}</span>;
+  return (
+    <>
+      <span className="verb spaced">{text}</span>{" "}
+    </>
+  );
+}
+
 // ToolHead is a call's verb, running or done, and its target.
 function ToolHead({ row, running }: { row: ToolRow; running: boolean }) {
   const verb = useToolVerb();
   return (
     <>
-      <span className="verb">{verb(row, running)}</span>
+      <Verb text={verb(row, running)} followed={toolHasTarget(row)} />
       <ToolTarget row={row} />
     </>
   );
@@ -385,7 +403,7 @@ function RawHead({ row }: { row: RawRow }) {
   const { t } = useTranslation("timeline");
   return (
     <>
-      <span className="verb">{t("passthrough")}</span>
+      <Verb text={t("passthrough")} followed />
       <span className="mono">{row.name}</span>
     </>
   );
@@ -396,11 +414,14 @@ function GateHead({ row }: { row: GateRow }) {
   const { t } = useTranslation("timeline");
   return (
     <>
-      <span className="verb">
-        {row.state === "queued"
-          ? t("gateWaiting")
-          : t(row.state === "finished" ? "gateRan" : "gateRunning")}
-      </span>
+      <Verb
+        text={
+          row.state === "queued"
+            ? t("gateWaiting")
+            : t(row.state === "finished" ? "gateRan" : "gateRunning")
+        }
+        followed={!!row.repo}
+      />
       {row.repo && <span className="mono">{row.repo}</span>}
     </>
   );
@@ -487,9 +508,10 @@ function TaskHead({ row }: { row: TaskRow }) {
   const { t } = useTranslation("timeline");
   return (
     <>
-      <span className="verb">
-        {row.background ? t("taskBackground") : t("verbs.subagent")}
-      </span>
+      <Verb
+        text={row.background ? t("taskBackground") : t("verbs.subagent")}
+        followed={!!row.description}
+      />
       {row.description && <span>{row.description}</span>}
     </>
   );
@@ -684,7 +706,10 @@ function FoldLine({
           {t("separator")}
           {showThinking ? (
             <>
-              <span className="verb">{t("thinkingNow")}</span>
+              <Verb
+                text={t("thinkingNow")}
+                followed={thinking.tokens !== undefined}
+              />
               {thinking.tokens !== undefined &&
                 t("thinkingTokens", {
                   count: thinking.tokens,
