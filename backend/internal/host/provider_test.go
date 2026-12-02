@@ -218,3 +218,38 @@ func TestProviderTurn_restartContinuesTheCount(t *testing.T) {
 		t.Errorf("turn.started %+v on %q, want m2 on t-3", p, turn)
 	}
 }
+
+// An interrupt with no turn open still reaches the adapter: the provider may run background work only it can stop.
+// The host writes nothing for it and keeps its status.
+func TestInterrupt_noTurnReachesTheAdapter(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	if _, err := r.h.Command(send(t, "m1", "start the dev server")); err != nil {
+		t.Fatal(err)
+	}
+	<-f.got
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	r.waitKind(event.KindTurnEnded, 1)
+	time.Sleep(20 * time.Millisecond) // the status follows turn.ended under the same lock
+	before := r.events()
+	status := r.h.Hello(0).Status
+
+	if _, err := r.h.Command(cmd(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case c := <-f.got:
+		if c.Kind != event.CmdTurnInterrupt || c.ID != "i1" {
+			t.Fatalf("adapter got %+v, want the interrupt", c)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the interrupt never reached the adapter")
+	}
+	time.Sleep(20 * time.Millisecond)
+	if after := r.events(); len(after) != len(before) {
+		t.Errorf("the interrupt wrote %v", kinds(after[len(before):]))
+	}
+	if hello := r.h.Hello(0); hello.Status != status || hello.Busy {
+		t.Errorf("hello %+v after the interrupt, want status %s", hello, status)
+	}
+}
