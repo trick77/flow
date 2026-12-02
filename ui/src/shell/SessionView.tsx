@@ -461,27 +461,29 @@ export function SessionView({
             mode={session.mode}
             role={session.role}
             onAnswerInComposer={() => composerInput.current?.focus()}
-          />
-          <Composer
-            sessionId={session.id}
-            provider={session.provider}
-            role={session.role}
-            model={session.model}
-            effort={session.effort}
-            mode={session.mode}
-            modeCap={session.modeCap}
-            catalog={catalog}
-            projectName={projectName}
-            queue={folded.queue}
-            questionId={folded.pendingQuestion?.request.requestId}
-            inputRef={composerInput}
-            onUpdated={onUpdated}
-            running={
-              down
-                ? status === "working"
-                : folded.turnOpen || status === "working"
+            dock={
+              <Composer
+                sessionId={session.id}
+                provider={session.provider}
+                role={session.role}
+                model={session.model}
+                effort={session.effort}
+                mode={session.mode}
+                modeCap={session.modeCap}
+                catalog={catalog}
+                projectName={projectName}
+                queue={folded.queue}
+                questionId={folded.pendingQuestion?.request.requestId}
+                inputRef={composerInput}
+                onUpdated={onUpdated}
+                running={
+                  down
+                    ? status === "working"
+                    : folded.turnOpen || status === "working"
+                }
+                background={!down && folded.lateWork}
+              />
             }
-            background={!down && folded.lateWork}
           />
           <TerminalDrawer
             tab={tab}
