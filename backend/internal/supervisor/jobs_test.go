@@ -254,9 +254,14 @@ func TestSetupJob_refusals(t *testing.T) {
 			t.Errorf("%+v: %v", spec, err)
 		}
 	}
-	if _, err := r.api.StartJob(ctx, flowdproto.JobSpec{ID: "c1", Kind: flowdproto.JobConfigSync}); !errors.Is(err,
+	remote(t, r.base, "trick77/agent-config")
+	if st, err := r.api.StartJob(ctx, flowdproto.JobSpec{ID: layout.ConfigSyncJobID("1"),
+		Kind: flowdproto.JobConfigSync, Repo: "trick77/agent-config"}); err != nil || st.Kind != flowdproto.JobConfigSync {
+		t.Errorf("config sync: %+v, %v", st, err)
+	}
+	if _, err := r.api.StartJob(ctx, flowdproto.JobSpec{ID: "c1", Kind: "other"}); !errors.Is(err,
 		flowdproto.ErrNotImplemented) {
-		t.Errorf("config sync: %v", err)
+		t.Errorf("unknown kind: %v", err)
 	}
 	if _, err := r.api.Job(ctx, "nothing"); !errors.Is(err, flowdproto.ErrNotFound) {
 		t.Errorf("unknown job: %v", err)

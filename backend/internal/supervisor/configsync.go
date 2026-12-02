@@ -1,0 +1,468 @@
+package supervisor
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/layout"
+)
+
+// Config sync: the owner's agent config repository, cloned into layout.AgentConfig or fast-forwarded there by a job
+// unit (flowdproto.JobConfigSync), every git command as the agent user (the checkout is the agent's, so git's
+// safe.directory never refuses it; GitHub's token comes from the credential helper in /etc/gitconfig). A sync never
+// discards anything of the owner's: a checkout with local commits or changes is left as it is (exit 2); a clean
+// checkout of another repository (the previous config repository) is replaced by a clone. Then Claude Code's user
+// memory (layout.ClaudeMemory) imports the repository's layout.AgentConfigEntry through memoryLink, unless the owner
+// keeps a file of their own there (one without memoryMarker as its first line). A sync with no repository only
+// removes the sync's memory file (unlink).
+
+// Exit statuses of a config sync besides 0 and git's own.
+const (
+	syncRefused = 2 // the checkout cannot be fast-forwarded
+	syncFailed  = 1 // the memory link could not be written, or git said 2 (which means refused here)
+)
+
+// memoryMarker is the first line of a memory file the config sync wrote: only such a file is rewritten or removed.
+const memoryMarker = "<!-- Written by Flow's config sync: imports the config repository. " +
+	"Remove this line to keep your own file. -->"
+
+// memoryLink is the memory file the config sync writes.
+func memoryLink() string {
+	return memoryMarker + "\n@" + path.Join(layout.AgentConfig, layout.AgentConfigEntry) + "\n"
+}
+
+// startConfigSync starts a config sync of j.Repo (owner/name) as job j.ID (layout.ConfigSyncJobID); an empty Repo
+// unlinks the memory instead (no config repository any more). A sync that ended or runs is reported as it is.
+// Starting one prunes the results and logs of earlier syncs.
+func (s *Supervisor) startConfigSync(ctx context.Context, j flowdproto.JobSpec) (flowdproto.JobState, error) {
+	seq, ok := strings.CutPrefix(j.ID, layout.ConfigSyncJobPrefix)
+	repoOK := j.Repo == ""
+	if !repoOK {
+		_, repoOK = repoDir(j.Repo)
+	}
+	if !ok || !layout.ValidName(seq) || !repoOK || !validLimits(j) {
+		return flowdproto.JobState{}, invalid("job %q of repo %q", j.ID, j.Repo)
+	}
+	// One sync starts at a time: the pruning of one must not race another's start.
+	defer s.lock(layout.ConfigSyncJobPrefix)()
+	return s.startJobUnit(ctx, j, func() (jobArgv, []any, error) {
+		if err := s.pruneConfigSyncs(ctx, j.ID); err != nil {
+			return nil, nil, err
+		}
+		var repoArgs []string
+		if j.Repo != "" {
+			repoArgs = []string{"--repo", j.Repo, "--clone-url", s.o.CloneBase + j.Repo + ".git"}
+		}
+		argv := func(envFile string, timeout time.Duration) []string {
+			argv := append([]string{s.o.Exe, "job", "--kind", string(flowdproto.JobConfigSync), "--id", j.ID},
+				repoArgs...)
+			return append(argv, "--dir", s.p(layout.AgentConfig), "--memory", s.p(layout.ClaudeMemory),
+				"--log", s.p(layout.JobLog(j.ID)), "--result", s.p(layout.JobResult(j.ID)), "--env-file", envFile,
+				"--timeout", timeout.String())
+		}
+		return argv, nil, nil
+	})
+}
+
+// pruneConfigSyncs removes the result and log of every config sync but keep whose unit no longer runs: one that
+// ended (its result) or was cut off (a log, no result). Only regular files count; Remove never follows a link, and
+// layout.JobDir is root's.
+func (s *Supervisor) pruneConfigSyncs(ctx context.Context, keep string) error {
+	entries, err := os.ReadDir(s.p(layout.JobDir))
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for _, e := range entries {
+		id, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok {
+			id, ok = strings.CutSuffix(e.Name(), ".log")
+		}
+		if !ok || id == keep || !strings.HasPrefix(id, layout.ConfigSyncJobPrefix) || !validJobID(id) ||
+			!e.Type().IsRegular() || slices.Contains(ids, id) {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	for _, id := range ids {
+		unit, err := s.o.Units.State(ctx, layout.JobUnit(id))
+		if err != nil {
+			return err
+		}
+		if unit == flowdproto.UnitActive || unit == flowdproto.UnitActivating {
+			continue
+		}
+		for _, p := range []string{layout.JobLog(id), layout.JobResult(id)} {
+			if err := os.Remove(s.p(p)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+		s.o.Log.Info("config sync pruned", "job", id)
+	}
+	return nil
+}
+
+// runConfigSync is `flowd job --kind config_sync`.
+func runConfigSync(ctx context.Context, a jobArgs, log *slog.Logger) error {
+	first := fmt.Sprintf("[flow] config sync of %s into %s, as %s, time limit %s", a.repo, a.dir, layout.AgentUser,
+		a.timeout)
+	if a.repo == "" {
+		first = fmt.Sprintf("[flow] config sync without a config repository: unlinking %s, %s left as it is",
+			a.memory, a.dir)
+	}
+	r := jobResult{ID: a.id, Kind: flowdproto.JobConfigSync, Repo: a.repo}
+	var outcome string
+	return runLogged(ctx, a, log, first, r,
+		func(ctx context.Context, w *jobLog, r *jobResult) (int, bool, error) {
+			c := &configSync{a: a, w: w, deadline: time.Now().Add(a.timeout)}
+			e := c.run(ctx, r)
+			outcome = c.outcome
+			return e.code, e.timedOut, e.err
+		},
+		func(w *jobLog, code int, timedOut bool, err error) int {
+			switch {
+			case err != nil:
+				w.note("[flow] config sync could not run: " + err.Error())
+				code = -1
+			case timedOut:
+				w.note(fmt.Sprintf("[flow] config sync ran past its time limit of %s and was ended", a.timeout))
+			case code == 0:
+				w.note(outcome)
+			default:
+				w.note(fmt.Sprintf("[flow] config sync failed with status %d", code))
+			}
+			return code
+		})
+}
+
+// step is how a part of the sync ended.
+type step struct {
+	code     int
+	timedOut bool
+	err      error
+}
+
+func (e step) failed() bool { return e.code != 0 || e.timedOut || e.err != nil }
+
+// gitFailure is a failed git command's end as the sync's: git's 2 would read as refused, so it becomes 1.
+func (e step) gitFailure() step {
+	if e.code == syncRefused {
+		e.code = syncFailed
+	}
+	return e
+}
+
+// configSync is one sync's run.
+type configSync struct {
+	a        jobArgs
+	w        *jobLog
+	deadline time.Time
+	// outcome is the closing line of a sync that succeeded.
+	outcome string
+}
+
+func (c *configSync) run(ctx context.Context, r *jobResult) step {
+	if c.a.repo == "" {
+		return c.unlink()
+	}
+	if e := c.checkout(ctx); e.failed() {
+		return e
+	}
+	head, e := c.out(ctx, "rev-parse", "HEAD")
+	if e.failed() {
+		return e.gitFailure()
+	}
+	files, e := c.out(ctx, "ls-files", "-z")
+	if e.failed() {
+		return e.gitFailure()
+	}
+	r.Commit, r.Files = head, strings.Count(files, "\x00")
+	link, err := linkMemory(c.a.dir, c.a.memory)
+	if err != nil {
+		c.w.note(fmt.Sprintf("[flow] Claude Code's memory %s could not be written: %v", c.a.memory, err))
+		return step{code: syncFailed}
+	}
+	c.noteOwn(link)
+	switch link {
+	case memoryRemoved:
+		link += " (the repository has no " + layout.AgentConfigEntry + ")"
+	case memoryAbsent:
+		link = "not written (the repository has no " + layout.AgentConfigEntry + ")"
+	}
+	c.outcome = fmt.Sprintf("[flow] synced %.12s, %d files; memory link %s", head, r.Files, link)
+	return step{}
+}
+
+// unlink is a sync without a config repository: no git, the checkout left as it is, only a memory file the sync
+// wrote removed.
+func (c *configSync) unlink() step {
+	link, err := linkMemory("", c.a.memory)
+	if err != nil {
+		c.w.note(fmt.Sprintf("[flow] Claude Code's memory %s could not be removed: %v", c.a.memory, err))
+		return step{code: syncFailed}
+	}
+	c.noteOwn(link)
+	if link == memoryAbsent {
+		link = "none there"
+	}
+	c.outcome = "[flow] unlinked: memory link " + link
+	return step{}
+}
+
+// noteOwn logs that the memory file is the owner's and was left alone.
+func (c *configSync) noteOwn(link string) {
+	if link == memoryOwn {
+		c.w.note(fmt.Sprintf("[flow] %s does not start with Flow's line: the owner's own file, left as it is",
+			c.a.memory))
+	}
+}
+
+// checkout clones the repository into the empty directory, fast-forwards the checkout there, or replaces a clean
+// checkout of another repository (the previous config repository) with a clone.
+func (c *configSync) checkout(ctx context.Context) step {
+	dir := c.a.dir
+	if _, err := os.Lstat(filepath.Join(dir, ".git")); errors.Is(err, os.ErrNotExist) {
+		entries, err := os.ReadDir(dir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return step{err: err}
+		}
+		if len(entries) > 0 {
+			c.w.note(fmt.Sprintf("[flow] %s holds files but no git checkout: left as it is, nothing cloned", dir))
+			return step{code: syncRefused}
+		}
+		return c.git(ctx, "", "clone", "--quiet", c.a.cloneURL, dir).gitFailure()
+	} else if err != nil {
+		return step{err: err}
+	}
+	url, e := c.out(ctx, "config", "--get", "remote.origin.url")
+	if e.timedOut || e.err != nil {
+		return e
+	}
+	if e.code != 0 || url != c.a.cloneURL {
+		return c.replace(ctx, url)
+	}
+	changes, e := c.out(ctx, "status", "--porcelain")
+	if e.failed() {
+		return e.gitFailure()
+	}
+	if changes != "" {
+		c.w.note(fmt.Sprintf("[flow] %s has local changes: not fast-forwarded, left as it is", dir))
+		for l := range strings.SplitSeq(changes, "\n") {
+			c.w.line([]byte(l))
+		}
+		return step{code: syncRefused}
+	}
+	pulled := c.git(ctx, dir, "pull", "--ff-only", "--quiet")
+	if pulled.timedOut || pulled.err != nil {
+		return pulled
+	}
+	// A pull that succeeds leaves commits of the checkout's own in place; one that fails may have failed for them.
+	head, e := c.out(ctx, "rev-parse", "HEAD")
+	if e.failed() {
+		return e.gitFailure()
+	}
+	upstream, e := c.out(ctx, "rev-parse", "--verify", "--quiet", "@{upstream}")
+	if e.timedOut || e.err != nil {
+		return e
+	}
+	if e.code != 0 {
+		c.w.note(fmt.Sprintf("[flow] %s has no upstream branch: not fast-forwarded, left as it is", dir))
+		return step{code: syncRefused}
+	}
+	if pulled.code == 0 {
+		if head != upstream {
+			c.w.note(fmt.Sprintf("[flow] %s has local commits: not fast-forwarded, left as it is", dir))
+			return step{code: syncRefused}
+		}
+		return step{}
+	}
+	if _, e := c.out(ctx, "merge-base", "--is-ancestor", "HEAD", "@{upstream}"); e.code == 1 {
+		c.w.note(fmt.Sprintf("[flow] %s has local commits: not fast-forwarded, left as it is", dir))
+		return step{code: syncRefused}
+	}
+	return pulled.gitFailure()
+}
+
+// replace swaps the checkout of another repository (url) for a clone of the config repository, but only a checkout
+// that holds nothing of its own: no local changes, no commits missing from its upstream. Anything else is left as
+// it is (refused). The directory itself stays (a layout.HomeDirs one); its contents go, removed as the agent user
+// without following links (find -P).
+func (c *configSync) replace(ctx context.Context, url string) step {
+	dir := c.a.dir
+	refuse := func(why string) step {
+		c.w.note(fmt.Sprintf("[flow] %s is a checkout of %q, not of %s, and %s: left as it is", dir, url,
+			c.a.cloneURL, why))
+		return step{code: syncRefused}
+	}
+	changes, e := c.out(ctx, "status", "--porcelain")
+	if e.timedOut || e.err != nil {
+		return e
+	}
+	if e.code != 0 {
+		return refuse("git cannot read it")
+	}
+	if changes != "" {
+		return refuse("has local changes")
+	}
+	if _, e := c.out(ctx, "rev-parse", "--verify", "--quiet", "@{upstream}"); e.timedOut || e.err != nil {
+		return e
+	} else if e.code != 0 {
+		return refuse("has no upstream branch")
+	}
+	if _, e := c.out(ctx, "merge-base", "--is-ancestor", "HEAD", "@{upstream}"); e.timedOut || e.err != nil {
+		return e
+	} else if e.code != 0 {
+		return refuse("has local commits")
+	}
+	c.w.note(fmt.Sprintf("[flow] %s is a clean checkout of %q: replaced by a clone of %s", dir, url, c.a.cloneURL))
+	left := time.Until(c.deadline)
+	if left <= 0 {
+		return step{timedOut: true}
+	}
+	cmd := exec.Command("find", "-P", dir, "-mindepth", "1", "-delete") //nolint:gosec // the config checkout
+	cmd.Env = jobEnv(os.Environ())
+	code, timedOut, err := c.w.exec(ctx, cmd, left)
+	if e := (step{code: code, timedOut: timedOut, err: err}); e.failed() {
+		return e.gitFailure()
+	}
+	return c.git(ctx, "", "clone", "--quiet", c.a.cloneURL, dir).gitFailure()
+}
+
+// gitCmd is a git command for the agent user, with the job's environment.
+func (c *configSync) gitCmd(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	if dir != "" {
+		args = append([]string{"-C", dir}, args...)
+	}
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // fixed git commands of the config sync
+	cmd.Env = append(jobEnv(os.Environ()), "GIT_TERMINAL_PROMPT=0")
+	return cmd
+}
+
+// git runs a git command with its output into the log, within the sync's time limit.
+func (c *configSync) git(ctx context.Context, dir string, args ...string) step {
+	left := time.Until(c.deadline)
+	if left <= 0 {
+		return step{timedOut: true}
+	}
+	// exec ends the command at ctx's end or the time limit itself.
+	code, timedOut, err := c.w.exec(ctx, c.gitCmd(context.Background(), dir, args...), left)
+	return step{code: code, timedOut: timedOut, err: err}
+}
+
+// out runs a short git command in the checkout and returns its output, trimmed; a failure's message goes into the
+// log. Its exit status is in the step (code), not an error.
+func (c *configSync) out(ctx context.Context, args ...string) (string, step) {
+	if time.Until(c.deadline) <= 0 {
+		return "", step{timedOut: true}
+	}
+	dctx, cancel := context.WithDeadline(ctx, c.deadline)
+	defer cancel()
+	cmd := c.gitCmd(dctx, c.a.dir, args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	asAgent(cmd)
+	out, err := cmd.Output()
+	var ee *exec.ExitError
+	switch {
+	case ctx.Err() != nil:
+		return "", step{err: ctx.Err()}
+	case dctx.Err() != nil:
+		return "", step{timedOut: true}
+	case errors.As(err, &ee):
+		c.w.copy(&stderr)
+		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			return "", step{code: 128 + int(ws.Signal())} // a unit stop: the runner tells it from a failure
+		}
+		return strings.TrimSpace(string(out)), step{code: ee.ExitCode()}
+	case err != nil:
+		return "", step{err: err}
+	}
+	return strings.TrimSpace(string(out)), step{}
+}
+
+// What linkMemory did.
+const (
+	memoryWritten = "written"
+	memoryCurrent = "up to date"
+	memoryOwn     = "kept (the owner's own file)"
+	memoryRemoved = "removed"
+	memoryAbsent  = "absent" // no entry, no memory file of the sync's
+)
+
+// linkMemory points Claude Code's user memory at the checkout's layout.AgentConfigEntry (memoryLink) when the
+// checkout dir has one as a regular file, and removes a memory file it wrote when it has none (or dir is "": no
+// config repository); a memory file without memoryMarker as its first line (or not a regular file) is never touched.
+// The file is the agent's, 0600, written atomically (a new file renamed over the name, never through a link at it).
+func linkMemory(dir, memory string) (string, error) {
+	entry := false
+	if dir != "" {
+		fi, err := os.Lstat(filepath.Join(dir, layout.AgentConfigEntry))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		entry = err == nil && fi.Mode().IsRegular()
+	}
+	content, exists, err := readMemory(memory)
+	if err != nil {
+		return "", err
+	}
+	marked := exists && strings.HasPrefix(content, memoryMarker+"\n")
+	switch {
+	case exists && !marked:
+		return memoryOwn, nil
+	case !entry && marked:
+		if err := os.Remove(memory); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		return memoryRemoved, nil
+	case !entry:
+		return memoryAbsent, nil
+	case content == memoryLink():
+		return memoryCurrent, nil
+	}
+	uid, gid := -1, -1
+	if os.Geteuid() == 0 {
+		uid, gid = layout.AgentUID, layout.AgentGID
+	}
+	if err := writeOwnedFile(memory, memoryLink(), 0o600, uid, gid); err != nil {
+		return "", err
+	}
+	return memoryWritten, nil
+}
+
+// readMemory reads the memory file's start (enough to know whether the config sync wrote it), never through a link
+// and never blocking on a FIFO; anything but a regular file exists with no content.
+func readMemory(memory string) (content string, exists bool, err error) {
+	f, err := os.OpenFile(memory, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // layout path
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return "", false, nil
+	case errors.Is(err, syscall.ELOOP):
+		return "", true, nil
+	case err != nil:
+		return "", false, err
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return "", false, err
+	}
+	if !fi.Mode().IsRegular() {
+		return "", true, nil
+	}
+	b, err := io.ReadAll(io.LimitReader(f, 64<<10))
+	return string(b), true, err
+}
