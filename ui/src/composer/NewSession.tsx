@@ -25,6 +25,7 @@ import { MenuButton } from "../shell/drawer";
 import { Icon } from "../shell/Icon";
 import {
   choiceKey,
+  compositionModels,
   defaultAuth,
   defaultChoice,
   defaultEffort,
@@ -54,10 +55,11 @@ export const PROJECT_SEARCH_FROM = 8;
 // screen is the default, else the one used last in this browser. The model a
 // start begins with is the project's stored default, else the owner's, else
 // the last one used in this browser, else the catalog's; a stored
-// composition is skipped until the picker offers one. A model picked by hand
+// composition counts as one while it is available. A model picked by hand
 // stays across a project switch. The last effort used is the default next
 // time. Every session starts in plan mode (defaultMode), never in the one
-// picked last. onCreated gets the session the moment the server has made it.
+// picked last; an orchestrated one cannot leave it at the start. onCreated
+// gets the session the moment the server has made it.
 //
 // The app keeps it mounted while another view shows (hidden): the draft and
 // a start under way survive a look elsewhere.
@@ -101,6 +103,7 @@ export function NewSession({
 }) {
   const { t } = useTranslation("composer");
   const agentName = useAgentName();
+  const orchestratedName = t("agentOrchestrated", { ns: "common" });
   const [catalogState, retry] = useCatalog(true);
   const profile = useStartProfile(hidden, profileRev);
   const noIdentity = profile.identityMissing;
@@ -180,13 +183,26 @@ export function NewSession({
   const modes = (catalog?.modes ?? []).filter((m) => m in modeKeys);
   const chosenMode =
     mode ?? (catalog ? defaultMode({ ...catalog, modes }) : undefined);
-  const offeredEfforts = efforts(choice?.provider);
-  const chosenEffort =
-    effort && offeredEfforts.includes(effort)
+  // A composition brings its own efforts and starts in plan, whatever is
+  // sent: no effort picker, and the mode shows as plan.
+  const composition = choice?.composition;
+  // A mode picked by hand ends where a composition takes over, picked or
+  // preselected: shown as Plan meanwhile, it must not come back unseen with
+  // the next model. A composition preselected after a pick (the owner's
+  // default arriving with the profile read, a project switch) drops it too,
+  // so this runs on every render, not only on a model pick.
+  if (composition && mode !== undefined) setMode(undefined);
+  const offeredEfforts = composition ? [] : efforts(choice?.provider);
+  const chosenEffort = composition
+    ? undefined
+    : effort && offeredEfforts.includes(effort)
       ? effort
       : choice
         ? defaultEffort(choice.provider, prefs)
         : undefined;
+  const sentMode: PermissionMode | undefined = composition
+    ? "plan"
+    : chosenMode;
   const auths = choice?.provider.claudeAuths ?? [];
   const chosenAuth =
     choice?.provider.provider === "claude"
@@ -228,14 +244,14 @@ export function NewSession({
     profile.settled &&
     !!project &&
     !!choice &&
-    !!chosenMode &&
+    !!sentMode &&
     repoIds.length > 0 &&
     !busy &&
     !checking;
 
   const start = () => {
     const body = text.trim();
-    if (!ready || !project || !choice || !chosenMode || body === "") return;
+    if (!ready || !project || !choice || !sentMode || body === "") return;
     setBusy(true);
     setError(null);
     setLost(false);
@@ -254,7 +270,7 @@ export function NewSession({
       claudeAuth: chosenAuth,
       model: choice.model.id,
       effort: chosenEffort,
-      mode: chosenMode,
+      mode: sentMode,
       message: { clientId: draftId.current, text: body },
     }).then(
       (session) => {
@@ -321,19 +337,32 @@ export function NewSession({
   }));
   const modelOptions: PickerOption<string>[] = (
     catalog?.providers ?? []
-  ).flatMap((p) =>
-    p.models.map((m) => ({
-      value: choiceKey(p.provider, m.id),
-      label: m.label,
-      // What such a model lacks follows its agent: Claude a sign-in, OpenCode
-      // a stored provider key.
-      description: p.available
-        ? (m.via ?? undefined)
-        : t(p.provider === "claude" ? "agentUnavailable" : "agentNoKey"),
-      disabled: !p.available,
-      group: agentName(p.provider),
-    })),
-  );
+  ).flatMap((p) => {
+    // What such a model lacks follows its agent: Claude a sign-in, OpenCode
+    // a stored provider key.
+    const unavailable = t(
+      p.provider === "claude" ? "agentUnavailable" : "agentNoKey",
+    );
+    const group = agentName(p.provider);
+    return [
+      ...p.models.map((m) => ({
+        value: choiceKey(p.provider, m.id),
+        label: m.label,
+        description: p.available ? (m.via ?? undefined) : unavailable,
+        disabled: !p.available,
+        group,
+      })),
+      ...(p.compositions ?? []).map((c) => ({
+        value: choiceKey(p.provider, c.id),
+        label: orchestratedName,
+        description: c.available
+          ? compositionModels(catalog, c).join(", ")
+          : unavailable,
+        disabled: !p.available || !c.available,
+        group,
+      })),
+    ];
+  });
   const modeOptions: PickerOption<PermissionMode>[] = modes.map((m) => ({
     value: m,
     label: t(modeKeys[m].label),
@@ -440,21 +469,33 @@ export function NewSession({
             <Picker
               label={t("modelOf", {
                 agent: agentName(choice.provider.provider),
-                model: choice.model.label,
+                model: composition ? orchestratedName : choice.model.label,
               })}
               value={choiceKey(choice.provider.provider, choice.model.id)}
               options={modelOptions}
               onChange={setModel}
             >
-              <AgentPill provider={choice.provider.provider} />
-              <span>
-                <span className="long">
-                  {t("agentPrefix", {
-                    agent: agentName(choice.provider.provider),
-                  })}
-                </span>
-                {choice.model.label}
-              </span>
+              {composition ? (
+                <>
+                  <AgentPill
+                    provider={choice.provider.provider}
+                    role="orchestrator"
+                  />
+                  <span>{orchestratedName}</span>
+                </>
+              ) : (
+                <>
+                  <AgentPill provider={choice.provider.provider} />
+                  <span>
+                    <span className="long">
+                      {t("agentPrefix", {
+                        agent: agentName(choice.provider.provider),
+                      })}
+                    </span>
+                    {choice.model.label}
+                  </span>
+                </>
+              )}
             </Picker>
             {chosenEffort && (
               <Picker
@@ -469,18 +510,33 @@ export function NewSession({
                 <span>{t(effortKeys[chosenEffort])}</span>
               </Picker>
             )}
-            {chosenMode && (
-              <Picker
-                label={t("modeOf", { mode: t(modeKeys[chosenMode].label) })}
-                heading={t("mode")}
-                value={chosenMode}
-                options={modeOptions}
-                onChange={setMode}
-              >
-                <Icon name="shield" />
-                <span>{t(modeKeys[chosenMode].label)}</span>
-              </Picker>
-            )}
+            {sentMode &&
+              (composition ? (
+                // Fixed, not a disabled picker: its reason must be
+                // reachable, and an open mode menu closes with it.
+                <span
+                  className="picker picker-ro"
+                  role="img"
+                  aria-label={`${t("modeOf", {
+                    mode: t(modeKeys[sentMode].label),
+                  })}. ${t("orchestratedPlans")}`}
+                  title={t("orchestratedPlans")}
+                >
+                  <Icon name="shield" />
+                  <span aria-hidden="true">{t(modeKeys[sentMode].label)}</span>
+                </span>
+              ) : (
+                <Picker
+                  label={t("modeOf", { mode: t(modeKeys[sentMode].label) })}
+                  heading={t("mode")}
+                  value={sentMode}
+                  options={modeOptions}
+                  onChange={setMode}
+                >
+                  <Icon name="shield" />
+                  <span>{t(modeKeys[sentMode].label)}</span>
+                </Picker>
+              ))}
             {authOptions.length > 1 && chosenAuth && (
               <Picker
                 label={t("claudeAuthOf", { auth: t(authKeys[chosenAuth]) })}

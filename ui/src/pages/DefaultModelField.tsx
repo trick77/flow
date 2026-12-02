@@ -152,19 +152,16 @@ export function DefaultModelField({
         {hint}
       </span>
       {composition && (
-        <>
-          <dl className="composition" aria-label={t("compositionLabel")}>
-            <dt>{t("roleOrchestrator")}</dt>
-            <dd>{role(composition.orchestrator)}</dd>
-            {composition.subagents.map((s) => (
-              <Fragment key={s.name}>
-                <dt>{s.name}</dt>
-                <dd>{role(s)}</dd>
-              </Fragment>
-            ))}
-          </dl>
-          <span className="hint">{t("orchestratedNotYet")}</span>
-        </>
+        <dl className="composition" aria-label={t("compositionLabel")}>
+          <dt>{t("roleOrchestrator")}</dt>
+          <dd>{role(composition.orchestrator)}</dd>
+          {composition.subagents.map((s) => (
+            <Fragment key={s.name}>
+              <dt>{s.name}</dt>
+              <dd>{role(s)}</dd>
+            </Fragment>
+          ))}
+        </dl>
       )}
     </div>
   );

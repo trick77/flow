@@ -109,7 +109,6 @@ describe("DefaultModelField", () => {
         .map((o) => o.getAttribute("value")),
     ).toEqual(["deepseek-chat"]);
     expect(screen.queryByRole("definition")).toBeNull();
-    expect(screen.queryByText(en.orchestratedNotYet)).toBeNull();
   });
 
   it("says when a composition is not available", async () => {
@@ -164,7 +163,10 @@ describe("DefaultModelField", () => {
         .getAllByRole("definition")
         .map((x) => x.textContent),
     ).toEqual(["Opus, effort High", "Sonnet", "Opus, effort Extra high"]);
-    expect(screen.getByText(en.orchestratedNotYet)).toBeInTheDocument();
+    // A start can pick the composition: no note says it cannot.
+    expect(
+      [...document.querySelectorAll(".hint")].map((x) => x.textContent),
+    ).toEqual(["Pick one"]);
   });
 
   it("calls a model available when any available provider offers it", async () => {
@@ -224,7 +226,6 @@ describe("DefaultModelField", () => {
         .map((o) => o.getAttribute("value")),
     ).toEqual(["", "opus", "sonnet", "deepseek-chat", "orchestrated"]);
     expect(screen.queryByLabelText(en.compositionLabel)).toBeNull();
-    expect(screen.queryByText(en.orchestratedNotYet)).toBeNull();
     expect(document.querySelector(".hint")).toBeNull();
     fireEvent.change(s, { target: { value: "opus" } });
     expect(onChange).toHaveBeenCalledWith("opus");

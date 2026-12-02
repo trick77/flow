@@ -137,9 +137,24 @@ export function compositionOf(
   return undefined;
 }
 
+// compositionModels are the labels of a composition's models, the
+// orchestrator's first, each once.
+export function compositionModels(
+  catalog: AgentCatalog | undefined,
+  c: Composition,
+): string[] {
+  const labels = [c.orchestrator, ...c.subagents].map((r) =>
+    anyModelLabel(catalog, r.model),
+  );
+  return [...new Set(labels)];
+}
+
+// Choice is a model of a provider, or one of its compositions: then model
+// carries the composition's id (the form names it, not this label).
 export interface Choice {
   provider: ProviderInfo;
   model: ModelInfo;
+  composition?: Composition;
 }
 
 // StoredDefaults are the default models kept on the server: a bare model
@@ -164,7 +179,8 @@ export function parseChoiceKey(
 }
 
 // findModel is the model offered by an available provider: that provider's
-// when one is given, else the first that offers it.
+// when one is given, else the first that offers it. A provider's available
+// compositions match by id after its models.
 export function findModel(
   catalog: AgentCatalog,
   model: string | undefined,
@@ -175,6 +191,14 @@ export function findModel(
     if (provider !== undefined && p.provider !== provider) continue;
     const m = p.models.find((x) => x.id === model);
     if (m) return { provider: p, model: m };
+    const c = p.compositions?.find((x) => x.available && x.id === model);
+    if (c) {
+      return {
+        provider: p,
+        model: { id: c.id, label: c.id },
+        composition: c,
+      };
+    }
   }
   return undefined;
 }
@@ -183,8 +207,8 @@ export function findModel(
 // provider offers of: the project's stored default, the owner's, the
 // remembered one, else the first available provider's default (or its first
 // model). A stored id two agents offer goes to the remembered agent first. A
-// stored composition id matches no model and is skipped: a start cannot pick
-// one yet. Undefined when no provider is available.
+// stored composition that is not available is skipped. Undefined when no
+// provider is available.
 export function defaultChoice(
   catalog: AgentCatalog,
   prefs: StartPrefs,

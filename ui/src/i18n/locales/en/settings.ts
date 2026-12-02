@@ -33,8 +33,6 @@ export const settings = {
   compositionLabel: "Models of an orchestrated session",
   roleOrchestrator: "Orchestrator",
   compositionEffort: "{{model}}, effort {{effort}}",
-  orchestratedNotYet:
-    "New sessions cannot begin orchestrated yet: until they can, they begin with the next default.",
   agentLanguage: "Agent language",
   agentLanguageHint:
     "What agents talk to you in, whatever the interface language; with no preference, the language you write in. Code, comments, commits, pull requests and everything on GitHub stay in the repository's language.",
