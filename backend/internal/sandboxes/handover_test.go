@@ -550,5 +550,6 @@ func (r *rig) installedFlowd(t *testing.T, log *slog.Logger) *supervisor.Supervi
 	t.Helper()
 	root := t.TempDir()
 	return supervisor.New(supervisor.Options{Version: "test", Sandbox: "flow-b679dbb3324e", Root: root,
-		Exe: filepath.Join(root, layout.Release(r.release(t)), "flowd"), Units: fakeUnits{}, Log: log})
+		Exe: filepath.Join(root, layout.Release(r.release(t)), "flowd"), Units: fakeUnits{}, Run: supervisor.ExecRunner{},
+		Log: log})
 }

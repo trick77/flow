@@ -226,31 +226,31 @@ func TestOpenCodeEnvPlan(t *testing.T) {
 		t.Error("a restarted flowd replaced the password")
 	}
 
-	// The git identity, in the lines a session host's EnvironmentFile carries, and quiet on a repeat.
+	// The git identity is not opencode.env's (the system config carries it): setting or changing it leaves the file.
 	setEnv(s, flowdproto.Env{GitName: `Jan "J"`, GitEmail: "j@example.com"})
-	if !write(s) {
-		t.Fatal("the identity changed nothing")
+	if write(s) {
+		t.Error("the identity changed the file")
 	}
-	for _, want := range []string{`GIT_AUTHOR_NAME="Jan \"J\""`, `GIT_COMMITTER_NAME="Jan \"J\""`,
-		`GIT_AUTHOR_EMAIL="j@example.com"`, `GIT_COMMITTER_EMAIL="j@example.com"`} {
-		if !strings.Contains(read(), want+"\n") {
-			t.Errorf("%s missing from %q", want, read())
-		}
+	setEnv(s, flowdproto.Env{GitName: "Jan", GitEmail: "j@example.com"})
+	if write(s) {
+		t.Error("another identity changed the file")
+	}
+	if strings.Contains(read(), "GIT_AUTHOR_") || strings.Contains(read(), "GIT_COMMITTER_") {
+		t.Errorf("identity in %q", read())
 	}
 	if password() != first {
 		t.Error("the identity replaced the password")
 	}
-	if write(s) {
-		t.Error("the same identity changed the file")
-	}
 
-	// A changed identity alone is a change.
-	setEnv(s, flowdproto.Env{GitName: "Jan", GitEmail: "j@example.com"})
-	if !write(s) {
-		t.Error("another identity changed nothing")
+	// A file an older flowd wrote with the identity in it differs: rewritten without it, password kept.
+	if err := os.WriteFile(path, []byte(read()+`GIT_AUTHOR_NAME="Jan"`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(read(), `GIT_AUTHOR_NAME="Jan"`+"\n") {
-		t.Errorf("new identity missing from %q", read())
+	if !write(s) {
+		t.Error("stale identity lines changed nothing")
+	}
+	if strings.Contains(read(), "GIT_AUTHOR_") || password() != first {
+		t.Errorf("after the rewrite %q", read())
 	}
 
 	// A first line in no form flowd writes (a truncated write, a hand edit) gets a new password.
@@ -740,9 +740,9 @@ func TestOpenCodeRestartOwedSurvivesFlowd(t *testing.T) {
 	}
 }
 
-// A changed git identity alone changes opencode.env, so the unit restarts: the commands OpenCode runs commit as the
-// owner from then on.
-func TestOpenCodeGitIdentityRestarts(t *testing.T) {
+// A changed git identity alone leaves opencode.env and the unit alone: the commands OpenCode runs read it from the
+// system config, which the push rewrote.
+func TestOpenCodeGitIdentityKeepsUnit(t *testing.T) {
 	o := newOCSandbox(t)
 	keys := map[string]string{"OPENROUTER_API_KEY": "sk-or-one"}
 	o.push(t, flowdproto.Env{Revision: 1, ProviderKeys: keys})
@@ -752,12 +752,12 @@ func TestOpenCodeGitIdentityRestarts(t *testing.T) {
 	}
 	o.push(t, flowdproto.Env{Revision: 2, ProviderKeys: keys, GitName: "Jan", GitEmail: "j@example.com"})
 	o.sync(t)
-	if n := openCodeStarts(o.units); n != 2 || !openCodeActive(o.units) {
+	if n := openCodeStarts(o.units); n != 1 || !openCodeActive(o.units) {
 		t.Fatalf("identity change: %d starts, active %v", n, openCodeActive(o.units))
 	}
-	if b, _ := os.ReadFile(o.p(layout.OpenCodeEnv)); !strings.Contains(string(b),
-		`GIT_AUTHOR_EMAIL="j@example.com"`+"\n") {
-		t.Errorf("identity not in opencode.env: %q", b)
+	if b, _ := os.ReadFile(o.p(layout.OpenCodeEnv)); strings.Contains(string(b), "GIT_AUTHOR_") ||
+		strings.Contains(string(b), "GIT_COMMITTER_") {
+		t.Errorf("identity in opencode.env: %q", b)
 	}
 }
 

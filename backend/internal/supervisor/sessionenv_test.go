@@ -93,9 +93,11 @@ func TestSessionEnv_oneCredentialPerMode(t *testing.T) {
 		if (tc.want == "" && len(creds) != 0) || (tc.want != "" && !slices.Equal(creds, []string{tc.want})) {
 			t.Errorf("%s: credentials %v", tc.id, creds)
 		}
-		if !slices.Contains(lines, `GIT_AUTHOR_NAME="Jan \"J\" \$HOME"`) || !slices.Contains(lines,
-			`GIT_COMMITTER_EMAIL="j@example.com"`) {
-			t.Errorf("%s: identity in %v", tc.id, lines)
+		// The identity is in the system config (writeGitIdentity), never in the unit's environment.
+		if slices.ContainsFunc(lines, func(l string) bool {
+			return strings.HasPrefix(l, "GIT_AUTHOR_") || strings.HasPrefix(l, "GIT_COMMITTER_")
+		}) {
+			t.Errorf("%s: identity in the env file %v", tc.id, lines)
 		}
 		if !slices.ContainsFunc(lines, regexp.MustCompile(`^BACKEND_MCP_TOKEN="[0-9a-f]{64}"$`).MatchString) {
 			t.Errorf("%s: no MCP token in %v", tc.id, lines)

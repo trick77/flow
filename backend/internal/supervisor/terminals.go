@@ -32,8 +32,8 @@ const (
 )
 
 // A terminal's environment is the session's, built by the same code: the unit gets an EnvironmentFile from
-// writeSessionEnv (git identity, the one credential of the session's Claude mode, root 0600 on tmpfs, never on the
-// command line), and `flowd term` hands its shell what claude.Env passes a session's agent (the allow-list, the
+// writeSessionEnv (the one credential of the session's Claude mode, root 0600 on tmpfs, never on the command line;
+// the git identity is in /etc/gitconfig, writeGitIdentity), and `flowd term` hands its shell what claude.Env passes a session's agent (the allow-list, the
 // home-volume locations, that credential; never the MCP token). A terminal without a Claude mode (another
 // provider, or the project's home terminal for signing in) is built as subscription_login: no credential at all,
 // so a login made there lands on the home volume, where sessions find it.

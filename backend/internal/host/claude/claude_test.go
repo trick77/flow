@@ -73,8 +73,8 @@ func baseEnviron() []string {
 	return []string{"PATH=/home/flow/go/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/home/flow", "LANG=C.UTF-8",
 		"GOMODCACHE=/srv/flow-home/cache/go-mod", "npm_config_cache=/srv/flow-home/cache/npm",
 		"PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright", "DISABLE_AUTOUPDATER=1", "OPENCODE_DISABLE_AUTOUPDATE=1",
-		"GIT_AUTHOR_NAME=Jan",
 		"CLAUDE_CODE_OAUTH_TOKEN=oauth-token", "ANTHROPIC_API_KEY=stray-api-key", "ANTHROPIC_AUTH_TOKEN=stray-auth",
+		"GIT_AUTHOR_NAME=stray-git", "GIT_COMMITTER_EMAIL=stray@example.com",
 		"CLAUDE_CODE_USE_BEDROCK=1", "AWS_SECRET_ACCESS_KEY=stray-aws", "ANTHROPIC_BASE_URL=http://stray",
 		"GH_TOKEN=stray-gh", "BACKEND_MCP_TOKEN=mcp-token", "BACKEND_LOG_LEVEL=debug"}
 }
@@ -756,7 +756,7 @@ func TestEnvironment_allowList(t *testing.T) {
 	has := func(kv string) bool { return slices.Contains(env, kv) }
 	for _, kv := range []string{"CLAUDE_CODE_OAUTH_TOKEN=oauth-token",
 		"PATH=/home/flow/go/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/home/flow", "LANG=C.UTF-8",
-		"GIT_AUTHOR_NAME=Jan", "CLAUDE_CONFIG_DIR=" + layout.ClaudeConfig, "GH_CONFIG_DIR=" + layout.GHConfigDir,
+		"CLAUDE_CONFIG_DIR=" + layout.ClaudeConfig, "GH_CONFIG_DIR=" + layout.GHConfigDir,
 		"DISABLE_AUTOUPDATER=1", "OPENCODE_DISABLE_AUTOUPDATE=1", "GOMODCACHE=/srv/flow-home/cache/go-mod",
 		"npm_config_cache=/srv/flow-home/cache/npm", "PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright",
 		"GOCACHE=" + layout.GoBuildCache, "GOLANGCI_LINT_CACHE=" + layout.LintCache} {
@@ -776,7 +776,9 @@ func TestEnvironment_allowList(t *testing.T) {
 	}
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
-		for _, bad := range []string{"ANTHROPIC_", "AWS_", "CLAUDE_CODE_USE_", "GH_TOKEN", "BACKEND_"} {
+		// A stale git identity in the environment would override the system config's live one.
+		for _, bad := range []string{"ANTHROPIC_", "AWS_", "CLAUDE_CODE_USE_", "GH_TOKEN", "BACKEND_", "GIT_AUTHOR_",
+			"GIT_COMMITTER_"} {
 			if strings.HasPrefix(name, bad) {
 				t.Errorf("%s reached the sidecar", name)
 			}

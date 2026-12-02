@@ -30,8 +30,8 @@ import (
 // (configsync.go), a new job on every sync. Each job is a root unit
 // flow-job-<id> running `flowd job` (RunJob): the runner owns the job's log and result in layout.JobDir (root 0700,
 // files opened without following links) and runs the script as the agent user, with a session's limits and the
-// environment a terminal of the subscription_login mode gets (caches, git identity, gh; no Claude credential, no MCP
-// token). flowd keeps nothing about a job in memory: a result on disk means it ended (and it is never started
+// environment a terminal of the subscription_login mode gets (caches, gh; the git identity from /etc/gitconfig,
+// writeGitIdentity; no Claude credential, no MCP token). flowd keeps nothing about a job in memory: a result on disk means it ended (and it is never started
 // again), an active unit that it runs, neither that it never ran or was cut off (the sandbox stopped under it), and
 // only then does StartJob start it.
 

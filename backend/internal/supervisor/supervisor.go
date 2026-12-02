@@ -64,6 +64,10 @@ type Supervisor struct {
 	// ghMu serializes writing gh's files; notices holds when a session last got a GitHub notice of a code (mu).
 	ghMu    sync.Mutex
 	notices map[string]time.Time
+	// gitIDMu serializes writing the git identity; gitIdentityOwed says the last write failed (mu), so the next
+	// push retries it.
+	gitIDMu         sync.Mutex
+	gitIdentityOwed bool
 	// ocMu serializes the work on the sandbox's opencode serve unit; ocSkipped is the provider key names last left out
 	// of providers.env (guarded by ocMu). ocWorker starts the worker goroutine once, without ocMu, so a kick never waits
 	// for a running sync. ocNoWorker keeps the worker from running, so the tests drive the sync themselves. The restart
@@ -242,12 +246,14 @@ func (s *Supervisor) envReady() error {
 // PutEnv implements flowdproto.API. The set is kept in memory (a restarted flowd reports revision 0, and Flow
 // pushes again); session hosts get their part at their next start (sessionEnv), and none starts before the first
 // push (envReady). The GitHub token takes effect at once: git's helper asks for it on every use (gitToken), and
-// gh's hosts.yml is rewritten (writeGitHub). The OpenCode provider keys take effect right after the push as well: the
-// sandbox's opencode serve unit is started, stopped or restarted in line with them once the push has returned
-// (kickOpenCode).
+// gh's hosts.yml is rewritten (writeGitHub). So does the git identity: the system config's user.name/user.email
+// are rewritten (writeGitIdentity), which every git of every running session reads; one that failed is retried at
+// the next push, newer or not. The OpenCode provider keys
+// take effect right after the push as well: the sandbox's opencode serve unit is started, stopped or restarted in
+// line with them once the push has returned (kickOpenCode).
 // Every push also makes the home volume's directories: Flow pushes at every bring-up, so a volume attached to a
 // running sandbox gets them without a flowd restart.
-func (s *Supervisor) PutEnv(_ context.Context, e flowdproto.Env) error {
+func (s *Supervisor) PutEnv(ctx context.Context, e flowdproto.Env) error {
 	s.homeDirs()
 	s.mu.Lock()
 	newer := e.Revision > s.env
@@ -257,11 +263,19 @@ func (s *Supervisor) PutEnv(_ context.Context, e flowdproto.Env) error {
 		close(s.envWake)
 		s.envWake = make(chan struct{})
 	}
+	owed := s.gitIdentityOwed
 	s.mu.Unlock()
 	if newer {
 		if err := s.writeGitHub(); err != nil {
 			s.o.Log.Error("writing gh's hosts.yml", "err", err)
 		}
+	}
+	if newer || owed {
+		if err := s.writeGitIdentity(ctx); err != nil {
+			s.o.Log.Error("writing git identity", "err", err)
+		}
+	}
+	if newer {
 		s.kickOpenCode()
 	}
 	return nil

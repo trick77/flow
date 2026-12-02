@@ -26,7 +26,7 @@ const MCPTokenVar = "BACKEND_MCP_TOKEN" //nolint:gosec // a variable's name, not
 // The image's default unit environment (PATH, caches, Playwright, auto-updater switches, locale) comes through as
 // the unit has it; the layout values below fill in only what the unit lacks.
 var passed = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ",
-	"TMPDIR", "TERM", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL",
+	"TMPDIR", "TERM",
 	"GOMODCACHE", "GOPATH", "GOCACHE", "GOLANGCI_LINT_CACHE", "npm_config_cache", "PLAYWRIGHT_BROWSERS_PATH", "DISABLE_AUTOUPDATER",
 	"OPENCODE_DISABLE_AUTOUPDATE"}
 
