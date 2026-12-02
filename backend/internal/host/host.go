@@ -68,6 +68,10 @@ func (s Spec) AgentDir() string {
 // host restarts and adapter process lifetimes: provider ids (toolu_…, per_…) are; anything an adapter numbers itself
 // must not restart from zero with its process. Flow derives reply command ids from request ids, so a reused request
 // id turns the new request's reply into a duplicate that is acknowledged and never applied.
+//
+// An adapter may announce a turn the provider began by itself (a background task ended, a wake-up) with a
+// turn.started draft while it holds no message.send; it then owes that turn's turn.ended like any other's. The host
+// opens the turn itself and ignores the announcement while a turn is open: that work belongs to the running turn.
 type Adapter interface {
 	Run(ctx context.Context, out chan<- event.EventDraft) error
 	Send(c event.Command) error
@@ -117,6 +121,10 @@ type Host struct {
 	// turn's end compares against them, and endTurn drops them.
 	snaps    map[string]turnfacts.Snapshot
 	snapTurn string
+	// lastSnaps are the end snapshots by repo of the turn that ended last, when it ended through withFacts: a turn
+	// the provider starts by itself begins from them, so what a background command changed between that end and the
+	// new turn counts for the new turn instead of falling between two turns. Every other end clears them.
+	lastSnaps map[string]turnfacts.Snapshot
 	// factsOff are the repositories whose start snapshot ran into the deadline: turn facts are off for them until
 	// the host restarts (facts.go).
 	factsOff map[string]bool
@@ -857,6 +865,44 @@ func (h *Host) startTurn(cmd string, m event.MessageSend) error {
 	return nil
 }
 
+// startProviderTurn opens a turn the provider started by itself, announced by the adapter; callers hold mu. No user
+// message and no command: the adapter already runs it. A turn.started that cannot be written opens no turn, so
+// nothing is logged into a turn the log never started.
+//
+// Its start snapshot is the end snapshot of the turn before, where withFacts left one: the provider went on because
+// something ran on between the turns, and that change belongs to this turn. A worktree without one gets its snapshot
+// now, off the lock; whatever the agent does before it is taken is missed, as there is no message to hold back.
+func (h *Host) startProviderTurn() {
+	turn := "t-" + strconv.Itoa(h.turns+1)
+	h.turns++
+	h.turn, h.gateFailed = turn, false
+	h.turnStart = h.cfg.Now()
+	if err := h.tryAppend(event.KindTurnStarted, "", turn, event.TurnStarted{Origin: event.TurnOriginProvider,
+		Provider: h.cfg.Spec.Session.Provider, Model: h.model, Effort: h.effort}); err != nil {
+		h.cfg.Log.Error("provider turn not logged", "turn", turn, "err", err)
+		h.turns--
+		h.turn = ""
+		return
+	}
+	h.setStatus(event.SessionStatusWorking)
+	if h.cfg.Facts == nil {
+		return
+	}
+	snaps := map[string]turnfacts.Snapshot{}
+	var missing []event.WorktreeAdded
+	for _, wt := range h.factWorktrees() {
+		if s, ok := h.lastSnaps[wt.Repo]; ok {
+			snaps[wt.Repo] = s
+		} else {
+			missing = append(missing, wt)
+		}
+	}
+	h.snapTurn, h.snaps = turn, snaps
+	if len(missing) > 0 {
+		go h.snapshots(turn, missing)(h.jobsCtx)
+	}
+}
+
 // enqueue logs a message as queued, then queues it (first with front); a message that cannot be logged is refused.
 func (h *Host) enqueue(cmd string, m event.MessageSend, front bool) error {
 	if err := h.tryAppend(event.KindMessageQueued, cmd, h.turn, queued(m, front)); err != nil {
@@ -899,8 +945,10 @@ func (h *Host) endTurn(t event.TurnEnded, cmd string) {
 	h.turn, h.interruptCmd = "", ""
 	// The turn's end is written: an end the adapter reported for it waits no longer.
 	h.ending = nil
-	// A turn's snapshots are its own: the next turn takes new ones.
+	// A turn's snapshots are its own: the next turn takes new ones. An end without facts leaves no end snapshots
+	// either; withFacts sets them after this for the end it read.
 	h.snaps, h.snapTurn = nil, ""
+	h.lastSnaps = nil
 	h.blocks, h.blockOrder = map[string]string{}, nil
 	status := event.SessionStatusDone
 	if t.Outcome == event.TurnOutcomeError || t.Outcome == event.TurnOutcomeLost || h.gateFailed {
@@ -985,6 +1033,14 @@ func (h *Host) draft(d event.EventDraft) {
 			return
 		}
 		h.drain()
+		return
+	case event.KindTurnStarted:
+		// The provider went on by itself. While a turn is open the work is that turn's; a stopping host starts none.
+		// The adapter's draft is never written: the host writes the turn's start with its own facts.
+		if h.turn != "" || h.stopped || h.shutdownIdle {
+			return
+		}
+		h.startProviderTurn()
 		return
 	case event.KindAssistantText:
 		var p event.AssistantText

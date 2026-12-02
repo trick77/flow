@@ -110,7 +110,7 @@ func factsWithin(t *testing.T, dir string, start Snapshot, base Base, d time.Dur
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
-	files, commits, err := Facts(ctx, dir, "owner/repo", start, base)
+	files, commits, _, err := Facts(ctx, dir, "owner/repo", start, base)
 	if err != nil {
 		t.Fatalf("Facts: %v", err)
 	}
@@ -863,7 +863,7 @@ func TestFacts_filesFailCommitsStill(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
 	defer cancel()
-	files, commits, err := Facts(ctx, dir, "owner/repo", s, base)
+	files, commits, _, err := Facts(ctx, dir, "owner/repo", s, base)
 	if err == nil {
 		t.Fatal("an unknown start tree gave no error")
 	}
@@ -895,7 +895,7 @@ func TestFacts_storeFailsCommitsStill(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
 	defer cancel()
-	files, commits, err := Facts(ctx, dir, "owner/repo", s, base)
+	files, commits, end, err := Facts(ctx, dir, "owner/repo", s, base)
 	if err == nil {
 		t.Fatal("a side store that cannot be opened gave no error")
 	}
@@ -904,6 +904,49 @@ func TestFacts_storeFailsCommitsStill(t *testing.T) {
 	}
 	if commits == nil || commits.Count != 1 || commits.Head != head(t, dir) {
 		t.Fatalf("commits %+v", commits)
+	}
+	if end != nil {
+		t.Errorf("the HEAD-only fallback came back as an end snapshot: %+v", end)
+	}
+}
+
+// Facts hands back its end snapshot, and a later Facts from it sees only what changed after it: a turn that starts
+// where the last one ended.
+func TestFacts_endSnapshot(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	base := baseAt(t, dir)
+	s := take(t, dir)
+	write(t, dir, "a.txt", []byte("one\ntwo\n"))
+
+	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
+	defer cancel()
+	files, _, end, err := Facts(ctx, dir, "owner/repo", s, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files == nil || len(files.Files) != 1 || files.Files[0].Path != "a.txt" {
+		t.Fatalf("first files %+v", files)
+	}
+	if end == nil || end.Tree == "" || end.Head != s.Head {
+		t.Fatalf("end snapshot %+v", end)
+	}
+
+	write(t, dir, "b.txt", []byte("b\n"))
+	files, commits, next, err := Facts(ctx, dir, "owner/repo", *end, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files == nil || len(files.Files) != 1 || files.Files[0].Path != "b.txt" ||
+		files.Files[0].Change != event.FileChangeKindAdded {
+		t.Fatalf("second files %+v, want only b.txt added", files)
+	}
+	if commits != nil {
+		t.Errorf("commits %+v", commits)
+	}
+	if next == nil || next.Tree == end.Tree {
+		t.Errorf("second end snapshot %+v, first %+v", next, end)
 	}
 }
 
@@ -989,7 +1032,7 @@ func TestTake_deadline(t *testing.T) {
 	if _, err := runGit(ctx, gitCall{dir: dir, limit: 1 << 10, args: []string{"rev-parse", "HEAD"}}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("runGit: %v", err)
 	}
-	if _, _, err := Facts(ctx, dir, "owner/repo", Snapshot{}, Base{}); !errors.Is(err, context.DeadlineExceeded) {
+	if _, _, _, err := Facts(ctx, dir, "owner/repo", Snapshot{}, Base{}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Facts: %v", err)
 	}
 }
@@ -1233,7 +1276,7 @@ func TestTake_repositoryUntouched(t *testing.T) {
 	write(t, wt, "a.txt", []byte("one\ntwo\n"))
 	write(t, wt, "fresh.txt", []byte("hello\n"))
 	ctx, cancel = context.WithTimeout(context.Background(), Timeout)
-	_, _, err = Facts(ctx, wt, "owner/repo", s, Base{Ref: "refs/heads/main", SHA: s.Head})
+	_, _, _, err = Facts(ctx, wt, "owner/repo", s, Base{Ref: "refs/heads/main", SHA: s.Head})
 	cancel()
 	if err != nil {
 		t.Fatal(err)

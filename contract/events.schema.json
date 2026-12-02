@@ -209,11 +209,12 @@
         "reason": { "$ref": "#/$defs/DequeueReason" }
       }
     },
+    "TurnOrigin": { "type": "string", "enum": ["user", "provider"] },
     "TurnStarted": {
       "type": "object",
-      "required": ["messageId"],
       "properties": {
-        "messageId": { "type": "string" },
+        "messageId": { "type": "string", "description": "The user message the turn answers; absent on a turn the provider started." },
+        "origin": { "$ref": "#/$defs/TurnOrigin", "description": "Who started the turn; absent means user. provider: the agent went on by itself (a background task ended, a wake-up), announced by the adapter." },
         "provider": { "$ref": "#/$defs/Provider", "description": "The session's provider, written by the host." },
         "model": { "type": "string", "description": "The model the session is set to as the turn starts, written by the host. A session can change model between turns." },
         "effort": { "$ref": "#/$defs/Effort", "description": "The effort the session is set to as the turn starts, written by the host (default included), as model." }

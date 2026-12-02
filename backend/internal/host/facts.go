@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"errors"
+	"maps"
 	"sync"
 
 	"github.com/trick77/flow/internal/event"
@@ -18,7 +19,7 @@ import (
 type TurnFacts interface {
 	Take(ctx context.Context, dir string) (turnfacts.Snapshot, error)
 	Facts(ctx context.Context, dir, repo string, start turnfacts.Snapshot,
-		base turnfacts.Base) (*event.FilesChanged, *event.CommitsAdded, error)
+		base turnfacts.Base) (*event.FilesChanged, *event.CommitsAdded, *turnfacts.Snapshot, error)
 }
 
 // factsTimeout bounds one start snapshot and one end's facts, both ends alike (turnfacts.Timeout). A variable, so a
@@ -33,7 +34,7 @@ func (gitFacts) Take(ctx context.Context, dir string) (turnfacts.Snapshot, error
 }
 
 func (gitFacts) Facts(ctx context.Context, dir, repo string, start turnfacts.Snapshot,
-	base turnfacts.Base) (*event.FilesChanged, *event.CommitsAdded, error) {
+	base turnfacts.Base) (*event.FilesChanged, *event.CommitsAdded, *turnfacts.Snapshot, error) {
 	return turnfacts.Facts(ctx, dir, repo, start, base)
 }
 
@@ -65,7 +66,8 @@ func (h *Host) factWorktrees() []event.WorktreeAdded {
 	return out
 }
 
-// snapshots is the step startTurn puts before the turn's message.send: it takes the start snapshot of every
+// snapshots is the step startTurn puts before the turn's message.send (startProviderTurn runs it on its own, for the
+// worktrees the last turn's end left no snapshot of): it takes the start snapshot of every
 // worktree, and only then does the adapter get the message, so nothing the agent does in the turn is missed. It runs
 // on the forwarder's goroutine, without the host's lock (git may be slow, and the lock's readers must not wait for
 // it). The snapshots are stored only while the turn they were taken for is still open: a turn the host ended or
@@ -108,7 +110,14 @@ func (h *Host) snapshots(turn string, wts []event.WorktreeAdded) func(context.Co
 				h.cfg.Log.Warn("turn snapshot", "repo", wt.Repo, "err", err)
 			}
 		}
-		if h.turn == turn {
+		switch {
+		case h.turn != turn:
+		case h.snapTurn == turn && h.snaps != nil:
+			// A provider turn already holds the snapshots the last turn's end left; these fill in the rest.
+			for repo, s := range got {
+				h.snaps[repo] = s
+			}
+		default:
 			h.snapTurn, h.snaps = turn, got
 		}
 	}
@@ -133,7 +142,8 @@ func (h *Host) withFacts(ctx context.Context, d event.EventDraft) {
 	}
 	h.mu.Lock()
 	turn, wts := h.turn, h.factWorktrees()
-	snaps := h.snaps
+	// A copy: a provider turn's late snapshots merge into h.snaps while git runs below without the lock.
+	snaps := maps.Clone(h.snaps)
 	if h.snapTurn != turn {
 		snaps = nil
 	}
@@ -145,6 +155,7 @@ func (h *Host) withFacts(ctx context.Context, d event.EventDraft) {
 	type facts struct {
 		files   *event.FilesChanged
 		commits *event.CommitsAdded
+		end     *turnfacts.Snapshot
 	}
 	var got []facts
 	if turn != "" && len(snaps) > 0 {
@@ -161,12 +172,12 @@ func (h *Host) withFacts(ctx context.Context, d event.EventDraft) {
 			go func() {
 				defer wg.Done()
 				base := turnfacts.Base{Ref: wt.BaseRef, SHA: wt.BaseSHA}
-				f, c, err := h.cfg.Facts.Facts(endCtx, wt.Path, wt.Repo, start, base)
+				f, c, end, err := h.cfg.Facts.Facts(endCtx, wt.Path, wt.Repo, start, base)
 				if err != nil {
 					// What the failed part left out is missing; a partial result still says what it found.
 					h.cfg.Log.Warn("turn facts", "repo", wt.Repo, "err", err)
 				}
-				got[i] = facts{files: f, commits: c}
+				got[i] = facts{files: f, commits: c, end: end}
 			}()
 		}
 		wg.Wait()
@@ -177,15 +188,28 @@ func (h *Host) withFacts(ctx context.Context, d event.EventDraft) {
 	// The turn is checked again: the host may have ended it itself while git ran (a host.shutdown, with this very
 	// end), and then these facts are neither written after the turn.ended they belong to nor logged as another
 	// turn's.
-	if turn != "" && h.turn == turn {
-		for _, f := range got {
+	open := turn != "" && h.turn == turn
+	var ends map[string]turnfacts.Snapshot
+	if open {
+		for i, f := range got {
 			if f.files != nil {
 				h.append(event.KindFilesChanged, "", *f.files)
 			}
 			if f.commits != nil {
 				h.append(event.KindCommitsAdded, "", *f.commits)
 			}
+			if f.end != nil {
+				if ends == nil {
+					ends = map[string]turnfacts.Snapshot{}
+				}
+				ends[wts[i].Repo] = *f.end
+			}
 		}
 	}
 	h.draft(d)
+	// After the end: endTurn clears the last end snapshots, and these are the ones this end leaves for a turn the
+	// provider starts next. A turn the host ended meanwhile leaves none.
+	if open {
+		h.lastSnaps = ends
+	}
 }
