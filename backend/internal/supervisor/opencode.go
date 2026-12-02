@@ -1,4 +1,5 @@
-// The sandbox's one opencode serve: its unit, its key files, its password and the git identity of the commands it runs.
+// The sandbox's one opencode serve: its unit, its key files and its password (the git identity of the commands it runs
+// is in /etc/gitconfig, writeGitIdentity).
 
 package supervisor
 
@@ -112,13 +113,11 @@ func readOpenCodePassword(path string) (pw string, old []byte, err error) {
 }
 
 // openCodeEnvPlan is what opencode.env should hold: the password flowd keeps (made when the file is missing or its first
-// line is not the one flowd writes) and the git identity of the set, and whether the file on disk differs from that. A
-// change restarts the unit like a changed key, so the commands OpenCode runs commit as the owner from then on. Nothing
-// is written. The caller serializes calls (ocMu).
+// line is not the one flowd writes), and whether the file on disk differs from that. A change restarts the unit like a
+// changed key; a file an older flowd wrote with GIT_* lines differs, so the unit drops them once. The git identity is
+// in the system config (writeGitIdentity), which OpenCode's commands read like every other git. Nothing is written.
+// The caller serializes calls (ocMu).
 func (s *Supervisor) openCodeEnvPlan(path string) (openCodeEnv, error) {
-	s.mu.Lock()
-	e := s.envSet
-	s.mu.Unlock()
 	pw, old, err := readOpenCodePassword(path)
 	if err != nil {
 		return openCodeEnv{}, err
@@ -131,18 +130,8 @@ func (s *Supervisor) openCodeEnvPlan(path string) (openCodeEnv, error) {
 		}
 		plan.password = hex.EncodeToString(raw)
 	}
-	// The same identity a session host's EnvironmentFile carries, in the same order: a commit OpenCode makes is the
-	// owner's, as one a session's agent makes is.
 	var b strings.Builder
 	b.WriteString("OPENCODE_PASSWORD=" + plan.password + "\n")
-	if e.GitName != "" {
-		b.WriteString("GIT_AUTHOR_NAME=" + envQuote(e.GitName) + "\n")
-		b.WriteString("GIT_COMMITTER_NAME=" + envQuote(e.GitName) + "\n")
-	}
-	if e.GitEmail != "" {
-		b.WriteString("GIT_AUTHOR_EMAIL=" + envQuote(e.GitEmail) + "\n")
-		b.WriteString("GIT_COMMITTER_EMAIL=" + envQuote(e.GitEmail) + "\n")
-	}
 	// A file that is not there (old is nil) is the one case a read error means nothing: its absence is why flowd writes
 	// a password.
 	plan.content = b.String()

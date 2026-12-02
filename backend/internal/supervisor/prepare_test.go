@@ -82,7 +82,7 @@ func TestHomeDirs_leaveForeignEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	logged := &lockedBuffer{}
-	s := New(Options{Root: root, Log: slog.New(slog.NewTextHandler(logged, nil))})
+	s := New(Options{Root: root, Run: ExecRunner{}, Log: slog.New(slog.NewTextHandler(logged, nil))})
 	if err := s.PutEnv(context.Background(), flowdproto.Env{Revision: 1}); err != nil {
 		t.Fatal(err)
 	}

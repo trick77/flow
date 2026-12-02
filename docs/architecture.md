@@ -197,7 +197,7 @@ sandbox (Incus system container, one per project)
   respond in X. Use X for all explanations, comments, and communications", which pulls code comments into the
   language and contradicts the scope in the same prompt.
 - **Sidecar environment.** Built from an allow-list of the host unit's own environment (PATH, HOME, user, shell,
-  locale, TZ, TMPDIR, TERM, git identity, and the image's unit defaults GOMODCACHE, GOPATH, GOCACHE,
+  locale, TZ, TMPDIR, TERM, and the image's unit defaults GOMODCACHE, GOPATH, GOCACHE,
   GOLANGCI_LINT_CACHE, npm_config_cache, PLAYWRIGHT_BROWSERS_PATH, DISABLE_AUTOUPDATER, OPENCODE_DISABLE_AUTOUPDATE;
   layout values fill in what the unit lacks), Flow's own locations set always (`CLAUDE_CONFIG_DIR`,
   `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `GH_CONFIG_DIR`), and the one credential variable of the session's mode.
@@ -445,8 +445,17 @@ sandbox (Incus system container, one per project)
     is set ([go-gh auth](https://github.com/cli/go-gh/blob/trunk/pkg/auth/auth.go)), and every run is a new
     process that reads the file. Not `GH_TOKEN`: frozen at process start, stale after 8 hours. The spec still
     names `GH_TOKEN`; this follows the coordinator's later instruction.
-  - git identity: `GIT_AUTHOR_*`/`GIT_COMMITTER_*` from the profile in each unit's environment (changes apply to new
-    units; identity does not expire).
+  - git identity: `user.name`/`user.email` from the profile in `/etc/gitconfig` (both or neither), rewritten with
+    `git config --file` (values as arguments) on every newer push, so running sessions follow a change at once; a
+    push without an identity removes both. Serialized, from the set held at the time; a write that failed is owed
+    and retried at the next push, same revision or not. Not `GIT_AUTHOR_*`/`GIT_COMMITTER_*` in the unit
+    environment: agents check `git config user.email`, which ignores those variables, saw nothing and made up an
+    identity, and a unit's environment reached only units started afterwards. Nothing in Flow sets those variables
+    any more, and the host no longer passes them on (a stale one would override the live config). The system config
+    is git's lowest level, and agents that found no identity wrote one with `git config --global`: so each push
+    that carries an identity also removes `user.name`/`user.email` (only those keys, as the agent user) from the
+    agent's global files `/home/flow/.gitconfig` and `$XDG_CONFIG_HOME/git/config`, which would outrank it; a push
+    without one leaves them alone. A repository's own `user.*` (`.git/config`) still wins over it, git's precedence.
 - **Claude, per session** (owner decision): `claudeAuth` on the session (DB, API, `SessionSpec`, `session.started`),
   default `subscription_token`. flowd sets exactly one: `CLAUDE_CODE_OAUTH_TOKEN` (the one-year token from
   `claude setup-token`) for `subscription_token`, nothing for `subscription_login` (CLI login on the home volume),
@@ -454,8 +463,8 @@ sandbox (Incus system container, one per project)
   revision 0) and starts no host or terminal unit before the first push: it answers `busy`, Flow forgets its
   connection, and the bring-up that follows pushes the set (a unit can never start without its credential). At
   every host start flowd writes the unit's `EnvironmentFile`
-  (`layout.SessionEnvFile`, tmpfs, root 0600; never `spec.json`, which is on disk) with that one variable, the git
-  identity and a fresh `BACKEND_MCP_TOKEN`; a stop removes it. The host passes on only the variable of the session's
+  (`layout.SessionEnvFile`, tmpfs, root 0600; never `spec.json`, which is on disk) with that one variable and a
+  fresh `BACKEND_MCP_TOKEN`; a stop removes it. The host passes on only the variable of the session's
   mode ("Sidecar environment"). Documented precedence, highest first: cloud-provider variables,
   `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, `apiKeyHelper`, `CLAUDE_CODE_OAUTH_TOKEN`, profile credentials,
   `/login` credentials ([authentication](https://code.claude.com/docs/en/authentication),
@@ -467,7 +476,7 @@ sandbox (Incus system container, one per project)
 - OpenCode provider keys: the keys are Flow's switch for the sandbox's `opencode serve` unit (transient,
   `flow-opencode.service`): flowd starts it while `providers.env` holds one and stops it without. Both files are
   written at every environment push; `opencode.env` beside the keys holds the unit's HTTP password (flowd's own, made
-  once per boot) and the git identity the commands OpenCode runs commit as. An OpenCode session's host gets that
+  once per boot); the commands OpenCode runs commit as the identity in `/etc/gitconfig`, like every git. An OpenCode session's host gets that
   password as `OPENCODE_PASSWORD` in its session environment file, read from `opencode.env` — or, when the unit never
   ran in this boot, made there by flowd at that host start, since the password depends on no provider key. A restart
   or a stop waits for the running OpenCode turns, for at most 10 minutes; an owed one is a marker file beside the
@@ -769,7 +778,7 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   `MemorySwapMax=0`, `OOMPolicy=continue`) and `BACKEND_SETUP_TIMEOUT` (default 20 min; SIGTERM, 10 s, SIGKILL to the
   group; `RuntimeMaxSec` behind it). Environment (the spec says nothing about setup credentials; decided): what a
   `subscription_login` terminal gets (`claude.Env`: PATH, the caches incl. GOCACHE and GOLANGCI_LINT_CACHE,
-  Playwright, git identity, `GH_CONFIG_DIR`, so git and gh reach GitHub through the helper and hosts file), never a
+  Playwright, `GH_CONFIG_DIR`; the git identity comes from `/etc/gitconfig`), so git and gh reach GitHub through the helper and hosts file), never a
   Claude credential or the MCP token. Bash, not the file's own shebang: no executable bit needed. The log keeps
   whole lines only, each cut at 4 KiB, and the first 4 MiB (a closing line counts what was dropped), so line numbers
   never move. At the end the runner writes
@@ -819,9 +828,9 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   cut off (a restart mid bring-up, a store error after the state was written) and turns `failed`
   (`Manager.Reconcile`): start, rebuild and delete all work from there. Incus is not asked at that point.
 - **Profile** (`PATCH /api/profile`) decodes into pointers (the generated type cannot tell absent from empty) and
-  refuses control characters and oversize values: git name and email end up in a unit's `EnvironmentFile`. A changed
-  identity pushes the credential set to warm sandboxes at once; session hosts started afterwards carry it (measured:
-  `GIT_AUTHOR_*`/`GIT_COMMITTER_*` in the new host's environment file and process), running hosts keep theirs. Only
+  refuses control characters and oversize values: git name and email end up in the sandbox's `/etc/gitconfig`. A
+  changed identity pushes the credential set to warm sandboxes at once; flowd rewrites `user.name`/`user.email`
+  there, so it applies at once, running sessions included (unless a repository sets its own `user.email`). Only
   both name and email reach sessions; the Settings page says so when one is empty. The agent preferences
   (`claudeAttribution`, `agentLanguage`, `agentInstructions`) push nothing: each spec carries them, and a session
   keeps those of its first start ("Owner preferences"). The standing instructions are one text of at most 4000 bytes

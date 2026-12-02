@@ -318,12 +318,15 @@ func TestJobLog_boundsAndEnvironment(t *testing.T) {
 
 	env := strings.Join(jobEnv([]string{"PATH=/bin", "GIT_AUTHOR_NAME=Dev", "CLAUDE_CODE_OAUTH_TOKEN=tok",
 		"ANTHROPIC_API_KEY=key", "BACKEND_MCP_TOKEN=mcp", "HOME=/root", "USER=root"}), "\n")
-	for _, want := range []string{"GIT_AUTHOR_NAME=Dev", "GOMODCACHE=" + layout.GoModCache,
+	for _, want := range []string{"GOMODCACHE=" + layout.GoModCache,
 		"GOCACHE=" + layout.GoBuildCache, "HOME=" + layout.Home, "USER=" + layout.AgentUser,
 		"GH_CONFIG_DIR=" + layout.GHConfigDir} {
 		if !strings.Contains(env, want) {
 			t.Errorf("environment lacks %s:\n%s", want, env)
 		}
+	}
+	if strings.Contains(env, "GIT_AUTHOR_NAME") {
+		t.Errorf("environment holds a git identity:\n%s", env)
 	}
 	for _, not := range []string{"tok", "key", "mcp", "/root"} {
 		if strings.Contains(env, "="+not) {

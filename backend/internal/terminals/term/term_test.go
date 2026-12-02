@@ -473,12 +473,12 @@ func TestLoginShellAndEnv(t *testing.T) {
 	} {
 		env := strings.Join(ShellEnv(unit, auth), " ")
 		for _, must := range []string{"HOME=/home/flow", "TERM=xterm-256color", "COLORTERM=truecolor",
-			"GIT_AUTHOR_NAME=Jan", "CLAUDE_CONFIG_DIR=/srv/flow-home/claude", "GH_CONFIG_DIR=/run/flow/credentials/gh"} {
+			"CLAUDE_CONFIG_DIR=/srv/flow-home/claude", "GH_CONFIG_DIR=/run/flow/credentials/gh"} {
 			if !strings.Contains(env, must) {
 				t.Errorf("%s: env lacks %s: %s", auth, must, env)
 			}
 		}
-		for _, never := range []string{"TERM=dumb", "COLORTERM=x", claude.MCPTokenVar, "AWS_SECRET"} {
+		for _, never := range []string{"TERM=dumb", "COLORTERM=x", claude.MCPTokenVar, "AWS_SECRET", "GIT_AUTHOR_NAME"} {
 			if strings.Contains(env, never) {
 				t.Errorf("%s: env has %s: %s", auth, never, env)
 			}

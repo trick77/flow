@@ -90,8 +90,8 @@ func TestService(t *testing.T) {
 	}
 }
 
-// The set carries the owner's git identity from the profile (writeSessionEnv turns it into GIT_AUTHOR_* and
-// GIT_COMMITTER_*), both halves or neither: Flow makes up no identity.
+// The set carries the owner's git identity from the profile (flowd writes it to /etc/gitconfig as user.name and
+// user.email), both halves or neither: Flow makes up no identity.
 func TestEnv_gitIdentity(t *testing.T) {
 	s, _, _ := newService(t)
 	db := s.Store.(SQL).DB

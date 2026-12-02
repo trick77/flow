@@ -257,7 +257,8 @@ func TestTerminalLifecycle(t *testing.T) {
 	// The session's mode decides: its one credential, in the unit's EnvironmentFile (root 0600, tmpfs).
 	ef, err := os.ReadFile(envFile)
 	if err != nil || !strings.Contains(string(ef), `CLAUDE_CODE_OAUTH_TOKEN="oauth-secret"`) ||
-		strings.Contains(string(ef), "key-secret") || !strings.Contains(string(ef), `GIT_AUTHOR_NAME="Jan"`) {
+		strings.Contains(string(ef), "key-secret") || strings.Contains(string(ef), "GIT_AUTHOR_") ||
+		strings.Contains(string(ef), "GIT_COMMITTER_") {
 		t.Errorf("env file = %q %v", ef, err)
 	}
 	if !strings.Contains(argv, "--dir "+filepath.Join(r.root, spec.Dir)) || !strings.Contains(argv, "--session s1") ||

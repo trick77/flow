@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -459,5 +461,226 @@ func TestGitConfig_push(t *testing.T) {
 	}
 	if git(bare, "rev-parse", "main") != mainBefore {
 		t.Error("the default branch moved")
+	}
+}
+
+// The profile's git identity lands in the system config as user.name/user.email on every newer push, so every
+// git in the sandbox (running sessions included) answers it; an empty identity removes both, an older push changes
+// nothing, and flowd's own keys stay throughout.
+func TestGitIdentity_systemConfig(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	root := t.TempDir()
+	s := New(Options{Root: root, Run: ExecRunner{}, Log: slog.New(slog.DiscardHandler)})
+	s.ocNoWorker = true
+	ctx := context.Background()
+	if err := s.writeGitConfig(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := s.p(layout.SystemGitConfig)
+	get := func(key string) string {
+		t.Helper()
+		out, err := exec.Command("git", "config", "--file", cfgPath, "--get-all", key).CombinedOutput()
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && ee.ExitCode() == 1 {
+			return "" // not set
+		}
+		if err != nil {
+			t.Fatalf("git config %s: %v\n%s", key, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	kept := func(when string) {
+		t.Helper()
+		if get("credential.https://github.com.helper") != layout.GitCredentialHelper ||
+			get("push.default") != "current" || get("push.autoSetupRemote") != "true" {
+			b, _ := os.ReadFile(cfgPath)
+			t.Errorf("%s: flowd's keys lost:\n%s", when, b)
+		}
+		if fi, err := os.Stat(cfgPath); err != nil || fi.Mode().Perm() != 0o644 {
+			t.Errorf("%s: mode %v %v", when, fi, err)
+		}
+	}
+
+	name := `Jan "J" $HOME; rm -rf /`
+	if err := s.PutEnv(ctx, flowdproto.Env{Revision: 2, GitName: name, GitEmail: "j@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if get("user.name") != name || get("user.email") != "j@example.com" {
+		t.Errorf("identity %q <%q>", get("user.name"), get("user.email"))
+	}
+	kept("identity set")
+
+	// A newer push with another identity replaces it: one value per key.
+	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 3, GitName: "Jan", GitEmail: "jan@example.com"})
+	if get("user.name") != "Jan" || get("user.email") != "jan@example.com" {
+		t.Errorf("changed identity %q <%q>", get("user.name"), get("user.email"))
+	}
+
+	// An older revision changes nothing.
+	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 1, GitName: "Old", GitEmail: "old@example.com"})
+	if get("user.name") != "Jan" || get("user.email") != "jan@example.com" {
+		t.Errorf("an older push changed the identity: %q <%q>", get("user.name"), get("user.email"))
+	}
+
+	// A newer push without an identity removes both; again, with nothing left to remove, is no error.
+	for rev := int64(4); rev <= 5; rev++ {
+		logged := &lockedBuffer{}
+		s.o.Log = slog.New(slog.NewTextHandler(logged, nil))
+		_ = s.PutEnv(ctx, flowdproto.Env{Revision: rev})
+		if get("user.name") != "" || get("user.email") != "" {
+			t.Errorf("rev %d: identity left %q <%q>", rev, get("user.name"), get("user.email"))
+		}
+		if strings.Contains(logged.String(), "git identity") {
+			t.Errorf("rev %d: %s", rev, logged.String())
+		}
+		kept("identity removed")
+	}
+}
+
+// gitGet reads a key of one config file; "" when it is not set.
+func gitGet(t *testing.T, file, key string) string {
+	t.Helper()
+	out, err := exec.Command("git", "config", "--file", file, "--get-all", key).CombinedOutput()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() == 1 {
+		return ""
+	}
+	if err != nil {
+		t.Fatalf("git config %s %s: %v\n%s", file, key, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// An identity an agent wrote with `git config --global` (into ~/.gitconfig or the XDG one) would outrank the system
+// config: a push with an identity removes user.* there and keeps every other key; one without leaves them alone.
+func TestGitIdentity_clearsAgentGlobals(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	root := t.TempDir()
+	s := New(Options{Root: root, Run: ExecRunner{}, Log: slog.New(slog.DiscardHandler)})
+	s.ocNoWorker = true
+	ctx := context.Background()
+	globals := []string{s.p(layout.Home + "/.gitconfig"), s.p(layout.XDGConfig + "/git/config")}
+	for _, f := range globals {
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, kv := range [][]string{{"user.name", "Made Up"}, {"user.email", "agent@invented.example"},
+			{"core.editor", "vi"}} {
+			if out, err := exec.Command("git", "config", "--file", f, kv[0], kv[1]).CombinedOutput(); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+		}
+	}
+
+	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 1})
+	for _, f := range globals {
+		if gitGet(t, f, "user.email") != "agent@invented.example" || gitGet(t, f, "user.name") != "Made Up" {
+			t.Errorf("%s: an empty identity touched the agent's user.*", f)
+		}
+	}
+
+	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 2, GitName: "Jan", GitEmail: "jan@example.com"})
+	for _, f := range globals {
+		if gitGet(t, f, "user.email") != "" || gitGet(t, f, "user.name") != "" {
+			t.Errorf("%s: user.* left", f)
+		}
+		if gitGet(t, f, "core.editor") != "vi" {
+			t.Errorf("%s: another key lost", f)
+		}
+	}
+	if gitGet(t, s.p(layout.SystemGitConfig), "user.email") != "jan@example.com" {
+		t.Error("no identity in the system config")
+	}
+	// Missing files are no error: nothing to clear there.
+	for _, f := range globals {
+		if err := os.Remove(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logged := &lockedBuffer{}
+	s.o.Log = slog.New(slog.NewTextHandler(logged, nil))
+	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 3, GitName: "Jan", GitEmail: "j@example.com"})
+	if strings.Contains(logged.String(), "git identity") {
+		t.Errorf("missing global files: %s", logged.String())
+	}
+	for _, f := range globals {
+		if _, err := os.Stat(f); err == nil {
+			t.Errorf("%s made", f)
+		}
+	}
+}
+
+// failFirst fails the first git call whose arguments contain fail, then runs every call for real; calls counts them.
+type failFirst struct {
+	mu     sync.Mutex
+	fail   string
+	failed bool
+	calls  int
+}
+
+func (f *failFirst) Run(ctx context.Context, c Cmd) ([]byte, error) {
+	f.mu.Lock()
+	f.calls++
+	hit := !f.failed && strings.Contains(strings.Join(c.Args, " "), f.fail)
+	f.failed = f.failed || hit
+	f.mu.Unlock()
+	if hit {
+		return nil, errors.New("signal: killed")
+	}
+	return ExecRunner{}.Run(ctx, c)
+}
+
+func (f *failFirst) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
+// A write that failed stays owed: the next push retries it even with the same revision; once written, a repeat of
+// that revision runs no git.
+func TestGitIdentity_owedRetried(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	root := t.TempDir()
+	run := &failFirst{fail: "user.email"}
+	logged := &lockedBuffer{}
+	s := New(Options{Root: root, Run: run, Log: slog.New(slog.NewTextHandler(logged, nil))})
+	s.ocNoWorker = true
+	ctx := context.Background()
+	cfg := s.p(layout.SystemGitConfig)
+	e := flowdproto.Env{Revision: 1, GitName: "Jan", GitEmail: "jan@example.com"}
+
+	_ = s.PutEnv(ctx, e)
+	if !strings.Contains(logged.String(), "writing git identity") || gitGet(t, cfg, "user.email") != "" {
+		t.Fatalf("the failure went unnoticed: %q, log %s", gitGet(t, cfg, "user.email"), logged.String())
+	}
+	_ = s.PutEnv(ctx, e)
+	if gitGet(t, cfg, "user.name") != "Jan" || gitGet(t, cfg, "user.email") != "jan@example.com" {
+		t.Errorf("not retried: %q <%q>", gitGet(t, cfg, "user.name"), gitGet(t, cfg, "user.email"))
+	}
+	n := run.count()
+	_ = s.PutEnv(ctx, e)
+	if run.count() != n {
+		t.Errorf("a repeat of a written revision ran git %d more times", run.count()-n)
+	}
+}
+
+// A cancelled request does not cut the identity's git runs short.
+func TestGitIdentity_requestCancelled(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	s := New(Options{Root: t.TempDir(), Run: ExecRunner{}, Log: slog.New(slog.DiscardHandler)})
+	s.ocNoWorker = true
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 1, GitName: "Jan", GitEmail: "jan@example.com"})
+	if gitGet(t, s.p(layout.SystemGitConfig), "user.email") != "jan@example.com" {
+		t.Error("a cancelled request left no identity")
 	}
 }

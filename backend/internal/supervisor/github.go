@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -76,6 +77,93 @@ func (s *Supervisor) writeGitConfig(ctx context.Context) error {
 		}
 	}
 	return os.Chmod(p, 0o644) //nolint:gosec // every user's git reads it
+}
+
+// gitConfigKeyMissing is git config's exit status for --unset-all of a key that is not there.
+const gitConfigKeyMissing = 5
+
+// agentGitConfigs are the agent's global git config files, the ones git reads above the system config (XDG_CONFIG_HOME
+// is layout.XDGConfig in every agent process, claude.Env).
+var agentGitConfigs = []string{layout.Home + "/.gitconfig", layout.XDGConfig + "/git/config"}
+
+// gitIdentityTimeout bounds one writeGitIdentity: its git runs are cut loose from the push's request, so a cancelled
+// request never leaves half an identity behind.
+const gitIdentityTimeout = 30 * time.Second
+
+// writeGitIdentity puts the identity of the set flowd holds now into the system config as user.name/user.email,
+// both or neither (Flow sends both or neither), so `git config user.email` answers in every process of the sandbox
+// and a changed identity reaches running sessions at once. Values go to git as arguments, never through a shell.
+// The system config is git's lowest level, so with an identity set, user.name/user.email are also removed from the
+// agent's global config files (agentGitConfigs; every other key there stays): an agent that found no identity before
+// wrote one with `git config --global`, which would outrank Flow's. A repository's own user.* still wins (git's
+// precedence). Serialized, and from the set held now, so two pushes never leave the older identity behind; a failure
+// leaves it owed (gitIdentityOwed), and the next push retries it, newer or not.
+func (s *Supervisor) writeGitIdentity(ctx context.Context) error {
+	s.gitIDMu.Lock()
+	defer s.gitIDMu.Unlock()
+	s.mu.Lock()
+	e := s.envSet
+	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitIdentityTimeout)
+	defer cancel()
+	err := s.applyGitIdentity(ctx, e.GitName, e.GitEmail)
+	s.mu.Lock()
+	s.gitIdentityOwed = err != nil
+	s.mu.Unlock()
+	return err
+}
+
+func (s *Supervisor) applyGitIdentity(ctx context.Context, name, email string) error {
+	p := s.p(layout.SystemGitConfig)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { //nolint:gosec // /etc
+		return err
+	}
+	set := name != "" && email != ""
+	for _, kv := range [][]string{{"user.name", name}, {"user.email", email}} {
+		args := []string{"config", "--file", p, kv[0], kv[1]}
+		if !set {
+			args = []string{"config", "--file", p, "--unset-all", kv[0]}
+		}
+		if _, err := s.o.Run.Run(ctx, Cmd{Name: "git", Args: args}); err != nil {
+			if !set && gitKeyMissing(err) {
+				continue
+			}
+			return err
+		}
+	}
+	if set {
+		for _, rel := range agentGitConfigs {
+			if err := s.unsetAgentIdentity(ctx, s.p(rel)); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+		return nil // nothing was there to unset
+	}
+	return os.Chmod(p, 0o644) //nolint:gosec // every user's git reads it
+}
+
+// unsetAgentIdentity removes user.name/user.email from one of the agent's global config files, when it exists. As the
+// agent: git rewrites the file through a lock file and a rename, which as root would hand the agent's file to root.
+func (s *Supervisor) unsetAgentIdentity(ctx context.Context, p string) error {
+	if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	for _, key := range []string{"user.name", "user.email"} {
+		_, err := s.o.Run.Run(ctx, Cmd{Name: "git", Args: []string{"config", "--file", p, "--unset-all", key},
+			AsAgent: true})
+		if err != nil && !gitKeyMissing(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+// gitKeyMissing tells git config's "key not found" exit, which --unset-all of an absent key ends with.
+func gitKeyMissing(err error) bool {
+	var ee *exec.ExitError
+	return errors.As(err, &ee) && ee.ExitCode() == gitConfigKeyMissing
 }
 
 var (

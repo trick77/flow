@@ -28,19 +28,13 @@ func checkProvider(sp flowdproto.SessionSpec) error {
 // in a root 0700 directory; layout.SessionEnvFile for a session or terminal, layout.JobEnvFile for a job) and
 // returns its path: the one Claude credential of the session's mode (never another: Claude Code prefers an API key
 // over a token over a stored login, so a second one would switch who pays), the sandbox's OpenCode password for an
-// OpenCode session, the git identity, and a fresh MCP token. Written on every host start, so a replaced credential
-// reaches the session then. Never in spec.json, which is on disk.
+// OpenCode session, and a fresh MCP token (the git identity is in the system config: writeGitIdentity). Written on
+// every host start, so a replaced credential reaches the session then. Never in spec.json, which is on disk.
 func (s *Supervisor) writeSessionEnv(rel string, sp flowdproto.SessionSpec) (string, error) {
 	s.mu.Lock()
 	e := s.envSet
 	s.mu.Unlock()
 	vars := [][2]string{}
-	if e.GitName != "" {
-		vars = append(vars, [2]string{"GIT_AUTHOR_NAME", e.GitName}, [2]string{"GIT_COMMITTER_NAME", e.GitName})
-	}
-	if e.GitEmail != "" {
-		vars = append(vars, [2]string{"GIT_AUTHOR_EMAIL", e.GitEmail}, [2]string{"GIT_COMMITTER_EMAIL", e.GitEmail})
-	}
 	switch name := claude.CredentialVar(sp.ClaudeAuth); {
 	case sp.Provider != event.ProviderClaude || sp.Replay:
 	case name == claude.OAuthTokenVar && e.ClaudeOAuthToken != "":
