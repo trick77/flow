@@ -51,6 +51,9 @@ type turn struct {
 	// selfStopped: interrupted is the adapter's own stop, not the owner's (a run the server started for a prompt the
 	// owner was told did not start). It takes no crossed message back, as the owner stopped nothing.
 	selfStopped bool
+	// oldTail: a turn opened for a subagent's work while an earlier execution of this session may still run (dirty,
+	// stale): this session's frames are that execution's tail, not the turn's, until a start frame of the session.
+	oldTail bool
 	// base is what the turn summed before its anchor moved to a later entry (rebase): the record since the new anchor
 	// holds none of those steps, so a resync adds to it instead of starting from nothing.
 	base sums
@@ -355,12 +358,13 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 			return nil, false
 		}
 		status := event.ToolStatusError
-		switch {
-		case d.Error.Type == "permission.rejected":
+		switch d.Error.Type {
+		case "permission.rejected":
 			status = event.ToolStatusDenied
-		case d.Error.Type == "aborted" || t.interrupted:
+		case "aborted":
 			// The call was cut off by a stop: it ends as the stop ends a call the end frame closes, not as a failure of
-			// its own. A subagent's translator is interrupted while the owner's stop of the child stands (subFrame).
+			// its own. Any other failure is the call's own, also after a stop: one whose interrupt failed stopped
+			// nothing.
 			status = event.ToolStatusInterrupted
 		}
 		draft := t.finishedDraft(d.ID, tool, status, nil, d.Error.Message, e.Created)

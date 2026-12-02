@@ -1082,8 +1082,8 @@ func TestTurn_toolPullRequest(t *testing.T) {
 }
 
 // A call a stop cut off fails with error type aborted: its row ends interrupted, as a call the end frame closes does,
-// not as a failure. Any failure of a turn that was stopped is the stop's too; one of a turn nobody stopped stays an
-// error, and a denial stays a denial.
+// not as a failure. Any other failure is the call's own, also in a turn that was stopped (a stop whose interrupt failed
+// stopped nothing), and a denial stays a denial.
 func TestTurn_toolFailedByStop(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -1092,7 +1092,8 @@ func TestTurn_toolFailedByStop(t *testing.T) {
 		want        event.ToolStatus
 	}{
 		{"aborted", "aborted", false, event.ToolStatusInterrupted},
-		{"failure after a stop", "tool.execution", true, event.ToolStatusInterrupted},
+		{"aborted after a stop", "aborted", true, event.ToolStatusInterrupted},
+		{"failure after a stop", "tool.execution", true, event.ToolStatusError},
 		{"failure", "tool.execution", false, event.ToolStatusError},
 		{"denial after a stop", "permission.rejected", true, event.ToolStatusDenied},
 	} {

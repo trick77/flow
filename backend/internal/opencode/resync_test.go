@@ -293,13 +293,15 @@ func TestResync_openTool(t *testing.T) {
 	}
 }
 
-// A call a permission rejected is a denial, and a failing one is an error with its message as the row's output.
+// A call a permission rejected is a denial, one a stop cut off (aborted) is interrupted as on the stream, and a failing
+// one is an error, each with its message as the row's output.
 func TestResync_failedTool(t *testing.T) {
 	for _, tc := range []struct {
 		status string
 		out    event.ToolStatus
 	}{
 		{"permission.rejected", event.ToolStatusDenied},
+		{"aborted", event.ToolStatusInterrupted},
 		{"boom", event.ToolStatusError},
 	} {
 		var tr turn
