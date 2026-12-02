@@ -35,10 +35,7 @@ func TestRulesFor(t *testing.T) {
 		mode event.PermissionMode
 		want []Rule
 	}{
-		{event.PermissionModePlan, []Rule{
-			{Action: "subagent", Resource: "*", Effect: "deny"},
-			{Action: "task", Resource: "*", Effect: "deny"},
-		}},
+		{event.PermissionModePlan, []Rule{{Action: "edit", Resource: "*", Effect: "deny"}}},
 		{event.PermissionModeAsk, []Rule{
 			{Action: "shell", Resource: "*", Effect: "ask"},
 			{Action: "edit", Resource: "*", Effect: "ask"},
@@ -103,22 +100,21 @@ func TestRulesFor(t *testing.T) {
 	}
 }
 
-// The subagent tool runs in every mode but plan: Flow carries a subagent's work in a turn the provider starts, and a
-// child session inherits the parent's rules, so no other mode denies `subagent`, or `task`, the name it had in other
-// versions. Plan denies both: a child runs its own agent with plan's empty rules, which could not be shown read-only.
+// The subagent tool runs in every mode, plan included: Flow carries a subagent's work in a turn the provider starts,
+// and a child session inherits the parent's rules, so no mode denies `subagent`, or `task`, the name it had in other
+// versions. Plan denies file changes instead, which its child inherits.
 func TestRulesForSubagent(t *testing.T) {
 	for _, mode := range []event.PermissionMode{event.PermissionModePlan, event.PermissionModeAsk,
 		event.PermissionModeAcceptEdits, event.PermissionModeAuto, event.PermissionModeFullAccess, ""} {
-		denied := map[string]bool{}
 		for _, r := range rulesFor(mode) {
 			if (r.Action == "subagent" || r.Action == "task") && r.Effect == "deny" {
-				denied[r.Action] = true
+				t.Errorf("rulesFor(%q) denies %q, want the subagent tool allowed in every mode", mode, r.Action)
 			}
 		}
-		plan := mode == event.PermissionModePlan
-		if denied["subagent"] != plan || denied["task"] != plan {
-			t.Errorf("rulesFor(%q) denies %v, want both denied in plan alone", mode, denied)
-		}
+	}
+	plan := rulesFor(event.PermissionModePlan)
+	if want := []Rule{{Action: "edit", Resource: "*", Effect: "deny"}}; !slices.Equal(plan, want) {
+		t.Errorf("plan's rules = %v, want %v", plan, want)
 	}
 }
 

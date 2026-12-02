@@ -453,10 +453,14 @@ passed; a step or execution the provider failed reports `notice {provider_error}
 before the `turn.ended`.
 
 Plan mode: agent `plan`; OpenCode has no plan-approval request, so `plan.proposed` is not produced for OpenCode
-sessions (the plan arrives as text), and a `plan.reply` has no effect. Plan denies the subagent tool (`subagent`, and
-`task`, its name in other versions): a child runs its own agent (`general`) and inherits only the session's rules,
-which plan leaves empty, so whether it could edit or run shell commands is not measured, and Flow could not show it
-read-only.
+sessions (the plan arrives as text), and a `plan.reply` has no effect. Plan allows subagents, since reading is part
+of planning, and denies file changes by rule instead: `{action: edit, resource: *, effect: deny}`. Measured against
+opencode serve 2.4.2: the rule removes the tools `edit` and `write` from the plan agent and from its child (agent
+`general`); the child keeps `read`, `glob`, `grep`, `shell`, `webfetch` and `websearch`, and read a file and ran a
+shell command. Without the rule the plan agent has `edit` and `write`, but `write` failed even inside its plan
+directory ("Cannot use write to modify files outside the Plan directory"), so the rule takes nothing that works. The
+shell stays, for the plan agent and for the child: the plan agent is held back only by its prompt, and the child runs
+agent `general`, which has no such prompt. Plan is therefore not read-only for a child's shell.
 
 Subagents (measured against opencode serve 2.4.2, `subagent.sse`): the `subagent` tool always runs in the
 background. Its call returns at once: `tool.finished` says the child was launched, and `metadata.sessionID` names the
@@ -470,7 +474,9 @@ background job) starts it again at the child's `session.execution.started`, unde
 child inherits the parent session's permission rules at its creation (a parent's `shell: ask` made the child ask), so
 Flow's rules need no copy for it. It keeps them afterwards, so a mode change sends the new rules to every running
 child's session too (`PATCH /api/session/{child}`; a failure is logged, the mode change stands); a change to plan
-stops the running children instead (plan denies the tool), their results muted as on a stop. The server gives a
+stops the running children instead, their results muted as on a stop: a running child was started under another
+mode's rules with a task that may write, so it is stopped rather than re-ruled in mid-run. A child started in plan
+is not affected. The server gives a
 child no subagent tool, so there is one level only. A later call may reuse a child session: its job row starts
 again, its rows go under the new call.
 
