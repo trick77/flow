@@ -26,7 +26,8 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
-// Jobs: a repository's .flow/setup.sh, run once per instance when Flow builds the sandbox. Each job is a root unit
+// Jobs: a repository's .flow/setup.sh, run once per instance when Flow builds the sandbox, and the config sync
+// (configsync.go), a new job on every sync. Each job is a root unit
 // flow-job-<id> running `flowd job` (RunJob): the runner owns the job's log and result in layout.JobDir (root 0700,
 // files opened without following links) and runs the script as the agent user, with a session's limits and the
 // environment a terminal of the subscription_login mode gets (caches, git identity, gh; no Claude credential, no MCP
@@ -51,6 +52,7 @@ type jobResult struct {
 	Repo     string             `json:"repo"`
 	Commit   string             `json:"commit"`
 	Script   string             `json:"script"`
+	Files    int                `json:"files,omitempty"`
 	ExitCode int                `json:"exitCode"`
 	TimedOut bool               `json:"timedOut,omitempty"`
 	Lines    int                `json:"lines"`
@@ -58,8 +60,11 @@ type jobResult struct {
 	Ended    time.Time          `json:"ended"`
 }
 
-// validJobID: a layout name, or a setup job's (layout.SetupJobID of one).
+// validJobID: a layout name, a setup job's (layout.SetupJobID of one) or a config sync's (layout.ConfigSyncJobID).
 func validJobID(id string) bool {
+	if rest, ok := strings.CutPrefix(id, layout.ConfigSyncJobPrefix); ok && layout.ValidName(rest) {
+		return true
+	}
 	rest, ok := strings.CutPrefix(id, "setup-")
 	return layout.ValidName(id) || ok && layout.ValidName(rest)
 }
@@ -107,18 +112,53 @@ func (s *Supervisor) setupScript(ctx context.Context, checkout string) (commit, 
 	return commit, f[2], nil
 }
 
-// StartJob implements flowdproto.API for setup jobs: a job that ended (its result) or runs is reported as it is;
-// otherwise its unit is started. The id must be the repository's layout.SetupJobID.
+// StartJob implements flowdproto.API for setup and config sync jobs: a job that ended (its result) or runs is
+// reported as it is; otherwise its unit is started. A setup job's id must be the repository's layout.SetupJobID.
 func (s *Supervisor) StartJob(ctx context.Context, j flowdproto.JobSpec) (flowdproto.JobState, error) {
-	if j.Kind != flowdproto.JobSetup {
-		return flowdproto.JobState{}, &codeError{code: flowdproto.CodeNotImplemented,
-			err: fmt.Errorf("%w: job kind %q", flowdproto.ErrNotImplemented, j.Kind)}
+	switch j.Kind {
+	case flowdproto.JobSetup:
+		return s.startSetup(ctx, j)
+	case flowdproto.JobConfigSync:
+		return s.startConfigSync(ctx, j)
 	}
+	return flowdproto.JobState{}, &codeError{code: flowdproto.CodeNotImplemented,
+		err: fmt.Errorf("%w: job kind %q", flowdproto.ErrNotImplemented, j.Kind)}
+}
+
+// validLimits reports whether a job's timeout and limits are usable (zero: unset).
+func validLimits(j flowdproto.JobSpec) bool {
+	return j.TimeoutSeconds >= 0 && j.Limits.MemoryMaxBytes >= 0 && j.Limits.CPUQuotaPercent >= 0 &&
+		j.Limits.TasksMax >= 0
+}
+
+func (s *Supervisor) startSetup(ctx context.Context, j flowdproto.JobSpec) (flowdproto.JobState, error) {
 	dir, ok := repoDir(j.Repo)
-	if !ok || j.ID != layout.SetupJobID(dir) || j.TimeoutSeconds < 0 || j.Limits.MemoryMaxBytes < 0 ||
-		j.Limits.CPUQuotaPercent < 0 || j.Limits.TasksMax < 0 {
+	if !ok || j.ID != layout.SetupJobID(dir) || !validLimits(j) {
 		return flowdproto.JobState{}, invalid("job %q of repo %q", j.ID, j.Repo)
 	}
+	return s.startJobUnit(ctx, j, func() (jobArgv, []any, error) {
+		checkout := s.p(layout.Checkout(dir))
+		commit, blob, err := s.setupScript(ctx, checkout)
+		if err != nil {
+			return nil, nil, err
+		}
+		argv := func(envFile string, timeout time.Duration) []string {
+			return []string{s.o.Exe, "job", "--id", j.ID, "--repo", j.Repo, "--dir", checkout, "--script",
+				layout.SetupScript, "--log", s.p(layout.JobLog(j.ID)), "--result", s.p(layout.JobResult(j.ID)),
+				"--env-file", envFile, "--timeout", timeout.String(), "--commit", commit, "--blob", blob}
+		}
+		return argv, []any{"commit", commit, "script", blob}, nil
+	})
+}
+
+// jobArgv is a job unit's command line, given its environment file and time limit.
+type jobArgv func(envFile string, timeout time.Duration) []string
+
+// startJobUnit is the start both job kinds share, under the job unit's lock: a job that ended or runs is reported as
+// it is; otherwise prepare (the kind's checks, done only when the job is to start) names the runner's command line
+// and what to log, and the unit is started with the job's limits and an environment file.
+func (s *Supervisor) startJobUnit(ctx context.Context, j flowdproto.JobSpec,
+	prepare func() (jobArgv, []any, error)) (flowdproto.JobState, error) {
 	unit := layout.JobUnit(j.ID)
 	defer s.lock(unit)()
 	st, err := s.job(ctx, j.ID)
@@ -134,8 +174,7 @@ func (s *Supervisor) StartJob(ctx context.Context, j flowdproto.JobSpec) (flowdp
 	if err := s.jobDir(); err != nil {
 		return flowdproto.JobState{}, err
 	}
-	checkout := s.p(layout.Checkout(dir))
-	commit, blob, err := s.setupScript(ctx, checkout)
+	argvOf, attrs, err := prepare()
 	if err != nil {
 		return flowdproto.JobState{}, err
 	}
@@ -157,17 +196,14 @@ func (s *Supervisor) StartJob(ctx context.Context, j flowdproto.JobSpec) (flowdp
 	if j.TimeoutSeconds > 0 {
 		timeout = time.Duration(j.TimeoutSeconds) * time.Second
 	}
-	argv := []string{s.o.Exe, "job", "--id", j.ID, "--repo", j.Repo, "--dir", checkout, "--script", layout.SetupScript,
-		"--log", s.p(layout.JobLog(j.ID)), "--result", s.p(layout.JobResult(j.ID)), "--env-file", envFile,
-		"--timeout", timeout.String(), "--commit", commit, "--blob", blob}
 	props := limitProps(j.Limits)
 	// systemd's own bound behind the runner's: the runner ends the script at the limit and needs jobGrace to kill it.
 	props = append(props, fmt.Sprintf("RuntimeMaxSec=%d", int((timeout+2*jobGrace+30*time.Second).Seconds())),
 		"EnvironmentFile="+envFile)
-	if err := s.o.Units.StartRoot(ctx, unit, argv, props); err != nil {
+	if err := s.o.Units.StartRoot(ctx, unit, argvOf(envFile, timeout), props); err != nil {
 		return flowdproto.JobState{}, err
 	}
-	s.o.Log.Info("job started", "job", j.ID, "repo", j.Repo, "commit", commit, "script", blob, "unit", unit)
+	s.o.Log.Info("job started", append(append([]any{"job", j.ID, "repo", j.Repo}, attrs...), "unit", unit)...)
 	return s.job(ctx, j.ID)
 }
 
@@ -187,9 +223,15 @@ func (s *Supervisor) job(ctx context.Context, id string) (flowdproto.JobState, e
 		return flowdproto.JobState{}, err
 	}
 	st := flowdproto.JobState{ID: id, Kind: flowdproto.JobSetup, Unit: unit}
+	if strings.HasPrefix(id, layout.ConfigSyncJobPrefix) {
+		st.Kind = flowdproto.JobConfigSync
+	}
 	if r, err := s.readResult(id); err == nil {
-		st.Done, st.ExitCode, st.TimedOut, st.Lines, st.Commit, st.Script = true, r.ExitCode, r.TimedOut, r.Lines,
-			r.Commit, r.Script
+		st.Done, st.ExitCode, st.TimedOut, st.Lines, st.Commit, st.Script, st.Files = true, r.ExitCode, r.TimedOut,
+			r.Lines, r.Commit, r.Script, r.Files
+		if r.Kind != "" {
+			st.Kind = r.Kind
+		}
 		return st, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return st, err
@@ -299,32 +341,83 @@ func (s *Supervisor) jobRoutes(mux *http.ServeMux) {
 
 // jobArgs are `flowd job`'s flags.
 type jobArgs struct {
+	kind                                                      flowdproto.JobKind
 	id, repo, dir, script, log, result, envFile, commit, blob string
-	timeout                                                   time.Duration
+	// cloneURL and memory are a config sync's: the repository's URL and Claude Code's user memory.
+	cloneURL, memory string
+	timeout          time.Duration
 }
 
-// RunJob is `flowd job`, a job unit's runner (root): it runs the script with bash as the agent user in its
-// checkout, writes its output to the bounded log and, when the script ended (or its time limit did), the result. A
-// runner stopped from outside (the unit stopped, the sandbox shutting down) kills the script and records no result:
-// the job counts as cut off and the next StartJob runs it again.
+// RunJob is `flowd job`, a job unit's runner (root): it runs the job's work as the agent user (a setup script with
+// bash in its checkout, a config sync's git), writes its output to the bounded log and, when the work ended (or its
+// time limit did), the result. A runner stopped from outside (the unit stopped, the sandbox shutting down) kills the
+// work and records no result: the job counts as cut off and the next StartJob runs it again.
 func RunJob(ctx context.Context, args []string, log *slog.Logger) error {
 	fs := flag.NewFlagSet("job", flag.ContinueOnError)
 	var a jobArgs
+	kind := string(flowdproto.JobSetup)
+	fs.StringVar(&kind, "kind", kind, "job kind")
 	for name, p := range map[string]*string{"id": &a.id, "repo": &a.repo, "dir": &a.dir, "script": &a.script,
-		"log": &a.log, "result": &a.result, "env-file": &a.envFile, "commit": &a.commit, "blob": &a.blob} {
+		"log": &a.log, "result": &a.result, "env-file": &a.envFile, "commit": &a.commit, "blob": &a.blob,
+		"clone-url": &a.cloneURL, "memory": &a.memory} {
 		fs.StringVar(p, name, "", name)
 	}
 	fs.DurationVar(&a.timeout, "timeout", flowdproto.JobTimeout, "time limit")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if a.id == "" || a.dir == "" || a.script == "" || a.log == "" || a.result == "" || a.timeout <= 0 {
-		return errors.New("job: --id, --dir, --script, --log, --result and a positive --timeout are required")
+	a.kind = flowdproto.JobKind(kind)
+	switch a.kind {
+	case flowdproto.JobSetup:
+		if a.id == "" || a.dir == "" || a.script == "" || a.log == "" || a.result == "" || a.timeout <= 0 {
+			return errors.New("job: --id, --dir, --script, --log, --result and a positive --timeout are required")
+		}
+		return runJob(ctx, a, log)
+	case flowdproto.JobConfigSync:
+		// No --repo (and so no --clone-url): unlink the memory, no config repository any more.
+		if a.id == "" || (a.repo == "") != (a.cloneURL == "") || a.dir == "" || a.memory == "" || a.log == "" ||
+			a.result == "" || a.timeout <= 0 {
+			return errors.New("job: --id, --dir, --memory, --log, --result, a positive --timeout, and --repo with " +
+				"--clone-url or neither, are required")
+		}
+		return runConfigSync(ctx, a, log)
 	}
-	return runJob(ctx, a, log)
+	return fmt.Errorf("job: unknown --kind %q", kind)
 }
 
 func runJob(ctx context.Context, a jobArgs, log *slog.Logger) error {
+	first := fmt.Sprintf("[flow] %s of %s at %.12s, as %s, time limit %s", a.script, a.repo, a.commit,
+		layout.AgentUser, a.timeout)
+	r := jobResult{ID: a.id, Kind: flowdproto.JobSetup, Repo: a.repo, Commit: a.commit, Script: a.blob}
+	return runLogged(ctx, a, log, first, r,
+		func(ctx context.Context, w *jobLog, _ *jobResult) (int, bool, error) { return w.run(ctx, a) },
+		func(w *jobLog, code int, timedOut bool, err error) int {
+			if err != nil {
+				w.note("[flow] " + a.script + " could not run: " + err.Error())
+				code = -1
+			}
+			switch {
+			case timedOut:
+				w.note(fmt.Sprintf("[flow] %s ran past its time limit of %s and was ended", a.script, a.timeout))
+			case err == nil:
+				w.note(fmt.Sprintf("[flow] %s exited with status %d", a.script, code))
+			}
+			return code
+		})
+}
+
+// jobWork is a job's work: it writes its output into w, fills in r what the work found out, and returns its exit
+// status (128 + the signal that ended it), whether its time limit ended it, and why it could not run (ctx's end
+// among the reasons).
+type jobWork func(ctx context.Context, w *jobLog, r *jobResult) (code int, timedOut bool, err error)
+
+// jobEnd writes a job's closing lines once its work ended (not cut off) and returns the exit status to record.
+type jobEnd func(w *jobLog, code int, timedOut bool, err error) int
+
+// runLogged is what every job runner shares: the log (first is its first line), the work, the closing lines, the
+// bounded log's own closing count and the result r, or none when the runner was stopped from outside.
+func runLogged(ctx context.Context, a jobArgs, log *slog.Logger, first string, r jobResult, work jobWork,
+	end jobEnd) error {
 	if a.envFile != "" {
 		// Read by systemd at the unit's start; nothing needs it afterwards.
 		defer func() { _ = os.Remove(a.envFile) }()
@@ -337,9 +430,8 @@ func runJob(ctx context.Context, a jobArgs, log *slog.Logger) error {
 	}
 	w := &jobLog{f: f}
 	defer func() { _ = f.Close() }()
-	w.note(fmt.Sprintf("[flow] %s of %s at %.12s, as %s, time limit %s", a.script, a.repo, a.commit,
-		layout.AgentUser, a.timeout))
-	code, timedOut, err := w.run(ctx, a)
+	w.note(first)
+	code, timedOut, err := work(ctx, w, &r)
 	if err == nil && !timedOut && code > 128 {
 		// A unit stop signals the whole cgroup: the script may die of it before the runner sees its own stop. Such
 		// an end is a cut-off, not the script's result.
@@ -352,22 +444,12 @@ func runJob(ctx context.Context, a jobArgs, log *slog.Logger) error {
 		log.Warn("job stopped before its end: no result recorded", "job", a.id)
 		return nil
 	}
-	if err != nil {
-		w.note("[flow] " + a.script + " could not run: " + err.Error())
-		code = -1
-	}
-	switch {
-	case timedOut:
-		w.note(fmt.Sprintf("[flow] %s ran past its time limit of %s and was ended", a.script, a.timeout))
-	case err == nil:
-		w.note(fmt.Sprintf("[flow] %s exited with status %d", a.script, code))
-	}
+	code = end(w, code, timedOut, err)
 	if w.dropped > 0 {
 		w.note(fmt.Sprintf("[flow] %d more lines (%d bytes) not kept: the log keeps its first %d MiB", w.dropped,
 			w.droppedBytes, jobLogMax>>20))
 	}
-	r := jobResult{ID: a.id, Kind: flowdproto.JobSetup, Repo: a.repo, Commit: a.commit, Script: a.blob, ExitCode: code,
-		TimedOut: timedOut, Lines: w.lines, Started: started, Ended: time.Now()}
+	r.ExitCode, r.TimedOut, r.Lines, r.Started, r.Ended = code, timedOut, w.lines, started, time.Now()
 	if err := writeResult(a.result, r); err != nil {
 		return err
 	}
@@ -412,21 +494,35 @@ func agentGroups() []uint32 {
 	return out
 }
 
-// run runs the script to its end, its time limit, or ctx's end, and returns its exit status (128 + the signal that
-// ended it).
+// run runs the setup script to its end, its time limit, or ctx's end (exec).
 func (w *jobLog) run(ctx context.Context, a jobArgs) (code int, timedOut bool, err error) {
+	cmd := exec.Command("/bin/bash", a.script) //nolint:gosec // the repository's setup script, run as the agent
+	cmd.Dir, cmd.Env = a.dir, jobEnv(os.Environ())
+	return w.exec(ctx, cmd, a.timeout)
+}
+
+// asAgent makes cmd run as the agent user, with its groups, when the runner is root.
+func asAgent(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	if os.Geteuid() == 0 {
+		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: layout.AgentUID, Gid: layout.AgentGID,
+			Groups: agentGroups()}
+	}
+}
+
+// exec runs cmd as the agent user in its own process group, its output into the log, to its end, the time limit,
+// or ctx's end, and returns its exit status (128 + the signal that ended it).
+func (w *jobLog) exec(ctx context.Context, cmd *exec.Cmd, timeout time.Duration) (code int, timedOut bool, err error) {
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		return 0, false, err
 	}
 	defer func() { _ = pr.Close() }()
-	cmd := exec.Command("/bin/bash", a.script) //nolint:gosec // the repository's setup script, run as the agent
-	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = a.dir, jobEnv(os.Environ()), pw, pw
+	cmd.Stdout, cmd.Stderr = pw, pw
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if os.Geteuid() == 0 {
-		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: layout.AgentUID, Gid: layout.AgentGID,
-			Groups: agentGroups()}
-	}
+	asAgent(cmd)
 	if err := cmd.Start(); err != nil {
 		_ = pw.Close()
 		return 0, false, err
@@ -440,7 +536,7 @@ func (w *jobLog) run(ctx context.Context, a jobArgs) (code int, timedOut bool, e
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	pgid := cmd.Process.Pid
-	limit := time.NewTimer(a.timeout)
+	limit := time.NewTimer(timeout)
 	defer limit.Stop()
 	var werr error
 	select {

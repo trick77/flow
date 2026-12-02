@@ -58,10 +58,16 @@ const (
 	ClaudeConfig = HomeVolume + "/claude"       // CLAUDE_CONFIG_DIR: login, settings, transcripts
 	XDGConfig    = HomeVolume + "/config"       // XDG_CONFIG_HOME: opencode/ (gh uses GHConfigDir)
 	XDGData      = HomeVolume + "/data"         // XDG_DATA_HOME: opencode's data
-	AgentConfig  = HomeVolume + "/agent-config" // checkout of the owner's config repository
+	AgentConfig  = HomeVolume + "/agent-config" // the config sync's checkout of the owner's config repository
 	GoModCache   = HomeVolume + "/cache/go-mod" // GOMODCACHE
 	NPMCache     = HomeVolume + "/cache/npm"    // npm_config_cache
+	// ClaudeMemory is Claude Code's user memory under CLAUDE_CONFIG_DIR: the config sync points it at
+	// AgentConfigEntry through an import line, unless the owner keeps a file of their own there.
+	ClaudeMemory = ClaudeConfig + "/CLAUDE.md"
 )
+
+// AgentConfigEntry is the file of the config repository (in AgentConfig) Flow imports into ClaudeMemory.
+const AgentConfigEntry = "common.md"
 
 // HomeDirs are the agent-owned directories flowd makes on the home volume (at its start and on every environment
 // push), parents first. A new volume's root is root 0711, so the agent can make none of them itself; root must
@@ -229,6 +235,13 @@ const SetupScript = ".flow/setup.sh"
 // SetupJobID is the job that runs a repository's setup script (RepoDir name): one per repository and instance, so a
 // restarted Flow or flowd finds it again instead of starting a second.
 func SetupJobID(repoDir string) string { return "setup-" + repoDir }
+
+// ConfigSyncJobPrefix starts every config sync's job id.
+const ConfigSyncJobPrefix = "config-sync-"
+
+// ConfigSyncJobID is one config sync's job: every sync is a new job (seq, a decimal string Flow picks, e.g. Unix
+// milliseconds, must be a ValidName), and flowd prunes the results of older ones when it starts the next.
+func ConfigSyncJobID(seq string) string { return ConfigSyncJobPrefix + seq }
 
 // TerminalUnit is a terminal's unit.
 func TerminalUnit(id string) string { return "flow-term-" + id + ".service" }
