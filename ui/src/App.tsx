@@ -17,6 +17,7 @@ import {
   writeStored,
   type View,
 } from "./shell";
+import type { Echo } from "./shell/SessionView";
 import {
   lastUse,
   orderSessions,
@@ -66,6 +67,8 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // newFor: the project a project's "+" asked New session to switch to; seq
   // tells a second ask for the same project from the one already applied.
   const [newFor, setNewFor] = useState<{ projectId: string; seq: number }>();
+  // The first message of the session started last, as sent.
+  const [echoFor, setEchoFor] = useState<{ sessionId: string; echo: Echo }>();
   const viewRef = useRef(view);
   useEffect(() => {
     viewRef.current = view;
@@ -168,12 +171,15 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // it, and opens if New session is still on screen; started from a hidden
   // New session it stays in the list and the view stays as it is.
   const onCreated = useCallback(
-    (s: Session) => {
+    (s: Session, echo?: Echo) => {
       apply({
         kind: "session.updated",
         session: s.summary,
         sessionId: s.summary.id,
       });
+      // Its first message shows in the session at once, before the stream
+      // brings it.
+      if (echo) setEchoFor({ sessionId: s.summary.id, echo });
       if (viewRef.current === "new") onSelect(s.summary.id);
       // The next one begins empty, on its own default project.
       setNewFor(undefined);
@@ -324,6 +330,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
               onCancelArchive={actions.cancelArchive}
               nav={nav}
               hidden={view !== "session"}
+              echo={
+                echoFor?.sessionId === selected.id ? echoFor.echo : undefined
+              }
             />
           ) : view !== "session" ? null : (
             <section className="view" aria-label={t("session")}>

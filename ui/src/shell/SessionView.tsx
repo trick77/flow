@@ -42,6 +42,7 @@ import {
   type WebSocketCtor,
 } from "../terminal";
 import { foldEvents, hostGone, Timeline, useSessionStream } from "../timeline";
+import type { UserItem } from "../timeline/fold";
 import { Header, type RepoEntry } from "./Header";
 import { Icon } from "./Icon";
 import { useMarkSeen } from "./useMarkSeen";
@@ -220,6 +221,11 @@ function MoreMenu({
   );
 }
 
+// Echo is the first message of a session just started, as sent: shown at the
+// top until its message.user arrives (messageId is the start's client id,
+// which that event carries).
+export type Echo = { messageId: string; text: string; ts: string };
+
 // SessionView is one session: header, timeline, composer, terminal drawer.
 // Mount it with key={session.id}: a switch starts a fresh stream.
 export function SessionView({
@@ -239,6 +245,7 @@ export function SessionView({
   nav,
   hidden,
   catalog,
+  echo,
 }: {
   // archiveAsk is an archive from the sidebar that waits for the owner's
   // confirm here (what it would lose, null: not checked); undefined: none.
@@ -246,6 +253,9 @@ export function SessionView({
   archiveAsk?: ArchiveCheck | null;
   onConfirmArchive?: () => void;
   onCancelArchive?: () => void;
+  // echo: the first message of a session just started, shown before its
+  // message.user arrives.
+  echo?: Echo;
   // catalog names the session's model and offers the models and modes to
   // change to; without it the model id shows, read-only.
   catalog?: AgentCatalog;
@@ -282,10 +292,24 @@ export function SessionView({
   });
   const folded = useMemo(() => foldEvents(stream), [stream]);
   // Down, the agent process went with the sandbox: its tasks run no more.
-  const shown = useMemo(
-    () => (down ? hostGone(folded) : folded),
-    [down, folded],
-  );
+  // An echo stands at the top until its own message.user is folded, one
+  // bubble at any time; while it does there is something to show, so the
+  // timeline appears at once (ended) rather than after the read-back.
+  const shown = useMemo(() => {
+    const base = down ? hostGone(folded) : folded;
+    if (!echo) return base;
+    const prefix = `msg:${echo.messageId}:`;
+    if (folded.items.some((i) => i.type === "user" && i.key.startsWith(prefix)))
+      return base;
+    const item: UserItem = {
+      type: "user",
+      key: `echo:${echo.messageId}`,
+      text: echo.text,
+      ts: echo.ts,
+      origin: "user",
+    };
+    return { ...base, ended: true, items: [item, ...base.items] };
+  }, [down, folded, echo]);
   const status = down ? session.status : (folded.status ?? session.status);
   useMarkSeen({
     sessionId: session.id,

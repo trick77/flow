@@ -449,6 +449,13 @@ button.picker:disabled:hover {
   font-size: 0.75rem;
 }
 
+/* Under the first message while the session is being made. */
+.start-pending {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+}
+
 .start-notice {
   display: flex;
   align-items: center;

@@ -218,6 +218,7 @@ describe("App", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("shows the wordmark and the empty state from the resources", async () => {
@@ -384,6 +385,87 @@ describe("App", () => {
         1,
       ),
     );
+  });
+
+  it("shows the first message from Enter on, one bubble once the stream brings it", async () => {
+    window.localStorage.clear();
+    vi.spyOn(crypto, "randomUUID").mockReturnValue(
+      "0193a8f2-0000-7000-8000-0000000000e1",
+    );
+    let open!: () => void;
+    const server: Server = {
+      sessions: [summary({})],
+      projects: [
+        {
+          ...project,
+          repos: [
+            { id: "r1", fullName: "dev/scener", defaultBranch: "master" },
+          ],
+        },
+      ],
+      created: summary({
+        id: "s-new",
+        title: "Echo probe",
+        status: "working",
+        lastSeq: 0,
+      }),
+      createGate: new Promise<void>((resolve) => (open = resolve)),
+      calls: [],
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", { level: 2, name: summary({}).title });
+    fireEvent.click(
+      screen.getByRole("button", { name: en.sidebar.newSession }),
+    );
+    const box = await screen.findByLabelText(en.composer.startPlaceholder);
+    fireEvent.change(box, { target: { value: "Reply with ok" } });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: en.composer.start }),
+      ).toBeEnabled(),
+    );
+    fireEvent.keyDown(box, { key: "Enter" });
+    // Before the server answers: the bubble and the starting status.
+    const bubbles = () =>
+      screen.queryAllByText("Reply with ok", { selector: ".bubble" });
+    expect(bubbles()).toHaveLength(1);
+    expect(screen.getByText(en.composer.startingSession)).toBeInTheDocument();
+    await waitFor(() => expect(server.calls).toContain("POST /api/sessions"));
+
+    await act(async () => open());
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Echo probe" }),
+    ).toBeInTheDocument();
+    // The session shows the bubble at once: no event yet, no timer waited.
+    expect(bubbles()).toHaveLength(1);
+    const log = screen.getByRole("log", { name: en.timeline.label });
+    expect(log).not.toHaveAttribute("aria-busy");
+    expect(within(log).getByText("Reply with ok")).toBeVisible();
+
+    await waitFor(() =>
+      expect(FakeEventSource.forUrl("/api/sessions/s-new/events")).toHaveLength(
+        1,
+      ),
+    );
+    const es = FakeEventSource.forUrl("/api/sessions/s-new/events")[0];
+    act(() => {
+      es.open();
+      es.emit(
+        "flow",
+        mk(
+          "message.user",
+          {
+            messageId: "0193a8f2-0000-7000-8000-0000000000e1",
+            text: "Reply with ok",
+            origin: "user",
+          },
+          { seq: 1 },
+        ),
+      );
+    });
+    await batchWindow();
+    expect(bubbles()).toHaveLength(1);
   });
 
   it("offers New session on the empty start", async () => {
