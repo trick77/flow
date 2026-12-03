@@ -303,6 +303,9 @@ export interface Folded {
   // opened. Not !replay: replay stays true on an idle session once read back
   // (lastSeq == replayTo), so it never marks the end of the read-back.
   caughtUp: boolean;
+  // The stream said it has read the log to its end (stream.caught_up): the
+  // read-back is over for certain, no quiet gap to wait for.
+  ended: boolean;
   // The last durable seq folded: the reveal times its quiet gap on it, so
   // live text deltas do not count as the read-back going on.
   readSeq: number;
@@ -561,7 +564,7 @@ interface TurnInfo {
 }
 
 // How far the stream has read the log: the Folded fields of the same names.
-type ReadState = Pick<Folded, "replay" | "caughtUp" | "readSeq">;
+type ReadState = Pick<Folded, "replay" | "caughtUp" | "ended" | "readSeq">;
 
 interface Folder {
   apply(e: TypedEvent): void;
@@ -1497,9 +1500,13 @@ function extendsLog(
 // are the very objects of the call before.
 export function foldEvents(state: StreamState): Folded {
   const { events } = state;
+  const ended = state.caughtUp === true;
   const read: ReadState = {
-    replay: state.replayTo !== undefined && state.lastSeq <= state.replayTo,
-    caughtUp: state.replayTo === undefined || state.lastSeq >= state.replayTo,
+    replay:
+      state.replayTo !== undefined && state.lastSeq <= state.replayTo && !ended,
+    caughtUp:
+      ended || state.replayTo === undefined || state.lastSeq >= state.replayTo,
+    ended,
     readSeq: state.lastSeq,
   };
   const first = events[0];

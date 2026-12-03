@@ -394,9 +394,14 @@ func TestSessionLifecycle(t *testing.T) {
 	if err != nil || st3.Unit != flowdproto.UnitMissing || st3.Status != event.SessionStatusDone || st3.LastSeq != st2.LastSeq+0 {
 		t.Errorf("stopped session = %+v, %v", st3, err)
 	}
-	again := collect(t, r.api, 0, func(e event.Event) bool { return e.Seq == st2.LastSeq })
-	if len(durable(again)) != int(st2.LastSeq) {
-		t.Errorf("read back %d of %d events", len(again), st2.LastSeq)
+	// The read-back ends with stream.caught_up, after every replayed event, naming the last one.
+	again := collect(t, r.api, 0, kindIs(event.KindStreamCaughtUp))
+	if len(durable(again)) != int(st2.LastSeq) || again[len(again)-2].Seq != st2.LastSeq {
+		t.Errorf("read back %d of %d events before caught up", len(durable(again)), st2.LastSeq)
+	}
+	if p, err := again[len(again)-1].Payload(); err != nil || p.(*event.StreamCaughtUp).Seq != st2.LastSeq ||
+		again[len(again)-1].Seq != 0 {
+		t.Errorf("caught up = %+v, %v, want seq %d", p, err, st2.LastSeq)
 	}
 	if _, err := r.api.Command(ctx, command(t, "m2", event.CmdTurnInterrupt, event.TurnInterrupt{})); !errors.Is(err, flowdproto.ErrUnavailable) {
 		t.Errorf("command to a stopped host: %v", err)

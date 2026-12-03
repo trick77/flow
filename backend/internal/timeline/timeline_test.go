@@ -51,7 +51,9 @@ func (f *flaky) Events(ctx context.Context, id string, after int64) iter.Seq2[ev
 				yield(event.Event{}, flowdproto.ErrUnavailable)
 				return
 			}
-			n++
+			if e.Seq > 0 {
+				n++
+			}
 			if !yield(e, err) {
 				return
 			}
@@ -218,19 +220,35 @@ func TestStream_catchUpReplyAndRedial(t *testing.T) {
 	defer resp.Body.Close()
 	frames := make(chan ssewire.Frame, 100)
 	go func() { _ = ssewire.Parse(resp.Body, func(f ssewire.Frame) bool { frames <- f; return true }) }()
+	// next returns the next durable event. Every stream.caught_up on the way (one per dial, no id) must name the last
+	// durable seq sent before it: it comes after the replay.
+	var lastSeq int64 = 1
+	var caughtUp []int64
 	next := func() event.Event {
-		select {
-		case f := <-frames:
-			var e event.Event
-			_ = json.Unmarshal([]byte(f.Data), &e)
-			if f.Event != "flow" || f.ID == "" {
-				t.Errorf("frame %+v", f)
+		for {
+			select {
+			case f := <-frames:
+				var e event.Event
+				_ = json.Unmarshal([]byte(f.Data), &e)
+				if e.Kind == event.KindStreamCaughtUp {
+					p, _ := e.Payload()
+					c, _ := p.(*event.StreamCaughtUp)
+					if f.Event != "flow" || f.ID != "" || c == nil || c.Seq != lastSeq {
+						t.Errorf("caught up frame %+v after seq %d", f, lastSeq)
+					}
+					caughtUp = append(caughtUp, lastSeq)
+					continue
+				}
+				if f.Event != "flow" || f.ID == "" {
+					t.Errorf("frame %+v", f)
+				}
+				lastSeq = e.Seq
+				return e
+			case <-ctx.Done():
+				t.Fatal("stream stalled")
 			}
-			return e
-		case <-ctx.Done():
-			t.Fatal("stream stalled")
+			return event.Event{}
 		}
-		return event.Event{}
 	}
 	if c := r.post(t, "/s/"+r.id+"/messages", `{"clientId":"m1","text":"go"}`); c != http.StatusAccepted {
 		t.Fatalf("message: %d", c)
@@ -266,6 +284,9 @@ func TestStream_catchUpReplyAndRedial(t *testing.T) {
 	r.fake.mu.Unlock()
 	if len(dials) < 2 || dials[0] != 1 || dials[1] != 4 {
 		t.Errorf("dials from %v, want 1 then the last seq sent (4)", dials)
+	}
+	if len(caughtUp) < 2 {
+		t.Errorf("caught up after %v, want one per dial", caughtUp)
 	}
 }
 

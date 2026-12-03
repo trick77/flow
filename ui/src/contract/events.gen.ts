@@ -577,6 +577,14 @@ export interface LiveSnapshot {
   blocks: OpenBlock[];
 }
 
+/**
+ * Ephemeral: the stream has read the log to its end. seq is the highest durable seq it delivered so
+ * far, the stream's start position if none. Sent again after every reconnect.
+ */
+export interface StreamCaughtUp {
+  seq: number;
+}
+
 export type WhenBusy = "queue" | "interrupt";
 export const WHEN_BUSY_VALUES: readonly WhenBusy[] = ["queue", "interrupt"];
 
@@ -788,6 +796,7 @@ export interface EventPayloads {
   "gate.finished": GateFinished;
   "notice": Notice;
   "live.snapshot": LiveSnapshot;
+  "stream.caught_up": StreamCaughtUp;
   "provider.passthrough": ProviderPassthrough;
 }
 
@@ -836,6 +845,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "gate.finished",
   "notice",
   "live.snapshot",
+  "stream.caught_up",
   "provider.passthrough",
 ];
 
@@ -843,6 +853,7 @@ export const EPHEMERAL_EVENT_KINDS: readonly EventKind[] = [
   "assistant.text_delta",
   "tool.progress",
   "live.snapshot",
+  "stream.caught_up",
 ];
 
 export const SIDECAR_EVENT_KINDS: readonly EventKind[] = [];

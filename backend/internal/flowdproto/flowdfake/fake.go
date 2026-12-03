@@ -554,9 +554,10 @@ func (f *Fake) endTurn(h *host, outcome event.TurnOutcome, cmd string) {
 	}
 }
 
-// Events implements flowdproto.API: the log after after, then every new event until ctx ends.
+// Events implements flowdproto.API: the log after after, stream.caught_up, then every new event until ctx ends.
 func (f *Fake) Events(ctx context.Context, sessionID string, after int64) iter.Seq2[event.Event, error] {
 	return func(yield func(event.Event, error) bool) {
+		caughtUp := false
 		for {
 			f.mu.Lock()
 			h, ok := f.sessions[sessionID]
@@ -567,12 +568,20 @@ func (f *Fake) Events(ctx context.Context, sessionID string, after int64) iter.S
 			}
 			batch := slices.Clone(h.log[min(int(after), len(h.log)):])
 			wait := f.changed
+			now := f.Now()
 			f.mu.Unlock()
 			for _, e := range batch {
 				if !yield(e, nil) {
 					return
 				}
 				after = e.Seq
+			}
+			if !caughtUp {
+				caughtUp = true
+				e, err := event.New(sessionID, event.KindStreamCaughtUp, now, event.StreamCaughtUp{Seq: after})
+				if err == nil && !yield(e, nil) {
+					return
+				}
 			}
 			select {
 			case <-ctx.Done():

@@ -15,6 +15,9 @@ export interface StreamState {
   // up to there first, and that replay is not news (the live region stays
   // quiet through it).
   replayTo?: number;
+  // The stream said it has read the log to its end (stream.caught_up): what
+  // it holds is the transcript so far. Kept across reconnects.
+  caughtUp?: true;
 }
 
 export const emptyStream: StreamState = {
@@ -105,6 +108,8 @@ export function reduceStream(
         ...state,
         live: e.data.blocks.filter((b) => !state.done[b.blockId]),
       };
+    case "stream.caught_up":
+      return state.caughtUp ? state : { ...state, caughtUp: true };
     default:
       // tool.progress and future ephemeral kinds: nothing to keep.
       return state;

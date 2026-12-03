@@ -799,6 +799,12 @@ type LiveSnapshot struct {
 	Blocks []OpenBlock `json:"blocks"`
 }
 
+// StreamCaughtUp: Ephemeral: the stream has read the log to its end. seq is the highest durable seq it delivered
+// so far, the stream's start position if none. Sent again after every reconnect.
+type StreamCaughtUp struct {
+	Seq int64 `json:"seq"`
+}
+
 // WhenBusy is part of the contract.
 type WhenBusy string
 
@@ -1063,6 +1069,7 @@ const (
 	KindGateFinished        EventKind = "gate.finished"
 	KindNotice              EventKind = "notice"
 	KindLiveSnapshot        EventKind = "live.snapshot"
+	KindStreamCaughtUp      EventKind = "stream.caught_up"
 	KindProviderPassthrough EventKind = "provider.passthrough"
 )
 
@@ -1113,5 +1120,6 @@ var EventKindInfos = []EventKindInfo{
 	{Kind: KindGateFinished, Ephemeral: false, Sidecar: false, New: func() any { return new(GateFinished) }},
 	{Kind: KindNotice, Ephemeral: false, Sidecar: false, New: func() any { return new(Notice) }},
 	{Kind: KindLiveSnapshot, Ephemeral: true, Sidecar: false, New: func() any { return new(LiveSnapshot) }},
+	{Kind: KindStreamCaughtUp, Ephemeral: true, Sidecar: false, New: func() any { return new(StreamCaughtUp) }},
 	{Kind: KindProviderPassthrough, Ephemeral: false, Sidecar: false, New: func() any { return new(ProviderPassthrough) }},
 }

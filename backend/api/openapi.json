@@ -304,7 +304,7 @@
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
       "get": {
         "tags": ["timeline"], "operationId": "streamSessionEvents", "x-flow-area": "timeline",
-        "summary": "Session event stream", "description": "Server-sent events of kind flow (data: a Flow event). Durable events after the position (after, else Last-Event-ID, else 0) in seq order, then live; SSE id is seq, ephemeral events have no id. Starts with a live.snapshot when a block is open.",
+        "summary": "Session event stream", "description": "Server-sent events of kind flow (data: a Flow event). Durable events after the position (after, else Last-Event-ID, else 0) in seq order, then stream.caught_up once the log is read to its end (again after every reconnect), then live; SSE id is seq, ephemeral events have no id. Starts with a live.snapshot when a block is open.",
         "parameters": [
           { "name": "after", "in": "query", "required": false, "description": "Last seq seen.", "schema": { "type": "integer", "format": "int64" } },
           { "name": "Last-Event-ID", "in": "header", "required": false, "description": "Set by EventSource on reconnect.", "schema": { "type": "string" } }

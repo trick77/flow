@@ -44,6 +44,7 @@
         { "kind": "gate.finished", "payload": "GateFinished" },
         { "kind": "notice", "payload": "Notice" },
         { "kind": "live.snapshot", "payload": "LiveSnapshot", "ephemeral": true },
+        { "kind": "stream.caught_up", "payload": "StreamCaughtUp", "ephemeral": true },
         { "kind": "provider.passthrough", "payload": "ProviderPassthrough" }
       ]
     },
@@ -615,6 +616,12 @@
       "description": "Ephemeral: first frame of a live subscription, the text of every open block so far.",
       "required": ["blocks"],
       "properties": { "blocks": { "type": "array", "items": { "$ref": "#/$defs/OpenBlock" } } }
+    },
+    "StreamCaughtUp": {
+      "type": "object",
+      "description": "Ephemeral: the stream has read the log to its end. seq is the highest durable seq it delivered so far, the stream's start position if none. Sent again after every reconnect.",
+      "required": ["seq"],
+      "properties": { "seq": { "type": "integer", "format": "int64" } }
     },
     "WhenBusy": { "type": "string", "enum": ["queue", "interrupt"] },
     "MessageSend": {

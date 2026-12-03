@@ -152,6 +152,9 @@ function editable(target: EventTarget | null): boolean {
   );
 }
 
+// The stream says when its read-back is over (stream.caught_up); the timers
+// below are the fallback for a stream without it (a sandbox still on an older
+// flowd until its next warm-up).
 // Read back to the summary's seq and no new event for this long: the
 // read-back is over. The summary's seq can lag behind the log, so reaching
 // it alone is not the end.
@@ -168,15 +171,19 @@ const REVEAL_MAX_MS = 5000;
 
 // useReveal: whether the timeline shows yet. Hidden while the stream reads
 // the log back, so the view does not race down from the top; it follows to
-// the bottom unseen and appears there. The read-back ends with a quiet gap
-// in durable events (live text deltas do not count): a short one once the
-// summary's seq is reached, a longer one before. A stream with no read-back
-// (no summary seq, or an empty log) shows at once. Once shown, it stays.
+// the bottom unseen and appears there. The read-back ends with the stream's
+// stream.caught_up: shown in that very render, so the pin lands before paint.
+// Without it, with a quiet gap in durable events (live text deltas do not
+// count): a short one once the summary's seq is reached, a longer one before.
+// A stream with no read-back (no summary seq, or an empty log) shows at once.
+// Once shown, it stays.
 function useReveal(folded: Folded): boolean {
-  const { caughtUp, readSeq } = folded;
+  const { caughtUp, readSeq, ended } = folded;
   const [shown, setShown] = useState(
-    caughtUp && (!folded.replay || readSeq === 0),
+    ended || (caughtUp && (!folded.replay || readSeq === 0)),
   );
+  // Set during render, not in an effect: no timer, no extra frame.
+  if (ended && !shown) setShown(true);
   const hasItems = folded.items.length > 0;
   // Every new durable event restarts the gap.
   useEffect(() => {
@@ -194,7 +201,7 @@ function useReveal(folded: Folded): boolean {
     const id = setTimeout(() => setShown(true), REVEAL_MAX_MS);
     return () => clearTimeout(id);
   }, [shown]);
-  return shown;
+  return shown || ended;
 }
 
 // useFollow keeps the view at the bottom while the owner is there and leaves
