@@ -1,11 +1,46 @@
 import { useEffect, useReducer, useRef } from "react";
 
 import { streamSessionEvents, type EventSourceCtor } from "../api";
-import type { SessionStatus } from "../contract/events.gen";
+import type { SessionStatus, TypedEvent } from "../contract/events.gen";
 import { emptyStream, reduceStream, type StreamState } from "./state";
 
+// The streams of the sessions open last, as they stood when their view went
+// away: reopening one shows it at once and streams only what came since.
+const cacheSize = 8;
+const cache = new Map<string, StreamState>();
+
+function cached(sessionId: string): StreamState | undefined {
+  const s = cache.get(sessionId);
+  if (s !== undefined) {
+    cache.delete(sessionId);
+    cache.set(sessionId, s);
+  }
+  return s;
+}
+
+function remember(sessionId: string, state: StreamState): void {
+  cache.delete(sessionId);
+  cache.set(sessionId, state);
+  while (cache.size > cacheSize) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
+// clearSessionStreamCache forgets every remembered stream (tests).
+export function clearSessionStreamCache(): void {
+  cache.clear();
+}
+
+// Frames arriving within this many ms are applied as one: a long read-back
+// is a few renders, not one per frame. A timer, not an animation frame: those
+// stall in a background tab.
+const batchMs = 16;
+
 // useSessionStream follows one session's event stream for as long as the
-// component lives; mount it with key={sessionId} so a switch starts empty.
+// component lives; mount it with key={sessionId} so a switch starts afresh,
+// from the remembered state of that session if there is one.
 // onStatus hears each session.status past sinceSeq (the summary's lastSeq):
 // the stream replays the log from its start, and a status the row has
 // mirrored already, or overruled (a turn cut off by a sandbox stop), must not
@@ -18,36 +53,63 @@ export function useSessionStream(
     sinceSeq?: number;
   } = {},
 ): StreamState {
-  // The log up to sinceSeq as it was at mount is read back, not news.
+  // The log up to sinceSeq as it was at mount is read back, not news. A
+  // remembered state comes back as a reconnect leaves it: open blocks are
+  // unknown until the next snapshot or delta.
   const [state, dispatch] = useReducer(
     reduceStream,
-    opts.sinceSeq,
-    (replayTo): StreamState =>
-      replayTo === undefined ? emptyStream : { ...emptyStream, replayTo },
+    { sessionId, replayTo: opts.sinceSeq },
+    ({ sessionId, replayTo }): StreamState => {
+      const s = cached(sessionId);
+      if (s !== undefined) return reduceStream(s, { type: "open" });
+      return replayTo === undefined
+        ? emptyStream
+        : { ...emptyStream, replayTo };
+    },
   );
+  const latest = useRef(state);
   const onStatus = useRef(opts.onStatus);
   const sinceSeq = useRef(opts.sinceSeq ?? 0);
   useEffect(() => {
+    latest.current = state;
     onStatus.current = opts.onStatus;
     sinceSeq.current = opts.sinceSeq ?? 0;
   });
   const { EventSource } = opts;
-  useEffect(
-    () =>
-      streamSessionEvents(sessionId, {
-        EventSource,
-        onOpen: () => dispatch({ type: "open" }),
-        onEvent: (event) => {
-          dispatch({ type: "event", event });
-          if (
-            event.kind === "session.status" &&
-            (event.seq ?? Infinity) > sinceSeq.current
-          ) {
-            onStatus.current?.(event.data.status);
-          }
-        },
-      }),
-    [sessionId, EventSource],
-  );
+  useEffect(() => {
+    let queue: TypedEvent[] = [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const flush = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      if (queue.length === 0) return;
+      const events = queue;
+      queue = [];
+      dispatch({ type: "events", events });
+    };
+    const close = streamSessionEvents(sessionId, {
+      EventSource,
+      after: latest.current.lastSeq,
+      onOpen: () => {
+        flush();
+        dispatch({ type: "open" });
+      },
+      onEvent: (event) => {
+        queue.push(event);
+        timer ??= setTimeout(flush, batchMs);
+        if (
+          event.kind === "session.status" &&
+          (event.seq ?? Infinity) > sinceSeq.current
+        ) {
+          onStatus.current?.(event.data.status);
+        }
+      },
+    });
+    return () => {
+      close();
+      if (timer !== undefined) clearTimeout(timer);
+      remember(sessionId, latest.current);
+    };
+  }, [sessionId, EventSource]);
   return state;
 }

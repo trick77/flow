@@ -7,7 +7,7 @@ import { fixtureEvents, fixtureLines, mk } from "../test/flowEvents";
 import { foldEvents, type Folded } from "./fold";
 import { emptyStream, reduceStream, type StreamState } from "./state";
 import { Timeline } from "./Timeline";
-import { useSessionStream } from "./useSessionStream";
+import { clearSessionStreamCache, useSessionStream } from "./useSessionStream";
 
 const en = resources.en;
 
@@ -1935,20 +1935,28 @@ describe("Timeline live region at mount", () => {
       );
     }
     FakeEventSource.reset();
-    render(<Live />);
-    const es = FakeEventSource.last();
-    act(() => {
-      es.open();
-      for (const l of fixtureLines("demo.jsonl")) es.emit("flow", l);
-    });
-    expect(screen.getByRole("status")).toBeEmptyDOMElement();
-    act(() => {
-      es.emit(
-        "flow",
-        mk("session.status", { status: "approval" }, { seq: 29 }),
-      );
-    });
-    expect(screen.getByRole("status")).toHaveTextContent(/^Waiting for you$/);
+    clearSessionStreamCache();
+    vi.useFakeTimers();
+    try {
+      render(<Live />);
+      const es = FakeEventSource.last();
+      act(() => {
+        es.open();
+        for (const l of fixtureLines("demo.jsonl")) es.emit("flow", l);
+        vi.advanceTimersByTime(16);
+      });
+      expect(screen.getByRole("status")).toBeEmptyDOMElement();
+      act(() => {
+        es.emit(
+          "flow",
+          mk("session.status", { status: "approval" }, { seq: 29 }),
+        );
+        vi.advanceTimersByTime(16);
+      });
+      expect(screen.getByRole("status")).toHaveTextContent(/^Waiting for you$/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -2122,7 +2130,7 @@ function Probe({
   onStatus,
 }: {
   id: string;
-  onStatus: (s: string) => void;
+  onStatus?: (s: string) => void;
 }) {
   const state = useSessionStream(id, {
     EventSource: FakeEventSource,
@@ -2131,13 +2139,22 @@ function Probe({
   return (
     <div>
       <span data-testid="seq">{state.lastSeq}</span>
+      <span data-testid="count">{state.events.length}</span>
+      <span data-testid="caught">{state.caughtUp ? "yes" : "no"}</span>
       <span data-testid="live">{state.live.map((b) => b.text).join("|")}</span>
     </div>
   );
 }
 
 describe("useSessionStream", () => {
-  beforeEach(() => FakeEventSource.reset());
+  beforeEach(() => {
+    FakeEventSource.reset();
+    clearSessionStreamCache();
+    vi.useFakeTimers();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const flushBatch = () => act(() => vi.advanceTimersByTime(16));
 
   it("feeds the reducer, reports statuses and clears live text on reopen", () => {
     const onStatus = vi.fn();
@@ -2150,12 +2167,91 @@ describe("useSessionStream", () => {
       }
       es.emit("flow", mk("assistant.text_delta", { blockId: "b", text: "Hi" }));
     });
+    // Statuses are heard as they come, the state follows with the batch.
+    expect(onStatus).toHaveBeenCalledWith("working");
+    expect(screen.getByTestId("seq")).toHaveTextContent("0");
+    flushBatch();
     expect(screen.getByTestId("seq")).toHaveTextContent("5");
     expect(screen.getByTestId("live")).toHaveTextContent("Hi");
-    expect(onStatus).toHaveBeenCalledWith("working");
     act(() => es.open());
     expect(screen.getByTestId("live")).toBeEmptyDOMElement();
     unmount();
     expect(es.closed).toBe(true);
+  });
+
+  it("applies a batch window's frames at once, and a reopen after them", () => {
+    render(<Probe id="s1" />);
+    const es = FakeEventSource.last();
+    act(() => {
+      es.open();
+      for (const line of fixtureLines("demo.jsonl").slice(0, 3)) {
+        es.emit("flow", line);
+      }
+      vi.advanceTimersByTime(15);
+    });
+    expect(screen.getByTestId("seq")).toHaveTextContent("0");
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.getByTestId("seq")).toHaveTextContent("3");
+    expect(screen.getByTestId("count")).toHaveTextContent("3");
+    // A reopen does not overtake what is queued: the delta comes first and
+    // the reopen clears it.
+    act(() => {
+      es.emit("flow", mk("assistant.text_delta", { blockId: "b", text: "Hi" }));
+      es.emit("flow", fixtureLines("demo.jsonl")[3]);
+      es.open();
+    });
+    expect(screen.getByTestId("seq")).toHaveTextContent("4");
+    expect(screen.getByTestId("live")).toBeEmptyDOMElement();
+  });
+
+  it("shows a session opened before at once and streams only what is new", () => {
+    const lines = fixtureLines("demo.jsonl");
+    const first = render(<Probe id="s1" />);
+    const es = FakeEventSource.last();
+    act(() => {
+      es.open();
+      for (const line of lines.slice(0, 5)) es.emit("flow", line);
+      es.emit("flow", mk("stream.caught_up", { seq: 5 }));
+      es.emit("flow", mk("assistant.text_delta", { blockId: "b", text: "Hi" }));
+    });
+    flushBatch();
+    // A frame still queued at unmount is not kept: it is streamed again.
+    act(() => es.emit("flow", lines[5]));
+    first.unmount();
+
+    render(<Probe id="s1" />);
+    expect(screen.getByTestId("seq")).toHaveTextContent("5");
+    expect(screen.getByTestId("count")).toHaveTextContent("5");
+    expect(screen.getByTestId("caught")).toHaveTextContent("yes");
+    expect(screen.getByTestId("live")).toBeEmptyDOMElement();
+    const again = FakeEventSource.last();
+    expect(again).not.toBe(es);
+    expect(again.url).toBe("/api/sessions/s1/events?after=5");
+    act(() => {
+      again.open();
+      // The server starts after 5; a replay of 5 would be dropped anyway.
+      for (const line of lines.slice(4, 7)) again.emit("flow", line);
+    });
+    flushBatch();
+    expect(screen.getByTestId("seq")).toHaveTextContent("7");
+    expect(screen.getByTestId("count")).toHaveTextContent("7");
+  });
+
+  it("starts another session empty, whatever is remembered", () => {
+    const first = render(<Probe id="s1" />);
+    const es = FakeEventSource.last();
+    act(() => {
+      es.open();
+      for (const line of fixtureLines("demo.jsonl").slice(0, 5)) {
+        es.emit("flow", line);
+      }
+    });
+    flushBatch();
+    first.unmount();
+
+    render(<Probe id="s2" />);
+    expect(screen.getByTestId("seq")).toHaveTextContent("0");
+    expect(screen.getByTestId("caught")).toHaveTextContent("no");
+    expect(FakeEventSource.last().url).toBe("/api/sessions/s2/events");
   });
 });

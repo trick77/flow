@@ -13,6 +13,7 @@ import { resources } from "./i18n/resources";
 import { FakeWebSocket } from "./terminal/fakeSocket";
 import { FakeEventSource } from "./test/fakeEventSource";
 import { fixtureLines, mk } from "./test/flowEvents";
+import { clearSessionStreamCache } from "./timeline/useSessionStream";
 
 const en = resources.en;
 
@@ -185,13 +186,20 @@ function serve(server: Server) {
   return fetchMock;
 }
 
-function emitDemo(es: FakeEventSource, upTo = Infinity) {
+// batchWindow waits out the session stream's batch window: frames emitted
+// before it are in the rendered state after.
+async function batchWindow() {
+  await act(() => new Promise<void>((done) => setTimeout(done, 16)));
+}
+
+async function emitDemo(es: FakeEventSource, upTo = Infinity) {
   act(() => {
     es.open();
     fixtureLines("demo.jsonl")
       .slice(0, upTo)
       .forEach((line) => es.emit("flow", line));
   });
+  await batchWindow();
 }
 
 // The heading comes from the session list; the stream opens in a later
@@ -205,6 +213,7 @@ async function doneStream(): Promise<FakeEventSource> {
 describe("App", () => {
   beforeEach(() => {
     FakeEventSource.reset();
+    clearSessionStreamCache();
   });
 
   afterEach(() => {
@@ -443,7 +452,7 @@ describe("App", () => {
     );
     expect(ask[0].closed).toBe(true);
     const es = await doneStream();
-    emitDemo(es);
+    await emitDemo(es);
 
     expect(
       screen.getByText(/The sidebar width resets on every reload/),
@@ -466,7 +475,7 @@ describe("App", () => {
     const es = await doneStream();
 
     // Part way in, the turn runs: status working, stop button, indicator.
-    emitDemo(es, 16);
+    await emitDemo(es, 16);
     const working = screen.getByRole("region", {
       name: en.sidebar.sectionWorking,
     });
@@ -527,7 +536,7 @@ describe("App", () => {
     render(<App EventSource={FakeEventSource} />);
     await screen.findByRole("heading", { level: 2, name: summary({}).title });
     const es = await doneStream();
-    emitDemo(es, 16);
+    await emitDemo(es, 16);
     const row = () =>
       within(
         screen.getByRole("navigation", { name: en.sidebar.listLabel }),
@@ -535,6 +544,7 @@ describe("App", () => {
     expect(row()).toHaveTextContent(en.sidebar.statusFailed);
     // A status past the row's last seq is news.
     act(() => es.emit("flow", fixtureLines("demo.jsonl")[17]));
+    await batchWindow();
     expect(row()).toHaveTextContent(en.sidebar.statusApproval);
   });
 
@@ -549,7 +559,7 @@ describe("App", () => {
     expect(await screen.findByText(en.shell.sandboxStopped)).toBeVisible();
     // A log that ends mid-turn (the stop wrote no turn.ended) shows no running
     // turn: the row, where Flow ended it, wins while the sandbox is down.
-    emitDemo(await doneStream(), 16);
+    await emitDemo(await doneStream(), 16);
     expect(screen.queryByRole("button", { name: en.composer.stop })).toBeNull();
     expect(screen.queryByText(en.timeline.workingNow)).toBeNull();
 
@@ -607,6 +617,7 @@ describe("App", () => {
         ),
       ].forEach((e) => es.emit("flow", e));
     });
+    await batchWindow();
     expect(screen.getByText(en.timeline.workingLate)).toBeVisible();
     // The agent process went with the sandbox; no event says so.
     act(() => {
@@ -1465,6 +1476,7 @@ describe("App", () => {
         ),
       );
     });
+    await batchWindow();
     fireEvent.click(
       await screen.findByRole("button", { name: en.timeline.answerInComposer }),
     );
@@ -1487,7 +1499,7 @@ describe("App", () => {
       name: /Persist the sidebar width/,
     });
     expect(row).toHaveClass("unseen");
-    emitDemo(await doneStream(), 3);
+    await emitDemo(await doneStream(), 3);
     await waitFor(
       () =>
         expect(server.calls).toContain(
@@ -1622,12 +1634,13 @@ describe("App", () => {
 
     // A turn that ends reads the diff again.
     const es = await doneStream();
-    emitDemo(es, 16);
+    await emitDemo(es, 16);
     act(() => {
       fixtureLines("demo.jsonl")
         .slice(16)
         .forEach((line) => es.emit("flow", line));
     });
+    await batchWindow();
     await waitFor(() => expect(diffs()).toBeGreaterThan(before));
 
     fireEvent.click(screen.getByRole("button", { name: en.panel.close }));

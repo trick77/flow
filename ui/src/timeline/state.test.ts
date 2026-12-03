@@ -1,5 +1,7 @@
 import { fixtureEvents, mk } from "../test/flowEvents";
-import { emptyStream, reduceStream, type StreamState } from "./state";
+import type { TypedEvent } from "../contract/events.gen";
+import { foldEvents } from "./fold";
+import { emptyStream, reduceStream, sameLine, type StreamState } from "./state";
 
 function feed(events: Parameters<typeof mk>[]): StreamState {
   return events.reduce<StreamState>(
@@ -150,5 +152,107 @@ describe("reduceStream", () => {
   it("numbers a durable event without seq after the last one", () => {
     const s = feed([["notice", { code: "c", level: "info" }]]);
     expect(s.lastSeq).toBe(1);
+  });
+});
+
+describe("reduceStream with a batch", () => {
+  const mixed = (): TypedEvent[] => [
+    mk(
+      "turn.started",
+      { messageId: "m1", provider: "claude", model: "x" },
+      { seq: 1, turn: "t1" },
+    ),
+    mk("assistant.text_delta", { blockId: "b1", text: "Hel" }, { turn: "t1" }),
+    mk("assistant.text_delta", { blockId: "b2", text: "Half" }, { turn: "t1" }),
+    mk("assistant.text_delta", { blockId: "b1", text: "lo" }, { turn: "t1" }),
+    mk(
+      "assistant.text",
+      { blockId: "b1", text: "Hello" },
+      { seq: 2, turn: "t1" },
+    ),
+    // A replay of a seq already applied.
+    mk(
+      "assistant.text",
+      { blockId: "b1", text: "Hello" },
+      { seq: 2, turn: "t1" },
+    ),
+    mk("assistant.text_delta", { blockId: "b1", text: "!" }, { turn: "t1" }),
+    mk("live.snapshot", {
+      blocks: [
+        { blockId: "b1", text: "Hello" },
+        { blockId: "b2", text: "Half a" },
+      ],
+    }),
+    mk("tool.progress", { toolId: "t", elapsedMs: 5 }),
+    mk(
+      "turn.ended",
+      { outcome: "lost", durationMs: 0 },
+      { seq: 3, turn: "t1" },
+    ),
+    mk("assistant.text_delta", { blockId: "b2", text: "late" }, { turn: "t1" }),
+    mk("notice", { code: "c", level: "info" }),
+    mk("stream.caught_up", { seq: 4 }),
+    mk("notice", { code: "d", level: "info" }, { seq: 3 }),
+  ];
+
+  function oneByOne(s: StreamState, events: TypedEvent[]): StreamState {
+    return events.reduce<StreamState>(
+      (acc, event) => reduceStream(acc, { type: "event", event }),
+      s,
+    );
+  }
+
+  it("gives the state the same events give one by one", () => {
+    const events = mixed();
+    const batched = reduceStream(emptyStream, { type: "events", events });
+    const single = oneByOne(emptyStream, events);
+    expect(batched).toEqual(single);
+    expect(batched.lastSeq).toBe(4);
+    expect(batched.events.map((e) => e.seq)).toEqual([1, 2, 3, undefined]);
+    expect(batched.live).toEqual([]);
+    expect(batched.done).toEqual({ b1: true, b2: true });
+    expect(batched.caughtUp).toBe(true);
+    // Split anywhere, two batches give it too.
+    for (let i = 0; i <= events.length; i++) {
+      const a = reduceStream(emptyStream, {
+        type: "events",
+        events: events.slice(0, i),
+      });
+      expect(
+        reduceStream(a, { type: "events", events: events.slice(i) }),
+      ).toEqual(single);
+    }
+  });
+
+  it("returns the state itself for a batch that changes nothing", () => {
+    const s = oneByOne(emptyStream, mixed());
+    const replay = reduceStream(s, {
+      type: "events",
+      events: [
+        mixed()[0],
+        mixed()[4],
+        mk("tool.progress", { toolId: "t", elapsedMs: 1 }),
+      ],
+    });
+    expect(replay).toBe(s);
+    expect(reduceStream(s, { type: "events", events: [] })).toBe(s);
+  });
+
+  it("keeps the line of appends, so the fold extends its folder", () => {
+    const demo = fixtureEvents("demo.jsonl");
+    const a = reduceStream(emptyStream, {
+      type: "events",
+      events: demo.slice(0, 20),
+    });
+    const fa = foldEvents(a);
+    const b = reduceStream(a, { type: "events", events: demo.slice(20, 22) });
+    expect(sameLine(a.events, b.events)).toBe(true);
+    const fb = foldEvents(b);
+    // The first item no new event touched is the very object of before.
+    expect(fb.items[0]).toBe(fa.items[0]);
+    const c = reduceStream(b, { type: "events", events: demo.slice(22) });
+    expect(sameLine(b.events, c.events)).toBe(true);
+    expect(foldEvents(c).items[0]).toBe(fa.items[0]);
+    expect(c.events).toEqual(demo);
   });
 });
