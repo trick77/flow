@@ -743,6 +743,19 @@ caches, metering. At every start Flow also lists its Incus project and logs ever
 (`janitor: orphan instance`), whatever the interval; it never deletes one, since a dev and a production Flow may
 share the project. Everything is best effort and logged.
 
+**Server log.** Flow keeps its own log (`internal/logstore`). stderr stays byte for byte what it was; a tee on the
+slog handler queues every record from info up (`http_request` only from warn, or every request would push the rest
+out) for the `log_records` table, redacted (`internal/redact`: bearer tokens, URL userinfo, `ghp_`/`github_pat_`/
+`sk-ant-`/`flow_`… tokens), attrs flattened (`a.b`) and capped at 4 KiB per value. Each record has an `area`, the part
+of the server that logged it (`credentials`, `helper`, `configsync`, `github`, `sandboxes`, `sessions`, `auth`,
+`janitor`, default `server`); top-level `project`, `sandbox` and `session` attrs fill columns of their own. The janitor
+tags each pass's records with a `run` id (`start` after a bring-up). One writer inserts in batches (every second or
+256 records) and prunes at start and hourly: 14 days, at most 50 000 rows. The queue holds 4096 records and never
+blocks a caller: past it records are dropped, counted, and reported as one `log records dropped` record. Records
+logged before the database opens wait in the queue; without `BACKEND_INCUS_URL` there is no database and no writer.
+The last 5000 raw stderr lines (debug included), redacted, are held in memory. The writer's own failures go to stderr
+only, never through slog.
+
 **Session.** create (DB row, name, branch) → worktrees on fresh `origin/<default>` → `PUT /v1/sessions/{id}` starts the
 host → `session.started` → turns → idle with the host alive (token economy) → archive (`DELETE /api/sessions/{id}`)
 closes the session's terminal (a shell would keep its credential), stops the host and drops the session's work,
