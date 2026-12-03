@@ -46,6 +46,8 @@ type OIDC struct {
 	subject, group  string
 	callbackTimeout time.Duration
 	log             *slog.Logger
+	// Tokens verifies read-only API tokens; nil refuses every bearer request with unauthenticated.
+	Tokens Tokens
 }
 
 // NewOIDC reads the provider's discovery document (under ctx's deadline: an unreachable provider fails startup,
@@ -103,11 +105,15 @@ func (o *OIDC) owner(r *http.Request) (kitauth.Claims, bool) {
 
 func (o *OIDC) sameOrigin(r *http.Request) bool { return sameOrigin(r, isOrigin(o.origin), false) }
 
-// Require implements httpapi.Guard: same origin (package comment), then a valid session; without one the answer is
+// Require implements httpapi.Guard: a request with a "Bearer flow_…" Authorization header takes the API token path
+// (bearer) and nothing else; any other (no header, Basic, a proxy's id-token Bearer) needs the same origin (package comment), then a valid session; without one the answer is
 // the JSON code unauthenticated, never a redirect, so the UI decides where the browser goes. Sign-out is a public
 // route (it needs no valid session: a stale or shadowed cookie must still be clearable) and checks the origin itself.
-func (o *OIDC) Require(next http.Handler) http.Handler {
+func (o *OIDC) Require(next http.Handler, token bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if bearer(w, r, next, o.Tokens, token, o.log) {
+			return
+		}
 		if !o.sameOrigin(r) {
 			httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeForbidden, ""))
 			return

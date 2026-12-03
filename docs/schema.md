@@ -2,7 +2,27 @@
 
 # Database schema
 
-24 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+25 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+
+## api_tokens
+
+Go types:
+
+- `apitokens.Token` (internal/apitokens): Token is a read-only API token; the secret itself is never stored, only its hash.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | yes |  | 1 |
+| `name` | TEXT | no |  |  |
+| `hash` | TEXT | no |  |  |
+| `prefix` | TEXT | no |  |  |
+| `created_at` | TEXT | no |  |  |
+| `expires_at` | TEXT | yes |  |  |
+| `last_used_at` | TEXT | yes |  |  |
+
+Indexes:
+
+- `sqlite_autoindex_api_tokens_2` (`hash`) unique
 
 ## credentials
 
@@ -717,6 +737,15 @@ Checks:
 
 ```mermaid
 erDiagram
+    api_tokens {
+        TEXT id PK
+        TEXT name
+        TEXT hash
+        TEXT prefix
+        TEXT created_at
+        TEXT expires_at
+        TEXT last_used_at
+    }
     credentials {
         TEXT id PK
         TEXT kind

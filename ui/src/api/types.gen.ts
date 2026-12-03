@@ -192,6 +192,31 @@ export interface ApiKeyCreate {
   value: string;
 }
 
+export interface ApiToken {
+  id: string;
+  name: string;
+  /** The secret's first 9 characters (flow_ and 4 more), to tell tokens apart. */
+  prefix: string;
+  createdAt: string;
+  /** Absent: never expires. */
+  expiresAt?: string;
+  /** Last admitted request, to the minute; absent: never used. */
+  lastUsedAt?: string;
+}
+
+export interface ApiTokenCreate {
+  /** 1 to 64 characters after trimming. */
+  name: string;
+  /** Lifetime in days: 0 (never), 30 or 90. */
+  expiresInDays: number;
+}
+
+export interface ApiTokenCreated {
+  token: ApiToken;
+  /** The token itself, flow_ and 52 characters; shown in this answer only. */
+  secret: string;
+}
+
 export interface Connections {
   github: GitHubConnection;
   claude: ClaudeSignIn;

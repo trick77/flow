@@ -448,7 +448,7 @@ func TestOIDCGuardUnreadableReferer(t *testing.T) {
 		r.AddCookie(c)
 		r.Header.Set("Referer", referer)
 		w := httptest.NewRecorder()
-		h.oidc.Require(http.NotFoundHandler()).ServeHTTP(w, r)
+		h.oidc.Require(http.NotFoundHandler(), false).ServeHTTP(w, r)
 		if w.Code != http.StatusForbidden {
 			t.Errorf("%q: %d", referer, w.Code)
 		}

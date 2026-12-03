@@ -16,13 +16,23 @@ import (
 )
 
 type specOp struct {
-	OperationID string            `json:"operationId"`
-	Area        string            `json:"x-flow-area"`
-	Security    []json.RawMessage `json:"security"`
-	HasSecurity bool              `json:"-"`
+	OperationID string                       `json:"operationId"`
+	Area        string                       `json:"x-flow-area"`
+	Security    []map[string]json.RawMessage `json:"security"`
+	HasSecurity bool                         `json:"-"`
 }
 
-// specRoutes reads every operation of api/openapi.json as "METHOD path operationId area public".
+// takesToken reports whether an operation's security lists the apiToken scheme.
+func (op specOp) takesToken() bool {
+	for _, s := range op.Security {
+		if _, ok := s["apiToken"]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// specRoutes reads every operation of api/openapi.json as "METHOD path operationId area public token".
 func specRoutes(t *testing.T) []string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "..", "api", "openapi.json"))
@@ -49,21 +59,25 @@ func specRoutes(t *testing.T) []string {
 			_ = json.Unmarshal(raw, &keys)
 			_, hasSecurity := keys["security"]
 			public := hasSecurity && len(op.Security) == 0
-			out = append(out, fmt.Sprintf("%s %s %s %s %t", strings.ToUpper(method), path, op.OperationID, op.Area, public))
+			out = append(out, fmt.Sprintf("%s %s %s %s %t %t", strings.ToUpper(method), path, op.OperationID, op.Area,
+				public, op.takesToken()))
 		}
 	}
 	slices.Sort(out)
 	return out
 }
 
-// The registration table and the spec name the same operations, areas and public routes. getVersion is the one
-// route httpapi answers itself.
+// The registration table and the spec name the same operations, areas, public routes and token routes. getVersion
+// is the one route httpapi answers itself.
 func TestRoutesMatchTheSpec(t *testing.T) {
 	var table []string
 	for _, r := range Routes {
-		table = append(table, fmt.Sprintf("%s %s %s %s %t", r.Method, r.Path, r.OperationID, r.Area, r.Public))
+		table = append(table, fmt.Sprintf("%s %s %s %s %t %t", r.Method, r.Path, r.OperationID, r.Area, r.Public, r.Token))
+		if r.Token && r.Method != "GET" {
+			t.Errorf("%s %s takes a token but is no GET", r.Method, r.Path)
+		}
 	}
-	table = append(table, "GET /api/version getVersion meta true")
+	table = append(table, "GET /api/version getVersion meta true false")
 	slices.Sort(table)
 	spec := specRoutes(t)
 	for _, s := range spec {
@@ -81,7 +95,7 @@ func TestRoutesMatchTheSpec(t *testing.T) {
 // passGuard admits everyone, so the tests reach the handlers behind it.
 type passGuard struct{}
 
-func (passGuard) Require(next http.Handler) http.Handler { return next }
+func (passGuard) Require(next http.Handler, _ bool) http.Handler { return next }
 
 func call(t *testing.T, h http.Handler, method, path string, header http.Header) *httptest.ResponseRecorder {
 	t.Helper()
@@ -106,7 +120,7 @@ func errorCode(t *testing.T, rec *httptest.ResponseRecorder) apitypes.ErrorCode 
 // concrete fills a pattern's wildcards.
 func concrete(path string) string {
 	r := strings.NewReplacer("{projectId}", "p1", "{repoId}", "r1", "{sessionId}", "s1", "{messageId}", "m1",
-		"{requestId}", "q1", "{terminalId}", "t1", "{keyId}", "k1", "{port}", "5173")
+		"{requestId}", "q1", "{terminalId}", "t1", "{keyId}", "k1", "{tokenId}", "a1", "{port}", "5173")
 	return r.Replace(path)
 }
 
