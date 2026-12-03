@@ -1,6 +1,7 @@
 import type { Project, SessionStatus, SessionSummary } from "../api/types.gen";
 import { SESSION_STATUS_VALUES } from "../api/types.gen";
 import {
+  countSessions,
   cutRows,
   groupSessions,
   isGrouping,
@@ -268,13 +269,16 @@ describe("layouts", () => {
 
   it("lays out by status: pinned only in pinned, settled apart", () => {
     const got = layoutByStatus(list);
-    expect(ids(got.pinned)).toEqual([["pin", ["pin-child"]]]);
+    // A child that is not pinned stays in its section, as orderSessions
+    // lists it.
+    expect(ids(got.pinned)).toEqual([["pin", []]]);
     expect(ids(got.sections.needs)).toEqual([["sp-child", []]]);
     expect(ids(got.sections.working)).toEqual([["op", []]]);
     expect(ids(got.sections.done)).toEqual([]);
     expect(ids(got.sections.idle)).toEqual([
       ["lost", []],
       ["quiet", []],
+      ["pin-child", []],
     ]);
     expect(ids(got.settled)).toEqual([
       ["op-child", []],
@@ -284,21 +288,28 @@ describe("layouts", () => {
 
   it("lays out by project: empty project kept, unknown project last", () => {
     const got = layoutByProject(list, [proj("pb"), proj("p"), proj("pc")]);
-    expect(ids(got.pinned)).toEqual([["pin", ["pin-child"]]]);
+    expect(ids(got.pinned)).toEqual([["pin", []]]);
     expect(
-      got.projects.map((g) => [g.projectId, g.project?.id, ids(g.sessions)]),
+      got.projects.map((g) => [
+        g.projectId,
+        g.project?.id,
+        ids(g.sessions),
+        g.open,
+      ]),
     ).toEqual([
-      ["pb", "pb", [["quiet", []]]],
+      ["pb", "pb", [["quiet", []]], 1],
       [
         "p",
         "p",
         [
           ["op", []],
           ["sp-child", []],
+          ["pin-child", []],
         ],
+        4,
       ],
-      ["pc", "pc", []],
-      [null, undefined, [["lost", []]]],
+      ["pc", "pc", [], 0],
+      [null, undefined, [["lost", []]], 1],
     ]);
     expect(ids(got.settled)).toEqual([
       ["op-child", []],
@@ -307,6 +318,67 @@ describe("layouts", () => {
     expect(
       layoutByProject([], [proj("pc")]).projects.map((g) => g.projectId),
     ).toEqual(["pc"]);
+  });
+
+  it("makes a pinned child a row of its own in Pinned, its parent stays", () => {
+    const two = [
+      s("parent", "working", "2026-11-26T08:00:00Z"),
+      s("kid", "idle", "2026-11-26T09:00:00Z", {
+        parentId: "parent",
+        pinned: true,
+      }),
+      s("kid2", "idle", "2026-11-26T10:00:00Z", { parentId: "parent" }),
+    ];
+    const byStatus = layoutByStatus(two);
+    expect(ids(byStatus.pinned)).toEqual([["kid", []]]);
+    expect(ids(byStatus.sections.working)).toEqual([["parent", ["kid2"]]]);
+    // The same order as the rail's and the default selection's.
+    expect(orderSessions(two).map((x) => x.id)).toEqual([
+      "kid",
+      "parent",
+      "kid2",
+    ]);
+    const byProject = layoutByProject(two, [proj("p")]);
+    expect(ids(byProject.pinned)).toEqual([["kid", []]]);
+    expect(ids(byProject.projects[0].sessions)).toEqual([["parent", ["kid2"]]]);
+  });
+
+  it("keeps a project whose open sessions are all pinned out of the idle ones", () => {
+    const got = layoutByProject(
+      [
+        s("pinned", "idle", "2026-11-26T08:00:00Z", { pinned: true }),
+        s("aside", "idle", "2026-11-26T08:00:00Z", {
+          projectId: "q",
+          settled: true,
+        }),
+        s("ghost", "idle", "2026-11-26T08:00:00Z", {
+          projectId: "gone",
+          pinned: true,
+        }),
+      ],
+      [proj("p"), proj("q")],
+    );
+    expect(
+      got.projects.map((g) => [g.projectId, g.sessions.length, g.open]),
+    ).toEqual([
+      ["p", 0, 1],
+      ["q", 0, 0],
+      [null, 0, 1],
+    ]);
+  });
+});
+
+describe("countSessions", () => {
+  it("counts each row's session and its children", () => {
+    const rows = nest([
+      s("p", "idle", "2026-11-26T08:00:00Z"),
+      s("c1", "idle", "2026-11-26T09:00:00Z", { parentId: "p" }),
+      s("c2", "idle", "2026-11-26T10:00:00Z", { parentId: "p" }),
+      s("x", "idle", "2026-11-26T11:00:00Z"),
+    ]);
+    expect(rows).toHaveLength(2);
+    expect(countSessions(rows)).toBe(4);
+    expect(countSessions([])).toBe(0);
   });
 });
 

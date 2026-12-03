@@ -84,6 +84,32 @@ describe("ArchivedPage", () => {
     expect(within(list).queryByRole("link")).toBeNull();
   });
 
+  it("reads the list again when a session is removed", async () => {
+    const calls = routeFetch({
+      "GET /api/sessions": [
+        json(200, { items: [s("one", "pa", "2026-11-20T09:00:00Z")] }),
+        json(200, {
+          items: [
+            s("one", "pa", "2026-11-20T09:00:00Z"),
+            s("two", "pa", "2026-11-26T09:00:00Z"),
+          ],
+        }),
+      ],
+    });
+    const props = {
+      projects: [proj("pa", "alpha")],
+      nav: <span>nav</span>,
+    };
+    const { rerender } = render(<ArchivedPage {...props} removedRev={3} />);
+    const list = await screen.findByRole("list", { name: en.archived });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    rerender(<ArchivedPage {...props} removedRev={4} />);
+    // The old list stays until the new one is in.
+    expect(screen.getByRole("list", { name: en.archived })).toBeInTheDocument();
+    expect(await screen.findByText("Title two")).toBeInTheDocument();
+    expect(calls).toHaveLength(2);
+  });
+
   it("says when there is none", async () => {
     routeFetch({ "GET /api/sessions": json(200, { items: [] }) });
     renderPage();

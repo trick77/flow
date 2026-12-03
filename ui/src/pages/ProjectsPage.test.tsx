@@ -457,6 +457,74 @@ describe("ProjectsPage", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       errors.sandbox_unavailable,
     );
+    // The stored colour shows again.
+    expect(auto).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("steps through colours at once and sends one at a time, the last one last", async () => {
+    const calls: Call[] = [];
+    const pending: ((r: Response) => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        if (method === "GET" && String(input) === "/api/agents") {
+          return json(200, catalog);
+        }
+        calls.push({
+          method,
+          url: String(input),
+          body: init?.body ? JSON.parse(String(init.body)) : undefined,
+        });
+        return new Promise<Response>((resolve) => pending.push(resolve));
+      }),
+    );
+    let events: Answer[] = [];
+    await act(async () => {
+      events = renderPage([project()]).events;
+    });
+    const group = screen.getByRole("radiogroup", { name: en.colorLabel });
+    const radio = (name: string) => within(group).getByRole("radio", { name });
+    const badge = () => document.querySelector(".pbadge") as HTMLElement;
+    // Three quick steps from auto, each from the one before.
+    await act(async () => {
+      fireEvent.keyDown(radio(en.colorAuto), { key: "ArrowRight" });
+    });
+    await act(async () => {
+      fireEvent.keyDown(radio(en.colorClay), { key: "ArrowRight" });
+    });
+    await act(async () => {
+      fireEvent.keyDown(radio(en.colorAmber), { key: "ArrowRight" });
+    });
+    expect(radio(en.colorOlive)).toHaveAttribute("aria-checked", "true");
+    expect(radio(en.colorOlive)).toHaveFocus();
+    expect(badge()).toHaveClass("bc-olive");
+    // One request at a time.
+    expect(calls.map((c) => c.body)).toEqual([{ color: "clay" }]);
+    await act(async () => {
+      pending[0](json(200, project({ color: "clay" })));
+    });
+    // The latest choice next, the ones between never.
+    expect(calls.map((c) => c.body)).toEqual([
+      { color: "clay" },
+      { color: "olive" },
+    ]);
+    expect(events).toEqual([]);
+    const saved = project({ color: "olive" });
+    await act(async () => {
+      pending[1](json(200, saved));
+    });
+    expect(events).toEqual([
+      {
+        kind: "project.updated",
+        project: saved,
+        projectId: "p1",
+        set: ["color"],
+        was: { color: "auto" },
+      },
+    ]);
+    expect(calls).toHaveLength(2);
+    expect(radio(en.colorOlive)).toHaveFocus();
   });
 
   it("shows a picked badge colour on the card", () => {

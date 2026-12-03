@@ -540,6 +540,60 @@ describe("Sidebar", () => {
     );
   });
 
+  it("counts sessions, not rows, and keeps an all-pinned project's head", () => {
+    const list = [
+      s({ id: "lead", title: "Lead", status: "working" }),
+      s({ id: "k1", title: "Kid one", status: "question", parentId: "lead" }),
+      s({ id: "k2", title: "Kid two", status: "plan", parentId: "lead" }),
+      s({ id: "kp", title: "Kid pinned", pinned: true, parentId: "lead" }),
+      s({ id: "bp", title: "Beta pinned", projectId: "pb", pinned: true }),
+      s({ id: "ca", title: "Gamma aside", projectId: "pc", settled: true }),
+    ];
+    const three = [...projects, proj("pc", "gamma")];
+    renderSidebar({ sessions: list, projects: three, grouping: "project" });
+    const pinned = screen.getByRole("region", { name: en.sectionPinned });
+    // The pinned child is a row of its own in Pinned.
+    expect(
+      within(pinned).getByRole("button", { name: /Kid pinned/ }),
+    ).toBeInTheDocument();
+    expect(pinned.querySelector(".sb-section-h .n")).toHaveTextContent("2");
+    // Its parent counts itself and the two children left with it.
+    expect(within(head("alpha")).getByTitle("3 sessions")).toHaveTextContent(
+      "3",
+    );
+    const alpha = screen.getByRole("region", { name: "alpha" });
+    expect(alpha.querySelector(".srow")).toHaveTextContent("· 2 subagents");
+    // beta's only open session is pinned: its head stays, with 0 and its +.
+    expect(within(head("beta")).getByTitle("0 sessions")).toHaveTextContent(
+      "0",
+    );
+    expect(
+      within(head("beta")).getByRole("button", { name: "New session in beta" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "beta" }).querySelector(".srow"),
+    ).toBeNull();
+    // Only gamma, whose one session is set aside, is idle.
+    const idle = screen.getByRole("region", { name: en.noSessionsYet });
+    expect(within(idle).getByText("gamma")).toBeInTheDocument();
+    expect(within(idle).queryByText("beta")).toBeNull();
+    // Folded, the hint counts the waiting sessions, not the one row.
+    fireEvent.click(
+      within(head("alpha")).getByRole("button", { name: /^alpha/ }),
+    );
+    expect(within(head("alpha")).getByTitle("2 need you")).toHaveTextContent(
+      "2",
+    );
+    // By status, a section counts sessions too.
+    cleanup();
+    renderSidebar({ sessions: list, projects: three, grouping: "status" });
+    expect(
+      screen
+        .getByRole("region", { name: en.sectionNeeds })
+        .querySelector(".sb-section-h .n"),
+    ).toHaveTextContent("3");
+  });
+
   it("names unseen rows on a folded head when nothing needs or works", () => {
     renderSidebar({
       sessions: [sessions[1], sessions[2]],

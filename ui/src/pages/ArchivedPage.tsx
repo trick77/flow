@@ -16,13 +16,16 @@ const archivedMs = (s: SessionSummary) => {
 
 // ArchivedPage lists the archived sessions, newest archive first. A list
 // only: an archived session does not open (its view is not made for one).
-// Loaded once when the page opens; the stream does not announce archives.
+// Loaded when the page opens and again on every session.removed of the app
+// stream (removedRev counts them): an archive elsewhere shows here too.
 export function ArchivedPage({
   projects,
+  removedRev = 0,
   nav,
   onBack,
 }: {
   projects: Project[];
+  removedRev?: number;
   nav: ReactNode;
   onBack?: () => void;
 }) {
@@ -31,10 +34,13 @@ export function ArchivedPage({
   const [error, setError] = useState<ErrorCode | null>(null);
 
   useEffect(() => {
+    // A reload keeps the list shown until its answer; only the newest
+    // answer counts.
     let live = true;
     listArchivedSessions().then(
       (list) => {
         if (!live) return;
+        setError(null);
         setItems(
           [...list.items].sort(
             (a, b) => archivedMs(b) - archivedMs(a) || a.id.localeCompare(b.id),
@@ -48,7 +54,7 @@ export function ArchivedPage({
     return () => {
       live = false;
     };
-  }, []);
+  }, [removedRev]);
 
   const byId = new Map(projects.map((p) => [p.id, p]));
   return (

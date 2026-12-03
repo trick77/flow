@@ -34,8 +34,10 @@ function archiveOnLeave(sessionId: string) {
 // useSessionActions is a row's pin, mark done and archive. Each shows at
 // once; the notice offers an undo for NOTICE_MS. Pin and mark done are sent
 // at once (undo sends the opposite); an archive only hides the row and is
-// sent when the time is up, another action is offered, the page goes or
-// the sidebar unmounts. One notice at a time.
+// sent when the time is up, the owner takes another action, the page goes
+// or the sidebar unmounts. One notice at a time: an error of a request that
+// ended waits for the notice up to end, it never cuts another one's undo
+// short.
 export function useSessionActions(
   s: Pick<SessionsState, "sessions" | "patch" | "apply" | "hide" | "unhide">,
 ): {
@@ -44,6 +46,8 @@ export function useSessionActions(
   archive: (sessionId: string) => void;
   notice: Notice | null;
   dismiss: () => void;
+  // flush sends the pending archive now and settles when its request ended.
+  flush: () => Promise<void>;
 } {
   const { sessions, patch, apply, hide, unhide } = s;
   const { t } = useTranslation("sidebar");
@@ -51,6 +55,12 @@ export function useSessionActions(
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // The archive waiting for its undo window to pass.
   const pending = useRef<string | null>(null);
+  // A notice is up; errors that come meanwhile wait in queued. owner is the
+  // action whose notice is up: its own failure replaces it at once (its
+  // undo would take back nothing).
+  const up = useRef(false);
+  const owner = useRef<object | null>(null);
+  const queued = useRef<string[]>([]);
   const latest = useRef(sessions);
   useEffect(() => {
     latest.current = sessions;
@@ -64,16 +74,17 @@ export function useSessionActions(
   const failed = (err: unknown) =>
     t("actionFailed", { error: t(errorCode(err), { ns: "errors" }) });
 
-  // commit sends the pending archive; leaving: the page goes away.
-  function commit(leaving = false) {
+  // commit sends the pending archive; leaving: the page goes away. Settles
+  // when the request ended.
+  function commit(leaving = false): Promise<void> {
     const id = pending.current;
-    if (id === null) return;
+    if (id === null) return Promise.resolve();
     pending.current = null;
     if (leaving) {
       archiveOnLeave(id);
-      return;
+      return Promise.resolve();
     }
-    archiveSession(id).then(
+    return archiveSession(id).then(
       () => apply({ kind: "session.removed", sessionId: id }),
       (err: unknown) => {
         if (errorCode(err) === "not_found") {
@@ -81,7 +92,7 @@ export function useSessionActions(
           return;
         }
         unhide(id);
-        show({ text: failed(err), error: true });
+        report(err);
       },
     );
   }
@@ -91,37 +102,66 @@ export function useSessionActions(
     commitRef.current = commit;
   });
 
-  // show offers a notice: the pending archive goes first, then the notice
-  // shows until the time is up (which commits an archive offered with it).
-  function show(n: Notice) {
-    commit();
+  // end closes the notice up (its time, its undo, its commit): the first
+  // error that waited shows next.
+  function end() {
     stopTimer();
+    up.current = false;
+    owner.current = null;
+    const next = queued.current.shift();
+    if (next === undefined) setNotice(null);
+    else display({ text: next, error: true });
+  }
+
+  // display shows a notice until the time is up, which commits an archive
+  // offered with it.
+  function display(n: Notice, by: object | null = null) {
+    stopTimer();
+    up.current = true;
+    owner.current = by;
     const undo = n.undo;
     setNotice(
       undo
         ? {
             ...n,
             undo: () => {
-              stopTimer();
-              setNotice(null);
               undo();
+              end();
             },
           }
         : n,
     );
     timer.current = setTimeout(() => {
       timer.current = undefined;
-      commit();
-      setNotice(null);
+      void commit();
+      end();
     }, NOTICE_MS);
   }
 
+  // act offers the notice of a new owner action: the pending archive goes
+  // first.
+  function act(n: Notice, by: object | null = null) {
+    void commit();
+    display(n, by);
+  }
+
+  // report shows a finished request's failure after the notice up; by is
+  // the action that sent it, whose own notice it replaces.
+  function report(err: unknown, by: object | null = null) {
+    const text = failed(err);
+    if (up.current && (by === null || owner.current !== by)) {
+      queued.current.push(text);
+    } else display({ text, error: true });
+  }
+
   // change applies fields at once and sends update; a failure puts the
-  // fields back. Returns the fields as they were.
+  // fields back. by is the action it is sent for. Returns the fields as
+  // they were.
   const change = (
     sessionId: string,
     fields: SessionPatch,
     update: SessionUpdate,
+    by: object | null = null,
   ): SessionPatch | null => {
     const was = latest.current.find((x) => x.id === sessionId);
     if (!was) return null;
@@ -133,7 +173,7 @@ export function useSessionActions(
     patch(sessionId, fields);
     updateSession(sessionId, update).catch((err: unknown) => {
       patch(sessionId, before);
-      show({ text: failed(err), error: true });
+      report(err, by);
     });
     return before;
   };
@@ -146,24 +186,28 @@ export function useSessionActions(
     on: boolean,
     text: string,
   ) => {
-    commit();
+    void commit();
     const other = key === "pinned" ? "settled" : "pinned";
     const fields: SessionPatch = on
       ? { [key]: true, [other]: false }
       : { [key]: false };
-    const before = change(sessionId, fields, { [key]: on });
+    const by = {};
+    const before = change(sessionId, fields, { [key]: on }, by);
     if (!before) return;
     // Undo sends back every flag the action changed.
     const back: SessionUpdate = {};
     for (const k of [key, other] as const) {
       if (k in fields && before[k] !== fields[k]) back[k] = before[k];
     }
-    show({
-      text,
-      undo: () => {
-        if (Object.keys(back).length > 0) change(sessionId, back, back);
+    act(
+      {
+        text,
+        undo: () => {
+          if (Object.keys(back).length > 0) change(sessionId, back, back);
+        },
       },
-    });
+      by,
+    );
   };
 
   const title = (sessionId: string) =>
@@ -192,8 +236,8 @@ export function useSessionActions(
   const archive = (sessionId: string) => {
     const text = t("noticeArchived", { title: title(sessionId) });
     hide(sessionId);
-    // show sends the archive pending before this one; this one waits.
-    show({
+    // act sends the archive pending before this one; this one waits.
+    act({
       text,
       undo: () => {
         if (pending.current === sessionId) pending.current = null;
@@ -205,8 +249,17 @@ export function useSessionActions(
 
   const dismiss = () => {
     stopTimer();
-    commit();
-    setNotice(null);
+    void commit();
+    end();
+  };
+
+  // flush ends a pending archive's notice as its commit does.
+  const flush = (): Promise<void> => {
+    if (pending.current === null) return Promise.resolve();
+    stopTimer();
+    const sent = commit();
+    end();
+    return sent;
   };
 
   // The page goes away: send what waits. Unmounted: the same, in-page.
@@ -217,9 +270,9 @@ export function useSessionActions(
       window.removeEventListener("pagehide", onLeave);
       if (timer.current !== undefined) clearTimeout(timer.current);
       timer.current = undefined;
-      commitRef.current();
+      void commitRef.current();
     };
   }, []);
 
-  return { pin, settle, archive, notice, dismiss };
+  return { pin, settle, archive, notice, dismiss, flush };
 }

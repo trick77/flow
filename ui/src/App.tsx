@@ -46,6 +46,8 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     apply,
     hide,
     unhide,
+    hidden,
+    removedRev,
     reload,
   } = useSessions(EventSource);
   // A row's pin, mark done and archive, each undoable from the notice.
@@ -69,9 +71,12 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const catalog = useKnownCatalog();
 
   // The picked session while it exists, else the first row in the sidebar.
+  // A picked session archived from its row stays open until the archive is
+  // sent (hidden): an undo finds its view, draft and terminal as they were.
   const ordered = useMemo(() => orderSessions(sessions), [sessions]);
   const selected =
     sessions.find((s) => s.id === picked) ??
+    hidden.find((s) => s.id === picked) ??
     (ordered.length > 0 ? ordered[0] : undefined);
   // Pin the automatic choice so a status change does not switch the view.
   if (selected && picked !== selected.id) setPicked(selected.id);
@@ -211,7 +216,11 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
           onCloseDrawer={closeDrawer}
           onOpenSettings={() => setView("settings")}
           onOpenProjects={() => setView("projects")}
-          onOpenArchived={() => setView("archived")}
+          onOpenArchived={() => {
+            // An archive still waiting for its undo is sent first: the page
+            // lists what is archived.
+            void actions.flush().then(() => setView("archived"));
+          }}
           projectsError={projectsError ?? error}
           onPin={actions.pin}
           onSettle={actions.settle}
@@ -261,7 +270,12 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             />
           )}
           {view === "archived" && (
-            <ArchivedPage projects={projects} nav={nav} onBack={back} />
+            <ArchivedPage
+              projects={projects}
+              removedRev={removedRev}
+              nav={nav}
+              onBack={back}
+            />
           )}
           {/* The session stays mounted under a page: its draft, terminal and
             stream survive a look at Projects or Settings. */}

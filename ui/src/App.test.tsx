@@ -934,7 +934,10 @@ describe("App", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: en.sidebar.archived }));
     expect(
-      screen.getByRole("heading", { level: 1, name: en.sidebar.archived }),
+      await screen.findByRole("heading", {
+        level: 1,
+        name: en.sidebar.archived,
+      }),
     ).toBeInTheDocument();
     const list = await screen.findByRole("list", { name: en.sidebar.archived });
     expect(list).toHaveTextContent("Archived one");
@@ -951,6 +954,114 @@ describe("App", () => {
         name: "Persist the sidebar width",
       }),
     ).toBeVisible();
+  });
+
+  const sessionList = () =>
+    screen.getByRole("navigation", { name: en.sidebar.listLabel });
+  // rowAction clicks a sidebar row's action (the row named by its title).
+  const rowAction = (title: string, action: string) => {
+    const wrap = within(sessionList()).getByRole("button", {
+      name: new RegExp(title),
+    }).parentElement as HTMLElement;
+    fireEvent.click(within(wrap).getByRole("button", { name: action }));
+  };
+
+  it("sends a row's pending archive before the archived page lists, and lists again on a removal", async () => {
+    let archivedGets = 0;
+    const server: Server = {
+      sessions: [
+        summary({}),
+        summary({
+          id: "s2",
+          title: "Second one",
+          lastActivityAt: "2026-11-26T10:00:00Z",
+        }),
+      ],
+      projects: [project],
+      calls: [],
+      extra: (url) => {
+        if (url !== "/api/sessions?archived=true") return undefined;
+        archivedGets++;
+        return new Response(JSON.stringify({ items: [] }));
+      },
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Persist the sidebar width",
+    });
+    rowAction("Second one", en.sidebar.archiveRow);
+    expect(server.calls).not.toContain("DELETE /api/sessions/s2");
+    fireEvent.click(screen.getByRole("button", { name: en.sidebar.archived }));
+    await screen.findByText(en.sidebar.archivedEmpty);
+    const del = server.calls.indexOf("DELETE /api/sessions/s2");
+    expect(del).toBeGreaterThanOrEqual(0);
+    expect(del).toBeLessThan(
+      server.calls.indexOf("/api/sessions?archived=true"),
+    );
+    // The archive is sent: its notice and undo are gone.
+    expect(screen.queryByRole("button", { name: en.sidebar.undo })).toBeNull();
+    expect(archivedGets).toBe(1);
+    // An archive elsewhere: the page reads the list again.
+    act(() => {
+      FakeEventSource.forUrl("/api/events")[0].emit("app", {
+        kind: "session.removed",
+        sessionId: "s-other",
+      });
+    });
+    await waitFor(() => expect(archivedGets).toBe(2));
+  });
+
+  it("keeps the open session's view while its row's archive can be undone", async () => {
+    const server: Server = {
+      sessions: [
+        summary({}),
+        summary({
+          id: "s2",
+          title: "Second one",
+          lastActivityAt: "2026-11-26T10:00:00Z",
+        }),
+      ],
+      projects: [project],
+      calls: [],
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Persist the sidebar width",
+    });
+    fireEvent.change(screen.getByLabelText(en.composer.placeholder), {
+      target: { value: "half a message" },
+    });
+    rowAction("Persist the sidebar width", en.sidebar.archiveRow);
+    // Out of the sidebar, still on screen.
+    const nav = sessionList();
+    expect(
+      within(nav).queryByRole("button", { name: /Persist the sidebar width/ }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("heading", {
+        level: 2,
+        name: "Persist the sidebar width",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(en.composer.placeholder)).toHaveValue(
+      "half a message",
+    );
+    fireEvent.click(screen.getByRole("button", { name: en.sidebar.undo }));
+    // The same view: a remount would have lost the draft and the stream.
+    expect(
+      within(nav).getByRole("button", { name: /Persist the sidebar width/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(en.composer.placeholder)).toHaveValue(
+      "half a message",
+    );
+    expect(FakeEventSource.forUrl("/api/sessions/s-done/events")).toHaveLength(
+      1,
+    );
+    expect(server.calls).not.toContain("DELETE /api/sessions/s-done");
   });
 
   const withRepo: Project = {

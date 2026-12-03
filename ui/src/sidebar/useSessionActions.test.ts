@@ -211,6 +211,86 @@ describe("useSessionActions", () => {
     expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(1);
   });
 
+  // hold keeps the answer to one request ("METHOD url") back until released.
+  function hold(key: string) {
+    const inner = vi.mocked(fetch);
+    let release: (r: Response) => void = () => undefined;
+    const gate = new Promise<Response>((ok) => {
+      release = ok;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const answered = inner(input, init);
+        const held = `${init?.method ?? "GET"} ${String(input)}` === key;
+        return held ? answered.then(() => gate) : answered;
+      }),
+    );
+    return release;
+  }
+
+  it("keeps a late archive failure until the next undo notice ends", async () => {
+    const { result, one, sent } = await setup();
+    const release = hold("DELETE /api/sessions/a");
+    act(() => result.current.actions.archive("a"));
+    // The owner's next action sends a's archive; b's waits for its undo.
+    act(() => result.current.actions.archive("b"));
+    expect(sent("DELETE").map((c) => c.url)).toEqual(["/api/sessions/a"]);
+    act(() => vi.advanceTimersByTime(NOTICE_MS - 1000));
+    release(json(503, { code: "sandbox_unavailable" }));
+    await flush();
+    // a is back, b's notice is still up and b is not sent early.
+    expect(one("a")).toBeDefined();
+    expect(result.current.actions.notice?.text).toBe("Archived: Title b");
+    expect(result.current.actions.notice?.undo).toBeDefined();
+    expect(sent("DELETE")).toHaveLength(1);
+    // Its own time still holds: not cut short, not restarted.
+    act(() => vi.advanceTimersByTime(999));
+    expect(sent("DELETE")).toHaveLength(1);
+    // b's undo still works; a's error shows once b's notice ends.
+    act(() => result.current.actions.notice?.undo?.());
+    expect(one("b")).toBeDefined();
+    expect(result.current.actions.notice).toMatchObject({ error: true });
+    expect(result.current.actions.notice?.text).toBe(
+      `That did not work. ${resources.en.errors.sandbox_unavailable}`,
+    );
+    act(() => vi.advanceTimersByTime(NOTICE_MS * 2));
+    expect(sent("DELETE")).toHaveLength(1);
+    expect(result.current.actions.notice).toBeNull();
+  });
+
+  it("keeps a late pin failure until the archive's notice ends", async () => {
+    const { result, one, sent } = await setup();
+    const release = hold("PATCH /api/sessions/a");
+    act(() => result.current.actions.pin("a", true));
+    act(() => result.current.actions.archive("b"));
+    release(json(503, { code: "sandbox_unavailable" }));
+    await flush();
+    // The pin is taken back; b's archive still waits for its undo.
+    expect(one("a")?.pinned).toBe(false);
+    expect(result.current.actions.notice?.text).toBe("Archived: Title b");
+    expect(sent("DELETE")).toHaveLength(0);
+    act(() => vi.advanceTimersByTime(NOTICE_MS));
+    expect(sent("DELETE").map((c) => c.url)).toEqual(["/api/sessions/b"]);
+    expect(result.current.actions.notice).toMatchObject({ error: true });
+    await flush();
+    act(() => vi.advanceTimersByTime(NOTICE_MS));
+    expect(result.current.actions.notice).toBeNull();
+  });
+
+  it("flushes a pending archive and settles when it is sent", async () => {
+    const { result, one, sent } = await setup();
+    act(() => result.current.actions.archive("a"));
+    await act(() => result.current.actions.flush());
+    expect(sent("DELETE").map((c) => c.url)).toEqual(["/api/sessions/a"]);
+    expect(result.current.actions.notice).toBeNull();
+    act(() => result.current.lists.unhide("a"));
+    expect(one("a")).toBeUndefined();
+    // Nothing pending: nothing sent.
+    await act(() => result.current.actions.flush());
+    expect(sent("DELETE")).toHaveLength(1);
+  });
+
   it("sends a pending archive when unmounted", async () => {
     const { result, unmount, sent } = await setup();
     act(() => result.current.actions.archive("a"));

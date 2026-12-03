@@ -35,11 +35,14 @@ describe("useSessions hidden sessions", () => {
 
     act(() => result.current.hide("a"));
     expect(ids()).toEqual(["b"]);
+    // Still there to be shown where it is open.
+    expect(result.current.hidden.map((x) => x.id)).toEqual(["a"]);
     // The stream reconnects: a reload must not bring it back.
     await act(() => result.current.reload());
     expect(ids()).toEqual(["b"]);
     act(() => result.current.unhide("a"));
     expect(ids()).toEqual(["a", "b"]);
+    expect(result.current.hidden).toEqual([]);
 
     // Removed while hidden: the id leaves the set, a later session with it
     // shows.
@@ -57,10 +60,14 @@ describe("useSessions hidden sessions", () => {
     expect(ids()).toEqual(["b", "a"]);
     // Through the stream as well.
     act(() => result.current.hide("b"));
+    expect(result.current.removedRev).toBe(0);
     act(() => {
       const es = FakeEventSource.forUrl("/api/events")[0];
       es.emit("app", { kind: "session.removed", sessionId: "b" });
     });
+    // Gone for good: neither hidden nor listed; the stream's removal counts.
+    expect(result.current.hidden).toEqual([]);
+    expect(result.current.removedRev).toBe(1);
     act(() =>
       result.current.apply({
         kind: "session.updated",
