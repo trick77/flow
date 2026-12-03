@@ -227,8 +227,11 @@ const PollInterval = 250 * time.Millisecond
 const maxReadFailures = 10
 
 // Follow yields the events after seq after in order, then every new one as it is appended, until ctx ends or
-// yield returns false. wake (may be nil) makes it look at once. A missing file is waited for.
-func (r *Reader) Follow(ctx context.Context, after int64, wake <-chan struct{}, yield func(event.Event) bool) error {
+// yield returns false. wake (may be nil) makes it look at once. A missing file is waited for. caughtUp (may be nil)
+// is called once, the first time a read reaches the end of the log or finds no log, with the seq of the last event
+// yielded (after if none).
+func (r *Reader) Follow(ctx context.Context, after int64, wake <-chan struct{}, yield func(event.Event) bool,
+	caughtUp func(last int64)) error {
 	var f *os.File
 	defer func() {
 		if f != nil {
@@ -236,6 +239,11 @@ func (r *Reader) Follow(ctx context.Context, after int64, wake <-chan struct{}, 
 		}
 	}()
 	var offset int64
+	last := after
+	track := func(e event.Event) bool {
+		last = e.Seq
+		return yield(e)
+	}
 	failed := 0 // failed reads in a row: the streak is logged once, at its first
 	for {
 		if f == nil {
@@ -246,12 +254,20 @@ func (r *Reader) Follow(ctx context.Context, after int64, wake <-chan struct{}, 
 			}
 			if f != nil {
 				offset = r.seek(after)
+			} else if caughtUp != nil {
+				// An absent log is read to its end.
+				caughtUp(after)
+				caughtUp = nil
 			}
 		}
 		if f != nil {
 			var stop bool
 			var err error
-			offset, stop, err = r.readFrom(f, offset, after, yield)
+			offset, stop, err = r.readFrom(f, offset, after, track)
+			if err == nil && !stop && caughtUp != nil {
+				caughtUp(last)
+				caughtUp = nil
+			}
 			// A failed read of the file is passed over: the next look reads again from the last complete line, up to
 			// maxReadFailures in a row, then the follow ends with it. An unreadable line or a failed seek ends the
 			// follow. Logged at the first failure of a streak only: a read that keeps failing would else log every

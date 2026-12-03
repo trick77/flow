@@ -164,6 +164,12 @@ func (s *Supervisor) events(w http.ResponseWriter, r *http.Request) {
 	}()
 	_ = s.log(id).r.Follow(ctx, after, wake, func(e event.Event) bool {
 		return send(sw, e) == nil
+	}, func(last int64) {
+		// The read-back is over: the client shows what it has without waiting for a quiet stream.
+		e, err := event.New(id, event.KindStreamCaughtUp, time.Now(), event.StreamCaughtUp{Seq: last})
+		if err == nil && send(sw, e) != nil {
+			cancel()
+		}
 	})
 }
 

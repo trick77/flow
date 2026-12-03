@@ -124,6 +124,29 @@ describe("reduceStream", () => {
     expect(progress).toBe(opened);
   });
 
+  it("marks the read-back over on stream.caught_up and keeps it across reconnects", () => {
+    const s = feed([["notice", { code: "c", level: "info" }, { seq: 1 }]]);
+    expect(s.caughtUp).toBeUndefined();
+    const caught = reduceStream(s, {
+      type: "event",
+      event: mk("stream.caught_up", { seq: 1 }),
+    });
+    expect(caught.caughtUp).toBe(true);
+    expect(caught.events).toBe(s.events);
+    expect(
+      reduceStream(caught, {
+        type: "event",
+        event: mk("stream.caught_up", { seq: 1 }),
+      }),
+    ).toBe(caught);
+    const reopened = reduceStream(
+      { ...caught, live: [{ blockId: "b", text: "x" }] },
+      { type: "open" },
+    );
+    expect(reopened.caughtUp).toBe(true);
+    expect(reopened.lastSeq).toBe(1);
+  });
+
   it("numbers a durable event without seq after the last one", () => {
     const s = feed([["notice", { code: "c", level: "info" }]]);
     expect(s.lastSeq).toBe(1);

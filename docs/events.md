@@ -38,7 +38,10 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   `<message id>:<index>`.
 - Order: one writer per log, so durable events are totally ordered by seq. Ephemeral events interleave in emission
   order on the live stream only. Across sessions there is no order.
-- Durable vs ephemeral is per kind (`ephemeral` in `x-unions`): deltas, tool progress, live snapshot.
+- A session stream sends the durable events after its position, then `stream.caught_up` once the log is read to
+  its end (again after every reconnect), then live events.
+- Durable vs ephemeral is per kind (`ephemeral` in `x-unions`): deltas, tool progress, live snapshot, stream caught
+  up.
 - Turns: `turn.started` has optional `messageId` and `origin` (`user` when absent, `provider`). A user turn answers
   the `message.user` its `messageId` names. A turn with `origin: provider` has neither: the agent went on by itself
   (a background task ended, a wake-up), the adapter announced it with a `turn.started` draft, and the host opened it

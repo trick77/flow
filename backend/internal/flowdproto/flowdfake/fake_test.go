@@ -299,6 +299,16 @@ func TestEventsFollowsAndStops(t *testing.T) {
 		}
 		close(got)
 	}()
+	// Nothing after seq 2 yet: the stream says so before it waits.
+	select {
+	case e := <-got:
+		p, _ := e.Payload()
+		if c, ok := p.(*event.StreamCaughtUp); e.Kind != event.KindStreamCaughtUp || !ok || c.Seq != 2 || e.Seq != 0 {
+			t.Errorf("first event = %+v, want stream.caught_up at 2", e)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no caught up")
+	}
 	send(t, f, cmd(t, "s", event.CmdSettingsSet, event.SettingsSet{Model: "x"}))
 	select {
 	case e := <-got:

@@ -74,7 +74,8 @@ func position(r *http.Request) (int64, bool) {
 
 // StreamSessionEvents implements httpapi.Timeline: the durable events after the position, then live, as SSE
 // events named "flow" with the seq as id. When the stream from flowd breaks (flowd restart, sandbox restart) it is
-// dialled again from the last seq sent, so the browser sees neither a gap nor a repeat.
+// dialled again from the last seq sent, so the browser sees neither a gap nor a repeat. flowd's stream.caught_up
+// passes through like any ephemeral event, again after every redial.
 func (a *API) StreamSessionEvents(w http.ResponseWriter, r *http.Request) {
 	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {

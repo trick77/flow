@@ -2075,6 +2075,46 @@ describe("Timeline reveal", () => {
     expect(pending()).toBe(false);
     expect(el.scrollTop).toBe(height.scroll - el.clientHeight);
   });
+
+  it("shows at the bottom on stream.caught_up, without waiting", () => {
+    const { container, rerender } = render(view(at(0, 28)));
+    const el = container.querySelector(".timeline") as HTMLElement;
+    const height = { scroll: 500 };
+    let top = 0;
+    Object.defineProperty(el, "clientHeight", { value: 500 });
+    Object.defineProperty(el, "scrollHeight", { get: () => height.scroll });
+    Object.defineProperty(el, "scrollTop", {
+      get: () => top,
+      set: (v: number) => {
+        top = Math.max(0, Math.min(v, height.scroll - 500));
+      },
+    });
+    height.scroll = 3300;
+    rerender(view(at(28, 28)));
+    expect(pending()).toBe(true);
+    let s = stateOf(events.slice(0, 28));
+    s = reduceStream(
+      { ...s, replayTo: 28 },
+      { type: "event", event: mk("stream.caught_up", { seq: 28 }) },
+    );
+    const folded = foldEvents(s);
+    expect(folded.ended).toBe(true);
+    expect(folded.replay).toBe(false);
+    rerender(view(folded));
+    expect(pending()).toBe(false);
+    expect(el.scrollTop).toBe(height.scroll - el.clientHeight);
+  });
+
+  it("shows on stream.caught_up behind a summary seq the log never reaches", () => {
+    const { rerender } = render(view(at(10, 99)));
+    expect(pending()).toBe(true);
+    const s = reduceStream(
+      { ...stateOf(events.slice(0, 10)), replayTo: 99 },
+      { type: "event", event: mk("stream.caught_up", { seq: 10 }) },
+    );
+    rerender(view(foldEvents(s)));
+    expect(pending()).toBe(false);
+  });
 });
 
 function Probe({
