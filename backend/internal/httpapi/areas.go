@@ -52,6 +52,7 @@ type Sandboxes interface {
 	StopSandbox(w http.ResponseWriter, r *http.Request)
 	RebuildSandbox(w http.ResponseWriter, r *http.Request)
 	GetSetupLog(w http.ResponseWriter, r *http.Request)
+	ReadSandboxJournal(w http.ResponseWriter, r *http.Request)
 }
 
 // Sessions is the sessions area.
@@ -229,6 +230,9 @@ func (n NotImplemented) RebuildSandbox(w http.ResponseWriter, _ *http.Request) {
 
 // GetSetupLog answers not_implemented.
 func (n NotImplemented) GetSetupLog(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ReadSandboxJournal answers not_implemented.
+func (n NotImplemented) ReadSandboxJournal(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // ListAgents answers not_implemented.
 func (n NotImplemented) ListAgents(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
