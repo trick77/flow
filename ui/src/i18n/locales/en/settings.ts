@@ -116,6 +116,9 @@ export const settings = {
   githubSeparator: " · ",
   githubExpiredHint:
     "The authorization expired. Agents cannot push or reach private repositories until you reconnect.",
+  githubConnectedLine: "{{status}}. {{hint}}",
+  githubReconnectHint:
+    "Reconnect after the GitHub App's permissions changed: the new token reaches sessions at once.",
   githubUnknownState: "The connection is in a state this page does not know.",
   pillUnavailable: "Unavailable",
   pillNotConnected: "Not connected",

@@ -31,18 +31,25 @@ const pill: Record<
 };
 
 // shownState is the row's state: the server's, unless this page knows
-// better (a code is out, or the server turned out to have no GitHub App).
+// better (a code is out, or the server turned out to have no GitHub App). A
+// connection stays connected while a reconnect code is out: the stored token
+// works until the new one replaces it.
 function shownState(conn: GitHubConnection, flow: FlowState): RowState {
   if (flow.phase === "unavailable") return "unavailable";
-  if (flow.phase === "waiting" || flow.phase === "starting") {
+  const server = rowState(conn);
+  if (
+    (flow.phase === "waiting" || flow.phase === "starting") &&
+    server !== "connected"
+  ) {
     return "connecting";
   }
-  return rowState(conn);
+  return server;
 }
 
 // GitHubRow is the GitHub connection in Settings: its state, connecting with
 // GitHub's device flow (a code the owner enters on GitHub, polled until
-// confirmed) and disconnecting, which asks first. onConnected gets the
+// confirmed) and disconnecting, which asks first. A connected row can connect
+// again: the confirmed code replaces the stored token. onConnected gets the
 // connection a confirmed code answered; onChanged asks for the connections
 // again after a disconnect.
 export function GitHubRow({
@@ -55,7 +62,9 @@ export function GitHubRow({
   onChanged: () => void;
 }) {
   const { t } = useTranslation("settings");
-  const device = useDeviceFlow(onConnected);
+  const device = useDeviceFlow(onConnected, {
+    reconnect: rowState(connection) === "connected",
+  });
   const flow = device.state;
   const state = shownState(connection, flow);
   const [confirming, setConfirming] = useState(false);
@@ -120,7 +129,10 @@ export function GitHubRow({
           }),
         );
       }
-      description = parts.join(sep);
+      description = t("githubConnectedLine", {
+        status: parts.join(sep),
+        hint: t("githubReconnectHint"),
+      });
       break;
     }
     case "reconnect":
@@ -153,7 +165,16 @@ export function GitHubRow({
         </span>
         {showActs && (
           <div className="acts">
-            {state !== "connected" && (
+            {state === "connected" ? (
+              <button
+                type="button"
+                className="btn sm"
+                disabled={starting || busy}
+                onClick={connect}
+              >
+                {starting ? t("starting") : t("reconnect")}
+              </button>
+            ) : (
               <button
                 type="button"
                 className={state === "reconnect" ? "btn sm primary" : "btn sm"}
