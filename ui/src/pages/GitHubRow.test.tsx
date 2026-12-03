@@ -27,7 +27,13 @@ interface Routes {
   start?: Response;
   polls?: Response[];
   disconnect?: Response;
+  // installations answers the installations reads in order, the last one
+  // again; none: no installation lacks anything.
+  installations?: Response[];
 }
+
+// installReads counts the installations reads; calls leaves them out.
+let installReads = 0;
 
 function serve(routes: Routes) {
   const calls: string[] = [];
@@ -35,6 +41,13 @@ function serve(routes: Routes) {
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url === "/api/github/installations") {
+        installReads++;
+        const answers = routes.installations;
+        if (!answers?.length) return json(200, { installations: [] });
+        const a = answers.length > 1 ? answers.shift()! : answers[0];
+        return a.clone();
+      }
       calls.push(`${init?.method ?? "GET"} ${url}`);
       if (url === "/api/connections/github/device") {
         return routes.start ?? json(200, device);
@@ -74,6 +87,7 @@ beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: false });
   vi.setSystemTime(T0);
   forgetDeviceFlow();
+  installReads = 0;
 });
 
 afterEach(() => {
@@ -490,5 +504,241 @@ describe("GitHubRow disconnect", () => {
       errors.not_implemented,
     );
     expect(onChanged).not.toHaveBeenCalled();
+  });
+});
+
+describe("GitHubRow permission gaps", () => {
+  const appUrl = "https://github.com/settings/apps/flow-octo/permissions";
+  const instUrl = "https://github.com/settings/installations/186955729";
+  const install = (missing: unknown[], suspended = false) => ({
+    id: 186955729,
+    account: "octo",
+    appSettingsUrl: appUrl,
+    installationUrl: instUrl,
+    missing,
+    suspended,
+  });
+  const actionsRead = json(200, {
+    installations: [
+      install([{ permission: "actions", needed: "write", granted: "read" }]),
+    ],
+  });
+  const noGaps = json(200, { installations: [install([])] });
+  const gapLine =
+    "The installation on octo grants Actions read-only; Flow needs read and write.";
+  const settle = () => act(async () => undefined);
+
+  afterEach(() => {
+    Reflect.deleteProperty(document, "visibilityState");
+  });
+
+  it("names a gap and links both pages", async () => {
+    serve({ installations: [actionsRead] });
+    const { row } = renderRow({ state: "connected", login: "octo" });
+    await settle();
+    expect(row).toHaveTextContent(gapLine);
+    const app = within(row).getByRole("link", { name: en.githubFixApp });
+    expect(app).toHaveAttribute("href", appUrl);
+    expect(app).toHaveAttribute("target", "_blank");
+    expect(app).toHaveAttribute("rel", "noopener noreferrer");
+    expect(
+      within(row).getByRole("link", { name: en.githubFixInstallation }),
+    ).toHaveAttribute("href", instUrl);
+    expect(row).toHaveTextContent(en.githubFixAppHint);
+    expect(row).toHaveTextContent(en.githubFixInstallationHint);
+    expect(installReads).toBe(1);
+  });
+
+  it("says no access for a permission not granted at all", async () => {
+    serve({
+      installations: [
+        json(200, {
+          installations: [
+            install([
+              { permission: "workflows", needed: "write", granted: "" },
+            ]),
+          ],
+        }),
+      ],
+    });
+    const { row } = renderRow({ state: "connected", login: "octo" });
+    await settle();
+    expect(row).toHaveTextContent(
+      "The installation on octo grants Workflows no access; Flow needs read and write.",
+    );
+  });
+
+  it("warns about nothing when nothing is missing", async () => {
+    serve({ installations: [noGaps] });
+    const { row } = renderRow({ state: "connected", login: "octo" });
+    await settle();
+    expect(installReads).toBe(1);
+    expect(within(row).queryByRole("link")).toBeNull();
+    expect(within(row).getAllByRole("status")).toHaveLength(1);
+  });
+
+  it("shows nothing when the read fails; the row stays connected", async () => {
+    serve({ installations: [json(502, { code: "upstream" })] });
+    const { row } = renderRow({ state: "connected", login: "octo" });
+    await settle();
+    expect(installReads).toBe(1);
+    expect(within(row).queryByRole("link")).toBeNull();
+    expect(row).toHaveTextContent(en.pillConnected);
+    expect(within(row).queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the last answer when a later read fails", async () => {
+    serve({ installations: [actionsRead, json(502, { code: "upstream" })] });
+    const { row } = renderRow({ state: "connected", login: "octo" });
+    await settle();
+    expect(row).toHaveTextContent(gapLine);
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "visible",
+    });
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(installReads).toBe(2);
+    expect(row).toHaveTextContent(gapLine);
+  });
+
+  it("names a suspended installation and links only its page", async () => {
+    serve({
+      installations: [json(200, { installations: [install([], true)] })],
+    });
+    const { row } = renderRow({ state: "connected", login: "octo" });
+    await settle();
+    expect(row).toHaveTextContent(
+      "GitHub suspended the installation on octo: agents reach none of its repositories.",
+    );
+    expect(row).toHaveTextContent(en.githubFixSuspendedHint);
+    expect(row).not.toHaveTextContent(en.githubFixInstallationHint);
+    expect(within(row).getAllByRole("link")).toHaveLength(1);
+    expect(
+      within(row).getByRole("link", { name: en.githubFixInstallation }),
+    ).toHaveAttribute("href", instUrl);
+  });
+
+  describe("the connection changes", () => {
+    const base = {
+      available: true,
+      state: "connected",
+      login: "octo",
+      connectedAt: "2026-11-20T09:00:00Z",
+    } as const;
+    const props = { onConnected: vi.fn(), onChanged: vi.fn() };
+
+    it("reads again for a new connection, not for an equal object", async () => {
+      serve({ installations: [actionsRead] });
+      const view = render(<GitHubRow connection={{ ...base }} {...props} />);
+      await settle();
+      expect(installReads).toBe(1);
+      await act(async () => {
+        view.rerender(<GitHubRow connection={{ ...base }} {...props} />);
+      });
+      expect(installReads).toBe(1);
+      await act(async () => {
+        view.rerender(
+          <GitHubRow
+            connection={{ ...base, connectedAt: "2026-12-03T09:00:00Z" }}
+            {...props}
+          />,
+        );
+      });
+      expect(installReads).toBe(2);
+    });
+
+    it("shows no earlier gap after a disconnect and reconnect", async () => {
+      let answer: () => Promise<Response> = async () => actionsRead.clone();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() => answer()),
+      );
+      const view = render(<GitHubRow connection={{ ...base }} {...props} />);
+      await settle();
+      const row = screen.getByRole("group", { name: en.github });
+      expect(row).toHaveTextContent(gapLine);
+      await act(async () => {
+        view.rerender(
+          <GitHubRow
+            connection={{ available: true, state: "disconnected" }}
+            {...props}
+          />,
+        );
+      });
+      expect(row).not.toHaveTextContent(gapLine);
+      answer = () => new Promise<Response>(() => {});
+      await act(async () => {
+        view.rerender(<GitHubRow connection={{ ...base }} {...props} />);
+      });
+      expect(row).toHaveTextContent(en.pillConnected);
+      expect(row).not.toHaveTextContent(gapLine);
+    });
+  });
+
+  it.each<Conn>([
+    { state: "disconnected" },
+    { state: "expired", login: "octo" },
+  ])("does not ask while $state", async (conn) => {
+    serve({ installations: [actionsRead] });
+    renderRow(conn);
+    await settle();
+    expect(installReads).toBe(0);
+  });
+
+  it("reads again when the tab turns visible and drops a fixed gap", async () => {
+    serve({ installations: [actionsRead, noGaps] });
+    const { row } = renderRow({ state: "connected", login: "octo" });
+    await settle();
+    expect(row).toHaveTextContent(gapLine);
+    let visibility = "hidden";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => visibility,
+    });
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(installReads).toBe(1);
+    visibility = "visible";
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(installReads).toBe(2);
+    expect(row).not.toHaveTextContent(gapLine);
+    expect(within(row).queryByRole("link")).toBeNull();
+  });
+
+  it("keeps the newer answer when an older one arrives late", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let n = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        n++;
+        if (n === 1) {
+          await gate;
+          return actionsRead.clone();
+        }
+        return noGaps.clone();
+      }),
+    );
+    const { row } = renderRow({ state: "connected", login: "octo" });
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "visible",
+    });
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await act(async () => {
+      release();
+    });
+    expect(n).toBe(2);
+    expect(row).not.toHaveTextContent(gapLine);
   });
 });

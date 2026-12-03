@@ -1,8 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { disconnectGitHub, errorCode } from "../api";
-import type { ErrorCode, GitHubConnection } from "../api/types.gen";
+import { disconnectGitHub, errorCode, listGitHubInstallations } from "../api";
+import type {
+  ErrorCode,
+  GitHubConnection,
+  GitHubInstallation,
+  GitHubPermissionGap,
+} from "../api/types.gen";
 import { formatDate } from "../i18n/format";
 import { Icon } from "../shell";
 import { DeviceOutcome, DevicePanel, flowEnded } from "./DevicePanel";
@@ -46,6 +51,71 @@ function shownState(conn: GitHubConnection, flow: FlowState): RowState {
   return server;
 }
 
+// permissionKeys names GitHub's permissions as Settings shows them; another
+// one shows as GitHub's name.
+const permissionKeys: Record<
+  string,
+  | "githubPermActions"
+  | "githubPermContents"
+  | "githubPermMetadata"
+  | "githubPermPullRequests"
+  | "githubPermWorkflows"
+> = {
+  actions: "githubPermActions",
+  contents: "githubPermContents",
+  metadata: "githubPermMetadata",
+  pull_requests: "githubPermPullRequests",
+  workflows: "githubPermWorkflows",
+};
+
+// useInstallationGaps is the installations that are suspended or grant less
+// than Flow needs, read while connected: on mount, when the connection is a
+// new one (login, connectedAt: a reconnect; not the new object every
+// connections.updated frame brings) and each time the tab becomes visible
+// again, so a gap fixed on GitHub in another tab goes away on return. A newer
+// read wins; a failed one keeps the last answer. A new connection, or none,
+// starts from nothing: no gap of an earlier one shows while it is read.
+function useInstallationGaps(
+  connection: GitHubConnection,
+): GitHubInstallation[] {
+  const connected = rowState(connection) === "connected";
+  const { login, connectedAt } = connection;
+  const [gaps, setGaps] = useState<GitHubInstallation[]>([]);
+  useEffect(() => {
+    if (!connected) return;
+    let latest = 0;
+    let live = true;
+    const load = () => {
+      const n = ++latest;
+      listGitHubInstallations().then(
+        (a) => {
+          if (!live || n !== latest) return;
+          setGaps(
+            (a.installations ?? []).filter(
+              (i) => i.suspended || (i.missing ?? []).length > 0,
+            ),
+          );
+        },
+        () => {
+          // A failed read says nothing new: the last answer stays.
+        },
+      );
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    load();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      live = false;
+      document.removeEventListener("visibilitychange", onVisibility);
+      // The next run (a new connection) or none (disconnected) starts empty.
+      setGaps([]);
+    };
+  }, [connected, login, connectedAt]);
+  return connected ? gaps : [];
+}
+
 // GitHubRow is the GitHub connection in Settings: its state, connecting with
 // GitHub's device flow (a code the owner enters on GitHub, polled until
 // confirmed) and disconnecting, which asks first. A connected row can connect
@@ -70,6 +140,24 @@ export function GitHubRow({
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<ErrorCode>();
+  const gaps = useInstallationGaps(connection);
+  const gapLine = (account: string, g: GitHubPermissionGap) => {
+    const key = permissionKeys[g.permission];
+    const level = (l: string) =>
+      l === ""
+        ? t("githubPermissionNone")
+        : l === "read"
+          ? t("githubLevelRead")
+          : l === "write"
+            ? t("githubLevelWrite")
+            : l;
+    return t("githubPermissionGap", {
+      account,
+      permission: key ? t(key) : g.permission,
+      granted: level(g.granted),
+      needed: level(g.needed),
+    });
+  };
 
   const remove = () => {
     setBusy(true);
@@ -210,6 +298,51 @@ export function GitHubRow({
           </div>
         )}
       </div>
+      {gaps.map((inst) => (
+        <div key={inst.id} className="conn-note" role="status">
+          {inst.suspended ? (
+            <div className="ds warn">
+              {t("githubInstallationSuspended", { account: inst.account })}
+            </div>
+          ) : (
+            <>
+              {inst.missing.map((g) => (
+                <div key={g.permission} className="ds warn">
+                  {gapLine(inst.account, g)}
+                </div>
+              ))}
+              <div className="row-inline">
+                <a
+                  className="btn sm"
+                  href={inst.appSettingsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <Icon name="external" />
+                  {t("githubFixApp")}
+                </a>
+                <span className="ds">{t("githubFixAppHint")}</span>
+              </div>
+            </>
+          )}
+          <div className="row-inline">
+            <a
+              className="btn sm"
+              href={inst.installationUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <Icon name="external" />
+              {t("githubFixInstallation")}
+            </a>
+            <span className="ds">
+              {inst.suspended
+                ? t("githubFixSuspendedHint")
+                : t("githubFixInstallationHint")}
+            </span>
+          </div>
+        </div>
+      ))}
       {waiting && (
         <DevicePanel
           flow={waiting}

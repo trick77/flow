@@ -20,6 +20,7 @@ export {
   getSetupLog,
   interruptTurn,
   listAgents,
+  listGitHubInstallations,
   listGitHubRepos,
   listProjects,
   listArchivedSessions,

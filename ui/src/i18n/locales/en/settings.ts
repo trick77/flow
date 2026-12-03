@@ -118,7 +118,25 @@ export const settings = {
     "The authorization expired. Agents cannot push or reach private repositories until you reconnect.",
   githubConnectedLine: "{{status}}. {{hint}}",
   githubReconnectHint:
-    "Reconnect after the GitHub App's permissions changed: the new token reaches sessions at once.",
+    "After accepting new App permissions on GitHub, Reconnect only if agents still get 403.",
+  githubPermissionGap:
+    "The installation on {{account}} grants {{permission}} {{granted}}; Flow needs {{needed}}.",
+  githubPermissionNone: "no access",
+  githubLevelRead: "read-only",
+  githubLevelWrite: "read and write",
+  githubPermActions: "Actions",
+  githubPermContents: "Contents",
+  githubPermMetadata: "Metadata",
+  githubPermPullRequests: "Pull requests",
+  githubPermWorkflows: "Workflows",
+  githubFixApp: "App permissions",
+  githubFixAppHint: "Set it there and save.",
+  githubFixInstallation: "Installation",
+  githubFixInstallationHint:
+    "Accept the permission request at the top of the page.",
+  githubInstallationSuspended:
+    "GitHub suspended the installation on {{account}}: agents reach none of its repositories.",
+  githubFixSuspendedHint: "Unsuspend it there.",
   githubUnknownState: "The connection is in a state this page does not know.",
   pillUnavailable: "Unavailable",
   pillNotConnected: "Not connected",
