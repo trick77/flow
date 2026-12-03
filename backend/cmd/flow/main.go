@@ -21,6 +21,7 @@ import (
 	"github.com/trick77/ship/kit/sse"
 	"github.com/trick77/ship/kit/version"
 
+	"github.com/trick77/flow/internal/apitokens"
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/auth"
 	"github.com/trick77/flow/internal/config"
@@ -99,7 +100,7 @@ func serve(logs *logstore.Store) error {
 	switch cfg.AuthMode {
 	case config.AuthDev:
 		slog.Warn("dev auth mode: every request is the owner's", "addr", cfg.Addr)
-		opts.Guard, opts.Areas.Auth = auth.Dev{}, auth.Dev{}
+		opts.Guard, opts.Areas.Auth = auth.Dev{Log: areaLog("auth")}, auth.Dev{}
 	case config.AuthOIDC:
 		// One discovery round trip at start, bounded: a provider that does not answer fails the boot.
 		ctx, stop := context.WithTimeout(base, discoveryTimeout)
@@ -117,12 +118,17 @@ func serve(logs *logstore.Store) error {
 	// Without a database the ring still answers; the stored log stays empty.
 	opts.Areas.Logs = &logstore.API{Store: logs}
 	logs.SetOnStored(func(id int64, lvl slog.Level) { hub.Publish(logstore.RecordedEvent(id, lvl)) })
+	// API tokens live in the database: without one tokens stays nil and the guard refuses every bearer request.
+	var tokens auth.Tokens
 	if cfg.IncusURL != "" {
 		db, err := store.Open(base, cfg.DBPath)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = db.Close() }()
+		tokenSvc := &apitokens.Service{Store: apitokens.SQL{DB: db}, Log: areaLog("auth")}
+		tokens = tokenSvc
+		opts.Areas.Tokens = &apitokens.API{Service: tokenSvc}
 		// Before db.Close (defers run last first): the final flush still has the database.
 		logs.Attach(base, db)
 		defer logs.Close()
@@ -145,6 +151,13 @@ func serve(logs *logstore.Store) error {
 		if cfg.Helper.Model != "" {
 			slog.Info("helper model not used: BACKEND_INCUS_URL unset, no sessions to title", "model", cfg.Helper.Model)
 		}
+	}
+	switch g := opts.Guard.(type) {
+	case *auth.OIDC:
+		g.Tokens = tokens
+	case auth.Dev:
+		g.Tokens = tokens
+		opts.Guard = g
 	}
 	srv := httpx.NewServer(cfg.Addr, handler(cfg, opts))
 	srv.BaseContext = func(net.Listener) context.Context { return base }

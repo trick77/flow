@@ -57,7 +57,7 @@ func TestDevGuard(t *testing.T) {
 			r.Header.Set("Upgrade", "websocket")
 		}
 		w := httptest.NewRecorder()
-		Dev{}.Require(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(w, r)
+		Dev{}.Require(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), false).ServeHTTP(w, r)
 		if w.Code != c.want {
 			t.Errorf("%s: %d, want %d", c.name, w.Code, c.want)
 		}

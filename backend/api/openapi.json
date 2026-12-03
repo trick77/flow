@@ -3,7 +3,7 @@
   "info": {
     "title": "Flow API",
     "version": "0.1.0",
-    "description": "The browser API of Flow, phase 1. Single owner: every route but the auth ones requires the owner's session cookie. Errors carry a code (ErrorCode), never a sentence the UI shows. Session timelines are Flow events (contract/events.schema.json) delivered as server-sent events with the event's seq as the SSE id. Requests whose Origin or Referer is a preview host are refused with preview_origin. Route handlers are registered in backend/internal/httpapi/routes.go, one area interface per x-flow-area."
+    "description": "The browser API of Flow, phase 1. Single owner: every route but the auth ones requires the owner's session cookie; the GET operations whose security lists apiToken also take a read-only API token as a bearer header. Errors carry a code (ErrorCode), never a sentence the UI shows. Session timelines are Flow events (contract/events.schema.json) delivered as server-sent events with the event's seq as the SSE id. Requests whose Origin or Referer is a preview host are refused with preview_origin. Route handlers are registered in backend/internal/httpapi/routes.go, one area interface per x-flow-area."
   },
   "servers": [{ "url": "/", "description": "This Flow instance." }],
   "security": [{ "ownerSession": [] }],
@@ -19,6 +19,7 @@
     { "name": "terminals", "description": "Terminals in a sandbox, over WebSocket." },
     { "name": "previews", "description": "Preview hosts for dev servers in a sandbox." },
     { "name": "logs", "description": "The server's own log: stored records and the raw stderr lines." },
+    { "name": "tokens", "description": "Read-only API tokens for clients without the session cookie." },
     { "name": "meta", "description": "The running build." }
   ],
   "paths": {
@@ -138,7 +139,7 @@
     },
     "/api/projects": {
       "get": {
-        "tags": ["projects"], "operationId": "listProjects", "x-flow-area": "projects",
+        "tags": ["projects"], "operationId": "listProjects", "x-flow-area": "projects", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
         "summary": "Projects", "description": "Every project with its repositories and sandbox state.",
         "responses": { "200": { "description": "The projects.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectList" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       },
@@ -152,7 +153,7 @@
     "/api/projects/{projectId}": {
       "parameters": [{ "$ref": "#/components/parameters/ProjectID" }],
       "get": {
-        "tags": ["projects"], "operationId": "getProject", "x-flow-area": "projects",
+        "tags": ["projects"], "operationId": "getProject", "x-flow-area": "projects", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
         "summary": "A project", "description": "One project.",
         "responses": { "200": { "$ref": "#/components/responses/Project" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       },
@@ -188,7 +189,7 @@
     "/api/projects/{projectId}/sandbox": {
       "parameters": [{ "$ref": "#/components/parameters/ProjectID" }],
       "get": {
-        "tags": ["sandboxes"], "operationId": "getSandbox", "x-flow-area": "sandboxes",
+        "tags": ["sandboxes"], "operationId": "getSandbox", "x-flow-area": "sandboxes", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
         "summary": "Sandbox state", "description": "State, resource use and the running flowd.",
         "responses": { "200": { "$ref": "#/components/responses/Sandbox" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -220,7 +221,7 @@
     "/api/projects/{projectId}/sandbox/setup-log": {
       "parameters": [{ "$ref": "#/components/parameters/ProjectID" }],
       "get": {
-        "tags": ["sandboxes"], "operationId": "getSetupLog", "x-flow-area": "sandboxes",
+        "tags": ["sandboxes"], "operationId": "getSetupLog", "x-flow-area": "sandboxes", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
         "summary": "Setup log", "description": "Lines of the last setup run after a line number; poll while state is setup. The repositories' .flow/setup.sh logs in project order, each after a header line, numbered from 1 across all of them; at most 1000 lines per answer, ask again after the last one. Each log keeps its first 4 MiB. Answered for a sandbox in setup, warm or failed (empty lines while flowd does not answer yet during setup); sandbox_unavailable for one that is stopped, never created or being deleted, or whose flowd does not answer.",
         "parameters": [{ "name": "after", "in": "query", "required": false, "description": "Last line number seen.", "schema": { "type": "integer" } },
           { "name": "tail", "in": "query", "required": false, "description": "Instead of after: the last this many lines (at most 1000), numbered as in the whole log, so a first line above 1 means earlier lines exist (read them with after). invalid_request together with after or below 1.", "schema": { "type": "integer" } }],
@@ -236,7 +237,7 @@
     },
     "/api/sessions": {
       "get": {
-        "tags": ["sessions"], "operationId": "listSessions", "x-flow-area": "sessions",
+        "tags": ["sessions"], "operationId": "listSessions", "x-flow-area": "sessions", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
         "summary": "Sessions", "description": "Everything the sidebar shows, archived sessions left out; with archived=true only the archived ones.",
         "parameters": [{ "name": "projectId", "in": "query", "required": false, "description": "Only this project.", "schema": { "type": "string" } }, { "name": "archived", "in": "query", "required": false, "description": "Only archived sessions, instead of the sidebar's.", "schema": { "type": "boolean" } }],
         "responses": { "200": { "description": "The sessions.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionList" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
@@ -251,7 +252,7 @@
     "/api/sessions/{sessionId}": {
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
       "get": {
-        "tags": ["sessions"], "operationId": "getSession", "x-flow-area": "sessions",
+        "tags": ["sessions"], "operationId": "getSession", "x-flow-area": "sessions", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
         "summary": "A session", "description": "One session with its worktrees.",
         "responses": { "200": { "$ref": "#/components/responses/Session" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       },
@@ -316,7 +317,7 @@
     "/api/sessions/{sessionId}/log": {
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
       "get": {
-        "tags": ["timeline"], "operationId": "readSessionLog", "x-flow-area": "timeline",
+        "tags": ["timeline"], "operationId": "readSessionLog", "x-flow-area": "timeline", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
         "summary": "Read the log", "description": "A page of durable events, backwards from before or forwards from after (default after=0), for long histories; not both. A page holds at most limit events and about 8 MiB: one cut by size is shorter, the newest kept when reading backwards, and the reader pages on from its edge. The log lives in the sandbox: one that is not running answers sandbox_unavailable and is never started for it.",
         "parameters": [
           { "name": "after", "in": "query", "required": false, "description": "Read forwards from this seq.", "schema": { "type": "integer", "format": "int64" } },
@@ -464,7 +465,7 @@
     },
     "/api/logs": {
       "get": {
-        "tags": ["logs"], "operationId": "listLogs", "x-flow-area": "logs",
+        "tags": ["logs"], "operationId": "listLogs", "x-flow-area": "logs", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
         "summary": "Server log", "description": "A page of the server's stored log records (info and up, redacted), newest first. Without after: the newest records, or those below before; more says older records exist beyond the page. With after: the records above it, newest first, at most limit, for following the log after a log.recorded event. Filters combine. Before the database is open the page is empty.",
         "parameters": [
           { "name": "before", "in": "query", "required": false, "description": "Only records with a lower id.", "schema": { "type": "integer", "format": "int64" } },
@@ -482,18 +483,40 @@
     },
     "/api/logs/raw": {
       "get": {
-        "tags": ["logs"], "operationId": "readRawLog", "x-flow-area": "logs",
+        "tags": ["logs"], "operationId": "readRawLog", "x-flow-area": "logs", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
         "summary": "Raw server log", "description": "The last lines the server wrote to stderr, every level, redacted, oldest first. Held in memory: a restart empties it.",
         "parameters": [
           { "name": "lines", "in": "query", "required": false, "description": "At most this many, default 1000; clamped to 1 to 5000.", "schema": { "type": "integer" } }
         ],
         "responses": { "200": { "description": "The lines.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RawLog" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
+    },
+    "/api/tokens": {
+      "get": {
+        "tags": ["tokens"], "operationId": "listApiTokens", "x-flow-area": "tokens",
+        "summary": "API tokens", "description": "Every API token, newest first; never a secret.",
+        "responses": { "200": { "description": "The tokens.", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/ApiToken" } } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      },
+      "post": {
+        "tags": ["tokens"], "operationId": "createApiToken", "x-flow-area": "tokens",
+        "summary": "Create an API token", "description": "A read-only bearer token for the routes whose security lists apiToken, GET only. The secret is in this answer only; Flow stores its hash. invalid_request (field name) for a name empty after trimming or over 64 characters, (field expiresInDays) for a lifetime other than 0, 30 or 90.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiTokenCreate" } } } },
+        "responses": { "201": { "description": "Created.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiTokenCreated" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/tokens/{tokenId}": {
+      "delete": {
+        "tags": ["tokens"], "operationId": "deleteApiToken", "x-flow-area": "tokens",
+        "summary": "Revoke an API token", "description": "Deletes it; a request with it is refused from then on.",
+        "parameters": [{ "$ref": "#/components/parameters/TokenID" }],
+        "responses": { "204": { "description": "Deleted." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
     }
   },
   "components": {
     "securitySchemes": {
-      "ownerSession": { "type": "apiKey", "in": "cookie", "name": "__Host-flow_session", "description": "kit/auth's signed session cookie; __Host- makes it Secure, Path=/ and host-only (docs/auth.md)." }
+      "ownerSession": { "type": "apiKey", "in": "cookie", "name": "__Host-flow_session", "description": "kit/auth's signed session cookie; __Host- makes it Secure, Path=/ and host-only (docs/auth.md)." },
+      "apiToken": { "type": "http", "scheme": "bearer", "description": "A read-only API token (createApiToken): GET on the operations that list it, without the cookie (docs/auth.md)." }
     },
     "parameters": {
       "ProjectID": { "name": "projectId", "in": "path", "required": true, "description": "Project id.", "schema": { "type": "string" } },
@@ -503,6 +526,7 @@
       "RequestID": { "name": "requestId", "in": "path", "required": true, "description": "Permission, question or plan request id.", "schema": { "type": "string" } },
       "TerminalID": { "name": "terminalId", "in": "path", "required": true, "description": "Terminal id.", "schema": { "type": "string" } },
       "KeyID": { "name": "keyId", "in": "path", "required": true, "description": "API key id.", "schema": { "type": "string" } },
+      "TokenID": { "name": "tokenId", "in": "path", "required": true, "description": "API token id.", "schema": { "type": "string" } },
       "Port": { "name": "port", "in": "path", "required": true, "description": "Port in the sandbox.", "schema": { "type": "integer" } }
     },
     "responses": {
@@ -663,6 +687,31 @@
           "provider": { "type": "string" },
           "label": { "type": "string" },
           "value": { "type": "string", "description": "The secret; write-only." }
+        }
+      },
+      "ApiToken": {
+        "type": "object", "required": ["id", "name", "prefix", "createdAt"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "prefix": { "type": "string", "description": "The secret's first 9 characters (flow_ and 4 more), to tell tokens apart." },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "expiresAt": { "type": "string", "format": "date-time", "description": "Absent: never expires." },
+          "lastUsedAt": { "type": "string", "format": "date-time", "description": "Last admitted request, to the minute; absent: never used." }
+        }
+      },
+      "ApiTokenCreate": {
+        "type": "object", "required": ["name", "expiresInDays"],
+        "properties": {
+          "name": { "type": "string", "description": "1 to 64 characters after trimming." },
+          "expiresInDays": { "type": "integer", "description": "Lifetime in days: 0 (never), 30 or 90." }
+        }
+      },
+      "ApiTokenCreated": {
+        "type": "object", "required": ["token", "secret"],
+        "properties": {
+          "token": { "$ref": "#/components/schemas/ApiToken" },
+          "secret": { "type": "string", "description": "The token itself, flow_ and 52 characters; shown in this answer only." }
         }
       },
       "Connections": {

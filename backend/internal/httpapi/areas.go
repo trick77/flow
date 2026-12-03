@@ -108,6 +108,13 @@ type Logs interface {
 	ReadRawLog(w http.ResponseWriter, r *http.Request)
 }
 
+// Tokens is the tokens area: the owner's read-only API tokens.
+type Tokens interface {
+	ListAPITokens(w http.ResponseWriter, r *http.Request)
+	CreateAPIToken(w http.ResponseWriter, r *http.Request)
+	DeleteAPIToken(w http.ResponseWriter, r *http.Request)
+}
+
 // Areas holds one implementation per area; a nil one answers not_implemented.
 type Areas struct {
 	Auth        Auth
@@ -121,12 +128,14 @@ type Areas struct {
 	Terminals   Terminals
 	Previews    Previews
 	Logs        Logs
+	Tokens      Tokens
 }
 
 // Guard admits the owner: it wraps every route the spec does not mark public (security: []). The auth area
-// implements it with kit/auth's session cookie.
+// implements it with kit/auth's session cookie. token says the route also takes a read-only API token (the spec's
+// security lists apiToken), for GET only.
 type Guard interface {
-	Require(next http.Handler) http.Handler
+	Require(next http.Handler, token bool) http.Handler
 }
 
 // NotImplemented answers every operation with 501 and code not_implemented; it is every area's default, and the
@@ -136,7 +145,7 @@ type NotImplemented struct{}
 func (NotImplemented) answer(w http.ResponseWriter) { WriteError(w, errNotImplemented) }
 
 // Require implements Guard: nothing passes.
-func (n NotImplemented) Require(http.Handler) http.Handler {
+func (n NotImplemented) Require(http.Handler, bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { n.answer(w) })
 }
 
@@ -310,3 +319,12 @@ func (n NotImplemented) ListLogs(w http.ResponseWriter, _ *http.Request) { n.ans
 
 // ReadRawLog answers not_implemented.
 func (n NotImplemented) ReadRawLog(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ListAPITokens answers not_implemented.
+func (n NotImplemented) ListAPITokens(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// CreateAPIToken answers not_implemented.
+func (n NotImplemented) CreateAPIToken(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// DeleteAPIToken answers not_implemented.
+func (n NotImplemented) DeleteAPIToken(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

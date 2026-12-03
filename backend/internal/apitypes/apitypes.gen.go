@@ -276,6 +276,34 @@ type ApiKeyCreate struct {
 	Value string `json:"value"`
 }
 
+// ApiToken is part of the contract.
+type ApiToken struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// The secret's first 9 characters (flow_ and 4 more), to tell tokens apart.
+	Prefix    string    `json:"prefix"`
+	CreatedAt time.Time `json:"createdAt"`
+	// Absent: never expires.
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	// Last admitted request, to the minute; absent: never used.
+	LastUsedAt *time.Time `json:"lastUsedAt,omitempty"`
+}
+
+// ApiTokenCreate is part of the contract.
+type ApiTokenCreate struct {
+	// 1 to 64 characters after trimming.
+	Name string `json:"name"`
+	// Lifetime in days: 0 (never), 30 or 90.
+	ExpiresInDays int `json:"expiresInDays"`
+}
+
+// ApiTokenCreated is part of the contract.
+type ApiTokenCreated struct {
+	Token ApiToken `json:"token"`
+	// The token itself, flow_ and 52 characters; shown in this answer only.
+	Secret string `json:"secret"`
+}
+
 // Connections is part of the contract.
 type Connections struct {
 	Github  GitHubConnection `json:"github"`

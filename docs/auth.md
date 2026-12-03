@@ -76,3 +76,27 @@ a redirect without a password prompt while the provider's own session lasts). To
   Bodies must be `application/json`. Requests from preview hosts are refused before that (`preview_origin`). Dev
   mode applies the same rule against the request's `Host`, except that a client sending neither header (curl) may
   write.
+
+## API tokens
+
+Read-only access without the cookie, for a client on another machine (an agent reading logs and state).
+
+- The owner creates one with `POST /api/tokens` (name, lifetime 0 = never, 30 or 90 days). The answer carries the
+  secret, `flow_` and 52 characters; it is shown this once. Flow stores only its sha256 and the first 9
+  characters (`prefix`), which the list (`GET /api/tokens`) shows to tell tokens apart, with `lastUsedAt` (to the
+  minute). Revoking is `DELETE /api/tokens/{tokenId}`: the next request with it is refused. Managing tokens needs
+  the cookie; a token cannot list, create or revoke tokens.
+- A token is sent as `Authorization: Bearer flow_…` and admits only GET on the operations whose `security` lists
+  `apiToken` in `backend/api/openapi.json`: `listLogs`, `readRawLog`, `listProjects`, `getProject`, `getSandbox`,
+  `getSetupLog`, `listSessions`, `getSession`, `readSessionLog`. Anything else with a valid token is
+  `403 forbidden`; an unknown, expired or malformed one is `401 unauthenticated`. Without a database (no
+  `BACKEND_INCUS_URL`) every token request is `401`.
+- A request with the header is judged by the token alone: no cookie, no `Origin`/`Referer` rule (a browser never
+  sends the header by itself, so there is no cross-site request to fend off). The preview-host refusal still
+  applies, and in dev mode the loopback `Host` check too.
+- Every refusal is logged at warn as `api token refused` with the reason, the first 9 characters of the presented
+  token and the client's address: the log page shows them under area `auth`.
+
+```sh
+curl -H "Authorization: Bearer $(cat ~/.config/flow/token)" https://<host>/api/logs?level=warn
+```
