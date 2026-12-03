@@ -1038,6 +1038,9 @@ describe("SettingsPage", () => {
             });
           }
           if (url === "/api/connections/github") return json(204);
+          if (url === "/api/github/installations") {
+            return json(200, { installations: [] });
+          }
           throw new Error("unexpected " + url);
         }),
       );
@@ -1120,6 +1123,9 @@ describe("SettingsPage", () => {
               apiKeys: [],
             });
           }
+          if (url === "/api/github/installations") {
+            return json(200, { installations: [] });
+          }
           throw new Error("unexpected " + url);
         }),
       );
@@ -1157,6 +1163,9 @@ describe("SettingsPage", () => {
               claude: { signedIn: false },
               apiKeys: [],
             });
+          }
+          if (url === "/api/github/installations") {
+            return json(200, { installations: [] });
           }
           throw new Error("unexpected " + url);
         }),
@@ -1199,6 +1208,9 @@ describe("SettingsPage", () => {
               expiresAt: new Date(Date.now() + 900_000).toISOString(),
               intervalSeconds: 5,
             });
+          }
+          if (url === "/api/github/installations") {
+            return json(200, { installations: [] });
           }
           state.github = { state: "connected", login: "octo-user" };
           return json(200, { state: "connected", login: "octo-user" });

@@ -860,6 +860,9 @@ textarea.input.prose {
 .conn-row .conn-note {
   margin: 10px 0 0 42px;
 }
+.conn-row .conn-note > .row-inline {
+  margin-top: 6px;
+}
 /* GitHub's device flow: the code to enter, large and copyable */
 .conn-device {
   margin: 12px 0 0 42px;

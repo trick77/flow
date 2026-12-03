@@ -179,8 +179,9 @@ github.com → Settings → Developer settings → GitHub Apps → New GitHub Ap
 | Where can this GitHub App be installed? | Only on this account |
 
 An App registered with less (Actions was read-only before): raise the permission on the App's page, then accept the
-request under Settings → Applications → Installed GitHub Apps → the App; until then a dispatch answers 403. Flow's
-current token does not carry the new permission: Settings → GitHub → Reconnect gets one that does.
+request under Settings → Applications → Installed GitHub Apps → the App; until then a dispatch answers 403.
+Settings → GitHub names any permission an installation lacks and links both pages. Reconnect only if agents still
+get 403 after accepting.
 
 Then on the App's page: Install App → your account → "Only select repositories", pick the repositories Flow may
 reach (more can be added later; listGitHubRepos and new projects see them at once). Generate neither a client

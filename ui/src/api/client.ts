@@ -10,6 +10,7 @@ import {
   type Diff,
   type ErrorCode,
   type GitHubConnection,
+  type GitHubInstallations,
   type GitHubRepoList,
   type InterruptRequest,
   type MessageAccepted,
@@ -367,6 +368,13 @@ export function listGitHubRepos(
     undefined,
     signal,
   );
+}
+
+// listGitHubInstallations is each GitHub App installation the owner can see
+// with the permissions Flow needs that it does not grant; read from GitHub on
+// every call.
+export function listGitHubInstallations(): Promise<GitHubInstallations> {
+  return request<GitHubInstallations>("GET", "/api/github/installations");
 }
 
 export function createProject(project: ProjectCreate): Promise<Project> {

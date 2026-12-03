@@ -244,6 +244,7 @@ describe("AddProject and a code started in Settings", () => {
         state: "pending",
       }),
       "GET /api/github/repos": json(200, { items: [repo("octo/app")] }),
+      "GET /api/github/installations": json(200, { installations: [] }),
     });
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const row = render(
