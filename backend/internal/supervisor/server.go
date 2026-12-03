@@ -92,6 +92,13 @@ func (s *Supervisor) Handler(token string) http.Handler {
 		l, err := s.ArchiveCheck(r.Context(), r.PathValue("id"))
 		reply(w, l, err)
 	})
+	mux.HandleFunc(flowdproto.RouteJanitor, func(w http.ResponseWriter, r *http.Request) {
+		var o flowdproto.JanitorOptions
+		if decode(w, r, &o) {
+			rep, err := s.Janitor(r.Context(), o)
+			reply(w, rep, err)
+		}
+	})
 	mux.HandleFunc(flowdproto.RouteEvents, s.events)
 	s.terminalRoutes(mux)
 	s.jobRoutes(mux)

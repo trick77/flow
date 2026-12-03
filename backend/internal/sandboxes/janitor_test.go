@@ -1,0 +1,301 @@
+package sandboxes
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/sandbox"
+)
+
+// syncBuffer is a log sink the janitor's goroutines may write to while the test reads.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+// records returns the JSON log records with message msg.
+func (s *syncBuffer) records(t *testing.T, msg string) []map[string]any {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []map[string]any
+	for line := range strings.Lines(s.b.String()) {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		if rec["msg"] == msg {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+func jsonLog(r *rig) *syncBuffer {
+	logged := &syncBuffer{}
+	r.m.Log = slog.New(slog.NewJSONHandler(logged, nil))
+	return logged
+}
+
+// lockedCall is one Janitor call with whether the project's lock was held during it.
+type lockedCall struct {
+	o      flowdproto.JanitorOptions
+	locked bool
+}
+
+// recordLock has the fake flowd note, per Janitor call, whether the project's lock is held.
+func recordLock(r *rig) func() []lockedCall {
+	var mu sync.Mutex
+	var calls []lockedCall
+	l := r.m.projectLock(pid)
+	r.d.fake.OnJanitor = func(o flowdproto.JanitorOptions) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, lockedCall{o: o, locked: len(l) == 1})
+	}
+	return func() []lockedCall {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(calls)
+	}
+}
+
+// The daily pass makes the releases call under the project's lock, then the Docker call without it; a stopped sandbox
+// is never started for it.
+func TestJanitorPass_dockerWithoutTheLock(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	r.d.fake.JanitorReport = flowdproto.JanitorReport{ReleasesRemoved: []string{"0.1.0-abc"}, FreedBytes: 480 << 20}
+	if _, err := r.m.Ensure(ctx, pid); err != nil {
+		t.Fatal(err)
+	}
+	calls := recordLock(r)
+	r.m.JanitorPass(ctx)
+	want := []lockedCall{{o: flowdproto.JanitorOptions{SkipDocker: true}, locked: true},
+		{o: flowdproto.JanitorOptions{SkipReleases: true}, locked: false}}
+	if got := calls(); !slices.Equal(got, want) {
+		t.Errorf("running: calls %+v, want %+v", got, want)
+	}
+	if err := r.m.Stop(ctx, pid); err != nil {
+		t.Fatal(err)
+	}
+	r.m.JanitorPass(ctx)
+	if got := calls(); len(got) != 2 {
+		t.Errorf("stopped: calls %+v", got)
+	}
+	if in, _ := r.rt.Instance(InstanceName(pid)); in.Status != sandbox.StatusStopped {
+		t.Errorf("the pass started the sandbox: %s", in.Status)
+	}
+}
+
+// After a bring-up the janitor runs without Docker, and only once the project's lock is free: a delivery holds it.
+func TestJanitorAfterStart_skipsDockerUnderTheLock(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	api, err := r.m.Ensure(ctx, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := recordLock(r)
+	unlock := r.m.lock(pid)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.m.JanitorAfterStart(ctx, pid, api)
+	}()
+	select {
+	case <-done:
+		t.Fatal("the janitor ran while the project's lock was held")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if got := calls(); len(got) != 0 {
+		t.Fatalf("called under a held lock: %+v", got)
+	}
+	unlock()
+	<-done
+	if got := calls(); !slices.Equal(got, []lockedCall{{o: flowdproto.JanitorOptions{SkipDocker: true}, locked: true}}) {
+		t.Errorf("calls %+v", got)
+	}
+}
+
+// Every pass logs one record per sandbox with stable fields; a failure adds err, never stops the pass.
+func TestJanitorPass_oneRecordPerSandbox(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	logged := jsonLog(r)
+	if _, err := r.m.Ensure(ctx, pid); err != nil {
+		t.Fatal(err)
+	}
+	r.d.fake.JanitorReport = flowdproto.JanitorReport{ReleasesRemoved: []string{"a", "b"}, FreedBytes: 960,
+		Docker: "image prune: Total reclaimed space: 0B", OpenCodeDropped: 1}
+	r.m.JanitorPass(ctx)
+	recs := logged.records(t, "janitor")
+	if len(recs) != 1 {
+		t.Fatalf("records %+v", recs)
+	}
+	rec := recs[0]
+	for k, v := range map[string]any{"sandbox": InstanceName(pid), "project": pid, "releases_removed": 2.0,
+		"freed_bytes": 960.0, "docker": "image prune: Total reclaimed space: 0B", "opencode_dropped": 1.0} {
+		if rec[k] != v {
+			t.Errorf("%s = %v, want %v", k, rec[k], v)
+		}
+	}
+	if _, ok := rec["duration_ms"]; !ok {
+		t.Error("no duration_ms")
+	}
+	if _, ok := rec["err"]; ok {
+		t.Errorf("err on success: %v", rec["err"])
+	}
+
+	r.d.fake.JanitorErr = errors.New("flowd: disk on fire")
+	r.m.JanitorPass(ctx)
+	recs = logged.records(t, "janitor")
+	if len(recs) != 2 || !strings.Contains(recs[1]["err"].(string), "disk on fire") || recs[1]["level"] != "WARN" {
+		t.Errorf("failure record %+v", recs)
+	}
+	if got := r.d.fake.Janitors(); len(got) != 4 {
+		t.Errorf("a failed releases call skipped Docker: %+v", got)
+	}
+}
+
+// Flow's start reports every instance without a sandbox row, with the janitor off, and removes none.
+func TestReconcile_reportsOrphansWithTheJanitorOff(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	logged := jsonLog(r)
+	if _, err := r.m.Ensure(ctx, pid); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.rt.Create(ctx, sandbox.Spec{Name: "flow-leftover"}); err != nil {
+		t.Fatal(err)
+	}
+	r.m.JanitorEvery = 0
+	if err := r.m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	recs := logged.records(t, "janitor: orphan instance")
+	if len(recs) != 1 || recs[0]["instance"] != "flow-leftover" {
+		t.Errorf("orphan records %+v", recs)
+	}
+	if _, ok := r.rt.Instance("flow-leftover"); !ok {
+		t.Error("the orphan was removed")
+	}
+	if got := r.d.fake.Janitors(); len(got) != 0 {
+		t.Errorf("Reconcile ran the janitor: %+v", got)
+	}
+}
+
+// bringUp brings the project up with the Warmed hook calling hook, and waits for the hook's end.
+func bringUp(t *testing.T, r *rig, hook func(string, flowdproto.API)) {
+	t.Helper()
+	done := make(chan struct{})
+	r.m.Warmed = func(projectID string, api flowdproto.API) {
+		defer close(done)
+		hook(projectID, api)
+	}
+	if _, err := r.m.Ensure(t.Context(), pid); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the Warmed hook never ended")
+	}
+}
+
+// With the janitor off (BACKEND_JANITOR_HOURS=0) a bring-up calls no janitor; on, it makes the releases call.
+func TestJanitorHook_offAtZero(t *testing.T) {
+	for every, want := range map[time.Duration]int{0: 0, time.Hour: 1} {
+		r := newRig(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		r.m.JanitorEvery, r.m.JanitorDelay = every, time.Hour
+		bringUp(t, r, r.m.GoJanitor(ctx))
+		if got := r.d.fake.Janitors(); len(got) != want {
+			t.Errorf("every %s: janitor calls %+v, want %d", every, got, want)
+		}
+		cancel()
+		r.m.WaitJanitor()
+	}
+}
+
+// WaitJanitor waits for a bring-up call in flight; after shutdown began the hook returns at once.
+func TestWaitJanitor_waitsForTheBringUpCall(t *testing.T) {
+	r := newRig(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r.m.JanitorEvery, r.m.JanitorDelay = time.Hour, time.Hour
+	hook := r.m.GoJanitor(ctx)
+	api, err := r.m.Ensure(ctx, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	r.d.fake.OnJanitor = func(flowdproto.JanitorOptions) {
+		close(entered)
+		<-release
+	}
+	go hook(pid, api)
+	<-entered
+	cancel()
+	waited := make(chan struct{})
+	go func() {
+		defer close(waited)
+		r.m.WaitJanitor()
+	}()
+	select {
+	case <-waited:
+		t.Fatal("WaitJanitor returned with a bring-up call in flight")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-waited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("WaitJanitor never returned")
+	}
+	r.d.fake.OnJanitor = nil
+	hook(pid, api) // after shutdown: returns at once, no call
+	if got := r.d.fake.Janitors(); len(got) != 1 {
+		t.Errorf("janitor calls %+v", got)
+	}
+}
+
+// RunJanitor is off at 0; otherwise it passes after its delay, then on every tick until ctx ends.
+func TestRunJanitor(t *testing.T) {
+	r := newRig(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if _, err := r.m.Ensure(ctx, pid); err != nil {
+		t.Fatal(err)
+	}
+	r.m.RunJanitor(ctx) // off: returns at once
+	if got := r.d.fake.Janitors(); len(got) != 0 {
+		t.Fatalf("off, yet called: %+v", got)
+	}
+	r.m.JanitorEvery, r.m.JanitorDelay = 10*time.Millisecond, time.Millisecond
+	r.m.GoJanitor(ctx)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(r.d.fake.Janitors()) < 4 { // two passes of two calls
+		if time.Now().After(deadline) {
+			t.Fatalf("janitor calls %+v", r.d.fake.Janitors())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	r.m.WaitJanitor()
+}

@@ -227,10 +227,15 @@ to 5 s, and writes no row for it.
 ```sh
 git pull --ff-only
 docker compose pull && docker compose up -d
+docker image prune -f
 ```
 
-(`docker compose up -d --build` when building from the checkout.) Sandboxes keep running across Flow's restart;
-Flow pushes its own flowd into each sandbox when the versions differ. After a change to `deploy/`, run
+(`docker compose up -d --build` when building from the checkout.) The prune drops the image the update replaced;
+every update leaves one behind otherwise. Sandboxes keep running across Flow's restart; Flow pushes its own flowd
+into each sandbox when the versions differ. The old releases pile up inside the sandboxes: Flow's janitor removes
+those nothing runs from after each bring-up and, with Docker's old images and build cache, every
+`BACKEND_JANITOR_HOURS` (default 24, 0 off) in each running sandbox (docs/architecture.md, "Janitor"). Flow's own
+container logs through Docker's `local` driver (compose.yaml), which rotates them. After a change to `deploy/`, run
 `deploy/host-setup.sh` again (it completes what is missing) and `deploy/sandbox-image.sh` for new base images.
 
 ## Tear down

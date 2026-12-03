@@ -101,6 +101,11 @@ type Manager struct {
 	// session's (setup.go).
 	SetupTimeout time.Duration
 	SetupLimits  flowdproto.Limits
+	// JanitorEvery is the interval of RunJanitor's passes over the running sandboxes (0: off); JanitorDelay the wait
+	// before the first (0: DefaultJanitorDelay).
+	JanitorEvery, JanitorDelay time.Duration
+	// janitoring holds the RunJanitor GoJanitor started.
+	janitoring sync.WaitGroup
 
 	mu    sync.Mutex
 	locks map[string]chan struct{}
@@ -1362,7 +1367,8 @@ func (m *Manager) Lookup(ctx context.Context, projectID string) (apitypes.Sandbo
 // then, so a row still in setup, stopping or deleting was left by one cut off (a restart mid-way, a store error after
 // the state was written) and would keep the sandbox in that state for good. Such a row turns failed: the state that
 // says "not warm, the instance may still run", from which a start, a rebuild and a delete all work. Incus is not
-// asked: a start or a delete finds out what is left.
+// asked for the rows: a start or a delete finds out what is left. Last, it reports the instances no row names
+// (Orphans), once per start whatever the janitor's interval; a failed listing is logged, never Reconcile's error.
 func (m *Manager) Reconcile(ctx context.Context) error {
 	rows, err := m.Store.List(ctx)
 	if err != nil {
@@ -1377,6 +1383,7 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 			}
 		}
 	}
+	m.Orphans(ctx)
 	return nil
 }
 

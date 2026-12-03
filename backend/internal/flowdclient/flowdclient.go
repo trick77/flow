@@ -287,6 +287,16 @@ func (c *Client) JobLog(ctx context.Context, id string, after int) ([]flowdproto
 		nil, &lines)
 }
 
+// janitorTimeout bounds a Janitor call: removing releases of a few hundred MB each and Docker's prunes over a large
+// build cache take minutes, not seconds. A var for tests.
+var janitorTimeout = 15 * time.Minute
+
+// Janitor implements flowdproto.API.
+func (c *Client) Janitor(ctx context.Context, o flowdproto.JanitorOptions) (flowdproto.JanitorReport, error) {
+	var r flowdproto.JanitorReport
+	return r, c.callWithin(ctx, janitorTimeout, http.MethodPost, "/v1/janitor", o, &r)
+}
+
 // EnsureTerminal implements flowdproto.API.
 func (c *Client) EnsureTerminal(ctx context.Context, t flowdproto.TerminalSpec) (flowdproto.TerminalState, error) {
 	var st flowdproto.TerminalState

@@ -726,6 +726,23 @@ again). The RAM budget stops the least recently used warm sandbox whose sessions
 turn ended more than the prompt-cache lifetime ago (5 minutes unless the 1-hour TTL is configured,
 [env-vars](https://code.claude.com/docs/en/env-vars); Flow never overrides it).
 
+**Janitor.** Sandboxes are long-lived and fill their disk unseen (measured: 6.0 GB in 51 flowd releases of ~480 MB
+in one dev sandbox). flowd's `POST /v1/janitor` removes every release under `/opt/flow/releases/` that nothing
+holds: not the `/opt/flow/bin` target, not flowd's own, none a live process runs from or names on its command line
+(`/proc/*/exe`, `/proc/*/cmdline`), none a loaded `flow-*` unit's `ExecStart` names, none younger than 15 minutes;
+a keep-set it cannot read whole removes nothing. Then, when `docker info` answers, `docker image prune -af` and
+`docker builder prune -af` (both `--filter until=168h`) and `docker volume prune -f` (anonymous volumes only), and a
+retry of every OpenCode delete left in `/var/lib/flow/opencode-drop/`. Flow runs it every `BACKEND_JANITOR_HOURS`
+(default 24, 0 off; first pass 5 minutes after start) on each warm, running sandbox (a stopped one is never started
+for it) as two calls: releases and OpenCode retries under the project's lock, the one its delivery of a release
+holds, then Docker without it (a prune may take minutes and must not hold up a session's start). After every
+bring-up it makes only the first (right after a start every container without a restart policy is exited, so its
+image would look unused). One `janitor` log record per sandbox and run. Never touched: containers (no `container
+prune`, no `system prune`: a stopped compose stack and its volumes survive), named volumes, the home volume's
+caches, metering. At every start Flow also lists its Incus project and logs every instance no sandbox row names
+(`janitor: orphan instance`), whatever the interval; it never deletes one, since a dev and a production Flow may
+share the project. Everything is best effort and logged.
+
 **Session.** create (DB row, name, branch) → worktrees on fresh `origin/<default>` → `PUT /v1/sessions/{id}` starts the
 host → `session.started` → turns → idle with the host alive (token economy) → archive (`DELETE /api/sessions/{id}`)
 closes the session's terminal (a shell would keep its credential), stops the host and drops the session's work,

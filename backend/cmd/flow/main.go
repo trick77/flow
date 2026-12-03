@@ -112,15 +112,16 @@ func serve() error {
 			return err
 		}
 		defer func() { _ = db.Close() }()
-		svc, err := wire(base, cfg, db, hub, &opts.Areas)
+		svc, manager, err := wire(base, cfg, db, hub, &opts.Areas)
 		if err != nil {
 			return err
 		}
-		// Runs before db.Close (defers run last first): background title calls and the idle rule end with base and
-		// are waited for, so none touches the database after it closed.
+		// Runs before db.Close (defers run last first): background title calls, the idle rule and the janitor end
+		// with base and are waited for, so none touches the database after it closed.
 		defer func() {
 			cancel()
 			svc.WaitSettle()
+			manager.WaitJanitor()
 			if !svc.FlushTitles(titleFlushTimeout) {
 				slog.Warn("helper title calls still running at shutdown")
 			}
@@ -190,20 +191,20 @@ func sealKey(cfg config.Config) ([]byte, error) {
 
 // wire builds the areas of the walking skeleton: projects, sandboxes on Incus, sessions, timeline, credentials.
 func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apitypes.AppEvent],
-	areas *httpapi.Areas) (*sessions.Service, error) {
+	areas *httpapi.Areas) (*sessions.Service, *sandboxes.Manager, error) {
 	key, err := sealKey(cfg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sealer, err := credentials.NewAESSealer(key)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	runtime, err := incus.New(incus.Config{URL: cfg.IncusURL, Project: cfg.IncusProject, Pool: cfg.IncusPool,
 		CertFile: cfg.IncusCert, KeyFile: cfg.IncusKey, ServerCertFile: cfg.IncusServerCert,
 		ReservedCPUs: cfg.SandboxReservedCPUs})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	projectStore := projects.SQL{DB: db}
 	creds := &credentials.Service{Store: credentials.SQL{DB: db}, Sealer: sealer, Log: slog.Default(),
@@ -227,7 +228,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.Replay = cfg.SessionReplay
 	svc.SettleAfter = time.Duration(cfg.SessionSettleDays) * 24 * time.Hour
 	if err := attachHelper(svc, cfg.Helper, os.LookupEnv, meter, slog.Default()); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	svc.Preferences = func(ctx context.Context) (flowdproto.Preferences, error) {
 		p, err := profile.SQL{DB: db}.Get(ctx)
@@ -243,7 +244,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	cs := &configsync.Service{Profile: profile.SQL{DB: db}, Jobs: manager, Publish: publish, Log: slog.Default()}
 	// A sync the last process left running never ends: recorded failed before anything serves.
 	if err := cs.Recover(ctx); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// A Claude host starts with the owner's config as fresh as it gets in a bounded wait; a sync that takes longer
 	// finishes on its own, a failed one leaves the last good checkout.
@@ -257,9 +258,13 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	}
 	// Archives made while a sandbox was stopped are finished when it is up again, and turns its stop cut off are
 	// closed.
+	// The janitor starts before any bring-up can call its hook; its first pass waits minutes anyway.
+	janitorAfterStart := manager.GoJanitor(ctx)
 	manager.Warmed = func(projectID string, api flowdproto.API) {
 		svc.Sweep(context.WithoutCancel(ctx), projectID, api)
 		svc.CloseLostTurns(context.WithoutCancel(ctx), projectID, api)
+		// Releases left by earlier deliveries go at every bring-up (janitor on only); Docker waits for the daily pass.
+		janitorAfterStart(projectID, api)
 	}
 	// A project's sandbox and rows go only when no session of it is in use (archived ones go with them).
 	active := func(ctx context.Context, projectID string) (int, error) {
@@ -267,12 +272,13 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		return len(list), err
 	}
 	manager.ActiveSessions = active
-	// Before the followers start: nothing runs yet, so a setup, stop or delete still recorded was cut off.
+	// Before the followers start: nothing runs yet, so a setup, stop or delete still recorded was cut off. It also
+	// reports the instances without a sandbox row, once per start, whether the janitor runs or not.
 	if err := manager.Reconcile(ctx); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := svc.Start(ctx); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// After Reconcile: a renewal due at start pushes to sandbox rows that are settled.
 	go gh.Run(ctx)
@@ -287,7 +293,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	areas.Timeline = &timeline.API{Sessions: svc, Hub: hub}
 	areas.Review = &review.API{Sessions: svc}
 	areas.Terminals = &terminals.API{Sessions: svc.Store, Projects: projectStore, Sandboxes: manager, Lock: svc.Lock}
-	return svc, nil
+	return svc, manager, nil
 }
 
 // githubService is the GitHub App area: the device flow and the user token, renewed by its Run loop and pushed to
@@ -336,7 +342,7 @@ func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, ru
 		MemoryHeadroom: cfg.SandboxMemoryHeadroom, HomeVolume: cfg.HomeVolume, Sidecar: bundle,
 		Addresses: sandboxes.SQLAddresses{DB: db, Network: cfg.SandboxNetwork},
 		Version:   version.String(), Log: slog.Default(), Wait: time.Minute, Poll: 200 * time.Millisecond,
-		LockWait: 2 * time.Second,
+		LockWait: 2 * time.Second, JanitorEvery: time.Duration(cfg.JanitorHours) * time.Hour,
 		// A setup script runs with a session's limits.
 		SetupTimeout: cfg.SetupTimeout, SetupLimits: flowdproto.Limits{MemoryMaxBytes: cfg.Session.MemoryBytes,
 			CPUQuotaPercent: cfg.Session.CPUPercent, TasksMax: cfg.Session.Tasks},
