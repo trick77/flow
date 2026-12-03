@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -31,6 +32,7 @@ import (
 	"github.com/trick77/flow/internal/github"
 	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/httpapi"
+	"github.com/trick77/flow/internal/logstore"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/profile"
 	"github.com/trick77/flow/internal/projects"
@@ -64,18 +66,23 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		os.Exit(httpx.Healthcheck(httpx.LocalURL(config.Addr(os.Getenv), "/healthz")))
 	}
+	// The server's own log: stderr as it was, its last lines in memory, the records from info up in the database once
+	// it is open.
+	logs := logstore.New(logstore.Options{RingSize: 5000, Keep: 14 * 24 * time.Hour, MaxRows: 50000})
 	// A bad BACKEND_LOG_LEVEL fails boot instead of logging at info.
-	if _, err := logging.Setup(logging.Options{Level: os.Getenv("BACKEND_LOG_LEVEL"), LevelVar: "BACKEND_LOG_LEVEL"}); err != nil {
+	if _, err := logging.Setup(logging.Options{Level: os.Getenv("BACKEND_LOG_LEVEL"), LevelVar: "BACKEND_LOG_LEVEL",
+		Writer: io.MultiWriter(os.Stderr, logs.Ring())}); err != nil {
 		slog.Error("fatal", logging.Err(err))
 		os.Exit(1)
 	}
-	if err := serve(); err != nil {
+	slog.SetDefault(slog.New(logs.Handler(slog.Default().Handler())))
+	if err := serve(logs); err != nil {
 		slog.Error("fatal", logging.Err(err))
 		os.Exit(1)
 	}
 }
 
-func serve() error {
+func serve(logs *logstore.Store) error {
 	// First, so the running build is identifiable even when startup fails later.
 	slog.Info("starting flow", "version", version.String())
 	cfg, err := config.Load(os.Getenv)
@@ -101,6 +108,7 @@ func serve() error {
 		if err != nil {
 			return err
 		}
+		oidc.SetLog(slog.Default().With("area", "auth"))
 		slog.Info("oidc sign-in", "issuer", cfg.OIDC.Issuer, "public_url", cfg.OIDC.PublicURL)
 		opts.Guard, opts.Areas.Auth = oidc, oidc
 	}
@@ -112,7 +120,10 @@ func serve() error {
 			return err
 		}
 		defer func() { _ = db.Close() }()
-		svc, manager, err := wire(base, cfg, db, hub, &opts.Areas)
+		// Before db.Close (defers run last first): the final flush still has the database.
+		logs.Attach(base, db)
+		defer logs.Close()
+		svc, manager, err := wire(base, cfg, db, hub, &opts.Areas, logs)
 		if err != nil {
 			return err
 		}
@@ -189,9 +200,11 @@ func sealKey(cfg config.Config) ([]byte, error) {
 	return key, nil
 }
 
-// wire builds the areas of the walking skeleton: projects, sandboxes on Incus, sessions, timeline, credentials.
+// wire builds the areas of the walking skeleton: projects, sandboxes on Incus, sessions, timeline, credentials. logs
+// is the server's own log store, attached to db.
 func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apitypes.AppEvent],
-	areas *httpapi.Areas) (*sessions.Service, *sandboxes.Manager, error) {
+	areas *httpapi.Areas, logs *logstore.Store) (*sessions.Service, *sandboxes.Manager, error) {
+	_ = logs // read by the log area once it is wired
 	key, err := sealKey(cfg)
 	if err != nil {
 		return nil, nil, err
@@ -207,7 +220,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		return nil, nil, err
 	}
 	projectStore := projects.SQL{DB: db}
-	creds := &credentials.Service{Store: credentials.SQL{DB: db}, Sealer: sealer, Log: slog.Default(),
+	creds := &credentials.Service{Store: credentials.SQL{DB: db}, Sealer: sealer, Log: areaLog("credentials"),
 		Profile: profile.SQL{DB: db}}
 	manager := sandboxManager(cfg, db, projectStore, runtime, sealer, hub)
 	manager.Env = creds.Env
@@ -227,7 +240,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		TasksMax: cfg.Session.Tasks}
 	svc.Replay = cfg.SessionReplay
 	svc.SettleAfter = time.Duration(cfg.SessionSettleDays) * 24 * time.Hour
-	if err := attachHelper(svc, cfg.Helper, os.LookupEnv, meter, slog.Default()); err != nil {
+	if err := attachHelper(svc, cfg.Helper, os.LookupEnv, meter, areaLog("helper")); err != nil {
 		return nil, nil, err
 	}
 	svc.Preferences = func(ctx context.Context) (flowdproto.Preferences, error) {
@@ -241,7 +254,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		return api.CloseTerminal(ctx, terminals.SessionTerminalID(id, 1))
 	}
 	publish := func(e apitypes.AppEvent) { hub.Publish(e) }
-	cs := &configsync.Service{Profile: profile.SQL{DB: db}, Jobs: manager, Publish: publish, Log: slog.Default()}
+	cs := &configsync.Service{Profile: profile.SQL{DB: db}, Jobs: manager, Publish: publish, Log: areaLog("configsync")}
 	// A sync the last process left running never ends: recorded failed before anything serves.
 	if err := cs.Recover(ctx); err != nil {
 		return nil, nil, err
@@ -299,7 +312,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 // githubService is the GitHub App area: the device flow and the user token, renewed by its Run loop and pushed to
 // warm sandboxes on every change (creds.Changed); unavailable without BACKEND_GITHUB_CLIENT_ID.
 func githubService(cfg config.Config, creds *credentials.Service, hub *sse.Hub[apitypes.AppEvent]) *github.Service {
-	gh := &github.Service{Store: creds.Store, Sealer: creds.Sealer, Log: slog.Default(),
+	gh := &github.Service{Store: creds.Store, Sealer: creds.Sealer, Log: areaLog("github"),
 		Changed:   func() { creds.Changed() },
 		Publish:   func() { hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindConnectionsUpdated}) },
 		Anonymous: projects.RemoteDefaultBranch(github.WebURL+"/", &http.Client{Timeout: 30 * time.Second})}
@@ -341,7 +354,7 @@ func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, ru
 		Memory: cfg.SandboxMemory, CPUs: cfg.SandboxCPUs, MemoryTotal: cfg.SandboxMemoryTotal,
 		MemoryHeadroom: cfg.SandboxMemoryHeadroom, HomeVolume: cfg.HomeVolume, Sidecar: bundle,
 		Addresses: sandboxes.SQLAddresses{DB: db, Network: cfg.SandboxNetwork},
-		Version:   version.String(), Log: slog.Default(), Wait: time.Minute, Poll: 200 * time.Millisecond,
+		Version:   version.String(), Log: areaLog("sandboxes"), Wait: time.Minute, Poll: 200 * time.Millisecond,
 		LockWait: 2 * time.Second, JanitorEvery: time.Duration(cfg.JanitorHours) * time.Hour,
 		// A setup script runs with a session's limits.
 		SetupTimeout: cfg.SetupTimeout, SetupLimits: flowdproto.Limits{MemoryMaxBytes: cfg.Session.MemoryBytes,
@@ -397,5 +410,8 @@ func serialChanges(lookup func(context.Context, string) (apitypes.Sandbox, error
 func sessionService(db *sql.DB, projectStore projects.SQL, sb sessions.Sandboxes,
 	hub *sse.Hub[apitypes.AppEvent]) *sessions.Service {
 	return &sessions.Service{Store: sessions.SQL{DB: db}, Projects: projectStore, Sandboxes: sb, Hub: hub,
-		Log: slog.Default(), Meter: &metering.Recorder{Store: metering.SQL{DB: db}}}
+		Log: areaLog("sessions"), Meter: &metering.Recorder{Store: metering.SQL{DB: db}}}
 }
+
+// areaLog is the default logger with the area its records are filed under in the server's log.
+func areaLog(area string) *slog.Logger { return slog.Default().With("area", area) }

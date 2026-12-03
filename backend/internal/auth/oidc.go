@@ -81,6 +81,9 @@ func NewOIDC(ctx context.Context, cfg config.OIDC) (*OIDC, error) {
 		group: cfg.Group, callbackTimeout: callbackTimeout, log: slog.Default()}, nil
 }
 
+// SetLog has sign-in records go to l instead of slog's default; call it before serving.
+func (o *OIDC) SetLog(l *slog.Logger) { o.log = l }
+
 // admits is the single-owner rule: the configured subject, or a member of the configured group. Checked at the
 // callback and again on every request against the cookie's claims, so a changed setting applies to live sessions.
 // The groups are those of the sign-in: a removal at the provider reaches Flow only when the session ends

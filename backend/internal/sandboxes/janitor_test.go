@@ -111,6 +111,7 @@ func TestJanitorAfterStart_skipsDockerUnderTheLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	logged := jsonLog(r)
 	calls := recordLock(r)
 	unlock := r.m.lock(pid)
 	done := make(chan struct{})
@@ -131,6 +132,9 @@ func TestJanitorAfterStart_skipsDockerUnderTheLock(t *testing.T) {
 	if got := calls(); !slices.Equal(got, []lockedCall{{o: flowdproto.JanitorOptions{SkipDocker: true}, locked: true}}) {
 		t.Errorf("calls %+v", got)
 	}
+	if recs := logged.records(t, "janitor"); len(recs) != 1 || recs[0]["run"] != "start" || recs[0]["area"] != "janitor" {
+		t.Errorf("records %+v", recs)
+	}
 }
 
 // Every pass logs one record per sandbox with stable fields; a failure adds err, never stops the pass.
@@ -149,14 +153,19 @@ func TestJanitorPass_oneRecordPerSandbox(t *testing.T) {
 		t.Fatalf("records %+v", recs)
 	}
 	rec := recs[0]
-	for k, v := range map[string]any{"sandbox": InstanceName(pid), "project": pid, "releases_removed": 2.0,
-		"freed_bytes": 960.0, "docker": "image prune: Total reclaimed space: 0B", "opencode_dropped": 1.0} {
+	for k, v := range map[string]any{"area": "janitor", "sandbox": InstanceName(pid), "project": pid,
+		"releases_removed": 2.0,
+		"freed_bytes":      960.0, "docker": "image prune: Total reclaimed space: 0B", "opencode_dropped": 1.0} {
 		if rec[k] != v {
 			t.Errorf("%s = %v, want %v", k, rec[k], v)
 		}
 	}
 	if _, ok := rec["duration_ms"]; !ok {
 		t.Error("no duration_ms")
+	}
+	run, _ := rec["run"].(string)
+	if len(run) != 8 || strings.Trim(run, "0123456789abcdef") != "" {
+		t.Errorf("run %q, want 8 hex chars", run)
 	}
 	if _, ok := rec["err"]; ok {
 		t.Errorf("err on success: %v", rec["err"])
@@ -166,7 +175,10 @@ func TestJanitorPass_oneRecordPerSandbox(t *testing.T) {
 	r.m.JanitorPass(ctx)
 	recs = logged.records(t, "janitor")
 	if len(recs) != 2 || !strings.Contains(recs[1]["err"].(string), "disk on fire") || recs[1]["level"] != "WARN" {
-		t.Errorf("failure record %+v", recs)
+		t.Fatalf("failure record %+v", recs)
+	}
+	if recs[1]["run"] == run {
+		t.Errorf("two passes share run %q", run)
 	}
 	if got := r.d.fake.Janitors(); len(got) != 4 {
 		t.Errorf("a failed releases call skipped Docker: %+v", got)
@@ -189,7 +201,7 @@ func TestReconcile_reportsOrphansWithTheJanitorOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	recs := logged.records(t, "janitor: orphan instance")
-	if len(recs) != 1 || recs[0]["instance"] != "flow-leftover" {
+	if len(recs) != 1 || recs[0]["instance"] != "flow-leftover" || recs[0]["area"] != "janitor" {
 		t.Errorf("orphan records %+v", recs)
 	}
 	if _, ok := r.rt.Instance("flow-leftover"); !ok {

@@ -2,6 +2,8 @@ package sandboxes
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"sync"
@@ -9,6 +11,16 @@ import (
 
 	"github.com/trick77/flow/internal/flowdproto"
 )
+
+// janitorArea is the log area of the janitor's records, over the manager's.
+const janitorArea = "janitor"
+
+// janitorRun is a pass's short id, so a log viewer can group its per-sandbox records.
+func janitorRun() string {
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
 
 // DefaultJanitorDelay is how long after Flow's start the first janitor pass runs: past the reconnects and bring-ups a
 // start sets off.
@@ -89,10 +101,11 @@ func (m *Manager) JanitorPass(ctx context.Context) {
 	rows, err := m.Store.List(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			m.Log.Error("janitor: listing sandboxes", "err", err)
+			m.Log.Error("janitor: listing sandboxes", "area", janitorArea, "err", err)
 		}
 		return
 	}
+	run := janitorRun()
 	for _, sb := range rows {
 		if ctx.Err() != nil {
 			return
@@ -100,7 +113,8 @@ func (m *Manager) JanitorPass(ctx context.Context) {
 		api, err := m.Warm(ctx, sb.ProjectID)
 		if err != nil {
 			if !errors.Is(err, ErrNotWarm) && !errors.Is(err, ErrMayRun) && ctx.Err() == nil {
-				m.Log.Warn("janitor: sandbox not reached", "sandbox", sb.Instance, "project", sb.ProjectID, "err", err)
+				m.Log.Warn("janitor: sandbox not reached", "area", janitorArea, "run", run, "sandbox", sb.Instance,
+					"project", sb.ProjectID, "err", err)
 			}
 			continue
 		}
@@ -111,7 +125,7 @@ func (m *Manager) JanitorPass(ctx context.Context) {
 			r.Docker = d.Docker
 			err = errors.Join(err, derr)
 		}
-		m.logJanitor(ctx, sb.Instance, sb.ProjectID, r, time.Since(t0), err)
+		m.logJanitor(ctx, run, sb.Instance, sb.ProjectID, r, time.Since(t0), err)
 	}
 }
 
@@ -125,7 +139,7 @@ func (m *Manager) JanitorAfterStart(ctx context.Context, projectID string, api f
 	}
 	t0 := time.Now()
 	r, err := m.janitorLocked(ctx, projectID, api, false)
-	m.logJanitor(ctx, instance, projectID, r, time.Since(t0), err)
+	m.logJanitor(ctx, "start", instance, projectID, r, time.Since(t0), err)
 }
 
 // janitorLocked makes flowd's releases call ({SkipDocker}) under the project's lock, the one a delivery holds, so no
@@ -141,11 +155,12 @@ func (m *Manager) janitorLocked(ctx context.Context, projectID string, api flowd
 	return api.Janitor(ctx, flowdproto.JanitorOptions{SkipDocker: true})
 }
 
-// logJanitor writes one janitor run's record for a sandbox, with fields a log viewer filters on.
-func (m *Manager) logJanitor(ctx context.Context, instance, projectID string, r flowdproto.JanitorReport,
+// logJanitor writes one janitor run's record for a sandbox, with fields a log viewer filters on. run is the pass's
+// id, "start" after a bring-up.
+func (m *Manager) logJanitor(ctx context.Context, run, instance, projectID string, r flowdproto.JanitorReport,
 	took time.Duration, err error) {
-	attrs := []any{"sandbox", instance, "project", projectID, "releases_removed", len(r.ReleasesRemoved),
-		"freed_bytes", r.FreedBytes, "docker", r.Docker, "opencode_dropped", r.OpenCodeDropped,
+	attrs := []any{"area", janitorArea, "run", run, "sandbox", instance, "project", projectID,
+		"releases_removed", len(r.ReleasesRemoved), "freed_bytes", r.FreedBytes, "docker", r.Docker, "opencode_dropped", r.OpenCodeDropped,
 		"duration_ms", took.Milliseconds()}
 	level := slog.LevelInfo
 	if err != nil {
@@ -161,14 +176,14 @@ func (m *Manager) Orphans(ctx context.Context) {
 	states, err := m.Runtime.List(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			m.Log.Warn("janitor: listing instances", "err", err)
+			m.Log.Warn("janitor: listing instances", "area", janitorArea, "err", err)
 		}
 		return
 	}
 	rows, err := m.Store.List(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			m.Log.Warn("janitor: listing sandboxes", "err", err)
+			m.Log.Warn("janitor: listing sandboxes", "area", janitorArea, "err", err)
 		}
 		return
 	}
@@ -178,7 +193,7 @@ func (m *Manager) Orphans(ctx context.Context) {
 	}
 	for _, st := range states {
 		if !known[st.Name] {
-			m.Log.Warn("janitor: orphan instance", "instance", st.Name, "status", st.Status,
+			m.Log.Warn("janitor: orphan instance", "area", janitorArea, "instance", st.Name, "status", st.Status,
 				"hint", "no sandbox row: not Flow's or left over; remove it by hand if it is")
 		}
 	}

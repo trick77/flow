@@ -2,7 +2,7 @@
 
 # Database schema
 
-23 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+24 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## credentials
 
@@ -31,6 +31,33 @@ Indexes:
 Checks:
 
 - `CHECK (kind IN ('github', 'claude_token', 'anthropic', 'opencode_provider'))`
+
+## log_records
+
+Go types:
+
+- `logstore.Record` (internal/logstore): Record is one stored server log record, redacted. Attrs holds the record's attrs flattened (groups as a.b), without the top-level area, project, sandbox and session, which have their own columns.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | INTEGER | no |  | 1 |
+| `at` | TEXT | no |  |  |
+| `level` | TEXT | no |  |  |
+| `area` | TEXT | no |  |  |
+| `msg` | TEXT | no |  |  |
+| `attrs` | TEXT | no | `'{}'` |  |
+| `project` | TEXT | yes |  |  |
+| `sandbox` | TEXT | yes |  |  |
+| `session` | TEXT | yes |  |  |
+
+Indexes:
+
+- `log_records_area_at` (`area`, `at`)
+- `log_records_at` (`at`)
+
+Checks:
+
+- `CHECK (level IN ('INFO', 'WARN', 'ERROR'))`
 
 ## metering_check_runs
 
@@ -702,6 +729,17 @@ erDiagram
         TEXT refresh_expires_at
         TEXT created_at
         TEXT updated_at
+    }
+    log_records {
+        INTEGER id PK
+        TEXT at
+        TEXT level
+        TEXT area
+        TEXT msg
+        TEXT attrs
+        TEXT project
+        TEXT sandbox
+        TEXT session
     }
     metering_check_runs {
         TEXT id PK
