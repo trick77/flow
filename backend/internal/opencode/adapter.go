@@ -566,8 +566,8 @@ func (r *run) catchUp() {
 
 // coverCatchUp settles a cover turn the stream broke under before its report run was seen delivered, once the stream is
 // back and the children were caught up (catchUpChildren). A child that still runs keeps the turn going, and so does a
-// report run that runs now, which the turn takes up from its record like a run the server started (resumeProviderRun).
-// A report run that began and ended in the break ends the turn from its record, as a provider turn's end does, unless a
+// report run that runs now, which the turn takes up from its record like a run the server started (resumeProviderRun),
+// unless it is the run of a turn that ended while it ran on (stale): that one is the tail the turn drops. A report run that began and ended in the break ends the turn from its record, as a provider turn's end does, unless a
 // child still runs: then its rows and steps go into the turn, which goes on (coverReport). With
 // nothing running and no report in the record, the subagent's work it carried is done: it ends completed (interrupted
 // when the owner stopped it), and no flag stops the session before the next post, since nothing runs. A read that
@@ -592,7 +592,10 @@ func (r *run) coverCatchUp() {
 		r.parentRuns = true
 		r.stopReport()
 		r.coverSettled()
-		if found && len(msgs) > 0 && msgs[0].Type == "synthetic" {
+		// A run whose trigger is the anchor of a turn that ended while it ran on (stale) is that turn's run, shown
+		// already: it is the tail the turn drops (oldTail), not its own, and its end frame ends nothing; a report run
+		// the turn takes starts after it.
+		if found && len(msgs) > 0 && msgs[0].Type == "synthetic" && msgs[0].ID != r.stale {
 			if r.mutedTrigger(msgs[0]) {
 				r.muteRun()
 				return
