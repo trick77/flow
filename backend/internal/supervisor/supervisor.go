@@ -924,7 +924,10 @@ func (s *Supervisor) session(ctx, qctx context.Context, id string, fromLog bool)
 // ends in the log as interrupted with its open request expired, instead of staying open until a next start calls it
 // lost; then the unit is stopped and its environment file removed. Those need no spec: one that is missing or
 // unreadable (it lies in the agent's directory) must not keep a host with its credential running. Only the remove
-// step works from the spec. Under the unit's lock, as EnsureSession.
+// step works from the spec: archive is the owner's drop. Every worktree goes, dirty or not, with its branch, own
+// commits or not; then the session directory, its claim, Claude's transcripts and session-env, the SDK recording and
+// the OpenCode session. The log (events.jsonl) and spec.json stay. A directory another session claims is left alone.
+// Under the unit's lock, as EnsureSession.
 func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) error {
 	if !layout.ValidName(id) {
 		return invalid("session id %q", id)
@@ -954,36 +957,127 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 	}
 	s.forgetLog(id)
 	s.forgetNotices(id)
-	// Safe to run again after any partial run: a worktree already gone counts as removed.
-	kept := false
+	// spec.json lies in a directory the agent can write, and flowd removes as root: what it removes must be what
+	// flowd would have written, checked here again before anything goes.
+	sessionDir := path.Clean(layout.SessionDir(sp.Session.Name))
+	if !layout.ValidName(sp.Session.Name) || path.Clean(sp.Dir) != sessionDir {
+		s.o.Log.Warn("session spec names a directory flowd did not make: nothing removed", "session", id,
+			"dir", sp.Dir)
+		return nil
+	}
+	// The directory's claim decides whose work lies there: one another session holds is never touched.
+	claim := s.p(layout.SessionClaim(sp.Session.Name))
+	if b, err := os.ReadFile(claim); err == nil { //nolint:gosec // layout path
+		if owner := strings.TrimSpace(string(b)); owner != id {
+			s.o.Log.Warn("session directory belongs to another session: nothing removed", "session", id,
+				"dir", sp.Dir, "owner", owner)
+			return nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// Safe to run again after any partial run: a worktree or branch already gone counts as removed.
 	for _, w := range sp.Worktrees {
-		dir, _ := repoDir(w.Repo)
+		dir, ok := repoDir(w.Repo)
+		if !ok || path.Dir(path.Clean(w.Path)) != sessionDir || !sessionBranch(w.Branch) {
+			s.o.Log.Warn("session spec names a worktree flowd did not make: skipped", "session", id,
+				"repo", w.Repo, "worktree", w.Path, "branch", w.Branch)
+			continue
+		}
+		own := ownBranch(w.Branch, sp.Session.Name)
+		if !own {
+			s.o.Log.Warn("session spec names another session's branch: branch kept", "session", id,
+				"worktree", w.Path, "branch", w.Branch)
+		}
 		checkout := s.p(layout.Checkout(dir))
 		unlock := s.lock(checkout)
-		dirty, err := s.removeWorktree(ctx, checkout, s.p(w.Path), w)
+		err := s.removeWorktree(ctx, checkout, s.p(w.Path), w, own)
 		unlock()
 		if err != nil {
 			return err
 		}
-		if dirty {
-			kept = true
-			s.o.Log.Warn("worktree kept: it holds uncommitted or untracked changes", "session", id, "worktree", w.Path,
-				"branch", w.Branch)
-		}
 	}
-	if kept {
-		// The directory and its claim stay with the kept work: a later session of that name must not adopt it.
-		return nil
+	// Root removes in directories the agent owns: never through a link it planted on the way.
+	if err := removeTreeNoFollow(s.o.Root, sp.Dir); err != nil {
+		return err
 	}
-	_ = os.Remove(s.p(sp.Dir)) // only when empty
-	// The worktrees are gone: the directory's name may serve another session. Only this session's claim is freed.
-	claim := s.p(layout.SessionClaim(sp.Session.Name))
-	if b, err := os.ReadFile(claim); err == nil && strings.TrimSpace(string(b)) == id { //nolint:gosec // layout path
-		if err := os.Remove(claim); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
+	// The directory is gone: its name may serve another session. The claim is absent or this session's (above).
+	if err := os.Remove(claim); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	s.dropClaudeState(id)
+	// The log's directory is the agent's (the host writes there): the same guard.
+	if err := removeTreeNoFollow(s.o.Root, path.Join(path.Dir(layout.EventLog(id)), layout.SDKRecording)); err != nil {
+		s.o.Log.Warn("archive: SDK recording not removed", "session", id, "err", err)
+	}
+	if sp.Session.Provider == event.ProviderOpencode {
+		s.dropOpenCodeSession(ctx, id)
 	}
 	return nil
+}
+
+// splitBelow splits rel (a slash path, layout's form) into the directory below root and the last name, for
+// removeTreeNoFollow: base is root, / when root is empty. rel naming root itself is refused.
+func splitBelow(root, rel string) (base, dir, name string, err error) {
+	if base = root; base == "" {
+		base = "/"
+	}
+	clean := strings.TrimPrefix(path.Clean("/"+rel), "/")
+	if clean == "" {
+		return "", "", "", fmt.Errorf("refusing to remove %q: no path below the root", rel)
+	}
+	return base, path.Dir(clean), path.Base(clean), nil
+}
+
+// ownBranch reports whether branch is the one flowd made for the session name (sessions.Service names it
+// flow/<name>): the spec lies where the agent can write, and archive must not delete another session's branch.
+func ownBranch(branch, name string) bool { return branch == "flow/"+name }
+
+// sessionBranch reports whether name is a session branch flowd would make and may delete: under flow/, no "..",
+// no leading "-" (an option to git), no white space.
+func sessionBranch(name string) bool {
+	return strings.HasPrefix(name, "flow/") && !strings.Contains(name, "..") && !strings.HasPrefix(name, "-") &&
+		!strings.ContainsAny(name, " \t\n\r\v\f")
+}
+
+// dropClaudeState removes what Claude Code keeps of a session under its config directory: the transcript
+// (projects/<cwd>/<id>.jsonl), its directory of subagent transcripts and tool results (projects/<cwd>/<id>/) and
+// session-env/<id>; a projects/<cwd> left empty goes too. The provider's session id is Flow's. Best effort: a failure
+// is logged, never an archive's failure.
+func (s *Supervisor) dropClaudeState(id string) {
+	if id == "" || strings.ContainsAny(id, `/\*?[]`) || strings.Contains(id, "..") {
+		return
+	}
+	// flowd runs as root in directories the agent owns (ClaudeConfig and everything below it): every removal goes
+	// through removeTreeNoFollow, so a link on the way never aims it anywhere else. The listing only finds names.
+	projects := path.Join(layout.ClaudeConfig, "projects")
+	entries, err := os.ReadDir(s.p(projects))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		s.o.Log.Warn("archive: Claude state not listed", "session", id, "err", err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() { // a link is no directory here: ReadDir does not follow it
+			continue
+		}
+		cwd := path.Join(projects, e.Name())
+		removed := false
+		for _, rel := range []string{path.Join(cwd, id+".jsonl"), path.Join(cwd, id)} {
+			if _, err := os.Lstat(s.p(rel)); err != nil {
+				continue
+			}
+			if err := removeTreeNoFollow(s.o.Root, rel); err != nil {
+				s.o.Log.Warn("archive: Claude state not removed", "session", id, "path", rel, "err", err)
+				continue
+			}
+			removed = true
+		}
+		if removed {
+			_ = removeEmptyDirNoFollow(s.o.Root, cwd) // only when empty
+		}
+	}
+	if err := removeTreeNoFollow(s.o.Root, path.Join(layout.ClaudeConfig, "session-env", id)); err != nil {
+		s.o.Log.Warn("archive: Claude session-env not removed", "session", id, "err", err)
+	}
 }
 
 // shutdownWait bounds the host.shutdown StopSession sends before it stops the unit: a host that does not answer is
@@ -1005,50 +1099,31 @@ func (s *Supervisor) shutdownHost(ctx context.Context, id string, reason event.S
 	}
 }
 
-// removeWorktree removes one worktree of a session and its branch; callers hold the checkout's lock. A worktree with
-// uncommitted or untracked changes is kept with its branch (dirty true): only the owner may drop work, and a status
-// that cannot be read never counts as clean. The branch is deleted only when every commit on it is reachable from
-// its base (nothing of its own, or merged since): a branch with commits of its own stays, pushed or not, for the
-// owner to decide.
-func (s *Supervisor) removeWorktree(ctx context.Context, checkout, dir string, w flowdproto.WorktreeState) (dirty bool, err error) {
+// removeWorktree drops one worktree of a session and its branch; callers hold the checkout's lock. Archive is the
+// owner's drop: uncommitted and untracked changes go with the worktree (forced twice, so a locked one goes too), and
+// the branch is deleted whether it holds commits of its own or not, pushed or not. deleteBranch false (the spec names
+// a branch that is not the session's own) leaves the branch.
+func (s *Supervisor) removeWorktree(ctx context.Context, checkout, dir string, w flowdproto.WorktreeState,
+	deleteBranch bool) error {
 	if _, err := os.Stat(dir); err == nil {
-		status, err := s.git(ctx, dir, "status", "--porcelain")
-		if err != nil {
-			return false, fmt.Errorf("worktree %s: %w", dir, err)
-		}
-		if status != "" {
-			return true, nil
-		}
-		if _, err := s.git(ctx, checkout, "worktree", "remove", "--force", dir); err != nil {
-			return false, err
+		if _, err := s.git(ctx, checkout, "worktree", "remove", "--force", "--force", dir); err != nil {
+			return err
 		}
 	} else if errors.Is(err, os.ErrNotExist) {
 		if _, err := s.git(ctx, checkout, "worktree", "prune"); err != nil {
-			return false, err
+			return err
 		}
 	} else {
-		return false, err
+		return err
+	}
+	if !deleteBranch {
+		return nil
 	}
 	if _, err := s.git(ctx, checkout, "rev-parse", "--verify", "--quiet", "refs/heads/"+w.Branch); err != nil {
-		return false, nil //nolint:nilerr // no such branch (removed before): done
+		return nil //nolint:nilerr // no such branch (removed before): done
 	}
-	// A base ref gone since (fetch --prune after an upstream rename) counts from the recorded base commit; without
-	// one the branch stays, which only leaves the owner a branch to delete.
-	base := w.BaseRef
-	if _, err := s.git(ctx, checkout, "rev-parse", "--verify", "--quiet", base+"^{commit}"); err != nil {
-		if base = w.BaseSHA; base == "" {
-			return false, nil
-		}
-	}
-	own, err := s.ownCommits(ctx, checkout, base, w.Branch)
-	if err != nil && base != w.BaseRef {
-		return false, nil //nolint:nilerr // the recorded base is unreadable too: the branch stays
-	}
-	if err != nil || own > 0 {
-		return false, err
-	}
-	_, err = s.git(ctx, checkout, "branch", "-D", w.Branch)
-	return false, err
+	_, err := s.git(ctx, checkout, "branch", "-D", w.Branch)
+	return err
 }
 
 // claim makes session id the owner of the session directory name, or refuses when another id owns it: worktrees

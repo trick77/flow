@@ -87,8 +87,8 @@ func TestStopWithRemove_isRetryable(t *testing.T) {
 }
 
 // Finding 6: a new session never inherits a leftover branch: one without commits of its own is reset to the fresh
-// base, one with commits of its own is refused and kept. Stop-with-remove deletes a session branch only when it holds
-// no commits beyond its base.
+// base, one with commits of its own is refused and kept. Stop-with-remove deletes a session's branch, commits of its
+// own or not.
 func TestLeftoverBranches(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
@@ -129,7 +129,7 @@ func TestLeftoverBranches(t *testing.T) {
 		t.Errorf("the branch with work moved: %s, want %s", got, mine)
 	}
 
-	// Stop-with-remove: the empty session branch goes, one with work stays.
+	// Stop-with-remove: the session branch goes, empty or with work of its own.
 	if err := r.api.StopSession(ctx, "s1", true); err != nil {
 		t.Fatal(err)
 	}
@@ -146,8 +146,8 @@ func TestLeftoverBranches(t *testing.T) {
 	if err := r.api.StopSession(ctx, "s3", true); err != nil {
 		t.Fatal(err)
 	}
-	if out, _ := exec.Command("git", "-C", checkout, "branch", "--list", "flow/work").Output(); strings.TrimSpace(string(out)) == "" {
-		t.Error("a session branch with commits of its own was deleted")
+	if out, _ := exec.Command("git", "-C", checkout, "branch", "--list", "flow/work").Output(); strings.TrimSpace(string(out)) != "" {
+		t.Error("a session branch with commits of its own was kept")
 	}
 }
 

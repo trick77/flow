@@ -864,7 +864,8 @@ func (s *Service) CommandHeld(ctx context.Context, id, cmdID string, kind event.
 	return res, true, commandError(err)
 }
 
-// stop closes the session's terminals and stops its host (remove: also its worktrees and directory claim). A
+// stop closes the session's terminals and stops its host (remove: also drops its worktrees, branches, directory,
+// claim and agent state; the log and spec stay). A
 // session flowd does not know has nothing to stop. The host is stopped even when closing a terminal failed: both
 // failures are returned.
 func (s *Service) stop(ctx context.Context, api flowdproto.API, id string, remove bool) error {
@@ -880,8 +881,8 @@ func (s *Service) stop(ctx context.Context, api flowdproto.API, id string, remov
 	return errors.Join(errs...)
 }
 
-// Archive closes a session's terminals, stops its host and removes its worktrees (branches with commits of their own
-// stay, and flowd keeps a worktree with uncommitted or untracked changes), then marks it archived and ends its
+// Archive closes a session's terminals, stops its host and drops its work (the owner's drop: worktrees dirty or not,
+// branches with commits of their own or not, the agent's session state), then marks it archived and ends its
 // follower; its log stays readable. A stopped sandbox is not started for it: nothing of the session runs there, so
 // the session is marked archived with its cleanup pending, which the sandbox's next bring-up does (Sweep). One that
 // is not warm while its instance may run fails the archive. Archiving an archived session again changes nothing.

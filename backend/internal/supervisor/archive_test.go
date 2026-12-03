@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net"
 	"os"
@@ -16,47 +17,193 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
-// Stop-with-remove (archive) keeps a worktree with uncommitted or untracked work, with its branch, the session
-// directory and its claim; a clean worktree beside it is removed as before.
-func TestStopWithRemove_keepsADirtyWorktree(t *testing.T) {
+// Stop-with-remove (archive) is the owner's drop: a worktree with untracked work and a branch with a commit of its own
+// go, with the session directory and its claim.
+func TestStopWithRemove_dropsADirtyWorktree(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit", "trick77/ship")); err != nil {
 		t.Fatal(err)
 	}
 	dirty := filepath.Join(r.root, layout.Worktree("demo", "toolkit"))
+	if err := os.WriteFile(filepath.Join(dirty, "committed.txt"), []byte("own commit"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, dirty, "add", "committed.txt")
+	gitRun(t, dirty, "commit", "-m", "own work")
 	if err := os.WriteFile(filepath.Join(dirty, "notes.txt"), []byte("unsaved work"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.api.StopSession(ctx, "s1", true); err != nil {
 		t.Fatalf("archive with a dirty worktree: %v", err)
 	}
-	if b, err := os.ReadFile(filepath.Join(dirty, "notes.txt")); err != nil || string(b) != "unsaved work" {
-		t.Errorf("the untracked work is gone: %q %v", b, err)
+	for _, repo := range []string{"toolkit", "ship"} {
+		if _, err := os.Stat(filepath.Join(r.root, layout.Worktree("demo", repo))); err == nil {
+			t.Errorf("worktree %s kept", repo)
+		}
+		if got := gitOut(t, filepath.Join(r.root, layout.Checkout(repo)), "branch", "--list", "flow/demo"); got != "" {
+			t.Errorf("branch of %s kept: %q", repo, got)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(r.root, layout.SessionDir("demo"))); err == nil {
+		t.Error("the session directory was kept")
+	}
+	if _, err := os.Stat(filepath.Join(r.root, layout.SessionClaim("demo"))); err == nil {
+		t.Error("the claim was kept")
+	}
+	// A second stop-with-remove finds nothing left and succeeds.
+	if err := r.api.StopSession(ctx, "s1", true); err != nil {
+		t.Fatalf("second archive: %v", err)
+	}
+}
+
+// A session directory another session claims is never touched by an archive: not its worktree, branch or directory.
+func TestStopWithRemove_claimOfAnotherSession(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.root, layout.SessionClaim("demo")), []byte("s2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.api.StopSession(ctx, "s1", true); err != nil {
+		t.Fatalf("archive of a directory another session claims: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(r.root, layout.Worktree("demo", "toolkit"))); err != nil {
+		t.Errorf("the other session's worktree is gone: %v", err)
 	}
 	if got := gitOut(t, filepath.Join(r.root, layout.Checkout("toolkit")), "branch", "--list", "flow/demo"); got == "" {
-		t.Error("the dirty worktree's branch was deleted")
+		t.Error("the other session's branch is gone")
 	}
-	if _, err := os.Stat(filepath.Join(r.root, layout.Worktree("demo", "ship"))); err == nil {
-		t.Error("the clean worktree was kept")
+	if b, err := os.ReadFile(filepath.Join(r.root, layout.SessionClaim("demo"))); err != nil || string(b) != "s2\n" {
+		t.Errorf("the other session's claim changed: %q %v", b, err)
 	}
-	if _, err := os.Stat(filepath.Join(r.root, layout.SessionClaim("demo"))); err != nil {
-		t.Error("the claim was freed while a worktree of the session is kept")
+}
+
+// A spec.json the agent edited to name another directory never aims stop-with-remove at it: that directory's files
+// stay.
+func TestStopWithRemove_specDirOutsideSessions(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
+		t.Fatal(err)
 	}
-	// Once the owner has dealt with the work, a second stop-with-remove removes it.
-	if err := os.Remove(filepath.Join(dirty, "notes.txt")); err != nil {
+	victim := filepath.Join(r.root, layout.Work, "victim", "keep.txt")
+	if err := os.MkdirAll(filepath.Dir(victim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(victim, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	specPath := filepath.Join(r.root, layout.SessionSpecFile("s1"))
+	b, err := os.ReadFile(specPath) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sp host.Spec
+	if err := json.Unmarshal(b, &sp); err != nil {
+		t.Fatal(err)
+	}
+	sp.Dir = layout.Work + "/victim"
+	if b, err = json.Marshal(sp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(specPath, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.api.StopSession(ctx, "s1", true) // refused or a no-op: either way nothing outside the session goes
+	if _, err := os.Stat(victim); err != nil {
+		t.Errorf("a file in the directory the spec names is gone: %v", err)
+	}
+}
+
+// A spec.json the agent edited to name another session's branch never has archive delete it: the worktree goes, the
+// foreign branch stays.
+func TestStopWithRemove_foreignBranch(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
+		t.Fatal(err)
+	}
+	checkout := filepath.Join(r.root, layout.Checkout("toolkit"))
+	gitRun(t, checkout, "branch", "flow/other", "origin/master")
+	specPath := filepath.Join(r.root, layout.SessionSpecFile("s1"))
+	b, err := os.ReadFile(specPath) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sp host.Spec
+	if err := json.Unmarshal(b, &sp); err != nil {
+		t.Fatal(err)
+	}
+	sp.Worktrees[0].Branch = "flow/other"
+	if b, err = json.Marshal(sp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(specPath, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.api.StopSession(ctx, "s1", true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(dirty); err == nil {
-		t.Error("the clean worktree stays after the second stop")
+	if got := gitOut(t, checkout, "branch", "--list", "flow/other"); got == "" {
+		t.Error("another session's branch was deleted")
+	}
+	if _, err := os.Stat(filepath.Join(r.root, layout.Worktree("demo", "toolkit"))); err == nil {
+		t.Error("the worktree was kept")
 	}
 }
 
-// Archiving works after the base ref is gone (fetch --prune after an upstream rename): the branch is judged against
-// the recorded base commit and, holding nothing of its own, deleted.
+// Archive drops the session's Claude state (transcript, its directory, session-env) and the SDK recording; a
+// projects directory left empty goes too. The log, the spec and another session's transcript stay.
+func TestStopWithRemove_dropsClaudeState(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	const id, other = "3f2a6c1e", "9d1e4b7a" // short: the host socket's path under a temporary root has a length limit
+	if _, err := r.api.EnsureSession(ctx, sessionSpec(id, "demo", "trick77/toolkit")); err != nil {
+		t.Fatal(err)
+	}
+	write := func(p string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claude := filepath.Join(r.root, layout.ClaudeConfig)
+	events := filepath.Join(r.root, layout.EventLog(id))
+	transcript := filepath.Join(claude, "projects", "-cwd", id+".jsonl")
+	sub := filepath.Join(claude, "projects", "-cwd", id, "a")
+	env := filepath.Join(claude, "session-env", id)
+	sdk := filepath.Join(filepath.Dir(events), layout.SDKRecording)
+	alone := filepath.Join(claude, "projects", "-alone", id+".jsonl")
+	otherTranscript := filepath.Join(claude, "projects", "-cwd", other+".jsonl")
+	for _, p := range []string{transcript, sub, env, sdk, alone, otherTranscript} {
+		write(p)
+	}
+	if _, err := os.Stat(events); err != nil {
+		write(events)
+	}
+	if err := r.api.StopSession(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{transcript, filepath.Dir(sub), env, sdk, filepath.Dir(alone)} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("%s kept", p)
+		}
+	}
+	for _, p := range []string{events, filepath.Join(r.root, layout.SessionSpecFile(id)), otherTranscript} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s gone: %v", p, err)
+		}
+	}
+}
+
+// Archiving works after the base ref is gone (fetch --prune after an upstream rename): the branch is deleted all the
+// same.
 func TestStopWithRemove_baseRefGone(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
