@@ -598,6 +598,22 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "effort"}
 		}
 	}
+	// Only the title and the flags reach the row here: model, effort and mode reach it through the session.settings
+	// the host logged for the command, which the follower mirrors, as it mirrors the agent's correction after it.
+	// Written here as well, a write landing after a mirrored correction would put the refused value back. The row
+	// write goes first: its guard (no setting aside of a session waiting for the owner) refuses the request before
+	// anything reached the agent.
+	rowChange := title != "" || f.Pinned != nil || f.Settled != nil
+	if rowChange {
+		err := s.Store.Update(ctx, id, Patch{Title: title, Pinned: f.Pinned, Settled: f.Settled})
+		if errors.Is(err, ErrNeedsOwner) {
+			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "settled"}
+		}
+		if err != nil {
+			return apitypes.Session{}, err
+		}
+		s.Publish(ctx, id) // a settings change is announced by the follower's mirror, with the values in force
+	}
 	var set event.SettingsSet
 	if model != "" && model != se.Model {
 		set.Model = model
@@ -614,24 +630,9 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 			return apitypes.Session{}, err
 		}
 	}
-	// Only the title and the flags: model, effort and mode reach the row through the session.settings the host logged
-	// for the command, which the follower mirrors, as it mirrors the agent's correction after it. Written here as
-	// well, a write landing after a mirrored correction would put the refused value back.
-	rowChange := title != "" || f.Pinned != nil || f.Settled != nil
-	if rowChange {
-		err = s.Store.Update(ctx, id, Patch{Title: title, Pinned: f.Pinned, Settled: f.Settled})
-		if errors.Is(err, ErrNeedsOwner) {
-			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "settled"}
-		}
-	}
-	if err == nil {
-		se, err = s.Store.Get(ctx, id)
-	}
+	se, err = s.Store.Get(ctx, id)
 	if err != nil {
 		return apitypes.Session{}, err
-	}
-	if rowChange {
-		s.Publish(ctx, id) // a settings change is announced by the follower's mirror, with the values in force
 	}
 	out, err := s.Describe(ctx, se)
 	if err != nil {

@@ -292,3 +292,42 @@ func TestApplyMirror_seenTurnEndKeepsSettled(t *testing.T) {
 		t.Errorf("unseen turn end: settled %v, unseen %v", se.SettledAt, se.Unseen)
 	}
 }
+
+// Setting aside goes to the row before any settings command: a request that also changes model, effort or mode on
+// a session waiting for the owner is refused with nothing sent to the agent.
+func TestUpdateSession_settleRefusedSendsNothing(t *testing.T) {
+	r := newRig(t)
+	id := newSession(t, r)
+	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{Status: "approval"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{`{"settled":true,"model":"claude-sonnet-5-5"}`, `{"settled":true,"effort":"max"}`,
+		`{"settled":true,"mode":"accept_edits","title":"x"}`} {
+		w := patch(t, r, id, body)
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"field":"settled"`) {
+			t.Errorf("%s: %d %s", body, w.Code, w.Body)
+		}
+	}
+	if got := settingsOf(t, r, id); len(got) != 0 {
+		t.Errorf("settings reached the agent: %+v", got)
+	}
+	// The store's own guard as well (a status mirrored after the service read the row): a store that reports the
+	// session idle to the service but holds it waiting.
+	r.svc.Store = idleOnGet{SQL: r.svc.Store.(SQL)}
+	if w := patch(t, r, id, `{"settled":true,"model":"claude-sonnet-5-5"}`); w.Code != http.StatusConflict ||
+		!strings.Contains(w.Body.String(), `"field":"settled"`) {
+		t.Errorf("guard in the write: %d %s", w.Code, w.Body)
+	}
+	if got := settingsOf(t, r, id); len(got) != 0 {
+		t.Errorf("settings reached the agent past the write's guard: %+v", got)
+	}
+}
+
+// idleOnGet reads every session as idle: the service's check passes, the write's guard sees the real status.
+type idleOnGet struct{ SQL }
+
+func (s idleOnGet) Get(ctx context.Context, id string) (Session, error) {
+	se, err := s.SQL.Get(ctx, id)
+	se.Status = "idle"
+	return se, err
+}

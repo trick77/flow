@@ -269,12 +269,15 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 }
 
 // SettleIdle implements Store in one statement, so a mirror or an owner's change between a read and the write cannot
-// be overwritten: the guard is the UPDATE's own.
+// be overwritten: the guard is the UPDATE's own. A parent stays while a child it started is live in the main list
+// (unseen, or busy or waiting): the sidebar groups the child under it.
 func (s SQL) SettleIdle(ctx context.Context, before, now time.Time) ([]string, error) {
 	b := store.Format(before)
 	rows, err := s.DB.QueryContext(ctx, `UPDATE sessions SET settled_at = ?
 		WHERE archived_at IS NULL AND settled_at IS NULL AND pinned = 0 AND unseen = 0
 		AND status IN ('idle', 'done', 'failed') AND last_activity_at < ? AND (unsettled_at IS NULL OR unsettled_at < ?)
+		AND NOT EXISTS (SELECT 1 FROM sessions c WHERE c.parent_id = sessions.id AND c.archived_at IS NULL
+			AND c.settled_at IS NULL AND (c.unseen = 1 OR c.status NOT IN ('idle', 'done', 'failed')))
 		RETURNING id`, store.Format(now), b, b)
 	if err != nil {
 		return nil, err

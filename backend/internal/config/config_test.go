@@ -94,15 +94,15 @@ func TestLoad_limits(t *testing.T) {
 	}
 }
 
-// The idle rule's days: 7 by default, 0 turns it off, anything but a whole number of 0 or more fails the start.
+// The idle rule's days: 7 by default, 0 turns it off, anything but a whole number from 0 to 3650 fails the start.
 func TestLoad_sessionSettleDays(t *testing.T) {
-	for value, want := range map[string]int{"": 7, "0": 0, "14": 14} {
+	for value, want := range map[string]int{"": 7, "0": 0, "14": 14, "3650": 3650} {
 		cfg, err := Load(lookup(oidcVars(map[string]string{"BACKEND_SESSION_SETTLE_DAYS": value})))
 		if err != nil || cfg.SessionSettleDays != want {
 			t.Errorf("%q: %d, %v, want %d", value, cfg.SessionSettleDays, err, want)
 		}
 	}
-	for _, value := range []string{"-1", "seven", "1.5", "7d"} {
+	for _, value := range []string{"-1", "seven", "1.5", "7d", "3651", "9999999999"} {
 		if _, err := Load(lookup(oidcVars(map[string]string{"BACKEND_SESSION_SETTLE_DAYS": value}))); err == nil ||
 			!strings.Contains(err.Error(), "BACKEND_SESSION_SETTLE_DAYS") {
 			t.Errorf("%q: %v", value, err)

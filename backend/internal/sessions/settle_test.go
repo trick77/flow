@@ -211,3 +211,47 @@ func TestSettleIdle_seenCountsFromTheMark(t *testing.T) {
 		t.Errorf("8 days after the mark: %d, %v", n, err)
 	}
 }
+
+// A parent is not set aside while a child it started is live in the main list (unseen, or busy); with a quiet seen
+// child it is, and the child by its own rule.
+func TestSettleIdle_liveChildKeepsTheParent(t *testing.T) {
+	r := newRig(t)
+	s := r.svc.Store.(SQL)
+	now := time.Now()
+	r.svc.Now = func() time.Time { return now }
+	r.svc.SettleAfter = 7 * day
+	long := now.Add(-30 * day)
+	mk := func(id string, parent *string) {
+		t.Helper()
+		if err := s.Create(t.Context(), Session{ID: id, ProjectID: "p1", ParentID: parent, Name: id, Provider: "claude",
+			Model: "m", Mode: "ask", Branch: "b-" + id}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		parent, child string
+		m             Mirror
+		settled       bool
+	}{
+		{"p-unseen", "c-unseen", Mirror{At: long, Status: "done", Unseen: true}, false},
+		{"p-working", "c-working", Mirror{At: long, Status: "working"}, false},
+		{"p-quiet", "c-quiet", Mirror{At: long, Status: "done"}, true},
+	} {
+		parent := c.parent
+		mk(c.parent, nil)
+		mk(c.child, &parent)
+		quietSince(t, r, c.parent, long, "done")
+		if err := s.ApplyMirror(t.Context(), c.child, c.m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := r.svc.SettleIdle(t.Context()); err != nil || n != 2 {
+		t.Errorf("settled %d, %v", n, err)
+	}
+	for id, want := range map[string]bool{"p-unseen": false, "c-unseen": false, "p-working": false,
+		"c-working": false, "p-quiet": true, "c-quiet": true} {
+		if got := settledRow(t, r, id); got != want {
+			t.Errorf("%s: settled %v, want %v", id, got, want)
+		}
+	}
+}

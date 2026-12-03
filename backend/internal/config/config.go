@@ -126,6 +126,9 @@ const DefaultSetupTimeout = 20 * time.Minute
 // working week and a weekend.
 const DefaultSessionSettleDays = 7
 
+// maxSessionSettleDays bounds BACKEND_SESSION_SETTLE_DAYS: ten years.
+const maxSessionSettleDays = 3650
+
 // Addr is BACKEND_ADDR as Load reads it (trimmed, empty is unset). The healthcheck subcommand probes it before
 // anything else is set up, so a broken rest of the environment cannot fail the probe.
 func Addr(getenv func(string) string) string {
@@ -163,8 +166,9 @@ func Load(getenv func(string) string) (Config, error) {
 	if cfg.SetupTimeout <= 0 {
 		r.Fail("BACKEND_SETUP_TIMEOUT: want a duration above zero")
 	}
-	if cfg.SessionSettleDays < 0 {
-		r.Fail("BACKEND_SESSION_SETTLE_DAYS: want 0 (off) or more")
+	// Ten years is the bound: far above it the days overflow a time.Duration.
+	if cfg.SessionSettleDays < 0 || cfg.SessionSettleDays > maxSessionSettleDays {
+		r.Fail("BACKEND_SESSION_SETTLE_DAYS: want 0 (off) to %d", maxSessionSettleDays)
 	}
 	checkAddrOffSandboxNetwork(r, cfg.Addr, cfg.SandboxNetwork)
 	// net.Listen would refuse it too, but only after the rest of startup ran.
