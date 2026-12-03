@@ -4,6 +4,7 @@ import type { GitHubRepo, Project } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import { connections, json, routeFetch } from "../test/routeFetch";
 import { AddProject } from "./AddProject";
+import { GitHubRow } from "./GitHubRow";
 import { forgetDeviceFlow } from "./useDeviceFlow";
 
 const en = resources.en.projects;
@@ -220,6 +221,82 @@ describe("AddProject with GitHub not connected", () => {
       fireEvent.click(screen.getByRole("button", { name: en.ghConnect }));
     });
     expect(screen.getByText(en.ghUnavailable)).toBeInTheDocument();
+  });
+});
+
+describe("AddProject and a code started in Settings", () => {
+  const start = json(200, {
+    userCode: "WDJB-MJHT",
+    verificationUri: "https://github.com/login/device",
+    expiresAt: "2026-11-28T10:15:00Z",
+    expiresInSeconds: 900,
+    intervalSeconds: 1,
+  });
+
+  it("leaves a reconnect alone: no poll, no outcome", async () => {
+    const calls = routeFetch({
+      "GET /api/connections": connections({
+        state: "connected",
+        available: true,
+      }),
+      "POST /api/connections/github/device": start,
+      "POST /api/connections/github/device/poll": json(200, {
+        state: "pending",
+      }),
+      "GET /api/github/repos": json(200, { items: [repo("octo/app")] }),
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const row = render(
+      <GitHubRow
+        connection={{ state: "connected", available: true, login: "octo" }}
+        onConnected={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: settings.reconnect }));
+    });
+    expect(screen.getByText("WDJB-MJHT")).toBeInTheDocument();
+    row.unmount();
+    await renderForm();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(calls.some((c) => c.url.endsWith("/poll"))).toBe(false);
+    expect(screen.queryByText("WDJB-MJHT")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(settings.deviceEnded)).toBeNull();
+  });
+
+  it("resumes a first connect", async () => {
+    const calls = routeFetch({
+      "GET /api/connections": connections({
+        state: "disconnected",
+        available: true,
+      }),
+      "POST /api/connections/github/device": start,
+      "POST /api/connections/github/device/poll": json(200, {
+        state: "pending",
+      }),
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const row = render(
+      <GitHubRow
+        connection={{ state: "disconnected", available: true }}
+        onConnected={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: settings.connect }));
+    });
+    row.unmount();
+    await renderForm();
+    expect(screen.getByText("WDJB-MJHT")).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1100);
+    });
+    expect(calls.some((c) => c.url.endsWith("/poll"))).toBe(true);
   });
 });
 

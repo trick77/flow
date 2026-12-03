@@ -55,13 +55,20 @@ type PollAnswer = Omit<GitHubConnection, "state"> & { state: string };
 // pending with intervalSeconds is a slow-down (the interval now in force);
 // disconnected means the code was denied; with noCode the server holds no
 // code (a restart, another tab ended it) and answers the connection as it
-// stands: not connected, the flow simply ended. expired, that the code
+// stands: not connected, the flow simply ended. Connected counts as this
+// flow's success only for a first connect (another tab confirmed the same
+// code first); for a reconnect it is the token stored before, so the flow
+// ended without a new one. expired, that the code
 // expired. A 501 means the server cannot connect GitHub. The server answers
 // upstream or internal only once the code is over (GitHub away is pending),
 // so those end the flow with their code, but only when the body carried the
 // code: a proxy's 502/504 page is an answer lost on the way, which is
 // retried; any other refusal ends the flow.
-export function pollOutcome(answer: unknown, err?: unknown): PollOutcome {
+export function pollOutcome(
+  answer: unknown,
+  err?: unknown,
+  reconnect = false,
+): PollOutcome {
   if (err !== undefined) {
     if (err instanceof ApiError && err.code === "not_implemented") {
       return { kind: "unavailable" };
@@ -82,7 +89,9 @@ export function pollOutcome(answer: unknown, err?: unknown): PollOutcome {
     typeof a.intervalSeconds === "number" && a.intervalSeconds > 0
       ? a.intervalSeconds
       : undefined;
-  if (a.noCode === true && a.state !== "connected") return { kind: "ended" };
+  if (a.noCode === true && (reconnect || a.state !== "connected")) {
+    return { kind: "ended" };
+  }
   switch (a.state) {
     case "pending":
       return interval === undefined
@@ -123,12 +132,14 @@ export function nextInterval(currentMs: number, o: PollOutcome): number {
 export const MIN_INTERVAL_MS = 5000;
 
 // ActiveFlow is a device code being confirmed, in the form the poll loop
-// uses: the expiry as epoch milliseconds by this browser's clock.
+// uses: the expiry as epoch milliseconds by this browser's clock. reconnect:
+// started while a connection was stored (Settings' Reconnect).
 export interface ActiveFlow {
   userCode: string;
   verificationUri: string;
   expiresAt: number;
   intervalMs: number;
+  reconnect?: boolean;
 }
 
 // activeFlow converts the start answer received at now (this browser's

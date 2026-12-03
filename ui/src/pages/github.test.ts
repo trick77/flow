@@ -59,6 +59,21 @@ describe("pollOutcome", () => {
     ).toMatchObject({ kind: "connected" });
   });
 
+  it("ends a reconnect without a code, whatever the state", () => {
+    for (const state of ["connected", "disconnected", "expired"]) {
+      expect(
+        pollOutcome(
+          { state, noCode: true, login: "octo-user" },
+          undefined,
+          true,
+        ),
+      ).toEqual({ kind: "ended" });
+    }
+    expect(
+      pollOutcome({ state: "connected", login: "octo-user" }, undefined, true),
+    ).toMatchObject({ kind: "connected" });
+  });
+
   it("reads a slow-down, with or without a new interval", () => {
     expect(pollOutcome({ state: "pending", intervalSeconds: 10 })).toEqual({
       kind: "slowDown",

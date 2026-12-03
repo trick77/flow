@@ -129,6 +129,12 @@ describe("GitHubRow states", () => {
       within(row).getByRole("button", { name: en.disconnect }),
     ).toBeInTheDocument();
     expect(within(row).queryByRole("button", { name: en.connect })).toBeNull();
+    const again = within(row).getByRole("button", { name: en.reconnect });
+    expect(again).not.toHaveClass("primary");
+    expect(again).not.toHaveAttribute("title");
+    expect(row).toHaveTextContent(
+      `renew by 20.05.2027. ${en.githubReconnectHint}`,
+    );
   });
 
   it("connected without a login says only connected", () => {
@@ -321,6 +327,100 @@ describe("GitHubRow device flow", () => {
     expect(within(row).queryByRole("region")).toBeNull();
     await advance(30_000);
     expect(calls.some((c) => c.endsWith("/poll"))).toBe(false);
+  });
+
+  it("connected: Reconnect starts a new code without disconnecting", async () => {
+    const calls = serve({
+      polls: [json(200, { state: "connected", login: "octo-user" })],
+    });
+    const { row, onConnected } = renderRow({
+      state: "connected",
+      login: "octo-user",
+    });
+    await act(async () => {
+      fireEvent.click(within(row).getByRole("button", { name: en.reconnect }));
+    });
+    const panel = within(row).getByRole("region", { name: en.deviceTitle });
+    expect(within(panel).getByLabelText(en.deviceCode)).toHaveTextContent(
+      "ABCD-1234",
+    );
+    expect(
+      within(row).queryByRole("button", { name: en.disconnect }),
+    ).toBeNull();
+    // The stored token works until the new one replaces it.
+    expect(row.querySelector(".label-pill")).toHaveTextContent(
+      en.pillConnected,
+    );
+    expect(row).not.toHaveTextContent(en.pillConnecting);
+    expect(row).toHaveTextContent("Connected as octo-user");
+    expect(row).not.toHaveTextContent(en.githubDisconnectedHint);
+    await advance(5000);
+    expect(onConnected).toHaveBeenCalledWith({
+      state: "connected",
+      login: "octo-user",
+      available: true,
+    });
+    expect(calls).not.toContain("DELETE /api/connections/github");
+  });
+
+  it("connected: a cancelled reconnect shows Reconnect again", async () => {
+    serve({});
+    const { row } = renderRow({ state: "connected", login: "octo-user" });
+    await act(async () => {
+      fireEvent.click(within(row).getByRole("button", { name: en.reconnect }));
+    });
+    fireEvent.click(within(row).getByRole("button", { name: en.cancel }));
+    expect(row).toHaveTextContent(en.pillConnected);
+    expect(
+      within(row).getByRole("button", { name: en.reconnect }),
+    ).toBeInTheDocument();
+  });
+
+  it("connected: an expired reconnect shows Reconnect, not Try again", async () => {
+    serve({ polls: [json(200, { state: "expired" })] });
+    const { row } = renderRow({ state: "connected", login: "octo-user" });
+    await act(async () => {
+      fireEvent.click(within(row).getByRole("button", { name: en.reconnect }));
+    });
+    await advance(5000);
+    expect(within(row).getByRole("alert")).toHaveTextContent(en.deviceExpired);
+    expect(
+      within(row).getByRole("button", { name: en.reconnect }),
+    ).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: en.tryAgain })).toBeNull();
+  });
+
+  it("connected: a reconnect whose code the server lost is no success", async () => {
+    serve({
+      polls: [
+        json(200, { state: "connected", noCode: true, login: "octo-user" }),
+      ],
+    });
+    const { row, onConnected } = renderRow({
+      state: "connected",
+      login: "octo-user",
+    });
+    await act(async () => {
+      fireEvent.click(within(row).getByRole("button", { name: en.reconnect }));
+    });
+    await advance(5000);
+    expect(onConnected).not.toHaveBeenCalled();
+    expect(within(row).queryByRole("region")).toBeNull();
+    expect(row).toHaveTextContent(en.deviceEnded);
+    expect(
+      within(row).getByRole("button", { name: en.reconnect }),
+    ).toBeInTheDocument();
+  });
+
+  it("a first connect another tab confirmed still counts", async () => {
+    const { row, onConnected } = await connect({
+      polls: [
+        json(200, { state: "connected", noCode: true, login: "octo-user" }),
+      ],
+    });
+    await advance(5000);
+    expect(onConnected).toHaveBeenCalled();
+    expect(row).toHaveTextContent("Connected as octo-user.");
   });
 
   it("says when polling paused in a hidden tab", async () => {

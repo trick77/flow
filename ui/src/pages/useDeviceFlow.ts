@@ -34,7 +34,8 @@ export const HIDDEN_GRACE_MS = 60_000;
 // kept is the code out for confirmation while the Settings page is not shown:
 // leaving the page stops polling, coming back within the code's lifetime
 // resumes it with the same code (the API cannot hand it out again). Memory
-// only: a reload starts over.
+// only: a reload starts over. A first connect resumes wherever it is shown
+// (Settings, Add project); a reconnect only where reconnecting is offered.
 let kept: ActiveFlow | null = null;
 
 // forgetDeviceFlow drops the kept code (tests; a new page load has none).
@@ -42,8 +43,10 @@ export function forgetDeviceFlow() {
   kept = null;
 }
 
-function initial(): FlowState {
+function initial(reconnect: boolean): FlowState {
   if (kept && kept.expiresAt > Date.now()) {
+    // Not this page's to show: left kept for the page that started it.
+    if (kept.reconnect && !reconnect) return { phase: "idle" };
     return { phase: "waiting", flow: kept };
   }
   kept = null;
@@ -90,10 +93,17 @@ export interface DeviceFlowControl {
 // counted from the seconds left the start answered), cancel, unmount, and after
 // HIDDEN_GRACE_MS in a hidden tab; a visible tab resumes it, waiting out what
 // is left of the interval. onConnected gets the connection the poll answered.
+// reconnect: a connection is stored, so a start replaces its token; such a
+// flow succeeds only with a new token and resumes only where reconnect is set.
 export function useDeviceFlow(
   onConnected: (c: GitHubConnection) => void,
+  { reconnect = false }: { reconnect?: boolean } = {},
 ): DeviceFlowControl {
-  const [state, setState] = useState<FlowState>(initial);
+  const [state, setState] = useState<FlowState>(() => initial(reconnect));
+  const reconnecting = useRef(reconnect);
+  useEffect(() => {
+    reconnecting.current = reconnect;
+  }, [reconnect]);
   const [now, setNow] = useState(() => Date.now());
   const [paused, setPaused] = useState(false);
   const notify = useRef(onConnected);
@@ -137,8 +147,9 @@ export function useDeviceFlow(
       polling = true;
       pollGitHubDeviceFlow()
         .then(
-          (a) => pollOutcome(a),
-          (err: unknown) => pollOutcome(undefined, err),
+          (a) => pollOutcome(a, undefined, flow.reconnect === true),
+          (err: unknown) =>
+            pollOutcome(undefined, err, flow.reconnect === true),
         )
         .then((o) => {
           polling = false;
@@ -218,7 +229,9 @@ export function useDeviceFlow(
       (f) => {
         if (gen !== startGen.current) return;
         const at = Date.now();
-        const flow = activeFlow(f, at);
+        const flow: ActiveFlow = reconnecting.current
+          ? { ...activeFlow(f, at), reconnect: true }
+          : activeFlow(f, at);
         kept = flow;
         setNow(at);
         setState({ phase: "waiting", flow });
