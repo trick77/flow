@@ -1,6 +1,7 @@
 import { common } from "./locales/en/common";
 import { composer } from "./locales/en/composer";
 import { errors } from "./locales/en/errors";
+import { logs } from "./locales/en/logs";
 import { panel } from "./locales/en/panel";
 import { projects } from "./locales/en/projects";
 import { settings } from "./locales/en/settings";
@@ -17,6 +18,7 @@ export const resources = {
     common,
     composer,
     errors,
+    logs,
     panel,
     projects,
     settings,
@@ -31,6 +33,7 @@ export const namespaces = [
   "common",
   "composer",
   "errors",
+  "logs",
   "panel",
   "projects",
   "settings",

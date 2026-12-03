@@ -22,6 +22,7 @@ export {
   listAgents,
   listGitHubInstallations,
   listGitHubRepos,
+  listLogs,
   listProjects,
   listArchivedSessions,
   listSessions,
@@ -43,6 +44,7 @@ export {
   updateProfile,
   updateProject,
   updateSession,
+  type LogQuery,
   type SandboxAction,
 } from "./client";
 export {

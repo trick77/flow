@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 import type { EventSourceCtor } from "./api";
 import type { Session, SessionStatus } from "./api/types.gen";
 import { NewSession, useKnownCatalog } from "./composer";
+import { LogPage } from "./logs/LogPage";
+import { useLogDot } from "./logs/useLogDot";
 import { ArchivedPage, ProjectsPage, SettingsPage } from "./pages";
 import {
   DrawerContext,
@@ -50,8 +52,12 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     unhide,
     hidden,
     removedRev,
+    logRev,
+    logAlertId,
     reload,
   } = useSessions(EventSource);
+  // The Log row's dot: a warning or error the owner has not seen.
+  const logDot = useLogDot(logAlertId);
   // A row's pin, mark done and archive, each undoable from the notice.
   const actions = useSessionActions({ sessions, patch, apply, hide, unhide });
   const [picked, setPicked] = useState<string | null>(null);
@@ -254,6 +260,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
               if (sent) setFlushedRev((r) => r + 1);
             });
           }}
+          onOpenLogs={() => setView("logs")}
+          logsOpen={view === "logs"}
+          logUnseen={logDot.unseen}
           projectsError={projectsError ?? error}
           onPin={actions.pin}
           onSettle={actions.settle}
@@ -306,6 +315,16 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             <ArchivedPage
               projects={projects}
               rev={removedRev + flushedRev}
+              nav={nav}
+              onBack={back}
+            />
+          )}
+          {view === "logs" && (
+            <LogPage
+              projects={projects}
+              logRev={logRev}
+              logAlertId={logAlertId}
+              markSeen={logDot.markSeen}
               nav={nav}
               onBack={back}
             />

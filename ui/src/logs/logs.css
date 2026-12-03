@@ -1,0 +1,241 @@
+/* The log page: filters, then the records newest first under day lines. */
+.log-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.log-seg {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg);
+}
+.log-seg button {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 6px;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+.log-seg button:hover {
+  color: var(--color-ink-bright);
+}
+.log-seg button[aria-checked="true"] {
+  background: var(--color-active);
+  color: var(--color-ink-bright);
+}
+.log-filters .log-project {
+  width: auto;
+  max-width: 220px;
+  flex: 0 1 auto;
+}
+.log-filters .log-search {
+  flex: 1 1 200px;
+  width: auto;
+}
+.log-areas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1 1 100%;
+}
+.chip.log-chip {
+  cursor: pointer;
+  background: transparent;
+  transition:
+    background-color 0.12s,
+    color 0.12s,
+    border-color 0.12s;
+}
+.chip.log-chip:hover {
+  color: var(--color-ink);
+}
+.chip.log-chip[aria-pressed="true"] {
+  border-color: var(--color-border-strong);
+  background: var(--color-active);
+  color: var(--color-ink-bright);
+}
+
+.log-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* The day line: the label between two rules. */
+.log-day {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 18px 0 6px;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+}
+.log-day:first-child {
+  margin-top: 0;
+}
+.log-day::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--color-border);
+}
+.log-item {
+  border-radius: 8px;
+}
+.log-item.open {
+  background: var(--color-card);
+}
+.log-row {
+  display: grid;
+  grid-template-columns: 3.25rem 3.5rem 6.5rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 8px;
+  text-align: left;
+  transition: background-color 0.12s;
+}
+.log-row:hover {
+  background: var(--color-raised);
+}
+.log-row:focus-visible {
+  outline: 2px solid var(--color-accent-strong);
+  outline-offset: -2px;
+}
+.log-time {
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.log-lvl {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.04em;
+  color: var(--color-muted-2);
+}
+.log-lvl.lvl-warn {
+  color: var(--color-sun);
+}
+.log-lvl.lvl-error {
+  color: var(--color-danger);
+}
+.log-area {
+  overflow: hidden;
+  color: var(--color-ink-dim);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.log-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.log-msg {
+  color: var(--color-ink-bright);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.log-sum {
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.log-detail {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 8px 10px;
+}
+.log-attrs {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--color-code-border);
+  border-radius: 6px;
+  background: var(--color-code-bg);
+  color: var(--color-ink-warm);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* A pass's members, under the row's level column. */
+.log-members {
+  margin: 0;
+  padding: 2px 8px 10px calc(8px + 3.25rem + 10px);
+  list-style: none;
+}
+.log-member {
+  display: grid;
+  grid-template-columns: 3.5rem 9.5rem 6.5rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 0;
+  border-top: 1px solid var(--color-border-faint);
+  font-size: 0.75rem;
+}
+.log-member:first-child {
+  border-top: 0;
+}
+.log-member-sbx,
+.log-member-proj {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.log-member-sbx {
+  color: var(--color-ink-dim);
+  font-family: var(--font-mono);
+}
+.log-member-proj {
+  color: var(--color-muted);
+}
+.log-member-text {
+  color: var(--color-ink-warm);
+  overflow-wrap: anywhere;
+}
+.log-older {
+  margin-top: 14px;
+}
+
+/* Phones: time, level and area on one line above the message. */
+@media (max-width: 640px) {
+  .log-row {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    row-gap: 4px;
+  }
+  .log-main {
+    grid-column: 1 / -1;
+  }
+  .log-filters .log-project {
+    max-width: none;
+    flex: 1 1 140px;
+  }
+  .log-members {
+    padding-left: 8px;
+  }
+  .log-member {
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+  .log-member-text {
+    grid-column: 1 / -1;
+  }
+}

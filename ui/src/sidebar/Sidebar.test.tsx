@@ -870,6 +870,52 @@ describe("Sidebar", () => {
     expect(screen.queryByRole("button", { name: en.archived })).toBeNull();
   });
 
+  it("has a Log row above the account, with a dot for unseen warnings", () => {
+    const onOpenLogs = vi.fn();
+    const { props, rerender } = renderSidebar({ onOpenLogs });
+    const entry = screen.getByRole("button", { name: en.log });
+    expect(entry).toHaveClass("nav-row", "log");
+    expect(entry).not.toHaveAttribute("aria-current");
+    // Directly above the account.
+    expect(entry.parentElement?.nextElementSibling).toHaveClass("sb-foot");
+    expect(screen.queryByRole("img", { name: en.logUnseen })).toBeNull();
+    fireEvent.click(entry);
+    expect(onOpenLogs).toHaveBeenCalledTimes(1);
+
+    const wrap = (p: object) => (
+      <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
+        <Sidebar {...props} {...p} />
+      </AccountContext.Provider>
+    );
+    rerender(wrap({ logsOpen: true, logUnseen: true }));
+    const open = screen.getByRole("button", { name: new RegExp(en.log) });
+    expect(open).toHaveAttribute("aria-current", "page");
+    expect(
+      within(open).getByRole("img", { name: en.logUnseen }),
+    ).toBeInTheDocument();
+
+    // The drawer closes on it.
+    rerender(wrap({ narrow: true, drawerOpen: true }));
+    fireEvent.click(screen.getByRole("button", { name: en.log }));
+    expect(onOpenLogs).toHaveBeenCalledTimes(2);
+    expect(props.onCloseDrawer).toHaveBeenCalledTimes(1);
+
+    // The rail: an icon button with the dot.
+    rerender(wrap({ rail: true, logUnseen: true }));
+    const icon = screen.getByRole("button", { name: en.log });
+    expect(icon).toHaveClass("icon-btn");
+    expect(
+      within(icon).getByRole("img", { name: en.logUnseen }),
+    ).toBeInTheDocument();
+    fireEvent.click(icon);
+    expect(onOpenLogs).toHaveBeenCalledTimes(3);
+
+    // Without the handler there is none.
+    cleanup();
+    renderSidebar();
+    expect(screen.queryByRole("button", { name: en.log })).toBeNull();
+  });
+
   it("has no row actions without handlers or in the rail", () => {
     const { container } = renderSidebar();
     expect(container.querySelector(".row-acts")).toBeNull();

@@ -610,6 +610,9 @@ export function Sidebar({
   onOpenSettings,
   onOpenProjects,
   onOpenArchived,
+  onOpenLogs,
+  logsOpen = false,
+  logUnseen = false,
   projectsError = null,
   onPin,
   onSettle,
@@ -627,6 +630,11 @@ export function Sidebar({
   onOpenProjects?: () => void;
   // The archived sessions' page: the list's last entry (not in the rail).
   onOpenArchived?: () => void;
+  // The server's log page: a row above the account (an icon in the rail);
+  // logsOpen marks it as the view shown, logUnseen puts the dot on it.
+  onOpenLogs?: () => void;
+  logsOpen?: boolean;
+  logUnseen?: boolean;
   // The project list failed to load: an empty list is not "no projects".
   projectsError?: ErrorCode | null;
   // newSessionOpen marks New session as the view shown.
@@ -721,6 +729,15 @@ export function Sidebar({
         if (narrow) onCloseDrawer?.();
       }
     : undefined;
+  const openLogs = onOpenLogs
+    ? () => {
+        onOpenLogs();
+        if (narrow) onCloseDrawer?.();
+      }
+    : undefined;
+  const logDot = logUnseen ? (
+    <span className="log-dot" role="img" aria-label={t("logUnseen")} />
+  ) : null;
   const openProjects = onOpenProjects
     ? () => {
         onOpenProjects();
@@ -1074,6 +1091,21 @@ export function Sidebar({
             />
           )}
           <span className="rail-grow" />
+          {openLogs && (
+            <div className="rail-col rail-log">
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={t("log")}
+                aria-current={logsOpen ? "page" : undefined}
+                title={t("log")}
+                onClick={openLogs}
+              >
+                <Icon name="list" />
+                {logDot}
+              </button>
+            </div>
+          )}
           <UserMenu compact onOpenSettings={settings} />
         </>
       ) : (
@@ -1113,6 +1145,20 @@ export function Sidebar({
             )}
           </nav>
           {notice && <NoticeBar notice={notice} onDismiss={onDismissNotice} />}
+          {openLogs && (
+            <div className="sb-log">
+              <button
+                type="button"
+                className="nav-row log"
+                aria-current={logsOpen ? "page" : undefined}
+                onClick={openLogs}
+              >
+                <Icon name="list" />
+                <span>{t("log")}</span>
+                {logDot}
+              </button>
+            </div>
+          )}
           <UserMenu onOpenSettings={settings} />
         </>
       )}

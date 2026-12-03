@@ -14,6 +14,7 @@ import {
   type GitHubInstallations,
   type GitHubRepoList,
   type InterruptRequest,
+  type LogPage,
   type MessageAccepted,
   type MessageCreate,
   type PlanAnswer,
@@ -440,6 +441,28 @@ export function getSetupLog(
     "GET",
     `/api/projects/${seg(projectId)}/sandbox/setup-log${q}`,
   );
+}
+
+// LogQuery narrows GET /api/logs: before pages back, after follows the log
+// (records above that id); level is the minimum. Filters combine.
+export interface LogQuery {
+  before?: number;
+  after?: number;
+  limit?: number;
+  level?: "info" | "warn" | "error";
+  area?: string;
+  project?: string;
+  q?: string;
+}
+
+// listLogs is a page of the server's stored log records, newest first.
+export function listLogs(q: LogQuery = {}): Promise<LogPage> {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) {
+    if (v !== undefined && v !== "") params.set(k, String(v));
+  }
+  const qs = params.toString();
+  return request<LogPage>("GET", `/api/logs${qs ? `?${qs}` : ""}`);
 }
 
 // SandboxAction is what the owner can do with a project's sandbox.
