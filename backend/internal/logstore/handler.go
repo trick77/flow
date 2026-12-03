@@ -10,7 +10,7 @@ import (
 	"github.com/trick77/flow/internal/redact"
 )
 
-// maxValue caps one attr value as stored.
+// maxValue caps one attr value, and the message, as stored.
 const maxValue = 4 << 10
 
 // accessMsg is the access log's message; its records are stored from warn up only, or every request would push the
@@ -206,6 +206,6 @@ func (t *tee) record(ctx context.Context, r slog.Record) pending {
 		area = *cols.area
 	}
 	return pending{level: r.Level, rec: Record{At: at, Level: levelName(r.Level), Area: area,
-		Msg: redact.String(r.Message), Attrs: attrs, Project: cols.project, Sandbox: cols.sandbox,
+		Msg: capValue(redact.String(r.Message)), Attrs: attrs, Project: cols.project, Sandbox: cols.sandbox,
 		Session: cols.session}}
 }

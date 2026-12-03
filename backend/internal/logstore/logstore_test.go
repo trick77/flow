@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -496,5 +497,42 @@ func TestRing_concurrentWrites(t *testing.T) {
 		if !strings.HasPrefix(l, "g") || !strings.Contains(l, " line ") {
 			t.Errorf("torn line %q", l)
 		}
+	}
+}
+
+// A message is capped like an attr value.
+func TestHandler_capsTheMessage(t *testing.T) {
+	r := newRig(Options{})
+	long := strings.Repeat("é", maxValue)
+	r.log.Info(long)
+	rec := r.queued()[0]
+	if len(rec.Msg) > maxValue || len(rec.Msg) < maxValue-1 || !strings.HasPrefix(long, rec.Msg) {
+		t.Errorf("message %d bytes", len(rec.Msg))
+	}
+	if !strings.Contains(r.out.String(), long) {
+		t.Error("next got the message capped")
+	}
+}
+
+// A failed insert puts the drop count back: the next flush that succeeds reports it.
+func TestFlush_failedInsertKeepsTheDropCount(t *testing.T) {
+	prev := errOut
+	errOut = io.Discard
+	t.Cleanup(func() { errOut = prev })
+	s := New(Options{})
+	s.dropped.Store(5)
+	broken := openDB(t)
+	if _, err := broken.ExecContext(t.Context(), `DROP TABLE log_records`); err != nil {
+		t.Fatal(err)
+	}
+	s.flush(t.Context(), broken, nil)
+	if n := s.dropped.Load(); n != 5 {
+		t.Fatalf("dropped %d after a failed insert, want 5", n)
+	}
+	db := openDB(t)
+	s.flush(t.Context(), db, nil)
+	got := rows(t, db)
+	if len(got) != 1 || got[0].Msg != "log records dropped" || got[0].Attrs["count"] != "5" || s.dropped.Load() != 0 {
+		t.Errorf("rows %+v, dropped %d", got, s.dropped.Load())
 	}
 }

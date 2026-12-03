@@ -35,7 +35,13 @@ func (fakeTokens) Verify(_ context.Context, plaintext string) (apitokens.Token, 
 // logsArea answers the token routes listLogs and readRawLog with 200.
 type logsArea struct{ httpapi.NotImplemented }
 
-func (logsArea) ListLogs(w http.ResponseWriter, _ *http.Request)   { w.WriteHeader(http.StatusOK) }
+// ListLogs says in X-Via-Token whether the request context is marked as a token request.
+func (logsArea) ListLogs(w http.ResponseWriter, r *http.Request) {
+	if httpapi.ViaToken(r.Context()) {
+		w.Header().Set("X-Via-Token", "1")
+	}
+	w.WriteHeader(http.StatusOK)
+}
 func (logsArea) ReadRawLog(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
 
 // projectsArea answers createProject (no token route) with 201, so a refusal is the Guard's.
@@ -55,6 +61,9 @@ type bearerCase struct {
 var bearerCases = []bearerCase{
 	{"token GET on a token route", "GET", "/api/logs", "Bearer " + validSecret, "", http.StatusOK, ""},
 	{"token GET on another token route", "GET", "/api/logs/raw", "bearer " + validSecret, "", http.StatusOK, ""},
+	{"token HEAD on a token route", "HEAD", "/api/logs", "Bearer " + validSecret, "", http.StatusOK, ""},
+	{"token HEAD on a non-token route", "HEAD", "/api/events", "Bearer " + validSecret, "", http.StatusForbidden,
+		"route not allowed"},
 	{"token POST", "POST", "/api/projects", "Bearer " + validSecret, "", http.StatusForbidden, "method not allowed"},
 	{"token GET on a non-token route", "GET", "/api/events", "Bearer " + validSecret, "", http.StatusForbidden,
 		"route not allowed"},
@@ -108,8 +117,12 @@ func TestOIDCBearer(t *testing.T) {
 	if w := h.do("GET", "/api/logs", nil); w.Code != http.StatusUnauthorized {
 		t.Errorf("no header, no cookie: %d", w.Code)
 	}
-	if w := h.do("GET", "/api/logs", []*http.Cookie{cookie}); w.Code != http.StatusOK {
-		t.Errorf("cookie: %d", w.Code)
+	if w := h.do("GET", "/api/logs", []*http.Cookie{cookie}); w.Code != http.StatusOK || w.Header().Get("X-Via-Token") != "" {
+		t.Errorf("cookie: %d, marked %q", w.Code, w.Header().Get("X-Via-Token"))
+	}
+	// A token request reaches the handler marked as one.
+	if w := h.do("GET", "/api/logs", nil, "Authorization", "Bearer "+validSecret); w.Header().Get("X-Via-Token") != "1" {
+		t.Errorf("token request not marked: %d", w.Code)
 	}
 	if w := h.do("POST", "/api/projects", []*http.Cookie{cookie}, "Origin", publicURL); w.Code != http.StatusCreated {
 		t.Errorf("cookie write: %d", w.Code)

@@ -21,6 +21,7 @@ import (
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
+	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/projects"
 	sbx "github.com/trick77/flow/internal/sandboxes"
 	"github.com/trick77/flow/internal/sessions"
@@ -543,5 +544,56 @@ func TestPosition(t *testing.T) {
 		if ok != c.ok || (ok && n != c.want) {
 			t.Errorf("%q / %q = %d %v, want %d", c.q, c.last, n, ok, c.want)
 		}
+	}
+}
+
+// A token reader gets the session log redacted, still valid JSON; the owner's cookie request gets it as recorded.
+func TestReadSessionLog_redactedViaToken(t *testing.T) {
+	r := newRig(t)
+	if c := r.post(t, "/s/"+r.id+"/messages", `{"clientId":"m1","text":"use ghp_AbC123xyz please"}`); c != http.StatusAccepted {
+		t.Fatal(c)
+	}
+	read := func(ctx context.Context) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(ctx, "GET", "/s/"+r.id+"/log", nil)
+		req.SetPathValue("sessionId", r.id)
+		r.api.ReadSessionLog(w, req)
+		if w.Code != http.StatusOK || !json.Valid(w.Body.Bytes()) {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	var cookie string
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		if cookie = read(t.Context()); strings.Contains(cookie, "ghp_AbC123xyz") || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !strings.Contains(cookie, "use ghp_AbC123xyz please") {
+		t.Fatalf("via cookie: %s", cookie)
+	}
+	if body := read(httpapi.WithToken(t.Context())); strings.Contains(body, "ghp_") ||
+		!strings.Contains(body, "use [redacted] please") {
+		t.Errorf("via token: %s", body)
+	}
+}
+
+// Strings are redacted one by one: a pattern that would match across a string's end (URL userinfo up to the next @)
+// leaves both strings and their keys; large numbers stay exact.
+func TestRedactedJSON_matchAcrossStrings(t *testing.T) {
+	v := map[string]any{"a": "see https://u:", "b": "x@host ghp_AbC123xyz", "n": int64(1) << 60}
+	if b, _ := redactedJSON(v); !strings.Contains(string(b), `"n":1152921504606846976`) {
+		t.Errorf("number changed: %s", b)
+	}
+	delete(v, "n")
+	b, err := redactedJSON(v)
+	if err != nil || !json.Valid(b) || strings.Contains(string(b), "ghp_") {
+		t.Fatalf("%s %v", b, err)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(b, &got); err != nil || got["a"] != "see https://u:" || got["b"] != "x@host [redacted]" {
+		t.Errorf("%v %v", got, err)
 	}
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/projects"
 )
 
@@ -217,6 +218,34 @@ func TestSetup_logDuringSetupAndStopped(t *testing.T) {
 	(&API{Manager: r.m}).GetSetupLog(w, req)
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("after=-1: %d %s", w.Code, w.Body)
+	}
+}
+
+// A token reader gets the setup lines redacted; the owner's cookie request gets them as printed.
+func TestGetSetupLog_redactedViaToken(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	r.twoRepoProject(t)
+	r.d.fake.JobScript = func(flowdproto.JobSpec) ([]string, int) { return []string{"token ghp_AbC123xyz set"}, 0 }
+	if _, err := r.m.Ensure(t.Context(), pidTwo); err != nil {
+		t.Fatal(err)
+	}
+	get := func(ctx context.Context) string {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(ctx, "GET", "/api/projects/"+pidTwo+"/sandbox/setup-log", nil)
+		req.SetPathValue("projectId", pidTwo)
+		(&API{Manager: r.m}).GetSetupLog(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	if body := get(httpapi.WithToken(t.Context())); strings.Contains(body, "ghp_") ||
+		!strings.Contains(body, "token [redacted] set") {
+		t.Errorf("via token: %s", body)
+	}
+	if body := get(t.Context()); !strings.Contains(body, "token ghp_AbC123xyz set") {
+		t.Errorf("via cookie: %s", body)
 	}
 }
 

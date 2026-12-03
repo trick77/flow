@@ -13,6 +13,7 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/layout"
+	"github.com/trick77/flow/internal/redact"
 	"github.com/trick77/flow/internal/sandbox"
 )
 
@@ -296,6 +297,12 @@ func (a *API) GetSetupLog(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpapi.WriteError(w, err)
 		return
+	}
+	// A token reader is not the owner: a setup script's output may print a secret.
+	if httpapi.ViaToken(r.Context()) {
+		for i := range log.Lines {
+			log.Lines[i].Text = redact.String(log.Lines[i].Text)
+		}
 	}
 	httpapi.WriteJSON(w, http.StatusOK, log)
 }

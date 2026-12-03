@@ -385,7 +385,8 @@ func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, ru
 		Memory: cfg.SandboxMemory, CPUs: cfg.SandboxCPUs, MemoryTotal: cfg.SandboxMemoryTotal,
 		MemoryHeadroom: cfg.SandboxMemoryHeadroom, HomeVolume: cfg.HomeVolume, Sidecar: bundle,
 		Addresses: sandboxes.SQLAddresses{DB: db, Network: cfg.SandboxNetwork},
-		Version:   version.String(), Log: areaLog("sandboxes"), Wait: time.Minute, Poll: 200 * time.Millisecond,
+		Version:   version.String(), Log: areaLog("sandboxes"), JanitorLog: areaLog("janitor"),
+		Wait: time.Minute, Poll: 200 * time.Millisecond,
 		LockWait: 2 * time.Second, JanitorEvery: time.Duration(cfg.JanitorHours) * time.Hour,
 		// A setup script runs with a session's limits.
 		SetupTimeout: cfg.SetupTimeout, SetupLimits: flowdproto.Limits{MemoryMaxBytes: cfg.Session.MemoryBytes,

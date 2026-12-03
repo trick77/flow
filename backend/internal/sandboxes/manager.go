@@ -82,6 +82,9 @@ type Manager struct {
 	// Version is this build's; the release flowd must report (Release) carries it.
 	Version string
 	Log     *slog.Logger
+	// JanitorLog is the janitor's logger (its own area); nil is Log. Its own logger rather than an area attr per
+	// call, so stderr shows one area key.
+	JanitorLog *slog.Logger
 	// Wait bounds each wait (IPv4, flowd answering); Poll is the interval.
 	Wait, Poll time.Duration
 	// Changed is told when a project's sandbox state changes (the app event stream).

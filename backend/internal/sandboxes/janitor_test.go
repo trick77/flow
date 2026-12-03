@@ -46,10 +46,39 @@ func (s *syncBuffer) records(t *testing.T, msg string) []map[string]any {
 	return out
 }
 
+// jsonLog sets the manager's loggers as main does (area sandboxes, the janitor's area janitor) on one JSON sink.
 func jsonLog(r *rig) *syncBuffer {
 	logged := &syncBuffer{}
-	r.m.Log = slog.New(slog.NewJSONHandler(logged, nil))
+	base := slog.New(slog.NewJSONHandler(logged, nil))
+	r.m.Log, r.m.JanitorLog = base.With("area", "sandboxes"), base.With("area", "janitor")
 	return logged
+}
+
+// oneArea fails for any line in logged with more than one area key: the janitor's records carry only their logger's.
+func (s *syncBuffer) oneArea(t *testing.T) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for line := range strings.Lines(s.b.String()) {
+		if n := strings.Count(line, `"area":`); n != 1 {
+			t.Errorf("%d area keys: %s", n, line)
+		}
+	}
+}
+
+// Without JanitorLog the janitor logs on the manager's logger.
+func TestJanitorLog_fallsBackToLog(t *testing.T) {
+	r := newRig(t)
+	logged := &syncBuffer{}
+	r.m.Log, r.m.JanitorLog = slog.New(slog.NewJSONHandler(logged, nil)).With("area", "sandboxes"), nil
+	if _, err := r.m.Ensure(t.Context(), pid); err != nil {
+		t.Fatal(err)
+	}
+	r.m.JanitorPass(t.Context())
+	if recs := logged.records(t, "janitor"); len(recs) != 1 || recs[0]["area"] != "sandboxes" {
+		t.Errorf("records %+v", recs)
+	}
+	logged.oneArea(t)
 }
 
 // lockedCall is one Janitor call with whether the project's lock was held during it.
@@ -180,6 +209,7 @@ func TestJanitorPass_oneRecordPerSandbox(t *testing.T) {
 	if recs[1]["run"] == run {
 		t.Errorf("two passes share run %q", run)
 	}
+	logged.oneArea(t)
 	if got := r.d.fake.Janitors(); len(got) != 4 {
 		t.Errorf("a failed releases call skipped Docker: %+v", got)
 	}
@@ -204,6 +234,7 @@ func TestReconcile_reportsOrphansWithTheJanitorOff(t *testing.T) {
 	if len(recs) != 1 || recs[0]["instance"] != "flow-leftover" || recs[0]["area"] != "janitor" {
 		t.Errorf("orphan records %+v", recs)
 	}
+	logged.oneArea(t)
 	if _, ok := r.rt.Instance("flow-leftover"); !ok {
 		t.Error("the orphan was removed")
 	}
