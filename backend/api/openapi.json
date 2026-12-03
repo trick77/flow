@@ -163,7 +163,7 @@
       },
       "delete": {
         "tags": ["projects"], "operationId": "deleteProject", "x-flow-area": "projects",
-        "summary": "Delete a project", "description": "Refused with project_has_sessions while a session of it is not archived, and with sandbox_busy while its sandbox is being brought up. Otherwise stops and deletes its sandbox instance (archived sessions' logs and kept worktrees go with it), then the project, its repositories and its archived sessions.",
+        "summary": "Delete a project", "description": "Refused with project_has_sessions while a session of it is not archived, and with sandbox_busy while its sandbox is being brought up. Otherwise stops and deletes its sandbox instance (archived sessions' logs go with it), then the project, its repositories and its archived sessions.",
         "responses": { "204": { "description": "Deleted." }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
@@ -212,7 +212,7 @@
       "parameters": [{ "$ref": "#/components/parameters/ProjectID" }],
       "post": {
         "tags": ["sandboxes"], "operationId": "rebuildSandbox", "x-flow-area": "sandboxes",
-        "summary": "Rebuild the sandbox", "description": "Deletes the instance and sets the sandbox up again from the base image in the background: fresh checkouts of every repository, each repository's .flow/setup.sh run again, flowd delivered again, the same address. Refused with project_has_sessions while a session of the project is not archived, and with sandbox_busy while a bring-up runs. Archived sessions' logs and kept worktrees go with the old instance.",
+        "summary": "Rebuild the sandbox", "description": "Deletes the instance and sets the sandbox up again from the base image in the background: fresh checkouts of every repository, each repository's .flow/setup.sh run again, flowd delivered again, the same address. Refused with project_has_sessions while a session of the project is not archived, and with sandbox_busy while a bring-up runs. Archived sessions' logs go with the old instance.",
         "responses": { "202": { "$ref": "#/components/responses/Sandbox" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
@@ -262,7 +262,7 @@
       },
       "delete": {
         "tags": ["sessions"], "operationId": "archiveSession", "x-flow-area": "sessions",
-        "summary": "Archive a session", "description": "Closes its terminal, stops its agent and removes its worktrees; the log stays readable. A worktree with uncommitted or untracked changes is kept on disk with its branch. A stopped sandbox is not started: the session is archived at once and its cleanup runs at the sandbox's next start. A sandbox that may still run but cannot be reached fails the archive (sandbox_unavailable).",
+        "summary": "Archive a session", "description": "Closes its terminal, stops its agent and drops its work: its worktrees (uncommitted and untracked changes included), their branches (commits of their own included, pushed or not) and the agent's session state. The log stays readable. A stopped sandbox is not started: the session is archived at once and its cleanup runs at the sandbox's next start. A sandbox that may still run but cannot be reached fails the archive (sandbox_unavailable).",
         "responses": { "204": { "description": "Archived." }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },

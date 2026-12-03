@@ -132,7 +132,7 @@ export const projects = {
   saving: "Saving…",
   // Confirmations: what goes, in plain words.
   confirmRebuild:
-    "Rebuild the sandbox of {{name}} from the base image? Everything on its disk goes: checkouts are cloned again, archived sessions' logs and kept worktrees are lost.",
+    "Rebuild the sandbox of {{name}} from the base image? Everything on its disk goes: checkouts are cloned again, archived sessions' logs are lost.",
   confirmRebuildAction: "Rebuild sandbox",
   confirmDelete:
     "Delete {{name}}? Its sandbox, the archived sessions and everything on the sandbox's disk go. Repositories on GitHub are not touched.",

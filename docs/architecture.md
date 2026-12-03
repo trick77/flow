@@ -313,12 +313,12 @@ sandbox (Incus system container, one per project)
   its socket answers `info`, and its exit status waits in `layout.TerminalExitFile` until restart or close. Output
   for a slow client is throttled (the PTY reader waits, up to 4 MiB queued per client); a client that takes nothing
   for 5 s is dropped and re-attaches.
-- **Session stop:** `DELETE /v1/sessions/{id}?remove=true` also removes the worktrees and frees the session
-  directory's claim (`layout.SessionClaim`): a directory belongs to one session id, and flowd never adopts another
-  session's worktrees found there. It can be repeated after a partial run (a worktree already gone counts as
-  removed), and undoes a creation that failed halfway: EnsureSession writes the spec before claiming and after every
-  worktree. Branches: a session branch is deleted only when every commit on it is reachable from its base
-  (`origin/<default>`); one with commits of its own stays, pushed or not, for the owner. A new session meeting a
+- **Session stop:** `DELETE /v1/sessions/{id}?remove=true` also drops the worktrees (forced, dirty or locked), the
+  session directory and its claim (`layout.SessionClaim`): a directory belongs to one session id, and flowd never
+  adopts another session's worktrees found there; a claim naming another id leaves everything on disk untouched. It
+  can be repeated after a partial run (a worktree or branch already gone counts as removed), and undoes a creation
+  that failed halfway: EnsureSession writes the spec before claiming and after every worktree. Branches: on archive
+  a session branch is always deleted, commits of its own or not, pushed or not. A new session meeting a
   leftover branch of its name resets it to the fresh base when it has no commits of its own, and is refused when it
   has some. Session ids that are no `layout.ValidName` are refused before they become paths.
 - **host.shutdown** without `whenIdle` during a turn: the host tells the agent to stop and writes the turn's end as
@@ -728,11 +728,15 @@ turn ended more than the prompt-cache lifetime ago (5 minutes unless the 1-hour 
 
 **Session.** create (DB row, name, branch) → worktrees on fresh `origin/<default>` → `PUT /v1/sessions/{id}` starts the
 host → `session.started` → turns → idle with the host alive (token economy) → archive (`DELETE /api/sessions/{id}`)
-closes the session's terminal (a shell would keep its credential), stops the host and removes worktrees, then
-publishes `session.removed` and ends the session's follower; the log stays. A worktree with uncommitted or untracked
-changes (`git status --porcelain` not empty) is not removed: it stays on disk with its branch, the session directory
-and its claim, the archive still succeeds and flowd logs which worktree it kept (only the owner may drop work; a
-status that cannot be read fails the removal). Archiving never starts a sandbox (owner
+closes the session's terminal (a shell would keep its credential), stops the host and drops the session's work,
+then publishes `session.removed` and ends the session's follower. Archive is the owner's drop (confirmed in the UI):
+worktrees go dirty or not, branches with commits of their own or not, then the session directory and its claim, and
+the agent's state, best effort (a failure is logged, never the archive's): Claude's `projects/<cwd>/<id>.jsonl`,
+`projects/<cwd>/<id>/` and `session-env/<id>` (an emptied `projects/<cwd>` too; links on the way are not
+followed), the SDK recording (`sdk.jsonl`), and an OpenCode session's `ses_<id>` on opencode serve (`DELETE
+/api/session/{id}`; serve down or refusing leaves a marker in `/var/lib/flow/opencode-drop/` for a later retry,
+serve is never started for it). Only `events.jsonl` and `spec.json` stay: the log stays readable. A session
+directory whose claim names another session id is left untouched. Archiving never starts a sandbox (owner
 decision): in a stopped one nothing of the session runs, so the row is marked archived with `cleanup_pending`, and
 the sandbox's next bring-up (start, or Flow's reconnect) removes host and worktrees (`sessions.Service.Sweep`). Only
 "not warm" with the instance stopped or gone, or "no sandbox", counts as stopped; a sandbox not warm by the records
@@ -772,8 +776,8 @@ server waits up to 5 s for it before the database closes, and it stores neither 
 ## Owner operations on projects and the profile
 
 - **Project delete** (`DELETE /api/projects/{id}`). Refused with `project_has_sessions` while a session of the project
-  is not archived (the spec does not say; archiving first keeps uncommitted work on disk and says so, a delete would
-  not). Then the sandbox instance is stopped and deleted (`Manager.Delete`), its address released, and in one
+  is not archived (the spec does not say; archiving is the owner's confirmed drop of each session's work, a delete
+  would drop it unasked). Then the sandbox instance is stopped and deleted (`Manager.Delete`), its address released, and in one
   transaction the project's sessions, then the project (its repositories and sandbox row by cascade). Sessions go
   first so a worktree's `ON DELETE RESTRICT` on its repository never depends on the cascade's order. The row is
   `deleting` from the instance's removal on: `ensure` refuses it, `Warm` reports it not warm and `Stop` leaves it, so
@@ -788,7 +792,7 @@ server waits up to 5 s for it before the database closes, and it stores neither 
 - **Rebuild** (`POST .../sandbox/rebuild`) re-creates the instance from the base image: it is deleted, the row keeps
   its id, address and flowd token, and a background bring-up creates it, delivers flowd and clones every repository
   afresh, then runs every repository's `.flow/setup.sh` again (the new instance holds no job results). Same
-  refusals as the delete. Archived sessions' logs and kept worktrees go with the old instance; their pending
+  refusals as the delete. Archived sessions' logs go with the old instance; their pending
   cleanups find nothing and are done (`sessions.Service.stop`).
 - **Setup scripts** (`sandboxes/setup.go`, `supervisor/jobs.go`). A bring-up that finds the sandbox not warm (the
   first after a create or Rebuild, a start, a retry after a failure; never a reconnect to a warm one) runs, after the

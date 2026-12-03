@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -535,4 +537,69 @@ func (s *Supervisor) openCodeBusy(ctx context.Context) bool {
 		}
 	}
 	return false
+}
+
+// openCodeDropWait bounds the delete of an archived session on opencode serve.
+const openCodeDropWait = 5 * time.Second
+
+// openCodeBase is where flowd reaches the sandbox's opencode serve; a var for tests.
+var openCodeBase = "http://127.0.0.1:" + strconv.Itoa(layout.OpenCodePort)
+
+// dropOpenCodeSession deletes an archived session's OpenCode session (ses_<id>, as the adapter names it) on the
+// sandbox's opencode serve. Best effort: serve not running, no password, or an answer other than 2xx or 404 leaves
+// the marker layout.OpenCodeDropMarker for a later retry; serve is never started for this.
+func (s *Supervisor) dropOpenCodeSession(ctx context.Context, id string) {
+	err := s.deleteOpenCodeSession(ctx, id)
+	if err == nil {
+		if err := os.Remove(s.p(layout.OpenCodeDropMarker(id))); err != nil && !errors.Is(err, os.ErrNotExist) {
+			s.o.Log.Warn("archive: OpenCode drop marker not removed", "session", id, "err", err)
+		}
+		return
+	}
+	s.o.Log.Warn("archive: OpenCode session not deleted, marked for a retry", "session", id, "err", err)
+	if _, err := s.rootDir(layout.OpenCodeDrop, 0o700); err != nil {
+		s.o.Log.Warn("archive: OpenCode drop marker not written", "session", id, "err", err)
+		return
+	}
+	if err := writeRootFile(s.p(layout.OpenCodeDropMarker(id)), "", 0o600); err != nil {
+		s.o.Log.Warn("archive: OpenCode drop marker not written", "session", id, "err", err)
+	}
+}
+
+// deleteOpenCodeSession is dropOpenCodeSession's request: nil when serve deleted the session or never had it.
+func (s *Supervisor) deleteOpenCodeSession(ctx context.Context, id string) error {
+	if !layout.ValidName(id) {
+		return invalid("session id %q", id)
+	}
+	st, err := s.o.Units.State(ctx, layout.OpenCodeUnit)
+	if err != nil {
+		return err
+	}
+	if st != flowdproto.UnitActive {
+		return fmt.Errorf("opencode serve is %s", st)
+	}
+	pw, _, err := readOpenCodePassword(s.p(layout.OpenCodeEnv))
+	if err != nil {
+		return err
+	}
+	if pw == "" {
+		return errors.New("no opencode serve password")
+	}
+	ctx, cancel := context.WithTimeout(ctx, openCodeDropWait)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, //nolint:gosec // G704: fixed loopback serve, validated id
+		openCodeBase+"/api/session/"+url.PathEscape("ses_"+id), nil)
+	if err != nil {
+		return err
+	}
+	req.SetBasicAuth("opencode", pw)
+	resp, err := http.DefaultClient.Do(req) //nolint:gosec // G704: fixed loopback serve, validated id
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode/100 == 2 || resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	return fmt.Errorf("opencode serve answered %s", resp.Status)
 }

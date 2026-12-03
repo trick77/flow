@@ -174,6 +174,13 @@ func SessionSpecFile(sessionID string) string { return path.Join(Logs, sessionID
 // SDK messages to, for contract fixtures.
 const SDKRecording = "sdk.jsonl"
 
+// OpenCodeDrop holds one empty marker per archived OpenCode session (OpenCodeDropMarker) whose session opencode
+// serve has not deleted yet: serve was down or refused. A later janitor retries from them.
+const OpenCodeDrop = State + "/opencode-drop"
+
+// OpenCodeDropMarker is the marker of an OpenCode session still to delete on opencode serve.
+func OpenCodeDropMarker(sessionID string) string { return path.Join(OpenCodeDrop, sessionID) }
+
 // SessionEnvFile is the EnvironmentFile of a session's host unit.
 func SessionEnvFile(sessionID string) string { return path.Join(SessionEnvDir, sessionID+".env") }
 

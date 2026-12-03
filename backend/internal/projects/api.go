@@ -315,8 +315,8 @@ func (a *API) UpdateProject(w http.ResponseWriter, r *http.Request) {
 }
 
 // DeleteProject implements httpapi.Projects: refused while a session of the project is not archived (the owner
-// archives first: archiving keeps uncommitted work on disk and says so, a delete would not); then the sandbox
-// instance goes, then the project's rows with its archived sessions.
+// archives first: archiving is the owner's drop of a session's work, one by one and confirmed; a delete would drop it
+// unasked); then the sandbox instance goes, then the project's rows with its archived sessions.
 func (a *API) DeleteProject(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("projectId")
 	if _, err := a.Store.Get(r.Context(), id); err != nil {
