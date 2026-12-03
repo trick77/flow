@@ -617,12 +617,11 @@ svg.i {
   background: linear-gradient(to bottom, var(--color-bg), transparent);
   pointer-events: none;
 }
-/* No thumb slides down while the read-back runs unseen. */
+/* No thumb visibly slides down while the read-back runs unseen. The scrollbar
+   stays, only transparent: hiding it would drop the reserved gutter, and the
+   reveal would then move and narrow the composer and the column. */
 .timeline-pending {
-  scrollbar-width: none;
-}
-.timeline-pending::-webkit-scrollbar {
-  display: none;
+  scrollbar-color: transparent transparent;
 }
 .tl {
   flex: 1 0 auto;
