@@ -905,6 +905,72 @@ textarea.input.prose {
 .conn-device .form-status {
   margin-bottom: 8px;
 }
+/* API tokens: the create form in one line, the new secret shown once. */
+.tok-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 10px;
+  margin-bottom: 12px;
+}
+.tok-form .field {
+  margin: 0;
+}
+.tok-form .tok-name {
+  flex: 1 1 220px;
+}
+.tok > .page-error {
+  margin: 0 0 12px;
+}
+.tok-created {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg);
+  color: var(--color-ink-warm);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+.tok-created p {
+  margin: 0;
+}
+.tok-secret-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+}
+.tok-secret {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 6px;
+  background: var(--color-card);
+  color: var(--color-ink-bright);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.tok-usage {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+.tok-created > .row-inline {
+  margin-top: 10px;
+}
+.tok-prefix {
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+.tok-empty {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+}
 @media (max-width: 760px) {
   .set-sec {
     grid-template-columns: minmax(0, 1fr);

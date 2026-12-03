@@ -101,6 +101,8 @@ function serve(
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
+      // The API tokens section reads its list on its own; left out of calls.
+      if (method === "GET" && url === "/api/tokens") return json(200, []);
       calls.push({
         method,
         url,
@@ -907,6 +909,7 @@ describe("SettingsPage", () => {
           const url = String(input);
           if (url === "/api/profile") return json(200, current);
           if (url === "/api/agents") return json(200, catalog);
+          if (url === "/api/tokens") return json(200, []);
           return json(200, {
             github: { state: "disconnected" },
             claude: { signedIn: false },
@@ -948,6 +951,7 @@ describe("SettingsPage", () => {
             const url = String(input);
             const method = init?.method ?? "GET";
             if (url === "/api/agents") return json(200, catalog);
+            if (url === "/api/tokens") return json(200, []);
             if (url === "/api/connections") {
               return json(200, {
                 github: { state: "disconnected" },
@@ -1020,6 +1024,7 @@ describe("SettingsPage", () => {
         "fetch",
         vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
           const url = String(input);
+          if (url === "/api/tokens") return json(200, []);
           calls.push(`${init?.method ?? "GET"} ${url}`);
           if (url === "/api/profile") return json(200, profile);
           if (url === "/api/agents") return json(200, catalog);
@@ -1114,6 +1119,7 @@ describe("SettingsPage", () => {
         vi.fn(async (input: RequestInfo | URL) => {
           const url = String(input);
           if (url === "/api/agents") return json(200, catalog);
+          if (url === "/api/tokens") return json(200, []);
           if (state.down) return json(502, { code: "internal" });
           if (url === "/api/profile") return json(200, profile);
           if (url === "/api/connections") {
@@ -1153,6 +1159,7 @@ describe("SettingsPage", () => {
         vi.fn(async (input: RequestInfo | URL) => {
           const url = String(input);
           if (url === "/api/agents") return json(200, catalog);
+          if (url === "/api/tokens") return json(200, []);
           if (url === "/api/profile") {
             await profileGate;
             return json(200, profile);
@@ -1191,6 +1198,7 @@ describe("SettingsPage", () => {
         "fetch",
         vi.fn(async (input: RequestInfo | URL) => {
           const url = String(input);
+          if (url === "/api/tokens") return json(200, []);
           calls.push(url);
           if (url === "/api/profile") return json(200, profile);
           if (url === "/api/agents") return json(200, catalog);

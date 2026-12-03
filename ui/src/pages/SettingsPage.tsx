@@ -30,6 +30,7 @@ import {
 import { refreshCatalog } from "../composer";
 import { formatDateTime, formatNumber } from "../i18n/format";
 import { Icon, type IconName } from "../shell";
+import { ApiTokens } from "./ApiTokens";
 import { DefaultModelField } from "./DefaultModelField";
 import { GitHubRow } from "./GitHubRow";
 import { Page } from "./Page";
@@ -50,7 +51,7 @@ type Loaded =
 // SettingsPage is the owner's profile (the git identity sessions commit with)
 // and the connections: GitHub and the agent credentials (the Claude
 // subscription token and API key, and the DeepSeek key OpenCode uses, shown
-// only as stored or not, never as their values).
+// only as stored or not, never as their values), and the read-only API tokens.
 // connectionsRev counts the app stream's connections.updated frames: each
 // one reads the connections again. profileRev counts its profile.updated
 // frames: each one reads the profile again for the config sync state (the
@@ -242,6 +243,13 @@ export function SettingsPage({
                 onChange={setKeys}
               />
             </div>
+          </section>
+          <section className="set-sec" aria-labelledby="set-tokens">
+            <div>
+              <h2 id="set-tokens">{t("tokens")}</h2>
+              <p className="sec-hint">{t("tokensHint")}</p>
+            </div>
+            <ApiTokens />
           </section>
         </>
       )}

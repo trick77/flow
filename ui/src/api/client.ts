@@ -3,6 +3,9 @@ import {
   type AgentCatalog,
   type ApiKey,
   type ApiKeyCreate,
+  type ApiToken,
+  type ApiTokenCreate,
+  type ApiTokenCreated,
   type ArchiveCheck,
   type AuthSession,
   type ConfigSync,
@@ -368,6 +371,26 @@ export function createApiKey(key: ApiKeyCreate): Promise<ApiKey> {
 
 export function deleteApiKey(keyId: string): Promise<void> {
   return request<void>("DELETE", `/api/connections/api-keys/${seg(keyId)}`);
+}
+
+// listApiTokens is every read-only API token, newest first; never a secret.
+export function listApiTokens(): Promise<ApiToken[]> {
+  return request<ApiToken[]>("GET", "/api/tokens");
+}
+
+// createApiToken makes a read-only API token living expiresInDays (0: never);
+// the secret is in this answer only.
+export function createApiToken(
+  name: string,
+  expiresInDays: 0 | 30 | 90,
+): Promise<ApiTokenCreated> {
+  const body: ApiTokenCreate = { name, expiresInDays };
+  return request<ApiTokenCreated>("POST", "/api/tokens", body);
+}
+
+// deleteApiToken revokes a token: a request with it is refused from then on.
+export function deleteApiToken(id: string): Promise<void> {
+  return request<void>("DELETE", `/api/tokens/${seg(id)}`);
 }
 
 // startGitHubDeviceFlow asks GitHub for a device code: the owner enters the
