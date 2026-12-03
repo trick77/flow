@@ -174,9 +174,13 @@ github.com → Settings → Developer settings → GitHub Apps → New GitHub Ap
 | Expire user authorization tokens | on (8-hour tokens, Flow renews them) |
 | Enable Device Flow | on |
 | Webhook | "Active" off, no URL |
-| Repository permissions | Contents: read and write (clone, push branches); Pull requests: read and write (open and update pull requests); Workflows: read and write (edit `.github/workflows/`); Actions: read-only (read runs and logs); Metadata: read-only (implied). Nothing else, no Administration |
+| Repository permissions | Contents: read and write (clone, push branches); Pull requests: read and write (open and update pull requests); Workflows: read and write (edit `.github/workflows/`); Actions: read and write (read runs and logs; dispatch a workflow such as a release, but also re-run, cancel and delete runs, logs and artifacts); Metadata: read-only (implied). Nothing else, no Administration |
 | Organization and account permissions | none |
 | Where can this GitHub App be installed? | Only on this account |
+
+An App registered with less (Actions was read-only before): raise the permission on the App's page, then accept the
+request under Settings → Applications → Installed GitHub Apps → the App; until then a dispatch answers 403. Tokens
+carry the new permission after Flow's next renewal, at once after Settings → GitHub → Connect again.
 
 Then on the App's page: Install App → your account → "Only select repositories", pick the repositories Flow may
 reach (more can be added later; listGitHubRepos and new projects see them at once). Generate neither a client
