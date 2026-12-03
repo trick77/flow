@@ -32,6 +32,7 @@ var Routes = []Route{
 	{"POST", "/api/connections/api-keys", "createApiKey", "connections", false, func(a *Areas) http.HandlerFunc { return a.Connections.CreateAPIKey }},
 	{"DELETE", "/api/connections/api-keys/{keyId}", "deleteApiKey", "connections", false, func(a *Areas) http.HandlerFunc { return a.Connections.DeleteAPIKey }},
 	{"GET", "/api/github/repos", "listGitHubRepos", "connections", false, func(a *Areas) http.HandlerFunc { return a.Connections.ListGitHubRepos }},
+	{"GET", "/api/github/installations", "listGitHubInstallations", "connections", false, func(a *Areas) http.HandlerFunc { return a.Connections.ListGitHubInstallations }},
 
 	{"GET", "/api/projects", "listProjects", "projects", false, func(a *Areas) http.HandlerFunc { return a.Projects.ListProjects }},
 	{"POST", "/api/projects", "createProject", "projects", false, func(a *Areas) http.HandlerFunc { return a.Projects.CreateProject }},

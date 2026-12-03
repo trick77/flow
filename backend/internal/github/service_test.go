@@ -46,6 +46,10 @@ type fakeGitHub struct {
 	// private repositories the installations hold, by installation; public repositories only the anonymous
 	// lookup knows.
 	installations map[int64][]Repo
+	// installs is GET /user/installations' list (app_slug, permissions, account per installation); nil answers
+	// installations 1 and 2 with ids only. installsStatus answers it with a bare status.
+	installs       []map[string]any
+	installsStatus int
 	// paged serves installation repositories page by page (per_page, page); repoPages counts those requests and
 	// onRepos runs at each (under mu).
 	paged     bool
@@ -187,8 +191,15 @@ func (f *fakeGitHub) rest(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"login": "octo", "id": 42})
 	case r.URL.Path == "/user/installations":
-		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 2,
-			"installations": []map[string]any{{"id": 1}, {"id": 2}}})
+		if f.installsStatus != 0 {
+			w.WriteHeader(f.installsStatus)
+			return
+		}
+		list := f.installs
+		if list == nil {
+			list = []map[string]any{{"id": 1}, {"id": 2}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(list), "installations": list})
 	case strings.HasPrefix(r.URL.Path, "/user/installations/"):
 		id, _ := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/user/installations/"),
 			"/repositories"), 10, 64)
@@ -853,6 +864,148 @@ func TestListRepos_aCancelledSearchStopsPaging(t *testing.T) {
 	h.s.ListRepos(w, httptest.NewRequest(http.MethodGet, "/api/github/repos?query=r0999", nil))
 	if !strings.Contains(w.Body.String(), "big/r0999") {
 		t.Errorf("after: %s", w.Body)
+	}
+}
+
+// allGranted is every permission Flow needs at its level, plus one it does not need.
+func allGranted() map[string]any {
+	return map[string]any{"actions": "write", "contents": "write", "metadata": "read", "pull_requests": "write",
+		"workflows": "write", "issues": "read"}
+}
+
+func installation(id int64, slug, login, kind string, perms map[string]any) map[string]any {
+	return map[string]any{"id": id, "app_slug": slug, "permissions": perms, "suspended_at": nil,
+		"account": map[string]any{"login": login, "type": kind}}
+}
+
+func TestListInstallations_suspended(t *testing.T) {
+	h := newHarness(t)
+	h.connect(t)
+	suspended := installation(21, "flow-app", "acme", "Organization", allGranted())
+	suspended["suspended_at"] = "2026-12-01T10:00:00Z"
+	h.f.mu.Lock()
+	h.f.installs = []map[string]any{suspended, installation(22, "flow-app", "octo", "User", allGranted())}
+	h.f.mu.Unlock()
+	code, out, body := listInstallations(t, h.s.ListInstallations)
+	if code != http.StatusOK || len(out.Installations) != 2 {
+		t.Fatalf("list: %d %s", code, body)
+	}
+	if !out.Installations[0].Suspended || len(out.Installations[0].Missing) != 0 {
+		t.Errorf("suspended: %+v", out.Installations[0])
+	}
+	if out.Installations[1].Suspended || !strings.Contains(body, `"suspended":false`) {
+		t.Errorf("not suspended: %s", body)
+	}
+}
+
+// listInstallations calls fn (ListInstallations, or the API's handler) and decodes the answer.
+func listInstallations(t *testing.T, fn http.HandlerFunc) (int, apitypes.GitHubInstallations, string) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	fn(w, httptest.NewRequest(http.MethodGet, "/api/github/installations", nil))
+	var out apitypes.GitHubInstallations
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return w.Code, out, w.Body.String()
+}
+
+func TestListInstallations(t *testing.T) {
+	h := newHarness(t)
+	h.connect(t)
+	actionsRead := allGranted()
+	actionsRead["actions"] = "read"
+	noWorkflows := allGranted()
+	delete(noWorkflows, "workflows")
+	h.f.mu.Lock()
+	h.f.installs = []map[string]any{
+		installation(11, "flow-app", "octo", "User", allGranted()),
+		installation(12, "flow-app", "acme", "Organization", actionsRead),
+		installation(13, "other-slug", "octo", "User", noWorkflows),
+	}
+	h.f.mu.Unlock()
+	code, out, body := listInstallations(t, h.s.ListInstallations)
+	if code != http.StatusOK || len(out.Installations) != 3 {
+		t.Fatalf("list: %d %s", code, body)
+	}
+	in := out.Installations
+	if in[0].ID != 11 || in[0].Account != "octo" || in[0].Missing == nil || len(in[0].Missing) != 0 {
+		t.Errorf("nothing missing: %+v", in[0])
+	}
+	if !strings.Contains(body, `"missing":[]`) {
+		t.Errorf("an empty gap list is not an array: %s", body)
+	}
+	if in[0].InstallationURL != "https://github.com/settings/installations/11" ||
+		in[0].AppSettingsURL != "https://github.com/settings/apps/flow-app/permissions" {
+		t.Errorf("user urls: %+v", in[0])
+	}
+	want := apitypes.GitHubPermissionGap{Permission: "actions", Needed: "write", Granted: "read"}
+	if len(in[1].Missing) != 1 || in[1].Missing[0] != want {
+		t.Errorf("actions read: %+v", in[1].Missing)
+	}
+	if in[1].InstallationURL != "https://github.com/organizations/acme/settings/installations/12" {
+		t.Errorf("organization url: %s", in[1].InstallationURL)
+	}
+	want = apitypes.GitHubPermissionGap{Permission: "workflows", Needed: "write", Granted: ""}
+	if len(in[2].Missing) != 1 || in[2].Missing[0] != want {
+		t.Errorf("workflows absent: %+v", in[2].Missing)
+	}
+	if in[2].AppSettingsURL != "https://github.com/settings/apps/other-slug/permissions" {
+		t.Errorf("app slug: %s", in[2].AppSettingsURL)
+	}
+	if strings.Contains(body, "ghu_") || strings.Contains(body, "issues") {
+		t.Errorf("token or an unneeded grant in the answer: %s", body)
+	}
+}
+
+func TestListInstallations_gapsSorted(t *testing.T) {
+	h := newHarness(t)
+	h.connect(t)
+	h.f.mu.Lock()
+	h.f.installs = []map[string]any{installation(5, "flow-app", "octo", "User",
+		map[string]any{"contents": "read", "workflows": "read"})}
+	h.f.mu.Unlock()
+	_, out, body := listInstallations(t, h.s.ListInstallations)
+	if len(out.Installations) != 1 {
+		t.Fatalf("list: %s", body)
+	}
+	var got []string
+	for _, g := range out.Installations[0].Missing {
+		got = append(got, g.Permission+"="+g.Granted)
+	}
+	if strings.Join(got, ",") != "actions=,contents=read,metadata=,pull_requests=,workflows=read" {
+		t.Errorf("gaps: %v", got)
+	}
+}
+
+func TestListInstallations_errors(t *testing.T) {
+	h := newHarness(t)
+	if code, _, body := listInstallations(t, h.s.ListInstallations); code != http.StatusConflict ||
+		!strings.Contains(body, "github_not_connected") {
+		t.Errorf("not connected: %d %s", code, body)
+	}
+	h.connect(t)
+	h.f.mu.Lock()
+	h.f.installsStatus = http.StatusBadGateway
+	h.f.mu.Unlock()
+	if code, _, body := listInstallations(t, h.s.ListInstallations); code != http.StatusBadGateway ||
+		!strings.Contains(body, "upstream") {
+		t.Errorf("GitHub 5xx: %d %s", code, body)
+	}
+}
+
+func TestListInstallations_throughTheAPI(t *testing.T) {
+	h := newHarness(t)
+	h.connect(t)
+	h.f.mu.Lock()
+	h.f.installs = []map[string]any{installation(7, "flow-app", "acme", "Organization", allGranted())}
+	h.f.mu.Unlock()
+	api := &credentials.API{GitHub: h.s}
+	code, out, body := listInstallations(t, api.ListGitHubInstallations)
+	if code != http.StatusOK || len(out.Installations) != 1 || out.Installations[0].ID != 7 ||
+		len(out.Installations[0].Missing) != 0 {
+		t.Errorf("through the API: %d %s", code, body)
+	}
+	if code, _, _ := listInstallations(t, (&credentials.API{}).ListGitHubInstallations); code != http.StatusNotImplemented {
+		t.Errorf("without GitHub: %d", code)
 	}
 }
 

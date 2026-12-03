@@ -128,6 +128,13 @@
         "responses": { "200": { "description": "The repositories.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GitHubRepoList" } } } }, "409": { "$ref": "#/components/responses/Error" }, "502": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/github/installations": {
+      "get": {
+        "tags": ["connections"], "operationId": "listGitHubInstallations", "x-flow-area": "connections",
+        "summary": "GitHub App installations", "description": "Each installation the owner can see with the permissions Flow needs that it does not grant, so Settings can send the owner to accept them, and whether GitHub suspended it. Read from GitHub on every call. 409 github_not_connected without a connection.",
+        "responses": { "200": { "description": "The installations.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GitHubInstallations" } } } }, "409": { "$ref": "#/components/responses/Error" }, "502": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/projects": {
       "get": {
         "tags": ["projects"], "operationId": "listProjects", "x-flow-area": "projects",
@@ -631,6 +638,26 @@
         }
       },
       "GitHubRepoList": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/GitHubRepo" } } } },
+      "GitHubInstallations": { "type": "object", "required": ["installations"], "properties": { "installations": { "type": "array", "items": { "$ref": "#/components/schemas/GitHubInstallation" } } } },
+      "GitHubInstallation": {
+        "type": "object", "required": ["id", "account", "appSettingsUrl", "installationUrl", "missing", "suspended"],
+        "properties": {
+          "id": { "type": "integer", "format": "int64", "description": "GitHub's installation id." },
+          "account": { "type": "string", "description": "The user or organization the App is installed on, to tell installations apart." },
+          "appSettingsUrl": { "type": "string", "description": "The App's permissions page, where the owner raises a permission the App does not ask for." },
+          "installationUrl": { "type": "string", "description": "The installation's page, where the owner accepts a raised permission GitHub keeps waiting." },
+          "missing": { "type": "array", "items": { "$ref": "#/components/schemas/GitHubPermissionGap" }, "description": "Permissions Flow needs that the installation grants below the needed level, sorted by permission; empty when nothing is missing." },
+          "suspended": { "type": "boolean", "description": "GitHub suspended the installation: Flow reaches none of its repositories" }
+        }
+      },
+      "GitHubPermissionGap": {
+        "type": "object", "required": ["permission", "needed", "granted"],
+        "properties": {
+          "permission": { "type": "string", "description": "GitHub's permission name (actions, contents, metadata, pull_requests, workflows), shown to the owner as the one to fix." },
+          "needed": { "type": "string", "description": "The level Flow needs (read or write), the one the owner grants." },
+          "granted": { "type": "string", "description": "The level the installation grants now; empty when it grants none." }
+        }
+      },
       "SandboxState": {
         "type": "string",
         "description": "none: never created. setup: creating or running setup scripts. warm: running. stopped: filesystem kept.",

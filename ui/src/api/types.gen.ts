@@ -201,6 +201,40 @@ export interface GitHubRepoList {
   items: GitHubRepo[];
 }
 
+export interface GitHubInstallations {
+  installations: GitHubInstallation[];
+}
+
+export interface GitHubInstallation {
+  /** GitHub's installation id. */
+  id: number;
+  /** The user or organization the App is installed on, to tell installations apart. */
+  account: string;
+  /** The App's permissions page, where the owner raises a permission the App does not ask for. */
+  appSettingsUrl: string;
+  /** The installation's page, where the owner accepts a raised permission GitHub keeps waiting. */
+  installationUrl: string;
+  /**
+   * Permissions Flow needs that the installation grants below the needed level, sorted by permission;
+   * empty when nothing is missing.
+   */
+  missing: GitHubPermissionGap[];
+  /** GitHub suspended the installation: Flow reaches none of its repositories */
+  suspended: boolean;
+}
+
+export interface GitHubPermissionGap {
+  /**
+   * GitHub's permission name (actions, contents, metadata, pull_requests, workflows), shown to the owner
+   * as the one to fix.
+   */
+  permission: string;
+  /** The level Flow needs (read or write), the one the owner grants. */
+  needed: string;
+  /** The level the installation grants now; empty when it grants none. */
+  granted: string;
+}
+
 /**
  * none: never created. setup: creating or running setup scripts. warm: running. stopped: filesystem
  * kept.

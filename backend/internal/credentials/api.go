@@ -73,6 +73,15 @@ func (a *API) ListGitHubRepos(w http.ResponseWriter, r *http.Request) {
 	a.GitHub.ListRepos(w, r)
 }
 
+// ListGitHubInstallations implements httpapi.Connections.
+func (a *API) ListGitHubInstallations(w http.ResponseWriter, r *http.Request) {
+	if a.GitHub == nil {
+		a.NotImplemented.ListGitHubInstallations(w, r)
+		return
+	}
+	a.GitHub.ListInstallations(w, r)
+}
+
 // CreateAPIKey implements httpapi.Connections: store or replace.
 func (a *API) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	var in apitypes.ApiKeyCreate

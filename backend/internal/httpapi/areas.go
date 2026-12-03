@@ -31,6 +31,7 @@ type Connections interface {
 	CreateAPIKey(w http.ResponseWriter, r *http.Request)
 	DeleteAPIKey(w http.ResponseWriter, r *http.Request)
 	ListGitHubRepos(w http.ResponseWriter, r *http.Request)
+	ListGitHubInstallations(w http.ResponseWriter, r *http.Request)
 }
 
 // Projects is the projects area.
@@ -172,6 +173,9 @@ func (n NotImplemented) DeleteAPIKey(w http.ResponseWriter, _ *http.Request) { n
 
 // ListGitHubRepos answers not_implemented.
 func (n NotImplemented) ListGitHubRepos(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ListGitHubInstallations answers not_implemented.
+func (n NotImplemented) ListGitHubInstallations(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // ListProjects answers not_implemented.
 func (n NotImplemented) ListProjects(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

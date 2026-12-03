@@ -284,6 +284,39 @@ type GitHubRepoList struct {
 	Items []GitHubRepo `json:"items"`
 }
 
+// GitHubInstallations is part of the contract.
+type GitHubInstallations struct {
+	Installations []GitHubInstallation `json:"installations"`
+}
+
+// GitHubInstallation is part of the contract.
+type GitHubInstallation struct {
+	// GitHub's installation id.
+	ID int64 `json:"id"`
+	// The user or organization the App is installed on, to tell installations apart.
+	Account string `json:"account"`
+	// The App's permissions page, where the owner raises a permission the App does not ask for.
+	AppSettingsURL string `json:"appSettingsUrl"`
+	// The installation's page, where the owner accepts a raised permission GitHub keeps waiting.
+	InstallationURL string `json:"installationUrl"`
+	// Permissions Flow needs that the installation grants below the needed level, sorted by permission; empty when
+	// nothing is missing.
+	Missing []GitHubPermissionGap `json:"missing"`
+	// GitHub suspended the installation: Flow reaches none of its repositories
+	Suspended bool `json:"suspended"`
+}
+
+// GitHubPermissionGap is part of the contract.
+type GitHubPermissionGap struct {
+	// GitHub's permission name (actions, contents, metadata, pull_requests, workflows), shown to the owner as the
+	// one to fix.
+	Permission string `json:"permission"`
+	// The level Flow needs (read or write), the one the owner grants.
+	Needed string `json:"needed"`
+	// The level the installation grants now; empty when it grants none.
+	Granted string `json:"granted"`
+}
+
 // SandboxState: none: never created. setup: creating or running setup scripts. warm: running. stopped:
 // filesystem kept.
 type SandboxState string
