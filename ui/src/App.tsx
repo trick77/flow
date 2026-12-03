@@ -26,6 +26,7 @@ import {
   useSessions,
   type SessionPatch,
 } from "./sidebar";
+import { byActivity, isSettled } from "./sidebar/group";
 
 // The app: the session sidebar and, in the centre, the selected session, the
 // start of a new one, or one of the pages the header's Projects and Settings
@@ -53,6 +54,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // A row's pin, mark done and archive, each undoable from the notice.
   const actions = useSessionActions({ sessions, patch, apply, hide, unhide });
   const [picked, setPicked] = useState<string | null>(null);
+  // Counts archives flushed on the way to the archived page: it reads its
+  // list again when one has been sent.
+  const [flushedRev, setFlushedRev] = useState(0);
   const [view, setView] = useState<View>("session");
   // New session mounts on first open and then stays mounted, hidden under
   // the other views: its draft and a start under way survive a look
@@ -73,11 +77,17 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // The picked session while it exists, else the first row in the sidebar.
   // A picked session archived from its row stays open until the archive is
   // sent (hidden): an undo finds its view, draft and terminal as they were.
+  // With only set-aside sessions left, the most recent of them: the centre
+  // must not say there are none while the Done shelf holds some.
   const ordered = useMemo(() => orderSessions(sessions), [sessions]);
+  const firstAside = useMemo(
+    () => sessions.filter(isSettled).sort(byActivity)[0],
+    [sessions],
+  );
   const selected =
     sessions.find((s) => s.id === picked) ??
     hidden.find((s) => s.id === picked) ??
-    (ordered.length > 0 ? ordered[0] : undefined);
+    (ordered.length > 0 ? ordered[0] : firstAside);
   // Pin the automatic choice so a status change does not switch the view.
   if (selected && picked !== selected.id) setPicked(selected.id);
 
@@ -217,9 +227,12 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
           onOpenSettings={() => setView("settings")}
           onOpenProjects={() => setView("projects")}
           onOpenArchived={() => {
-            // An archive still waiting for its undo is sent first: the page
-            // lists what is archived.
-            void actions.flush().then(() => setView("archived"));
+            // The page shows at once; an archive still waiting for its undo
+            // is sent now, and the page reads its list again once it is.
+            setView("archived");
+            void actions.flush().then((sent) => {
+              if (sent) setFlushedRev((r) => r + 1);
+            });
           }}
           projectsError={projectsError ?? error}
           onPin={actions.pin}
@@ -272,7 +285,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
           {view === "archived" && (
             <ArchivedPage
               projects={projects}
-              removedRev={removedRev}
+              rev={removedRev + flushedRev}
               nav={nav}
               onBack={back}
             />

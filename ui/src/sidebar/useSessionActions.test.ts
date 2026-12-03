@@ -281,13 +281,38 @@ describe("useSessionActions", () => {
   it("flushes a pending archive and settles when it is sent", async () => {
     const { result, one, sent } = await setup();
     act(() => result.current.actions.archive("a"));
-    await act(() => result.current.actions.flush());
+    let sentOne: boolean | undefined;
+    await act(async () => {
+      sentOne = await result.current.actions.flush();
+    });
+    expect(sentOne).toBe(true);
     expect(sent("DELETE").map((c) => c.url)).toEqual(["/api/sessions/a"]);
     expect(result.current.actions.notice).toBeNull();
     act(() => result.current.lists.unhide("a"));
     expect(one("a")).toBeUndefined();
     // Nothing pending: nothing sent.
-    await act(() => result.current.actions.flush());
+    await act(async () => {
+      sentOne = await result.current.actions.flush();
+    });
+    expect(sentOne).toBe(false);
+    expect(sent("DELETE")).toHaveLength(1);
+  });
+
+  it("drops the row and its Undo when the page goes into the back/forward cache", async () => {
+    const { result, one, sent } = await setup();
+    act(() => result.current.actions.archive("a"));
+    act(() => {
+      const e = new Event("pagehide") as PageTransitionEvent;
+      Object.defineProperty(e, "persisted", { value: true });
+      window.dispatchEvent(e);
+    });
+    // Sent with keepalive, and the restored page shows it gone.
+    expect(sent("DELETE").map((c) => c.url)).toEqual(["/api/sessions/a"]);
+    expect(result.current.actions.notice).toBeNull();
+    act(() => result.current.lists.unhide("a"));
+    expect(one("a")).toBeUndefined();
+    // Its timer is gone: nothing more is sent.
+    act(() => vi.advanceTimersByTime(NOTICE_MS * 2));
     expect(sent("DELETE")).toHaveLength(1);
   });
 

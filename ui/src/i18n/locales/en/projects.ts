@@ -143,4 +143,11 @@ export const projects = {
     "1 session of this project is still open. Archive it first (in its header).",
   openSessions_other:
     "{{n}} sessions of this project are still open. Archive them first (in their headers).",
+  // The archived sessions' page: a list only, an archived session does not
+  // open.
+  archivedTitle: "Archived sessions",
+  archivedLead: "Sessions taken out of work, newest first.",
+  archivedEmpty: "No archived sessions.",
+  archivedAt: "Archived {{at}}",
+  archivedLoading: "Loading archived sessions…",
 };

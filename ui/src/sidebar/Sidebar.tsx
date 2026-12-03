@@ -183,6 +183,7 @@ function SessionRow({
         (handlers ? " has-acts" : "") +
         (actsOpen ? " acts-open" : "")
       }
+      data-session={session.id}
     >
       <button
         className={
@@ -539,9 +540,13 @@ function RailList({
   onSelect: (id: string) => void;
 }) {
   const { t } = useTranslation("sidebar");
+  // The selected session shows when it is set aside too, after the others.
+  const ordered = orderSessions(sessions);
+  const picked = sessions.find((s) => s.id === selectedId && isSettled(s));
+  const list = picked ? [...ordered, picked] : ordered;
   return (
     <nav className="rail-col rail-list" aria-label={t("railLabel")}>
-      {orderSessions(sessions).map((s) => {
+      {list.map((s) => {
         const name = projects.get(s.projectId)?.name ?? "";
         const idle = showsTime(s);
         return (
@@ -745,9 +750,53 @@ export function Sidebar({
     </button>
   );
 
+  // After a row's action its button may be gone (the row moved or left):
+  // focus goes to the notice's Undo, the next sensible stop and inside the
+  // drawer; without one, to the row button nearest to where the row was.
+  // refocus holds that place (the row's index) until the next render.
+  const refocus = useRef<number | null>(null);
+  const rowButtons = () => [
+    ...(aside.current?.querySelectorAll<HTMLElement>(
+      "nav.sb-list .srow-wrap > .srow",
+    ) ?? []),
+  ];
+  const acted = (id: string) => {
+    const at = rowButtons().findIndex(
+      (b) => (b.parentElement as HTMLElement).dataset.session === id,
+    );
+    refocus.current = Math.max(0, at);
+  };
+  useEffect(() => {
+    const at = refocus.current;
+    if (at === null) return;
+    refocus.current = null;
+    const undo = aside.current?.querySelector<HTMLElement>(".sb-notice button");
+    if (undo) {
+      undo.focus();
+      return;
+    }
+    const left = rowButtons();
+    if (left.length > 0) left[Math.min(at, left.length - 1)].focus();
+  });
+
   // A row's actions, when all three are wired.
   const handlers: RowActionHandlers | undefined =
-    onPin && onSettle && onArchive ? { onPin, onSettle, onArchive } : undefined;
+    onPin && onSettle && onArchive
+      ? {
+          onPin: (id, on) => {
+            acted(id);
+            onPin(id, on);
+          },
+          onSettle: (id, on) => {
+            acted(id);
+            onSettle(id, on);
+          },
+          onArchive: (id) => {
+            acted(id);
+            onArchive(id);
+          },
+        }
+      : undefined;
   const toggleActs = (id: string) =>
     setActsFor((cur) => (cur === id ? null : id));
   const sessionRow = (
@@ -807,7 +856,8 @@ export function Sidebar({
   };
 
   // Pinned rows, above the sections in both groupings, with their project
-  // line; the heading does not fold.
+  // line; the heading does not fold and the list is never cut (the owner
+  // pinned each one to keep it in sight).
   const pinnedSection = (pinned: Row[]) =>
     pinned.length > 0 && (
       <section className="sb-section" aria-label={t("sectionPinned")}>
@@ -815,7 +865,7 @@ export function Sidebar({
           <span>{t("sectionPinned")}</span>
           <span className="n">{formatNumber(countSessions(pinned))}</span>
         </h2>
-        {rows("pinned", pinned)}
+        {pinned.map((r) => rowView(r, false))}
       </section>
     );
 

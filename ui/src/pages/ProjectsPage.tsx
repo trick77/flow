@@ -360,8 +360,9 @@ function ProjectCard({
   // The badge colour saves on choice, as the default model does: the choice
   // shows at once (swatch and badge), arrow keys step from it, one request
   // at a time and the latest choice sent after it, never the same value
-  // twice in a row. A refusal shows the stored colour again and says why in
-  // the line the default model uses.
+  // twice in a row. A refused request with a newer choice waiting sends that
+  // one; with none, the stored colour shows again and the line the default
+  // model uses says why.
   const storedColorOf = (p: Project): ProjectColor => p.color ?? "auto";
   const [wantedColor, setWantedColor] = useState<ProjectColor | null>(null);
   const wantedC = useRef<ProjectColor | null>(null);
@@ -391,6 +392,11 @@ function ProjectCard({
         });
       },
       (err: unknown) => {
+        // A newer choice waits: it is the one the owner wants, send it.
+        if (wantedC.current !== null && wantedC.current !== c) {
+          sendColor(wantedC.current);
+          return;
+        }
         colorInFlight.current = false;
         wantedC.current = null;
         setWantedColor(null);

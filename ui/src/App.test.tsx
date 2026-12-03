@@ -55,8 +55,12 @@ interface Server {
   createGate?: Promise<void>;
   // patchCode refuses PATCH /api/sessions/{id}; else it answers the change.
   patchCode?: string;
-  // extra answers a call before the rest (a test's own routes).
-  extra?: (url: string, init?: RequestInit) => Response | undefined;
+  // extra answers a call before the rest (a test's own routes); a promise
+  // holds the answer back until it settles.
+  extra?: (
+    url: string,
+    init?: RequestInit,
+  ) => Response | Promise<Response> | undefined;
   calls: string[];
 }
 
@@ -934,19 +938,24 @@ describe("App", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: en.sidebar.archived }));
     expect(
-      await screen.findByRole("heading", {
+      screen.getByRole("heading", {
         level: 1,
-        name: en.sidebar.archived,
+        name: en.projects.archivedTitle,
       }),
     ).toBeInTheDocument();
-    const list = await screen.findByRole("list", { name: en.sidebar.archived });
+    const list = await screen.findByRole("list", {
+      name: en.projects.archivedTitle,
+    });
     expect(list).toHaveTextContent("Archived one");
     expect(server.calls).toContain("/api/sessions?archived=true");
     fireEvent.click(
       screen.getByRole("button", { name: en.shell.backToSession }),
     );
     expect(
-      screen.queryByRole("heading", { level: 1, name: en.sidebar.archived }),
+      screen.queryByRole("heading", {
+        level: 1,
+        name: en.projects.archivedTitle,
+      }),
     ).toBeNull();
     expect(
       screen.getByRole("heading", {
@@ -966,23 +975,34 @@ describe("App", () => {
     fireEvent.click(within(wrap).getByRole("button", { name: action }));
   };
 
-  it("sends a row's pending archive before the archived page lists, and lists again on a removal", async () => {
+  it("opens the archived page at once, lists a row's pending archive once it is sent, and again on a removal", async () => {
     let archivedGets = 0;
+    let deleted = false;
+    let answerDelete: () => void = () => undefined;
+    const second = summary({
+      id: "s2",
+      title: "Second one",
+      lastActivityAt: "2026-11-26T10:00:00Z",
+    });
     const server: Server = {
-      sessions: [
-        summary({}),
-        summary({
-          id: "s2",
-          title: "Second one",
-          lastActivityAt: "2026-11-26T10:00:00Z",
-        }),
-      ],
+      sessions: [summary({}), second],
       projects: [project],
       calls: [],
-      extra: (url) => {
+      extra: (url, init) => {
+        if (init?.method === "DELETE" && url === "/api/sessions/s2") {
+          return new Promise<Response>((ok) => {
+            answerDelete = () => {
+              deleted = true;
+              ok(new Response(null, { status: 204 }));
+            };
+          });
+        }
         if (url !== "/api/sessions?archived=true") return undefined;
         archivedGets++;
-        return new Response(JSON.stringify({ items: [] }));
+        const items = deleted
+          ? [{ ...second, archivedAt: "2026-11-26T13:00:00Z" }]
+          : [];
+        return new Response(JSON.stringify({ items }));
       },
     };
     serve(server);
@@ -994,15 +1014,24 @@ describe("App", () => {
     rowAction("Second one", en.sidebar.archiveRow);
     expect(server.calls).not.toContain("DELETE /api/sessions/s2");
     fireEvent.click(screen.getByRole("button", { name: en.sidebar.archived }));
-    await screen.findByText(en.sidebar.archivedEmpty);
-    const del = server.calls.indexOf("DELETE /api/sessions/s2");
-    expect(del).toBeGreaterThanOrEqual(0);
-    expect(del).toBeLessThan(
-      server.calls.indexOf("/api/sessions?archived=true"),
-    );
-    // The archive is sent: its notice and undo are gone.
+    // The page shows while the archive is still on its way.
+    expect(
+      screen.getByRole("heading", {
+        level: 1,
+        name: en.projects.archivedTitle,
+      }),
+    ).toBeInTheDocument();
+    expect(server.calls).toContain("DELETE /api/sessions/s2");
     expect(screen.queryByRole("button", { name: en.sidebar.undo })).toBeNull();
+    await screen.findByText(en.projects.archivedEmpty);
     expect(archivedGets).toBe(1);
+    // Sent: the page reads its list again and shows it.
+    await act(async () => answerDelete());
+    const list = await screen.findByRole("list", {
+      name: en.projects.archivedTitle,
+    });
+    expect(list).toHaveTextContent("Second one");
+    expect(archivedGets).toBe(2);
     // An archive elsewhere: the page reads the list again.
     act(() => {
       FakeEventSource.forUrl("/api/events")[0].emit("app", {
@@ -1010,7 +1039,33 @@ describe("App", () => {
         sessionId: "s-other",
       });
     });
-    await waitFor(() => expect(archivedGets).toBe(2));
+    await waitFor(() => expect(archivedGets).toBe(3));
+  });
+
+  it("opens the most recent set-aside session when no other is left", async () => {
+    serve({
+      sessions: [
+        summary({
+          id: "old",
+          title: "Older aside",
+          settled: true,
+          lastActivityAt: "2026-11-25T10:00:00Z",
+        }),
+        summary({
+          id: "new",
+          title: "Newer aside",
+          settled: true,
+          lastActivityAt: "2026-11-26T10:00:00Z",
+        }),
+      ],
+      projects: [project],
+      calls: [],
+    });
+    render(<App EventSource={FakeEventSource} />);
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Newer aside" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(en.shell.empty)).toBeNull();
   });
 
   it("keeps the open session's view while its row's archive can be undone", async () => {

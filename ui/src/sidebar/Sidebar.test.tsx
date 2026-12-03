@@ -5,11 +5,13 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import { useState } from "react";
 
 import type { Project, SessionSummary } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import { AccountContext } from "../shell/AuthGate";
 import { Sidebar } from "./Sidebar";
+import type { Notice } from "./useSessionActions";
 
 const en = resources.en.sidebar;
 
@@ -902,6 +904,107 @@ describe("Sidebar", () => {
     const alert = screen.getByRole("alert");
     expect(alert).toHaveClass("is-error");
     expect(within(alert).queryByRole("button")).toBeNull();
+  });
+
+  it("never cuts the pinned sessions", () => {
+    const pinned = Array.from({ length: 8 }, (_, i) =>
+      s({
+        id: `p${i}`,
+        title: `Kept ${i}`,
+        pinned: true,
+        lastActivityAt: ago(10 + i),
+      }),
+    );
+    for (const grouping of ["status", "project"] as const) {
+      renderSidebar({ sessions: pinned, grouping });
+      const section = screen.getByRole("region", { name: en.sectionPinned });
+      expect(section.querySelectorAll(".srow")).toHaveLength(8);
+      expect(section.querySelector(".sb-more")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("shows the selected session in the rail when it is set aside, last", () => {
+    const list = [
+      s({ id: "open", title: "Open one" }),
+      s({ id: "aside", title: "Aside one", settled: true }),
+      s({ id: "other", title: "Other aside", settled: true }),
+    ];
+    renderSidebar({ sessions: list, rail: true, selectedId: "aside" });
+    const rail = screen.getByRole("navigation", { name: en.railLabel });
+    const titles = [...rail.querySelectorAll(".rail-sess")].map((b) =>
+      b.getAttribute("title"),
+    );
+    expect(titles).toEqual(["Open one", "Aside one"]);
+    expect(
+      rail.querySelector('.rail-sess[aria-current="true"]'),
+    ).toHaveAttribute("title", "Aside one");
+    cleanup();
+    renderSidebar({ sessions: list, rail: true, selectedId: "open" });
+    expect(
+      screen
+        .getByRole("navigation", { name: en.railLabel })
+        .querySelectorAll(".rail-sess"),
+    ).toHaveLength(1);
+  });
+
+  // Live keeps the sessions and the notice as the app does: an action takes
+  // the row out (archive) and leaves a notice, with or without an Undo.
+  function Live({ withUndo }: { withUndo: boolean }) {
+    const [list, setList] = useState(sessions);
+    const [notice, setNotice] = useState<Notice | null>(null);
+    const leave = (id: string) => {
+      setList((l) => l.filter((x) => x.id !== id));
+      setNotice(
+        withUndo
+          ? { text: "Archived", undo: () => setNotice(null) }
+          : { text: "That did not work.", error: true },
+      );
+    };
+    return (
+      <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
+        <Sidebar
+          sessions={list}
+          projects={projects}
+          onSelect={vi.fn()}
+          loaded
+          error={null}
+          onPin={(id) => leave(id)}
+          onSettle={(id) => leave(id)}
+          onArchive={(id) => leave(id)}
+          notice={notice}
+        />
+      </AccountContext.Provider>
+    );
+  }
+
+  it("moves focus to the notice's Undo after a row's action, else to the nearest row", () => {
+    render(<Live withUndo />);
+    const wrapOf = (name: RegExp) =>
+      screen.getByRole("button", { name }).parentElement as HTMLElement;
+    const archive = within(wrapOf(/Tidy seen/)).getByRole("button", {
+      name: en.archiveRow,
+    });
+    archive.focus();
+    fireEvent.click(archive);
+    expect(screen.queryByRole("button", { name: /Tidy seen/ })).toBeNull();
+    expect(screen.getByRole("button", { name: en.undo })).toHaveFocus();
+    cleanup();
+
+    // No Undo: the row button now where the row was.
+    render(<Live withUndo={false} />);
+    const list = screen.getByRole("navigation", { name: en.listLabel });
+    const before = [...list.querySelectorAll<HTMLElement>(".srow")];
+    const at = before.findIndex((b) => b.textContent?.includes("Tidy seen"));
+    const pin = within(before[at].parentElement as HTMLElement).getByRole(
+      "button",
+      { name: en.pin },
+    );
+    pin.focus();
+    fireEvent.click(pin);
+    const after = [...list.querySelectorAll<HTMLElement>(".srow")];
+    expect(document.activeElement).not.toBe(document.body);
+    expect(after[Math.min(at, after.length - 1)]).toHaveFocus();
   });
 
   it("leaves keys from the search palette to the palette", () => {
