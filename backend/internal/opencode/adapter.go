@@ -182,8 +182,9 @@ type run struct {
 	running    map[string]bool
 	parentRuns bool
 	// muting: a run this session's server woke for a cancelled job's result was stopped (muteRun) and has not ended
-	// yet; a subagent's frame opens no turn meanwhile, as that run's end would end it.
-	muting bool
+	// yet; a subagent's frame opens no turn meanwhile, as that run's end would end it. mutingDropped: a reconnect found
+	// that run ended and cleared muting while its end frame may still be on its way (dropMuting).
+	muting, mutingDropped bool
 	// cover is the turn the adapter opened for a subagent's work while no turn was open (coverChild), nil once it ended;
 	// the parent's run that reports the child's result goes on inside it. reportC fires when that run did not start in
 	// ReportTimeout after the last running child ended (childEnded), and the turn ends there.
@@ -222,7 +223,7 @@ type run struct {
 	// (takeBackAllUnsure), and a run the server starts for one before that is stopped when its delivery names it
 	// (frame). A mark goes once taken back or delivered.
 	unsure map[string]bool
-	// stale is the anchor of the last turn that ended while its execution may still run: the record of a running
+	// stale is the anchor of the last anchored turn that ended while its execution may still run: the record of a running
 	// execution that starts with it is that same run, already shown, and is not taken up again (resumeProviderRun).
 	// lastAnchor is the anchor of the last turn that ended: the record since it holds every background result that
 	// came after (checkIdle).
@@ -595,20 +596,28 @@ func (r *run) coverCatchUp() {
 		// A run whose trigger is the anchor of a turn that ended while it ran on (stale) is that turn's run, shown
 		// already: it is the tail the turn drops (oldTail), not its own, and its end frame ends nothing; a report run
 		// the turn takes starts after it.
-		if found && len(msgs) > 0 && msgs[0].Type == "synthetic" && msgs[0].ID != r.stale {
-			if r.mutedTrigger(msgs[0]) {
-				r.muteRun()
-				return
-			}
-			// The report run's trigger anchors the turn from here; its end frame ends it.
+		take := found && len(msgs) > 0 && msgs[0].Type == "synthetic" && msgs[0].ID != r.stale
+		if take && r.mutedTrigger(msgs[0]) {
+			r.muteRun()
+			return
+		}
+		// The run that executes is not one muted here, so a muted run ended in the break.
+		r.dropMuting()
+		if take {
+			// The report run's trigger anchors the turn from here, its frames are the turn's though the break took its
+			// start frame, and its end frame ends it.
 			t.anchor = msgs[0].ID
+			t.oldTail = false
 			r.applyRecord(msgs)
 		}
 		return
 	}
 	// Whatever end frame the break took, nothing of this session runs now: a child that ends from here arms the report
-	// wait (lastChild), and a report run that starts later says so by its own start frame.
-	r.parentRuns, r.muting = false, false
+	// wait (lastChild), a report run that starts later says so by its own start frame, and no tail of an earlier run is
+	// left to drop. A muted item still outstanding was delivered unseen, as checkIdle settles it.
+	r.parentRuns, r.muted = false, nil
+	t.oldTail = false
+	r.dropMuting()
 	trigger, rest, ok := r.reportRecord()
 	if !ok {
 		r.stayCatchingUp()
@@ -633,6 +642,15 @@ func (r *run) coverCatchUp() {
 		}
 	}
 	r.endCover(time.Now().UnixMilli())
+}
+
+// dropMuting clears muting once a reconnect found the muted run ended: its end frame was in the break, or still waits
+// on the stream. mutingDropped keeps the second case: until the next start or end frame of this session, an
+// interrupted end is that run's (frame).
+func (r *run) dropMuting() {
+	if r.muting {
+		r.muting, r.mutingDropped = false, true
+	}
 }
 
 // coverSettled ends the catch-up of a cover turn the break left without an anchor.
@@ -1217,10 +1235,12 @@ func (r *run) frame(env Envelope) {
 		switch {
 		case env.Type == "session.execution.started":
 			// The report run a cover turn waits for, or any other: the turn's end is the run's end from here.
-			r.parentRuns = true
+			r.parentRuns, r.mutingDropped = true, false
 			r.stopReport()
 		case endsTurn(env.Type):
-			muted, r.muting = r.muting, false
+			// An interrupted end right after a reconnect dropped muting is the muted run's, which the stream still held.
+			muted = r.muting || (r.mutingDropped && env.Type == "session.execution.interrupted")
+			r.muting, r.mutingDropped = false, false
 			// Cleared once the frame is handled: the last-child rule reads it while the frame's own end is handled.
 			defer func() { r.parentRuns = false }()
 		}
@@ -2621,7 +2641,11 @@ func (r *run) endOpen(outcome event.TurnOutcome, code string, jobs bool) {
 		r.handOver(ds, jobs)
 		return
 	}
-	r.stale = r.turn.anchor
+	if r.turn.anchor != "" {
+		// A turn without an anchor (a cover turn whose report run it never saw delivered) names no run: the stale run
+		// of an earlier turn may still be the one that executes, and stays known.
+		r.stale = r.turn.anchor
+	}
 	r.finish(ds, jobs)
 }
 
