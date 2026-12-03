@@ -910,6 +910,80 @@ describe("NewSession", () => {
     expect(startButton()).toBeEnabled();
   });
 
+  // holdCreate holds the start's answer until answer() is called with it.
+  function holdCreate() {
+    let answer!: (r: Response) => void;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/agents") return json(200, catalog);
+      if (url === "/api/sessions" && init?.method === "POST") {
+        return new Promise<Response>((resolve) => (answer = resolve));
+      }
+      return json(404, { code: "not_found" });
+    });
+    return (r: Response) => act(() => answer(r));
+  }
+
+  it("shows the first message and a starting status until the server answers", async () => {
+    const answer = holdCreate();
+    const props = view();
+    fireEvent.change(await box(), { target: { value: "  Fix the test  " } });
+    fireEvent.keyDown(await box(), { key: "Enter" });
+    // The same frame: the bubble and the status, no page in between.
+    expect(
+      screen.getByText("Fix the test", { selector: ".bubble" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      en.composer.startingSession,
+    );
+    expect(screen.queryByText("What should we work on in riptide?")).toBeNull();
+    expect(await box()).toHaveAttribute("readonly");
+    await waitFor(() => expect(posted()).toBeDefined());
+    expect(props.onCreated).not.toHaveBeenCalled();
+
+    await answer(
+      json(201, {
+        summary: { id: "s-new", projectId: "p1" },
+        worktrees: [],
+        dir: "/w",
+        lastSeq: 0,
+      }),
+    );
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+    const [session, echo] = props.onCreated.mock.calls[0];
+    expect(session.summary.id).toBe("s-new");
+    expect(echo).toEqual({
+      messageId: "0193a8f2-0000-7000-8000-000000000009",
+      text: "Fix the test",
+      ts: expect.any(String),
+    });
+    expect(Number.isNaN(Date.parse(echo.ts))).toBe(false);
+  });
+
+  it("drops the first message on a refusal and keeps the text", async () => {
+    const answer = holdCreate();
+    const props = view();
+    fireEvent.change(await box(), { target: { value: "Go on" } });
+    fireEvent.keyDown(await box(), { key: "Enter" });
+    expect(
+      screen.getByText("Go on", { selector: ".bubble" }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(posted()).toBeDefined());
+
+    await answer(json(409, { code: "sandbox_memory_full" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      en.errors.sandbox_memory_full,
+    );
+    expect(screen.queryByText("Go on", { selector: ".bubble" })).toBeNull();
+    expect(screen.queryByText(en.composer.startingSession)).toBeNull();
+    expect(
+      screen.getByText("What should we work on in riptide?"),
+    ).toBeInTheDocument();
+    expect(await box()).toHaveValue("Go on");
+    expect(await box()).not.toHaveAttribute("readonly");
+    expect(props.onCreated).not.toHaveBeenCalled();
+  });
+
   const withEfforts: AgentCatalog = {
     ...catalog,
     providers: [
@@ -1279,7 +1353,7 @@ describe("NewSession", () => {
     fireEvent.click(startButton());
     rerender({ ...props, pick: { projectId: "p2", seq: 1 } });
     expect(
-      screen.getByText("What should we work on in riptide?"),
+      screen.getByRole("button", { name: "Project: riptide" }),
     ).toBeInTheDocument();
     // Refused: the "+" was dropped; the refusal stays with its draft.
     await act(async () => answer(json(409, { code: "conflict" })));
@@ -1321,7 +1395,7 @@ describe("NewSession", () => {
     );
     await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
     expect(
-      screen.getByText("What should we work on in riptide?"),
+      screen.getByRole("button", { name: "Project: riptide" }),
     ).toBeInTheDocument();
   });
 

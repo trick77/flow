@@ -77,6 +77,8 @@ export const composer = {
   startPlaceholder: "Describe the task",
   start: "Start session",
   starting: "Starting…",
+  // Under the first message while the server makes the session.
+  startingSession: "Starting the session…",
   // Under the composer: where the session's agent runs.
   runsIn: "Runs in the {{project}} sandbox",
   agentUnavailable: "Not signed in",

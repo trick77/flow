@@ -23,6 +23,8 @@ import { AgentPill, useAgentName } from "../shell/AgentPill";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { MenuButton } from "../shell/drawer";
 import { Icon } from "../shell/Icon";
+import type { Echo } from "../shell/SessionView";
+import { UserMessage } from "../timeline/Cards";
 import {
   choiceKey,
   compositionModels,
@@ -94,7 +96,8 @@ export function NewSession({
   // Counts the app stream's profile.updated frames: the profile (git
   // identity notice, owner's default model) is read again on each.
   profileRev?: number;
-  onCreated: (session: Session) => void;
+  // echo is the first message as sent, for the session to show at once.
+  onCreated: (session: Session, echo: Echo) => void;
   // A start whose answer was lost may have made the session: the app reloads
   // its session list, so the session shows before a retry is offered.
   onAnswerLost?: () => Promise<void>;
@@ -124,6 +127,9 @@ export function NewSession({
   const [auth, setAuth] = useState<ClaudeAuth>();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  // The first message while the server makes the session: shown as the
+  // session will show it, however long a cold sandbox takes.
+  const [pending, setPending] = useState<Echo | null>(null);
   // checking: the answer was lost and the session list is being reloaded.
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<ErrorCode | null>(null);
@@ -261,6 +267,12 @@ export function NewSession({
     if (draftProject.current !== project.id) draftId.current = null;
     draftProject.current = project.id;
     draftId.current ??= crypto.randomUUID();
+    const echo: Echo = {
+      messageId: draftId.current,
+      text: body,
+      ts: new Date().toISOString(),
+    };
+    setPending(echo);
     // The draft's project stays as started, whatever is opened meanwhile.
     setProjectId(project.id);
     createSession({
@@ -290,11 +302,12 @@ export function NewSession({
               ? stored.effort
               : (chosenEffort ?? stored.effort),
         });
-        onCreated(session);
+        onCreated(session, echo);
       },
       (err: unknown) => {
         setError(errorCode(err));
         setBusy(false);
+        setPending(null);
         if (!answerLost(err) || !onAnswerLost) return;
         // The session may exist: show it in the list before a retry.
         setLost(true);
@@ -612,25 +625,44 @@ export function NewSession({
       <div className="center-body">
         <div className="timeline">
           <div className="tl">
-            {project && (
-              <div className="empty-start">
-                <p className="big">
-                  {t("startQuestion", { project: project.name })}
-                </p>
-                <p>{t("startHint")}</p>
-                <RepoChoice
-                  repos={project.repos}
-                  picked={repoIds}
-                  disabled={busy}
-                  onToggle={toggleRepo}
-                  onChange={setRepos}
+            {pending ? (
+              // Laid out as the session's timeline: the switch to it once
+              // the server answers moves nothing.
+              <>
+                <UserMessage
+                  item={{
+                    type: "user",
+                    key: `echo:${pending.messageId}`,
+                    text: pending.text,
+                    ts: pending.ts,
+                    origin: "user",
+                  }}
                 />
-                {repoIds.length === 0 && (
-                  <p className="rpick-note" role="alert">
-                    {t("reposNone")}
+                <p className="start-pending" role="status" aria-live="polite">
+                  {t("startingSession")}
+                </p>
+              </>
+            ) : (
+              project && (
+                <div className="empty-start">
+                  <p className="big">
+                    {t("startQuestion", { project: project.name })}
                   </p>
-                )}
-              </div>
+                  <p>{t("startHint")}</p>
+                  <RepoChoice
+                    repos={project.repos}
+                    picked={repoIds}
+                    disabled={busy}
+                    onToggle={toggleRepo}
+                    onChange={setRepos}
+                  />
+                  {repoIds.length === 0 && (
+                    <p className="rpick-note" role="alert">
+                      {t("reposNone")}
+                    </p>
+                  )}
+                </div>
+              )
             )}
           </div>
           <div className="dock">
