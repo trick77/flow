@@ -176,3 +176,38 @@ func TestRunSettle(t *testing.T) {
 	cancel()
 	returned(done)
 }
+
+// Opening an old unseen session counts as the owner looking: the idle rule leaves it for SettleAfter from the mark.
+// A mark that clears nothing stamps nothing.
+func TestSettleIdle_seenCountsFromTheMark(t *testing.T) {
+	r := newRig(t)
+	now := time.Now()
+	clock := now
+	r.svc.Now = func() time.Time { return clock }
+	r.svc.SettleAfter = 7 * day
+	id := newSession(t, r)
+	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{At: now.Add(-30 * day), Status: "done", LastSeq: 3,
+		Unseen: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Store.MarkSeen(t.Context(), id, 3); err != nil {
+		t.Fatal(err)
+	}
+	seen, _ := r.svc.Store.Get(t.Context(), id)
+	if seen.Unseen || seen.UnsettledAt == nil {
+		t.Fatalf("after the mark: unseen %v, unsettled_at %v", seen.Unseen, seen.UnsettledAt)
+	}
+	if err := r.svc.Store.MarkSeen(t.Context(), id, 3); err != nil {
+		t.Fatal(err)
+	}
+	if se, _ := r.svc.Store.Get(t.Context(), id); !se.UnsettledAt.Equal(*seen.UnsettledAt) {
+		t.Errorf("a mark that cleared nothing moved unsettled_at: %v -> %v", seen.UnsettledAt, se.UnsettledAt)
+	}
+	if n, err := r.svc.SettleIdle(t.Context()); err != nil || n != 0 {
+		t.Errorf("right after the mark: %d, %v", n, err)
+	}
+	clock = now.Add(8 * day)
+	if n, err := r.svc.SettleIdle(t.Context()); err != nil || n != 1 || !settledRow(t, r, id) {
+		t.Errorf("8 days after the mark: %d, %v", n, err)
+	}
+}

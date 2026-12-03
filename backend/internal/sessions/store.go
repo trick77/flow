@@ -15,6 +15,9 @@ var ErrNotFound = errors.New("sessions: not found")
 // ErrClientIDTaken means Create found a session made with the same message clientId.
 var ErrClientIDTaken = errors.New("sessions: client id taken")
 
+// ErrNeedsOwner means Update refused to set aside a session that waits for the owner (approval, question, plan).
+var ErrNeedsOwner = errors.New("sessions: session waits for the owner")
+
 // ListFilter narrows List; zero values match everything that is not archived.
 type ListFilter struct {
 	ProjectID string
@@ -59,7 +62,8 @@ type Store interface {
 	ByClientID(ctx context.Context, clientID string) (Session, error)
 	// Create inserts the session and its worktrees; ErrClientIDTaken when a session holds its ClientID.
 	Create(ctx context.Context, s Session, worktrees []Worktree) error
-	// Update writes only the patch's fields, so it cannot undo a mirror written meanwhile.
+	// Update writes only the patch's fields, so it cannot undo a mirror written meanwhile. Settled true on a session
+	// that waits for the owner writes nothing and is ErrNeedsOwner, in the statement's own guard.
 	Update(ctx context.Context, id string, p Patch) error
 	// HelperTitle replaces a derived title with the helper model's (title_source helper), in the statement's own
 	// guard: a title the owner gave or changed meanwhile, or an archived session, stays as it is (applied false).
