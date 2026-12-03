@@ -746,15 +746,21 @@ share the project. Everything is best effort and logged.
 **Server log.** Flow keeps its own log (`internal/logstore`). stderr stays byte for byte what it was; a tee on the
 slog handler queues every record from info up (`http_request` only from warn, or every request would push the rest
 out) for the `log_records` table, redacted (`internal/redact`: bearer tokens, URL userinfo, `ghp_`/`github_pat_`/
-`sk-ant-`/`flow_`… tokens), attrs flattened (`a.b`) and capped at 4 KiB per value. Each record has an `area`, the part
-of the server that logged it (`credentials`, `helper`, `configsync`, `github`, `sandboxes`, `sessions`, `auth`,
-`janitor`, default `server`); top-level `project`, `sandbox` and `session` attrs fill columns of their own. The janitor
+`sk-ant-`… tokens, Flow API tokens only in their exact shape `flow_` + 52 base32 characters, so `__Host-flow_session`
+stays), attrs flattened (`a.b`) and capped at 4 KiB per value. Each record has an `area`, the part of the server that
+logged it (`credentials`, `helper`, `configsync`, `github`, `sandboxes`, `sessions`, `auth`, `janitor`, default
+`server`; a record's own `area` beats its logger's); top-level `project`, `sandbox` and `session` attrs fill columns
+of their own. The janitor
 tags each pass's records with a `run` id (`start` after a bring-up). One writer inserts in batches (every second or
 256 records) and prunes at start and hourly: 14 days, at most 50 000 rows. The queue holds 4096 records and never
 blocks a caller: past it records are dropped, counted, and reported as one `log records dropped` record. Records
 logged before the database opens wait in the queue; without `BACKEND_INCUS_URL` there is no database and no writer.
 The last 5000 raw stderr lines (debug included), redacted, are held in memory. The writer's own failures go to stderr
-only, never through slog.
+only, never through slog. The `logs` area serves both: `GET /api/logs` pages the stored records newest first (`before`/
+`after` ids, `limit` up to 500, minimum `level`, exact `area`/`project`/`sandbox`/`session`, `q` a substring of msg or
+attrs, any case; `more` says older ones exist), empty before the database opens; `GET /api/logs/raw` the ring's last
+`lines` (up to 5000), oldest first, with or without a database. Every committed record is announced on `/api/events`
+as `{kind: "log.recorded", logId, level}`, so a viewer follows live with `after=` its newest id.
 
 **Session.** create (DB row, name, branch) → worktrees on fresh `origin/<default>` → `PUT /v1/sessions/{id}` starts the
 host → `session.started` → turns → idle with the host alive (token economy) → archive (`DELETE /api/sessions/{id}`)

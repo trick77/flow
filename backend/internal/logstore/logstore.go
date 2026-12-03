@@ -51,16 +51,20 @@ type Options struct {
 	MaxRows int
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
-	// OnStored is called for every record once its batch is committed, from the writer goroutine.
+	// OnStored is called for every record once its batch is committed, from the writer goroutine. SetOnStored
+	// replaces it.
 	OnStored func(id int64, level slog.Level)
 }
 
 // Store queues records from its Handler and, once attached to the database, writes them in batches.
 type Store struct {
-	o       Options
-	ring    *Ring
-	queue   chan pending
-	dropped atomic.Int64
+	o        Options
+	ring     *Ring
+	queue    chan pending
+	dropped  atomic.Int64
+	onStored atomic.Pointer[func(id int64, level slog.Level)]
+	// db is the database once attached; nil before Attach.
+	db atomic.Pointer[sql.DB]
 
 	once sync.Once
 	stop chan struct{}
@@ -90,8 +94,19 @@ func New(o Options) *Store {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Store{o: o, ring: NewRing(o.RingSize), queue: make(chan pending, queueSize),
+	s := &Store{o: o, ring: NewRing(o.RingSize), queue: make(chan pending, queueSize),
 		stop: make(chan struct{}), done: make(chan struct{})}
+	s.SetOnStored(o.OnStored)
+	return s
+}
+
+// SetOnStored makes fn the call for every stored record (nil: none); meant before Attach, safe at any time.
+func (s *Store) SetOnStored(fn func(id int64, level slog.Level)) {
+	if fn == nil {
+		s.onStored.Store(nil)
+		return
+	}
+	s.onStored.Store(&fn)
 }
 
 // Ring is the store's line ring, for the server's stderr writer.
@@ -115,6 +130,7 @@ func (s *Store) Attach(ctx context.Context, db *sql.DB) {
 	if !s.attached.CompareAndSwap(false, true) {
 		return
 	}
+	s.db.Store(db)
 	go s.run(context.WithoutCancel(ctx), db)
 }
 
@@ -187,9 +203,9 @@ func (s *Store) flush(ctx context.Context, db *sql.DB, batch []pending) []pendin
 		_, _ = fmt.Fprintf(errOut, "logstore: %d log records not stored: %v\n", len(batch), err)
 		return batch[:0]
 	}
-	if s.o.OnStored != nil {
+	if fn := s.onStored.Load(); fn != nil {
 		for i, id := range ids {
-			s.o.OnStored(id, batch[i].level)
+			(*fn)(id, batch[i].level)
 		}
 	}
 	clear(batch)

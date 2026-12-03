@@ -114,6 +114,9 @@ func serve(logs *logstore.Store) error {
 	}
 	hub := sse.NewHub[apitypes.AppEvent](sse.HubOptions{})
 	defer hub.Close()
+	// Without a database the ring still answers; the stored log stays empty.
+	opts.Areas.Logs = &logstore.API{Store: logs}
+	logs.SetOnStored(func(id int64, lvl slog.Level) { hub.Publish(logstore.RecordedEvent(id, lvl)) })
 	if cfg.IncusURL != "" {
 		db, err := store.Open(base, cfg.DBPath)
 		if err != nil {
@@ -123,7 +126,7 @@ func serve(logs *logstore.Store) error {
 		// Before db.Close (defers run last first): the final flush still has the database.
 		logs.Attach(base, db)
 		defer logs.Close()
-		svc, manager, err := wire(base, cfg, db, hub, &opts.Areas, logs)
+		svc, manager, err := wire(base, cfg, db, hub, &opts.Areas)
 		if err != nil {
 			return err
 		}
@@ -200,11 +203,9 @@ func sealKey(cfg config.Config) ([]byte, error) {
 	return key, nil
 }
 
-// wire builds the areas of the walking skeleton: projects, sandboxes on Incus, sessions, timeline, credentials. logs
-// is the server's own log store, attached to db.
+// wire builds the areas of the walking skeleton: projects, sandboxes on Incus, sessions, timeline, credentials.
 func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apitypes.AppEvent],
-	areas *httpapi.Areas, logs *logstore.Store) (*sessions.Service, *sandboxes.Manager, error) {
-	_ = logs // read by the log area once it is wired
+	areas *httpapi.Areas) (*sessions.Service, *sandboxes.Manager, error) {
 	key, err := sealKey(cfg)
 	if err != nil {
 		return nil, nil, err

@@ -537,8 +537,8 @@ export interface SessionRepoAdd {
   repoId: string;
 }
 
-export type AppEventKind = "session.updated" | "session.removed" | "project.updated" | "project.removed" | "sandbox.updated" | "connections.updated" | "profile.updated";
-export const APP_EVENT_KIND_VALUES: readonly AppEventKind[] = ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated"];
+export type AppEventKind = "session.updated" | "session.removed" | "project.updated" | "project.removed" | "sandbox.updated" | "connections.updated" | "profile.updated" | "log.recorded";
+export const APP_EVENT_KIND_VALUES: readonly AppEventKind[] = ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded"];
 
 /** One frame of /api/events; the field named by kind is set. */
 export interface AppEvent {
@@ -548,6 +548,39 @@ export interface AppEvent {
   project?: Project;
   projectId?: string;
   sandbox?: Sandbox;
+  /** Set for log.recorded: the stored record's id (read it with GET /api/logs?after=). */
+  logId?: number;
+  /** Set for log.recorded: the stored record's level. */
+  level?: LogLevel;
+}
+
+export type LogLevel = "INFO" | "WARN" | "ERROR";
+export const LOG_LEVEL_VALUES: readonly LogLevel[] = ["INFO", "WARN", "ERROR"];
+
+export interface LogRecord {
+  id: number;
+  at: string;
+  level: LogLevel;
+  /** The part of the server that logged it. */
+  area: string;
+  msg: string;
+  /** The record's other attrs, groups flattened as a.b. */
+  attrs: Record<string, string>;
+  project?: string;
+  sandbox?: string;
+  session?: string;
+}
+
+export interface LogPage {
+  /** Newest first. */
+  records: LogRecord[];
+  /** Older records exist beyond this page. */
+  more: boolean;
+}
+
+export interface RawLog {
+  /** Oldest first. */
+  lines: string[];
 }
 
 export interface EventPage {

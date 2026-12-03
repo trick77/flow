@@ -735,10 +735,11 @@ const (
 	AppEventKindSandboxUpdated     AppEventKind = "sandbox.updated"
 	AppEventKindConnectionsUpdated AppEventKind = "connections.updated"
 	AppEventKindProfileUpdated     AppEventKind = "profile.updated"
+	AppEventKindLogRecorded        AppEventKind = "log.recorded"
 )
 
 // AppEventKindValues lists every AppEventKind.
-var AppEventKindValues = []AppEventKind{AppEventKindSessionUpdated, AppEventKindSessionRemoved, AppEventKindProjectUpdated, AppEventKindProjectRemoved, AppEventKindSandboxUpdated, AppEventKindConnectionsUpdated, AppEventKindProfileUpdated}
+var AppEventKindValues = []AppEventKind{AppEventKindSessionUpdated, AppEventKindSessionRemoved, AppEventKindProjectUpdated, AppEventKindProjectRemoved, AppEventKindSandboxUpdated, AppEventKindConnectionsUpdated, AppEventKindProfileUpdated, AppEventKindLogRecorded}
 
 // AppEvent: One frame of /api/events; the field named by kind is set.
 type AppEvent struct {
@@ -748,6 +749,52 @@ type AppEvent struct {
 	Project   *Project        `json:"project,omitempty"`
 	ProjectID string          `json:"projectId,omitempty"`
 	Sandbox   *Sandbox        `json:"sandbox,omitempty"`
+	// Set for log.recorded: the stored record's id (read it with GET /api/logs?after=).
+	LogID int64 `json:"logId,omitempty"`
+	// Set for log.recorded: the stored record's level.
+	Level LogLevel `json:"level,omitempty"`
+}
+
+// LogLevel is part of the contract.
+type LogLevel string
+
+// LogLevel values.
+const (
+	LogLevelInfo  LogLevel = "INFO"
+	LogLevelWarn  LogLevel = "WARN"
+	LogLevelError LogLevel = "ERROR"
+)
+
+// LogLevelValues lists every LogLevel.
+var LogLevelValues = []LogLevel{LogLevelInfo, LogLevelWarn, LogLevelError}
+
+// LogRecord is part of the contract.
+type LogRecord struct {
+	ID    int64     `json:"id"`
+	At    time.Time `json:"at"`
+	Level LogLevel  `json:"level"`
+	// The part of the server that logged it.
+	Area string `json:"area"`
+	Msg  string `json:"msg"`
+	// The record's other attrs, groups flattened as a.b.
+	Attrs   map[string]string `json:"attrs"`
+	Project string            `json:"project,omitempty"`
+	Sandbox string            `json:"sandbox,omitempty"`
+	Session string            `json:"session,omitempty"`
+}
+
+// LogPage is part of the contract.
+type LogPage struct {
+	// Newest first.
+	Records []LogRecord `json:"records"`
+	// Older records exist beyond this page.
+	More bool `json:"more"`
+}
+
+// RawLog is part of the contract.
+type RawLog struct {
+	// Oldest first.
+	Lines []string `json:"lines"`
 }
 
 // EventPage is part of the contract.

@@ -187,6 +187,53 @@ func TestHandler_areaAndColumns(t *testing.T) {
 	}
 }
 
+// A record's own area beats the one its logger carries, through every layer of With: the janitor logs area=janitor
+// on the manager's logger, which carries area=sandboxes.
+func TestHandler_recordAreaWinsOverWithAttrs(t *testing.T) {
+	r := newRig(Options{})
+	manager := r.log.With("area", "sandboxes").With("component", "manager")
+	manager.Log(context.Background(), slog.LevelWarn, "janitor", "area", "janitor", "run", "r1",
+		"sandbox", "flow-p1", "project", "p1")
+	manager.With("area", "sandboxes").Info("plain")
+	got := r.queued()
+	if len(got) != 2 {
+		t.Fatalf("queued %d", len(got))
+	}
+	if got[0].Area != "janitor" || got[1].Area != "sandboxes" {
+		t.Errorf("areas %q, %q; want janitor, sandboxes", got[0].Area, got[1].Area)
+	}
+	if _, ok := got[0].Attrs["area"]; ok || got[0].Attrs["component"] != "manager" || got[0].Attrs["run"] != "r1" {
+		t.Errorf("attrs %+v", got[0].Attrs)
+	}
+	if str(got[0].Sandbox) != "flow-p1" || str(got[0].Project) != "p1" {
+		t.Errorf("columns %s %s", str(got[0].Sandbox), str(got[0].Project))
+	}
+	// The derived logger keeps its own area.
+	manager.Info("again")
+	if rec := r.queued()[0]; rec.Area != "sandboxes" {
+		t.Errorf("logger area changed to %q", rec.Area)
+	}
+}
+
+// SetOnStored after Attach takes effect for the next batch.
+func TestSetOnStored_afterAttach(t *testing.T) {
+	db := openDB(t)
+	r := newRig(Options{})
+	r.s.Attach(t.Context(), db)
+	got := make(chan slog.Level, 4)
+	r.s.SetOnStored(func(_ int64, l slog.Level) { got <- l })
+	r.log.Error("late")
+	r.s.Close()
+	select {
+	case l := <-got:
+		if l != slog.LevelError {
+			t.Errorf("level %v", l)
+		}
+	default:
+		t.Error("OnStored not called")
+	}
+}
+
 func TestHandler_flattenAndRedact(t *testing.T) {
 	r := newRig(Options{})
 	long := strings.Repeat("é", maxValue) // 2 bytes each: the cap lands on a rune boundary or drops a half
