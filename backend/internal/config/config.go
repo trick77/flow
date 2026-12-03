@@ -47,8 +47,11 @@ type Config struct {
 	// swapping (spike finding 7). A sandbox starts while the running ones' measured memory plus
 	// SandboxMemoryHeadroom fits under SandboxMemoryTotal (0: no check).
 	SandboxMemory, SandboxMemoryTotal, SandboxMemoryHeadroom int64
-	// SandboxCPUs is each sandbox's limits.cpu (0, the default: all of the host's).
+	// SandboxCPUs is each sandbox's limits.cpu (0, the default: all of the host's threads but the reserved ones).
 	SandboxCPUs int
+	// SandboxReservedCPUs is how many of the host's lowest threads sandboxes are kept off when SandboxCPUs is 0, so
+	// the host keeps them however many sandboxes build (0: no reserve).
+	SandboxReservedCPUs int
 	// Session bounds each session host unit and everything its agent runs (systemd MemoryMax, CPUQuota, TasksMax;
 	// MemorySwapMax=0 always).
 	Session SessionLimits
@@ -139,30 +142,34 @@ func Addr(getenv func(string) string) string {
 func Load(getenv func(string) string) (Config, error) {
 	r := env.New(getenv)
 	cfg := Config{
-		Addr:              r.String("BACKEND_ADDR", DefaultAddr),
-		AuthMode:          r.Enum("BACKEND_AUTH_MODE", AuthOIDC, AuthOIDC, AuthDev),
-		DBPath:            r.String("BACKEND_DB_PATH", "/data/flow.db"),
-		IncusURL:          r.String("BACKEND_INCUS_URL", ""),
-		IncusProject:      r.String("BACKEND_INCUS_PROJECT", "flow"),
-		IncusCert:         r.String("BACKEND_INCUS_CERT", ""),
-		IncusKey:          r.String("BACKEND_INCUS_KEY", ""),
-		IncusServerCert:   r.String("BACKEND_INCUS_SERVER_CERT", ""),
-		IncusPool:         r.String("BACKEND_INCUS_POOL", "default"),
-		SandboxImage:      r.String("BACKEND_SANDBOX_IMAGE", "flow-base"),
-		SandboxNetwork:    loadSandboxNetwork(r),
-		SandboxMemory:     int64(r.Int("BACKEND_SANDBOX_MEMORY_MIB", DefaultSandboxMemoryMiB)) << 20,
-		SandboxCPUs:       r.Int("BACKEND_SANDBOX_CPUS", DefaultSandboxCPUs),
-		SessionReplay:     r.Bool("BACKEND_SESSION_REPLAY", false),
-		SessionSettleDays: r.Int("BACKEND_SESSION_SETTLE_DAYS", DefaultSessionSettleDays),
-		GitHubClientID:    r.String("BACKEND_GITHUB_CLIENT_ID", ""),
-		SetupTimeout:      r.Duration("BACKEND_SETUP_TIMEOUT", DefaultSetupTimeout),
-		HomeVolume:        r.String("BACKEND_HOME_VOLUME", "flow-home"),
+		Addr:                r.String("BACKEND_ADDR", DefaultAddr),
+		AuthMode:            r.Enum("BACKEND_AUTH_MODE", AuthOIDC, AuthOIDC, AuthDev),
+		DBPath:              r.String("BACKEND_DB_PATH", "/data/flow.db"),
+		IncusURL:            r.String("BACKEND_INCUS_URL", ""),
+		IncusProject:        r.String("BACKEND_INCUS_PROJECT", "flow"),
+		IncusCert:           r.String("BACKEND_INCUS_CERT", ""),
+		IncusKey:            r.String("BACKEND_INCUS_KEY", ""),
+		IncusServerCert:     r.String("BACKEND_INCUS_SERVER_CERT", ""),
+		IncusPool:           r.String("BACKEND_INCUS_POOL", "default"),
+		SandboxImage:        r.String("BACKEND_SANDBOX_IMAGE", "flow-base"),
+		SandboxNetwork:      loadSandboxNetwork(r),
+		SandboxMemory:       int64(r.Int("BACKEND_SANDBOX_MEMORY_MIB", DefaultSandboxMemoryMiB)) << 20,
+		SandboxCPUs:         r.Int("BACKEND_SANDBOX_CPUS", DefaultSandboxCPUs),
+		SandboxReservedCPUs: r.Int("BACKEND_SANDBOX_RESERVED_CPUS", DefaultSandboxReservedCPUs),
+		SessionReplay:       r.Bool("BACKEND_SESSION_REPLAY", false),
+		SessionSettleDays:   r.Int("BACKEND_SESSION_SETTLE_DAYS", DefaultSessionSettleDays),
+		GitHubClientID:      r.String("BACKEND_GITHUB_CLIENT_ID", ""),
+		SetupTimeout:        r.Duration("BACKEND_SETUP_TIMEOUT", DefaultSetupTimeout),
+		HomeVolume:          r.String("BACKEND_HOME_VOLUME", "flow-home"),
 		// Where backend/Containerfile puts them.
 		FlowdDir:   r.String("BACKEND_FLOWD_DIR", "/opt/flow"),
 		SidecarDir: r.String("BACKEND_SIDECAR_DIR", "/opt/flow/sidecar"),
 	}
 	cfg.SandboxMemoryTotal, cfg.SandboxMemoryHeadroom = loadSandboxMemoryTotal(r, cfg.SandboxMemory)
 	cfg.Session = loadSessionLimits(r, cfg.SandboxMemory, cfg.SandboxCPUs)
+	if cfg.SandboxReservedCPUs < 0 {
+		r.Fail("BACKEND_SANDBOX_RESERVED_CPUS: want 0 (no reserve) or more")
+	}
 	if cfg.SetupTimeout <= 0 {
 		r.Fail("BACKEND_SETUP_TIMEOUT: want a duration above zero")
 	}

@@ -7,9 +7,13 @@ import "github.com/trick77/ship/kit/env"
 // image lab). 4 GiB was the floor, so a sandbox gets 6 GiB.
 const (
 	DefaultSandboxMemoryMiB = 6 << 10
-	// DefaultSandboxCPUs: no CPU cap, a build may use all of the host's threads (measured: a race-enabled Go test
-	// run held exactly the 3-core session quota for about 10 min). The memory and tasks bounds stay.
+	// DefaultSandboxCPUs: no CPU count, a build may use all of the host's threads but the reserved ones (measured: a
+	// race-enabled Go test run held exactly the 3-core session quota for about 10 min). The memory and tasks bounds
+	// stay.
 	DefaultSandboxCPUs = 0
+	// DefaultSandboxReservedCPUs: with no CPU count, every sandbox is pinned off the host's lowest thread, so the
+	// server, incusd and sshd keep one however many sandboxes build.
+	DefaultSandboxReservedCPUs = 1
 	// DefaultSessionTasks bounds the threads and processes of one session (agent, its builds, test binaries,
 	// browsers): far above a race-enabled Go build or a Playwright run, low enough to stop a fork bomb before the
 	// sandbox's own units (flowd, terminals, other sessions) starve.
@@ -58,7 +62,7 @@ func loadSessionLimits(r *env.Reader, sandboxMemory int64, sandboxCPUs int) Sess
 		r.Fail("BACKEND_SANDBOX_MEMORY_MIB: want 0 (unset) or more")
 	}
 	if sandboxCPUs < 0 {
-		r.Fail("BACKEND_SANDBOX_CPUS: want 0 (all of the host's) or more")
+		r.Fail("BACKEND_SANDBOX_CPUS: want 0 (all of the host's threads but the reserved ones) or more")
 	}
 	return l
 }

@@ -16,13 +16,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/trick77/flow/internal/sandbox"
@@ -39,15 +42,35 @@ type Config struct {
 	CertFile, KeyFile string
 	// ServerCertFile is the Incus server certificate (PEM) to pin.
 	ServerCertFile string
+	// ReservedCPUs is how many of the host's lowest threads a sandbox without a CPU count is kept off, so the host
+	// (server, incusd, sshd) keeps them however many sandboxes build. 0: no reserve, such a sandbox has no limit.
+	ReservedCPUs int
 }
 
 // Client is sandbox.Runtime over the REST API.
 type Client struct {
-	base    string
-	project string
-	pool    string
-	http    *http.Client
+	base     string
+	project  string
+	pool     string
+	http     *http.Client
+	reserved int
+	now      func() time.Time
+
+	// cpuMu guards cpuSet, what is known of the CPU set of a sandbox without a CPU count (nil: ask the host).
+	cpuMu  sync.Mutex
+	cpuSet *cpuSetEntry
 }
+
+// cpuSetEntry is a cached answer of the host's threads: the set when known, or that they are unknown until a time
+// (zero: for good).
+type cpuSetEntry struct {
+	set   string
+	known bool
+	until time.Time
+}
+
+// cpuRetry is how long host threads that could not be read stay unknown before /1.0/resources is asked again.
+const cpuRetry = time.Minute
 
 var _ sandbox.Runtime = (*Client)(nil)
 
@@ -85,8 +108,8 @@ func newClient(c Config, cert tls.Certificate, pinned []byte) *Client {
 	if c.Pool == "" {
 		c.Pool = "default"
 	}
-	return &Client{base: strings.TrimRight(c.URL, "/"), project: c.Project, pool: c.Pool,
-		http: &http.Client{Transport: &http.Transport{TLSClientConfig: tc}, Timeout: 10 * time.Minute}}
+	return &Client{base: strings.TrimRight(c.URL, "/"), project: c.Project, pool: c.Pool, reserved: c.ReservedCPUs,
+		now: time.Now, http: &http.Client{Transport: &http.Transport{TLSClientConfig: tc}, Timeout: 10 * time.Minute}}
 }
 
 // response is Incus' envelope.
@@ -217,7 +240,7 @@ func (c *Client) Create(ctx context.Context, s sandbox.Spec) error {
 	if s.Nesting {
 		config["security.nesting"] = "true"
 	}
-	limits(config, s.Limits)
+	c.limits(ctx, config, s.Limits)
 	body := map[string]any{"name": s.Name, "type": "container",
 		"source":  map[string]string{"type": "image", "alias": s.Image},
 		"config":  config,
@@ -292,13 +315,158 @@ func (c *Client) BridgePorts(ctx context.Context, bridge string) ([]string, erro
 	return st.Bridge.UpperDevices, nil
 }
 
-func limits(config map[string]string, l sandbox.Limits) {
-	if l.CPUs > 0 {
-		config["limits.cpu"] = strconv.Itoa(l.CPUs)
+// limits sets limits.cpu and limits.memory in config; a limit with nothing to set leaves its key as it is, and
+// with the host's threads unknown limits.cpu is taken out, so the instance keeps the one it has. It returns the
+// reserve's CPU set it wrote, "" if none.
+func (c *Client) limits(ctx context.Context, config map[string]string, l sandbox.Limits) (pinned string) {
+	cpu, known := c.cpuLimit(ctx, l.CPUs)
+	switch {
+	case !known:
+		delete(config, "limits.cpu")
+	case cpu != "":
+		config["limits.cpu"] = cpu
+		if l.CPUs <= 0 {
+			pinned = cpu
+		}
 	}
 	if l.MemoryBytes > 0 {
 		config["limits.memory"] = strconv.FormatInt(l.MemoryBytes, 10)
 	}
+	return pinned
+}
+
+// cpuLimit is limits.cpu for a CPU count; "" sets none. A count is a plain number, which Incus load-balances over
+// that many CPUs: two busy sandboxes can still cover every thread. 0 with a reserve is a CPU set instead, pinned via
+// cpuset: all of the host's usable threads but the reserved lowest ones, the same in every sandbox, so those stay
+// the host's. known is false when the host's threads could not be read (the certificate may not read
+// /1.0/resources, or the request failed): the caller then leaves limits.cpu as it is, so an existing pin is not
+// lifted, and a new sandbox still starts, without a limit.
+func (c *Client) cpuLimit(ctx context.Context, cpus int) (set string, known bool) {
+	if cpus > 0 {
+		return strconv.Itoa(cpus), true
+	}
+	if c.reserved <= 0 {
+		return "", true
+	}
+	if e := c.cachedCPUSet(); e != nil {
+		return e.set, e.known
+	}
+	// Not under cpuMu: concurrent first calls may each ask, the first answer stored wins.
+	ids, forbidden, err := c.hostThreads(ctx)
+	c.cpuMu.Lock()
+	defer c.cpuMu.Unlock()
+	if e := c.cpuSetLocked(); e != nil {
+		return e.set, e.known
+	}
+	log := slog.Default()
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", false
+		}
+		e := &cpuSetEntry{}
+		if !forbidden {
+			e.until = c.now().Add(cpuRetry)
+		}
+		c.cpuSet = e
+		log.Warn("incus: host threads unknown, CPU limits left as they are and new sandboxes run without a CPU reserve",
+			"err", err, "retry", !forbidden)
+		return "", false
+	}
+	if len(ids) > c.reserved {
+		set = cpuSetString(ids[c.reserved:])
+	} else {
+		log.Warn(fmt.Sprintf("incus: reserve %d of %d threads leaves none: sandboxes run without a CPU reserve",
+			c.reserved, len(ids)))
+	}
+	c.cpuSet = &cpuSetEntry{set: set, known: true}
+	return set, true
+}
+
+// cachedCPUSet is the cached answer of the host's threads, nil when none is (or its retry time passed).
+func (c *Client) cachedCPUSet() *cpuSetEntry {
+	c.cpuMu.Lock()
+	defer c.cpuMu.Unlock()
+	return c.cpuSetLocked()
+}
+
+func (c *Client) cpuSetLocked() *cpuSetEntry {
+	e := c.cpuSet
+	if e != nil && !e.until.IsZero() && !c.now().Before(e.until) {
+		c.cpuSet = nil
+		return nil
+	}
+	return e
+}
+
+// forgetCPUSet drops a cached CPU set an instance refused, so the next call reads the host's threads again (one
+// may have gone offline).
+func (c *Client) forgetCPUSet(set string) {
+	c.cpuMu.Lock()
+	defer c.cpuMu.Unlock()
+	if c.cpuSet != nil && c.cpuSet.known && c.cpuSet.set == set {
+		c.cpuSet = nil
+	}
+}
+
+// hostThreads are the IDs of the host's usable CPU threads (online, not isolated), ascending, from /1.0/resources.
+// forbidden reports that the certificate may not read it, which no retry changes.
+func (c *Client) hostThreads(ctx context.Context) (ids []int, forbidden bool, err error) {
+	r, err := c.do(ctx, http.MethodGet, "/1.0/resources", nil, nil, nil)
+	if err != nil {
+		return nil, r.ErrorCode == http.StatusForbidden, err
+	}
+	var res struct {
+		CPU struct {
+			Sockets []struct {
+				Cores []struct {
+					Threads []struct {
+						ID       int  `json:"id"`
+						Online   bool `json:"online"`
+						Isolated bool `json:"isolated"`
+					} `json:"threads"`
+				} `json:"cores"`
+			} `json:"sockets"`
+		} `json:"cpu"`
+	}
+	if err := json.Unmarshal(r.Metadata, &res); err != nil {
+		return nil, false, err
+	}
+	for _, s := range res.CPU.Sockets {
+		for _, co := range s.Cores {
+			for _, t := range co.Threads {
+				if t.Online && !t.Isolated {
+					ids = append(ids, t.ID)
+				}
+			}
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids), false, nil
+}
+
+// cpuSetString writes ascending CPU IDs as an Incus CPU set: ranges and IDs joined by commas ("1-5,7"). A set of
+// one ID is written as a range ("4-4"): a bare number is a CPU count to Incus, not a CPU.
+func cpuSetString(ids []int) string {
+	if len(ids) == 1 {
+		return fmt.Sprintf("%d-%d", ids[0], ids[0])
+	}
+	var b strings.Builder
+	for i := 0; i < len(ids); {
+		j := i
+		for j+1 < len(ids) && ids[j+1] == ids[j]+1 {
+			j++
+		}
+		if b.Len() > 0 {
+			b.WriteByte(',')
+		}
+		if j == i {
+			b.WriteString(strconv.Itoa(ids[i]))
+		} else {
+			fmt.Fprintf(&b, "%d-%d", ids[i], ids[j])
+		}
+		i = j + 1
+	}
+	return b.String()
 }
 
 func (c *Client) state(ctx context.Context, name, action string, timeout time.Duration, force bool) error {
@@ -352,19 +520,28 @@ func (c *Client) Delete(ctx context.Context, name string) error {
 // limit taken back in the settings is then lifted on the instance too, not kept from an earlier start.
 func (c *Client) SetLimits(ctx context.Context, name string, l sandbox.Limits) error {
 	config := map[string]string{"limits.cpu": "", "limits.memory": ""}
-	limits(config, l)
+	pinned := c.limits(ctx, config, l)
 	err := c.sync(ctx, http.MethodPatch, inst(name), map[string]any{"config": config})
+	if err != nil && pinned != "" {
+		c.forgetCPUSet(pinned)
+	}
 	return err
 }
 
 // SetCPULimit implements sandbox.Runtime. The PATCH carries limits.cpu alone, so limits.memory stays as it is; 0
-// is sent empty, which Incus takes as unset.
+// is the reserve's CPU set, or sent empty without one, which Incus takes as unset. With the host's threads unknown
+// there is no PATCH: the instance keeps the limit it has.
 func (c *Client) SetCPULimit(ctx context.Context, name string, cpus int) error {
-	v := ""
-	if cpus > 0 {
-		v = strconv.Itoa(cpus)
+	v, known := c.cpuLimit(ctx, cpus)
+	if !known {
+		slog.Default().Debug("incus: host threads unknown, CPU limit left as it is", "instance", name)
+		return nil
 	}
-	return c.sync(ctx, http.MethodPatch, inst(name), map[string]any{"config": map[string]string{"limits.cpu": v}})
+	err := c.sync(ctx, http.MethodPatch, inst(name), map[string]any{"config": map[string]string{"limits.cpu": v}})
+	if err != nil && cpus <= 0 && v != "" {
+		c.forgetCPUSet(v)
+	}
+	return err
 }
 
 // EnsureVolume implements sandbox.Runtime.

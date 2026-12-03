@@ -76,7 +76,8 @@ Settings in `.env` for this host:
 | `BACKEND_SANDBOX_MEMORY_TOTAL_MIB` | `26624` (26 GiB; 6 GiB stay for the host, Docker and Flow) |
 | `BACKEND_SANDBOX_MEMORY_MIB` | `6144` |
 | `BACKEND_SANDBOX_MEMORY_HEADROOM_MIB` | default (one sandbox's limit) |
-| `BACKEND_SANDBOX_CPUS` | `0` (all of the host's threads) |
+| `BACKEND_SANDBOX_CPUS` | `0` (all of the host's threads but the reserved ones) |
+| `BACKEND_SANDBOX_RESERVED_CPUS` | `1` (the host's lowest thread stays the host's; 0: no reserve) |
 
 Measured: an idle sandbox with one session uses about 0.25 GiB and a full project check peaks near 4 GiB, so the
 memory budget holds many idle sandboxes and several builds; builds are not CPU-capped, parallel builds share the

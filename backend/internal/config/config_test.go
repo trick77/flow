@@ -62,6 +62,16 @@ func TestLoad_limits(t *testing.T) {
 	if want := (SessionLimits{MemoryBytes: 5 << 30, CPUPercent: 0, Tasks: 4096}); cfg.Session != want {
 		t.Errorf("session defaults %+v, want %+v", cfg.Session, want)
 	}
+	if cfg.SandboxReservedCPUs != 1 {
+		t.Errorf("reserved cpus %d, want 1", cfg.SandboxReservedCPUs)
+	}
+	cfg, err = Load(lookup(oidcVars(map[string]string{"BACKEND_SANDBOX_RESERVED_CPUS": "0"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SandboxReservedCPUs != 0 || cfg.Session.CPUPercent != 0 {
+		t.Errorf("reserved cpus %d, session cpu %d%%, want 0 and 0%%", cfg.SandboxReservedCPUs, cfg.Session.CPUPercent)
+	}
 	cfg, err = Load(lookup(oidcVars(map[string]string{"BACKEND_SANDBOX_CPUS": "4"})))
 	if err != nil {
 		t.Fatal(err)
@@ -86,6 +96,7 @@ func TestLoad_limits(t *testing.T) {
 		"cpu above the sandbox":     {"BACKEND_SANDBOX_CPUS": "4", "BACKEND_SESSION_CPU_PERCENT": "401"},
 		"negative tasks":            {"BACKEND_SESSION_TASKS_MAX": "-1"},
 		"negative cpus":             {"BACKEND_SANDBOX_CPUS": "-1"},
+		"negative reserved cpus":    {"BACKEND_SANDBOX_RESERVED_CPUS": "-1"},
 		"bad replay":                {"BACKEND_SESSION_REPLAY": "maybe"},
 	} {
 		if _, err := Load(lookup(oidcVars(extra))); err == nil {

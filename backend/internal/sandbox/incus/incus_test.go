@@ -43,6 +43,17 @@ type fake struct {
 	bridges map[string][]string
 	// metrics is what /1.0/metrics serves; "" answers 403 as Incus does to a certificate without access.
 	metrics string
+	// threads are the host's CPU threads /1.0/resources serves, one slice per socket (thread ID -> online); nil
+	// answers 403 as Incus does to a certificate without access. resourceGets counts the requests.
+	threads      []map[int]bool
+	resourceGets int
+	// isolated are thread IDs /1.0/resources reports isolated; resourcesDown answers it with a 500.
+	isolated      map[int]bool
+	resourcesDown bool
+	// patchConfigFails refuses every PATCH carrying config, as Incus does to a CPU set naming a gone CPU.
+	patchConfigFails bool
+	// patches counts the instance PATCHes and PUTs carrying config.
+	patches int
 }
 
 type fakeInst struct {
@@ -112,6 +123,26 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		_, _ = io.WriteString(w, f.metrics)
+	case parts[0] == "resources":
+		f.resourceGets++
+		switch {
+		case f.resourcesDown:
+			fail(w, 500, "Failed to load resources")
+			return
+		case f.threads == nil:
+			fail(w, 403, "Forbidden")
+			return
+		}
+		var sockets []any
+		for _, s := range f.threads {
+			var cores []any
+			for id, online := range s { // one thread per core
+				cores = append(cores, map[string]any{"threads": []any{map[string]any{"id": id, "online": online,
+					"isolated": f.isolated[id]}}})
+			}
+			sockets = append(sockets, map[string]any{"cores": cores})
+		}
+		sync200(w, map[string]any{"cpu": map[string]any{"sockets": sockets}})
 	case parts[0] == "operations" && len(parts) == 3 && parts[2] == "wait":
 		op, ok := f.ops[parts[1]]
 		if !ok {
@@ -237,6 +268,11 @@ func (f *fake) instance(w http.ResponseWriter, r *http.Request, parts []string, 
 			}
 		}
 		if c, ok := body["config"].(map[string]any); ok {
+			f.patches++
+			if f.patchConfigFails {
+				fail(w, 400, "Invalid config: Invalid CPU set")
+				return
+			}
 			for k, v := range c {
 				if v.(string) == "" { // Incus stores no empty value: the key is unset
 					delete(in.config, k)
@@ -625,5 +661,200 @@ func TestErrors(t *testing.T) {
 	}
 	if s := toState(instance{Status: "Frozen"}); s.Status != sandbox.StatusOther {
 		t.Errorf("frozen → %s", s.Status)
+	}
+}
+
+// A sandbox without a CPU count is pinned off the host's lowest online threads, the set read from the host once;
+// an explicit count stays a plain number, and a reserve leaving no thread is no reserve.
+func TestCPUReserve(t *testing.T) {
+	ctx := context.Background()
+	twoSockets := []map[int]bool{{3: true, 0: true, 1: true, 2: true}, {4: true, 5: true, 6: false, 7: true}}
+	for _, tc := range []struct {
+		name     string
+		threads  []map[int]bool
+		reserved int
+		cpus     int
+		want     string
+	}{
+		{"reserve 1", twoSockets, 1, 0, "1-5,7"},
+		{"reserve 2", twoSockets, 2, 0, "2-5,7"},
+		{"no reserve", twoSockets, 0, 0, ""},
+		{"explicit count", twoSockets, 1, 4, "4"},
+		{"one thread left", []map[int]bool{{0: true, 1: true}}, 1, 0, "1-1"},
+		{"one thread", []map[int]bool{{0: true, 1: false}}, 1, 0, ""},
+		{"reserve all", []map[int]bool{{0: true, 1: true}}, 2, 0, ""},
+		{"reserve above", []map[int]bool{{0: true, 1: true}}, 3, 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake()
+			f.threads = tc.threads
+			_, c := serve(t, f)
+			c.reserved = tc.reserved
+			spec := sandbox.Spec{Name: "sb", Image: "flow-base", NIC: testNIC("172.30.128.1"),
+				Limits: sandbox.Limits{CPUs: tc.cpus}}
+			if err := c.Create(ctx, spec); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.instances["sb"].config["limits.cpu"]; got != tc.want {
+				t.Errorf("create: limits.cpu %q, want %q", got, tc.want)
+			}
+			if err := c.SetCPULimit(ctx, "sb", 2); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.SetLimits(ctx, "sb", sandbox.Limits{CPUs: tc.cpus}); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.instances["sb"].config["limits.cpu"]; got != tc.want {
+				t.Errorf("SetLimits: limits.cpu %q, want %q", got, tc.want)
+			}
+			if err := c.SetCPULimit(ctx, "sb", 2); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.SetCPULimit(ctx, "sb", tc.cpus); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.instances["sb"].config["limits.cpu"]; got != tc.want {
+				t.Errorf("SetCPULimit(%d): limits.cpu %q, want %q", tc.cpus, got, tc.want)
+			}
+			wantGets := 1
+			if tc.reserved == 0 || tc.cpus > 0 {
+				wantGets = 0
+			}
+			if f.resourceGets != wantGets {
+				t.Errorf("/1.0/resources asked %d times, want %d", f.resourceGets, wantGets)
+			}
+		})
+	}
+}
+
+func TestCPUSetString(t *testing.T) {
+	for _, tc := range []struct {
+		ids  []int
+		want string
+	}{
+		{[]int{1, 2, 3, 4, 5, 6, 7}, "1-7"},
+		{[]int{1, 2, 3, 5, 6, 7}, "1-3,5-7"},
+		{[]int{1, 3, 4, 9}, "1,3-4,9"},
+		{[]int{4}, "4-4"},
+		{nil, ""},
+	} {
+		if got := cpuSetString(tc.ids); got != tc.want {
+			t.Errorf("cpuSetString(%v) = %q, want %q", tc.ids, got, tc.want)
+		}
+	}
+}
+
+// reserveClient serves f with a reserve of 1 and a clock the test moves.
+func reserveClient(t *testing.T, f *fake) (*Client, *time.Time) {
+	t.Helper()
+	_, c := serve(t, f)
+	c.reserved = 1
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	c.now = func() time.Time { return now }
+	return c, &now
+}
+
+// Host threads that cannot be read lift no pin: SetCPULimit(0) sends nothing, SetLimits leaves limits.cpu out and
+// still writes memory, a new sandbox starts without a limit. A transient failure is asked again after a minute.
+func TestCPUReserve_unknownKeepsThePin(t *testing.T) {
+	ctx := context.Background()
+	f := newFake()
+	f.threads = []map[int]bool{{0: true, 1: true, 2: true, 3: true}, {4: true, 5: true, 6: true, 7: true}}
+	c, now := reserveClient(t, f)
+	if err := c.Create(ctx, sandbox.Spec{Name: "sb", Image: "flow-base", NIC: testNIC("172.30.128.1")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.instances["sb"].config["limits.cpu"]; got != "1-7" {
+		t.Fatalf("create: limits.cpu %q, want 1-7", got)
+	}
+	f.instances["sb"].status = "Running"
+	// The cached set expires only by a failed PATCH: refuse one, then let /1.0/resources fail.
+	f.patchConfigFails = true
+	if err := c.SetCPULimit(ctx, "sb", 0); err == nil {
+		t.Fatal("refused PATCH: no error")
+	}
+	f.patchConfigFails = false
+	f.resourcesDown = true
+	patches := f.patches
+	if err := c.SetCPULimit(ctx, "sb", 0); err != nil {
+		t.Fatal(err)
+	}
+	if f.patches != patches || f.instances["sb"].config["limits.cpu"] != "1-7" {
+		t.Errorf("SetCPULimit(0) with threads unknown: %d PATCHes, limits.cpu %q", f.patches-patches,
+			f.instances["sb"].config["limits.cpu"])
+	}
+	if err := c.SetLimits(ctx, "sb", sandbox.Limits{MemoryBytes: 1 << 30}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.instances["sb"].config; got["limits.cpu"] != "1-7" || got["limits.memory"] != "1073741824" {
+		t.Errorf("SetLimits with threads unknown: %v", got)
+	}
+	if err := c.Create(ctx, sandbox.Spec{Name: "sb2", Image: "flow-base", NIC: testNIC("172.30.128.2")}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := f.instances["sb2"].config["limits.cpu"]; ok {
+		t.Errorf("create with threads unknown: limits.cpu %q", got)
+	}
+	if f.resourceGets != 2 {
+		t.Errorf("/1.0/resources asked %d times within the retry window, want 2", f.resourceGets)
+	}
+	f.resourcesDown = false
+	*now = now.Add(cpuRetry)
+	if err := c.SetCPULimit(ctx, "sb2", 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.instances["sb2"].config["limits.cpu"]; got != "1-7" || f.resourceGets != 3 {
+		t.Errorf("after the retry window: limits.cpu %q, %d asks", got, f.resourceGets)
+	}
+}
+
+// A certificate that may not read /1.0/resources is asked once; sandboxes still start, without a limit.
+func TestCPUReserve_forbidden(t *testing.T) {
+	ctx := context.Background()
+	f := newFake()
+	c, now := reserveClient(t, f)
+	if err := c.Create(ctx, sandbox.Spec{Name: "sb", Image: "flow-base", NIC: testNIC("172.30.128.1")}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := f.instances["sb"].config["limits.cpu"]; ok {
+		t.Errorf("create: limits.cpu %q", got)
+	}
+	*now = now.Add(time.Hour)
+	if err := c.SetLimits(ctx, "sb", sandbox.Limits{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetCPULimit(ctx, "sb", 0); err != nil {
+		t.Fatal(err)
+	}
+	if f.resourceGets != 1 {
+		t.Errorf("/1.0/resources asked %d times, want 1", f.resourceGets)
+	}
+}
+
+// Isolated threads are no sandbox's; a PATCH refused drops the cached set, the next call reads the host again.
+func TestCPUReserve_isolatedAndRefused(t *testing.T) {
+	ctx := context.Background()
+	f := newFake()
+	f.threads = []map[int]bool{{0: true, 1: true, 2: true, 3: true}}
+	f.isolated = map[int]bool{2: true}
+	c, _ := reserveClient(t, f)
+	if err := c.Create(ctx, sandbox.Spec{Name: "sb", Image: "flow-base", NIC: testNIC("172.30.128.1")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.instances["sb"].config["limits.cpu"]; got != "1,3" {
+		t.Errorf("create: limits.cpu %q, want 1,3", got)
+	}
+	f.patchConfigFails = true
+	if err := c.SetLimits(ctx, "sb", sandbox.Limits{}); err == nil {
+		t.Fatal("refused PATCH: no error")
+	}
+	f.patchConfigFails = false
+	f.threads = []map[int]bool{{0: true, 1: true, 2: true, 3: false}}
+	f.isolated = nil
+	if err := c.SetLimits(ctx, "sb", sandbox.Limits{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.instances["sb"].config["limits.cpu"]; got != "1-2" || f.resourceGets != 2 {
+		t.Errorf("after a refused PATCH: limits.cpu %q, %d asks, want 1-2 and 2", got, f.resourceGets)
 	}
 }
