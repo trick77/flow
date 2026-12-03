@@ -103,6 +103,41 @@ export const settings = {
     "Paste the whole value on one line; at most {{max}} characters.",
   confirmRemove:
     "Delete the stored {{what}}? Sessions that use it stop working until you store another.",
+  // API tokens.
+  tokens: "API tokens",
+  tokensHint:
+    "Read-only access for scripts and agents: logs, sessions, sandbox journals. A token cannot change anything.",
+  tokenName: "Name",
+  tokenNamePlaceholder: "e.g. log-reader",
+  tokenExpires: "Expires",
+  tokenExpires30: "30 days",
+  tokenExpires90: "90 days",
+  tokenExpiresNever: "Never",
+  tokenCreate: "Create token",
+  tokenCreating: "Creating…",
+  invalidTokenName: "Use 1 to 64 characters.",
+  invalidTokenExpiry: "Pick 30 days, 90 days or never.",
+  tokenCreated:
+    'Token "{{name}}" created. Copy it now: Flow shows it only once.',
+  tokenSecret: "The new token",
+  tokenCopy: "Copy",
+  tokenCopied: "Copied",
+  tokenCopyFailed: "Copying failed: select the token and copy it by hand.",
+  tokenDone: "Done",
+  tokenUsage:
+    "Send it as Authorization: Bearer <token> on GET requests to {{origin}}/api.",
+  tokensLoadFailed: "The tokens could not be loaded.",
+  tokensEmpty: "No tokens yet.",
+  tokenPrefix: "{{prefix}}…",
+  tokenExpired: "expired",
+  tokenNever: "never",
+  tokenMeta:
+    "Created {{created}} · Last used {{lastUsed}} · Expires {{expires}}",
+  tokenMetaExpired:
+    "Created {{created}} · Last used {{lastUsed}} · Expired {{expires}}",
+  tokenRevoke: "Revoke",
+  tokenRevoking: "Revoking…",
+  confirmRevoke: 'Revoke "{{name}}"? Anything using it gets 401 from now on.',
   // GitHub.
   github: "GitHub",
   githubUnavailable: "Not available: this server has no GitHub App configured.",
