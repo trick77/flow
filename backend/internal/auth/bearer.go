@@ -25,11 +25,11 @@ const logPrefix = apitokens.PrefixLen
 // bearer is the API token path of both modes. It applies only when the Authorization header is a Bearer (any case)
 // with a Flow secret (apitokens.SecretPrefix) and then answers the request; handled is false for any other request,
 // and the cookie path runs as before. A proxy in front may add its own Authorization (Basic, an id-token Bearer):
-// that must not take a signed-in browser off its cookie. A token is admitted on a GET to a token route (token) and
-// served by next without the origin check or the cookie: a browser never sends the header by itself, so whoever sent
-// it did so on purpose and there is no cross-site request to fend off.
+// that must not take a signed-in browser off its cookie. A token is admitted on a GET or HEAD to a token route (token)
+// and served by next, its context marked (httpapi.WithToken), without the origin check or the cookie: a browser never
+// sends the header by itself, so whoever sent it did so on purpose and there is no cross-site request to fend off.
 //   - A malformed header, no Tokens, an unknown or an expired token: 401 unauthenticated.
-//   - A valid token on anything but a GET to a token route: 403 forbidden.
+//   - A valid token on anything but a GET or HEAD to a token route: 403 forbidden.
 //
 // Every refusal is logged at warn with the reason, the secret's first characters and the client's address.
 func bearer(w http.ResponseWriter, r *http.Request, next http.Handler, tokens Tokens, token bool,
@@ -67,14 +67,15 @@ func bearer(w http.ResponseWriter, r *http.Request, next http.Handler, tokens To
 		log.Error("api token: verifying", "err", err)
 		httpapi.WriteError(w, err)
 		return true
-	case r.Method != http.MethodGet:
+	case r.Method != http.MethodGet && r.Method != http.MethodHead:
 		refuse(apitypes.ErrorCodeForbidden, "method not allowed", secret)
 		return true
 	case !token:
 		refuse(apitypes.ErrorCodeForbidden, "route not allowed", secret)
 		return true
 	}
-	next.ServeHTTP(w, r)
+	// Marked, so the handlers that answer raw text redact it for a token reader.
+	next.ServeHTTP(w, r.WithContext(httpapi.WithToken(r.Context())))
 	return true
 }
 

@@ -4,6 +4,7 @@
 package timeline
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/httpapi"
+	"github.com/trick77/flow/internal/redact"
 	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/ssewire"
 	"github.com/trick77/flow/internal/store"
@@ -253,7 +255,54 @@ func (a *API) ReadSessionLog(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, detail))
 		return
 	}
+	if httpapi.ViaToken(r.Context()) {
+		b, err := redactedJSON(page)
+		if err != nil {
+			httpapi.WriteError(w, err)
+			return
+		}
+		httpapi.WriteJSON(w, http.StatusOK, b)
+		return
+	}
 	httpapi.WriteJSON(w, http.StatusOK, page)
+}
+
+// redactedJSON is v as JSON with every secret redact finds masked, for a token reader (not the owner: tool output
+// and messages may hold secrets). Each decoded string is redacted on its own, not the JSON text as a whole: the URL
+// userinfo pattern runs up to the next @ and would swallow a closing quote, merging two strings into one, still valid
+// JSON but with keys gone. Numbers stay as written (UseNumber).
+func redactedJSON(v any) (json.RawMessage, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var tree any
+	if err := dec.Decode(&tree); err != nil {
+		return nil, err
+	}
+	return json.Marshal(redactStrings(tree))
+}
+
+// redactStrings is v, a decoded JSON value, with every string (keys too) redacted.
+func redactStrings(v any) any {
+	switch t := v.(type) {
+	case string:
+		return redact.String(t)
+	case []any:
+		for i := range t {
+			t[i] = redactStrings(t[i])
+		}
+		return t
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, e := range t {
+			out[redact.String(k)] = redactStrings(e)
+		}
+		return out
+	}
+	return v
 }
 
 func send(sw *ssewire.Writer, e event.Event) error {

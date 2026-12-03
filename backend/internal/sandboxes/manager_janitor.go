@@ -12,8 +12,13 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
-// janitorArea is the log area of the janitor's records, over the manager's.
-const janitorArea = "janitor"
+// janitorLog is the janitor's logger: JanitorLog, else the manager's.
+func (m *Manager) janitorLog() *slog.Logger {
+	if m.JanitorLog != nil {
+		return m.JanitorLog
+	}
+	return m.Log
+}
 
 // janitorRun is a pass's short id, so a log viewer can group its per-sandbox records.
 func janitorRun() string {
@@ -101,7 +106,7 @@ func (m *Manager) JanitorPass(ctx context.Context) {
 	rows, err := m.Store.List(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			m.Log.Error("janitor: listing sandboxes", "area", janitorArea, "err", err)
+			m.janitorLog().Error("janitor: listing sandboxes", "err", err)
 		}
 		return
 	}
@@ -113,7 +118,7 @@ func (m *Manager) JanitorPass(ctx context.Context) {
 		api, err := m.Warm(ctx, sb.ProjectID)
 		if err != nil {
 			if !errors.Is(err, ErrNotWarm) && !errors.Is(err, ErrMayRun) && ctx.Err() == nil {
-				m.Log.Warn("janitor: sandbox not reached", "area", janitorArea, "run", run, "sandbox", sb.Instance,
+				m.janitorLog().Warn("janitor: sandbox not reached", "run", run, "sandbox", sb.Instance,
 					"project", sb.ProjectID, "err", err)
 			}
 			continue
@@ -159,7 +164,7 @@ func (m *Manager) janitorLocked(ctx context.Context, projectID string, api flowd
 // id, "start" after a bring-up.
 func (m *Manager) logJanitor(ctx context.Context, run, instance, projectID string, r flowdproto.JanitorReport,
 	took time.Duration, err error) {
-	attrs := []any{"area", janitorArea, "run", run, "sandbox", instance, "project", projectID,
+	attrs := []any{"run", run, "sandbox", instance, "project", projectID,
 		"releases_removed", len(r.ReleasesRemoved), "freed_bytes", r.FreedBytes, "docker", r.Docker, "opencode_dropped", r.OpenCodeDropped,
 		"duration_ms", took.Milliseconds()}
 	level := slog.LevelInfo
@@ -167,7 +172,7 @@ func (m *Manager) logJanitor(ctx context.Context, run, instance, projectID strin
 		level = slog.LevelWarn
 		attrs = append(attrs, "err", err)
 	}
-	m.Log.Log(ctx, level, "janitor", attrs...)
+	m.janitorLog().Log(ctx, level, "janitor", attrs...)
 }
 
 // Orphans logs one warning per instance in Flow's Incus project that no sandbox row names. Never removes one: a dev
@@ -176,14 +181,14 @@ func (m *Manager) Orphans(ctx context.Context) {
 	states, err := m.Runtime.List(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			m.Log.Warn("janitor: listing instances", "area", janitorArea, "err", err)
+			m.janitorLog().Warn("janitor: listing instances", "err", err)
 		}
 		return
 	}
 	rows, err := m.Store.List(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			m.Log.Warn("janitor: listing sandboxes", "area", janitorArea, "err", err)
+			m.janitorLog().Warn("janitor: listing sandboxes", "err", err)
 		}
 		return
 	}
@@ -193,7 +198,7 @@ func (m *Manager) Orphans(ctx context.Context) {
 	}
 	for _, st := range states {
 		if !known[st.Name] {
-			m.Log.Warn("janitor: orphan instance", "area", janitorArea, "instance", st.Name, "status", st.Status,
+			m.janitorLog().Warn("janitor: orphan instance", "instance", st.Name, "status", st.Status,
 				"hint", "no sandbox row: not Flow's or left over; remove it by hand if it is")
 		}
 	}

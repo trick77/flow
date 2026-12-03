@@ -192,9 +192,11 @@ func (s *Store) drain(ctx context.Context, db *sql.DB, batch []pending) {
 }
 
 // flush inserts batch, plus a record of the drops since the last flush, in one transaction and calls OnStored once
-// for all of them; returns batch emptied for reuse. A failed insert loses the batch and says so on stderr once.
+// for all of them; returns batch emptied for reuse. A failed insert loses the batch and says so on stderr once; the
+// drop count goes back, so the next flush that succeeds still reports it.
 func (s *Store) flush(ctx context.Context, db *sql.DB, batch []pending) []pending {
-	if n := s.dropped.Swap(0); n > 0 {
+	n := s.dropped.Swap(0)
+	if n > 0 {
 		batch = append(batch, pending{level: slog.LevelWarn, rec: Record{At: s.now(), Level: levelName(slog.LevelWarn),
 			Area: defaultArea, Msg: "log records dropped", Attrs: map[string]string{"count": fmt.Sprint(n)}}})
 	}
@@ -204,6 +206,7 @@ func (s *Store) flush(ctx context.Context, db *sql.DB, batch []pending) []pendin
 	maxID, err := insert(ctx, db, batch)
 	if err != nil {
 		_, _ = fmt.Fprintf(errOut, "logstore: %d log records not stored: %v\n", len(batch), err)
+		s.dropped.Add(n)
 		return batch[:0]
 	}
 	if fn := s.onStored.Load(); fn != nil {
