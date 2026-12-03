@@ -682,8 +682,12 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   connection is handed out only while the instance runs, carries its address and is a port of the bridge.
 - **Limits.** Per sandbox `BACKEND_SANDBOX_MEMORY_MIB` 6144 (one project's full check peaks at about 4 GiB, page
   cache included; 4 GiB was the floor) and `BACKEND_SANDBOX_CPUS` 0 (no cap; a 4-CPU cap held a race-enabled gate
-  at its quota for about 10 min), set at create and again before every start, so a changed setting reaches a stopped
-  sandbox (0 lifts the limit there); the CPU limit also live at every bring-up of a running instance, memory not (a
+  at its quota for about 10 min). With CPUS 0 every sandbox is pinned (an Incus CPU set, cpuset) to all host threads
+  but the lowest `BACKEND_SANDBOX_RESERVED_CPUS` (default 1), the same in every sandbox, so the host keeps a thread
+  however many sandboxes build; an explicit count is a plain number, which Incus load-balances over every thread as
+  before. Reading the host's threads needs /1.0/resources; without it, no reserve (no limit). Both limits are set at
+  create and again before every start, so a changed setting reaches a stopped sandbox (0 lifts the limit there, a
+  CPU count of 0 to the reserve's set); the CPU limit also live at every bring-up of a running instance, memory not (a
   lower memory limit live would OOM-kill running work). Per session unit (the host and
   everything its agent runs): `BACKEND_SESSION_MEMORY_MIB` (default the sandbox's less 1 GiB: a check plus Claude
   Code, with room for flowd, Docker's daemon and a terminal), `BACKEND_SESSION_CPU_PERCENT` (default none; all but

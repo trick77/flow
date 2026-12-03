@@ -200,7 +200,8 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		return nil, err
 	}
 	runtime, err := incus.New(incus.Config{URL: cfg.IncusURL, Project: cfg.IncusProject, Pool: cfg.IncusPool,
-		CertFile: cfg.IncusCert, KeyFile: cfg.IncusKey, ServerCertFile: cfg.IncusServerCert})
+		CertFile: cfg.IncusCert, KeyFile: cfg.IncusKey, ServerCertFile: cfg.IncusServerCert,
+		ReservedCPUs: cfg.SandboxReservedCPUs})
 	if err != nil {
 		return nil, err
 	}

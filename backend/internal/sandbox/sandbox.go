@@ -37,7 +37,8 @@ const (
 )
 
 // Limits are the instance's resource bounds (limits.cpu, limits.memory). Setting a memory limit also keeps the
-// instance's cgroup from swapping (spike finding 7). Zero leaves a bound unset.
+// instance's cgroup from swapping (spike finding 7). Zero memory leaves the bound unset; zero CPUs means no count,
+// the runtime's default (Incus: all of the host's threads but the reserved ones, or no limit without a reserve).
 type Limits struct {
 	CPUs        int
 	MemoryBytes int64
@@ -123,7 +124,8 @@ type Runtime interface {
 	Stop(ctx context.Context, name string, timeout time.Duration) error
 	Delete(ctx context.Context, name string) error
 	SetLimits(ctx context.Context, name string, l Limits) error
-	// SetCPULimit sets only the CPU limit (0: none), leaving memory as it is; safe on a running instance.
+	// SetCPULimit sets only the CPU limit, leaving memory as it is; safe on a running instance. 0 means no count,
+	// the runtime's default (Incus: all of the host's threads but the reserved ones, or no limit without a reserve).
 	SetCPULimit(ctx context.Context, name string, cpus int) error
 	// EnsureVolume creates the volume when missing; an existing one is left as it is.
 	EnsureVolume(ctx context.Context, v Volume) error
