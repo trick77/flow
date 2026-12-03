@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -51,9 +52,10 @@ type Options struct {
 	MaxRows int
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
-	// OnStored is called for every record once its batch is committed, from the writer goroutine. SetOnStored
-	// replaces it.
-	OnStored func(id int64, level slog.Level)
+	// OnStored is called once per committed batch, from the writer goroutine, with the batch's highest id and highest
+	// level. Once per batch, not per record: a batch of up to batchSize frames would overflow every SSE subscriber's
+	// buffer, and that drops the other app events too. SetOnStored replaces it.
+	OnStored func(maxID int64, maxLevel slog.Level)
 }
 
 // Store queues records from its Handler and, once attached to the database, writes them in batches.
@@ -62,7 +64,7 @@ type Store struct {
 	ring     *Ring
 	queue    chan pending
 	dropped  atomic.Int64
-	onStored atomic.Pointer[func(id int64, level slog.Level)]
+	onStored atomic.Pointer[func(maxID int64, maxLevel slog.Level)]
 	// db is the database once attached; nil before Attach.
 	db atomic.Pointer[sql.DB]
 
@@ -100,8 +102,9 @@ func New(o Options) *Store {
 	return s
 }
 
-// SetOnStored makes fn the call for every stored record (nil: none); meant before Attach, safe at any time.
-func (s *Store) SetOnStored(fn func(id int64, level slog.Level)) {
+// SetOnStored makes fn the call for every committed batch (nil: none), as Options.OnStored; meant before Attach, safe
+// at any time.
+func (s *Store) SetOnStored(fn func(maxID int64, maxLevel slog.Level)) {
 	if fn == nil {
 		s.onStored.Store(nil)
 		return
@@ -188,8 +191,8 @@ func (s *Store) drain(ctx context.Context, db *sql.DB, batch []pending) {
 	}
 }
 
-// flush inserts batch, plus a record of the drops since the last flush, in one transaction and calls OnStored for
-// each; returns batch emptied for reuse. A failed insert loses the batch and says so on stderr once.
+// flush inserts batch, plus a record of the drops since the last flush, in one transaction and calls OnStored once
+// for all of them; returns batch emptied for reuse. A failed insert loses the batch and says so on stderr once.
 func (s *Store) flush(ctx context.Context, db *sql.DB, batch []pending) []pending {
 	if n := s.dropped.Swap(0); n > 0 {
 		batch = append(batch, pending{level: slog.LevelWarn, rec: Record{At: s.now(), Level: levelName(slog.LevelWarn),
@@ -198,25 +201,27 @@ func (s *Store) flush(ctx context.Context, db *sql.DB, batch []pending) []pendin
 	if len(batch) == 0 {
 		return batch
 	}
-	ids, err := insert(ctx, db, batch)
+	maxID, err := insert(ctx, db, batch)
 	if err != nil {
 		_, _ = fmt.Fprintf(errOut, "logstore: %d log records not stored: %v\n", len(batch), err)
 		return batch[:0]
 	}
 	if fn := s.onStored.Load(); fn != nil {
-		for i, id := range ids {
-			(*fn)(id, batch[i].level)
+		maxLevel := batch[0].level
+		for _, p := range batch[1:] {
+			maxLevel = max(maxLevel, p.level)
 		}
+		(*fn)(maxID, maxLevel)
 	}
 	clear(batch)
 	return batch[:0]
 }
 
-// insert writes batch in one transaction and returns the new ids in its order.
-func insert(ctx context.Context, db *sql.DB, batch []pending) (ids []int64, err error) {
+// insert writes batch in one transaction and returns the highest new id.
+func insert(ctx context.Context, db *sql.DB, batch []pending) (maxID int64, err error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	defer func() {
 		if err != nil {
@@ -226,33 +231,44 @@ func insert(ctx context.Context, db *sql.DB, batch []pending) (ids []int64, err 
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO log_records (at, level, area, msg, attrs, project, sandbox, session)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	defer func() { _ = stmt.Close() }()
-	ids = make([]int64, 0, len(batch))
 	for _, p := range batch {
 		r := p.rec
-		attrs := []byte("{}")
+		attrs := "{}"
 		if len(r.Attrs) > 0 {
-			if attrs, err = json.Marshal(r.Attrs); err != nil {
-				return nil, err
+			if attrs, err = marshalAttrs(r.Attrs); err != nil {
+				return 0, err
 			}
 		}
-		res, err := stmt.ExecContext(ctx, store.Format(r.At), r.Level, r.Area, r.Msg, string(attrs),
+		res, err := stmt.ExecContext(ctx, store.Format(r.At), r.Level, r.Area, r.Msg, attrs,
 			nullString(r.Project), nullString(r.Sandbox), nullString(r.Session))
 		if err != nil {
-			return nil, err
+			return 0, err
 		}
 		id, err := res.LastInsertId()
 		if err != nil {
-			return nil, err
+			return 0, err
 		}
-		ids = append(ids, id)
+		maxID = max(maxID, id)
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return 0, err
 	}
-	return ids, nil
+	return maxID, nil
+}
+
+// marshalAttrs is attrs as stored JSON, without the HTML escaping of <, > and &: the stored text stays readable as
+// logged.
+func marshalAttrs(attrs map[string]string) (string, error) {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(attrs); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(b.String(), "\n"), nil
 }
 
 func nullString(s *string) sql.NullString {

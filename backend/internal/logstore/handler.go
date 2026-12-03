@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/redact"
 )
 
@@ -60,7 +62,7 @@ func (t *tee) Handle(ctx context.Context, r slog.Record) error {
 		err = t.next.Handle(ctx, r)
 	}
 	if keep(r) {
-		t.s.enqueue(t.record(r))
+		t.s.enqueue(t.record(ctx, r))
 	}
 	return err
 }
@@ -178,13 +180,19 @@ func levelName(l slog.Level) string {
 	return "INFO"
 }
 
-// record is r as stored, with the tee's attrs and columns under r's own.
-func (t *tee) record(r slog.Record) pending {
-	attrs := make(map[string]string, len(t.attrs)+r.NumAttrs())
+// record is r as stored: the tee's attrs and columns, over them the attrs bound to ctx (kit's logging.With, the
+// request_id among them; kit's own handler adds them on the stderr path only, after the tee), latest binding winning,
+// and over all r's own.
+func (t *tee) record(ctx context.Context, r slog.Record) pending {
+	bound := logging.Bound(ctx)
+	attrs := make(map[string]string, len(t.attrs)+len(bound)+r.NumAttrs())
 	for k, v := range t.attrs {
 		attrs[k] = v
 	}
 	cols := t.cols
+	for _, a := range bound {
+		t.add(attrs, &cols, a)
+	}
 	r.Attrs(func(a slog.Attr) bool {
 		t.add(attrs, &cols, a)
 		return true

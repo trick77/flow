@@ -578,9 +578,12 @@ export interface AppEvent {
   project?: Project;
   projectId?: string;
   sandbox?: Sandbox;
-  /** Set for log.recorded: the stored record's id (read it with GET /api/logs?after=). */
+  /**
+   * Set for log.recorded: the newest id of the records stored in one batch (page past the previous one
+   * with GET /api/logs?after=).
+   */
   logId?: number;
-  /** Set for log.recorded: the stored record's level. */
+  /** Set for log.recorded: the highest level of the records stored in one batch. */
   level?: LogLevel;
 }
 

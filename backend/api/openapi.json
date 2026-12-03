@@ -477,7 +477,7 @@
     "/api/logs": {
       "get": {
         "tags": ["logs"], "operationId": "listLogs", "x-flow-area": "logs", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
-        "summary": "Server log", "description": "A page of the server's stored log records (info and up, redacted), newest first. Without after: the newest records, or those below before; more says older records exist beyond the page. With after: the records above it, newest first, at most limit, for following the log after a log.recorded event. Filters combine. Before the database is open the page is empty.",
+        "summary": "Server log", "description": "A page of the server's stored log records (info and up, redacted). Without after: the newest records, or those below before, newest first; more says older records exist beyond the page. With after: the oldest records above it, oldest first, at most limit; more says newer records remain, so a client following the log after a log.recorded event pages forward from the last id it got until more is false. Filters combine. Before the database is open the page is empty.",
         "parameters": [
           { "name": "before", "in": "query", "required": false, "description": "Only records with a lower id.", "schema": { "type": "integer", "format": "int64" } },
           { "name": "after", "in": "query", "required": false, "description": "Only records with a higher id.", "schema": { "type": "integer", "format": "int64" } },
@@ -487,7 +487,7 @@
           { "name": "project", "in": "query", "required": false, "description": "Only this project id.", "schema": { "type": "string" } },
           { "name": "sandbox", "in": "query", "required": false, "description": "Only this sandbox instance.", "schema": { "type": "string" } },
           { "name": "session", "in": "query", "required": false, "description": "Only this session id.", "schema": { "type": "string" } },
-          { "name": "q", "in": "query", "required": false, "description": "Substring of the message or an attr, any case.", "schema": { "type": "string" } }
+          { "name": "q", "in": "query", "required": false, "description": "Substring of the message or an attr value, any case.", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "The page.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LogPage" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -1016,8 +1016,8 @@
           "project": { "$ref": "#/components/schemas/Project" },
           "projectId": { "type": "string" },
           "sandbox": { "$ref": "#/components/schemas/Sandbox" },
-          "logId": { "type": "integer", "format": "int64", "description": "Set for log.recorded: the stored record's id (read it with GET /api/logs?after=)." },
-          "level": { "$ref": "#/components/schemas/LogLevel", "description": "Set for log.recorded: the stored record's level." }
+          "logId": { "type": "integer", "format": "int64", "description": "Set for log.recorded: the newest id of the records stored in one batch (page past the previous one with GET /api/logs?after=)." },
+          "level": { "$ref": "#/components/schemas/LogLevel", "description": "Set for log.recorded: the highest level of the records stored in one batch." }
         }
       },
       "LogLevel": { "type": "string", "enum": ["INFO", "WARN", "ERROR"] },

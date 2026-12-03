@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -78,12 +79,19 @@ func main() {
 	}
 	slog.SetDefault(slog.New(logs.Handler(slog.Default().Handler())))
 	if err := serve(logs); err != nil {
-		slog.Error("fatal", logging.Err(err))
+		if !errors.As(err, new(fatalLogged)) {
+			slog.Error("fatal", logging.Err(err))
+		}
 		os.Exit(1)
 	}
 }
 
-func serve(logs *logstore.Store) error {
+// fatalLogged is a fatal error serve has logged already: main must not log it twice.
+type fatalLogged struct{ error }
+
+func (e fatalLogged) Unwrap() error { return e.error }
+
+func serve(logs *logstore.Store) (err error) {
 	// First, so the running build is identifiable even when startup fails later.
 	slog.Info("starting flow", "version", version.String())
 	cfg, err := config.Load(os.Getenv)
@@ -117,7 +125,8 @@ func serve(logs *logstore.Store) error {
 	defer hub.Close()
 	// Without a database the ring still answers; the stored log stays empty.
 	opts.Areas.Logs = &logstore.API{Store: logs}
-	logs.SetOnStored(func(id int64, lvl slog.Level) { hub.Publish(logstore.RecordedEvent(id, lvl)) })
+	// One frame per stored batch, not per record: a burst must not overflow the subscribers' buffers.
+	logs.SetOnStored(func(maxID int64, maxLevel slog.Level) { hub.Publish(logstore.RecordedEvent(maxID, maxLevel)) })
 	// API tokens live in the database: without one tokens stays nil and the guard refuses every bearer request.
 	var tokens auth.Tokens
 	if cfg.IncusURL != "" {
@@ -132,6 +141,14 @@ func serve(logs *logstore.Store) error {
 		// Before db.Close (defers run last first): the final flush still has the database.
 		logs.Attach(base, db)
 		defer logs.Close()
+		// A fatal error from here on is logged before logs.Close (defers run last first), so it reaches the stored
+		// log too; logged in main it would come after the final flush and reach stderr only.
+		defer func() {
+			if err != nil {
+				slog.Error("fatal", logging.Err(err))
+				err = fatalLogged{err}
+			}
+		}()
 		svc, manager, err := wire(base, cfg, db, hub, &opts.Areas)
 		if err != nil {
 			return err

@@ -99,7 +99,7 @@ func countParam(s, name string, def, maxN int) (int, error) {
 	return int(min(max(n, 1), int64(maxN))), nil
 }
 
-// RecordedEvent is the /api/events frame announcing the stored record id at level l.
+// RecordedEvent is the /api/events frame announcing a stored batch: id is its newest record, l its highest level.
 func RecordedEvent(id int64, l slog.Level) apitypes.AppEvent {
 	return apitypes.AppEvent{Kind: apitypes.AppEventKindLogRecorded, LogID: id, Level: apitypes.LogLevel(levelName(l))}
 }

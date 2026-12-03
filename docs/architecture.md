@@ -756,11 +756,14 @@ tags each pass's records with a `run` id (`start` after a bring-up). One writer 
 blocks a caller: past it records are dropped, counted, and reported as one `log records dropped` record. Records
 logged before the database opens wait in the queue; without `BACKEND_INCUS_URL` there is no database and no writer.
 The last 5000 raw stderr lines (debug included), redacted, are held in memory. The writer's own failures go to stderr
-only, never through slog. The `logs` area serves both: `GET /api/logs` pages the stored records newest first (`before`/
-`after` ids, `limit` up to 500, minimum `level`, exact `area`/`project`/`sandbox`/`session`, `q` a substring of msg or
-attrs, any case; `more` says older ones exist), empty before the database opens; `GET /api/logs/raw` the ring's last
-`lines` (up to 5000), oldest first, with or without a database. Every committed record is announced on `/api/events`
-as `{kind: "log.recorded", logId, level}`, so a viewer follows live with `after=` its newest id.
+only, never through slog. The `logs` area serves both: `GET /api/logs` pages the stored records newest first (`before`
+id, `limit` up to 500, minimum `level`, exact `area`/`project`/`sandbox`/`session`, `q` a substring of msg or an attr
+value, any case; `more` says older ones exist), with `after` oldest first from that id on (`more` says newer ones
+remain), empty before the database opens; `GET /api/logs/raw` the ring's last `lines` (up to 5000), oldest first, with
+or without a database. Every committed batch is announced on `/api/events` as one `{kind: "log.recorded", logId,
+level}` frame, its newest id and highest level (a frame per record would overflow the subscribers' 32-frame buffers
+and drop the other app events with them), so a viewer follows live by paging `after=` its newest id until `more` is
+false.
 `GET /api/projects/{projectId}/sandbox/journal` reads a warm sandbox's journal through flowd (`unit` flowd, opencode,
 docker or `session:<id>`; newest `lines`, 500 default, up to 2000; `since`), redacted the same way; it never starts a
 sandbox, so a token reader cannot bring one up.

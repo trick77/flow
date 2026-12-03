@@ -20,7 +20,7 @@ type Query struct {
 	MinLevel string
 	// Area, Project, Sandbox and Session match exactly.
 	Area, Project, Sandbox, Session string
-	// Q is a substring of the message or the attrs, any case.
+	// Q is a substring of the message or an attr value, any case.
 	Q string
 }
 
@@ -35,8 +35,10 @@ func levelsFrom(min string) []string {
 	return nil
 }
 
-// List returns the records q selects, newest first, at most q.Limit, and whether older ones exist beyond them.
-// Before Attach the page is empty.
+// List returns the records q selects, at most q.Limit, and whether more exist beyond them. Without q.After the page
+// is the newest records, newest first, and more means older ones exist. With q.After it is the oldest records past
+// After, oldest first, and more means newer ones remain: a client catching up pages forward from the last id it got
+// until more is false, and no record in a gap larger than Limit is skipped. Before Attach the page is empty.
 func (s *Store) List(ctx context.Context, q Query) ([]Record, bool, error) {
 	db := s.db.Load()
 	if db == nil {
@@ -74,13 +76,20 @@ func (s *Store) List(ctx context.Context, q Query) ([]Record, bool, error) {
 		}
 	}
 	if q.Q != "" {
-		add("(instr(lower(msg), lower(?)) > 0 OR instr(lower(attrs), lower(?)) > 0)", q.Q, q.Q)
+		// The attr values as json_each decodes them: the stored JSON text escapes quotes and backslashes, which a
+		// match on it would miss.
+		add(`(instr(lower(msg), lower(?)) > 0 OR EXISTS (SELECT 1 FROM json_each(attrs)
+			WHERE instr(lower(value), lower(?)) > 0))`, q.Q, q.Q)
 	}
 	query := `SELECT id, at, level, area, msg, attrs, project, sandbox, session FROM log_records`
 	if len(where) > 0 {
-		query += " WHERE " + strings.Join(where, " AND ")
+		query += " WHERE " + strings.Join(where, " AND ") //nolint:gosec // G202: fixed clauses, values are ? args
 	}
-	query += " ORDER BY id DESC LIMIT ?"
+	if q.After > 0 {
+		query += " ORDER BY id ASC LIMIT ?"
+	} else {
+		query += " ORDER BY id DESC LIMIT ?"
+	}
 	args = append(args, limit+1)
 	rs, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
