@@ -3414,13 +3414,20 @@ func turnStarts(t *testing.T, evs []event.Event) ([]event.TurnStarted, []string)
 // server runs next by itself is a turn of its own. Later prompts reply with their own assistant message id.
 func providerRig(t *testing.T, f *fakeServe) *rig {
 	t.Helper()
+	return providerRigWith(t, opts{serve: f})
+}
+
+// providerRigWith is providerRig with the rig's options; o.serve is the fake.
+func providerRigWith(t *testing.T, o opts) *rig {
+	t.Helper()
+	f := o.serve
 	f.assistantID = func(n int) string {
 		if n == 0 {
 			return fixtureMessage
 		}
 		return fmt.Sprintf("msg_second%d", n)
 	}
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, o)
 	r.send("m1", "one")
 	r.waitKind(event.KindTurnEnded, 1)
 	return r
@@ -8079,15 +8086,17 @@ func TestSubagentCoverTurnDropsOldTail(t *testing.T) {
 // while its execution runs on (its catch-up gives out), so the turn the child gets opens over that run's tail. A break
 // follows while the old run still executes: the record since the last idle entry is that run's, whose trigger is the
 // anchor of the turn that ended (stale). Once the reconnect settled (a child frame after it is logged), the cover turn
-// is open and the old run may end, which the caller sets up for the next break.
-func oldRunCoverRig(t *testing.T) (*rig, *fakeServe) {
+// is open and the old run may end, which the caller sets up for the next break. o configures the rig; its serve is
+// replaced by a fresh fake.
+func oldRunCoverRig(t *testing.T, o opts) (*rig, *fakeServe) {
 	t.Helper()
 	old := opencode.ResyncTimeout
 	opencode.ResyncTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { opencode.ResyncTimeout = old })
 	const child = "ses_child"
 	f := newFake(t)
-	r := providerRig(t, f)
+	o.serve = f
+	r := providerRigWith(t, o)
 	f.mu.Lock()
 	f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running"}}
 	f.messageBySession = map[string][]map[string]any{child: {childPrompt()}}
@@ -8138,7 +8147,7 @@ func breakAndSettle(t *testing.T, r *rig, block string) {
 // logged again, the turn stays open, and its steps stay out of the turn's sums.
 func TestSubagentCoverReconnectSkipsOldRun(t *testing.T) {
 	const child = "ses_child"
-	r, f := oldRunCoverRig(t)
+	r, f := oldRunCoverRig(t, opts{})
 	if n := blockCount(r.events(), "msg_old:0"); n != 1 {
 		t.Errorf("the old run's text logged %d times after a reconnect while it runs, want once", n)
 	}
@@ -8175,7 +8184,7 @@ func TestSubagentCoverReconnectSkipsOldRun(t *testing.T) {
 // are the turn's, the old run's are not, and the turn ends once, at the report's end.
 func TestSubagentCoverReconnectReportAfterOldRun(t *testing.T) {
 	const child = "ses_child"
-	r, f := oldRunCoverRig(t)
+	r, f := oldRunCoverRig(t, opts{})
 	f.mu.Lock()
 	f.active = false
 	f.jobs = nil
@@ -8209,6 +8218,35 @@ func TestSubagentCoverReconnectReportAfterOldRun(t *testing.T) {
 	if want := (event.Usage{InputTokens: 10, OutputTokens: 1}); te.Usage == nil || *te.Usage != want ||
 		te.Outcome != event.TurnOutcomeCompleted {
 		t.Errorf("turn.ended %+v, want the report's step alone, completed", te)
+	}
+}
+
+// The parent's run seen started under a turn opened for a child ends during a break, and the reconnect finds the parent
+// idle while the child works on: its end frame is lost, but nothing of the parent runs any more. When the child then
+// ends and no report run follows, the turn ends after the report wait, as it does when the run's end frame was seen.
+func TestSubagentCoverReconnectIdleParentReportWait(t *testing.T) {
+	const child = "ses_child"
+	r, f := oldRunCoverRig(t, opts{reportTimeout: 50 * time.Millisecond})
+	f.mu.Lock()
+	f.active = false
+	f.messageList = append([]map[string]any{idleEntry("msg_yidle", "succeeded")}, f.messageList...)
+	f.mu.Unlock()
+	breakAndSettle(t, r, "msg_c2")
+	if n := count(r.events(), event.KindTurnEnded); n != 2 {
+		t.Fatalf("%d turn.ended, want the turn for the child open", n)
+	}
+	f.mu.Lock()
+	f.jobs = nil
+	f.mu.Unlock()
+	childEnds(f, child, "msg_res")
+	// Several report waits long: the turn ends by now if the wait was armed.
+	time.Sleep(400 * time.Millisecond)
+	evs := r.events()
+	if n := count(evs, event.KindTurnEnded); n != 3 {
+		t.Fatalf("%d turn.ended, want the child's turn ended by the report wait", n)
+	}
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want completed", te)
 	}
 }
 

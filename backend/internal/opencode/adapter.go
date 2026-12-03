@@ -606,6 +606,9 @@ func (r *run) coverCatchUp() {
 		}
 		return
 	}
+	// Whatever end frame the break took, nothing of this session runs now: a child that ends from here arms the report
+	// wait (lastChild), and a report run that starts later says so by its own start frame.
+	r.parentRuns, r.muting = false, false
 	trigger, rest, ok := r.reportRecord()
 	if !ok {
 		r.stayCatchingUp()
