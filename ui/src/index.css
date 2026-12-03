@@ -623,6 +623,11 @@ svg.i {
 .timeline-pending {
   scrollbar-color: transparent transparent;
 }
+/* Browsers without scrollbar-color (older Safari); Chrome ignores this while
+   scrollbar-color is set. */
+.timeline-pending::-webkit-scrollbar-thumb {
+  background: transparent;
+}
 .tl {
   flex: 1 0 auto;
   width: 100%;

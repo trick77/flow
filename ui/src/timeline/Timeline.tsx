@@ -416,14 +416,25 @@ export function Timeline({
   );
   const state = workState(working, folded.status);
   // The live region speaks of changes only: not at mount, not while the
-  // stream reads the log back to where the session stood when opened.
-  const [heard, setHeard] = useState({ base: state, moved: false });
+  // stream reads the log back to where the session stood when opened. The
+  // render in which the stream's caught_up first arrives is read back too:
+  // the read-back and the marker often come in one batch, with no render
+  // while replay holds.
+  const [heard, setHeard] = useState({
+    base: state,
+    moved: false,
+    readBack: folded.readBack,
+  });
   let next = heard;
-  if (folded.replay) {
-    if (heard.base !== state || heard.moved)
-      next = { base: state, moved: false };
+  if (folded.replay || (folded.readBack && !heard.readBack)) {
+    if (
+      heard.base !== state ||
+      heard.moved ||
+      heard.readBack !== folded.readBack
+    )
+      next = { base: state, moved: false, readBack: folded.readBack };
   } else if (!heard.moved && state !== heard.base) {
-    next = { base: heard.base, moved: true };
+    next = { ...heard, moved: true };
   }
   if (next !== heard) setHeard(next);
   // No turn runs and work of an earlier one does: the indicator says so.

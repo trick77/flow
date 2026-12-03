@@ -468,6 +468,67 @@ describe("App", () => {
     expect(bubbles()).toHaveLength(1);
   });
 
+  it("drops the first message's echo once another session is picked", async () => {
+    window.localStorage.clear();
+    vi.spyOn(crypto, "randomUUID").mockReturnValue(
+      "0193a8f2-0000-7000-8000-0000000000e1",
+    );
+    const server: Server = {
+      sessions: [summary({})],
+      projects: [
+        {
+          ...project,
+          repos: [
+            { id: "r1", fullName: "dev/scener", defaultBranch: "master" },
+          ],
+        },
+      ],
+      created: summary({
+        id: "s-new",
+        title: "Echo probe",
+        status: "working",
+        lastSeq: 0,
+      }),
+      calls: [],
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", { level: 2, name: summary({}).title });
+    fireEvent.click(
+      screen.getByRole("button", { name: en.sidebar.newSession }),
+    );
+    const box = await screen.findByLabelText(en.composer.startPlaceholder);
+    fireEvent.change(box, { target: { value: "Reply with ok" } });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: en.composer.start }),
+      ).toBeEnabled(),
+    );
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Echo probe" }),
+    ).toBeInTheDocument();
+    const bubbles = () =>
+      screen.queryAllByText("Reply with ok", { selector: ".bubble" });
+    expect(bubbles()).toHaveLength(1);
+
+    // Away to the other session and back, the stream still silent: the
+    // session mounts from its stream alone, the echo no longer forces it
+    // shown.
+    const list = screen.getByRole("navigation", { name: en.sidebar.listLabel });
+    const inSidebar = (title: string) => within(list).getByText(title);
+    fireEvent.click(inSidebar(summary({}).title));
+    await screen.findByRole("heading", {
+      level: 2,
+      name: summary({}).title,
+    });
+    fireEvent.click(inSidebar("Echo probe"));
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Echo probe" }),
+    ).toBeInTheDocument();
+    expect(bubbles()).toHaveLength(0);
+  });
+
   it("offers New session on the empty start", async () => {
     serve({ sessions: [], projects: [], calls: [] });
     render(<App EventSource={FakeEventSource} />);

@@ -568,7 +568,6 @@ func (f *Fake) Events(ctx context.Context, sessionID string, after int64) iter.S
 			}
 			batch := slices.Clone(h.log[min(int(after), len(h.log)):])
 			wait := f.changed
-			now := f.Now()
 			f.mu.Unlock()
 			for _, e := range batch {
 				if !yield(e, nil) {
@@ -578,7 +577,7 @@ func (f *Fake) Events(ctx context.Context, sessionID string, after int64) iter.S
 			}
 			if !caughtUp {
 				caughtUp = true
-				e, err := event.New(sessionID, event.KindStreamCaughtUp, now, event.StreamCaughtUp{Seq: after})
+				e, err := event.New(sessionID, event.KindStreamCaughtUp, f.Now(), event.StreamCaughtUp{Seq: after})
 				if err == nil && !yield(e, nil) {
 					return
 				}

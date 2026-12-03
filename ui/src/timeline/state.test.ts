@@ -1,7 +1,13 @@
 import { fixtureEvents, mk } from "../test/flowEvents";
 import type { TypedEvent } from "../contract/events.gen";
 import { foldEvents } from "./fold";
-import { emptyStream, reduceStream, sameLine, type StreamState } from "./state";
+import {
+  emptyStream,
+  reduceStream,
+  restoreStream,
+  sameLine,
+  type StreamState,
+} from "./state";
 
 function feed(events: Parameters<typeof mk>[]): StreamState {
   return events.reduce<StreamState>(
@@ -254,5 +260,48 @@ describe("reduceStream with a batch", () => {
     expect(sameLine(b.events, c.events)).toBe(true);
     expect(foldEvents(c).items[0]).toBe(fa.items[0]);
     expect(c.events).toEqual(demo);
+  });
+});
+
+describe("restoreStream", () => {
+  const remembered = (): StreamState => {
+    let s: StreamState = { ...emptyStream, replayTo: 28 };
+    for (const e of fixtureEvents("demo.jsonl")) {
+      s = reduceStream(s, { type: "event", event: e });
+    }
+    s = reduceStream(s, {
+      type: "events",
+      events: [
+        mk("stream.caught_up", { seq: 28 }),
+        mk("assistant.text_delta", { blockId: "b", text: "Hi" }),
+      ],
+    });
+    return s;
+  };
+
+  it("shows at once and reads the gap to the summary's seq back", () => {
+    const s = restoreStream(remembered(), 40);
+    expect(s.live).toEqual([]);
+    expect(s.caughtUp).toBeUndefined();
+    expect(s.restored).toBe(true);
+    expect(s.replayTo).toBe(40);
+    const f = foldEvents(s);
+    expect(f.ended).toBe(true);
+    expect(f.readBack).toBe(false);
+    expect(f.replay).toBe(true);
+    // A reopen keeps it; the new stream's caught_up ends the read-back.
+    const open = reduceStream(s, { type: "open" });
+    expect(open.restored).toBe(true);
+    const done = reduceStream(open, {
+      type: "event",
+      event: mk("stream.caught_up", { seq: 28 }),
+    });
+    expect(foldEvents(done).readBack).toBe(true);
+    expect(foldEvents(done).replay).toBe(false);
+  });
+
+  it("keeps the remembered replayTo without a later summary seq", () => {
+    expect(restoreStream(remembered()).replayTo).toBe(28);
+    expect(restoreStream(remembered(), 20).replayTo).toBe(28);
   });
 });
