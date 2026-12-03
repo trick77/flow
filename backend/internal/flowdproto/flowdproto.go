@@ -62,6 +62,7 @@ const (
 	RouteJobGet         = "GET /v1/jobs/{id}"
 	RouteJobLog         = "GET /v1/jobs/{id}/log"
 	RouteJanitor        = "POST /v1/janitor"
+	RouteJournal        = "GET /v1/journal"
 )
 
 // Errors, as the HTTP client maps flowd's error codes; test with errors.Is.
@@ -582,6 +583,19 @@ type JanitorReport struct {
 	OpenCodeDropped int      `json:"openCodeDropped"`
 }
 
+// JournalQuery asks for the tail of one unit's systemd journal. Unit is a name, never a systemd unit: "flowd"
+// (layout.FlowdUnit), "opencode" (layout.OpenCodeUnit), "docker" (docker.service) or "session:<id>"
+// (layout.HostUnit, whose journal carries the sidecar's stderr); any other is ErrInvalid. Lines is the number of
+// newest lines (0 or less: 500, at most JournalMaxLines); Since, when set, leaves out older entries.
+type JournalQuery struct {
+	Unit  string    `json:"unit"`
+	Lines int       `json:"lines"`
+	Since time.Time `json:"since,omitzero"`
+}
+
+// JournalMaxLines bounds the lines one Journal call returns.
+const JournalMaxLines = 2000
+
 // API is the protocol, one method per route.
 type API interface {
 	Hello(ctx context.Context) (Hello, error)
@@ -621,6 +635,9 @@ type API interface {
 	// (never containers or named volumes), and retries the OpenCode session deletes archives left marked. Best
 	// effort: a step that fails is logged and the rest runs.
 	Janitor(ctx context.Context, o JanitorOptions) (JanitorReport, error)
+	// Journal returns the newest lines of a unit's journal (JournalQuery names the units), oldest first, unredacted.
+	// On the wire: GET ?unit=&lines=&since= (RFC 3339).
+	Journal(ctx context.Context, q JournalQuery) ([]string, error)
 }
 
 // Endpoint is where and how Flow reaches one sandbox's flowd.

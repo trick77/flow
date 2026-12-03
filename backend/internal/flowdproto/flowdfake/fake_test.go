@@ -286,6 +286,27 @@ func TestJobs(t *testing.T) {
 	}
 }
 
+func TestJournal(t *testing.T) {
+	f := New("sb")
+	ctx := context.Background()
+	f.SetJournal("session:s1", []string{"a", "b", "c"})
+	got, err := f.Journal(ctx, flowdproto.JournalQuery{Unit: "session:s1"})
+	if err != nil || strings.Join(got, ",") != "a,b,c" {
+		t.Errorf("journal = %q, %v", got, err)
+	}
+	if got, _ := f.Journal(ctx, flowdproto.JournalQuery{Unit: "session:s1", Lines: 2}); strings.Join(got, ",") != "b,c" {
+		t.Errorf("newest 2 = %q", got)
+	}
+	if got, err := f.Journal(ctx, flowdproto.JournalQuery{Unit: "flowd"}); err != nil || len(got) != 0 {
+		t.Errorf("unset unit = %q, %v", got, err)
+	}
+	for _, u := range []string{"sshd", "session:../x", ""} {
+		if _, err := f.Journal(ctx, flowdproto.JournalQuery{Unit: u}); !errors.Is(err, flowdproto.ErrInvalid) {
+			t.Errorf("unit %q: %v, want ErrInvalid", u, err)
+		}
+	}
+}
+
 func TestEventsFollowsAndStops(t *testing.T) {
 	f := newSession(t)
 	ctx, cancel := context.WithCancel(context.Background())
