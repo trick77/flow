@@ -41,6 +41,17 @@ const flush = () =>
     for (let i = 0; i < 10; i++) await Promise.resolve();
   });
 
+const clean = { reachable: true, repos: [], strayFiles: 0 };
+
+// archiveNow archives a row and lets its check answer.
+async function archiveNow(
+  result: { current: { actions: { archive: (id: string) => void } } },
+  id: string,
+) {
+  act(() => result.current.actions.archive(id));
+  await flush();
+}
+
 async function setup(
   routes: Parameters<typeof routeFetch>[0] = {},
   items = [s("a"), s("b", { pinned: true })],
@@ -52,6 +63,8 @@ async function setup(
     "PATCH /api/sessions/b": answer,
     "DELETE /api/sessions/a": json(204),
     "DELETE /api/sessions/b": json(204),
+    "GET /api/sessions/a/archive-check": json(200, clean),
+    "GET /api/sessions/b/archive-check": json(200, clean),
     ...routes,
   });
   const view = renderHook(() => {
@@ -125,7 +138,7 @@ describe("useSessionActions", () => {
 
   it("hides an archived row at once and sends the archive only after the wait", async () => {
     const { result, one, sent } = await setup();
-    act(() => result.current.actions.archive("a"));
+    await archiveNow(result, "a");
     expect(one("a")).toBeUndefined();
     expect(result.current.actions.notice?.text).toBe("Archived: Title a");
     act(() => vi.advanceTimersByTime(NOTICE_MS - 1));
@@ -143,7 +156,7 @@ describe("useSessionActions", () => {
 
   it("sends nothing when the archive is undone in time", async () => {
     const { result, one, sent } = await setup();
-    act(() => result.current.actions.archive("a"));
+    await archiveNow(result, "a");
     act(() => vi.advanceTimersByTime(NOTICE_MS - 100));
     act(() => result.current.actions.notice?.undo?.());
     expect(one("a")).toBeDefined();
@@ -154,7 +167,7 @@ describe("useSessionActions", () => {
 
   it("sends a pending archive as soon as another action comes", async () => {
     const { result, one, sent } = await setup();
-    act(() => result.current.actions.archive("a"));
+    await archiveNow(result, "a");
     act(() => result.current.actions.pin("b", false));
     expect(sent("DELETE")).toHaveLength(1);
     expect(result.current.actions.notice?.text).toBe("Unpinned: Title b");
@@ -167,7 +180,7 @@ describe("useSessionActions", () => {
 
   it("keeps a pending archive hidden through a reload", async () => {
     const { result, one } = await setup();
-    act(() => result.current.actions.archive("a"));
+    await archiveNow(result, "a");
     await act(() => result.current.lists.reload());
     expect(one("a")).toBeUndefined();
   });
@@ -177,14 +190,14 @@ describe("useSessionActions", () => {
       "DELETE /api/sessions/a": json(404, { code: "not_found" }),
       "DELETE /api/sessions/b": json(409, { code: "sandbox_unavailable" }),
     });
-    act(() => result.current.actions.archive("a"));
+    await archiveNow(result, "a");
     act(() => vi.advanceTimersByTime(NOTICE_MS));
     await flush();
     expect(result.current.actions.notice).toBeNull();
     act(() => result.current.lists.unhide("a"));
     expect(one("a")).toBeUndefined();
 
-    act(() => result.current.actions.archive("b"));
+    await archiveNow(result, "b");
     act(() => vi.advanceTimersByTime(NOTICE_MS));
     await flush();
     expect(one("b")).toBeDefined();
@@ -197,7 +210,7 @@ describe("useSessionActions", () => {
   it("sends a pending archive with keepalive when the page goes", async () => {
     const { result, calls } = await setup();
     const fetchSpy = vi.mocked(fetch);
-    act(() => result.current.actions.archive("a"));
+    await archiveNow(result, "a");
     act(() => {
       window.dispatchEvent(new Event("pagehide"));
     });
@@ -232,9 +245,9 @@ describe("useSessionActions", () => {
   it("keeps a late archive failure until the next undo notice ends", async () => {
     const { result, one, sent } = await setup();
     const release = hold("DELETE /api/sessions/a");
-    act(() => result.current.actions.archive("a"));
+    await archiveNow(result, "a");
     // The owner's next action sends a's archive; b's waits for its undo.
-    act(() => result.current.actions.archive("b"));
+    await archiveNow(result, "b");
     expect(sent("DELETE").map((c) => c.url)).toEqual(["/api/sessions/a"]);
     act(() => vi.advanceTimersByTime(NOTICE_MS - 1000));
     release(json(503, { code: "sandbox_unavailable" }));
@@ -263,7 +276,7 @@ describe("useSessionActions", () => {
     const { result, one, sent } = await setup();
     const release = hold("PATCH /api/sessions/a");
     act(() => result.current.actions.pin("a", true));
-    act(() => result.current.actions.archive("b"));
+    await archiveNow(result, "b");
     release(json(503, { code: "sandbox_unavailable" }));
     await flush();
     // The pin is taken back; b's archive still waits for its undo.
@@ -280,7 +293,7 @@ describe("useSessionActions", () => {
 
   it("flushes a pending archive and settles when it is sent", async () => {
     const { result, one, sent } = await setup();
-    act(() => result.current.actions.archive("a"));
+    await archiveNow(result, "a");
     let sentOne: boolean | undefined;
     await act(async () => {
       sentOne = await result.current.actions.flush();
@@ -300,7 +313,7 @@ describe("useSessionActions", () => {
 
   it("drops the row and its Undo when the page goes into the back/forward cache", async () => {
     const { result, one, sent } = await setup();
-    act(() => result.current.actions.archive("a"));
+    await archiveNow(result, "a");
     act(() => {
       const e = new Event("pagehide") as PageTransitionEvent;
       Object.defineProperty(e, "persisted", { value: true });
@@ -318,8 +331,141 @@ describe("useSessionActions", () => {
 
   it("sends a pending archive when unmounted", async () => {
     const { result, unmount, sent } = await setup();
-    act(() => result.current.actions.archive("a"));
+    await archiveNow(result, "a");
     unmount();
     expect(sent("DELETE")).toHaveLength(1);
+  });
+
+  it("archives a clean session without asking, the archive without drop", async () => {
+    const { result, one, sent } = await setup();
+    await archiveNow(result, "a");
+    expect(result.current.actions.asking).toBeNull();
+    expect(one("a")).toBeUndefined();
+    act(() => vi.advanceTimersByTime(NOTICE_MS));
+    expect(sent("DELETE").map((c) => c.url)).toEqual(["/api/sessions/a"]);
+  });
+
+  it("asks before an archive that would lose work and sends the confirmed one with drop", async () => {
+    const loss = {
+      reachable: true,
+      repos: [{ repo: "o/flow", changedFiles: 3, unpushedCommits: 2 }],
+      strayFiles: 0,
+    };
+    const { result, one, sent } = await setup({
+      "GET /api/sessions/a/archive-check": json(200, loss),
+    });
+    await archiveNow(result, "a");
+    expect(result.current.actions.asking).toEqual({
+      sessionId: "a",
+      check: loss,
+    });
+    // Not hidden while it asks; cancel keeps it.
+    expect(one("a")).toBeDefined();
+    act(() => result.current.actions.cancelArchive());
+    expect(result.current.actions.asking).toBeNull();
+    await archiveNow(result, "a");
+    act(() => result.current.actions.confirmArchive());
+    expect(result.current.actions.asking).toBeNull();
+    expect(one("a")).toBeUndefined();
+    expect(result.current.actions.notice?.text).toBe("Archived: Title a");
+    act(() => vi.advanceTimersByTime(NOTICE_MS));
+    expect(sent("DELETE").map((c) => c.url)).toEqual([
+      "/api/sessions/a?drop=true",
+    ]);
+  });
+
+  it("shows a failed check as an error and archives nothing", async () => {
+    const { result, one, sent } = await setup({
+      "GET /api/sessions/a/archive-check": json(503, {
+        code: "sandbox_unavailable",
+      }),
+    });
+    await archiveNow(result, "a");
+    expect(result.current.actions.asking).toBeNull();
+    expect(result.current.actions.checking).toBeNull();
+    expect(one("a")).toBeDefined();
+    expect(result.current.actions.notice).toMatchObject({ error: true });
+    expect(result.current.actions.notice?.text).toBe(
+      `That did not work. ${resources.en.errors.sandbox_unavailable}`,
+    );
+    act(() => vi.advanceTimersByTime(NOTICE_MS));
+    expect(sent("DELETE")).toHaveLength(0);
+  });
+
+  it("asks for a stopped sandbox, and the keepalive archive carries drop", async () => {
+    const stopped = { reachable: false, repos: [], strayFiles: 0 };
+    const { result, calls } = await setup({
+      "GET /api/sessions/a/archive-check": json(200, stopped),
+    });
+    await archiveNow(result, "a");
+    expect(result.current.actions.asking).toEqual({
+      sessionId: "a",
+      check: stopped,
+    });
+    act(() => result.current.actions.confirmArchive());
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(
+      calls.filter((c) => c.method === "DELETE").map((c) => c.url),
+    ).toEqual(["/api/sessions/a?drop=true"]);
+  });
+
+  it("brings the row back and asks when a plain archive is refused for new work", async () => {
+    const loss = { reachable: true, repos: [], strayFiles: 4 };
+    const { result, one } = await setup({
+      "DELETE /api/sessions/a": json(409, {
+        code: "work_would_be_lost",
+        archiveCheck: loss,
+      }),
+    });
+    await archiveNow(result, "a");
+    expect(one("a")).toBeUndefined();
+    act(() => vi.advanceTimersByTime(NOTICE_MS));
+    await flush();
+    expect(one("a")).toBeDefined();
+    expect(result.current.actions.asking).toEqual({
+      sessionId: "a",
+      check: loss,
+    });
+    expect(result.current.actions.notice).toBeNull();
+  });
+
+  it("ignores a second archive of a row being checked, and a check answered after cancel", async () => {
+    const loss = { reachable: true, repos: [], strayFiles: 2 };
+    const { result, one, calls } = await setup({
+      "GET /api/sessions/a/archive-check": json(200, loss),
+    });
+    const release = hold("GET /api/sessions/a/archive-check");
+    await archiveNow(result, "a");
+    expect(result.current.actions.checking).toBe("a");
+    await archiveNow(result, "a");
+    const checks = () =>
+      calls.filter((c) => c.url === "/api/sessions/a/archive-check");
+    expect(checks()).toHaveLength(1);
+    act(() => result.current.actions.cancelArchive());
+    expect(result.current.actions.checking).toBeNull();
+    release(json(200, loss));
+    await flush();
+    // The stale answer opens nothing and hides nothing.
+    expect(result.current.actions.asking).toBeNull();
+    expect(one("a")).toBeDefined();
+    expect(result.current.actions.notice).toBeNull();
+  });
+
+  it("counts only the newest check when another row is archived meanwhile", async () => {
+    const loss = { reachable: true, repos: [], strayFiles: 2 };
+    const { result, one } = await setup({
+      "GET /api/sessions/a/archive-check": json(200, loss),
+    });
+    const release = hold("GET /api/sessions/a/archive-check");
+    await archiveNow(result, "a");
+    await archiveNow(result, "b");
+    // b is clean: hidden with its undo.
+    expect(one("b")).toBeUndefined();
+    release(json(200, loss));
+    await flush();
+    expect(result.current.actions.asking).toBeNull();
+    expect(one("a")).toBeDefined();
   });
 });

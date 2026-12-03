@@ -887,6 +887,19 @@ func (s *Service) stop(ctx context.Context, api flowdproto.API, id string, remov
 // the session is marked archived with its cleanup pending, which the sandbox's next bring-up does (Sweep). One that
 // is not warm while its instance may run fails the archive. Archiving an archived session again changes nothing.
 func (s *Service) Archive(ctx context.Context, id string) error {
+	return s.archive(ctx, id, true)
+}
+
+// ArchiveUnlessLoss is Archive for an owner who has not confirmed a loss. Under the session's lock it stops the host
+// and closes the terminals first, so nothing writes any more, then runs ArchiveCheck: an archive the check finds work
+// in is refused with work_would_be_lost and the check, and the session stays stopped, not archived (its next message
+// starts the host again with resume). A stopped sandbox cannot be checked and is refused the same way (reachable
+// false); a failing check is sandbox_unavailable.
+func (s *Service) ArchiveUnlessLoss(ctx context.Context, id string) error {
+	return s.archive(ctx, id, false)
+}
+
+func (s *Service) archive(ctx context.Context, id string, drop bool) error {
 	defer s.Lock(id)()
 	se, err := s.Store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
@@ -905,7 +918,27 @@ func (s *Service) Archive(ctx context.Context, id string) error {
 	if err != nil && !pending {
 		return err
 	}
-	if !pending {
+	if !drop && pending {
+		check := unchecked()
+		return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
+	}
+	if !drop {
+		// Stopped first: the agent and a shell must not write after the check looked.
+		if err := s.stop(ctx, api, id, false); err != nil {
+			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+		}
+		l, err := api.ArchiveCheck(ctx, id)
+		if err != nil {
+			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+		}
+		if check := archiveCheck(l); losesWork(check) {
+			return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
+		}
+		// Terminals and host are stopped already: only the remove is left.
+		if err := api.StopSession(ctx, id, true); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
+			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+		}
+	} else if !pending {
 		if err := s.stop(ctx, api, id, true); err != nil {
 			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 		}
@@ -916,6 +949,59 @@ func (s *Service) Archive(ctx context.Context, id string) error {
 	s.unfollow(id)
 	s.Publish(ctx, id)
 	return nil
+}
+
+// CheckArchive reports what archiving the session would lose now. A sandbox that does not run is never started for
+// it: reachable false, nothing listed. One that may run but is not reachable, or a failing check, is
+// sandbox_unavailable. An archived session is session_archived.
+func (s *Service) CheckArchive(ctx context.Context, id string) (apitypes.ArchiveCheck, error) {
+	se, err := s.Store.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return apitypes.ArchiveCheck{}, apitypes.Fail(apitypes.ErrorCodeNotFound, "")
+	}
+	if err != nil {
+		return apitypes.ArchiveCheck{}, err
+	}
+	if se.ArchivedAt != nil {
+		return apitypes.ArchiveCheck{}, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
+	}
+	api, err := s.Sandboxes.Warm(ctx, se.ProjectID)
+	if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound) {
+		return unchecked(), nil
+	}
+	if errors.Is(err, sandboxes.ErrMayRun) {
+		return apitypes.ArchiveCheck{}, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+	}
+	if err != nil {
+		return apitypes.ArchiveCheck{}, err
+	}
+	l, err := api.ArchiveCheck(ctx, id)
+	if err != nil {
+		return apitypes.ArchiveCheck{}, apitypes.OrSandboxUnavailable(err)
+	}
+	return archiveCheck(l), nil
+}
+
+// unchecked is the check of a sandbox that does not run: nothing could be looked at.
+func unchecked() apitypes.ArchiveCheck {
+	return apitypes.ArchiveCheck{Repos: []apitypes.RepoLoss{}}
+}
+
+// archiveCheck is flowd's loss as the API reports it: reachable, only the worktrees with something to lose.
+func archiveCheck(l flowdproto.ArchiveLoss) apitypes.ArchiveCheck {
+	c := apitypes.ArchiveCheck{Reachable: true, Repos: []apitypes.RepoLoss{}, StrayFiles: l.Stray}
+	for _, r := range l.Repos {
+		if r.ChangedFiles > 0 || r.UnpushedCommits > 0 {
+			c.Repos = append(c.Repos, apitypes.RepoLoss{Repo: r.Repo, ChangedFiles: r.ChangedFiles,
+				UnpushedCommits: r.UnpushedCommits})
+		}
+	}
+	return c
+}
+
+// losesWork reports whether the check found anything an archive would drop.
+func losesWork(c apitypes.ArchiveCheck) bool {
+	return c.StrayFiles > 0 || len(c.Repos) > 0
 }
 
 // Sweep finishes the archives made while the project's sandbox was stopped (terminals, host, worktrees), now that

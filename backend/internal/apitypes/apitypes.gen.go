@@ -35,10 +35,11 @@ const (
 	ErrorCodeSandboxMemoryFull     ErrorCode = "sandbox_memory_full"
 	ErrorCodeProjectHasSessions    ErrorCode = "project_has_sessions"
 	ErrorCodeSandboxSetupFailed    ErrorCode = "sandbox_setup_failed"
+	ErrorCodeWorkWouldBeLost       ErrorCode = "work_would_be_lost"
 )
 
 // ErrorCodeValues lists every ErrorCode.
-var ErrorCodeValues = []ErrorCode{ErrorCodeNotImplemented, ErrorCodeUnauthenticated, ErrorCodeForbidden, ErrorCodePreviewOrigin, ErrorCodeNotFound, ErrorCodeInvalidRequest, ErrorCodeConflict, ErrorCodeInternal, ErrorCodeUpstream, ErrorCodeGithubNotConnected, ErrorCodeSandboxUnavailable, ErrorCodeSandboxBusy, ErrorCodeSessionArchived, ErrorCodeRequestNotPending, ErrorCodeModeAboveCap, ErrorCodeProviderUnavailable, ErrorCodeRepoInUse, ErrorCodeTooManySessions, ErrorCodeSandboxNetworkMissing, ErrorCodeSandboxMemoryFull, ErrorCodeProjectHasSessions, ErrorCodeSandboxSetupFailed}
+var ErrorCodeValues = []ErrorCode{ErrorCodeNotImplemented, ErrorCodeUnauthenticated, ErrorCodeForbidden, ErrorCodePreviewOrigin, ErrorCodeNotFound, ErrorCodeInvalidRequest, ErrorCodeConflict, ErrorCodeInternal, ErrorCodeUpstream, ErrorCodeGithubNotConnected, ErrorCodeSandboxUnavailable, ErrorCodeSandboxBusy, ErrorCodeSessionArchived, ErrorCodeRequestNotPending, ErrorCodeModeAboveCap, ErrorCodeProviderUnavailable, ErrorCodeRepoInUse, ErrorCodeTooManySessions, ErrorCodeSandboxNetworkMissing, ErrorCodeSandboxMemoryFull, ErrorCodeProjectHasSessions, ErrorCodeSandboxSetupFailed, ErrorCodeWorkWouldBeLost}
 
 // Error is part of the contract.
 type Error struct {
@@ -47,6 +48,28 @@ type Error struct {
 	Field string `json:"field,omitempty"`
 	// For logs and bug reports only; the UI never shows it as the message.
 	Detail string `json:"detail,omitempty"`
+	// What the archive would lose, for work_would_be_lost.
+	ArchiveCheck *ArchiveCheck `json:"archiveCheck,omitempty"`
+}
+
+// ArchiveCheck is part of the contract.
+type ArchiveCheck struct {
+	// The sandbox ran and was checked; false: stopped, nothing could be checked.
+	Reachable bool `json:"reachable"`
+	// Worktrees with something to lose.
+	Repos []RepoLoss `json:"repos"`
+	// Entries in the session directory that are not a worktree.
+	StrayFiles int `json:"strayFiles"`
+}
+
+// RepoLoss is part of the contract.
+type RepoLoss struct {
+	// owner/name.
+	Repo string `json:"repo"`
+	// Uncommitted and untracked files.
+	ChangedFiles int `json:"changedFiles"`
+	// Commits no remote holds and the base has no equivalent of.
+	UnpushedCommits int `json:"unpushedCommits"`
 }
 
 // Version is part of the contract.

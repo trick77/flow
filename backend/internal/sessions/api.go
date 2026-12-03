@@ -9,8 +9,8 @@ import (
 	"github.com/trick77/flow/internal/httpapi"
 )
 
-// API implements httpapi.Sessions: list, create, get, update, mark seen, archive and the agent catalog (the rest
-// answer not_implemented).
+// API implements httpapi.Sessions: list, create, get, update, mark seen, archive (and its check) and the agent
+// catalog (the rest answer not_implemented).
 type API struct {
 	httpapi.NotImplemented
 	Service *Service
@@ -127,9 +127,23 @@ func (a *API) MarkSessionSeen(w http.ResponseWriter, r *http.Request) {
 
 // ArchiveSession implements httpapi.Sessions.
 func (a *API) ArchiveSession(w http.ResponseWriter, r *http.Request) {
-	if err := a.Service.Archive(r.Context(), r.PathValue("sessionId")); err != nil {
+	archive := a.Service.ArchiveUnlessLoss
+	if r.URL.Query().Get("drop") == "true" {
+		archive = a.Service.Archive
+	}
+	if err := archive(r.Context(), r.PathValue("sessionId")); err != nil {
 		httpapi.WriteError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// CheckArchive implements httpapi.Sessions.
+func (a *API) CheckArchive(w http.ResponseWriter, r *http.Request) {
+	out, err := a.Service.CheckArchive(r.Context(), r.PathValue("sessionId"))
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
 }

@@ -195,6 +195,12 @@ func (c *Client) StopSession(ctx context.Context, id string, remove bool) error 
 	return c.call(ctx, http.MethodDelete, "/v1/sessions/"+url.PathEscape(id)+"?remove="+strconv.FormatBool(remove), nil, nil)
 }
 
+// ArchiveCheck implements flowdproto.API.
+func (c *Client) ArchiveCheck(ctx context.Context, id string) (flowdproto.ArchiveLoss, error) {
+	var l flowdproto.ArchiveLoss
+	return l, c.call(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(id)+"/archive-check", nil, &l)
+}
+
 // Command implements flowdproto.API.
 func (c *Client) Command(ctx context.Context, cmd event.Command) (flowdproto.CommandResult, error) {
 	var r flowdproto.CommandResult

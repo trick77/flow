@@ -121,6 +121,17 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   if (!narrow && drawerOpen) setDrawerOpen(false);
+  // An archive from a row that would lose work asks in that session's view:
+  // it opens, from any page (on phones the drawer gives way to it).
+  const [askSeen, setAskSeen] = useState(actions.asking);
+  if (actions.asking !== askSeen) {
+    setAskSeen(actions.asking);
+    if (actions.asking) {
+      setPicked(actions.asking.sessionId);
+      setView("session");
+      setDrawerOpen(false);
+    }
+  }
   const drawer = useMemo(
     () => ({
       narrow,
@@ -304,6 +315,13 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
               onSeen={onSeen}
               onUpdated={onUpdated}
               onArchived={onArchived}
+              archiveAsk={
+                actions.asking?.sessionId === selected.id
+                  ? actions.asking.check
+                  : undefined
+              }
+              onConfirmArchive={actions.confirmArchive}
+              onCancelArchive={actions.cancelArchive}
               nav={nav}
               hidden={view !== "session"}
             />

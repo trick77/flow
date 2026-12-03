@@ -30,4 +30,6 @@ export const errors: Record<ErrorCode, string> = {
     "Sessions of this project are still open. Archive them first.",
   sandbox_setup_failed:
     "A setup script failed. Read the setup log, fix the script and rebuild the sandbox.",
+  work_would_be_lost:
+    "Archiving would delete unsaved work. Confirm to archive anyway.",
 };

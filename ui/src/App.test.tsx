@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 
 import { App } from "./App";
-import type { Project, SessionSummary } from "./api/types.gen";
+import type { ArchiveCheck, Project, SessionSummary } from "./api/types.gen";
 import { resources } from "./i18n/resources";
 import { FakeWebSocket } from "./terminal/fakeSocket";
 import { FakeEventSource } from "./test/fakeEventSource";
@@ -50,6 +50,9 @@ interface Server {
   projectsStatus?: number;
   // archive answers DELETE /api/sessions/{id}: 204 or an error code.
   archive?: string[];
+  // checks answers GET /api/sessions/{id}/archive-check by session id;
+  // nothing to lose by default.
+  checks?: Record<string, ArchiveCheck>;
   // created answers POST /api/sessions, once createGate (if any) settles.
   created?: SessionSummary;
   createGate?: Promise<void>;
@@ -71,6 +74,19 @@ function serve(server: Server) {
       server.calls.push(init?.method === "DELETE" ? "DELETE " + url : url);
       const own = server.extra?.(url, init);
       if (own) return own;
+      const checked = /^\/api\/sessions\/([^/?]+)\/archive-check$/.exec(url);
+      if (checked) {
+        const id = decodeURIComponent(checked[1]);
+        return new Response(
+          JSON.stringify(
+            server.checks?.[id] ?? {
+              reachable: true,
+              repos: [],
+              strayFiles: 0,
+            },
+          ),
+        );
+      }
       if (init?.method === "DELETE" && url.startsWith("/api/sessions/")) {
         const code = server.archive?.shift();
         return code
@@ -744,11 +760,25 @@ describe("App", () => {
     expect(FakeWebSocket.instances[0].closedWith).toBeUndefined();
   });
 
-  it("archives the open session after asking, and says why it could not", async () => {
+  // header clicks the open session's Archive and lets its check answer.
+  const header = async () => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: en.shell.archive }));
+    });
+  };
+
+  it("archives the open session after asking what it loses, and says why it could not", async () => {
     const server: Server = {
       sessions: [summary({}), summary({ id: "s2", title: "Second one" })],
       projects: [project],
       archive: ["sandbox_unavailable"],
+      checks: {
+        "s-done": {
+          reachable: true,
+          repos: [{ repo: "dev/flow", changedFiles: 3, unpushedCommits: 2 }],
+          strayFiles: 1,
+        },
+      },
       calls: [],
     };
     serve(server);
@@ -757,10 +787,11 @@ describe("App", () => {
       level: 2,
       name: "Persist the sidebar width",
     });
-    fireEvent.click(screen.getByRole("button", { name: en.shell.archive }));
+    await header();
     const ask = screen.getByRole("alertdialog", { name: en.shell.archive });
-    expect(ask).toHaveTextContent("Archive Persist the sidebar width?");
-    expect(ask).toHaveTextContent("uncommitted");
+    expect(ask).toHaveTextContent("Archive “Persist the sidebar width”?");
+    expect(ask).toHaveTextContent("flow: 3 changed files, 2 unpushed commits");
+    expect(ask).toHaveTextContent("1 other file in the session folder");
     fireEvent.click(within(ask).getByRole("button", { name: en.shell.cancel }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(server.calls.filter((c) => c.startsWith("DELETE"))).toHaveLength(0);
@@ -775,18 +806,73 @@ describe("App", () => {
         );
       });
     };
-    fireEvent.click(screen.getByRole("button", { name: en.shell.archive }));
+    await header();
     await confirm();
     expect(screen.getByRole("alert")).toHaveTextContent(
       en.errors.sandbox_unavailable,
     );
     await confirm();
-    expect(server.calls).toContain("DELETE /api/sessions/s-done");
+    expect(server.calls).toContain("DELETE /api/sessions/s-done?drop=true");
     // Gone from the sidebar; the other session shows.
     expect(
       await screen.findByRole("heading", { level: 2, name: "Second one" }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Persist the sidebar width")).toBeNull();
+    // Nothing to lose: archived at once, without asking or drop.
+    await header();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(server.calls).toContain("DELETE /api/sessions/s2");
+  });
+
+  it("says a stopped sandbox cannot be checked before archiving", async () => {
+    const server: Server = {
+      sessions: [summary({})],
+      projects: [project],
+      checks: { "s-done": { reachable: false, repos: [], strayFiles: 0 } },
+      calls: [],
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Persist the sidebar width",
+    });
+    await header();
+    expect(
+      screen.getByRole("alertdialog", { name: en.shell.archive }),
+    ).toHaveTextContent(en.shell.archiveUnchecked);
+    // Ignored files are named in every confirm.
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(
+      en.shell.archiveIgnored,
+    );
+    expect(server.calls.filter((c) => c.startsWith("DELETE"))).toHaveLength(0);
+  });
+
+  it("shows a failed check as an error, not as a stopped sandbox", async () => {
+    const server: Server = {
+      sessions: [summary({})],
+      projects: [project],
+      calls: [],
+      extra: (url) =>
+        url.endsWith("/archive-check")
+          ? new Response(JSON.stringify({ code: "sandbox_unavailable" }), {
+              status: 503,
+            })
+          : undefined,
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Persist the sidebar width",
+    });
+    await header();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByText(en.shell.archiveUnchecked)).toBeNull();
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(en.shell.archiveCheckFailed);
+    expect(alert).toHaveTextContent(en.errors.sandbox_unavailable);
+    expect(server.calls.filter((c) => c.startsWith("DELETE"))).toHaveLength(0);
   });
 
   it("keeps the diff panel and Archive in one menu on phones", async () => {
@@ -802,6 +888,7 @@ describe("App", () => {
     const server: Server = {
       sessions: [summary({})],
       projects: [project],
+      checks: { "s-done": { reachable: true, repos: [], strayFiles: 2 } },
       calls: [],
     };
     serve(server);
@@ -834,13 +921,17 @@ describe("App", () => {
     expect(screen.queryByRole("menu")).toBeNull();
     expect(more).toHaveFocus();
 
-    // Archive from the menu asks first, as the header button did.
+    // Archive from the menu asks what would be lost, as the header button
+    // does.
     fireEvent.click(more);
-    fireEvent.click(screen.getByRole("menuitem", { name: en.shell.archive }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: en.shell.archive }));
+    });
     expect(screen.queryByRole("menu")).toBeNull();
     expect(more).toHaveFocus();
     const ask = screen.getByRole("alertdialog", { name: en.shell.archive });
-    expect(ask).toHaveTextContent("Archive Persist the sidebar width?");
+    expect(ask).toHaveTextContent("Archive “Persist the sidebar width”?");
+    expect(ask).toHaveTextContent("2 other files in the session folder");
     await act(async () => {
       fireEvent.click(
         within(ask).getByRole("button", {
@@ -848,7 +939,7 @@ describe("App", () => {
         }),
       );
     });
-    expect(server.calls).toContain("DELETE /api/sessions/s-done");
+    expect(server.calls).toContain("DELETE /api/sessions/s-done?drop=true");
   });
 
   it("opens the diff panel from the phone menu", async () => {
@@ -968,11 +1059,13 @@ describe("App", () => {
   const sessionList = () =>
     screen.getByRole("navigation", { name: en.sidebar.listLabel });
   // rowAction clicks a sidebar row's action (the row named by its title).
-  const rowAction = (title: string, action: string) => {
+  const rowAction = async (title: string, action: string) => {
     const wrap = within(sessionList()).getByRole("button", {
       name: new RegExp(title),
     }).parentElement as HTMLElement;
-    fireEvent.click(within(wrap).getByRole("button", { name: action }));
+    await act(async () => {
+      fireEvent.click(within(wrap).getByRole("button", { name: action }));
+    });
   };
 
   it("opens the archived page at once, lists a row's pending archive once it is sent, and again on a removal", async () => {
@@ -1011,7 +1104,7 @@ describe("App", () => {
       level: 2,
       name: "Persist the sidebar width",
     });
-    rowAction("Second one", en.sidebar.archiveRow);
+    await rowAction("Second one", en.sidebar.archiveRow);
     expect(server.calls).not.toContain("DELETE /api/sessions/s2");
     fireEvent.click(screen.getByRole("button", { name: en.sidebar.archived }));
     // The page shows while the archive is still on its way.
@@ -1090,7 +1183,7 @@ describe("App", () => {
     fireEvent.change(screen.getByLabelText(en.composer.placeholder), {
       target: { value: "half a message" },
     });
-    rowAction("Persist the sidebar width", en.sidebar.archiveRow);
+    await rowAction("Persist the sidebar width", en.sidebar.archiveRow);
     // Out of the sidebar, still on screen.
     const nav = sessionList();
     expect(
@@ -1117,6 +1210,59 @@ describe("App", () => {
       1,
     );
     expect(server.calls).not.toContain("DELETE /api/sessions/s-done");
+  });
+
+  it("opens a row's session to ask before an archive that would lose work", async () => {
+    const server: Server = {
+      sessions: [
+        summary({}),
+        summary({
+          id: "s2",
+          title: "Second one",
+          lastActivityAt: "2026-11-26T10:00:00Z",
+        }),
+      ],
+      projects: [project],
+      checks: {
+        s2: {
+          reachable: true,
+          repos: [{ repo: "dev/flow", changedFiles: 1, unpushedCommits: 0 }],
+          strayFiles: 0,
+        },
+      },
+      calls: [],
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Persist the sidebar width",
+    });
+    await rowAction("Second one", en.sidebar.archiveRow);
+    // The row stays until confirmed; its session opens with the question.
+    expect(
+      within(sessionList()).getByRole("button", { name: /Second one/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Second one" }),
+    ).toBeInTheDocument();
+    const ask = screen.getByRole("alertdialog", { name: en.shell.archive });
+    expect(ask).toHaveTextContent("flow: 1 changed file");
+    fireEvent.click(
+      within(ask).getByRole("button", { name: en.shell.confirmArchiveAction }),
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(
+      within(sessionList()).queryByRole("button", { name: /Second one/ }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: en.sidebar.undo })).toBeVisible();
+    // Sent with drop once it is flushed (the archived page sends it at once).
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: en.sidebar.archived }),
+      );
+    });
+    expect(server.calls).toContain("DELETE /api/sessions/s2?drop=true");
   });
 
   const withRepo: Project = {

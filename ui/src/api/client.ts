@@ -3,6 +3,7 @@ import {
   type AgentCatalog,
   type ApiKey,
   type ApiKeyCreate,
+  type ArchiveCheck,
   type AuthSession,
   type ConfigSync,
   type Connections,
@@ -42,14 +43,24 @@ export class ApiError extends Error {
   readonly status: number;
   readonly field?: string;
   readonly coded: boolean;
+  // archiveCheck says what an archive refused with work_would_be_lost would
+  // lose.
+  readonly archiveCheck?: ArchiveCheck;
 
-  constructor(code: ErrorCode, status: number, field?: string, coded = false) {
+  constructor(
+    code: ErrorCode,
+    status: number,
+    field?: string,
+    coded = false,
+    archiveCheck?: ArchiveCheck,
+  ) {
     super(code);
     this.name = "ApiError";
     this.code = code;
     this.status = status;
     this.field = field;
     this.coded = coded;
+    this.archiveCheck = archiveCheck;
   }
 }
 
@@ -79,11 +90,19 @@ async function failure(res: Response): Promise<ApiError> {
   } catch {
     // Not JSON (a proxy's HTML page, an empty body): no code to read.
   }
-  const b = (body ?? {}) as { code?: unknown; field?: unknown };
+  const b = (body ?? {}) as {
+    code?: unknown;
+    field?: unknown;
+    archiveCheck?: unknown;
+  };
   const coded = isErrorCode(b.code);
   const code = coded ? (b.code as ErrorCode) : "internal";
   const field = typeof b.field === "string" ? b.field : undefined;
-  return new ApiError(code, res.status, field, coded);
+  const check =
+    typeof b.archiveCheck === "object" && b.archiveCheck !== null
+      ? (b.archiveCheck as ArchiveCheck)
+      : undefined;
+  return new ApiError(code, res.status, field, coded, check);
 }
 
 const unauthenticatedListeners = new Set<() => void>();
@@ -282,10 +301,26 @@ export function removeQueued(
   );
 }
 
-// archiveSession stops the session's host and removes its worktrees (one
-// with uncommitted work stays on disk); its log stays readable.
-export function archiveSession(sessionId: string): Promise<void> {
-  return request<void>("DELETE", `/api/sessions/${seg(sessionId)}`);
+// archiveSessionPath is the archive's request path; drop confirms the loss.
+export function archiveSessionPath(sessionId: string, drop: boolean): string {
+  return `/api/sessions/${seg(sessionId)}${drop ? "?drop=true" : ""}`;
+}
+
+// archiveSession stops the session's host and drops its work (worktrees,
+// branches, agent state); its log stays readable. Without drop the server
+// refuses one that would lose work (work_would_be_lost, the error's
+// archiveCheck saying what).
+export function archiveSession(sessionId: string, drop = false): Promise<void> {
+  return request<void>("DELETE", archiveSessionPath(sessionId, drop));
+}
+
+// checkArchive says what archiving the session would lose now; a stopped
+// sandbox answers reachable false.
+export function checkArchive(sessionId: string): Promise<ArchiveCheck> {
+  return request<ArchiveCheck>(
+    "GET",
+    `/api/sessions/${seg(sessionId)}/archive-check`,
+  );
 }
 
 // interruptTurn stops the running turn; background stops the provider's

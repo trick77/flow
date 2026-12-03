@@ -68,6 +68,7 @@ type Fake struct {
 	replies   map[string]flowdproto.ControlReply
 	terminals map[string]*terminal
 	diffs     map[string]apitypes.Diff
+	losses    map[string]flowdproto.ArchiveLoss
 	jobs      map[string]*job
 	// Script answers every delivered message; Echo by default.
 	Script Script
@@ -107,7 +108,8 @@ func New(sandbox string) *Fake {
 			Version: "fake", Sandbox: sandbox, Arch: "amd64", BootID: "boot-1"},
 		repos: map[string]flowdproto.RepoState{}, sessions: map[string]*host{},
 		replies: map[string]flowdproto.ControlReply{}, terminals: map[string]*terminal{},
-		diffs: map[string]apitypes.Diff{}, jobs: map[string]*job{}, Script: Echo, Now: time.Now,
+		diffs: map[string]apitypes.Diff{}, losses: map[string]flowdproto.ArchiveLoss{}, jobs: map[string]*job{},
+		Script: Echo, Now: time.Now,
 		JobScript: func(j flowdproto.JobSpec) ([]string, int) { return []string{string(j.Kind) + " " + j.Repo}, 0 },
 	}
 }
@@ -285,6 +287,20 @@ func (f *Fake) StopSession(_ context.Context, id string, remove bool) error {
 	}
 	f.notify()
 	return nil
+}
+
+// SetArchiveLoss sets what ArchiveCheck answers for a session (nothing lost until set).
+func (f *Fake) SetArchiveLoss(sessionID string, l flowdproto.ArchiveLoss) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.losses[sessionID] = l
+}
+
+// ArchiveCheck implements flowdproto.API: the loss SetArchiveLoss set, none otherwise.
+func (f *Fake) ArchiveCheck(_ context.Context, id string) (flowdproto.ArchiveLoss, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.losses[id], nil
 }
 
 // SetDiff sets what Diff answers for a session's repository.
