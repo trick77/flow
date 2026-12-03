@@ -236,9 +236,19 @@ func (c *Client) Repo(ctx context.Context, token, fullName string) (Repo, error)
 // pageSize is GitHub's largest page for the installation listings.
 const pageSize = 100
 
-// Installation is one installation of the App the user can see.
+// Installation is one installation of the App the user can see. Permissions are what the installation grants
+// (permission name to "read" or "write"): a permission raised on the App stays at the old level here until the
+// account accepts it on the installation's page. SuspendedAt is set while the installation is suspended: its
+// repositories answer nothing to the App's tokens.
 type Installation struct {
-	ID int64 `json:"id"`
+	ID          int64             `json:"id"`
+	AppSlug     string            `json:"app_slug"`
+	Permissions map[string]string `json:"permissions"`
+	SuspendedAt *time.Time        `json:"suspended_at"`
+	Account     struct {
+		Login string `json:"login"`
+		Type  string `json:"type"`
+	} `json:"account"`
 }
 
 // Installations lists the App's installations the user has explicit permission for (GET /user/installations), at

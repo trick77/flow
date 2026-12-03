@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -755,6 +757,82 @@ func (s *Service) ListRepos(w http.ResponseWriter, r *http.Request) {
 	for _, rp := range repos {
 		out.Items = append(out.Items, apitypes.GitHubRepo{FullName: rp.FullName, DefaultBranch: rp.DefaultBranch,
 			Private: rp.Private, Description: rp.Description})
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+// requiredPermissions is what Flow needs of an installation, permission name to level. It mirrors docs/deploy.md's
+// App registration table (Repository permissions); a change there changes this too.
+var requiredPermissions = map[string]string{
+	"actions":       "write",
+	"contents":      "write",
+	"metadata":      "read",
+	"pull_requests": "write",
+	"workflows":     "write",
+}
+
+// permissionRank orders GitHub's permission levels: an absent or unknown one ranks as none.
+func permissionRank(level string) int {
+	switch level {
+	case "write":
+		return 2
+	case "read":
+		return 1
+	}
+	return 0
+}
+
+// permissionGaps is what an installation grants below requiredPermissions, sorted by permission; grants Flow does
+// not need are ignored. Never nil.
+func permissionGaps(granted map[string]string) []apitypes.GitHubPermissionGap {
+	out := []apitypes.GitHubPermissionGap{}
+	for perm, needed := range requiredPermissions {
+		if have := granted[perm]; permissionRank(have) < permissionRank(needed) {
+			out = append(out, apitypes.GitHubPermissionGap{Permission: perm, Needed: needed, Granted: have})
+		}
+	}
+	slices.SortFunc(out, func(a, b apitypes.GitHubPermissionGap) int { return strings.Compare(a.Permission, b.Permission) })
+	return out
+}
+
+// installationURL is the installation's page on GitHub, where a raised permission waits for acceptance.
+func installationURL(web string, in Installation) string {
+	if in.Account.Type == "User" {
+		return fmt.Sprintf("%s/settings/installations/%d", web, in.ID)
+	}
+	return fmt.Sprintf("%s/organizations/%s/settings/installations/%d", web, url.PathEscape(in.Account.Login), in.ID)
+}
+
+// ListInstallations implements credentials.GitHub: each installation the owner can see with the permissions Flow
+// needs that it does not grant, and whether GitHub suspended it. Not cached: the owner fixes a gap on GitHub in another tab and Settings reads again.
+func (s *Service) ListInstallations(w http.ResponseWriter, r *http.Request) {
+	if s.Client == nil {
+		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeGithubNotConnected, ""))
+		return
+	}
+	token, err := s.connected(r.Context())
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*callTimeout)
+	defer cancel()
+	inst, err := s.Client.Installations(ctx, token, maxInstallationPages)
+	if err != nil {
+		s.log().Warn("listing GitHub installations failed", "err", err)
+		httpapi.WriteError(w, upstream(detail(err)))
+		return
+	}
+	out := apitypes.GitHubInstallations{Installations: []apitypes.GitHubInstallation{}}
+	for _, in := range inst {
+		out.Installations = append(out.Installations, apitypes.GitHubInstallation{
+			ID:              in.ID,
+			Account:         in.Account.Login,
+			AppSettingsURL:  WebURL + "/settings/apps/" + url.PathEscape(in.AppSlug) + "/permissions",
+			InstallationURL: installationURL(WebURL, in),
+			Missing:         permissionGaps(in.Permissions),
+			Suspended:       in.SuspendedAt != nil,
+		})
 	}
 	httpapi.WriteJSON(w, http.StatusOK, out)
 }

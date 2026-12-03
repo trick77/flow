@@ -524,7 +524,10 @@ sandbox (Incus system container, one per project)
   next renewal gets that refusal and reports it the same way. Disconnect deletes the stored row by kind (not by
   the id in memory, which a reconnect whose write failed has replaced) and pushes; no revoke call (GitHub's revoke endpoints need the client secret). `listGitHubRepos`:
   `GET /user/installations` and `/user/installations/{id}/repositories` with the user token (what the App is
-  installed on and the owner can reach), deduplicated, sorted, at most 1000. Default branch: `GET /repos/{name}`
+  installed on and the owner can reach), deduplicated, sorted, at most 1000. `listGitHubInstallations`: the same
+  installations read, compared with the permissions Flow needs (Actions, Contents, Pull requests, Workflows write;
+  Metadata read); Settings warns with links to the App's permissions and the installation page, where GitHub keeps
+  a raised permission waiting for acceptance. Default branch: `GET /repos/{name}`
   with the token, anonymous on 404 (public repositories outside the installation), on 401/403 (authorization
   revoked on GitHub, an org's SSO) and while not connected; a repository neither finds is `github_not_connected`
   while not connected, `upstream` when the token was refused, else `invalid_request`. The token goes

@@ -50,6 +50,8 @@ type GitHub interface {
 	PollDeviceFlow(w http.ResponseWriter, r *http.Request)
 	Disconnect(w http.ResponseWriter, r *http.Request)
 	ListRepos(w http.ResponseWriter, r *http.Request)
+	// ListInstallations reports each installation the owner can see with the permissions Flow needs it lacks.
+	ListInstallations(w http.ResponseWriter, r *http.Request)
 }
 
 // GitHubToken is what Token hands out: no refresh token, ever.
