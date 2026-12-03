@@ -6,7 +6,12 @@ import { resources } from "../i18n/resources";
 import { json, routeFetch } from "../test/routeFetch";
 import { ArchivedPage } from "./ArchivedPage";
 
-const en = resources.en.sidebar;
+// The page's strings are the pages area's; "Other" is the sidebar's.
+const en = {
+  ...resources.en.projects,
+  archived: resources.en.projects.archivedTitle,
+  otherProjects: resources.en.sidebar.otherProjects,
+};
 
 const proj = (id: string, name: string): Project => ({
   id,
@@ -100,10 +105,10 @@ describe("ArchivedPage", () => {
       projects: [proj("pa", "alpha")],
       nav: <span>nav</span>,
     };
-    const { rerender } = render(<ArchivedPage {...props} removedRev={3} />);
+    const { rerender } = render(<ArchivedPage {...props} rev={3} />);
     const list = await screen.findByRole("list", { name: en.archived });
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);
-    rerender(<ArchivedPage {...props} removedRev={4} />);
+    rerender(<ArchivedPage {...props} rev={4} />);
     // The old list stays until the new one is in.
     expect(screen.getByRole("list", { name: en.archived })).toBeInTheDocument();
     expect(await screen.findByText("Title two")).toBeInTheDocument();

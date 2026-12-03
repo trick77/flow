@@ -46,8 +46,9 @@ export function useSessionActions(
   archive: (sessionId: string) => void;
   notice: Notice | null;
   dismiss: () => void;
-  // flush sends the pending archive now and settles when its request ended.
-  flush: () => Promise<void>;
+  // flush sends the pending archive now and settles when its request ended
+  // (true), at once with false when no archive waited.
+  flush: () => Promise<boolean>;
 } {
   const { sessions, patch, apply, hide, unhide } = s;
   const { t } = useTranslation("sidebar");
@@ -253,18 +254,39 @@ export function useSessionActions(
     end();
   };
 
-  // flush ends a pending archive's notice as its commit does.
-  const flush = (): Promise<void> => {
-    if (pending.current === null) return Promise.resolve();
+  // flush ends a pending archive's notice as its commit does. Settles true
+  // when an archive was sent (its request has ended), false when none
+  // waited.
+  const flush = (): Promise<boolean> => {
+    if (pending.current === null) return Promise.resolve(false);
     stopTimer();
     const sent = commit();
     end();
-    return sent;
+    return sent.then(() => true);
   };
+
+  // leave sends what waits as the page goes. A page kept for back/forward
+  // (persisted) comes back as it was left: the archive is gone by then, so
+  // its row and its notice with the Undo go now.
+  function leave(e: PageTransitionEvent) {
+    const id = pending.current;
+    void commit(true);
+    if (!e.persisted || id === null) return;
+    apply({ kind: "session.removed", sessionId: id });
+    stopTimer();
+    up.current = false;
+    owner.current = null;
+    queued.current = [];
+    setNotice(null);
+  }
+  const leaveRef = useRef(leave);
+  useEffect(() => {
+    leaveRef.current = leave;
+  });
 
   // The page goes away: send what waits. Unmounted: the same, in-page.
   useEffect(() => {
-    const onLeave = () => commitRef.current(true);
+    const onLeave = (e: PageTransitionEvent) => leaveRef.current(e);
     window.addEventListener("pagehide", onLeave);
     return () => {
       window.removeEventListener("pagehide", onLeave);

@@ -527,6 +527,62 @@ describe("ProjectsPage", () => {
     expect(radio(en.colorOlive)).toHaveFocus();
   });
 
+  it("sends a waiting colour when the one before is refused", async () => {
+    const calls: Call[] = [];
+    const pending: ((r: Response) => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        if (method === "GET" && String(input) === "/api/agents") {
+          return json(200, catalog);
+        }
+        calls.push({
+          method,
+          url: String(input),
+          body: init?.body ? JSON.parse(String(init.body)) : undefined,
+        });
+        return new Promise<Response>((resolve) => pending.push(resolve));
+      }),
+    );
+    let events: Answer[] = [];
+    await act(async () => {
+      events = renderPage([project()]).events;
+    });
+    const group = screen.getByRole("radiogroup", { name: en.colorLabel });
+    const radio = (name: string) => within(group).getByRole("radio", { name });
+    await act(async () => {
+      fireEvent.click(radio(en.colorClay));
+    });
+    await act(async () => {
+      fireEvent.click(radio(en.colorTeal));
+    });
+    await act(async () => {
+      pending[0](json(503, { code: "sandbox_unavailable" }));
+    });
+    // Not dropped: teal goes next, still shown, no error yet.
+    expect(calls.map((c) => c.body)).toEqual([
+      { color: "clay" },
+      { color: "teal" },
+    ]);
+    expect(radio(en.colorTeal)).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByRole("alert")).toBeNull();
+    const saved = project({ color: "teal" });
+    await act(async () => {
+      pending[1](json(200, saved));
+    });
+    expect(events).toEqual([
+      {
+        kind: "project.updated",
+        project: saved,
+        projectId: "p1",
+        set: ["color"],
+        was: { color: "auto" },
+      },
+    ]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("shows a picked badge colour on the card", () => {
     renderPage([project({ color: "rose" })]);
     expect(document.querySelector(".pbadge")).toHaveClass("bc-rose");

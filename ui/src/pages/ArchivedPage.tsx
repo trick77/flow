@@ -16,20 +16,21 @@ const archivedMs = (s: SessionSummary) => {
 
 // ArchivedPage lists the archived sessions, newest archive first. A list
 // only: an archived session does not open (its view is not made for one).
-// Loaded when the page opens and again on every session.removed of the app
-// stream (removedRev counts them): an archive elsewhere shows here too.
+// Loaded when the page opens and again whenever rev changes: the app bumps
+// it on every session.removed of its stream and when an archive it sent on
+// the way here has ended.
 export function ArchivedPage({
   projects,
-  removedRev = 0,
+  rev = 0,
   nav,
   onBack,
 }: {
   projects: Project[];
-  removedRev?: number;
+  rev?: number;
   nav: ReactNode;
   onBack?: () => void;
 }) {
-  const { t } = useTranslation("sidebar");
+  const { t } = useTranslation("projects");
   const [items, setItems] = useState<SessionSummary[] | null>(null);
   const [error, setError] = useState<ErrorCode | null>(null);
 
@@ -54,12 +55,12 @@ export function ArchivedPage({
     return () => {
       live = false;
     };
-  }, [removedRev]);
+  }, [rev]);
 
   const byId = new Map(projects.map((p) => [p.id, p]));
   return (
     <Page
-      title={t("archived")}
+      title={t("archivedTitle")}
       lead={t("archivedLead")}
       nav={nav}
       onBack={onBack}
@@ -73,7 +74,7 @@ export function ArchivedPage({
       ) : items.length === 0 ? (
         <p className="page-note">{t("archivedEmpty")}</p>
       ) : (
-        <ul className="arch-list" aria-label={t("archived")}>
+        <ul className="arch-list" aria-label={t("archivedTitle")}>
           {items.map((s) => {
             const project = byId.get(s.projectId);
             return (
@@ -81,7 +82,7 @@ export function ArchivedPage({
                 <span className="arch-proj">
                   <ProjectBadge project={project} />
                   <span className="nm">
-                    {project?.name ?? t("otherProjects")}
+                    {project?.name ?? t("otherProjects", { ns: "sidebar" })}
                   </span>
                 </span>
                 <span className="arch-title">{s.title}</span>
