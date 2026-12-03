@@ -1,6 +1,12 @@
 package redact
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+// flowTok has the shape of a Flow API token: flow_ and 52 lowercase base32 characters.
+var flowTok = "flow_" + strings.Repeat("a2b3c4d5", 6) + "z7q2"
 
 func TestString(t *testing.T) {
 	for _, c := range []struct{ name, in, want string }{
@@ -20,7 +26,14 @@ func TestString(t *testing.T) {
 		{"ghr", "ghr_Z9", "[redacted]"},
 		{"github_pat", "github_pat_11AAA_bbb", "[redacted]"},
 		{"sk-ant", "key sk-ant-api03-AbC_d", "key [redacted]"},
-		{"flow", "token flow_7f3a9c, next", "token [redacted], next"},
+		{"sk deepseek", "key sk-" + strings.Repeat("0123456789abcdef", 2) + " end", "key [redacted] end"},
+		{"sk short word", "flag sk-x stays", "flag sk-x stays"},
+		{"flow", "token " + flowTok + ", next", "token [redacted], next"},
+		{"flow cookie name", "cookie __Host-flow_session missing", "cookie __Host-flow_session missing"},
+		{"flow identifier", "counter flow_restart, prefix __Host-flow_", "counter flow_restart, prefix __Host-flow_"},
+		{"flow too short", "flow_" + strings.Repeat("a", 51), "flow_" + strings.Repeat("a", 51)},
+		{"flow too long", flowTok + "a", flowTok + "a"},
+		{"flow upper case", strings.ToUpper(flowTok), strings.ToUpper(flowTok)},
 		{"prefix inside a word", "xghp_abc", "xghp_abc"},
 		{"bare prefix", "ghp_ alone", "ghp_ alone"},
 		{"several", "Bearer a1 and ghp_b2 and https://u:p@h", "[redacted] and [redacted] and https://[redacted]@h"},

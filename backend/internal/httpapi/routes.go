@@ -80,6 +80,9 @@ var Routes = []Route{
 	{"GET", "/api/sessions/{sessionId}/previews", "listPreviews", "previews", false, func(a *Areas) http.HandlerFunc { return a.Previews.ListPreviews }},
 	{"POST", "/api/sessions/{sessionId}/previews", "openPreview", "previews", false, func(a *Areas) http.HandlerFunc { return a.Previews.OpenPreview }},
 	{"POST", "/api/sessions/{sessionId}/previews/{port}/ticket", "createPreviewTicket", "previews", false, func(a *Areas) http.HandlerFunc { return a.Previews.CreatePreviewTicket }},
+
+	{"GET", "/api/logs", "listLogs", "logs", false, func(a *Areas) http.HandlerFunc { return a.Logs.ListLogs }},
+	{"GET", "/api/logs/raw", "readRawLog", "logs", false, func(a *Areas) http.HandlerFunc { return a.Logs.ReadRawLog }},
 }
 
 // withDefaults fills every nil area with NotImplemented.
@@ -114,6 +117,9 @@ func withDefaults(a Areas) *Areas {
 	}
 	if a.Previews == nil {
 		a.Previews = n
+	}
+	if a.Logs == nil {
+		a.Logs = n
 	}
 	return &a
 }

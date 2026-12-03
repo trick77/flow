@@ -102,6 +102,12 @@ type Previews interface {
 	CreatePreviewTicket(w http.ResponseWriter, r *http.Request)
 }
 
+// Logs is the logs area: the server's own stored log and its raw stderr lines.
+type Logs interface {
+	ListLogs(w http.ResponseWriter, r *http.Request)
+	ReadRawLog(w http.ResponseWriter, r *http.Request)
+}
+
 // Areas holds one implementation per area; a nil one answers not_implemented.
 type Areas struct {
 	Auth        Auth
@@ -114,6 +120,7 @@ type Areas struct {
 	Review      Review
 	Terminals   Terminals
 	Previews    Previews
+	Logs        Logs
 }
 
 // Guard admits the owner: it wraps every route the spec does not mark public (security: []). The auth area
@@ -297,3 +304,9 @@ func (n NotImplemented) OpenPreview(w http.ResponseWriter, _ *http.Request) { n.
 
 // CreatePreviewTicket answers not_implemented.
 func (n NotImplemented) CreatePreviewTicket(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ListLogs answers not_implemented.
+func (n NotImplemented) ListLogs(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ReadRawLog answers not_implemented.
+func (n NotImplemented) ReadRawLog(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

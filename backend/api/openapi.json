@@ -18,6 +18,7 @@
     { "name": "review", "description": "Diffs per repository and the pull-request set." },
     { "name": "terminals", "description": "Terminals in a sandbox, over WebSocket." },
     { "name": "previews", "description": "Preview hosts for dev servers in a sandbox." },
+    { "name": "logs", "description": "The server's own log: stored records and the raw stderr lines." },
     { "name": "meta", "description": "The running build." }
   ],
   "paths": {
@@ -459,6 +460,34 @@
         "tags": ["previews"], "operationId": "createPreviewTicket", "x-flow-area": "previews",
         "summary": "Preview sign-in ticket", "description": "A one-use, short-lived URL that sets the preview host's own cookie; the app's cookie never reaches a preview host.",
         "responses": { "200": { "description": "The ticket.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewTicket" } } } }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/logs": {
+      "get": {
+        "tags": ["logs"], "operationId": "listLogs", "x-flow-area": "logs",
+        "summary": "Server log", "description": "A page of the server's stored log records (info and up, redacted), newest first. Without after: the newest records, or those below before; more says older records exist beyond the page. With after: the records above it, newest first, at most limit, for following the log after a log.recorded event. Filters combine. Before the database is open the page is empty.",
+        "parameters": [
+          { "name": "before", "in": "query", "required": false, "description": "Only records with a lower id.", "schema": { "type": "integer", "format": "int64" } },
+          { "name": "after", "in": "query", "required": false, "description": "Only records with a higher id.", "schema": { "type": "integer", "format": "int64" } },
+          { "name": "limit", "in": "query", "required": false, "description": "At most this many, default 200; clamped to 1 to 500.", "schema": { "type": "integer" } },
+          { "name": "level", "in": "query", "required": false, "description": "The minimum level.", "schema": { "type": "string", "enum": ["info", "warn", "error"] } },
+          { "name": "area", "in": "query", "required": false, "description": "Only this area.", "schema": { "type": "string" } },
+          { "name": "project", "in": "query", "required": false, "description": "Only this project id.", "schema": { "type": "string" } },
+          { "name": "sandbox", "in": "query", "required": false, "description": "Only this sandbox instance.", "schema": { "type": "string" } },
+          { "name": "session", "in": "query", "required": false, "description": "Only this session id.", "schema": { "type": "string" } },
+          { "name": "q", "in": "query", "required": false, "description": "Substring of the message or an attr, any case.", "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "The page.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LogPage" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/logs/raw": {
+      "get": {
+        "tags": ["logs"], "operationId": "readRawLog", "x-flow-area": "logs",
+        "summary": "Raw server log", "description": "The last lines the server wrote to stderr, every level, redacted, oldest first. Held in memory: a restart empties it.",
+        "parameters": [
+          { "name": "lines", "in": "query", "required": false, "description": "At most this many, default 1000; clamped to 1 to 5000.", "schema": { "type": "integer" } }
+        ],
+        "responses": { "200": { "description": "The lines.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RawLog" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     }
   },
@@ -909,7 +938,7 @@
       "SessionRepoAdd": { "type": "object", "required": ["repoId"], "properties": { "repoId": { "type": "string" } } },
       "AppEventKind": {
         "type": "string",
-        "enum": ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated"]
+        "enum": ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded"]
       },
       "AppEvent": {
         "type": "object", "description": "One frame of /api/events; the field named by kind is set.",
@@ -920,8 +949,36 @@
           "sessionId": { "type": "string" },
           "project": { "$ref": "#/components/schemas/Project" },
           "projectId": { "type": "string" },
-          "sandbox": { "$ref": "#/components/schemas/Sandbox" }
+          "sandbox": { "$ref": "#/components/schemas/Sandbox" },
+          "logId": { "type": "integer", "format": "int64", "description": "Set for log.recorded: the stored record's id (read it with GET /api/logs?after=)." },
+          "level": { "$ref": "#/components/schemas/LogLevel", "description": "Set for log.recorded: the stored record's level." }
         }
+      },
+      "LogLevel": { "type": "string", "enum": ["INFO", "WARN", "ERROR"] },
+      "LogRecord": {
+        "type": "object", "required": ["id", "at", "level", "area", "msg", "attrs"],
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "at": { "type": "string", "format": "date-time" },
+          "level": { "$ref": "#/components/schemas/LogLevel" },
+          "area": { "type": "string", "description": "The part of the server that logged it." },
+          "msg": { "type": "string" },
+          "attrs": { "type": "object", "additionalProperties": { "type": "string" }, "description": "The record's other attrs, groups flattened as a.b." },
+          "project": { "type": "string" },
+          "sandbox": { "type": "string" },
+          "session": { "type": "string" }
+        }
+      },
+      "LogPage": {
+        "type": "object", "required": ["records", "more"],
+        "properties": {
+          "records": { "type": "array", "items": { "$ref": "#/components/schemas/LogRecord" }, "description": "Newest first." },
+          "more": { "type": "boolean", "description": "Older records exist beyond this page." }
+        }
+      },
+      "RawLog": {
+        "type": "object", "required": ["lines"],
+        "properties": { "lines": { "type": "array", "items": { "type": "string" }, "description": "Oldest first." } }
       },
       "EventPage": {
         "type": "object", "required": ["events", "lastSeq"],
