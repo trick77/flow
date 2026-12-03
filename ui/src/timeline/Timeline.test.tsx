@@ -1958,6 +1958,111 @@ describe("Timeline live region at mount", () => {
       vi.useRealTimers();
     }
   });
+
+  function Live({ sinceSeq }: { sinceSeq: number }) {
+    const stream = useSessionStream("s1", {
+      EventSource: FakeEventSource,
+      sinceSeq,
+    });
+    const folded = foldEvents(stream);
+    return (
+      <Timeline
+        sessionId="s1"
+        folded={folded}
+        working={folded.status === "working"}
+      />
+    );
+  }
+
+  it("stays silent when the read-back and caught_up come in one batch", () => {
+    FakeEventSource.reset();
+    clearSessionStreamCache();
+    vi.useFakeTimers();
+    try {
+      render(<Live sinceSeq={28} />);
+      const es = FakeEventSource.last();
+      act(() => {
+        es.open();
+        for (const l of fixtureLines("demo.jsonl")) es.emit("flow", l);
+        es.emit("flow", mk("stream.caught_up", { seq: 28 }));
+        vi.advanceTimersByTime(16);
+      });
+      expect(screen.getByRole("status")).toBeEmptyDOMElement();
+      act(() => {
+        es.emit(
+          "flow",
+          mk("session.status", { status: "approval" }, { seq: 29 }),
+        );
+        vi.advanceTimersByTime(16);
+      });
+      expect(screen.getByRole("status")).toHaveTextContent(/^Waiting for you$/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads back what came since a remembered state, shown at once", () => {
+    FakeEventSource.reset();
+    clearSessionStreamCache();
+    vi.useFakeTimers();
+    try {
+      const working = [
+        ...fixtureEvents("demo.jsonl"),
+        mk("turn.started", { messageId: "m" }, { seq: 29, turn: "t-2" }),
+        mk("session.status", { status: "working" }, { seq: 30, turn: "t-2" }),
+      ];
+      const first = render(<Live sinceSeq={30} />);
+      const es = FakeEventSource.last();
+      act(() => {
+        es.open();
+        for (const e of working) es.emit("flow", e);
+        es.emit("flow", mk("stream.caught_up", { seq: 30 }));
+        vi.advanceTimersByTime(16);
+      });
+      first.unmount();
+
+      // Reopened with the summary at 40: 31..40 happened meanwhile, ending
+      // the turn.
+      render(<Live sinceSeq={40} />);
+      expect(screen.getByRole("log")).not.toHaveAttribute("aria-busy");
+      expect(
+        screen.getByText(/^The sidebar width resets on every reload/),
+      ).toBeInTheDocument();
+      const region = screen.getByRole("status");
+      expect(region).toBeEmptyDOMElement();
+      const again = FakeEventSource.last();
+      act(() => {
+        again.open();
+        for (let seq = 31; seq < 40; seq++) {
+          again.emit(
+            "flow",
+            mk("session.status", { status: "working" }, { seq, turn: "t-2" }),
+          );
+        }
+        again.emit(
+          "flow",
+          mk("session.status", { status: "done" }, { seq: 40 }),
+        );
+        vi.advanceTimersByTime(16);
+      });
+      expect(region).toBeEmptyDOMElement();
+      act(() => {
+        again.emit("flow", mk("stream.caught_up", { seq: 40 }));
+        vi.advanceTimersByTime(16);
+      });
+      expect(region).toBeEmptyDOMElement();
+      act(() => {
+        again.emit(
+          "flow",
+          mk("session.status", { status: "approval" }, { seq: 41 }),
+        );
+        vi.advanceTimersByTime(16);
+      });
+      expect(region).toHaveTextContent(/^Waiting for you$/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("Timeline reveal", () => {
@@ -2167,10 +2272,11 @@ describe("useSessionStream", () => {
       }
       es.emit("flow", mk("assistant.text_delta", { blockId: "b", text: "Hi" }));
     });
-    // Statuses are heard as they come, the state follows with the batch.
-    expect(onStatus).toHaveBeenCalledWith("working");
+    // Statuses are heard with the batch that applies them.
+    expect(onStatus).not.toHaveBeenCalled();
     expect(screen.getByTestId("seq")).toHaveTextContent("0");
     flushBatch();
+    expect(onStatus).toHaveBeenCalledWith("working");
     expect(screen.getByTestId("seq")).toHaveTextContent("5");
     expect(screen.getByTestId("live")).toHaveTextContent("Hi");
     act(() => es.open());
@@ -2222,7 +2328,8 @@ describe("useSessionStream", () => {
     render(<Probe id="s1" />);
     expect(screen.getByTestId("seq")).toHaveTextContent("5");
     expect(screen.getByTestId("count")).toHaveTextContent("5");
-    expect(screen.getByTestId("caught")).toHaveTextContent("yes");
+    // The new stream says again when it has read the gap back.
+    expect(screen.getByTestId("caught")).toHaveTextContent("no");
     expect(screen.getByTestId("live")).toBeEmptyDOMElement();
     const again = FakeEventSource.last();
     expect(again).not.toBe(es);
@@ -2235,6 +2342,30 @@ describe("useSessionStream", () => {
     flushBatch();
     expect(screen.getByTestId("seq")).toHaveTextContent("7");
     expect(screen.getByTestId("count")).toHaveTextContent("7");
+  });
+
+  it("hears a status once, not again for a frame dropped at unmount", () => {
+    const onStatus = vi.fn();
+    const lines = fixtureLines("demo.jsonl");
+    const first = render(<Probe id="s1" onStatus={onStatus} />);
+    const es = FakeEventSource.last();
+    act(() => {
+      es.open();
+      for (const line of lines.slice(0, 5)) es.emit("flow", line);
+    });
+    // Still queued at unmount: dropped, streamed again by the next mount.
+    first.unmount();
+    expect(onStatus).not.toHaveBeenCalled();
+
+    render(<Probe id="s1" onStatus={onStatus} />);
+    const again = FakeEventSource.last();
+    act(() => {
+      again.open();
+      for (const line of lines.slice(0, 5)) again.emit("flow", line);
+    });
+    flushBatch();
+    expect(onStatus).toHaveBeenCalledTimes(1);
+    expect(onStatus).toHaveBeenCalledWith("working");
   });
 
   it("starts another session empty, whatever is remembered", () => {

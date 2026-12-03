@@ -164,6 +164,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
 
   // Picking a session in the sidebar shows it, from any page.
   const onSelect = useCallback((id: string) => {
+    // The first message's echo is for the handover right after creating:
+    // a later visit mounts the session from its stream like any other.
+    setEchoFor((e) => (e === undefined || e.sessionId === id ? e : undefined));
     setPicked(id);
     setView("session");
   }, []);

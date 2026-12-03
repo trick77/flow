@@ -2,7 +2,12 @@ import { useEffect, useReducer, useRef } from "react";
 
 import { streamSessionEvents, type EventSourceCtor } from "../api";
 import type { SessionStatus, TypedEvent } from "../contract/events.gen";
-import { emptyStream, reduceStream, type StreamState } from "./state";
+import {
+  emptyStream,
+  reduceStream,
+  restoreStream,
+  type StreamState,
+} from "./state";
 
 // The streams of the sessions open last, as they stood when their view went
 // away: reopening one shows it at once and streams only what came since.
@@ -53,15 +58,14 @@ export function useSessionStream(
     sinceSeq?: number;
   } = {},
 ): StreamState {
-  // The log up to sinceSeq as it was at mount is read back, not news. A
-  // remembered state comes back as a reconnect leaves it: open blocks are
-  // unknown until the next snapshot or delta.
+  // The log up to sinceSeq as it was at mount is read back, not news, a
+  // remembered state's gap up to there too (restoreStream).
   const [state, dispatch] = useReducer(
     reduceStream,
     { sessionId, replayTo: opts.sinceSeq },
     ({ sessionId, replayTo }): StreamState => {
       const s = cached(sessionId);
-      if (s !== undefined) return reduceStream(s, { type: "open" });
+      if (s !== undefined) return restoreStream(s, replayTo);
       return replayTo === undefined
         ? emptyStream
         : { ...emptyStream, replayTo };
@@ -86,6 +90,16 @@ export function useSessionStream(
       const events = queue;
       queue = [];
       dispatch({ type: "events", events });
+      // Heard once applied, not on arrival: frames still queued at unmount
+      // are dropped and come again on the next mount.
+      for (const event of events) {
+        if (
+          event.kind === "session.status" &&
+          (event.seq ?? Infinity) > sinceSeq.current
+        ) {
+          onStatus.current?.(event.data.status);
+        }
+      }
     };
     const close = streamSessionEvents(sessionId, {
       EventSource,
@@ -97,12 +111,6 @@ export function useSessionStream(
       onEvent: (event) => {
         queue.push(event);
         timer ??= setTimeout(flush, batchMs);
-        if (
-          event.kind === "session.status" &&
-          (event.seq ?? Infinity) > sinceSeq.current
-        ) {
-          onStatus.current?.(event.data.status);
-        }
       },
     });
     return () => {

@@ -303,9 +303,13 @@ export interface Folded {
   // opened. Not !replay: replay stays true on an idle session once read back
   // (lastSeq == replayTo), so it never marks the end of the read-back.
   caughtUp: boolean;
-  // The stream said it has read the log to its end (stream.caught_up): the
-  // read-back is over for certain, no quiet gap to wait for.
+  // The stream said it has read the log to its end (stream.caught_up), or the
+  // state came back remembered: the transcript is there, no quiet gap to
+  // wait for before showing it.
   ended: boolean;
+  // The stream itself said stream.caught_up (a remembered state does not
+  // count): what it read up to here is read back, not news.
+  readBack: boolean;
   // The last durable seq folded: the reveal times its quiet gap on it, so
   // live text deltas do not count as the read-back going on.
   readSeq: number;
@@ -564,7 +568,10 @@ interface TurnInfo {
 }
 
 // How far the stream has read the log: the Folded fields of the same names.
-type ReadState = Pick<Folded, "replay" | "caughtUp" | "ended" | "readSeq">;
+type ReadState = Pick<
+  Folded,
+  "replay" | "caughtUp" | "ended" | "readBack" | "readSeq"
+>;
 
 interface Folder {
   apply(e: TypedEvent): void;
@@ -1500,13 +1507,20 @@ function extendsLog(
 // are the very objects of the call before.
 export function foldEvents(state: StreamState): Folded {
   const { events } = state;
-  const ended = state.caughtUp === true;
+  const readBack = state.caughtUp === true;
   const read: ReadState = {
     replay:
-      state.replayTo !== undefined && state.lastSeq <= state.replayTo && !ended,
+      state.replayTo !== undefined &&
+      state.lastSeq <= state.replayTo &&
+      !readBack,
     caughtUp:
-      ended || state.replayTo === undefined || state.lastSeq >= state.replayTo,
-    ended,
+      readBack ||
+      state.replayTo === undefined ||
+      state.lastSeq >= state.replayTo,
+    // A remembered state shows at once; the live region still waits for the
+    // stream's own caught_up.
+    ended: readBack || state.restored === true,
+    readBack,
     readSeq: state.lastSeq,
   };
   const first = events[0];

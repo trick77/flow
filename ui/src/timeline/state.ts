@@ -18,6 +18,10 @@ export interface StreamState {
   // The stream said it has read the log to its end (stream.caught_up): what
   // it holds is the transcript so far. Kept across reconnects.
   caughtUp?: true;
+  // The state was remembered from an earlier view of the session: it shows at
+  // once, while the new stream reads back what came since. Kept across
+  // reconnects.
+  restored?: true;
 }
 
 export const emptyStream: StreamState = {
@@ -50,6 +54,29 @@ export type StreamAction =
   // The stream (re)opened: open blocks are unknown until the next snapshot
   // or delta.
   | { type: "open" };
+
+// restoreStream brings back a remembered state for a new view of its
+// session, whose summary stands at sinceSeq: what came between the state's
+// lastSeq and there is read back, not news, until the new stream says
+// stream.caught_up. Open blocks are unknown until the next snapshot or delta,
+// as after a reconnect.
+export function restoreStream(
+  state: StreamState,
+  sinceSeq?: number,
+): StreamState {
+  const next: StreamState = {
+    ...reduceStream(state, { type: "open" }),
+    restored: true,
+  };
+  delete next.caughtUp;
+  if (
+    sinceSeq !== undefined &&
+    (state.replayTo === undefined || sinceSeq > state.replayTo)
+  ) {
+    next.replayTo = sinceSeq;
+  }
+  return next;
+}
 
 // reduceStream applies frames. Durable events at or below lastSeq are
 // replays and dropped; the stream helper drops them already, this keeps the
