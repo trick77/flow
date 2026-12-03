@@ -357,27 +357,58 @@ function ProjectCard({
     if (!inFlight.current) sendModel(v);
   };
 
-  // The badge colour saves on choice; a refusal says why in the line the
-  // default model uses.
-  const chooseColor = (color: ProjectColor) => {
-    const before = project.color ?? "auto";
-    if (color === before) return;
-    setModelFailed(null);
-    updateProject(project.id, { color }).then(
-      (p) =>
+  // The badge colour saves on choice, as the default model does: the choice
+  // shows at once (swatch and badge), arrow keys step from it, one request
+  // at a time and the latest choice sent after it, never the same value
+  // twice in a row. A refusal shows the stored colour again and says why in
+  // the line the default model uses.
+  const storedColorOf = (p: Project): ProjectColor => p.color ?? "auto";
+  const [wantedColor, setWantedColor] = useState<ProjectColor | null>(null);
+  const wantedC = useRef<ProjectColor | null>(null);
+  const colorInFlight = useRef(false);
+  const storedColor = useRef(storedColorOf(project));
+  useEffect(() => {
+    storedColor.current = project.color ?? "auto";
+  }, [project.color]);
+  const sendColor = (c: ProjectColor) => {
+    colorInFlight.current = true;
+    const was = storedColor.current;
+    updateProject(project.id, { color: c }).then(
+      (p) => {
+        if (wantedC.current !== null && wantedC.current !== c) {
+          sendColor(wantedC.current);
+          return;
+        }
+        colorInFlight.current = false;
+        wantedC.current = null;
+        setWantedColor(null);
         onEvent({
           kind: "project.updated",
           project: p,
           projectId: p.id,
           set: ["color"],
-          was: { color: before },
-        }),
-      (err: unknown) => setModelFailed(errorCode(err)),
+          was: { color: was },
+        });
+      },
+      (err: unknown) => {
+        colorInFlight.current = false;
+        wantedC.current = null;
+        setWantedColor(null);
+        setModelFailed(errorCode(err));
+      },
     );
   };
+  const chooseColor = (c: ProjectColor) => {
+    if (c === (wantedC.current ?? storedColor.current)) return;
+    setModelFailed(null);
+    wantedC.current = c;
+    setWantedColor(c);
+    if (!colorInFlight.current) sendColor(c);
+  };
+  const shownColor = wantedColor ?? storedColorOf(project);
 
   const badge = projectBadge(project.name);
-  const color = badgeColor(project);
+  const color = badgeColor({ ...project, color: shownColor });
   return (
     <article className="pcard" aria-label={project.name}>
       <div className="pcard-h">
@@ -465,7 +496,7 @@ function ProjectCard({
             <dd className="pcard-color">
               <ColorPicker
                 project={project}
-                value={project.color ?? "auto"}
+                value={shownColor}
                 onChange={chooseColor}
               />
             </dd>

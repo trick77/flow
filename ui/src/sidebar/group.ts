@@ -113,22 +113,30 @@ export function rowSection(row: Row): SectionId {
   return SECTION_ORDER[best];
 }
 
+// countSessions counts the sessions in rows: each row's own and its
+// children. Counts in the sidebar are sessions, not rows.
+export function countSessions(rows: readonly Row[]): number {
+  let n = 0;
+  for (const r of rows) n += 1 + r.children.length;
+  return n;
+}
+
 const byRowActivity = (a: Row, b: Row) => byActivity(a.session, b.session);
 
-// splitRows separates settled sessions first and nests each part on its own:
-// a child that needs the owner is never buried under a settled parent, and a
-// settled child leaves its parent.
+// splitRows takes settled and pinned sessions out first and nests each part
+// on its own, as orderSessions orders them: a child that needs the owner is
+// never buried under a settled parent, a settled child leaves its parent,
+// and a pinned child is a row of its own in Pinned.
 function splitRows(sessions: readonly SessionSummary[]): {
   pinned: Row[];
   open: Row[];
   settled: Row[];
 } {
-  const settled = nest(sessions.filter(isSettled)).sort(byRowActivity);
-  const rest = nest(sessions.filter((s) => !isSettled(s)));
+  const open = sessions.filter((s) => !isSettled(s));
   return {
-    pinned: rest.filter((r) => isPinned(r.session)).sort(byRowActivity),
-    open: rest.filter((r) => !isPinned(r.session)),
-    settled,
+    pinned: nest(open.filter(isPinned)).sort(byRowActivity),
+    open: nest(open.filter((s) => !isPinned(s))),
+    settled: nest(sessions.filter(isSettled)).sort(byRowActivity),
   };
 }
 
@@ -161,6 +169,9 @@ export interface ProjectRows {
   projectId: string | null;
   project?: Project;
   sessions: Row[];
+  // The project's sessions not set aside, pinned ones included: a project
+  // with none is idle; one whose open sessions are all pinned is not.
+  open: number;
 }
 
 export interface ProjectLayout {
@@ -171,21 +182,25 @@ export interface ProjectLayout {
 
 // layoutByProject is the "By project" layout: pinned rows, one section per
 // project in the project list's order (an empty one too), the rows of
-// unknown projects last and only when there are any, settled rows apart.
+// unknown projects last and only when they have open sessions, settled rows
+// apart.
 export function layoutByProject(
   sessions: readonly SessionSummary[],
   projects: readonly Project[],
 ): ProjectLayout {
   const { pinned, open, settled } = splitRows(sessions);
   const known = new Map<string, ProjectRows>(
-    projects.map((p) => [p.id, { projectId: p.id, project: p, sessions: [] }]),
+    projects.map((p) => [
+      p.id,
+      { projectId: p.id, project: p, sessions: [], open: 0 },
+    ]),
   );
-  const other: ProjectRows = { projectId: null, sessions: [] };
-  for (const r of open) {
-    (known.get(r.session.projectId) ?? other).sessions.push(r);
-  }
+  const other: ProjectRows = { projectId: null, sessions: [], open: 0 };
+  const of = (projectId: string) => known.get(projectId) ?? other;
+  for (const s of sessions) if (!isSettled(s)) of(s.projectId).open++;
+  for (const r of open) of(r.session.projectId).sessions.push(r);
   const out = [...known.values(), other]
-    .filter((sec) => sec.projectId !== null || sec.sessions.length > 0)
+    .filter((sec) => sec.projectId !== null || sec.open > 0)
     .map((sec) => ({ ...sec, sessions: sec.sessions.sort(byRowActivity) }));
   return { pinned, projects: out, settled };
 }

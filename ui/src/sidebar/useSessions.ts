@@ -157,6 +157,12 @@ export interface SessionsState extends Lists {
   // archive the owner can still undo); a reload does not bring it back.
   hide: (sessionId: string) => void;
   unhide: (sessionId: string) => void;
+  // hidden is the sessions hide took out, while they still exist: an open
+  // session stays shown until its archive is sent.
+  hidden: SessionSummary[];
+  // removedRev counts the stream's session.removed frames: a list of
+  // archived sessions reads itself again.
+  removedRev: number;
   // reload asks for both lists again; it settles when they are applied.
   reload: () => Promise<void>;
 }
@@ -196,6 +202,7 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
   const [projectsError, setProjectsError] = useState<ErrorCode | null>(null);
   const [profileRev, setProfileRev] = useState(0);
   const [connectionsRev, setConnectionsRev] = useState(0);
+  const [removedRev, setRemovedRev] = useState(0);
   // Kept apart from the lists: a load replaces those, not this.
   const [hidden, setHidden] = useState<ReadonlySet<string>>(noneHidden);
   const generation = useRef(0);
@@ -250,6 +257,7 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
         if (e.kind === "connections.updated") {
           setConnectionsRev((r) => r + 1);
         }
+        if (e.kind === "session.removed") setRemovedRev((r) => r + 1);
         during.current?.push({ e, answer: false });
         setLists((prev) => applyAppEvent(prev, e));
         setHidden((h) => withoutHidden(h, e));
@@ -296,6 +304,11 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
         : lists.sessions.filter((s) => !hidden.has(s.id)),
     [lists.sessions, hidden],
   );
+  const hiddenSessions = useMemo(
+    () =>
+      hidden.size === 0 ? [] : lists.sessions.filter((s) => hidden.has(s.id)),
+    [lists.sessions, hidden],
+  );
 
   // setSeen clears a session's unseen mark once the owner has seen it, before
   // the stream's session.updated says so.
@@ -340,6 +353,8 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
     patch,
     hide,
     unhide,
+    hidden: hiddenSessions,
+    removedRev,
     apply,
     reload,
   };

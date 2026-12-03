@@ -24,12 +24,12 @@ import { sandboxLabelKey } from "../shell/Header";
 import { Icon, type IconName } from "../shell/Icon";
 import { UserMenu } from "../shell/UserMenu";
 import {
+  countSessions,
   cutRows,
   isSettled,
   layoutByProject,
   layoutByStatus,
   orderSessions,
-  rowSection,
   SECTION_ORDER,
   sectionOf,
   type Row,
@@ -356,11 +356,13 @@ function FoldHeading({
 }
 
 // FoldedHint is what a folded project head hides, the most urgent kind
-// only: rows that need the owner, else working ones, else unseen ones.
+// only: sessions that need the owner, else working ones, else unseen ones,
+// the sessions rows started counted with them.
 function FoldedHint({ rows }: { rows: readonly Row[] }) {
   const { t } = useTranslation("sidebar");
+  const all = rows.flatMap((r) => [r.session, ...r.children]);
   const count = (id: SectionId) =>
-    rows.filter((r) => rowSection(r) === id).length;
+    all.filter((s) => sectionOf(s) === id).length;
   const kinds = [
     ["needs", "st-approval", "foldedNeeds"],
     ["working", "st-working", "foldedWorking"],
@@ -398,7 +400,7 @@ function ProjectHead({
   onAdd?: (projectId: string) => void;
 }) {
   const { t } = useTranslation("sidebar");
-  const count = rows.length;
+  const count = countSessions(rows);
   // The heading holds the fold button only; the dot and the "+" sit beside
   // it, not inside.
   return (
@@ -428,7 +430,8 @@ function ProjectHead({
   );
 }
 
-// IdleProjects is the projects without sessions, one line each after the
+// IdleProjects is the projects without open sessions (none, or all set
+// aside; pinned ones count as open), one line each after the
 // sections: a project a day old and forty never used stay a short, calm
 // list under the work that runs. A click on a line starts a session in it,
 // as its "+" does (the "+" is the keyboard's way).
@@ -810,7 +813,7 @@ export function Sidebar({
       <section className="sb-section" aria-label={t("sectionPinned")}>
         <h2 className="sb-section-h">
           <span>{t("sectionPinned")}</span>
-          <span className="n">{formatNumber(pinned.length)}</span>
+          <span className="n">{formatNumber(countSessions(pinned))}</span>
         </h2>
         {rows("pinned", pinned)}
       </section>
@@ -845,7 +848,7 @@ export function Sidebar({
       t("sectionSettled"),
       <FoldHeading
         label={t("sectionSettled")}
-        count={settled.length}
+        count={countSessions(settled)}
         open={open}
         onToggle={() => folds.toggle("settled", true)}
       />,
@@ -884,14 +887,16 @@ export function Sidebar({
           noProjects ??
           (error ? null : <p className="sb-empty">{t("empty")}</p>)
         );
+      // Idle: no session that is not set aside. A project whose open
+      // sessions are all pinned keeps its head (no rows under it).
       const idle = layout.projects.flatMap((g) =>
-        g.project && g.sessions.length === 0 ? [g.project] : [],
+        g.project && g.open === 0 ? [g.project] : [],
       );
       return (
         <>
           {pinnedSection(layout.pinned)}
           {layout.projects.map((g) => {
-            if (g.sessions.length === 0) return null;
+            if (g.open === 0) return null;
             const key = `project:${g.projectId ?? "other"}`;
             const open = !folds.isFolded(key);
             return foldable(
@@ -929,7 +934,7 @@ export function Sidebar({
             t(sectionKeys[id]),
             <FoldHeading
               label={t(sectionKeys[id])}
-              count={list.length}
+              count={countSessions(list)}
               open={open}
               onToggle={() => folds.toggle(key)}
             />,
