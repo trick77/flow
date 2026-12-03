@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/store"
 )
 
@@ -187,6 +189,25 @@ func TestHandler_areaAndColumns(t *testing.T) {
 	}
 }
 
+// Attrs bound to the context (kit's logging.With: the request_id) are stored; the record's own beat them.
+func TestHandler_contextBoundAttrs(t *testing.T) {
+	r := newRig(Options{})
+	ctx := logging.With(context.Background(), "request_id", "r1", "k", "bound")
+	ctx = logging.With(ctx, "request_id", "r2", "project", "p1")
+	r.log.InfoContext(ctx, "served", "k", "own")
+	r.log.Info("plain")
+	got := r.queued()
+	if len(got) != 2 {
+		t.Fatalf("queued %d", len(got))
+	}
+	if got[0].Attrs["request_id"] != "r2" || got[0].Attrs["k"] != "own" || str(got[0].Project) != "p1" {
+		t.Errorf("bound attrs %+v, project %s", got[0].Attrs, str(got[0].Project))
+	}
+	if _, ok := got[1].Attrs["request_id"]; ok {
+		t.Errorf("request_id without a bound context: %+v", got[1].Attrs)
+	}
+}
+
 // A record's own area beats the one its logger carries, through every layer of With: the janitor logs area=janitor
 // on the manager's logger, which carries area=sandboxes.
 func TestHandler_recordAreaWinsOverWithAttrs(t *testing.T) {
@@ -282,7 +303,8 @@ func TestHandler_dropsOnAFullQueue(t *testing.T) {
 	}
 }
 
-// The writer stores records queued before Attach, then a drop record, and calls OnStored with every id.
+// The writer stores records queued before Attach, then a drop record, and calls OnStored once per batch with its
+// highest id and level.
 func TestAttach_batchInsertAndDrops(t *testing.T) {
 	db := openDB(t)
 	var mu sync.Mutex
@@ -327,16 +349,23 @@ func TestAttach_batchInsertAndDrops(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(stored) != len(got) {
-		t.Fatalf("OnStored %d times for %d rows", len(stored), len(got))
+	// One call per batch: queueSize records in batches of batchSize (one more when Close cuts into the first), the drop
+	// record riding along with the first.
+	if n := queueSize / batchSize; len(stored) != n && len(stored) != n+1 {
+		t.Fatalf("OnStored %d times for %d rows, want %d or %d", len(stored), len(got), n, n+1)
 	}
-	for i, rec := range got {
-		if stored[i] != rec.ID {
-			t.Fatalf("OnStored id %d at %d, row id %d", stored[i], i, rec.ID)
-		}
+	if !slices.IsSorted(stored) || stored[len(stored)-1] != got[len(got)-1].ID {
+		t.Errorf("OnStored ids %v, last row id %d", stored, got[len(got)-1].ID)
 	}
-	if !slices.Contains(levels, slog.LevelError) || !slices.Contains(levels, slog.LevelWarn) {
+	// The first batch holds the drop record (warn), the last the error.
+	if levels[0] != slog.LevelWarn || levels[len(levels)-1] != slog.LevelError {
 		t.Errorf("levels %v", levels)
+	}
+	for _, l := range levels[1 : len(levels)-1] {
+		if l != slog.LevelInfo {
+			t.Errorf("levels %v", levels)
+			break
+		}
 	}
 }
 

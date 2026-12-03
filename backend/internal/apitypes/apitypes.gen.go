@@ -783,9 +783,10 @@ type AppEvent struct {
 	Project   *Project        `json:"project,omitempty"`
 	ProjectID string          `json:"projectId,omitempty"`
 	Sandbox   *Sandbox        `json:"sandbox,omitempty"`
-	// Set for log.recorded: the stored record's id (read it with GET /api/logs?after=).
+	// Set for log.recorded: the newest id of the records stored in one batch (page past the previous one with GET
+	// /api/logs?after=).
 	LogID int64 `json:"logId,omitempty"`
-	// Set for log.recorded: the stored record's level.
+	// Set for log.recorded: the highest level of the records stored in one batch.
 	Level LogLevel `json:"level,omitempty"`
 }
 

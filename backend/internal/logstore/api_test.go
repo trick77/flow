@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -67,10 +68,10 @@ func TestListLogs_paging(t *testing.T) {
 		{"/api/logs?limit=2", []int64{5, 4}, true},
 		{"/api/logs?before=4&limit=2", []int64{3, 2}, true},
 		{"/api/logs?before=2&limit=2", []int64{1}, false},
-		{"/api/logs?after=3", []int64{5, 4}, false},
-		{"/api/logs?after=1&limit=2", []int64{5, 4}, true},
+		{"/api/logs?after=3", []int64{4, 5}, false},
+		{"/api/logs?after=1&limit=2", []int64{2, 3}, true},
 		{"/api/logs?after=5", []int64{}, false},
-		{"/api/logs?after=1&before=4", []int64{3, 2}, false},
+		{"/api/logs?after=1&before=4", []int64{2, 3}, false},
 		{"/api/logs?limit=0", []int64{5}, true},
 		{"/api/logs?limit=-3", []int64{5}, true},
 		{"/api/logs?limit=9999", []int64{5, 4, 3, 2, 1}, false},
@@ -79,6 +80,43 @@ func TestListLogs_paging(t *testing.T) {
 		if !slices.Equal(ids, c.ids) || more != c.more {
 			t.Errorf("%s = %v more=%v, want %v more=%v", c.target, ids, more, c.ids, c.more)
 		}
+	}
+}
+
+// A client catching up after a gap larger than limit pages forward with after until more is false and gets every
+// record once, oldest first.
+func TestListLogs_afterPagesForwardThroughAGap(t *testing.T) {
+	r := newRig(Options{})
+	const n = 23
+	for i := range n {
+		r.log.Info("m", "i", i)
+	}
+	r.s.Attach(t.Context(), openDB(t))
+	r.s.Close()
+	a := &API{Store: r.s}
+	var all []int64
+	after, pages := int64(2), 0
+	for {
+		ids, more := page(t, a, fmt.Sprintf("/api/logs?after=%d&limit=5", after))
+		pages++
+		if len(ids) == 0 || len(ids) > 5 || !slices.IsSorted(ids) {
+			t.Fatalf("page after %d: %v", after, ids)
+		}
+		all = append(all, ids...)
+		after = ids[len(ids)-1]
+		if !more {
+			break
+		}
+		if pages > n {
+			t.Fatal("paging never ends")
+		}
+	}
+	want := make([]int64, 0, n-2)
+	for id := int64(3); id <= n; id++ {
+		want = append(want, id)
+	}
+	if !slices.Equal(all, want) || pages != 5 {
+		t.Errorf("paged %v in %d pages, want %v in 5", all, pages, want)
 	}
 }
 
@@ -123,6 +161,39 @@ func TestListLogs_filters(t *testing.T) {
 		if ids, _ := page(t, a, c.target); !slices.Equal(ids, c.ids) {
 			t.Errorf("%s = %v, want %v", c.target, ids, c.ids)
 		}
+	}
+}
+
+// q finds attr values JSON would escape (<, >, &, quotes, backslash) as they were logged, and they are stored
+// readable.
+func TestListLogs_searchEscapedValues(t *testing.T) {
+	r := newRig(Options{})
+	db := openDB(t)
+	r.log.Info("one", "err", "<nil>")
+	r.log.Info("two", "path", "a&b")
+	r.log.Info("three", "cmd", `say "hi" C:\x`)
+	r.s.Attach(t.Context(), db)
+	r.s.Close()
+	a := &API{Store: r.s}
+	for _, c := range []struct {
+		q   string
+		ids []int64
+	}{
+		{"<nil>", []int64{1}},
+		{"a&b", []int64{2}},
+		{`"hi"`, []int64{3}},
+		{`C:\X`, []int64{3}},
+		{"path", []int64{}}, // keys are not searched
+	} {
+		v := url.Values{"q": {c.q}}
+		if ids, _ := page(t, a, "/api/logs?"+v.Encode()); !slices.Equal(ids, c.ids) {
+			t.Errorf("q=%s = %v, want %v", c.q, ids, c.ids)
+		}
+	}
+	var stored string
+	if err := db.QueryRowContext(t.Context(), `SELECT attrs FROM log_records WHERE id = 1`).Scan(&stored); err != nil ||
+		stored != `{"err":"<nil>"}` {
+		t.Errorf("stored attrs %s %v", stored, err)
 	}
 }
 
