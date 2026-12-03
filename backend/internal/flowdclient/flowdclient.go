@@ -297,6 +297,20 @@ func (c *Client) Janitor(ctx context.Context, o flowdproto.JanitorOptions) (flow
 	return r, c.callWithin(ctx, janitorTimeout, http.MethodPost, "/v1/janitor", o, &r)
 }
 
+// Journal implements flowdproto.API.
+func (c *Client) Journal(ctx context.Context, q flowdproto.JournalQuery) ([]string, error) {
+	v := url.Values{}
+	v.Set("unit", q.Unit)
+	if q.Lines > 0 {
+		v.Set("lines", strconv.Itoa(q.Lines))
+	}
+	if !q.Since.IsZero() {
+		v.Set("since", q.Since.UTC().Format(time.RFC3339))
+	}
+	var lines []string
+	return lines, c.call(ctx, http.MethodGet, "/v1/journal?"+v.Encode(), nil, &lines)
+}
+
 // EnsureTerminal implements flowdproto.API.
 func (c *Client) EnsureTerminal(ctx context.Context, t flowdproto.TerminalSpec) (flowdproto.TerminalState, error) {
 	var st flowdproto.TerminalState

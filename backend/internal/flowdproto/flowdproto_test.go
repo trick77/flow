@@ -22,7 +22,8 @@ func TestRoutesAreServeMuxPatterns(t *testing.T) {
 	mux := http.NewServeMux()
 	for _, r := range []string{RouteHello, RouteEnv, RouteRepos, RouteSessionPut, RouteSessionGet,
 		RouteSessionDelete, RouteCommands, RouteEvents, RouteDiff, RouteControl, RouteControlReply,
-		RouteTerminalPut, RouteTerminalAttach, RouteTerminalDelete, RoutePort, RouteJobPut, RouteJobGet, RouteJobLog} {
+		RouteTerminalPut, RouteTerminalAttach, RouteTerminalDelete, RoutePort, RouteJobPut, RouteJobGet, RouteJobLog,
+		RouteJournal} {
 		if !strings.Contains(r, "/v1/") {
 			t.Errorf("%q is outside /v1", r)
 		}

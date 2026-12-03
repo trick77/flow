@@ -19,6 +19,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/layout"
 )
 
 // Script yields the drafts of one turn for a delivered message. A draft of kind permission.requested,
@@ -89,6 +90,7 @@ type Fake struct {
 	// OnJanitor, when set, is called with each Janitor call's options before it answers, outside the fake's lock.
 	OnJanitor func(flowdproto.JanitorOptions)
 	janitors  []flowdproto.JanitorOptions
+	journal   map[string][]string
 }
 
 var _ flowdproto.API = (*Fake)(nil)
@@ -747,6 +749,43 @@ func (f *Fake) Janitors() []flowdproto.JanitorOptions {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.janitors)
+}
+
+// SetJournal sets the lines Journal answers for a unit name (flowdproto.JournalQuery's names).
+func (f *Fake) SetJournal(unit string, lines []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.journal == nil {
+		f.journal = map[string][]string{}
+	}
+	f.journal[unit] = slices.Clone(lines)
+}
+
+// Journal implements flowdproto.API: the newest q.Lines (500 by default, at most JournalMaxLines) of what SetJournal
+// set for the unit, none when it set nothing. A name the real flowd refuses is ErrInvalid here too; Since is ignored.
+func (f *Fake) Journal(_ context.Context, q flowdproto.JournalQuery) ([]string, error) {
+	if !journalUnit(q.Unit) {
+		return nil, fmt.Errorf("%w: unit %q", flowdproto.ErrInvalid, q.Unit)
+	}
+	n := q.Lines
+	if n <= 0 {
+		n = 500
+	}
+	n = min(n, flowdproto.JournalMaxLines)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	lines := f.journal[q.Unit]
+	return slices.Clone(lines[max(len(lines)-n, 0):]), nil
+}
+
+// journalUnit reports whether the real flowd accepts name as a JournalQuery unit.
+func journalUnit(name string) bool {
+	switch name {
+	case "flowd", "opencode", "docker":
+		return true
+	}
+	id, ok := strings.CutPrefix(name, "session:")
+	return ok && layout.ValidName(id)
 }
 
 // Port implements flowdproto.API with a page that names the port.

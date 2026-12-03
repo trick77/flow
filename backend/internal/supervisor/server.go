@@ -99,6 +99,7 @@ func (s *Supervisor) Handler(token string) http.Handler {
 			reply(w, rep, err)
 		}
 	})
+	mux.HandleFunc(flowdproto.RouteJournal, s.journalRoute)
 	mux.HandleFunc(flowdproto.RouteEvents, s.events)
 	s.terminalRoutes(mux)
 	s.jobRoutes(mux)
