@@ -746,7 +746,8 @@ or failed, and an unseen mark the owner has not seen yet (`seen_seq` below the e
 never hides one. Bringing a session back, pinning it, or a seen mark that clears `unseen` stamps `unsettled_at`.
 The server sets aside by itself, hourly, a session quiet for `BACKEND_SESSION_SETTLE_DAYS` days (default 7, 0 off;
 `sessions.Service.RunSettle`) and announces it. It skips one that is pinned, unseen, working, queued or waiting for
-the owner, and one whose `unsettled_at` falls within those days.
+the owner, one whose `unsettled_at` falls within those days, and a parent while a child of it in the main list is
+unseen or not idle, done or failed.
 Archived sessions are out of the sidebar's list and come from
 `GET /api/sessions?archived=true`, each with its `archivedAt`.
 
