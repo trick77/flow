@@ -54,6 +54,7 @@ var Routes = []Route{
 	{"GET", "/api/sessions/{sessionId}", "getSession", "sessions", false, func(a *Areas) http.HandlerFunc { return a.Sessions.GetSession }},
 	{"PATCH", "/api/sessions/{sessionId}", "updateSession", "sessions", false, func(a *Areas) http.HandlerFunc { return a.Sessions.UpdateSession }},
 	{"DELETE", "/api/sessions/{sessionId}", "archiveSession", "sessions", false, func(a *Areas) http.HandlerFunc { return a.Sessions.ArchiveSession }},
+	{"GET", "/api/sessions/{sessionId}/archive-check", "checkArchive", "sessions", false, func(a *Areas) http.HandlerFunc { return a.Sessions.CheckArchive }},
 	{"POST", "/api/sessions/{sessionId}/seen", "markSessionSeen", "sessions", false, func(a *Areas) http.HandlerFunc { return a.Sessions.MarkSessionSeen }},
 	{"POST", "/api/sessions/{sessionId}/repos", "addSessionRepo", "sessions", false, func(a *Areas) http.HandlerFunc { return a.Sessions.AddSessionRepo }},
 

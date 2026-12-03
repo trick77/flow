@@ -51,6 +51,7 @@ const (
 	RouteCommands       = "POST /v1/sessions/{id}/commands"
 	RouteEvents         = "GET /v1/sessions/{id}/events"
 	RouteDiff           = "GET /v1/sessions/{id}/diff"
+	RouteArchiveCheck   = "GET /v1/sessions/{id}/archive-check"
 	RouteControl        = "GET /v1/control"
 	RouteControlReply   = "POST /v1/control/{id}"
 	RouteTerminalPut    = "PUT /v1/terminals/{id}"
@@ -299,6 +300,34 @@ type SessionState struct {
 	Started bool `json:"started,omitempty"`
 }
 
+// ArchiveLoss is what removing a session would drop: per worktree with something to lose its changed files and its
+// own commits no remote holds, and the entries of the session directory that are no worktree.
+type ArchiveLoss struct {
+	Repos []RepoLoss `json:"repos"`
+	Stray int        `json:"stray"`
+}
+
+// RepoLoss is one worktree's share of an ArchiveLoss. UnpushedCommits leaves out commits the base holds an
+// equivalent patch of (a branch rebased onto it upstream, its remote branch deleted, counts none).
+type RepoLoss struct {
+	Repo            string `json:"repo"`
+	ChangedFiles    int    `json:"changedFiles"`
+	UnpushedCommits int    `json:"unpushedCommits"`
+}
+
+// Empty reports whether nothing would be lost.
+func (l ArchiveLoss) Empty() bool {
+	if l.Stray > 0 {
+		return false
+	}
+	for _, r := range l.Repos {
+		if r.ChangedFiles > 0 || r.UnpushedCommits > 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // CommandResult acknowledges a command once the host has accepted it (not when its effect is done).
 type CommandResult struct {
 	ID string `json:"id"`
@@ -545,6 +574,8 @@ type API interface {
 	// state; events.jsonl and spec.json stay. A directory another session claims is left alone. On the wire:
 	// DELETE ...?remove=true.
 	StopSession(ctx context.Context, id string, remove bool) error
+	// ArchiveCheck reports what StopSession's remove would lose now; a session without a spec loses nothing.
+	ArchiveCheck(ctx context.Context, id string) (ArchiveLoss, error)
 	Command(ctx context.Context, c event.Command) (CommandResult, error)
 	// Events yields the durable events after seq after, then follows live (ephemeral ones included) until ctx
 	// ends or the stream fails; a failure is the last item.

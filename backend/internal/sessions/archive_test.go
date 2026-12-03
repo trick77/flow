@@ -283,3 +283,146 @@ func TestArchive_waitsForAHostStart(t *testing.T) {
 		t.Errorf("an archived session's host runs: %+v", st)
 	}
 }
+
+// archiveHTTP archives through the API, with drop=true when drop, and returns the status and the error body.
+func archiveHTTP(t *testing.T, r *rig, id string, drop bool) (int, apitypes.Error) {
+	t.Helper()
+	target := "/"
+	if drop {
+		target = "/?drop=true"
+	}
+	req := httptest.NewRequest("DELETE", target, nil)
+	req.SetPathValue("sessionId", id)
+	w := httptest.NewRecorder()
+	(&API{Service: r.svc}).ArchiveSession(w, req)
+	var e apitypes.Error
+	if w.Code != http.StatusNoContent {
+		_ = json.Unmarshal(w.Body.Bytes(), &e)
+	}
+	return w.Code, e
+}
+
+// Without drop an archive that would lose work is refused with what it would lose, and the session stays; with drop
+// it goes. A clean session needs no drop.
+func TestArchive_refusedWhenWorkWouldBeLost(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`)
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	id := s.Summary.ID
+	r.sb.api.SetArchiveLoss(id, flowdproto.ArchiveLoss{Stray: 4, Repos: []flowdproto.RepoLoss{
+		{Repo: "trick77/flow", ChangedFiles: 3, UnpushedCommits: 2}, {Repo: "trick77/clean"}}})
+	code, e := archiveHTTP(t, r, id, false)
+	want := apitypes.ArchiveCheck{Reachable: true, StrayFiles: 4,
+		Repos: []apitypes.RepoLoss{{Repo: "trick77/flow", ChangedFiles: 3, UnpushedCommits: 2}}}
+	if code != http.StatusConflict || e.Code != apitypes.ErrorCodeWorkWouldBeLost || e.ArchiveCheck == nil ||
+		fmt.Sprint(*e.ArchiveCheck) != fmt.Sprint(want) {
+		t.Fatalf("archive with work: %d %+v %+v", code, e, e.ArchiveCheck)
+	}
+	if se, _ := r.svc.Store.Get(ctx, id); se.ArchivedAt != nil {
+		t.Fatal("archived although work would be lost")
+	}
+	// Checked with the host stopped (nothing wrote after the check), and left stopped: the next message starts it.
+	if st, _ := r.sb.api.Session(ctx, id); len(st.Worktrees) == 0 || st.Unit != flowdproto.UnitInactive {
+		t.Fatalf("after the refused archive: %+v", st)
+	}
+	// The route reports the same.
+	req := httptest.NewRequest("GET", "/", nil)
+	req.SetPathValue("sessionId", id)
+	rec := httptest.NewRecorder()
+	(&API{Service: r.svc}).CheckArchive(rec, req)
+	var got apitypes.ArchiveCheck
+	_ = json.Unmarshal(rec.Body.Bytes(), &got)
+	if rec.Code != http.StatusOK || fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("check: %d %+v", rec.Code, got)
+	}
+	if code, _ := archiveHTTP(t, r, id, true); code != http.StatusNoContent {
+		t.Fatalf("archive with drop: %d", code)
+	}
+	if se, _ := r.svc.Store.Get(ctx, id); se.ArchivedAt == nil {
+		t.Fatal("not archived with drop")
+	}
+	// An archived session has nothing to check.
+	rec = httptest.NewRecorder()
+	(&API{Service: r.svc}).CheckArchive(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Errorf("check of an archived session: %d", rec.Code)
+	}
+	// A clean session is archived without drop.
+	w = create(t, r, `{"projectId":"p1","repoIds":["r2"],"provider":"claude","model":"m","mode":"ask"}`)
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	if code, e := archiveHTTP(t, r, s.Summary.ID, false); code != http.StatusNoContent {
+		t.Fatalf("clean archive: %d %+v", code, e)
+	}
+	if code, _ := archiveHTTP(t, r, "nope", false); code != http.StatusNotFound {
+		t.Errorf("unknown session: %d", code)
+	}
+}
+
+// A stopped sandbox cannot be checked and is never started for it: without drop the archive is refused as
+// unreachable, with drop it is archived with its cleanup pending.
+func TestArchive_stoppedSandboxNeedsDrop(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`)
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	id := s.Summary.ID
+	r.sb.warmErr = sandboxes.ErrNotWarm
+	ensures := r.sb.ensures.Load()
+	code, e := archiveHTTP(t, r, id, false)
+	if code != http.StatusConflict || e.Code != apitypes.ErrorCodeWorkWouldBeLost || e.ArchiveCheck == nil ||
+		e.ArchiveCheck.Reachable {
+		t.Fatalf("archive in a stopped sandbox: %d %+v", code, e)
+	}
+	check, err := r.svc.CheckArchive(ctx, id)
+	if err != nil || check.Reachable || len(check.Repos) != 0 {
+		t.Errorf("check in a stopped sandbox: %+v %v", check, err)
+	}
+	if code, _ := archiveHTTP(t, r, id, true); code != http.StatusNoContent {
+		t.Fatalf("archive with drop: %d", code)
+	}
+	if n := r.sb.ensures.Load(); n != ensures {
+		t.Errorf("the sandbox was started (%d ensures)", n-ensures)
+	}
+	if se, _ := r.svc.Store.Get(ctx, id); se.ArchivedAt == nil || !se.CleanupPending {
+		t.Errorf("row %+v", se)
+	}
+}
+
+// checkFails is a flowd whose archive check fails.
+type checkFails struct{ flowdproto.API }
+
+func (checkFails) ArchiveCheck(context.Context, string) (flowdproto.ArchiveLoss, error) {
+	return flowdproto.ArchiveLoss{}, flowdproto.ErrUnavailable
+}
+
+// A check that fails while the sandbox runs is a sandbox failure, never "stopped, nothing checked": the owner gets
+// the error, the session is not archived.
+func TestArchive_checkFailsWhileWarm(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`)
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	id := s.Summary.ID
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: checkFails{r.sb.api}}
+	code, e := archiveHTTP(t, r, id, false)
+	if code != http.StatusServiceUnavailable || e.Code != apitypes.ErrorCodeSandboxUnavailable || e.ArchiveCheck != nil {
+		t.Fatalf("archive with a failing check: %d %+v", code, e)
+	}
+	if se, _ := r.svc.Store.Get(ctx, id); se.ArchivedAt != nil {
+		t.Fatal("archived although the check failed")
+	}
+	var ae *apitypes.Error
+	if _, err := r.svc.CheckArchive(ctx, id); !errors.As(err, &ae) || ae.Code != apitypes.ErrorCodeSandboxUnavailable {
+		t.Errorf("check failing while warm: %v", err)
+	}
+	// Not warm by the records while the instance may run: no proof it is stopped either.
+	r.svc.Sandboxes = r.sb
+	r.sb.warmErr = fmt.Errorf("%w (recorded failed)", sandboxes.ErrMayRun)
+	if _, err := r.svc.CheckArchive(ctx, id); !errors.As(err, &ae) || ae.Code != apitypes.ErrorCodeSandboxUnavailable {
+		t.Errorf("check while the sandbox may run: %v", err)
+	}
+}

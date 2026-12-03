@@ -2,8 +2,8 @@
 // Regenerate: CONTRACTGEN_UPDATE=1 go test ./internal/contractgen/ (in backend/)
 
 /** Every error the API answers with. The UI maps each to a sentence in its errors namespace. */
-export type ErrorCode = "not_implemented" | "unauthenticated" | "forbidden" | "preview_origin" | "not_found" | "invalid_request" | "conflict" | "internal" | "upstream" | "github_not_connected" | "sandbox_unavailable" | "sandbox_busy" | "session_archived" | "request_not_pending" | "mode_above_cap" | "provider_unavailable" | "repo_in_use" | "too_many_sessions" | "sandbox_network_missing" | "sandbox_memory_full" | "project_has_sessions" | "sandbox_setup_failed";
-export const ERROR_CODE_VALUES: readonly ErrorCode[] = ["not_implemented", "unauthenticated", "forbidden", "preview_origin", "not_found", "invalid_request", "conflict", "internal", "upstream", "github_not_connected", "sandbox_unavailable", "sandbox_busy", "session_archived", "request_not_pending", "mode_above_cap", "provider_unavailable", "repo_in_use", "too_many_sessions", "sandbox_network_missing", "sandbox_memory_full", "project_has_sessions", "sandbox_setup_failed"];
+export type ErrorCode = "not_implemented" | "unauthenticated" | "forbidden" | "preview_origin" | "not_found" | "invalid_request" | "conflict" | "internal" | "upstream" | "github_not_connected" | "sandbox_unavailable" | "sandbox_busy" | "session_archived" | "request_not_pending" | "mode_above_cap" | "provider_unavailable" | "repo_in_use" | "too_many_sessions" | "sandbox_network_missing" | "sandbox_memory_full" | "project_has_sessions" | "sandbox_setup_failed" | "work_would_be_lost";
+export const ERROR_CODE_VALUES: readonly ErrorCode[] = ["not_implemented", "unauthenticated", "forbidden", "preview_origin", "not_found", "invalid_request", "conflict", "internal", "upstream", "github_not_connected", "sandbox_unavailable", "sandbox_busy", "session_archived", "request_not_pending", "mode_above_cap", "provider_unavailable", "repo_in_use", "too_many_sessions", "sandbox_network_missing", "sandbox_memory_full", "project_has_sessions", "sandbox_setup_failed", "work_would_be_lost"];
 
 export interface Error {
   code: ErrorCode;
@@ -11,6 +11,26 @@ export interface Error {
   field?: string;
   /** For logs and bug reports only; the UI never shows it as the message. */
   detail?: string;
+  /** What the archive would lose, for work_would_be_lost. */
+  archiveCheck?: ArchiveCheck;
+}
+
+export interface ArchiveCheck {
+  /** The sandbox ran and was checked; false: stopped, nothing could be checked. */
+  reachable: boolean;
+  /** Worktrees with something to lose. */
+  repos: RepoLoss[];
+  /** Entries in the session directory that are not a worktree. */
+  strayFiles: number;
+}
+
+export interface RepoLoss {
+  /** owner/name. */
+  repo: string;
+  /** Uncommitted and untracked files. */
+  changedFiles: number;
+  /** Commits no remote holds and the base has no equivalent of. */
+  unpushedCommits: number;
 }
 
 export interface Version {

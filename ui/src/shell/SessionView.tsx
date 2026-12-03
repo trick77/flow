@@ -19,8 +19,10 @@ import {
   updateSession,
   type EventSourceCtor,
 } from "../api";
+import { checkArchive } from "../api/client";
 import type {
   AgentCatalog,
+  ArchiveCheck,
   ErrorCode,
   Sandbox,
   SandboxState,
@@ -30,7 +32,9 @@ import type {
 } from "../api/types.gen";
 import { Composer } from "../composer";
 import { PANEL_ID, ReviewPanel } from "../panel";
+import { formatNumber } from "../i18n/format";
 import type { SessionPatch } from "../sidebar";
+import { needsConfirm, wouldLose } from "../sidebar/useSessionActions";
 import {
   TerminalDrawer,
   TerminalToggle,
@@ -92,6 +96,56 @@ function SandboxNotice({
         </div>
       )}
     </div>
+  );
+}
+
+// ArchiveLoss lists what an archive would lose: per repository its changed
+// files and unpushed commits, then the other files of the session folder;
+// null: the sandbox is stopped and nothing could be checked.
+function ArchiveLoss({ check }: { check: ArchiveCheck | null }) {
+  const { t } = useTranslation("shell");
+  // Ignored files are never counted (node_modules would always ask): the
+  // confirm says they go too.
+  const ignored = <p className="archive-loss">{t("archiveIgnored")}</p>;
+  if (check === null || !check.reachable) {
+    return (
+      <>
+        <p className="archive-loss">{t("archiveUnchecked")}</p>
+        {ignored}
+      </>
+    );
+  }
+  const count = (
+    key: "archiveChangedFiles" | "archiveUnpushedCommits" | "archiveStrayFiles",
+    n: number,
+  ) => t(key, { count: n, n: formatNumber(n) });
+  const lines = check.repos.map((r) => {
+    const parts: string[] = [];
+    if (r.changedFiles > 0) {
+      parts.push(count("archiveChangedFiles", r.changedFiles));
+    }
+    if (r.unpushedCommits > 0) {
+      parts.push(count("archiveUnpushedCommits", r.unpushedCommits));
+    }
+    return t("archiveLossRepo", {
+      repo: r.repo.split("/").pop() ?? r.repo,
+      parts: parts.join(", "),
+    });
+  });
+  if (check.strayFiles > 0) {
+    lines.push(count("archiveStrayFiles", check.strayFiles));
+  }
+  return (
+    <>
+      {lines.length > 0 && (
+        <ul className="archive-loss">
+          {lines.map((l) => (
+            <li key={l}>{l}</li>
+          ))}
+        </ul>
+      )}
+      {ignored}
+    </>
   );
 }
 
@@ -179,10 +233,19 @@ export function SessionView({
   onSeen,
   onUpdated,
   onArchived,
+  archiveAsk,
+  onConfirmArchive,
+  onCancelArchive,
   nav,
   hidden,
   catalog,
 }: {
+  // archiveAsk is an archive from the sidebar that waits for the owner's
+  // confirm here (what it would lose, null: not checked); undefined: none.
+  // onConfirmArchive and onCancelArchive answer it.
+  archiveAsk?: ArchiveCheck | null;
+  onConfirmArchive?: () => void;
+  onCancelArchive?: () => void;
   // catalog names the session's model and offers the models and modes to
   // change to; without it the model id shows, read-only.
   catalog?: AgentCatalog;
@@ -254,13 +317,20 @@ export function SessionView({
     );
   };
   const [terminalOpen, setTerminalOpen] = useState(false);
-  const [asking, setAsking] = useState(false);
+  // The header's archive: asked here only when it would lose work (ask
+  // holds what), sent at once otherwise.
+  const [ask, setAsk] = useState<{ check: ArchiveCheck | null } | null>(null);
+  const [checking, setChecking] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [failed, setFailed] = useState<ErrorCode | null>(null);
-  const archive = () => {
+  const asking = ask !== null || archiveAsk !== undefined;
+  const shownCheck = ask !== null ? ask.check : (archiveAsk ?? null);
+  // archive sends the archive; drop confirms the loss shown. A refusal that
+  // names a loss (the agent wrote since the check) asks with it.
+  const archive = (drop: boolean, check: ArchiveCheck | null) => {
     setArchiving(true);
     setFailed(null);
-    archiveSession(session.id).then(
+    archiveSession(session.id, drop).then(
       () => onArchived?.(),
       (err: unknown) => {
         const code = errorCode(err);
@@ -268,10 +338,50 @@ export function SessionView({
           onArchived?.();
           return;
         }
-        setFailed(code);
         setArchiving(false);
+        const lose = wouldLose(err);
+        if (lose !== undefined) {
+          setAsk({ check: lose });
+          return;
+        }
+        setAsk({ check });
+        setFailed(code);
       },
     );
+  };
+  const toggleAsking = () => {
+    setFailed(null);
+    if (asking) {
+      setAsk(null);
+      if (archiveAsk !== undefined) onCancelArchive?.();
+      return;
+    }
+    setChecking(true);
+    checkArchive(session.id).then(
+      (check) => {
+        setChecking(false);
+        if (needsConfirm(check)) setAsk({ check });
+        else archive(false, check);
+      },
+      // A failed check is an error, not a stopped sandbox: nothing is
+      // archived.
+      (err: unknown) => {
+        setChecking(false);
+        setFailed(errorCode(err));
+      },
+    );
+  };
+  const confirmArchive = () => {
+    if (ask === null) {
+      onConfirmArchive?.();
+      return;
+    }
+    archive(needsConfirm(ask.check), ask.check);
+  };
+  const cancelArchive = () => {
+    setFailed(null);
+    if (ask !== null) setAsk(null);
+    else onCancelArchive?.();
   };
   const tab = useMemo(
     () => ({
@@ -311,10 +421,6 @@ export function SessionView({
   const togglePanel = () => {
     if (!panelOpen) refresh();
     setPanelOpen((o) => !o);
-  };
-  const toggleAsking = () => {
-    setAsking((a) => !a);
-    setFailed(null);
   };
   const openRepo = (repoId: string) => {
     setDiffRepo(repoId);
@@ -386,6 +492,8 @@ export function SessionView({
                     aria-label={t("archive")}
                     title={t("archive")}
                     aria-expanded={asking}
+                    aria-busy={checking || undefined}
+                    disabled={checking}
                     onClick={toggleAsking}
                   >
                     <Icon name="archive" />
@@ -410,6 +518,20 @@ export function SessionView({
             </div>
           </div>
         )}
+        {failed && !asking && (
+          <div className="confirm hdr-confirm" role="alert">
+            {t("archiveCheckFailed")} {t(failed, { ns: "errors" })}
+            <div className="row-inline">
+              <button
+                type="button"
+                className="btn sm ghost"
+                onClick={() => setFailed(null)}
+              >
+                {t("dismiss")}
+              </button>
+            </div>
+          </div>
+        )}
         {asking && (
           <div
             className="confirm hdr-confirm"
@@ -417,6 +539,7 @@ export function SessionView({
             aria-label={t("archive")}
           >
             {t("confirmArchive", { title: session.title })}
+            <ArchiveLoss check={shownCheck} />
             {failed && (
               <p className="hdr-confirm-err" role="alert">
                 {t(failed, { ns: "errors" })}
@@ -427,7 +550,7 @@ export function SessionView({
                 type="button"
                 className="btn sm danger"
                 disabled={archiving}
-                onClick={archive}
+                onClick={confirmArchive}
               >
                 {archiving ? t("archiving") : t("confirmArchiveAction")}
               </button>
@@ -435,7 +558,7 @@ export function SessionView({
                 type="button"
                 className="btn sm ghost"
                 disabled={archiving}
-                onClick={() => setAsking(false)}
+                onClick={cancelArchive}
               >
                 {t("cancel")}
               </button>

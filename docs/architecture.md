@@ -736,7 +736,15 @@ the agent's state, best effort (a failure is logged, never the archive's): Claud
 followed), the SDK recording (`sdk.jsonl`), and an OpenCode session's `ses_<id>` on opencode serve (`DELETE
 /api/session/{id}`; serve down or refusing leaves a marker in `/var/lib/flow/opencode-drop/` for a later retry,
 serve is never started for it). Only `events.jsonl` and `spec.json` stay: the log stays readable. A session
-directory whose claim names another session id is left untouched. Archiving never starts a sandbox (owner
+directory whose claim names another session id is left untouched. The confirm comes from a check: flowd's
+`GET /v1/sessions/{id}/archive-check` counts per worktree the changed files and the commits no remote holds that
+`git cherry` finds no equivalent of in the base (a branch rebase-merged upstream counts none), plus the other entries
+of the session directory; gitignored files (`.env`, local databases, build output) are not counted, or
+`node_modules` would always ask, and the confirm says they go too. `GET /api/sessions/{id}/archive-check` reports
+it. A `DELETE` without `drop=true`, under the session's lock, first stops the host and closes the terminals (nothing
+writes after the check), then checks: anything to lose answers `work_would_be_lost` with the check and leaves the
+session stopped, not archived (its next message resumes it); a stopped sandbox, which cannot be checked, answers the
+same with `reachable` false; a check that fails is `sandbox_unavailable`. Archiving never starts a sandbox (owner
 decision): in a stopped one nothing of the session runs, so the row is marked archived with `cleanup_pending`, and
 the sandbox's next bring-up (start, or Flow's reconnect) removes host and worktrees (`sessions.Service.Sweep`). Only
 "not warm" with the instance stopped or gone, or "no sandbox", counts as stopped; a sandbox not warm by the records

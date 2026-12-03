@@ -53,9 +53,24 @@ export const shell = {
   // Archiving the open session from its header.
   archive: "Archive session",
   confirmArchive:
-    "Archive “{{title}}”? Its worktrees, branches and agent state are deleted, uncommitted and unpushed work included. Its log is kept.",
+    "Archive “{{title}}”? Its worktrees, branches and agent state are deleted, uncommitted, unpushed and ignored files included. Its log is kept.",
   confirmArchiveAction: "Archive",
   archiving: "Archiving…",
+  checkingArchive: "Checking for unsaved work…",
+  // What the archive would lose, one line per repository, then the session
+  // folder; or why nothing could be checked.
+  archiveLossRepo: "{{repo}}: {{parts}}",
+  archiveChangedFiles_one: "{{n}} changed file",
+  archiveChangedFiles_other: "{{n}} changed files",
+  archiveUnpushedCommits_one: "{{n}} unpushed commit",
+  archiveUnpushedCommits_other: "{{n}} unpushed commits",
+  archiveStrayFiles_one: "{{n}} other file in the session folder",
+  archiveStrayFiles_other: "{{n}} other files in the session folder",
+  archiveUnchecked:
+    "The sandbox is stopped: unsaved work in it can't be checked and is deleted.",
+  archiveIgnored:
+    "Ignored files (.env, build output) are not checked and are deleted too.",
+  archiveCheckFailed: "Could not check what archiving would delete.",
   cancel: "Cancel",
   // In place of a session's history while its sandbox does not run.
   sandboxStopped:

@@ -262,8 +262,17 @@
       },
       "delete": {
         "tags": ["sessions"], "operationId": "archiveSession", "x-flow-area": "sessions",
-        "summary": "Archive a session", "description": "Closes its terminal, stops its agent and drops its work: its worktrees (uncommitted and untracked changes included), their branches (commits of their own included, pushed or not) and the agent's session state. The log stays readable. A stopped sandbox is not started: the session is archived at once and its cleanup runs at the sandbox's next start. A sandbox that may still run but cannot be reached fails the archive (sandbox_unavailable).",
-        "responses": { "204": { "description": "Archived." }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+        "summary": "Archive a session", "description": "Closes its terminal, stops its agent and drops its work: its worktrees (uncommitted and untracked changes included), their branches (commits of their own included, pushed or not) and the agent's session state. The log stays readable. A stopped sandbox is not started: the session is archived at once and its cleanup runs at the sandbox's next start. A sandbox that may still run but cannot be reached fails the archive (sandbox_unavailable). Without drop=true an archive that would lose work is refused with work_would_be_lost and the error's archiveCheck says what: under the session's lock the agent and terminal are stopped first, then checked, and a refused session stays stopped, not archived (its next message resumes it). A stopped sandbox cannot be checked and is refused the same way, reachable false; a failing check is sandbox_unavailable. Gitignored files are not checked and go too.",
+        "parameters": [{ "name": "drop", "in": "query", "required": false, "description": "The owner confirmed the loss: archive whatever the check finds.", "schema": { "type": "boolean" } }],
+        "responses": { "204": { "description": "Archived." }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/sessions/{sessionId}/archive-check": {
+      "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
+      "get": {
+        "tags": ["sessions"], "operationId": "checkArchive", "x-flow-area": "sessions",
+        "summary": "What an archive would lose", "description": "Per worktree its changed files and the commits of its own no remote holds (a branch rebased onto the base upstream counts none), plus the other files in the session directory; gitignored files are not counted. A stopped sandbox is never started for it: reachable false, nothing listed. One that may run but cannot be reached, or a failing check, is sandbox_unavailable. An archived session is session_archived.",
+        "responses": { "200": { "description": "The check.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ArchiveCheck" } } } }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
     "/api/sessions/{sessionId}/seen": {
@@ -487,7 +496,7 @@
           "conflict", "internal", "upstream", "github_not_connected", "sandbox_unavailable", "sandbox_busy",
           "session_archived", "request_not_pending", "mode_above_cap", "provider_unavailable", "repo_in_use",
           "too_many_sessions", "sandbox_network_missing", "sandbox_memory_full", "project_has_sessions",
-          "sandbox_setup_failed"
+          "sandbox_setup_failed", "work_would_be_lost"
         ]
       },
       "Error": {
@@ -495,7 +504,24 @@
         "properties": {
           "code": { "$ref": "#/components/schemas/ErrorCode" },
           "field": { "type": "string", "description": "The request field at fault, for invalid_request." },
-          "detail": { "type": "string", "description": "For logs and bug reports only; the UI never shows it as the message." }
+          "detail": { "type": "string", "description": "For logs and bug reports only; the UI never shows it as the message." },
+          "archiveCheck": { "$ref": "#/components/schemas/ArchiveCheck", "description": "What the archive would lose, for work_would_be_lost." }
+        }
+      },
+      "ArchiveCheck": {
+        "type": "object", "required": ["reachable", "repos", "strayFiles"],
+        "properties": {
+          "reachable": { "type": "boolean", "description": "The sandbox ran and was checked; false: stopped, nothing could be checked." },
+          "repos": { "type": "array", "items": { "$ref": "#/components/schemas/RepoLoss" }, "description": "Worktrees with something to lose." },
+          "strayFiles": { "type": "integer", "description": "Entries in the session directory that are not a worktree." }
+        }
+      },
+      "RepoLoss": {
+        "type": "object", "required": ["repo", "changedFiles", "unpushedCommits"],
+        "properties": {
+          "repo": { "type": "string", "description": "owner/name." },
+          "changedFiles": { "type": "integer", "description": "Uncommitted and untracked files." },
+          "unpushedCommits": { "type": "integer", "description": "Commits no remote holds and the base has no equivalent of." }
         }
       },
       "Version": { "type": "object", "required": ["version"], "properties": { "version": { "type": "string" } } },

@@ -1,9 +1,36 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { archiveSession, errorCode, updateSession } from "../api";
-import type { SessionUpdate } from "../api/types.gen";
+import { ApiError, archiveSession, errorCode, updateSession } from "../api";
+import { archiveSessionPath, checkArchive } from "../api/client";
+import type { ArchiveCheck, SessionUpdate } from "../api/types.gen";
 import type { SessionPatch, SessionsState } from "./useSessions";
+
+// ArchiveAsk is an archive that waits for the owner's confirm: what it would
+// lose, null when that could not be checked (sandbox stopped, check failed).
+export interface ArchiveAsk {
+  sessionId: string;
+  check: ArchiveCheck | null;
+}
+
+// needsConfirm: the archive would lose work, or nobody could check.
+export function needsConfirm(check: ArchiveCheck | null): boolean {
+  return (
+    check === null ||
+    !check.reachable ||
+    check.strayFiles > 0 ||
+    check.repos.some((r) => r.changedFiles + r.unpushedCommits > 0)
+  );
+}
+
+// wouldLose reads a refusal of an archive that was not confirmed: what it
+// would lose (null: not checked), or undefined for any other failure.
+export function wouldLose(err: unknown): ArchiveCheck | null | undefined {
+  if (!(err instanceof ApiError) || err.code !== "work_would_be_lost") {
+    return undefined;
+  }
+  return err.archiveCheck ?? null;
+}
 
 // Notice is the line at the sidebar's foot after a row's action: what was
 // done, an undo while it can be taken back, or an error.
@@ -18,9 +45,9 @@ export const NOTICE_MS = 5000;
 
 // archiveOnLeave sends a pending archive as the page goes away: a plain
 // request dies with the page, a keepalive one is delivered.
-function archiveOnLeave(sessionId: string) {
+function archiveOnLeave(sessionId: string, drop: boolean) {
   try {
-    void fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+    void fetch(archiveSessionPath(sessionId, drop), {
       method: "DELETE",
       headers: { Accept: "application/json" },
       credentials: "same-origin",
@@ -35,15 +62,25 @@ function archiveOnLeave(sessionId: string) {
 // once; the notice offers an undo for NOTICE_MS. Pin and mark done are sent
 // at once (undo sends the opposite); an archive only hides the row and is
 // sent when the time is up, the owner takes another action, the page goes
-// or the sidebar unmounts. One notice at a time: an error of a request that
-// ended waits for the notice up to end, it never cuts another one's undo
-// short.
+// or the sidebar unmounts. An archive asks the server first what it would
+// lose: anything (or a stopped sandbox that cannot be checked) waits in
+// asking for the owner's confirm, which then sends it with drop; a failed
+// check is an error notice and archives nothing. One notice at a time:
+// an error of a request that ended waits for the notice up to end, it never
+// cuts another one's undo short.
 export function useSessionActions(
   s: Pick<SessionsState, "sessions" | "patch" | "apply" | "hide" | "unhide">,
 ): {
   pin: (sessionId: string, pinned: boolean) => void;
   settle: (sessionId: string, settled: boolean) => void;
   archive: (sessionId: string) => void;
+  // asking is the archive waiting for the owner's confirm; confirmArchive
+  // archives it dropping what it would lose, cancelArchive keeps it.
+  asking: ArchiveAsk | null;
+  // checking is the session whose archive check is on its way.
+  checking: string | null;
+  confirmArchive: () => void;
+  cancelArchive: () => void;
   notice: Notice | null;
   dismiss: () => void;
   // flush sends the pending archive now and settles when its request ended
@@ -54,8 +91,13 @@ export function useSessionActions(
   const { t } = useTranslation("sidebar");
   const [notice, setNotice] = useState<Notice | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // The archive waiting for its undo window to pass.
-  const pending = useRef<string | null>(null);
+  // The archive waiting for its undo window to pass; drop: confirmed.
+  const pending = useRef<{ id: string; drop: boolean } | null>(null);
+  const [asking, setAsking] = useState<ArchiveAsk | null>(null);
+  // The archive check on its way (its own object: a later one replaces it),
+  // and its session for the row's busy state.
+  const inFlight = useRef<{ sessionId: string } | null>(null);
+  const [checking, setChecking] = useState<string | null>(null);
   // A notice is up; errors that come meanwhile wait in queued. owner is the
   // action whose notice is up: its own failure replaces it at once (its
   // undo would take back nothing).
@@ -77,15 +119,18 @@ export function useSessionActions(
 
   // commit sends the pending archive; leaving: the page goes away. Settles
   // when the request ended.
+  // A plain archive the server refuses (the agent wrote in the meantime)
+  // brings the row back and asks.
   function commit(leaving = false): Promise<void> {
-    const id = pending.current;
-    if (id === null) return Promise.resolve();
+    const p = pending.current;
+    if (p === null) return Promise.resolve();
+    const { id, drop } = p;
     pending.current = null;
     if (leaving) {
-      archiveOnLeave(id);
+      archiveOnLeave(id, drop);
       return Promise.resolve();
     }
-    return archiveSession(id).then(
+    return archiveSession(id, drop).then(
       () => apply({ kind: "session.removed", sessionId: id }),
       (err: unknown) => {
         if (errorCode(err) === "not_found") {
@@ -93,6 +138,11 @@ export function useSessionActions(
           return;
         }
         unhide(id);
+        const check = wouldLose(err);
+        if (check !== undefined) {
+          setAsking({ sessionId: id, check });
+          return;
+        }
         report(err);
       },
     );
@@ -234,18 +284,62 @@ export function useSessionActions(
       }),
     );
 
-  const archive = (sessionId: string) => {
+  // offer hides the row and offers the undo; the archive waits for its time.
+  const offer = (sessionId: string, drop: boolean) => {
     const text = t("noticeArchived", { title: title(sessionId) });
     hide(sessionId);
     // act sends the archive pending before this one; this one waits.
     act({
       text,
       undo: () => {
-        if (pending.current === sessionId) pending.current = null;
+        if (pending.current?.id === sessionId) pending.current = null;
         unhide(sessionId);
       },
     });
-    pending.current = sessionId;
+    pending.current = { id: sessionId, drop };
+  };
+
+  // archive asks what would be lost first: nothing, and it goes as before;
+  // anything (or a stopped sandbox that cannot be checked) and the owner is
+  // asked; a failed check is an error and archives nothing. Only the newest
+  // check counts: one superseded by another archive, or cancelled, is
+  // ignored when it answers; a second archive of the row being checked is
+  // ignored.
+  const archive = (sessionId: string) => {
+    if (inFlight.current?.sessionId === sessionId) return;
+    const mine = { sessionId };
+    inFlight.current = mine;
+    setChecking(sessionId);
+    setAsking(null);
+    const done = () => {
+      if (inFlight.current !== mine) return false;
+      inFlight.current = null;
+      setChecking(null);
+      return true;
+    };
+    checkArchive(sessionId).then(
+      (check) => {
+        if (!done()) return;
+        if (needsConfirm(check)) setAsking({ sessionId, check });
+        else offer(sessionId, false);
+      },
+      (err: unknown) => {
+        if (done()) report(err);
+      },
+    );
+  };
+
+  const confirmArchive = () => {
+    if (asking === null) return;
+    setAsking(null);
+    offer(asking.sessionId, true);
+  };
+
+  // cancelArchive drops the question and a check still on its way.
+  const cancelArchive = () => {
+    inFlight.current = null;
+    setChecking(null);
+    setAsking(null);
   };
 
   const dismiss = () => {
@@ -269,7 +363,7 @@ export function useSessionActions(
   // (persisted) comes back as it was left: the archive is gone by then, so
   // its row and its notice with the Undo go now.
   function leave(e: PageTransitionEvent) {
-    const id = pending.current;
+    const id = pending.current?.id ?? null;
     void commit(true);
     if (!e.persisted || id === null) return;
     apply({ kind: "session.removed", sessionId: id });
@@ -296,5 +390,16 @@ export function useSessionActions(
     };
   }, []);
 
-  return { pin, settle, archive, notice, dismiss, flush };
+  return {
+    pin,
+    settle,
+    archive,
+    asking,
+    checking,
+    confirmArchive,
+    cancelArchive,
+    notice,
+    dismiss,
+    flush,
+  };
 }
