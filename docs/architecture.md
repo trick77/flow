@@ -761,6 +761,9 @@ only, never through slog. The `logs` area serves both: `GET /api/logs` pages the
 attrs, any case; `more` says older ones exist), empty before the database opens; `GET /api/logs/raw` the ring's last
 `lines` (up to 5000), oldest first, with or without a database. Every committed record is announced on `/api/events`
 as `{kind: "log.recorded", logId, level}`, so a viewer follows live with `after=` its newest id.
+`GET /api/projects/{projectId}/sandbox/journal` reads a warm sandbox's journal through flowd (`unit` flowd, opencode,
+docker or `session:<id>`; newest `lines`, 500 default, up to 2000; `since`), redacted the same way; it never starts a
+sandbox, so a token reader cannot bring one up.
 
 **Session.** create (DB row, name, branch) → worktrees on fresh `origin/<default>` → `PUT /v1/sessions/{id}` starts the
 host → `session.started` → turns → idle with the host alive (token economy) → archive (`DELETE /api/sessions/{id}`)

@@ -314,6 +314,11 @@ export interface SetupLog {
   lines: SetupLine[];
 }
 
+export interface Journal {
+  /** Oldest first, redacted. */
+  lines: string[];
+}
+
 export interface ProjectRepo {
   id: string;
   fullName: string;

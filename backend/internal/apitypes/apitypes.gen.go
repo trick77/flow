@@ -414,6 +414,12 @@ type SetupLog struct {
 	Lines []SetupLine  `json:"lines"`
 }
 
+// Journal is part of the contract.
+type Journal struct {
+	// Oldest first, redacted.
+	Lines []string `json:"lines"`
+}
+
 // ProjectRepo is part of the contract.
 type ProjectRepo struct {
 	ID            string `json:"id"`

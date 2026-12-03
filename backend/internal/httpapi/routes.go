@@ -49,6 +49,7 @@ var Routes = []Route{
 	{"POST", "/api/projects/{projectId}/sandbox/stop", "stopSandbox", "sandboxes", false, false, func(a *Areas) http.HandlerFunc { return a.Sandboxes.StopSandbox }},
 	{"POST", "/api/projects/{projectId}/sandbox/rebuild", "rebuildSandbox", "sandboxes", false, false, func(a *Areas) http.HandlerFunc { return a.Sandboxes.RebuildSandbox }},
 	{"GET", "/api/projects/{projectId}/sandbox/setup-log", "getSetupLog", "sandboxes", false, true, func(a *Areas) http.HandlerFunc { return a.Sandboxes.GetSetupLog }},
+	{"GET", "/api/projects/{projectId}/sandbox/journal", "readSandboxJournal", "sandboxes", false, true, func(a *Areas) http.HandlerFunc { return a.Sandboxes.ReadSandboxJournal }},
 
 	{"GET", "/api/agents", "listAgents", "sessions", false, false, func(a *Areas) http.HandlerFunc { return a.Sessions.ListAgents }},
 	{"GET", "/api/sessions", "listSessions", "sessions", false, true, func(a *Areas) http.HandlerFunc { return a.Sessions.ListSessions }},
