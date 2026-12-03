@@ -163,6 +163,12 @@ export interface SessionsState extends Lists {
   // removedRev counts the stream's session.removed frames: a list of
   // archived sessions reads itself again.
   removedRev: number;
+  // logRev counts log.recorded frames: an open log page reads the records
+  // above its newest. logAlertId is the highest record id among those frames
+  // at WARN or ERROR (0: none since the page loaded): the sidebar's dot.
+  // Both change at most once per LOG_COMMIT_MS.
+  logRev: number;
+  logAlertId: number;
   // reload asks for both lists again; it settles when they are applied.
   reload: () => Promise<void>;
 }
@@ -184,6 +190,10 @@ function withoutHidden(
 
 const empty: Lists = { sessions: [], projects: [] };
 
+// LOG_COMMIT_MS is how often log.recorded frames reach logRev and logAlertId
+// at most.
+export const LOG_COMMIT_MS = 500;
+
 // A change made while a load is under way, applied again on top of its
 // answer: a stream event, or an answer of the owner's own request.
 type Change = { e: Answer; answer: boolean };
@@ -203,6 +213,8 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
   const [profileRev, setProfileRev] = useState(0);
   const [connectionsRev, setConnectionsRev] = useState(0);
   const [removedRev, setRemovedRev] = useState(0);
+  const [logRev, setLogRev] = useState(0);
+  const [logAlertId, setLogAlertId] = useState(0);
   // Kept apart from the lists: a load replaces those, not this.
   const [hidden, setHidden] = useState<ReadonlySet<string>>(noneHidden);
   const generation = useRef(0);
@@ -246,6 +258,17 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
     );
   }, []);
 
+  // log.recorded frames since the last commit to logRev/logAlertId.
+  const logPending = useRef({ rev: 0, alertId: 0 });
+  const logTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (logTimer.current !== null) clearTimeout(logTimer.current);
+      logTimer.current = null;
+    },
+    [],
+  );
+
   useEffect(() => {
     void reload();
     return streamAppEvents({
@@ -258,6 +281,28 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
           setConnectionsRev((r) => r + 1);
         }
         if (e.kind === "session.removed") setRemovedRev((r) => r + 1);
+        if (e.kind === "log.recorded") {
+          const log = logPending.current;
+          log.rev += 1;
+          const id = e.logId;
+          if (
+            (e.level === "WARN" || e.level === "ERROR") &&
+            typeof id === "number"
+          ) {
+            log.alertId = Math.max(log.alertId, id);
+          }
+          // Committed once per LOG_COMMIT_MS: a busy log must not render the
+          // whole app on every frame.
+          if (logTimer.current === null) {
+            logTimer.current = setTimeout(() => {
+              logTimer.current = null;
+              setLogRev(logPending.current.rev);
+              setLogAlertId(logPending.current.alertId);
+            }, LOG_COMMIT_MS);
+          }
+          // Nothing in the lists changes.
+          return;
+        }
         during.current?.push({ e, answer: false });
         setLists((prev) => applyAppEvent(prev, e));
         setHidden((h) => withoutHidden(h, e));
@@ -355,6 +400,8 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
     unhide,
     hidden: hiddenSessions,
     removedRev,
+    logRev,
+    logAlertId,
     apply,
     reload,
   };

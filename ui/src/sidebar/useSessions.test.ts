@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { SessionSummary } from "../api/types.gen";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { json, routeFetch } from "../test/routeFetch";
-import { useSessions } from "./useSessions";
+import { LOG_COMMIT_MS, useSessions } from "./useSessions";
 
 const s = (id: string): SessionSummary => ({
   id,
@@ -90,5 +90,85 @@ describe("useSessions hidden sessions", () => {
       pinned: true,
       settled: false,
     });
+  });
+});
+
+describe("useSessions log.recorded", () => {
+  beforeEach(() => FakeEventSource.reset());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  const loaded = async () => {
+    routeFetch({
+      "GET /api/sessions": json(200, { items: [s("a")] }),
+      "GET /api/projects": json(200, { items: [] }),
+    });
+    let renders = 0;
+    const view = renderHook(() => {
+      renders++;
+      return useSessions(FakeEventSource);
+    });
+    await waitFor(() => expect(view.result.current.sessions).toHaveLength(1));
+    // Frames from here on run on fake timers.
+    vi.useFakeTimers();
+    const emit = (logId: number, level: string) =>
+      act(() =>
+        FakeEventSource.forUrl("/api/events")[0].emit("app", {
+          kind: "log.recorded",
+          logId,
+          level,
+        }),
+      );
+    const tick = (ms: number) =>
+      act(() => {
+        vi.advanceTimersByTime(ms);
+      });
+    return { ...view, emit, tick, renders: () => renders };
+  };
+
+  it("counts every frame and keeps the highest warn or error id, once per window", async () => {
+    const { result, emit, tick } = await loaded();
+    expect(result.current.logRev).toBe(0);
+    expect(result.current.logAlertId).toBe(0);
+    emit(10, "INFO");
+    // Nothing committed before the window ends.
+    expect(result.current.logRev).toBe(0);
+    tick(LOG_COMMIT_MS);
+    expect(result.current.logRev).toBe(1);
+    expect(result.current.logAlertId).toBe(0);
+    emit(11, "WARN");
+    emit(12, "INFO");
+    tick(LOG_COMMIT_MS - 1);
+    expect(result.current.logRev).toBe(1);
+    tick(1);
+    expect(result.current.logRev).toBe(3);
+    expect(result.current.logAlertId).toBe(11);
+    emit(13, "ERROR");
+    emit(9, "ERROR");
+    tick(LOG_COMMIT_MS);
+    expect(result.current.logAlertId).toBe(13);
+    // The lists stay as they are.
+    expect(result.current.sessions.map((x) => x.id)).toEqual(["a"]);
+  });
+
+  it("renders once for a flood of frames", async () => {
+    const { result, emit, tick, renders } = await loaded();
+    const before = renders();
+    for (let i = 1; i <= 50; i++) emit(i, i === 20 ? "WARN" : "INFO");
+    expect(renders()).toBe(before);
+    tick(LOG_COMMIT_MS);
+    expect(renders()).toBe(before + 1);
+    expect(result.current.logRev).toBe(50);
+    expect(result.current.logAlertId).toBe(20);
+  });
+
+  it("drops the pending commit on unmount", async () => {
+    const { emit, unmount } = await loaded();
+    emit(1, "ERROR");
+    expect(vi.getTimerCount()).toBe(1);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
