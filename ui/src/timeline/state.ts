@@ -44,11 +44,14 @@ export function sameLine(
 
 export type StreamAction =
   | { type: "event"; event: TypedEvent }
+  // Several frames at once, in the order they came: the same state as each
+  // applied as an event, with one new events array for all of them.
+  | { type: "events"; events: readonly TypedEvent[] }
   // The stream (re)opened: open blocks are unknown until the next snapshot
   // or delta.
   | { type: "open" };
 
-// reduceStream applies one frame. Durable events at or below lastSeq are
+// reduceStream applies frames. Durable events at or below lastSeq are
 // replays and dropped; the stream helper drops them already, this keeps the
 // state right whatever feeds it.
 export function reduceStream(
@@ -58,20 +61,29 @@ export function reduceStream(
   if (action.type === "open") {
     return state.live.length === 0 ? state : { ...state, live: [] };
   }
-  const e = action.event;
+  const batch = action.type === "event" ? [action.event] : action.events;
+  const appended: TypedEvent[] = [];
+  let next = state;
+  for (const e of batch) next = step(next, e, appended);
+  if (appended.length === 0) return next;
+  const events = state.events.concat(appended);
+  // An empty log starts a line of its own: emptyStream is shared.
+  lines.set(events, (state.events.length > 0 && lines.get(state.events)) || {});
+  return { ...next, events };
+}
+
+// step applies one frame but for the events array: a durable event goes to
+// appended, the caller adds them all at once.
+function step(
+  state: StreamState,
+  e: TypedEvent,
+  appended: TypedEvent[],
+): StreamState {
   if (isDurable(e.kind)) {
     const seq = e.seq ?? state.lastSeq + 1;
     if (seq <= state.lastSeq) return state;
-    const next: StreamState = {
-      ...state,
-      events: [...state.events, e],
-      lastSeq: seq,
-    };
-    // An empty log starts a line of its own: emptyStream is shared.
-    lines.set(
-      next.events,
-      (state.events.length > 0 && lines.get(state.events)) || {},
-    );
+    appended.push(e);
+    const next: StreamState = { ...state, lastSeq: seq };
     if (e.kind === "assistant.text") {
       const id = e.data.blockId;
       next.live = state.live.filter((b) => b.blockId !== id);
