@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -115,6 +116,10 @@ func TestApplyMirror_bringsBackASettledSession(t *testing.T) {
 		{"turn start", Mirror{TurnStarted: true}, true},
 		{"unseen", Mirror{Unseen: true}, true},
 	} {
+		// Back to idle first: a session left waiting by the previous case cannot be set aside.
+		if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{Status: "idle"}); err != nil {
+			t.Fatal(err)
+		}
 		if err := r.svc.Store.Update(t.Context(), id, Patch{Settled: &settled}); err != nil {
 			t.Fatal(err)
 		}
@@ -211,5 +216,79 @@ func TestListSessions_archivedAndFlags(t *testing.T) {
 	}
 	if side := list("/api/sessions?archived=false"); len(side) != 2 {
 		t.Errorf("archived=false: %+v", side)
+	}
+}
+
+// A session waiting for the owner is never set aside: the service refuses with conflict before anything is written,
+// and the store's own guard refuses too (a status mirrored after the read). A failure may be put away.
+func TestUpdateSession_settleRefusedWhileWaiting(t *testing.T) {
+	r := newRig(t)
+	updates, unsub, _ := r.hub.Subscribe("")
+	defer unsub()
+	for _, status := range []string{"approval", "question", "plan"} {
+		id := newSession(t, r)
+		if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{Status: status}); err != nil {
+			t.Fatal(err)
+		}
+		updatesOf(updates, id)
+		before, _ := r.svc.Store.Get(t.Context(), id)
+		w := patch(t, r, id, `{"settled":true,"title":"never"}`)
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"field":"settled"`) {
+			t.Errorf("%s: %d %s", status, w.Code, w.Body)
+		}
+		if se, _ := r.svc.Store.Get(t.Context(), id); se.SettledAt != nil || se.Title != before.Title ||
+			!se.UpdatedAt.Equal(before.UpdatedAt) {
+			t.Errorf("%s: row written %+v", status, se)
+		}
+		if got := updatesOf(updates, id); len(got) != 0 {
+			t.Errorf("%s: published %+v", status, got)
+		}
+		settled := true
+		if err := r.svc.Store.Update(t.Context(), id, Patch{Settled: &settled}); !errors.Is(err, ErrNeedsOwner) {
+			t.Errorf("%s: store guard %v", status, err)
+		}
+		if se, _ := r.svc.Store.Get(t.Context(), id); se.SettledAt != nil {
+			t.Errorf("%s: store guard wrote", status)
+		}
+	}
+	settled := true
+	if err := r.svc.Store.Update(t.Context(), "nope", Patch{Settled: &settled}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing session: %v", err)
+	}
+	id := newSession(t, r)
+	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{Status: "failed"}); err != nil {
+		t.Fatal(err)
+	}
+	if w := patch(t, r, id, `{"settled":true}`); w.Code != http.StatusOK {
+		t.Errorf("failed: %d %s", w.Code, w.Body)
+	}
+	if se, _ := r.svc.Store.Get(t.Context(), id); se.SettledAt == nil {
+		t.Error("failed session not set aside")
+	}
+}
+
+// A turn end brings a set-aside session back only when the owner has not seen it: with seen_seq already at the
+// event's seq (a mark from the session stream ahead of the mirror) it stays set aside.
+func TestApplyMirror_seenTurnEndKeepsSettled(t *testing.T) {
+	r := newRig(t)
+	id := newSession(t, r)
+	settled := true
+	if err := r.svc.Store.MarkSeen(t.Context(), id, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Store.Update(t.Context(), id, Patch{Settled: &settled}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{LastSeq: 5, TurnEnded: true, Unseen: true}); err != nil {
+		t.Fatal(err)
+	}
+	if se, _ := r.svc.Store.Get(t.Context(), id); se.SettledAt == nil || se.Unseen {
+		t.Errorf("seen turn end: settled %v, unseen %v", se.SettledAt, se.Unseen)
+	}
+	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{LastSeq: 6, TurnEnded: true, Unseen: true}); err != nil {
+		t.Fatal(err)
+	}
+	if se, _ := r.svc.Store.Get(t.Context(), id); se.SettledAt != nil || !se.Unseen {
+		t.Errorf("unseen turn end: settled %v, unseen %v", se.SettledAt, se.Unseen)
 	}
 }

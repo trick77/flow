@@ -167,14 +167,26 @@ func (s SQL) Update(ctx context.Context, id string, p Patch) error {
 	default:
 		q, args = q+`, pinned = 0, unsettled_at = ?`, append(args, args[0])
 	}
+	where := ` WHERE id = ?`
 	switch {
 	case p.Settled == nil:
 	case *p.Settled:
+		// A session waiting for the owner is never set aside, also when the mirror wrote that status after the
+		// caller read the row.
 		q, args = q+`, settled_at = ?, pinned = 0`, append(args, args[0])
+		where += ` AND status NOT IN ('approval', 'question', 'plan')`
 	default:
 		q, args = q+`, settled_at = NULL, unsettled_at = ?`, append(args, args[0])
 	}
-	res, err := s.DB.ExecContext(ctx, q+` WHERE id = ?`, append(args, id)...)
+	res, err := s.DB.ExecContext(ctx, q+where, append(args, id)...)
+	if err == nil && p.Settled != nil && *p.Settled {
+		if n, _ := res.RowsAffected(); n == 0 {
+			if _, err := s.Get(ctx, id); err != nil {
+				return err
+			}
+			return fmt.Errorf("%w: session %s", ErrNeedsOwner, id)
+		}
+	}
 	return affected(res, err, "session "+id)
 }
 
@@ -229,8 +241,15 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 	if m.TurnEnded {
 		q += `, turn_started_at = NULL`
 	}
-	// A set-aside session never hides something that needs the owner: it comes back to the main list.
-	if m.Unseen || m.TurnStarted || needsOwner(m.Status) {
+	// A set-aside session never hides something that needs the owner: it comes back to the main list. An unseen mark
+	// brings it back only where it marks the row unseen (the owner has not seen that seq yet); SET reads the row as it
+	// was, so seen_seq is the same here as in unseen's CASE.
+	switch {
+	case m.TurnStarted || needsOwner(m.Status):
+		q += `, settled_at = NULL`
+	case m.Unseen && m.LastSeq > 0:
+		q, args = q+`, settled_at = CASE WHEN seen_seq >= ? THEN settled_at ELSE NULL END`, append(args, m.LastSeq)
+	case m.Unseen:
 		q += `, settled_at = NULL`
 	}
 	if m.Model != "" {
@@ -274,8 +293,11 @@ func (s SQL) SettleIdle(ctx context.Context, before, now time.Time) ([]string, e
 
 // MarkSeen implements Store.
 func (s SQL) MarkSeen(ctx context.Context, id string, seq int64) error {
+	// A mark that clears unseen stamps unsettled_at: the idle rule counts its days from when the owner looked.
 	res, err := s.DB.ExecContext(ctx, `UPDATE sessions SET seen_seq = max(seen_seq, ?),
-		unseen = CASE WHEN ? >= last_seq THEN 0 ELSE unseen END WHERE id = ?`, seq, seq, id)
+		unsettled_at = CASE WHEN unseen = 1 AND ? >= last_seq THEN ? ELSE unsettled_at END,
+		unseen = CASE WHEN ? >= last_seq THEN 0 ELSE unseen END WHERE id = ?`,
+		seq, seq, store.Format(time.Now()), seq, id)
 	return affected(res, err, "session "+id)
 }
 

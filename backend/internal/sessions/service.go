@@ -550,6 +550,11 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	if f.Pinned != nil && *f.Pinned && f.Settled != nil && *f.Settled {
 		return apitypes.Session{}, apitypes.Invalid("settled")
 	}
+	// A session waiting for the owner is never set aside; a failure may be put away. Checked before any command goes
+	// out; the store's write guards it again against a status mirrored meanwhile.
+	if f.Settled != nil && *f.Settled && needsOwner(se.Status) && se.Status != string(event.SessionStatusFailed) {
+		return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "settled"}
+	}
 	title := ""
 	if in.Title != "" {
 		var ok bool
@@ -615,6 +620,9 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	rowChange := title != "" || f.Pinned != nil || f.Settled != nil
 	if rowChange {
 		err = s.Store.Update(ctx, id, Patch{Title: title, Pinned: f.Pinned, Settled: f.Settled})
+		if errors.Is(err, ErrNeedsOwner) {
+			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "settled"}
+		}
 	}
 	if err == nil {
 		se, err = s.Store.Get(ctx, id)
