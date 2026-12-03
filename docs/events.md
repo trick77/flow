@@ -493,8 +493,10 @@ reads the child's pending lists and shows it again. A frame of a running child w
 opens such a turn too. One that opens after a turn ended while its execution may still run (a catch-up that gave
 out, an unconfirmed stop) drops the parent's frames until the parent's next `session.execution.started`: they are
 that execution's tail, and its end would end the turn while the child works. The catch-up after a stream break
-does the same: a run the reconnect finds executing whose trigger is the ended turn's anchor is that tail and is not
-taken up (no rows, no steps, no anchor); from the record only a report run after that execution's end goes in. When a child ends the server enqueues its result for the parent (synthetic item,
+does the same: a run the reconnect finds executing whose trigger is the anchor of the last anchored turn that ended
+so is that tail and is not taken up (no rows, no steps, no anchor); from the record only a report run after that
+execution's end goes in. A report run the reconnect takes up, or a session it finds idle, ends the dropping, since
+the break took the start frame that would have. When a child ends the server enqueues its result for the parent (synthetic item,
 `metadata.childID`) and starts the parent's report run for it; that run goes on inside the open turn, its first
 delivery anchors it, and its end ends the turn, whatever other children still run (the next turn opens at once for
 them). Each child's report is a parent run of its own. When the last running child has ended and no report run starts

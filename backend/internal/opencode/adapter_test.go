@@ -8090,8 +8090,10 @@ func TestSubagentCoverTurnDropsOldTail(t *testing.T) {
 // replaced by a fresh fake.
 func oldRunCoverRig(t *testing.T, o opts) (*rig, *fakeServe) {
 	t.Helper()
+	// The bound ends the first catch-up only, which every read refuses; it is far above what a reconnect that can read
+	// the record takes, so the later catch-ups finish inside it.
 	old := opencode.ResyncTimeout
-	opencode.ResyncTimeout = 200 * time.Millisecond
+	opencode.ResyncTimeout = time.Second
 	t.Cleanup(func() { opencode.ResyncTimeout = old })
 	const child = "ses_child"
 	f := newFake(t)
@@ -8131,15 +8133,16 @@ func oldRunCoverRig(t *testing.T, o opts) (*rig, *fakeServe) {
 	return r, f
 }
 
-// breakAndSettle breaks the stream and waits until the reconnect is handled: a child text pushed after it is logged.
-func breakAndSettle(t *testing.T, r *rig, block string) {
+// breakAndSettle breaks the stream and waits until the reconnect is handled: a child text of the message pushed after
+// it is logged.
+func breakAndSettle(t *testing.T, r *rig, message string) {
 	t.Helper()
 	f := r.f
 	connected := f.connectedCount()
 	f.closeStreams()
 	waitFor(t, "the reconnect", func() bool { return f.connectedCount() > connected })
-	childText(f, "ses_child", strings.TrimSuffix(block, ":0"), "child at work")
-	waitFor(t, "the child's text after the reconnect", func() bool { return blockCount(r.events(), block+":0") == 1 })
+	childText(f, "ses_child", message, "child at work")
+	waitFor(t, "the child's text after the reconnect", func() bool { return blockCount(r.events(), message+":0") == 1 })
 }
 
 // A turn opened for a child over an execution that still runs (its turn ended while it ran) does not take that run on
@@ -8239,14 +8242,191 @@ func TestSubagentCoverReconnectIdleParentReportWait(t *testing.T) {
 	f.jobs = nil
 	f.mu.Unlock()
 	childEnds(f, child, "msg_res")
-	// Several report waits long: the turn ends by now if the wait was armed.
-	time.Sleep(400 * time.Millisecond)
-	evs := r.events()
-	if n := count(evs, event.KindTurnEnded); n != 3 {
-		t.Fatalf("%d turn.ended, want the child's turn ended by the report wait", n)
-	}
+	evs := r.waitKind(event.KindTurnEnded, 3)
 	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
 		t.Errorf("turn.ended %+v, want completed", te)
+	}
+}
+
+// A report run that executes at a reconnect of a turn opened for a child over an earlier run's tail is the turn's own:
+// its frames after the reconnect are translated though the break took its start frame, and its end ends the turn with
+// all its steps.
+func TestSubagentCoverReconnectRunningReportLive(t *testing.T) {
+	const child = "ses_child"
+	r, f := oldRunCoverRig(t, opts{reportTimeout: 50 * time.Millisecond})
+	f.mu.Lock()
+	f.jobs = nil
+	f.messageBySession = map[string][]map[string]any{child: {idleEntry("msg_cidle", "succeeded"), childPrompt()}}
+	f.messageList = append([]map[string]any{
+		recordStep("msg_rep1", "the report begins", 10, 1),
+		{"id": "msg_res", "type": "synthetic",
+			"metadata": map[string]any{"source": "subagent", "childID": child, "state": "completed"}},
+		idleEntry("msg_yidle", "succeeded"),
+	}, f.messageList...)
+	f.mu.Unlock()
+	connected := f.connectedCount()
+	f.closeStreams()
+	waitFor(t, "the report from the record", func() bool {
+		return f.connectedCount() > connected && blockCount(r.events(), "msg_rep1:0") == 1
+	})
+	pushStep(f, "msg_rep2", "the report ends", 20, 2)
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	evs := r.waitKind(event.KindTurnEnded, 3)
+	_, turns := turnStarts(t, evs)
+	if got := textsIn(t, evs, turns[2]); !slices.Equal(got, []string{"msg_c1:0", "msg_rep1:0", "msg_rep2:0"}) {
+		t.Errorf("texts in the provider's turn %v, want the child's and the whole report", got)
+	}
+	te := lastTurnEnded(t, evs)
+	if want := (event.Usage{InputTokens: 30, OutputTokens: 3}); te.Usage == nil || *te.Usage != want ||
+		te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want both report steps, completed", te)
+	}
+}
+
+// A turn opened for a child over an earlier run's tail ends without an anchor while that run still executes (its
+// catch-up gives out too): the earlier run stays the one already shown, so the next turn for the child does not take it
+// on a reconnect, and its rows are not logged again.
+func TestSubagentCoverEndedUnanchoredKeepsStale(t *testing.T) {
+	r, f := oldRunCoverRig(t, opts{})
+	f.mu.Lock()
+	f.messageStatus = http.StatusInternalServerError
+	f.activeStatus = http.StatusInternalServerError
+	f.mu.Unlock()
+	f.closeStreams()
+	evs := r.waitKind(event.KindTurnStarted, 4)
+	if n := count(evs, event.KindTurnEnded); n != 3 {
+		t.Fatalf("%d turn.ended, want the first turn for the child ended", n)
+	}
+	f.mu.Lock()
+	f.messageStatus, f.activeStatus = 0, 0
+	f.mu.Unlock()
+	breakAndSettle(t, r, "msg_c2")
+	evs = r.events()
+	if n := blockCount(evs, "msg_old:0"); n != 1 {
+		t.Errorf("the old run's text logged %d times, want once", n)
+	}
+	if n := count(evs, event.KindTurnEnded); n != 3 {
+		t.Errorf("%d turn.ended, want the second turn for the child open", n)
+	}
+}
+
+// mutedCoverRig opens a turn for a child's work while a cancelled job's result is outstanding, and the run the server
+// starts for it is stopped (muteRun); the stream breaks before that run's delivery is seen, so the turn has no anchor.
+// The fake then answers as the caller sets it up for the reconnect.
+func mutedCoverRig(t *testing.T) (*rig, *fakeServe) {
+	t.Helper()
+	const child = "ses_child"
+	f := newFake(t)
+	f.jobs = []map[string]any{runningJob(f, "sh_1")}
+	f.interruptReplyFor = func(int) bool { return true }
+	r := subagentRigWith(t, opts{serve: f}, func(f *fakeServe) { subagentStart(f, "call_sub", child, true) })
+	r.backgroundStop("i1")
+	waitFor(t, "the cancel", func() bool { return len(f.jobCancelIDs()) == 1 })
+	f.mu.Lock()
+	f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running"}}
+	f.messageBySession = map[string][]map[string]any{child: {childPrompt()}}
+	f.mu.Unlock()
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": child}))
+	childText(f, child, "msg_c1", "child at work")
+	coverText(t, r, "msg_c1:0")
+	interrupts := f.interruptCount()
+	f.push(jobResult(f, "msg_wake", "sh_1", "cancelled"))
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	waitFor(t, "the stop of the wake-up", func() bool { return f.interruptCount() > interrupts })
+	return r, f
+}
+
+// The run stopped for a cancelled job's result ends in a break, and at the reconnect a report run executes: that run is
+// not the muted one, so its end is translated as the turn's end (here a failure), not taken for the muted run's.
+func TestSubagentCoverReconnectRunAfterMutedRun(t *testing.T) {
+	r, f := mutedCoverRig(t)
+	f.mu.Lock()
+	f.messageList = []map[string]any{
+		recordStep("msg_rep1", "the report begins", 10, 1),
+		recordTrigger("msg_r"),
+		idleEntry("msg_widle", "interrupted"),
+		{"id": "msg_wake", "type": "synthetic",
+			"metadata": map[string]any{"source": "shell", "jobID": "sh_1", "state": "cancelled"}},
+		idleEntry("msg_lidle", "succeeded"),
+		{"id": firstPrompt, "type": "user"},
+	}
+	f.mu.Unlock()
+	breakAndSettle(t, r, "msg_c2")
+	if n := blockCount(r.events(), "msg_rep1:0"); n != 1 {
+		t.Fatalf("the report's text from the record logged %d times, want once", n)
+	}
+	f.push(jsonFrame("session.execution.failed", map[string]any{"sessionID": f.sid,
+		"error": map[string]any{"name": "APIError", "message": "boom"}}))
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeError {
+		t.Errorf("turn.ended %+v, want the report run's failure", te)
+	}
+}
+
+// A cancelled job's result is outstanding when the stream breaks, and its run starts and ends in the break: the
+// reconnect finds the session idle, so the item was delivered. A child's report run after it is not stopped as that
+// item's wake-up: it runs in the turn and ends it.
+func TestSubagentCoverReconnectForgetsMutedItem(t *testing.T) {
+	const child = "ses_child"
+	f := newFake(t)
+	f.jobs = []map[string]any{runningJob(f, "sh_1")}
+	f.interruptReplyFor = func(int) bool { return true }
+	r := subagentRigWith(t, opts{serve: f}, func(f *fakeServe) { subagentStart(f, "call_sub", child, true) })
+	r.backgroundStop("i1")
+	waitFor(t, "the cancel", func() bool { return len(f.jobCancelIDs()) == 1 })
+	f.mu.Lock()
+	f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running"}}
+	f.messageBySession = map[string][]map[string]any{child: {childPrompt()}}
+	f.mu.Unlock()
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": child}))
+	childText(f, child, "msg_c1", "child at work")
+	coverText(t, r, "msg_c1:0")
+	f.push(jobResult(f, "msg_wake", "sh_1", "cancelled"))
+	f.mu.Lock()
+	f.active = false
+	f.messageList = []map[string]any{
+		idleEntry("msg_widle", "succeeded"),
+		{"id": "msg_wake", "type": "synthetic",
+			"metadata": map[string]any{"source": "shell", "jobID": "sh_1", "state": "cancelled"}},
+		idleEntry("msg_lidle", "succeeded"),
+		{"id": firstPrompt, "type": "user"},
+	}
+	f.mu.Unlock()
+	breakAndSettle(t, r, "msg_c2")
+	interrupts := f.interruptCount()
+	f.mu.Lock()
+	f.jobs = nil
+	f.mu.Unlock()
+	childEnds(f, child, "msg_res")
+	reportRun(f, "msg_res", "msg_rep", "the report")
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	if n := f.interruptCount(); n != interrupts {
+		t.Errorf("%d interrupts after the reconnect, want none", n-interrupts)
+	}
+	if n := blockCount(evs, "msg_rep:0"); n != 1 {
+		t.Errorf("the report's text logged %d times, want once", n)
+	}
+}
+
+// The run stopped for a cancelled job's result has ended when the reconnect asks, but its end frame comes after the
+// reconnect: it is still that run's end, which ends the turn as the stopped run's (completed), not as a stop of the
+// owner's.
+func TestSubagentCoverReconnectMutedEndAfter(t *testing.T) {
+	r, f := mutedCoverRig(t)
+	f.mu.Lock()
+	f.active = false
+	f.messageList = []map[string]any{
+		{"id": "msg_wake", "type": "synthetic",
+			"metadata": map[string]any{"source": "shell", "jobID": "sh_1", "state": "cancelled"}},
+		idleEntry("msg_lidle", "succeeded"),
+		{"id": firstPrompt, "type": "user"},
+	}
+	f.mu.Unlock()
+	breakAndSettle(t, r, "msg_c2")
+	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want the turn for the child completed", te)
 	}
 }
 
