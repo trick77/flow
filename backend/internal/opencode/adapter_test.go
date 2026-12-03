@@ -8075,6 +8075,143 @@ func TestSubagentCoverTurnDropsOldTail(t *testing.T) {
 	}
 }
 
+// oldRunCoverRig runs a turn the server started (trigger msg_y) that launches a child and logs msg_old, then ends it
+// while its execution runs on (its catch-up gives out), so the turn the child gets opens over that run's tail. A break
+// follows while the old run still executes: the record since the last idle entry is that run's, whose trigger is the
+// anchor of the turn that ended (stale). Once the reconnect settled (a child frame after it is logged), the cover turn
+// is open and the old run may end, which the caller sets up for the next break.
+func oldRunCoverRig(t *testing.T) (*rig, *fakeServe) {
+	t.Helper()
+	old := opencode.ResyncTimeout
+	opencode.ResyncTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { opencode.ResyncTimeout = old })
+	const child = "ses_child"
+	f := newFake(t)
+	r := providerRig(t, f)
+	f.mu.Lock()
+	f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running"}}
+	f.messageBySession = map[string][]map[string]any{child: {childPrompt()}}
+	f.mu.Unlock()
+	startProviderRun(t, r)
+	f.push(delivered(f, "msg_y"))
+	launch(f, "call_sub", child)
+	pushStep(f, "msg_old", "the old run", 5, 1)
+	waitFor(t, "the old run's text", func() bool { return blockCount(r.events(), "msg_old:0") == 1 })
+	f.mu.Lock()
+	f.messageStatus = http.StatusInternalServerError
+	f.mu.Unlock()
+	f.closeStreams()
+	evs := r.waitKind(event.KindTurnStarted, 3)
+	if starts, _ := turnStarts(t, evs); starts[2].Origin != event.TurnOriginProvider {
+		t.Fatalf("turn.started %+v, want the provider's for the child", starts[2])
+	}
+	if n := count(evs, event.KindTurnEnded); n != 2 {
+		t.Fatalf("%d turn.ended, want the old run's turn ended", n)
+	}
+	f.mu.Lock()
+	f.messageStatus = 0
+	f.active = true
+	f.messageList = []map[string]any{
+		recordStep("msg_old", "the old run", 5, 1),
+		recordTrigger("msg_y"),
+		idleEntry("msg_lidle", "succeeded"),
+		{"id": firstPrompt, "type": "user"},
+	}
+	f.mu.Unlock()
+	breakAndSettle(t, r, "msg_c1")
+	return r, f
+}
+
+// breakAndSettle breaks the stream and waits until the reconnect is handled: a child text pushed after it is logged.
+func breakAndSettle(t *testing.T, r *rig, block string) {
+	t.Helper()
+	f := r.f
+	connected := f.connectedCount()
+	f.closeStreams()
+	waitFor(t, "the reconnect", func() bool { return f.connectedCount() > connected })
+	childText(f, "ses_child", strings.TrimSuffix(block, ":0"), "child at work")
+	waitFor(t, "the child's text after the reconnect", func() bool { return blockCount(r.events(), block+":0") == 1 })
+}
+
+// A turn opened for a child over an execution that still runs (its turn ended while it ran) does not take that run on
+// a reconnect: the run is still executing then, and ends during the next break while the child works. Its rows are not
+// logged again, the turn stays open, and its steps stay out of the turn's sums.
+func TestSubagentCoverReconnectSkipsOldRun(t *testing.T) {
+	const child = "ses_child"
+	r, f := oldRunCoverRig(t)
+	if n := blockCount(r.events(), "msg_old:0"); n != 1 {
+		t.Errorf("the old run's text logged %d times after a reconnect while it runs, want once", n)
+	}
+	f.mu.Lock()
+	f.active = false
+	f.messageList = append([]map[string]any{idleEntry("msg_yidle", "succeeded")}, f.messageList...)
+	f.mu.Unlock()
+	breakAndSettle(t, r, "msg_c2")
+	evs := r.events()
+	if n := count(evs, event.KindTurnEnded); n != 2 {
+		t.Fatalf("%d turn.ended, want the turn for the child open", n)
+	}
+	if n := blockCount(evs, "msg_old:0"); n != 1 {
+		t.Errorf("the old run's text logged %d times, want once", n)
+	}
+	f.mu.Lock()
+	f.jobs = nil
+	f.mu.Unlock()
+	childEnds(f, child, "msg_res")
+	reportRun(f, "msg_res", "msg_rep", "the report")
+	evs = r.waitKind(event.KindTurnEnded, 3)
+	_, turns := turnStarts(t, evs)
+	if got := textsIn(t, evs, turns[2]); !slices.Equal(got, []string{"msg_c1:0", "msg_c2:0", "msg_rep:0"}) {
+		t.Errorf("texts in the provider's turn %v, want the child's and the report", got)
+	}
+	te := lastTurnEnded(t, evs)
+	if want := (event.Usage{InputTokens: 10, OutputTokens: 1}); te.Usage == nil || *te.Usage != want ||
+		te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want the report's step alone, completed", te)
+	}
+}
+
+// As above, but in the second break the child ends and its report run starts and ends too: the report's rows and steps
+// are the turn's, the old run's are not, and the turn ends once, at the report's end.
+func TestSubagentCoverReconnectReportAfterOldRun(t *testing.T) {
+	const child = "ses_child"
+	r, f := oldRunCoverRig(t)
+	f.mu.Lock()
+	f.active = false
+	f.jobs = nil
+	f.messageBySession = map[string][]map[string]any{child: {idleEntry("msg_cidle", "succeeded"), childPrompt()}}
+	f.messageList = append([]map[string]any{
+		idleEntry("msg_ridle", "succeeded"),
+		recordStep("msg_rep", "the report", 10, 1),
+		{"id": "msg_res", "type": "synthetic",
+			"metadata": map[string]any{"source": "subagent", "childID": child, "state": "completed"}},
+		idleEntry("msg_yidle", "succeeded"),
+	}, f.messageList...)
+	f.mu.Unlock()
+	connected := f.connectedCount()
+	f.closeStreams()
+	waitFor(t, "the reconnect", func() bool { return f.connectedCount() > connected })
+	r.waitKind(event.KindTurnEnded, 3)
+	// Longer than a turn takes to end from the record: a second end would show by now.
+	time.Sleep(200 * time.Millisecond)
+	evs := r.events()
+	if n := count(evs, event.KindTurnEnded); n != 3 {
+		t.Fatalf("%d turn.ended, want the child's turn ended once", n)
+	}
+	if n := blockCount(evs, "msg_old:0"); n != 1 {
+		t.Errorf("the old run's text logged %d times, want once", n)
+	}
+	_, turns := turnStarts(t, evs)
+	if got := textsIn(t, evs, turns[2]); !slices.Equal(got, []string{"msg_c1:0", "msg_rep:0"}) {
+		t.Errorf("texts in the provider's turn %v, want the child's and the report", got)
+	}
+	te := lastTurnEnded(t, evs)
+	if want := (event.Usage{InputTokens: 10, OutputTokens: 1}); te.Usage == nil || *te.Usage != want ||
+		te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want the report's step alone, completed", te)
+	}
+}
+
 // A child was woken for a second round during a break: its record shows the first round's end, but the job list still
 // holds it, so that end ends the earlier round only. The new round's rows are shown, the child stays running, and the
 // turn that carries it does not end.
