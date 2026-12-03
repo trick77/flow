@@ -82,6 +82,13 @@ type Fake struct {
 	jobSpecs []flowdproto.JobSpec
 	// Now is the clock; time.Now by default.
 	Now func() time.Time
+	// JanitorReport is what Janitor answers; JanitorErr, when set, fails it instead. janitors records every call's
+	// options, in order.
+	JanitorReport flowdproto.JanitorReport
+	JanitorErr    error
+	// OnJanitor, when set, is called with each Janitor call's options before it answers, outside the fake's lock.
+	OnJanitor func(flowdproto.JanitorOptions)
+	janitors  []flowdproto.JanitorOptions
 }
 
 var _ flowdproto.API = (*Fake)(nil)
@@ -711,6 +718,27 @@ func (f *Fake) JobLog(_ context.Context, id string, after int) ([]flowdproto.Log
 		out = append(out, flowdproto.LogLine{N: i + 1, Text: j.lines[i]})
 	}
 	return out, nil
+}
+
+// Janitor implements flowdproto.API: calls OnJanitor, records the call and answers JanitorReport (or JanitorErr).
+func (f *Fake) Janitor(_ context.Context, o flowdproto.JanitorOptions) (flowdproto.JanitorReport, error) {
+	if f.OnJanitor != nil {
+		f.OnJanitor(o)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.janitors = append(f.janitors, o)
+	if f.JanitorErr != nil {
+		return flowdproto.JanitorReport{}, f.JanitorErr
+	}
+	return f.JanitorReport, nil
+}
+
+// Janitors returns every Janitor call's options, in order.
+func (f *Fake) Janitors() []flowdproto.JanitorOptions {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.janitors)
 }
 
 // Port implements flowdproto.API with a page that names the port.

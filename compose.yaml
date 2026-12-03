@@ -13,6 +13,9 @@ services:
     # directory must belong to it: install -d -o 65532 -g 65532 -m 0700 data
     user: "65532:65532"
     restart: unless-stopped
+    # Rotated and compressed (Docker's default json-file grows without bound).
+    logging:
+      driver: local
     env_file:
       - path: .env
         required: false

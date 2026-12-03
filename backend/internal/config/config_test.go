@@ -121,6 +121,23 @@ func TestLoad_sessionSettleDays(t *testing.T) {
 	}
 }
 
+// The janitor's interval: 24 hours by default, 0 turns it off, anything but a whole number from 0 to 8760 fails the
+// start.
+func TestLoad_janitorHours(t *testing.T) {
+	for value, want := range map[string]int{"": 24, "0": 0, "6": 6, "8760": 8760} {
+		cfg, err := Load(lookup(oidcVars(map[string]string{"BACKEND_JANITOR_HOURS": value})))
+		if err != nil || cfg.JanitorHours != want {
+			t.Errorf("%q: %d, %v, want %d", value, cfg.JanitorHours, err, want)
+		}
+	}
+	for _, value := range []string{"-1", "daily", "1.5", "24h", "8761"} {
+		if _, err := Load(lookup(oidcVars(map[string]string{"BACKEND_JANITOR_HOURS": value}))); err == nil ||
+			!strings.Contains(err.Error(), "BACKEND_JANITOR_HOURS") {
+			t.Errorf("%q: %v", value, err)
+		}
+	}
+}
+
 func TestLoad_defaults(t *testing.T) {
 	cfg, err := Load(lookup(oidcVars(nil)))
 	if err != nil {

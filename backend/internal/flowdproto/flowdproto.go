@@ -61,6 +61,7 @@ const (
 	RouteJobPut         = "PUT /v1/jobs/{id}"
 	RouteJobGet         = "GET /v1/jobs/{id}"
 	RouteJobLog         = "GET /v1/jobs/{id}/log"
+	RouteJanitor        = "POST /v1/janitor"
 )
 
 // Errors, as the HTTP client maps flowd's error codes; test with errors.Is.
@@ -562,6 +563,25 @@ type TerminalEnd struct {
 	Code int `json:"code"`
 }
 
+// JanitorOptions shape one Janitor pass.
+type JanitorOptions struct {
+	// SkipDocker leaves Docker alone: right after a start every container without a restart policy is exited, so
+	// an image prune then would take images a stopped stack still needs.
+	SkipDocker bool `json:"skipDocker,omitempty"`
+	// SkipReleases leaves the releases and the OpenCode retries alone: the Docker-only call Flow makes without its
+	// per-sandbox lock, since a prune may take minutes and must not hold up a session's start.
+	SkipReleases bool `json:"skipReleases,omitempty"`
+}
+
+// JanitorReport is what one Janitor pass removed. Docker holds the prune commands' summary lines (empty: Docker
+// skipped or not there); OpenCodeDropped counts the archived OpenCode sessions opencode serve deleted on this retry.
+type JanitorReport struct {
+	ReleasesRemoved []string `json:"releasesRemoved"`
+	FreedBytes      int64    `json:"freedBytes"`
+	Docker          string   `json:"docker,omitempty"`
+	OpenCodeDropped int      `json:"openCodeDropped"`
+}
+
 // API is the protocol, one method per route.
 type API interface {
 	Hello(ctx context.Context) (Hello, error)
@@ -597,6 +617,10 @@ type API interface {
 	CloseTerminal(ctx context.Context, id string) error
 	// Port forwards HTTP and WebSocket requests to the port inside the sandbox (localhost there), for previews.
 	Port(port int) http.Handler
+	// Janitor frees disk: flowd releases nothing runs from, Docker's old images, build cache and anonymous volumes
+	// (never containers or named volumes), and retries the OpenCode session deletes archives left marked. Best
+	// effort: a step that fails is logged and the rest runs.
+	Janitor(ctx context.Context, o JanitorOptions) (JanitorReport, error)
 }
 
 // Endpoint is where and how Flow reaches one sandbox's flowd.

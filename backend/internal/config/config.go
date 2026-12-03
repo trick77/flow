@@ -63,6 +63,9 @@ type Config struct {
 	// SessionSettleDays: a session quiet that many days is set aside by the server (sessions.Service.RunSettle);
 	// 0 turns the rule off.
 	SessionSettleDays int
+	// JanitorHours is the interval of the sandbox janitor on running sandboxes (sandboxes.Manager.RunJanitor);
+	// 0 turns it off.
+	JanitorHours int
 	// HomeVolume is the custom volume mounted into every sandbox (layout.HomeVolume); IncusPool holds it.
 	HomeVolume, IncusPool string
 	// FlowdDir holds flowd-linux-amd64 and flowd-linux-arm64, the binaries Flow pushes into sandboxes; SidecarDir
@@ -132,6 +135,12 @@ const DefaultSessionSettleDays = 7
 // maxSessionSettleDays bounds BACKEND_SESSION_SETTLE_DAYS: ten years.
 const maxSessionSettleDays = 3650
 
+// DefaultJanitorHours is the janitor's interval when BACKEND_JANITOR_HOURS is unset: once a day.
+const DefaultJanitorHours = 24
+
+// maxJanitorHours bounds BACKEND_JANITOR_HOURS: a year.
+const maxJanitorHours = 8760
+
 // Addr is BACKEND_ADDR as Load reads it (trimmed, empty is unset). The healthcheck subcommand probes it before
 // anything else is set up, so a broken rest of the environment cannot fail the probe.
 func Addr(getenv func(string) string) string {
@@ -158,6 +167,7 @@ func Load(getenv func(string) string) (Config, error) {
 		SandboxReservedCPUs: r.Int("BACKEND_SANDBOX_RESERVED_CPUS", DefaultSandboxReservedCPUs),
 		SessionReplay:       r.Bool("BACKEND_SESSION_REPLAY", false),
 		SessionSettleDays:   r.Int("BACKEND_SESSION_SETTLE_DAYS", DefaultSessionSettleDays),
+		JanitorHours:        r.Int("BACKEND_JANITOR_HOURS", DefaultJanitorHours),
 		GitHubClientID:      r.String("BACKEND_GITHUB_CLIENT_ID", ""),
 		SetupTimeout:        r.Duration("BACKEND_SETUP_TIMEOUT", DefaultSetupTimeout),
 		HomeVolume:          r.String("BACKEND_HOME_VOLUME", "flow-home"),
@@ -176,6 +186,9 @@ func Load(getenv func(string) string) (Config, error) {
 	// Ten years is the bound: far above it the days overflow a time.Duration.
 	if cfg.SessionSettleDays < 0 || cfg.SessionSettleDays > maxSessionSettleDays {
 		r.Fail("BACKEND_SESSION_SETTLE_DAYS: want 0 (off) to %d", maxSessionSettleDays)
+	}
+	if cfg.JanitorHours < 0 || cfg.JanitorHours > maxJanitorHours {
+		r.Fail("BACKEND_JANITOR_HOURS: want 0 (off) to %d", maxJanitorHours)
 	}
 	checkAddrOffSandboxNetwork(r, cfg.Addr, cfg.SandboxNetwork)
 	// net.Listen would refuse it too, but only after the rest of startup ran.
