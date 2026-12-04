@@ -3487,6 +3487,8 @@ func (r *run) killDetached(sh *userShell) {
 	}
 	sh.killRequested, sh.termSent = true, true
 	if err := r.signalShell(sh, syscall.SIGTERM); errors.Is(err, syscall.ESRCH) {
+		// The group ended on its own since the last probe: the stop killed nothing, so the row keeps its status.
+		sh.killRequested = false
 		r.finishDetached(sh)
 		return
 	}
