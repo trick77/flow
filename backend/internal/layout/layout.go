@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -342,10 +343,54 @@ func JobEnvFile(id string) string { return path.Join(SessionEnvDir, "job-"+id+".
 // SetupScript is a repository's setup script, relative to its main checkout.
 const SetupScript = ".flow/setup.sh"
 
-// SetupJobID is the job that runs a repository's setup script (ProjectDir, RepoDir name): one per repository of a
-// project and instance, so a restarted Flow or flowd finds it again instead of starting a second. Flow refuses a
-// project whose ids would not be a ValidName.
-func SetupJobID(projectDir, repoDir string) string { return "setup-" + projectDir + "-" + repoDir }
+// SetupWorktree is the temporary detached worktree a repository's setup script runs in, at the default branch's
+// commit: the main checkout is never moved for it.
+func SetupWorktree(projectDir, repo string) string {
+	return path.Join(Work, projectDir, ".setup", repo)
+}
+
+// SetupJobPrefix starts every setup job's id.
+const SetupJobPrefix = "setup-"
+
+// SetupKey names a repository of a project in its setup job ids: 12 hex of sha256(projectDir/repoDir). A hash, not
+// the names: a project dir and a repository name together exceed a unit-name part (ValidName, 63) easily.
+func SetupKey(projectDir, repoDir string) string {
+	sum := sha256.Sum256([]byte(projectDir + "/" + repoDir))
+	return hex.EncodeToString(sum[:])[:12]
+}
+
+// SetupJobID is the job that runs a repository's setup script (ProjectDir, RepoDir name) of the script blob whose
+// first 12 hex are hash12, attempt n: deterministic, so a restarted Flow or flowd finds it again instead of starting
+// a second; a changed script or a retry is a new id. At most 40 characters for any n below 10^9.
+func SetupJobID(projectDir, repoDir, hash12 string, n int) string {
+	return SetupJobPrefix + SetupKey(projectDir, repoDir) + "-" + hash12 + "-" + strconv.Itoa(n)
+}
+
+// ParseSetupJobID splits a SetupJobID; ok is false for anything SetupJobID never makes.
+func ParseSetupJobID(id string) (key, hash12 string, n int, ok bool) {
+	rest, found := strings.CutPrefix(id, SetupJobPrefix)
+	parts := strings.Split(rest, "-")
+	if !found || len(parts) != 3 || !hex12(parts[0]) || !hex12(parts[1]) {
+		return "", "", 0, false
+	}
+	n, err := strconv.Atoi(parts[2])
+	if err != nil || n < 0 || strconv.Itoa(n) != parts[2] {
+		return "", "", 0, false
+	}
+	return parts[0], parts[1], n, true
+}
+
+func hex12(s string) bool {
+	if len(s) != 12 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
 
 // ConfigSyncJobPrefix starts every config sync's job id.
 const ConfigSyncJobPrefix = "config-sync-"

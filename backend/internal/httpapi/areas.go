@@ -43,6 +43,7 @@ type Projects interface {
 	DeleteProject(w http.ResponseWriter, r *http.Request)
 	AddProjectRepo(w http.ResponseWriter, r *http.Request)
 	RemoveProjectRepo(w http.ResponseWriter, r *http.Request)
+	RetrySetup(w http.ResponseWriter, r *http.Request)
 }
 
 // Sandboxes is the sandboxes area.
@@ -222,6 +223,9 @@ func (n NotImplemented) AddProjectRepo(w http.ResponseWriter, _ *http.Request) {
 
 // RemoveProjectRepo answers not_implemented.
 func (n NotImplemented) RemoveProjectRepo(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// RetrySetup answers not_implemented.
+func (n NotImplemented) RetrySetup(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // GetSandbox answers not_implemented.
 func (n NotImplemented) GetSandbox(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

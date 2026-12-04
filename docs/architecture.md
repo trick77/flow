@@ -997,11 +997,22 @@ server waits up to 5 s for it before the database closes, and it stores neither 
 - **Setup scripts** (`sandboxes/setup.go`, `supervisor/jobs.go`). Per repository. The script is read from the
   fetched default branch, `origin/<default>:.flow/setup.sh` (a regular file, no link at it or at `.flow`, mode
   100644/100755); main checkouts are only fetched, never moved. The job id carries the script's blob hash and an
-  attempt counter: `setup-<project-dir>-<repo>-<hash12>-<n>` (`hash12` = 12 hex of the blob hash). Flow compares
-  the hash when a repository is added, at bring-up and when a session starts (after the fetch), in a warm sandbox
-  too: a new hash is a new job id and a new run; the old result stays as history. A project's "retry setup" action
-  increments the counter: a new job id, a new run, no rebuild needed. After a create or Rebuild every repository's script runs (the job results
-  were on the root filesystem). Jobs run in project order, one at a time: `PUT /v1/jobs/{id}`, then
+  attempt counter: `setup-<key12>-<hash12>-<n>` (`key12` = 12 hex of sha256 of `<project-dir>/<repo>`, `hash12` =
+  12 hex of the blob hash; at most 40 characters, a unit-name part whatever the names: the names themselves broke
+  the 63-character limit for repositories of about 25 characters). flowd maps an id back by recomputing the key for
+  the spec's project dir and repository, reads the blob from `origin/<default>` again and refuses a mismatch.
+  `project_repos` keeps `setup_hash` (the blob last taken up), `setup_attempt` and `setup_status`
+  (`''`/`running`/`done`/`failed`), so the current job id comes from the row (the setup log reads it there). Flow
+  compares the hash when a repository is added, at bring-up and when a session's host starts (one `EnsureRepo` per
+  repository before the host starts: the check must precede it), in a warm sandbox too: a new hash is a new job id
+  and a new run (attempt kept); the old result stays as history. A failed checkout (repository gone, access revoked)
+  marks the repository failed with its hash cleared, so its first working checkout runs the script. "Retry setup"
+  (`POST /api/projects/{projectId}/setup/retry`, conflict when nothing failed) increments the counter of the failed
+  repositories: a new job id, a new run, no rebuild needed. `Project.setup` (`state` the worst repository's,
+  `repos[]`) follows each change through `project.updated`. Each bring-up asks flowd for every repository's current
+  job: after a create or Rebuild the results are gone (they were on the root filesystem) and every script runs again
+  under the same id; otherwise flowd only answers. Jobs of a project run in project order, one at a time, under the
+  project's lock, never the sandbox's (a new project's clones and scripts never hold up the others): `PUT /v1/jobs/{id}`, then
   `GET /v1/jobs/{id}` every 2 s (no call waits for the script, so the
   5 min call timeout never cuts it; flowd away for a moment is waited out, the set pushed again, the start asked
   again, which is idempotent). The repository's project is in setup meanwhile; a bring-up's limit grows by each
@@ -1093,7 +1104,7 @@ server waits up to 5 s for it before the database closes, and it stores neither 
 | Incus restart | units survive (spike 11) | Flow holds no exec, so Incus restarts in about 2 s |
 | setup script fails or runs past its limit | that repository's project is marked failed, its sessions blocked, its log kept; the sandbox and other projects run on | the owner reads `getSetupLog`, fixes the script (the changed hash runs it again) or uses "retry setup"; no rebuild |
 | session idle stop with an open approval, question or plan | the session's host shuts down gracefully (`BACKEND_SESSION_IDLE_STOP`, the clock in Flow's memory, restarted with Flow); the request ends `expired`, the turn `interrupted`; a later answer is refused `request_not_pending` | the next message resumes the session |
-| Flow or flowd restart during a setup script | the job's unit runs on; Flow's row turns `failed` at its start (`Reconcile`) | the next start finds the job and waits for it, never runs it twice |
+| Flow or flowd restart during a setup script | the job's unit runs on; the sandbox row turns `failed` at Flow's start (`Reconcile`), the repository row stays `running` | the next start finds the same job id and waits for it, never runs it twice |
 | host bridge `flowbr0` missing | the sandbox is `failed`, nothing created or started, no retry | host-setup.sh makes the network again; the next start brings the sandbox up |
 | bridge made again under the running sandbox | it runs on, cut off (Incus never re-attaches a NIC) | the next bring-up restarts it onto the bridge |
 | host boot | Incus waits for Docker's bridge (drop-in, at most 120 s), else autostart fails and leaves the sandbox stopped; an API address still missing then is retried once after 30 s, then never | `flow-incus-listen.service` sets the listener again once Docker has made the bridge; the sandbox starts on demand |

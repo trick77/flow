@@ -29,5 +29,10 @@ type Repo struct {
 	FullName      string
 	DefaultBranch string
 	Position      int
-	CreatedAt     time.Time
+	// SetupHash is the setup script blob last taken up ('' none, or the checkout failed); SetupAttempt the counter a
+	// retry increments; together they name the job (layout.SetupJobID). SetupStatus is one of the Setup* states.
+	SetupHash    string
+	SetupAttempt int
+	SetupStatus  string
+	CreatedAt    time.Time
 }

@@ -3,6 +3,7 @@ package sandboxes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,7 +14,8 @@ import (
 	"github.com/trick77/flow/internal/sandbox/sandboxfake"
 )
 
-// failingRepo fails EnsureRepo while fails is above zero, as a fetch does while GitHub is unreachable.
+// failingRepo fails EnsureRepo while fails is above zero with flowd unreachable, as during a flowd restart: the
+// sandbox's trouble (a repository's own fetch error only blocks its project, setup.go).
 type failingRepo struct {
 	flowdproto.API
 	fails *atomic.Int32
@@ -21,7 +23,7 @@ type failingRepo struct {
 
 func (f failingRepo) EnsureRepo(ctx context.Context, r flowdproto.RepoSpec) (flowdproto.RepoState, error) {
 	if f.fails.Add(-1) >= 0 {
-		return flowdproto.RepoState{}, errors.New("fetch: could not resolve host")
+		return flowdproto.RepoState{}, fmt.Errorf("%w: connection refused", flowdproto.ErrUnavailable)
 	}
 	return f.API.EnsureRepo(ctx, r)
 }

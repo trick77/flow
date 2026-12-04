@@ -27,10 +27,11 @@ import (
 	"github.com/trick77/flow/internal/event"
 )
 
-// Protocol versions this build speaks.
+// Protocol versions this build speaks. 2: setup job ids carry the script's hash and an attempt
+// (layout.SetupJobID), and RepoState names the script blob; a flowd of 1 refuses those ids.
 const (
-	Protocol    = 1
-	MinProtocol = 1
+	Protocol    = 2
+	MinProtocol = 2
 )
 
 // Port is flowd's listen port on the sandbox's bridge address.
@@ -210,7 +211,8 @@ const (
 
 // RepoSpec asks for a main checkout (layout.Checkout), cloned or fetched.
 type RepoSpec struct {
-	Repo          string `json:"repo"` // owner/name
+	Repo string `json:"repo"` // owner/name
+	// DefaultBranch is where the setup script is read (origin/<DefaultBranch>); empty: refs/remotes/origin/HEAD.
 	DefaultBranch string `json:"defaultBranch"`
 	// ProjectDir is the project's directory (layout.ProjectDir); flowd refuses an empty or invalid one.
 	ProjectDir string `json:"projectDir,omitempty"`
@@ -221,8 +223,11 @@ type RepoState struct {
 	Repo    string `json:"repo"`
 	Path    string `json:"path"`
 	HeadSHA string `json:"headSha"`
-	// SetupScript: the repository has .flow/setup.sh.
-	SetupScript bool `json:"setupScript"`
+	// SetupCommit is origin/<default> after the fetch; SetupBlob the git blob of .flow/setup.sh there ("" none: no
+	// file, or a link at it or at .flow, or a mode other than 100644/100755). Read from the fetched branch, never the
+	// working tree, which the agent may have changed.
+	SetupCommit string `json:"setupCommit,omitempty"`
+	SetupBlob   string `json:"setupBlob,omitempty"`
 }
 
 // Limits bound one unit (MemoryMax, CPUQuota, TasksMax; MemorySwapMax=0 and OOMPolicy=continue always, so the
@@ -485,6 +490,9 @@ type JobSpec struct {
 	Repo string `json:"repo"`
 	// ProjectDir is the project directory of a JobSetup's repository (layout.ProjectDir); unused by a config sync.
 	ProjectDir string `json:"projectDir,omitempty"`
+	// DefaultBranch is a JobSetup's branch, as in RepoSpec. flowd reads the script from origin/<DefaultBranch> and
+	// refuses the job when its blob is not the one the id names (layout.SetupJobID).
+	DefaultBranch string `json:"defaultBranch,omitempty"`
 	// Limits bound the job's unit as a session's (zero: unset); TimeoutSeconds ends it (0: flowd's default,
 	// JobTimeout).
 	Limits         Limits `json:"limits,omitzero"`
@@ -509,7 +517,7 @@ type JobState struct {
 	TimedOut bool `json:"timedOut,omitempty"`
 	// Lines is the number of log lines so far.
 	Lines int `json:"lines"`
-	// Commit is the checkout's HEAD a setup script ran from, or a finished config sync's; Script the setup script's
+	// Commit is the origin/<default> commit a setup script ran at, or a finished config sync's; Script the setup script's
 	// git blob. Files reports a finished config sync.
 	Commit string `json:"commit,omitempty"`
 	Script string `json:"script,omitempty"`

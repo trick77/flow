@@ -593,6 +593,9 @@ Go types:
 | `default_branch` | TEXT | no |  |  |
 | `position` | INTEGER | no | `0` |  |
 | `created_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+| `setup_hash` | TEXT | no | `''` |  |
+| `setup_attempt` | INTEGER | no | `0` |  |
+| `setup_status` | TEXT | no | `''` |  |
 
 Foreign keys:
 
@@ -601,6 +604,10 @@ Foreign keys:
 Indexes:
 
 - `sqlite_autoindex_project_repos_2` (`project_id`, `full_name`) unique
+
+Checks:
+
+- `CHECK (setup_status IN ('', 'running', 'done', 'failed'))`
 
 ## projects
 
@@ -1077,6 +1084,9 @@ erDiagram
         TEXT default_branch
         INTEGER position
         TEXT created_at
+        TEXT setup_hash
+        INTEGER setup_attempt
+        TEXT setup_status
     }
     projects {
         TEXT id PK

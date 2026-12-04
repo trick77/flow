@@ -45,6 +45,76 @@ type API struct {
 	ActiveSessions func(ctx context.Context, projectID string) (int, error)
 	// Publish sends an app event (project.updated, project.removed); nil: none.
 	Publish func(apitypes.AppEvent)
+	// Retry gives a project's failed setup scripts a new attempt and starts them (sandboxes.Manager.RetrySetup): an
+	// *apitypes.Error conflict when none failed. nil: retrySetup answers not_implemented.
+	Retry func(ctx context.Context, projectID string) error
+}
+
+// setupStates maps a repository's SetupStatus to the API's state.
+var setupStates = map[string]apitypes.SetupState{SetupNone: apitypes.SetupStateNone,
+	SetupRunning: apitypes.SetupStateRunning, SetupDone: apitypes.SetupStateDone, SetupFailed: apitypes.SetupStateFailed}
+
+// setupRank orders the states for the project's: the worst repository's.
+var setupRank = map[apitypes.SetupState]int{apitypes.SetupStateNone: 0, apitypes.SetupStateDone: 1,
+	apitypes.SetupStateRunning: 2, apitypes.SetupStateFailed: 3}
+
+// projectSetup is the API's view of the repositories' setup states.
+func projectSetup(repos []Repo) apitypes.ProjectSetup {
+	out := apitypes.ProjectSetup{State: apitypes.SetupStateNone, Repos: []apitypes.ProjectRepoSetup{}}
+	for _, r := range repos {
+		st, ok := setupStates[r.SetupStatus]
+		if !ok {
+			st = apitypes.SetupStateNone
+		}
+		out.Repos = append(out.Repos, apitypes.ProjectRepoSetup{Repo: r.FullName, State: st})
+		if setupRank[st] > setupRank[out.State] {
+			out.State = st
+		}
+	}
+	return out
+}
+
+// PublishProject sends project.updated with the project as it is now (its setup state changed); a project that cannot
+// be read (deleted meanwhile) sends nothing.
+func (a *API) PublishProject(ctx context.Context, projectID string) {
+	p, err := a.Store.Get(ctx, projectID)
+	if err != nil {
+		return
+	}
+	ap, err := a.project(ctx, p)
+	if err != nil {
+		return
+	}
+	a.publish(apitypes.AppEvent{Kind: apitypes.AppEventKindProjectUpdated, Project: &ap, ProjectID: ap.ID})
+}
+
+// RetrySetup implements httpapi.Projects: the failed setup scripts run again as a new attempt, in the background.
+func (a *API) RetrySetup(w http.ResponseWriter, r *http.Request) {
+	if a.Retry == nil {
+		a.NotImplemented.RetrySetup(w, r)
+		return
+	}
+	id := r.PathValue("projectId")
+	if _, err := a.Store.Get(r.Context(), id); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			err = apitypes.Fail(apitypes.ErrorCodeNotFound, "")
+		}
+		httpapi.WriteError(w, err)
+		return
+	}
+	if err := a.Retry(r.Context(), id); err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	p, err := a.Store.Get(r.Context(), id)
+	if err == nil {
+		var ap apitypes.Project
+		if ap, err = a.project(r.Context(), p); err == nil {
+			httpapi.WriteJSON(w, http.StatusAccepted, ap)
+			return
+		}
+	}
+	httpapi.WriteError(w, err)
 }
 
 func (a *API) publish(e apitypes.AppEvent) {
@@ -125,7 +195,8 @@ func (a *API) project(ctx context.Context, p Project) (apitypes.Project, error) 
 		return apitypes.Project{}, err
 	}
 	out := apitypes.Project{ID: p.ID, Name: p.Name, CreatedAt: p.CreatedAt, Repos: []apitypes.ProjectRepo{},
-		Sandbox: a.Sandboxes.Describe(ctx), DefaultModel: p.DefaultModel, Color: apitypes.ProjectColor(p.Color)}
+		Sandbox: a.Sandboxes.Describe(ctx), Setup: projectSetup(repos), DefaultModel: p.DefaultModel,
+		Color: apitypes.ProjectColor(p.Color)}
 	for _, r := range repos {
 		out.Repos = append(out.Repos, apitypes.ProjectRepo{ID: r.ID, FullName: r.FullName, DefaultBranch: r.DefaultBranch})
 	}
@@ -196,15 +267,15 @@ func (a *API) CreateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	p := Project{ID: store.NewID(), Name: name}
 	p.Dir = layout.ProjectDir(name, p.ID)
-	// Repositories become directories named after them (layout.RepoDir): a name that is no directory name, two
-	// repositories that would share one, or one whose setup job id would be no name, are refused here, before
-	// anything reaches a sandbox.
+	// Repositories become directories named after them (layout.RepoDir): a name that is no directory name or two
+	// repositories that would share one are refused here, before anything reaches a sandbox. Setup job ids are short
+	// whatever the names (layout.SetupJobID).
 	dirs := map[string]bool{}
 	var repos []Repo
 	for _, raw := range in.Repos {
 		full, ok := NormalizeRepo(raw)
 		dir, valid := layout.RepoDir(full)
-		if !ok || !valid || dirs[dir] || !layout.ValidName(layout.SetupJobID(p.Dir, dir)) {
+		if !ok || !valid || dirs[dir] {
 			httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "repos", Detail: raw})
 			return
 		}

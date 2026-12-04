@@ -15,6 +15,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/layout"
 )
 
 const sid = "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d"
@@ -267,14 +268,24 @@ func TestJobs(t *testing.T) {
 		t.Errorf("config sync = %+v, %v", st, err)
 	}
 	f.JobScript = func(flowdproto.JobSpec) ([]string, int) { return []string{"go mod download", "failed"}, 2 }
-	_, _ = f.StartJob(ctx, flowdproto.JobSpec{ID: "j2", Kind: flowdproto.JobSetup, Repo: "dev/ship"})
-	if again, _ := f.StartJob(ctx, flowdproto.JobSpec{ID: "j2"}); again.ExitCode != 2 || again.Commit != "" {
+	if _, err := f.StartJob(ctx, flowdproto.JobSpec{ID: "j2", Kind: flowdproto.JobSetup, Repo: "dev/ship"}); !errors.Is(err,
+		flowdproto.ErrInvalid) {
+		t.Errorf("a setup job without a script: %v", err)
+	}
+	f.SetSetupBlob("dev/ship", "0123456789abcdef0123456789abcdef01234567")
+	if _, err := f.StartJob(ctx, flowdproto.JobSpec{ID: layout.SetupJobID("p", "ship", "fedcba987654", 0),
+		Kind: flowdproto.JobSetup, Repo: "dev/ship"}); !errors.Is(err, flowdproto.ErrInvalid) {
+		t.Errorf("a setup job of another script: %v", err)
+	}
+	j2 := layout.SetupJobID("p", "ship", "0123456789ab", 0)
+	_, _ = f.StartJob(ctx, flowdproto.JobSpec{ID: j2, Kind: flowdproto.JobSetup, Repo: "dev/ship"})
+	if again, _ := f.StartJob(ctx, flowdproto.JobSpec{ID: j2}); again.ExitCode != 2 || again.Commit != "" {
 		t.Errorf("a repeated start = %+v, want the first job", again)
 	}
-	if st, _ := f.Job(ctx, "j2"); st.ExitCode != 2 || st.Kind != flowdproto.JobSetup {
+	if st, _ := f.Job(ctx, j2); st.ExitCode != 2 || st.Kind != flowdproto.JobSetup {
 		t.Errorf("job = %+v", st)
 	}
-	lines, err := f.JobLog(ctx, "j2", 1)
+	lines, err := f.JobLog(ctx, j2, 1)
 	if err != nil || len(lines) != 1 || lines[0].N != 2 || lines[0].Text != "failed" {
 		t.Errorf("log after 1 = %+v, %v", lines, err)
 	}
@@ -393,7 +404,7 @@ func TestSandboxWideCalls(t *testing.T) {
 	if f.Env().GitName != "dev" {
 		t.Errorf("env = %+v, want revision 2 kept", f.Env())
 	}
-	if r, _ := f.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: "dev/loom"}); r.Path != "/home/flow/work/loom" {
+	if r, _ := f.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: "dev/loom"}); r.Path != "/srv/flow-work/work/loom" {
 		t.Errorf("repo = %+v", r)
 	}
 	if _, err := f.EnsureTerminal(ctx, flowdproto.TerminalSpec{ID: "t1", Dir: "/home/flow"}); err != nil {

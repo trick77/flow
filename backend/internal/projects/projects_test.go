@@ -415,17 +415,18 @@ func TestAPI(t *testing.T) {
 		t.Errorf("create with an event stream: %d, events %+v", w.Code, published)
 	}
 	for body, code := range map[string]int{
-		`{"name":"demo","repos":["a/b"]}`:                            http.StatusConflict,
-		`{"name":"","repos":["a/b"]}`:                                http.StatusBadRequest,
-		`{"name":"x","repos":[]}`:                                    http.StatusBadRequest,
-		`{"name":"x","repos":["nope"]}`:                              http.StatusBadRequest,
-		`{"name":"x","repos":["a/b","A/B"]}`:                         http.StatusBadRequest,
-		`{"name":"x","repos":["a/tool","b/Tool"]}`:                   http.StatusBadRequest, // one directory for two repositories
-		`{"name":"x","repos":["a/.github"]}`:                         http.StatusBadRequest, // valid on GitHub, not as a directory
-		`{"name":"x","repos":["a/_x"]}`:                              http.StatusBadRequest,
-		`{"name":"x","repos":["a/` + strings.Repeat("x", 56) + `"]}`: http.StatusBadRequest, // its setup job id would be too long
-		`{"name":"x","repos":["a/broken"]}`:                          http.StatusBadGateway,
-		`{"name":"x","repos":["a/b"],"extra":true}`:                  http.StatusBadRequest,
+		`{"name":"demo","repos":["a/b"]}`:                               http.StatusConflict,
+		`{"name":"","repos":["a/b"]}`:                                   http.StatusBadRequest,
+		`{"name":"x","repos":[]}`:                                       http.StatusBadRequest,
+		`{"name":"x","repos":["nope"]}`:                                 http.StatusBadRequest,
+		`{"name":"x","repos":["a/b","A/B"]}`:                            http.StatusBadRequest,
+		`{"name":"x","repos":["a/tool","b/Tool"]}`:                      http.StatusBadRequest, // one directory for two repositories
+		`{"name":"x","repos":["a/.github"]}`:                            http.StatusBadRequest, // valid on GitHub, not as a directory
+		`{"name":"x","repos":["a/_x"]}`:                                 http.StatusBadRequest,
+		`{"name":"long","repos":["a/` + strings.Repeat("x", 63) + `"]}`: http.StatusCreated,    // setup job ids are short whatever the name
+		`{"name":"x","repos":["a/` + strings.Repeat("x", 64) + `"]}`:    http.StatusBadRequest, // no directory name
+		`{"name":"x","repos":["a/broken"]}`:                             http.StatusBadGateway,
+		`{"name":"x","repos":["a/b"],"extra":true}`:                     http.StatusBadRequest,
 	} {
 		if w := call(t, a.CreateProject, "POST", "/api/projects", body, nil); w.Code != code {
 			t.Errorf("%s: %d, want %d", body, w.Code, code)

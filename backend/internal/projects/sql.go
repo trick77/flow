@@ -167,12 +167,14 @@ func (s SQL) exec(ctx context.Context, what, q string, args ...any) error {
 	return nil
 }
 
-const repoCols = `id, project_id, full_name, default_branch, position, created_at`
+const repoCols = `id, project_id, full_name, default_branch, position, setup_hash, setup_attempt, setup_status,
+	created_at`
 
 func scanRepo(sc interface{ Scan(...any) error }) (Repo, error) {
 	var r Repo
 	var created string
-	err := sc.Scan(&r.ID, &r.ProjectID, &r.FullName, &r.DefaultBranch, &r.Position, &created)
+	err := sc.Scan(&r.ID, &r.ProjectID, &r.FullName, &r.DefaultBranch, &r.Position, &r.SetupHash, &r.SetupAttempt,
+		&r.SetupStatus, &created)
 	r.CreatedAt = store.Parse(created)
 	return r, err
 }
@@ -208,6 +210,12 @@ func (s SQL) AddRepo(ctx context.Context, r Repo) error {
 		VALUES (?, ?, ?, ?, (SELECT coalesce(max(position), -1) + 1 FROM project_repos WHERE project_id = ?))`,
 		r.ID, r.ProjectID, r.FullName, r.DefaultBranch, r.ProjectID)
 	return err
+}
+
+// SetRepoSetup implements Store.
+func (s SQL) SetRepoSetup(ctx context.Context, id, hash string, attempt int, status string) error {
+	return s.exec(ctx, "repo "+id, `UPDATE project_repos SET setup_hash = ?, setup_attempt = ?, setup_status = ?
+		WHERE id = ?`, hash, attempt, status, id)
 }
 
 // RemoveRepo implements Store.

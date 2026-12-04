@@ -369,6 +369,7 @@ export interface Project {
   name: string;
   repos: ProjectRepo[];
   sandbox: Sandbox;
+  setup: ProjectSetup;
   createdAt: string;
   /**
    * This project's own default model for a new session: a model id of the agent catalog, orchestrated,
@@ -377,6 +378,29 @@ export interface Project {
   defaultModel: string;
   /** Absent reads as auto; the server always sends it. */
   color?: ProjectColor;
+}
+
+/**
+ * none: no setup script, or not run yet. running: a script runs (or waits to run again). done: every
+ * script exited 0. failed: a script failed, ran past its limit, or a checkout failed; the project's
+ * sessions do not start (sandbox_setup_failed) until the script changes or the owner retries.
+ */
+export type SetupState = "none" | "running" | "done" | "failed";
+export const SETUP_STATE_VALUES: readonly SetupState[] = ["none", "running", "done", "failed"];
+
+export interface ProjectRepoSetup {
+  /** owner/name. */
+  repo: string;
+  state: SetupState;
+}
+
+/**
+ * The project's setup scripts, per repository in project order; state is the worst of them (failed,
+ * running, done, none).
+ */
+export interface ProjectSetup {
+  state: SetupState;
+  repos: ProjectRepoSetup[];
 }
 
 /** The badge colour; auto lets the UI derive one from the project id. */

@@ -44,9 +44,16 @@ func (r *rig) setupRepo(script string) flowdproto.RepoState {
 	return st
 }
 
-var setupSpec = flowdproto.JobSpec{ID: layout.SetupJobID(testPD, "setup"), ProjectDir: testPD, Kind: flowdproto.JobSetup,
-	Repo:   "trick77/setup",
-	Limits: flowdproto.Limits{MemoryMaxBytes: 1 << 30, CPUQuotaPercent: 200, TasksMax: 512}}
+// specOf is the setup job of the checkout's current script, attempt 0.
+func specOf(st flowdproto.RepoState) flowdproto.JobSpec {
+	hash := st.SetupBlob
+	if len(hash) >= 12 {
+		hash = hash[:12]
+	}
+	return flowdproto.JobSpec{ID: layout.SetupJobID(testPD, "setup", hash, 0), ProjectDir: testPD,
+		Kind: flowdproto.JobSetup, Repo: "trick77/setup", DefaultBranch: "master",
+		Limits: flowdproto.Limits{MemoryMaxBytes: 1 << 30, CPUQuotaPercent: 200, TasksMax: 512}}
+}
 
 // waitJob polls the job until it ended.
 func (r *rig) waitJob(id string) flowdproto.JobState {
@@ -86,29 +93,38 @@ func runs(t *testing.T, counter string) int {
 	return bytes.Count(b, []byte("ran\n"))
 }
 
-// The setup script runs once, in the main checkout, with its output and status in the log and the commit and blob
-// it ran from in the result; asking again (a later bring-up of the same instance) reports the job, never runs it.
+// The setup script runs once, in a detached worktree at origin's commit (removed afterwards), with its output and
+// status in the log and the commit and blob it ran from in the result; asking again (a later bring-up of the same
+// instance) reports the job, never runs it.
 func TestSetupJob_runsOnceAndRecordsWhatRan(t *testing.T) {
 	r := newRig(t)
 	counter := filepath.Join(t.TempDir(), "count")
 	st := r.setupRepo("echo ran >> " + counter + "\npwd\necho to stderr >&2\n")
-	if !st.SetupScript {
-		t.Fatal("EnsureRepo did not report the setup script")
+	if len(st.SetupBlob) != 40 || st.SetupCommit != st.HeadSHA {
+		t.Fatalf("EnsureRepo did not report the setup script: %+v", st)
 	}
+	setupSpec := specOf(st)
 	ctx := context.Background()
 	if _, err := r.api.StartJob(ctx, setupSpec); err != nil {
 		t.Fatal(err)
 	}
 	done := r.waitJob(setupSpec.ID)
-	if done.ExitCode != 0 || done.TimedOut || done.Commit != st.HeadSHA || len(done.Script) != 40 {
-		t.Errorf("job %+v, head %s", done, st.HeadSHA)
+	if done.ExitCode != 0 || done.TimedOut || done.Commit != st.SetupCommit || done.Script != st.SetupBlob {
+		t.Errorf("job %+v, repo %+v", done, st)
 	}
+	wt := layout.SetupWorktree(testPD, "setup")
 	lines := r.jobLog(setupSpec.ID)
 	if done.Lines != len(lines) || !slices.Contains(lines, "to stderr") ||
-		!slices.Contains(lines, filepath.Join(r.root, layout.Checkout(testPD, "setup"))) &&
-			!slices.ContainsFunc(lines, func(l string) bool { return strings.HasSuffix(l, layout.Checkout(testPD, "setup")) }) ||
+		!slices.ContainsFunc(lines, func(l string) bool { return strings.HasSuffix(l, wt) }) ||
 		lines[len(lines)-1] != "[flow] .flow/setup.sh exited with status 0" {
 		t.Errorf("log %q", lines)
+	}
+	if _, err := os.Lstat(filepath.Join(r.root, wt)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the setup worktree stayed: %v", err)
+	}
+	checkout := filepath.Join(r.root, layout.Checkout(testPD, "setup"))
+	if out := gitOut(t, checkout, "worktree", "list", "--porcelain"); strings.Contains(out, ".setup") {
+		t.Errorf("git still lists the setup worktree:\n%s", out)
 	}
 	if again, err := r.api.StartJob(ctx, setupSpec); err != nil || !again.Done || again.Commit != done.Commit {
 		t.Errorf("asked again: %+v, %v", again, err)
@@ -135,7 +151,7 @@ func TestSetupJob_runsOnceAndRecordsWhatRan(t *testing.T) {
 // A failing script and one past its time limit end the job with their status, the log telling why.
 func TestSetupJob_failureAndTimeout(t *testing.T) {
 	r := newRig(t)
-	r.setupRepo("echo building\nexit 3\n")
+	setupSpec := specOf(r.setupRepo("echo building\nexit 3\n"))
 	if _, err := r.api.StartJob(context.Background(), setupSpec); err != nil {
 		t.Fatal(err)
 	}
@@ -146,10 +162,12 @@ func TestSetupJob_failureAndTimeout(t *testing.T) {
 		lines[len(lines)-1] != "[flow] .flow/setup.sh exited with status 3" {
 		t.Errorf("log %q", lines)
 	}
+	if _, err := os.Lstat(filepath.Join(r.root, layout.SetupWorktree(testPD, "setup"))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the setup worktree stayed after a failure: %v", err)
+	}
 
 	r2 := newRig(t)
-	r2.setupRepo("echo waiting\nsleep 30\n")
-	spec := setupSpec
+	spec := specOf(r2.setupRepo("echo waiting\nsleep 30\n"))
 	spec.TimeoutSeconds = 1
 	t0 := time.Now()
 	if _, err := r2.api.StartJob(context.Background(), spec); err != nil {
@@ -162,6 +180,9 @@ func TestSetupJob_failureAndTimeout(t *testing.T) {
 	if lines := r2.jobLog(spec.ID); !strings.Contains(lines[len(lines)-1], "ran past its time limit of 1s") {
 		t.Errorf("log %q", lines)
 	}
+	if _, err := os.Lstat(filepath.Join(r2.root, layout.SetupWorktree(testPD, "setup"))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the setup worktree stayed after a timeout: %v", err)
+	}
 }
 
 // A job still running across a flowd restart is found again and reported, never started a second time; one whose
@@ -169,7 +190,7 @@ func TestSetupJob_failureAndTimeout(t *testing.T) {
 func TestSetupJob_flowdRestartAndCutOff(t *testing.T) {
 	r := newRig(t)
 	counter := filepath.Join(t.TempDir(), "count")
-	r.setupRepo("echo ran >> " + counter + "\nsleep 1\necho finished\n")
+	setupSpec := specOf(r.setupRepo("echo ran >> " + counter + "\nsleep 1\necho finished\n"))
 	ctx := context.Background()
 	if st, err := r.api.StartJob(ctx, setupSpec); err != nil || !st.Running() {
 		t.Fatalf("start: %+v, %v", st, err)
@@ -187,7 +208,7 @@ func TestSetupJob_flowdRestartAndCutOff(t *testing.T) {
 
 	r2 := newRig(t)
 	counter2 := filepath.Join(t.TempDir(), "count")
-	r2.setupRepo("echo ran >> " + counter2 + "\nsleep 30\n")
+	setupSpec = specOf(r2.setupRepo("echo ran >> " + counter2 + "\nsleep 30\n"))
 	if _, err := r2.api.StartJob(ctx, setupSpec); err != nil {
 		t.Fatal(err)
 	}
@@ -214,17 +235,22 @@ func TestSetupJob_flowdRestartAndCutOff(t *testing.T) {
 // A unit stop signals every process of the unit: a script killed by it a moment before the runner's own stop
 // arrives records no result (the job is cut off and runs again), never a failure.
 func TestRunJob_stopSignalIsNoResult(t *testing.T) {
-	dir := t.TempDir()
-	pidFile := filepath.Join(dir, "pid")
+	dir, out := t.TempDir(), t.TempDir()
+	pidFile := filepath.Join(out, "pid")
+	gitRun(t, dir, "init", "--quiet", "--initial-branch=master")
 	_ = os.MkdirAll(filepath.Join(dir, ".flow"), 0o755)
 	_ = os.WriteFile(filepath.Join(dir, layout.SetupScript), []byte("echo $$ > "+pidFile+"\nsleep 30\n"), 0o644)
+	gitRun(t, dir, "add", ".")
+	gitRun(t, dir, "commit", "--quiet", "-m", "setup")
+	commit := gitOut(t, dir, "rev-parse", "HEAD")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	result := filepath.Join(dir, "result.json")
+	result := filepath.Join(out, "result.json")
 	done := make(chan error, 1)
 	go func() {
-		done <- runJob(ctx, jobArgs{id: "setup-x", dir: dir, script: layout.SetupScript, log: filepath.Join(dir, "log"),
-			result: result, timeout: time.Minute}, slog.New(slog.DiscardHandler))
+		done <- runJob(ctx, jobArgs{id: "setup-x", dir: dir, worktree: filepath.Join(out, "wt"), commit: commit,
+			script: layout.SetupScript, log: filepath.Join(out, "log"), result: result, timeout: time.Minute},
+			slog.New(slog.DiscardHandler))
 	}()
 	var pid int
 	for pid == 0 {
@@ -247,13 +273,17 @@ func TestRunJob_stopSignalIsNoResult(t *testing.T) {
 // and a link planted at a log's name is never read through.
 func TestSetupJob_refusals(t *testing.T) {
 	r := newRig(t)
-	r.setupRepo("echo hi\n")
+	st := r.setupRepo("echo hi\n")
+	setupSpec := specOf(st)
+	hash := st.SetupBlob[:12]
 	ctx := context.Background()
+	wrong := setupSpec
+	wrong.ID = layout.SetupJobID(testPD, "setup", "0123456789ab", 0) // another script than origin's
 	for _, spec := range []flowdproto.JobSpec{{ID: "setup-other", ProjectDir: testPD, Kind: flowdproto.JobSetup, Repo: "trick77/setup"},
-		{ID: layout.SetupJobID(testPD, "setup"), Kind: flowdproto.JobSetup, Repo: "trick77/setup"},
-		{ID: layout.SetupJobID("a.b", "setup"), ProjectDir: "a.b", Kind: flowdproto.JobSetup, Repo: "trick77/setup"},
-		{ID: layout.SetupJobID("other-abc123", "setup"), ProjectDir: testPD, Kind: flowdproto.JobSetup, Repo: "trick77/setup"},
-		{ID: "../x", Kind: flowdproto.JobSetup, Repo: "trick77/setup"}} {
+		{ID: layout.SetupJobID(testPD, "setup", hash, 0), Kind: flowdproto.JobSetup, Repo: "trick77/setup"},
+		{ID: layout.SetupJobID("a.b", "setup", hash, 0), ProjectDir: "a.b", Kind: flowdproto.JobSetup, Repo: "trick77/setup"},
+		{ID: layout.SetupJobID("other-abc123", "setup", hash, 0), ProjectDir: testPD, Kind: flowdproto.JobSetup, Repo: "trick77/setup"},
+		{ID: "../x", Kind: flowdproto.JobSetup, Repo: "trick77/setup"}, wrong} {
 		if _, err := r.api.StartJob(ctx, spec); !errors.Is(err, flowdproto.ErrInvalid) {
 			t.Errorf("%+v: %v", spec, err)
 		}
@@ -271,15 +301,39 @@ func TestSetupJob_refusals(t *testing.T) {
 		t.Errorf("unknown job: %v", err)
 	}
 
+	// A change in the working tree only (the agent's) is not the script: origin's blob is.
 	script := filepath.Join(r.root, layout.Checkout(testPD, "setup"), layout.SetupScript)
+	_ = os.WriteFile(script, []byte("echo changed\n"), 0o644)
+	if got, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/setup"}); err != nil ||
+		got.SetupBlob != st.SetupBlob {
+		t.Errorf("working-tree change: %+v, %v (want blob %s)", got, err, st.SetupBlob)
+	}
 	_ = os.Remove(script)
 	if err := os.Symlink("/etc/passwd", script); err != nil {
 		t.Fatal(err)
 	}
-	if st, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/setup"}); err != nil || st.SetupScript {
-		t.Errorf("a link counted as the setup script: %+v, %v", st, err)
+	if got, _ := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/setup"}); got.SetupBlob != st.SetupBlob {
+		t.Errorf("a link in the working tree changed the script: %+v", got)
 	}
-	if _, err := r.api.StartJob(ctx, setupSpec); !errors.Is(err, flowdproto.ErrInvalid) {
+
+	// A link committed at .flow/setup.sh on origin is no setup script, and its job is refused.
+	work := filepath.Join(t.TempDir(), "w")
+	gitRun(t, "", "clone", "--quiet", filepath.Join(r.base, "trick77/setup.git"), work)
+	_ = os.Remove(filepath.Join(work, layout.SetupScript))
+	if err := os.Symlink("/etc/passwd", filepath.Join(work, layout.SetupScript)); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, work, "add", "-A")
+	gitRun(t, work, "commit", "--quiet", "-m", "link")
+	gitRun(t, work, "push", "--quiet", "origin", "HEAD:master")
+	linked, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/setup",
+		DefaultBranch: "master"})
+	if err != nil || linked.SetupBlob != "" || linked.SetupCommit == st.SetupCommit {
+		t.Errorf("a committed link counted as the setup script: %+v, %v", linked, err)
+	}
+	next := setupSpec
+	next.ID = layout.SetupJobID(testPD, "setup", hash, 1)
+	if _, err := r.api.StartJob(ctx, next); !errors.Is(err, flowdproto.ErrInvalid) {
 		t.Errorf("start with a link: %v", err)
 	}
 

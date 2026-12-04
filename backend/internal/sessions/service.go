@@ -81,6 +81,11 @@ type Service struct {
 	// run yet (a create, the first message after a stop), never for a host already running. It bounds its own work and
 	// cannot fail the start: the config sync. nil: none.
 	BeforeHost func(ctx context.Context, api flowdproto.API, provider string)
+	// ProjectReady runs, with the session's flowd, before a call starts a session's host that does not run yet: it
+	// fetches the project's repositories and runs a setup script whose hash changed, waiting for one that runs, and
+	// fails the start with sandbox_setup_failed while a script of the project failed (sandboxes.Manager.ProjectReady).
+	// nil: none.
+	ProjectReady func(ctx context.Context, api flowdproto.API, projectID string) error
 	// Now is the idle rule's clock; nil: time.Now.
 	Now func() time.Time
 	// SettleAfter is how long a session stays quiet before the server sets it aside (BACKEND_SESSION_SETTLE_DAYS);
@@ -934,7 +939,7 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 		return nil, false, err
 	}
 	spec.ResumeReason = reason
-	before := s.BeforeHost == nil
+	before := s.BeforeHost == nil && s.ProjectReady == nil
 	for attempt := 0; ; attempt++ {
 		if api == nil {
 			if api, err = sandbox(); err != nil {
@@ -946,7 +951,12 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 			// it on the fresh flowd.
 			if running, err := hostRunning(ctx, api, se.ID); !errors.Is(err, flowdproto.ErrUnavailable) {
 				before = true
-				if !running {
+				if !running && s.ProjectReady != nil {
+					if err := s.ProjectReady(ctx, api, se.ProjectID); err != nil {
+						return nil, false, err
+					}
+				}
+				if !running && s.BeforeHost != nil {
 					s.BeforeHost(ctx, api, se.Provider)
 				}
 			}

@@ -91,6 +91,9 @@ type Manager struct {
 	Wait, Poll time.Duration
 	// Changed is told when the sandbox's state changes (the app event stream).
 	Changed func()
+	// ProjectChanged is told when a project's setup state changes (a repository's setup status, setup.go):
+	// project.updated. nil: nobody.
+	ProjectChanged func(projectID string)
 	// Warmed is told, in a goroutine of its own and outside the lock, after every bring-up that greeted flowd (a
 	// start, the reconnect after a Flow restart or a dropped connection), with that flowd: the sessions area finishes
 	// archives made while the sandbox was stopped. nil: nobody.
@@ -131,6 +134,10 @@ type Manager struct {
 	workReady bool
 	// claudeSignedIn is the last ClaudeSignedIn a flowd reported (guarded by mu).
 	claudeSignedIn bool
+	// projectLocks holds each project's lock (projectLock), repoErrs each repository's last checkout error for the
+	// setup log (guarded by mu).
+	projectLocks map[string]chan struct{}
+	repoErrs     map[string]string
 }
 
 // ClaudeSignedIn reports whether the home volume holds a Claude login: the last answer flowd gave (false before the
@@ -409,9 +416,8 @@ func (m *Manager) ensure(ctx context.Context, mayStart, wait bool) (flowdproto.A
 	}
 	defer unlock()
 	// Bring-up runs to its end on its own context: a caller that leaves (a page reload) must not leave a healthy
-	// sandbox marked failed, nor a half-made one. One that may bring the sandbox up may run the setup scripts too,
-	// also with a connection cached: the instance behind it may be gone and made again (bring). The setup budget is
-	// added only past the cached connection's fast path, which runs no setup and must not read the repositories.
+	// sandbox marked failed, nor a half-made one. Every bring-up compares the setup scripts (setup.go), so the setup
+	// budget is added past the cached connection's fast path, which runs no setup and must not read the repositories.
 	base, start := context.WithoutCancel(ctx), time.Now()
 	ctx, cancel := context.WithDeadline(base, start.Add(bringTimeout))
 	defer cancel()
@@ -431,11 +437,8 @@ func (m *Manager) ensure(ctx context.Context, mayStart, wait bool) (flowdproto.A
 		}
 		m.remember(cachedAPI{})
 	}
-	if mayStart {
-		var cancelSetup context.CancelFunc
-		ctx, cancelSetup = context.WithDeadline(base, start.Add(bringTimeout+m.setupBudget(base)))
-		defer cancelSetup()
-	}
+	ctx, cancelSetup := context.WithDeadline(base, start.Add(bringTimeout+m.setupBudget(base)))
+	defer cancelSetup()
 	if !mayStart {
 		if err != nil {
 			return nil, err
@@ -469,14 +472,12 @@ func (m *Manager) ensure(ctx context.Context, mayStart, wait bool) (flowdproto.A
 		m.setBringing(true)
 		defer m.beginOp().end()
 	}
-	// Setup scripts run in a bring-up that finds the sandbox not warm or makes its instance anew, never on a
-	// reconnect to a warm one (setup.go).
 	setup := sb.State != StateWarm
 	if setup {
 		m.setState(ctx, &sb, StateSetup)
 	}
 	var touched bool
-	c, err := m.bring(ctx, &sb, mayStart, setup, &touched)
+	c, err := m.bring(ctx, &sb, mayStart, &touched)
 	if mayStart {
 		m.setBringing(false)
 	}
@@ -504,9 +505,9 @@ func (m *Manager) ensure(ctx context.Context, mayStart, wait bool) (flowdproto.A
 // bring brings the instance up. A missing bridge fails it before anything is created, started or delivered: Flow
 // records the error and waits for the next bring-up, it never retries by itself. A running instance cut off from
 // the bridge or carrying another address than Address is restarted when mayStart, else reported; without
-// mayStart a stopped instance is ErrNotWarm, never started. setup: run the repositories' setup scripts (greet); an
-// instance made here runs them whatever setup says, its results lived in the one that is gone. touched is set once the instance was found missing, stopped or misplaced: this call creates, starts or moves it.
-func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart, setup bool, touched *bool) (cachedAPI, error) {
+// mayStart a stopped instance is ErrNotWarm, never started. touched is set once the instance was found missing,
+// stopped or misplaced: this call creates, starts or moves it.
+func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart bool, touched *bool) (cachedAPI, error) {
 	t0 := time.Now()
 	if !m.Network.Configured() {
 		return cachedAPI{}, errors.New("sandbox network not configured")
@@ -521,7 +522,7 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart, setup bool, 
 	}
 	st, err := m.Runtime.State(ctx, sb.Instance)
 	if errors.Is(err, sandbox.ErrNotFound) {
-		*touched, setup = true, true
+		*touched = true
 		// A warm row whose instance is gone: setup is recorded before anything is made, so a bring-up cut off from
 		// here on (a Flow restart) is reconciled failed and the next start runs setup, not a reconnect to the new
 		// instance.
@@ -602,13 +603,14 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart, setup bool, 
 			return cachedAPI{}, err
 		}
 	}
-	api, err := m.greet(ctx, sb, addr, started, setup, t0)
+	api, err := m.greet(ctx, sb, addr, started, t0)
 	return cachedAPI{api: api, addr: addr}, err
 }
 
-// greet waits for the guest to have its address, then for flowd (delivering it when its version differs), makes
-// sure every project's checkouts exist, runs their setup scripts when setup is set, and records the sandbox warm.
-func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, started, setup bool, t0 time.Time) (flowdproto.API, error) {
+// greet waits for the guest to have its address, then for flowd (delivering it when its version differs), brings
+// every project in (checkouts and setup scripts, setup.go), and records the sandbox warm. A project whose checkout
+// or script fails is blocked on its own; the others and the sandbox go on.
+func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, started bool, t0 time.Time) (flowdproto.API, error) {
 	st, err := m.poll(ctx, func() (sandbox.State, bool, error) {
 		st, err := m.Runtime.State(ctx, sb.Instance)
 		return st, st.IPv4 == addr.String(), err
@@ -656,8 +658,14 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 		return nil, fmt.Errorf("projects: %w", err)
 	}
 	for _, p := range ps {
-		if err := m.bringProject(ctx, sb, api, p, setup); err != nil {
-			return nil, err
+		// Every job is asked for again: a new instance holds no results and runs them; a kept one only answers.
+		err := m.bringIn(ctx, api, p, true)
+		switch {
+		case err == nil:
+		case errors.Is(err, flowdproto.ErrUnavailable):
+			return nil, err // flowd went away: the sandbox's trouble
+		default:
+			m.Log.Warn("project setup", "sandbox", sb.Instance, "project", p.ID, "err", err)
 		}
 	}
 	now := time.Now()
@@ -671,31 +679,6 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 	m.Log.Info("sandbox warm", "sandbox", sb.Instance, "address", st.IPv4, "flowd", hello.Version,
 		"ms", time.Since(t0).Milliseconds())
 	return api, nil
-}
-
-// bringProject makes sure the project's main checkouts exist and, with setup, runs their setup scripts in project
-// order. A failed script fails the whole bring-up.
-func (m *Manager) bringProject(ctx context.Context, sb *Sandbox, api flowdproto.API, p projects.Project,
-	setup bool) error {
-	repos, err := m.Projects.Repos(ctx, p.ID)
-	if err != nil {
-		return fmt.Errorf("repos of project %s: %w", p.ID, err)
-	}
-	var scripts []flowdproto.RepoState
-	for _, r := range repos {
-		rs, err := api.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: r.FullName, DefaultBranch: r.DefaultBranch,
-			ProjectDir: p.Dir})
-		if err != nil {
-			return fmt.Errorf("repo %s: %w", r.FullName, err)
-		}
-		if rs.SetupScript {
-			scripts = append(scripts, rs)
-		}
-	}
-	if !setup {
-		return nil
-	}
-	return m.runSetup(ctx, sb, api, p.Dir, scripts)
 }
 
 // start sets the limits and the NIC (the fixed address, also for an instance made before) and starts the instance.
@@ -1131,11 +1114,11 @@ func (m *Manager) Setup() {
 	}()
 }
 
-// SetupProject brings a new project into the sandbox in the background: a sandbox that is not up is brought up as
-// Setup does, which takes every project in; then, under the lock, the project's checkouts are made and its setup
-// scripts run, so a project made while the sandbox is warm works without a new bring-up. flowd runs a setup job once,
-// so the scripts a bring-up just ran are only looked up. A failed script is logged and leaves the sandbox as it is:
-// the other projects keep working in it.
+// SetupProject brings a project into the sandbox in the background (a new one, a retry): a sandbox that is not up is
+// brought up as Setup does, which takes every project in; then, under the project's lock only, its checkouts are made
+// and changed setup scripts run, so a project made while the sandbox is warm works without a new bring-up and no
+// other project waits for its clones or scripts. A failed script marks the project (Project.setup) and leaves the
+// sandbox as it is: the other projects keep working in it.
 func (m *Manager) SetupProject(projectID string) {
 	o := m.beginOp()
 	m.markSetup()
@@ -1152,13 +1135,9 @@ func (m *Manager) SetupProject(projectID string) {
 	}()
 }
 
-// setupProject is SetupProject's second half, on a warm sandbox.
+// setupProject is SetupProject's second half, on a warm sandbox, without the sandbox's lock: a project's clones and
+// scripts take minutes, and every other project's Ensure and Warm would wait for them.
 func (m *Manager) setupProject(ctx context.Context, projectID string) error {
-	unlock, err := m.lockCtx(ctx, false)
-	if err != nil {
-		return err
-	}
-	defer unlock()
 	c := m.cached()
 	if c.api == nil {
 		return nil // dropped meanwhile (a stop, a rebuild): the next bring-up takes the project in
@@ -1173,11 +1152,7 @@ func (m *Manager) setupProject(ctx context.Context, projectID string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, bringTimeout+time.Duration(len(repos))*(m.setupTimeout()+setupGrace))
 	defer cancel()
-	sb, err := m.Store.Get(ctx)
-	if err != nil {
-		return err
-	}
-	return m.bringProject(ctx, &sb, c.api, p, true)
+	return m.bringIn(ctx, c.api, p, false)
 }
 
 // markSetup records a sandbox about to be brought up as setup: its first row, or a stopped or failed one. Only while

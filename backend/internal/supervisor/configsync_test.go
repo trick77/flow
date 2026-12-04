@@ -84,7 +84,7 @@ func readFile(t *testing.T, p string) string {
 // sync's result and log but no setup job's.
 func TestConfigSync_cloneThenPull(t *testing.T) {
 	r := newRig(t)
-	r.setupRepo("echo hi\n")
+	setupSpec := specOf(r.setupRepo("echo hi\n"))
 	ctx := context.Background()
 	if _, err := r.api.StartJob(ctx, setupSpec); err != nil {
 		t.Fatal(err)

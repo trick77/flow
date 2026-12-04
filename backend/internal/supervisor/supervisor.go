@@ -411,8 +411,17 @@ func (s *Supervisor) EnsureRepo(ctx context.Context, r flowdproto.RepoSpec) (flo
 	if err != nil {
 		return flowdproto.RepoState{}, err
 	}
-	return flowdproto.RepoState{Repo: r.Repo, Path: layout.Checkout(r.ProjectDir, name), HeadSHA: head,
-		SetupScript: regularSetupScript(dir)}, nil
+	st := flowdproto.RepoState{Repo: r.Repo, Path: layout.Checkout(r.ProjectDir, name), HeadSHA: head}
+	st.SetupCommit, st.SetupBlob, err = s.setupScript(ctx, dir, r.DefaultBranch)
+	// A caller that names no branch (a session's worktree) needs only the checkout: a remote without a HEAD reports
+	// no script rather than failing it.
+	if errors.Is(err, errNoDefault) && r.DefaultBranch == "" {
+		err = nil
+	}
+	if err != nil {
+		return flowdproto.RepoState{}, err
+	}
+	return st, nil
 }
 
 // checkoutState is what inspect found at a main checkout's place.

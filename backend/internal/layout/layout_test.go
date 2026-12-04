@@ -28,7 +28,7 @@ func TestPaths(t *testing.T) {
 		JobLog("j1"):                             "/var/lib/flow/jobs/j1.log",
 		JobResult("setup-ship"):                  "/var/lib/flow/jobs/setup-ship.json",
 		JobEnvFile("setup-ship"):                 "/run/flow/session-env/job-setup-ship.env",
-		SetupJobID("web-4c5d", "ship"):           "setup-web-4c5d-ship",
+		SetupWorktree("web-4c5d", "ship"):        "/srv/flow-work/work/web-4c5d/.setup/ship",
 		ProviderEnv:                              "/run/flow/credentials/providers.env",
 		OpenCodeEnv:                              "/run/flow/credentials/opencode.env",
 		OpenCodeRestart:                          "/run/flow/credentials/opencode.restart",
@@ -140,6 +140,29 @@ func TestValidProjectDir(t *testing.T) {
 	} {
 		if ValidProjectDir(s) != want {
 			t.Errorf("ValidProjectDir(%q) = %v", s, !want)
+		}
+	}
+}
+
+// A setup job id is short whatever the names (a unit-name part), parses back, and refuses what it never makes.
+func TestSetupJobID(t *testing.T) {
+	long := strings.Repeat("r", 63)
+	id := SetupJobID("the-quick-brown-fox-jum-3b4c5d", long, "0123456789ab", 7)
+	if !ValidName(id) || len(id) > 40 {
+		t.Errorf("id %q (%d)", id, len(id))
+	}
+	key, hash, n, ok := ParseSetupJobID(id)
+	if !ok || key != SetupKey("the-quick-brown-fox-jum-3b4c5d", long) || hash != "0123456789ab" || n != 7 {
+		t.Errorf("parse %q: %s %s %d %v", id, key, hash, n, ok)
+	}
+	if SetupKey("a", "b-c") == SetupKey("a-b", "c") {
+		t.Error("keys of two repositories collide")
+	}
+	for _, bad := range []string{"setup-x", "setup-0123456789ab-0123456789ab", "setup-0123456789ab-0123456789AB-1",
+		"setup-0123456789ab-0123456789ab-01", "setup-0123456789ab-0123456789ab--1", "config-sync-1",
+		"setup-0123456789ab-0123456789ab-1-2"} {
+		if _, _, _, ok := ParseSetupJobID(bad); ok {
+			t.Errorf("%q parsed", bad)
 		}
 	}
 }
