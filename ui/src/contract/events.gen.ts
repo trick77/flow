@@ -150,6 +150,13 @@ export interface MessageDequeued {
 export type TurnOrigin = "user" | "provider";
 export const TURN_ORIGIN_VALUES: readonly TurnOrigin[] = ["user", "provider"];
 
+/**
+ * What fired a turn the provider started: wakeup, a one-shot wake-up the agent scheduled for itself
+ * (Claude's ScheduleWakeup); cron, a scheduled prompt (Claude's CronCreate, /loop).
+ */
+export type TurnTrigger = "wakeup" | "cron";
+export const TURN_TRIGGER_VALUES: readonly TurnTrigger[] = ["wakeup", "cron"];
+
 export interface TurnStarted {
   /** The user message the turn answers; absent on a turn the provider started. */
   messageId?: string;
@@ -170,6 +177,13 @@ export interface TurnStarted {
    * model.
    */
   effort?: Effort;
+  /**
+   * Only with origin provider: the schedule that fired the turn, announced by the adapter; absent when
+   * the turn has another cause (a background task ended) or the adapter cannot tell.
+   */
+  trigger?: TurnTrigger;
+  /** Only with trigger: when the schedule was due, as the provider reports it. */
+  scheduledFor?: string;
 }
 
 /** lost: the agent process ended mid-turn (crash, sandbox stop); the host writes it on its next start. */
@@ -475,6 +489,33 @@ export interface TodoUpdated {
   items: TodoItem[];
 }
 
+/**
+ * One prompt the agent has scheduled to run later in this session: a recurring cron, or a one-shot (a
+ * wake-up or a one-shot cron).
+ */
+export interface ScheduleItem {
+  /** The provider's id for it (Claude's cron id). */
+  id: string;
+  /** The schedule as the provider gives it: a 5-field cron expression for Claude. */
+  schedule: string;
+  /** The provider's readable form of schedule (Claude's humanSchedule), when it reported one. */
+  humanSchedule?: string;
+  /** What is sent to the agent when it fires. */
+  prompt: string;
+  /** true: fires on every match until deleted; false: fires once, then is gone. */
+  recurring: boolean;
+  /** When it fires next, when the provider reported it. */
+  nextAt?: string;
+}
+
+/**
+ * Everything scheduled in the session after a change; replaces the previous snapshot. Empty items:
+ * nothing is scheduled.
+ */
+export interface ScheduleUpdated {
+  items: ScheduleItem[];
+}
+
 export interface ChildStarted {
   session: string;
   title: string;
@@ -645,6 +686,12 @@ export interface TurnInterrupt {
   shells?: boolean;
   /** Only with shells: stop only this bash-mode run (its command or its leftover background processes). */
   runId?: string;
+  /**
+   * Stop only this one background task of the provider (a workflow, a subagent or a shell task; Claude's
+   * task_id) through the provider; a running turn and the other tasks go on. Never together with
+   * background or shells.
+   */
+  taskId?: string;
 }
 
 export type ReplyDecision = "allow_once" | "allow_always" | "deny";
@@ -836,6 +883,7 @@ export interface EventPayloads {
   "plan.proposed": PlanProposed;
   "plan.resolved": PlanResolved;
   "todo.updated": TodoUpdated;
+  "schedule.updated": ScheduleUpdated;
   "child.started": ChildStarted;
   "child.reported": ChildReported;
   "worktree.added": WorktreeAdded;
@@ -885,6 +933,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "plan.proposed",
   "plan.resolved",
   "todo.updated",
+  "schedule.updated",
   "child.started",
   "child.reported",
   "worktree.added",

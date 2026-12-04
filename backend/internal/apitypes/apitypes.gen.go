@@ -982,6 +982,9 @@ type InterruptRequest struct {
 	Shells bool `json:"shells,omitempty"`
 	// Only with shells: stop only this bash-mode run (its command or its leftover background processes).
 	RunID string `json:"runId,omitempty"`
+	// Stop only this background task of the provider (a workflow, subagent or shell task; the task id its task rows
+	// carry) through the provider. Never together with background or shells: invalid_request.
+	TaskID string `json:"taskId,omitempty"`
 }
 
 // MessageAccepted is part of the contract.

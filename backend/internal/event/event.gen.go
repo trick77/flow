@@ -258,6 +258,19 @@ const (
 // TurnOriginValues lists every TurnOrigin.
 var TurnOriginValues = []TurnOrigin{TurnOriginUser, TurnOriginProvider}
 
+// TurnTrigger: What fired a turn the provider started: wakeup, a one-shot wake-up the agent scheduled for itself
+// (Claude's ScheduleWakeup); cron, a scheduled prompt (Claude's CronCreate, /loop).
+type TurnTrigger string
+
+// TurnTrigger values.
+const (
+	TurnTriggerWakeup TurnTrigger = "wakeup"
+	TurnTriggerCron   TurnTrigger = "cron"
+)
+
+// TurnTriggerValues lists every TurnTrigger.
+var TurnTriggerValues = []TurnTrigger{TurnTriggerWakeup, TurnTriggerCron}
+
 // TurnStarted is part of the contract.
 type TurnStarted struct {
 	// The user message the turn answers; absent on a turn the provider started.
@@ -272,6 +285,11 @@ type TurnStarted struct {
 	Model string `json:"model,omitempty"`
 	// The effort the session is set to as the turn starts, written by the host (default included), as model.
 	Effort Effort `json:"effort,omitempty"`
+	// Only with origin provider: the schedule that fired the turn, announced by the adapter; absent when the turn
+	// has another cause (a background task ended) or the adapter cannot tell.
+	Trigger TurnTrigger `json:"trigger,omitempty"`
+	// Only with trigger: when the schedule was due, as the provider reports it.
+	ScheduledFor *time.Time `json:"scheduledFor,omitempty"`
 }
 
 // TurnOutcome: lost: the agent process ended mid-turn (crash, sandbox stop); the host writes it on its next
@@ -661,6 +679,29 @@ type TodoUpdated struct {
 	Items []TodoItem `json:"items"`
 }
 
+// ScheduleItem: One prompt the agent has scheduled to run later in this session: a recurring cron, or a one-shot
+// (a wake-up or a one-shot cron).
+type ScheduleItem struct {
+	// The provider's id for it (Claude's cron id).
+	ID string `json:"id"`
+	// The schedule as the provider gives it: a 5-field cron expression for Claude.
+	Schedule string `json:"schedule"`
+	// The provider's readable form of schedule (Claude's humanSchedule), when it reported one.
+	HumanSchedule string `json:"humanSchedule,omitempty"`
+	// What is sent to the agent when it fires.
+	Prompt string `json:"prompt"`
+	// true: fires on every match until deleted; false: fires once, then is gone.
+	Recurring bool `json:"recurring"`
+	// When it fires next, when the provider reported it.
+	NextAt *time.Time `json:"nextAt,omitempty"`
+}
+
+// ScheduleUpdated: Everything scheduled in the session after a change; replaces the previous snapshot. Empty
+// items: nothing is scheduled.
+type ScheduleUpdated struct {
+	Items []ScheduleItem `json:"items"`
+}
+
 // ChildStarted is part of the contract.
 type ChildStarted struct {
 	Session string         `json:"session"`
@@ -871,6 +912,9 @@ type TurnInterrupt struct {
 	Shells bool `json:"shells,omitempty"`
 	// Only with shells: stop only this bash-mode run (its command or its leftover background processes).
 	RunID string `json:"runId,omitempty"`
+	// Stop only this one background task of the provider (a workflow, a subagent or a shell task; Claude's task_id)
+	// through the provider; a running turn and the other tasks go on. Never together with background or shells.
+	TaskID string `json:"taskId,omitempty"`
 }
 
 // ReplyDecision is part of the contract.
@@ -1100,6 +1144,7 @@ const (
 	KindPlanProposed        EventKind = "plan.proposed"
 	KindPlanResolved        EventKind = "plan.resolved"
 	KindTodoUpdated         EventKind = "todo.updated"
+	KindScheduleUpdated     EventKind = "schedule.updated"
 	KindChildStarted        EventKind = "child.started"
 	KindChildReported       EventKind = "child.reported"
 	KindWorktreeAdded       EventKind = "worktree.added"
@@ -1151,6 +1196,7 @@ var EventKindInfos = []EventKindInfo{
 	{Kind: KindPlanProposed, Ephemeral: false, Sidecar: false, New: func() any { return new(PlanProposed) }},
 	{Kind: KindPlanResolved, Ephemeral: false, Sidecar: false, New: func() any { return new(PlanResolved) }},
 	{Kind: KindTodoUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(TodoUpdated) }},
+	{Kind: KindScheduleUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(ScheduleUpdated) }},
 	{Kind: KindChildStarted, Ephemeral: false, Sidecar: false, New: func() any { return new(ChildStarted) }},
 	{Kind: KindChildReported, Ephemeral: false, Sidecar: false, New: func() any { return new(ChildReported) }},
 	{Kind: KindWorktreeAdded, Ephemeral: false, Sidecar: false, New: func() any { return new(WorktreeAdded) }},

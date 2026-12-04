@@ -33,6 +33,7 @@
         { "kind": "plan.proposed", "payload": "PlanProposed" },
         { "kind": "plan.resolved", "payload": "PlanResolved" },
         { "kind": "todo.updated", "payload": "TodoUpdated" },
+        { "kind": "schedule.updated", "payload": "ScheduleUpdated" },
         { "kind": "child.started", "payload": "ChildStarted" },
         { "kind": "child.reported", "payload": "ChildReported" },
         { "kind": "worktree.added", "payload": "WorktreeAdded" },
@@ -212,6 +213,11 @@
       }
     },
     "TurnOrigin": { "type": "string", "enum": ["user", "provider"] },
+    "TurnTrigger": {
+      "type": "string",
+      "description": "What fired a turn the provider started: wakeup, a one-shot wake-up the agent scheduled for itself (Claude's ScheduleWakeup); cron, a scheduled prompt (Claude's CronCreate, /loop).",
+      "enum": ["wakeup", "cron"]
+    },
     "TurnStarted": {
       "type": "object",
       "properties": {
@@ -219,7 +225,9 @@
         "origin": { "$ref": "#/$defs/TurnOrigin", "description": "Who started the turn; absent means user. provider: the agent went on by itself (a background task ended, a wake-up), announced by the adapter." },
         "provider": { "$ref": "#/$defs/Provider", "description": "The session's provider, written by the host." },
         "model": { "type": "string", "description": "The model the session is set to as the turn starts, written by the host. A session can change model between turns." },
-        "effort": { "$ref": "#/$defs/Effort", "description": "The effort the session is set to as the turn starts, written by the host (default included), as model." }
+        "effort": { "$ref": "#/$defs/Effort", "description": "The effort the session is set to as the turn starts, written by the host (default included), as model." },
+        "trigger": { "$ref": "#/$defs/TurnTrigger", "description": "Only with origin provider: the schedule that fired the turn, announced by the adapter; absent when the turn has another cause (a background task ended) or the adapter cannot tell." },
+        "scheduledFor": { "type": "string", "format": "date-time", "description": "Only with trigger: when the schedule was due, as the provider reports it." }
       }
     },
     "TurnOutcome": {
@@ -495,6 +503,25 @@
       "required": ["items"],
       "properties": { "items": { "type": "array", "items": { "$ref": "#/$defs/TodoItem" } } }
     },
+    "ScheduleItem": {
+      "type": "object",
+      "description": "One prompt the agent has scheduled to run later in this session: a recurring cron, or a one-shot (a wake-up or a one-shot cron).",
+      "required": ["id", "schedule", "prompt", "recurring"],
+      "properties": {
+        "id": { "type": "string", "description": "The provider's id for it (Claude's cron id)." },
+        "schedule": { "type": "string", "description": "The schedule as the provider gives it: a 5-field cron expression for Claude." },
+        "humanSchedule": { "type": "string", "description": "The provider's readable form of schedule (Claude's humanSchedule), when it reported one." },
+        "prompt": { "type": "string", "description": "What is sent to the agent when it fires." },
+        "recurring": { "type": "boolean", "description": "true: fires on every match until deleted; false: fires once, then is gone." },
+        "nextAt": { "type": "string", "format": "date-time", "description": "When it fires next, when the provider reported it." }
+      }
+    },
+    "ScheduleUpdated": {
+      "type": "object",
+      "description": "Everything scheduled in the session after a change; replaces the previous snapshot. Empty items: nothing is scheduled.",
+      "required": ["items"],
+      "properties": { "items": { "type": "array", "items": { "$ref": "#/$defs/ScheduleItem" } } }
+    },
     "ChildStarted": {
       "type": "object",
       "required": ["session", "title", "repos", "mode"],
@@ -661,7 +688,8 @@
       "properties": {
         "background": { "type": "boolean", "description": "Stop the provider's background tasks instead of a turn; only acted on while no turn is open." },
         "shells": { "type": "boolean", "description": "Stop only the user's bash-mode commands (shell.run) and their leftover background processes; a running turn and background tasks go on." },
-        "runId": { "type": "string", "description": "Only with shells: stop only this bash-mode run (its command or its leftover background processes)." }
+        "runId": { "type": "string", "description": "Only with shells: stop only this bash-mode run (its command or its leftover background processes)." },
+        "taskId": { "type": "string", "description": "Stop only this one background task of the provider (a workflow, a subagent or a shell task; Claude's task_id) through the provider; a running turn and the other tasks go on. Never together with background or shells." }
       }
     },
     "ReplyDecision": { "type": "string", "enum": ["allow_once", "allow_always", "deny"] },

@@ -371,7 +371,7 @@
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
       "post": {
         "tags": ["timeline"], "operationId": "interruptTurn", "x-flow-area": "timeline",
-        "summary": "Stop the running turn, the background tasks or the bash-mode commands", "description": "Without background or shells (or without a body) it stops the running turn, which ends with outcome interrupted, and the user's running bash-mode commands; with neither running it does nothing. With background and no turn open it stops the provider's background tasks instead, each reporting itself stopped; while a turn runs it does nothing. With shells it stops only the user's running bash-mode commands, each ending interrupted; a running turn and background tasks go on.",
+        "summary": "Stop the running turn, the background tasks or the bash-mode commands", "description": "Without background, shells or taskId (or without a body) it stops the running turn, which ends with outcome interrupted, and the user's running bash-mode commands; with neither running it does nothing. With background and no turn open it stops the provider's background tasks instead, each reporting itself stopped; while a turn runs it does nothing. With shells it stops only the user's running bash-mode commands, each ending interrupted; a running turn and background tasks go on. With taskId it stops only that one background task (a workflow, subagent or shell task) through the provider, which reports it stopped; a running turn and the other tasks go on, a task not running does nothing. taskId together with background or shells is invalid_request (field taskId).",
         "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/InterruptRequest" } } } },
         "responses": { "204": { "description": "Requested." }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -1209,7 +1209,8 @@
         "properties": {
           "background": { "type": "boolean", "description": "Stop the provider's background tasks instead of the running turn; acted on only while no turn is open." },
           "shells": { "type": "boolean", "description": "Stop only the user's bash-mode commands (shell.run) and their leftover background processes; a running turn and background tasks go on." },
-          "runId": { "type": "string", "description": "Only with shells: stop only this bash-mode run (its command or its leftover background processes)." }
+          "runId": { "type": "string", "description": "Only with shells: stop only this bash-mode run (its command or its leftover background processes)." },
+          "taskId": { "type": "string", "description": "Stop only this background task of the provider (a workflow, subagent or shell task; the task id its task rows carry) through the provider. Never together with background or shells: invalid_request." }
         }
       },
       "MessageAccepted": {
