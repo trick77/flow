@@ -55,7 +55,7 @@ describe("formatBytes", () => {
 });
 
 describe("groupRecords", () => {
-  it("folds adjacent janitor records of one run, never a start run", () => {
+  it("folds a run's records into one row, whatever lies between, never a start run", () => {
     const rows = groupRecords([
       rec({ msg: "top" }),
       jan("r1", "a"),
@@ -74,11 +74,13 @@ describe("groupRecords", () => {
       "record",
       "pass",
       "record",
-      "pass",
     ]);
     const pass = rows[1];
     if (pass.kind !== "pass") throw new Error("not a pass");
     expect(pass.members.map((m) => m.sandbox)).toEqual(["a", "b", "c"]);
+    const r2 = rows[4];
+    if (r2.kind !== "pass") throw new Error("not a pass");
+    expect(r2.members.map((m) => m.sandbox)).toEqual(["f", "g"]);
     // The highest level of its members, the newest member's time.
     expect(pass.level).toBe("WARN");
     expect(pass.at).toBe(pass.members[0].at);
@@ -92,6 +94,37 @@ describe("groupRecords", () => {
     const [after] = groupRecords([...top, jan("r9", "c")]);
     expect(after.kind).toBe("pass");
     expect(after.key).toBe(before.key);
+  });
+
+  it("keeps a pass's key when a newer member arrives on top", () => {
+    const top = [jan("r9", "a"), jan("r9", "b")];
+    const [before] = groupRecords(top);
+    const [after] = groupRecords([jan("r9", "z"), ...top]);
+    expect(after.kind).toBe("pass");
+    expect(after.key).toBe(before.key);
+  });
+
+  it("folds a pass interrupted by sandbox starts into one row", () => {
+    const rows = groupRecords([
+      jan("r7", "s1", { releases_removed: "0", freed_bytes: "0" }),
+      jan("start", "s1", { releases_removed: "0", freed_bytes: "0" }),
+      jan("r7", "s2", { releases_removed: "0", freed_bytes: "0" }),
+      jan("start", "s2", { releases_removed: "0", freed_bytes: "0" }),
+      jan("r7", "s3", { releases_removed: "1", freed_bytes: "53300000" }),
+      jan("start", "s3", { releases_removed: "0", freed_bytes: "0" }),
+    ]);
+    expect(rows.map((r) => r.kind)).toEqual([
+      "pass",
+      "record",
+      "record",
+      "record",
+    ]);
+    const pass = rows[0];
+    if (pass.kind !== "pass") throw new Error("not a pass");
+    expect(pass.members).toHaveLength(3);
+    expect(passSummary(pass.members)).toBe(
+      ["3 sandboxes", "1 release removed", "53.3 MB freed"].join(SEP),
+    );
   });
 });
 

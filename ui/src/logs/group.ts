@@ -46,37 +46,37 @@ function passRun(r: LogRecord): string {
   return run === START_RUN ? "" : run;
 }
 
-// groupRecords folds adjacent janitor records of the same pass into one row;
-// every other record is a row of its own. records: newest first.
+// groupRecords folds all janitor records of the same pass into one row, at
+// the position of its newest member, however many other records lie between
+// them; every other record is a row of its own, in list order. records:
+// newest first.
 export function groupRecords(records: readonly LogRecord[]): Row[] {
   const rows: Row[] = [];
-  let i = 0;
-  while (i < records.length) {
-    const r = records[i];
+  const passes = new Map<string, Extract<Row, { kind: "pass" }>>();
+  for (const r of records) {
     const run = passRun(r);
     if (run === "") {
       rows.push({ kind: "record", key: `r${r.id}`, record: r });
-      i++;
       continue;
     }
-    let j = i + 1;
-    while (j < records.length && passRun(records[j]) === run) j++;
-    const members = records.slice(i, j);
-    const level = members.reduce<LogLevel>(
-      (top, m) => (levelRank(m.level) > levelRank(top) ? m.level : top),
-      "INFO",
-    );
-    rows.push({
+    const pass = passes.get(run);
+    if (pass) {
+      pass.members.push(r);
+      if (levelRank(r.level) > levelRank(pass.level)) pass.level = r.level;
+      continue;
+    }
+    const row: Extract<Row, { kind: "pass" }> = {
       kind: "pass",
-      // The newest member's id: older members loaded below keep the key (an
-      // open pass stays open).
-      key: `p${run}-${members[0].id}`,
+      // One row per run: the key holds when older members load below and
+      // when a newer member arrives on top (an open pass stays open).
+      key: `p${run}`,
       run,
-      level,
+      level: r.level,
       at: r.at,
-      members,
-    });
-    i = j;
+      members: [r],
+    };
+    passes.set(run, row);
+    rows.push(row);
   }
   return rows;
 }
