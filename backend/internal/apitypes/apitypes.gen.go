@@ -504,6 +504,9 @@ type SetupLine struct {
 type SetupLog struct {
 	State SandboxState `json:"state"`
 	Lines []SetupLine  `json:"lines"`
+	// Names the setup runs the log is read from: changes when any repository's setup runs again (a retry, a changed
+	// script); re-read the end.
+	Run string `json:"run"`
 }
 
 // Journal is part of the contract.

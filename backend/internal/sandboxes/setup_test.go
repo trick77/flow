@@ -256,6 +256,43 @@ func TestSetup_failureThenStartRetryRebuild(t *testing.T) {
 	}
 }
 
+// Every answer of the setup log names the runs it reads (run): the same over reads of either kind while nothing runs
+// again, another once a retry runs a new attempt, whose lines are numbered as the old ones were.
+func TestSetupLog_runChangesWhenASetupRunsAgain(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
+	r.d.fake.JobScript = func(flowdproto.JobSpec) ([]string, int) { return []string{"npm ci", "npm ERR! missing"}, 1 }
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	first, err := r.m.SetupLog(ctx, 0)
+	if err != nil || first.Run == "" {
+		t.Fatalf("log %+v, %v", first, err)
+	}
+	after, _ := r.m.SetupLog(ctx, 2)
+	tail, _ := r.m.SetupLogTail(ctx, 1)
+	again, _ := r.m.SetupLog(ctx, 0)
+	if after.Run != first.Run || tail.Run != first.Run || again.Run != first.Run {
+		t.Errorf("runs %q %q %q, want %q", after.Run, tail.Run, again.Run, first.Run)
+	}
+
+	r.d.fake.JobScript = func(flowdproto.JobSpec) ([]string, int) { return []string{"fixed", "done"}, 0 }
+	if err := r.m.RetrySetup(ctx, pid); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, r.m)
+	retried, err := r.m.SetupLog(ctx, 0)
+	if err != nil || retried.Run == first.Run || len(retried.Lines) != 3 || retried.Lines[2].Text != "done" {
+		t.Errorf("after the retry %+v, %v (run before %q)", retried, err, first.Run)
+	}
+	// What a reader of the old run asks next: lines numbered as the old run's would have been.
+	if next, _ := r.m.SetupLog(ctx, 2); next.Run != retried.Run || len(next.Lines) != 1 || next.Lines[0].N != 3 {
+		t.Errorf("after 2 after the retry %+v", next)
+	}
+}
+
 // A project whose script failed blocks its own sessions only: another project's session starts.
 func TestProjectReady_failedProjectOnly(t *testing.T) {
 	fastSetupPoll(t)

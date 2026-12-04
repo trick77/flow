@@ -915,10 +915,14 @@
       },
       "SetupLine": { "type": "object", "required": ["n", "text"], "properties": { "n": { "type": "integer" }, "text": { "type": "string" }, "header": { "type": "boolean", "description": "Flow's line before a repository's part, \"== owner/name (project): what ==\"; never a line a script printed." } } },
       "SetupLog": {
-        "type": "object", "required": ["state", "lines"],
+        "type": "object", "required": ["state", "lines", "run"],
         "properties": {
           "state": { "$ref": "#/components/schemas/SandboxState" },
-          "lines": { "type": "array", "items": { "$ref": "#/components/schemas/SetupLine" } }
+          "lines": { "type": "array", "items": { "$ref": "#/components/schemas/SetupLine" } },
+          "run": {
+            "type": "string",
+            "description": "Names the setup runs the log is read from: changes when any repository's setup runs again (a retry, a changed script); re-read the end."
+          }
         }
       },
       "Journal": {

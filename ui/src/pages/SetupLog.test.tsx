@@ -56,8 +56,14 @@ const lines = (from: number, n: number) =>
 
 // follow answers the agent catalog and the setup log of a run that has
 // written log.total lines so far (log.fail: the sandbox refuses), a page of
-// at most 1000 lines per answer, as the server does.
-function follow(log: { total: number; fail?: boolean }) {
+// at most 1000 lines per answer, as the server does; log.run names the run,
+// log.text a line's text (default "line <n>").
+function follow(log: {
+  total: number;
+  fail?: boolean;
+  run?: string;
+  text?: (n: number) => string;
+}) {
   const calls: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -77,8 +83,15 @@ function follow(log: { total: number; fail?: boolean }) {
       const after = Number(q.get("after") ?? 0);
       const from = tail > 0 ? Math.max(log.total - tail, 0) : after;
       const n = Math.max(Math.min(log.total - from, 1000), 0);
+      const text = log.text;
       return new Response(
-        JSON.stringify({ state: "setup", lines: lines(from + 1, n) }),
+        JSON.stringify({
+          state: "setup",
+          run: log.run ?? "r1",
+          lines: text
+            ? lines(from + 1, n).map((l) => ({ ...l, text: text(l.n) }))
+            : lines(from + 1, n),
+        }),
         { status: 200 },
       );
     }),
@@ -204,6 +217,28 @@ describe("SetupLog live", () => {
     await tick();
     await waitFor(() => expect(pre.textContent).toMatch(/line 4$/));
     expect(screen.queryByText(/^Newer lines could not be read/)).toBeNull();
+  });
+
+  it("reads the end again when an answer is of another run", async () => {
+    const log: Parameters<typeof follow>[0] = { total: 3, run: "r1" };
+    const calls = follow(log);
+    render(<SetupLog live />);
+    const pre = await screen.findByLabelText(en.setupLog);
+    expect(pre.textContent).toBe("line 1\nline 2\nline 3");
+    // A retry: the new run's lines are numbered on from the old one's, so
+    // the poll's page follows the last line read; only run tells.
+    log.run = "r2";
+    log.total = 5;
+    log.text = (n) => `new ${n}`;
+    await tick();
+    await waitFor(() =>
+      expect(pre.textContent).toBe("new 1\nnew 2\nnew 3\nnew 4\nnew 5"),
+    );
+    expect(calls).toEqual([
+      "/api/sandbox/setup-log?tail=1000",
+      "/api/sandbox/setup-log?after=3",
+      "/api/sandbox/setup-log?tail=1000",
+    ]);
   });
 
   it("reads the log from its end again when it starts over", async () => {
