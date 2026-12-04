@@ -480,6 +480,10 @@ type ToolFinished struct {
 	// rawResultTruncated set.
 	RawResult          json.RawMessage `json:"rawResult,omitempty"`
 	RawResultTruncated bool            `json:"rawResultTruncated,omitempty"`
+	// Only on rows with origin user: a user's bash-mode command exited, but processes it started still run in its
+	// process group. A later tool.finished of the same toolId without detached says they are gone (ended, or killed
+	// by a stop or the host's end); it repeats status, output and result of the first.
+	Detached bool `json:"detached,omitempty"`
 }
 
 // PermissionKind is part of the contract.
@@ -854,8 +858,11 @@ type MessageRemove struct {
 type TurnInterrupt struct {
 	// Stop the provider's background tasks instead of a turn; only acted on while no turn is open.
 	Background bool `json:"background,omitempty"`
-	// Stop only the user's bash-mode commands (shell.run); a running turn and background tasks go on.
+	// Stop only the user's bash-mode commands (shell.run) and their leftover background processes; a running turn
+	// and background tasks go on.
 	Shells bool `json:"shells,omitempty"`
+	// Only with shells: stop only this bash-mode run (its command or its leftover background processes).
+	RunID string `json:"runId,omitempty"`
 }
 
 // ReplyDecision is part of the contract.

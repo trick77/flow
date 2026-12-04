@@ -1096,7 +1096,8 @@
         "type": "object",
         "properties": {
           "background": { "type": "boolean", "description": "Stop the provider's background tasks instead of the running turn; acted on only while no turn is open." },
-          "shells": { "type": "boolean", "description": "Stop only the user's bash-mode commands (shell.run); a running turn and background tasks go on." }
+          "shells": { "type": "boolean", "description": "Stop only the user's bash-mode commands (shell.run) and their leftover background processes; a running turn and background tasks go on." },
+          "runId": { "type": "string", "description": "Only with shells: stop only this bash-mode run (its command or its leftover background processes)." }
         }
       },
       "MessageAccepted": {

@@ -349,6 +349,12 @@ export interface ToolFinished {
    */
   rawResult?: unknown;
   rawResultTruncated?: boolean;
+  /**
+   * Only on rows with origin user: a user's bash-mode command exited, but processes it started still run
+   * in its process group. A later tool.finished of the same toolId without detached says they are gone
+   * (ended, or killed by a stop or the host's end); it repeats status, output and result of the first.
+   */
+  detached?: boolean;
 }
 
 export type PermissionKind = "command" | "edit" | "write" | "read" | "web" | "mcp" | "other";
@@ -619,8 +625,13 @@ export interface MessageRemove {
 export interface TurnInterrupt {
   /** Stop the provider's background tasks instead of a turn; only acted on while no turn is open. */
   background?: boolean;
-  /** Stop only the user's bash-mode commands (shell.run); a running turn and background tasks go on. */
+  /**
+   * Stop only the user's bash-mode commands (shell.run) and their leftover background processes; a
+   * running turn and background tasks go on.
+   */
   shells?: boolean;
+  /** Only with shells: stop only this bash-mode run (its command or its leftover background processes). */
+  runId?: string;
 }
 
 export type ReplyDecision = "allow_once" | "allow_always" | "deny";

@@ -405,8 +405,13 @@ func (a *API) InterruptTurn(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
+	// A run id only narrows a shells stop; on any other stop it would be ignored silently.
+	if in.RunID != "" && !in.Shells {
+		httpapi.WriteError(w, apitypes.Invalid("runId"))
+		return
+	}
 	if _, _, err := a.Sessions.CommandIfRunning(r.Context(), se.ID, "interrupt-"+store.NewID(), event.CmdTurnInterrupt,
-		event.TurnInterrupt{Background: in.Background, Shells: in.Shells}); err != nil {
+		event.TurnInterrupt{Background: in.Background, Shells: in.Shells, RunID: in.RunID}); err != nil {
 		httpapi.WriteError(w, err)
 		return
 	}
