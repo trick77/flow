@@ -63,6 +63,9 @@ type Config struct {
 	// SessionSettleDays: a session quiet that many days is set aside by the server (sessions.Service.RunSettle);
 	// 0 turns the rule off.
 	SessionSettleDays int
+	// SessionIdleStop: a running session host without activity that long is stopped (sessions.Service.RunIdle);
+	// 0 turns the rule off.
+	SessionIdleStop time.Duration
 	// JanitorHours is the interval of the sandbox janitor on running sandboxes (sandboxes.Manager.RunJanitor);
 	// 0 turns it off.
 	JanitorHours int
@@ -132,6 +135,10 @@ const DefaultSetupTimeout = 20 * time.Minute
 // working week and a weekend.
 const DefaultSessionSettleDays = 7
 
+// DefaultSessionIdleStop is how long a session host may run without activity when BACKEND_SESSION_IDLE_STOP is
+// unset: an idle agent holds memory in the shared sandbox, and the next message resumes it.
+const DefaultSessionIdleStop = 60 * time.Minute
+
 // maxSessionSettleDays bounds BACKEND_SESSION_SETTLE_DAYS: ten years.
 const maxSessionSettleDays = 3650
 
@@ -167,6 +174,7 @@ func Load(getenv func(string) string) (Config, error) {
 		SandboxReservedCPUs: r.Int("BACKEND_SANDBOX_RESERVED_CPUS", DefaultSandboxReservedCPUs),
 		SessionReplay:       r.Bool("BACKEND_SESSION_REPLAY", false),
 		SessionSettleDays:   r.Int("BACKEND_SESSION_SETTLE_DAYS", DefaultSessionSettleDays),
+		SessionIdleStop:     r.Duration("BACKEND_SESSION_IDLE_STOP", DefaultSessionIdleStop),
 		JanitorHours:        r.Int("BACKEND_JANITOR_HOURS", DefaultJanitorHours),
 		GitHubClientID:      r.String("BACKEND_GITHUB_CLIENT_ID", ""),
 		SetupTimeout:        r.Duration("BACKEND_SETUP_TIMEOUT", DefaultSetupTimeout),
@@ -186,6 +194,9 @@ func Load(getenv func(string) string) (Config, error) {
 	// Ten years is the bound: far above it the days overflow a time.Duration.
 	if cfg.SessionSettleDays < 0 || cfg.SessionSettleDays > maxSessionSettleDays {
 		r.Fail("BACKEND_SESSION_SETTLE_DAYS: want 0 (off) to %d", maxSessionSettleDays)
+	}
+	if cfg.SessionIdleStop < 0 {
+		r.Fail("BACKEND_SESSION_IDLE_STOP: want 0 (off) or a duration above zero")
 	}
 	if cfg.JanitorHours < 0 || cfg.JanitorHours > maxJanitorHours {
 		r.Fail("BACKEND_JANITOR_HOURS: want 0 (off) to %d", maxJanitorHours)

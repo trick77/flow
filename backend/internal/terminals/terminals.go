@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -40,6 +41,32 @@ type API struct {
 	// Lock is the sessions service's per-session lock (sessions.Service.Lock), held from the archived check to the
 	// terminal's start so an archive cannot pass in between; nil locks nothing.
 	Lock func(sessionID string) func()
+	// Touch marks a session active (sessions.Service.Touch): called on attaching its terminal and, at most every
+	// touchEvery, on the owner's input, so typing keeps the host and with it the terminal from the idle stop. Output
+	// alone does not count. nil: none.
+	Touch func(sessionID string)
+	// now is the input throttle's clock; nil: time.Now.
+	now func() time.Time
+}
+
+// touchEvery throttles Touch on terminal input: the idle stop counts in minutes.
+const touchEvery = time.Minute
+
+// touching passes the owner's input on and touches the session, at most every touchEvery. Write runs on Serve's one
+// read goroutine only.
+type touching struct {
+	flowdproto.TerminalConn
+	touch func()
+	now   func() time.Time
+	last  time.Time
+}
+
+func (t *touching) Write(p []byte) (int, error) {
+	if now := t.now(); now.Sub(t.last) >= touchEvery {
+		t.last = now
+		t.touch()
+	}
+	return t.TerminalConn.Write(p)
 }
 
 var _ httpapi.Terminals = (*API)(nil)
@@ -281,6 +308,14 @@ func (a *API) AttachTerminal(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		_ = tc.Close()
 		return
+	}
+	if t, _ := parseID(id); t.sessionID != "" && a.Touch != nil {
+		now := a.now
+		if now == nil {
+			now = time.Now
+		}
+		a.Touch(t.sessionID)
+		tc = &touching{TerminalConn: tc, touch: func() { a.Touch(t.sessionID) }, now: now, last: now()}
 	}
 	wsterm.Serve(r.Context(), c, tc)
 }
