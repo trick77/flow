@@ -156,6 +156,25 @@ func TestAPI(t *testing.T) {
 			t.Errorf("default model %q: %d %s, changed %d, events %+v", m, w.Code, w.Body, changed, events)
 		}
 	}
+	// The notification switches: on by default, each turned off by itself and back on, no push.
+	if !p.NotifyNeedsYou || !p.NotifyTurnDone || !p.NotifyTurnFailed || !p.NotifySystem {
+		t.Errorf("notification switches by default: %+v", p)
+	}
+	for _, field := range []string{"notifyNeedsYou", "notifyTurnDone", "notifyTurnFailed", "notifySystem"} {
+		for _, v := range []bool{false, true} {
+			w = call(t, a.UpdateProfile, "PATCH", fmt.Sprintf(`{%q:%t}`, field, v))
+			var got map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &got); w.Code != 200 || err != nil || got[field] != v ||
+				changed != 1 {
+				t.Errorf("%s %t: %d %s, changed %d", field, v, w.Code, w.Body, changed)
+			}
+			for _, other := range []string{"notifyNeedsYou", "notifyTurnDone", "notifyTurnFailed", "notifySystem"} {
+				if other != field && got[other] != true {
+					t.Errorf("%s %t changed %s: %s", field, v, other, w.Body)
+				}
+			}
+		}
+	}
 	// An empty value clears.
 	w = call(t, a.UpdateProfile, "PATCH", `{"gitEmail":"","configRepo":""}`)
 	p = apitypes.Profile{}

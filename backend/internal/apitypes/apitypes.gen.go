@@ -158,6 +158,14 @@ type Profile struct {
 	// The model a new session is preselected with: a model id of the agent catalog, orchestrated, or empty for the
 	// catalog's default.
 	DefaultModel string `json:"defaultModel"`
+	// A session waits for an approval, an answer or a plan decision. On by default.
+	NotifyNeedsYou bool `json:"notifyNeedsYou"`
+	// A session's turn ended. On by default.
+	NotifyTurnDone bool `json:"notifyTurnDone"`
+	// A session's turn failed. On by default.
+	NotifyTurnFailed bool `json:"notifyTurnFailed"`
+	// The sandbox or a repo's setup failed, or the GitHub connection was lost. On by default.
+	NotifySystem bool `json:"notifySystem"`
 }
 
 // AgentLanguage: The language agents talk to the owner in, independent of the UI language. auto: no preference,
@@ -196,6 +204,14 @@ type ProfileUpdate struct {
 	// A model id of the agent catalog or orchestrated; white space, control characters and more than 200 bytes
 	// refused. Empty string clears it.
 	DefaultModel string `json:"defaultModel,omitempty"`
+	// A session waits for an approval, an answer or a plan decision. On by default.
+	NotifyNeedsYou bool `json:"notifyNeedsYou,omitempty"`
+	// A session's turn ended. On by default.
+	NotifyTurnDone bool `json:"notifyTurnDone,omitempty"`
+	// A session's turn failed. On by default.
+	NotifyTurnFailed bool `json:"notifyTurnFailed,omitempty"`
+	// The sandbox or a repo's setup failed, or the GitHub connection was lost. On by default.
+	NotifySystem bool `json:"notifySystem,omitempty"`
 }
 
 // GitHubState: disconnected: no connection (in a poll answer: the owner denied the code on GitHub; with noCode:
@@ -303,6 +319,45 @@ type ApiTokenCreated struct {
 	Token ApiToken `json:"token"`
 	// The token itself, flow_ and 52 characters; shown in this answer only.
 	Secret string `json:"secret"`
+}
+
+// PushConfig is part of the contract.
+type PushConfig struct {
+	// The server sends push notifications; false without a configured seal key.
+	Available bool `json:"available"`
+	// The server's VAPID public key, base64url, the browser's applicationServerKey; empty when push is off.
+	PublicKey string `json:"publicKey"`
+}
+
+// PushKeys is part of the contract.
+type PushKeys struct {
+	// The browser's P-256 public key, base64url.
+	P256dh string `json:"p256dh"`
+	// The browser's authentication secret, base64url.
+	Auth string `json:"auth"`
+}
+
+// PushSubscription is part of the contract.
+type PushSubscription struct {
+	// The push service URL for this browser.
+	Endpoint string   `json:"endpoint"`
+	Keys     PushKeys `json:"keys"`
+	// The server key the browser subscribed with (PushConfig.publicKey).
+	ApplicationServerKey string `json:"applicationServerKey"`
+}
+
+// PushEndpoint is part of the contract.
+type PushEndpoint struct {
+	// The push service URL of a stored subscription.
+	Endpoint string `json:"endpoint"`
+}
+
+// Presence is part of the contract.
+type Presence struct {
+	// The tab's own id, 1 to 64 characters of A-Z, a-z, 0-9, _ and -.
+	Tab string `json:"tab"`
+	// The tab is in front; false forgets it at once.
+	Active bool `json:"active"`
 }
 
 // Connections is part of the contract.

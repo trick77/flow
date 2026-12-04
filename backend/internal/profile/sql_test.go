@@ -50,6 +50,40 @@ func TestSQL_ClaudeAttribution(t *testing.T) {
 	}
 }
 
+// The notification switches are all on in a fresh database; each is turned off and on by itself, a patch without it
+// leaves it as it is.
+func TestSQL_NotifySwitches(t *testing.T) {
+	s := openSQL(t)
+	ctx := t.Context()
+	switches := func(p Profile) [4]bool {
+		return [4]bool{p.NotifyNeedsYou, p.NotifyTurnDone, p.NotifyTurnFailed, p.NotifySystem}
+	}
+	p, err := s.Get(ctx)
+	if err != nil || switches(p) != [4]bool{true, true, true, true} {
+		t.Fatalf("seeded row %v, %v: not all on", switches(p), err)
+	}
+	off, on := false, true
+	for i, patch := range []Patch{{NotifyNeedsYou: &off}, {NotifyTurnDone: &off}, {NotifyTurnFailed: &off},
+		{NotifySystem: &off}} {
+		p, err := s.Update(ctx, patch)
+		want := [4]bool{true, true, true, true}
+		want[i] = false
+		if err != nil || switches(p) != want {
+			t.Errorf("switch %d off: %v, %v", i, switches(p), err)
+		}
+		if p, err = s.Update(ctx, Patch{GitName: ptr("Jan")}); err != nil || switches(p) != want {
+			t.Errorf("another field changed switch %d: %v, %v", i, switches(p), err)
+		}
+		if _, err := s.Update(ctx, Patch{NotifyNeedsYou: &on, NotifyTurnDone: &on, NotifyTurnFailed: &on,
+			NotifySystem: &on}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p, err = s.Get(ctx); err != nil || switches(p) != [4]bool{true, true, true, true} {
+		t.Errorf("all on again: %v, %v", switches(p), err)
+	}
+}
+
 // The agent language is stored beside the UI language; auto reaches the agent as no preference. The table refuses
 // a value it does not know.
 func TestSQL_AgentLanguage(t *testing.T) {

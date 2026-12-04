@@ -2,7 +2,7 @@
 
 # Database schema
 
-27 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+28 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -572,6 +572,10 @@ Go types:
 | `agent_language` | TEXT | no | `'auto'` |  |
 | `agent_instructions` | TEXT | no | `''` |  |
 | `default_model` | TEXT | no | `''` |  |
+| `notify_needs_you` | INTEGER | no | `1` |  |
+| `notify_turn_done` | INTEGER | no | `1` |  |
+| `notify_turn_failed` | INTEGER | no | `1` |  |
+| `notify_system` | INTEGER | no | `1` |  |
 
 Checks:
 
@@ -582,6 +586,10 @@ Checks:
 - `CHECK (agent_language IN ('auto', 'en', 'de', 'de-CH'))`
 - `CHECK (length(CAST(agent_instructions AS BLOB)) <= 4000)`
 - `CHECK (length(CAST(default_model AS BLOB)) <= 200)`
+- `CHECK (notify_needs_you IN (0, 1))`
+- `CHECK (notify_turn_done IN (0, 1))`
+- `CHECK (notify_turn_failed IN (0, 1))`
+- `CHECK (notify_system IN (0, 1))`
 
 ## project_cleanups
 
@@ -651,6 +659,28 @@ Checks:
 
 - `CHECK (length(CAST(default_model AS BLOB)) <= 200)`
 - `CHECK (color IN ('auto', 'clay', 'amber', 'olive', 'green', 'teal', 'blue', 'purple', 'rose'))`
+
+## push_subscriptions
+
+Go types:
+
+- `notify.Subscription` (internal/notify): Subscription is one browser's push subscription.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | yes |  | 1 |
+| `endpoint` | TEXT | no |  |  |
+| `p256dh` | TEXT | no |  |  |
+| `auth` | TEXT | no |  |  |
+| `vapid_key` | TEXT | no |  |  |
+| `user_agent` | TEXT | no | `''` |  |
+| `created_at` | TEXT | no |  |  |
+| `updated_at` | TEXT | no |  |  |
+| `last_success_at` | TEXT | yes |  |  |
+
+Indexes:
+
+- `sqlite_autoindex_push_subscriptions_2` (`endpoint`) unique
 
 ## sandboxes
 
@@ -1093,6 +1123,10 @@ erDiagram
         TEXT agent_language
         TEXT agent_instructions
         TEXT default_model
+        INTEGER notify_needs_you
+        INTEGER notify_turn_done
+        INTEGER notify_turn_failed
+        INTEGER notify_system
     }
     project_cleanups {
         TEXT project_dir PK
@@ -1119,6 +1153,17 @@ erDiagram
         TEXT default_model
         TEXT color
         TEXT dir
+    }
+    push_subscriptions {
+        TEXT id PK
+        TEXT endpoint
+        TEXT p256dh
+        TEXT auth
+        TEXT vapid_key
+        TEXT user_agent
+        TEXT created_at
+        TEXT updated_at
+        TEXT last_success_at
     }
     sandboxes {
         TEXT id PK

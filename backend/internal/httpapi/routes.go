@@ -94,6 +94,12 @@ var Routes = []Route{
 	{"GET", "/api/tokens", "listApiTokens", "tokens", false, false, func(a *Areas) http.HandlerFunc { return a.Tokens.ListAPITokens }},
 	{"POST", "/api/tokens", "createApiToken", "tokens", false, false, func(a *Areas) http.HandlerFunc { return a.Tokens.CreateAPIToken }},
 	{"DELETE", "/api/tokens/{tokenId}", "deleteApiToken", "tokens", false, false, func(a *Areas) http.HandlerFunc { return a.Tokens.DeleteAPIToken }},
+
+	{"GET", "/api/push", "getPush", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.GetPush }},
+	{"PUT", "/api/push/subscription", "savePushSubscription", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.SavePushSubscription }},
+	{"DELETE", "/api/push/subscription", "deletePushSubscription", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.DeletePushSubscription }},
+	{"POST", "/api/push/test", "testPush", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.TestPush }},
+	{"POST", "/api/presence", "markPresence", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.MarkPresence }},
 }
 
 // withDefaults fills every nil area with NotImplemented.
@@ -137,6 +143,9 @@ func withDefaults(a Areas) *Areas {
 	}
 	if a.Tokens == nil {
 		a.Tokens = n
+	}
+	if a.Notifications == nil {
+		a.Notifications = n
 	}
 	return &a
 }

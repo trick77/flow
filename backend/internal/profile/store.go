@@ -8,7 +8,7 @@ import "context"
 type Patch struct {
 	GitName, GitEmail, Language, FormatLocale, TimeZone, SidebarGrouping, ConfigRepo, AgentLanguage *string
 	AgentInstructions, DefaultModel                                                                 *string
-	ClaudeAttribution                                                                               *bool
+	ClaudeAttribution, NotifyNeedsYou, NotifyTurnDone, NotifyTurnFailed, NotifySystem               *bool
 }
 
 // ConfigSync is the result of a config repository sync.
