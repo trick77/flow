@@ -770,6 +770,27 @@ func goArch(a string) string {
 	return a
 }
 
+// HostMemory implements sandbox.Runtime from /1.0/resources' memory.total (the project-restricted certificate may
+// read it, measured).
+func (c *Client) HostMemory(ctx context.Context) (int64, error) {
+	r, err := c.do(ctx, http.MethodGet, "/1.0/resources", nil, nil, nil)
+	if err != nil {
+		return 0, fmt.Errorf("resources: %w", err)
+	}
+	var res struct {
+		Memory struct {
+			Total int64 `json:"total"`
+		} `json:"memory"`
+	}
+	if err := json.Unmarshal(r.Metadata, &res); err != nil {
+		return 0, fmt.Errorf("resources: %w", err)
+	}
+	if res.Memory.Total <= 0 {
+		return 0, errors.New("incus: resources report no host memory")
+	}
+	return res.Memory.Total, nil
+}
+
 // MemoryInUse implements sandbox.Runtime from the project's metrics (/1.0/metrics, Prometheus text; the
 // project-restricted certificate may read it, measured): MemTotal less MemFree is the cgroup's memory.current,
 // Inactive_file its inactive file cache from memory.stat. The instance state carries memory.current only.

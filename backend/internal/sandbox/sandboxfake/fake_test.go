@@ -145,6 +145,22 @@ func TestMissing(t *testing.T) {
 	}
 }
 
+func TestHostMemory(t *testing.T) {
+	r := New()
+	ctx := context.Background()
+	if got, err := r.HostMemory(ctx); err != nil || got != 16<<30 {
+		t.Errorf("default: %d, %v, want 16 GiB", got, err)
+	}
+	r.HostRAM = 8 << 30
+	if got, _ := r.HostMemory(ctx); got != 8<<30 {
+		t.Errorf("set: %d, want 8 GiB", got)
+	}
+	r.HostRAMErr = errors.New("down")
+	if _, err := r.HostMemory(ctx); err == nil {
+		t.Error("HostRAMErr: no error")
+	}
+}
+
 // The bridge's lifecycle as Docker and Incus play it: removing it cuts running instances off and stops new
 // starts; making it again lets new starts through but leaves the running ones cut off until restarted.
 func TestBridge(t *testing.T) {

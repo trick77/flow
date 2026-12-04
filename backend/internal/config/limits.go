@@ -1,6 +1,10 @@
 package config
 
-import "github.com/trick77/ship/kit/env"
+import (
+	"fmt"
+
+	"github.com/trick77/ship/kit/env"
+)
 
 // Resource defaults. One project's full check (loom's make check) peaks at about 4 GiB in its sandbox, page cache
 // included, with about 2.4 GiB anonymous; an idle sandbox with Docker running holds about 108 MiB (measured in the
@@ -18,7 +22,40 @@ const (
 	// browsers): far above a race-enabled Go build or a Playwright run, low enough to stop a fork bomb before the
 	// sandbox's own units (flowd, terminals, other sessions) starve.
 	DefaultSessionTasks = 4096
+	// DefaultSandboxMemoryReserveMiB is the host RAM kept out of the one sandbox: Flow, Traefik and the host.
+	DefaultSandboxMemoryReserveMiB = 4 << 10
+	// MinSandboxMemoryMiB is the least the one sandbox may get: a guard against a reserve that leaves the sandbox
+	// next to nothing, not a sizing.
+	MinSandboxMemoryMiB = 2 << 10
 )
+
+// loadSandboxMemoryReserve reads BACKEND_SANDBOX_MEMORY_RESERVE_MIB, the host RAM the one sandbox leaves to Flow,
+// Traefik and the host, in bytes.
+func loadSandboxMemoryReserve(r *env.Reader) int64 {
+	mib := r.Int("BACKEND_SANDBOX_MEMORY_RESERVE_MIB", DefaultSandboxMemoryReserveMiB)
+	if mib < 0 {
+		r.Fail("BACKEND_SANDBOX_MEMORY_RESERVE_MIB: want 0 or more")
+	}
+	return int64(mib) << 20
+}
+
+// SandboxMemoryFromHost is the one sandbox's memory limit in bytes: one sandbox holds all projects, so it gets the
+// host's RAM less the reserve for Flow, Traefik and the host. A result under MinSandboxMemoryMiB is an error, never
+// 0: Incus reads 0 as no limit, and an unbounded sandbox could starve the host.
+func SandboxMemoryFromHost(hostBytes, reserveMiB int64) (int64, error) {
+	if hostBytes <= 0 {
+		return 0, fmt.Errorf("host memory unknown (%d bytes)", hostBytes)
+	}
+	if reserveMiB < 0 {
+		return 0, fmt.Errorf("BACKEND_SANDBOX_MEMORY_RESERVE_MIB: %d, want 0 or more", reserveMiB)
+	}
+	limit := hostBytes - reserveMiB<<20
+	if limit < MinSandboxMemoryMiB<<20 {
+		return 0, fmt.Errorf("host RAM %d MiB less BACKEND_SANDBOX_MEMORY_RESERVE_MIB %d MiB leaves %d MiB for the "+
+			"sandbox, want at least %d MiB", hostBytes>>20, reserveMiB, limit>>20, MinSandboxMemoryMiB)
+	}
+	return limit, nil
+}
 
 // SessionLimits bound one session host unit and everything its agent runs. Zero leaves a bound unset.
 type SessionLimits struct {

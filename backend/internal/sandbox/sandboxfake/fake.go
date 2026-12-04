@@ -52,6 +52,9 @@ type Runtime struct {
 	// value leaves the instance out, unmeasured); InUseErr fails MemoryInUse.
 	InUse    map[string]int64
 	InUseErr error
+	// HostRAM is what HostMemory reports, 16 GiB from New; HostRAMErr fails HostMemory.
+	HostRAM    int64
+	HostRAMErr error
 }
 
 var _ sandbox.Runtime = (*Runtime)(nil)
@@ -59,7 +62,17 @@ var _ sandbox.Runtime = (*Runtime)(nil)
 // New returns an empty fake.
 func New() *Runtime {
 	return &Runtime{instances: map[string]*Instance{}, volumes: map[string]sandbox.Volume{}, missing: map[string]bool{},
-		Arch: "amd64", Now: time.Now}
+		Arch: "amd64", Now: time.Now, HostRAM: 16 << 30}
+}
+
+// HostMemory implements sandbox.Runtime: HostRAM.
+func (r *Runtime) HostMemory(_ context.Context) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.HostRAMErr != nil {
+		return 0, r.HostRAMErr
+	}
+	return r.HostRAM, nil
 }
 
 // RemoveBridge deletes a host bridge as `docker network rm` does: running instances on it keep running, cut off.

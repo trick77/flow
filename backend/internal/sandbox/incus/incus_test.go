@@ -50,6 +50,8 @@ type fake struct {
 	// isolated are thread IDs /1.0/resources reports isolated; resourcesDown answers it with a 500.
 	isolated      map[int]bool
 	resourcesDown bool
+	// memTotal is the host RAM /1.0/resources reports in memory.total.
+	memTotal int64
 	// patchConfigFails refuses every PATCH carrying config, as Incus does to a CPU set naming a gone CPU.
 	patchConfigFails bool
 	// patches counts the instance PATCHes and PUTs carrying config.
@@ -142,7 +144,8 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			sockets = append(sockets, map[string]any{"cores": cores})
 		}
-		sync200(w, map[string]any{"cpu": map[string]any{"sockets": sockets}})
+		sync200(w, map[string]any{"cpu": map[string]any{"sockets": sockets},
+			"memory": map[string]any{"used": f.memTotal / 2, "total": f.memTotal}})
 	case parts[0] == "operations" && len(parts) == 3 && parts[2] == "wait":
 		op, ok := f.ops[parts[1]]
 		if !ok {
@@ -579,6 +582,30 @@ incus_cpu_seconds_total{cpu="0",mode="user",name="sb1",project="flow",type="cont
 	}
 	if !slices.Contains(f.projects, "flow") {
 		t.Error("metrics not asked for Flow's project")
+	}
+}
+
+func TestHostMemory(t *testing.T) {
+	f := newFake()
+	_, c := serve(t, f)
+	ctx := context.Background()
+	if _, err := c.HostMemory(ctx); err == nil {
+		t.Error("refused resources: no error")
+	}
+	f.threads = []map[int]bool{{0: true}}
+	if _, err := c.HostMemory(ctx); err == nil {
+		t.Error("no memory.total: no error")
+	}
+	f.memTotal = 16816517120 // flow-dev
+	got, err := c.HostMemory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != 16816517120 {
+		t.Errorf("HostMemory = %d, want 16816517120", got)
+	}
+	if !slices.Contains(f.projects, "flow") {
+		t.Error("resources not asked for Flow's project")
 	}
 }
 
