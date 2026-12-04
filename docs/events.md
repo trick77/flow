@@ -211,6 +211,10 @@ foreground" below) and does not report the exception named there. OpenCode sets 
 always returns at once, so its `tool.finished` means launched and the task's run shows as a job row ("Subagents"
 below).
 
+A `tool.started` with `origin: user` is a command the user ran in bash mode (command `shell.run`), not the agent's
+call: toolId `shell-<runId>`, kind `bash`, name `Bash`, and the command's `cmd` is the runId. The host writes it and its
+`tool.finished` without a `turn`, also while a turn runs. Without `origin` a tool row is the agent's.
+
 Both adapters set `tool.finished.result.pullRequest` (`repo` "owner/name", `number`) when a shell tool ran
 `gh pr create` successfully and its output names the pull request: the last pull request URL that stands alone on its
 line, the line trimmed of spaces, tabs and carriage return and holding no whitespace after the URL. gh prints the
@@ -626,4 +630,5 @@ frame of a shell job itself (`experimental.job.updated` was not seen for one), s
 | `gate.update` | Flow's gate queue | `gate.*`, status `queued`/`working` |
 | `child.start`, `child.report`, `report.sent` | Flow | `child.started`, queued `child.reported` + message, `session.reported` |
 | `worktree.add`, `pull_requests.set` | Flow | `worktree.added`, `pull_requests.updated` |
+| `shell.run` | Flow (browser, bash mode: `POST …/messages` with `shell: true`, `runId` = the browser's clientId) | runs `command` as the agent user in the agent's working directory, outside any turn, whether one runs or not: never queued, starts no turn, writes no `message.user`. Its output becomes a turnless bash tool row with `origin: user` (`tool.finished` `ok` on exit 0, `error` otherwise, `interrupted` when killed; `result.exitCode`, 128 + signal when a signal ended it). Time limit 10 min; `turn.interrupt` (with a turn open or not: while a run goes the host hands it to the adapter even with no turn open) and a host shutdown kill every running one (SIGTERM to its process group, SIGKILL after a grace). Claude: the adapter runs it itself with `/bin/bash -c`, sidecar or not, without the Claude credential in its environment; each finished run's `<bash-input>…</bash-input>`, `<bash-stdout>…</bash-stdout><bash-stderr>…</bash-stderr>` (head and tail kept, "Command was killed" in stderr for a killed one) goes in ahead of the text of the next `message.send` handed to Claude Code, its `message.user` keeps the owner's text; a run still going then waits for the message after. That pending context lives in the adapter only: it is lost when the host restarts. OpenCode: see OpenCode mapping. The replay answers it with a canned row |
 | `host.shutdown` | flowd | stop (now or when idle) for upgrade, stop, archive |

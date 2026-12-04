@@ -668,6 +668,8 @@ export interface MessageCreate {
   text: string;
   /** Interrupt a running turn instead of queueing. */
   interrupt?: boolean;
+  /** Run `text` as a shell command in the session (bash mode) instead of sending it to the agent. */
+  shell?: boolean;
 }
 
 export interface InterruptRequest {

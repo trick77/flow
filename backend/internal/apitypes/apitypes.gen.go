@@ -882,6 +882,8 @@ type MessageCreate struct {
 	Text     string `json:"text"`
 	// Interrupt a running turn instead of queueing.
 	Interrupt bool `json:"interrupt,omitempty"`
+	// Run `text` as a shell command in the session (bash mode) instead of sending it to the agent.
+	Shell bool `json:"shell,omitempty"`
 }
 
 // InterruptRequest is part of the contract.

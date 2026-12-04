@@ -1088,7 +1088,8 @@
         "properties": {
           "clientId": { "type": "string", "description": "UUID the browser picks; becomes the message id and the command id." },
           "text": { "type": "string" },
-          "interrupt": { "type": "boolean", "description": "Interrupt a running turn instead of queueing." }
+          "interrupt": { "type": "boolean", "description": "Interrupt a running turn instead of queueing." },
+          "shell": { "type": "boolean", "description": "Run `text` as a shell command in the session (bash mode) instead of sending it to the agent." }
         }
       },
       "InterruptRequest": {

@@ -368,6 +368,16 @@ func (a *API) SendMessage(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apitypes.Invalid(field))
 		return
 	}
+	if in.Shell {
+		// Bash mode: the host runs it outside any turn, never queues it; interrupt means nothing here.
+		if _, err := a.Sessions.Command(r.Context(), se.ID, in.ClientID, event.CmdShellRun,
+			event.ShellRun{RunID: in.ClientID, Command: in.Text}); err != nil {
+			httpapi.WriteError(w, err)
+			return
+		}
+		httpapi.WriteJSON(w, http.StatusAccepted, apitypes.MessageAccepted{MessageID: in.ClientID, Queued: false})
+		return
+	}
 	whenBusy := event.WhenBusyQueue
 	if in.Interrupt {
 		whenBusy = event.WhenBusyInterrupt

@@ -50,7 +50,9 @@ type Config struct {
 	ShutdownWait, KillWait time.Duration
 	// StderrCap bounds the stderr bytes journalled per sidecar process (default 1 MiB).
 	StderrCap int64
-	Now       func() time.Time
+	// ShellTimeout bounds one user command of bash mode (DefaultShellTimeout).
+	ShellTimeout time.Duration
+	Now          func() time.Time
 }
 
 // Adapter is the Claude adapter (host.Adapter): one sidecar process at a time, started on demand.
@@ -74,6 +76,9 @@ func New(cfg Config) *Adapter {
 	}
 	if cfg.StderrCap == 0 {
 		cfg.StderrCap = 1 << 20
+	}
+	if cfg.ShellTimeout == 0 {
+		cfg.ShellTimeout = DefaultShellTimeout
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -107,6 +112,8 @@ type run struct {
 	// tasks are the sidecar's live background tasks, read from the passthrough drafts as the sidecar reads Claude
 	// Code's messages: a sidecar process that dies takes them along and reports none of their ends, so ended does.
 	tasks tasks
+	// shells are the user's bash-mode commands (shell.go): they run beside the sidecar, not in it.
+	shells shells
 }
 
 // task is one background task of Claude Code's: its run, the call that started it (the UI shows the task on that
@@ -265,6 +272,10 @@ func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 
 func (r *run) command(c event.Command) {
 	switch c.Kind {
+	case event.CmdShellRun:
+		// The adapter runs it itself; the sidecar never hears of it.
+		r.shell(c)
+		return
 	case event.CmdMessageSend:
 		if r.p == nil {
 			p, err := r.a.spawn()
@@ -276,14 +287,20 @@ func (r *run) command(c event.Command) {
 			r.p = p
 		}
 		r.turn, r.interrupted, r.provider = true, false, false
+		// What the user ran in bash mode since the last message goes to Claude Code ahead of this one; the log
+		// keeps the message as the user wrote it.
+		c = r.withShellContext(c)
 		r.sent = c
 	case event.CmdTurnInterrupt:
+		// Every stop ends the user's shell commands too.
+		r.shells.killAll()
 		// A stop of the background work interrupts no turn: the sidecar ignores it while one is open.
 		var p event.TurnInterrupt
 		if r.turn && (json.Unmarshal(c.Data, &p) != nil || !p.Background) {
 			r.interrupted = true
 		}
 	case event.CmdHostShutdown:
+		r.shells.killAll()
 		if r.p != nil {
 			r.p.shutdown = true
 		}
@@ -379,6 +396,9 @@ func (r *run) ended() {
 // stop ends the sidecar with the host: a host.shutdown (now, unless the host already sent its own), stdin closed,
 // a bounded wait, then signals.
 func (r *run) stop() {
+	// The user's shell commands end with the host; their goroutines are gone before Run returns.
+	r.shells.killAll()
+	defer r.shells.wg.Wait()
 	p := r.p
 	if p == nil {
 		return

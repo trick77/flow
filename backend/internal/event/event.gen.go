@@ -409,8 +409,21 @@ type ToolStarted struct {
 	Input json.RawMessage `json:"input,omitempty"`
 	// The writer shortened input to keep the event under the line limit: input is then the first part of its JSON,
 	// as a string.
-	InputTruncated bool `json:"inputTruncated,omitempty"`
+	InputTruncated bool       `json:"inputTruncated,omitempty"`
+	Origin         ToolOrigin `json:"origin,omitempty"`
 }
+
+// ToolOrigin: Who ran the tool: user = a command the user ran in bash mode, not the agent. Absent = the agent's
+// tool.
+type ToolOrigin string
+
+// ToolOrigin values.
+const (
+	ToolOriginUser ToolOrigin = "user"
+)
+
+// ToolOriginValues lists every ToolOrigin.
+var ToolOriginValues = []ToolOrigin{ToolOriginUser}
 
 // ToolProgress is part of the contract.
 type ToolProgress struct {
@@ -958,6 +971,13 @@ type PullRequestsSet struct {
 	Items []PullRequestItem `json:"items"`
 }
 
+// ShellRun: To the host: run command as a shell command in the session (bash mode), outside any turn. runId is
+// the browser's clientId.
+type ShellRun struct {
+	RunID   string `json:"runId"`
+	Command string `json:"command"`
+}
+
 // ShutdownReason is part of the contract.
 type ShutdownReason string
 
@@ -997,6 +1017,7 @@ const (
 	CmdReportSent      CommandKind = "report.sent"
 	CmdWorktreeAdd     CommandKind = "worktree.add"
 	CmdPullRequestsSet CommandKind = "pull_requests.set"
+	CmdShellRun        CommandKind = "shell.run"
 	CmdHostShutdown    CommandKind = "host.shutdown"
 )
 
@@ -1027,6 +1048,7 @@ var CommandKindInfos = []CommandKindInfo{
 	{Kind: CmdReportSent, Ephemeral: false, Sidecar: false, New: func() any { return new(ReportSent) }},
 	{Kind: CmdWorktreeAdd, Ephemeral: false, Sidecar: false, New: func() any { return new(WorktreeAdd) }},
 	{Kind: CmdPullRequestsSet, Ephemeral: false, Sidecar: false, New: func() any { return new(PullRequestsSet) }},
+	{Kind: CmdShellRun, Ephemeral: false, Sidecar: false, New: func() any { return new(ShellRun) }},
 	{Kind: CmdHostShutdown, Ephemeral: false, Sidecar: true, New: func() any { return new(HostShutdown) }},
 }
 

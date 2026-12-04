@@ -145,8 +145,13 @@ type Host struct {
 	pendingPerm *event.PermissionRequested
 	// allowed: the requests (rememberKey) the owner allowed for this session although the provider offered no rule
 	// to remember; the host answers them itself. Rebuilt from the log on start, gone with the session.
-	allowed      map[string]bool
-	queue        []event.MessageSend
+	allowed map[string]bool
+	queue   []event.MessageSend
+	// shells are the user's bash-mode runs (shell.run) the adapter has not reported finished, by runId; userTools
+	// maps the toolId of each one's tool.started to its runId. Both rows are written outside any turn: the user ran
+	// the command, not the agent. Not rebuilt from the log: a run dies with the host that started it.
+	shells       map[string]bool
+	userTools    map[string]string
 	blocks       map[string]string
 	blockOrder   []string
 	subs         map[chan hostproto.Frame]struct{}
@@ -205,7 +210,7 @@ func New(cfg Config) (*Host, error) {
 		return nil, err
 	}
 	h := &Host{cfg: cfg, w: w, seen: map[string]bool{}, allowed: map[string]bool{}, status: event.SessionStatusIdle,
-		blocks: map[string]string{}, subs: map[chan hostproto.Frame]struct{}{}, stop: make(chan struct{}),
+		blocks: map[string]string{}, shells: map[string]bool{}, userTools: map[string]string{}, subs: map[chan hostproto.Frame]struct{}{}, stop: make(chan struct{}),
 		jobsWake: make(chan struct{}, 1), jobsEnd: make(chan struct{}), jobsDone: make(chan struct{}),
 		model: cfg.Spec.Session.Model, effort: cfg.Spec.Session.Effort,
 		mode: cfg.Spec.Session.Mode, modeCap: cfg.Spec.Session.ModeCap, factsOff: map[string]bool{}}
@@ -593,7 +598,16 @@ func (h *Host) apply(c event.Command, p any) error {
 				event.TurnInterrupt{Background: true}); err == nil {
 				h.send(c)
 			}
+		case len(h.shells) > 0 && !h.stopped:
+			// No turn, but the user's shell commands run: the adapter kills them. With a turn open the interrupt
+			// above reaches the adapter and kills them too.
+			h.send(c)
 		}
+	case *event.ShellRun:
+		// Bash mode: the adapter runs the command outside any turn, whether one runs or not; it never starts a
+		// turn and never queues. Its tool rows are the record, no message.user.
+		h.shells[p.RunID] = true
+		h.send(c)
 	case *event.PermissionReply:
 		req := h.pendingPerm
 		if err := h.resolve(event.KindPermissionRequested, p.RequestID); err != nil {
@@ -1089,11 +1103,42 @@ func (h *Host) draft(d event.EventDraft) {
 		h.request(d)
 		return
 	}
+	turn := h.turn
+	if h.userTool(d) {
+		turn = "" // the user's bash-mode run belongs to no turn, also while one runs
+	}
 	h.write(event.Event{V: event.Version, TS: h.cfg.Now().UTC(), Session: h.cfg.Spec.Session.ID, Kind: d.Kind,
-		Turn: h.turn, ParentTool: d.ParentTool, Cmd: d.Cmd, Data: d.Data})
+		Turn: turn, ParentTool: d.ParentTool, Cmd: d.Cmd, Data: d.Data})
 	if _, ok := resolvedOf[d.Kind]; ok && h.turn != "" {
 		h.setStatus(event.SessionStatusWorking) // a withdrawn request: the turn goes on
 	}
+}
+
+// userTool reports a tool.started the user ran (origin user) or the tool.finished of one, and keeps the bookkeeping
+// of the running user shells; callers hold mu.
+func (h *Host) userTool(d event.EventDraft) bool {
+	switch d.Kind {
+	case event.KindToolStarted:
+		var t event.ToolStarted
+		if json.Unmarshal(d.Data, &t) != nil || t.Origin != event.ToolOriginUser {
+			return false
+		}
+		h.userTools[t.ToolID] = d.Cmd
+		return true
+	case event.KindToolFinished:
+		var t event.ToolFinished
+		if json.Unmarshal(d.Data, &t) != nil {
+			return false
+		}
+		run, ok := h.userTools[t.ToolID]
+		if !ok {
+			return false
+		}
+		delete(h.userTools, t.ToolID)
+		delete(h.shells, run)
+		return true
+	}
+	return false
 }
 
 // request takes a permission, question or plan request from the adapter; callers hold mu. It waits for the owner
