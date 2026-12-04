@@ -22,6 +22,9 @@ function item(over: Partial<PlanItem> = {}): PlanItem {
 const posted = (fetchMock: ReturnType<typeof vi.fn>) =>
   JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
 
+// A wider catalog than the default, for the picker and the cap.
+const ALL = ["plan", "ask", "accept_edits", "auto", "full_access"] as const;
+
 describe("PlanCard", () => {
   const fetchMock = vi.fn<typeof fetch>();
   beforeEach(() => {
@@ -30,9 +33,9 @@ describe("PlanCard", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("renders the plan as Markdown and approves in accept edits", async () => {
+  it("renders the plan as Markdown and approves in the catalog's mode", async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    render(<PlanCard item={item()} sessionId="s1" mode="plan" />);
+    render(<PlanCard item={item()} sessionId="s1" mode="plan" modes={ALL} />);
     expect(screen.getByText(en.timeline.awaitingApproval)).toHaveClass(
       "pill-sun",
     );
@@ -42,24 +45,37 @@ describe("PlanCard", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
     expect(screen.getByText("0044_pg_jobs.sql").tagName).toBe("CODE");
     expect(
-      screen.getByRole("button", { name: "Continue in: Accept edits" }),
+      screen.getByRole("button", { name: "Continue in: Ask" }),
     ).toBeInTheDocument();
     const approve = screen.getByRole("button", {
       name: en.timeline.approvePlan,
     });
     fireEvent.click(approve);
     expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1/plans/p-1");
-    expect(posted(fetchMock)).toEqual({
-      decision: "approved",
-      mode: "accept_edits",
-    });
+    expect(posted(fetchMock)).toEqual({ decision: "approved", mode: "ask" });
     await waitFor(() => expect(approve).toBeDisabled());
+  });
+
+  it("offers no picker with the default modes and approves in auto", () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    render(<PlanCard item={item()} sessionId="s1" mode="plan" />);
+    expect(screen.queryByRole("button", { name: /^Continue in/ })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: en.timeline.approvePlan }),
+    );
+    expect(posted(fetchMock)).toEqual({ decision: "approved", mode: "auto" });
   });
 
   it("approves in the mode picked, within the cap", () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     render(
-      <PlanCard item={item()} sessionId="s1" mode="plan" modeCap="auto" />,
+      <PlanCard
+        item={item()}
+        sessionId="s1"
+        mode="plan"
+        modes={ALL}
+        modeCap="auto"
+      />,
     );
     fireEvent.click(screen.getByRole("button", { name: /^Continue in/ }));
     const opts = screen.getAllByRole("menuitemradio").map((o) => o.textContent);
@@ -74,7 +90,13 @@ describe("PlanCard", () => {
   it("approves an orchestrator session in auto by default", () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     render(
-      <PlanCard item={item()} sessionId="s1" mode="plan" role="orchestrator" />,
+      <PlanCard
+        item={item()}
+        sessionId="s1"
+        mode="plan"
+        modes={ALL}
+        role="orchestrator"
+      />,
     );
     expect(
       screen.getByRole("button", { name: "Continue in: Auto" }),
@@ -92,6 +114,7 @@ describe("PlanCard", () => {
         item={item()}
         sessionId="s1"
         mode="plan"
+        modes={ALL}
         modeCap="accept_edits"
         role="orchestrator"
       />,
@@ -99,10 +122,7 @@ describe("PlanCard", () => {
     fireEvent.click(
       screen.getByRole("button", { name: en.timeline.approvePlan }),
     );
-    expect(posted(fetchMock)).toEqual({
-      decision: "approved",
-      mode: "accept_edits",
-    });
+    expect(posted(fetchMock)).toEqual({ decision: "approved", mode: "ask" });
   });
 
   it("lets an orchestrator session pick another mode", () => {
@@ -112,6 +132,7 @@ describe("PlanCard", () => {
         item={item()}
         sessionId="s1"
         mode="plan"
+        modes={ALL}
         modeCap="auto"
         role="orchestrator"
       />,
@@ -246,27 +267,25 @@ describe("PlanCard", () => {
   });
 
   it("offers the modes after plan, within the cap", () => {
-    const all = ["plan", "ask", "accept_edits", "auto", "full_access"] as const;
-    expect(continueModes(all)).toEqual([
+    expect(continueModes(ALL)).toEqual([
       "ask",
       "accept_edits",
       "auto",
       "full_access",
     ]);
-    expect(continueModes(all, "ask")).toEqual(["ask"]);
+    expect(continueModes(ALL, "ask")).toEqual(["ask"]);
     expect(defaultContinueMode(["ask", "auto"], "auto")).toBe("auto");
     expect(defaultContinueMode(["ask", "auto"], "plan")).toBe("ask");
     expect(defaultContinueMode([])).toBeUndefined();
     const offered = ["ask", "accept_edits", "auto"] as const;
-    expect(defaultContinueMode(offered, "plan")).toBe("accept_edits");
-    expect(defaultContinueMode(offered, "plan", "standard")).toBe(
-      "accept_edits",
-    );
+    expect(defaultContinueMode(offered, "plan")).toBe("ask");
+    expect(defaultContinueMode(offered, "plan", "standard")).toBe("ask");
     expect(defaultContinueMode(offered, "plan", "orchestrator")).toBe("auto");
     expect(defaultContinueMode(offered, "ask", "orchestrator")).toBe("ask");
     expect(
       defaultContinueMode(["ask", "accept_edits"], "plan", "orchestrator"),
-    ).toBe("accept_edits");
+    ).toBe("ask");
     expect(defaultContinueMode(["ask"], "plan", "orchestrator")).toBe("ask");
+    expect(defaultContinueMode(["auto"], "plan", "standard")).toBe("auto");
   });
 });
