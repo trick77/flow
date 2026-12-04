@@ -116,6 +116,12 @@ func (r *Replay) Run(ctx context.Context, out chan<- event.EventDraft) error {
 		case <-ctx.Done():
 			return nil
 		case c := <-r.cmds:
+			if c.Kind == event.CmdShellRun {
+				if !emitAll(ctx, out, shellReplay(c)) {
+					return nil
+				}
+				continue
+			}
 			if c.Kind != event.CmdMessageSend {
 				continue // replies and interrupts outside a turn
 			}
@@ -165,6 +171,11 @@ func (r *Replay) play(ctx context.Context, turn string, out chan<- event.EventDr
 				return false
 			case c := <-r.cmds:
 				switch c.Kind {
+				case event.CmdShellRun:
+					if !emitAll(ctx, out, shellReplay(c)) {
+						timer.Stop()
+						return false
+					}
 				case event.CmdTurnInterrupt:
 					timer.Stop()
 					return end(event.TurnOutcomeInterrupted, nil)
@@ -229,6 +240,34 @@ func (r *Replay) stream(ctx context.Context, d event.EventDraft, emit func(event
 				return false
 			case <-time.After(r.pace.Delta):
 			}
+		}
+	}
+	return true
+}
+
+// shellReplay is the canned answer to a bash-mode run: the user's tool row, started and finished at once, the
+// command echoed. A command that does not read gets nothing.
+func shellReplay(c event.Command) []event.EventDraft {
+	var p event.ShellRun
+	if json.Unmarshal(c.Data, &p) != nil {
+		return nil
+	}
+	id := "shell-" + p.RunID
+	start := adapterkit.Draft(event.KindToolStarted, event.ToolStarted{ToolID: id, Name: "Bash",
+		Kind: event.ToolKindBash, Command: p.Command, Origin: event.ToolOriginUser})
+	end := adapterkit.Draft(event.KindToolFinished, event.ToolFinished{ToolID: id, Status: event.ToolStatusOk,
+		Output: "replayed: " + p.Command + "\n", Result: &event.ToolResult{ExitCode: 0}})
+	start.Cmd, end.Cmd = c.ID, c.ID
+	return []event.EventDraft{start, end}
+}
+
+// emitAll sends the drafts in order; false when ctx ended.
+func emitAll(ctx context.Context, out chan<- event.EventDraft, ds []event.EventDraft) bool {
+	for _, d := range ds {
+		select {
+		case out <- d:
+		case <-ctx.Done():
+			return false
 		}
 	}
 	return true

@@ -296,7 +296,15 @@ export interface ToolStarted {
    * its JSON, as a string.
    */
   inputTruncated?: boolean;
+  origin?: ToolOrigin;
 }
+
+/**
+ * Who ran the tool: user = a command the user ran in bash mode, not the agent. Absent = the agent's
+ * tool.
+ */
+export type ToolOrigin = "user";
+export const TOOL_ORIGIN_VALUES: readonly ToolOrigin[] = ["user"];
 
 export interface ToolProgress {
   toolId: string;
@@ -692,6 +700,15 @@ export interface PullRequestsSet {
   items: PullRequestItem[];
 }
 
+/**
+ * To the host: run command as a shell command in the session (bash mode), outside any turn. runId is
+ * the browser's clientId.
+ */
+export interface ShellRun {
+  runId: string;
+  command: string;
+}
+
 export type ShutdownReason = "upgrade" | "stop" | "archive";
 export const SHUTDOWN_REASON_VALUES: readonly ShutdownReason[] = ["upgrade", "stop", "archive"];
 
@@ -717,6 +734,7 @@ export interface CommandPayloads {
   "report.sent": ReportSent;
   "worktree.add": WorktreeAdd;
   "pull_requests.set": PullRequestsSet;
+  "shell.run": ShellRun;
   "host.shutdown": HostShutdown;
 }
 
@@ -745,6 +763,7 @@ export const COMMAND_KINDS: readonly CommandKind[] = [
   "report.sent",
   "worktree.add",
   "pull_requests.set",
+  "shell.run",
   "host.shutdown",
 ];
 

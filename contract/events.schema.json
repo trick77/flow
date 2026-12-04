@@ -67,6 +67,7 @@
         { "kind": "report.sent", "payload": "ReportSent" },
         { "kind": "worktree.add", "payload": "WorktreeAdd" },
         { "kind": "pull_requests.set", "payload": "PullRequestsSet" },
+        { "kind": "shell.run", "payload": "ShellRun" },
         { "kind": "host.shutdown", "payload": "HostShutdown", "sidecar": true }
       ]
     }
@@ -320,8 +321,14 @@
         "agentType": { "type": "string", "description": "The subagent type a call of kind subagent asked for (general-purpose, Explore), at most 100 bytes; the adapter reads it from the uncut input." },
         "background": { "type": "boolean", "description": "The call returns at once and its task runs on: its tool.finished says the launch worked, not how the task ended." },
         "input": { "description": "The raw tool input, for detail views; for a tool the adapter does not know (kind other), all Flow shows of the call besides its name." },
-        "inputTruncated": { "type": "boolean", "description": "The writer shortened input to keep the event under the line limit: input is then the first part of its JSON, as a string." }
+        "inputTruncated": { "type": "boolean", "description": "The writer shortened input to keep the event under the line limit: input is then the first part of its JSON, as a string." },
+        "origin": { "$ref": "#/$defs/ToolOrigin" }
       }
+    },
+    "ToolOrigin": {
+      "type": "string",
+      "description": "Who ran the tool: user = a command the user ran in bash mode, not the agent. Absent = the agent's tool.",
+      "enum": ["user"]
     },
     "ToolProgress": {
       "type": "object",
@@ -747,6 +754,16 @@
       "type": "object",
       "required": ["items"],
       "properties": { "items": { "type": "array", "items": { "$ref": "#/$defs/PullRequestItem" } } }
+    },
+    "ShellRun": {
+      "type": "object",
+      "description": "To the host: run command as a shell command in the session (bash mode), outside any turn. runId is the browser's clientId.",
+      "required": ["runId", "command"],
+      "additionalProperties": false,
+      "properties": {
+        "runId": { "type": "string" },
+        "command": { "type": "string" }
+      }
     },
     "ShutdownReason": { "type": "string", "enum": ["upgrade", "stop", "archive"] },
     "HostShutdown": {

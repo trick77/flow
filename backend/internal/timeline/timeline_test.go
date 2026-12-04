@@ -597,3 +597,32 @@ func TestRedactedJSON_matchAcrossStrings(t *testing.T) {
 		t.Errorf("%v %v", got, err)
 	}
 }
+
+// A shell message goes to the host as shell.run, never as a message: it neither queues behind a running turn nor
+// carries the interrupt flag.
+func TestSendMessage_shell(t *testing.T) {
+	r := newRig(t)
+	if c := r.post(t, "/s/"+r.id+"/messages", `{"clientId":"q1","text":"first"}`); c != http.StatusAccepted {
+		t.Fatalf("first message: %d", c)
+	}
+	resp, err := http.Post(r.srv.URL+"/s/"+r.id+"/messages", "application/json",
+		strings.NewReader(`{"clientId":"sh1","text":"ls -la","shell":true,"interrupt":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var a apitypes.MessageAccepted
+	_ = json.NewDecoder(resp.Body).Decode(&a)
+	if resp.StatusCode != http.StatusAccepted || a.MessageID != "sh1" || a.Queued {
+		t.Errorf("shell run answered %d %+v", resp.StatusCode, a)
+	}
+	c := r.fake.last()
+	var p event.ShellRun
+	if c.Kind != event.CmdShellRun || c.ID != "sh1" || json.Unmarshal(c.Data, &p) != nil ||
+		p != (event.ShellRun{RunID: "sh1", Command: "ls -la"}) {
+		t.Errorf("shell run sent %s %s %s", c.ID, c.Kind, c.Data)
+	}
+	if c := r.post(t, "/s/"+r.id+"/messages", `{"clientId":"sh2","text":" ","shell":true}`); c != http.StatusBadRequest {
+		t.Errorf("blank shell command: %d", c)
+	}
+}
