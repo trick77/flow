@@ -305,3 +305,134 @@ describe("Composer", () => {
     expect(fetchMock.mock.calls[0][1]?.body).toBeUndefined();
   });
 });
+
+describe("Composer bash mode", () => {
+  const fetchMock = vi.fn<typeof fetch>();
+  const c = en.composer;
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  // The label's text as testing-library reads it: whitespace collapsed.
+  const bashLabel = c.bashPlaceholder.replace(/\s+/g, " ");
+  const bashBox = () => screen.getByLabelText(bashLabel);
+
+  it("switches on at a first '!', which it does not keep", () => {
+    const { container } = render(<Composer sessionId="s1" running={false} />);
+    fireEvent.change(screen.getByLabelText(c.placeholder), {
+      target: { value: "!" },
+    });
+    expect(bashBox()).toHaveValue("");
+    expect(container.querySelector(".composer")).toHaveClass("bash");
+    expect(container.querySelector(".bash-chip")).toHaveTextContent("!");
+    expect(
+      screen.getByRole("button", { name: c.runShell }),
+    ).toBeInTheDocument();
+    // A later '!' is the command's own.
+    fireEvent.change(bashBox(), { target: { value: "echo !" } });
+    expect(bashBox()).toHaveValue("echo !");
+  });
+
+  it("switches on for pasted text that starts with '!'", () => {
+    render(<Composer sessionId="s1" running={false} />);
+    fireEvent.change(screen.getByLabelText(c.placeholder), {
+      target: { value: "!ls -la" },
+    });
+    expect(bashBox()).toHaveValue("ls -la");
+  });
+
+  it("keeps a '!' in the middle of a message as text", () => {
+    render(<Composer sessionId="s1" running={false} />);
+    const box = screen.getByLabelText(c.placeholder);
+    fireEvent.change(box, { target: { value: "Hi" } });
+    fireEvent.change(box, { target: { value: "!Hi" } });
+    expect(screen.getByLabelText(c.placeholder)).toHaveValue("!Hi");
+  });
+
+  it("leaves on Esc, and on Backspace in an empty box", () => {
+    render(<Composer sessionId="s1" running={false} />);
+    fireEvent.change(screen.getByLabelText(c.placeholder), {
+      target: { value: "!pwd" },
+    });
+    fireEvent.keyDown(bashBox(), { key: "Escape" });
+    expect(screen.getByLabelText(c.placeholder)).toHaveValue("pwd");
+
+    fireEvent.change(screen.getByLabelText(c.placeholder), {
+      target: { value: "" },
+    });
+    fireEvent.change(screen.getByLabelText(c.placeholder), {
+      target: { value: "!" },
+    });
+    // Backspace with text left deletes text, it stays in bash mode.
+    fireEvent.change(bashBox(), { target: { value: "x" } });
+    fireEvent.keyDown(bashBox(), { key: "Backspace" });
+    expect(bashBox()).toBeInTheDocument();
+    fireEvent.change(bashBox(), { target: { value: "" } });
+    fireEvent.keyDown(bashBox(), { key: "Backspace" });
+    expect(screen.getByLabelText(c.placeholder)).toHaveValue("");
+  });
+
+  it("sends the command with shell set and leaves bash mode after", async () => {
+    vi.spyOn(crypto, "randomUUID").mockReturnValue(
+      "0193a8f2-0000-7000-8000-000000000009",
+    );
+    fetchMock.mockResolvedValueOnce(
+      reply(202, { messageId: "m", queued: false }),
+    );
+    render(<Composer sessionId="s1" running />);
+    fireEvent.change(screen.getByLabelText(c.placeholder), {
+      target: { value: "!ls -la" },
+    });
+    // No queue, no turn stop in bash mode.
+    expect(screen.queryByRole("button", { name: c.queue })).toBeNull();
+    expect(screen.queryByRole("button", { name: c.stop })).toBeNull();
+    fireEvent.keyDown(bashBox(), { key: "Enter" });
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      clientId: "0193a8f2-0000-7000-8000-000000000009",
+      text: "ls -la",
+      shell: true,
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText(c.placeholder)).toHaveValue(""),
+    );
+    expect(screen.queryByLabelText(bashLabel)).toBeNull();
+  });
+
+  it("keeps a '!' as text while a question waits", async () => {
+    fetchMock.mockResolvedValueOnce(reply(204));
+    render(<Composer sessionId="s1" running questionId="q1" />);
+    const box = screen.getByLabelText(c.answerPlaceholder);
+    fireEvent.change(box, { target: { value: "!yes" } });
+    expect(box).toHaveValue("!yes");
+    expect(screen.queryByLabelText(bashLabel)).toBeNull();
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(box).toHaveValue(""));
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1/questions/q1");
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      text: "!yes",
+    });
+  });
+
+  it("stops a running command through the interrupt", () => {
+    fetchMock.mockResolvedValueOnce(reply(204));
+    render(<Composer sessionId="s1" running={false} shellRunning />);
+    const stop = screen.getByRole("button", { name: c.stopShell });
+    fireEvent.click(stop);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1/interrupt");
+    expect(fetchMock.mock.calls[0][1]?.body).toBeUndefined();
+    // Bash mode shows it too.
+    fireEvent.change(screen.getByLabelText(c.placeholder), {
+      target: { value: "!" },
+    });
+    expect(
+      screen.getByRole("button", { name: c.stopShell }),
+    ).toBeInTheDocument();
+  });
+});

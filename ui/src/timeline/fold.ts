@@ -13,6 +13,7 @@ import type {
   SessionStatus,
   TodoItem,
   ToolKind,
+  ToolOrigin,
   ToolResult,
   ToolStatus,
   TurnOutcome,
@@ -47,6 +48,9 @@ export interface ToolRow {
   // The subagent or background task this call runs (Claude's
   // system/task_started and system/task_notification).
   task?: ToolTask;
+  // user: a command the owner ran in bash mode, not the agent's call. Its
+  // row is a group of its own, outside any turn.
+  origin?: ToolOrigin;
   finished?: {
     status: ToolStatus;
     result?: ToolResult;
@@ -319,6 +323,9 @@ export interface Folded {
   // The question waiting for an answer: unresolved and its turn still
   // running. A message typed in the composer answers it.
   pendingQuestion?: QuestionItem;
+  // A command the owner ran in bash mode has not finished: the composer's
+  // stop button kills it.
+  shellRunning: boolean;
 }
 
 // open: a request of this turn that has no resolution yet. A request whose
@@ -600,6 +607,10 @@ function createFolder(): Folder {
   const rowParent = new Map<ActivityRow, string>();
   // Calls not returned yet, for the working indicator.
   const openTools = new Set<ToolRow>();
+  // The owner's bash mode commands: each one's own group, and those that
+  // have not finished.
+  const shellFolds = new Set<FoldItem>();
+  const openShells = new Set<ToolRow>();
   const tasks = new Map<string, TaskRecord>();
   const perms = new Map<string, PermissionItem>();
   const todos = new Map<string, TodoListItem>();
@@ -674,7 +685,10 @@ function createFolder(): Folder {
       return f && !closed.has(f) ? f : undefined;
     }
     const last = items[items.length - 1];
-    return last?.type === "fold" && !foldTurn.has(last) ? last : undefined;
+    // An owner's command keeps its group to itself.
+    return last?.type === "fold" && !foldTurn.has(last) && !shellFolds.has(last)
+      ? last
+      : undefined;
   };
 
   // closeTurnFold closes the turn's open group, so the turn's next row opens
@@ -941,8 +955,16 @@ function createFolder(): Folder {
     return true;
   };
 
+  // userShell: the event starts or ends a command the owner ran in bash mode.
+  const userShell = (e: TypedEvent): boolean =>
+    (e.kind === "tool.started" && e.data.origin === "user") ||
+    (e.kind === "tool.finished" && tools.get(e.data.toolId)?.origin === "user");
+
   const apply = (e: TypedEvent) => {
-    if (thinking && ACTIVITY_KINDS.has(e.kind)) thinking = undefined;
+    // The owner's own command is not the agent doing something.
+    if (thinking && ACTIVITY_KINDS.has(e.kind) && !userShell(e)) {
+      thinking = undefined;
+    }
     switch (e.kind) {
       case "session.started":
         provider = e.data.provider;
@@ -1122,7 +1144,27 @@ function createFolder(): Folder {
           nested: e.parentTool !== undefined,
           startedAt: e.ts,
           background: d.background || undefined,
+          origin: d.origin,
         };
+        // The owner's command: a group of its own where it arrives, never
+        // inside a turn's, whatever runs meanwhile (the host writes it
+        // turnless).
+        if (d.origin === "user") {
+          const f: FoldItem = {
+            type: "fold",
+            key: `shell:${d.toolId}`,
+            running: false,
+            latest: false,
+            rows: [row],
+          };
+          items.push(f);
+          shellFolds.add(f);
+          rowFold.set(row, f);
+          dirty.add(f);
+          tools.set(d.toolId, row);
+          openShells.add(row);
+          break;
+        }
         // A plan's or question's own call goes above its card, whenever it
         // comes; one that came first is there already.
         const card =
@@ -1154,6 +1196,7 @@ function createFolder(): Folder {
           };
           touchRow(row);
           openTools.delete(row);
+          openShells.delete(row);
         }
         break;
       }
@@ -1313,6 +1356,12 @@ function createFolder(): Folder {
       case "session.resumed":
         // A new host: the agent process that ran the tasks so far is gone.
         endTasks();
+        // The owner's commands went with it.
+        for (const row of openShells) {
+          row.finished = { status: "interrupted" };
+          touchRow(row);
+        }
+        openShells.clear();
         items.push({ type: "resumed", key: `resumed:${e.seq}`, ts: e.ts });
         break;
       case "notice":
@@ -1380,6 +1429,7 @@ function createFolder(): Folder {
       status,
       provider,
       lateWork: false,
+      shellRunning: openShells.size > 0,
       ...read,
     };
     const nextLive = new Map<string, TextItem>();
@@ -1464,6 +1514,10 @@ export function hostGone(folded: Folded): Folded {
     if (r.type === "tool" && r.task && open(r.task.status)) {
       return { ...r, task: { ...r.task, status: "stopped" } };
     }
+    // The owner's command went with the process that ran it.
+    if (r.type === "tool" && r.origin === "user" && !r.finished) {
+      return { ...r, finished: { status: "interrupted" } };
+    }
     return r;
   };
   const items = folded.items.map((i) => {
@@ -1471,7 +1525,7 @@ export function hostGone(folded: Folded): Folded {
     const rows = i.rows.map(stop);
     return rows.some((r, k) => r !== i.rows[k]) ? { ...i, rows } : i;
   });
-  return { ...folded, items, lateWork: false };
+  return { ...folded, items, lateWork: false, shellRunning: false };
 }
 
 // The folder of each log seen, by its first event: a stream's next state

@@ -89,6 +89,15 @@ export const timeline = {
   toolDenied: "denied",
   toolInterrupted: "interrupted",
   pullRequest: "pull request #{{n}}",
+  // A command the owner ran in bash mode, on the user's side.
+  shellLabel: "Your shell command",
+  shellExit: "exit {{code}}",
+  shellKilled: "killed",
+  shellFailed: "failed",
+  shellRunning: "running",
+  shellOutput_one: "Output, {{n}} line",
+  shellOutput_other: "Output, {{n}} lines",
+  shellNoOutput: "No output",
   // Generic rows: provider messages and tools nobody maps yet.
   passthrough: "Provider message",
   rawInput: "Input",

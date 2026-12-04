@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { TOOL_KIND_VALUES, type ToolKind } from "../contract/events.gen";
-import { formatCompact, formatNumber } from "../i18n/format";
+import { formatCompact, formatNumber, formatTime } from "../i18n/format";
 import { Icon, type IconName } from "../shell/Icon";
 import {
   type ActivityRow,
@@ -397,6 +397,98 @@ function ToolRowView({ row, live }: { row: ToolRow; live: boolean }) {
         <ToolElapsed startedAt={row.startedAt} />
       ) : (
         <ToolSummary row={row} />
+      )}
+    </div>
+  );
+}
+
+// Output this many lines or shorter shows open at first.
+const SHELL_OPEN_LINES = 20;
+
+// outputLines counts a command's output lines; a final newline ends the
+// last line, it starts none.
+function outputLines(s: string): number {
+  const body = s.endsWith("\n") ? s.slice(0, -1) : s;
+  return body === "" ? 0 : body.split("\n").length;
+}
+
+// ShellStatus is how the owner's command ended, when it did not end well: the
+// exit code, killed, failed.
+function ShellStatus({ row }: { row: ToolRow }) {
+  const { t } = useTranslation("timeline");
+  const fin = row.finished;
+  if (!fin) return null;
+  const code = fin.result?.exitCode;
+  if (fin.status === "interrupted") {
+    return <Summary tone="bad">{t("shellKilled")}</Summary>;
+  }
+  if (code !== undefined && code !== 0) {
+    return (
+      <Summary tone="bad">
+        {t("shellExit", { code: formatNumber(code) })}
+      </Summary>
+    );
+  }
+  if (fin.status === "error") {
+    return <Summary tone="bad">{t("shellFailed")}</Summary>;
+  }
+  return null;
+}
+
+// UserShellRow is a command the owner ran in bash mode: on the user's side,
+// its command, its output (open at first unless long) and how it ended. It
+// spins until it finished, whether a turn runs or not.
+export function UserShellRow({
+  row,
+  itemKey,
+}: {
+  row: ToolRow;
+  itemKey: string;
+}) {
+  const { t } = useTranslation("timeline");
+  const [toggled, setToggled] = useState<boolean>();
+  const fin = row.finished;
+  const output = fin?.output ?? "";
+  const lines = outputLines(output);
+  const open = toggled ?? lines <= SHELL_OPEN_LINES;
+  const start = row.startedAt !== undefined ? Date.parse(row.startedAt) : NaN;
+  return (
+    <div className="u-shell" data-testid={itemKey}>
+      <div
+        className={fin ? "shell" : "shell running"}
+        role="group"
+        aria-label={t("shellLabel")}
+      >
+        <div className="shell-head">
+          <span className="shell-mark" aria-hidden="true">
+            !
+          </span>
+          <span className="shell-cmd">{row.command ?? row.name}</span>
+          {!fin && (
+            <span className="spin" role="img" aria-label={t("shellRunning")} />
+          )}
+          {!fin && row.startedAt !== undefined && (
+            <ToolElapsed startedAt={row.startedAt} />
+          )}
+          <ShellStatus row={row} />
+        </div>
+        {lines > 0 && (
+          <div className="shell-body">
+            <Toggle open={open} onToggle={() => setToggled(!open)}>
+              {t("shellOutput", { count: lines, n: formatNumber(lines) })}
+            </Toggle>
+            {open && <pre className="cmd cmd-wrap shell-out">{output}</pre>}
+            {open && fin?.outputTruncated && (
+              <div className="tsrc">{t("rawTruncated")}</div>
+            )}
+          </div>
+        )}
+        {fin && lines === 0 && (
+          <div className="shell-body tsrc">{t("shellNoOutput")}</div>
+        )}
+      </div>
+      {!Number.isNaN(start) && (
+        <div className="u-meta">{formatTime(new Date(start))}</div>
       )}
     </div>
   );
@@ -855,6 +947,11 @@ export function ActivityFold({
 }) {
   const { t } = useTranslation("timeline");
   const [open, setOpen] = useState(false);
+  // The owner's own command: on the user's side, never folded away.
+  const shell = fold.rows.length === 1 ? fold.rows[0] : undefined;
+  if (shell?.type === "tool" && shell.origin === "user") {
+    return <UserShellRow row={shell} itemKey={fold.key} />;
+  }
   const hasRows = fold.rows.length > 0;
   // An ended turn's group: only work that outlived the turn runs.
   const late = fold.running ? undefined : lateRows(fold.rows);

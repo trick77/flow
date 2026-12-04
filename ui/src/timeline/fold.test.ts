@@ -2551,3 +2551,90 @@ describe("foldEvents running tools", () => {
     expect(f.runningTools).toBeUndefined();
   });
 });
+
+// Bash mode: a command the owner ran (tool.started origin user), turnless.
+describe("foldEvents with the owner's shell commands", () => {
+  const t = "t-shell";
+  const shell = (id: string, seq: number, command = "ls -la") =>
+    mk(
+      "tool.started",
+      { toolId: id, name: "Bash", kind: "bash", command, origin: "user" },
+      { seq },
+    );
+
+  it("carries the origin and keeps the command out of the running turn's group", () => {
+    const f = foldGrown([
+      mk("turn.started", { messageId: "m" }, { seq: 1, turn: t }),
+      mk(
+        "tool.started",
+        { toolId: "a", name: "Read", kind: "read", path: "a.go" },
+        { seq: 2, turn: t },
+      ),
+      shell("shell-r1", 3),
+      mk(
+        "tool.started",
+        { toolId: "b", name: "Read", kind: "read", path: "b.go" },
+        { seq: 4, turn: t },
+      ),
+    ]);
+    const folds = f.items.filter((i) => i.type === "fold") as FoldItem[];
+    expect(folds.map((g) => g.key)).toEqual([`turn:${t}`, "shell:shell-r1"]);
+    // The agent's next call joins its own turn's group, above.
+    expect(folds[0].rows.map((r) => r.key)).toEqual(["tool:a", "tool:b"]);
+    expect(folds[1].rows).toHaveLength(1);
+    expect(folds[1].rows[0]).toMatchObject({
+      toolId: "shell-r1",
+      origin: "user",
+      command: "ls -la",
+    });
+    expect(folds[1].running).toBe(false);
+    expect(f.shellRunning).toBe(true);
+    // Not the turn's open tool: the working indicator shows the agent's.
+    expect(f.openTool?.toolId).toBe("b");
+  });
+
+  it("gives each command its own group, apart from turnless agent rows", () => {
+    const f = foldGrown([
+      shell("shell-r1", 1),
+      shell("shell-r2", 2, "pwd"),
+      mk("gate.started", {}, { seq: 3 }),
+    ]);
+    const folds = f.items as FoldItem[];
+    expect(folds.map((g) => g.rows.map((r) => r.key))).toEqual([
+      ["tool:shell-r1"],
+      ["tool:shell-r2"],
+      ["gate:3"],
+    ]);
+  });
+
+  it("says no command runs once each finished", () => {
+    const f = foldGrown([
+      shell("shell-r1", 1),
+      mk(
+        "tool.finished",
+        { toolId: "shell-r1", status: "ok", result: { exitCode: 0 } },
+        { seq: 2 },
+      ),
+    ]);
+    expect(f.shellRunning).toBe(false);
+    const row = (f.items[0] as FoldItem).rows[0] as ToolRow;
+    expect(row.finished?.result?.exitCode).toBe(0);
+  });
+
+  it("ends a running command with its host", () => {
+    const events = [shell("shell-r1", 1)];
+    const f = foldGrown([
+      ...events,
+      mk("session.resumed", { reason: "host_restart" }, { seq: 2 }),
+    ]);
+    expect(f.shellRunning).toBe(false);
+    expect(((f.items[0] as FoldItem).rows[0] as ToolRow).finished?.status).toBe(
+      "interrupted",
+    );
+    const gone = hostGone(foldGrown(events));
+    expect(gone.shellRunning).toBe(false);
+    expect(
+      ((gone.items[0] as FoldItem).rows[0] as ToolRow).finished?.status,
+    ).toBe("interrupted");
+  });
+});
