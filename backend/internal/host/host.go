@@ -149,8 +149,11 @@ type Host struct {
 	queue   []event.MessageSend
 	// shells are the user's bash-mode runs (shell.run) the adapter has not reported finished, by runId; userTools
 	// maps the toolId of each one's tool.started to its runId. Both rows are written outside any turn: the user ran
-	// the command, not the agent. Not rebuilt from the log: a run dies with the host that started it.
+	// the command, not the agent. Not rebuilt from the log: a run dies with the host that started it. detached are
+	// the runs whose command exited while processes it started still run (tool.finished with detached); their
+	// userTools entry stays until the final tool.finished says those are gone.
 	shells       map[string]bool
+	detached     map[string]bool
 	userTools    map[string]string
 	blocks       map[string]string
 	blockOrder   []string
@@ -210,7 +213,7 @@ func New(cfg Config) (*Host, error) {
 		return nil, err
 	}
 	h := &Host{cfg: cfg, w: w, seen: map[string]bool{}, allowed: map[string]bool{}, status: event.SessionStatusIdle,
-		blocks: map[string]string{}, shells: map[string]bool{}, userTools: map[string]string{}, subs: map[chan hostproto.Frame]struct{}{}, stop: make(chan struct{}),
+		blocks: map[string]string{}, shells: map[string]bool{}, detached: map[string]bool{}, userTools: map[string]string{}, subs: map[chan hostproto.Frame]struct{}{}, stop: make(chan struct{}),
 		jobsWake: make(chan struct{}, 1), jobsEnd: make(chan struct{}), jobsDone: make(chan struct{}),
 		model: cfg.Spec.Session.Model, effort: cfg.Spec.Session.Effort,
 		mode: cfg.Spec.Session.Mode, modeCap: cfg.Spec.Session.ModeCap, factsOff: map[string]bool{}}
@@ -591,8 +594,13 @@ func (h *Host) apply(c event.Command, p any) error {
 		// must not end background work, and a stop of background work must not interrupt a turn that began since.
 		switch {
 		case p.Shells:
-			// The stop of the user's bash-mode commands only: the turn and the background tasks go on.
-			if len(h.shells) > 0 && !h.stopped {
+			// The stop of the user's bash-mode commands and their leftover processes only: the turn and the
+			// background tasks go on. With a run id only that run's.
+			live := len(h.shells) > 0 || len(h.detached) > 0
+			if p.RunID != "" {
+				live = h.shells[p.RunID] || h.detached[p.RunID]
+			}
+			if live && !h.stopped {
 				h.send(c)
 			}
 		case h.turn != "":
@@ -705,7 +713,8 @@ func (h *Host) apply(c event.Command, p any) error {
 		h.gate(cmd, p)
 	case *event.HostShutdown:
 		// The adapter hears the shutdown in the host's own mode: when idle it lets the turn and the user's shell
-		// commands finish, else it stops now.
+		// commands finish, else it stops now. Leftover processes of a finished command (detached) are never waited
+		// for, a dev server would hold the host forever: the adapter kills them when it stops.
 		if (h.turn != "" || len(h.shells) > 0) && p.WhenIdle {
 			h.shutdownIdle = true
 			h.send(c)
@@ -1160,8 +1169,14 @@ func (h *Host) userTool(d event.EventDraft) bool {
 		if !ok {
 			return false
 		}
-		delete(h.userTools, t.ToolID)
 		delete(h.shells, run)
+		if t.Detached {
+			// The command exited, processes it started run on: the final tool.finished of this toolId comes later.
+			h.detached[run] = true
+			return true
+		}
+		delete(h.userTools, t.ToolID)
+		delete(h.detached, run)
 		return true
 	}
 	return false
@@ -1293,6 +1308,7 @@ func (h *Host) Pump(ctx context.Context) error {
 			// The user's shell commands went with the adapter: nothing is left to forward an interrupt to.
 			h.mu.Lock()
 			clear(h.shells)
+			clear(h.detached)
 			clear(h.userTools)
 			h.mu.Unlock()
 			if ctx.Err() != nil {

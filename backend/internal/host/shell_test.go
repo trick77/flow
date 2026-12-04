@@ -255,3 +255,84 @@ func TestShellRun_adapterEndForgetsShells(t *testing.T) {
 	_, _ = r.h.Command(cmd(t, "i2", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true}))
 	f.none(t)
 }
+
+// A user command that exits while processes it started run on (tool.finished detached) is no longer waited for by a
+// shutdown when idle, but a stop of the shells still reaches the adapter for it, by run too, until the final
+// tool.finished of the same toolId says those processes are gone. Both rows are written outside any turn.
+func TestShellRun_detached(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	for _, id := range []string{"sh1", "sh2"} {
+		_, _ = r.h.Command(cmd(t, id, event.CmdShellRun, event.ShellRun{RunID: id, Command: "npm run dev &"}))
+		f.next(t)
+		d := draft(event.KindToolStarted, event.ToolStarted{ToolID: "shell-" + id, Name: "Bash",
+			Kind: event.ToolKindBash, Origin: event.ToolOriginUser})
+		d.Cmd = id
+		f.out <- d
+	}
+	r.waitKind(event.KindToolStarted, 2)
+	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "shell-sh1", Status: event.ToolStatusOk,
+		Detached: true})
+	r.waitKind(event.KindToolFinished, 1)
+
+	// sh1 is detached, sh2 still runs: a stop of either reaches the adapter, of an unknown run not.
+	for _, run := range []string{"sh1", "sh2", ""} {
+		_, _ = r.h.Command(cmd(t, "i-"+run, event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true, RunID: run}))
+		if c := f.next(t); c.ID != "i-"+run {
+			t.Errorf("stop of run %q: adapter got %s", run, c.ID)
+		}
+	}
+	_, _ = r.h.Command(cmd(t, "i-x", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true, RunID: "nope"}))
+	f.none(t)
+
+	// sh2 ends for good: a shutdown when idle does not wait for sh1's leftovers.
+	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "shell-sh2", Status: event.ToolStatusOk})
+	r.waitKind(event.KindToolFinished, 2)
+	_, _ = r.h.Command(cmd(t, "i-sh2b", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true, RunID: "sh2"}))
+	f.none(t)
+	// The detached run still takes a stop of all shells.
+	_, _ = r.h.Command(cmd(t, "i-all", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true}))
+	if c := f.next(t); c.ID != "i-all" {
+		t.Errorf("stop of all shells with one detached: adapter got %s", c.ID)
+	}
+	// The final row of sh1: nothing is left to stop.
+	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "shell-sh1", Status: event.ToolStatusInterrupted})
+	evs := r.waitKind(event.KindToolFinished, 3)
+	_, _ = r.h.Command(cmd(t, "i-end", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true}))
+	f.none(t)
+	for _, e := range evs {
+		if (e.Kind == event.KindToolFinished || e.Kind == event.KindToolStarted) && e.Turn != "" {
+			t.Errorf("%s in turn %q", e.Kind, e.Turn)
+		}
+	}
+}
+
+// A shutdown when idle waits for a running user command but not for the leftovers it detached from.
+func TestShellRun_shutdownWhenIdleSkipsDetached(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	_, _ = r.h.Command(cmd(t, "sh1", event.CmdShellRun, event.ShellRun{RunID: "sh1", Command: "npm run dev &"}))
+	f.next(t)
+	d := draft(event.KindToolStarted, event.ToolStarted{ToolID: "shell-sh1", Name: "Bash", Kind: event.ToolKindBash,
+		Origin: event.ToolOriginUser})
+	d.Cmd = "sh1"
+	f.out <- d
+	r.waitKind(event.KindToolStarted, 1)
+	if _, err := r.h.Command(cmd(t, "sd", event.CmdHostShutdown,
+		event.HostShutdown{Reason: event.ShutdownReasonStop, WhenIdle: true})); err != nil {
+		t.Fatal(err)
+	}
+	f.next(t)
+	select {
+	case <-r.h.Stopped():
+		t.Fatal("stopped with a user command running")
+	case <-time.After(50 * time.Millisecond):
+	}
+	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "shell-sh1", Status: event.ToolStatusOk,
+		Detached: true})
+	select {
+	case <-r.h.Stopped():
+	case <-time.After(5 * time.Second):
+		t.Fatal("a shutdown when idle waited for a detached command's leftovers")
+	}
+}

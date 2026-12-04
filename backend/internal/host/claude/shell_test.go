@@ -3,11 +3,13 @@ package claude_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -411,5 +413,147 @@ func TestShell_stopAfterExitIsNoKill(t *testing.T) {
 		if (f.Status == event.ToolStatusInterrupted) != (code != 0) || f.Status == event.ToolStatusError {
 			t.Errorf("%s: status %s with exit %d", f.ToolID, f.Status, code)
 		}
+	}
+}
+
+// finishedRows are the log's tool.finished rows of a tool id, in order.
+func finishedRows(evs []event.Event, id string) []event.ToolFinished {
+	var out []event.ToolFinished
+	for _, e := range evs {
+		var p event.ToolFinished
+		if e.Kind == event.KindToolFinished && json.Unmarshal(e.Data, &p) == nil && p.ToolID == id {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// shellPgid is the process group a user command printed as its first line (`echo $$`: bash -c leads its group).
+func shellPgid(t *testing.T, f event.ToolFinished) int {
+	t.Helper()
+	line, _, _ := strings.Cut(f.Output, "\n")
+	pgid, err := strconv.Atoi(line)
+	if err != nil || pgid <= 1 {
+		t.Fatalf("no process group in %q", f.Output)
+	}
+	return pgid
+}
+
+// groupGone waits up to a second for a process group to be empty.
+func groupGone(pgid int) bool {
+	for range 100 {
+		if errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) {
+			return true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return false
+}
+
+// A command that exits while a process it started in the background still runs (holding its output, as `server &`
+// does) is finished detached, its output already with the agent; a stop of the shells ends that process and a final
+// row says so, interrupted, with the first row's output and result.
+func TestShell_detachedKilledByShellsStop(t *testing.T) {
+	r := shellRig(t, 0)
+	r.shell("sh1", "echo $$; sleep 30 & exit 0")
+	evs := r.waitKind(event.KindToolFinished, 1)
+	rows := finishedRows(evs, "shell-sh1")
+	if len(rows) != 1 || !rows[0].Detached || rows[0].Status != event.ToolStatusOk || rows[0].Result == nil ||
+		rows[0].Result.ExitCode != 0 {
+		t.Fatalf("first row %+v", rows)
+	}
+	pgid := shellPgid(t, rows[0])
+	if errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) {
+		t.Fatal("the background process is gone before any stop")
+	}
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true})); err != nil {
+		t.Fatal(err)
+	}
+	rows = finishedRows(r.waitKind(event.KindToolFinished, 2), "shell-sh1")
+	if len(rows) != 2 || rows[1].Detached || rows[1].Status != event.ToolStatusInterrupted ||
+		rows[1].Output != rows[0].Output || rows[1].Result == nil || rows[1].Result.ExitCode != 0 {
+		t.Errorf("final row %+v", rows)
+	}
+	if !groupGone(pgid) {
+		t.Error("the background process outlived the stop")
+	}
+	r.send("m1", "hello")
+	sent := r.waitCmds("message.send", 1)
+	var m event.MessageSend
+	_ = json.Unmarshal(sent[0].Data, &m)
+	if strings.Count(m.Text, "<bash-input>") != 1 || strings.Contains(m.Text, shellKilledText) {
+		t.Errorf("message to Claude Code %q, want the command's context once, not killed", m.Text)
+	}
+}
+
+// shellKilledText is what Claude Code hears for a command a stop killed.
+const shellKilledText = "Command was killed"
+
+// Processes a command left behind that end on their own end the run: a final row, ok, without detached.
+func TestShell_detachedEndsOnItsOwn(t *testing.T) {
+	r := shellRig(t, 0)
+	r.shell("sh1", "echo $$; sleep 1 >/dev/null 2>&1 & exit 0")
+	rows := finishedRows(r.waitKind(event.KindToolFinished, 1), "shell-sh1")
+	if len(rows) != 1 || !rows[0].Detached || rows[0].Status != event.ToolStatusOk {
+		t.Fatalf("first row %+v", rows)
+	}
+	pgid := shellPgid(t, rows[0])
+	rows = finishedRows(r.waitKind(event.KindToolFinished, 2), "shell-sh1")
+	if len(rows) != 2 || rows[1].Detached || rows[1].Status != event.ToolStatusOk || rows[1].Output != rows[0].Output {
+		t.Errorf("final row %+v", rows)
+	}
+	if !groupGone(pgid) {
+		t.Error("the group is not empty after its final row")
+	}
+	// Nothing is left to stop: a stop of the shells writes nothing.
+	_, _ = r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true}))
+	time.Sleep(200 * time.Millisecond)
+	if n := count(r.events(), event.KindToolFinished); n != 2 {
+		t.Errorf("%d tool.finished rows after a stop with nothing left", n)
+	}
+}
+
+// A stop of one run kills only that run's leftovers; a shutdown when idle does not wait for the others, and the
+// adapter kills them when it stops.
+func TestShell_detachedStopByRunAndShutdown(t *testing.T) {
+	r := shellRig(t, 0)
+	r.shell("sh1", "echo $$; sleep 30 >/dev/null 2>&1 & exit 0")
+	r.shell("sh2", "echo $$; sleep 30 >/dev/null 2>&1 & exit 0")
+	evs := r.waitKind(event.KindToolFinished, 2)
+	one, two := finishedRows(evs, "shell-sh1"), finishedRows(evs, "shell-sh2")
+	if len(one) != 1 || !one[0].Detached || len(two) != 1 || !two[0].Detached {
+		t.Fatalf("first rows %+v %+v", one, two)
+	}
+	pgid1, pgid2 := shellPgid(t, one[0]), shellPgid(t, two[0])
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt,
+		event.TurnInterrupt{Shells: true, RunID: "sh1"})); err != nil {
+		t.Fatal(err)
+	}
+	evs = r.waitKind(event.KindToolFinished, 3)
+	if one = finishedRows(evs, "shell-sh1"); len(one) != 2 || one[1].Status != event.ToolStatusInterrupted {
+		t.Errorf("stopped run %+v", one)
+	}
+	if !groupGone(pgid1) {
+		t.Error("the stopped run's process outlived the stop")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if two = finishedRows(r.events(), "shell-sh2"); len(two) != 1 {
+		t.Errorf("a stop of sh1 ended sh2: %+v", two)
+	}
+	if errors.Is(syscall.Kill(-pgid2, 0), syscall.ESRCH) {
+		t.Fatal("a stop of sh1 killed sh2's process")
+	}
+	if _, err := r.h.Command(command(t, "sd", event.CmdHostShutdown,
+		event.HostShutdown{Reason: event.ShutdownReasonStop, WhenIdle: true})); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-r.h.Stopped():
+	case <-time.After(5 * time.Second):
+		t.Fatal("a shutdown when idle waited for a detached command's process")
+	}
+	r.stop()
+	if !groupGone(pgid2) {
+		t.Error("a detached command's process outlived the adapter")
 	}
 }

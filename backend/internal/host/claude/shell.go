@@ -32,11 +32,18 @@ const (
 	shellKilled = "Command was killed"
 )
 
+// shellProbe is how often the process group of a command that exited is checked for processes it left running.
+var shellProbe = 2 * time.Second
+
+// shellGraceProbe is how often a group in its grace after SIGTERM is checked for its end.
+const shellGraceProbe = 50 * time.Millisecond
+
 // maxPendingContext bounds the context of finished user commands that waits for the next message: past it the
 // oldest commands are dropped whole and one line says how many.
 const maxPendingContext = 4 * adapterkit.Cap
 
-// shells are the run's user commands: the running ones by runId, and the context of the finished ones that the
+// shells are the run's user commands: the live ones by runId (running, or exited with processes they started still
+// running in their group: detached), and the context of the finished ones that the
 // next message.send carries to Claude Code. The commands' goroutines and the Run loop share them.
 type shells struct {
 	mu      sync.Mutex
@@ -98,13 +105,32 @@ func (s *shells) restore(c shellCtx) {
 	s.ctx.trim()
 }
 
-// killAll ends every running user command; each reports its own end.
+// killAll ends every live user command and the processes detached ones left; each reports its own end.
 func (s *shells) killAll() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, kill := range s.running {
 		close(kill)
 		delete(s.running, id)
+	}
+}
+
+// kill ends one live user command, or the processes it left when it is detached; it reports its own end.
+func (s *shells) kill(runID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if kill, ok := s.running[runID]; ok {
+		close(kill)
+		delete(s.running, runID)
+	}
+}
+
+// done forgets a run that ended, unless a kill already did (and a new run of the same id may have come since).
+func (s *shells) done(runID string, kill chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.running[runID] == kill {
+		delete(s.running, runID)
 	}
 }
 
@@ -125,6 +151,10 @@ type shellResult struct {
 	code      int
 	// killed: an interrupt, a shutdown or the time limit ended it.
 	killed bool
+	// pgid is the command's process group; detached: the command exited on its own while processes of that group
+	// still run.
+	pgid     int
+	detached bool
 }
 
 // shell starts one user command: its tool row now, its end when it ends. A command that does not read is dropped.
@@ -174,17 +204,77 @@ func (r *run) shell(c event.Command) {
 			f.OutputTruncated = f.OutputTruncated || res.truncated
 			f.Result = &event.ToolResult{ExitCode: res.code}
 		}
-		sh.mu.Lock()
-		delete(sh.running, p.RunID)
-		sh.mu.Unlock()
+		// The agent hears of the command now, also when it left processes running: the command itself is done.
 		sh.add(shellContext(p.Command, res))
-		end := adapterkit.Draft(event.KindToolFinished, f)
-		end.Cmd = c.ID
-		select {
-		case r.out <- end:
-		case <-r.ctx.Done(): // the host stops: it writes nothing more
+		if !res.detached {
+			sh.done(p.RunID, kill)
+			r.finishShell(c.ID, f)
+			return
 		}
+		// What the command started in the background (`server &`) runs on and is watched until it ends or a stop
+		// kills it; the final row repeats the first, interrupted when a stop ended it.
+		f.Detached = true
+		r.finishShell(c.ID, f)
+		if watchShell(r.ctx, res.pgid, kill) {
+			f.Status = event.ToolStatusInterrupted
+		}
+		sh.done(p.RunID, kill)
+		f.Detached = false
+		r.finishShell(c.ID, f)
 	}()
+}
+
+// finishShell hands a user command's tool.finished to the host, unless the host stops: it writes nothing more then.
+func (r *run) finishShell(cmd string, f event.ToolFinished) {
+	end := adapterkit.Draft(event.KindToolFinished, f)
+	end.Cmd = cmd
+	select {
+	case r.out <- end:
+	case <-r.ctx.Done():
+	}
+}
+
+// groupAlive reports whether any process of the group pgid still exists. Only ESRCH says none does: a process the
+// adapter may not signal (EPERM) is still one.
+func groupAlive(pgid int) bool {
+	return !errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH)
+}
+
+// watchShell waits for the processes a user command left in its group pgid to end, or for a kill or ctx's end to
+// end them (killGroup); it reports whether it killed them. The group is never signalled once a probe found it empty:
+// its id may belong to another group by then.
+func watchShell(ctx context.Context, pgid int, kill <-chan struct{}) bool {
+	tick := time.NewTicker(shellProbe)
+	defer tick.Stop()
+	for {
+		select {
+		case <-tick.C:
+			if !groupAlive(pgid) {
+				return false
+			}
+		case <-kill:
+			return killGroup(pgid)
+		case <-ctx.Done():
+			return killGroup(pgid)
+		}
+	}
+}
+
+// killGroup ends the processes left in a detached command's group: SIGTERM, up to shellGrace for them to go, SIGKILL.
+// It reports false when the group was already gone, so nothing was killed.
+func killGroup(pgid int) bool {
+	if errors.Is(syscall.Kill(-pgid, syscall.SIGTERM), syscall.ESRCH) {
+		return false
+	}
+	deadline := time.Now().Add(shellGrace)
+	for time.Now().Before(deadline) {
+		time.Sleep(shellGraceProbe)
+		if !groupAlive(pgid) {
+			return true
+		}
+	}
+	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	return true
 }
 
 // withShellContext is a message.send whose text begins with the context of the user commands that finished since
@@ -282,8 +372,8 @@ func shellEnv(env []string) []string {
 // runShell runs command in the agent's directory in its own process group, its stdin empty, to its end, the time
 // limit, a kill or ctx's end; it returns the output and the exit status (128 + the signal that ended it). err is set
 // only when the command did not start. A command that exits on its own leaves its process group alone: what it
-// started in the background (`server &`) is what the user asked for, is not tracked and runs on until the sandbox
-// stops; only a kill, the time limit or ctx's end signals the group.
+// started in the background (`server &`) is what the user asked for and runs on; the result says so (detached) and
+// the caller watches the group. Only a kill, the time limit or ctx's end signals the group here.
 func (a *Adapter) runShell(ctx context.Context, command string, kill <-chan struct{}) (shellResult, error) {
 	cmd := exec.Command(shellPath, "-c", command) //nolint:gosec // the owner's own command, run as the agent user
 	cmd.Dir, cmd.Env = a.cfg.Dir, shellEnv(a.cfg.Env)
@@ -305,7 +395,7 @@ func (a *Adapter) runShell(ctx context.Context, command string, kill <-chan stru
 	var res shellResult
 	var werr error
 	// end is a kill, the limit or ctx's end; a command that exited by then ended on its own: no signal goes to its
-	// group (what it left in the background runs on, as after any normal exit).
+	// group here (what it left in the background is detached; the caller's watch takes the kill or ctx's end).
 	// The process may also have exited while Wait still collects its output: then the signal meets an empty group
 	// and the exit status shows no signal, so only a death by signal after the stop counts as killed.
 	stopped := false
@@ -342,6 +432,9 @@ func (a *Adapter) runShell(ctx context.Context, command string, kill <-chan stru
 	default:
 		res.code = -1
 	}
+	// A command that ended on its own may have left processes in its group; a stopped one had its group killed.
+	res.pgid = pgid
+	res.detached = !stopped && groupAlive(pgid)
 	return res, nil
 }
 

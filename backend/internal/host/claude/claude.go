@@ -299,9 +299,14 @@ func (r *run) command(c event.Command) {
 		bad := json.Unmarshal(c.Data, &p) != nil
 		// Only a stop of the shells ends the user's shell commands, and it is the adapter's alone: the turn and the
 		// background tasks go on, the sidecar never hears of it. A plain stop (also the host's own, for a message
-		// sent with interrupt) leaves them running: a user's dev server outlives the turn.
+		// sent with interrupt) leaves them running: a user's dev server outlives the turn. The stop also ends what a
+		// finished command left running in its process group; with a run id only that run's.
 		if !bad && p.Shells {
-			r.shells.killAll()
+			if p.RunID != "" {
+				r.shells.kill(p.RunID)
+			} else {
+				r.shells.killAll()
+			}
 			return
 		}
 		// A stop of the background work interrupts no turn: the sidecar ignores it while one is open.
@@ -310,7 +315,7 @@ func (r *run) command(c event.Command) {
 		}
 	case event.CmdHostShutdown:
 		// A shutdown when idle waits for the user's shell commands as for the turn (the host stops once they
-		// ended); stop() ends whatever still runs when the host goes.
+		// ended), not for what finished ones left running; stop() ends whatever still runs when the host goes.
 		var p event.HostShutdown
 		if json.Unmarshal(c.Data, &p) != nil || !p.WhenIdle {
 			r.shells.killAll()
@@ -419,7 +424,8 @@ func (r *run) ended() {
 // stop ends the sidecar with the host: a host.shutdown (now, unless the host already sent its own), stdin closed,
 // a bounded wait, then signals.
 func (r *run) stop() {
-	// The user's shell commands end with the host; their goroutines are gone before Run returns.
+	// The user's shell commands and what finished ones left running end with the host; their goroutines are gone
+	// before Run returns.
 	r.shells.killAll()
 	defer r.shells.wg.Wait()
 	p := r.p

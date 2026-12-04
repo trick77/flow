@@ -678,8 +678,13 @@ export interface InterruptRequest {
    * open.
    */
   background?: boolean;
-  /** Stop only the user's bash-mode commands (shell.run); a running turn and background tasks go on. */
+  /**
+   * Stop only the user's bash-mode commands (shell.run) and their leftover background processes; a
+   * running turn and background tasks go on.
+   */
   shells?: boolean;
+  /** Only with shells: stop only this bash-mode run (its command or its leftover background processes). */
+  runId?: string;
 }
 
 export interface MessageAccepted {

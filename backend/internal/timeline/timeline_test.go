@@ -361,7 +361,15 @@ func TestInterruptTurn_backgroundIntent(t *testing.T) {
 		p.Background {
 		t.Errorf("shells stop sent %s %s", c.Kind, c.Data)
 	}
-	for _, body := range []string{`nope`, `{"background":"yes"}`, `{"turn":true}`} {
+	if c := r.post(t, "/s/"+r.id+"/interrupt", `{"shells":true,"runId":"run-1"}`); c != http.StatusNoContent {
+		t.Fatalf("shells stop of one run: %d", c)
+	}
+	p = event.TurnInterrupt{}
+	if c := r.fake.last(); c.Kind != event.CmdTurnInterrupt || json.Unmarshal(c.Data, &p) != nil || !p.Shells ||
+		p.RunID != "run-1" {
+		t.Errorf("shells stop of one run sent %s %s", c.Kind, c.Data)
+	}
+	for _, body := range []string{`nope`, `{"background":"yes"}`, `{"turn":true}`, `{"runId":"run-1"}`} {
 		if c := r.post(t, "/s/"+r.id+"/interrupt", body); c != http.StatusBadRequest {
 			t.Errorf("interrupt %s: %d, want 400", body, c)
 		}

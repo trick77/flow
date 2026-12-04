@@ -374,7 +374,8 @@
         "outputTruncated": { "type": "boolean" },
         "durationMs": { "type": "integer", "format": "int64" },
         "rawResult": { "description": "The tool's result as the provider returned it when it is structured (not plain text): an unknown tool's or an MCP tool's result object. Over 16 KiB of encoded JSON: the first 16 KiB of that JSON as a string, and rawResultTruncated set." },
-        "rawResultTruncated": { "type": "boolean" }
+        "rawResultTruncated": { "type": "boolean" },
+        "detached": { "type": "boolean", "description": "Only on rows with origin user: a user's bash-mode command exited, but processes it started still run in its process group. A later tool.finished of the same toolId without detached says they are gone (ended, or killed by a stop or the host's end); it repeats status, output and result of the first." }
       }
     },
     "PermissionKind": { "type": "string", "enum": ["command", "edit", "write", "read", "web", "mcp", "other"] },
@@ -657,7 +658,8 @@
       "type": "object",
       "properties": {
         "background": { "type": "boolean", "description": "Stop the provider's background tasks instead of a turn; only acted on while no turn is open." },
-        "shells": { "type": "boolean", "description": "Stop only the user's bash-mode commands (shell.run); a running turn and background tasks go on." }
+        "shells": { "type": "boolean", "description": "Stop only the user's bash-mode commands (shell.run) and their leftover background processes; a running turn and background tasks go on." },
+        "runId": { "type": "string", "description": "Only with shells: stop only this bash-mode run (its command or its leftover background processes)." }
       }
     },
     "ReplyDecision": { "type": "string", "enum": ["allow_once", "allow_always", "deny"] },
