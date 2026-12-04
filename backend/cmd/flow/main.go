@@ -307,6 +307,9 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		}
 	}
 	svc := sessionService(db, projectStore, manager, hub)
+	// Before anything that may call a hook starts (the janitor, Reconcile, the followers, gh.Run).
+	notes := notifyService(cfg, db, areaLog("notifications"))
+	attachNotes(ctx, notes, svc, manager, gh, projectStore)
 	svc.ProjectReady = manager.ProjectReady
 	svc.Limits = manager.SessionLimits
 	svc.Replay = cfg.SessionReplay
@@ -422,9 +425,38 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	areas.Review = &review.API{Sessions: svc}
 	areas.Terminals = &terminals.API{Sessions: svc.Store, Projects: projectStore, Sandboxes: manager, Lock: svc.Lock,
 		Touch: svc.Touch}
-	notes := notifyService(cfg, db, areaLog("notifications"))
 	areas.Notifications = &notify.API{Service: notes}
 	return svc, manager, notes, nil
+}
+
+// notifier takes the notes of the hooks (*notify.Service: it never blocks, and sends nothing while push is off).
+type notifier interface{ Notify(note notify.Note) }
+
+// attachNotes has the sessions, the sandbox and GitHub tell n what the owner should hear of. The session hook and
+// the setup hook read the project's name in their caller's goroutine, one read by primary key bounded by
+// changeLookupTimeout: notes keep the order of their events, and nothing reads the database after shutdown closed
+// it. A failed read sends the note without the name.
+func attachNotes(ctx context.Context, n notifier, svc *sessions.Service, m *sandboxes.Manager, gh *github.Service,
+	ps projects.Store) {
+	project := func(id string) string {
+		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeLookupTimeout)
+		defer cancel()
+		p, err := ps.Get(pctx, id)
+		if err != nil {
+			return ""
+		}
+		return p.Name
+	}
+	svc.Notify = func(se sessions.Session, what string) {
+		if note, ok := notify.SessionNote(what, se.ID, se.Title, project(se.ProjectID)); ok {
+			n.Notify(note)
+		}
+	}
+	m.Failed = func(string) { n.Notify(notify.SandboxFailedNote()) }
+	m.SetupFailed = func(projectID string, repo projects.Repo) {
+		n.Notify(notify.SetupFailedNote(projectID, repo.FullName, project(projectID)))
+	}
+	gh.Lost = func() { n.Notify(notify.GitHubLostNote()) }
 }
 
 // githubService is the GitHub App area: the device flow and the user token, renewed by its Run loop and pushed to

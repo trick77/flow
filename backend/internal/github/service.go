@@ -75,6 +75,9 @@ type Service struct {
 	// Anonymous finds a default branch without a token (projects.RemoteDefaultBranch): public repositories, and
 	// every lookup while not connected.
 	Anonymous func(ctx context.Context, fullName string) (string, error)
+	// Lost is told once each time the connection is lost (GitHub refused the refresh token, or it ran out), outside
+	// mu, after Changed and Publish. nil: nobody.
+	Lost func()
 
 	// mu guards the token: loading, connecting and disconnecting hold it; a renewal holds it except during its call
 	// to GitHub, which renewing marks, so two renewals never use one refresh token. A renewal's answer is applied
@@ -94,6 +97,8 @@ type Service struct {
 	renewing chan struct{}
 	failing  bool
 	backoff  time.Time
+	// lostNow: markLost ran during this hold of mu; get tells Lost once mu is released.
+	lostNow bool
 
 	// flowMu guards flow; published is its copy for Connection (publishFlow).
 	flowMu    sync.Mutex
@@ -251,9 +256,14 @@ func (s *Service) Token(ctx context.Context) credentials.GitHubToken { return s.
 func (s *Service) get(ctx context.Context, run bool) credentials.GitHubToken {
 	s.mu.Lock()
 	t, changed := s.token(ctx, run)
+	lost := s.lostNow
+	s.lostNow = false
 	s.mu.Unlock()
 	if changed {
 		s.notify()
+	}
+	if lost && s.Lost != nil {
+		s.Lost()
 	}
 	return t
 }
@@ -408,7 +418,7 @@ func (s *Service) tokenOnce(ctx context.Context, run bool) (t credentials.GitHub
 // old refresh token. Callers hold mu.
 func (s *Service) markLost(ctx context.Context, why string) {
 	s.cur.tokens = credentials.GitHubTokens{AccountID: s.cur.tokens.AccountID}
-	s.unsaved = true
+	s.unsaved, s.lostNow = true, true
 	s.log().Warn(why+"; connect GitHub again in Settings", "login", s.cur.login)
 	if err := s.persist(ctx); err != nil {
 		s.log().Error("storing the lost GitHub connection", "err", err)

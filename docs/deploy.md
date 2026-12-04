@@ -221,6 +221,11 @@ once per session (one attempt, 20 s). No repository content, no credential, noth
 llmwire's list rate where it has one), except one still running when the server shuts down: Flow ends it, waits up
 to 5 s, and writes no row for it.
 
+Push notifications: with push on (`BACKEND_SEAL_KEY` set), the server posts to the push service of each subscribed
+browser (Google, Mozilla, Apple, Microsoft hosts). The payload (session title, project name, one fixed sentence) is
+encrypted for the browser; the push service sees the endpoint, the size and the time. Nothing is sent until the
+owner turns notifications on for a device. It needs egress to those hosts on 443.
+
 ## Update
 
 ```sh

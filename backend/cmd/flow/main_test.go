@@ -19,6 +19,7 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/config"
+	"github.com/trick77/flow/internal/github"
 	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/metering"
@@ -289,5 +290,50 @@ func TestSerialChanges(t *testing.T) {
 	defer mu.Unlock()
 	if len(published) != 2 || published[0] || !published[1] {
 		t.Errorf("published busy %v, want [false true]", published)
+	}
+}
+
+// notes records what the hooks hand on.
+type notes struct{ got []notify.Note }
+
+func (n *notes) Notify(note notify.Note) { n.got = append(n.got, note) }
+
+// Every hook hands its note on, the session and setup notes with the project's name, without it when the project
+// cannot be read; every value the sessions package tells has a note.
+func TestAttachNotes(t *testing.T) {
+	db := testDB(t)
+	ps := projects.SQL{DB: db}
+	if err := ps.Create(t.Context(), projects.Project{ID: "p1", Name: "demo", Dir: "demo-p1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	n := &notes{}
+	svc, m, gh := &sessions.Service{}, &sandboxes.Manager{}, &github.Service{}
+	attachNotes(t.Context(), n, svc, m, gh, ps)
+	for _, what := range sessions.NoteValues {
+		if _, ok := notify.SessionNote(what, "s1", "t", "p"); !ok {
+			t.Errorf("no note for %q", what)
+		}
+	}
+	svc.Notify(sessions.Session{ID: "s1", Title: "Fix it", ProjectID: "p1"}, sessions.NoteDone)
+	svc.Notify(sessions.Session{ID: "s2", ProjectID: "gone"}, sessions.NoteQuestion)
+	svc.Notify(sessions.Session{ID: "s3", ProjectID: "p1"}, "working")
+	m.Failed("sandbox_unavailable")
+	m.SetupFailed("p1", projects.Repo{FullName: "dev/alpha"})
+	gh.Lost()
+	want := []notify.Note{
+		{Kind: notify.KindTurnDone, Title: "Fix it", Body: "Finished in demo", URL: "/?session=s1", Tag: "session-s1"},
+		{Kind: notify.KindNeedsYou, Title: "Untitled session", Body: "Has a question", URL: "/?session=s2",
+			Tag: "session-s2", Urgent: true},
+		notify.SandboxFailedNote(),
+		notify.SetupFailedNote("p1", "dev/alpha", "demo"),
+		notify.GitHubLostNote(),
+	}
+	if len(n.got) != len(want) {
+		t.Fatalf("notes %+v", n.got)
+	}
+	for i := range want {
+		if n.got[i] != want[i] {
+			t.Errorf("note %d: %+v, want %+v", i, n.got[i], want[i])
+		}
 	}
 }

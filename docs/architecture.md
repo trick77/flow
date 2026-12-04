@@ -1112,6 +1112,29 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   applies it: `POST /api/sessions` requires `model`. The new-session form alone preselects, in the order project,
   owner, last used in this browser, catalog default, skipping a value no available provider offers.
 
+## Notifications
+
+Web Push to the owner's browsers (`internal/notify`, `internal/webpush`), one switch per kind on the profile:
+- **needs you** (`notifyNeedsYou`): a session's status turns `approval` (a secret request says so), `question` or
+  `plan`; sent urgent.
+- **turn done** (`notifyTurnDone`), **turn failed** (`notifyTurnFailed`): a session's status turns `done` or
+  `failed`.
+- **system** (`notifySystem`): the sandbox turns `failed` from another state, a repository's setup turns failed, the
+  GitHub connection is lost (refused or expired refresh token).
+
+The session follower sends on a status change it mirrored, never on an event older than 2 minutes (a follower
+catching up after an outage would announce history), never for a turn ended `lost` nor for the cut-off after a
+sandbox stop: a stop ends every running turn at once, one sandbox note covers them. A repeated status, a refused
+mirror, `Reconcile`'s repair at startup and a failed state that stays failed send nothing. Texts are fixed
+sentences with the session's title and the project's name, never agent output: a note shows on a lock screen and
+passes the browser vendor's push service.
+
+Nothing is sent while a Flow tab is visible and focused: the tab reports every 20 s, the server forgets it after
+45 s (memory only). The signing key (VAPID) is derived from `BACKEND_SEAL_KEY`: a changed key orphans every
+subscription (each is dropped at its next send), and dev mode without the variable has push off. An endpoint is
+accepted only on the browser vendors' push hosts (Google, Mozilla, Apple, Microsoft). Every session shares the one
+owner: notifications isolate nothing between sessions.
+
 ## Failures
 
 | Failure | What happens | Recovery |
@@ -1143,6 +1166,8 @@ server waits up to 5 s for it before the database closes, and it stores neither 
 | Gate queue | Flow memory; rebuilt from pending control requests after a restart |
 | Terminal scrollback | terminal unit memory (256 KiB ring) |
 | Claude login, transcripts, OpenCode data, caches | home volume |
+| Push subscriptions | Flow SQLite, table `push_subscriptions` |
+| Presence (a Flow tab in front) | Flow memory only |
 
 ## Security rules that follow
 
