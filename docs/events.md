@@ -417,8 +417,10 @@ A `permission.asked` frame is a prompt the owner answers, not the model's output
 `permission.requested.requestId`, `source.id` the `toolId`, and `tool` the name the turn holds for that call, the
 action when the frame names one it does not hold, with that call's `input` beside it. The kind follows the action:
 `shell` → `command`, `edit` → `edit` (or `write` when the call is OpenCode's write tool), `read` → `read`,
-`webfetch` and `websearch` → `web`, `flow_request_secret` → `secret` (input `{name, purpose}`, never `canAlwaysAllow`,
-the value in no event), anything else `other`. A request names every resource it covers: `command` and
+`webfetch` and `websearch` → `web`, `flow_request_secret` → `secret` (tool always the action, input the frame's
+`metadata.input` `{name, purpose}`, never `canAlwaysAllow`, an `allow_always` sent as `once`, the value in no event;
+every mode's rules end with `{flow_request_secret, *, ask}`, without which OpenCode never asks for an MCP tool),
+anything else `other`. A request names every resource it covers: `command` and
 `path` carry all of them joined by `, ` (paths relative to the working directory), and for `web` and `other` the
 resources go into `command` the same way. `canAlwaysAllow` only when the frame carries `save` patterns, the rule
 OpenCode offers to remember; without one the host remembers by tool and input itself. The owner's answer is `once`,

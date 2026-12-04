@@ -35,6 +35,8 @@ type entry struct {
 	// sid is the session the prompt came from: this one, or a subagent's (see the adapter's childCreated).
 	sid   string
 	draft event.EventDraft
+	// secret: a request_secret prompt, which is never answered "always".
+	secret bool
 	// fields are a question's fields: the key the answer names them by, and whether they take several values.
 	fields []questionField
 }
@@ -126,6 +128,9 @@ func (q *requests) permissionAsked(ctx context.Context, e Envelope, live bool) [
 		Source    struct {
 			ID string `json:"id"`
 		} `json:"source"`
+		Metadata struct {
+			Input json.RawMessage `json:"input"`
+		} `json:"metadata"`
 	}
 	if json.Unmarshal(e.Data, &d) != nil || d.ID == "" {
 		// The agent waits for an answer whatever the rest of the frame holds, so the id is read on its own and the
@@ -164,6 +169,9 @@ func (q *requests) permissionAsked(ctx context.Context, e Envelope, live bool) [
 		p.Command = resourcesText(d.Resources, q.cwd, false)
 	}
 	p.Tool = d.Action
+	if p.Kind == event.PermissionKindSecret {
+		return q.add(ctx, secretAsked(e, p, d.Metadata.Input), live)
+	}
 	if tool != nil && d.Source.ID != "" {
 		if name, input, ok := tool(d.Source.ID); ok {
 			p.Tool = name
@@ -176,10 +184,29 @@ func (q *requests) permissionAsked(ctx context.Context, e Envelope, live bool) [
 		draft: adapterkit.Draft(event.KindPermissionRequested, p)}, live)
 }
 
-// kindFor is the Flow kind of a permission's action: a shell command, a file edit, a write, a read or a fetch. The
-// edit action covers OpenCode's write tool too, which the owner sees as a write.
+// secretAsked is the request for a request_secret prompt (see withSecretAsk). Measured on opencode 2.4.4, the frame is
+// {id, sessionID, action: "flow_request_secret", resources: ["*"], save: ["*"], metadata: {input: {name, purpose}},
+// source: {type: "tool", messageID, id}}; a subagent's call carries the child's session id, and its reply goes to that
+// session like any child's prompt. The prompt stays open at least 20 minutes, time enough for the owner to type. The
+// tool is the action, whatever the turn holds for the call, and the input is the frame's own metadata.input, the name
+// and purpose the owner decides on. Never "always", whatever save offers: a secret is granted by typing it, each time.
+// A frame without an input or a valid name is shown all the same: the agent waits for an answer, and the server
+// refuses to hand over a value without a valid name.
+func secretAsked(e Envelope, p event.PermissionRequested, input json.RawMessage) *entry {
+	p.CanAlwaysAllow = false
+	if len(input) > 0 && string(input) != "null" {
+		p.Input, _ = adapterkit.CapJSON(input, adapterkit.Cap)
+	}
+	return &entry{kind: permissionRequest, id: p.RequestID, sid: e.SessionID, secret: true,
+		draft: adapterkit.Draft(event.KindPermissionRequested, p)}
+}
+
+// kindFor is the Flow kind of a permission's action: a shell command, a file edit, a write, a read, a fetch or a
+// secret. The edit action covers OpenCode's write tool too, which the owner sees as a write.
 func kindFor(action, toolID string, tool func(string) (string, json.RawMessage, bool)) event.PermissionKind {
 	switch action {
+	case secretAction:
+		return event.PermissionKindSecret
 	case "shell":
 		return event.PermissionKindCommand
 	case "edit":
@@ -328,6 +355,10 @@ func (q *requests) permissionReply(ctx context.Context, p event.PermissionReply)
 		decision = "once"
 	case event.ReplyDecisionAllowAlways:
 		decision = "always"
+		if req.secret {
+			// No rule is saved for a secret: the next call asks again.
+			decision = "once"
+		}
 	case event.ReplyDecisionDeny:
 		// The owner's note is what tells the agent why, so it goes with the rejection.
 		message = p.Message

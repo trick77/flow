@@ -926,3 +926,86 @@ func TestRequests_clear(t *testing.T) {
 		t.Errorf("%d drafts for a late reply frame, want none", len(drafts))
 	}
 }
+
+// secretFrame is a request_secret prompt as opencode 2.4.4 sends it, from the session sid.
+func secretFrame(sid string) Envelope {
+	return Envelope{Type: "permission.asked", SessionID: sid, Data: json.RawMessage(`{"id":"per_secret",` +
+		`"sessionID":"` + sid + `","action":"flow_request_secret","resources":["*"],"save":["*"],` +
+		`"metadata":{"input":{"name":"GITHUB_TOKEN","purpose":"push the release branch"}},` +
+		`"source":{"type":"tool","messageID":"msg_1","id":"call_secret"}}`)}
+}
+
+// A request_secret prompt is a secret request: the tool is the action, the input the frame's metadata.input (what the
+// owner decides on), and it can never be allowed "always", whatever save offers. A subagent's prompt is the same
+// request, held for the child's session.
+func TestRequests_secret(t *testing.T) {
+	for _, sid := range []string{requestSID, "ses_child"} {
+		t.Run(sid, func(t *testing.T) {
+			// The turn holds the call under another name: the secret request still names the action.
+			q := newRequests(&fakeReplier{}, func(string) (string, json.RawMessage, bool) {
+				return "execute", json.RawMessage(`{"code":"tools.flow.request_secret()"}`), true
+			})
+			drafts := q.frame(t.Context(), secretFrame(sid), true)
+			if len(drafts) != 1 {
+				t.Fatalf("%d drafts, want one", len(drafts))
+			}
+			got := permissionRequested(t, drafts[0])
+			want := event.PermissionRequested{RequestID: "per_secret", ToolID: "call_secret",
+				Tool: "flow_request_secret", Kind: event.PermissionKindSecret, Cwd: "/home/flow/work/.sessions/wal",
+				Mode:  event.PermissionModeAsk,
+				Input: json.RawMessage(`{"name":"GITHUB_TOKEN","purpose":"push the release branch"}`)}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("request = %+v, want %+v", got, want)
+			}
+			if q.shown == nil || q.shown.sid != sid {
+				t.Errorf("shown %+v, want the request held for session %s", q.shown, sid)
+			}
+		})
+	}
+}
+
+// A secret prompt without an input, or without a name in it, is still shown: the agent waits for an answer, and the
+// server refuses a value without a valid name.
+func TestRequests_secretWithoutName(t *testing.T) {
+	for _, data := range []string{
+		`{"id":"per_secret","action":"flow_request_secret","resources":["*"],"save":["*"]}`,
+		`{"id":"per_secret","action":"flow_request_secret","resources":["*"],"metadata":{"input":null}}`,
+		`{"id":"per_secret","action":"flow_request_secret","resources":["*"],"metadata":{"input":{"purpose":"x"}}}`,
+	} {
+		q := newRequests(&fakeReplier{}, nil)
+		drafts := q.frame(t.Context(), Envelope{Type: "permission.asked", SessionID: requestSID,
+			Data: json.RawMessage(data)}, true)
+		if len(drafts) != 1 {
+			t.Fatalf("%s: %d drafts, want one", data, len(drafts))
+		}
+		got := permissionRequested(t, drafts[0])
+		if got.Kind != event.PermissionKindSecret || got.CanAlwaysAllow || got.Tool != "flow_request_secret" {
+			t.Errorf("%s: request %+v, want a secret request never allowed always", data, got)
+		}
+	}
+}
+
+// "Allow always" on a secret is sent as once: no rule is saved, so the next call asks again. A deny is a rejection
+// with the owner's note, as for any prompt.
+func TestRequests_secretReply(t *testing.T) {
+	for _, tc := range []struct {
+		decision event.ReplyDecision
+		want     replyCall
+	}{
+		{event.ReplyDecisionAllowAlways, replyCall{kind: "permission", id: "per_secret", decision: "once"}},
+		{event.ReplyDecisionAllowOnce, replyCall{kind: "permission", id: "per_secret", decision: "once"}},
+		{event.ReplyDecisionDeny, replyCall{kind: "permission", id: "per_secret", decision: "reject",
+			message: "not now"}},
+	} {
+		t.Run(string(tc.decision), func(t *testing.T) {
+			r := &fakeReplier{}
+			q := newRequests(r, nil)
+			q.frame(t.Context(), secretFrame(requestSID), true)
+			q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_secret", Decision: tc.decision,
+				Message: "not now"})
+			if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0], tc.want) {
+				t.Errorf("calls %+v, want %+v", r.calls, tc.want)
+			}
+		})
+	}
+}
