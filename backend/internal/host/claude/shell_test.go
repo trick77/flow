@@ -439,6 +439,17 @@ func shellPgid(t *testing.T, f event.ToolFinished) int {
 	return pgid
 }
 
+// filePgid is the process group a user command wrote to path (`echo $$ > path`: bash -c leads its group).
+func filePgid(t *testing.T, path string) int {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	pgid, aerr := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || aerr != nil || pgid <= 1 {
+		t.Fatalf("no process group in %s: %q %v", path, b, err)
+	}
+	return pgid
+}
+
 // groupGone waits up to a second for a process group to be empty.
 func groupGone(pgid int) bool {
 	for range 100 {
@@ -455,14 +466,15 @@ func groupGone(pgid int) bool {
 // row says so, interrupted, with the first row's output and result.
 func TestShell_detachedKilledByShellsStop(t *testing.T) {
 	r := shellRig(t, 0)
-	r.shell("sh1", "echo $$; sleep 30 & exit 0")
+	pidFile := filepath.Join(t.TempDir(), "pgid")
+	r.shell("sh1", "echo $$ > "+pidFile+"; echo first; sleep 30 & exit 0")
 	evs := r.waitKind(event.KindToolFinished, 1)
 	rows := finishedRows(evs, "shell-sh1")
 	if len(rows) != 1 || !rows[0].Detached || rows[0].Status != event.ToolStatusOk || rows[0].Result == nil ||
 		rows[0].Result.ExitCode != 0 {
 		t.Fatalf("first row %+v", rows)
 	}
-	pgid := shellPgid(t, rows[0])
+	pgid := filePgid(t, pidFile)
 	if errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) {
 		t.Fatal("the background process is gone before any stop")
 	}
@@ -470,8 +482,10 @@ func TestShell_detachedKilledByShellsStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows = finishedRows(r.waitKind(event.KindToolFinished, 2), "shell-sh1")
+	// The final row has the whole output, whatever the first one caught; the first one's is a part of it.
 	if len(rows) != 2 || rows[1].Detached || rows[1].Status != event.ToolStatusInterrupted ||
-		rows[1].Output != rows[0].Output || rows[1].Result == nil || rows[1].Result.ExitCode != 0 {
+		rows[1].Output != "first\n" || !strings.HasPrefix(rows[1].Output, rows[0].Output) || rows[1].Result == nil ||
+		rows[1].Result.ExitCode != 0 {
 		t.Errorf("final row %+v", rows)
 	}
 	if !groupGone(pgid) {
@@ -602,5 +616,40 @@ func TestShell_plainCommandOneRow(t *testing.T) {
 	if rows = finishedRows(r.events(), "shell-sh1"); len(rows) != 1 || rows[0].Detached ||
 		rows[0].Status != event.ToolStatusOk || rows[0].Output != "hi\n" {
 		t.Errorf("rows %+v", rows)
+	}
+}
+
+// The first row of a detached command has what the command printed last, also when it still sat in the pipe when
+// the command exited.
+func TestShell_detachedFirstRowHasTheTail(t *testing.T) {
+	for i := range 5 {
+		r := shellRig(t, 0)
+		id := "sh" + strconv.Itoa(i)
+		r.shell(id, "seq 1 20000; sleep 30 >/dev/null 2>&1 & exit 0")
+		rows := finishedRows(r.waitKind(event.KindToolFinished, 1), "shell-"+id)
+		if len(rows) != 1 || !rows[0].Detached || !strings.HasSuffix(rows[0].Output, "\n20000\n") {
+			out := ""
+			if len(rows) > 0 {
+				out = rows[0].Output[max(0, len(rows[0].Output)-40):]
+			}
+			t.Fatalf("first row ends %q", out)
+		}
+		r.stop()
+	}
+}
+
+// When the host stops, a detached row gets no final row: the host writes nothing more.
+func TestShell_detachedNoFinalRowAfterHostStop(t *testing.T) {
+	r := shellRig(t, 0)
+	pidFile := filepath.Join(t.TempDir(), "pgid")
+	r.shell("sh1", "echo $$ > "+pidFile+"; sleep 30 >/dev/null 2>&1 & exit 0")
+	r.waitKind(event.KindToolFinished, 1)
+	pgid := filePgid(t, pidFile)
+	r.stop()
+	if rows := finishedRows(r.events(), "shell-sh1"); len(rows) != 1 || !rows[0].Detached {
+		t.Errorf("rows after the host stopped %+v", rows)
+	}
+	if !groupGone(pgid) {
+		t.Error("a detached command's process outlived the host")
 	}
 }
