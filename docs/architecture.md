@@ -129,7 +129,7 @@ sandbox (Incus system container, one per project)
   plan mode" from the mirrored mode alone, so a plan the agent enters by itself later (the row says `plan` again) is
   continued in `auto` too when the approval names no mode, even if the owner had set another mode in between; Flow's
   own plan card always names a mode, so only an API client reaches this. The card's default for an orchestrator
-  session is `auto` within the cap (else as on any session); the owner can pick another. The new-session form offers
+  session is `auto` within the cap (else as on any session); with two offered modes the card has one continue mode and shows no picker. The new-session form offers
   the composition as a model entry and sends its id with no effort; a session with the role shows the pill `OR`, its
   model and effort are not offered for change. Start check: the sidecar
   asks the running query for its agents and compares name and description with every subagent the start defined
@@ -244,7 +244,8 @@ sandbox (Incus system container, one per project)
 - **SDK reporting.** `result.total_cost_usd` and `modelUsage` are cumulative over the SDK process; the sidecar
   emits per-turn differences (after a resume from the session's earlier cost, which the host passes as
   `priorCostUsd`), so `turn.ended.costUsd` is one turn's (`docs/events.md`, "Model per turn"). Bash tool results carry no exit code.
-- **Mode mapping.** plan→`plan`, ask→`default`, accept_edits→`acceptEdits`, auto→`auto`,
+- **Mode mapping.** The catalog offers `plan` and `auto` only; ask, accept_edits and full_access stay in the enum and
+  are mapped as below, nothing offers them. plan→`plan`, ask→`default`, accept_edits→`acceptEdits`, auto→`auto`,
   full_access→`bypassPermissions` ([permissions](https://code.claude.com/docs/en/agent-sdk/permissions)); the SDK
   refuses `bypassPermissions`, also as a later `setPermissionMode`, unless the query started with
   `allowDangerouslySkipPermissions`, which the sidecar sets exactly when the session's mode cap allows full access.
@@ -253,15 +254,12 @@ sandbox (Incus system container, one per project)
   from the plan agent and from its subagents (measured, opencode serve 2.4.2; the shell stays, so plan is not
   read-only for a subagent's shell, `docs/events.md`, "Plan mode"), every other mode the session's agent (`build` when none)
   with rules per mode on session create and on every change: ask→`shell`/`edit` ask, accept_edits→`shell` ask,
-  auto→`shell` ask plus allows for read-only commands (`ls`, `cat`, `head`, `tail`, `wc`, `pwd`, `git status`,
-  `grep`: no option of them can write or run another command, which keeps `rg` out — its `--pre` runs a program per
-  file — and every pattern with a `*` has a space before it, so it cannot match a longer command name),
-  full_access→no ask rules. OpenCode's subagent tool is not denied in any mode, plan included: a child session inherits the parent's rules, and
-  the adapter carries a subagent's background run in a turn the provider starts (`docs/events.md`, "Subagents").
-  OpenCode's default policy allows everything, so Flow must send the ask rules, and of two matching
-  rules the later wins, which is why auto's allows follow its ask; auto has no OpenCode classifier and maps to
-  accept_edits plus those allows (**provisional**: how OpenCode matches a pattern against a chained or redirected
-  command line is not measured). Flow's effort does not apply to OpenCode sessions: Flow refuses an effort change for
+  full_access→no ask rules, auto→no rules either: OpenCode's default policy allows everything, so auto is OpenCode's
+  `build` agent as shipped; no classifier, nothing asks, the sandbox is the boundary. Claude's auto keeps its
+  classifier, so the same label asks for risky actions on Claude and never on OpenCode. OpenCode's subagent tool is not
+  denied in any mode, plan included: a child session inherits the parent's rules, and the adapter carries a subagent's
+  background run in a turn the provider starts (`docs/events.md`, "Subagents"). OpenCode's default policy allows
+  everything, so Flow must send the ask rules for ask and accept_edits. Flow's effort does not apply to OpenCode sessions: Flow refuses an effort change for
   one, and a model runs at the variant Flow knows for it (`deepseek/deepseek-flash` at `high`, the owner's decision),
   every other at its provider's default.
 

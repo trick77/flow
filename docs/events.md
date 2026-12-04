@@ -167,7 +167,7 @@ sit in a folded section below it.
 | tool rows, "6 results", "+18 −4", "2 of 20 failed", "Opened draft pull request" | `tool.started` (`kind`, `path`, `command`, `pattern`) + `tool.finished.result` |
 | assistant text, code blocks, tables | `assistant.text` (Markdown), live `assistant.text_delta` |
 | changed-files card | `files.changed` per repo at turn end; over very many files the list holds the first by path and `totalFiles`, `added`, `removed` carry the turn's totals over all of them |
-| permission card and its resolution, "capped at Accept edits by the parent" | `permission.requested` (`mode`, `modeCap`), `permission.resolved` (`remembered`: allowed by the session's earlier choice, no card shown waiting) |
+| permission card and its resolution, "capped at Plan by the parent" | `permission.requested` (`mode`, `modeCap`), `permission.resolved` (`remembered`: allowed by the session's earlier choice, no card shown waiting) |
 | question with options, "Answer in the composer" | `question.asked`, `question.resolved` (`answers` or `text`) |
 | plan card | `plan.proposed`, `plan.resolved` |
 | todo list | `todo.updated` (whole list) |

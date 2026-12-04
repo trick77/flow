@@ -36,8 +36,8 @@ func (failingKeys) Keys(context.Context) ([]apitypes.ApiKey, error) {
 // GET /api/agents: Claude and OpenCode always, in that order. Claude with its hand-kept models (opus as the default),
 // the credential modes the stored keys allow and the efforts it takes; OpenCode with the table's models always, a
 // default model, and available only when a stored key names one of their providers (an unavailable one still lists
-// them, so the picker can say a key is missing), no efforts (the adapter runs a fixed level), and the modes from
-// least to most permissive.
+// them, so the picker can say a key is missing), no efforts (the adapter runs a fixed level), and the offered modes,
+// plan then auto.
 func TestListAgents(t *testing.T) {
 	deepseek := apitypes.ModelInfo{ID: "deepseek/deepseek-flash", Label: "DeepSeek Flash", Via: "deepseek"}
 	opencodeKey := func(provider string) storedKey {
@@ -73,7 +73,7 @@ func TestListAgents(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(got.Modes, []apitypes.PermissionMode{"plan", "ask", "accept_edits", "auto", "full_access"}) {
+		if !slices.Equal(got.Modes, []apitypes.PermissionMode{"plan", "auto"}) {
 			t.Errorf("%s: modes %v", tc.name, got.Modes)
 		}
 		if len(got.Providers) != 2 {
