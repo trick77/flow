@@ -352,7 +352,10 @@ export interface ToolFinished {
   /**
    * Only on rows with origin user: a user's bash-mode command exited, but processes it started still run
    * in its process group. A later tool.finished of the same toolId without detached says they are gone
-   * (ended, or killed by a stop or the host's end); it repeats status, output and result of the first.
+   * (ended, or killed by a stop or the host's end); it repeats status and result of the first (status
+   * interrupted when a stop killed them); its output is the command's full output, including what its
+   * leftovers wrote since (head and tail kept). When the host stops, a detached row gets no final
+   * tool.finished.
    */
   detached?: boolean;
 }
