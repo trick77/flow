@@ -2674,8 +2674,8 @@ describe("foldEvents with the owner's shell commands", () => {
     const row = (detached.items[0] as FoldItem).rows[0] as ToolRow;
     expect(row).toMatchObject({ runId: "run-7", detached: true });
     expect(row.finished?.output).toBe("a\n");
-    // The composer's shells-only stop still covers it.
-    expect(detached.shellRunning).toBe(true);
+    // Not the composer's to stop: only the row's own stop ends leftovers.
+    expect(detached.shellRunning).toBe(false);
 
     const final = foldGrown([
       started,
