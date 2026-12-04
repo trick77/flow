@@ -103,6 +103,22 @@ export const settings = {
     "Paste the whole value on one line; at most {{max}} characters.",
   confirmRemove:
     "Delete the stored {{what}}? Sessions that use it stop working until you store another.",
+  // Harnesses.
+  harnesses: "Harnesses",
+  harnessesHint:
+    "The agent CLIs in the sandbox image. Flow pins them and never updates them in place: a Flow release bumps the pins, the base image is rebuilt, then Rebuild brings each sandbox up to date.",
+  harnessesLoadFailed: "The harnesses could not be loaded.",
+  harnessPinned: "Pinned {{version}}",
+  harnessSdk: "Agent SDK {{version}}",
+  harnessChecked: "checked {{time}}",
+  harnessCheckFailed: "upstream check failed",
+  harnessUpdate: "Update {{version}} available",
+  harnessCurrent: "Up to date",
+  harnessUnknown: "Unknown",
+  harnessOutdated_one: "{{count}} sandbox outdated",
+  harnessOutdated_other: "{{count}} sandboxes outdated",
+  harnessRebuild: "Rebuild: {{names}}",
+  harnessesLoading: "Checking versions…",
   // API tokens.
   tokens: "API tokens",
   tokensHint:

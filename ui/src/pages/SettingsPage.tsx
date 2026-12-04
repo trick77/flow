@@ -33,6 +33,7 @@ import { Icon, type IconName } from "../shell";
 import { ApiTokens } from "./ApiTokens";
 import { DefaultModelField } from "./DefaultModelField";
 import { GitHubRow } from "./GitHubRow";
+import { Harnesses } from "./Harnesses";
 import { Page } from "./Page";
 
 // MAX_SECRET is the backend's bound on a stored secret (credentials.MaxSecret).
@@ -243,6 +244,13 @@ export function SettingsPage({
                 onChange={setKeys}
               />
             </div>
+          </section>
+          <section className="set-sec" aria-labelledby="set-harnesses">
+            <div>
+              <h2 id="set-harnesses">{t("harnesses")}</h2>
+              <p className="sec-hint">{t("harnessesHint")}</p>
+            </div>
+            <Harnesses />
           </section>
           <section className="set-sec" aria-labelledby="set-tokens">
             <div>
