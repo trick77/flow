@@ -69,7 +69,7 @@ func (m *Manager) runSetup(ctx context.Context, sb *Sandbox, api flowdproto.API,
 			Limits: m.SetupLimits, TimeoutSeconds: int(m.setupTimeout() / time.Second)}
 		t0 := time.Now()
 		jctx, cancel := context.WithTimeout(ctx, m.setupTimeout()+setupGrace)
-		st, err := m.waitJob(jctx, api, spec)
+		st, err := m.waitJobOf(jctx, api, spec, sb.ProjectID)
 		cancel()
 		switch {
 		case err != nil:
@@ -90,8 +90,15 @@ func (m *Manager) runSetup(ctx context.Context, sb *Sandbox, api flowdproto.API,
 // waitJob starts the job (or finds it) and polls it until it ended. flowd away for a moment (its restart) is waited
 // out: the start is asked again, which is idempotent, after the set is pushed again (a restarted flowd holds none
 // and starts no unit without it). A job that ended without a result is a failure: it is started again only by a
-// later bring-up.
+// later bring-up. The set pushed again marks the project whose flowd api is (projectOf), and goes without the list
+// when that is unknown.
 func (m *Manager) waitJob(ctx context.Context, api flowdproto.API, spec flowdproto.JobSpec) (flowdproto.JobState, error) {
+	return m.waitJobOf(ctx, api, spec, m.projectOf(api))
+}
+
+// waitJobOf is waitJob on the flowd of projectID's sandbox.
+func (m *Manager) waitJobOf(ctx context.Context, api flowdproto.API, spec flowdproto.JobSpec,
+	projectID string) (flowdproto.JobState, error) {
 	st, err := api.StartJob(ctx, spec)
 	for {
 		switch {
@@ -111,7 +118,7 @@ func (m *Manager) waitJob(ctx context.Context, api flowdproto.API, spec flowdpro
 		case <-time.After(setupPoll):
 		}
 		if err != nil {
-			if perr := m.pushEnv(ctx, api); perr != nil {
+			if perr := m.pushEnv(ctx, api, projectID); perr != nil {
 				m.Log.Debug("environment push while waiting for a job", "job", spec.ID, "err", perr)
 			}
 			st, err = api.StartJob(ctx, spec)

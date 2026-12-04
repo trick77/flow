@@ -69,8 +69,9 @@ type Manager struct {
 	// Sidecar returns the sidecar bundle delivered with flowd (layout.SidecarArchive, a gzip'd tar of the server
 	// image's sidecar directory); nil delivers none. Its bytes are part of the release's identity.
 	Sidecar func() ([]byte, error)
-	// Env returns the sandbox-wide set (credentials, git identity) pushed to flowd at every bring-up and by PushEnv,
-	// its Revision above every earlier one; nil pushes nothing.
+	// Env returns the sandbox-wide set (credentials, git identity), its Revision above every earlier one; the manager
+	// adds the project list (Projects, the sandbox's own marked current) and pushes it to flowd at every bring-up and
+	// by PushEnv. nil pushes nothing.
 	Env func(ctx context.Context) (flowdproto.Env, error)
 	// MemoryTotal is the memory all running sandboxes may use together: a sandbox is created and started only while
 	// the measured working sets of the running ones plus MemoryHeadroom fit under it, else ErrMemoryCeiling. A
@@ -122,6 +123,10 @@ type Manager struct {
 	ops map[string]int
 	// dialed is the flowd each project's last bring-up greeted (logAPI).
 	dialed map[string]cachedAPI
+	// pushMu serializes PushProjects and guards pushedProjects, the project list it last pushed (nil before its
+	// first push).
+	pushMu         sync.Mutex
+	pushedProjects []flowdproto.ProjectRef
 	// addrMu guards setting up Addresses (addrReady).
 	addrMu    sync.Mutex
 	addrReady bool
@@ -867,7 +872,7 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 		return nil, fmt.Errorf("%w: flowd %s", flowdproto.ErrProtocol, hello.Version)
 	}
 	// After any delivery's restart: a restarted flowd holds no set.
-	if err := m.pushEnv(ctx, api); err != nil {
+	if err := m.pushEnv(ctx, api, sb.ProjectID); err != nil {
 		return nil, fmt.Errorf("environment: %w", err)
 	}
 	repos, err := m.Projects.Repos(ctx, sb.ProjectID)
@@ -1042,8 +1047,11 @@ func (m *Manager) bundle() ([]byte, error) {
 	return m.Sidecar()
 }
 
-// pushEnv pushes the current set to one flowd.
-func (m *Manager) pushEnv(ctx context.Context, api flowdproto.API) error {
+// pushEnv pushes the current set to the flowd of projectID's sandbox, with the project list marking that project.
+// The list never fails a push: credentials and a bring-up do not depend on the projects table. A list that cannot be
+// read (logged) and an unknown project ("", projectOf's fallback) send the set without one, and flowd keeps the list
+// it holds (flowdproto.Env.Projects).
+func (m *Manager) pushEnv(ctx context.Context, api flowdproto.API, projectID string) error {
 	if m.Env == nil {
 		return nil
 	}
@@ -1051,11 +1059,81 @@ func (m *Manager) pushEnv(ctx context.Context, api flowdproto.API) error {
 	if err != nil {
 		return err
 	}
+	if projectID != "" {
+		refs, err := m.projectRefs(ctx, projectID)
+		if err != nil {
+			m.Log.Warn("environment push without the project list", "project", projectID, "err", err)
+		} else {
+			e.Projects = refs
+		}
+	}
 	return api.PutEnv(ctx, e)
 }
 
+// projectRefs lists every project with its repositories in the store's order, projectID's marked current.
+func (m *Manager) projectRefs(ctx context.Context, projectID string) ([]flowdproto.ProjectRef, error) {
+	ps, err := m.Projects.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("projects: %w", err)
+	}
+	refs := make([]flowdproto.ProjectRef, 0, len(ps))
+	for _, p := range ps {
+		repos, err := m.Projects.Repos(ctx, p.ID)
+		if err != nil {
+			return nil, fmt.Errorf("repos of project %s: %w", p.ID, err)
+		}
+		ref := flowdproto.ProjectRef{ID: p.ID, Name: p.Name, Current: p.ID == projectID,
+			Repos: make([]flowdproto.RepoRef, 0, len(repos))}
+		for _, r := range repos {
+			ref.Repos = append(ref.Repos, flowdproto.RepoRef{FullName: r.FullName, DefaultBranch: r.DefaultBranch})
+		}
+		refs = append(refs, ref)
+	}
+	return refs, nil
+}
+
+// projectOf returns the project whose cached or last dialled flowd api is, "" for none: pushEnv then sends the set
+// without the project list rather than one marking no project current.
+func (m *Manager) projectOf(api flowdproto.API) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, cs := range []map[string]cachedAPI{m.apis, m.dialed} {
+		for projectID, c := range cs {
+			if c.api == api {
+				return projectID
+			}
+		}
+	}
+	return ""
+}
+
+// PushProjects pushes the current set (PushEnv) when the project list differs from the one this call last pushed:
+// called on every project change, so one that leaves the list as it was (a colour, a default model) pushes nothing.
+// The list is compared without the current mark, which is per sandbox and never changes with a project. The first
+// call pushes. Calls run one at a time (pushMu), each reading the list once it has its turn, and the list is recorded
+// only after its push returned: two changes in quick succession never leave an older list recorded after a newer one.
+func (m *Manager) PushProjects(ctx context.Context) {
+	m.pushMu.Lock()
+	defer m.pushMu.Unlock()
+	refs, err := m.projectRefs(ctx, "")
+	if err != nil {
+		m.Log.Warn("project list push", "err", err)
+		return
+	}
+	if m.pushedProjects != nil && slices.EqualFunc(m.pushedProjects, refs, sameProjectRef) {
+		return
+	}
+	m.PushEnv(ctx)
+	m.pushedProjects = refs
+}
+
+func sameProjectRef(a, b flowdproto.ProjectRef) bool {
+	return a.ID == b.ID && a.Name == b.Name && a.Current == b.Current && slices.Equal(a.Repos, b.Repos)
+}
+
 // PushEnv pushes the current set to every warm sandbox, never starting one (a stopped sandbox gets it at its next
-// bring-up). Called when a credential changes; failures are logged, never with the set's values. The stored state
+// bring-up). Called when a credential changes and when the project list changed (PushProjects); failures are
+// logged, never with the set's values. The stored state
 // is not filtered on: a sandbox in setup has had its set pushed already and turns warm with it, so the push waits
 // for that bring-up (the project's lock) and follows it. One goroutine per sandbox, so a long bring-up holds up
 // no other; PushEnv returns when all are done.
@@ -1070,7 +1148,7 @@ func (m *Manager) PushEnv(ctx context.Context) {
 		wg.Go(func() {
 			api, err := m.ensure(ctx, sb.ProjectID, false, true) // Warm, waiting for a bring-up
 			if err == nil {
-				err = m.pushEnv(ctx, api)
+				err = m.pushEnv(ctx, api, sb.ProjectID)
 			}
 			switch {
 			case err == nil:

@@ -332,7 +332,13 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		Sync: func(ctx context.Context) (profile.ConfigSync, bool, error) { return cs.Start(ctx, nil) }}
 	areas.Connections = &credentials.API{Service: creds, GitHub: gh}
 	areas.Projects = &projects.API{Store: projectStore, Sandboxes: manager, DefaultBranch: gh.DefaultBranch,
-		ActiveSessions: active, Publish: publish}
+		ActiveSessions: active, Publish: func(e apitypes.AppEvent) {
+			publish(e)
+			// The pushed set carries the project list: every warm sandbox gets a change of it at once.
+			if e.Kind == apitypes.AppEventKindProjectUpdated || e.Kind == apitypes.AppEventKindProjectRemoved {
+				go manager.PushProjects(context.WithoutCancel(ctx))
+			}
+		}}
 	areas.Sandboxes = &sandboxes.API{Manager: manager}
 	areas.Harnesses = &harnesses.API{Sandboxes: sandboxes.SQL{DB: db}, Projects: projectStore,
 		SDKVersion: harnesses.SDKVersion(cfg.SidecarDir),
