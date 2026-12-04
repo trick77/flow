@@ -45,6 +45,9 @@ var (
 	ReportStopBound = 2 * time.Second
 	// ShellTimeout bounds a command the owner runs in bash mode (shell.run): one that runs longer is killed.
 	ShellTimeout = 10 * time.Minute
+	// ShellStopWait bounds how long a host that goes away waits for the start frames of the owner's commands it
+	// started, so it can kill them (stopShells).
+	ShellStopWait = 2 * time.Second
 )
 
 // reportStopTries is how many waits stopTurn spreads its interrupts of the parent over ReportStopBound with.
@@ -392,10 +395,11 @@ func (r *run) loop() {
 		}
 		select {
 		case <-r.ctx.Done():
+			// Before the stream closes: a command whose start frame is still on its way is killed once it comes.
+			r.stopShells()
 			r.closeStream()
 			// Read before stopTurn clears the turn: what stopTurn interrupts may still be running on serve.
 			r.mcpKeep = r.turn != nil || r.dirty || r.unchecked || len(r.running) > 0
-			r.stopShells()
 			r.stopTurn()
 			return
 		case a := <-r.shellAnswers:
@@ -452,7 +456,10 @@ func (r *run) loop() {
 // open opens the event stream and starts its reader; a failure is logged once per run of failures and retried
 // after the growing wait.
 func (r *run) open() {
-	s, err := r.a.cfg.Client.Events(r.ctx)
+	// The stream outlives ctx until closeStream: a host that stops still reads the start frames of the owner's
+	// commands it has to kill (stopShells). Every way out of Run closes it.
+	base := context.WithoutCancel(r.ctx)
+	s, err := r.a.cfg.Client.Events(base)
 	if err != nil {
 		if !r.openFailed {
 			r.a.cfg.Log.Warn("opencode event stream not opened", "err", err)
@@ -464,7 +471,7 @@ func (r *run) open() {
 	r.openFailed = false
 	r.stream = s
 	r.connected = false
-	stctx, cancel := context.WithCancel(r.ctx)
+	stctx, cancel := context.WithCancel(base)
 	r.readCancel = cancel
 	r.frames = make(chan frameMsg, 64)
 	go r.read(stctx, s, r.frames)
@@ -2928,6 +2935,10 @@ func (r *run) command(c event.Command) {
 				p = event.TurnInterrupt{}
 			}
 		}
+		if p.Shells {
+			// A stop of the owner's commands alone: the turn and the background work go on.
+			return
+		}
 		r.interrupt(p)
 	case event.CmdSettingsSet:
 		r.settings(c)
@@ -3183,9 +3194,7 @@ func (r *run) shell(c event.Command) {
 		}
 		r.ensured, r.unposted = true, true
 	}
-	if !r.sessionStarted() {
-		return
-	}
+	// No session.started here: the host drops one outside a turn, and the next send's would then be held back.
 	ctx, cancel := context.WithTimeout(r.ctx, ShellTimeout)
 	go func() {
 		defer cancel()
@@ -3260,7 +3269,8 @@ func (r *run) closeShell(sh *userShell, why error) {
 // userShellFrame maps a session.shell.started or session.shell.ended frame of this session to its row, outside any
 // turn. The start frame is tied to its shell.run by its event id, which the server derives from the id the call
 // passed (Shell); a start of another client's command has no runId and goes out without a command id. An end whose
-// start was not seen (lost in a break) brings the row's start first. A stop that came before the start is applied
+// start was not seen (lost in a break) brings the row's start first when it is a waiting shell.run's command; any
+// other end without its start is dropped (an earlier life's command). A stop that came before the start is applied
 // once the shell's id is known.
 func (r *run) userShellFrame(env Envelope) {
 	s, o, ok := decodeUserShell(env.Data)
@@ -3297,8 +3307,8 @@ func (r *run) userShellFrame(env Envelope) {
 		return
 	}
 	if sh == nil {
-		// The start went by unseen: the command of a shell.run that waits for its frames and runs the same command,
-		// or else another client's.
+		// The start went by unseen: the command of a shell.run that waits for its frames and runs the same command
+		// (a stream break took its start frame).
 		for _, run := range slices.Sorted(maps.Keys(r.userShells)) {
 			if u := r.userShells[run]; u.shellID == "" && !u.closed && u.command == s.Command {
 				sh = u
@@ -3306,7 +3316,10 @@ func (r *run) userShellFrame(env Envelope) {
 			}
 		}
 		if sh == nil {
-			sh = &userShell{command: s.Command}
+			// A command this life never saw start: an earlier life's, whose start that life may have written (the
+			// host's resume closes such a row), or another client's. A row of its own would show it twice.
+			r.a.cfg.Log.Debug("opencode shell end without its start dropped", "shell", s.ID)
+			return
 		}
 		sh.shellID = s.ID
 	}
@@ -3346,7 +3359,9 @@ func (r *run) killShells(ctx context.Context) {
 	}
 }
 
-// stopShells kills the owner's commands that run when the host goes away: nobody would see their end.
+// stopShells kills the owner's commands that run when the host goes away: nobody would see their end. A command whose
+// start frame was not seen yet has no id to kill it by: the stream, still open, is read for those start frames for
+// at most ShellStopWait, and each is killed once its id comes.
 func (r *run) stopShells() {
 	if len(r.userShells) == 0 {
 		return
@@ -3354,6 +3369,40 @@ func (r *run) stopShells() {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), 5*time.Second)
 	defer cancel()
 	r.killShells(ctx)
+	deadline := time.NewTimer(ShellStopWait)
+	defer deadline.Stop()
+	for r.frames != nil && r.unstartedShells() {
+		select {
+		case fr, ok := <-r.frames:
+			if !ok || fr.err != nil {
+				return
+			}
+			env := fr.env
+			if env.SessionID != r.sid || env.Type != "session.shell.started" {
+				continue
+			}
+			sh := r.userShells[strings.TrimPrefix(env.ID, "evt_")]
+			s, _, ok := decodeUserShell(env.Data)
+			if sh == nil || sh.closed || sh.shellID != "" || !ok {
+				continue
+			}
+			sh.shellID = s.ID
+			r.killShell(ctx, s.ID)
+		case <-deadline.C:
+			r.a.cfg.Log.Warn("opencode shell commands not seen started while stopping")
+			return
+		}
+	}
+}
+
+// unstartedShells reports whether a command of the owner's runs whose start frame was not seen yet.
+func (r *run) unstartedShells() bool {
+	for _, sh := range r.userShells {
+		if !sh.closed && sh.shellID == "" {
+			return true
+		}
+	}
+	return false
 }
 
 // killShell stops one shell; its end frame (status killed) ends its row.
