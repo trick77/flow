@@ -22,7 +22,11 @@ function show(events: TypedEvent[], working = false) {
     emptyStream,
   );
   render(
-    <Timeline sessionId="s1" folded={foldEvents(state)} working={working} />,
+    <Timeline
+      sessionId="view-1"
+      folded={foldEvents(state)}
+      working={working}
+    />,
   );
 }
 
@@ -133,7 +137,9 @@ describe("the owner's shell commands", () => {
 
     it("shows leftovers in the background and stops just that run", async () => {
       const calls = routeFetch({
-        "POST /api/sessions/s1/interrupt": new Response(null, { status: 204 }),
+        "POST /api/sessions/view-1/interrupt": new Response(null, {
+          status: 204,
+        }),
       });
       show([run("shell-5", 1, "npm run dev &", "run-5"), exited(true)]);
       const [row] = shellGroups();
@@ -152,7 +158,7 @@ describe("the owner's shell commands", () => {
       expect(calls).toEqual([
         {
           method: "POST",
-          url: "/api/sessions/s1/interrupt",
+          url: "/api/sessions/view-1/interrupt",
           body: { shells: true, runId: "run-5" },
         },
       ]);
@@ -160,7 +166,7 @@ describe("the owner's shell commands", () => {
 
     it("shows an error the stop met", async () => {
       routeFetch({
-        "POST /api/sessions/s1/interrupt": json(501, {
+        "POST /api/sessions/view-1/interrupt": json(501, {
           code: "not_implemented",
         }),
       });
@@ -193,6 +199,18 @@ describe("the owner's shell commands", () => {
       expect(within(row).getByText(en.shellKilled)).toBeInTheDocument();
     });
 
+    it("says killed for leftovers a host restart ended", () => {
+      show([
+        run("shell-5", 1, "npm run dev &", "run-5"),
+        exited(true),
+        mk("session.resumed", { reason: "host_restart" }, { seq: 3 }),
+      ]);
+      const [row] = shellGroups();
+      expect(within(row).queryByText(en.shellBackground)).toBeNull();
+      expect(within(row).queryByRole("button", { name: /^Stop / })).toBeNull();
+      expect(within(row).getByText(en.shellKilled)).toBeInTheDocument();
+    });
+
     it("offers no stop after a plain exit", () => {
       show([run("shell-5", 1, "ls", "run-5"), exited()]);
       const [row] = shellGroups();
@@ -202,7 +220,9 @@ describe("the owner's shell commands", () => {
 
     it("stops a running command where it is", async () => {
       const calls = routeFetch({
-        "POST /api/sessions/s1/interrupt": new Response(null, { status: 204 }),
+        "POST /api/sessions/view-1/interrupt": new Response(null, {
+          status: 204,
+        }),
       });
       show([run("shell-6", 1, "sleep 60", "run-6")]);
       const [row] = shellGroups();

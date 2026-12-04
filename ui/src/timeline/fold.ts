@@ -52,9 +52,8 @@ export interface ToolRow {
   // row is a group of its own, outside any turn.
   origin?: ToolOrigin;
   // A user command's run (its tool.started's cmd, the shell.run command id)
-  // and its session: what a stop of just this command names.
+  // what a stop of just this command names.
   runId?: string;
-  sessionId?: string;
   // A user command exited while processes it started still run; a later
   // tool.finished without detached says they are gone.
   detached?: boolean;
@@ -1158,7 +1157,6 @@ function createFolder(): Folder {
         // turnless).
         if (d.origin === "user") {
           if (e.cmd !== undefined) row.runId = e.cmd;
-          row.sessionId = e.session;
           // A running turn's next rows go below the command, not into its
           // group above it.
           for (const [turn, info] of turns) {
@@ -1377,11 +1375,12 @@ function createFolder(): Folder {
       case "session.resumed":
         // A new host: the agent process that ran the tasks so far is gone.
         endTasks();
-        // The owner's commands went with it.
+        // The owner's commands went with it, a detached one's leftovers too:
+        // the old host killed them on its stop and no final tool.finished
+        // comes. Output and exit code a detached one had stay.
         for (const row of openShells) {
-          // A detached one's leftovers too; the command's own end stays.
-          if (row.detached) delete row.detached;
-          else row.finished = { status: "interrupted" };
+          row.finished = { ...row.finished, status: "interrupted" };
+          delete row.detached;
           touchRow(row);
         }
         openShells.clear();
@@ -1541,10 +1540,10 @@ export function hostGone(folded: Folded): Folded {
     if (r.type === "tool" && r.origin === "user" && !r.finished) {
       return { ...r, finished: { status: "interrupted" } };
     }
-    // Its leftover processes too; the command's own end stays.
-    if (r.type === "tool" && r.origin === "user" && r.detached) {
+    // Its leftover processes too: killed with it, as after session.resumed.
+    if (r.type === "tool" && r.origin === "user" && r.detached && r.finished) {
       const { detached: _, ...rest } = r;
-      return rest;
+      return { ...rest, finished: { ...r.finished, status: "interrupted" } };
     }
     return r;
   };

@@ -94,7 +94,14 @@ const Item = memo(function Item({
     case "user":
       return <UserMessage item={item} />;
     case "fold":
-      return <ActivityFold fold={item} live={live} thinking={thinking} />;
+      return (
+        <ActivityFold
+          fold={item}
+          sessionId={sessionId}
+          live={live}
+          thinking={thinking}
+        />
+      );
     case "text":
       return <AssistantText item={item} />;
     case "todo":
