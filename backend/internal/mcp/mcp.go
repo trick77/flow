@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 
 	"github.com/trick77/ship/kit/version"
@@ -41,17 +42,30 @@ type tool struct {
 	call func(ctx context.Context, args, meta json.RawMessage) (text string, isError bool)
 }
 
-// server holds what the tools read; tests point projectsFile elsewhere.
+// The variables naming the caller to the tool server, set in its own process environment by the agent's adapter
+// (the Claude start spec's MCP server env, OpenCode's MCP config environment), never in the session's.
+const (
+	// SessionIDVar is the Flow session that started the server. Under OpenCode a subagent's call reaches its
+	// parent's server, so it names the parent session.
+	SessionIDVar = "BACKEND_SESSION_ID"
+	// ProjectIDVar is that session's project, which list_projects marks current; absent: no project is marked.
+	ProjectIDVar = "BACKEND_PROJECT_ID"
+)
+
+// server holds what the tools read; tests point projectsFile elsewhere. sessionID and projectID come from the
+// process environment at start (SessionIDVar, ProjectIDVar).
 type server struct {
 	projectsFile string
+	sessionID    string
+	projectID    string
 	tools        []tool
 }
 
 // Run is "flowd mcp": newline-delimited JSON-RPC 2.0 on stdin/stdout until stdin ends (exit status 0). stdout
 // carries only the protocol and nothing is logged (the environment may hold secrets); stderr only reports a failed
-// write to stdout, which ends the server with 1.
+// write to stdout, which ends the server with 1. Of the environment it reads SessionIDVar and ProjectIDVar only.
 func Run(_ []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	s := newServer(layout.ProjectsFile)
+	s := serverFromEnv(layout.ProjectsFile, os.Getenv)
 	if err := s.serve(context.Background(), stdin, stdout); err != nil {
 		_, _ = fmt.Fprintln(stderr, "flow mcp: write failed:", err)
 		return 1
@@ -59,8 +73,13 @@ func Run(_ []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func newServer(projectsFile string) *server {
-	s := &server{projectsFile: projectsFile}
+// serverFromEnv builds the server with session and project from getenv, asked for those two variables only.
+func serverFromEnv(projectsFile string, getenv func(string) string) *server {
+	return newServer(projectsFile, getenv(SessionIDVar), getenv(ProjectIDVar))
+}
+
+func newServer(projectsFile, sessionID, projectID string) *server {
+	s := &server{projectsFile: projectsFile, sessionID: sessionID, projectID: projectID}
 	s.tools = []tool{s.listProjectsTool()}
 	return s
 }

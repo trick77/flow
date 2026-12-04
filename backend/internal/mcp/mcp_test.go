@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -17,11 +18,18 @@ type reply struct {
 	Error   *rpcError       `json:"error"`
 }
 
-// exchange feeds the lines to a server reading projectsFile and returns its replies, one per output line.
+// exchange feeds the lines to a server reading projectsFile, started without session and project, and returns its
+// replies, one per output line.
 func exchange(t *testing.T, projectsFile string, lines ...string) []reply {
 	t.Helper()
+	return exchangeWith(t, newServer(projectsFile, "", ""), lines...)
+}
+
+// exchangeWith feeds the lines to s and returns its replies, one per output line.
+func exchangeWith(t *testing.T, s *server, lines ...string) []reply {
+	t.Helper()
 	var out bytes.Buffer
-	if err := newServer(projectsFile).serve(context.Background(), strings.NewReader(strings.Join(lines, "\n")+"\n"), &out); err != nil {
+	if err := s.serve(context.Background(), strings.NewReader(strings.Join(lines, "\n")+"\n"), &out); err != nil {
 		t.Fatal(err)
 	}
 	var replies []reply
@@ -56,7 +64,17 @@ type callResult struct {
 
 func call(t *testing.T, projectsFile, line string) callResult {
 	t.Helper()
-	r := one(t, projectsFile, line)
+	return callWith(t, newServer(projectsFile, "", ""), line)
+}
+
+// callWith sends one tools/call line to s and returns its result.
+func callWith(t *testing.T, s *server, line string) callResult {
+	t.Helper()
+	replies := exchangeWith(t, s, line)
+	if len(replies) != 1 {
+		t.Fatalf("%d replies to %s", len(replies), line)
+	}
+	r := replies[0]
 	if r.Error != nil {
 		t.Fatalf("error %+v", r.Error)
 	}
@@ -143,11 +161,16 @@ func TestToolsList(t *testing.T) {
 }
 
 func TestListProjects(t *testing.T) {
-	const content = `{"projects":[{"id":"p1","name":"one","current":true,"repos":[{"fullName":"o/r","defaultBranch":"master"}]}]}`
+	const content = `{"projects":[{"id":"p1","name":"one","repos":[{"fullName":"o/r","defaultBranch":"master"}]}]}`
 	path := writeProjects(t, "\n"+content+"\n")
 	res := call(t, path, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_projects","arguments":{}}}`)
 	if res.IsError != nil || res.Content[0].Text != content {
 		t.Errorf("result %+v", res)
+	}
+
+	res = call(t, writeProjects(t, `{"projects":[`), `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_projects"}}`)
+	if res.IsError == nil || !*res.IsError || res.Content[0].Text != projectsUnreadable {
+		t.Errorf("file that does not parse: %+v", res)
 	}
 
 	res = call(t, filepath.Join(t.TempDir(), "missing.json"),
@@ -161,6 +184,43 @@ func TestListProjects(t *testing.T) {
 	res = call(t, dir, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_projects"}}`)
 	if res.IsError == nil || !*res.IsError || strings.Contains(res.Content[0].Text, dir) {
 		t.Errorf("unreadable file: %+v", res)
+	}
+}
+
+// The current mark is the server's project from its environment, never the file's; without one nothing is marked.
+func TestListProjects_currentFromEnvironment(t *testing.T) {
+	path := writeProjects(t, `{"projects":[`+
+		`{"id":"p1","name":"one","current":true,"repos":[{"fullName":"o/r","defaultBranch":"master"}]},`+
+		`{"id":"p2","name":"two","repos":[]}]}`)
+	const req = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_projects"}}`
+	for _, c := range []struct{ projectID, want string }{
+		{"p2", `{"projects":[{"id":"p1","name":"one","repos":[{"fullName":"o/r","defaultBranch":"master"}]},` +
+			`{"id":"p2","name":"two","current":true,"repos":[]}]}`},
+		{"", `{"projects":[{"id":"p1","name":"one","repos":[{"fullName":"o/r","defaultBranch":"master"}]},` +
+			`{"id":"p2","name":"two","repos":[]}]}`},
+		{"p9", `{"projects":[{"id":"p1","name":"one","repos":[{"fullName":"o/r","defaultBranch":"master"}]},` +
+			`{"id":"p2","name":"two","repos":[]}]}`},
+	} {
+		res := callWith(t, newServer(path, "s1", c.projectID), req)
+		if res.IsError != nil || res.Content[0].Text != c.want {
+			t.Errorf("project %q: %+v, want %s", c.projectID, res, c.want)
+		}
+	}
+}
+
+// The server takes session and project from the environment and asks it for nothing else.
+func TestServerFromEnv(t *testing.T) {
+	env := map[string]string{SessionIDVar: "s1", ProjectIDVar: "p1", "BACKEND_MCP_TOKEN": "t"}
+	var asked []string
+	s := serverFromEnv("/nonexistent", func(k string) string {
+		asked = append(asked, k)
+		return env[k]
+	})
+	if s.sessionID != "s1" || s.projectID != "p1" {
+		t.Errorf("session %q, project %q", s.sessionID, s.projectID)
+	}
+	if !slices.Equal(asked, []string{SessionIDVar, ProjectIDVar}) {
+		t.Errorf("asked for %v", asked)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -311,7 +312,7 @@ func TestStartLine_firstStartAndResume(t *testing.T) {
 		Settings: json.RawMessage(`{"attribution":{"commit":"","pr":"","sessionUrl":false},"sandbox":{"enabled":false}}`),
 		MCPServers: map[string]claude.MCPServer{"flow": {Type: "stdio",
 			Command: "/opt/flow/releases/1.2.3/flowd", Args: []string{"mcp"},
-			Env: map[string]string{claude.MCPTokenVar: "mcp-token"}}},
+			Env: map[string]string{claude.MCPTokenVar: "mcp-token", "BACKEND_SESSION_ID": sid}}},
 		AppendSystemPrompt: mcpNote}
 	if raw(t, starts[0]) != raw(t, want) {
 		t.Errorf("first start\n got %s\nwant %s", raw(t, starts[0]), raw(t, want))
@@ -937,6 +938,24 @@ func TestStartSpec_mcpNote(t *testing.T) {
 	if s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: dir, MCPCommand: exe},
 		adapterkit.AgentState{Worktrees: wts}); s.AppendSystemPrompt != layoutNote+"\n\n"+mcpNote {
 		t.Errorf("both: note %q", s.AppendSystemPrompt)
+	}
+}
+
+// The flow MCP server's environment names the session and its project; a session without a project gets the
+// session's only. Tool list and note are the same either way.
+func TestStartSpec_mcpEnv(t *testing.T) {
+	const exe = "/opt/flow/releases/1.2.3/flowd"
+	s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: "/w", MCPCommand: exe, MCPToken: "tok", ProjectID: "p1"},
+		adapterkit.AgentState{})
+	want := claude.MCPServer{Type: "stdio", Command: exe, Args: []string{"mcp"},
+		Env: map[string]string{claude.MCPTokenVar: "tok", "BACKEND_SESSION_ID": sid, "BACKEND_PROJECT_ID": "p1"}}
+	if !reflect.DeepEqual(s.MCPServers, map[string]claude.MCPServer{"flow": want}) || s.AppendSystemPrompt != mcpNote {
+		t.Errorf("with a project: %+v, note %q", s.MCPServers, s.AppendSystemPrompt)
+	}
+	s = claude.NewStartSpec(claude.Session{ID: "other", Cwd: "/w", MCPCommand: exe}, adapterkit.AgentState{})
+	want.Env = map[string]string{"BACKEND_SESSION_ID": "other"}
+	if !reflect.DeepEqual(s.MCPServers, map[string]claude.MCPServer{"flow": want}) || s.AppendSystemPrompt != mcpNote {
+		t.Errorf("without a project: %+v, note %q", s.MCPServers, s.AppendSystemPrompt)
 	}
 }
 

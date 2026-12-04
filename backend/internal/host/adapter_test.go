@@ -45,12 +45,14 @@ func TestNewAdapter_selection(t *testing.T) {
 	// adapter must not ask for the state, since the host it would ask does not exist yet.
 	before := stateCalls
 	oa, err := mkIn(append(slices.Clone(environ), opencode.PasswordVar+"=x"),
-		func(s *Spec) { s.Session.Provider = event.ProviderOpencode })
+		func(s *Spec) { s.Session.Provider = event.ProviderOpencode; s.Session.ProjectID = "p1" })
 	if err != nil {
 		t.Fatalf("opencode: %v", err)
 	}
-	if _, ok := oa.(*opencode.Adapter); !ok {
+	if o, ok := oa.(*opencode.Adapter); !ok {
 		t.Errorf("opencode spec got %T", oa)
+	} else if env, want := o.Config().MCPEnv, map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_PROJECT_ID": "p1"}; !reflect.DeepEqual(env, want) {
+		t.Errorf("opencode tool server environment %v, want %v", env, want)
 	}
 	if n := stateCalls - before; n != 0 {
 		t.Errorf("building the opencode adapter read the state %d times", n)
@@ -63,7 +65,11 @@ func TestNewAdapter_selection(t *testing.T) {
 		t.Error("an unknown provider got an adapter")
 	}
 
-	a, err := mk(func(s *Spec) { s.Session.Record = true; s.Session.ClaudeAuth = event.ClaudeAuthAPIKey })
+	a, err := mk(func(s *Spec) {
+		s.Session.Record = true
+		s.Session.ClaudeAuth = event.ClaudeAuthAPIKey
+		s.Session.ProjectID = "p1"
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +91,8 @@ func TestNewAdapter_selection(t *testing.T) {
 		t.Errorf("state %+v", st)
 	}
 	// The flow MCP server is the host's own executable: "flowd mcp".
-	wantMCP := claude.MCPServer{Type: "stdio", Command: exe, Args: []string{"mcp"}, Env: map[string]string{claude.MCPTokenVar: "mcp"}}
+	wantMCP := claude.MCPServer{Type: "stdio", Command: exe, Args: []string{"mcp"},
+		Env: map[string]string{claude.MCPTokenVar: "mcp", "BACKEND_SESSION_ID": sid, "BACKEND_PROJECT_ID": "p1"}}
 	if s := claude.NewStartSpec(cfg.Session, AgentState{}); len(s.MCPServers) != 1 || !reflect.DeepEqual(s.MCPServers["flow"], wantMCP) {
 		t.Errorf("start line MCP servers %+v", s.MCPServers)
 	}

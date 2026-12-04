@@ -248,7 +248,10 @@ type WorktreeState struct {
 // SessionSpec asks flowd to make sure a session's host unit runs. Idempotent: a running host with the same ID is
 // left as it is (settings changes go as commands); a stopped one is started with resume.
 type SessionSpec struct {
-	ID                string               `json:"id"`
+	ID string `json:"id"`
+	// ProjectID is the session's project, for the flow tool server (it marks that project current); absent from a
+	// Flow before it.
+	ProjectID         string               `json:"projectId,omitempty"`
 	Name              string               `json:"name"` // directory under ~/work/.sessions
 	Provider          event.Provider       `json:"provider"`
 	ClaudeAuth        event.ClaudeAuth     `json:"claudeAuth,omitempty"`

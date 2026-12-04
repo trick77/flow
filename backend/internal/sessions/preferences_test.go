@@ -17,9 +17,11 @@ import (
 // or command must not fail for it.
 func TestSpec_preferences(t *testing.T) {
 	r := newRig(t)
-	se := Session{ID: "s1", Name: "one", Provider: "claude"}
+	se := Session{ID: "s1", ProjectID: "p1", Name: "one", Provider: "claude"}
 	if sp, err := r.svc.Spec(t.Context(), se); err != nil || sp.Preferences != (flowdproto.Preferences{}) {
 		t.Errorf("without a reader: %+v, %v", sp.Preferences, err)
+	} else if sp.ProjectID != "p1" {
+		t.Errorf("spec project %q, want p1", sp.ProjectID)
 	}
 	want := flowdproto.Preferences{Attribution: true}
 	r.svc.Preferences = func(context.Context) (flowdproto.Preferences, error) { return want, nil }

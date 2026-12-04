@@ -6,7 +6,8 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"strings"
+
+	"github.com/trick77/flow/internal/flowdproto"
 )
 
 const listProjectsDescription = "List every project of this Flow installation with its GitHub repositories " +
@@ -16,7 +17,11 @@ const listProjectsDescription = "List every project of this Flow installation wi
 
 const projectsNotDelivered = "The project list has not been delivered yet. Try again in a moment."
 
-// listProjectsTool serves the project list flowd writes on every environment push, read fresh on every call.
+const projectsUnreadable = "The project list cannot be read."
+
+// listProjectsTool serves the project list flowd writes on every environment push, read fresh on every call. The
+// current mark is the server's own: exactly the project named by ProjectIDVar, whatever the file marks (none
+// without the variable).
 func (s *server) listProjectsTool() tool {
 	return tool{
 		name:        "list_projects",
@@ -29,9 +34,29 @@ func (s *server) listProjectsTool() tool {
 				return projectsNotDelivered, true
 			}
 			if err != nil {
-				return "The project list cannot be read.", true
+				return projectsUnreadable, true
 			}
-			return strings.TrimSpace(string(data)), false
+			var doc struct {
+				Projects []flowdproto.ProjectRef `json:"projects"`
+			}
+			if err := json.Unmarshal(data, &doc); err != nil {
+				return projectsUnreadable, true
+			}
+			if doc.Projects == nil {
+				doc.Projects = []flowdproto.ProjectRef{}
+			}
+			for i := range doc.Projects {
+				p := &doc.Projects[i]
+				p.Current = s.projectID != "" && p.ID == s.projectID
+				if p.Repos == nil {
+					p.Repos = []flowdproto.RepoRef{}
+				}
+			}
+			out, err := json.Marshal(doc)
+			if err != nil {
+				return projectsUnreadable, true
+			}
+			return string(out), false
 		},
 	}
 }

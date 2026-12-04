@@ -102,6 +102,9 @@ type Config struct {
 	OwnerPrompt string
 	// MCPCommand is the flow tool server's command, registered with serve for Dir on every connect; nil registers none.
 	MCPCommand []string
+	// MCPEnv is the environment of the flow tool server's process (the session and its project), sent with every
+	// registration; nil sends none.
+	MCPEnv map[string]string
 	// State, when set, is the session's settings in force: Run calls it once, at its start, and takes model, effort,
 	// mode and cap from it, with Model, Effort, Mode and ModeCap above as the fallback without it. The host has
 	// replayed its log by the time Run starts, so a restarted host continues with the settings the session had, not
@@ -1333,7 +1336,7 @@ func (r *run) registerMCP() {
 	r.mcpPending = done
 	r.mcpWG.Go(func() {
 		defer close(done)
-		if err := r.a.cfg.Client.RegisterMCP(r.ctx, r.a.cfg.Dir, mcpName, r.a.cfg.MCPCommand); err != nil {
+		if err := r.a.cfg.Client.RegisterMCP(r.ctx, r.a.cfg.Dir, mcpName, r.a.cfg.MCPCommand, r.a.cfg.MCPEnv); err != nil {
 			r.a.cfg.Log.Warn("opencode flow tool server not registered", "err", err)
 			return
 		}
@@ -1379,7 +1382,7 @@ func (r *run) syncMCP() {
 	}
 	if !r.mcpOK.Load() && !r.mcpInFlight() {
 		ctx, cancel := context.WithTimeout(r.ctx, mcpRetryTimeout)
-		err := r.a.cfg.Client.RegisterMCP(ctx, r.a.cfg.Dir, mcpName, r.a.cfg.MCPCommand)
+		err := r.a.cfg.Client.RegisterMCP(ctx, r.a.cfg.Dir, mcpName, r.a.cfg.MCPCommand, r.a.cfg.MCPEnv)
 		cancel()
 		if err != nil {
 			r.a.cfg.Log.Warn("opencode flow tool server not registered", "err", err)

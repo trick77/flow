@@ -204,7 +204,8 @@ func TestSetInstruction(t *testing.T) {
 	wantBody(t, got.Body, `{"value":"The owner is the person.\n\nTalk to the owner in German."}`)
 }
 
-// The registration names its directory in the query; without one the query is left out.
+// The registration names its directory in the query; without one the query is left out. The environment goes into
+// the config, left out when empty.
 func TestRegisterMCP(t *testing.T) {
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -215,7 +216,7 @@ func TestRegisterMCP(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	if err := c.RegisterMCP(t.Context(), "/home/flow/work dir", "flow",
-		[]string{"/opt/flow/bin/flowd", "mcp"}); err != nil {
+		[]string{"/opt/flow/bin/flowd", "mcp"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got.Method != http.MethodPut ||
@@ -226,12 +227,15 @@ func TestRegisterMCP(t *testing.T) {
 		t.Errorf("auth %q/%q", got.User, got.Password)
 	}
 	wantBody(t, got.Body, `{"config":{"type":"local","command":["/opt/flow/bin/flowd","mcp"]}}`)
-	if err := c.RegisterMCP(t.Context(), "", "flow", []string{"flowd", "mcp"}); err != nil {
+	if err := c.RegisterMCP(t.Context(), "", "flow", []string{"flowd", "mcp"},
+		map[string]string{"BACKEND_SESSION_ID": "s1", "BACKEND_PROJECT_ID": "p1"}); err != nil {
 		t.Fatal(err)
 	}
 	if got.URI != "/api/experimental/mcp/flow" {
 		t.Errorf("without a directory: %s", got.URI)
 	}
+	wantBody(t, got.Body, `{"config":{"type":"local","command":["flowd","mcp"],`+
+		`"environment":{"BACKEND_PROJECT_ID":"p1","BACKEND_SESSION_ID":"s1"}}}`)
 }
 
 // An instruction entry the server no longer has is already gone.
