@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 
 import { App } from "../App";
+import { getProfile } from "../api";
 import { resources } from "../i18n/resources";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { installPush } from "../test/fakePush";
@@ -273,6 +274,36 @@ describe("AuthGate", () => {
         "POST /api/auth/logout",
       ]);
       expect(push.subscription).toBeNull();
+    });
+
+    it("drops this browser's subscription locally when the sign-in ran out", async () => {
+      const push = installPush({ subscribed: "AQID" });
+      const calls = serve({
+        "GET /api/auth/session": signedIn,
+        "GET /api/profile": { status: 401, body: { code: "unauthenticated" } },
+      });
+      await renderGate();
+      await act(async () => {
+        await getProfile().catch(() => undefined);
+      });
+      await expectSignIn();
+      expect(push.log).toEqual(["unsubscribe https://push.example/ep-1"]);
+      // No server call for it: the server would refuse it.
+      expect(calls).toEqual(["GET /api/auth/session", "GET /api/profile"]);
+    });
+
+    it("shows the sign-in screen even when the browser does not answer", async () => {
+      const push = installPush({ subscribed: "AQID", hang: true });
+      serve({
+        "GET /api/auth/session": signedIn,
+        "GET /api/profile": { status: 401, body: { code: "unauthenticated" } },
+      });
+      await renderGate();
+      await act(async () => {
+        await getProfile().catch(() => undefined);
+      });
+      await expectSignIn();
+      expect(push.subscription).not.toBeNull();
     });
 
     it("signs out after 3 s when the browser does not answer", async () => {

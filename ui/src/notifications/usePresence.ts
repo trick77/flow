@@ -14,44 +14,85 @@ export function tabId(): string {
 }
 
 export const PRESENCE_MS = 20_000;
+// IDLE_MS: without input for this long the owner is taken to be away, even
+// with the tab in front (a computer left alone would silence every push on
+// every device).
+export const IDLE_MS = 5 * 60_000;
+
+// The input that says the owner is at this tab.
+const INPUT = [
+  "pointerdown",
+  "pointermove",
+  "keydown",
+  "wheel",
+  "touchstart",
+] as const;
 
 // usePresence tells the server while this tab is in front (visible and
-// focused), at once and then every intervalMs: no push goes out then. When it
-// stops being in front it says so once, as a keepalive request that outlives
-// a closing tab. Nothing is sent while it is not in front; failures are
-// ignored.
-export function usePresence(intervalMs = PRESENCE_MS): void {
+// focused) and the owner is using it (input in the last idleMs), at once and
+// then every intervalMs: no push goes out then. When that ends it says so
+// once, as a keepalive request that outlives a closing tab; the next input
+// in front starts it again. Nothing is sent otherwise; failures are ignored.
+// An input only notes its time: no request, no render.
+export function usePresence(intervalMs = PRESENCE_MS, idleMs = IDLE_MS): void {
   const [tab] = useState(tabId);
   useEffect(() => {
+    // Opening the page counts as input.
+    let lastInput = Date.now();
     let timer: ReturnType<typeof setInterval> | null = null;
+    let idle: ReturnType<typeof setTimeout> | null = null;
     const send = (active: boolean) => {
       postPresence({ tab, active }, !active).catch(() => undefined);
+    };
+    // watchIdle wakes up when the last input is idleMs old: away then, or
+    // asleep again for what is left.
+    const watchIdle = () => {
+      idle = setTimeout(
+        () => {
+          idle = null;
+          if (Date.now() - lastInput >= idleMs) stop();
+          else watchIdle();
+        },
+        lastInput + idleMs - Date.now(),
+      );
     };
     const start = () => {
       if (timer !== null) return;
       send(true);
       timer = setInterval(() => send(true), intervalMs);
+      watchIdle();
     };
     const stop = () => {
       if (timer === null) return;
       clearInterval(timer);
       timer = null;
+      if (idle !== null) clearTimeout(idle);
+      idle = null;
       send(false);
     };
-    const update = () => (pageActive() ? start() : stop());
+    const update = () =>
+      pageActive() && Date.now() - lastInput < idleMs ? start() : stop();
+    const onInput = () => {
+      lastInput = Date.now();
+      if (timer === null) update();
+    };
     update();
     window.addEventListener("focus", update);
     window.addEventListener("blur", update);
     window.addEventListener("pageshow", update);
     window.addEventListener("pagehide", stop);
     document.addEventListener("visibilitychange", update);
+    for (const e of INPUT) {
+      window.addEventListener(e, onInput, { passive: true });
+    }
     return () => {
       window.removeEventListener("focus", update);
       window.removeEventListener("blur", update);
       window.removeEventListener("pageshow", update);
       window.removeEventListener("pagehide", stop);
       document.removeEventListener("visibilitychange", update);
+      for (const e of INPUT) window.removeEventListener(e, onInput);
       stop();
     };
-  }, [tab, intervalMs]);
+  }, [tab, intervalMs, idleMs]);
 }

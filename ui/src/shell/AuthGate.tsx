@@ -17,7 +17,7 @@ import {
   onUnauthenticated,
 } from "../api";
 import type { ErrorCode } from "../api/types.gen";
-import { leavePush } from "../notifications/pushDevice";
+import { dropPush, leavePush } from "../notifications/pushDevice";
 import signInImage from "./sign-in.webp";
 
 // Account is the signed-in owner as the shell shows it.
@@ -71,15 +71,20 @@ export function AuthGate({ children }: { children: ReactNode }) {
       .then((next) => {
         if (live) setState(next);
       });
-    const offUnauthenticated = onUnauthenticated(() =>
-      setState({ kind: "signedOut" }),
-    );
+    // A sign-in that ran out: this browser's push subscription goes too,
+    // locally only (the server would refuse the call; it forgets the
+    // endpoint once the push service reports it gone). Not waited for.
+    const lapsed = () => {
+      void dropPush();
+      setState({ kind: "signedOut" });
+    };
+    const offUnauthenticated = onUnauthenticated(lapsed);
     // A stream that ended does not say why; only a definite "signed out"
     // swaps (a network blip must not).
     const offGaveUp = onStreamGaveUp(() => {
       getAuthSession().then(
         (s) => {
-          if (live && !s.signedIn) setState({ kind: "signedOut" });
+          if (live && !s.signedIn) lapsed();
         },
         () => {},
       );
@@ -93,8 +98,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   // A failed sign-out leaves the session as it was: the menu stays usable for
   // another try (an expired one already swapped through onUnauthenticated).
-  // This browser's push subscription goes first, given at most 3 s: a
-  // signed-out browser gets no notifications; sign-out goes on regardless.
+  // This browser's push subscription goes first, on the server and in the
+  // browser, given at most 3 s; sign-out goes on regardless. (A sign-in that
+  // ran out drops it in the browser only, above.)
   const signOut = useCallback(() => {
     leavePush()
       .then(() => logout())

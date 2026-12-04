@@ -3,6 +3,7 @@ import { json, routeFetch } from "../test/routeFetch";
 import {
   currentEndpoint,
   disablePush,
+  dropPush,
   enablePush,
   keyBytes,
   leavePush,
@@ -139,8 +140,8 @@ describe("enablePush", () => {
     expect(p.log).toEqual(["requestPermission", "register /sw.js"]);
   });
 
-  it("fails when the server refuses the subscription", async () => {
-    install();
+  it("drops the subscription it made when the server refuses it", async () => {
+    const p = install();
     routeFetch({
       "PUT /api/push/subscription": json(400, {
         code: "invalid_request",
@@ -150,6 +151,51 @@ describe("enablePush", () => {
     await expect(enablePush(KEY)).rejects.toMatchObject({
       code: "invalid_request",
       field: "applicationServerKey",
+    });
+    expect(p.log).toEqual([
+      "requestPermission",
+      "register /sw.js",
+      "subscribe",
+      "unsubscribe https://push.example/ep-1",
+    ]);
+    expect(p.subscription).toBeNull();
+  });
+
+  it("rethrows the server's refusal when dropping its subscription fails too", async () => {
+    const p = install();
+    routeFetch({ "PUT /api/push/subscription": json(500) });
+    const manager = (await navigator.serviceWorker.ready).pushManager;
+    const real = manager.subscribe.bind(manager);
+    manager.subscribe = async (o) => {
+      const sub = await real(o);
+      sub.unsubscribe = () => Promise.reject(new Error("gone"));
+      return sub;
+    };
+    await expect(enablePush(KEY)).rejects.toMatchObject({ code: "internal" });
+    expect(p.log).toContain("subscribe");
+  });
+
+  it("keeps a subscription it found when the server refuses it", async () => {
+    const p = install({ subscribed: KEY });
+    routeFetch({ "PUT /api/push/subscription": json(500) });
+    await expect(enablePush(KEY)).rejects.toMatchObject({ code: "internal" });
+    expect(p.log).toEqual(["requestPermission", "register /sw.js"]);
+    expect(p.subscription?.endpoint).toBe("https://push.example/ep-1");
+  });
+
+  it("makes a subscription anew when the browser does not say its key", async () => {
+    const p = install({ subscribed: null });
+    const calls = routeFetch({ "PUT /api/push/subscription": json(204) });
+    expect(await enablePush(KEY)).toBe("https://push.example/ep-2");
+    expect(p.log).toEqual([
+      "requestPermission",
+      "register /sw.js",
+      "unsubscribe https://push.example/ep-1",
+      "subscribe",
+    ]);
+    expect(calls[0].body).toMatchObject({
+      endpoint: "https://push.example/ep-2",
+      applicationServerKey: KEY,
     });
   });
 });
@@ -234,11 +280,38 @@ describe("syncPush", () => {
     });
   });
 
-  it("keeps a subscription that does not say its key, and swallows failures", async () => {
+  it("leaves a subscription that does not say its key alone, no PUT", async () => {
     const p = install({ permission: "granted", subscribed: null });
+    const calls = routeFetch({});
+    await syncPush(KEY);
+    expect(p.log).toEqual([]);
+    expect(calls).toEqual([]);
+    expect(p.subscription).not.toBeNull();
+  });
+
+  it("swallows failures", async () => {
+    install({ permission: "granted", subscribed: KEY });
     routeFetch({ "PUT /api/push/subscription": json(500) });
     await expect(syncPush(KEY)).resolves.toBeUndefined();
+  });
+});
+
+describe("dropPush", () => {
+  it("unsubscribes without a server call", async () => {
+    const p = install({ subscribed: KEY });
+    const calls = routeFetch({});
+    await dropPush();
+    expect(p.log).toEqual(["unsubscribe https://push.example/ep-1"]);
+    expect(calls).toEqual([]);
+    p.log.length = 0;
+    await dropPush();
     expect(p.log).toEqual([]);
+  });
+
+  it("never rejects", async () => {
+    install({ subscribed: KEY });
+    push!.subscription!.unsubscribe = () => Promise.reject(new Error("no"));
+    await expect(dropPush()).resolves.toBeUndefined();
   });
 });
 
