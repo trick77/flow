@@ -190,17 +190,3 @@ export async function dropPush(): Promise<void> {
     // Best effort.
   }
 }
-
-// leavePush runs before a sign-out: the subscription goes with it, waited
-// for at most ms; never rejects.
-export function leavePush(ms = 3000): Promise<void> {
-  return new Promise<void>((done) => {
-    const timer = setTimeout(done, ms);
-    disablePush()
-      .catch(() => undefined)
-      .then(() => {
-        clearTimeout(timer);
-        done();
-      });
-  });
-}

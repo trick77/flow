@@ -6,7 +6,6 @@ import {
   dropPush,
   enablePush,
   keyBytes,
-  leavePush,
   pushSupport,
   PushPermissionError,
   syncPush,
@@ -28,7 +27,6 @@ afterEach(() => {
   push = undefined;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  vi.useRealTimers();
 });
 
 describe("pushSupport", () => {
@@ -312,34 +310,5 @@ describe("dropPush", () => {
     install({ subscribed: KEY });
     push!.subscription!.unsubscribe = () => Promise.reject(new Error("no"));
     await expect(dropPush()).resolves.toBeUndefined();
-  });
-});
-
-describe("leavePush", () => {
-  it("waits for the unsubscribe", async () => {
-    const p = install({ subscribed: KEY });
-    routeFetch({ "DELETE /api/push/subscription": json(204) });
-    await leavePush();
-    expect(p.subscription).toBeNull();
-  });
-
-  it("gives up after the limit when the browser hangs", async () => {
-    vi.useFakeTimers();
-    install({ subscribed: KEY, hang: true });
-    let done = false;
-    void leavePush(3000).then(() => {
-      done = true;
-    });
-    await vi.advanceTimersByTimeAsync(2999);
-    expect(done).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(done).toBe(true);
-  });
-
-  it("never rejects", async () => {
-    install({ subscribed: KEY });
-    push!.subscription!.unsubscribe = () => Promise.reject(new Error("no"));
-    routeFetch({ "DELETE /api/push/subscription": json(204) });
-    await expect(leavePush()).resolves.toBeUndefined();
   });
 });
