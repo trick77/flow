@@ -420,13 +420,31 @@ describe("Composer bash mode", () => {
     });
   });
 
-  it("stops only the commands with no turn running", () => {
+  it("stops only the commands with no turn and no background work", () => {
     fetchMock.mockResolvedValue(reply(204));
-    // Background work goes on too: the commands come first.
-    render(<Composer sessionId="s1" running={false} background shellRunning />);
+    render(<Composer sessionId="s1" running={false} shellRunning />);
     expect(screen.queryByRole("button", { name: c.stopBackground })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: c.stopShell }));
     expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1/interrupt");
+    expect(fetchMock.mock.calls[0][1]?.body).toBe('{"shells":true}');
+  });
+
+  it("stops background work, not the commands, outside bash mode", () => {
+    fetchMock.mockResolvedValue(reply(204));
+    render(<Composer sessionId="s1" running={false} background shellRunning />);
+    expect(screen.queryByRole("button", { name: c.stopShell })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: c.stopBackground }));
+    expect(fetchMock.mock.calls[0][1]?.body).toBe('{"background":true}');
+  });
+
+  it("stops only the commands in bash mode while background work runs", () => {
+    fetchMock.mockResolvedValue(reply(204));
+    render(<Composer sessionId="s1" running={false} background shellRunning />);
+    fireEvent.change(screen.getByLabelText(c.placeholder), {
+      target: { value: "!" },
+    });
+    expect(screen.queryByRole("button", { name: c.stopBackground })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: c.stopShell }));
     expect(fetchMock.mock.calls[0][1]?.body).toBe('{"shells":true}');
   });
 
