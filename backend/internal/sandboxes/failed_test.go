@@ -1,12 +1,15 @@
 package sandboxes
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/sandbox"
+	"github.com/trick77/flow/internal/sandbox/sandboxfake"
 )
 
 // A bring-up that fails tells Failed once with its code; an outcome failed again on a failed sandbox does not, and
@@ -72,5 +75,59 @@ func TestSetupFailed_toldOnEnteringFailed(t *testing.T) {
 	defer mu.Unlock()
 	if len(told) != 1 || told[0] != pidTwo+" dev/alpha "+projects.SetupFailed {
 		t.Errorf("told %v", told)
+	}
+}
+
+// stopsAfterOneLook answers the first State as running and stops the instance right after: the instance stops
+// between Warm's look and the reconnect.
+type stopsAfterOneLook struct {
+	*sandboxfake.Runtime
+	looks int
+}
+
+func (s *stopsAfterOneLook) State(ctx context.Context, name string) (sandbox.State, error) {
+	st, err := s.Runtime.State(ctx, name)
+	if s.looks++; s.looks == 1 {
+		_ = s.Stop(ctx, name, time.Second)
+	}
+	return st, err
+}
+
+// A sandbox recorded warm whose instance is found not running stopped on its own: told once, by the look of Warm
+// and by the reconnect alike. The owner's stop, and Warm on a sandbox recorded stopped, are not.
+func TestStoppedUnexpectedly(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	stops := 0
+	r.m.StoppedUnexpectedly = func() { stops++ }
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.rt.Stop(ctx, "flow-sandbox", time.Second) // behind Flow's back
+	if _, err := r.m.Warm(ctx); !errors.Is(err, ErrNotWarm) || stops != 1 {
+		t.Fatalf("Warm: %v, told %d", err, stops)
+	}
+	if _, err := r.m.Warm(ctx); !errors.Is(err, ErrNotWarm) || stops != 1 {
+		t.Errorf("Warm of a sandbox recorded stopped: %v, told %d", err, stops)
+	}
+
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.m.Forget()
+	r.m.Runtime = &stopsAfterOneLook{Runtime: r.rt}
+	if _, err := r.m.Warm(ctx); !errors.Is(err, ErrNotWarm) || stops != 2 {
+		t.Fatalf("reconnect: %v, told %d", err, stops)
+	}
+	r.m.Runtime = r.rt
+
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.m.Warm(ctx); !errors.Is(err, ErrNotWarm) || stops != 2 {
+		t.Errorf("owner's stop: %v, told %d", err, stops)
 	}
 }

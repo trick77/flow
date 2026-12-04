@@ -1119,15 +1119,21 @@ Web Push to the owner's browsers (`internal/notify`, `internal/webpush`), one sw
   `plan`; sent urgent.
 - **turn done** (`notifyTurnDone`), **turn failed** (`notifyTurnFailed`): a session's status turns `done` or
   `failed`.
-- **system** (`notifySystem`): the sandbox turns `failed` from another state, a repository's setup turns failed, the
-  GitHub connection is lost (refused or expired refresh token).
+- **system** (`notifySystem`): the sandbox turns `failed` from another state, a sandbox recorded warm is found
+  stopped behind Flow's back (Warm's look or its reconnect; never the owner's stop, a rebuild or a delete), a
+  repository's setup turns failed, the GitHub connection is lost (refused or expired refresh token).
 
-The session follower sends on a status change it mirrored, never on an event older than 2 minutes (a follower
-catching up after an outage would announce history), never for a turn ended `lost` nor for the cut-off after a
-sandbox stop: a stop ends every running turn at once, one sandbox note covers them. A repeated status, a refused
-mirror, `Reconcile`'s repair at startup and a failed state that stays failed send nothing. Texts are fixed
-sentences with the session's title and the project's name, never agent output: a note shows on a lock screen and
-passes the browser vendor's push service.
+The session follower sends on a status change it mirrored, never for a turn ended `lost` (the mark lasts across
+stream reconnects until the next `turn.started` or status change) nor for the cut-off after a sandbox stop: a stop
+ends every running turn at once, one sandbox note covers them. A `done` or `failed` older than 2 minutes is history
+(a follower catching up after an outage) and never sent. An older `approval`, `question` or `plan` may still be
+the present: it is held, dropped by any later status, and sent once the follower caught up (the first event younger
+than 2 minutes, or 2 s without an event) if the stored row still has that status and is not archived. A repeated
+status, a refused mirror, `Reconcile`'s repair at startup and a failed state that stays failed send nothing. Texts
+are fixed sentences with the session's title as stored when the note is made and the project's name, never agent
+output: a note shows on a lock screen and passes the browser vendor's push service. One worker delivers the notes
+in the order they were made (a newer note of the same tag must arrive last); with 64 waiting, the oldest waiting
+one is dropped.
 
 Nothing is sent while a Flow tab is visible and focused: the tab reports every 20 s, the server forgets it after
 45 s (memory only). The signing key (VAPID) is derived from `BACKEND_SEAL_KEY`: a changed key orphans every

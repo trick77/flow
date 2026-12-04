@@ -45,6 +45,8 @@ const (
 	sendTimeout = 20 * time.Second
 	// messageTTL is how long a push service keeps a message for a browser that is offline: older news is no news.
 	messageTTL = 4 * time.Hour
+	// maxQueue is how many notes wait for the worker at most.
+	maxQueue = 64
 	// topicLen is the longest topic a push service takes (RFC 8030: 32 characters of base64url).
 	topicLen = 32
 )
@@ -111,8 +113,13 @@ type Service struct {
 	Now func() time.Time
 
 	mu sync.Mutex
-	// waiting: Wait began, no Notify starts any more (guarded by mu, as sends.Go is).
+	// waiting: Wait began, no Notify queues any more (guarded by mu, as sends.Go is).
 	waiting bool
+	// queue holds the notes not delivered yet, oldest first; working: the worker runs (both guarded by mu). One
+	// worker delivers them in the order Notify took them: two notes of one tag reach the push service in that order,
+	// so a device keeps the newer.
+	queue   []Note
+	working bool
 	sends   sync.WaitGroup
 }
 
@@ -150,8 +157,9 @@ func (s *Service) Subscribe(ctx context.Context, sub webpush.Subscription, userA
 		CreatedAt: now, UpdatedAt: now})
 }
 
-// Notify sends note to every remembered browser in the background and returns at once. Nothing is sent when push
-// is off, the owner switched note.Kind off, a Flow tab is in front (it shows the news itself), or Wait began.
+// Notify queues note for every remembered browser and returns at once; one worker delivers the queue in order.
+// With maxQueue notes waiting the oldest waiting one is dropped. Nothing is sent when push is off, the owner
+// switched note.Kind off, a Flow tab is in front (it shows the news itself), or Wait began.
 func (s *Service) Notify(note Note) {
 	if !s.Available() {
 		return
@@ -161,12 +169,34 @@ func (s *Service) Notify(note Note) {
 	if s.waiting {
 		return
 	}
-	s.sends.Go(func() {
+	if len(s.queue) >= maxQueue {
+		s.log().Warn("push: too many notes waiting, the oldest dropped", "kind", s.queue[0].Kind, "tag", s.queue[0].Tag)
+		s.queue = s.queue[1:]
+	}
+	s.queue = append(s.queue, note)
+	if !s.working {
+		s.working = true
+		s.sends.Go(s.work)
+	}
+}
+
+// work delivers the queued notes one after the other until the queue is empty.
+func (s *Service) work() {
+	for {
+		s.mu.Lock()
+		if len(s.queue) == 0 {
+			s.working = false
+			s.mu.Unlock()
+			return
+		}
+		note := s.queue[0]
+		s.queue = s.queue[1:]
+		s.mu.Unlock()
 		// Not the caller's context: a request that ended must not cut the delivery off.
 		ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
-		defer cancel()
 		s.notify(ctx, note)
-	})
+		cancel()
+	}
 }
 
 func (s *Service) notify(ctx context.Context, note Note) {
@@ -201,8 +231,8 @@ func wanted(p profile.Profile, k Kind) bool {
 	return false
 }
 
-// Wait waits up to d for the sends under way, at shutdown before the database closes. Notify sends nothing from
-// now on. false when d ran out first.
+// Wait waits up to d for the worker to deliver the notes queued and under way, at shutdown before the database
+// closes. Notify queues nothing from now on. false when d ran out first.
 func (s *Service) Wait(d time.Duration) bool {
 	s.mu.Lock()
 	s.waiting = true

@@ -104,6 +104,11 @@ type Manager struct {
 	// another status (setRepo). Both run under the lock and must not block. nil: nobody.
 	Failed      func(errCode string)
 	SetupFailed func(projectID string, repo projects.Repo)
+	// StoppedUnexpectedly is told when a reconnect that may not start (Warm, the environment push) finds the instance
+	// of a sandbox recorded warm not running and records it stopped: it stopped behind Flow's back, every running
+	// turn was cut off. Never for the owner's Stop, a rebuild or a delete. Runs under the lock, must not block. nil:
+	// nobody.
+	StoppedUnexpectedly func()
 	// LockWait is how long Delete, Rebuild and the setup mark wait for the lock before they answer sandbox_busy (or
 	// skip): short holders (a Warm from a session follower or an environment push) pass, a bring-up does not. 0: not
 	// at all.
@@ -474,6 +479,12 @@ func (m *Manager) settle(ctx context.Context, sb *Sandbox, state, errCode string
 	}
 }
 
+func (m *Manager) stoppedUnexpectedly() {
+	if m.StoppedUnexpectedly != nil {
+		m.StoppedUnexpectedly()
+	}
+}
+
 // settled tells Changed of an outcome unless an operation runs (its end tells).
 func (m *Manager) settled() {
 	if !m.Busy() {
@@ -551,6 +562,7 @@ func (m *Manager) bringUp(ctx context.Context, mayStart, wait bool) (flowdproto.
 		st, serr := m.Runtime.State(ctx, sb.Instance)
 		if serr == nil && st.Status != sandbox.StatusRunning || errors.Is(serr, sandbox.ErrNotFound) {
 			m.settle(ctx, &sb, StateStopped, "")
+			m.stoppedUnexpectedly()
 			return nil, ErrNotWarm
 		}
 	}
@@ -568,7 +580,7 @@ func (m *Manager) bringUp(ctx context.Context, mayStart, wait bool) (flowdproto.
 		m.setBringing(true)
 		defer m.beginOp().end()
 	}
-	setup := sb.State != StateWarm
+	setup := sb.State != StateWarm // not recorded warm before this call (bring may record setup on the way)
 	if setup {
 		m.setState(ctx, &sb, StateSetup)
 	}
@@ -579,6 +591,9 @@ func (m *Manager) bringUp(ctx context.Context, mayStart, wait bool) (flowdproto.
 	}
 	if errors.Is(err, ErrNotWarm) {
 		m.settle(ctx, &sb, StateStopped, "")
+		if !setup {
+			m.stoppedUnexpectedly()
+		}
 		return nil, err
 	}
 	if err != nil {

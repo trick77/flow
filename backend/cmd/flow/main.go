@@ -432,10 +432,11 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 // notifier takes the notes of the hooks (*notify.Service: it never blocks, and sends nothing while push is off).
 type notifier interface{ Notify(note notify.Note) }
 
-// attachNotes has the sessions, the sandbox and GitHub tell n what the owner should hear of. The session hook and
-// the setup hook read the project's name in their caller's goroutine, one read by primary key bounded by
-// changeLookupTimeout: notes keep the order of their events, and nothing reads the database after shutdown closed
-// it. A failed read sends the note without the name.
+// attachNotes has the sessions, the sandbox and GitHub tell n what the owner should hear of. The session hook reads
+// the session (its title as stored now, not as its follower first read it) and both it and the setup hook the
+// project's name, in their caller's goroutine, reads by primary key bounded by changeLookupTimeout: nothing reads
+// the database after shutdown closed it. Order is n's: one worker delivers the notes in the order they were made.
+// A session that cannot be read sends nothing; a project that cannot be read, the note without its name.
 func attachNotes(ctx context.Context, n notifier, svc *sessions.Service, m *sandboxes.Manager, gh *github.Service,
 	ps projects.Store) {
 	project := func(id string) string {
@@ -447,12 +448,19 @@ func attachNotes(ctx context.Context, n notifier, svc *sessions.Service, m *sand
 		}
 		return p.Name
 	}
-	svc.Notify = func(se sessions.Session, what string) {
+	svc.Notify = func(id, what string) {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeLookupTimeout)
+		se, err := svc.Store.Get(sctx, id)
+		cancel()
+		if err != nil {
+			return
+		}
 		if note, ok := notify.SessionNote(what, se.ID, se.Title, project(se.ProjectID)); ok {
 			n.Notify(note)
 		}
 	}
 	m.Failed = func(string) { n.Notify(notify.SandboxFailedNote()) }
+	m.StoppedUnexpectedly = func() { n.Notify(notify.SandboxStoppedNote()) }
 	m.SetupFailed = func(projectID string, repo projects.Repo) {
 		n.Notify(notify.SetupFailedNote(projectID, repo.FullName, project(projectID)))
 	}
