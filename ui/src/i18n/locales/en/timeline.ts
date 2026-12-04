@@ -146,6 +146,27 @@ export const timeline = {
     deny: "Denied",
     expired: "Expired",
   },
+  // Secret card: a permission request of kind secret. The value goes to the
+  // server only, never into an event.
+  secretNeeded: "Input needed",
+  secretValue: "Value for {{name}}",
+  secretValueUnnamed: "Secret value",
+  secretShow: "Show",
+  secretHide: "Hide",
+  secretNote:
+    "Stored as a file in the sandbox until this session stops. It never appears in the chat.",
+  secretHandOver: "Hand over",
+  secretDecline: "Decline",
+  secretNotOpen: "This request is no longer open.",
+  // {{name}} is shown in mono.
+  secretResolved: {
+    provided: "Secret {{name}} provided",
+    declined: "Secret {{name}} declined",
+  },
+  secretResolvedUnnamed: {
+    provided: "Secret provided",
+    declined: "Secret declined",
+  },
   // Question card.
   question: "Question",
   questionsTitle_one: "{{n}} question from {{agent}}",

@@ -31,6 +31,7 @@ import {
   type QuestionAnswer,
   type ReplyDecision,
   type Sandbox,
+  type SecretValue,
   type Session,
   type SessionCreate,
   type SessionList,
@@ -237,6 +238,22 @@ export function replyPermission(
     "POST",
     `/api/sessions/${seg(sessionId)}/permissions/${seg(requestId)}`,
     { decision },
+  );
+}
+
+// provideSecret hands the value a secret request asks for to the server,
+// which writes it into the session's sandbox; the request then resolves with
+// permission.resolved. Declining is replyPermission's deny.
+export function provideSecret(
+  sessionId: string,
+  requestId: string,
+  value: string,
+): Promise<void> {
+  const body: SecretValue = { value };
+  return request<void>(
+    "POST",
+    `/api/sessions/${seg(sessionId)}/secrets/${seg(requestId)}`,
+    body,
   );
 }
 

@@ -36,6 +36,7 @@ import type { Folded, Thinking, TimelineItem } from "./fold";
 import { PermissionCard } from "./PermissionCard";
 import { PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
+import { SecretCard } from "./SecretCard";
 
 // What the question and plan cards need of the session besides its id.
 export interface CardContext {
@@ -107,7 +108,10 @@ const Item = memo(function Item({
     case "todo":
       return <TodoList item={item} />;
     case "permission":
-      return (
+      // A secret request is a permission request with its own card.
+      return item.request.kind === "secret" ? (
+        <SecretCard item={item} sessionId={sessionId} provider={provider} />
+      ) : (
         <PermissionCard item={item} sessionId={sessionId} provider={provider} />
       );
     case "files":
