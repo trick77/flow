@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -57,11 +58,15 @@ func (f fakeStore) GetByShortID(_ context.Context, short string) ([]sessions.Ses
 }
 
 type fakeSandbox struct {
-	api flowdproto.API
-	err error
+	api   flowdproto.API
+	err   error
+	calls atomic.Int32
 }
 
-func (f *fakeSandbox) Warm(context.Context) (flowdproto.API, error) { return f.api, f.err }
+func (f *fakeSandbox) Warm(context.Context) (flowdproto.API, error) {
+	f.calls.Add(1)
+	return f.api, f.err
+}
 
 type touches struct {
 	mu sync.Mutex

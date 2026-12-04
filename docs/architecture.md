@@ -1210,8 +1210,9 @@ once a minute).
 - Stripped from the answer: every `Set-Cookie` with a `Domain` attribute, or naming Flow's preview cookie (host-only
   ones pass), so an app cannot set cookies for the domain; the WebSocket 101 included.
 - Site rule: a request whose `Sec-Fetch-Site` is `same-site` or `cross-site` is admitted only when its `Origin`, or
-  without one its `Referer`, is Flow's own origin (`https://<BACKEND_PUBLIC_FQDN>`, in dev mode the loopback
-  origins on Flow's port) or a preview host of the same session; else 403. That refuses a no-cors GET from another
+  without one its `Referer`, is Flow's own origin (`https://<BACKEND_PUBLIC_FQDN>`; in dev mode any http origin on
+  `localhost`, `127.0.0.1` or `[::1]`, whatever its port, so the UI on Vite's dev server counts) or a preview host
+  of the same session; else 403. That refuses a no-cors GET from another
   session's preview page (no Origin, `referrerPolicy: 'no-referrer'`, the cookie riding along) and any other site.
   Navigations Flow starts (the panel's frame, the new tab it points at the ticket) carry Flow's origin as Referer.
   `same-origin`, `none` or no fetch metadata: refused only when `Origin`, or a `Referer` without `Sec-Fetch-Site`,

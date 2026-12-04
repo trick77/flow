@@ -3,11 +3,15 @@ package preview
 import (
 	"bufio"
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/trick77/flow/internal/flowdproto"
 )
 
 // ticketPath is where a preview host redeems a ticket; the app behind it never sees this path.
@@ -45,7 +49,7 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	api, err := s.sandbox.Warm(r.Context())
+	api, err := s.warm(r.Context())
 	if err != nil {
 		page(w, http.StatusServiceUnavailable, "Sandbox not running",
 			"The sandbox is not running. Start it from Flow, then reload.")
@@ -55,7 +59,44 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	out.Header.Del("Authorization")
 	forwardCookies(out.Header, s.jar.names(name))
 	s.touch(id)
-	api.Port(h.Port).ServeHTTP(&cookieFilter{ResponseWriter: w, keep: s.keeper(name)}, out)
+	cf := &cookieFilter{ResponseWriter: w, keep: s.keeper(name)}
+	api.Port(h.Port).ServeHTTP(cf, out)
+	// flowdclient's proxy answers 502 when flowd cannot be reached; an app's own 502 costs only one Warm more.
+	if cf.status == http.StatusBadGateway {
+		s.dropWarm(api)
+	}
+}
+
+// warmTTL is how long a proxied request reuses the flowd Warm returned: Warm takes the sandbox manager's lock and
+// asks the database and Incus, and a page's hundreds of module requests must not queue on it.
+const warmTTL = 5 * time.Second
+
+// warm is Sandbox.Warm behind a warmTTL cache; an error is never cached.
+func (s *Service) warm(ctx context.Context) (flowdproto.API, error) {
+	s.mu.Lock()
+	api, at := s.warmAPI, s.warmAt
+	now := s.now()
+	s.mu.Unlock()
+	if api != nil && now.Sub(at) < warmTTL {
+		return api, nil
+	}
+	api, err := s.sandbox.Warm(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.warmAPI, s.warmAt = api, now
+	s.mu.Unlock()
+	return api, nil
+}
+
+// dropWarm forgets the cached flowd when it is api, so the next request asks Warm again.
+func (s *Service) dropWarm(api flowdproto.API) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.warmAPI == api {
+		s.warmAPI = nil
+	}
 }
 
 // session finds the preview host's session (reused for lookupTTL); a host whose short id matches no session, more
@@ -172,6 +213,12 @@ func (s *Service) trusted(v string, h Host) bool {
 	if slices.Contains(s.flowOrigins, strings.ToLower(u.Scheme+"://"+u.Host)) {
 		return true
 	}
+	if s.trustLoopback && strings.EqualFold(u.Scheme, "http") {
+		switch strings.ToLower(u.Hostname()) {
+		case "localhost", "127.0.0.1", "::1":
+			return true
+		}
+	}
 	o, ok := ParseHost(u.Hostname(), s.domain)
 	return ok && o.Short == h.Short
 }
@@ -216,8 +263,9 @@ func (s *Service) keeper(host string) func(string) bool {
 // is filtered too.
 type cookieFilter struct {
 	http.ResponseWriter
-	keep func(v string) bool
-	done bool
+	keep   func(v string) bool
+	done   bool
+	status int // the final status written, 0 before
 }
 
 func (c *cookieFilter) filter() {
@@ -255,6 +303,9 @@ func (c *cookieFilter) WriteHeader(code int) {
 	// 1xx responses (103 Early Hints) are not the final header: it may still change.
 	if code >= 200 || code == http.StatusSwitchingProtocols {
 		c.filter()
+		if c.status == 0 {
+			c.status = code
+		}
 	}
 	c.ResponseWriter.WriteHeader(code)
 }
@@ -262,6 +313,9 @@ func (c *cookieFilter) WriteHeader(code int) {
 func (c *cookieFilter) Write(b []byte) (int, error) {
 	// net/http sends the head with the first write.
 	c.filter()
+	if c.status == 0 {
+		c.status = http.StatusOK
+	}
 	return c.ResponseWriter.Write(b)
 }
 
@@ -277,8 +331,12 @@ func (c *cookieFilter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return conn, bufio.NewReadWriter(brw.Reader, bufio.NewWriter(&headFilter{w: brw.Writer, keep: c.keep})), nil
 }
 
-// maxHead bounds what headFilter buffers looking for the end of a head; past it the bytes pass as they are.
+// maxHead bounds what headFilter buffers looking for the end of a head; a longer head is never written.
 const maxHead = 64 << 10
+
+// errHeadTooLong fails the hijacked connection's writes when the head outgrows maxHead: unfiltered it could carry a
+// domain-wide Set-Cookie, so the reverse proxy aborts and the connection closes instead.
+var errHeadTooLong = errors.New("preview: upgrade response head over 64 KiB")
 
 // headFilter passes the Set-Cookie lines of the first HTTP response head written through it through keep, then
 // passes everything on; each write is flushed to the connection's own buffer.
@@ -287,9 +345,13 @@ type headFilter struct {
 	keep func(v string) bool
 	buf  []byte
 	done bool
+	err  error
 }
 
 func (h *headFilter) Write(p []byte) (int, error) {
+	if h.err != nil {
+		return 0, h.err
+	}
 	if h.done {
 		if _, err := h.w.Write(p); err != nil {
 			return 0, err
@@ -298,13 +360,14 @@ func (h *headFilter) Write(p []byte) (int, error) {
 	}
 	h.buf = append(h.buf, p...)
 	end := strings.Index(string(h.buf), "\r\n\r\n")
-	if end < 0 && len(h.buf) <= maxHead {
-		return len(p), nil
+	if end < 0 || end+4 > maxHead {
+		if end < 0 && len(h.buf) <= maxHead {
+			return len(p), nil
+		}
+		h.err, h.buf = errHeadTooLong, nil
+		return 0, h.err
 	}
-	out := h.buf
-	if end >= 0 {
-		out = append(filterHead(h.buf[:end+2], h.keep), h.buf[end+2:]...)
-	}
+	out := append(filterHead(h.buf[:end+2], h.keep), h.buf[end+2:]...)
 	h.done, h.buf = true, nil
 	if _, err := h.w.Write(out); err != nil {
 		return 0, err
