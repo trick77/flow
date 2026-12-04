@@ -297,10 +297,11 @@ func (r *run) command(c event.Command) {
 	case event.CmdTurnInterrupt:
 		var p event.TurnInterrupt
 		bad := json.Unmarshal(c.Data, &p) != nil
-		// Every stop ends the user's shell commands too; a stop of only those is the adapter's alone: the turn and
-		// the background tasks go on, the sidecar never hears of it.
-		r.shells.killAll()
+		// Only a stop of the shells ends the user's shell commands, and it is the adapter's alone: the turn and the
+		// background tasks go on, the sidecar never hears of it. A plain stop (also the host's own, for a message
+		// sent with interrupt) leaves them running: a user's dev server outlives the turn.
 		if !bad && p.Shells {
+			r.shells.killAll()
 			return
 		}
 		// A stop of the background work interrupts no turn: the sidecar ignores it while one is open.

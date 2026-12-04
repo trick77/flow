@@ -133,7 +133,7 @@ func TestShell_runsWithoutSidecarAndHandsItsOutputOn(t *testing.T) {
 
 // While a turn runs a user command still runs outside it; an interrupt ends both, and Claude Code hears that the
 // command was killed with the next message, only once.
-func TestShell_interruptKillsDuringATurn(t *testing.T) {
+func TestShell_plainInterruptLeavesItShellsStopKills(t *testing.T) {
 	r := shellRig(t, 0)
 	r.send("m1", "wait")
 	r.waitKind(event.KindTurnStarted, 1)
@@ -144,8 +144,17 @@ func TestShell_interruptKillsDuringATurn(t *testing.T) {
 		t.Errorf("a user command inside turn %q", startEv.Turn)
 	}
 	time.Sleep(100 * time.Millisecond)
-	t0 := time.Now()
+	// The turn's stop ends the turn only: the user's command runs on.
 	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	r.waitKind(event.KindTurnEnded, 1)
+	time.Sleep(200 * time.Millisecond)
+	if n := count(r.events(), event.KindToolFinished); n != 0 {
+		t.Fatal("a plain interrupt killed the user's command")
+	}
+	t0 := time.Now()
+	if _, err := r.h.Command(command(t, "i2", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true})); err != nil {
 		t.Fatal(err)
 	}
 	evs = r.waitKind(event.KindToolFinished, 1)
@@ -156,7 +165,6 @@ func TestShell_interruptKillsDuringATurn(t *testing.T) {
 	if end.Status != event.ToolStatusInterrupted || endEv.Turn != "" || !strings.Contains(end.Output, "started") {
 		t.Errorf("killed command %+v turn %q", end, endEv.Turn)
 	}
-	r.waitKind(event.KindTurnEnded, 1)
 	r.shell("sh2", "echo second")
 	r.waitKind(event.KindToolFinished, 2)
 	r.send("m2", "hello")
@@ -171,8 +179,8 @@ func TestShell_interruptKillsDuringATurn(t *testing.T) {
 	}
 }
 
-// With no turn open an interrupt still reaches the adapter while a user command runs, and the time limit ends one
-// as an interrupt does.
+// With no turn open a plain interrupt leaves a user command running, a stop of the shells ends it, and the time
+// limit ends one as that stop does.
 func TestShell_interruptWithoutTurnAndTimeout(t *testing.T) {
 	r := shellRig(t, 0)
 	r.shell("sh1", "sleep 30")
@@ -181,9 +189,16 @@ func TestShell_interruptWithoutTurnAndTimeout(t *testing.T) {
 	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
 		t.Fatal(err)
 	}
+	time.Sleep(200 * time.Millisecond)
+	if n := count(r.events(), event.KindToolFinished); n != 0 {
+		t.Fatal("a plain interrupt without a turn killed the user's command")
+	}
+	if _, err := r.h.Command(command(t, "i2", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true})); err != nil {
+		t.Fatal(err)
+	}
 	evs := r.waitKind(event.KindToolFinished, 1)
 	if _, _, end, _ := toolRows(t, evs, "shell-sh1"); end.Status != event.ToolStatusInterrupted {
-		t.Errorf("interrupt without a turn: %+v", end)
+		t.Errorf("shells stop without a turn: %+v", end)
 	}
 
 	r = shellRig(t, 300*time.Millisecond)
@@ -315,5 +330,86 @@ func TestShell_shutdownWhenIdleWaits(t *testing.T) {
 	evs := r.waitKind(event.KindToolFinished, 1)
 	if _, _, end, _ := toolRows(t, evs, "shell-sh2"); end.Status != event.ToolStatusInterrupted {
 		t.Errorf("command at a shutdown now: %+v", end)
+	}
+}
+
+// scriptSidecar is a sidecar that logs every line it reads to <dump>.lines and answers the first message.send with a
+// background task's passthrough and then a refusal (turn.ended error), leaving the next ones unanswered.
+const scriptSidecar = `#!/bin/bash
+n=0
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$4.lines"
+  case "$line" in
+    *'"kind":"message.send"'*)
+      n=$((n+1))
+      if [ "$n" -eq 1 ]; then
+        printf '%s\n' '{"kind":"provider.passthrough","data":{"provider":"claude","name":"system/task_started","raw":{"type":"system","subtype":"task_started","task_id":"t1"}}}'
+        printf '%s\n' '{"kind":"turn.ended","data":{"outcome":"error","errorCode":"provider_error","durationMs":1}}'
+      fi;;
+  esac
+done
+`
+
+// A background task's passthrough proves nothing about the message: a refusal after it gives the context back.
+func TestShell_contextBackAfterPassthroughThenRefusal(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "sidecar")
+	if err := os.WriteFile(exe, []byte(scriptSidecar), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := shellRigWith(t, 0, exe)
+	r.shell("sh1", "echo kept")
+	r.waitKind(event.KindToolFinished, 1)
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	r.send("m2", "two")
+	var texts []string
+	for deadline := time.Now().Add(10 * time.Second); len(texts) < 2 && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+		b, _ := os.ReadFile(r.dump + ".lines")
+		texts = texts[:0]
+		for _, l := range strings.Split(string(b), "\n") {
+			var c event.Command
+			var m event.MessageSend
+			if json.Unmarshal([]byte(l), &c) == nil && c.Kind == event.CmdMessageSend && json.Unmarshal(c.Data, &m) == nil {
+				texts = append(texts, m.Text)
+			}
+		}
+	}
+	ctx := "<bash-input>echo kept</bash-input>\n<bash-stdout>kept\n</bash-stdout><bash-stderr></bash-stderr>\n\n"
+	if len(texts) != 2 || texts[0] != ctx+"one" || texts[1] != ctx+"two" {
+		t.Errorf("messages %q, want the context with both", texts)
+	}
+}
+
+// A stop that meets a command which already exited is no kill: the command ended on its own (ok, exit 0). Commands
+// race stops here; whichever wins, a row says interrupted only with the signal's exit status.
+func TestShell_stopAfterExitIsNoKill(t *testing.T) {
+	r := shellRig(t, 0)
+	n := 0
+	for round := range 10 {
+		for i := range 10 {
+			r.shell("sh-"+strconv.Itoa(round)+"-"+strconv.Itoa(i), "true")
+		}
+		n += 10
+		if round%2 == 1 {
+			time.Sleep(time.Duration(round) * time.Millisecond)
+		}
+		_, _ = r.h.Command(command(t, "stop-"+strconv.Itoa(round), event.CmdTurnInterrupt,
+			event.TurnInterrupt{Shells: true}))
+		r.waitKind(event.KindToolFinished, n)
+	}
+	for _, e := range r.events() {
+		if e.Kind != event.KindToolFinished {
+			continue
+		}
+		var f event.ToolFinished
+		_ = json.Unmarshal(e.Data, &f)
+		code := 0
+		if f.Result != nil {
+			code = f.Result.ExitCode
+		}
+		if (f.Status == event.ToolStatusInterrupted) != (code != 0) || f.Status == event.ToolStatusError {
+			t.Errorf("%s: status %s with exit %d", f.ToolID, f.Status, code)
+		}
 	}
 }

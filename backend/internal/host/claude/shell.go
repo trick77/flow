@@ -209,15 +209,29 @@ func (r *run) withShellContext(c event.Command) event.Command {
 	return out
 }
 
-// sentShellReached takes a draft of the sidecar's during the turn: the first one but a turn.ended shows Claude Code
-// took the message, context included; a turn.ended before any (refused, interrupted before it began) gives the
-// context back for the next message.
+// sentShellReached takes a draft of the sidecar's during the turn. Only work on the message proves Claude Code took
+// it, context included: the agent's text or thinking, a tool call of the agent's, or the query's session.started.
+// A background task's passthrough, a turn.started announcement or a user's own tool row prove nothing. A turn.ended
+// before any proof that did not complete (refused, failed, interrupted before it began) gives the context back
+// for the next message.
 func (r *run) sentShellReached(d event.EventDraft) {
 	if r.sentShell.empty() {
 		return
 	}
-	if d.Kind == event.KindTurnEnded {
-		r.shells.restore(r.sentShell)
+	switch d.Kind {
+	case event.KindAssistantText, event.KindAssistantTextDelta, event.KindAssistantThinking, event.KindSessionStarted:
+	case event.KindToolStarted:
+		var t event.ToolStarted
+		if json.Unmarshal(d.Data, &t) != nil || t.Origin == event.ToolOriginUser {
+			return
+		}
+	case event.KindTurnEnded:
+		var t event.TurnEnded
+		if json.Unmarshal(d.Data, &t) != nil || t.Outcome != event.TurnOutcomeCompleted {
+			r.shells.restore(r.sentShell)
+		}
+	default:
+		return
 	}
 	r.sentShell = shellCtx{}
 }
@@ -290,17 +304,28 @@ func (a *Adapter) runShell(ctx context.Context, command string, kill <-chan stru
 	defer limit.Stop()
 	var res shellResult
 	var werr error
+	// end is a kill, the limit or ctx's end; a command that exited by then ended on its own: no signal goes to its
+	// group (what it left in the background runs on, as after any normal exit).
+	// The process may also have exited while Wait still collects its output: then the signal meets an empty group
+	// and the exit status shows no signal, so only a death by signal after the stop counts as killed.
+	stopped := false
+	end := func() error {
+		select {
+		case err := <-exited:
+			return err
+		default:
+		}
+		stopped = true
+		return endShell(pgid, exited)
+	}
 	select {
 	case werr = <-exited:
 	case <-limit.C:
-		res.killed = true
-		werr = endShell(pgid, exited)
+		werr = end()
 	case <-kill:
-		res.killed = true
-		werr = endShell(pgid, exited)
+		werr = end()
 	case <-ctx.Done():
-		res.killed = true
-		werr = endShell(pgid, exited)
+		werr = end()
 	}
 	res.stdout, res.stderr = stdout.String(), stderr.String()
 	res.truncated = stdout.cut || stderr.cut
@@ -310,6 +335,7 @@ func (a *Adapter) runShell(ctx context.Context, command string, kill <-chan stru
 	case errors.As(werr, &ee):
 		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
 			res.code = 128 + int(ws.Signal())
+			res.killed = stopped
 		} else {
 			res.code = ee.ExitCode()
 		}

@@ -541,6 +541,10 @@ func (h *Host) apply(c event.Command, p any) error {
 	switch p := p.(type) {
 	case *event.MessageSend:
 		switch {
+		case h.turn == "" && h.shutdownIdle:
+			// Idle but for the user's shell commands a shutdown waits for: no turn starts on a host that is going;
+			// the message waits in the queue for the next start.
+			return h.enqueue(cmd, *p, false)
 		case h.turn == "" && len(h.queue) > 0:
 			// Idle with messages still queued (a host started held): the new one goes behind them, or ahead with
 			// interrupt as on a busy host, and the queue drains in that order.
@@ -548,10 +552,6 @@ func (h *Host) apply(c event.Command, p any) error {
 				return err
 			}
 			h.drain()
-		case h.turn == "" && h.shutdownIdle:
-			// Idle but for the user's shell commands a shutdown waits for: no turn starts on a host that is going;
-			// the message waits in the queue for the next start.
-			return h.enqueue(cmd, *p, false)
 		case h.turn == "":
 			return h.startTurn(cmd, *p)
 		case p.WhenBusy == event.WhenBusyInterrupt:
@@ -576,7 +576,7 @@ func (h *Host) apply(c event.Command, p any) error {
 		if h.turn != "" {
 			h.interrupt(cmd)
 		} else {
-			h.drain()
+			h.drain() // a no-op while a shutdown waits until idle: the message stays first in the queue
 		}
 	case *event.MessageRemove:
 		i := slices.IndexFunc(h.queue, func(m event.MessageSend) bool { return m.MessageID == p.MessageID })
@@ -607,10 +607,6 @@ func (h *Host) apply(c event.Command, p any) error {
 				event.TurnInterrupt{Background: true}); err == nil {
 				h.send(c)
 			}
-		case len(h.shells) > 0 && !h.stopped:
-			// No turn, but the user's shell commands run: the adapter kills them. With a turn open the interrupt
-			// above reaches the adapter and kills them too.
-			h.send(c)
 		}
 	case *event.ShellRun:
 		// Bash mode: the adapter runs the command outside any turn, whether one runs or not; it never starts a
@@ -976,7 +972,8 @@ func queued(m event.MessageSend, front bool) event.MessageQueued {
 
 // drain starts the next queued message when no turn runs.
 func (h *Host) drain() {
-	if h.turn != "" || len(h.queue) == 0 || h.stopped {
+	// A host waiting to stop when idle starts no turn: the queue waits for the next start.
+	if h.turn != "" || len(h.queue) == 0 || h.stopped || h.shutdownIdle {
 		return
 	}
 	m := h.queue[0]
