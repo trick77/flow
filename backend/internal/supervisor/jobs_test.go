@@ -392,3 +392,51 @@ func TestJobLog_boundsAndEnvironment(t *testing.T) {
 		}
 	}
 }
+
+// A fetch that fails on a working checkout (the remote away) is no failure: the checkout is reported as it was,
+// its script from the last fetch, with the fetch's error.
+func TestEnsureRepo_failedFetchKeepsTheCheckout(t *testing.T) {
+	r := newRig(t)
+	st := r.setupRepo("true\n")
+	bare := filepath.Join(r.base, "trick77/setup.git")
+	if err := os.Rename(bare, bare+".away"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.api.EnsureRepo(context.Background(), flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/setup",
+		DefaultBranch: "master"})
+	if err != nil {
+		t.Fatalf("EnsureRepo with the remote away: %v", err)
+	}
+	if got.FetchError == "" || got.SetupBlob != st.SetupBlob || got.HeadSHA != st.HeadSHA {
+		t.Errorf("state %+v, before %+v", got, st)
+	}
+	if err := os.Rename(bare+".away", bare); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.api.EnsureRepo(context.Background(), flowdproto.RepoSpec{ProjectDir: testPD,
+		Repo: "trick77/setup", DefaultBranch: "master"}); err != nil || got.FetchError != "" {
+		t.Errorf("after the remote is back: %+v, %v", got, err)
+	}
+}
+
+// A default branch the remote no longer has (renamed, pruned by the fetch) reads the script from origin/HEAD's
+// branch; with that one gone too there is no script, never a failed checkout.
+func TestEnsureRepo_prunedDefaultBranch(t *testing.T) {
+	r := newRig(t)
+	st := r.setupRepo("true\n")
+	bare := filepath.Join(r.base, "trick77/setup.git")
+	gitRun(t, bare, "branch", "main", "master")
+	gitRun(t, bare, "symbolic-ref", "HEAD", "refs/heads/main")
+	gitRun(t, bare, "branch", "-D", "master")
+	spec := flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/setup", DefaultBranch: "master"}
+	// The checkout's origin/HEAD still names origin/master, which the fetch pruned.
+	got, err := r.api.EnsureRepo(context.Background(), spec)
+	if err != nil || got.SetupBlob != "" || got.FetchError != "" {
+		t.Errorf("with origin/HEAD gone too: %+v, %v", got, err)
+	}
+	gitRun(t, filepath.Join(r.root, layout.Checkout(testPD, "setup")), "remote", "set-head", "origin", "main")
+	got, err = r.api.EnsureRepo(context.Background(), spec)
+	if err != nil || got.SetupBlob != st.SetupBlob || got.SetupCommit != st.SetupCommit {
+		t.Errorf("falling back to origin/HEAD: %+v, %v (before %+v)", got, err, st)
+	}
+}

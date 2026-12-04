@@ -388,6 +388,12 @@ func (m *Manager) migrateLegacy(ctx context.Context, l LegacySandbox) (int, erro
 	if err := m.legacyHello(ctx, api); err != nil {
 		return 0, fmt.Errorf("flowd: %w", err)
 	}
+	// A host left running (archived where Flow could not reach it) would write on past the LastSeq read below.
+	for _, id := range todo {
+		if err := api.StopSession(ctx, id, false); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
+			return 0, fmt.Errorf("stopping session %s: %w", id, err)
+		}
+	}
 	m.Log.Info("copying archived sessions of an old sandbox; OpenCode drop markers are not copied",
 		"sandbox", l.Instance, "sessions", len(todo))
 	for _, id := range todo {
@@ -396,6 +402,45 @@ func (m *Manager) migrateLegacy(ctx context.Context, l LegacySandbox) (int, erro
 		}
 	}
 	return len(todo), nil
+}
+
+// LegacyAPI is the flowd of a project's old sandbox while the migration is pending: until Migrate ran, the hosts of
+// the project's sessions run there, where Warm never looks. nil and no error when there is none (the migration done,
+// the project without an old sandbox): the one sandbox is the session's. Like Migrate it only dials the old instance
+// on its old address with its old token: never a start, a delivery or an ensure. ErrNotWarm when the instance is
+// gone or stopped (nothing of the project runs); ErrMayRun when it runs without its address up yet, or in a state
+// between.
+func (m *Manager) LegacyAPI(ctx context.Context, projectID string) (flowdproto.API, error) {
+	if !m.MigrationPending() {
+		return nil, nil
+	}
+	rows, err := m.Legacy.LegacyList(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("legacy sandboxes: %w", err)
+	}
+	for _, l := range rows {
+		if l.ProjectID != projectID {
+			continue
+		}
+		st, err := m.Runtime.State(ctx, l.Instance)
+		switch {
+		case errors.Is(err, sandbox.ErrNotFound):
+			return nil, fmt.Errorf("%w: old sandbox %s is gone", ErrNotWarm, l.Instance)
+		case err != nil:
+			return nil, fmt.Errorf("%w: old sandbox %s: %w", ErrMayRun, l.Instance, err)
+		case st.Status == sandbox.StatusStopped:
+			return nil, fmt.Errorf("%w: old sandbox %s is stopped", ErrNotWarm, l.Instance)
+		case st.Status != sandbox.StatusRunning || l.IPv4 == "" || st.IPv4 != l.IPv4:
+			return nil, fmt.Errorf("%w: old sandbox %s is %s on %q", ErrMayRun, l.Instance, st.Status, st.IPv4)
+		}
+		token, err := m.Sealer.Open(l.FlowdToken)
+		if err != nil {
+			return nil, fmt.Errorf("old sandbox %s: flowd token unreadable with this seal key: %w", l.Instance, err)
+		}
+		return m.Dialer.Dial(flowdproto.Endpoint{Sandbox: l.Instance, Address: net.JoinHostPort(l.IPv4,
+			strconv.Itoa(flowdproto.Port)), Token: string(token)}), nil
+	}
+	return nil, nil
 }
 
 // legacyHello waits for an old flowd to answer. Not hello: what an old flowd reports must not reach the sandbox's

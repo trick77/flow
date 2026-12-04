@@ -382,7 +382,8 @@ func (s *Supervisor) writeSpec(sp host.Spec) error {
 	return writeOwnedFile(path, string(b), 0o600, uid, gid)
 }
 
-// EnsureRepo implements flowdproto.API: a missing main checkout is cloned, an existing one fetched. A clone goes
+// EnsureRepo implements flowdproto.API: a missing main checkout is cloned, an existing one fetched (a failed fetch
+// is no failure: RepoState.FetchError says it, the checkout is used as it was). A clone goes
 // into a temporary directory that is renamed into place only when complete, and a checkout without a resolvable
 // HEAD (left by an older flowd or a crash) counts as missing: otherwise one interrupted clone would fail every later
 // fetch.
@@ -397,10 +398,16 @@ func (s *Supervisor) EnsureRepo(ctx context.Context, r flowdproto.RepoSpec) (flo
 	if err != nil {
 		return flowdproto.RepoState{}, err
 	}
+	var fetchErr string
 	switch state {
 	case checkoutUsable:
+		// A failed fetch (GitHub away, an expired token) leaves a working checkout: it is used as it was, the caller
+		// told why. Only a cancelled call fails.
 		if _, err := s.git(ctx, dir, "fetch", "--quiet", "--prune", "origin"); err != nil {
-			return flowdproto.RepoState{}, err
+			if ctx.Err() != nil {
+				return flowdproto.RepoState{}, err
+			}
+			fetchErr = err.Error()
 		}
 	default:
 		if err := s.clone(ctx, r, dir, state == checkoutReplaceable); err != nil {
@@ -411,7 +418,8 @@ func (s *Supervisor) EnsureRepo(ctx context.Context, r flowdproto.RepoSpec) (flo
 	if err != nil {
 		return flowdproto.RepoState{}, err
 	}
-	st := flowdproto.RepoState{Repo: r.Repo, Path: layout.Checkout(r.ProjectDir, name), HeadSHA: head}
+	st := flowdproto.RepoState{Repo: r.Repo, Path: layout.Checkout(r.ProjectDir, name), HeadSHA: head,
+		FetchError: fetchErr}
 	st.SetupCommit, st.SetupBlob, err = s.setupScript(ctx, dir, r.DefaultBranch)
 	// A caller that names no branch (a session's worktree) needs only the checkout: a remote without a HEAD reports
 	// no script rather than failing it.

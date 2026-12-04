@@ -1133,26 +1133,75 @@ func (m *Manager) removeInstance(ctx context.Context, name string) error {
 	return nil
 }
 
-// Delete removes a project's rows (rows, nil: none) under the sandbox's lock, refused with sandbox_busy while a
-// bring-up holds it, so no bring-up reads a half-removed project. The sandbox itself stays: the other projects live
-// in it. The rows commit the project's cleanup record; its job runs in the background once the lock is free when the
-// sandbox is warm, else at the next bring-up (Cleanup). The caller has refused a project with sessions already.
+// Delete removes a project's rows (rows, nil: none) under the sandbox's lock and the project's, refused with
+// sandbox_busy while a bring-up or a setup of the project holds one, so no bring-up reads a half-removed project and
+// no checkout or setup job of it runs during or after the removal (they look for the row under the project's lock).
+// The sandbox itself stays: the other projects live in it. The rows commit the project's cleanup record; its job
+// runs in the background once the lock is free when the sandbox is warm, else at the next bring-up (Cleanup). While
+// the migration is pending the project's old sandbox goes first (instance and row, its address freed with them): no
+// pass copies a deleted project's sessions; one that cannot be removed refuses the delete (sandbox_unavailable). The
+// caller has refused a project with sessions already.
 func (m *Manager) Delete(ctx context.Context, projectID string, rows func(context.Context) error) error {
+	if m.MigrationPending() {
+		// Before the sandbox's lock, the order Migrate takes them in.
+		unlockMig, err := m.migTryLock()
+		if err != nil {
+			return err
+		}
+		defer unlockMig()
+	}
 	unlock, err := m.tryLock()
 	if err != nil {
 		return err
 	}
-	if rows == nil {
-		unlock()
-		return nil
-	}
-	if err := rows(context.WithoutCancel(ctx)); err != nil {
-		unlock()
+	defer unlock()
+	unlockProject, err := m.projectTryLock(ctx, projectID)
+	if err != nil {
 		return err
 	}
-	unlock()
+	defer unlockProject()
+	if rows == nil {
+		return nil
+	}
+	if m.MigrationPending() {
+		if err := m.dropProjectLegacy(context.WithoutCancel(ctx), projectID); err != nil {
+			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+		}
+	}
+	if err := rows(context.WithoutCancel(ctx)); err != nil {
+		return err
+	}
 	m.Log.Info("project removed from the sandbox", "project", projectID)
 	m.cleanupIfWarm()
+	return nil
+}
+
+// migTryLock takes migMu when it is free within LockWait, else sandbox_busy: a migration pass with a bring-up holds
+// it for minutes.
+func (m *Manager) migTryLock() (func(), error) {
+	deadline := time.Now().Add(m.LockWait)
+	for !m.migMu.TryLock() {
+		if !time.Now().Before(deadline) {
+			return nil, apitypes.Fail(apitypes.ErrorCodeSandboxBusy, "the switch to one sandbox runs")
+		}
+		time.Sleep(lockPoll)
+	}
+	return m.migMu.Unlock, nil
+}
+
+// dropProjectLegacy removes the old sandbox of a project (dropLegacy), none being no error. The caller holds migMu.
+func (m *Manager) dropProjectLegacy(ctx context.Context, projectID string) error {
+	rows, err := m.Legacy.LegacyList(ctx)
+	if err != nil {
+		return fmt.Errorf("legacy sandboxes: %w", err)
+	}
+	for _, l := range rows {
+		if l.ProjectID == projectID {
+			if err := m.dropLegacy(ctx, l); err != nil {
+				return fmt.Errorf("removing the project's old sandbox %s: %w", l.Instance, err)
+			}
+		}
+	}
 	return nil
 }
 

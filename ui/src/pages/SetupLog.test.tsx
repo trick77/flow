@@ -87,24 +87,33 @@ describe("SetupLog", () => {
   });
 
   it("shows only the given project's parts", async () => {
+    // A leading "!" marks the server's header lines.
     const text = [
       "tail of an earlier part",
-      "== dev/a (web): .flow/setup.sh ==",
+      "!== dev/a (web): .flow/setup.sh ==",
       "a 1",
+      // A script printing a header's text: no header, a's part goes on.
       "== dev/b (web): .flow/setup.sh ==",
+      "!== dev/b (web): .flow/setup.sh ==",
       "b 1",
+      // The same text in b's part: still b's line, not a new part.
+      "== dev/a (web): .flow/setup.sh ==",
       "b 2",
       // The same repository in another project: not this card's.
-      "== dev/b (api): .flow/setup.sh ==",
+      "!== dev/b (api): .flow/setup.sh ==",
       "other b",
-      "== dev/c (web): checkout failed: exit 128 ==",
+      "!== dev/c (web): checkout failed: exit 128 ==",
     ];
     serve([
       {
         status: 200,
         body: {
           state: "failed",
-          lines: text.map((t, i) => ({ n: i + 1, text: t })),
+          lines: text.map((t, i) =>
+            t.startsWith("!")
+              ? { n: i + 1, text: t.slice(1), header: true }
+              : { n: i + 1, text: t },
+          ),
         },
       },
     ]);
@@ -113,6 +122,7 @@ describe("SetupLog", () => {
       [
         "== dev/b (web): .flow/setup.sh ==",
         "b 1",
+        "== dev/a (web): .flow/setup.sh ==",
         "b 2",
         "== dev/c (web): checkout failed: exit 128 ==",
       ].join("\n"),
@@ -155,9 +165,17 @@ describe("SetupLog", () => {
         body: {
           state: "warm",
           lines: [
-            { n: 1, text: "== dev/broken (broken): .flow/setup.sh ==" },
+            {
+              n: 1,
+              text: "== dev/broken (broken): .flow/setup.sh ==",
+              header: true,
+            },
             { n: 2, text: "exit 1" },
-            { n: 3, text: "== dev/fine (fine): .flow/setup.sh ==" },
+            {
+              n: 3,
+              text: "== dev/fine (fine): .flow/setup.sh ==",
+              header: true,
+            },
             { n: 4, text: "ok" },
           ],
         },

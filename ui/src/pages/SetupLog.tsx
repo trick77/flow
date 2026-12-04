@@ -14,8 +14,8 @@ type State =
   | { kind: "ready"; lines: SetupLine[] };
 
 // The sandbox's setup log spans every project and puts each repository's log
-// after a header line, "== owner/name (project): <script or checkout error> ==".
-const HEADER = /^== [^\s:]+ \(.*\): .* ==$/;
+// after a header line, "== owner/name (project): <script or checkout error> ==",
+// which the server marks (header): a script printing the same text is no header.
 
 // SetupLogProject names the project whose parts a card shows: its name and its
 // repositories' owner/name.
@@ -36,7 +36,7 @@ export function ofProject(
   const prefixes = project.repos.map((r) => `== ${r} (${project.name}): `);
   let keep = false;
   return lines.filter((l) => {
-    if (HEADER.test(l.text)) {
+    if (l.header) {
       keep = prefixes.some((p) => l.text.startsWith(p));
     }
     return keep;

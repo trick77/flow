@@ -103,13 +103,30 @@ func (s *Supervisor) originBranch(ctx context.Context, checkout, branch string) 
 
 // setupScript is origin/<branch>'s commit and the setup script's blob there (blob "": none). Read from the fetched
 // branch, never the working tree: the agent may have changed that, and the job id must name what runs. Only a
-// regular file counts (mode 100644 or 100755) below a real directory: no link at .flow or at the script.
+// regular file counts (mode 100644 or 100755) below a real directory: no link at .flow or at the script. A branch the
+// remote no longer has (renamed, pruned by the fetch) falls back to refs/remotes/origin/HEAD's; with none of them
+// there is no script, never a failure: the checkout itself works.
 func (s *Supervisor) setupScript(ctx context.Context, checkout, branch string) (commit, blob string, err error) {
 	ref, err := s.originBranch(ctx, checkout, branch)
 	if err != nil {
 		return "", "", err
 	}
-	if commit, err = s.git(ctx, checkout, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
+	commit, err = s.git(ctx, checkout, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	if err != nil && branch != "" && ctx.Err() == nil {
+		head, herr := s.originBranch(ctx, checkout, "")
+		if herr != nil {
+			if errors.Is(herr, errNoDefault) {
+				return "", "", nil
+			}
+			return "", "", herr
+		}
+		ref = head
+		commit, err = s.git(ctx, checkout, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+		if err != nil && ctx.Err() == nil {
+			return "", "", nil // origin/HEAD names a branch that is gone too
+		}
+	}
+	if err != nil {
 		return "", "", fmt.Errorf("%s not in %s: %w", ref, checkout, err)
 	}
 	dir, err := s.git(ctx, checkout, "ls-tree", commit, "--", path.Dir(layout.SetupScript))

@@ -126,3 +126,80 @@ func TestCleanup_pendingRunsAtBringUp(t *testing.T) {
 		t.Errorf("after a done job: %+v, %v", list, err)
 	}
 }
+
+// The attempt goes up only once the previous attempt's job ended: one still running (a pass cut off, Flow restarted)
+// is waited for, never joined by a second job; one that ended well only drops the record.
+func TestCleanup_waitsForTheRunningAttempt(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	ctx := t.Context()
+	api, err := r.m.Ensure(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO project_cleanups (project_dir, session_ids, attempt)
+		VALUES ('gone-abc123', '[]', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	prev := layout.CleanupJobID("gone-abc123", 1)
+	r.d.fake.HoldJobs = true
+	if _, err := r.d.fake.StartJob(ctx, flowdproto.JobSpec{ID: prev, Kind: flowdproto.JobProjectCleanup,
+		ProjectDir: "gone-abc123"}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		r.m.Cleanup(context.Background(), api)
+		close(done)
+	}()
+	time.Sleep(30 * time.Millisecond)
+	if jobs := r.cleanupJobs(); len(jobs) != 1 {
+		t.Errorf("a second job while the first runs: %+v", jobs)
+	}
+	r.d.fake.FinishJob(prev)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Cleanup did not end")
+	}
+	if jobs := r.cleanupJobs(); len(jobs) != 1 {
+		t.Errorf("jobs %+v", jobs)
+	}
+	if list, err := r.ps.Cleanups(ctx); err != nil || len(list) != 0 {
+		t.Errorf("after the running attempt ended well: %+v, %v", list, err)
+	}
+
+	// An attempt that ended well before the pass looked (its record not dropped yet) runs nothing again.
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO project_cleanups (project_dir, session_ids, attempt)
+		VALUES ('gone-abc123', '[]', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	r.m.Cleanup(ctx, api)
+	if jobs := r.cleanupJobs(); len(jobs) != 1 {
+		t.Errorf("jobs after a done attempt %+v", jobs)
+	}
+	if list, err := r.ps.Cleanups(ctx); err != nil || len(list) != 0 {
+		t.Errorf("records %+v, %v", list, err)
+	}
+}
+
+// A janitor pass runs the pending cleanups too: a sandbox warm for weeks retries a failed one without a bring-up.
+func TestCleanup_janitorPassRetries(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO project_cleanups (project_dir, session_ids, attempt)
+		VALUES ('gone-abc123', '[]', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	r.m.JanitorPass(ctx)
+	if jobs := r.cleanupJobs(); len(jobs) != 1 || jobs[0].ID != layout.CleanupJobID("gone-abc123", 1) {
+		t.Errorf("jobs %+v", jobs)
+	}
+	if list, err := r.ps.Cleanups(ctx); err != nil || len(list) != 0 {
+		t.Errorf("records %+v, %v", list, err)
+	}
+}

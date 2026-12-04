@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -27,8 +28,10 @@ type Sandboxes interface {
 	// SetupProject brings a new project into the sandbox in the background (its checkouts and setup scripts),
 	// bringing the sandbox up when it is not.
 	SetupProject(projectID string)
-	// Delete runs rows (the project's removal) with no bring-up in between; an *apitypes.Error (sandbox_busy) when a
-	// bring-up holds the sandbox. rows' error is returned as is. The sandbox stays: the other projects live in it.
+	// Delete runs rows (the project's removal) with no bring-up or setup of the project in between; an
+	// *apitypes.Error (sandbox_busy) when one holds the sandbox or the project. While the switch to one sandbox is
+	// pending the project's old sandbox is removed first (sandbox_unavailable, nothing removed, when it cannot be).
+	// rows' error is returned as is. The sandbox stays: the other projects live in it.
 	Delete(ctx context.Context, projectID string, rows func(context.Context) error) error
 }
 
@@ -47,6 +50,42 @@ type API struct {
 	// Retry gives a project's failed setup scripts a new attempt and starts them (sandboxes.Manager.RetrySetup): an
 	// *apitypes.Error conflict when none failed. nil: retrySetup answers not_implemented.
 	Retry func(ctx context.Context, projectID string) error
+
+	// mu guards writing, each project's lock (lock).
+	mu      sync.Mutex
+	writing map[string]*writeLock
+}
+
+// writeLock is one project's lock for its update and delete; n counts its holders and waiters.
+type writeLock struct {
+	mu sync.Mutex
+	n  int
+}
+
+// lock serializes a project's update and delete, each from its write through its event: an update's project.updated
+// must never follow the delete's project.removed (a browser would show the deleted project again). Returns the
+// unlock; the last one drops the entry.
+func (a *API) lock(id string) func() {
+	a.mu.Lock()
+	if a.writing == nil {
+		a.writing = map[string]*writeLock{}
+	}
+	l, ok := a.writing[id]
+	if !ok {
+		l = &writeLock{}
+		a.writing[id] = l
+	}
+	l.n++
+	a.mu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		a.mu.Lock()
+		if l.n--; l.n == 0 {
+			delete(a.writing, id)
+		}
+		a.mu.Unlock()
+	}
 }
 
 // setupStates maps a repository's SetupStatus to the API's state.
@@ -339,6 +378,7 @@ func (a *API) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("projectId")
 	changed := in.Name != nil || in.DefaultModel != nil || in.Color != nil
+	defer a.lock(id)()
 	p, err := a.Store.Get(r.Context(), id)
 	if err == nil && changed {
 		patch := Patch{DefaultModel: in.DefaultModel, Color: in.Color}
@@ -389,6 +429,7 @@ func (a *API) UpdateProject(w http.ResponseWriter, r *http.Request) {
 // unasked); then the project's rows go with its archived sessions, while no bring-up runs. The sandbox stays.
 func (a *API) DeleteProject(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("projectId")
+	defer a.lock(id)()
 	if _, err := a.Store.Get(r.Context(), id); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			err = apitypes.Fail(apitypes.ErrorCodeNotFound, "")

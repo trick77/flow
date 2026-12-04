@@ -441,6 +441,8 @@ type HarnessVersion struct {
 type SetupLine struct {
 	N    int    `json:"n"`
 	Text string `json:"text"`
+	// Flow's line before a repository's part, "== owner/name (project): what =="; never a line a script printed.
+	Header bool `json:"header,omitempty"`
 }
 
 // SetupLog is part of the contract.

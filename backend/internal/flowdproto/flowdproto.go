@@ -228,6 +228,9 @@ type RepoState struct {
 	// working tree, which the agent may have changed.
 	SetupCommit string `json:"setupCommit,omitempty"`
 	SetupBlob   string `json:"setupBlob,omitempty"`
+	// FetchError is why the fetch of an existing checkout failed (GitHub away, an expired token): the checkout is
+	// used as it was, SetupCommit and SetupBlob read from its last fetch. "" when the fetch worked or a clone ran.
+	FetchError string `json:"fetchError,omitempty"`
 }
 
 // Limits bound one unit (MemoryMax, CPUQuota, TasksMax; MemorySwapMax=0 and OOMPolicy=continue always, so the

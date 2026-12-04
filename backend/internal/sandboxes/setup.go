@@ -45,9 +45,10 @@ var setupPoll = 2 * time.Second
 // setupLogPage bounds the lines one setup-log answer carries.
 const setupLogPage = flowdproto.JobLogPage
 
-// setupHeader is the setup log's line before a repository's part: "== owner/name (project): what ==". The log spans
-// every project and two projects may hold the same repository; a project's card keeps the parts whose header starts
-// with its own repository and name (ui/src/pages/SetupLog.tsx).
+// setupHeader is the setup log's line before a repository's part: "== owner/name (project): what ==", marked
+// SetupLine.Header so a script printing the same text is never taken for one. The log spans every project and two
+// projects may hold the same repository; a project's card keeps the parts whose header starts with its own
+// repository and name (ui/src/pages/SetupLog.tsx).
 func setupHeader(projectName, repo, what string) string {
 	return "== " + repo + " (" + projectName + "): " + what + " =="
 }
@@ -80,7 +81,18 @@ func (m *Manager) setupBudget(ctx context.Context) time.Duration {
 // projectLock serializes a project's checkouts and setup jobs (a bring-up, a new project, a retry, a session's
 // start), waiting as long as ctx lasts.
 func (m *Manager) projectLock(ctx context.Context, projectID string) (func(), error) {
+	l := m.projectLockChan(projectID)
+	select {
+	case l <- struct{}{}:
+		return func() { <-l }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (m *Manager) projectLockChan(projectID string) chan struct{} {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.projectLocks == nil {
 		m.projectLocks = map[string]chan struct{}{}
 	}
@@ -89,13 +101,7 @@ func (m *Manager) projectLock(ctx context.Context, projectID string) (func(), er
 		l = make(chan struct{}, 1)
 		m.projectLocks[projectID] = l
 	}
-	m.mu.Unlock()
-	select {
-	case l <- struct{}{}:
-		return func() { <-l }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+	return l
 }
 
 // repoErrs keeps the last checkout error of each repository (by row id) for the setup log; guarded by mu.
@@ -124,19 +130,50 @@ func (m *Manager) projectChanged(projectID string) {
 	}
 }
 
-// bringIn is syncProject under the project's lock.
+// projectTryLock takes the project's lock when it is free within LockWait, else sandbox_busy: an owner's delete
+// answers at once instead of waiting minutes for a running setup job.
+func (m *Manager) projectTryLock(ctx context.Context, projectID string) (func(), error) {
+	l := m.projectLockChan(projectID)
+	unlock := func() { <-l }
+	select {
+	case l <- struct{}{}:
+		return unlock, nil
+	default:
+	}
+	t := time.NewTimer(m.LockWait)
+	defer t.Stop()
+	select {
+	case l <- struct{}{}:
+		return unlock, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-t.C:
+		return nil, apitypes.Fail(apitypes.ErrorCodeSandboxBusy, "a setup of the project runs")
+	}
+}
+
+// bringIn is syncProject under the project's lock. A project deleted while it waited for the lock is left alone:
+// its directory went with its cleanup and must not be cloned again.
 func (m *Manager) bringIn(ctx context.Context, api flowdproto.API, p projects.Project, recheck bool) error {
 	unlock, err := m.projectLock(ctx, p.ID)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	if _, err := m.Projects.Get(ctx, p.ID); errors.Is(err, projects.ErrNotFound) {
+		m.Log.Debug("project deleted before its setup", "project", p.ID)
+		return nil
+	} else if err != nil {
+		return err
+	}
 	return m.syncProject(ctx, api, p, recheck)
 }
 
 // syncProject makes sure the project's main checkouts exist (cloned, else fetched) and brings their setup scripts
-// up to date, in project order. A checkout that fails marks its repository failed (hash cleared, so the first
-// checkout that works again runs its script) and the others go on. Per repository with a script: a new hash is a new
+// up to date, in project order. A checkout that fails (a clone, or one that is broken) marks its repository failed
+// (hash cleared, so the first checkout that works again runs its script) and the others go on. A failed fetch of a
+// working checkout (GitHub away, DNS, an expired token) is only logged: the checkout goes on as it was, its script
+// read from its last fetch, so the stored hash and status hold. Per repository with a script: a new hash is a new
 // job; the same hash done or failed is left as it is, unless recheck (a bring-up: the instance may be new, its job
 // results gone, so every job is asked for again and a gone one runs; a kept one only answers); running is waited for
 // on the same job. The answer: nil when every repository is done or has no script; ErrSetupFailed when one failed;
@@ -162,6 +199,10 @@ func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p project
 			failed = append(failed, fmt.Errorf("%w: checkout of %s: %w", ErrSetupFailed, r.FullName, err))
 			broken[i] = true
 			continue
+		}
+		if rs.FetchError != "" {
+			m.Log.Warn("fetch failed: the checkout goes on as it was", "project", p.ID, "repo", r.FullName,
+				"err", rs.FetchError)
 		}
 		states[i] = rs
 	}
@@ -264,10 +305,6 @@ func (m *Manager) setRepo(ctx context.Context, projectID string, r *projects.Rep
 // work itself runs to its end without the caller. project_setup_failed while one of the project's scripts failed,
 // sandbox_unavailable when one could not be settled.
 func (m *Manager) ProjectReady(ctx context.Context, api flowdproto.API, projectID string) error {
-	p, err := m.Projects.Get(ctx, projectID)
-	if err != nil {
-		return err
-	}
 	repos, err := m.Projects.Repos(ctx, projectID)
 	if err != nil {
 		return err
@@ -277,6 +314,14 @@ func (m *Manager) ProjectReady(ctx context.Context, api flowdproto.API, projectI
 		return err
 	}
 	defer unlock()
+	// Read under the lock: a delete holds it while the rows go.
+	p, err := m.Projects.Get(ctx, projectID)
+	if errors.Is(err, projects.ErrNotFound) {
+		return apitypes.Fail(apitypes.ErrorCodeNotFound, "the project was deleted")
+	}
+	if err != nil {
+		return err
+	}
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx),
 		bringTimeout+time.Duration(len(repos))*(m.setupTimeout()+setupGrace))
 	defer cancel()
@@ -295,6 +340,13 @@ func (m *Manager) ProjectReady(ctx context.Context, api flowdproto.API, projectI
 func (m *Manager) RetrySetup(ctx context.Context, projectID string) error {
 	unlock, err := m.projectLock(ctx, projectID)
 	if err != nil {
+		return err
+	}
+	if _, err := m.Projects.Get(ctx, projectID); err != nil {
+		unlock()
+		if errors.Is(err, projects.ErrNotFound) {
+			return apitypes.Fail(apitypes.ErrorCodeNotFound, "the project was deleted")
+		}
 		return err
 	}
 	repos, err := m.Projects.Repos(ctx, projectID)
@@ -490,7 +542,7 @@ func (m *Manager) setupLog(ctx context.Context, after, tail int) (apitypes.Setup
 		id, st := j.id, j.st
 		header := n + 1
 		if header > after {
-			out.Lines = append(out.Lines, apitypes.SetupLine{N: header, Text: j.header})
+			out.Lines = append(out.Lines, apitypes.SetupLine{N: header, Text: j.header, Header: true})
 		}
 		total := st.Lines
 		for from := max(after-header, 0); id != "" && (from < total || st.Running()); {

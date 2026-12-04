@@ -776,3 +776,136 @@ func TestSetupProject_failingScriptKeepsTheSandbox(t *testing.T) {
 		t.Errorf("records %+v", recs)
 	}
 }
+
+// A failed fetch of a working checkout (GitHub away, an expired token) neither blocks the project nor touches its
+// repository's row: the start goes on with the checkout as it was. Only a clone that fails blocks it.
+func TestSyncProject_failedFetchKeepsTheCheckout(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	r.twoRepoProject(t)
+	ctx := t.Context()
+	logged := jsonLog(r)
+	api, err := r.m.Ensure(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := repoRow(t, r, pidTwo, "dev/alpha")
+	if before.SetupStatus != projects.SetupDone {
+		t.Fatalf("row %+v", before)
+	}
+	jobs := len(r.d.fake.JobSpecs())
+	r.d.fake.SetFetchErr("dev/alpha", errors.New("could not resolve host: github.com"))
+	if err := r.m.ProjectReady(ctx, api, pidTwo); err != nil {
+		t.Errorf("start after a failed fetch: %v", err)
+	}
+	if row := repoRow(t, r, pidTwo, "dev/alpha"); row.SetupStatus != before.SetupStatus ||
+		row.SetupHash != before.SetupHash || row.SetupAttempt != before.SetupAttempt {
+		t.Errorf("row %+v, before %+v", row, before)
+	}
+	if n := len(r.d.fake.JobSpecs()); n != jobs {
+		t.Errorf("%d jobs, before %d", n, jobs)
+	}
+	if recs := logged.records(t, "fetch failed: the checkout goes on as it was"); len(recs) != 1 ||
+		recs[0]["repo"] != "dev/alpha" {
+		t.Errorf("records %+v", recs)
+	}
+
+	// A repository not cloned yet: the same failure is the clone's, and blocks the project.
+	if err := r.ps.AddRepo(ctx, projects.Repo{ID: "g1", ProjectID: pidTwo, FullName: "dev/gamma",
+		DefaultBranch: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	r.d.fake.SetFetchErr("dev/gamma", errors.New("could not resolve host: github.com"))
+	if err := r.m.ProjectReady(ctx, api, pidTwo); code(err) != apitypes.ErrorCodeProjectSetupFailed {
+		t.Errorf("start after a failed clone: %v", err)
+	}
+	if row := repoRow(t, r, pidTwo, "dev/gamma"); row.SetupStatus != projects.SetupFailed {
+		t.Errorf("row %+v", row)
+	}
+}
+
+// A project's delete takes the project's lock: while a setup job of the project runs it answers sandbox_busy, and
+// a setup that comes after the rows went (a SetupProject, a retry, a session's start) makes no checkout again.
+func TestDelete_waitsForTheProjectsSetup(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	ctx := t.Context()
+	r.m.LockWait = 20 * time.Millisecond
+	repos := recordRepos(r)
+	api, err := r.m.Ensure(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.twoRepoProject(t)
+	r.d.fake.HoldJobs = true
+	r.m.SetupProject(pidTwo)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(r.d.fake.JobSpecs()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the job never started")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	rows := func(ctx context.Context) error { return r.ps.Delete(ctx, pidTwo) }
+	if err := r.m.Delete(ctx, pidTwo, rows); code(err) != apitypes.ErrorCodeSandboxBusy {
+		t.Errorf("delete during the project's setup: %v", err)
+	}
+	if _, err := r.ps.Get(ctx, pidTwo); err != nil {
+		t.Errorf("rows gone after a busy delete: %v", err)
+	}
+	r.d.fake.HoldJobs = false
+	r.d.fake.FinishJob(setupID("two-000002", "dev/alpha", 0))
+	waitIdle(t, r.m)
+	p, err := r.ps.Get(ctx, pidTwo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Delete(ctx, pidTwo, rows); err != nil {
+		t.Fatal(err)
+	}
+	r.m.cleaning.Wait()
+	n := len(repos())
+	// A setup that read the project before the delete and took the lock after it.
+	if err := r.m.bringIn(ctx, api, p, false); err != nil {
+		t.Errorf("bringIn of a deleted project: %v", err)
+	}
+	r.m.SetupProject(pidTwo)
+	waitIdle(t, r.m)
+	if err := r.m.ProjectReady(ctx, api, pidTwo); code(err) != apitypes.ErrorCodeNotFound {
+		t.Errorf("ProjectReady of a deleted project: %v", err)
+	}
+	if err := r.m.RetrySetup(ctx, pidTwo); code(err) != apitypes.ErrorCodeNotFound {
+		t.Errorf("RetrySetup of a deleted project: %v", err)
+	}
+	waitIdle(t, r.m)
+	for _, s := range repos()[n:] {
+		if s.ProjectDir == "two-000002" {
+			t.Errorf("checkout after the delete: %+v", s)
+		}
+	}
+}
+
+// The setup log marks Flow's header lines; a script printing the same text is no header.
+func TestSetupLog_headersMarked(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
+	r.d.fake.JobScript = func(flowdproto.JobSpec) ([]string, int) {
+		return []string{"== trick77/toolkit (demo): .flow/setup.sh ==", "ok"}, 0
+	}
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	log, err := r.m.SetupLog(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var headers []bool
+	for _, l := range log.Lines {
+		headers = append(headers, l.Header)
+	}
+	if want := []bool{true, false, false}; !slices.Equal(headers, want) || log.Lines[0].Text != log.Lines[1].Text {
+		t.Errorf("lines %+v", log.Lines)
+	}
+}

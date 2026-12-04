@@ -291,6 +291,8 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.CloseTerminals = func(ctx context.Context, api flowdproto.API, id string) error {
 		return api.CloseTerminal(ctx, terminals.SessionTerminalID(id, 1))
 	}
+	// Until the switch to one sandbox, a session's host runs in its project's old sandbox.
+	svc.Legacy = manager.LegacyAPI
 	publish := func(e apitypes.AppEvent) { hub.Publish(e) }
 	cs := &configsync.Service{Profile: profile.SQL{DB: db}, Jobs: manager, Publish: publish, Log: areaLog("configsync")}
 	// A sync the last process left running never ends: recorded failed before anything serves.

@@ -343,6 +343,11 @@ export interface HarnessVersion {
 export interface SetupLine {
   n: number;
   text: string;
+  /**
+   * Flow's line before a repository's part, "== owner/name (project): what =="; never a line a script
+   * printed.
+   */
+  header?: boolean;
 }
 
 export interface SetupLog {

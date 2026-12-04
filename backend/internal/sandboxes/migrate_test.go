@@ -620,3 +620,115 @@ func TestLegacySQL(t *testing.T) {
 		t.Errorf("after delete: %+v", rows)
 	}
 }
+
+// While the migration is pending a project's sessions run in its old sandbox: LegacyAPI dials that one's flowd on
+// its old address with its old token (never a start or a delivery), says a stopped or gone one runs nothing, and
+// names none for a project without one or once the switch is done.
+func TestLegacyAPI(t *testing.T) {
+	r := newMigrationRig(t)
+	ctx := t.Context()
+	f := r.legacy(t, otherPID, "flow-bbb", "172.30.128.11")
+	if api, err := r.m.LegacyAPI(ctx, pid); api != nil || err != nil {
+		t.Errorf("project without an old sandbox: %v, %v", api, err)
+	}
+	if _, err := r.m.LegacyAPI(ctx, otherPID); !errors.Is(err, ErrNotWarm) {
+		t.Errorf("stopped old sandbox: %v", err)
+	}
+	if r.rt.Starts != 0 {
+		t.Errorf("%d starts", r.rt.Starts)
+	}
+	if err := r.rt.Start(ctx, "flow-bbb"); err != nil {
+		t.Fatal(err)
+	}
+	api, err := r.m.LegacyAPI(ctx, otherPID)
+	if err != nil || api != flowdproto.API(f) {
+		t.Fatalf("running old sandbox: %v, %v", api, err)
+	}
+	if e := r.d.endpoints[len(r.d.endpoints)-1]; e.Sandbox != "flow-bbb" || e.Address != "172.30.128.11:7433" ||
+		e.Token != r.tokens["flow-bbb"] {
+		t.Errorf("endpoint %+v", e)
+	}
+	if n := f.EnvPushes(); n != 0 {
+		t.Errorf("%d environment pushes to an old flowd", n)
+	}
+	if err := r.rt.Delete(ctx, "flow-bbb"); err == nil {
+		t.Fatal("the fake deleted a running instance")
+	}
+	_ = r.rt.Stop(ctx, "flow-bbb", 0)
+	_ = r.rt.Delete(ctx, "flow-bbb")
+	if _, err := r.m.LegacyAPI(ctx, otherPID); !errors.Is(err, ErrNotWarm) {
+		t.Errorf("gone old sandbox: %v", err)
+	}
+	r.m.migDone.Store(true)
+	if api, err := r.m.LegacyAPI(ctx, otherPID); api != nil || err != nil {
+		t.Errorf("after the switch: %v, %v", api, err)
+	}
+}
+
+// A migration pass stops a host still running in an old sandbox (archived while Flow could not reach it) before it
+// reads the session's log: nothing writes past the seq it copies.
+func TestMigrate_stopsRemainingHosts(t *testing.T) {
+	r := newMigrationRig(t)
+	ctx := t.Context()
+	f := r.legacy(t, otherPID, "flow-bbb", "172.30.128.11")
+	if _, err := f.EnsureSession(ctx, flowdproto.SessionSpec{ID: "s1", ProjectDir: "other-abc123", Name: "n",
+		Provider: event.ProviderClaude, Model: "m", Mode: "ask"}); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := f.Session(ctx, "s1"); st.Unit != flowdproto.UnitActive {
+		t.Fatalf("host %+v", st)
+	}
+	r.archive(otherPID, "s1")
+	r.mu.Lock()
+	r.specs["flow-bbb"+legacySpecFile("s1")] = specPlain
+	r.mu.Unlock()
+	if err := r.m.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := f.Session(ctx, "s1"); st.Unit == flowdproto.UnitActive {
+		t.Errorf("host still runs after the copy: %+v", st)
+	}
+	if log, _, ok := r.copied(t, "s1"); ok {
+		t.Errorf("copy left after the switch: %v", log)
+	}
+	if r.m.MigrationPending() {
+		t.Error("migration not done")
+	}
+}
+
+// A project deleted while the migration is pending takes its old sandbox with it (instance, then row); one that
+// cannot be removed refuses the delete with every row kept.
+func TestDelete_removesTheProjectsOldSandbox(t *testing.T) {
+	r := newMigrationRig(t)
+	ctx := t.Context()
+	r.legacy(t, otherPID, "flow-bbb", "172.30.128.11")
+	r.legacy(t, pid, "flow-aaa", "172.30.128.10")
+	rows := func(ctx context.Context) error { return r.ps.Delete(ctx, otherPID) }
+	r.m.Runtime = failingDelete{Runtime: r.rt, deleteErr: errors.New("incus said no")}
+	if err := r.m.Delete(ctx, otherPID, rows); code(err) != apitypes.ErrorCodeSandboxUnavailable {
+		t.Errorf("delete with the old sandbox not removable: %v", err)
+	}
+	if _, err := r.ps.Get(ctx, otherPID); err != nil {
+		t.Errorf("project gone after a refused delete: %v", err)
+	}
+	if n := r.legacyRows(t); n != 2 {
+		t.Errorf("%d legacy rows after a refused delete", n)
+	}
+	r.m.Runtime = r.rt
+	if err := r.m.Delete(ctx, otherPID, rows); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.rt.Instance("flow-bbb"); ok {
+		t.Error("the project's old instance is left")
+	}
+	if _, ok := r.rt.Instance("flow-aaa"); !ok {
+		t.Error("another project's old instance went")
+	}
+	got, err := SQL{DB: r.db}.LegacyList(ctx)
+	if err != nil || len(got) != 1 || got[0].ProjectID != pid {
+		t.Errorf("legacy rows %+v, %v", got, err)
+	}
+	if _, err := r.ps.Get(ctx, otherPID); !errors.Is(err, projects.ErrNotFound) {
+		t.Errorf("project after the delete: %v", err)
+	}
+}
