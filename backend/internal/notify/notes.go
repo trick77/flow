@@ -39,6 +39,12 @@ func SandboxFailedNote() Note {
 		Body: "The sandbox could not start or stop. Open Settings to see why.", URL: "/?view=settings", Tag: "sandbox"}
 }
 
+// SandboxStoppedNote is the note for a sandbox that stopped behind Flow's back, cutting its running turns off.
+func SandboxStoppedNote() Note {
+	return Note{Kind: KindSystem, Title: "Sandbox stopped",
+		Body: "The sandbox stopped on its own. Running turns were cut off.", URL: "/?view=settings", Tag: "sandbox"}
+}
+
 // SetupFailedNote is the note for a repository whose setup failed: repo its full name, project its project's name
 // ("" leaves it out).
 func SetupFailedNote(projectID, repo, project string) Note {

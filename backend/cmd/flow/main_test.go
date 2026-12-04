@@ -298,8 +298,23 @@ type notes struct{ got []notify.Note }
 
 func (n *notes) Notify(note notify.Note) { n.got = append(n.got, note) }
 
+// rows is a sessions store of the rows in a map; ids not in it are not found.
+type rows struct {
+	sessions.Store
+	m map[string]sessions.Session
+}
+
+func (r rows) Get(_ context.Context, id string) (sessions.Session, error) {
+	se, ok := r.m[id]
+	if !ok {
+		return sessions.Session{}, sessions.ErrNotFound
+	}
+	return se, nil
+}
+
 // Every hook hands its note on, the session and setup notes with the project's name, without it when the project
-// cannot be read; every value the sessions package tells has a note.
+// cannot be read; a session note carries the title stored when it is made, and a session that cannot be read sends
+// none. Every value the sessions package tells has a note.
 func TestAttachNotes(t *testing.T) {
 	db := testDB(t)
 	ps := projects.SQL{DB: db}
@@ -307,24 +322,34 @@ func TestAttachNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &notes{}
-	svc, m, gh := &sessions.Service{}, &sandboxes.Manager{}, &github.Service{}
+	st := rows{m: map[string]sessions.Session{"s1": {ID: "s1", Title: "Fix it", ProjectID: "p1"},
+		"s2": {ID: "s2", ProjectID: "gone"}, "s3": {ID: "s3", ProjectID: "p1"}}}
+	svc, m, gh := &sessions.Service{Store: st}, &sandboxes.Manager{}, &github.Service{}
 	attachNotes(t.Context(), n, svc, m, gh, ps)
 	for _, what := range sessions.NoteValues {
 		if _, ok := notify.SessionNote(what, "s1", "t", "p"); !ok {
 			t.Errorf("no note for %q", what)
 		}
 	}
-	svc.Notify(sessions.Session{ID: "s1", Title: "Fix it", ProjectID: "p1"}, sessions.NoteDone)
-	svc.Notify(sessions.Session{ID: "s2", ProjectID: "gone"}, sessions.NoteQuestion)
-	svc.Notify(sessions.Session{ID: "s3", ProjectID: "p1"}, "working")
+	svc.Notify("s1", sessions.NoteApproval)
+	st.m["s1"] = sessions.Session{ID: "s1", Title: "Fix the build", ProjectID: "p1"} // named meanwhile
+	svc.Notify("s1", sessions.NoteDone)
+	svc.Notify("s2", sessions.NoteQuestion)
+	svc.Notify("s3", "working")
+	svc.Notify("missing", sessions.NoteDone)
 	m.Failed("sandbox_unavailable")
+	m.StoppedUnexpectedly()
 	m.SetupFailed("p1", projects.Repo{FullName: "dev/alpha"})
 	gh.Lost()
 	want := []notify.Note{
-		{Kind: notify.KindTurnDone, Title: "Fix it", Body: "Finished in demo", URL: "/?session=s1", Tag: "session-s1"},
+		{Kind: notify.KindNeedsYou, Title: "Fix it", Body: "Needs your approval in demo", URL: "/?session=s1",
+			Tag: "session-s1", Urgent: true},
+		{Kind: notify.KindTurnDone, Title: "Fix the build", Body: "Finished in demo", URL: "/?session=s1",
+			Tag: "session-s1"},
 		{Kind: notify.KindNeedsYou, Title: "Untitled session", Body: "Has a question", URL: "/?session=s2",
 			Tag: "session-s2", Urgent: true},
 		notify.SandboxFailedNote(),
+		notify.SandboxStoppedNote(),
 		notify.SetupFailedNote("p1", "dev/alpha", "demo"),
 		notify.GitHubLostNote(),
 	}
