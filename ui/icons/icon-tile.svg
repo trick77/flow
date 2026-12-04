@@ -1,8 +1,9 @@
 <!--
-  Source for an apple-touch-icon. Not shipped: ui/icons/ is outside Vite's
-  publicDir, so nothing here is copied into the bundle, and no PNG is made
-  from it yet (iOS takes only a raster apple-touch-icon). Why an opaque
-  #1f1f1e ground and square corners: see ../trakk's ui/icons/icon-tile.svg.
+  Tile form of the icon. Not shipped: ui/icons/ is outside Vite's publicDir.
+  ../public/apple-touch-icon.png (180) and icon-maskable-512.png take this
+  file's gradient and mark, but with the gradient full-bleed (no dark ground)
+  and the mark 60 % / 58 % of the width tall, rendered once as a headless
+  Chromium screenshot of an inline-SVG page; the OS cuts its own shape out.
 
   Same glyph, weight, inner scale 0.5625 and translate 5.25 as
   ../public/icon.svg; see that file for the departures from Iconoir and the
