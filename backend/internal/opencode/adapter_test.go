@@ -9420,20 +9420,53 @@ type groupSignal struct {
 }
 
 // signals records the adapter's process group signals; TestMain installs it, so no test signals a real process (the
-// fixtures' pids are real numbers).
+// fixtures' pids are real numbers). A probe (signal 0) is not recorded: it finds a group alive only while a test
+// marks it so (setAlive), else gone (ESRCH).
 var signals struct {
-	mu   sync.Mutex
-	sent []groupSignal
+	mu     sync.Mutex
+	sent   []groupSignal
+	alive  map[int]bool
+	probes int
 }
 
 func TestMain(m *testing.M) {
 	opencode.KillGroup = func(pgid int, sig syscall.Signal) error {
 		signals.mu.Lock()
 		defer signals.mu.Unlock()
+		if sig == 0 {
+			signals.probes++
+			if signals.alive[pgid] {
+				return nil
+			}
+			return syscall.ESRCH
+		}
 		signals.sent = append(signals.sent, groupSignal{pgid, sig})
 		return nil
 	}
 	os.Exit(m.Run())
+}
+
+// setAlive marks a process group alive or gone for the adapter's probes.
+func setAlive(t *testing.T, pgid int, alive bool) {
+	t.Helper()
+	signals.mu.Lock()
+	defer signals.mu.Unlock()
+	if signals.alive == nil {
+		signals.alive = map[int]bool{}
+	}
+	signals.alive[pgid] = alive
+	t.Cleanup(func() {
+		signals.mu.Lock()
+		delete(signals.alive, pgid)
+		signals.mu.Unlock()
+	})
+}
+
+// probeCount is how many probes the adapter made.
+func probeCount() int {
+	signals.mu.Lock()
+	defer signals.mu.Unlock()
+	return signals.probes
 }
 
 // sentSignals is what the adapter signalled since the test began (resetSignals).
@@ -9540,5 +9573,223 @@ func TestUserShellSignalledOnStop(t *testing.T) {
 	want := []groupSignal{{74382, syscall.SIGTERM}, {74382, syscall.SIGKILL}}
 	if got := sentSignals(); !slices.Equal(got, want) {
 		t.Errorf("signals %v, want %v", got, want)
+	}
+}
+
+// exitedPID is the pid the exiting command's start frame names: the leader of its process group.
+const exitedPID = 53812
+
+// exitedFor is the exiting command's frames as run's, under a shell id and pid of their own.
+func exitedFor(t *testing.T, run, shellID string, pid int) []string {
+	t.Helper()
+	exited, _ := userShellFrames(t)
+	var raws []string
+	for _, fr := range exited {
+		raw := strings.ReplaceAll(fr.raw, userShellRun, run)
+		raw = strings.ReplaceAll(raw, userShellExited, shellID)
+		raws = append(raws, strings.ReplaceAll(raw, fmt.Sprintf(`"pid":%d`, exitedPID), fmt.Sprintf(`"pid":%d`, pid)))
+	}
+	return raws
+}
+
+// detachedRig runs the exiting command once per run, each under its shell id and pid, with every group alive at its
+// end: each row ends detached.
+func detachedRig(t *testing.T, runs, shellIDs []string, pids []int) (*rig, *fakeServe) {
+	t.Helper()
+	old := opencode.ShellProbe
+	opencode.ShellProbe = 20 * time.Millisecond
+	t.Cleanup(func() { opencode.ShellProbe = old })
+	frames := map[string][]string{}
+	for i, run := range runs {
+		frames["msg_"+run] = exitedFor(t, run, shellIDs[i], pids[i])
+		setAlive(t, pids[i], true)
+	}
+	f := newFake(t)
+	f.onShell = func(id, _ string) {
+		for _, raw := range frames[id] {
+			f.push(raw)
+		}
+	}
+	resetSignals(t)
+	r := newRig(t, opts{serve: f})
+	for i, run := range runs {
+		r.shellRun(run, "echo hello-out; echo hello-err >&2; exit 3")
+		r.waitKind(event.KindToolFinished, i+1)
+	}
+	return r, f
+}
+
+// finishes are the logged tool.finished of the command run's row.
+func finishes(t *testing.T, evs []event.Event, run string) []event.ToolFinished {
+	t.Helper()
+	var ends []event.ToolFinished
+	for _, e := range evs {
+		if e.Kind != event.KindToolFinished || e.Cmd != run {
+			continue
+		}
+		var d event.ToolFinished
+		_ = json.Unmarshal(e.Data, &d)
+		ends = append(ends, d)
+	}
+	return ends
+}
+
+// sameEnd reports whether the final end repeats the first one's output and result.
+func sameEnd(first, final event.ToolFinished) bool {
+	return first.ToolID == final.ToolID && first.Output == final.Output && first.Result != nil &&
+		final.Result != nil && first.Result.ExitCode == final.Result.ExitCode
+}
+
+// A command that exits while processes it started still run in its group ends its row detached; once a probe finds
+// the group empty, the final end repeats the first without detached. Nothing is signalled.
+func TestUserShellDetached(t *testing.T) {
+	r, f := detachedRig(t, []string{userShellRun}, []string{userShellExited}, []int{exitedPID})
+	ends := finishes(t, r.events(), userShellRun)
+	if len(ends) != 1 || !ends[0].Detached || ends[0].Status != event.ToolStatusError || ends[0].Result == nil ||
+		ends[0].Result.ExitCode != 3 || ends[0].Output != "hello-out\nhello-err\n" {
+		t.Fatalf("tool.finished %+v, want one detached error with code 3", ends)
+	}
+	n := probeCount()
+	waitFor(t, "a probe", func() bool { return probeCount() > n+1 })
+	if got := finishes(t, r.events(), userShellRun); len(got) != 1 {
+		t.Fatalf("tool.finished %+v while the group lives", got)
+	}
+	setAlive(t, exitedPID, false)
+	ends = finishes(t, r.waitKind(event.KindToolFinished, 2), userShellRun)
+	if len(ends) != 2 || ends[1].Detached || ends[1].Status != event.ToolStatusError || !sameEnd(ends[0], ends[1]) {
+		t.Errorf("tool.finished %+v, want the first again without detached", ends)
+	}
+	n = probeCount()
+	time.Sleep(100 * time.Millisecond)
+	if probeCount() != n {
+		t.Error("the group is probed after it was found empty")
+	}
+	if got := sentSignals(); len(got) != 0 {
+		t.Errorf("signals %v, want none", got)
+	}
+	if _, kills := f.shellCalls(); len(kills) != 0 {
+		t.Errorf("kills %v, want none", kills)
+	}
+}
+
+// A command whose group is empty at its end is no detached one: a single end, as before.
+func TestUserShellNotDetached(t *testing.T) {
+	exited, _ := userShellFrames(t)
+	f := newFake(t)
+	f.onShell = func(string, string) {
+		for _, fr := range exited {
+			f.push(fr.raw)
+		}
+	}
+	r := newRig(t, opts{serve: f})
+	r.shellRun(userShellRun, "echo hello-out; echo hello-err >&2; exit 3")
+	r.waitKind(event.KindToolFinished, 1)
+	time.Sleep(100 * time.Millisecond)
+	if ends := finishes(t, r.events(), userShellRun); len(ends) != 1 || ends[0].Detached {
+		t.Errorf("tool.finished %+v, want one without detached", ends)
+	}
+}
+
+// The shells' stop kills a detached command's leftovers: SIGTERM to its group, SIGKILL once the grace is over with
+// the group still alive, no remove (the server's shell is gone). The final end is interrupted, with the first's
+// output and result.
+func TestUserShellDetachedKilled(t *testing.T) {
+	old := opencode.ShellKillGrace
+	opencode.ShellKillGrace = 100 * time.Millisecond
+	t.Cleanup(func() { opencode.ShellKillGrace = old })
+	r, f := detachedRig(t, []string{userShellRun}, []string{userShellExited}, []int{exitedPID})
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "SIGKILL", func() bool { return len(sentSignals()) == 2 })
+	want := []groupSignal{{exitedPID, syscall.SIGTERM}, {exitedPID, syscall.SIGKILL}}
+	if got := sentSignals(); !slices.Equal(got, want) {
+		t.Errorf("signals %v, want %v", got, want)
+	}
+	setAlive(t, exitedPID, false)
+	ends := finishes(t, r.waitKind(event.KindToolFinished, 2), userShellRun)
+	if len(ends) != 2 || ends[1].Detached || ends[1].Status != event.ToolStatusInterrupted || !sameEnd(ends[0], ends[1]) {
+		t.Errorf("tool.finished %+v, want the first again as interrupted", ends)
+	}
+	if _, kills := f.shellCalls(); len(kills) != 0 {
+		t.Errorf("kills %v, want none", kills)
+	}
+}
+
+// A detached group a probe finds empty after its SIGTERM gets no SIGKILL: its id may be another process's by then.
+func TestUserShellDetachedGoneNoKill(t *testing.T) {
+	old := opencode.ShellKillGrace
+	opencode.ShellKillGrace = 200 * time.Millisecond
+	t.Cleanup(func() { opencode.ShellKillGrace = old })
+	r, _ := detachedRig(t, []string{userShellRun}, []string{userShellExited}, []int{exitedPID})
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "SIGTERM", func() bool { return len(sentSignals()) == 1 })
+	setAlive(t, exitedPID, false)
+	ends := finishes(t, r.waitKind(event.KindToolFinished, 2), userShellRun)
+	if len(ends) != 2 || ends[1].Status != event.ToolStatusInterrupted {
+		t.Errorf("tool.finished %+v", ends)
+	}
+	time.Sleep(400 * time.Millisecond) // past the grace
+	if got, want := sentSignals(), []groupSignal{{exitedPID, syscall.SIGTERM}}; !slices.Equal(got, want) {
+		t.Errorf("signals %v, want %v", got, want)
+	}
+}
+
+// A shells stop with a runId kills only that run's leftovers; the other detached run goes on.
+func TestUserShellDetachedRunStop(t *testing.T) {
+	const (
+		other      = "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c73"
+		otherShell = "sh_240a8f134002OtherShellIdxx"
+		otherPID   = 53813
+	)
+	old := opencode.ShellStopWait
+	opencode.ShellStopWait = 200 * time.Millisecond // the run left alive is killed when the rig stops
+	t.Cleanup(func() { opencode.ShellStopWait = old })
+	r, _ := detachedRig(t, []string{userShellRun, other}, []string{userShellExited, otherShell},
+		[]int{exitedPID, otherPID})
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt,
+		event.TurnInterrupt{Shells: true, RunID: other})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "SIGTERM", func() bool { return len(sentSignals()) == 1 })
+	setAlive(t, otherPID, false)
+	r.waitKind(event.KindToolFinished, 3)
+	time.Sleep(100 * time.Millisecond)
+	evs := r.events()
+	if ends := finishes(t, evs, other); len(ends) != 2 || ends[1].Status != event.ToolStatusInterrupted ||
+		ends[1].Detached || ends[1].ToolID != otherShell {
+		t.Errorf("stopped run's tool.finished %+v", ends)
+	}
+	if ends := finishes(t, evs, userShellRun); len(ends) != 1 || !ends[0].Detached {
+		t.Errorf("other run's tool.finished %+v, want it still detached", ends)
+	}
+	if got, want := sentSignals(), []groupSignal{{otherPID, syscall.SIGTERM}}; !slices.Equal(got, want) {
+		t.Errorf("signals %v, want %v", got, want)
+	}
+}
+
+// A host that goes away kills the leftovers of detached commands: SIGTERM, and SIGKILL before Run returns while the
+// group lives on. Nothing outlives Run.
+func TestUserShellDetachedKilledOnStop(t *testing.T) {
+	old := opencode.ShellStopWait
+	opencode.ShellStopWait = 200 * time.Millisecond
+	t.Cleanup(func() { opencode.ShellStopWait = old })
+	r, f := detachedRig(t, []string{userShellRun}, []string{userShellExited}, []int{exitedPID})
+	if took := r.stop(); took > opencode.ShellStopWait+time.Second {
+		t.Errorf("stop took %s", took)
+	}
+	want := []groupSignal{{exitedPID, syscall.SIGTERM}, {exitedPID, syscall.SIGKILL}}
+	if got := sentSignals(); !slices.Equal(got, want) {
+		t.Errorf("signals %v, want %v", got, want)
+	}
+	if _, kills := f.shellCalls(); len(kills) != 0 {
+		t.Errorf("kills %v, want none", kills)
+	}
+	n := probeCount()
+	time.Sleep(100 * time.Millisecond)
+	if probeCount() != n {
+		t.Error("probes go on after Run returned")
 	}
 }

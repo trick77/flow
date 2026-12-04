@@ -51,7 +51,13 @@ var (
 	ShellStopWait = 2 * time.Second
 	// ShellKillGrace is how long a command the adapter sent SIGTERM has to end before its process group gets SIGKILL.
 	ShellKillGrace = 5 * time.Second
+	// ShellProbe is how often the process group of a command that exited while processes it started still ran
+	// (detached) is checked for them.
+	ShellProbe = 2 * time.Second
 )
+
+// shellStopProbe is how often a host that goes away checks the detached groups it sent SIGTERM for their end.
+const shellStopProbe = 50 * time.Millisecond
 
 // reportStopTries is how many waits stopTurn spreads its interrupts of the parent over ReportStopBound with.
 const reportStopTries = 5
@@ -302,6 +308,12 @@ type run struct {
 	shellAnswers chan shellAnswer
 	// shellGrace brings a command whose SIGTERM grace ran out back into the loop (killShell, shellGraceOver).
 	shellGrace chan *userShell
+	// detached are the owner's commands that exited while processes they started still run in their process group,
+	// by shell id, until a probe finds the group empty; probe ticks every ShellProbe while there is one (probeC is
+	// nil otherwise).
+	detached   map[string]*userShell
+	probe      *time.Ticker
+	probeC     <-chan time.Time
 	shellItems map[string]bool
 	unposted   bool
 	// closedRuns are the runIds of the last commands whose row ended before their start frame was seen, oldest first,
@@ -328,6 +340,8 @@ type userShell struct {
 	// killRequested: a stop or the time limit asked for its kill, so its end is interrupted whatever it reports.
 	// termSent: its process group got SIGTERM, and SIGKILL follows unless its end frame comes within ShellKillGrace.
 	killRequested, termSent bool
+	// ended is a detached command's first tool.finished, which its final one repeats.
+	ended event.ToolFinished
 }
 
 // KillGroup signals the process group pgid leads. A var for tests, which must never signal a real process.
@@ -426,6 +440,8 @@ func (r *run) loop() {
 			r.shellAnswered(a)
 		case sh := <-r.shellGrace:
 			r.shellGraceOver(sh)
+		case <-r.probeC:
+			r.probeDetached()
 		case <-r.a.q.Wake():
 		case fr, ok := <-r.frames:
 			if !ok {
@@ -2967,8 +2983,9 @@ func (r *run) command(c event.Command) {
 		}
 		if p.Shells {
 			// A stop of the owner's commands alone: the turn and the background work go on. Only this stop kills
-			// them: a plain one is also what the host sends to make way for a message, which must not end them.
-			r.killShells(r.ctx)
+			// them: a plain one is also what the host sends to make way for a message, which must not end them. A runId
+			// narrows it to that run's command or its leftover processes.
+			r.killShells(r.ctx, p.RunID)
 			return
 		}
 		r.interrupt(p)
@@ -3397,17 +3414,111 @@ func (r *run) userShellFrame(env Envelope) {
 		// itself exited (143) or signalled. The code it reported stays in the result.
 		s.Status = "killed"
 	}
-	end := userShellFinished(s, o)
+	tf := userShellResult(s, o)
+	if sh.run != "" && sh.pid > 0 && !sh.killRequested && r.groupAlive(sh) {
+		// It exited, but processes it started still run in its group (`server &`): the row says so, and the group
+		// is watched until it is empty.
+		r.detach(sh, tf)
+		return
+	}
+	end := adapterkit.Draft(event.KindToolFinished, tf)
 	end.Cmd = sh.cmd
 	r.emit(end)
 }
 
+// detach shows a command of the owner's that exited while its process group still has processes as detached, and
+// watches the group (probeDetached). Only the owner's: another client's leftovers are not this session's to stop.
+func (r *run) detach(sh *userShell, tf event.ToolFinished) {
+	sh.ended = tf
+	tf.Detached = true
+	end := adapterkit.Draft(event.KindToolFinished, tf)
+	end.Cmd = sh.cmd
+	if r.detached == nil {
+		r.detached = map[string]*userShell{}
+	}
+	r.detached[sh.shellID] = sh
+	if r.probe == nil {
+		r.probe = time.NewTicker(ShellProbe)
+		r.probeC = r.probe.C
+	}
+	r.emit(end)
+}
+
+// probeDetached checks every detached command's process group, and ends the row of each whose group is empty.
+func (r *run) probeDetached() {
+	for _, id := range slices.Sorted(maps.Keys(r.detached)) {
+		if sh := r.detached[id]; !r.groupAlive(sh) {
+			r.finishDetached(sh)
+		}
+	}
+}
+
+// finishDetached forgets a detached command whose group is empty and writes its final tool.finished: the first one's
+// status, output and result, interrupted when a stop killed the group. Its group is never signalled again: its id may
+// be another process's from now on.
+func (r *run) finishDetached(sh *userShell) {
+	delete(r.detached, sh.shellID)
+	if len(r.detached) == 0 {
+		r.stopProbe()
+	}
+	tf := sh.ended
+	if sh.killRequested {
+		tf.Status = event.ToolStatusInterrupted
+	}
+	end := adapterkit.Draft(event.KindToolFinished, tf)
+	end.Cmd = sh.cmd
+	r.emit(end)
+}
+
+// stopProbe stops the watch of the detached groups.
+func (r *run) stopProbe() {
+	if r.probe != nil {
+		r.probe.Stop()
+		r.probe, r.probeC = nil, nil
+	}
+}
+
+// killDetached ends the processes a detached command left: SIGTERM to its group, SIGKILL when the group has not
+// emptied within ShellKillGrace (shellGraceOver). No remove: the server's shell is gone already. The probe that finds
+// the group empty ends its row, as interrupted.
+func (r *run) killDetached(sh *userShell) {
+	if sh.termSent {
+		return
+	}
+	sh.killRequested, sh.termSent = true, true
+	if err := r.signalShell(sh, syscall.SIGTERM); errors.Is(err, syscall.ESRCH) {
+		r.finishDetached(sh)
+		return
+	}
+	time.AfterFunc(ShellKillGrace, func() {
+		select {
+		case r.shellGrace <- sh:
+		case <-r.ctx.Done(): // the host stops: stopShells sends what is left its SIGKILL
+		}
+	})
+}
+
+// groupAlive probes a command's process group: true while a process of it runs. A group that is gone (ESRCH) or no
+// longer this user's (EPERM) is nothing to watch, nor is one the probe fails on.
+func (r *run) groupAlive(sh *userShell) bool {
+	err := KillGroup(sh.pid, 0)
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM):
+	default:
+		r.a.cfg.Log.Warn("opencode shell process group not probed", "shell", sh.shellID, "pid", sh.pid, "err", err)
+	}
+	return false
+}
+
 // killShells kills every command of the owner's that runs: by its shell id once its start frame was seen, else once
-// it is (userShellFrame). Another client's commands are not this session's owner's to stop.
-func (r *run) killShells(ctx context.Context) {
+// it is (userShellFrame), and the processes every detached one left. With runID only that run's. Another client's
+// commands are not this session's owner's to stop.
+func (r *run) killShells(ctx context.Context, runID string) {
 	for _, run := range slices.Sorted(maps.Keys(r.userShells)) {
 		sh := r.userShells[run]
-		if sh.closed {
+		if sh.closed || (runID != "" && run != runID) {
 			continue
 		}
 		if sh.shellID == "" {
@@ -3416,28 +3527,56 @@ func (r *run) killShells(ctx context.Context) {
 		}
 		r.killShell(ctx, sh)
 	}
+	for _, id := range slices.Sorted(maps.Keys(r.detached)) {
+		if sh := r.detached[id]; sh != nil && (runID == "" || sh.run == runID) {
+			r.killDetached(sh)
+		}
+	}
 }
 
 // stopShells kills the owner's commands that run when the host goes away: nobody would see their end. A command whose
 // start frame was not seen yet has no id to kill it by: the stream, still open, is read for those start frames, and
 // each is killed once its id comes. The same reading waits for the end frames of the commands whose process group got
 // SIGTERM, and what has not ended when the wait is over gets SIGKILL here: no grace timer outlives Run. The whole wait
-// is bounded by ShellStopWait, and by ShellKillGrace once a SIGTERM went out.
+// is bounded by ShellStopWait, and by ShellKillGrace once a SIGTERM went out. The processes detached commands left get
+// SIGTERM too, and SIGKILL at the same end unless a probe found their group empty first. No row is ended: nobody
+// takes it any more.
 func (r *run) stopShells() {
-	if len(r.userShells) == 0 && !r.signalledShells() {
+	defer r.stopProbe()
+	if len(r.userShells) == 0 && len(r.detached) == 0 && !r.signalledShells() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), 5*time.Second)
 	defer cancel()
-	r.killShells(ctx)
+	// The rows of detached commands are not ended here (the host is gone): a probe that finds a group empty only
+	// forgets it. Signalled here first, so killShells (whose kill would end the row and start a grace timer) passes
+	// them by.
+	for _, id := range slices.Sorted(maps.Keys(r.detached)) {
+		sh := r.detached[id]
+		sh.killRequested, sh.termSent = true, true
+		if err := r.signalShell(sh, syscall.SIGTERM); errors.Is(err, syscall.ESRCH) {
+			delete(r.detached, id)
+		}
+	}
+	r.killShells(ctx, "")
 	defer r.killSignalled()
 	deadline := time.NewTimer(min(ShellStopWait, ShellKillGrace))
 	defer deadline.Stop()
-	for r.frames != nil && (r.unstartedShells() || r.signalledShells()) {
+	probe := time.NewTicker(shellStopProbe)
+	defer probe.Stop()
+	frames := r.frames
+	for (frames != nil && (r.unstartedShells() || r.signalledShells())) || len(r.detached) > 0 {
 		select {
-		case fr, ok := <-r.frames:
+		case <-probe.C:
+			for _, id := range slices.Sorted(maps.Keys(r.detached)) {
+				if !r.groupAlive(r.detached[id]) {
+					delete(r.detached, id)
+				}
+			}
+		case fr, ok := <-frames:
 			if !ok || fr.err != nil {
-				return
+				frames = nil
+				continue
 			}
 			env := fr.env
 			if env.SessionID != r.sid {
@@ -3482,12 +3621,17 @@ func (r *run) signalledShells() bool {
 	return false
 }
 
-// killSignalled sends SIGKILL to every command that got SIGTERM and whose end frame has not come.
+// killSignalled sends SIGKILL to every command that got SIGTERM and whose end frame has not come, and to every
+// detached group no probe found empty yet; those are forgotten.
 func (r *run) killSignalled() {
 	for _, id := range slices.Sorted(maps.Keys(r.shellRows)) {
 		if sh := r.shellRows[id]; sh.termSent {
 			r.signalShell(sh, syscall.SIGKILL)
 		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(r.detached)) {
+		r.signalShell(r.detached[id], syscall.SIGKILL)
+		delete(r.detached, id)
 	}
 }
 
@@ -3524,9 +3668,10 @@ func (r *run) killShell(ctx context.Context, sh *userShell) {
 	})
 }
 
-// shellGraceOver sends SIGKILL to a command whose SIGTERM grace ran out, unless its end frame came meanwhile.
+// shellGraceOver sends SIGKILL to a command whose SIGTERM grace ran out, unless its end frame came meanwhile; to a
+// detached one's group unless a probe found it empty meanwhile.
 func (r *run) shellGraceOver(sh *userShell) {
-	if r.shellRows[sh.shellID] != sh {
+	if r.shellRows[sh.shellID] != sh && r.detached[sh.shellID] != sh {
 		return
 	}
 	r.a.cfg.Log.Warn("opencode shell command did not end on SIGTERM", "shell", sh.shellID, "pid", sh.pid)
@@ -3534,8 +3679,8 @@ func (r *run) shellGraceOver(sh *userShell) {
 }
 
 // signalShell signals a command's process group. One that is gone already (ESRCH), or no longer this user's (EPERM),
-// is nothing to stop.
-func (r *run) signalShell(sh *userShell, sig syscall.Signal) {
+// is nothing to stop. It returns what the signal returned.
+func (r *run) signalShell(sh *userShell, sig syscall.Signal) error {
 	err := KillGroup(sh.pid, sig)
 	switch {
 	case err == nil:
@@ -3546,6 +3691,7 @@ func (r *run) signalShell(sh *userShell, sig syscall.Signal) {
 		r.a.cfg.Log.Warn("opencode shell command not signalled", "shell", sh.shellID, "pid", sh.pid, "sig", sig,
 			"err", err)
 	}
+	return err
 }
 
 // shellPID is the pid a session.shell.started frame names for the command; 0 without one.
