@@ -441,15 +441,16 @@ function ShellStatus({ row }: { row: ToolRow }) {
 // processes it left running after it exited.
 function ShellStop({
   row,
+  sessionId,
   onError,
 }: {
   row: ToolRow;
+  sessionId: string;
   onError: (code: ErrorCode | null) => void;
 }) {
   const { t } = useTranslation("timeline");
   const [stopping, setStopping] = useState(false);
-  const sessionId = row.sessionId;
-  if (sessionId === undefined || row.runId === undefined) return null;
+  if (row.runId === undefined) return null;
   const runId = row.runId;
   const stop = () => {
     setStopping(true);
@@ -480,9 +481,11 @@ function ShellStop({
 export function UserShellRow({
   row,
   itemKey,
+  sessionId,
 }: {
   row: ToolRow;
   itemKey: string;
+  sessionId: string;
 }) {
   const { t } = useTranslation("timeline");
   const [toggled, setToggled] = useState<boolean>();
@@ -518,7 +521,9 @@ export function UserShellRow({
               {t("shellBackground")}
             </span>
           )}
-          {live && <ShellStop row={row} onError={setError} />}
+          {live && (
+            <ShellStop row={row} sessionId={sessionId} onError={setError} />
+          )}
           {!detached && <ShellStatus row={row} />}
         </div>
         {live && error && (
@@ -992,10 +997,12 @@ function FoldLine({
 // as steps arrive.
 export function ActivityFold({
   fold,
+  sessionId,
   live = false,
   thinking,
 }: {
   fold: FoldItem;
+  sessionId: string;
   live?: boolean;
   thinking?: Thinking;
 }) {
@@ -1004,7 +1011,9 @@ export function ActivityFold({
   // The owner's own command: on the user's side, never folded away.
   const shell = fold.rows.length === 1 ? fold.rows[0] : undefined;
   if (shell?.type === "tool" && shell.origin === "user") {
-    return <UserShellRow row={shell} itemKey={fold.key} />;
+    return (
+      <UserShellRow row={shell} itemKey={fold.key} sessionId={sessionId} />
+    );
   }
   const hasRows = fold.rows.length > 0;
   // An ended turn's group: only work that outlived the turn runs.

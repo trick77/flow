@@ -2672,11 +2672,7 @@ describe("foldEvents with the owner's shell commands", () => {
       ),
     ]);
     const row = (detached.items[0] as FoldItem).rows[0] as ToolRow;
-    expect(row).toMatchObject({
-      runId: "run-7",
-      sessionId: "s1",
-      detached: true,
-    });
+    expect(row).toMatchObject({ runId: "run-7", detached: true });
     expect(row.finished?.output).toBe("a\n");
     // The composer's shells-only stop still covers it.
     expect(detached.shellRunning).toBe(true);
@@ -2711,12 +2707,43 @@ describe("foldEvents with the owner's shell commands", () => {
     expect(done.finished?.output).toBe("a\nb\n");
     expect(final.shellRunning).toBe(false);
 
-    // The host gone takes the leftovers along; the command's end stays.
+    // The host gone killed the leftovers; output and exit code stay.
     const gone = hostGone(detached);
     const left = (gone.items[0] as FoldItem).rows[0] as ToolRow;
     expect(left.detached).toBeUndefined();
-    expect(left.finished?.status).toBe("ok");
+    expect(left.finished?.status).toBe("interrupted");
+    expect(left.finished?.output).toBe("a\n");
     expect(gone.shellRunning).toBe(false);
+  });
+
+  it("ends a detached command's leftovers with its host", () => {
+    const f = foldGrown([
+      { ...shell("shell-d", 1, "npm run dev &"), cmd: "run-7" },
+      mk(
+        "tool.finished",
+        {
+          toolId: "shell-d",
+          status: "ok",
+          output: "a\n",
+          result: { exitCode: 0 },
+          detached: true,
+        },
+        { seq: 2 },
+      ),
+      shell("shell-r", 3, "sleep 60"),
+      mk("session.resumed", { reason: "host_restart" }, { seq: 4 }),
+    ]);
+    const [d, r] = (f.items as FoldItem[])
+      .filter((i) => i.type === "fold")
+      .map((i) => i.rows[0] as ToolRow);
+    expect(d.detached).toBeUndefined();
+    expect(d.finished).toMatchObject({
+      status: "interrupted",
+      output: "a\n",
+      result: { exitCode: 0 },
+    });
+    expect(r.finished?.status).toBe("interrupted");
+    expect(f.shellRunning).toBe(false);
   });
 
   it("ends a running command with its host", () => {
