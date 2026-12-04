@@ -73,6 +73,9 @@ type Config struct {
 	JanitorHours int
 	// HomeVolume is the custom volume mounted into every sandbox (layout.HomeVolume); IncusPool holds it.
 	HomeVolume, IncusPool string
+	// WorkVolume is the custom volume mounted at layout.WorkVolume (checkouts, worktrees, session logs): a rebuild
+	// keeps it. Never HomeVolume: the Incus device is named after the volume, one would replace the other.
+	WorkVolume string
 	// FlowdDir holds flowd-linux-amd64 and flowd-linux-arm64, the binaries Flow pushes into sandboxes; SidecarDir
 	// the sidecar bundle delivered with them (package.json, dist/, production node_modules).
 	FlowdDir, SidecarDir string
@@ -180,6 +183,7 @@ func Load(getenv func(string) string) (Config, error) {
 		GitHubClientID:      r.String("BACKEND_GITHUB_CLIENT_ID", ""),
 		SetupTimeout:        r.Duration("BACKEND_SETUP_TIMEOUT", DefaultSetupTimeout),
 		HomeVolume:          r.String("BACKEND_HOME_VOLUME", "flow-home"),
+		WorkVolume:          r.String("BACKEND_WORK_VOLUME", "flow-work"),
 		// Where backend/Containerfile puts them.
 		FlowdDir:   r.String("BACKEND_FLOWD_DIR", "/opt/flow"),
 		SidecarDir: r.String("BACKEND_SIDECAR_DIR", "/opt/flow/sidecar"),
@@ -190,6 +194,9 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg.Session = loadSessionLimits(r, cfg.SandboxCPUs)
 	if cfg.SandboxReservedCPUs < 0 {
 		r.Fail("BACKEND_SANDBOX_RESERVED_CPUS: want 0 (no reserve) or more")
+	}
+	if cfg.WorkVolume != "" && cfg.WorkVolume == cfg.HomeVolume {
+		r.Fail("BACKEND_WORK_VOLUME: must differ from BACKEND_HOME_VOLUME")
 	}
 	if cfg.SetupTimeout <= 0 {
 		r.Fail("BACKEND_SETUP_TIMEOUT: want a duration above zero")

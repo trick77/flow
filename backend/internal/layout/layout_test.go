@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"path"
 	"strings"
 	"testing"
 )
@@ -8,15 +9,15 @@ import (
 func TestPaths(t *testing.T) {
 	id := "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d"
 	for got, want := range map[string]string{
-		ProjectWork("web-4c5d"):                  "/home/flow/work/web-4c5d",
-		SessionsRoot("web-4c5d"):                 "/home/flow/work/web-4c5d/.sessions",
-		SessionDir("web-4c5d", "flaky"):          "/home/flow/work/web-4c5d/.sessions/flaky",
-		Worktree("web-4c5d", "flaky", "riptide"): "/home/flow/work/web-4c5d/.sessions/flaky/riptide",
-		Checkout("web-4c5d", "riptide"):          "/home/flow/work/web-4c5d/riptide",
-		EventLog(id):                             "/var/lib/flow/sessions/" + id + "/events.jsonl",
+		ProjectWork("web-4c5d"):                  "/srv/flow-work/work/web-4c5d",
+		SessionsRoot("web-4c5d"):                 "/srv/flow-work/work/web-4c5d/.sessions",
+		SessionDir("web-4c5d", "flaky"):          "/srv/flow-work/work/web-4c5d/.sessions/flaky",
+		Worktree("web-4c5d", "flaky", "riptide"): "/srv/flow-work/work/web-4c5d/.sessions/flaky/riptide",
+		Checkout("web-4c5d", "riptide"):          "/srv/flow-work/work/web-4c5d/riptide",
+		EventLog(id):                             "/srv/flow-work/sessions/" + id + "/events.jsonl",
 		HostSocket(id):                           "/run/flow/sessions/" + id + "/host.sock",
-		SessionSpecFile(id):                      "/var/lib/flow/sessions/" + id + "/spec.json",
-		SessionClaim("web-4c5d", "flaky"):        "/var/lib/flow/session-dirs/web-4c5d/flaky",
+		SessionSpecFile(id):                      "/srv/flow-work/sessions/" + id + "/spec.json",
+		SessionClaim("web-4c5d", "flaky"):        "/srv/flow-work/session-dirs/web-4c5d/flaky",
 		TerminalSocket("t1"):                     "/run/flow/terminals/t1.sock",
 		Release("0.3.0"):                         "/opt/flow/releases/0.3.0",
 		HostUnit(id):                             "flow-session-" + id + ".service",
@@ -43,10 +44,30 @@ func TestPaths(t *testing.T) {
 		}
 	}
 	// Nothing per project may live on the shared home volume.
-	for _, p := range []string{Work, Logs, Run, State} {
+	for _, p := range []string{Work, Logs, Run, State, WorkVolume} {
 		if strings.HasPrefix(p, HomeVolume) {
 			t.Errorf("%s is on the shared home volume", p)
 		}
+	}
+	// The work survives a rebuild; jobs and the OpenCode drop markers go with the root filesystem.
+	for _, p := range []string{Work, Logs, SessionClaim("p", "s")} {
+		if !strings.HasPrefix(p, WorkVolume+"/") {
+			t.Errorf("%s is not on the work volume", p)
+		}
+	}
+	for _, p := range []string{JobDir, OpenCodeDrop, State} {
+		if strings.HasPrefix(p, WorkVolume) {
+			t.Errorf("%s is on the work volume", p)
+		}
+	}
+	for _, d := range WorkDirs {
+		if !strings.HasPrefix(d.Path, WorkVolume+"/") {
+			t.Errorf("work dir %s is not on the work volume", d.Path)
+		}
+	}
+	if last := WorkDirs[len(WorkDirs)-1]; last.Path != path.Dir(path.Dir(SessionClaim("p", "s"))) || !last.Root ||
+		last.Mode != 0o700 {
+		t.Errorf("claims directory %+v is not root's 0700", last)
 	}
 }
 

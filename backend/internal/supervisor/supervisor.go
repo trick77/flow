@@ -280,10 +280,11 @@ func (s *Supervisor) envReady() error {
 // without a list keeps the one held, and a failed write is retried at the next push, newer or not. The OpenCode
 // provider keys take effect right after the push as well: the sandbox's opencode serve unit is started, stopped or
 // restarted in line with them once the push has returned (kickOpenCode).
-// Every push also makes the home volume's directories: Flow pushes at every bring-up, so a volume attached to a
-// running sandbox gets them without a flowd restart.
+// Every push also makes the home and work volumes' directories: Flow pushes at every bring-up, so a volume attached
+// to a running sandbox gets them without a flowd restart.
 func (s *Supervisor) PutEnv(ctx context.Context, e flowdproto.Env) error {
 	s.homeDirs()
+	s.workDirs()
 	s.mu.Lock()
 	newer := e.Revision > s.env
 	listed := newer && e.Projects != nil

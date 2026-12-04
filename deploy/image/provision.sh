@@ -8,11 +8,12 @@ SHARE=/usr/local/share/flow
 # shellcheck source=deploy/image/versions.sh
 . "$SHARE/versions.sh"
 
-# Flow's paths (backend/internal/layout): agent user and uid, the home volume's caches.
+# Flow's paths (backend/internal/layout): agent user and uid, the home volume's caches, the work volume.
 AGENT=flow
 AGENT_UID=65532
 HOME_DIR=/home/flow
 HOME_VOLUME=/srv/flow-home
+WORK_VOLUME=/srv/flow-work
 CLAUDE_CONFIG=$HOME_VOLUME/claude
 XDG_CONFIG=$HOME_VOLUME/config
 XDG_DATA=$HOME_VOLUME/data
@@ -114,7 +115,9 @@ install -d -m 0755 /opt/flow/releases /var/lib/flow
 # /etc/flow holds flowd.json (root 0600, pushed by Flow) and the Claude settings layer, which the agent user's CLI
 # reads: the directory itself must be searchable.
 install -d -m 0755 /etc/flow
-install -d -o "$AGENT" -g "$AGENT" -m 0755 "$HOME_DIR/work" "$HOME_DIR/work/.sessions"
+# The work volume's mount point (checkouts, worktrees, session logs: what a rebuild keeps). flowd makes its
+# directories at its start and on every environment push, with or without the volume.
+install -d -m 0755 "$WORK_VOLUME"
 # The home volume's mount point with every directory layout names on it (claude.Env points CLAUDE_CONFIG_DIR,
 # XDG_CONFIG_HOME and XDG_DATA_HOME there in every session), agent-owned, so a sandbox works without the volume too.
 # A volume mounted over it hides these: a new custom volume's root is root 0711 (measured), so whoever attaches it

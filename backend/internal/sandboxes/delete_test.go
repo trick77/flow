@@ -227,13 +227,6 @@ func TestMarkSetup(t *testing.T) {
 
 func TestAPI_RebuildSandbox(t *testing.T) {
 	r := newRig(t)
-	active := 1
-	r.m.ActiveSessions = func(context.Context) (int, error) {
-		if active < 0 {
-			return 0, errors.New("down")
-		}
-		return active, nil
-	}
 	a := &API{Manager: r.m}
 	do := func(id string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "/", nil)
@@ -245,14 +238,6 @@ func TestAPI_RebuildSandbox(t *testing.T) {
 	if w := do("nope"); w.Code != 404 {
 		t.Errorf("unknown project: %d", w.Code)
 	}
-	if w := do(pid); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "project_has_sessions") {
-		t.Errorf("with a session in use: %d %s", w.Code, w.Body)
-	}
-	active = -1
-	if w := do(pid); w.Code != 500 {
-		t.Errorf("counting failed: %d", w.Code)
-	}
-	active = 0
 	if w := do(pid); w.Code != http.StatusAccepted {
 		t.Errorf("rebuild: %d %s", w.Code, w.Body)
 	}

@@ -24,6 +24,7 @@ import (
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
+	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/sandboxes"
 	"github.com/trick77/flow/internal/store"
@@ -112,8 +113,8 @@ func TestCreateFollowAndList(t *testing.T) {
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	if s.Summary.Title != "Persist the sidebar width" || s.Summary.Branch != "flow/persist-the-sidebar-width" ||
-		s.Dir != "/home/flow/work/demo-p1/.sessions/persist-the-sidebar-width" || len(s.Worktrees) != 2 ||
-		s.Worktrees[0].Path != "/home/flow/work/demo-p1/.sessions/persist-the-sidebar-width/toolkit" ||
+		s.Dir != layout.SessionDir("demo-p1", "persist-the-sidebar-width") || len(s.Worktrees) != 2 ||
+		s.Worktrees[0].Path != layout.Worktree("demo-p1", "persist-the-sidebar-width", "toolkit") ||
 		s.Worktrees[1].BaseRef != "origin/main" || s.Summary.ClaudeAuth != "subscription_token" {
 		t.Fatalf("session %+v", s)
 	}

@@ -317,7 +317,7 @@ func TestSessionLifecycle(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
 	st, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit", DefaultBranch: "master"})
-	if err != nil || st.Path != "/home/flow/work/proj-abc123/toolkit" || len(st.HeadSHA) != 40 {
+	if err != nil || st.Path != layout.Checkout(testPD, "toolkit") || len(st.HeadSHA) != 40 {
 		t.Fatalf("EnsureRepo = %+v, %v", st, err)
 	}
 	if _, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit"}); err != nil {
@@ -332,7 +332,7 @@ func TestSessionLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ss.Unit != flowdproto.UnitActive || len(ss.Worktrees) != 2 || ss.Dir != "/home/flow/work/proj-abc123/.sessions/demo" {
+	if ss.Unit != flowdproto.UnitActive || len(ss.Worktrees) != 2 || ss.Dir != layout.SessionDir(testPD, "demo") {
 		t.Fatalf("session %+v", ss)
 	}
 	for _, repo := range []string{"toolkit", "ship"} {
@@ -496,7 +496,7 @@ func TestRefusals(t *testing.T) {
 		}
 	}
 	for _, path := range []string{"/v1/sessions/s1/events?after=-1", "/v1/sessions/s1/events?after=x"} {
-		_ = os.MkdirAll(filepath.Join(r.root, "var/lib/flow/sessions/s1"), 0o755)
+		_ = os.MkdirAll(filepath.Join(r.root, layout.Logs, "s1"), 0o755)
 		_ = os.WriteFile(filepath.Join(r.root, layout.SessionSpecFile("s1")), []byte(`{}`), 0o644)
 		req, _ := http.NewRequest(http.MethodGet, r.srv.URL+path, nil)
 		req.Header.Set("Authorization", "Bearer tok")
