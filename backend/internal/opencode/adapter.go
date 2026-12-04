@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -42,6 +43,8 @@ var (
 	// starts (stopTurn): measured, that run starts in the same millisecond as the child's end, so a short bound catches
 	// it.
 	ReportStopBound = 2 * time.Second
+	// ShellTimeout bounds a command the owner runs in bash mode (shell.run): one that runs longer is killed.
+	ShellTimeout = 10 * time.Minute
 )
 
 // reportStopTries is how many waits stopTurn spreads its interrupts of the parent over ReportStopBound with.
@@ -282,6 +285,37 @@ type run struct {
 	jobsListed bool
 	reported   map[string]bool
 	missing    map[string]bool
+	// userShells are the owner's bash-mode commands (shell.run) whose row has not ended, by runId; shellRows are the
+	// rows the server's session.shell.* frames show, by shell id, another client's commands included (no runId).
+	// shellAnswers brings each command's call back into the loop once the server answered it. shellItems are the
+	// inbox ids of the synthetic items carrying such a command's result: the server enqueues them without starting a
+	// run, and the next prompt takes them in, so none is a run's trigger. unposted: a shell.run ensured the session,
+	// so this life's first post has not gone out yet and still stops an earlier life's execution first (send).
+	userShells   map[string]*userShell
+	shellRows    map[string]*userShell
+	shellAnswers chan shellAnswer
+	shellItems   map[string]bool
+	unposted     bool
+}
+
+// userShell is one command the owner ran in bash mode, from its shell.run to its row's end.
+type userShell struct {
+	// run is the shell.run's runId, cmd the command's id the host matches the row's drafts by; both empty for a
+	// command another client ran.
+	run, cmd, command string
+	// shellID is the server's id once its start frame was seen; toolID is the row's id once its tool.started went out.
+	shellID, toolID string
+	// answered: the call returned. unseen: the stream broke while the command ran, so its frames may be lost. kill: a
+	// stop came before the start frame, so the shell is killed once its id is known. closed: the row ended without
+	// the end frame (a failed call, lost frames); a late frame of it is dropped.
+	answered, unseen, kill, closed bool
+}
+
+// shellAnswer is how a shell.run's call returned: err when it failed, timedOut when ShellTimeout ended it.
+type shellAnswer struct {
+	run      string
+	err      error
+	timedOut bool
 }
 
 // subagent is one child session's work as this session shows it: call is the tool call of this session that started
@@ -333,7 +367,7 @@ func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 		effort = event.EffortDefault
 	}
 	r := &run{a: a, ctx: ctx, out: out, sid: sessionID(a.cfg.Session), delay: a.cfg.Reconnect,
-		mode: mode, cap: modeCap, model: model, effort: effort}
+		mode: mode, cap: modeCap, model: model, effort: effort, shellAnswers: make(chan shellAnswer, 16)}
 	// The requests read the mode and cap at each prompt, since a settings.set changes them while the run lives, and
 	// the tool lookup from the open turn: without one no call is known.
 	r.requests = &requests{r: a.cfg.Client, sid: r.sid, cwd: a.cfg.Dir,
@@ -361,8 +395,11 @@ func (r *run) loop() {
 			r.closeStream()
 			// Read before stopTurn clears the turn: what stopTurn interrupts may still be running on serve.
 			r.mcpKeep = r.turn != nil || r.dirty || r.unchecked || len(r.running) > 0
+			r.stopShells()
 			r.stopTurn()
 			return
+		case a := <-r.shellAnswers:
+			r.shellAnswered(a)
 		case <-r.a.q.Wake():
 		case fr, ok := <-r.frames:
 			if !ok {
@@ -489,6 +526,8 @@ func (r *run) broke(err error) {
 		return
 	}
 	r.a.cfg.Log.Warn("opencode event stream ended", "err", err)
+	// The owner's commands that run lose their frames with the stream: one whose call returned already ends here.
+	r.shellsUnseen()
 	if len(r.running) > 0 {
 		// The children's frames in the break are lost as this session's are; their records bring them back.
 		r.childrenUnseen = true
@@ -616,6 +655,12 @@ func (r *run) coverCatchUp() {
 		// A run whose trigger is the anchor of a turn that ended while it ran on (stale) is that turn's run, shown
 		// already: it is the tail the turn drops (oldTail), not its own, and its end frame ends nothing; a report run
 		// the turn takes starts after it.
+		// The owner's commands and their result items start no run: the trigger is the first entry after them.
+		if i := runTrigger(msgs); i >= 0 {
+			msgs = msgs[i:]
+		} else {
+			msgs = nil
+		}
 		take := found && len(msgs) > 0 && msgs[0].Type == "synthetic" && msgs[0].ID != r.stale
 		if take && r.mutedTrigger(msgs[0]) {
 			r.muteRun()
@@ -976,9 +1021,16 @@ func (r *run) resumeProviderRun() bool {
 		r.a.cfg.Log.Warn("opencode message list not read after a reconnect", "err", err)
 		return false
 	}
-	if !found || len(msgs) == 0 || msgs[0].Type != "synthetic" {
+	if !found {
 		return false
 	}
+	// The owner's commands (and their result items, taken in with a prompt) start no run: the run's trigger is the
+	// first entry after them.
+	i := runTrigger(msgs)
+	if i < 0 || msgs[i].Type != "synthetic" {
+		return false
+	}
+	msgs = msgs[i:]
 	if msgs[0].ID == r.stale {
 		// The run of a turn that ended here while its execution still ran: shown already, its rows and steps would come
 		// twice. The caller stops it before the next post instead.
@@ -1379,6 +1431,18 @@ func (r *run) frame(env Envelope) {
 		r.childDeleted(env.SessionID, env.Created)
 		return
 	}
+	if env.SessionID == r.sid && (env.Type == "session.shell.started" || env.Type == "session.shell.ended") {
+		// A command of the owner's: its row belongs to no turn, with one open or not, and settles nothing of one.
+		r.userShellFrame(env)
+		return
+	}
+	// The delivery of a user command's result item, taken in with a prompt: never a run's trigger.
+	shellItem := false
+	if env.SessionID == r.sid && env.Type == "session.inbox.delivered" {
+		id := inboxID(env.Data)
+		shellItem = r.shellItems[id]
+		delete(r.shellItems, id)
+	}
 	// muted: this frame is the end of a run muteRun stopped. The flag goes before the end is handled, so the end of a
 	// turn it closes opens the next one for a child that still works (coverRunning).
 	muted := false
@@ -1489,7 +1553,7 @@ func (r *run) frame(env Envelope) {
 		}
 		return
 	}
-	if r.turn.provider && r.turn.anchor == "" && env.Type == "session.inbox.delivered" {
+	if r.turn.provider && r.turn.anchor == "" && env.Type == "session.inbox.delivered" && !shellItem {
 		// The first item the server delivers into a run it started is the run's trigger (a synthetic item: a
 		// background result), and the record lists the run's entries above it under the same id: it is the anchor a
 		// catch-up finds the run's record by. A crossed message's delivery never gets here, as it adopted above.
@@ -2331,6 +2395,15 @@ func (r *run) inboxFrame(env Envelope) {
 			return
 		}
 		md := d.Item.Payload.Metadata
+		if userShellItem(md) {
+			// The result of a command the owner ran: no job's, never muted, and no run starts for it (resume false).
+			// The next prompt takes it in, so the model sees it then.
+			if r.shellItems == nil {
+				r.shellItems = map[string]bool{}
+			}
+			r.shellItems[d.InboxID] = true
+			return
+		}
 		// A subagent's result item ends no job: the child's own end frame did (childEnded).
 		if md.ChildID == "" {
 			if ended, ok := r.jobEnded(md.JobID, md.State, md.Exit); ok {
@@ -2842,7 +2915,11 @@ func (r *run) command(c event.Command) {
 	switch c.Kind {
 	case event.CmdMessageSend:
 		r.send(c)
+	case event.CmdShellRun:
+		r.shell(c)
 	case event.CmdTurnInterrupt:
+		// Any stop ends the owner's commands that run too, a turn open or not.
+		r.killShells(r.ctx)
 		var p event.TurnInterrupt
 		if len(c.Data) > 0 {
 			if err := json.Unmarshal(c.Data, &p); err != nil {
@@ -2987,7 +3064,7 @@ func (r *run) send(c event.Command) {
 		r.sendFailed()
 		return
 	}
-	fresh := !r.ensured
+	fresh := !r.ensured || r.unposted
 	if !r.ensured {
 		if err := r.ensure(); err != nil {
 			r.a.cfg.Log.Error("opencode session not ensured", "err", err)
@@ -3013,17 +3090,10 @@ func (r *run) send(c event.Command) {
 			r.sendFailed()
 			return
 		}
-		r.dirty, r.unchecked, r.stale = false, false, ""
+		r.dirty, r.unchecked, r.stale, r.unposted = false, false, "", false
 	}
-	if !r.started {
-		r.started = true
-		// The host logs this as its provider_session notice and keeps only the id; the rest is what the contract
-		// requires, not what the host reads.
-		if !r.emit(adapterkit.Draft(event.KindSessionStarted, event.SessionStarted{
-			Provider: event.ProviderOpencode, Model: r.model, Effort: r.effort, Mode: r.mode, ModeCap: r.cap,
-			ProviderSessionID: r.sid, Cwd: r.a.cfg.Dir})) {
-			return
-		}
+	if !r.sessionStarted() {
+		return
 	}
 	r.takeBackAllUnsure()
 	posted := promptID(m.MessageID)
@@ -3067,6 +3137,248 @@ func (r *run) send(c event.Command) {
 	r.deliverFails = 0
 	r.stopAcked = false
 	r.armDelivery()
+}
+
+// sessionStarted emits the session.started draft once a life; false when the host stopped taking drafts.
+func (r *run) sessionStarted() bool {
+	if r.started {
+		return true
+	}
+	r.started = true
+	// The host logs this as its provider_session notice and keeps only the id; the rest is what the contract
+	// requires, not what the host reads.
+	return r.emit(adapterkit.Draft(event.KindSessionStarted, event.SessionStarted{
+		Provider: event.ProviderOpencode, Model: r.model, Effort: r.effort, Mode: r.mode, ModeCap: r.cap,
+		ProviderSessionID: r.sid, Cwd: r.a.cfg.Dir}))
+}
+
+// shell runs a command of the owner's (bash mode) through the server's own shell call, outside any turn: the server
+// shows it as session.shell.* frames, which map to a row of the user's (userShellFrame), and hands its result to the
+// model with the next prompt itself. The call lasts as long as the command, so it runs beside the loop, bounded by
+// ShellTimeout; its answer comes back through shellAnswers. A call that fails before the command started ends the row
+// as an error, so it never spins.
+func (r *run) shell(c event.Command) {
+	var p event.ShellRun
+	if err := json.Unmarshal(c.Data, &p); err != nil || p.RunID == "" {
+		r.a.cfg.Log.Warn("opencode shell.run unreadable", "cmd", c.ID, "err", err)
+		return
+	}
+	if r.userShells[p.RunID] != nil {
+		return // a repeat of a command that runs
+	}
+	if r.userShells == nil {
+		r.userShells = map[string]*userShell{}
+	}
+	sh := &userShell{run: p.RunID, cmd: c.ID, command: p.Command}
+	r.userShells[p.RunID] = sh
+	if !r.awaitConnected() {
+		r.closeShell(sh, errors.New("the opencode event stream is not connected"))
+		return
+	}
+	if !r.ensured {
+		if err := r.ensure(); err != nil {
+			r.a.cfg.Log.Error("opencode session not ensured", "err", err)
+			r.closeShell(sh, err)
+			return
+		}
+		r.ensured, r.unposted = true, true
+	}
+	if !r.sessionStarted() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.ctx, ShellTimeout)
+	go func() {
+		defer cancel()
+		err := r.a.cfg.Client.Shell(ctx, r.sid, promptID(p.RunID), p.Command)
+		a := shellAnswer{run: p.RunID, err: err, timedOut: errors.Is(ctx.Err(), context.DeadlineExceeded)}
+		select {
+		case r.shellAnswers <- a:
+		case <-r.ctx.Done(): // the host stops: the loop reads no more
+		}
+	}()
+}
+
+// shellAnswered takes a shell.run's returned call. A command that outlived ShellTimeout is killed, and its end frame
+// ends the row. A call that failed before the start frame was seen ends the row as an error; one whose frames the
+// stream lost ends it here (shellsUnseen). Otherwise the end frame is on its way.
+func (r *run) shellAnswered(a shellAnswer) {
+	sh := r.userShells[a.run]
+	if sh == nil || sh.closed {
+		return
+	}
+	sh.answered = true
+	switch {
+	case a.timedOut && sh.shellID != "" && !sh.unseen:
+		r.a.cfg.Log.Warn("opencode shell command timed out", "cmd", sh.cmd, "shell", sh.shellID)
+		r.killShell(r.ctx, sh.shellID)
+	case a.timedOut && sh.shellID == "":
+		r.closeShell(sh, fmt.Errorf("the command did not start within %s", ShellTimeout))
+	case a.err != nil && sh.shellID == "":
+		r.a.cfg.Log.Error("opencode shell command failed", "cmd", sh.cmd, "err", a.err)
+		r.closeShell(sh, a.err)
+	case sh.unseen:
+		if a.timedOut {
+			r.killShell(r.ctx, sh.shellID)
+		}
+		r.closeShell(sh, errors.New("the opencode event stream broke while the command ran: its output was not seen"))
+	}
+}
+
+// shellsUnseen marks the owner's commands that run as unseen when the stream breaks: the frames in the break are lost
+// for good (no replay). One whose call returned already cannot end by a frame any more, so its row ends here.
+func (r *run) shellsUnseen() {
+	for _, run := range slices.Sorted(maps.Keys(r.userShells)) {
+		sh := r.userShells[run]
+		if sh.closed {
+			continue
+		}
+		sh.unseen = true
+		if sh.answered {
+			r.closeShell(sh, errors.New("the opencode event stream broke while the command ran: its output was not seen"))
+		}
+	}
+}
+
+// closeShell ends a command's row without its end frame, as an error carrying why: its start too when that never went
+// out (under "shell-<runId>"). The command stays known as closed, so a late frame of it adds nothing.
+func (r *run) closeShell(sh *userShell, why error) {
+	sh.closed = true
+	if sh.toolID == "" {
+		sh.toolID = "shell-" + sh.run
+		start := userShellStarted(shellInfo{ID: sh.toolID, Command: sh.command})
+		start.Cmd = sh.cmd
+		if !r.emit(start) {
+			return
+		}
+	}
+	end := adapterkit.Draft(event.KindToolFinished, event.ToolFinished{ToolID: sh.toolID,
+		Status: event.ToolStatusError, Output: why.Error()})
+	end.Cmd = sh.cmd
+	r.emit(end)
+}
+
+// userShellFrame maps a session.shell.started or session.shell.ended frame of this session to its row, outside any
+// turn. The start frame is tied to its shell.run by its event id, which the server derives from the id the call
+// passed (Shell); a start of another client's command has no runId and goes out without a command id. An end whose
+// start was not seen (lost in a break) brings the row's start first. A stop that came before the start is applied
+// once the shell's id is known.
+func (r *run) userShellFrame(env Envelope) {
+	s, o, ok := decodeUserShell(env.Data)
+	if !ok {
+		r.a.cfg.Log.Debug("opencode shell frame without a shell", "type", env.Type, "frame", env.ID)
+		return
+	}
+	if r.shellRows == nil {
+		r.shellRows = map[string]*userShell{}
+	}
+	sh := r.shellRows[s.ID]
+	if env.Type == "session.shell.started" {
+		if sh != nil {
+			return // seen already
+		}
+		sh = r.userShells[strings.TrimPrefix(env.ID, "evt_")]
+		if sh == nil || sh.shellID != "" {
+			sh = &userShell{command: s.Command}
+		}
+		sh.shellID = s.ID
+		r.shellRows[s.ID] = sh
+		if sh.closed {
+			// Its row ended already (the call failed or timed out first): the command is not left running unseen.
+			r.killShell(r.ctx, s.ID)
+			return
+		}
+		sh.toolID = s.ID
+		start := userShellStarted(s)
+		start.Cmd = sh.cmd
+		r.emit(start)
+		if sh.kill {
+			r.killShell(r.ctx, s.ID)
+		}
+		return
+	}
+	if sh == nil {
+		// The start went by unseen: the command of a shell.run that waits for its frames and runs the same command,
+		// or else another client's.
+		for _, run := range slices.Sorted(maps.Keys(r.userShells)) {
+			if u := r.userShells[run]; u.shellID == "" && !u.closed && u.command == s.Command {
+				sh = u
+				break
+			}
+		}
+		if sh == nil {
+			sh = &userShell{command: s.Command}
+		}
+		sh.shellID = s.ID
+	}
+	delete(r.shellRows, s.ID)
+	if sh.run != "" {
+		delete(r.userShells, sh.run)
+	}
+	if sh.closed {
+		return
+	}
+	if sh.toolID == "" {
+		sh.toolID = s.ID
+		start := userShellStarted(s)
+		start.Cmd = sh.cmd
+		if !r.emit(start) {
+			return
+		}
+	}
+	end := userShellFinished(s, o)
+	end.Cmd = sh.cmd
+	r.emit(end)
+}
+
+// killShells kills every command of the owner's that runs: by its shell id once its start frame was seen, else once
+// it is (userShellFrame). Another client's commands are not this session's owner's to stop.
+func (r *run) killShells(ctx context.Context) {
+	for _, run := range slices.Sorted(maps.Keys(r.userShells)) {
+		sh := r.userShells[run]
+		if sh.closed {
+			continue
+		}
+		if sh.shellID == "" {
+			sh.kill = true
+			continue
+		}
+		r.killShell(ctx, sh.shellID)
+	}
+}
+
+// stopShells kills the owner's commands that run when the host goes away: nobody would see their end.
+func (r *run) stopShells() {
+	if len(r.userShells) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), 5*time.Second)
+	defer cancel()
+	r.killShells(ctx)
+}
+
+// killShell stops one shell; its end frame (status killed) ends its row.
+func (r *run) killShell(ctx context.Context, id string) {
+	if err := r.a.cfg.Client.KillShell(ctx, id); err != nil {
+		r.a.cfg.Log.Warn("opencode shell command not killed", "shell", id, "err", err)
+	}
+}
+
+// userShellItem reports whether a synthetic inbox item carries the result of a command the owner ran: source shell
+// with no job, which a backgrounded shell call of the agent's always has.
+func userShellItem(md ItemMetadata) bool {
+	return md.Source == "shell" && md.JobID == ""
+}
+
+// userShellEntry reports whether a record entry is a command the owner ran or its result: the server lists the
+// command as a shell entry, and its result as a synthetic one once a prompt took it in. Neither starts a run.
+func userShellEntry(m Message) bool {
+	return m.Type == "shell" || (m.Type == "synthetic" && userShellItem(m.Metadata))
+}
+
+// runTrigger is the index of the record entry that started the running execution: the first one that is no command of
+// the owner's (userShellEntry), -1 when there is none. A run the server started has a synthetic entry there.
+func runTrigger(msgs []Message) int {
+	return slices.IndexFunc(msgs, func(m Message) bool { return !userShellEntry(m) })
 }
 
 // crossable reports whether the open turn is a run the server started that no message crossed yet: a message.send now

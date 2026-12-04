@@ -378,6 +378,11 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		// A frame the turn brings that carries nothing for the log: its lifecycle, its stream bookkeeping, the
 		// input as written before it is parsed, and the settings frames this adapter does not map yet.
 		return nil, false
+	case "session.shell.started", "session.shell.ended":
+		// A command of the owner's (bash mode), not the agent's: its row belongs to no turn, and the turn neither
+		// opens nor closes it. The adapter takes these frames before any turn sees them (userShellFrame); here they
+		// map the same way.
+		return userShellDrafts(e), false
 	// An execution's end reached the turn by its session id, which the stream read from its data as an object: the
 	// frame carries nothing else a turn needs, so its shape is already known to be good.
 	case "session.execution.succeeded":
@@ -402,6 +407,78 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		}
 		return nil, false
 	}
+}
+
+// userShellName is the tool name of a row for a command the owner ran in bash mode.
+const userShellName = "shell"
+
+// shellInfo is the shell a session.shell.* frame describes: status is running, exited or killed, and exit is the
+// exit code of a command that exited.
+type shellInfo struct {
+	ID      string   `json:"id"`
+	Status  string   `json:"status"`
+	Command string   `json:"command"`
+	Exit    *float64 `json:"exit"`
+	Time    struct {
+		Started   int64 `json:"started"`
+		Completed int64 `json:"completed"`
+	} `json:"time"`
+}
+
+// shellOutput is a session.shell.ended frame's output: stdout and stderr merged, and whether the server cut it.
+type shellOutput struct {
+	Output    string `json:"output"`
+	Truncated bool   `json:"truncated"`
+}
+
+// decodeUserShell reads a session.shell.started or session.shell.ended frame; false when it names no shell.
+func decodeUserShell(data json.RawMessage) (shellInfo, shellOutput, bool) {
+	var d struct {
+		Shell  shellInfo   `json:"shell"`
+		Output shellOutput `json:"output"`
+	}
+	if json.Unmarshal(data, &d) != nil || d.Shell.ID == "" {
+		return shellInfo{}, shellOutput{}, false
+	}
+	return d.Shell, d.Output, true
+}
+
+// userShellStarted is the row of a command the owner ran: a bash row under the shell's id, marked as the user's.
+func userShellStarted(s shellInfo) event.EventDraft {
+	command, _ := adapterkit.CutHeadTail(s.Command, adapterkit.Cap)
+	return adapterkit.Draft(event.KindToolStarted, event.ToolStarted{ToolID: s.ID, Name: userShellName,
+		Kind: event.ToolKindBash, Command: command, Origin: event.ToolOriginUser})
+}
+
+// userShellFinished is the end of that row: a kill is an interrupted row, exit 0 (or none) ok, anything else an error.
+func userShellFinished(s shellInfo, o shellOutput) event.EventDraft {
+	tf := event.ToolFinished{ToolID: s.ID, Status: event.ToolStatusError,
+		DurationMs: since(s.Time.Completed, s.Time.Started)}
+	switch {
+	case s.Status == "killed":
+		tf.Status = event.ToolStatusInterrupted
+	case s.Status == "exited" && (s.Exit == nil || *s.Exit == 0):
+		tf.Status = event.ToolStatusOk
+	}
+	if s.Exit != nil {
+		tf.Result = &event.ToolResult{ExitCode: int(*s.Exit)}
+	}
+	var cut bool
+	tf.Output, cut = adapterkit.CutHeadTail(o.Output, adapterkit.Cap)
+	tf.OutputTruncated = cut || o.Truncated
+	return adapterkit.Draft(event.KindToolFinished, tf)
+}
+
+// userShellDrafts maps a session.shell.* frame to its row's draft: the start, or the end.
+func userShellDrafts(e Envelope) []event.EventDraft {
+	s, o, ok := decodeUserShell(e.Data)
+	if !ok {
+		return nil
+	}
+	if e.Type == "session.shell.started" {
+		return []event.EventDraft{userShellStarted(s)}
+	}
+	return []event.EventDraft{userShellFinished(s, o)}
 }
 
 // tool returns the call's tool, creating it when this is the first frame of it.

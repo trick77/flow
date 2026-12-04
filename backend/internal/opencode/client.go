@@ -261,6 +261,11 @@ func (c *Client) request(ctx context.Context, method, path string, body any) (*h
 func (c *Client) call(ctx context.Context, method, path string, body, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, CallTimeout)
 	defer cancel()
+	return c.do(ctx, method, path, body, out)
+}
+
+// do is call without the CallTimeout: for a call that lasts as long as what it runs, bounded by the caller's ctx.
+func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
 	req, err := c.request(ctx, method, path, body)
 	if err != nil {
 		return err
@@ -434,6 +439,30 @@ func (c *Client) Prompt(ctx context.Context, sessionID, messageID, text string) 
 		return "", err
 	}
 	return out.Data.ID, nil
+}
+
+// Shell runs one command of the owner's in the session's working directory, outside any turn, and returns once it
+// ended: the call lasts as long as the command, so only ctx bounds it, and a ctx that ends leaves the command running
+// (KillShell stops it). id is a message id ("msg_…"): the session.shell.started frame goes out under the event id
+// "evt_…" with the same suffix, which is how its frames are told apart from another caller's. The server answers 204;
+// the command's start and end come as session.shell.started and session.shell.ended frames, and its result reaches the
+// model as a synthetic inbox item delivered with the next prompt (resume false: no run starts for it).
+func (c *Client) Shell(ctx context.Context, sessionID, id, command string) error {
+	body := struct {
+		ID      string `json:"id,omitempty"`
+		Command string `json:"command"`
+	}{ID: id, Command: command}
+	return c.do(ctx, http.MethodPost, "/api/session/"+url.PathEscape(sessionID)+"/shell", body, nil)
+}
+
+// KillShell stops a shell command; its session.shell.ended frame then says killed. A shell the server no longer has
+// ended already, so a 404 is no error.
+func (c *Client) KillShell(ctx context.Context, shellID string) error {
+	err := c.call(ctx, http.MethodDelete, "/api/shell/"+url.PathEscape(shellID), nil, nil)
+	if IsNotFound(err) {
+		return nil
+	}
+	return err
 }
 
 // Interrupt stops the running turn and reports whether there was one.
