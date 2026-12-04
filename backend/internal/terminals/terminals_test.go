@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -125,6 +126,7 @@ type rig struct {
 	sb   *fakeSandboxes
 	srv  *httptest.Server
 	stop context.CancelFunc
+	api  *API
 }
 
 func newRig(t *testing.T) *rig {
@@ -146,7 +148,7 @@ func newRig(t *testing.T) *rig {
 	srv.Start()
 	t.Cleanup(srv.Close)
 	t.Cleanup(stop)
-	return &rig{t: t, fake: fake, sb: sb, srv: srv, stop: stop}
+	return &rig{t: t, fake: fake, sb: sb, srv: srv, stop: stop, api: a}
 }
 
 func (r *rig) post(body string) (*http.Response, map[string]any) {
@@ -431,6 +433,65 @@ func TestAttach(t *testing.T) {
 }
 
 const wsGone = websocket.StatusCode(4404)
+
+// Attaching a session's terminal touches the session, and so does input, at most once a minute; output and resizes
+// do not. A project home's terminal touches nothing.
+func TestAttach_touchesTheSession(t *testing.T) {
+	r := newRig(t)
+	var mu sync.Mutex
+	var touched []string
+	now := time.Now()
+	r.api.Touch = func(id string) { mu.Lock(); touched = append(touched, id); mu.Unlock() }
+	r.api.now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	touches := func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(touched) }
+	id := "s-" + sid + "-1"
+	if resp, _ := r.post(`{"projectId":"` + pid + `","sessionId":"` + sid + `","cols":80,"rows":24}`); resp.StatusCode != 201 {
+		t.Fatal(resp.Status)
+	}
+	c, _, err := r.dial(id, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	send := func(s string) {
+		t.Helper()
+		if err := c.Write(ctx, websocket.MessageBinary, []byte(s)); err != nil {
+			t.Fatal(err)
+		}
+		readUntil(t, c, strings.TrimSuffix(s[len("echo "):], "\r"))
+	}
+	send("echo one\r") // within the minute of the attach
+	if err := c.Write(ctx, websocket.MessageText, []byte(`{"resize":{"cols":120,"rows":40}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := touches(); !slices.Equal(got, []string{sid}) {
+		t.Fatalf("after attach and early input: %v", got)
+	}
+	mu.Lock()
+	now = now.Add(time.Minute)
+	mu.Unlock()
+	send("echo two\r")
+	send("echo three\r")
+	if got := touches(); !slices.Equal(got, []string{sid, sid}) {
+		t.Fatalf("after a minute's input: %v", got)
+	}
+	_ = c.CloseNow()
+
+	if resp, _ := r.post(`{"projectId":"` + pid + `","cols":80,"rows":24}`); resp.StatusCode != 201 {
+		t.Fatal(resp.Status)
+	}
+	p, _, err := r.dial("p-"+pid+"-1", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Write(ctx, websocket.MessageBinary, []byte("echo home\r")); err != nil {
+		t.Fatal(err)
+	}
+	readUntil(t, p, "home")
+	if got := touches(); len(got) != 2 {
+		t.Errorf("project terminal touched: %v", got)
+	}
+}
 
 func TestAttachRefusals(t *testing.T) {
 	r := newRig(t)

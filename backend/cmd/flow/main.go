@@ -159,6 +159,7 @@ func serve(logs *logstore.Store) (err error) {
 		defer func() {
 			cancel()
 			svc.WaitSettle()
+			svc.WaitIdle()
 			manager.WaitJanitor()
 			if !svc.FlushTitles(titleFlushTimeout) {
 				slog.Warn("helper title calls still running at shutdown")
@@ -276,6 +277,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		TasksMax: cfg.Session.Tasks}
 	svc.Replay = cfg.SessionReplay
 	svc.SettleAfter = time.Duration(cfg.SessionSettleDays) * 24 * time.Hour
+	svc.IdleStopAfter = cfg.SessionIdleStop
 	if err := attachHelper(svc, cfg.Helper, os.LookupEnv, meter, areaLog("helper")); err != nil {
 		return nil, nil, err
 	}
@@ -336,6 +338,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	// After Reconcile: a renewal due at start pushes to sandbox rows that are settled.
 	go gh.Run(ctx)
 	svc.GoSettle(ctx)
+	svc.GoIdle(ctx)
 	areas.Profile = &profile.API{Store: profile.SQL{DB: db}, Changed: creds.Changed, Publish: publish,
 		Sync: func(ctx context.Context) (profile.ConfigSync, bool, error) { return cs.Start(ctx, nil) }}
 	areas.Connections = &credentials.API{Service: creds, GitHub: gh}

@@ -86,9 +86,14 @@ type Service struct {
 	// SettleAfter is how long a session stays quiet before the server sets it aside (BACKEND_SESSION_SETTLE_DAYS);
 	// 0 turns the rule off. SettleTick is how often RunSettle looks (0: DefaultSettleTick).
 	SettleAfter, SettleTick time.Duration
+	// IdleStopAfter is how long a running host goes without activity before RunIdle stops it
+	// (BACKEND_SESSION_IDLE_STOP); 0 turns the rule off. IdleTick is how often RunIdle looks (0: DefaultIdleTick).
+	IdleStopAfter, IdleTick time.Duration
 
 	// settling holds RunSettle started by GoSettle (WaitSettle waits for it).
 	settling sync.WaitGroup
+	// idling holds RunIdle started by GoIdle (WaitIdle waits for it).
+	idling sync.WaitGroup
 	// titling holds the background title calls (FlushTitles and tests wait for them).
 	titling sync.WaitGroup
 
@@ -96,6 +101,8 @@ type Service struct {
 	base    context.Context
 	follows map[string]*follower
 	locks   map[string]*sessionLock
+	// lastActive is each session's last activity (Touch), in memory only: a Flow restart restarts every clock.
+	lastActive map[string]time.Time
 	// flushing: FlushTitles began, no title call starts any more (guarded by mu, as titling.Go is).
 	flushing bool
 }
@@ -469,6 +476,166 @@ func (s *Service) GoSettle(ctx context.Context) { s.settling.Go(func() { s.RunSe
 // after the database closed.
 func (s *Service) WaitSettle() { s.settling.Wait() }
 
+// DefaultIdleTick is how often RunIdle looks when IdleTick is 0.
+const DefaultIdleTick = time.Minute
+
+// Touch marks the session active now, pushing its host's idle stop out by IdleStopAfter: a message, a reply or any
+// other use of the session (a preview request) calls it.
+func (s *Service) Touch(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lastActive == nil {
+		s.lastActive = map[string]time.Time{}
+	}
+	s.lastActive[id] = s.now()
+}
+
+// idleClock is the session's last activity; a session seen for the first time is active now, so a Flow restart
+// gives every running host a full period.
+func (s *Service) idleClock(id string) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t, ok := s.lastActive[id]; ok {
+		return t
+	}
+	if s.lastActive == nil {
+		s.lastActive = map[string]time.Time{}
+	}
+	t := s.now()
+	s.lastActive[id] = t
+	return t
+}
+
+func (s *Service) dropClock(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.lastActive, id)
+}
+
+// noActivity are the event kinds that do not refresh the idle clock: a session waiting for the owner is idle, and
+// the requests an idle stop expires must not restart the clock.
+var noActivity = []event.EventKind{event.KindPermissionRequested, event.KindQuestionAsked, event.KindPlanProposed,
+	event.KindPermissionResolved, event.KindQuestionResolved, event.KindPlanResolved, event.KindSessionStatus}
+
+// IdleStop stops the host of every session without activity for IdleStopAfter (Touch, mirrored events); the
+// sandbox stays up and the next message resumes the session. A turn at work keeps its host (busy). A sandbox that
+// does not run is never started for it.
+// The count of hosts stopped; a session that failed is logged and tried again by the next pass. A no-op while
+// IdleStopAfter is 0.
+func (s *Service) IdleStop(ctx context.Context) (int, error) {
+	if s.IdleStopAfter <= 0 {
+		return 0, nil
+	}
+	list, err := s.Store.List(ctx, ListFilter{})
+	if err != nil || len(list) == 0 {
+		return 0, err
+	}
+	api, err := s.Sandboxes.Warm(ctx)
+	if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, se := range list {
+		if ctx.Err() != nil {
+			return n, ctx.Err()
+		}
+		if se.ArchivedAt != nil || busy(se) {
+			continue
+		}
+		if s.now().Sub(s.idleClock(se.ID)) >= s.IdleStopAfter {
+			stopped, err := s.idleStopOne(ctx, api, se.ID)
+			if err != nil {
+				s.Log.Warn("stopping an idle session host", "session", se.ID, "err", err)
+				continue
+			}
+			if stopped {
+				n++
+			}
+		}
+	}
+	return n, nil
+}
+
+// busy: the session's turn is open and not waiting on the owner. A long tool call (a test suite without output) logs
+// no events for its whole run, so the clock alone would stop an agent at work.
+func busy(se Session) bool {
+	if se.TurnStartedAt == nil {
+		return false
+	}
+	switch event.SessionStatus(se.Status) {
+	case event.SessionStatusApproval, event.SessionStatusQuestion, event.SessionStatusPlan:
+		return false
+	}
+	return true
+}
+
+// idleStopOne stops one idle host under the session's lock, asking the row and the clock again: an archive or a
+// message may have come first. A host that does not run drops the clock, so its next start counts from first sight.
+func (s *Service) idleStopOne(ctx context.Context, api flowdproto.API, id string) (bool, error) {
+	defer s.Lock(id)()
+	se, err := s.Store.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if se.ArchivedAt != nil || busy(se) {
+		return false, nil
+	}
+	idle := s.now().Sub(s.idleClock(id))
+	if idle < s.IdleStopAfter {
+		return false, nil
+	}
+	st, err := api.Session(ctx, id)
+	if errors.Is(err, flowdproto.ErrNotFound) {
+		s.dropClock(id)
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if st.Unit != flowdproto.UnitActive {
+		s.dropClock(id)
+		return false, nil
+	}
+	if err := s.stop(ctx, api, id, false); err != nil {
+		return false, err
+	}
+	s.dropClock(id)
+	s.Log.Info("idle session host stopped", "session", id, "idle", idle.Round(time.Second))
+	return true, nil
+}
+
+// RunIdle applies the idle stop at once and then every IdleTick until ctx ends; at once returns while IdleStopAfter
+// is 0.
+func (s *Service) RunIdle(ctx context.Context) {
+	if s.IdleStopAfter <= 0 {
+		return
+	}
+	t := time.NewTicker(cmp.Or(s.IdleTick, DefaultIdleTick))
+	defer t.Stop()
+	for {
+		if _, err := s.IdleStop(ctx); err != nil && ctx.Err() == nil {
+			s.Log.Warn("stop idle session hosts", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// GoIdle runs RunIdle in the background, held for WaitIdle.
+func (s *Service) GoIdle(ctx context.Context) { s.idling.Go(func() { s.RunIdle(ctx) }) }
+
+// WaitIdle waits for the RunIdle that GoIdle started to return (after its ctx ended).
+func (s *Service) WaitIdle() { s.idling.Wait() }
+
 // ModeRank orders the modes from least to most permissive (the contract's order); -1 for one the contract does not
 // list. A mode above a session's cap ranks higher than the cap.
 func ModeRank(m event.PermissionMode) int { return slices.Index(event.PermissionModeValues, m) }
@@ -829,6 +996,7 @@ func (s *Service) CommandHeld(ctx context.Context, id, cmdID string, kind event.
 	if err != nil {
 		return flowdproto.CommandResult{}, false, err
 	}
+	s.Touch(id) // before the lock: an idle stop waiting for it then sees the command
 	defer s.Lock(id)()
 	api, started, err := s.ensureHost(ctx, id, event.ResumeReasonCommand, mayStart)
 	if !mayStart && (errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound)) {
@@ -1102,6 +1270,7 @@ func (s *Service) Command(ctx context.Context, id, cmdID string, kind event.Comm
 	if err != nil {
 		return flowdproto.CommandResult{}, err
 	}
+	s.Touch(id) // before Host's lock: an idle stop waiting for it then sees the command
 	api, err := s.Host(ctx, id)
 	if err != nil {
 		return flowdproto.CommandResult{}, err
@@ -1391,6 +1560,9 @@ func (s *Service) mirror(ctx context.Context, api flowdproto.API, se Session, un
 			continue
 		}
 		last = e.Seq
+		if !slices.Contains(noActivity, e.Kind) {
+			s.Touch(se.ID)
+		}
 		m := Mirror{LastSeq: e.Seq, At: e.TS}
 		publish := false
 		switch e.Kind {

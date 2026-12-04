@@ -841,10 +841,13 @@ push flowd, `Hello`, `PUT /v1/env`, clone every project's repos not yet on the w
 unchanged setup script not run again). The sandbox stays up: it stops only by hand or for a rebuild; there is no stop of the
 whole sandbox for memory (the earlier least-recently-used stop is gone).
 
-**Session idle.** Per session: a session's units stop after 60 min without activity; waiting for an approval, a
-question or a plan does not count as activity. The sandbox stays up. An open approval, question or plan request
-the idle stop hits ends as `expired` and its turn as `lost`, the same events a sandbox stop produces; a later
-answer is refused as expired. The session resumes on the next message.
+**Session idle.** Per session: a session's host stops after `BACKEND_SESSION_IDLE_STOP` (default 60 min, 0 off)
+without activity: a command (message, reply, interrupt, settings), a log event, a `Touch` (a preview request).
+Waiting for an approval, a question or a plan does not count, nor do those requests' resolutions or status changes.
+The sandbox stays up; a sandbox that does not run is never started for the rule. The stop is the host's graceful
+shutdown: an open request ends `expired`, a running turn `interrupted`; a later answer is refused
+`request_not_pending`. The clock lives in Flow's memory: a Flow restart restarts every clock, so a running host gets
+a full period from the first look after the start. The session resumes on the next message.
 
 **Janitor.** Sandboxes are long-lived and fill their disk unseen (measured: 6.0 GB in 51 flowd releases of ~480 MB
 in one dev sandbox). flowd's `POST /v1/janitor` removes every release under `/opt/flow/releases/` that nothing
@@ -1084,7 +1087,7 @@ server waits up to 5 s for it before the database closes, and it stores neither 
 | host (machine) reboot | Incus starts nothing by default; Flow reconciles | the sandbox starts on demand; `BootID` change tells Flow every unit is gone |
 | Incus restart | units survive (spike 11) | Flow holds no exec, so Incus restarts in about 2 s |
 | setup script fails or runs past its limit | that repository's project is marked failed, its sessions blocked, its log kept; the sandbox and other projects run on | the owner reads `getSetupLog`, fixes the script (the changed hash runs it again) or uses "retry setup"; no rebuild |
-| session idle stop with an open approval, question or plan | the session's units stop; the request ends `expired`, the turn `lost` (the same events as a sandbox stop); a later answer is refused as expired | the next message resumes the session |
+| session idle stop with an open approval, question or plan | the session's host shuts down gracefully (`BACKEND_SESSION_IDLE_STOP`, the clock in Flow's memory, restarted with Flow); the request ends `expired`, the turn `interrupted`; a later answer is refused `request_not_pending` | the next message resumes the session |
 | Flow or flowd restart during a setup script | the job's unit runs on; Flow's row turns `failed` at its start (`Reconcile`) | the next start finds the job and waits for it, never runs it twice |
 | host bridge `flowbr0` missing | the sandbox is `failed`, nothing created or started, no retry | host-setup.sh makes the network again; the next start brings the sandbox up |
 | bridge made again under the running sandbox | it runs on, cut off (Incus never re-attaches a NIC) | the next bring-up restarts it onto the bridge |

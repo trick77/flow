@@ -121,6 +121,22 @@ func TestLoad_sessionSettleDays(t *testing.T) {
 	}
 }
 
+// The host idle stop: 60 minutes by default, 0 turns it off, a negative or unparsable value fails the start.
+func TestLoad_sessionIdleStop(t *testing.T) {
+	for value, want := range map[string]time.Duration{"": time.Hour, "0": 0, "15m": 15 * time.Minute, "2h": 2 * time.Hour} {
+		cfg, err := Load(lookup(oidcVars(map[string]string{"BACKEND_SESSION_IDLE_STOP": value})))
+		if err != nil || cfg.SessionIdleStop != want {
+			t.Errorf("%q: %v, %v, want %v", value, cfg.SessionIdleStop, err, want)
+		}
+	}
+	for _, value := range []string{"-1m", "soon", "60"} {
+		if _, err := Load(lookup(oidcVars(map[string]string{"BACKEND_SESSION_IDLE_STOP": value}))); err == nil ||
+			!strings.Contains(err.Error(), "BACKEND_SESSION_IDLE_STOP") {
+			t.Errorf("%q: %v", value, err)
+		}
+	}
+}
+
 // The janitor's interval: 24 hours by default, 0 turns it off, anything but a whole number from 0 to 8760 fails the
 // start.
 func TestLoad_janitorHours(t *testing.T) {
