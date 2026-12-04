@@ -489,6 +489,7 @@ function LogRow({
           <ul className="log-members">
             {row.members.map((m) => (
               <li key={m.id} className="log-member">
+                <span className="log-time">{formatTime(new Date(m.at))}</span>
                 <LevelLabel level={m.level} />
                 <span className="log-member-sbx">{m.sandbox}</span>
                 <span className="log-member-proj">
