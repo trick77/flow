@@ -17,6 +17,7 @@ import type {
 import { resources } from "./i18n/resources";
 import { FakeWebSocket } from "./terminal/fakeSocket";
 import { FakeEventSource } from "./test/fakeEventSource";
+import { installPush, workerMessage } from "./test/fakePush";
 import { fixtureLines, mk } from "./test/flowEvents";
 import { clearSessionStreamCache } from "./timeline/useSessionStream";
 
@@ -1962,5 +1963,83 @@ describe("App", () => {
       await screen.findByRole("heading", { level: 2, name: "Second one" }),
     ).toBeInTheDocument();
     raf.mockRestore();
+  });
+});
+
+describe("App notifications", () => {
+  beforeEach(() => {
+    FakeEventSource.reset();
+    clearSessionStreamCache();
+  });
+
+  afterEach(() => {
+    delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+    window.history.replaceState(null, "", "/");
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const two = () => [
+    summary({ status: "approval", lastActivityAt: "2026-11-26T13:00:00Z" }),
+    summary({
+      id: "s2",
+      title: "Second one",
+      status: "failed",
+      unseen: true,
+      lastActivityAt: "2026-11-26T12:00:00Z",
+    }),
+    summary({ id: "s3", title: "Third one", status: "done" }),
+  ];
+
+  it("counts the sessions wanting attention in the title", async () => {
+    serve({ sessions: two(), projects: [project], calls: [] });
+    const { unmount } = render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", { level: 2, name: summary({}).title });
+    expect(document.title).toBe("(2) Flow");
+    unmount();
+    expect(document.title).toBe("Flow");
+  });
+
+  it("says the tab is in front", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const server: Server = { sessions: [], projects: [], calls: [] };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByText(en.shell.empty);
+    expect(server.calls).toContain("/api/presence");
+  });
+
+  it("opens the session the address names, once, and drops it from the address", async () => {
+    window.history.replaceState(null, "", "/?session=s2");
+    serve({ sessions: two(), projects: [project], calls: [] });
+    render(<App EventSource={FakeEventSource} />);
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Second one" }),
+    ).toBeInTheDocument();
+    expect(window.location.search).toBe("");
+  });
+
+  it("opens the page the address names", async () => {
+    window.history.replaceState(null, "", "/?view=settings");
+    serve({ sessions: two(), projects: [project], calls: [] });
+    render(<App EventSource={FakeEventSource} />);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: en.settings.title }),
+    ).toBeInTheDocument();
+  });
+
+  it("follows a notification click the service worker passes on", async () => {
+    installPush();
+    serve({ sessions: two(), projects: [project], calls: [] });
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", { level: 2, name: summary({}).title });
+    act(() => workerMessage({ type: "flow:navigate", url: "/?session=s3" }));
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Third one" }),
+    ).toBeInTheDocument();
+    act(() => workerMessage({ type: "flow:navigate", url: "/?view=projects" }));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: en.projects.title }),
+    ).toBeInTheDocument();
   });
 });

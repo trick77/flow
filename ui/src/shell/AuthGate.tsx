@@ -17,6 +17,7 @@ import {
   onUnauthenticated,
 } from "../api";
 import type { ErrorCode } from "../api/types.gen";
+import { leavePush } from "../notifications/pushDevice";
 import signInImage from "./sign-in.webp";
 
 // Account is the signed-in owner as the shell shows it.
@@ -92,11 +93,15 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   // A failed sign-out leaves the session as it was: the menu stays usable for
   // another try (an expired one already swapped through onUnauthenticated).
+  // This browser's push subscription goes first, given at most 3 s: a
+  // signed-out browser gets no notifications; sign-out goes on regardless.
   const signOut = useCallback(() => {
-    logout().then(
-      () => setState({ kind: "signedOut" }),
-      () => {},
-    );
+    leavePush()
+      .then(() => logout())
+      .then(
+        () => setState({ kind: "signedOut" }),
+        () => {},
+      );
   }, []);
 
   const name = state.kind === "signedIn" ? state.name : null;

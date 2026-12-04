@@ -3,7 +3,8 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { App } from "../App";
 import { resources } from "../i18n/resources";
 import { FakeEventSource } from "../test/fakeEventSource";
-import { AuthGate, SignIn } from "./AuthGate";
+import { installPush } from "../test/fakePush";
+import { AccountContext, AuthGate, SignIn } from "./AuthGate";
 
 const en = resources.en;
 
@@ -223,6 +224,74 @@ describe("AuthGate", () => {
     await act(async () => {});
     expect(screen.getByText(en.shell.empty)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: en.shell.signIn })).toBeNull();
+  });
+
+  describe("with push on", () => {
+    // SignOutButton signs out the way the user menu does.
+    function SignOutButton() {
+      return (
+        <AccountContext.Consumer>
+          {(a) => (
+            <button type="button" onClick={a?.signOut}>
+              out
+            </button>
+          )}
+        </AccountContext.Consumer>
+      );
+    }
+
+    async function renderGate() {
+      await act(async () => {
+        render(
+          <AuthGate>
+            <SignOutButton />
+          </AuthGate>,
+        );
+      });
+    }
+
+    afterEach(() => {
+      delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+      vi.useRealTimers();
+    });
+
+    it("drops this browser's subscription before signing out", async () => {
+      const push = installPush({ subscribed: "AQID" });
+      const calls = serve({
+        "GET /api/auth/session": signedIn,
+        "DELETE /api/push/subscription": { status: 204 },
+        "POST /api/auth/logout": { status: 204 },
+      });
+      await renderGate();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "out" }));
+      });
+      await expectSignIn();
+      expect(calls).toEqual([
+        "GET /api/auth/session",
+        "DELETE /api/push/subscription",
+        "POST /api/auth/logout",
+      ]);
+      expect(push.subscription).toBeNull();
+    });
+
+    it("signs out after 3 s when the browser does not answer", async () => {
+      vi.useFakeTimers();
+      installPush({ subscribed: "AQID", hang: true });
+      const calls = serve({
+        "GET /api/auth/session": signedIn,
+        "POST /api/auth/logout": { status: 204 },
+      });
+      await renderGate();
+      fireEvent.click(screen.getByRole("button", { name: "out" }));
+      await act(() => vi.advanceTimersByTimeAsync(2999));
+      expect(calls).not.toContain("POST /api/auth/logout");
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(calls).toContain("POST /api/auth/logout");
+      expect(
+        screen.getByRole("link", { name: en.shell.signIn }),
+      ).toBeInTheDocument();
+    });
   });
 
   it("puts the background image behind the sign-in page as decoration", () => {

@@ -28,6 +28,10 @@ import {
   type ProjectCreate,
   type ProjectList,
   type ProjectUpdate,
+  type Presence,
+  type PushConfig,
+  type PushEndpoint,
+  type PushSubscription,
   type QuestionAnswer,
   type ReplyDecision,
   type Sandbox,
@@ -126,12 +130,14 @@ export function onUnauthenticated(fn: () => void): () => void {
 // request is the one fetch every call goes through: JSON in, JSON out, a
 // non-2xx answer thrown as ApiError. 204 and 202-without-body give undefined.
 // signal aborts the request (the server sees its request context end); an
-// aborted one rejects like a lost answer.
+// aborted one rejects like a lost answer. keepalive lets the request outlive
+// the page (a tab being closed).
 export async function request<T>(
   method: string,
   path: string,
   body?: unknown,
   signal?: AbortSignal,
+  keepalive = false,
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (body !== undefined) {
@@ -145,6 +151,7 @@ export async function request<T>(
       body: body === undefined ? undefined : JSON.stringify(body),
       credentials: "same-origin",
       signal,
+      ...(keepalive ? { keepalive: true } : {}),
     });
   } catch {
     throw new ApiError("internal", 0);
@@ -382,6 +389,47 @@ export function updateProfile(update: ProfileUpdate): Promise<Profile> {
 // repository is set.
 export function syncConfigRepo(): Promise<ConfigSync> {
   return request<ConfigSync>("POST", "/api/profile/config-sync");
+}
+
+// getPushConfig says whether the server sends push notifications and the key
+// a browser subscribes with.
+export function getPushConfig(): Promise<PushConfig> {
+  return request<PushConfig>("GET", "/api/push");
+}
+
+// putPushSubscription stores this browser's subscription. The server refuses
+// unknown fields: the body is exactly the three, never a
+// PushSubscription.toJSON() as it is.
+export function putPushSubscription(sub: PushSubscription): Promise<void> {
+  const body: PushSubscription = {
+    endpoint: sub.endpoint,
+    keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth },
+    applicationServerKey: sub.applicationServerKey,
+  };
+  return request<void>("PUT", "/api/push/subscription", body);
+}
+
+export function deletePushSubscription(endpoint: string): Promise<void> {
+  const body: PushEndpoint = { endpoint };
+  return request<void>("DELETE", "/api/push/subscription", body);
+}
+
+// sendTestPush pushes a test notification to one subscription: not_found
+// when it is not (or no longer) stored, upstream when the push service
+// refused it.
+export function sendTestPush(endpoint: string): Promise<void> {
+  const body: PushEndpoint = { endpoint };
+  return request<void>("POST", "/api/push/test", body);
+}
+
+// postPresence says whether this tab is in front: the server sends no push
+// while one is. keepalive for the last one of a tab being closed.
+export function postPresence(
+  presence: Presence,
+  keepalive = false,
+): Promise<void> {
+  const body: Presence = { tab: presence.tab, active: presence.active };
+  return request<void>("POST", "/api/presence", body, undefined, keepalive);
 }
 
 export function getConnections(): Promise<Connections> {
