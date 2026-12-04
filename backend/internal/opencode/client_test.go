@@ -204,6 +204,36 @@ func TestSetInstruction(t *testing.T) {
 	wantBody(t, got.Body, `{"value":"The owner is the person.\n\nTalk to the owner in German."}`)
 }
 
+// The registration names its directory in the query; without one the query is left out.
+func TestRegisterMCP(t *testing.T) {
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		if r.URL.RawQuery != "" {
+			got.URI += "?" + r.URL.RawQuery
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if err := c.RegisterMCP(t.Context(), "/home/flow/work dir", "flow",
+		[]string{"/opt/flow/bin/flowd", "mcp"}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodPut ||
+		got.URI != "/api/experimental/mcp/flow?location%5Bdirectory%5D=%2Fhome%2Fflow%2Fwork+dir" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	if got.User != "opencode" || got.Password != "s3cret" {
+		t.Errorf("auth %q/%q", got.User, got.Password)
+	}
+	wantBody(t, got.Body, `{"config":{"type":"local","command":["/opt/flow/bin/flowd","mcp"]}}`)
+	if err := c.RegisterMCP(t.Context(), "", "flow", []string{"flowd", "mcp"}); err != nil {
+		t.Fatal(err)
+	}
+	if got.URI != "/api/experimental/mcp/flow" {
+		t.Errorf("without a directory: %s", got.URI)
+	}
+}
+
 // An instruction entry the server no longer has is already gone.
 func TestRemoveInstruction(t *testing.T) {
 	var got request
@@ -230,6 +260,44 @@ func TestRemoveInstruction(t *testing.T) {
 	})
 	if err := c.RemoveInstruction(t.Context(), "ses_1", "flow-owner"); err != nil {
 		t.Errorf("an entry already gone: %v", err)
+	}
+}
+
+// The removal names its directory in the query; a server already gone is no error, any other refusal is.
+func TestUnregisterMCP(t *testing.T) {
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		if r.URL.RawQuery != "" {
+			got.URI += "?" + r.URL.RawQuery
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if err := c.UnregisterMCP(t.Context(), "/home/flow/work dir", "flow"); err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodDelete ||
+		got.URI != "/api/experimental/mcp/flow?location%5Bdirectory%5D=%2Fhome%2Fflow%2Fwork+dir" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	if got.User != "opencode" || got.Password != "s3cret" {
+		t.Errorf("auth %q/%q", got.User, got.Password)
+	}
+	if len(got.Body) != 0 {
+		t.Errorf("body = %s", got.Body)
+	}
+	c = testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"_tag":"NotFound"}`)
+	})
+	if err := c.UnregisterMCP(t.Context(), "/home/flow/work", "flow"); err != nil {
+		t.Errorf("a server already gone: %v", err)
+	}
+	c = testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	if err := c.UnregisterMCP(t.Context(), "/home/flow/work", "flow"); err == nil {
+		t.Error("a refused removal passed")
 	}
 }
 

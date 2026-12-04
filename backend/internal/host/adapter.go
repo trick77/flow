@@ -92,6 +92,8 @@ func newOpenCodeAdapter(spec Spec, environ []string, state func() AgentState, lo
 		Mode:        s.Mode,
 		ModeCap:     s.ModeCap,
 		OwnerPrompt: OwnerPrompt(prefs),
+		// BinDir's symlink, not this host's resolved binary: serve outlives the host, and old releases are pruned.
+		MCPCommand: []string{layout.BinDir + "/flowd", "mcp"},
 		State: func() opencode.State {
 			a := state()
 			return opencode.State{Model: a.Model, Effort: a.Effort, Mode: a.Mode, ModeCap: a.ModeCap}

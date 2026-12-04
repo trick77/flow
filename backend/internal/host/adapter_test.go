@@ -134,6 +134,10 @@ func TestNewAdapter_selection(t *testing.T) {
 	if got := oa.(*opencode.Adapter).Config().OwnerPrompt; got != OwnerPrompt(keptPrefs) || got == "" {
 		t.Errorf("owner text %q, want the kept preferences %q", got, OwnerPrompt(keptPrefs))
 	}
+	// The tool server runs from the current release's symlink: serve outlives this host and its release.
+	if got := oa.(*opencode.Adapter).Config().MCPCommand; !slices.Equal(got, []string{"/opt/flow/bin/flowd", "mcp"}) {
+		t.Errorf("mcp command %v", got)
+	}
 }
 
 // A resumed session starts with the same owner text and settings layer as its first start, whatever Flow sends now:

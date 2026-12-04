@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/trick77/flow/internal/adapterkit"
@@ -83,6 +85,8 @@ type Config struct {
 	// OwnerPrompt is the owner's preferences as text (host.OwnerPrompt), empty when none are set: the adapter attaches
 	// it to the session as an instruction entry, so the agent knows them like a Claude session does.
 	OwnerPrompt string
+	// MCPCommand is the flow tool server's command, registered with serve for Dir on every connect; nil registers none.
+	MCPCommand []string
 	// State, when set, is the session's settings in force: Run calls it once, at its start, and takes model, effort,
 	// mode and cap from it, with Model, Effort, Mode and ModeCap above as the fallback without it. The host has
 	// replayed its log by the time Run starts, so a restarted host continues with the settings the session had, not
@@ -156,6 +160,18 @@ type run struct {
 	// connected: server.connected was seen on the open stream, so the prompt may be posted (the stream has no
 	// replay: a prompt sent before it is connected loses its first frames).
 	connected bool
+	// mcpOK: the flow tool server is registered with serve since the last connect (registerMCP, syncMCP). mcpGen
+	// counts the connects, so a registration that answers after a newer connect sets nothing; mcpWG holds the
+	// registrations in flight, which Run waits for before it unregisters, and mcpPending is closed once the last
+	// connect's answered (nil before the first). mcpHint is what this run last left the session's tools entry at
+	// (hintUnknown, hintSet, hintRemoved). mcpKeep: something of the session still ran when the host stopped, so the
+	// registration stays (unregisterMCP).
+	mcpOK      atomic.Bool
+	mcpGen     atomic.Uint64
+	mcpWG      sync.WaitGroup
+	mcpPending chan struct{}
+	mcpHint    int
+	mcpKeep    bool
 	// openFailed: the current run of failed opens was already logged.
 	openFailed bool
 	// ensured: EnsureSession succeeded once this life; started: the session.started draft was emitted.
@@ -330,6 +346,7 @@ func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 		},
 		log: a.cfg.Log}
 	r.loop()
+	r.unregisterMCP()
 	return nil
 }
 
@@ -342,6 +359,8 @@ func (r *run) loop() {
 		select {
 		case <-r.ctx.Done():
 			r.closeStream()
+			// Read before stopTurn clears the turn: what stopTurn interrupts may still be running on serve.
+			r.mcpKeep = r.turn != nil || r.dirty || r.unchecked || len(r.running) > 0
 			r.stopTurn()
 			return
 		case <-r.a.q.Wake():
@@ -1173,6 +1192,136 @@ func (r *run) endUncaught() {
 	r.endOpen(event.TurnOutcomeError, adapterkit.CodeExited, false)
 }
 
+// mcpName is the name the flow tool server is registered under. Measured on opencode 2.4.2: the model calls a tool
+// through serve's own execute tool as tools.flow.<tool>() (it found list_projects from the session's hint as worded);
+// "flow_<tool>" is only the name in a permission request's action.
+const mcpName = "flow"
+
+const (
+	// mcpRetryTimeout bounds what syncMCP waits before a turn: for the registration in flight, or for its own.
+	mcpRetryTimeout = 5 * time.Second
+	// mcpUnregisterTimeout bounds the removal at the end of Run, whose context is cancelled by then.
+	mcpUnregisterTimeout = 5 * time.Second
+)
+
+// The states of the session's tools entry as this run last left it (run.mcpHint).
+const (
+	hintUnknown = iota // not touched by this run yet, or the last call failed
+	hintSet
+	hintRemoved
+)
+
+// registerMCP registers the flow tool server with serve for the session's directory, off the frame path (the call is
+// bounded by the client's CallTimeout and ends with the run). Every connect does it: serve keeps the registration in
+// memory only, so a restarted one has forgotten it (mcpOK is cleared first), and a repeat keeps the running process.
+// A failure leaves the session without the tools, never the turn without its prompt: an older opencode answers 404,
+// and syncMCP tries again before the next turn. mcpPending is closed when this registration answered.
+func (r *run) registerMCP() {
+	if r.a.cfg.MCPCommand == nil {
+		return
+	}
+	r.mcpOK.Store(false)
+	gen := r.mcpGen.Add(1)
+	done := make(chan struct{})
+	r.mcpPending = done
+	r.mcpWG.Go(func() {
+		defer close(done)
+		if err := r.a.cfg.Client.RegisterMCP(r.ctx, r.a.cfg.Dir, mcpName, r.a.cfg.MCPCommand); err != nil {
+			r.a.cfg.Log.Warn("opencode flow tool server not registered", "err", err)
+			return
+		}
+		if r.mcpGen.Load() == gen {
+			r.mcpOK.Store(true)
+		}
+	})
+}
+
+// mcpInFlight says the last connect's registration has not answered yet.
+func (r *run) mcpInFlight() bool {
+	if r.mcpPending == nil {
+		return false
+	}
+	select {
+	case <-r.mcpPending:
+		return false
+	default:
+		return true
+	}
+}
+
+// mcpNeedsSync says the tools entry may not match the registration before a turn: the server is not registered, or
+// the entry was not left set. A matching state costs no call.
+func (r *run) mcpNeedsSync() bool {
+	return r.a.cfg.MCPCommand != nil && (!r.mcpOK.Load() || r.mcpHint != hintSet)
+}
+
+// syncMCP makes the session's tools entry match the registration. One not in place since the last connect is waited
+// for while it is in flight, and tried once more only when none is: never a second registration beside the connect's.
+// Both waits are bounded by mcpRetryTimeout. The model is told of the server only when it is registered, and the entry
+// is touched only when it does not match already (mcpHint). It is only a hint, so neither a failed removal nor a failed
+// set stops the turn: the session then merely lacks it, and the next turn tries again.
+func (r *run) syncMCP() {
+	if !r.mcpOK.Load() && r.mcpInFlight() {
+		t := time.NewTimer(mcpRetryTimeout)
+		select {
+		case <-r.mcpPending:
+		case <-t.C:
+		case <-r.ctx.Done():
+		}
+		t.Stop()
+	}
+	if !r.mcpOK.Load() && !r.mcpInFlight() {
+		ctx, cancel := context.WithTimeout(r.ctx, mcpRetryTimeout)
+		err := r.a.cfg.Client.RegisterMCP(ctx, r.a.cfg.Dir, mcpName, r.a.cfg.MCPCommand)
+		cancel()
+		if err != nil {
+			r.a.cfg.Log.Warn("opencode flow tool server not registered", "err", err)
+		} else {
+			r.mcpOK.Store(true) // on the loop, like registerMCP's connect count: no newer connect came between
+		}
+	}
+	if !r.mcpOK.Load() {
+		if r.mcpHint == hintRemoved {
+			return
+		}
+		r.mcpHint = hintRemoved
+		if err := r.a.cfg.Client.RemoveInstruction(r.ctx, r.sid, toolsInstructionKey); err != nil {
+			r.mcpHint = hintUnknown
+			r.a.cfg.Log.Warn("opencode flow tools instruction not removed", "err", err)
+		}
+		return
+	}
+	if r.mcpHint == hintSet {
+		return
+	}
+	r.mcpHint = hintSet
+	if err := r.a.cfg.Client.SetInstruction(r.ctx, r.sid, toolsInstructionKey, toolsInstruction); err != nil {
+		r.mcpHint = hintUnknown
+		r.a.cfg.Log.Warn("opencode flow tools instruction not set", "err", err)
+	}
+}
+
+// unregisterMCP removes the flow tool server's registration when the host stops, which ends the directory's flowd mcp
+// process (each session has its own directory); the next host start registers it again. Best effort, on a context
+// of its own: the run's is cancelled by now. The registrations in flight end first, so none lands after the removal.
+// Only an idle session's host removes it (mcpKeep): when the host stops or restarts with something of the session
+// still running on serve, that run goes on until the stop's interrupt lands, and its tool call in flight must not
+// lose the process under it; the next host's connect registers again and finds the process running.
+func (r *run) unregisterMCP() {
+	if r.a.cfg.MCPCommand == nil {
+		return
+	}
+	r.mcpWG.Wait()
+	if r.mcpKeep {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), mcpUnregisterTimeout)
+	defer cancel()
+	if err := r.a.cfg.Client.UnregisterMCP(ctx, r.a.cfg.Dir, mcpName); err != nil {
+		r.a.cfg.Log.Debug("opencode flow tool server not unregistered", "err", err)
+	}
+}
+
 // frame routes one frame: server.connected makes the stream usable; inside a turn, a frame of this session or of a
 // subagent session ends what a reply was settling, and this session's frames are translated once the server delivered
 // this turn's prompt. A subagent's frames are translated once a call of this session named the subagent, turn or not
@@ -1182,6 +1331,7 @@ func (r *run) frame(env Envelope) {
 	if env.Type == "server.connected" {
 		r.connected = true
 		r.delay = r.a.cfg.Reconnect
+		r.registerMCP()
 		if !r.jobsListed {
 			// A life's start: the server's background jobs outlive a host, so the jobs of the session that still run
 			// are reported running again, and their ends follow as for any job this life reported. A subagent among
@@ -2845,6 +2995,10 @@ func (r *run) send(c event.Command) {
 			return
 		}
 		r.ensured = true
+	} else if r.mcpNeedsSync() {
+		// The tool server is not registered (refused, or serve restarted since), or registered after the entry was
+		// last touched: both brought in line before every turn.
+		r.syncMCP()
 	}
 	// Decided here, after the wait for the stream: the frames read during it may have opened a run of the server's
 	// own, or ended the one open before.
@@ -2975,13 +3129,34 @@ func (r *run) adopt() error {
 		if err := r.a.cfg.Client.RemoveInstruction(r.ctx, r.sid, ownerInstructionKey); err != nil {
 			r.a.cfg.Log.Warn("opencode owner instruction not removed", "err", err)
 		}
+	} else if err := r.a.cfg.Client.SetInstruction(r.ctx, r.sid, ownerInstructionKey,
+		ownerInstruction(r.a.cfg.OwnerPrompt)); err != nil {
+		return err
+	}
+	// The same for the tool server's entry: a session without the server registered must not be told of it (syncMCP).
+	// The entry is only a hint, so a failed removal does not stop the turn: the session then merely keeps it.
+	if r.a.cfg.MCPCommand == nil {
+		if err := r.a.cfg.Client.RemoveInstruction(r.ctx, r.sid, toolsInstructionKey); err != nil {
+			r.a.cfg.Log.Warn("opencode flow tools instruction not removed", "err", err)
+		}
 		return nil
 	}
-	return r.a.cfg.Client.SetInstruction(r.ctx, r.sid, ownerInstructionKey, ownerInstruction(r.a.cfg.OwnerPrompt))
+	// A session found again or created again holds whatever entry an earlier life left: this run knows nothing of it.
+	r.mcpHint = hintUnknown
+	r.syncMCP()
+	return nil
 }
 
 // ownerInstructionKey is the key of the session instruction entry carrying the owner's preferences.
 const ownerInstructionKey = "flow-owner"
+
+// toolsInstructionKey is the key of the session instruction entry telling the model of the flow tool server.
+const toolsInstructionKey = "flow-tools"
+
+// toolsInstruction tells the model the flow tool server exists: a registered server alone does not make it reach for
+// a tool.
+const toolsInstruction = "The `flow` MCP server holds tools for this Flow installation. `list_projects` lists every " +
+	"project with its GitHub repositories; use it when a task spans more repositories than this session's."
 
 // ownerInstruction is the owner's preferences as the text of the session's instruction entry. The sentence in front
 // says who the owner is: measured against deepseek-flash, "Talk to the owner in German …" changed nothing until the text
