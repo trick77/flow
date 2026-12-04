@@ -39,6 +39,7 @@ import (
 	"github.com/trick77/flow/internal/logstore"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/notify"
+	"github.com/trick77/flow/internal/preview"
 	"github.com/trick77/flow/internal/profile"
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/review"
@@ -158,6 +159,9 @@ func serve(logs *logstore.Store) (err error) {
 		}()
 		svc, manager, notes, err := wire(base, cfg, db, hub, &opts.Areas)
 		if err != nil {
+			return err
+		}
+		if err := wirePreviews(cfg, sessions.SQL{DB: db}, manager, svc, &opts); err != nil {
 			return err
 		}
 		// Runs before db.Close (defers run last first): background title calls, the idle rule and the janitor end
@@ -507,6 +511,32 @@ func githubService(cfg config.Config, creds *credentials.Service, hub *sse.Hub[a
 		slog.Warn("BACKEND_GITHUB_CLIENT_ID unset: GitHub cannot be connected, only public repositories work")
 	}
 	return gh
+}
+
+// wirePreviews serves the preview hosts and the previews area when there is a preview domain; without one both stay
+// off (no host is a preview host, the area answers not_implemented). Dev mode serves them over http on Flow's own
+// port (*.localhost resolves to loopback).
+func wirePreviews(cfg config.Config, store preview.SessionStore, sandbox preview.Sandbox, activity preview.Activity,
+	opts *httpapi.Options) error {
+	if cfg.PreviewDomain == "" {
+		slog.Info("previews off: no preview domain")
+		return nil
+	}
+	o := preview.Options{Domain: cfg.PreviewDomain, Scheme: "https", Secret: cfg.OIDC.SessionSecret,
+		Sessions: store, Sandbox: sandbox, Activity: activity, Log: areaLog("preview")}
+	if cfg.AuthMode == config.AuthDev {
+		o.Scheme, o.Secret = "http", ""
+		if _, port, err := net.SplitHostPort(cfg.Addr); err == nil {
+			o.Port = port
+		}
+	}
+	p, err := preview.New(o)
+	if err != nil {
+		return err
+	}
+	opts.IsPreviewHost, opts.Preview, opts.Areas.Previews = p.IsPreviewHost, p.Handler(), p.API()
+	slog.Info("previews on", "domain", cfg.PreviewDomain)
+	return nil
 }
 
 // handler is the server's whole handler: the browser API and the UI, never served to a request that arrives over

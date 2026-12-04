@@ -469,22 +469,22 @@
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
       "get": {
         "tags": ["previews"], "operationId": "listPreviews", "x-flow-area": "previews",
-        "summary": "Previews", "description": "Preview hosts opened for this session.",
-        "responses": { "200": { "description": "The previews.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewList" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+        "summary": "Previews", "description": "The ports a preview host can serve: listeners in the sandbox started by this session, unattributed ones (shared), and ports opened by hand (listening false while nothing listens). Only a warm sandbox is read; one that is not is never started for it (sandbox_unavailable). An archived session is session_archived.",
+        "responses": { "200": { "description": "The previews.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewList" } } } }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       },
       "post": {
         "tags": ["previews"], "operationId": "openPreview", "x-flow-area": "previews",
-        "summary": "Open a preview", "description": "Maps a port of the session's sandbox to a preview host.",
+        "summary": "Open a preview", "description": "Adds a port (1-65535) of the session's sandbox to its previews, listening or not; kept in memory until the server restarts. Only a warm sandbox is read (sandbox_unavailable otherwise, never started for it).",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewCreate" } } } },
-        "responses": { "201": { "description": "Opened.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Preview" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+        "responses": { "201": { "description": "Opened.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Preview" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
     "/api/sessions/{sessionId}/previews/{port}/ticket": {
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }, { "$ref": "#/components/parameters/Port" }],
       "post": {
         "tags": ["previews"], "operationId": "createPreviewTicket", "x-flow-area": "previews",
-        "summary": "Preview sign-in ticket", "description": "A one-use, short-lived URL that sets the preview host's own cookie; the app's cookie never reaches a preview host.",
-        "responses": { "200": { "description": "The ticket.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewTicket" } } } }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+        "summary": "Preview sign-in ticket", "description": "A one-use URL, valid for 60 seconds and bound to the port's preview host, that sets that host's own cookie (12 hours) and redirects to its root; the app's cookie never reaches a preview host. A sandbox that is not warm is sandbox_unavailable and never started for it.",
+        "responses": { "200": { "description": "The ticket.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewTicket" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
     "/api/harnesses": {
@@ -1338,7 +1338,10 @@
         "type": "object", "required": ["port", "url"],
         "properties": {
           "port": { "type": "integer" },
-          "url": { "type": "string", "description": "https://flow-<session short id>-<port>.<preview domain>" }
+          "url": { "type": "string", "description": "https://flow-<session short id>-<port>.<preview domain>" },
+          "listening": { "type": "boolean", "description": "Something listens on the port right now." },
+          "shared": { "type": "boolean", "description": "The listener belongs to no session (started outside one); every session's previews list it." },
+          "process": { "type": "string", "description": "The listening process's name, when known." }
         }
       },
       "PreviewList": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Preview" } } } },

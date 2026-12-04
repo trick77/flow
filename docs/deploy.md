@@ -226,6 +226,16 @@ browser (Google, Mozilla, Apple, Microsoft hosts). The payload (session title, p
 encrypted for the browser; the push service sees the endpoint, the size and the time. Nothing is sent until the
 owner turns notifications on for a device. It needs egress to those hosts on 443.
 
+## Previews
+
+A session's dev server is opened from Flow at `https://flow-<12 hex>-<port>.<BACKEND_PREVIEW_DOMAIN>`
+(docs/architecture.md, "Previews"). That needs wildcard DNS `*.<BACKEND_PREVIEW_DOMAIN>` pointing at Traefik, a
+certificate Traefik serves for it (the wildcard `*.example.com` that covers `flow.example.com` covers the previews
+too). `BACKEND_PREVIEW_DOMAIN` defaults to the public FQDN's parent. `compose.yaml`'s second router,
+`flow-preview`, matches `flow-<12 hex>-<port>.` under any domain with Traefik v3's `HostRegexp` and sends it to the
+same service; Flow checks the exact host and answers 404 to any other. Other names under the domain stay with
+whatever serves them.
+
 ## Update
 
 ```sh
