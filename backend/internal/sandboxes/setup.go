@@ -2,6 +2,8 @@ package sandboxes
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -474,7 +476,9 @@ func (m *Manager) setupLog(ctx context.Context, after, tail int) (apitypes.Setup
 	if err != nil {
 		return apitypes.SetupLog{}, err
 	}
-	out := apitypes.SetupLog{State: apitypes.SandboxState(sb.State), Lines: []apitypes.SetupLine{}}
+	// Until the jobs are known the log reads as the run of none.
+	out := apitypes.SetupLog{State: apitypes.SandboxState(sb.State), Lines: []apitypes.SetupLine{},
+		Run: setupRun(nil)}
 	switch sb.State {
 	case StateSetup, StateWarm, StateFailed:
 	default:
@@ -534,6 +538,14 @@ func (m *Manager) setupLog(ctx context.Context, after, tail int) (apitypes.Setup
 			jobs = append(jobs, job{header: setupHeader(p.Name, r.FullName, layout.SetupScript), id: id, st: st})
 		}
 	}
+	parts := make([]string, len(jobs))
+	for i, j := range jobs {
+		parts[i] = j.id
+		if j.id == "" {
+			parts[i] = j.header // a failed checkout: its error names it
+		}
+	}
+	out.Run = setupRun(parts)
 	if tail > 0 {
 		end := 0
 		for _, j := range jobs {
@@ -569,6 +581,19 @@ func (m *Manager) setupLog(ctx context.Context, after, tail int) (apitypes.Setup
 		}
 	}
 	return out, nil
+}
+
+// setupRun names the runs a setup log is read from: its parts in order (a job id carries the script's hash and the
+// attempt, so a retry or a changed script is a new one). A reader holding lines of another run re-reads the end: a
+// new run numbers its lines from where the old one's were. A rebuild runs the same job ids again: the name stays
+// (flowd reports no start of a job's run to tell them apart).
+func setupRun(parts []string) string {
+	h := sha256.New()
+	for _, p := range parts {
+		h.Write([]byte(p))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
 // GetSetupLog implements httpapi.Sandboxes.

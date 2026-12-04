@@ -406,6 +406,11 @@ export interface SetupLine {
 export interface SetupLog {
   state: SandboxState;
   lines: SetupLine[];
+  /**
+   * Names the setup runs the log is read from: changes when any repository's setup runs again (a retry,
+   * a changed script); re-read the end.
+   */
+  run: string;
 }
 
 export interface Journal {

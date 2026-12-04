@@ -61,8 +61,8 @@ export function ofProject(
 // earlier lines a page at a time on demand; while lines before the first read
 // exist, a note says the log is truncated. With live (a setup runs) it reads
 // newer lines every POLL while the page is visible, and once more when live
-// ends. A log that starts over (a page not following the last line read, a new
-// run going live) is read from its end again.
+// ends. A log that starts over (an answer of another run, a page not following
+// the last line read, a new run going live) is read from its end again.
 export function SetupLog({
   project,
   live = false,
@@ -81,6 +81,10 @@ export function SetupLog({
   // after another (queue) so none appends what another already has; pending
   // counts the ones queued, a poll is skipped while one waits.
   const read = useRef<SetupLine[] | null>(null);
+  // logRun: the runs the lines read come from (SetupLog.run). A new run
+  // numbers its lines on from the old one's: an answer of another run means
+  // the lines read are no longer the log's, the end is read again.
+  const logRun = useRef<string | null>(null);
   const alive = useRef(true);
   const queue = useRef<Promise<void>>(Promise.resolve());
   const pending = useRef(0);
@@ -100,6 +104,7 @@ export function SetupLog({
       const got = await getSetupLog(0, PAGE);
       if (!alive.current) return;
       if (read.current !== null) height.current = null;
+      logRun.current = got.run;
       put(got.lines);
       setEarlier("idle");
       setNewer(null);
@@ -123,7 +128,10 @@ export function SetupLog({
         const after = have.length > 0 ? have[have.length - 1].n : 0;
         const got = await getSetupLog(after);
         if (!alive.current) return;
-        if (got.lines.length > 0 && got.lines[0].n !== after + 1) {
+        if (
+          got.run !== logRun.current ||
+          (got.lines.length > 0 && got.lines[0].n !== after + 1)
+        ) {
           return readTail();
         }
         if (got.lines.length > 0) put([...read.current, ...got.lines]);
@@ -242,6 +250,12 @@ export function SetupLog({
         if (have.length === 0 || have[0].n !== first) {
           // The log was read again meanwhile: this page is no longer its.
           setEarlier("idle");
+          return;
+        }
+        if (got.run !== logRun.current) {
+          // Another run: the lines read are no longer the log's.
+          setEarlier("idle");
+          run(readTail);
           return;
         }
         put([...got.lines.filter((l) => l.n < first), ...have]);
