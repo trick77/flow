@@ -9421,7 +9421,7 @@ type groupSignal struct {
 
 // signals records the adapter's process group signals; TestMain installs it, so no test signals a real process (the
 // fixtures' pids are real numbers). A probe (signal 0) is not recorded: it finds a group alive only while a test
-// marks it so (setAlive), else gone (ESRCH).
+// marks it so (setAlive), else gone (ESRCH). A signal to a group a test marked gone returns ESRCH too.
 var signals struct {
 	mu     sync.Mutex
 	sent   []groupSignal
@@ -9441,6 +9441,9 @@ func TestMain(m *testing.M) {
 			return syscall.ESRCH
 		}
 		signals.sent = append(signals.sent, groupSignal{pgid, sig})
+		if alive, marked := signals.alive[pgid]; marked && !alive {
+			return syscall.ESRCH
+		}
 		return nil
 	}
 	os.Exit(m.Run())
@@ -9596,8 +9599,14 @@ func exitedFor(t *testing.T, run, shellID string, pid int) []string {
 // end: each row ends detached.
 func detachedRig(t *testing.T, runs, shellIDs []string, pids []int) (*rig, *fakeServe) {
 	t.Helper()
+	return detachedRigProbe(t, 20*time.Millisecond, runs, shellIDs, pids)
+}
+
+// detachedRigProbe is detachedRig with the groups probed every probe.
+func detachedRigProbe(t *testing.T, probe time.Duration, runs, shellIDs []string, pids []int) (*rig, *fakeServe) {
+	t.Helper()
 	old := opencode.ShellProbe
-	opencode.ShellProbe = 20 * time.Millisecond
+	opencode.ShellProbe = probe
 	t.Cleanup(func() { opencode.ShellProbe = old })
 	frames := map[string][]string{}
 	for i, run := range runs {
@@ -9791,5 +9800,25 @@ func TestUserShellDetachedKilledOnStop(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if probeCount() != n {
 		t.Error("probes go on after Run returned")
+	}
+}
+
+// A shells stop that finds a detached group gone already (it ended since the last probe) killed nothing: the final
+// end keeps the first one's status instead of interrupted, and nothing more is signalled.
+func TestUserShellDetachedStopAfterEnd(t *testing.T) {
+	r, f := detachedRigProbe(t, time.Hour, []string{userShellRun}, []string{userShellExited}, []int{exitedPID})
+	setAlive(t, exitedPID, false)
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true})); err != nil {
+		t.Fatal(err)
+	}
+	ends := finishes(t, r.waitKind(event.KindToolFinished, 2), userShellRun)
+	if len(ends) != 2 || ends[1].Detached || ends[1].Status != event.ToolStatusError || !sameEnd(ends[0], ends[1]) {
+		t.Errorf("tool.finished %+v, want the first again with its own status", ends)
+	}
+	if got, want := sentSignals(), []groupSignal{{exitedPID, syscall.SIGTERM}}; !slices.Equal(got, want) {
+		t.Errorf("signals %v, want %v", got, want)
+	}
+	if _, kills := f.shellCalls(); len(kills) != 0 {
+		t.Errorf("kills %v, want none", kills)
 	}
 }
