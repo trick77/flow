@@ -50,7 +50,7 @@ export const shell = {
   // Phones: the diff panel and Archive in one menu of the session header.
   more: "More actions",
   moreMenu: "Session actions",
-  panelItem: "Diff panel",
+  panelItem: "Diff and preview panel",
   projects: "Projects",
   settings: "Settings",
   backToSession: "Back to session",

@@ -22,6 +22,10 @@ import {
   type MessageAccepted,
   type MessageCreate,
   type PlanAnswer,
+  type Preview,
+  type PreviewCreate,
+  type PreviewList,
+  type PreviewTicket,
   type Profile,
   type ProfileUpdate,
   type Project,
@@ -210,6 +214,38 @@ export function getSessionDiff(
   return request<Diff>(
     "GET",
     `/api/sessions/${seg(sessionId)}/repos/${seg(repoId)}/diff`,
+  );
+}
+
+// listPreviews is the session's dev-server ports: the ones opened for it and
+// what listens in its sandbox. not_implemented while previews are off on
+// this server, sandbox_unavailable while the sandbox does not run.
+export function listPreviews(sessionId: string): Promise<PreviewList> {
+  return request<PreviewList>(
+    "GET",
+    `/api/sessions/${seg(sessionId)}/previews`,
+  );
+}
+
+// openPreview opens a port for the session by number, listening or not.
+export function openPreview(sessionId: string, port: number): Promise<Preview> {
+  const body: PreviewCreate = { port };
+  return request<Preview>(
+    "POST",
+    `/api/sessions/${seg(sessionId)}/previews`,
+    body,
+  );
+}
+
+// createPreviewTicket is a one-use URL that signs the browser in to the
+// port's preview origin and lands on it.
+export function createPreviewTicket(
+  sessionId: string,
+  port: number,
+): Promise<PreviewTicket> {
+  return request<PreviewTicket>(
+    "POST",
+    `/api/sessions/${seg(sessionId)}/previews/${port}/ticket`,
   );
 }
 
