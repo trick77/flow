@@ -477,31 +477,27 @@ func TestSQLAndInstanceName(t *testing.T) {
 func TestAPI(t *testing.T) {
 	r := newRig(t)
 	a := &API{Manager: r.m}
-	do := func(h http.HandlerFunc, id string) *httptest.ResponseRecorder {
+	do := func(h http.HandlerFunc) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "/", nil)
-		req.SetPathValue("projectId", id)
 		w := httptest.NewRecorder()
 		h(w, req)
 		return w
 	}
-	if w := do(a.GetSandbox, "nope"); w.Code != 404 {
-		t.Errorf("unknown project: %d", w.Code)
-	}
-	if w := do(a.GetSandbox, pid); w.Code != 200 || !strings.Contains(w.Body.String(), `"none"`) {
+	if w := do(a.GetSandbox); w.Code != 200 || !strings.Contains(w.Body.String(), `"none"`) {
 		t.Errorf("get: %d %s", w.Code, w.Body)
 	}
-	if w := do(a.StartSandbox, pid); w.Code != 202 {
+	if w := do(a.StartSandbox); w.Code != 202 {
 		t.Errorf("start: %d", w.Code)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for r.m.Describe(t.Context()).State != "warm" && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if w := do(a.StopSandbox, pid); w.Code != 202 || !strings.Contains(w.Body.String(), `"stopped"`) {
+	if w := do(a.StopSandbox); w.Code != 202 || !strings.Contains(w.Body.String(), `"stopped"`) {
 		t.Errorf("stop: %d %s", w.Code, w.Body)
 	}
 	_ = r.ps.DB.Close()
-	if w := do(a.StopSandbox, pid); w.Code != 500 {
+	if w := do(a.StopSandbox); w.Code != 503 {
 		t.Errorf("stop on a closed database: %d", w.Code)
 	}
 }

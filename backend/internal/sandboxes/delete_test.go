@@ -228,22 +228,18 @@ func TestMarkSetup(t *testing.T) {
 func TestAPI_RebuildSandbox(t *testing.T) {
 	r := newRig(t)
 	a := &API{Manager: r.m}
-	do := func(id string) *httptest.ResponseRecorder {
+	do := func() *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "/", nil)
-		req.SetPathValue("projectId", id)
 		w := httptest.NewRecorder()
 		a.RebuildSandbox(w, req)
 		return w
 	}
-	if w := do("nope"); w.Code != 404 {
-		t.Errorf("unknown project: %d", w.Code)
-	}
-	if w := do(pid); w.Code != http.StatusAccepted {
+	if w := do(); w.Code != http.StatusAccepted {
 		t.Errorf("rebuild: %d %s", w.Code, w.Body)
 	}
 	waitState(t, r, apitypes.SandboxStateWarm)
 	unlock := r.m.lock()
-	if w := do(pid); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "sandbox_busy") {
+	if w := do(); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "sandbox_busy") {
 		t.Errorf("during a bring-up: %d %s", w.Code, w.Body)
 	}
 	unlock()

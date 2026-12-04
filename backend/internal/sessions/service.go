@@ -1450,7 +1450,7 @@ func (s *Service) follow(ctx context.Context, id string, f *follower) {
 				wait = retry
 			}
 		}
-		WaitForSandbox(ctx, changes, se.ProjectID, next)
+		WaitForSandbox(ctx, changes, next)
 	}
 }
 
@@ -1487,8 +1487,8 @@ func DrainChanges(ch <-chan apitypes.AppEvent) {
 	}
 }
 
-// WaitForSandbox waits up to d, less when the project's sandbox changes or ctx ends.
-func WaitForSandbox(ctx context.Context, changes <-chan apitypes.AppEvent, projectID string, d time.Duration) {
+// WaitForSandbox waits up to d, less when the sandbox changes (any sandbox.updated) or ctx ends.
+func WaitForSandbox(ctx context.Context, changes <-chan apitypes.AppEvent, d time.Duration) {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	for {
@@ -1502,7 +1502,7 @@ func WaitForSandbox(ctx context.Context, changes <-chan apitypes.AppEvent, proje
 				changes = nil // the hub closed: the timer alone
 				continue
 			}
-			if e.Kind == apitypes.AppEventKindSandboxUpdated && projectID != "" && e.ProjectID == projectID {
+			if e.Kind == apitypes.AppEventKindSandboxUpdated {
 				return
 			}
 		}

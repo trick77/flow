@@ -71,7 +71,7 @@ func TestSetup_runsAtBuildInOrder(t *testing.T) {
 	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateWarm {
 		t.Errorf("state %+v", d)
 	}
-	log, err := r.m.SetupLog(ctx, pidTwo, 0)
+	log, err := r.m.SetupLog(ctx, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,22 +87,21 @@ func TestSetup_runsAtBuildInOrder(t *testing.T) {
 	if !slices.Equal(texts, want) || log.State != apitypes.SandboxStateWarm {
 		t.Errorf("log %s %q", log.State, texts)
 	}
-	if page, _ := r.m.SetupLog(ctx, pidTwo, 4); len(page.Lines) != 2 || page.Lines[0].N != 5 {
+	if page, _ := r.m.SetupLog(ctx, 4); len(page.Lines) != 2 || page.Lines[0].N != 5 {
 		t.Errorf("after 4: %+v", page.Lines)
 	}
 	// The end first: the last lines, numbered as in the whole log; more than the log holds is all of it.
-	if tail, _ := r.m.SetupLogTail(ctx, pidTwo, 2); len(tail.Lines) != 2 || tail.Lines[0].N != 5 ||
+	if tail, _ := r.m.SetupLogTail(ctx, 2); len(tail.Lines) != 2 || tail.Lines[0].N != 5 ||
 		tail.Lines[1].Text != "done" {
 		t.Errorf("tail 2: %+v", tail.Lines)
 	}
-	if tail, _ := r.m.SetupLogTail(ctx, pidTwo, 50); len(tail.Lines) != 6 || tail.Lines[0].N != 1 {
+	if tail, _ := r.m.SetupLogTail(ctx, 50); len(tail.Lines) != 6 || tail.Lines[0].N != 1 {
 		t.Errorf("tail 50: %+v", tail.Lines)
 	}
 	for q, want := range map[string]int{"tail=3": http.StatusOK, "tail=0": http.StatusBadRequest,
 		"tail=2&after=1": http.StatusBadRequest} {
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest("GET", "/api/projects/"+pidTwo+"/sandbox/setup-log?"+q, nil)
-		req.SetPathValue("projectId", pidTwo)
+		req := httptest.NewRequest("GET", "/api/sandbox/setup-log?"+q, nil)
 		(&API{Manager: r.m}).GetSetupLog(w, req)
 		if w.Code != want || want == http.StatusOK && !strings.Contains(w.Body.String(), `"n":4`) {
 			t.Errorf("%s: %d %s", q, w.Code, w.Body)
@@ -209,7 +208,7 @@ func TestSetup_failureThenStartRetryRebuild(t *testing.T) {
 		t.Errorf("project changes %v", changed)
 	}
 	cmu.Unlock()
-	log, err := r.m.SetupLog(ctx, pid, 0)
+	log, err := r.m.SetupLog(ctx, 0)
 	if err != nil || log.State != apitypes.SandboxStateWarm || len(log.Lines) != 3 ||
 		log.Lines[2].Text != "npm ERR! missing" {
 		t.Errorf("log %+v, %v", log, err)
@@ -303,7 +302,7 @@ func TestBringUp_brokenRepoBlocksItsProject(t *testing.T) {
 	if row := repoRow(t, r, pidTwo, "dev/alpha"); row.SetupStatus != projects.SetupFailed {
 		t.Errorf("row %+v", row)
 	}
-	if log, err := r.m.SetupLog(ctx, pidTwo, 0); err != nil || len(log.Lines) == 0 ||
+	if log, err := r.m.SetupLog(ctx, 0); err != nil || len(log.Lines) == 0 ||
 		!strings.Contains(log.Lines[0].Text, "repository not found") {
 		t.Errorf("log %+v, %v", log, err)
 	}
@@ -382,7 +381,7 @@ func TestSetup_logDuringSetupAndStopped(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	log, err := r.m.SetupLog(ctx, pid, 0)
+	log, err := r.m.SetupLog(ctx, 0)
 	if err != nil || log.State != apitypes.SandboxStateSetup || len(log.Lines) != 2 ||
 		log.Lines[1].Text != "still going" {
 		t.Errorf("log during setup %+v, %v", log, err)
@@ -394,12 +393,11 @@ func TestSetup_logDuringSetupAndStopped(t *testing.T) {
 	if err := r.m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.m.SetupLog(ctx, pid, 0); code(err) != apitypes.ErrorCodeSandboxUnavailable {
+	if _, err := r.m.SetupLog(ctx, 0); code(err) != apitypes.ErrorCodeSandboxUnavailable {
 		t.Errorf("log of a stopped sandbox: %v", err)
 	}
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest("GET", "/api/projects/"+pid+"/sandbox/setup-log?after=-1", nil)
-	req.SetPathValue("projectId", pid)
+	req := httptest.NewRequest("GET", "/api/sandbox/setup-log?after=-1", nil)
 	(&API{Manager: r.m}).GetSetupLog(w, req)
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("after=-1: %d %s", w.Code, w.Body)
@@ -417,8 +415,7 @@ func TestGetSetupLog_redactedViaToken(t *testing.T) {
 	}
 	get := func(ctx context.Context) string {
 		w := httptest.NewRecorder()
-		req := httptest.NewRequestWithContext(ctx, "GET", "/api/projects/"+pidTwo+"/sandbox/setup-log", nil)
-		req.SetPathValue("projectId", pidTwo)
+		req := httptest.NewRequestWithContext(ctx, "GET", "/api/sandbox/setup-log", nil)
 		(&API{Manager: r.m}).GetSetupLog(w, req)
 		if w.Code != http.StatusOK {
 			t.Fatalf("%d %s", w.Code, w.Body)
@@ -633,10 +630,20 @@ func TestBringUp_everyProject(t *testing.T) {
 	if !slices.Equal(ids, want2) {
 		t.Errorf("setup jobs %v", ids)
 	}
-	// Each project's setup log holds its own repositories only.
-	if log, err := r.m.SetupLog(ctx, pid, 0); err != nil || len(log.Lines) == 0 ||
-		log.Lines[0].Text != "== trick77/toolkit: .flow/setup.sh ==" {
-		t.Errorf("log of the first project %+v, %v", log, err)
+	// The setup log holds every project's repositories, projects in list order, numbered across all of them.
+	log, err := r.m.SetupLog(ctx, 0)
+	var headers []string
+	for i, l := range log.Lines {
+		if l.N != i+1 {
+			t.Errorf("line %d numbered %d", i+1, l.N)
+		}
+		if strings.HasPrefix(l.Text, "== ") {
+			headers = append(headers, l.Text)
+		}
+	}
+	if err != nil || !slices.Equal(headers, []string{"== dev/alpha: .flow/setup.sh ==", "== dev/beta: .flow/setup.sh ==",
+		"== trick77/toolkit: .flow/setup.sh =="}) {
+		t.Errorf("log of every project %+v, %v", log, err)
 	}
 	// A failing script of a project blocks that project only: the bring-up ends warm.
 	r.d.fake.ForgetJobs()

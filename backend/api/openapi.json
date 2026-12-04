@@ -12,7 +12,7 @@
     { "name": "profile", "description": "The owner's profile and settings." },
     { "name": "connections", "description": "GitHub App connection, API keys, Claude sign-in state." },
     { "name": "projects", "description": "Projects and their repositories." },
-    { "name": "sandboxes", "description": "The one sandbox of each project." },
+    { "name": "sandboxes", "description": "The one sandbox all projects run in." },
     { "name": "sessions", "description": "Sessions, their worktrees and the agent catalog." },
     { "name": "timeline", "description": "Event streams, messages, commands and replies to requests." },
     { "name": "review", "description": "Diffs per repository and the pull-request set." },
@@ -141,12 +141,12 @@
     "/api/projects": {
       "get": {
         "tags": ["projects"], "operationId": "listProjects", "x-flow-area": "projects", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
-        "summary": "Projects", "description": "Every project with its repositories and sandbox state.",
+        "summary": "Projects", "description": "Every project with its repositories and setup state.",
         "responses": { "200": { "description": "The projects.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectList" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       },
       "post": {
         "tags": ["projects"], "operationId": "createProject", "x-flow-area": "projects",
-        "summary": "Create a project", "description": "Creates the project and starts setting up its sandbox.",
+        "summary": "Create a project", "description": "Creates the project and starts setting it up in the sandbox: its checkouts and setup scripts.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectCreate" } } } },
         "responses": { "201": { "$ref": "#/components/responses/Project" }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -166,7 +166,7 @@
       },
       "delete": {
         "tags": ["projects"], "operationId": "deleteProject", "x-flow-area": "projects",
-        "summary": "Delete a project", "description": "Refused with project_has_sessions while a session of it is not archived, and with sandbox_busy while its sandbox is being brought up. Otherwise stops and deletes its sandbox instance (archived sessions' logs go with it), then the project, its repositories and its archived sessions.",
+        "summary": "Delete a project", "description": "Refused with project_has_sessions while a session of it is not archived, and with sandbox_busy while the sandbox is being brought up. Otherwise deletes the project, its repositories and its archived sessions; its directory in the sandbox (archived sessions' logs with it) is removed in the background, at once when the sandbox is warm, else at its next start. The sandbox stays: the other projects run in it.",
         "responses": { "204": { "description": "Deleted." }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
@@ -174,7 +174,7 @@
       "parameters": [{ "$ref": "#/components/parameters/ProjectID" }],
       "post": {
         "tags": ["projects"], "operationId": "addProjectRepo", "x-flow-area": "projects",
-        "summary": "Add a repository", "description": "Clones it into the project's sandbox.",
+        "summary": "Add a repository", "description": "Clones it into the project's directory in the sandbox.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectRepoAdd" } } } },
         "responses": { "200": { "$ref": "#/components/responses/Project" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -195,57 +195,51 @@
         "responses": { "202": { "$ref": "#/components/responses/Project" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
-    "/api/projects/{projectId}/sandbox": {
-      "parameters": [{ "$ref": "#/components/parameters/ProjectID" }],
+    "/api/sandbox": {
       "get": {
         "tags": ["sandboxes"], "operationId": "getSandbox", "x-flow-area": "sandboxes", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
         "summary": "Sandbox state", "description": "State, resource use and the running flowd.",
-        "responses": { "200": { "$ref": "#/components/responses/Sandbox" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+        "responses": { "200": { "$ref": "#/components/responses/Sandbox" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
-    "/api/projects/{projectId}/sandbox/start": {
-      "parameters": [{ "$ref": "#/components/parameters/ProjectID" }],
+    "/api/sandbox/start": {
       "post": {
         "tags": ["sandboxes"], "operationId": "startSandbox", "x-flow-area": "sandboxes",
         "summary": "Start the sandbox", "description": "Creates it on first use; delivers flowd.",
         "responses": { "202": { "$ref": "#/components/responses/Sandbox" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
-    "/api/projects/{projectId}/sandbox/stop": {
-      "parameters": [{ "$ref": "#/components/parameters/ProjectID" }],
+    "/api/sandbox/stop": {
       "post": {
         "tags": ["sandboxes"], "operationId": "stopSandbox", "x-flow-area": "sandboxes",
         "summary": "Stop the sandbox", "description": "Ends running turns; the filesystem stays.",
         "responses": { "202": { "$ref": "#/components/responses/Sandbox" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
-    "/api/projects/{projectId}/sandbox/rebuild": {
-      "parameters": [{ "$ref": "#/components/parameters/ProjectID" }],
+    "/api/sandbox/rebuild": {
       "post": {
         "tags": ["sandboxes"], "operationId": "rebuildSandbox", "x-flow-area": "sandboxes",
-        "summary": "Rebuild the sandbox", "description": "Deletes the instance and sets the sandbox up again from the base image in the background: each repository's .flow/setup.sh run again, flowd delivered again, the same address. Checkouts, worktrees and session logs stay (work volume); running turns end; the instance's processes and its Docker data go. Refused with sandbox_busy while a bring-up runs.",
-        "responses": { "202": { "$ref": "#/components/responses/Sandbox" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+        "summary": "Rebuild the sandbox", "description": "Deletes the instance and sets the sandbox up again from the base image in the background: every project's repositories' .flow/setup.sh run again, flowd delivered again, the same address. Checkouts, worktrees and session logs stay (work volume); running turns of every project end and their sessions go on after it; the instance's processes and its Docker data go. Refused with sandbox_busy while a bring-up runs; sandbox_unavailable when the instance could not be deleted.",
+        "responses": { "202": { "$ref": "#/components/responses/Sandbox" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
-    "/api/projects/{projectId}/sandbox/setup-log": {
-      "parameters": [{ "$ref": "#/components/parameters/ProjectID" }],
+    "/api/sandbox/setup-log": {
       "get": {
         "tags": ["sandboxes"], "operationId": "getSetupLog", "x-flow-area": "sandboxes", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
-        "summary": "Setup log", "description": "Lines of the last setup run after a line number; poll while state is setup. The repositories' .flow/setup.sh logs in project order, each after a header line, numbered from 1 across all of them; at most 1000 lines per answer, ask again after the last one. Each log keeps its first 4 MiB. Answered for a sandbox in setup, warm or failed (empty lines while flowd does not answer yet during setup); sandbox_unavailable for one that is stopped, never created or being deleted, or whose flowd does not answer.",
+        "summary": "Setup log", "description": "Lines of the last setup run after a line number; poll while state is setup. Every project's repositories' .flow/setup.sh logs, projects in list order and each project's repositories in its order, each after a header line, numbered from 1 across all of them; at most 1000 lines per answer, ask again after the last one. Each log keeps its first 4 MiB. Answered for a sandbox in setup, warm or failed (empty lines while flowd does not answer yet during setup); sandbox_unavailable for one that is stopped, never created or being deleted, or whose flowd does not answer.",
         "parameters": [{ "name": "after", "in": "query", "required": false, "description": "Last line number seen.", "schema": { "type": "integer" } },
           { "name": "tail", "in": "query", "required": false, "description": "Instead of after: the last this many lines (at most 1000), numbered as in the whole log, so a first line above 1 means earlier lines exist (read them with after). invalid_request together with after or below 1.", "schema": { "type": "integer" } }],
-        "responses": { "200": { "description": "The lines.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SetupLog" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+        "responses": { "200": { "description": "The lines.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SetupLog" } } } }, "400": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
-    "/api/projects/{projectId}/sandbox/journal": {
-      "parameters": [{ "$ref": "#/components/parameters/ProjectID" }],
+    "/api/sandbox/journal": {
       "get": {
         "tags": ["sandboxes"], "operationId": "readSandboxJournal", "x-flow-area": "sandboxes", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
-        "summary": "Sandbox journal", "description": "The newest lines of one unit's systemd journal inside the project's sandbox, oldest first, with secrets redacted. Only a warm sandbox is read: one that is not warm is never started for it (sandbox_unavailable), as is one whose flowd does not answer.",
+        "summary": "Sandbox journal", "description": "The newest lines of one unit's systemd journal inside the sandbox, oldest first, with secrets redacted. Only a warm sandbox is read: one that is not warm is never started for it (sandbox_unavailable), as is one whose flowd does not answer.",
         "parameters": [{ "name": "unit", "in": "query", "required": true, "description": "flowd, opencode, docker or session:<sessionId> (that session's host, its sidecar's stderr included); any other is invalid_request.", "schema": { "type": "string" } },
           { "name": "lines", "in": "query", "required": false, "description": "The number of newest lines, 500 when absent, at most 2000; below 1, above 2000 or not a number is invalid_request.", "schema": { "type": "integer" } },
           { "name": "since", "in": "query", "required": false, "description": "Leave out entries older than this (RFC 3339).", "schema": { "type": "string", "format": "date-time" } }],
-        "responses": { "200": { "description": "The lines.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Journal" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+        "responses": { "200": { "description": "The lines.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Journal" } } } }, "400": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
     "/api/agents": {
@@ -495,7 +489,7 @@
     "/api/harnesses": {
       "get": {
         "tags": ["harnesses"], "operationId": "listHarnesses", "x-flow-area": "harnesses", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
-        "summary": "Agent CLIs", "description": "Each agent CLI the sandbox image carries, in display order: the version this release pins, the newest upstream one (checked on request, cached), and how many sandboxes report an older version than the pin.",
+        "summary": "Agent CLIs", "description": "Each agent CLI the sandbox image carries, in display order: the version this release pins, the newest upstream one (checked on request, cached), and whether the sandbox reports an older version than the pin.",
         "responses": { "200": { "description": "The agent CLIs.", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Harness" } } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
@@ -819,7 +813,7 @@
         }
       },
       "Harness": {
-        "type": "object", "required": ["id", "name", "pinned", "updateAvailable", "outdatedProjects"],
+        "type": "object", "required": ["id", "name", "pinned", "updateAvailable", "outdated"],
         "properties": {
           "id": { "type": "string", "description": "\"claude\" or \"opencode\"." },
           "name": { "type": "string", "description": "\"Claude Code\" or \"OpenCode\"." },
@@ -827,7 +821,7 @@
           "latest": { "type": "string", "description": "The newest upstream version; absent until a check succeeded; a failed check keeps the last one. For Claude: the Claude Code version the newest Claude Agent SDK names (claudeCodeVersion), the pair a bump moves to together." },
           "checkedAt": { "type": "string", "format": "date-time", "description": "When latest was fetched: the last successful check." },
           "updateAvailable": { "type": "boolean", "description": "latest is newer than pinned." },
-          "outdatedProjects": { "type": "array", "items": { "type": "string" }, "description": "Names of the projects whose sandbox reports an older version than pinned, sorted; a sandbox being deleted is left out." },
+          "outdated": { "type": "boolean", "description": "The sandbox reports an older version than pinned; false while it reported none." },
           "sdkVersion": { "type": "string", "description": "Claude only: the sidecar's Claude Agent SDK version." }
         }
       },
@@ -861,12 +855,11 @@
         }
       },
       "Project": {
-        "type": "object", "required": ["id", "name", "repos", "sandbox", "setup", "createdAt", "defaultModel"],
+        "type": "object", "required": ["id", "name", "repos", "setup", "createdAt", "defaultModel"],
         "properties": {
           "id": { "type": "string" },
           "name": { "type": "string" },
           "repos": { "type": "array", "items": { "$ref": "#/components/schemas/ProjectRepo" } },
-          "sandbox": { "$ref": "#/components/schemas/Sandbox" },
           "setup": { "$ref": "#/components/schemas/ProjectSetup" },
           "createdAt": { "type": "string", "format": "date-time" },
           "defaultModel": { "type": "string", "description": "This project's own default model for a new session: a model id of the agent catalog, orchestrated, or empty for the owner's default." },

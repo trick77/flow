@@ -27,8 +27,6 @@ type Sandboxes interface {
 	// SetupProject brings a new project into the sandbox in the background (its checkouts and setup scripts),
 	// bringing the sandbox up when it is not.
 	SetupProject(projectID string)
-	// Describe is the sandbox, the one every project shares, as the API shows it.
-	Describe(ctx context.Context) apitypes.Sandbox
 	// Delete runs rows (the project's removal) with no bring-up in between; an *apitypes.Error (sandbox_busy) when a
 	// bring-up holds the sandbox. rows' error is returned as is. The sandbox stays: the other projects live in it.
 	Delete(ctx context.Context, projectID string, rows func(context.Context) error) error
@@ -196,7 +194,7 @@ func (a *API) project(ctx context.Context, p Project) (apitypes.Project, error) 
 		return apitypes.Project{}, err
 	}
 	out := apitypes.Project{ID: p.ID, Name: p.Name, CreatedAt: p.CreatedAt, Repos: []apitypes.ProjectRepo{},
-		Sandbox: a.Sandboxes.Describe(ctx), Setup: projectSetup(repos), DefaultModel: p.DefaultModel,
+		Setup: projectSetup(repos), DefaultModel: p.DefaultModel,
 		Color: apitypes.ProjectColor(p.Color)}
 	for _, r := range repos {
 		out.Repos = append(out.Repos, apitypes.ProjectRepo{ID: r.ID, FullName: r.FullName, DefaultBranch: r.DefaultBranch})
@@ -316,11 +314,10 @@ func (a *API) CreateProject(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	// The project's event goes out before its setup starts: a browser drops a sandbox.updated of a project it does
-	// not know yet, and a bring-up that fails at once would otherwise be followed by this event's older state.
+	// The project's event goes out before its setup starts: a setup that fails at once would otherwise be followed by
+	// this event's older state.
 	a.publish(apitypes.AppEvent{Kind: apitypes.AppEventKindProjectUpdated, Project: &ap, ProjectID: ap.ID})
 	a.Sandboxes.SetupProject(p.ID)
-	ap.Sandbox = a.Sandboxes.Describe(r.Context())
 	httpapi.WriteJSON(w, http.StatusCreated, ap)
 }
 

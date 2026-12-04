@@ -117,7 +117,7 @@ func (a *API) StreamSessionEvents(w http.ResponseWriter, r *http.Request) {
 	}()
 	// A sandbox that does not run (stopped, failed, none: the browser shows its state from the app stream and offers
 	// the start) is asked again ever more rarely, each time a lock and a look at the instance; a change of the
-	// project's sandbox (a start) asks at once.
+	// sandbox (a start) asks at once.
 	changes, unsubscribe := sessions.SandboxChanges(a.Hub)
 	defer unsubscribe()
 	wait := a.retry()
@@ -125,7 +125,7 @@ func (a *API) StreamSessionEvents(w http.ResponseWriter, r *http.Request) {
 		sessions.DrainChanges(changes) // only changes after this look count
 		api, err := a.Sessions.Sandboxes.Warm(ctx)
 		if err != nil {
-			sessions.WaitForSandbox(ctx, changes, se.ProjectID, wait)
+			sessions.WaitForSandbox(ctx, changes, wait)
 			if sessions.NotRunning(err) {
 				wait = min(wait*2, a.maxRetry())
 			} // any other failure (a busy store) is asked again at the plain retry

@@ -328,11 +328,8 @@ export interface Harness {
   checkedAt?: string;
   /** latest is newer than pinned. */
   updateAvailable: boolean;
-  /**
-   * Names of the projects whose sandbox reports an older version than pinned, sorted; a sandbox being
-   * deleted is left out.
-   */
-  outdatedProjects: string[];
+  /** The sandbox reports an older version than pinned; false while it reported none. */
+  outdated: boolean;
   /** Claude only: the sidecar's Claude Agent SDK version. */
   sdkVersion?: string;
 }
@@ -368,7 +365,6 @@ export interface Project {
   id: string;
   name: string;
   repos: ProjectRepo[];
-  sandbox: Sandbox;
   setup: ProjectSetup;
   createdAt: string;
   /**
