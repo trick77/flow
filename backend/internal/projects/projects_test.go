@@ -170,9 +170,6 @@ type fakeSandboxes struct {
 }
 
 func (f *fakeSandboxes) SetupProject(id string) { f.setups = append(f.setups, id) }
-func (f *fakeSandboxes) Describe(context.Context) apitypes.Sandbox {
-	return apitypes.Sandbox{State: apitypes.SandboxStateSetup}
-}
 func (f *fakeSandboxes) Delete(ctx context.Context, id string, rows func(context.Context) error) error {
 	f.deletes = append(f.deletes, id)
 	if f.deleteErr != nil {
@@ -387,27 +384,21 @@ func TestSQL_DeleteRecordsCleanup(t *testing.T) {
 	}
 }
 
-// orderedSandboxes records SetupProject in the same log as the published events, and its bring-up fails at once.
+// orderedSandboxes records SetupProject in the same log as the published events.
 type orderedSandboxes struct {
 	fakeSandboxes
-	log   *[]string
-	state apitypes.SandboxState
+	log *[]string
 }
 
 func (o *orderedSandboxes) SetupProject(string) {
 	*o.log = append(*o.log, "setup")
-	o.state = apitypes.SandboxStateFailed
 }
 
-func (o *orderedSandboxes) Describe(context.Context) apitypes.Sandbox {
-	return apitypes.Sandbox{State: o.state}
-}
-
-// A new project's event goes out before its setup starts, so a bring-up that fails at once is not followed by the
-// project's older state; the answer carries the state after the start.
+// A new project's event goes out before its setup starts, so a setup that fails at once is not followed by the
+// project's older state.
 func TestAPI_CreateProject_publishesBeforeSetup(t *testing.T) {
 	var log []string
-	sb := &orderedSandboxes{log: &log, state: apitypes.SandboxStateNone}
+	sb := &orderedSandboxes{log: &log}
 	a := &API{Store: open(t), Sandboxes: sb,
 		DefaultBranch: func(context.Context, string) (string, error) { return "main", nil },
 		Publish:       func(e apitypes.AppEvent) { log = append(log, string(e.Kind)) }}
@@ -417,11 +408,6 @@ func TestAPI_CreateProject_publishesBeforeSetup(t *testing.T) {
 	}
 	if strings.Join(log, ",") != "project.updated,setup" {
 		t.Errorf("order %v", log)
-	}
-	var p apitypes.Project
-	_ = json.Unmarshal(w.Body.Bytes(), &p)
-	if p.Sandbox.State != apitypes.SandboxStateFailed {
-		t.Errorf("answer's sandbox %+v", p.Sandbox)
 	}
 }
 
@@ -464,7 +450,7 @@ func TestAPI(t *testing.T) {
 	}
 	var p apitypes.Project
 	_ = json.Unmarshal(w.Body.Bytes(), &p)
-	if len(p.Repos) != 2 || p.Repos[0].FullName != "trick77/toolkit" || p.Sandbox.State != "setup" || len(sb.setups) != 1 {
+	if len(p.Repos) != 2 || p.Repos[0].FullName != "trick77/toolkit" || len(sb.setups) != 1 {
 		t.Errorf("project %+v, setups %v", p, sb.setups)
 	}
 	if row, err := s.Get(t.Context(), p.ID); err != nil || row.Dir != layout.ProjectDir("demo", p.ID) {

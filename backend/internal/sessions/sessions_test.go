@@ -229,7 +229,7 @@ func TestFollow_survivesTransientStoreErrors(t *testing.T) {
 }
 
 // A follower whose sandbox does not run asks ever more rarely (each look takes the project's lock and asks Incus),
-// and at once when the project's sandbox changes; another project's change does not wake it.
+// and at once when the sandbox changes; another app event does not wake it.
 func TestFollow_backsOffWhileTheSandboxIsDown(t *testing.T) {
 	r := newRig(t)
 	r.svc.MaxRetry = time.Hour
@@ -255,16 +255,16 @@ func TestFollow_backsOffWhileTheSandboxIsDown(t *testing.T) {
 		t.Errorf("seven looks within %s: no backoff", el)
 	}
 	n := r.sb.warms.Load() // the next wait is 640 ms
-	r.hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSandboxUpdated, ProjectID: "p2"})
+	r.hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindProjectUpdated, ProjectID: "p1"})
 	time.Sleep(100 * time.Millisecond)
 	if got := r.sb.warms.Load(); got != n {
-		t.Errorf("another project's change woke the follower: %d looks, want %d", got, n)
+		t.Errorf("a project change woke the follower: %d looks, want %d", got, n)
 	}
-	r.hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSandboxUpdated, ProjectID: "p1"})
+	r.hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSandboxUpdated, Sandbox: &apitypes.Sandbox{}})
 	deadline := time.Now().Add(300 * time.Millisecond)
 	for r.sb.warms.Load() == n {
 		if time.Now().After(deadline) {
-			t.Fatal("the project's sandbox change did not wake the follower")
+			t.Fatal("the sandbox change did not wake the follower")
 		}
 		time.Sleep(time.Millisecond)
 	}

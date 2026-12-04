@@ -45,12 +45,12 @@ var Routes = []Route{
 	{"DELETE", "/api/projects/{projectId}/repos/{repoId}", "removeProjectRepo", "projects", false, false, func(a *Areas) http.HandlerFunc { return a.Projects.RemoveProjectRepo }},
 	{"POST", "/api/projects/{projectId}/setup/retry", "retrySetup", "projects", false, false, func(a *Areas) http.HandlerFunc { return a.Projects.RetrySetup }},
 
-	{"GET", "/api/projects/{projectId}/sandbox", "getSandbox", "sandboxes", false, true, func(a *Areas) http.HandlerFunc { return a.Sandboxes.GetSandbox }},
-	{"POST", "/api/projects/{projectId}/sandbox/start", "startSandbox", "sandboxes", false, false, func(a *Areas) http.HandlerFunc { return a.Sandboxes.StartSandbox }},
-	{"POST", "/api/projects/{projectId}/sandbox/stop", "stopSandbox", "sandboxes", false, false, func(a *Areas) http.HandlerFunc { return a.Sandboxes.StopSandbox }},
-	{"POST", "/api/projects/{projectId}/sandbox/rebuild", "rebuildSandbox", "sandboxes", false, false, func(a *Areas) http.HandlerFunc { return a.Sandboxes.RebuildSandbox }},
-	{"GET", "/api/projects/{projectId}/sandbox/setup-log", "getSetupLog", "sandboxes", false, true, func(a *Areas) http.HandlerFunc { return a.Sandboxes.GetSetupLog }},
-	{"GET", "/api/projects/{projectId}/sandbox/journal", "readSandboxJournal", "sandboxes", false, true, func(a *Areas) http.HandlerFunc { return a.Sandboxes.ReadSandboxJournal }},
+	{"GET", "/api/sandbox", "getSandbox", "sandboxes", false, true, func(a *Areas) http.HandlerFunc { return a.Sandboxes.GetSandbox }},
+	{"POST", "/api/sandbox/start", "startSandbox", "sandboxes", false, false, func(a *Areas) http.HandlerFunc { return a.Sandboxes.StartSandbox }},
+	{"POST", "/api/sandbox/stop", "stopSandbox", "sandboxes", false, false, func(a *Areas) http.HandlerFunc { return a.Sandboxes.StopSandbox }},
+	{"POST", "/api/sandbox/rebuild", "rebuildSandbox", "sandboxes", false, false, func(a *Areas) http.HandlerFunc { return a.Sandboxes.RebuildSandbox }},
+	{"GET", "/api/sandbox/setup-log", "getSetupLog", "sandboxes", false, true, func(a *Areas) http.HandlerFunc { return a.Sandboxes.GetSetupLog }},
+	{"GET", "/api/sandbox/journal", "readSandboxJournal", "sandboxes", false, true, func(a *Areas) http.HandlerFunc { return a.Sandboxes.ReadSandboxJournal }},
 
 	{"GET", "/api/agents", "listAgents", "sessions", false, false, func(a *Areas) http.HandlerFunc { return a.Sessions.ListAgents }},
 	{"GET", "/api/sessions", "listSessions", "sessions", false, true, func(a *Areas) http.HandlerFunc { return a.Sessions.ListSessions }},

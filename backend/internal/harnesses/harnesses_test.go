@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,7 +16,6 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/harness"
-	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/sandboxes"
 )
 
@@ -222,18 +220,12 @@ type failing struct{}
 
 func (failing) List(context.Context) ([]sandboxes.Sandbox, error) { return nil, errors.New("db down") }
 
-type projectList []projects.Project
-
-func (p projectList) List(context.Context) ([]projects.Project, error) { return p, nil }
-
 func TestListHarnesses(t *testing.T) {
 	f := newFake(t)
 	f.failGH.Store(true)
 	pins := harness.Pins
-	// The one sandbox runs an older Claude Code and the pinned OpenCode: every project is outdated for Claude Code
-	// only.
+	// The one sandbox runs an older Claude Code and the pinned OpenCode: outdated for Claude Code only.
 	a := &API{Upstream: f.upstream(newClock()), SDKVersion: "0.3.0",
-		Projects: projectList{{ID: "p1", Name: "zeta"}, {ID: "p2", Name: "alpha"}, {ID: "p3", Name: "mid"}},
 		Sandboxes: rows{{State: sandboxes.StateFailed, // its instance may still run
 			Harnesses: map[string]string{harness.Claude: "2.1.1", harness.OpenCode: pins[harness.OpenCode]}}}}
 	rec := httptest.NewRecorder()
@@ -245,11 +237,11 @@ func TestListHarnesses(t *testing.T) {
 	cl, oc := out[0], out[1]
 	if cl.ID != harness.Claude || cl.Name != "Claude Code" || cl.Pinned != pins[harness.Claude] ||
 		cl.Latest != "2.1.400" || cl.CheckedAt == nil || !cl.UpdateAvailable ||
-		!slices.Equal(cl.OutdatedProjects, []string{"alpha", "mid", "zeta"}) || cl.SdkVersion != "0.3.0" {
+		!cl.Outdated || cl.SdkVersion != "0.3.0" {
 		t.Errorf("claude = %+v", cl)
 	}
 	if oc.ID != harness.OpenCode || oc.Name != "OpenCode" || oc.Latest != "" || oc.CheckedAt != nil ||
-		oc.UpdateAvailable || len(oc.OutdatedProjects) != 0 || oc.SdkVersion != "" {
+		oc.UpdateAvailable || oc.Outdated || oc.SdkVersion != "" {
 		t.Errorf("opencode = %+v", oc)
 	}
 
@@ -261,17 +253,17 @@ func TestListHarnesses(t *testing.T) {
 		a.Sandboxes = rows{sb}
 		rec = httptest.NewRecorder()
 		a.ListHarnesses(rec, httptest.NewRequest("GET", "/api/harnesses", nil))
-		if body := rec.Body.String(); !containsEmpty(body) {
+		if body := rec.Body.String(); !noneOutdated(body) {
 			t.Errorf("%s sandbox: %s", sb.State, body)
 		}
 	}
 
-	// None outdated is an empty list, never null.
+	// No sandbox row yet: nothing outdated, and the field is sent as false.
 	a.Sandboxes = rows{}
 	rec = httptest.NewRecorder()
 	a.ListHarnesses(rec, httptest.NewRequest("GET", "/api/harnesses", nil))
-	if body := rec.Body.String(); !containsEmpty(body) {
-		t.Errorf("no outdated sandboxes: %s", body)
+	if body := rec.Body.String(); !noneOutdated(body) {
+		t.Errorf("no sandbox: %s", body)
 	}
 
 	a.Sandboxes = failing{}
@@ -282,13 +274,13 @@ func TestListHarnesses(t *testing.T) {
 	}
 }
 
-func containsEmpty(body string) bool {
+func noneOutdated(body string) bool {
 	var out []map[string]json.RawMessage
 	if json.Unmarshal([]byte(body), &out) != nil || len(out) == 0 {
 		return false
 	}
 	for _, h := range out {
-		if string(h["outdatedProjects"]) != "[]" {
+		if string(h["outdated"]) != "false" {
 			return false
 		}
 	}

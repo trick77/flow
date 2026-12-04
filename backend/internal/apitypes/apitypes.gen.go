@@ -423,9 +423,8 @@ type Harness struct {
 	CheckedAt *time.Time `json:"checkedAt,omitempty"`
 	// latest is newer than pinned.
 	UpdateAvailable bool `json:"updateAvailable"`
-	// Names of the projects whose sandbox reports an older version than pinned, sorted; a sandbox being deleted is
-	// left out.
-	OutdatedProjects []string `json:"outdatedProjects"`
+	// The sandbox reports an older version than pinned; false while it reported none.
+	Outdated bool `json:"outdated"`
 	// Claude only: the sidecar's Claude Agent SDK version.
 	SdkVersion string `json:"sdkVersion,omitempty"`
 }
@@ -467,7 +466,6 @@ type Project struct {
 	ID        string        `json:"id"`
 	Name      string        `json:"name"`
 	Repos     []ProjectRepo `json:"repos"`
-	Sandbox   Sandbox       `json:"sandbox"`
 	Setup     ProjectSetup  `json:"setup"`
 	CreatedAt time.Time     `json:"createdAt"`
 	// This project's own default model for a new session: a model id of the agent catalog, orchestrated, or empty

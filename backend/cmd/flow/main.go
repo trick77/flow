@@ -359,7 +359,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		projectsAPI.PublishProject(pctx, projectID)
 	}
 	areas.Sandboxes = &sandboxes.API{Manager: manager}
-	areas.Harnesses = &harnesses.API{Sandboxes: sandboxes.SQL{DB: db}, Projects: projectStore,
+	areas.Harnesses = &harnesses.API{Sandboxes: sandboxes.SQL{DB: db},
 		SDKVersion: harnesses.SDKVersion(cfg.SidecarDir),
 		Upstream: &harnesses.Upstream{Client: &http.Client{Timeout: 10 * time.Second}, NPM: "https://registry.npmjs.org",
 			GitHub: "https://api.github.com", TTL: 6 * time.Hour, ErrorTTL: 15 * time.Minute, Log: areaLog("harnesses")}}
@@ -447,23 +447,21 @@ func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, ru
 		Flowd: func(arch string) ([]byte, error) {
 			return os.ReadFile(filepath.Join(cfg.FlowdDir, fmt.Sprintf("flowd-linux-%s", arch)))
 		}}
-	m.Changed = serialChanges(m.Lookup, projectStore.List, hub.Publish)
+	m.Changed = serialChanges(m.Lookup, hub.Publish)
 	return m
 }
 
-// changeLookupTimeout bounds the row and project reads of one sandbox change.
+// changeLookupTimeout bounds the row read of one sandbox change (and a project's read for its project.updated).
 const changeLookupTimeout = 10 * time.Second
 
-// serialChanges publishes the sandbox's change, once per project: the UI and the sessions' wait for a sandbox still
-// go by project, and every project shows the one sandbox. The event carries the state, so the UI shows a setup
-// turning warm without asking again; a row that cannot be read publishes nothing (a made-up none would show a warm
-// sandbox as not set up), nor does a project list that cannot be read; the next change or a reload brings the truth.
-// It reads and publishes as one step, one change at a time: changes come from several goroutines (an operation's
-// start in one, another's end in the next), and two that read in one order and published in the other would leave
-// the older state (busy or not) shown until the next change, maybe a whole bring-up later. A read that hangs gives up
-// after changeLookupTimeout. publish must not block (sse.Hub.Publish drops for a full subscriber).
-func serialChanges(lookup func(context.Context) (apitypes.Sandbox, error),
-	list func(context.Context) ([]projects.Project, error), publish func(apitypes.AppEvent)) func() {
+// serialChanges publishes the sandbox's change as one sandbox.updated. The event carries the state, so the UI shows a
+// setup turning warm without asking again; a row that cannot be read publishes nothing (a made-up none would show a
+// warm sandbox as not set up); the next change or a reload brings the truth. It reads and publishes as one step, one
+// change at a time: changes come from several goroutines (an operation's start in one, another's end in the next),
+// and two that read in one order and published in the other would leave the older state (busy or not) shown until
+// the next change, maybe a whole bring-up later. A read that hangs gives up after changeLookupTimeout. publish must
+// not block (sse.Hub.Publish drops for a full subscriber).
+func serialChanges(lookup func(context.Context) (apitypes.Sandbox, error), publish func(apitypes.AppEvent)) func() {
 	var mu sync.Mutex
 	return func() {
 		mu.Lock()
@@ -475,14 +473,7 @@ func serialChanges(lookup func(context.Context) (apitypes.Sandbox, error),
 			slog.Warn("sandbox change not published: its row could not be read", logging.Err(err))
 			return
 		}
-		ps, err := list(ctx)
-		if err != nil {
-			slog.Warn("sandbox change not published: the projects could not be read", logging.Err(err))
-			return
-		}
-		for _, p := range ps {
-			publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSandboxUpdated, ProjectID: p.ID, Sandbox: &sb})
-		}
+		publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSandboxUpdated, Sandbox: &sb})
 	}
 }
 

@@ -422,7 +422,7 @@ func TestInterruptTurn_backgroundIntent(t *testing.T) {
 }
 
 // A stream of a session whose sandbox is stopped asks for the sandbox ever more rarely (each look takes the
-// project's lock and asks Incus), and at once when the project's sandbox changes (the owner started it).
+// project's lock and asks Incus), and at once when the sandbox changes (the owner started it).
 func TestStream_stoppedSandboxBacksOffAndWakesOnAChange(t *testing.T) {
 	r := newRig(t)
 	r.api.MaxRetry = time.Minute
@@ -455,8 +455,7 @@ func TestStream_stoppedSandboxBacksOffAndWakesOnAChange(t *testing.T) {
 	default:
 	}
 	r.sb.set(false)
-	r.hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSandboxUpdated, ProjectID: "other"})
-	r.hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSandboxUpdated, ProjectID: "p1"})
+	r.hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSandboxUpdated, Sandbox: &apitypes.Sandbox{}})
 	select {
 	case f := <-frames:
 		if f.Event != "flow" {

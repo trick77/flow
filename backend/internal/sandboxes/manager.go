@@ -1245,46 +1245,27 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 	return nil
 }
 
-// API implements httpapi.Sandboxes: state, start, stop, rebuild and the setup log (setup.go).
+// API implements httpapi.Sandboxes for the one sandbox: state, start, stop, rebuild, the setup log (setup.go) and
+// the journal (journal.go).
 type API struct {
 	httpapi.NotImplemented
 	Manager *Manager
 }
 
-// known answers not_found for a project that does not exist; the routes still name one, whatever sandbox serves it.
-func (a *API) known(w http.ResponseWriter, r *http.Request) (string, bool) {
-	id := r.PathValue("projectId")
-	if _, err := a.Manager.Projects.Get(r.Context(), id); err != nil {
-		if errors.Is(err, projects.ErrNotFound) {
-			err = apitypes.Fail(apitypes.ErrorCodeNotFound, "")
-		}
-		httpapi.WriteError(w, err)
-		return "", false
-	}
-	return id, true
-}
-
 // GetSandbox implements httpapi.Sandboxes.
 func (a *API) GetSandbox(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.known(w, r); ok {
-		httpapi.WriteJSON(w, http.StatusOK, a.Manager.Describe(r.Context()))
-	}
+	httpapi.WriteJSON(w, http.StatusOK, a.Manager.Describe(r.Context()))
 }
 
 // StartSandbox implements httpapi.Sandboxes: setup runs in the background; poll GetSandbox.
 func (a *API) StartSandbox(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.known(w, r); ok {
-		a.Manager.Forget()
-		a.Manager.Setup()
-		httpapi.WriteJSON(w, http.StatusAccepted, a.Manager.Describe(r.Context()))
-	}
+	a.Manager.Forget()
+	a.Manager.Setup()
+	httpapi.WriteJSON(w, http.StatusAccepted, a.Manager.Describe(r.Context()))
 }
 
 // StopSandbox implements httpapi.Sandboxes.
 func (a *API) StopSandbox(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.known(w, r); !ok {
-		return
-	}
 	if err := a.Manager.Stop(r.Context()); err != nil && !errors.Is(err, ErrNotFound) {
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error()))
 		return
@@ -1292,12 +1273,9 @@ func (a *API) StopSandbox(w http.ResponseWriter, r *http.Request) {
 	httpapi.WriteJSON(w, http.StatusAccepted, a.Manager.Describe(r.Context()))
 }
 
-// RebuildSandbox implements httpapi.Sandboxes: refused while any session is not archived; the bring-up runs in the
-// background, poll GetSandbox or follow sandbox.updated.
+// RebuildSandbox implements httpapi.Sandboxes: refused with sandbox_busy while a bring-up runs; the bring-up runs in
+// the background, poll GetSandbox or follow sandbox.updated.
 func (a *API) RebuildSandbox(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.known(w, r); !ok {
-		return
-	}
 	if err := a.Manager.Rebuild(r.Context()); err != nil {
 		httpapi.WriteError(w, err)
 		return

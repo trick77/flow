@@ -386,24 +386,24 @@ func (m *Manager) logAPI(ctx context.Context, sb Sandbox) flowdproto.API {
 		strconv.Itoa(flowdproto.Port)), Token: string(token)})
 }
 
-// SetupLog is the setup log of the project's repositories in the sandbox after line after: each one's current job
-// (its row's hash and attempt) in order after a header line, numbered across them; a repository whose checkout failed
-// shows its error as the header. Jobs of a project run in that order, one at a time, so every number stays what it
-// was: only the last job's lines grow. A sandbox that is stopped, never made or being deleted has no log to read
-// (sandbox_unavailable); one in setup whose flowd does not answer yet has no lines yet.
-func (m *Manager) SetupLog(ctx context.Context, projectID string, after int) (apitypes.SetupLog, error) {
-	return m.setupLog(ctx, projectID, after, 0)
+// SetupLog is the setup log of every project's repositories in the sandbox after line after: each one's current job
+// (its row's hash and attempt) in project order, then repository order, after a header line, numbered across them; a
+// repository whose checkout failed shows its error as the header. Jobs of a project run in that order, one at a time,
+// so within a project only the last job's lines grow. A sandbox that is stopped, never made or being deleted has no
+// log to read (sandbox_unavailable); one in setup whose flowd does not answer yet has no lines yet.
+func (m *Manager) SetupLog(ctx context.Context, after int) (apitypes.SetupLog, error) {
+	return m.setupLog(ctx, after, 0)
 }
 
 // SetupLogTail is the last tail lines of the setup log (at most a page): where a failed script's error and exit
 // status are. The first line's number says whether earlier ones exist.
-func (m *Manager) SetupLogTail(ctx context.Context, projectID string, tail int) (apitypes.SetupLog, error) {
-	return m.setupLog(ctx, projectID, 0, max(min(tail, setupLogPage), 1))
+func (m *Manager) SetupLogTail(ctx context.Context, tail int) (apitypes.SetupLog, error) {
+	return m.setupLog(ctx, 0, max(min(tail, setupLogPage), 1))
 }
 
 // setupLog is SetupLog; tail above 0 replaces after with the number tail lines before the end of the jobs' logs as
 // their states count them now.
-func (m *Manager) setupLog(ctx context.Context, projectID string, after, tail int) (apitypes.SetupLog, error) {
+func (m *Manager) setupLog(ctx context.Context, after, tail int) (apitypes.SetupLog, error) {
 	sb, err := m.Store.Get(ctx)
 	if errors.Is(err, ErrNotFound) {
 		return apitypes.SetupLog{}, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, "the sandbox was never set up")
@@ -428,11 +428,7 @@ func (m *Manager) setupLog(ctx context.Context, projectID string, after, tail in
 	if api == nil {
 		return unreachable(errors.New("the sandbox's flowd is not reachable"))
 	}
-	p, err := m.Projects.Get(ctx, projectID)
-	if err != nil {
-		return apitypes.SetupLog{}, err
-	}
-	repos, err := m.Projects.Repos(ctx, projectID)
+	ps, err := m.Projects.List(ctx)
 	if err != nil {
 		return apitypes.SetupLog{}, err
 	}
@@ -441,33 +437,39 @@ func (m *Manager) setupLog(ctx context.Context, projectID string, after, tail in
 		st         flowdproto.JobState
 	}
 	var jobs []job
-	for _, r := range repos {
-		dir, ok := layout.RepoDir(r.FullName)
-		if !ok {
-			continue
-		}
-		if r.SetupHash == "" {
-			if r.SetupStatus == projects.SetupFailed {
-				why := m.repoErr(r.ID)
-				if why == "" {
-					why = "checkout failed"
-				}
-				jobs = append(jobs, job{header: "== " + r.FullName + ": " + why + " =="})
-			}
-			continue
-		}
-		if len(r.SetupHash) < 12 {
-			continue
-		}
-		id := layout.SetupJobID(p.Dir, dir, r.SetupHash[:12], r.SetupAttempt)
-		st, err := api.Job(ctx, id)
-		if errors.Is(err, flowdproto.ErrNotFound) {
-			continue
-		}
+	for _, p := range ps {
+		repos, err := m.Projects.Repos(ctx, p.ID)
 		if err != nil {
-			return unreachable(err)
+			return apitypes.SetupLog{}, err
 		}
-		jobs = append(jobs, job{header: "== " + r.FullName + ": " + layout.SetupScript + " ==", id: id, st: st})
+		for _, r := range repos {
+			dir, ok := layout.RepoDir(r.FullName)
+			if !ok {
+				continue
+			}
+			if r.SetupHash == "" {
+				if r.SetupStatus == projects.SetupFailed {
+					why := m.repoErr(r.ID)
+					if why == "" {
+						why = "checkout failed"
+					}
+					jobs = append(jobs, job{header: "== " + r.FullName + ": " + why + " =="})
+				}
+				continue
+			}
+			if len(r.SetupHash) < 12 {
+				continue
+			}
+			id := layout.SetupJobID(p.Dir, dir, r.SetupHash[:12], r.SetupAttempt)
+			st, err := api.Job(ctx, id)
+			if errors.Is(err, flowdproto.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return unreachable(err)
+			}
+			jobs = append(jobs, job{header: "== " + r.FullName + ": " + layout.SetupScript + " ==", id: id, st: st})
+		}
 	}
 	if tail > 0 {
 		end := 0
@@ -508,10 +510,6 @@ func (m *Manager) setupLog(ctx context.Context, projectID string, after, tail in
 
 // GetSetupLog implements httpapi.Sandboxes.
 func (a *API) GetSetupLog(w http.ResponseWriter, r *http.Request) {
-	id, ok := a.known(w, r)
-	if !ok {
-		return
-	}
 	after := 0
 	if v := r.URL.Query().Get("after"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -533,9 +531,9 @@ func (a *API) GetSetupLog(w http.ResponseWriter, r *http.Request) {
 	var log apitypes.SetupLog
 	var err error
 	if tail > 0 {
-		log, err = a.Manager.SetupLogTail(r.Context(), id, tail)
+		log, err = a.Manager.SetupLogTail(r.Context(), tail)
 	} else {
-		log, err = a.Manager.SetupLog(r.Context(), id, after)
+		log, err = a.Manager.SetupLog(r.Context(), after)
 	}
 	if err != nil {
 		httpapi.WriteError(w, err)

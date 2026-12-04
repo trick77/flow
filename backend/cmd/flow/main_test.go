@@ -151,8 +151,8 @@ func TestSessionLimits(t *testing.T) {
 	}
 }
 
-// A sandbox change goes out with the row's state, once for every project; a row that cannot be read publishes
-// nothing rather than none.
+// A sandbox change goes out with the row's state, once, whatever the number of projects; a row that cannot be read
+// publishes nothing rather than none.
 func TestSandboxChanged(t *testing.T) {
 	db := testDB(t)
 	ps := projects.SQL{DB: db}
@@ -171,21 +171,19 @@ func TestSandboxChanged(t *testing.T) {
 	defer cancel()
 	m := sandboxManager(testConfig(), db, ps, nil, nil, hub)
 	m.Changed()
-	got := map[string]bool{}
-	for range 2 {
-		select {
-		case e := <-ch:
-			if e.Kind != apitypes.AppEventKindSandboxUpdated || e.Sandbox == nil ||
-				e.Sandbox.State != apitypes.SandboxStateWarm {
-				t.Errorf("event %+v", e)
-			}
-			got[e.ProjectID] = true
-		case <-time.After(time.Second):
-			t.Fatal("no event")
+	select {
+	case e := <-ch:
+		if e.Kind != apitypes.AppEventKindSandboxUpdated || e.Sandbox == nil || e.ProjectID != "" ||
+			e.Sandbox.State != apitypes.SandboxStateWarm {
+			t.Errorf("event %+v", e)
 		}
+	case <-time.After(time.Second):
+		t.Fatal("no event")
 	}
-	if !got["p1"] || !got["p2"] {
-		t.Errorf("events for %v, want p1 and p2", got)
+	select {
+	case e := <-ch:
+		t.Errorf("a second event for one change: %+v", e)
+	case <-time.After(50 * time.Millisecond):
 	}
 	_ = db.Close()
 	m.Changed()
@@ -250,12 +248,13 @@ func TestSerialChanges(t *testing.T) {
 	publish := func(e apitypes.AppEvent) {
 		mu.Lock()
 		defer mu.Unlock()
-		if e.ProjectID == "p1" {
-			published = append(published, e.Sandbox.Busy)
+		if e.Kind != apitypes.AppEventKindSandboxUpdated || e.ProjectID != "" || e.Sandbox == nil {
+			t.Errorf("event %+v", e)
+			return
 		}
+		published = append(published, e.Sandbox.Busy)
 	}
-	list := func(context.Context) ([]projects.Project, error) { return []projects.Project{{ID: "p1"}}, nil }
-	changed := serialChanges(lookup, list, publish)
+	changed := serialChanges(lookup, publish)
 
 	done := make(chan struct{})
 	go func() { changed(); done <- struct{}{} }()

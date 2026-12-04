@@ -12,11 +12,10 @@ import (
 	"github.com/trick77/flow/internal/sandbox"
 )
 
-func (r *rig) journal(t *testing.T, projectID, query string) *httptest.ResponseRecorder {
+func (r *rig) journal(t *testing.T, query string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest("GET", "/api/projects/"+projectID+"/sandbox/journal?"+query, nil)
-	req.SetPathValue("projectId", projectID)
+	req := httptest.NewRequest("GET", "/api/sandbox/journal?"+query, nil)
 	(&API{Manager: r.m}).ReadSandboxJournal(w, req)
 	return w
 }
@@ -38,7 +37,7 @@ func TestJournal_redactedLines(t *testing.T) {
 	}
 	r.d.fake.SetJournal("flowd", []string{"old", "pushing with Authorization: Bearer abc.def",
 		"cloned https://x-access-token:ghs_secret@github.com/a/b", "token ghp_abcdef123"})
-	w := r.journal(t, pid, "unit=flowd&lines=3")
+	w := r.journal(t,"unit=flowd&lines=3")
 	if w.Code != http.StatusOK {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
@@ -54,7 +53,7 @@ func TestJournal_redactedLines(t *testing.T) {
 	if strings.Contains(w.Body.String(), "secret") || strings.Contains(w.Body.String(), "abcdef") {
 		t.Errorf("a secret came through: %s", w.Body)
 	}
-	if w := r.journal(t, pid, "unit=docker"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"lines":[]`) {
+	if w := r.journal(t,"unit=docker"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"lines":[]`) {
 		t.Errorf("empty journal: %d %s", w.Code, w.Body)
 	}
 }
@@ -67,7 +66,7 @@ func TestJournal_badRequest(t *testing.T) {
 	}
 	for _, q := range []string{"unit=sshd", "unit=session:../x", "", "unit=flowd&lines=0",
 		"unit=flowd&lines=2001", "unit=flowd&lines=x", "unit=flowd&since=yesterday"} {
-		w := r.journal(t, pid, q)
+		w := r.journal(t,q)
 		if w.Code != http.StatusBadRequest || errCode(t, w) != apitypes.ErrorCodeInvalidRequest {
 			t.Errorf("%q: %d %s", q, w.Code, w.Body)
 		}
@@ -77,7 +76,7 @@ func TestJournal_badRequest(t *testing.T) {
 // A sandbox that is not warm is sandbox_unavailable and is never brought up: never set up, or stopped.
 func TestJournal_notWarm(t *testing.T) {
 	r := newRig(t)
-	if w := r.journal(t, pid, "unit=flowd"); w.Code != http.StatusServiceUnavailable ||
+	if w := r.journal(t,"unit=flowd"); w.Code != http.StatusServiceUnavailable ||
 		errCode(t, w) != apitypes.ErrorCodeSandboxUnavailable {
 		t.Errorf("never set up: %d %s", w.Code, w.Body)
 	}
@@ -91,7 +90,7 @@ func TestJournal_notWarm(t *testing.T) {
 	if err := r.m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if w := r.journal(t, pid, "unit=flowd"); w.Code != http.StatusServiceUnavailable ||
+	if w := r.journal(t,"unit=flowd"); w.Code != http.StatusServiceUnavailable ||
 		errCode(t, w) != apitypes.ErrorCodeSandboxUnavailable {
 		t.Errorf("stopped: %d %s", w.Code, w.Body)
 	}
@@ -100,14 +99,5 @@ func TestJournal_notWarm(t *testing.T) {
 	}
 	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateStopped {
 		t.Errorf("state %s", d.State)
-	}
-}
-
-// A project that does not exist is not_found.
-func TestJournal_unknownProject(t *testing.T) {
-	r := newRig(t)
-	w := r.journal(t, "01a21998-5a4f-7828-81be-00000000dead", "unit=flowd")
-	if w.Code != http.StatusNotFound || errCode(t, w) != apitypes.ErrorCodeNotFound {
-		t.Errorf("%d %s", w.Code, w.Body)
 	}
 }

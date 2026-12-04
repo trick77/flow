@@ -23,9 +23,6 @@ const journalLines = 500
 // redacted. It reads only a warm sandbox and never starts one: journal lines carry what an agent or a tool printed,
 // so a reader with only a read-only token must not be able to bring a sandbox up by asking.
 func (a *API) ReadSandboxJournal(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.known(w, r); !ok {
-		return
-	}
 	qs := r.URL.Query()
 	q := flowdproto.JournalQuery{Unit: qs.Get("unit"), Lines: journalLines}
 	if q.Unit == "" {
