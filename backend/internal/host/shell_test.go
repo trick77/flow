@@ -32,8 +32,8 @@ func (f *fakeAdapter) none(t *testing.T) {
 }
 
 // A shell run goes to the adapter whether a turn runs or not, never queues and starts no turn; its tool rows are
-// written outside the turn, the agent's inside it. An interrupt with no turn open reaches the adapter only while a
-// shell run is going.
+// written outside the turn, the agent's inside it. A stop of the shells reaches the adapter only while a shell run
+// is going; a plain stop with no turn open never does.
 func TestShellRun_routedAndTurnless(t *testing.T) {
 	f := newFake()
 	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
@@ -58,13 +58,16 @@ func TestShellRun_routedAndTurnless(t *testing.T) {
 	}
 	f.out <- user("sh1")
 	r.waitKind(event.KindToolStarted, 1)
-	_, _ = r.h.Command(cmd(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{}))
+	// A plain stop with no turn open is nothing, also while a user command runs: only a stop of the shells ends it.
+	_, _ = r.h.Command(cmd(t, "i0", event.CmdTurnInterrupt, event.TurnInterrupt{}))
+	f.none(t)
+	_, _ = r.h.Command(cmd(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true}))
 	if c := f.next(t); c.Kind != event.CmdTurnInterrupt || c.ID != "i1" {
-		t.Errorf("interrupt with a shell running: adapter got %s %s", c.Kind, c.ID)
+		t.Errorf("shells stop with a shell running: adapter got %s %s", c.Kind, c.ID)
 	}
 	f.out <- finished("shell-sh1")
 	r.waitKind(event.KindToolFinished, 1)
-	_, _ = r.h.Command(cmd(t, "i2", event.CmdTurnInterrupt, event.TurnInterrupt{}))
+	_, _ = r.h.Command(cmd(t, "i2", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true}))
 	f.none(t)
 
 	// With a turn open: the run is forwarded at once, not queued.
@@ -206,6 +209,16 @@ func TestShellRun_shutdownWhenIdleWaits(t *testing.T) {
 	if _, err := r.h.Command(send(t, "m1", "hi")); err != nil || !r.h.Queued("m1") {
 		t.Errorf("message while waiting to stop: err %v, queued %v", err, r.h.Queued("m1"))
 	}
+	// With the queue holding one, a second message and a send-now still start nothing.
+	if _, err := r.h.Command(cmd(t, "m2", event.CmdMessageSend, event.MessageSend{MessageID: "m2", Text: "now",
+		Origin: event.MessageOriginUser, WhenBusy: event.WhenBusyInterrupt})); err != nil || !r.h.Queued("m2") {
+		t.Errorf("second message while waiting to stop: err %v, queued %v", err, r.h.Queued("m2"))
+	}
+	if _, err := r.h.Command(cmd(t, "now", event.CmdMessageSendNow, event.MessageSendNow{MessageID: "m1"})); err != nil ||
+		!r.h.Queued("m1") {
+		t.Errorf("send now while waiting to stop: err %v, queued %v", err, r.h.Queued("m1"))
+	}
+	f.none(t)
 	if _, err := r.h.Command(cmd(t, "sh2", event.CmdShellRun, event.ShellRun{RunID: "sh2", Command: "ls"})); err == nil {
 		t.Error("a host waiting to stop took a shell run")
 	}
