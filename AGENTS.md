@@ -4,8 +4,9 @@ Self-hosted: runs Claude Code and OpenCode sessions in sandboxes on a Linux serv
 
 ## Components
 - `backend/cmd/flow`: server. JSON API, later auth, projects, sessions; serves the embedded UI.
-- `backend/cmd/flowd`: supervisor inside each sandbox's Linux system container, owns the agent processes. Same
-  module as the server; the image carries it for linux/amd64 + arm64, the server pushes the matching one in.
+- `backend/cmd/flowd`: supervisor inside the sandbox's Linux system container (target: one sandbox for all
+  projects; code still runs one per project until that change lands), owns the agent processes. Same module as the
+  server; the image carries it for linux/amd64 + arm64, the server pushes the matching one in.
 - `ui/`: React SPA, built into `backend/web/dist`, embedded in the server binary.
 - `sidecar/`: Node package, will host the Claude Agent SDK and translate its messages into Flow's event stream.
   Not in Dependabot: its deps are bumped by hand.

@@ -11,7 +11,7 @@ browser ──HTTPS──▶ Flow (container: API, UI, SQLite, preview proxy)
                      │  Incus REST (restricted cert, pinned server cert): create, start, push files, short exec
                      │  HTTP/1.1 + SSE + WebSocket over Docker's bridge flowbr0, Flow always dials
                      ▼
-sandbox (Incus system container, one per project)
+sandbox (Incus system container `flow-sandbox`, one for all projects)
   flowd.service (root) ─── /run/flow/flowd.sock ◀── git-credential-flow, make shim, flowd mcp
     │ systemd-run, systemctl, unix sockets
     ├─ flow-session-<id>.service  (user flow)  flowd host ─┬─ stdio ─▶ node sidecar ─▶ claude CLI
@@ -25,8 +25,30 @@ sandbox (Incus system container, one per project)
 | flowd | unit management, credential delivery, control requests, diffs, repo/worktree git | restart and update: no unit is its child |
 | session host | the session's event log (single writer), command socket, message queue, status | flowd restarts and updates |
 | sidecar | Claude Agent SDK translation only (no product logic) | — it is the host's child |
-| opencode serve | all OpenCode sessions of the sandbox | flowd and host restarts |
+| opencode serve | all OpenCode sessions of the sandbox, every project's (one instance per project if OpenCode does not separate projects by cwd; to be verified) | flowd and host restarts |
 | terminal | PTY, scrollback ring | flowd restarts |
+
+**Decision (2026-12-04): one sandbox for all projects.** Status: code still runs one sandbox per project until the
+one-sandbox change lands; this document describes the target. Why: Flow has a single owner on a dedicated host.
+What must hold is that host and Flow stay isolated from the agent and Flow's own secrets never enter the sandbox;
+all of that is the sandbox↔host/Flow boundary, which does not change. Isolation between projects is not a goal and
+was already void: the shared home volume holds logins, transcripts and hooks of every project, and the Claude and
+GitHub tokens in every sandbox are valid across projects. Consequences, detailed in the sections below:
+- One `sandboxes` row, no `project_id`, fixed instance name `flow-sandbox`; the row keeps flowd token, state,
+  `setup_hash` and harnesses.
+- The filesystem carries a project namespace (`<project-dir>`, "Sandbox layout").
+- A work volume `flow-work` holds checkouts, worktrees, session logs and claims, so a rebuild (every harness bump
+  needs one) is a restart, not the archive of every session of every project.
+- Setup scripts run per repository; a failure blocks that repository's project, not the sandbox.
+- Memory: one sandbox limit from host RAM; admission and the address pool go.
+- Idle is per session; the sandbox stops only by hand or for a rebuild.
+- Sandbox state and controls are global (`GET /api/sandbox`); per-project setup status stays on `Project`.
+- Rebuild needs no archived sessions, only a confirmation (running turns end); the harness view shows one
+  "sandbox outdated" state with the rebuild action.
+- Project delete commits the rows first, then its recorded cleanup job runs, again on each bring-up until it
+  reports done.
+- Migration refuses while any non-archived session exists ("Owner operations"): the old per-project containers
+  keep their worktrees on their root filesystems. Archived sessions' logs are copied over and stay readable.
 
 ## The six open points
 
@@ -267,7 +289,7 @@ sandbox (Incus system container, one per project)
 
 ### 2. Event log format
 
-- **Decision.** JSON Lines, one `event.Event` per line, file `layout.EventLog` on the sandbox root filesystem.
+- **Decision.** JSON Lines, one `event.Event` per line, file `layout.EventLog` on the sandbox's work volume.
   `seq` from 1, gapless, assigned by the host; positions everywhere (flowd, Flow DB `last_seq`/`seen_seq`, SSE `id`,
   browser) are seqs, never byte offsets. No rotation, no compaction: logs are complete and readable from any
   position. Why: line framing is crash-friendly and greppable; seqs survive any re-encoding. Rejected: length-prefixed
@@ -344,16 +366,17 @@ sandbox (Incus system container, one per project)
 - **flowd → Flow requests** (child-session tools, gate acquire) ride the control stream: flowd queues them with ids,
   re-sends every unanswered one to each new control stream, Flow answers with `POST /v1/control/{id}`, idempotent
   by id. A Flow restart therefore loses nothing: an MCP tool call just waits.
-- **Authentication.** Flow → flowd: bearer token, random per sandbox (made on its first bring-up, not per start),
+- **Authentication.** Flow → flowd: bearer token, random (made on the sandbox's first bring-up, not per start),
   pushed with the Incus file API to `/etc/flow/flowd.json` (root 0600) and kept sealed in `sandboxes.flowd_token`.
   Fixed rather than per start because the agent user can read it anyway (below) and a per-start token would need a
   push and a flowd restart on every boot for no gain in isolation. Rotation: clear `sandboxes.flowd_token`; the next
   bring-up makes a new one, flowd refuses the old one, and Flow re-delivers the config. flowd → Flow: there is no separate
-  credential; Flow dials the address it assigned to the sandbox, and the NIC has `security.mac_filtering` and
+  credential; Flow dials the sandbox's fixed address from config, and the NIC has `security.mac_filtering` and
   `security.ipv4_filtering` ([devices_nic](https://linuxcontainers.org/incus/docs/main/reference/devices_nic/)),
-  so another sandbox cannot answer on it (measured: ARP and source spoofing blocked). Because the agent user is effectively root in its sandbox (docker group,
-  spike 10), it can read the token and other sessions' MCP tokens: Flow treats everything from a sandbox as
-  untrusted and authorizes by *which sandbox connection* a request arrived on, never by ids inside it.
+  so nothing else on the bridge can answer on it (measured: ARP and source spoofing blocked). Because the agent user is effectively root in its sandbox (docker group,
+  spike 10), it can read the token and every session's MCP token, of every project: Flow treats everything from
+  the sandbox as untrusted and authorizes by the sandbox connection a request arrived on, never by ids inside it;
+  rules between sessions (child tools) are a convenience, not a boundary (6).
 - **Versioning.** `Flow-Protocol` header both ways; `Hello` reports `[minProtocol, protocol]`; outside Flow's range
   → `ErrProtocol` → Flow redeploys flowd. Within a version: additive only.
 - **Delivery and update of flowd** without a long exec: push `/opt/flow/releases/<release>/flowd.new`, the sidecar
@@ -381,33 +404,46 @@ sandbox (Incus system container, one per project)
 
 | Where | What | Why |
 |---|---|---|
-| root fs `/home/flow/work/<repo>` | main checkouts | per project; source of worktrees only |
-| root fs `/home/flow/work/.sessions/<name>/<repo>` | worktrees; agent cwd = the one worktree, or the session dir with several | spec; "Agent working directory" |
-| root fs `/var/lib/flow/sessions/<id>/events.jsonl` | logs | outside work trees: no git noise, survives worktree removal |
-| root fs `/var/lib/flow/sessions/<id>/spec.json`, `/var/lib/flow/session-dirs/<name>` | host spec; which session id owns a session directory | the log is served with no host running; no session adopts another's worktrees |
+| work volume `/srv/flow-work/work/<project-dir>/<repo>` | main checkouts | one per project and repository; source of worktrees only; survives a rebuild |
+| work volume `/srv/flow-work/work/<project-dir>/.sessions/<name>/<repo>` | worktrees; agent cwd = the one worktree, or the session dir with several | spec; "Agent working directory"; unpushed work survives a rebuild |
+| work volume `/srv/flow-work/sessions/<id>/events.jsonl` | logs | outside work trees: no git noise, survives worktree removal and a rebuild |
+| work volume `/srv/flow-work/sessions/<id>/spec.json`, `/srv/flow-work/session-dirs/<project-dir>/<name>` | host spec; which session id owns a session directory | the log is served with no host running; no session adopts another's worktrees; a session resumes after a rebuild |
 | root fs `/var/lib/flow/jobs/<id>.{log,json}` (root 0700) | setup scripts' logs and results | the result is the marker that a script ran; root's, so no planted link is followed |
 | root fs `/opt/flow/releases/<v>/`, `/etc/flow/` | flowd, sidecar, config, Claude settings layer | versioned, root-owned |
-| home volume `/srv/flow-home/` | `claude/` (`CLAUDE_CONFIG_DIR`), `config/` + `data/` (XDG for OpenCode), `agent-config/` (config sync), `cache/{go-mod,go-build,golangci-lint,npm}` | one volume, all sandboxes; the build and lint caches are shared so a gate in a new sandbox starts warm (measured: a per-container GOCACHE left every new sandbox compiling ship, the project and the lint analysis cold), both are safe for concurrent use and Go trims unused build-cache entries itself |
+| home volume `/srv/flow-home/` | `claude/` (`CLAUDE_CONFIG_DIR`), `config/` + `data/` (XDG for OpenCode), `agent-config/` (config sync), `cache/{go-mod,go-build,golangci-lint,npm}` | one volume, kept apart from the root filesystem so it outlives a rebuild; the build and lint caches live there so a gate in a rebuilt sandbox starts warm (measured: a per-container GOCACHE left every new sandbox compiling ship, the project and the lint analysis cold), both are safe for concurrent use and Go trims unused build-cache entries itself |
 | image `/opt/ms-playwright` | Playwright's browsers | the volume is not mounted when the image is built |
 | tmpfs `/run/flow/` | sockets, `credentials/` (gh hosts.yml, provider env), `session-env/<id>.env` (root 0700: each host unit's EnvironmentFile), `projects.json` (the project list for `list_projects`) | gone at reboot, never on disk |
 
+- **Project namespace.** Every project's checkouts, worktrees and directory claims sit below its `<project-dir>`:
+  session names are unique only per project, and the repository directory drops the owner (`owner1/foo` and
+  `owner2/foo` are both `foo`). Within one project a second repository of the same name is refused when it is
+  added (as today). The same repository in two projects is two checkouts (accepted). `<project-dir>` is
+  the stored, immutable column `projects.dir`, set at creation as `<slug of name>-<6 hex of the project id>`: unique
+  by construction, never changed by a rename, never reused.
 - Agent user `flow`, uid/gid 65532 (not 1000, the host's first user).
 - **Home volume** `BACKEND_HOME_VOLUME` (default `flow-home`, pool `BACKEND_INCUS_POOL`): made by Flow when missing,
   attached at every bring-up (an older sandbox gets it then, also while running). Not `security.shifted`: the
   lab's dir pool refuses the idmapped mount ("Required idmapping abilities not available", measured). Instead
-  every sandbox of the project shares Incus' one idmap (never `security.idmap.isolated`), so Incus maps the
-  volume (its `volatile.idmap.last`) the same for all of them: files carry host uid 1000000 + 65532 and are 65532
-  in every sandbox (measured: a file written in one sandbox is the agent's in the other). An isolated idmap would
-  break this. A new volume's root is root 0711; flowd makes the agent-owned tree (`layout.HomeDirs`) at its start
-  and on every `PUT /v1/env`, never by running go or npm as root.
-- Home `/home/flow` stays on the root filesystem; the shared volume is mounted beside it and reached through
-  environment variables, so no project's tree or log lands on the shared volume.
+  the sandbox uses Incus' shared idmap (never `security.idmap.isolated`), so Incus maps the volume (its
+  `volatile.idmap.last`) the same for every instance on it, a rebuilt or migrated sandbox included: files carry
+  host uid 1000000 + 65532 and are 65532 in every such instance (measured: a file written in one sandbox is the
+  agent's in another). An isolated idmap would break this. A new volume's root is root 0711; flowd makes the
+  agent-owned tree (`layout.HomeDirs`) at its start and on every `PUT /v1/env`, never by running go or npm as root.
+- Home `/home/flow` stays on the root filesystem; the home volume is mounted beside it and reached through
+  environment variables, so no project's tree or log lands on the home volume.
+- **Work volume** `BACKEND_WORK_VOLUME` (default `flow-work`, same pool), mounted at `/srv/flow-work`, made and
+  attached like the home volume (same shared idmap). It holds every project's checkouts and worktrees, the session
+  logs and specs and the directory claims: everything a session needs to resume. Why: the harness binaries (Claude
+  CLI, OpenCode) live in the image (`deploy/image/provision.sh`, `versions.sh`), so every harness bump is a
+  rebuild; with one sandbox, worktrees on the root filesystem would make each rebuild the archive of every session
+  of every project. What stays on the root filesystem is lost on a rebuild: setup job results, flowd releases, the
+  sandbox's Docker data (`/var/lib/docker`: images, containers, volumes).
 - `CLAUDE_CONFIG_DIR` relocates "all settings, session history, and plugins"
   ([env-vars](https://code.claude.com/docs/en/env-vars)); `.claude.json` moves with it (measured: Claude Code
   2.1.332 started by the sidecar wrote `.claude.json`, `projects/` and `backups/` below `CLAUDE_CONFIG_DIR`).
-- **Spec tension, reported:** the shared home volume makes Claude transcripts and logins of every project readable
-  from every sandbox. The spec wants one volume; projects are therefore not isolated from each other's agent
-  history. Mitigation option for the owner: per-project subdirectory for `claude/projects` via a symlink.
+- Claude transcripts, logins and hooks of every project share the one volume and the one sandbox: projects are not
+  isolated from each other's agent history. Decided, not a gap: isolation between projects is no goal (see the
+  decision under "Components").
 - Flow settings layer `/etc/flow/claude-settings.json`: `{"sandbox": {"enabled": false}}` (`claude.BaseSettings`)
   and nothing that changes per session (stable tool lists keep the prompt cache). A session's start sends it inline
   with the attribution-off object added unless its kept preferences keep the attribution (fixed for the session, so
@@ -458,7 +494,8 @@ sandbox (Incus system container, one per project)
     agent's global files `/home/flow/.gitconfig` and `$XDG_CONFIG_HOME/git/config`, which would outrank it; a push
     without one leaves them alone. A repository's own `user.*` (`.git/config`) still wins over it, git's precedence.
   - project list (no credential, same set): `Env.Projects`, every project with its repositories, the sandbox's own
-    marked `current`; flowd rewrites `/run/flow/projects.json` (root 0644, temp file + rename) on every push that
+    marked `current` (with one sandbox: no `current` in the file; `flowd mcp` marks the caller's project from the
+    project id in the session's environment); flowd rewrites `/run/flow/projects.json` (root 0644, temp file + rename) on every push that
     carries a list. A push without one (the projects table unreadable, logged; or a re-push to a flowd whose project
     is unknown) leaves the file as it is: the list never fails a push, credentials and bring-ups do not depend on
     it. A sandbox belongs to a project, so a real list is never empty. A failed write is retried at the next push,
@@ -519,7 +556,7 @@ sandbox (Incus system container, one per project)
   (a cut request must not lose the only valid refresh token). The new pair is stored before the access token is
   handed out; a failed write keeps it in memory and is retried, GitHub is never asked again with the burned one
   (a lost connection's failed write too, before anything else: a restart must not send the refused token again).
-  Each renewal pushes the set to warm sandboxes at once (`credentials.Service.Changed`): push-driven because flowd
+  Each renewal pushes the set to the warm sandbox at once (`credentials.Service.Changed`): push-driven because flowd
   cannot dial Flow. Network errors, 5xx and 429 (whatever their body) and answers without an OAuth error are
   transient (the token is handed out while valid, then `expired`). Only a known refusal drops the tokens:
   `bad_refresh_token` (GitHub's answer for a used, expired or revoked refresh token; GitHub's docs enumerate no
@@ -553,7 +590,7 @@ sandbox (Incus system container, one per project)
   one per kind and provider; a second replaces the first with a new id and `createdAt`, which is the status the
   API reports (`getConnections`: kind, label, variable, since when, never the value; no schema addition was
   needed). The subscription login stores nothing. The whole set is pushed at every bring-up (after a delivery's
-  restart) and, after a change, to every warm sandbox without starting one (one still in setup gets it once its
+  restart) and, after a change, to the sandbox while warm without starting it (one still in setup gets it once its
   bring-up ends). `Env.revision` is the clock's
   microseconds, taken before the store is read: it grows across Flow restarts and a push from an older read never
   wins. A value with a control character or past 4 KiB is refused without echo; values reach no log, error, event
@@ -607,12 +644,13 @@ sandbox (Incus system container, one per project)
   the host puts it only into the MCP server's `env`, not the agent's; `flowd mcp` sends
   it with each call; flowd maps it to the session and raises a control request. Spoofable inside the sandbox (see
   3), so it is a convenience, not a boundary.
-- **Rules, enforced by Flow** on every control request: same project as the sandbox the request came from; the
+- **Rules, enforced by Flow** on every control request: same project as the caller, read from
+  `sessions.project_id` of the session the MCP token maps to (not from the sandbox, which every project shares); the
   target was started by the caller (`sessions.parent_id`); the caller has no parent (depth 1); at most
   `BACKEND_MAX_CHILD_SESSIONS` non-archived children; the child's mode is `min(requested, caller's mode)` and stored
   as `mode_cap`; later mode changes above the cap are `mode_above_cap`. Because the agent user is effectively root
-  inside its sandbox, the mode cap and the own-sessions-only rule guard against mistakes within a project, not
-  against a deliberately hostile agent in that project; the hard boundary is the sandbox.
+  inside the sandbox, the project rule, the mode cap and the own-sessions-only rule guard against mistakes, not
+  against a deliberately hostile agent; the hard boundary is the sandbox.
 - **Reports.** When a child's turn ends (done, failed, or waiting for the owner), Flow sends the parent
   `child.report`; the parent host queues it until the parent is between turns, then logs `child.reported` and
   delivers it as a message with origin `child_report`. The child logs `session.reported`. Never mid-turn.
@@ -627,8 +665,8 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
 - **Decision.** One Docker bridge network dedicated to Flow, `flow` on bridge `flowbr0` (`172.30.0.0/16`; Docker
   allocates only from `172.30.0.0/24`, the rest is the sandboxes' range `172.30.128.0/17`). Docker provides
   forwarding, masquerading, the firewalld zone `docker` and the separation from other Docker networks; neither
-  Incus nor a bridged NIC adds a firewall rule. Each sandbox has one `bridged` NIC on it with
-  `security.port_isolation` (no L2 traffic between sandboxes), `security.mac_filtering` and
+  Incus nor a bridged NIC adds a firewall rule. The sandbox has one `bridged` NIC on it with
+  `security.port_isolation` (no L2 traffic between sandboxes; moot with one sandbox, kept), `security.mac_filtering` and
   `security.ipv4_filtering` with a static `ipv4.address` (no spoofing; Incus adds its `table bridge incus`
   chains, which do not depend on `br_netfilter`). No IPv6 in sandboxes: host-setup's nftables table
   `bridge flow_sandbox` drops every IPv6 frame entering `flowbr0`, and every VLAN-tagged one (nft sees a tag's
@@ -684,76 +722,79 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
 - **Guest configuration** from outside, no exec: before every start Flow writes eth0's systemd-networkd unit
   (`layout.NetworkConfig`: address, gateway, resolvers, `LinkLocalAddressing=no`) with the file API, which works on
   stopped containers. The base image has no DHCP unit and no address of its own.
-- **Addresses.** Flow assigns each sandbox the lowest free address of the range (never `.0`/`.255`, the gateway, a
-  resolver or the image builder's, `sandbox.Network.BuilderAddress`), held from the first bring-up until the
-  sandbox is deleted, then reused. Persisted in `sandboxes.ipv4` under a unique index (`sandboxes.SQLAddresses`,
-  migration 0003); on first use after a Flow start the rows adopt the addresses the instances' NICs carry, so the
-  switch from the earlier in-memory assignment moves no sandbox. A clone loses its NIC and gets its own before it
-  starts.
+- **Address.** The sandbox has one fixed address from config, in the range (never `.0`/`.255`, the gateway, a
+  resolver or the image builder's, `sandbox.Network.BuilderAddress`). The address pool (`sandboxes.ipv4`,
+  `sandboxes.SQLAddresses`) goes: with one sandbox there is nothing to assign.
 - **What sandboxes reach** (measured from Flow's own sandboxes): internet and public DNS; nothing on the host (any
   address, loopback-bound services, IPv6); no container of another Docker network, published ports included; no
   private, link-local or shared network behind the host; no other sandbox, also not through the gateway; with a
   foreign source address or MAC nothing at all. Flow (and a
-  container on `flow`) reach flowd in every sandbox. In production sandboxes also reach every container on
+  container on `flow`) reach flowd in the sandbox. In production the sandbox also reaches every container on
   `flow` at L2: the host has no `br_netfilter`, so bridged frames meet no firewall (the lab blocks them only
   because its kernel has it). Hence: Flow's browser API is never served there
   (`sandboxes.OffSandboxNetwork`, which also refuses IPv6 link-local addresses, and the config refuses a
   `BACKEND_ADDR` on the subnet; it judges addresses, not the interface a request came in on, so global IPv6 on
   Flow's `flow` leg would pass: the bridge's IPv6 drop and Docker's `disable_ipv6` on that leg are the bar), and
   everything listening
-  on `flow` authenticates; flowd's own API takes only Flow's per-sandbox token. The guard judges the local address
+  on `flow` authenticates; flowd's own API takes only Flow's token. The guard judges the local address
   as well, so Flow's container must also be on the reverse proxy's network and the proxy must reach it there
   (Traefik: label `traefik.docker.network` naming the proxy's network, else Traefik may pick the `flow` address):
   a container whose only network is `flow` refuses every request but loopback ones, and logs that as an error at
   start.
-- **Missing bridge.** `docker network rm` deletes `flowbr0` even with sandboxes attached; they run on, cut off,
-  and Incus never re-attaches them. Flow checks the bridge's ports before every bring-up: bridge missing → the
+- **Ports.** One network namespace for every project's sessions, no isolation between sessions: two that bind the
+  same port get a plain "address in use". A port opened by a session's processes is attributed to the session by
+  its cgroup. A port Docker publishes (dockerd and docker-proxy run in `docker.service`'s cgroup) is attributed
+  through the container's compose label `com.docker.compose.project.working_dir`, matched to the session's
+  worktree; a container without that label (plain `docker run`) is attributed to no session. Compose names a project after its directory's basename (`<repo>`), so two checkouts of a repository with the same
+  name (two sessions on one repository, as today within a project, or two projects) share a compose project in the
+  one Docker daemon. Flow sets no `COMPOSE_PROJECT_NAME`; accepted, as on a laptop.
+- **Missing bridge.** `docker network rm` deletes `flowbr0` even with the sandbox attached; it runs on, cut off,
+  and Incus never re-attaches it. Flow checks the bridge's ports before every bring-up: bridge missing → the
   sandbox is `failed` (`sandbox_network_missing`), nothing is created, started or delivered and nothing retries by
-  itself; bridge back but the sandbox cut off (or on another address than its assignment, which is
+  itself; bridge back but the sandbox cut off (or on another address than the configured one, which is
   `sandbox_unavailable`) → the next bring-up restarts it onto the bridge (`Warm` only reports it). A cached flowd
   connection is handed out only while the instance runs, carries its address and is a port of the bridge.
-- **Limits.** Per sandbox `BACKEND_SANDBOX_MEMORY_MIB` 6144 (one project's full check peaks at about 4 GiB, page
-  cache included; 4 GiB was the floor) and `BACKEND_SANDBOX_CPUS` 0 (no cap; a 4-CPU cap held a race-enabled gate
-  at its quota for about 10 min). With CPUS 0 every sandbox is pinned (an Incus CPU set, cpuset) to all host threads
-  but the lowest `BACKEND_SANDBOX_RESERVED_CPUS` (default 1), the same in every sandbox, so the host keeps a thread
-  however many sandboxes build; an explicit count is a plain number, which Incus load-balances over every thread as
-  before. Reading the host's threads needs /1.0/resources; without it, no reserve (no limit). Both limits are set at
-  create and again before every start, so a changed setting reaches a stopped sandbox (0 lifts the limit there, a
-  CPU count of 0 to the reserve's set); the CPU limit also live at every bring-up of a running instance, memory not (a
-  lower memory limit live would OOM-kill running work). Per session unit (the host and
-  everything its agent runs): `BACKEND_SESSION_MEMORY_MIB` (default the sandbox's less 1 GiB: a check plus Claude
-  Code, with room for flowd, Docker's daemon and a terminal), `BACKEND_SESSION_CPU_PERCENT` (default none; all but
-  one of the sandbox's CPUs × 100 when the sandbox has a limit), `BACKEND_SESSION_TASKS_MAX` 4096,
-  `MemorySwapMax=0`; never above the sandbox's. Session units already running keep the quota they started with
-  until their host restarts.
-- **Memory admission.** A limit is a cap, not a reservation (owner decision: no fixed allocation): idle sandboxes
-  hold a fraction of theirs (measured: empty 96 MiB, one idle session 240 MiB, three 763 MiB). A sandbox is created
-  and started only while the measured memory of all running sandboxes plus `BACKEND_SANDBOX_MEMORY_HEADROOM_MIB`
-  (default `BACKEND_SANDBOX_MEMORY_MIB`: room for one full build to begin) fits under
-  `BACKEND_SANDBOX_MEMORY_TOTAL_MIB` (default 14 GiB; unset is the default, 0 turns the check off), else
-  `sandbox_memory_full` with a log line stating measured, headroom and total. Checked before the create (about 40 s;
-  a refused sandbox leaves no instance) and again at the start. Each admitted create or start holds a headroom of
-  its own until it finishes (a sandbox just started measures almost nothing): two at once need room for two. A
-  running sandbox restarted onto its bridge or address is not checked again (refused, it would stay stopped with
-  its turns gone). Measured = the working set
-  from Incus' metrics (`/1.0/metrics`): `MemTotal − MemFree` (the cgroup's `memory.current`) less `Inactive_file`.
-  The instance state's `memory.usage` is `memory.current` with the page cache in it (measured, Incus 6.0.4: an idle
-  sandbox just booted 270 MiB, 210 MiB of it inactive file cache): reclaimable cache must not refuse a start, so
-  it is not used. Active file cache is counted (hot, reclaimed only under pressure), as Kubernetes' working set
-  does. An instance the metrics do not measure (refused, or missing) counts with its `memory.usage`, cache
-  included: too much rather than nothing, never an open door, never a block for good; an instance list that fails
-  refuses the start (`sandbox_unavailable`) until the next one. Incus' project `limits.memory` was rejected: it
-  counts stopped instances too (measured) and would cap how many sandboxes exist; host-setup sets none.
+- **Limits.** Sandbox memory = host RAM less `BACKEND_SANDBOX_MEMORY_RESERVE_MIB` (default 4096), host RAM read
+  from Incus `GET /1.0/resources`; if the restricted certificate may not read it (to be verified), an explicit
+  `BACKEND_SANDBOX_MEMORY_MIB` sets the limit instead. Host RAM less the reserve below 2048 MiB: Flow refuses to
+  start with a config error (never 0, which would mean no limit). (One project's full check peaks at about 4 GiB, page cache
+  included; 4 GiB was the floor per project sandbox.) `BACKEND_SANDBOX_CPUS` 0 (no cap; a 4-CPU cap held a
+  race-enabled gate at its quota for about 10 min). With CPUS 0 the sandbox is pinned (an Incus CPU set, cpuset) to
+  all host threads but the lowest `BACKEND_SANDBOX_RESERVED_CPUS` (default 1), so the host keeps a thread however
+  much builds; an explicit count is a plain number, which Incus load-balances over every thread as before. Reading
+  the host's threads needs /1.0/resources; without it, no reserve (no limit). Both limits are set at create and
+  again before every start, so a changed setting reaches a stopped sandbox (0 lifts the limit there, a CPU count of
+  0 to the reserve's set); the CPU limit also live at every bring-up of a running instance, memory not (a lower
+  memory limit live would OOM-kill running work). Per session unit (the host and everything its agent runs):
+  `BACKEND_SESSION_MEMORY_MIB` (default as today, the sandbox's less 1 GiB, `config/limits.go`; owner decision: one
+  session may use nearly all of the sandbox), `BACKEND_SESSION_CPU_PERCENT` (default none; all but one of the
+  sandbox's CPUs × 100 when the sandbox has a limit), `BACKEND_SESSION_TASKS_MAX` 4096, `MemorySwapMax=0`; never
+  above the sandbox's. Session units already running keep the quota they started with until their host restarts.
+  The per-session cap does not protect the sandbox: with sessions of every project in one sandbox, several together
+  can reach the sandbox limit. So `flowd.service` and `flow-opencode.service` get `OOMScoreAdjust=-900` (session
+  and terminal units keep the default): the kernel's OOM killer takes a session's processes, not the supervisor,
+  and a hit kills one session's work, not all of them.
+- **No memory admission.** With one sandbox sized from host RAM there is nothing to admit:
+  `BACKEND_SANDBOX_MEMORY_TOTAL_MIB`, `BACKEND_SANDBOX_MEMORY_HEADROOM_MIB` and `sandbox_memory_full` go. Kept from
+  their measurements: a limit is a cap, not a reservation (owner decision: no fixed allocation; measured idle: empty
+  96 MiB, one idle session 240 MiB, three 763 MiB); the instance state's `memory.usage` is `memory.current` with the
+  page cache in it (measured, Incus 6.0.4: an idle sandbox just booted 270 MiB, 210 MiB of it inactive file cache),
+  so a working set needs Incus' metrics (`/1.0/metrics`: `MemTotal − MemFree` less `Inactive_file`); Incus'
+  project `limits.memory` counts stopped instances too (measured); host-setup sets none.
 
 ## Lifecycles
 
-**Sandbox.** none → `setup` (Incus create from the base image or clone, limits, home volume, NIC on `flowbr0` with
-its assigned address, start,
-push flowd, `Hello`, `PUT /v1/env`, clone repos, run each `.flow/setup.sh` as a flowd job, see "Setup scripts") →
-`warm` → `stopping` → `stopped` (filesystem kept) → `setup` again on demand (no re-clone, setup scripts not run
-again). The RAM budget stops the least recently used warm sandbox whose sessions are all idle and whose last
-turn ended more than the prompt-cache lifetime ago (5 minutes unless the 1-hour TTL is configured,
-[env-vars](https://code.claude.com/docs/en/env-vars); Flow never overrides it).
+**Sandbox.** One instance, `flow-sandbox`. none → `setup` (Incus create from the base image or clone, limits, home
+and work volume, NIC on `flowbr0` with its configured address, start,
+push flowd, `Hello`, `PUT /v1/env`, clone every project's repos not yet on the work volume, run each `.flow/setup.sh` as a flowd job, see
+"Setup scripts") → `warm` → `stopping` → `stopped` (filesystem kept) → `setup` again on demand (no re-clone, an
+unchanged setup script not run again). The sandbox stays up: it stops only by hand or for a rebuild; there is no stop of the
+whole sandbox for memory (the earlier least-recently-used stop is gone).
+
+**Session idle.** Per session: a session's units stop after 60 min without activity; waiting for an approval, a
+question or a plan does not count as activity. The sandbox stays up. An open approval, question or plan request
+the idle stop hits ends as `expired` and its turn as `lost`, the same events a sandbox stop produces; a later
+answer is refused as expired. The session resumes on the next message.
 
 **Janitor.** Sandboxes are long-lived and fill their disk unseen (measured: 6.0 GB in 51 flowd releases of ~480 MB
 in one dev sandbox). flowd's `POST /v1/janitor` removes every release under `/opt/flow/releases/` that nothing
@@ -762,8 +803,8 @@ holds: not the `/opt/flow/bin` target, not flowd's own, none a live process runs
 a keep-set it cannot read whole removes nothing. Then, when `docker info` answers, `docker image prune -af` and
 `docker builder prune -af` (both `--filter until=168h`) and `docker volume prune -f` (anonymous volumes only), and a
 retry of every OpenCode delete left in `/var/lib/flow/opencode-drop/`. Flow runs it every `BACKEND_JANITOR_HOURS`
-(default 24, 0 off; first pass 5 minutes after start) on each warm, running sandbox (a stopped one is never started
-for it) as two calls: releases and OpenCode retries under the project's lock, the one its delivery of a release
+(default 24, 0 off; first pass 5 minutes after start) on the sandbox while warm and running (a stopped one is never
+started for it) as two calls: releases and OpenCode retries under the sandbox's lock, the one its delivery of a release
 holds, then Docker without it (a prune may take minutes and must not hold up a session's start). After every
 bring-up it makes only the first (right after a start every container without a restart policy is exited, so its
 image would look unused). One `janitor` log record per sandbox and run. Never touched: containers (no `container
@@ -793,12 +834,12 @@ or without a database. Every committed batch is announced on `/api/events` as on
 level}` frame, its newest id and highest level (a frame per record would overflow the subscribers' 32-frame buffers
 and drop the other app events with them), so a viewer follows live by paging `after=` its newest id until `more` is
 false.
-`GET /api/projects/{projectId}/sandbox/journal` reads a warm sandbox's journal through flowd (`unit` flowd, opencode,
+`GET /api/sandbox/journal` reads the warm sandbox's journal through flowd (`unit` flowd, opencode,
 docker or `session:<id>`; newest `lines`, 500 default, up to 2000; `since`), redacted the same way; it never starts a
 sandbox, so a token reader cannot bring one up.
 
 **Session.** create (DB row, name, branch) → worktrees on fresh `origin/<default>` → `PUT /v1/sessions/{id}` starts the
-host → `session.started` → turns → idle with the host alive (token economy) → archive (`DELETE /api/sessions/{id}`)
+host → `session.started` → turns → idle, the host alive until the 60 min idle stop (see "Session idle") → archive (`DELETE /api/sessions/{id}`)
 closes the session's terminal (a shell would keep its credential), stops the host and drops the session's work,
 then publishes `session.removed` and ends the session's follower. Archive is the owner's drop (confirmed in the UI):
 worktrees go dirty or not, branches with commits of their own or not, then the session directory and its claim, and
@@ -856,39 +897,60 @@ server waits up to 5 s for it before the database closes, and it stores neither 
 
 - **Project delete** (`DELETE /api/projects/{id}`). Refused with `project_has_sessions` while a session of the project
   is not archived (the spec does not say; archiving is the owner's confirmed drop of each session's work, a delete
-  would drop it unasked). Then the sandbox instance is stopped and deleted (`Manager.Delete`), its address released, and in one
-  transaction the project's sessions, then the project (its repositories and sandbox row by cascade). Sessions go
-  first so a worktree's `ON DELETE RESTRICT` on its repository never depends on the cascade's order. The row is
-  `deleting` from the instance's removal on: `ensure` refuses it, `Warm` reports it not warm and `Stop` leaves it, so
-  a queued setup, an environment push or a session start cannot make the instance again before the rows are gone; a
-  project never brought up gets such a row too. The rows go under the same hold of the project's lock as the
-  instance, so no bring-up comes between the two; when they cannot (a session made after the count, a store error)
-  the row turns `stopped` and the project stays usable without an instance (a start makes it anew). A failed removal
-  leaves the row `failed` and the project in place, to be tried again. The home volume stays (every sandbox shares it); metering rows stay (no foreign keys).
+  would drop it unasked). Then, in one transaction, the project's sessions, then the project (its repositories by
+  cascade), with a cleanup record storing the project's `<project-dir>` and the ids of all its sessions; sessions go
+  first so a worktree's `ON DELETE RESTRICT` on its repository never depends on the cascade's order. Only after the
+  commit a flowd job, working from that record, removes
+  `/srv/flow-work/work/<project-dir>/` (checkouts, worktrees), `/srv/flow-work/session-dirs/<project-dir>/` (claims)
+  and `/srv/flow-work/sessions/<id>/` of every session the project had; no instance is touched, the sandbox serves
+  the other projects. Flow runs a recorded cleanup again on each bring-up until it reports done. `<project-dir>` is
+  never reused, so a pending cleanup cannot hit another project. The home volume stays (every project shares it);
+  metering rows stay (no foreign keys).
 - **Project colour** (`PATCH /api/projects/{id}`, `color`). The badge colour, one of a fixed palette
   (`ProjectColor`); `auto`, the default, lets the UI derive one from the project id. An unknown value is
   `invalid_request`; a change publishes `project.updated`.
-- **Rebuild** (`POST .../sandbox/rebuild`) re-creates the instance from the base image: it is deleted, the row keeps
-  its id, address and flowd token, and a background bring-up creates it, delivers flowd and clones every repository
-  afresh, then runs every repository's `.flow/setup.sh` again (the new instance holds no job results). Same
-  refusals as the delete. Archived sessions' logs go with the old instance; their pending
-  cleanups find nothing and are done (`sessions.Service.stop`).
+- **Rebuild** (`POST /api/sandbox/rebuild`, global) is a restart onto the current base image (needed for every
+  harness bump, see "Work volume"): it stops every session unit, deletes the instance (the row keeps its id and
+  flowd token), and a background bring-up creates it from the base image, re-attaches the home and work volumes,
+  delivers Flow's release (flowd, sidecar bundle), then runs every repository's `.flow/setup.sh` again (the job
+  results were on the root filesystem). Checkouts, worktrees, logs and claims stay on the work volume; sessions
+  resume as after a sandbox stop ("Failures"). Lost: running processes, the sandbox's Docker data (images,
+  containers, volumes under `/var/lib/docker`; compose stacks must be started again), anything else on the root
+  filesystem. No session needs to be archived; the UI asks for confirmation because running turns end. Archived
+  sessions' pending cleanups run at the bring-up as after any stop (`sessions.Service.Sweep`).
+- **Sandbox API.** Sandbox state is global: `GET /api/sandbox` plus start, stop, rebuild, setup-log and journal
+  below it, no longer `Project.sandbox`; per-project setup status stays on `Project`. The UI's sandbox controls sit
+  in the header chip and Settings, not on the project card.
+- **Migration to one sandbox**, in this order: Flow refuses the switch while any non-archived session exists (the UI
+  says why); worktrees live on each old container's root filesystem, not on a work volume, so the refusal keeps
+  unpushed work from being lost. Flow pulls every archived session's `events.jsonl`, `spec.json` and cleanup marker
+  through its old sandbox's flowd into its own data dir (`data/migration/<session id>/`). Only after every copy is
+  confirmed it stops and deletes the old `flow-<hex>` instances and releases their addresses; then it creates the
+  `flow-work` volume and `flow-sandbox` on its configured address, pushes the copies to
+  `/srv/flow-work/sessions/<id>/`, drops `data/migration/` and runs repository setup. A failed copy stops the
+  migration with the old instances intact. Archived timelines stay readable.
 - **Agent CLI versions** (`internal/harness`, `internal/harnesses`). The image pins Claude Code and OpenCode
   (`deploy/image/versions.sh`), auto-update off. Each flowd reports the image's versions from its inventory in Hello,
-  stored on the sandbox row; one older than this release's pins is `outdated`, and Rebuild brings it up.
+  stored on the sandbox row; one older than this release's pins is `outdated`, and Rebuild brings it up. With one
+  sandbox the harness view shows one "sandbox outdated" state with the rebuild action, not a list of projects.
   `GET /api/harnesses` checks upstream on request (npm: the SDK's `claudeCodeVersion`, since Claude Code and the SDK
   move together; GitHub releases for OpenCode), cached 6 h, 15 min after a failure. An update means bumping
   versions.sh and the SDK, running `sandbox-image.sh`, then Rebuild.
-- **Setup scripts** (`sandboxes/setup.go`, `supervisor/jobs.go`). A bring-up that finds the sandbox not warm (the
-  first after a create or Rebuild, a start, a retry after a failure; never a reconnect to a warm one) runs, after the
-  clones, the job of each repository whose main checkout holds `.flow/setup.sh` as a regular file (no link at it or
-  at `.flow`; committed in HEAD as mode 100644/100755), in project order, one at a time: `PUT /v1/jobs/setup-<repo
-  dir>`, then `GET /v1/jobs/{id}` every 2 s (no call waits for the script, so the 5 min call timeout never cuts it;
-  flowd away for a moment is waited out, the set pushed again, the start asked again, which is idempotent). The
-  sandbox stays `setup` meanwhile; the bring-up's limit grows by each repository's script limit plus 2 min. Each job
-  is a root unit `flow-job-<id>` running `flowd job` (multi-call): it opens the log `layout.JobLog` with
-  `O_EXCL|O_NOFOLLOW` in `layout.JobDir` (root 0700, refused when it is a link or not root's), runs `bash
-  .flow/setup.sh` in the main checkout as uid/gid 65532 with the agent's supplementary groups (docker: a bare
+- **Setup scripts** (`sandboxes/setup.go`, `supervisor/jobs.go`). Per repository. The script is read from the
+  fetched default branch, `origin/<default>:.flow/setup.sh` (a regular file, no link at it or at `.flow`, mode
+  100644/100755); main checkouts are only fetched, never moved. The job id carries the script's blob hash and an
+  attempt counter: `setup-<project-dir>-<repo>-<hash12>-<n>` (`hash12` = 12 hex of the blob hash). Flow compares
+  the hash when a repository is added, at bring-up and when a session starts (after the fetch), in a warm sandbox
+  too: a new hash is a new job id and a new run; the old result stays as history. A project's "retry setup" action
+  increments the counter: a new job id, a new run, no rebuild needed. After a create or Rebuild every repository's script runs (the job results
+  were on the root filesystem). Jobs run in project order, one at a time: `PUT /v1/jobs/{id}`, then
+  `GET /v1/jobs/{id}` every 2 s (no call waits for the script, so the
+  5 min call timeout never cuts it; flowd away for a moment is waited out, the set pushed again, the start asked
+  again, which is idempotent). The repository's project is in setup meanwhile; a bring-up's limit grows by each
+  repository's script limit plus 2 min. Each job is a root unit `flow-job-<id>` running `flowd job` (multi-call): it opens the log `layout.JobLog` with
+  `O_EXCL|O_NOFOLLOW` in `layout.JobDir` (root 0700, refused when it is a link or not root's), runs the
+  script with `bash` in a temporary detached worktree at that `origin/<default>` commit (removed afterwards; not the
+  main checkout, so the script sees the files of its own commit) as uid/gid 65532 with the agent's supplementary groups (docker: a bare
   uid/gid would drop them), its own process group, stdin `/dev/null`, a session's limits (`BACKEND_SESSION_*`,
   `MemorySwapMax=0`, `OOMPolicy=continue`) and `BACKEND_SETUP_TIMEOUT` (default 20 min; SIGTERM, 10 s, SIGKILL to the
   group; `RuntimeMaxSec` behind it). Environment (the spec says nothing about setup credentials; decided): what a
@@ -897,21 +959,19 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   Claude credential or the MCP token. Bash, not the file's own shebang: no executable bit needed. The log keeps
   whole lines only, each cut at 4 KiB, and the first 4 MiB (a closing line counts what was dropped), so line numbers
   never move. At the end the runner writes
-  `layout.JobResult` (temp file + rename: repository, HEAD commit, script blob, exit status, timed out, lines). That
+  `layout.JobResult` (temp file + rename: repository, the `origin/<default>` commit it ran at, script blob, exit status, timed out, lines). That
   result is the marker: flowd never starts a job that has one, so a stop and start, Flow's or flowd's restart, or a
   second bring-up find it (or the still running unit, which outlives both) instead of running the script twice. A
-  job whose unit ended without a result (the sandbox stopped under it) counts as cut off: that bring-up fails, the
-  next one runs it again from line 1. Exit status not 0 or time limit reached: the sandbox turns `failed` with
-  `sandbox_setup_failed`; a later start reports the same result without running the script (decided: retry is a
-  Rebuild). Main checkouts are only fetched, never moved, so a script changed on the default branch runs only after
-  a Rebuild (decided; this document's earlier "rerun when the hash changed" is dropped), and a repository added to
-  the project runs its script when its checkout is first cloned. A sandbox made before setup scripts existed runs
-  them once, at its next start. `getSetupLog` reads the jobs in project order without the project's lock (the
-  bring-up holds it): a header line per repository, numbered across all; 1000 lines per answer, from `after` or the
-  last `tail` lines (the UI reads the end first: a failed script's error is there); for `setup`, `warm`
-  and `failed` only (`sandbox_unavailable` otherwise). Config sync, the other job kind, is not in it.
+  job whose unit ended without a result (the sandbox stopped under it) counts as cut off: the next run starts it
+  again from line 1. Exit status not 0 or time limit reached: that repository's project is marked failed (its
+  sessions blocked), not the sandbox, which goes on serving the other projects; a failed result keeps the project
+  blocked until the script's hash changes or the owner retries. `getSetupLog` reads the jobs in project order
+  without the sandbox's lock (a bring-up holds it): a header line per repository, numbered across all; 1000 lines
+  per answer, from `after` or the last `tail` lines (the UI reads the end first: a failed script's error is there);
+  for `setup`, `warm` and `failed` only (`sandbox_unavailable` otherwise). Config sync, the other job kind, is not
+  in it.
 - **Config sync** (`configsync`, `supervisor/configsync.go`). The owner's config repository (profile `configRepo`,
-  owner/name) is cloned into `/srv/flow-home/agent-config` (home volume: one checkout serves every sandbox), and
+  owner/name) is cloned into `/srv/flow-home/agent-config` (home volume: one checkout serves every project and outlives a rebuild), and
   Claude Code's user memory `/srv/flow-home/claude/CLAUDE.md` gets an import line of the repository's `common.md`.
   `common.md`, not the repository's `CLAUDE.md`: the owner's `CLAUDE.md` holds Mac-only rules (local tooling) that
   are wrong in a sandbox; `common.md` is the part that holds everywhere. The memory file is Flow's only while its
@@ -919,32 +979,31 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   the marker is the owner's and never touched. Only the memory is linked; settings are not synced. Runs: before a
   Claude session's host starts (not for a host already running, not for OpenCode), waited for at most 30 s and never
   failing the start (a longer sync finishes on its own); on Sync now (`POST /api/profile/config-sync`); when the
-  repository changes. One sync at a time, on any warm sandbox; each is a new flowd job, older results pruned. Never
+  repository changes. One sync at a time, in the warm sandbox; each is a new flowd job, older results pruned. Never
   discards: local changes or commits in the checkout (agents may edit the config) refuse the fast-forward (exit 2 →
   `conflict`), and the last good commit stays in use, as on every failure. Other failures: `upstream` (git, auth:
   the GitHub App must be installed on the repository; time limit), `sandbox_unavailable` (no warm sandbox),
   `not_implemented` (an older flowd). Auth: git's credential helper as for every clone, no token in a URL.
-- Delete and rebuild never wait for a bring-up: a project lock still held after `LockWait` (2 s) answers
-  `sandbox_busy` (`tryLock`). The short wait lets a `Warm` (session followers, an environment push) pass. A
-  follower whose sandbox does not run asks again after 2 s, doubling to 30 s, and at once on the project's
-  `sandbox.updated` (as the session stream does).
+- Rebuild never waits for a bring-up: the sandbox lock still held after `LockWait` (2 s) answers `sandbox_busy`
+  (`tryLock`). The short wait lets a `Warm` (session followers, an environment push) pass. A follower whose sandbox
+  does not run asks again after 2 s, doubling to 30 s, and at once on `sandbox.updated` (as the session stream
+  does).
   `Warm` never waits behind a bring-up that may start the sandbox: it answers "not warm, may run" at once (the
   environment push alone waits, to follow the bring-up); every other wait for the lock ends when its caller leaves.
-  Under the lock both count the open sessions again, and the delete's transaction removes only archived sessions
-  and fails with `project_has_sessions` while another is left: a session made after the API's count is never lost
-  (the sandbox row then turns `stopped`, see Project delete).
+  Under the lock a project delete counts the open sessions again, and its transaction removes only archived
+  sessions and fails with `project_has_sessions` while another is left: a session made after the API's
+  count is never lost.
 - `Manager.Setup` records `setup` before its bring-up starts (a new row, or a stopped or failed one; skipped while a
-  bring-up holds the lock). A creation publishes `project.updated` before it starts the setup: the browser drops a
-  `sandbox.updated` of a project it does not know, and a bring-up that failed at once was followed by the creation's
-  stale `setup`. `sandbox.updated` carries the sandbox, so the Projects page follows setup → warm from the app stream
-  alone; it never applies an answer's sandbox, which may be older than an event already shown. A sandbox row that
-  cannot be read publishes no `sandbox.updated` (never a made-up `none`).
-- At Flow's start, before any follower runs, a row still `setup`, `stopping` or `deleting` was left by an operation
-  cut off (a restart mid bring-up, a store error after the state was written) and turns `failed`
-  (`Manager.Reconcile`): start, rebuild and delete all work from there. Incus is not asked at that point.
+  bring-up holds the lock). `sandbox.updated` carries the sandbox, so the header chip and Settings follow setup →
+  warm from the app stream alone; the browser never applies an answer's sandbox, which may be older than an event
+  already shown. A sandbox row that cannot be read publishes no `sandbox.updated` (never a made-up `none`).
+- At Flow's start, before any follower runs, a row still `setup` or `stopping` was left by an operation cut off (a
+  restart mid bring-up, a store error after the state was written) and turns `failed` (`Manager.Reconcile`): start
+  and rebuild work from there. Incus is not asked at that point. Pending project cleanups run at the next bring-up
+  after Flow starts.
 - **Profile** (`PATCH /api/profile`) decodes into pointers (the generated type cannot tell absent from empty) and
   refuses control characters and oversize values: git name and email end up in the sandbox's `/etc/gitconfig`. A
-  changed identity pushes the credential set to warm sandboxes at once; flowd rewrites `user.name`/`user.email`
+  changed identity pushes the credential set to the warm sandbox at once; flowd rewrites `user.name`/`user.email`
   there, so it applies at once, running sessions included (unless a repository sets its own `user.email`). Only
   both name and email reach sessions; the Settings page says so when one is empty. The agent preferences
   (`claudeAttribution`, `agentLanguage`, `agentInstructions`) push nothing: each spec carries them, and a session
@@ -972,19 +1031,21 @@ server waits up to 5 s for it before the database closes, and it stores neither 
 | sidecar exit or broken pipe | during a turn: `notice {message_may_not_have_run}` (not for a turn the provider began), `turn.ended {error, adapter_exited}`, open request `expired`; between turns: nothing | the host lives on; the owner re-sends if needed; the next message starts a sidecar with `resume` |
 | opencode serve restart | the host's event stream breaks; the turn stays open | once the stream is back the adapter reads the message list from the turn's prompt on (OpenCode's `/api/event` has no replay, [openapi.json](https://github.com/anomalyco/opencode/blob/dev/packages/protocol/openapi.json)), emits what it missed, takes usage and cost from the list and ends the turn if the list shows its end; after two minutes without the list the turn ends with `message_may_not_have_run` and `adapter_exited` |
 | sandbox stop | all units end | Flow sets a cut-off turn's row `failed` and keeps it open (`turn_started_at`); on start, only the hosts of those sessions start at once (two at a time, after the sandbox is warm), log the turn `lost` and `session.resumed {sandbox_start}`, leave queued messages queued and are stopped again; every other host starts when needed, and a message's start drains the queue |
-| host (machine) reboot | Incus starts nothing by default; Flow reconciles | sandboxes start on demand; `BootID` change tells Flow every unit is gone |
+| host (machine) reboot | Incus starts nothing by default; Flow reconciles | the sandbox starts on demand; `BootID` change tells Flow every unit is gone |
 | Incus restart | units survive (spike 11) | Flow holds no exec, so Incus restarts in about 2 s |
-| setup script fails or runs past its limit | the sandbox is `failed` (`sandbox_setup_failed`), its log kept | the owner reads `getSetupLog`, fixes the script, Rebuilds |
+| setup script fails or runs past its limit | that repository's project is marked failed, its sessions blocked, its log kept; the sandbox and other projects run on | the owner reads `getSetupLog`, fixes the script (the changed hash runs it again) or uses "retry setup"; no rebuild |
+| session idle stop with an open approval, question or plan | the session's units stop; the request ends `expired`, the turn `lost` (the same events as a sandbox stop); a later answer is refused as expired | the next message resumes the session |
 | Flow or flowd restart during a setup script | the job's unit runs on; Flow's row turns `failed` at its start (`Reconcile`) | the next start finds the job and waits for it, never runs it twice |
 | host bridge `flowbr0` missing | the sandbox is `failed`, nothing created or started, no retry | host-setup.sh makes the network again; the next start brings the sandbox up |
-| bridge made again under running sandboxes | they run on, cut off (Incus never re-attaches a NIC) | the next bring-up restarts them onto the bridge |
-| host boot | Incus waits for Docker's bridge (drop-in, at most 120 s), else autostart fails and leaves sandboxes stopped; an API address still missing then is retried once after 30 s, then never | `flow-incus-listen.service` sets the listener again once Docker has made the bridge; sandboxes start on demand |
+| bridge made again under the running sandbox | it runs on, cut off (Incus never re-attaches a NIC) | the next bring-up restarts it onto the bridge |
+| host boot | Incus waits for Docker's bridge (drop-in, at most 120 s), else autostart fails and leaves the sandbox stopped; an API address still missing then is retried once after 30 s, then never | `flow-incus-listen.service` sets the listener again once Docker has made the bridge; the sandbox starts on demand |
 
 ## Where state lives
 
 | State | Place |
 |---|---|
-| Conversation, tool calls, requests, todo, PR set history | sandbox event log |
+| Conversation, tool calls, requests, todo, PR set history | sandbox event log (work volume) |
+| Checkouts, worktrees, session specs and claims | work volume |
 | Sidebar fields, worktrees, PR numbers, modes, credentials (sealed), sandbox rows | Flow SQLite (`docs/schema.md`) |
 | Message queue | host, logged as `message.queued`/`message.dequeued` (survives reloads and restarts) |
 | Gate queue | Flow memory; rebuilt from pending control requests after a restart |
@@ -998,7 +1059,8 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   from Flow's public origin.
 - Flow's API refuses requests whose `Origin`/`Referer` is a preview host (`preview_origin`); preview hosts get
   their own host-only cookie through a one-use ticket; the proxy strips `Cookie` and `Authorization`.
-- Everything a sandbox sends (events, control requests, diffs) is untrusted input bound to that sandbox's project.
+- Everything the sandbox sends (events, control requests, diffs) is untrusted input; a request's project is the
+  calling session's (`sessions.project_id`), never an id the sandbox names.
 - Nothing on the sandbox network answers without authentication: sandboxes reach Flow's container there at L2.
   Flow's browser API refuses every request whose local or remote address is on the sandbox subnet.
 - Exec through Incus only for bounded bootstrap commands; never a long-lived exec.
