@@ -1,0 +1,405 @@
+package supervisor
+
+import (
+	"bufio"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/layout"
+)
+
+// Ports implements flowdproto.API: the listeners a preview may reach, sorted by port (none off Linux).
+func (s *Supervisor) Ports(ctx context.Context) ([]flowdproto.Listener, error) {
+	ls, err := s.scanListeners(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ls == nil {
+		ls = []flowdproto.Listener{}
+	}
+	return ls, nil
+}
+
+// portsCacheFor is how long one scan answers: a polling UI and the proxy's re-check must not walk /proc on every
+// request.
+const portsCacheFor = time.Second
+
+// portCache serves scan's last answer for portsCacheFor; concurrent requests wait for one scan.
+type portCache struct {
+	scan func(ctx context.Context) ([]flowdproto.Listener, error)
+	now  func() time.Time
+	mu   sync.Mutex
+	at   time.Time
+	list []flowdproto.Listener
+}
+
+func (c *portCache) get(ctx context.Context) ([]flowdproto.Listener, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	if c.list != nil && now.Sub(c.at) < portsCacheFor && !now.Before(c.at) {
+		return slices.Clone(c.list), nil
+	}
+	ls, err := c.scan(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.list, c.at = ls, now
+	return slices.Clone(ls), nil
+}
+
+// route serves flowdproto.RoutePorts.
+func (c *portCache) route(w http.ResponseWriter, r *http.Request) {
+	ls, err := c.get(r.Context())
+	reply(w, ls, err)
+}
+
+// sock is a listening TCP socket of /proc/net/tcp or tcp6.
+type sock struct {
+	port     int
+	inode    uint64
+	loopback bool
+}
+
+// tcpListen is the LISTEN state in /proc/net/tcp.
+const tcpListen = "0A"
+
+// parseProcNetTCP reads /proc/net/tcp (v6: tcp6) and returns its listening sockets. The kernel prints an address as
+// hex, each 32-bit word in host (little-endian) order.
+func parseProcNetTCP(r io.Reader, v6 bool) ([]sock, error) {
+	var out []sock
+	sc := bufio.NewScanner(r)
+	for first := true; sc.Scan(); first = false {
+		f := strings.Fields(sc.Text())
+		if first || len(f) < 10 || f[3] != tcpListen {
+			continue
+		}
+		host, portHex, ok := strings.Cut(f[1], ":")
+		if !ok {
+			return nil, fmt.Errorf("local address %q", f[1])
+		}
+		port, err := strconv.ParseUint(portHex, 16, 16)
+		if err != nil {
+			return nil, fmt.Errorf("local port %q: %w", portHex, err)
+		}
+		addr, err := procAddr(host, v6)
+		if err != nil {
+			return nil, err
+		}
+		inode, err := strconv.ParseUint(f[9], 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("inode %q: %w", f[9], err)
+		}
+		out = append(out, sock{port: int(port), inode: inode, loopback: addr.Unmap().IsLoopback()})
+	}
+	return out, sc.Err()
+}
+
+// procAddr decodes a /proc/net/tcp address: 4 (v6: 16) bytes, every 32-bit word byte-reversed.
+func procAddr(h string, v6 bool) (netip.Addr, error) {
+	b, err := hex.DecodeString(h)
+	if err != nil || len(b) != 4 && !v6 || len(b) != 16 && v6 {
+		return netip.Addr{}, fmt.Errorf("address %q", h)
+	}
+	for i := 0; i < len(b); i += 4 {
+		b[i], b[i+1], b[i+2], b[i+3] = b[i+3], b[i+2], b[i+1], b[i]
+	}
+	if v6 {
+		return netip.AddrFrom16([16]byte(b)), nil
+	}
+	return netip.AddrFrom4([4]byte(b)), nil
+}
+
+// socketInode is the inode of an fd link "socket:[<inode>]".
+func socketInode(link string) (uint64, bool) {
+	s, ok := strings.CutPrefix(link, "socket:[")
+	if !ok {
+		return 0, false
+	}
+	s, ok = strings.CutSuffix(s, "]")
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(s, 10, 64)
+	return n, err == nil && n != 0
+}
+
+// Kinds of unit a listening process runs in (unitOfCgroup).
+const (
+	unitSession  = "session"
+	unitTerm     = "term"
+	unitJob      = "job"
+	unitOpenCode = "opencode"
+	unitDocker   = "docker"
+)
+
+var (
+	cgroupTermRE     = cgroupUnitRE(strings.TrimSuffix(layout.TerminalUnit(""), ".service"))
+	cgroupJobRE      = cgroupUnitRE(strings.TrimSuffix(layout.JobUnit(""), ".service"))
+	cgroupOpenCodeRE = regexp.MustCompile(`/` + regexp.QuoteMeta(layout.OpenCodeUnit) + `(/|$)`)
+	cgroupDockerRE   = regexp.MustCompile(`/(docker\.service|docker-[^/]+\.scope)(/|$)`)
+)
+
+// unitOfCgroup is the unit a /proc/<pid>/cgroup puts the process in: kind session, term or job with the unit's id,
+// opencode, docker (the daemon, docker-proxy, a container's scope), "" for any other (flowd, resolved, ...).
+func unitOfCgroup(content string) (kind, id string) {
+	for line := range strings.Lines(content) {
+		line = strings.TrimSpace(line)
+		for _, u := range []struct {
+			kind string
+			re   *regexp.Regexp
+		}{{unitSession, cgroupSessionRE}, {unitTerm, cgroupTermRE}, {unitJob, cgroupJobRE}} {
+			if m := u.re.FindStringSubmatch(line); m != nil && layout.ValidName(m[1]) {
+				return u.kind, m[1]
+			}
+		}
+		if cgroupOpenCodeRE.MatchString(line) {
+			return unitOpenCode, ""
+		}
+		if cgroupDockerRE.MatchString(line) {
+			return unitDocker, ""
+		}
+	}
+	return "", ""
+}
+
+// allowedPort says whether a preview may reach a port a process of kind listens on: never flowd's own port or opencode
+// serve's (both reach every session), never a process outside the units agents and their tools run in.
+func allowedPort(kind string, port int) bool {
+	if port == flowdproto.Port || port == layout.OpenCodePort {
+		return false
+	}
+	switch kind {
+	case unitSession, unitTerm, unitJob, unitOpenCode, unitDocker:
+		return true
+	}
+	return false
+}
+
+// procInfo is what a scan reads of a listening process.
+type procInfo struct {
+	cgroup string
+	comm   string
+	cwd    string
+}
+
+// container is the part of a Docker Engine GET /containers/json entry a scan reads.
+type container struct {
+	Names  []string          `json:"Names"`
+	Ports  []containerPort   `json:"Ports"`
+	Labels map[string]string `json:"Labels"`
+}
+
+// containerPort is a container's port; PublicPort is the host (here: sandbox) side, 0 when unpublished.
+type containerPort struct {
+	PublicPort int `json:"PublicPort"`
+}
+
+// composeWorkingDir is the label Docker Compose puts the project's directory in.
+const composeWorkingDir = "com.docker.compose.project.working_dir"
+
+// portScan is one listener scan; its reads are fields so the attribution runs in tests off Linux.
+type portScan struct {
+	// sockets lists the listening sockets; owners maps their inodes to the pid holding each (inodes not found are
+	// left out); proc reads a process, false when it is gone or unreadable.
+	sockets func() ([]sock, error)
+	owners  func(inodes map[uint64]bool) map[uint64]int
+	proc    func(pid int) (procInfo, bool)
+	// terminalSession is the session a terminal belongs to, "" for none or unknown.
+	terminalSession func(ctx context.Context, id string) string
+	// claim is the session id owning a session directory (layout.SessionClaim), "" for none.
+	claim func(projectDir, name string) string
+	// containers lists Docker's running containers.
+	containers func(ctx context.Context) ([]container, error)
+	// work is layout.Work as the processes see it.
+	work string
+	log  *slog.Logger
+}
+
+// newPortScan is a scan wired to s; the platform fills sockets, owners and proc.
+func (s *Supervisor) newPortScan() portScan {
+	return portScan{
+		terminalSession: func(ctx context.Context, id string) string {
+			qctx, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			st, err := s.terminalState(ctx, qctx, id)
+			if err != nil {
+				return ""
+			}
+			return st.Session
+		},
+		claim: func(projectDir, name string) string {
+			b, err := os.ReadFile(s.p(layout.SessionClaim(projectDir, name))) //nolint:gosec // layout path of checked names
+			if err != nil {
+				return ""
+			}
+			return strings.TrimSpace(string(b))
+		},
+		containers: func(ctx context.Context) ([]container, error) { return dockerContainers(ctx, dockerSocket) },
+		work:       s.p(layout.Work),
+		log:        s.o.Log,
+	}
+}
+
+// listeners scans: every listening port an allowed process holds, attributed to its session, sorted by port. A port
+// with a socket a preview may not reach (flowd's, an unknown process's) is left out entirely.
+func (p portScan) listeners(ctx context.Context) ([]flowdproto.Listener, error) {
+	socks, err := p.sockets()
+	if err != nil {
+		return nil, err
+	}
+	inodes := map[uint64]bool{}
+	for _, sk := range socks {
+		inodes[sk.inode] = true
+	}
+	owners := p.owners(inodes)
+	containers := sync.OnceValue(func() []container {
+		cs, err := p.containers(ctx)
+		if err != nil {
+			p.log.Debug("docker unreachable, published ports stay unattributed", "err", err)
+			return nil
+		}
+		return cs
+	})
+	type entry struct {
+		l       flowdproto.Listener
+		refused bool
+	}
+	byPort := map[int]*entry{}
+	for _, sk := range socks {
+		e := byPort[sk.port]
+		if e == nil {
+			e = &entry{l: flowdproto.Listener{Port: sk.port, Loopback: true}}
+			byPort[sk.port] = e
+		}
+		e.l.Loopback = e.l.Loopback && sk.loopback
+		var info procInfo
+		pid, ok := owners[sk.inode]
+		if ok {
+			info, ok = p.proc(pid)
+		}
+		kind, id := "", ""
+		if ok {
+			kind, id = unitOfCgroup(info.cgroup)
+		}
+		if !allowedPort(kind, sk.port) {
+			e.refused = true
+			continue
+		}
+		if e.l.Session != "" {
+			continue
+		}
+		session, process := p.attribute(ctx, kind, id, info, sk.port, containers)
+		e.l.Session = session
+		if process != "" && (e.l.Process == "" || session != "") {
+			e.l.Process = process
+		}
+	}
+	out := []flowdproto.Listener{}
+	for _, e := range byPort {
+		if !e.refused {
+			out = append(out, e.l)
+		}
+	}
+	slices.SortFunc(out, func(a, b flowdproto.Listener) int { return a.Port - b.Port })
+	return out, nil
+}
+
+// attribute names the session owning an allowed listener and its process: the session unit's id, a terminal's
+// session, the session directory the process works in, a published container's compose directory; "" for none.
+func (p portScan) attribute(ctx context.Context, kind, id string, info procInfo, port int,
+	containers func() []container) (session, process string) {
+	process = info.comm
+	switch kind {
+	case unitSession:
+		return id, process
+	case unitTerm:
+		if sid := p.terminalSession(ctx, id); sid != "" {
+			return sid, process
+		}
+	}
+	if sid := p.sessionOfDir(info.cwd); sid != "" {
+		return sid, process
+	}
+	if kind != unitDocker {
+		return "", process
+	}
+	for _, c := range containers() {
+		if !slices.Contains(c.Ports, containerPort{PublicPort: port}) {
+			continue
+		}
+		if len(c.Names) > 0 {
+			process = strings.TrimPrefix(c.Names[0], "/")
+		}
+		return p.sessionOfDir(c.Labels[composeWorkingDir]), process
+	}
+	return "", process
+}
+
+// sessionOfDir is the session owning the session directory dir lies in (Work/<project>/.sessions/<name>/...), ""
+// for a directory outside every one or one no session claims.
+func (p portScan) sessionOfDir(dir string) string {
+	if dir == "" || p.work == "" {
+		return ""
+	}
+	rel, ok := strings.CutPrefix(path.Clean(dir), p.work+"/")
+	if !ok {
+		return ""
+	}
+	parts := strings.SplitN(rel, "/", 4)
+	if len(parts) < 3 || !layout.ValidProjectDir(parts[0]) || !layout.ValidName(parts[2]) ||
+		path.Join(parts[0], parts[1]) != strings.TrimPrefix(layout.SessionsRoot(parts[0]), layout.Work+"/") {
+		return ""
+	}
+	if id := p.claim(parts[0], parts[2]); layout.ValidName(id) {
+		return id
+	}
+	return ""
+}
+
+// dockerSocket is the Docker Engine API inside the sandbox.
+const dockerSocket = "/var/run/docker.sock"
+
+// dockerContainers asks the Docker Engine at the unix socket sock for its running containers.
+func dockerContainers(ctx context.Context, sock string) ([]container, error) {
+	hc := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", sock)
+		},
+	}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/containers/json", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("docker: GET /containers/json: %s", resp.Status)
+	}
+	var cs []container
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&cs); err != nil {
+		return nil, fmt.Errorf("docker: containers: %w", err)
+	}
+	return cs, nil
+}

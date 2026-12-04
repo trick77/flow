@@ -100,6 +100,7 @@ type Fake struct {
 	OnJanitor func(flowdproto.JanitorOptions)
 	janitors  []flowdproto.JanitorOptions
 	journal   map[string][]string
+	ports     []flowdproto.Listener
 	// secrets holds PutSecret's values by session id and name (secretKey); secretPuts and secretDrops count calls.
 	secrets     map[string][]byte
 	secretPuts  int
@@ -896,6 +897,22 @@ func (f *Fake) Janitors() []flowdproto.JanitorOptions {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.janitors)
+}
+
+// SetPorts sets the listeners Ports answers.
+func (f *Fake) SetPorts(ls []flowdproto.Listener) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ports = slices.Clone(ls)
+}
+
+// Ports implements flowdproto.API: what SetPorts set, sorted by port; none when it set nothing.
+func (f *Fake) Ports(context.Context) ([]flowdproto.Listener, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := append([]flowdproto.Listener{}, f.ports...)
+	slices.SortStableFunc(out, func(a, b flowdproto.Listener) int { return a.Port - b.Port })
+	return out, nil
 }
 
 // SetJournal sets the lines Journal answers for a unit name (flowdproto.JournalQuery's names).

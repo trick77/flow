@@ -802,6 +802,12 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   worktree; a container without that label (plain `docker run`) is attributed to no session. Compose names a project after its directory's basename (`<repo>`), so two checkouts of a repository with the same
   name (two sessions on one repository, as today within a project, or two projects) share a compose project in the
   one Docker daemon. Flow sets no `COMPOSE_PROJECT_NAME`; accepted, as on a laptop.
+  flowd's `GET /v1/ports` lists them (`flowdproto.Listener`, sorted by port): it reads `/proc/net/tcp{,6}` and the
+  socket owners' cgroup, comm and cwd on request only, cached 1 s, no poller. Only processes in a session, terminal,
+  job, `flow-opencode` or Docker unit count; flowd's port 7433 and opencode serve's 4096 never. Attribution: the
+  session unit's id; a terminal's session; a cwd inside a claimed session directory; for docker-proxy the container
+  publishing the port (Engine API on `/var/run/docker.sock`, compose working_dir inside a session directory). Docker
+  unreachable → no session, never a failed scan. An older flowd answers 404: the client's `ErrUnsupported`.
 - **Missing bridge.** `docker network rm` deletes `flowbr0` even with the sandbox attached; it runs on, cut off,
   and Incus never re-attaches it. Flow checks the bridge's ports before every bring-up: bridge missing → the
   sandbox is `failed` (`sandbox_network_missing`), nothing is created, started or delivered and nothing retries by
