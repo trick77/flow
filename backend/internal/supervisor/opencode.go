@@ -476,9 +476,10 @@ func openCodeArgv() []string {
 	return []string{layout.OpenCodeCLI, "serve", "--hostname", "127.0.0.1", "--port", strconv.Itoa(layout.OpenCodePort)}
 }
 
-// openCodeProps are the systemd properties of that unit: the key files, the home volume's config and data
-// directories (the owner's OpenCode config, logins and caches), the locations of gh, go and npm a Claude session's
-// environment names (claude.Env), so those tools behave alike under both agents, and the home directory to run in.
+// openCodeProps are the systemd properties of that unit: the key files, Flow's OpenCode config (OpenCodeConfig), the
+// home volume's config and data directories (the owner's OpenCode config, logins and caches), the locations of gh, go
+// and npm a Claude session's environment names (claude.Env), so those tools behave alike under both agents, and the
+// home directory to run in.
 // The key file is optional (a leading -): systemd reads the EnvironmentFiles again on every automatic restart, and
 // flowd removes the key file as soon as the last key is gone, while a stop can still be held back for a running turn:
 // the unit must come back for that turn instead of failing on a file that is not there. Restart=always because, unlike
@@ -489,6 +490,7 @@ func (s *Supervisor) openCodeProps() []string {
 	return []string{
 		"EnvironmentFile=-" + s.p(layout.ProviderEnv),
 		"EnvironmentFile=" + s.p(layout.OpenCodeEnv),
+		"Environment=OPENCODE_CONFIG=" + openCodeConfigPath,
 		"Environment=XDG_CONFIG_HOME=" + layout.XDGConfig,
 		"Environment=XDG_DATA_HOME=" + layout.XDGData,
 		"Environment=GH_CONFIG_DIR=" + layout.GHConfigDir,

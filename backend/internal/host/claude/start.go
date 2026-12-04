@@ -95,8 +95,10 @@ type Session struct {
 }
 
 // BaseSettings is the part of the Flow settings layer every session shares, also written to layout.Settings by flowd:
-// Claude Code's own sandbox off, since the Flow sandbox is the boundary. docs/architecture.md, "Sandbox layout".
-const BaseSettings = `{"sandbox": {"enabled": false}}`
+// Claude Code's own sandbox off, since the Flow sandbox is the boundary; messages from other sessions refused and
+// Remote Control never started, since Flow is the only channel to a session: anything arriving or steering from
+// elsewhere is invisible to the owner. docs/architecture.md, "Sandbox layout".
+const BaseSettings = `{"sandbox": {"enabled": false}, "crossSessionInbound": "refuse", "remoteControlAtStartup": false}`
 
 // noAttribution empties both attribution texts and drops the claude.ai session link, what the type definitions say
 // false means. All keys, since Claude Code 2.1.332 takes a text it finds unset from its default (and sessionUrl

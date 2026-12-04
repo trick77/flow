@@ -418,6 +418,12 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
       // Flow's settings win over both environments above: the CLI is the
       // image's, never updated in place (docs/architecture.md, settings).
       DISABLE_AUTOUPDATER: "1",
+      // Flow is the only channel to a session: background sessions, agent
+      // teams and plugins installed behind the owner's back would act
+      // outside Flow's view.
+      CLAUDE_CODE_DISABLE_AGENT_VIEW: "1",
+      CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "0",
+      CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: "1",
       CLAUDE_CODE_ENTRYPOINT: "flow",
       CLAUDE_AGENT_SDK_CLIENT_APP: `flow/${spec.version ?? "dev"}`,
     },
