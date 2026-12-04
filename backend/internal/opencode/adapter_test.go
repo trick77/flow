@@ -9140,8 +9140,162 @@ func TestUserShellRun(t *testing.T) {
 	if got := f.orderSince(n); !slices.Equal(got, []string{"interrupt", "prompt"}) {
 		t.Errorf("requests %v, want the first post after a stop", got)
 	}
-	if starts, _ := turnStarts(t, r.events()); len(starts) != 1 || starts[0].MessageID != "m1" {
+	evs = r.events()
+	if starts, _ := turnStarts(t, evs); len(starts) != 1 || starts[0].MessageID != "m1" {
 		t.Errorf("turn.started %+v, want the message's alone", starts)
+	}
+	// The shell emitted no session.started of its own: the post's goes out inside the turn, where the host logs it.
+	var proof []event.Event
+	for _, e := range evs {
+		var nt event.Notice
+		if e.Kind == event.KindNotice && json.Unmarshal(e.Data, &nt) == nil && nt.Code == host.NoticeProviderSession {
+			proof = append(proof, e)
+		}
+	}
+	if len(proof) != 1 || proof[0].Turn == "" {
+		t.Errorf("provider_session notices %+v, want one inside the turn", proof)
+	}
+}
+
+// pushStart pushes the killed command's start frame under the id the server derives from the call's id.
+func pushStart(f *fakeServe, killed []fixtureFrame, id string) {
+	for _, fr := range killed {
+		if fr.typ == "session.shell.started" {
+			f.push(strings.ReplaceAll(fr.raw, userShellKilledStart, "evt_"+strings.TrimPrefix(id, "msg_")))
+		}
+	}
+}
+
+// pushKilledEnd pushes what the server sends once the killed command was killed, and lets its call return.
+func pushKilledEnd(f *fakeServe, killed []fixtureFrame) {
+	for _, fr := range killed {
+		if fr.typ != "session.shell.started" && fr.typ != "shell.created" {
+			f.push(fr.raw)
+		}
+	}
+	close(f.shellHold)
+}
+
+// A stop of the owner's commands alone kills them and nothing else: the open turn goes on, uninterrupted.
+func TestUserShellInterruptShellsOnly(t *testing.T) {
+	_, killed := userShellFrames(t)
+	const run = "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c72"
+	f := newFake(t)
+	r := providerRig(t, f)
+	turn := startProviderRun(t, r)
+	f.mu.Lock()
+	f.shellHold = make(chan struct{})
+	f.onShell = func(id, _ string) { pushStart(f, killed, id) }
+	f.onShellKill = func(string) { pushKilledEnd(f, killed) }
+	f.mu.Unlock()
+	r.shellRun(run, "sleep 20; echo done")
+	r.waitKind(event.KindToolStarted, 1)
+	interrupts := f.interruptCount()
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true})); err != nil {
+		t.Fatal(err)
+	}
+	evs := r.waitKind(event.KindToolFinished, 1)
+	if _, kills := f.shellCalls(); !slices.Equal(kills, []string{userShellKilled}) {
+		t.Errorf("kills %v", kills)
+	}
+	if _, ends := userRows(t, evs, run); len(ends) != 1 || ends[0].Status != event.ToolStatusInterrupted {
+		t.Errorf("tool.finished %+v", ends)
+	}
+	if n := f.interruptCount(); n != interrupts {
+		t.Errorf("%d session interrupts, want %d: the turn goes on", n, interrupts)
+	}
+	if n := count(evs, event.KindTurnEnded); n != 1 {
+		t.Errorf("%d turn.ended, want the first turn's alone: provider turn %s goes on", n, turn)
+	}
+}
+
+// A host that goes away before a command's start frame came waits for it and kills the command once its id is known.
+func TestUserShellStartAwaitedOnStop(t *testing.T) {
+	_, killed := userShellFrames(t)
+	f := newFake(t)
+	f.shellHold = make(chan struct{})
+	f.onShell = func(id, _ string) {
+		go func() {
+			time.Sleep(200 * time.Millisecond)
+			pushStart(f, killed, id)
+		}()
+	}
+	r := newRig(t, opts{serve: f})
+	r.shellRun(userShellRun, "sleep 20; echo done")
+	waitFor(t, "the shell call", func() bool { posts, _ := f.shellCalls(); return len(posts) == 1 })
+	r.stop()
+	if _, kills := f.shellCalls(); !slices.Equal(kills, []string{userShellKilled}) {
+		t.Errorf("kills %v", kills)
+	}
+}
+
+// The wait for a start frame that never comes is bounded.
+func TestUserShellStartWaitBounded(t *testing.T) {
+	old := opencode.ShellStopWait
+	opencode.ShellStopWait = 100 * time.Millisecond
+	t.Cleanup(func() { opencode.ShellStopWait = old })
+	f := newFake(t)
+	f.shellHold = make(chan struct{})
+	r := newRig(t, opts{serve: f})
+	r.shellRun(userShellRun, "sleep 20; echo done")
+	waitFor(t, "the shell call", func() bool { posts, _ := f.shellCalls(); return len(posts) == 1 })
+	if took := r.stop(); took > 2*time.Second {
+		t.Errorf("stop took %s", took)
+	}
+	if _, kills := f.shellCalls(); len(kills) != 0 {
+		t.Errorf("kills %v, want none: no id came", kills)
+	}
+}
+
+// An end frame of a command this life never saw start (an earlier life's) adds no row: that life may have written its
+// start, which the host's resume closed.
+func TestUserShellEndWithoutStartDropped(t *testing.T) {
+	exited, killed := userShellFrames(t)
+	f := newFake(t)
+	f.onShell = func(string, string) {
+		for _, fr := range exited {
+			f.push(fr.raw)
+		}
+	}
+	r := newRig(t, opts{serve: f})
+	waitFor(t, "the stream", func() bool { return f.connectedCount() > 0 })
+	for _, fr := range killed {
+		if fr.typ == "session.shell.ended" {
+			f.push(fr.raw)
+		}
+	}
+	// The stream keeps its order: once the command's row is logged, the earlier end was handled.
+	r.shellRun(userShellRun, "echo hello-out; echo hello-err >&2; exit 3")
+	evs := r.waitKind(event.KindToolFinished, 1)
+	starts, ends := userRows(t, evs, userShellRun)
+	if len(starts) != 1 || starts[0].ToolID != userShellExited || len(ends) != 1 || ends[0].ToolID != userShellExited {
+		t.Errorf("rows %+v %+v, want the command's alone", starts, ends)
+	}
+}
+
+// A command whose start frame a stream break took still gets its whole row from its end frame, matched by command to
+// the shell.run that waits.
+func TestUserShellStartLostRecovered(t *testing.T) {
+	exited, _ := userShellFrames(t)
+	f := newFake(t)
+	f.onShell = func(string, string) {
+		for _, fr := range exited {
+			if fr.typ != "session.shell.started" {
+				f.push(fr.raw)
+			}
+		}
+	}
+	r := newRig(t, opts{serve: f})
+	const text = "echo hello-out; echo hello-err >&2; exit 3"
+	r.shellRun(userShellRun, text)
+	evs := r.waitKind(event.KindToolFinished, 1)
+	starts, ends := userRows(t, evs, userShellRun)
+	if len(starts) != 1 || starts[0].ToolID != userShellExited || starts[0].Command != text ||
+		starts[0].Origin != event.ToolOriginUser {
+		t.Errorf("tool.started %+v", starts)
+	}
+	if len(ends) != 1 || ends[0].ToolID != userShellExited || ends[0].Result == nil || ends[0].Result.ExitCode != 3 {
+		t.Errorf("tool.finished %+v", ends)
 	}
 }
 
