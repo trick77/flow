@@ -52,10 +52,11 @@ const (
 	ProjectIDVar = "BACKEND_PROJECT_ID"
 )
 
-// server holds what the tools read; tests point projectsFile elsewhere. sessionID and projectID come from the
-// process environment at start (SessionIDVar, ProjectIDVar).
+// server holds what the tools read; tests point projectsFile and secretFile elsewhere. sessionID and projectID come
+// from the process environment at start (SessionIDVar, ProjectIDVar).
 type server struct {
 	projectsFile string
+	secretFile   func(sessionID, name string) string // layout.SecretFile
 	sessionID    string
 	projectID    string
 	tools        []tool
@@ -79,8 +80,8 @@ func serverFromEnv(projectsFile string, getenv func(string) string) *server {
 }
 
 func newServer(projectsFile, sessionID, projectID string) *server {
-	s := &server{projectsFile: projectsFile, sessionID: sessionID, projectID: projectID}
-	s.tools = []tool{s.listProjectsTool()}
+	s := &server{projectsFile: projectsFile, secretFile: layout.SecretFile, sessionID: sessionID, projectID: projectID}
+	s.tools = []tool{s.listProjectsTool(), s.requestSecretTool()}
 	return s
 }
 
