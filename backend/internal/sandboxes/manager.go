@@ -99,6 +99,11 @@ type Manager struct {
 	// start, the reconnect after a Flow restart or a dropped connection), with that flowd: the sessions area finishes
 	// archives made while the sandbox was stopped. nil: nobody.
 	Warmed func(api flowdproto.API)
+	// Failed is told, with the error code, when an operation's outcome turns the sandbox failed from another state
+	// (settle); Reconcile's repair at startup is not. SetupFailed is told when a repository's setup turns failed from
+	// another status (setRepo). Both run under the lock and must not block. nil: nobody.
+	Failed      func(errCode string)
+	SetupFailed func(projectID string, repo projects.Repo)
 	// LockWait is how long Delete, Rebuild and the setup mark wait for the lock before they answer sandbox_busy (or
 	// skip): short holders (a Warm from a session follower or an environment push) pass, a bring-up does not. 0: not
 	// at all.
@@ -458,11 +463,15 @@ func (m *Manager) setState(ctx context.Context, sb *Sandbox, state string) {
 // settle records an operation's outcome (stopped, failed, warm): told only when no operation runs, else the last
 // one's end tells it, so the outcome arrives not busy (a stopped sandbox never reads "busy" for a moment).
 func (m *Manager) settle(ctx context.Context, sb *Sandbox, state, errCode string) {
+	prev := sb.State
 	sb.State, sb.ProgressCode, sb.ErrorCode = state, "", errCode
 	if err := m.Store.SetState(ctx, sb.ID, state, errCode); err != nil {
 		m.Log.Error("sandbox state", "sandbox", sb.Instance, "err", err)
 	}
 	m.settled()
+	if state == StateFailed && prev != StateFailed && m.Failed != nil {
+		m.Failed(errCode)
+	}
 }
 
 // settled tells Changed of an outcome unless an operation runs (its end tells).

@@ -294,8 +294,12 @@ func (m *Manager) setRepo(ctx context.Context, projectID string, r *projects.Rep
 		m.Log.Error("repo setup state", "project", projectID, "repo", r.FullName, "err", err)
 		return
 	}
+	prev := r.SetupStatus
 	r.SetupHash, r.SetupAttempt, r.SetupStatus = hash, attempt, status
 	m.projectChanged(projectID)
+	if status == projects.SetupFailed && prev != projects.SetupFailed && m.SetupFailed != nil {
+		m.SetupFailed(projectID, *r)
+	}
 }
 
 // ProjectReady brings a project's checkouts and setup scripts up to date before a session's host starts (a fetch,

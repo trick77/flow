@@ -1398,6 +1398,50 @@ func TestToken_lostWriteFails(t *testing.T) {
 	}
 }
 
+// Each loss tells Lost once, after mu is released (the hook reads the connection back without a deadlock); a
+// connect, a renewal and a later look at the lost connection do not.
+func TestToken_lostTellsOnce(t *testing.T) {
+	for _, refused := range []bool{true, false} {
+		t.Run(map[bool]string{true: "refused", false: "ran out"}[refused], func(t *testing.T) {
+			h := newHarness(t)
+			lost := 0
+			var state apitypes.GitHubState
+			h.s.Lost = func() { lost++; state = h.s.Connection(t.Context()).State }
+			h.connect(t)
+			h.clock.add(7*time.Hour + 50*time.Minute)
+			if got := h.s.Token(t.Context()); got.Token != "ghu_access2" || lost != 0 {
+				t.Fatalf("renewal: %+v, lost %d", got, lost)
+			}
+			if refused {
+				h.f.mu.Lock()
+				h.f.refreshError = "bad_refresh_token"
+				h.f.mu.Unlock()
+				h.clock.add(7*time.Hour + 50*time.Minute)
+			} else {
+				h.clock.add(200 * 24 * time.Hour) // past the refresh token's 184 days
+			}
+			if got := h.s.Token(t.Context()); got.State != flowdproto.GitHubDisconnected {
+				t.Fatalf("lost: %+v", got)
+			}
+			if lost != 1 || state != apitypes.GitHubStateExpired {
+				t.Errorf("lost %d, state seen %s", lost, state)
+			}
+			h.s.Token(t.Context())
+			if lost != 1 {
+				t.Errorf("a later look told it again: %d", lost)
+			}
+			h.f.mu.Lock()
+			h.f.refreshError = ""
+			h.f.mu.Unlock()
+			h.connect(t)
+			h.s.Token(t.Context())
+			if lost != 1 {
+				t.Errorf("a connect told it: %d", lost)
+			}
+		})
+	}
+}
+
 // The owner confirms near the code's end and GET /user is briefly away: a start meanwhile (Connect clicked again)
 // keeps the confirmed flow, past the code's expiry too, instead of dropping the tokens GitHub issued for a new code.
 // Its answer counts down to the end of the account read's wait, not the code's expiry.

@@ -91,7 +91,11 @@ type Service struct {
 	// fails the start with project_setup_failed while a script of the project failed (sandboxes.Manager.ProjectReady).
 	// nil: none.
 	ProjectReady func(ctx context.Context, api flowdproto.API, projectID string) error
-	// Now is the idle rule's clock; nil: time.Now.
+	// Notify is told, by the follower, when a session starts waiting for the owner or its turn ends or fails: what is
+	// one of the Note* values, se the row as the follower read it. Not for an event older than noteMaxAge, nor for a
+	// turn a sandbox stop ended (one sandbox note covers them all). Must not block. nil: nobody.
+	Notify func(se Session, what string)
+	// Now is the idle rule's and Notify's clock; nil: time.Now.
 	Now func() time.Time
 	// SettleAfter is how long a session stays quiet before the server sets it aside (BACKEND_SESSION_SETTLE_DAYS);
 	// 0 turns the rule off. SettleTick is how often RunSettle looks (0: DefaultSettleTick).
@@ -116,6 +120,23 @@ type Service struct {
 	// flushing: FlushTitles began, no title call starts any more (guarded by mu, as titling.Go is).
 	flushing bool
 }
+
+// What Notify is told: the session waits for an approval, a secret, an answer or a plan decision, or its turn ended
+// or failed.
+const (
+	NoteApproval = "approval"
+	NoteSecret   = "secret"
+	NoteQuestion = "question"
+	NotePlan     = "plan"
+	NoteDone     = "done"
+	NoteFailed   = "failed"
+)
+
+// NoteValues lists every Note* value.
+var NoteValues = []string{NoteApproval, NoteSecret, NoteQuestion, NotePlan, NoteDone, NoteFailed}
+
+// noteMaxAge: a status event older than this is history (a follower catching up after an outage), not news.
+const noteMaxAge = 2 * time.Minute
 
 // follower is one session's running follow; cancel ends it (Archive).
 type follower struct{ cancel context.CancelFunc }
@@ -1551,6 +1572,7 @@ func (s *Service) turnCutOff(ctx context.Context, se Session) {
 		s.Log.Warn("follow: ending the turn of a stopped sandbox", "session", se.ID, "err", err)
 		return
 	}
+	// No Notify: the stop ended every running turn at once, the sandbox's own note covers them.
 	s.Publish(ctx, se.ID)
 }
 
@@ -1581,6 +1603,9 @@ func (s *Service) mirror(ctx context.Context, api flowdproto.API, se Session, un
 	last := se.LastSeq
 	ms := metering.Session{ID: se.ID, ProjectID: se.ProjectID, ParentID: se.ParentID, Provider: se.Provider,
 		ClaudeAuth: se.ClaudeAuth, Model: se.Model, Effort: rowEffort(se)}
+	// status follows the mirrored status events (se is read once per pass); secret and lost are the last
+	// permission.requested's and turn.ended's word in this pass, for note.
+	status, secret, lost := se.Status, false, false
 	for e, err := range api.Events(ctx, se.ID, last) {
 		if err != nil {
 			if ctx.Err() == nil {
@@ -1607,6 +1632,13 @@ func (s *Service) mirror(ctx context.Context, api flowdproto.API, se Session, un
 			m.TurnStarted, publish = true, true
 		case event.KindTurnEnded:
 			m.TurnEnded, m.Unseen, publish = true, true, true
+			if p, err := e.Payload(); err == nil {
+				lost = p.(*event.TurnEnded).Outcome == event.TurnOutcomeLost
+			}
+		case event.KindPermissionRequested:
+			if p, err := e.Payload(); err == nil {
+				secret = p.(*event.PermissionRequested).Kind == event.PermissionKindSecret
+			}
 		case event.KindSessionStarted:
 			if p, err := e.Payload(); err == nil {
 				m.ProviderSessionID = p.(*event.SessionStarted).ProviderSessionID
@@ -1644,7 +1676,41 @@ func (s *Service) mirror(ctx context.Context, api flowdproto.API, se Session, un
 		if publish {
 			s.Publish(ctx, se.ID)
 		}
+		if m.Status != "" && m.Status != status {
+			status = m.Status
+			s.note(se, status, e.TS, secret, lost)
+		}
 	}
+}
+
+// note tells Notify of a session's new status: secret and lost are mirror's. Nothing for a status nobody hears of,
+// an event older than noteMaxAge, or a turn a sandbox stop ended (lost: the sandbox's note covers every session).
+func (s *Service) note(se Session, status string, at time.Time, secret, lost bool) {
+	if s.Notify == nil || at.Before(s.now().Add(-noteMaxAge)) {
+		return
+	}
+	var what string
+	switch event.SessionStatus(status) {
+	case event.SessionStatusApproval:
+		what = NoteApproval
+		if secret {
+			what = NoteSecret
+		}
+	case event.SessionStatusQuestion:
+		what = NoteQuestion
+	case event.SessionStatusPlan:
+		what = NotePlan
+	case event.SessionStatusDone:
+		what = NoteDone
+	case event.SessionStatusFailed:
+		if lost {
+			return
+		}
+		what = NoteFailed
+	default:
+		return
+	}
+	s.Notify(se, what)
 }
 
 // toolInfo is what the follower keeps of a started tool until it finishes, for its finish line.
