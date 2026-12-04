@@ -30,6 +30,7 @@ import {
 } from "../api/types.gen";
 import { refreshCatalog } from "../composer";
 import { formatDateTime, formatNumber } from "../i18n/format";
+import { NotificationsSection } from "../notifications/NotificationsSection";
 import { Icon, type IconName } from "../shell";
 import { ApiTokens } from "./ApiTokens";
 import { DefaultModelField } from "./DefaultModelField";
@@ -208,6 +209,7 @@ export function SettingsPage({
               onSaved={onSaved}
             />
           </section>
+          <NotificationsSection initial={loaded.profile} />
           <section className="set-sec" aria-labelledby="set-connections">
             <div>
               <h2 id="set-connections">{t("connections")}</h2>

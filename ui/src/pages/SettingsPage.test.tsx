@@ -105,10 +105,13 @@ function serve(
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
-      // The API tokens and harnesses sections read their lists on their
+      // The API tokens, harnesses and notifications sections read on their
       // own; left out of calls.
       if (method === "GET" && url === "/api/tokens") return json(200, []);
       if (method === "GET" && url === "/api/harnesses") return json(200, []);
+      if (method === "GET" && url === "/api/push") {
+        return json(200, { available: false, publicKey: "" });
+      }
       calls.push({
         method,
         url,
@@ -175,6 +178,20 @@ describe("SettingsPage", () => {
     expect(screen.getByTitle(resources.en.shell.sandboxChipWarm)).toHaveClass(
       "sbx-chip",
     );
+  });
+
+  it("puts the notifications between the agent and the connections", async () => {
+    serve(profile, []);
+    await renderPage();
+    const headings = screen
+      .getAllByRole("heading", { level: 2 })
+      .map((h) => h.textContent);
+    const at = headings.indexOf(resources.en.notifications.title);
+    expect(headings[at - 1]).toBe(en.agent);
+    expect(headings[at + 1]).toBe(en.connections);
+    expect(
+      screen.getByText(resources.en.notifications.serverOff),
+    ).toBeInTheDocument();
   });
 
   it("shows the profile and which secrets are stored, never a value", async () => {

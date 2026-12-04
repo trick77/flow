@@ -6,6 +6,12 @@ import type { Session, SessionStatus } from "./api/types.gen";
 import { NewSession, useKnownCatalog } from "./composer";
 import { LogPage } from "./logs/LogPage";
 import { useLogDot } from "./logs/useLogDot";
+import {
+  useAttentionBadge,
+  useNavigateTarget,
+  usePresence,
+  usePushSync,
+} from "./notifications";
 import { ArchivedPage, ProjectsPage, SettingsPage } from "./pages";
 import {
   DrawerContext,
@@ -177,6 +183,32 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     setPicked(id);
     setView("session");
   }, []);
+  // The tab says when it is in front (no push then), shows how many sessions
+  // want attention, and keeps this browser's push subscription fresh.
+  usePresence();
+  useAttentionBadge(sessions);
+  usePushSync();
+  // A notification's target: the address the page opened with, or a
+  // message from the service worker when a notification is clicked; it
+  // opens as a click in the sidebar or on a header button would.
+  const sessionIds = useMemo(() => sessions.map((s) => s.id), [sessions]);
+  const onTargetSession = useCallback(
+    (id: string) => {
+      onSelect(id);
+      setDrawerOpen(false);
+    },
+    [onSelect],
+  );
+  const onTargetView = useCallback((v: "settings" | "projects") => {
+    setView(v);
+    setDrawerOpen(false);
+  }, []);
+  useNavigateTarget({
+    loaded,
+    sessionIds,
+    onSession: onTargetSession,
+    onView: onTargetView,
+  });
   // A session just started is listed at once, before the stream announces
   // it, and opens if New session is still on screen; started from a hidden
   // New session it stays in the list and the view stays as it is.
