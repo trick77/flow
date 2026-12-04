@@ -149,9 +149,9 @@ type Hello struct {
 }
 
 // Env is everything sandbox-wide that flowd delivers to git, gh and the agents: the one place credentials enter a
-// sandbox. A push replaces the whole set; flowd ignores a Revision not above the one it has. Nothing here that
-// rotates reaches a process environment: the GitHub token is served to git by the credential helper on every use
-// and written to gh's hosts.yml (layout.GHHosts) atomically on every push.
+// sandbox, and the list of the installation's projects. A push replaces the whole set; flowd ignores a Revision not
+// above the one it has. Nothing here that rotates reaches a process environment: the GitHub token is served to git by
+// the credential helper on every use and written to gh's hosts.yml (layout.GHHosts) atomically on every push.
 type Env struct {
 	Revision int64  `json:"revision"`
 	GitName  string `json:"gitName"`
@@ -177,6 +177,26 @@ type Env struct {
 	ProviderKeys map[string]string `json:"providerKeys,omitempty"`
 	// ConfigRepo is owner/name of the agent config repository flowd syncs into the home volume.
 	ConfigRepo string `json:"configRepo,omitempty"`
+	// Projects is every project of this Flow installation with its repositories, for the flow tool server's
+	// list_projects (layout.ProjectsFile). Names only: no credential, and nothing a sandbox could not learn through gh.
+	// Nil means this push says nothing about the projects: flowd keeps the list it holds and leaves the file as it
+	// is. A sandbox belongs to a project, so a real list is never empty.
+	Projects []ProjectRef `json:"projects,omitempty"`
+}
+
+// ProjectRef is one project in Env.Projects.
+type ProjectRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Current marks the project of the sandbox this set was pushed to.
+	Current bool      `json:"current,omitempty"`
+	Repos   []RepoRef `json:"repos"`
+}
+
+// RepoRef is one repository of a ProjectRef.
+type RepoRef struct {
+	FullName      string `json:"fullName"` // owner/name
+	DefaultBranch string `json:"defaultBranch"`
 }
 
 // GitHub states in Env.

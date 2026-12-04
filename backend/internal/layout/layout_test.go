@@ -30,6 +30,7 @@ func TestPaths(t *testing.T) {
 		OpenCodeEnv:                   "/run/flow/credentials/opencode.env",
 		OpenCodeRestart:               "/run/flow/credentials/opencode.restart",
 		OpenCodeCLI:                   "/usr/local/bin/opencode",
+		ProjectsFile:                  "/run/flow/projects.json",
 	} {
 		if got != want {
 			t.Errorf("got %s, want %s", got, want)

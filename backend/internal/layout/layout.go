@@ -122,6 +122,9 @@ const (
 	// FlowdSocket takes local requests: git's credential helper (asked on every git operation), the MCP server, the
 	// gate shim.
 	FlowdSocket = Run + "/flowd.sock"
+	// ProjectsFile is the project list flowd rewrites atomically on every environment push carrying one (root 0644),
+	// read by the flow tool server (flowd mcp) on every list_projects call.
+	ProjectsFile = Run + "/projects.json"
 )
 
 // GitCredentialHelper is the helper line flowd writes into SystemGitConfig for https://github.com: flowd's
