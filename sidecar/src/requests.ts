@@ -36,6 +36,32 @@ function isSecretRequest(req: ToolRequest): boolean {
   return req.toolName === REQUEST_SECRET_TOOL;
 }
 
+// NAME_RE mirrors nameRE of layout.ValidName (backend/internal/layout): the
+// server stores a secret only under such a name.
+const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
+
+export function validName(s: unknown): boolean {
+  return typeof s === "string" && NAME_RE.test(s);
+}
+
+export const BAD_SECRET_REQUEST =
+  "request_secret needs a name (lowercase letters, digits, `.`, `_`, `-`) and a purpose. Load the tool's schema and call it again with both.";
+
+// badSecretRequest: a request_secret call without a valid name or a
+// non-empty purpose (a model calling the deferred tool before loading its
+// schema sends {}). The owner could not hand a value over for it, so it is
+// denied at once instead of shown.
+export function badSecretRequest(
+  toolName: string,
+  input: Record<string, unknown>,
+): boolean {
+  if (toolName !== REQUEST_SECRET_TOOL) return false;
+  const purpose = input.purpose;
+  return (
+    !validName(input.name) || typeof purpose !== "string" || purpose === ""
+  );
+}
+
 // ToolRequest is one canUseTool call.
 export interface ToolRequest {
   requestId: string;
