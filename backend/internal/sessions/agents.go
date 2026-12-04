@@ -71,9 +71,9 @@ func opencodeInfo(keyed map[string]bool) apitypes.ProviderInfo {
 	return out
 }
 
-// catalogModes are the permission modes, least to most permissive (the contract's order).
-var catalogModes = []apitypes.PermissionMode{apitypes.PermissionModePlan, apitypes.PermissionModeAsk,
-	apitypes.PermissionModeAcceptEdits, apitypes.PermissionModeAuto, apitypes.PermissionModeFullAccess}
+// catalogModes are the permission modes Flow offers, least to most permissive. The contract's enum and the API keep
+// accepting ask, accept_edits and full_access; nothing offers them.
+var catalogModes = []apitypes.PermissionMode{apitypes.PermissionModePlan, apitypes.PermissionModeAuto}
 
 // Keys lists the stored credentials without their values (credentials.Service).
 type Keys interface {

@@ -144,7 +144,7 @@ func worktreeLayout(cwd string, wts []event.WorktreeAdded) (outside []string, no
 func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 	mode := st.Mode
 	if mode == "" {
-		mode = event.PermissionModeAsk // the sidecar refuses a start without a mode
+		mode = event.PermissionModePlan // the sidecar refuses a start without a mode
 	}
 	spec := StartSpec{SessionID: s.ID, Resume: st.Resume, Cwd: s.Cwd, Mode: mode, ModeCap: st.ModeCap, Model: st.Model,
 		Effort: st.Effort, ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: s.ClaudeExecutable, SettingsPath: s.SettingsPath,

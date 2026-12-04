@@ -2,12 +2,17 @@ package store
 
 import (
 	"database/sql"
+	"io/fs"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
+	kitmigrate "github.com/trick77/ship/kit/migrate"
 	"github.com/trick77/ship/kit/schemadoc"
+	"github.com/trick77/ship/kit/sqlitex"
 )
 
 func open(t *testing.T) string {
@@ -62,6 +67,67 @@ func TestOpen_migratesOnceAndSeedsTheProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = db.Close()
+}
+
+// 0018 moves sessions stored in a mode the catalog no longer offers to auto and leaves plan alone.
+func TestMigration0018_movesUnofferedModesToAuto(t *testing.T) {
+	path := open(t)
+	db, err := sql.Open("sqlite3", sqlitex.DSN(path, "_txlock=immediate"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, err := fs.Glob(Migrations(), "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := fstest.MapFS{}
+	for _, name := range names {
+		if name >= "0018" {
+			continue
+		}
+		data, err := fs.ReadFile(Migrations(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[name] = &fstest.MapFile{Data: data}
+	}
+	if len(before) != 17 {
+		t.Fatalf("%d migrations before 0018, want 17", len(before))
+	}
+	if _, err := kitmigrate.Up(t.Context(), db, before,
+		kitmigrate.Options{Dialect: kitmigrate.SQLite, Log: slog.New(slog.DiscardHandler)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO projects (id, name) VALUES ('p1', 'demo')`); err != nil {
+		t.Fatal(err)
+	}
+	modes := []string{"plan", "ask", "accept_edits", "auto", "full_access"}
+	for _, m := range modes {
+		if _, err := db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, name, provider, model, mode, branch)
+			VALUES (?, 'p1', ?, 'claude', 'm', ?, 'b')`, m, m, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = db.Close()
+
+	db, err = Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for _, m := range modes {
+		want := "auto"
+		if m == "plan" {
+			want = "plan"
+		}
+		var got string
+		if err := db.QueryRowContext(t.Context(), `SELECT mode FROM sessions WHERE id = ?`, m).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("session stored in %s: mode %s, want %s", m, got, want)
+		}
+	}
 }
 
 func TestValues(t *testing.T) {
