@@ -1,6 +1,6 @@
 // Package flowdclient is Flow's HTTP implementation of flowdproto.API and flowdproto.Dialer (bearer token,
-// Flow-Protocol header, SSE with Last-Event-ID, terminals over WebSocket, diffs, jobs). Control and ports are not
-// part of the walking skeleton and answer ErrUnsupported. Owner: flowd runtime area (docs/ownership.md).
+// Flow-Protocol header, SSE with Last-Event-ID, terminals over WebSocket, diffs, jobs, port previews). Control is
+// not part of the walking skeleton and answers ErrUnsupported. Owner: flowd runtime area (docs/ownership.md).
 package flowdclient
 
 import (
@@ -11,10 +11,13 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -376,11 +379,51 @@ func (c *Client) CloseTerminal(ctx context.Context, id string) error {
 	return c.call(ctx, http.MethodDelete, "/v1/terminals/"+url.PathEscape(id), nil, nil)
 }
 
-// Port implements flowdproto.API.
-func (c *Client) Port(int) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, ErrUnsupported.Error(), http.StatusNotImplemented)
-	})
+// Port implements flowdproto.API: a reverse proxy to flowd's /v1/ports/<port>, the request's path appended. flowd's
+// answers, its refusals included, pass through as they are. No timeout: WebSockets and HMR streams stay open.
+func (c *Client) Port(port int) http.Handler {
+	if port < 1 || port > 65535 {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "port out of range", http.StatusBadRequest)
+		})
+	}
+	base, err := url.Parse(c.base)
+	if err != nil {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "flowd address: "+err.Error(), http.StatusInternalServerError)
+		})
+	}
+	prefix := "/v1/ports/" + strconv.Itoa(port)
+	return &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			out, in := pr.Out, pr.In
+			out.URL.Scheme, out.URL.Host, out.Host = base.Scheme, base.Host, ""
+			p := in.URL.Path
+			if !strings.HasPrefix(p, "/") {
+				p = "/" + p
+			}
+			out.URL.Path = prefix + p
+			out.URL.RawPath = ""
+			if strings.HasPrefix(in.URL.RawPath, "/") {
+				out.URL.RawPath = prefix + in.URL.RawPath
+			}
+			out.URL.RawQuery = in.URL.RawQuery
+			out.Header.Set("Authorization", "Bearer "+c.token)
+			out.Header.Set(flowdproto.HeaderProtocol, strconv.Itoa(flowdproto.Protocol))
+			for _, h := range []string{"X-Forwarded-Host", "X-Forwarded-Proto"} {
+				if v := in.Header.Get(h); v != "" {
+					out.Header.Set(h, v)
+				}
+			}
+		},
+		Transport:     c.http.Transport,
+		FlushInterval: -1,
+		ErrorLog:      slog.NewLogLogger(slog.Default().Handler(), slog.LevelDebug),
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			slog.DebugContext(r.Context(), "flowd port proxy", "port", port, "err", err)
+			http.Error(w, "flowd unreachable", http.StatusBadGateway)
+		},
+	}
 }
 
 // Ports implements flowdproto.API; a flowd that predates the route (404) is ErrUnsupported.

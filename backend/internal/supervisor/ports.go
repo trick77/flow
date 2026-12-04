@@ -44,6 +44,8 @@ const portsCacheFor = time.Second
 type portCache struct {
 	scan func(ctx context.Context) ([]flowdproto.Listener, error)
 	now  func() time.Time
+	// log takes the proxy's upstream failures; nil is slog.Default.
+	log  *slog.Logger
 	mu   sync.Mutex
 	at   time.Time
 	list []flowdproto.Listener
