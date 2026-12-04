@@ -452,6 +452,11 @@ func userShellStarted(s shellInfo) event.EventDraft {
 
 // userShellFinished is the end of that row: a kill is an interrupted row, exit 0 (or none) ok, anything else an error.
 func userShellFinished(s shellInfo, o shellOutput) event.EventDraft {
+	return adapterkit.Draft(event.KindToolFinished, userShellResult(s, o))
+}
+
+// userShellResult is the payload of that end.
+func userShellResult(s shellInfo, o shellOutput) event.ToolFinished {
 	tf := event.ToolFinished{ToolID: s.ID, Status: event.ToolStatusError,
 		DurationMs: since(s.Time.Completed, s.Time.Started)}
 	switch {
@@ -466,7 +471,7 @@ func userShellFinished(s shellInfo, o shellOutput) event.EventDraft {
 	var cut bool
 	tf.Output, cut = adapterkit.CutHeadTail(o.Output, adapterkit.Cap)
 	tf.OutputTruncated = cut || o.Truncated
-	return adapterkit.Draft(event.KindToolFinished, tf)
+	return tf
 }
 
 // userShellDrafts maps a session.shell.* frame to its row's draft: the start, or the end.
