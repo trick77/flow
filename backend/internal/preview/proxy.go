@@ -2,9 +2,11 @@ package preview
 
 import (
 	"bufio"
+	"context"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -15,6 +17,8 @@ const ticketPath = "/__flow/ticket"
 // proxy through flowd's Port to the session's dev server.
 func (s *Service) Handler() http.Handler { return http.HandlerFunc(s.serve) }
 
+// serve checks everything that needs no database first (host form, request site, cookie), so a request without a
+// valid cookie never reaches the session lookup.
 func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	name := hostname(r.Host)
 	h, ok := ParseHost(name, s.domain)
@@ -22,32 +26,23 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 		page(w, http.StatusNotFound, "No such preview", "This address is not a Flow preview.")
 		return
 	}
-	list, err := s.sessions.GetByShortID(r.Context(), h.Short)
-	if err != nil {
-		s.log.ErrorContext(r.Context(), "preview session lookup", "host", name, "err", err)
-		page(w, http.StatusInternalServerError, "Preview failed", "Flow could not look up this preview's session.")
-		return
-	}
-	if len(list) > 1 {
-		s.log.WarnContext(r.Context(), "preview short id matches several sessions", "host", name, "sessions", len(list))
-	}
-	if len(list) != 1 || list[0].ArchivedAt != nil {
-		page(w, http.StatusNotFound, "No such preview", "This preview's session does not exist or is archived.")
-		return
-	}
-	id := list[0].ID
 	if s.crossSession(r, h) {
-		s.log.WarnContext(r.Context(), "preview request from another session's preview refused", "host", name)
-		page(w, http.StatusForbidden, "Refused", "A preview of another session cannot reach this one.")
+		s.log.WarnContext(r.Context(), "preview request from another site refused", "host", name,
+			"fetch_site", r.Header.Get("Sec-Fetch-Site"))
+		page(w, http.StatusForbidden, "Refused", "Only Flow and this session's own previews can reach this preview.")
 		return
 	}
 	if r.URL.Path == ticketPath {
-		s.redeem(w, r, name)
+		s.redeem(w, r, name, h)
 		return
 	}
 	if !s.cookies.Valid(r, name) {
 		page(w, http.StatusForbidden, "Open the preview from Flow",
 			"This preview is signed out. Open it from its session in Flow.")
+		return
+	}
+	id, ok := s.session(w, r, name, h)
+	if !ok {
 		return
 	}
 	api, err := s.sandbox.Warm(r.Context())
@@ -58,34 +53,99 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	out := r.Clone(r.Context())
 	out.Header.Del("Authorization")
-	stripCookie(out.Header, CookieName, DevCookieName)
+	forwardCookies(out.Header, s.jar.names(name))
 	s.touch(id)
-	api.Port(h.Port).ServeHTTP(&cookieFilter{ResponseWriter: w}, out)
+	api.Port(h.Port).ServeHTTP(&cookieFilter{ResponseWriter: w, keep: s.keeper(name)}, out)
+}
+
+// session finds the preview host's session (reused for lookupTTL); a host whose short id matches no session, more
+// than one, or an archived one, is answered with a 404 page.
+func (s *Service) session(w http.ResponseWriter, r *http.Request, name string, h Host) (string, bool) {
+	l, err := s.lookup(r.Context(), h.Short)
+	if err != nil {
+		s.log.ErrorContext(r.Context(), "preview session lookup", "host", name, "err", err)
+		page(w, http.StatusInternalServerError, "Preview failed", "Flow could not look up this preview's session.")
+		return "", false
+	}
+	if l.id == "" || l.archived {
+		page(w, http.StatusNotFound, "No such preview", "This preview's session does not exist or is archived.")
+		return "", false
+	}
+	return l.id, true
+}
+
+// lookup is GetByShortID behind a lookupTTL cache. Any count but one is no session (more than one is logged); an
+// archived session's kept state is dropped.
+func (s *Service) lookup(ctx context.Context, short string) (lookup, error) {
+	s.mu.Lock()
+	now := s.now()
+	for k, l := range s.shorts {
+		if now.Sub(l.at) >= lookupTTL {
+			delete(s.shorts, k)
+		}
+	}
+	l, ok := s.shorts[short]
+	s.mu.Unlock()
+	if ok {
+		return l, nil
+	}
+	list, err := s.sessions.GetByShortID(ctx, short)
+	if err != nil {
+		return lookup{}, err
+	}
+	if len(list) > 1 {
+		s.log.WarnContext(ctx, "preview short id matches several sessions", "short", short, "sessions", len(list))
+	}
+	l = lookup{at: now}
+	if len(list) == 1 {
+		l.id, l.archived = list[0].ID, list[0].ArchivedAt != nil
+	}
+	if l.archived {
+		s.forget(l.id)
+	}
+	s.mu.Lock()
+	s.shorts[short] = l
+	s.mu.Unlock()
+	return l, nil
 }
 
 // redeem turns a ticket into this host's cookie and sends the browser to the root; the token never goes to a log.
-func (s *Service) redeem(w http.ResponseWriter, r *http.Request, name string) {
-	w.Header().Set("Referrer-Policy", "no-referrer")
+// The redirect's Referrer-Policy is strict-origin, not no-referrer: the redirected request keeps the referrer of
+// the navigation that brought the ticket (Flow's origin), which crossSession needs to admit it.
+func (s *Service) redeem(w http.ResponseWriter, r *http.Request, name string, h Host) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet || !s.tickets.Redeem(r.URL.Query().Get("t"), name) {
 		s.log.WarnContext(r.Context(), "preview ticket refused", "host", name, "method", r.Method)
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		page(w, http.StatusForbidden, "Link expired", "This preview link is used up or expired. Open the preview from "+
 			"Flow again.")
 		return
 	}
+	if _, ok := s.session(w, r, name, h); !ok {
+		return
+	}
+	w.Header().Set("Referrer-Policy", "strict-origin")
 	http.SetCookie(w, s.cookies.Issue(name))
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-// crossSession reports whether r comes from a page of another session's preview host: its Origin, or its Referer
-// when Sec-Fetch-Site does not vouch for the request (same-origin, none). Flow's own origin and this session's other
-// ports pass.
+// crossSession reports whether r must be refused for where it comes from. A same-site or cross-site request
+// (Sec-Fetch-Site) is admitted only when its Origin, or without one its Referer, is Flow's own origin or a preview
+// host of this session: a page of another session's preview, or any other site, cannot reach this one, not even
+// with a no-cors GET that carries neither. same-origin, none or no fetch metadata: refused only when Origin, or the
+// Referer without Sec-Fetch-Site vouching, names another session's preview host.
 func (s *Service) crossSession(r *http.Request, h Host) bool {
-	from := []string{r.Header.Get("Origin")}
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "same-origin" && site != "none" {
-		from = append(from, r.Header.Get("Referer"))
+	origin, referer := r.Header.Get("Origin"), r.Header.Get("Referer")
+	switch site := r.Header.Get("Sec-Fetch-Site"); site {
+	case "same-site", "cross-site":
+		if origin != "" && origin != "null" {
+			return !s.trusted(origin, h)
+		}
+		return !s.trusted(referer, h)
+	case "same-origin", "none":
+		referer = ""
 	}
-	for _, v := range from {
+	for _, v := range []string{origin, referer} {
 		if v == "" || v == "null" {
 			continue
 		}
@@ -100,25 +160,35 @@ func (s *Service) crossSession(r *http.Request, h Host) bool {
 	return false
 }
 
-// stripCookie drops the named cookies from every Cookie header; the app's own cookies pass as they came.
-func stripCookie(hd http.Header, names ...string) {
+// trusted reports whether an Origin or Referer value names Flow's own origin or a preview host of h's session.
+func (s *Service) trusted(v string, h Host) bool {
+	if v == "" || v == "null" {
+		return false
+	}
+	u, err := url.Parse(v)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if slices.Contains(s.flowOrigins, strings.ToLower(u.Scheme+"://"+u.Host)) {
+		return true
+	}
+	o, ok := ParseHost(u.Hostname(), s.domain)
+	return ok && o.Short == h.Short
+}
+
+// forwardCookies keeps, of every Cookie header, only the pairs whose name the app set on this host (names); Flow's
+// preview cookie never passes. Cookies of the parent domain (an identity provider's) are dropped with the rest.
+func forwardCookies(hd http.Header, names map[string]bool) {
 	var keep []string
 	for _, line := range hd.Values("Cookie") {
 		for part := range strings.SplitSeq(line, ";") {
 			p := strings.TrimSpace(part)
-			if p == "" {
+			n, _, _ := strings.Cut(p, "=")
+			n = strings.TrimSpace(n)
+			if p == "" || n == CookieName || n == DevCookieName || !names[n] {
 				continue
 			}
-			n, _, _ := strings.Cut(p, "=")
-			drop := false
-			for _, name := range names {
-				if strings.TrimSpace(n) == name {
-					drop = true
-				}
-			}
-			if !drop {
-				keep = append(keep, p)
-			}
+			keep = append(keep, p)
 		}
 	}
 	hd.Del("Cookie")
@@ -127,11 +197,26 @@ func stripCookie(hd http.Header, names ...string) {
 	}
 }
 
-// cookieFilter drops every Set-Cookie with a Domain attribute before the header goes out, so an app cannot set a
-// cookie for the whole preview domain; host-only ones pass. A WebSocket upgrade is covered as well: the reverse
-// proxy hijacks first and writes the 101 itself, so the head written to the hijacked connection is filtered too.
+// keeper judges the app's Set-Cookie values on host: a widening one (a Domain attribute, unparsable) or one naming
+// Flow's preview cookie is dropped; a kept one is recorded in the jar (its deletion forgets the name).
+func (s *Service) keeper(host string) func(string) bool {
+	return func(v string) bool {
+		ck, err := http.ParseSetCookie(v)
+		if err != nil || ck.Domain != "" || hasDomainAttr(v) || ck.Name == CookieName || ck.Name == DevCookieName {
+			return false
+		}
+		s.jar.set(host, ck)
+		return true
+	}
+}
+
+// cookieFilter passes the app's Set-Cookie values through keep before the header goes out, so an app cannot set a
+// cookie for the whole preview domain; host-only ones pass and are recorded. A WebSocket upgrade is covered as
+// well: the reverse proxy hijacks first and writes the 101 itself, so the head written to the hijacked connection
+// is filtered too.
 type cookieFilter struct {
 	http.ResponseWriter
+	keep func(v string) bool
 	done bool
 }
 
@@ -147,18 +232,10 @@ func (c *cookieFilter) filter() {
 	}
 	hd.Del("Set-Cookie")
 	for _, v := range vals {
-		if widening(v) {
-			continue
+		if c.keep(v) {
+			hd.Add("Set-Cookie", v)
 		}
-		hd.Add("Set-Cookie", v)
 	}
-}
-
-// widening reports whether a Set-Cookie value may set a cookie beyond its host: a Domain attribute, or a value
-// that does not parse (dropped rather than guessed).
-func widening(v string) bool {
-	ck, err := http.ParseSetCookie(v)
-	return err != nil || ck.Domain != "" || hasDomainAttr(v)
 }
 
 // hasDomainAttr reports a Domain attribute ParseSetCookie may have left empty (Domain=. or a bad value): any
@@ -197,16 +274,17 @@ func (c *cookieFilter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if err != nil || !headPending {
 		return conn, brw, err
 	}
-	return conn, bufio.NewReadWriter(brw.Reader, bufio.NewWriter(&headFilter{w: brw.Writer})), nil
+	return conn, bufio.NewReadWriter(brw.Reader, bufio.NewWriter(&headFilter{w: brw.Writer, keep: c.keep})), nil
 }
 
 // maxHead bounds what headFilter buffers looking for the end of a head; past it the bytes pass as they are.
 const maxHead = 64 << 10
 
-// headFilter drops widening Set-Cookie lines from the first HTTP response head written through it, then passes
-// everything on; each write is flushed to the connection's own buffer.
+// headFilter passes the Set-Cookie lines of the first HTTP response head written through it through keep, then
+// passes everything on; each write is flushed to the connection's own buffer.
 type headFilter struct {
 	w    *bufio.Writer
+	keep func(v string) bool
 	buf  []byte
 	done bool
 }
@@ -225,7 +303,7 @@ func (h *headFilter) Write(p []byte) (int, error) {
 	}
 	out := h.buf
 	if end >= 0 {
-		out = append(filterHead(h.buf[:end+2]), h.buf[end+2:]...)
+		out = append(filterHead(h.buf[:end+2], h.keep), h.buf[end+2:]...)
 	}
 	h.done, h.buf = true, nil
 	if _, err := h.w.Write(out); err != nil {
@@ -234,13 +312,13 @@ func (h *headFilter) Write(p []byte) (int, error) {
 	return len(p), h.w.Flush()
 }
 
-// filterHead drops the widening Set-Cookie lines of a response head (status line and header lines, each ending in
-// CRLF).
-func filterHead(head []byte) []byte {
+// filterHead drops the Set-Cookie lines keep refuses from a response head (status line and header lines, each
+// ending in CRLF).
+func filterHead(head []byte, keep func(v string) bool) []byte {
 	var out []byte
 	for line := range strings.SplitAfterSeq(string(head), "\r\n") {
 		name, value, ok := strings.Cut(line, ":")
-		if ok && strings.EqualFold(strings.TrimSpace(name), "Set-Cookie") && widening(strings.TrimSpace(value)) {
+		if ok && strings.EqualFold(strings.TrimSpace(name), "Set-Cookie") && !keep(strings.TrimSpace(value)) {
 			continue
 		}
 		out = append(out, line...)

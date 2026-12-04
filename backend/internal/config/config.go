@@ -295,8 +295,9 @@ func loadHelper(r *env.Reader, getenv func(string) string) Helper {
 	return Helper{Model: model}
 }
 
-// loadPreviewDomain reads BACKEND_PREVIEW_DOMAIN, a bare host name, lower-cased; unset, the mode's default: the
-// public FQDN's parent in oidc mode (none for a one-label FQDN: previews off), localhost in dev mode.
+// loadPreviewDomain reads BACKEND_PREVIEW_DOMAIN, a bare host name of at least two labels (localhost aside),
+// lower-cased; unset, the mode's default: localhost in dev mode, in oidc mode the public FQDN's parent when that is
+// safe to put cookies and hosts under (DefaultPreviewDomain), else none: previews off.
 func loadPreviewDomain(r *env.Reader, cfg Config) string {
 	if d := r.String("BACKEND_PREVIEW_DOMAIN", ""); d != "" {
 		u, err := url.Parse("https://" + d)
@@ -305,15 +306,38 @@ func loadPreviewDomain(r *env.Reader, cfg Config) string {
 				"or trailing dot), got %q", d)
 			return ""
 		}
-		return strings.ToLower(d)
+		d = strings.ToLower(d)
+		if !strings.Contains(d, ".") && d != "localhost" {
+			r.Fail("BACKEND_PREVIEW_DOMAIN: want a domain of at least two labels such as example.com, got %q", d)
+			return ""
+		}
+		return d
 	}
 	if cfg.AuthMode == AuthDev {
 		return "localhost"
 	}
-	if _, parent, ok := strings.Cut(strings.TrimPrefix(cfg.OIDC.PublicURL, "https://"), "."); ok {
-		return parent
+	return DefaultPreviewDomain(strings.TrimPrefix(cfg.OIDC.PublicURL, "https://"))
+}
+
+// twoLabelSuffixes are public suffixes of two labels a derived preview domain must not be: flow.co.uk's parent
+// co.uk is a registry, not the owner's domain. A short list of common ones, not the Public Suffix List; any other
+// setup names BACKEND_PREVIEW_DOMAIN.
+var twoLabelSuffixes = map[string]bool{
+	"co.uk": true, "org.uk": true, "ac.uk": true, "gov.uk": true, "me.uk": true,
+	"com.au": true, "net.au": true, "org.au": true,
+	"co.nz": true, "co.jp": true, "co.za": true, "co.in": true, "co.kr": true,
+	"com.br": true, "com.cn": true, "com.mx": true, "com.tr": true,
+}
+
+// DefaultPreviewDomain is fqdn's parent when it has at least two labels and is not a known two-label public suffix
+// (flow.example.com: example.com; myflow.dev, flow.co.uk: none); "" means previews stay off until
+// BACKEND_PREVIEW_DOMAIN names a domain.
+func DefaultPreviewDomain(fqdn string) string {
+	_, parent, ok := strings.Cut(strings.ToLower(fqdn), ".")
+	if !ok || !strings.Contains(parent, ".") || twoLabelSuffixes[parent] {
+		return ""
 	}
-	return ""
+	return parent
 }
 
 // loadOIDC reads the oidc mode's settings; every one but the TTL and one of subject and group is required.

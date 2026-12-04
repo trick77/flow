@@ -58,13 +58,21 @@ func (c *Cookies) Name() string {
 	return DevCookieName
 }
 
-// Issue is a cookie for host, valid CookieTTL: host-only (no Domain), Path=/, HttpOnly, SameSite=Lax, Secure over
-// https.
+// Issue is a cookie for host, valid CookieTTL: host-only (no Domain), Path=/, HttpOnly. Over https it is
+// SameSite=None and Partitioned (CHIPS): Flow's panel frames the preview, and when the preview domain is another
+// site than Flow's a Lax cookie set inside that frame is refused; partitioned, the frame keeps a cookie of its own
+// keyed by Flow's site, a new tab another one, each set by its own ticket. Its HMAC still binds it to host, and
+// crossSession keeps other sites' requests out. Dev mode (http) stays Lax: SameSite=None needs Secure, which
+// browsers do not reliably take on http://*.localhost, so there the frame may stay signed out (open in a new tab).
 func (c *Cookies) Issue(host string) *http.Cookie {
 	exp := c.now().Add(CookieTTL)
 	unix := strconv.FormatInt(exp.Unix(), 10)
-	return &http.Cookie{Name: c.Name(), Value: unix + "." + c.mac(host, unix), Path: "/", Expires: exp,
-		MaxAge: int(CookieTTL / time.Second), Secure: c.secure, HttpOnly: true, SameSite: http.SameSiteLaxMode}
+	ck := &http.Cookie{Name: c.Name(), Value: unix + "." + c.mac(host, unix), Path: "/", Expires: exp,
+		MaxAge: int(CookieTTL / time.Second), HttpOnly: true, SameSite: http.SameSiteLaxMode}
+	if c.secure {
+		ck.Secure, ck.SameSite, ck.Partitioned = true, http.SameSiteNoneMode, true
+	}
+	return ck
 }
 
 // Valid reports whether r carries an unexpired cookie signed for host.

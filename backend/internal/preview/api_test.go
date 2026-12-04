@@ -26,9 +26,14 @@ const (
 	idB        = "0190a1b2-c3d4-7e5f-8a9b-bbbbbbbbbbbb" // hostB's session
 	idArchived = "0190a1b2-c3d4-7e5f-8a9b-cccccccccccc"
 	domain     = "example.com"
+	flowOrigin = "https://flow.example.com"
 )
 
-type fakeStore struct{ m map[string]sessions.Session }
+// fakeStore holds sessions; calls counts GetByShortID (nil: not counted).
+type fakeStore struct {
+	m     map[string]sessions.Session
+	calls *int
+}
 
 func (f fakeStore) Get(_ context.Context, id string) (sessions.Session, error) {
 	se, ok := f.m[id]
@@ -39,6 +44,9 @@ func (f fakeStore) Get(_ context.Context, id string) (sessions.Session, error) {
 }
 
 func (f fakeStore) GetByShortID(_ context.Context, short string) ([]sessions.Session, error) {
+	if f.calls != nil {
+		*f.calls++
+	}
 	var out []sessions.Session
 	for id, se := range f.m {
 		if strings.HasSuffix(id, "-"+short) {
@@ -74,6 +82,7 @@ func (t *touches) count(id string) int {
 
 type rig struct {
 	s       *Service
+	store   fakeStore
 	fake    *flowdfake.Fake
 	sb      *fakeSandbox
 	touches *touches
@@ -90,12 +99,14 @@ func newRig(t *testing.T) *rig {
 	fake := flowdfake.New("sb")
 	sb := &fakeSandbox{api: fake}
 	tc := &touches{n: map[string]int{}}
-	s, err := New(Options{Domain: domain, Scheme: "https", Secret: strings.Repeat("s", 32), Sessions: store,
-		Sandbox: sb, Activity: tc, Log: slog.New(slog.DiscardHandler)})
+	store.calls = new(int)
+	s, err := New(Options{Domain: domain, Scheme: "https", FlowOrigins: []string{flowOrigin},
+		Secret: strings.Repeat("s", 32), Sessions: store, Sandbox: sb, Activity: tc,
+		Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &rig{s: s, fake: fake, sb: sb, touches: tc}
+	return &rig{s: s, store: store, fake: fake, sb: sb, touches: tc}
 }
 
 // call runs one API handler with the path values set.
@@ -244,5 +255,96 @@ func TestDevURLs(t *testing.T) {
 	}
 	if s.cookies.Name() != DevCookieName {
 		t.Errorf("dev cookie %q", s.cookies.Name())
+	}
+}
+
+type scanFails struct {
+	flowdproto.API
+	err error
+}
+
+func (f scanFails) Ports(context.Context) ([]flowdproto.Listener, error) { return nil, f.err }
+
+// flowd's own error answer on a warm sandbox is upstream; one that cannot be reached (or is busy) is
+// sandbox_unavailable, the answer that offers to start the sandbox.
+func TestListPreviews_scanErrors(t *testing.T) {
+	r := newRig(t)
+	api := r.s.API()
+	for _, tc := range []struct {
+		name string
+		err  error
+		want apitypes.ErrorCode
+	}{
+		{"flowd error answer", &flowdclient.Error{Status: 500, Body: flowdproto.ErrorBody{Code: "internal"}},
+			apitypes.ErrorCodeUpstream},
+		{"flowd busy", &flowdclient.Error{Status: 503, Body: flowdproto.ErrorBody{Code: flowdproto.CodeBusy}},
+			apitypes.ErrorCodeSandboxUnavailable},
+		{"transport", fmt.Errorf("%w: dial tcp: refused", flowdproto.ErrUnavailable), apitypes.ErrorCodeSandboxUnavailable},
+	} {
+		r.sb.api = scanFails{r.fake, tc.err}
+		if w := r.call(api.ListPreviews, "GET", idA, "", ""); errCode(t, w) != tc.want {
+			t.Errorf("%s: %d %s, want %s", tc.name, w.Code, w.Body, tc.want)
+		}
+	}
+}
+
+// A session found archived or gone loses its opened ports and Touch record; Touch records older than touchKeep go
+// on the next touch.
+func TestService_prunes(t *testing.T) {
+	r := newRig(t)
+	api := r.s.API()
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	r.s.now = func() time.Time { return now }
+	if w := r.call(api.OpenPreview, "POST", idA, "", `{"port":9000}`); w.Code != http.StatusCreated {
+		t.Fatal(w.Code)
+	}
+	r.s.touch(idA)
+	r.s.touch(idB)
+	archived := time.Now()
+	r.store.m[idA] = sessions.Session{ID: idA, ArchivedAt: &archived}
+	r.call(api.ListPreviews, "GET", idA, "", "")
+	r.s.mu.Lock()
+	_, opened := r.s.opened[idA]
+	_, touched := r.s.touched[idA]
+	r.s.mu.Unlock()
+	if opened || touched {
+		t.Errorf("archived session kept: opened %v, touched %v", opened, touched)
+	}
+
+	gone := "0190a1b2-c3d4-7e5f-8a9b-eeeeeeeeeeee"
+	r.s.mu.Lock()
+	r.s.opened[gone] = map[int]bool{3000: true}
+	r.s.mu.Unlock()
+	r.call(api.ListPreviews, "GET", gone, "", "")
+	r.s.mu.Lock()
+	_, opened = r.s.opened[gone]
+	r.s.mu.Unlock()
+	if opened {
+		t.Error("missing session's opened ports kept")
+	}
+
+	now = now.Add(touchKeep)
+	r.s.touch("0190a1b2-c3d4-7e5f-8a9b-ffffffffffff")
+	r.s.mu.Lock()
+	_, touched = r.s.touched[idB]
+	n := len(r.s.touched)
+	r.s.mu.Unlock()
+	if touched || n != 1 {
+		t.Errorf("old touch records kept: %d", n)
+	}
+
+	// The preview host's lookup of an archived session drops its state too.
+	r.store.m[idB] = sessions.Session{ID: idB, ArchivedAt: &archived}
+	r.s.mu.Lock()
+	r.s.opened[idB] = map[int]bool{3000: true}
+	r.s.mu.Unlock()
+	if w := r.get(hostB, "/", true, nil); w.Code != http.StatusNotFound {
+		t.Errorf("archived host: %d", w.Code)
+	}
+	r.s.mu.Lock()
+	_, opened = r.s.opened[idB]
+	r.s.mu.Unlock()
+	if opened {
+		t.Error("archived session's opened ports kept after a host lookup")
 	}
 }
