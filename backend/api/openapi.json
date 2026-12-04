@@ -187,6 +187,14 @@
         "responses": { "204": { "description": "Removed." }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/projects/{projectId}/setup/retry": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectID" }],
+      "post": {
+        "tags": ["projects"], "operationId": "retrySetup", "x-flow-area": "projects",
+        "summary": "Retry setup", "description": "Runs every failed .flow/setup.sh of the project again as a new attempt (a new job, no rebuild), in the background; follow project.updated. conflict when none of its scripts failed.",
+        "responses": { "202": { "$ref": "#/components/responses/Project" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/projects/{projectId}/sandbox": {
       "parameters": [{ "$ref": "#/components/parameters/ProjectID" }],
       "get": {
@@ -853,15 +861,36 @@
         }
       },
       "Project": {
-        "type": "object", "required": ["id", "name", "repos", "sandbox", "createdAt", "defaultModel"],
+        "type": "object", "required": ["id", "name", "repos", "sandbox", "setup", "createdAt", "defaultModel"],
         "properties": {
           "id": { "type": "string" },
           "name": { "type": "string" },
           "repos": { "type": "array", "items": { "$ref": "#/components/schemas/ProjectRepo" } },
           "sandbox": { "$ref": "#/components/schemas/Sandbox" },
+          "setup": { "$ref": "#/components/schemas/ProjectSetup" },
           "createdAt": { "type": "string", "format": "date-time" },
           "defaultModel": { "type": "string", "description": "This project's own default model for a new session: a model id of the agent catalog, orchestrated, or empty for the owner's default." },
           "color": { "$ref": "#/components/schemas/ProjectColor", "description": "Absent reads as auto; the server always sends it." }
+        }
+      },
+      "SetupState": {
+        "type": "string",
+        "description": "none: no setup script, or not run yet. running: a script runs (or waits to run again). done: every script exited 0. failed: a script failed, ran past its limit, or a checkout failed; the project's sessions do not start (sandbox_setup_failed) until the script changes or the owner retries.",
+        "enum": ["none", "running", "done", "failed"]
+      },
+      "ProjectRepoSetup": {
+        "type": "object", "required": ["repo", "state"],
+        "properties": {
+          "repo": { "type": "string", "description": "owner/name." },
+          "state": { "$ref": "#/components/schemas/SetupState" }
+        }
+      },
+      "ProjectSetup": {
+        "type": "object", "required": ["state", "repos"],
+        "description": "The project's setup scripts, per repository in project order; state is the worst of them (failed, running, done, none).",
+        "properties": {
+          "state": { "$ref": "#/components/schemas/SetupState" },
+          "repos": { "type": "array", "items": { "$ref": "#/components/schemas/ProjectRepoSetup" } }
         }
       },
       "ProjectColor": {

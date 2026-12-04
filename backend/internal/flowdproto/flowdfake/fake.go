@@ -5,6 +5,8 @@ package flowdfake
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -75,8 +77,13 @@ type Fake struct {
 	Script Script
 	// JobScript yields a job's log lines and exit code; one line and 0 by default.
 	JobScript func(flowdproto.JobSpec) ([]string, int)
-	// SetupScripts names the repositories (owner/name) whose checkout EnsureRepo reports with a setup script.
+	// SetupScripts names the repositories (owner/name) whose checkout EnsureRepo reports with a setup script, its blob
+	// SetupBlobs' entry or else FakeBlob of the repository. A setup job whose id names another blob is refused, as
+	// flowd does.
 	SetupScripts map[string]bool
+	SetupBlobs   map[string]string
+	// RepoErrs fails EnsureRepo of a repository (owner/name) with its error.
+	RepoErrs map[string]error
 	// HoldJobs keeps a started job running (its lines logged, no result) until FinishJob.
 	HoldJobs bool
 	// jobSpecs records every job start, in order.
@@ -212,10 +219,53 @@ func (f *Fake) Env() flowdproto.Env {
 func (f *Fake) EnsureRepo(_ context.Context, r flowdproto.RepoSpec) (flowdproto.RepoState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.RepoErrs[r.Repo]; err != nil {
+		return flowdproto.RepoState{}, err
+	}
 	st := flowdproto.RepoState{Repo: r.Repo, Path: layout.Checkout(r.ProjectDir, repoName(r.Repo)), HeadSHA: "0000000",
-		SetupScript: f.SetupScripts[r.Repo]}
+		SetupCommit: "0000000", SetupBlob: f.setupBlob(r.Repo)}
 	f.repos[r.Repo] = st
 	return st, nil
+}
+
+// setupBlob is the repository's script blob, "" without one; callers hold mu.
+func (f *Fake) setupBlob(repo string) string {
+	if !f.SetupScripts[repo] {
+		return ""
+	}
+	if b := f.SetupBlobs[repo]; b != "" {
+		return b
+	}
+	return FakeBlob(repo)
+}
+
+// FakeBlob is the setup script blob the fake reports for a repository without a SetupBlobs entry.
+func FakeBlob(repo string) string {
+	sum := sha256.Sum256([]byte("setup " + repo))
+	return hex.EncodeToString(sum[:20])
+}
+
+// SetSetupBlob sets a repository's script blob ("" removes the script).
+func (f *Fake) SetSetupBlob(repo, blob string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.SetupScripts == nil {
+		f.SetupScripts = map[string]bool{}
+	}
+	if f.SetupBlobs == nil {
+		f.SetupBlobs = map[string]string{}
+	}
+	f.SetupScripts[repo], f.SetupBlobs[repo] = blob != "", blob
+}
+
+// SetRepoErr makes EnsureRepo of a repository fail with err (nil: succeed again).
+func (f *Fake) SetRepoErr(repo string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.RepoErrs == nil {
+		f.RepoErrs = map[string]error{}
+	}
+	f.RepoErrs[repo] = err
 }
 
 func repoName(full string) string {
@@ -709,6 +759,13 @@ func (f *Fake) StartJob(_ context.Context, j flowdproto.JobSpec) (flowdproto.Job
 	defer f.mu.Unlock()
 	if st, ok := f.jobs[j.ID]; ok {
 		return st.state, nil
+	}
+	if j.Kind == flowdproto.JobSetup {
+		_, hash12, _, ok := layout.ParseSetupJobID(j.ID)
+		if blob := f.setupBlob(j.Repo); !ok || blob == "" || !strings.HasPrefix(blob, hash12) {
+			return flowdproto.JobState{}, fmt.Errorf("%w: job %s does not name %s's setup script", flowdproto.ErrInvalid,
+				j.ID, j.Repo)
+		}
 	}
 	f.jobSpecs = append(f.jobSpecs, j)
 	lines, code := f.JobScript(j)

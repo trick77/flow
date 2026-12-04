@@ -276,6 +276,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		}
 	}
 	svc := sessionService(db, projectStore, manager, hub)
+	svc.ProjectReady = manager.ProjectReady
 	svc.Limits = session
 	svc.Replay = cfg.SessionReplay
 	svc.SettleAfter = time.Duration(cfg.SessionSettleDays) * 24 * time.Hour
@@ -339,14 +340,21 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	areas.Profile = &profile.API{Store: profile.SQL{DB: db}, Changed: creds.Changed, Publish: publish,
 		Sync: func(ctx context.Context) (profile.ConfigSync, bool, error) { return cs.Start(ctx, nil) }}
 	areas.Connections = &credentials.API{Service: creds, GitHub: gh}
-	areas.Projects = &projects.API{Store: projectStore, Sandboxes: manager, DefaultBranch: gh.DefaultBranch,
-		ActiveSessions: active, Publish: func(e apitypes.AppEvent) {
+	projectsAPI := &projects.API{Store: projectStore, Sandboxes: manager, DefaultBranch: gh.DefaultBranch,
+		ActiveSessions: active, Retry: manager.RetrySetup, Publish: func(e apitypes.AppEvent) {
 			publish(e)
 			// The pushed set carries the project list: every warm sandbox gets a change of it at once.
 			if e.Kind == apitypes.AppEventKindProjectUpdated || e.Kind == apitypes.AppEventKindProjectRemoved {
 				go manager.PushProjects(context.WithoutCancel(ctx))
 			}
 		}}
+	areas.Projects = projectsAPI
+	// A repository's setup state reaches the owner as project.updated (Project.setup).
+	manager.ProjectChanged = func(projectID string) {
+		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeLookupTimeout)
+		defer cancel()
+		projectsAPI.PublishProject(pctx, projectID)
+	}
 	areas.Sandboxes = &sandboxes.API{Manager: manager}
 	areas.Harnesses = &harnesses.API{Sandboxes: sandboxes.SQL{DB: db}, Projects: projectStore,
 		SDKVersion: harnesses.SDKVersion(cfg.SidecarDir),

@@ -13,22 +13,27 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/layout"
+	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/redact"
 	"github.com/trick77/flow/internal/sandbox"
 )
 
-// Setup scripts: a bring-up that finds the sandbox not warm (its first after a create or a Rebuild, a start, a
-// retry after a failure) runs, after the clones and in project order, the job of every repository whose main
-// checkout holds .flow/setup.sh (flowdproto.JobSetup, id layout.SetupJobID). flowd records each job's result in the
-// instance and never starts a job with a result again, so a stop and start, a reconnect, or a restarted Flow or flowd
-// finds the job (and waits for one still running) instead of running the script twice. Main checkouts are fetched,
-// never moved, so a script changed on the default branch runs only after a Rebuild, which makes the instance and
-// its checkouts afresh. A script that fails or runs past its limit fails the bring-up (sandbox_setup_failed) and
-// keeps its log; a later start reports the same failure until a Rebuild.
+// Setup scripts run per repository (docs/architecture.md, "Setup scripts"). flowd reads .flow/setup.sh from the
+// fetched default branch and reports its blob (flowdproto.RepoState.SetupBlob); the job id carries the blob's hash
+// and the row's attempt (layout.SetupJobID), so a changed script or a retry is a new job, and the same id is the same
+// job across Flow's and flowd's restarts. The project_repos row keeps hash, attempt and status (projects.Setup*).
+// Flow compares at every bring-up, when a project is added (SetupProject) and before a session's host starts
+// (ProjectReady); jobs of one project run one at a time in project order under the project's lock, never the
+// sandbox's, so other projects never wait for them. A failed or timed-out script marks its repository failed, which
+// blocks its project's sessions until the hash changes or the owner retries (RetrySetup); the sandbox goes on.
 
-// ErrSetupFailed means a repository's setup script exited with a status other than 0, ran past its time limit, or ended
-// without a result.
+// ErrSetupFailed means a repository's setup script exited with a status other than 0 or ran past its time limit, or
+// its checkout failed: its project is blocked.
 var ErrSetupFailed = errors.New("sandboxes: setup script failed")
+
+// errJobCutOff: a job's unit ended without a result (the sandbox stopped under it). Its repository stays running, so
+// the next look starts the same job again.
+var errJobCutOff = errors.New("sandboxes: setup job ended without a result")
 
 // setupGrace is what Flow waits for a job past its time limit: flowd ends it at the limit and needs a moment to
 // kill what is left and record the result.
@@ -65,42 +70,256 @@ func (m *Manager) setupBudget(ctx context.Context) time.Duration {
 	return time.Duration(n) * (m.setupTimeout() + setupGrace)
 }
 
-// runSetup runs the setup job of each repository in repos (those with a script, in project order), one after
-// another, and fails at the first that does not end with status 0.
-func (m *Manager) runSetup(ctx context.Context, sb *Sandbox, api flowdproto.API, projectDir string,
-	repos []flowdproto.RepoState) error {
-	for _, r := range repos {
-		dir, ok := layout.RepoDir(r.Repo)
-		if !ok {
-			return fmt.Errorf("repo %s: no valid directory name", r.Repo)
+// projectLock serializes a project's checkouts and setup jobs (a bring-up, a new project, a retry, a session's
+// start), waiting as long as ctx lasts.
+func (m *Manager) projectLock(ctx context.Context, projectID string) (func(), error) {
+	m.mu.Lock()
+	if m.projectLocks == nil {
+		m.projectLocks = map[string]chan struct{}{}
+	}
+	l, ok := m.projectLocks[projectID]
+	if !ok {
+		l = make(chan struct{}, 1)
+		m.projectLocks[projectID] = l
+	}
+	m.mu.Unlock()
+	select {
+	case l <- struct{}{}:
+		return func() { <-l }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// repoErrs keeps the last checkout error of each repository (by row id) for the setup log; guarded by mu.
+func (m *Manager) noteRepoErr(repoID string, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.repoErrs == nil {
+		m.repoErrs = map[string]string{}
+	}
+	if err == nil {
+		delete(m.repoErrs, repoID)
+		return
+	}
+	m.repoErrs[repoID] = err.Error()
+}
+
+func (m *Manager) repoErr(repoID string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.repoErrs[repoID]
+}
+
+func (m *Manager) projectChanged(projectID string) {
+	if m.ProjectChanged != nil {
+		m.ProjectChanged(projectID)
+	}
+}
+
+// bringIn is syncProject under the project's lock.
+func (m *Manager) bringIn(ctx context.Context, api flowdproto.API, p projects.Project, recheck bool) error {
+	unlock, err := m.projectLock(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return m.syncProject(ctx, api, p, recheck)
+}
+
+// syncProject makes sure the project's main checkouts exist (cloned, else fetched) and brings their setup scripts
+// up to date, in project order. A checkout that fails marks its repository failed (hash cleared, so the first
+// checkout that works again runs its script) and the others go on. Per repository with a script: a new hash is a new
+// job; the same hash done or failed is left as it is, unless recheck (a bring-up: the instance may be new, its job
+// results gone, so every job is asked for again and a gone one runs; a kept one only answers); running is waited for
+// on the same job. The answer: nil when every repository is done or has no script; ErrSetupFailed when one failed;
+// another error when one could not be settled (flowd away, a job cut off: it stays running for the next look).
+func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p projects.Project, recheck bool) error {
+	repos, err := m.Projects.Repos(ctx, p.ID)
+	if err != nil {
+		return fmt.Errorf("repos of project %s: %w", p.ID, err)
+	}
+	states := make([]flowdproto.RepoState, len(repos))
+	broken := make([]bool, len(repos))
+	var failed, unsettled []error
+	for i, r := range repos {
+		rs, err := api.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: r.FullName, DefaultBranch: r.DefaultBranch,
+			ProjectDir: p.Dir})
+		if err != nil && (errors.Is(err, flowdproto.ErrUnavailable) || ctx.Err() != nil) {
+			return fmt.Errorf("repo %s: %w", r.FullName, err) // the sandbox's trouble, not the repository's
 		}
-		spec := flowdproto.JobSpec{ID: layout.SetupJobID(projectDir, dir), Kind: flowdproto.JobSetup, Repo: r.Repo,
-			ProjectDir: projectDir,
-			Limits:     m.SetupLimits, TimeoutSeconds: int(m.setupTimeout() / time.Second)}
-		t0 := time.Now()
-		jctx, cancel := context.WithTimeout(ctx, m.setupTimeout()+setupGrace)
-		st, err := m.waitJob(jctx, api, spec)
-		cancel()
-		switch {
-		case err != nil:
-			return fmt.Errorf("setup script of %s: %w", r.Repo, err)
-		case st.TimedOut:
-			return fmt.Errorf("%w: %s of %s ran past its time limit of %s", ErrSetupFailed, layout.SetupScript, r.Repo,
-				m.setupTimeout())
-		case st.ExitCode != 0:
-			return fmt.Errorf("%w: %s of %s exited with status %d", ErrSetupFailed, layout.SetupScript, r.Repo,
-				st.ExitCode)
+		m.noteRepoErr(r.ID, err)
+		if err != nil {
+			m.Log.Warn("checkout failed: project blocked", "project", p.ID, "repo", r.FullName, "err", err)
+			m.setRepo(ctx, p.ID, &repos[i], "", r.SetupAttempt, projects.SetupFailed)
+			failed = append(failed, fmt.Errorf("%w: checkout of %s: %w", ErrSetupFailed, r.FullName, err))
+			broken[i] = true
+			continue
 		}
-		m.Log.Info("setup script done", "sandbox", sb.Instance, "repo", r.Repo, "commit", st.Commit,
+		states[i] = rs
+	}
+	for i := range repos {
+		r := &repos[i]
+		if broken[i] {
+			continue
+		}
+		if err := m.syncRepo(ctx, api, p, r, states[i].SetupBlob, recheck); errors.Is(err, ErrSetupFailed) {
+			failed = append(failed, err)
+		} else if err != nil {
+			unsettled = append(unsettled, err)
+		}
+	}
+	if len(failed) > 0 {
+		return errors.Join(failed...)
+	}
+	return errors.Join(unsettled...)
+}
+
+// syncRepo is syncProject's step for one repository whose checkout worked; blob is its script ("" none).
+func (m *Manager) syncRepo(ctx context.Context, api flowdproto.API, p projects.Project, r *projects.Repo,
+	blob string, recheck bool) error {
+	if blob == "" {
+		if r.SetupHash != "" || r.SetupStatus != projects.SetupNone {
+			m.setRepo(ctx, p.ID, r, "", r.SetupAttempt, projects.SetupNone)
+		}
+		return nil
+	}
+	same := blob == r.SetupHash
+	switch {
+	case same && r.SetupStatus == projects.SetupDone && !recheck:
+		return nil
+	case same && r.SetupStatus == projects.SetupFailed && !recheck:
+		return fmt.Errorf("%w: %s of %s (attempt %d)", ErrSetupFailed, layout.SetupScript, r.FullName, r.SetupAttempt)
+	}
+	dir, ok := layout.RepoDir(r.FullName)
+	if !ok || len(blob) < 12 {
+		return fmt.Errorf("repo %s: no valid directory name or script blob %q", r.FullName, blob)
+	}
+	prev := r.SetupStatus
+	if !same || prev == projects.SetupNone {
+		m.setRepo(ctx, p.ID, r, blob, r.SetupAttempt, projects.SetupRunning)
+	}
+	spec := flowdproto.JobSpec{ID: layout.SetupJobID(p.Dir, dir, blob[:12], r.SetupAttempt), Kind: flowdproto.JobSetup,
+		Repo: r.FullName, ProjectDir: p.Dir, DefaultBranch: r.DefaultBranch,
+		Limits: m.SetupLimits, TimeoutSeconds: int(m.setupTimeout() / time.Second)}
+	t0 := time.Now()
+	jctx, cancel := context.WithTimeout(ctx, m.setupTimeout()+setupGrace)
+	st, err := m.waitJob(jctx, api, spec)
+	cancel()
+	if err != nil {
+		// Not the script's result: the repository runs on (or again) at the next look.
+		if r.SetupStatus != projects.SetupRunning {
+			m.setRepo(ctx, p.ID, r, blob, r.SetupAttempt, projects.SetupRunning)
+		}
+		m.Log.Warn("setup job not settled", "project", p.ID, "repo", r.FullName, "job", spec.ID, "err", err)
+		return fmt.Errorf("setup script of %s: %w", r.FullName, err)
+	}
+	status := projects.SetupDone
+	switch {
+	case st.TimedOut:
+		status, err = projects.SetupFailed, fmt.Errorf("%w: %s of %s ran past its time limit of %s", ErrSetupFailed,
+			layout.SetupScript, r.FullName, m.setupTimeout())
+	case st.ExitCode != 0:
+		status, err = projects.SetupFailed, fmt.Errorf("%w: %s of %s exited with status %d", ErrSetupFailed,
+			layout.SetupScript, r.FullName, st.ExitCode)
+	}
+	if status != r.SetupStatus {
+		m.setRepo(ctx, p.ID, r, blob, r.SetupAttempt, status)
+	}
+	if err != nil {
+		m.Log.Warn("setup script failed: project blocked", "project", p.ID, "repo", r.FullName, "job", spec.ID,
+			"err", err)
+		return err
+	}
+	if prev != projects.SetupDone || !same {
+		m.Log.Info("setup script done", "project", p.ID, "repo", r.FullName, "job", spec.ID, "commit", st.Commit,
 			"lines", st.Lines, "ms", time.Since(t0).Milliseconds())
 	}
 	return nil
 }
 
+// setRepo records a repository's setup state in its row and r, and tells ProjectChanged. A failed write is logged:
+// the next look compares again.
+func (m *Manager) setRepo(ctx context.Context, projectID string, r *projects.Repo, hash string, attempt int,
+	status string) {
+	if err := m.Projects.SetRepoSetup(ctx, r.ID, hash, attempt, status); err != nil {
+		m.Log.Error("repo setup state", "project", projectID, "repo", r.FullName, "err", err)
+		return
+	}
+	r.SetupHash, r.SetupAttempt, r.SetupStatus = hash, attempt, status
+	m.projectChanged(projectID)
+}
+
+// ProjectReady brings a project's checkouts and setup scripts up to date before a session's host starts (a fetch,
+// so a script changed on the default branch runs now): one EnsureRepo per repository here rather than a blob in
+// flowd's session answer, since the check must come before the host starts. It waits for the project's lock (a
+// running job of the project, a bring-up taking it in) as long as ctx lasts, as Ensure waits for a bring-up; the
+// work itself runs to its end without the caller. sandbox_setup_failed while one of the project's scripts failed,
+// sandbox_unavailable when one could not be settled.
+func (m *Manager) ProjectReady(ctx context.Context, api flowdproto.API, projectID string) error {
+	p, err := m.Projects.Get(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	repos, err := m.Projects.Repos(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	unlock, err := m.projectLock(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx),
+		bringTimeout+time.Duration(len(repos))*(m.setupTimeout()+setupGrace))
+	defer cancel()
+	err = m.syncProject(wctx, api, p, false)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrSetupFailed):
+		return apitypes.Fail(apitypes.ErrorCodeSandboxSetupFailed, err.Error())
+	}
+	return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+}
+
+// RetrySetup gives every failed repository of the project a new attempt (a new job id) and starts them in the
+// background; conflict when none failed.
+func (m *Manager) RetrySetup(ctx context.Context, projectID string) error {
+	unlock, err := m.projectLock(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	repos, err := m.Projects.Repos(ctx, projectID)
+	if err != nil {
+		unlock()
+		return err
+	}
+	n := 0
+	for i := range repos {
+		r := &repos[i]
+		if r.SetupStatus != projects.SetupFailed {
+			continue
+		}
+		n++
+		if err := m.Projects.SetRepoSetup(ctx, r.ID, r.SetupHash, r.SetupAttempt+1, projects.SetupNone); err != nil {
+			unlock()
+			return err
+		}
+	}
+	unlock()
+	if n == 0 {
+		return apitypes.Fail(apitypes.ErrorCodeConflict, "no setup script of this project failed")
+	}
+	m.Log.Info("setup retried", "project", projectID, "repos", n)
+	m.projectChanged(projectID)
+	m.SetupProject(projectID)
+	return nil
+}
+
 // waitJob starts the job (or finds it) and polls it until it ended. flowd away for a moment (its restart) is waited
 // out: the start is asked again, which is idempotent, after the set is pushed again (a restarted flowd holds none
-// and starts no unit without it). A job that ended without a result is a failure: it is started again only by a
-// later bring-up.
+// and starts no unit without it). A job that ended without a result is errJobCutOff: the next look starts it again.
 func (m *Manager) waitJob(ctx context.Context, api flowdproto.API, spec flowdproto.JobSpec) (flowdproto.JobState, error) {
 	st, err := api.StartJob(ctx, spec)
 	for {
@@ -108,7 +327,7 @@ func (m *Manager) waitJob(ctx context.Context, api flowdproto.API, spec flowdpro
 		case err == nil && st.Done:
 			return st, nil
 		case err == nil && !st.Running():
-			return st, fmt.Errorf("%w: job %s ended without a result (its unit was stopped)", ErrSetupFailed, spec.ID)
+			return st, fmt.Errorf("%w: job %s (its unit was stopped)", errJobCutOff, spec.ID)
 		case err != nil && !errors.Is(err, flowdproto.ErrUnavailable):
 			return st, err
 		}
@@ -167,8 +386,9 @@ func (m *Manager) logAPI(ctx context.Context, sb Sandbox) flowdproto.API {
 		strconv.Itoa(flowdproto.Port)), Token: string(token)})
 }
 
-// SetupLog is the setup log of the project's repositories in the sandbox after line after: each one's job log in order
-// after a header line, numbered across them. Jobs run in that order, one at a time, so every number stays what it
+// SetupLog is the setup log of the project's repositories in the sandbox after line after: each one's current job
+// (its row's hash and attempt) in order after a header line, numbered across them; a repository whose checkout failed
+// shows its error as the header. Jobs of a project run in that order, one at a time, so every number stays what it
 // was: only the last job's lines grow. A sandbox that is stopped, never made or being deleted has no log to read
 // (sandbox_unavailable); one in setup whose flowd does not answer yet has no lines yet.
 func (m *Manager) SetupLog(ctx context.Context, projectID string, after int) (apitypes.SetupLog, error) {
@@ -217,8 +437,8 @@ func (m *Manager) setupLog(ctx context.Context, projectID string, after, tail in
 		return apitypes.SetupLog{}, err
 	}
 	type job struct {
-		repo, id string
-		st       flowdproto.JobState
+		header, id string
+		st         flowdproto.JobState
 	}
 	var jobs []job
 	for _, r := range repos {
@@ -226,7 +446,20 @@ func (m *Manager) setupLog(ctx context.Context, projectID string, after, tail in
 		if !ok {
 			continue
 		}
-		id := layout.SetupJobID(p.Dir, dir)
+		if r.SetupHash == "" {
+			if r.SetupStatus == projects.SetupFailed {
+				why := m.repoErr(r.ID)
+				if why == "" {
+					why = "checkout failed"
+				}
+				jobs = append(jobs, job{header: "== " + r.FullName + ": " + why + " =="})
+			}
+			continue
+		}
+		if len(r.SetupHash) < 12 {
+			continue
+		}
+		id := layout.SetupJobID(p.Dir, dir, r.SetupHash[:12], r.SetupAttempt)
 		st, err := api.Job(ctx, id)
 		if errors.Is(err, flowdproto.ErrNotFound) {
 			continue
@@ -234,7 +467,7 @@ func (m *Manager) setupLog(ctx context.Context, projectID string, after, tail in
 		if err != nil {
 			return unreachable(err)
 		}
-		jobs = append(jobs, job{repo: r.FullName, id: id, st: st})
+		jobs = append(jobs, job{header: "== " + r.FullName + ": " + layout.SetupScript + " ==", id: id, st: st})
 	}
 	if tail > 0 {
 		end := 0
@@ -248,11 +481,10 @@ func (m *Manager) setupLog(ctx context.Context, projectID string, after, tail in
 		id, st := j.id, j.st
 		header := n + 1
 		if header > after {
-			out.Lines = append(out.Lines, apitypes.SetupLine{N: header,
-				Text: "== " + j.repo + ": " + layout.SetupScript + " =="})
+			out.Lines = append(out.Lines, apitypes.SetupLine{N: header, Text: j.header})
 		}
 		total := st.Lines
-		for from := max(after-header, 0); from < total || st.Running(); {
+		for from := max(after-header, 0); id != "" && (from < total || st.Running()); {
 			lines, err := api.JobLog(ctx, id, from)
 			if err != nil {
 				return unreachable(err)

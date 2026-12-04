@@ -35,4 +35,15 @@ type Store interface {
 	AddRepo(ctx context.Context, r Repo) error
 	// RemoveRepo fails while a session worktree refers to the repository (the foreign key restricts it).
 	RemoveRepo(ctx context.Context, id string) error
+	// SetRepoSetup records a repository's setup script hash, attempt and status (Repo.Setup*); ErrNotFound for a
+	// missing repository.
+	SetRepoSetup(ctx context.Context, id, hash string, attempt int, status string) error
 }
+
+// Repo.SetupStatus values.
+const (
+	SetupNone    = ""        // no script, or not run yet
+	SetupRunning = "running" // its job runs, or was cut off and runs again at the next look
+	SetupDone    = "done"
+	SetupFailed  = "failed" // the script failed or timed out, or the checkout failed: the project is blocked
+)

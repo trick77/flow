@@ -14,7 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
-	"path/filepath"
+	"path"
 	"strconv"
 	"strings"
 	"syscall"
@@ -60,13 +60,13 @@ type jobResult struct {
 	Ended    time.Time          `json:"ended"`
 }
 
-// validJobID: a layout name, a setup job's (layout.SetupJobID of one) or a config sync's (layout.ConfigSyncJobID).
+// validJobID: a layout name, a setup job's (layout.SetupJobID) or a config sync's (layout.ConfigSyncJobID).
 func validJobID(id string) bool {
 	if rest, ok := strings.CutPrefix(id, layout.ConfigSyncJobPrefix); ok && layout.ValidName(rest) {
 		return true
 	}
-	rest, ok := strings.CutPrefix(id, "setup-")
-	return layout.ValidName(id) || ok && layout.ValidName(rest)
+	_, _, _, setup := layout.ParseSetupJobID(id)
+	return setup || layout.ValidName(id)
 }
 
 // openNoFollow opens a file in layout.JobDir for reading, refusing a link at its name.
@@ -81,33 +81,50 @@ func (s *Supervisor) jobDir() error {
 	return err
 }
 
-// regularSetupScript reports whether checkout holds layout.SetupScript as a regular file below a real directory
-// (no link at either name).
-func regularSetupScript(checkout string) bool {
-	d, err := os.Lstat(filepath.Join(checkout, ".flow"))
-	if err != nil || !d.IsDir() {
-		return false
+// errNoDefault: the checkout names no default branch (refs/remotes/origin/HEAD) and the caller gave none.
+var errNoDefault = errors.New("no default branch")
+
+// originBranch is the remote-tracking ref of branch, or of origin/HEAD's branch when branch is empty.
+func (s *Supervisor) originBranch(ctx context.Context, checkout, branch string) (string, error) {
+	if branch == "" {
+		ref, err := s.git(ctx, checkout, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+		if err != nil {
+			return "", fmt.Errorf("%w: %s has no refs/remotes/origin/HEAD", errNoDefault, checkout)
+		}
+		branch, _ = strings.CutPrefix(ref, "refs/remotes/origin/")
 	}
-	f, err := os.Lstat(filepath.Join(checkout, layout.SetupScript))
-	return err == nil && f.Mode().IsRegular()
+	if branch == "" || strings.HasPrefix(branch, "-") || strings.ContainsAny(branch, " \t\n:^~?*[\\") ||
+		strings.Contains(branch, "..") {
+		return "", invalid("default branch %q", branch)
+	}
+	return "refs/remotes/origin/" + branch, nil
 }
 
-// setupScript is the checkout's HEAD and the setup script's blob there: the script must be a regular file in the
-// commit (mode 100644 or 100755, not a link) and in the work tree.
-func (s *Supervisor) setupScript(ctx context.Context, checkout string) (commit, blob string, err error) {
-	if !regularSetupScript(checkout) {
-		return "", "", invalid("no regular %s in %s", layout.SetupScript, checkout)
-	}
-	if commit, err = s.git(ctx, checkout, "rev-parse", "HEAD"); err != nil {
+// setupScript is origin/<branch>'s commit and the setup script's blob there (blob "": none). Read from the fetched
+// branch, never the working tree: the agent may have changed that, and the job id must name what runs. Only a
+// regular file counts (mode 100644 or 100755) below a real directory: no link at .flow or at the script.
+func (s *Supervisor) setupScript(ctx context.Context, checkout, branch string) (commit, blob string, err error) {
+	ref, err := s.originBranch(ctx, checkout, branch)
+	if err != nil {
 		return "", "", err
 	}
-	out, err := s.git(ctx, checkout, "ls-tree", "HEAD", "--", layout.SetupScript)
+	if commit, err = s.git(ctx, checkout, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
+		return "", "", fmt.Errorf("%s not in %s: %w", ref, checkout, err)
+	}
+	dir, err := s.git(ctx, checkout, "ls-tree", commit, "--", path.Dir(layout.SetupScript))
+	if err != nil {
+		return "", "", err
+	}
+	if f := strings.Fields(dir); len(f) < 3 || f[0] != "040000" || f[1] != "tree" {
+		return commit, "", nil
+	}
+	out, err := s.git(ctx, checkout, "ls-tree", commit, "--", layout.SetupScript)
 	if err != nil {
 		return "", "", err
 	}
 	f := strings.Fields(out)
 	if len(f) < 3 || f[1] != "blob" || f[0] != "100644" && f[0] != "100755" {
-		return "", "", invalid("%s is not a committed regular file in %s", layout.SetupScript, checkout)
+		return commit, "", nil
 	}
 	return commit, f[2], nil
 }
@@ -133,19 +150,28 @@ func validLimits(j flowdproto.JobSpec) bool {
 
 func (s *Supervisor) startSetup(ctx context.Context, j flowdproto.JobSpec) (flowdproto.JobState, error) {
 	dir, ok := repoDir(j.Repo)
-	if !ok || !layout.ValidProjectDir(j.ProjectDir) || j.ID != layout.SetupJobID(j.ProjectDir, dir) || !validLimits(j) {
+	key, hash12, _, idOK := layout.ParseSetupJobID(j.ID)
+	if !ok || !layout.ValidProjectDir(j.ProjectDir) || !idOK || key != layout.SetupKey(j.ProjectDir, dir) ||
+		!validLimits(j) {
 		return flowdproto.JobState{}, invalid("job %q of repo %q in project dir %q", j.ID, j.Repo, j.ProjectDir)
 	}
 	return s.startJobUnit(ctx, j, func() (jobArgv, []any, error) {
 		checkout := s.p(layout.Checkout(j.ProjectDir, dir))
-		commit, blob, err := s.setupScript(ctx, checkout)
+		unlock := s.lock(checkout) // a fetch must not move the branch between this check and the commit recorded
+		commit, blob, err := s.setupScript(ctx, checkout, j.DefaultBranch)
+		unlock()
 		if err != nil {
 			return nil, nil, err
 		}
+		if blob == "" || !strings.HasPrefix(blob, hash12) {
+			return nil, nil, invalid("job %s names script %s, origin's default branch of %s holds %q", j.ID, hash12,
+				j.Repo, blob)
+		}
 		argv := func(envFile string, timeout time.Duration) []string {
-			return []string{s.o.Exe, "job", "--id", j.ID, "--repo", j.Repo, "--dir", checkout, "--script",
-				layout.SetupScript, "--log", s.p(layout.JobLog(j.ID)), "--result", s.p(layout.JobResult(j.ID)),
-				"--env-file", envFile, "--timeout", timeout.String(), "--commit", commit, "--blob", blob}
+			return []string{s.o.Exe, "job", "--id", j.ID, "--repo", j.Repo, "--dir", checkout, "--worktree",
+				s.p(layout.SetupWorktree(j.ProjectDir, dir)), "--script", layout.SetupScript, "--log",
+				s.p(layout.JobLog(j.ID)), "--result", s.p(layout.JobResult(j.ID)), "--env-file", envFile,
+				"--timeout", timeout.String(), "--commit", commit, "--blob", blob}
 		}
 		return argv, []any{"commit", commit, "script", blob}, nil
 	})
@@ -343,6 +369,8 @@ func (s *Supervisor) jobRoutes(mux *http.ServeMux) {
 type jobArgs struct {
 	kind                                                      flowdproto.JobKind
 	id, repo, dir, script, log, result, envFile, commit, blob string
+	// worktree is a setup job's temporary detached worktree of dir at commit, where the script runs.
+	worktree string
 	// cloneURL and memory are a config sync's: the repository's URL and Claude Code's user memory.
 	cloneURL, memory string
 	timeout          time.Duration
@@ -359,7 +387,7 @@ func RunJob(ctx context.Context, args []string, log *slog.Logger) error {
 	fs.StringVar(&kind, "kind", kind, "job kind")
 	for name, p := range map[string]*string{"id": &a.id, "repo": &a.repo, "dir": &a.dir, "script": &a.script,
 		"log": &a.log, "result": &a.result, "env-file": &a.envFile, "commit": &a.commit, "blob": &a.blob,
-		"clone-url": &a.cloneURL, "memory": &a.memory} {
+		"clone-url": &a.cloneURL, "memory": &a.memory, "worktree": &a.worktree} {
 		fs.StringVar(p, name, "", name)
 	}
 	fs.DurationVar(&a.timeout, "timeout", flowdproto.JobTimeout, "time limit")
@@ -369,8 +397,10 @@ func RunJob(ctx context.Context, args []string, log *slog.Logger) error {
 	a.kind = flowdproto.JobKind(kind)
 	switch a.kind {
 	case flowdproto.JobSetup:
-		if a.id == "" || a.dir == "" || a.script == "" || a.log == "" || a.result == "" || a.timeout <= 0 {
-			return errors.New("job: --id, --dir, --script, --log, --result and a positive --timeout are required")
+		if a.id == "" || a.dir == "" || a.worktree == "" || a.commit == "" || a.script == "" || a.log == "" ||
+			a.result == "" || a.timeout <= 0 {
+			return errors.New("job: --id, --dir, --worktree, --commit, --script, --log, --result and a positive " +
+				"--timeout are required")
 		}
 		return runJob(ctx, a, log)
 	case flowdproto.JobConfigSync:
@@ -494,11 +524,44 @@ func agentGroups() []uint32 {
 	return out
 }
 
-// run runs the setup script to its end, its time limit, or ctx's end (exec).
+// run runs the setup script to its end, its time limit, or ctx's end (exec), in a detached worktree of the main
+// checkout at the job's commit: the script sees the files of the commit its blob came from, and the main checkout
+// (every session's worktrees hang off it) is never moved. The worktree goes afterwards, whatever the end; one left by
+// a runner killed outright (SIGKILL past RuntimeMaxSec) goes at the next start.
 func (w *jobLog) run(ctx context.Context, a jobArgs) (code int, timedOut bool, err error) {
+	dropSetupWorktree(a)
+	if err := agentGit(ctx, a.dir, "worktree", "add", "--quiet", "--detach", a.worktree, a.commit); err != nil {
+		dropSetupWorktree(a)
+		return 0, false, err
+	}
+	defer dropSetupWorktree(a)
 	cmd := exec.Command("/bin/bash", a.script) //nolint:gosec // the repository's setup script, run as the agent
-	cmd.Dir, cmd.Env = a.dir, jobEnv(os.Environ())
+	cmd.Dir, cmd.Env = a.worktree, jobEnv(os.Environ())
 	return w.exec(ctx, cmd, a.timeout)
+}
+
+// dropSetupWorktree removes a setup job's worktree and git's record of it. As the agent: the directory is below the
+// agent's tree, and root removing there could be led elsewhere by a planted link. Failures are left to the next run.
+func dropSetupWorktree(a jobArgs) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	_ = agentGit(ctx, a.dir, "worktree", "remove", "--force", "--force", a.worktree)
+	rm := exec.CommandContext(ctx, "rm", "-rf", "--", a.worktree) //nolint:gosec // flowd's own path, as the agent
+	asAgent(rm)
+	_ = rm.Run()
+	_ = agentGit(ctx, a.dir, "worktree", "prune")
+}
+
+// agentGit runs git as the agent user in dir.
+func agentGit(ctx context.Context, dir string, args ...string) error {
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // fixed git subcommands on flowd's paths
+	cmd.Dir, cmd.Env = dir, append(jobEnv(os.Environ()), "GIT_TERMINAL_PROMPT=0")
+	asAgent(cmd)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // asAgent makes cmd run as the agent user, with its groups, when the runner is root.

@@ -43,6 +43,7 @@ var Routes = []Route{
 	{"DELETE", "/api/projects/{projectId}", "deleteProject", "projects", false, false, func(a *Areas) http.HandlerFunc { return a.Projects.DeleteProject }},
 	{"POST", "/api/projects/{projectId}/repos", "addProjectRepo", "projects", false, false, func(a *Areas) http.HandlerFunc { return a.Projects.AddProjectRepo }},
 	{"DELETE", "/api/projects/{projectId}/repos/{repoId}", "removeProjectRepo", "projects", false, false, func(a *Areas) http.HandlerFunc { return a.Projects.RemoveProjectRepo }},
+	{"POST", "/api/projects/{projectId}/setup/retry", "retrySetup", "projects", false, false, func(a *Areas) http.HandlerFunc { return a.Projects.RetrySetup }},
 
 	{"GET", "/api/projects/{projectId}/sandbox", "getSandbox", "sandboxes", false, true, func(a *Areas) http.HandlerFunc { return a.Sandboxes.GetSandbox }},
 	{"POST", "/api/projects/{projectId}/sandbox/start", "startSandbox", "sandboxes", false, false, func(a *Areas) http.HandlerFunc { return a.Sandboxes.StartSandbox }},

@@ -10,7 +10,7 @@ func TestCompatible(t *testing.T) {
 	for _, c := range []struct {
 		min, max int
 		want     bool
-	}{{1, 1, true}, {2, 3, false}, {0, 0, false}, {1, 5, true}} {
+	}{{2, 2, true}, {1, 1, false}, {2, 3, true}, {3, 4, false}, {0, 0, false}, {1, 5, true}} {
 		if got := Compatible(Hello{MinProtocol: c.min, Protocol: c.max}); got != c.want {
 			t.Errorf("Compatible(%d..%d) = %v", c.min, c.max, got)
 		}

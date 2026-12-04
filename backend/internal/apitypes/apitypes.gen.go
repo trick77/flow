@@ -468,12 +468,43 @@ type Project struct {
 	Name      string        `json:"name"`
 	Repos     []ProjectRepo `json:"repos"`
 	Sandbox   Sandbox       `json:"sandbox"`
+	Setup     ProjectSetup  `json:"setup"`
 	CreatedAt time.Time     `json:"createdAt"`
 	// This project's own default model for a new session: a model id of the agent catalog, orchestrated, or empty
 	// for the owner's default.
 	DefaultModel string `json:"defaultModel"`
 	// Absent reads as auto; the server always sends it.
 	Color ProjectColor `json:"color,omitempty"`
+}
+
+// SetupState: none: no setup script, or not run yet. running: a script runs (or waits to run again). done: every
+// script exited 0. failed: a script failed, ran past its limit, or a checkout failed; the project's sessions do
+// not start (sandbox_setup_failed) until the script changes or the owner retries.
+type SetupState string
+
+// SetupState values.
+const (
+	SetupStateNone    SetupState = "none"
+	SetupStateRunning SetupState = "running"
+	SetupStateDone    SetupState = "done"
+	SetupStateFailed  SetupState = "failed"
+)
+
+// SetupStateValues lists every SetupState.
+var SetupStateValues = []SetupState{SetupStateNone, SetupStateRunning, SetupStateDone, SetupStateFailed}
+
+// ProjectRepoSetup is part of the contract.
+type ProjectRepoSetup struct {
+	// owner/name.
+	Repo  string     `json:"repo"`
+	State SetupState `json:"state"`
+}
+
+// ProjectSetup: The project's setup scripts, per repository in project order; state is the worst of them
+// (failed, running, done, none).
+type ProjectSetup struct {
+	State SetupState         `json:"state"`
+	Repos []ProjectRepoSetup `json:"repos"`
 }
 
 // ProjectColor: The badge colour; auto lets the UI derive one from the project id.

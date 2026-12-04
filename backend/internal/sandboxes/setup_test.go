@@ -14,7 +14,9 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/flowdproto/flowdfake"
 	"github.com/trick77/flow/internal/httpapi"
+	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/projects"
 )
 
@@ -23,6 +25,12 @@ func fastSetupPoll(t *testing.T) {
 	old := setupPoll
 	setupPoll = time.Millisecond
 	t.Cleanup(func() { setupPoll = old })
+}
+
+// setupID is the setup job of a repository's fake script (flowdfake.FakeBlob) at attempt n.
+func setupID(projectDir, repo string, n int) string {
+	dir, _ := layout.RepoDir(repo)
+	return layout.SetupJobID(projectDir, dir, flowdfake.FakeBlob(repo)[:12], n)
 }
 
 // pidTwo is a project with two repositories, both with a setup script.
@@ -53,7 +61,8 @@ func TestSetup_runsAtBuildInOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	specs := r.d.fake.JobSpecs()
-	if len(specs) != 2 || specs[0].ID != "setup-two-000002-alpha" || specs[1].ID != "setup-two-000002-beta" ||
+	if len(specs) != 2 || specs[0].ID != setupID("two-000002", "dev/alpha", 0) ||
+		specs[1].ID != setupID("two-000002", "dev/beta", 0) || specs[0].DefaultBranch != "main" ||
 		specs[0].ProjectDir != "two-000002" ||
 		specs[0].Kind != flowdproto.JobSetup || specs[0].Repo != "dev/alpha" || specs[0].TimeoutSeconds != 420 ||
 		specs[0].Limits != r.m.SetupLimits {
@@ -117,68 +126,241 @@ func TestSetup_runsAtBuildInOrder(t *testing.T) {
 	}
 }
 
-// A reconnect to a warm sandbox never asks for setup jobs (one made before setup scripts existed keeps running as
-// it is until its next start).
-func TestSetup_notOnAWarmReconnect(t *testing.T) {
+// repoRow is the project's repository row of a repository.
+func repoRow(t *testing.T, r *rig, projectID, repo string) projects.Repo {
+	t.Helper()
+	repos, err := r.ps.Repos(t.Context(), projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range repos {
+		if x.FullName == repo {
+			return x
+		}
+	}
+	t.Fatalf("no repo %s in %s", repo, projectID)
+	return projects.Repo{}
+}
+
+// A warm sandbox compares too: a script that appears or changes on the default branch runs at the next reconnect,
+// a new hash a new job; an unchanged one runs nothing again.
+func TestSetup_warmReconnectRunsAChangedScript(t *testing.T) {
 	fastSetupPoll(t)
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
-	r.m.Forget()
-	if _, err := r.m.Warm(ctx); err != nil {
-		t.Fatal(err)
-	}
-	r.m.Forget()
 	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if specs := r.d.fake.JobSpecs(); len(specs) != 0 {
-		t.Errorf("jobs on a warm sandbox: %+v", specs)
+		t.Fatalf("jobs without a script: %+v", specs)
 	}
-	if log, err := r.m.SetupLog(ctx, pid, 0); err != nil || len(log.Lines) != 0 {
-		t.Errorf("log of a sandbox without scripts: %+v, %v", log, err)
+	r.d.fake.SetSetupBlob("trick77/toolkit", strings.Repeat("a", 40))
+	r.m.Forget()
+	if _, err := r.m.Warm(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.d.fake.SetSetupBlob("trick77/toolkit", strings.Repeat("b", 40))
+	r.m.Forget()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.m.Forget()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	specs := r.d.fake.JobSpecs()
+	if len(specs) != 2 || specs[0].ID != layout.SetupJobID("demo-b3324e", "toolkit", "aaaaaaaaaaaa", 0) ||
+		specs[1].ID != layout.SetupJobID("demo-b3324e", "toolkit", "bbbbbbbbbbbb", 0) {
+		t.Errorf("jobs %+v", specs)
+	}
+	if row := repoRow(t, r, pid, "trick77/toolkit"); row.SetupHash != strings.Repeat("b", 40) ||
+		row.SetupStatus != projects.SetupDone {
+		t.Errorf("row %+v", row)
+	}
+	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateWarm {
+		t.Errorf("state %+v", d)
 	}
 }
 
-// A failing script fails the bring-up with sandbox_setup_failed and keeps its log; a plain start fails the same way
-// without running it again; a rebuild (a new instance) runs it again.
-func TestSetup_failureThenStartThenRebuild(t *testing.T) {
+// A failing script marks its repository failed, keeps its log and blocks the project's sessions
+// (sandbox_setup_failed), never the sandbox; a plain start runs it not again; a retry runs it as a new attempt; a
+// rebuild (a new instance) runs the current attempt again.
+func TestSetup_failureThenStartRetryRebuild(t *testing.T) {
 	fastSetupPoll(t)
 	r := newRig(t)
 	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
 	r.d.fake.JobScript = func(flowdproto.JobSpec) ([]string, int) { return []string{"npm ci", "npm ERR! missing"}, 1 }
+	var changed []string
+	var cmu sync.Mutex
+	r.m.ProjectChanged = func(id string) { cmu.Lock(); changed = append(changed, id); cmu.Unlock() }
 	ctx := t.Context()
-	_, err := r.m.Ensure(ctx)
-	if code(err) != apitypes.ErrorCodeSandboxSetupFailed || !strings.Contains(err.Error(), "exited with status 1") {
+	api, err := r.m.Ensure(ctx)
+	if err != nil {
 		t.Fatalf("Ensure: %v", err)
 	}
-	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateFailed ||
-		d.ErrorCode != apitypes.ErrorCodeSandboxSetupFailed {
+	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateWarm || d.ErrorCode != "" {
 		t.Errorf("state %+v", d)
 	}
+	if row := repoRow(t, r, pid, "trick77/toolkit"); row.SetupStatus != projects.SetupFailed || row.SetupAttempt != 0 {
+		t.Errorf("row %+v", row)
+	}
+	cmu.Lock()
+	if len(changed) < 2 || changed[0] != pid {
+		t.Errorf("project changes %v", changed)
+	}
+	cmu.Unlock()
 	log, err := r.m.SetupLog(ctx, pid, 0)
-	if err != nil || log.State != apitypes.SandboxStateFailed || len(log.Lines) != 3 ||
+	if err != nil || log.State != apitypes.SandboxStateWarm || len(log.Lines) != 3 ||
 		log.Lines[2].Text != "npm ERR! missing" {
 		t.Errorf("log %+v, %v", log, err)
 	}
-	if _, err := r.m.Ensure(ctx); code(err) != apitypes.ErrorCodeSandboxSetupFailed {
+	if err := r.m.ProjectReady(ctx, api, pid); code(err) != apitypes.ErrorCodeSandboxSetupFailed {
+		t.Errorf("session start of the blocked project: %v", err)
+	}
+	r.m.Forget()
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Errorf("start after the failure: %v", err)
 	}
 	if n := len(r.d.fake.JobSpecs()); n != 1 {
 		t.Errorf("the failed script ran %d times", n)
 	}
 
-	r.d.fake.ForgetJobs()
+	// Retry: a new attempt, a new job.
 	r.d.fake.JobScript = func(flowdproto.JobSpec) ([]string, int) { return []string{"fixed"}, 0 }
+	if err := r.m.RetrySetup(ctx, pid); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, r.m)
+	if row := repoRow(t, r, pid, "trick77/toolkit"); row.SetupStatus != projects.SetupDone || row.SetupAttempt != 1 {
+		t.Errorf("row after the retry %+v", row)
+	}
+	if specs := r.d.fake.JobSpecs(); len(specs) != 2 || specs[1].ID != setupID("demo-b3324e", "trick77/toolkit", 1) {
+		t.Errorf("jobs after the retry %+v", specs)
+	}
+	if err := r.m.ProjectReady(ctx, api, pid); err != nil {
+		t.Errorf("session start after the retry: %v", err)
+	}
+	if err := r.m.RetrySetup(ctx, pid); code(err) != apitypes.ErrorCodeConflict {
+		t.Errorf("retry with nothing failed: %v", err)
+	}
+
+	r.d.fake.ForgetJobs()
 	if err := r.m.Rebuild(ctx); err != nil {
 		t.Fatal(err)
 	}
 	waitState(t, r, apitypes.SandboxStateWarm)
-	if n := len(r.d.fake.JobSpecs()); n != 2 {
-		t.Errorf("after the rebuild %d jobs started in all", n)
+	waitIdle(t, r.m)
+	if specs := r.d.fake.JobSpecs(); len(specs) != 3 || specs[2].ID != setupID("demo-b3324e", "trick77/toolkit", 1) {
+		t.Errorf("after the rebuild jobs %+v", specs)
+	}
+}
+
+// A project whose script failed blocks its own sessions only: another project's session starts.
+func TestProjectReady_failedProjectOnly(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	r.twoRepoProject(t)
+	r.d.fake.JobScript = func(j flowdproto.JobSpec) ([]string, int) {
+		if j.Repo == "dev/beta" {
+			return []string{"boom"}, 1
+		}
+		return nil, 0
+	}
+	ctx := t.Context()
+	api, err := r.m.Ensure(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.ProjectReady(ctx, api, pidTwo); code(err) != apitypes.ErrorCodeSandboxSetupFailed {
+		t.Errorf("blocked project: %v", err)
+	}
+	if err := r.m.ProjectReady(ctx, api, pid); err != nil {
+		t.Errorf("other project: %v", err)
+	}
+	// A changed script after the session's fetch runs before the session starts.
+	r.d.fake.SetSetupBlob("dev/beta", strings.Repeat("c", 40))
+	r.d.fake.JobScript = func(flowdproto.JobSpec) ([]string, int) { return nil, 0 }
+	if err := r.m.ProjectReady(ctx, api, pidTwo); err != nil {
+		t.Errorf("after the script changed: %v", err)
+	}
+}
+
+// A repository whose checkout fails (gone, access revoked) blocks its project only; the bring-up greets the others
+// and ends warm, and the repository's next working checkout runs its script.
+func TestBringUp_brokenRepoBlocksItsProject(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	r.twoRepoProject(t)
+	r.d.fake.SetRepoErr("dev/alpha", errors.New("repository not found"))
+	ctx := t.Context()
+	api, err := r.m.Ensure(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateWarm {
+		t.Errorf("state %+v", d)
+	}
+	if row := repoRow(t, r, pidTwo, "dev/alpha"); row.SetupStatus != projects.SetupFailed {
+		t.Errorf("row %+v", row)
+	}
+	if log, err := r.m.SetupLog(ctx, pidTwo, 0); err != nil || len(log.Lines) == 0 ||
+		!strings.Contains(log.Lines[0].Text, "repository not found") {
+		t.Errorf("log %+v, %v", log, err)
+	}
+	if err := r.m.ProjectReady(ctx, api, pidTwo); code(err) != apitypes.ErrorCodeSandboxSetupFailed {
+		t.Errorf("blocked project: %v", err)
+	}
+	if err := r.m.ProjectReady(ctx, api, pid); err != nil {
+		t.Errorf("other project: %v", err)
+	}
+	r.d.fake.SetRepoErr("dev/alpha", nil)
+	if err := r.m.ProjectReady(ctx, api, pidTwo); err != nil {
+		t.Errorf("after the checkout works again: %v", err)
+	}
+	if row := repoRow(t, r, pidTwo, "dev/alpha"); row.SetupStatus != projects.SetupDone {
+		t.Errorf("row after recovery %+v", row)
+	}
+}
+
+// After a Flow restart a repository left running stays running (Reconcile does not touch it) and the next bring-up
+// waits for the same job instead of running the script again.
+func TestReconcile_runningRepoWaitsOnTheSameJob(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
+	id := setupID("demo-b3324e", "trick77/toolkit", 0)
+	r.d.fake.HoldJobs = true
+	if _, err := r.d.fake.StartJob(ctx, flowdproto.JobSpec{ID: id, Kind: flowdproto.JobSetup,
+		Repo: "trick77/toolkit"}); err != nil {
+		t.Fatal(err)
+	}
+	row := repoRow(t, r, pid, "trick77/toolkit")
+	if err := r.ps.SetRepoSetup(ctx, row.ID, flowdfake.FakeBlob("trick77/toolkit"), 0, projects.SetupRunning); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if row := repoRow(t, r, pid, "trick77/toolkit"); row.SetupStatus != projects.SetupRunning {
+		t.Errorf("after reconcile %+v", row)
+	}
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		r.d.fake.FinishJob(id)
+	}()
+	r.m.Forget()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if specs := r.d.fake.JobSpecs(); len(specs) != 1 {
+		t.Errorf("the script ran again: %+v", specs)
+	}
+	if row := repoRow(t, r, pid, "trick77/toolkit"); row.SetupStatus != projects.SetupDone {
+		t.Errorf("after the wait %+v", row)
 	}
 }
 
@@ -205,7 +387,7 @@ func TestSetup_logDuringSetupAndStopped(t *testing.T) {
 		log.Lines[1].Text != "still going" {
 		t.Errorf("log during setup %+v, %v", log, err)
 	}
-	r.d.fake.FinishJob("setup-demo-b3324e-toolkit")
+	r.d.fake.FinishJob(setupID("demo-b3324e", "trick77/toolkit", 0))
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +461,9 @@ func TestWaitJob_flowdAwayAndCutOff(t *testing.T) {
 	fastSetupPoll(t)
 	r := newRig(t)
 	r.d.fake.HoldJobs = true
-	spec := flowdproto.JobSpec{ID: "setup-demo-b3324e-toolkit", Kind: flowdproto.JobSetup, Repo: "trick77/toolkit"}
+	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
+	spec := flowdproto.JobSpec{ID: setupID("demo-b3324e", "trick77/toolkit", 0), Kind: flowdproto.JobSetup,
+		Repo: "trick77/toolkit"}
 	api := &flaky{API: r.d.fake}
 	if _, err := r.d.fake.StartJob(t.Context(), spec); err != nil {
 		t.Fatal(err)
@@ -295,7 +479,7 @@ func TestWaitJob_flowdAwayAndCutOff(t *testing.T) {
 	}
 
 	cut := &cutOff{API: r.d.fake}
-	if _, err := r.m.waitJob(t.Context(), cut, flowdproto.JobSpec{ID: "setup-x"}); !errors.Is(err, ErrSetupFailed) {
+	if _, err := r.m.waitJob(t.Context(), cut, flowdproto.JobSpec{ID: "setup-x"}); !errors.Is(err, errJobCutOff) {
 		t.Errorf("cut-off job: %v", err)
 	}
 }
@@ -326,7 +510,7 @@ func TestSetup_runsOnARecreatedWarmInstance(t *testing.T) {
 		if _, err := r.m.Ensure(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if specs := r.d.fake.JobSpecs(); len(specs) != 1 || specs[0].ID != "setup-demo-b3324e-toolkit" {
+		if specs := r.d.fake.JobSpecs(); len(specs) != 1 || specs[0].ID != setupID("demo-b3324e", "trick77/toolkit", 0) {
 			t.Errorf("forget %v: jobs %+v", forget, specs)
 		}
 	}
@@ -443,7 +627,10 @@ func TestBringUp_everyProject(t *testing.T) {
 		ids = append(ids, s.ID)
 	}
 	slices.Sort(ids)
-	if !slices.Equal(ids, []string{"setup-demo-b3324e-toolkit", "setup-two-000002-alpha", "setup-two-000002-beta"}) {
+	want2 := []string{setupID("demo-b3324e", "trick77/toolkit", 0), setupID("two-000002", "dev/alpha", 0),
+		setupID("two-000002", "dev/beta", 0)}
+	slices.Sort(want2)
+	if !slices.Equal(ids, want2) {
 		t.Errorf("setup jobs %v", ids)
 	}
 	// Each project's setup log holds its own repositories only.
@@ -451,7 +638,7 @@ func TestBringUp_everyProject(t *testing.T) {
 		log.Lines[0].Text != "== trick77/toolkit: .flow/setup.sh ==" {
 		t.Errorf("log of the first project %+v, %v", log, err)
 	}
-	// A failing script of any project fails the bring-up.
+	// A failing script of a project blocks that project only: the bring-up ends warm.
 	r.d.fake.ForgetJobs()
 	r.d.fake.JobScript = func(j flowdproto.JobSpec) ([]string, int) {
 		if j.Repo == "dev/beta" {
@@ -462,8 +649,14 @@ func TestBringUp_everyProject(t *testing.T) {
 	if err := r.m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.m.Ensure(ctx); code(err) != apitypes.ErrorCodeSandboxSetupFailed {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Errorf("bring-up with a failing script: %v", err)
+	}
+	if row := repoRow(t, r, pidTwo, "dev/beta"); row.SetupStatus != projects.SetupFailed {
+		t.Errorf("beta %+v", row)
+	}
+	if row := repoRow(t, r, pid, "trick77/toolkit"); row.SetupStatus != projects.SetupDone {
+		t.Errorf("toolkit %+v", row)
 	}
 }
 
@@ -504,7 +697,8 @@ func TestSetupProject_warm(t *testing.T) {
 		t.Errorf("checkouts %v", got)
 	}
 	specs := r.d.fake.JobSpecs()
-	if len(specs) != 2 || specs[0].ID != "setup-two-000002-alpha" || specs[1].ID != "setup-two-000002-beta" {
+	if len(specs) != 2 || specs[0].ID != setupID("two-000002", "dev/alpha", 0) ||
+		specs[1].ID != setupID("two-000002", "dev/beta", 0) {
 		t.Errorf("setup jobs %+v", specs)
 	}
 	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateWarm || d.Busy {
