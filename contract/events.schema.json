@@ -375,7 +375,7 @@
         "durationMs": { "type": "integer", "format": "int64" },
         "rawResult": { "description": "The tool's result as the provider returned it when it is structured (not plain text): an unknown tool's or an MCP tool's result object. Over 16 KiB of encoded JSON: the first 16 KiB of that JSON as a string, and rawResultTruncated set." },
         "rawResultTruncated": { "type": "boolean" },
-        "detached": { "type": "boolean", "description": "Only on rows with origin user: a user's bash-mode command exited, but processes it started still run in its process group. A later tool.finished of the same toolId without detached says they are gone (ended, or killed by a stop or the host's end); it repeats status, output and result of the first." }
+        "detached": { "type": "boolean", "description": "Only on rows with origin user: a user's bash-mode command exited, but processes it started still run in its process group. A later tool.finished of the same toolId without detached says they are gone (ended, or killed by a stop or the host's end); it repeats status and result of the first (status interrupted when a stop killed them); its output is the command's full output, including what its leftovers wrote since (head and tail kept). When the host stops, a detached row gets no final tool.finished." }
       }
     },
     "PermissionKind": { "type": "string", "enum": ["command", "edit", "write", "read", "web", "mcp", "other"] },
