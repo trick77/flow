@@ -93,18 +93,18 @@ func TestAddWorktree_failedAddLeavesNothing(t *testing.T) {
 		Log: slog.New(slog.DiscardHandler)})
 	ctx := context.Background()
 	w := flowdproto.WorktreeSpec{Repo: "trick77/toolkit", Branch: "flow/demo", BaseRef: "origin/master"}
-	if _, err := s.addWorktree(ctx, "demo", w); err == nil {
+	if _, err := s.addWorktree(ctx, testPD, "demo", w); err == nil {
 		t.Fatal("the killed add succeeded")
 	}
-	dir := filepath.Join(r.root, layout.Worktree("demo", "toolkit"))
+	dir := filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit"))
 	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("half-made worktree left: %v", err)
 	}
-	if list := gitOut(t, filepath.Join(r.root, layout.Checkout("toolkit")), "worktree", "list"); strings.Contains(list, "demo") {
+	if list := gitOut(t, filepath.Join(r.root, layout.Checkout(testPD, "toolkit")), "worktree", "list"); strings.Contains(list, "demo") {
 		t.Errorf("git still lists it: %s", list)
 	}
 	run.on = false
-	if _, err := s.addWorktree(ctx, "demo", w); err != nil {
+	if _, err := s.addWorktree(ctx, testPD, "demo", w); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 }
@@ -129,20 +129,20 @@ func (m *movingBase) Run(ctx context.Context, c Cmd) ([]byte, error) {
 // existing worktree is adopted later.
 func TestAddWorktree_baseIsTheCutCommit(t *testing.T) {
 	r := newRig(t)
-	checkout := filepath.Join(r.root, layout.Checkout("toolkit"))
+	checkout := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
 	s := New(Options{Root: r.root, Run: &movingBase{t: t, checkout: checkout}, Units: r.units,
 		CloneBase: "file://" + r.base, Log: slog.New(slog.DiscardHandler)})
 	ctx := context.Background()
 	w := flowdproto.WorktreeSpec{Repo: "trick77/toolkit", Branch: "flow/demo", BaseRef: "origin/master"}
-	st, err := s.addWorktree(ctx, "demo", w)
+	st, err := s.addWorktree(ctx, testPD, "demo", w)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cut := gitOut(t, filepath.Join(r.root, layout.Worktree("demo", "toolkit")), "rev-parse", "HEAD")
+	cut := gitOut(t, filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit")), "rev-parse", "HEAD")
 	if st.BaseSHA != cut {
 		t.Errorf("base %s, the branch was cut from %s", st.BaseSHA, cut)
 	}
-	if st, err = s.addWorktree(ctx, "demo", w); err != nil || st.BaseSHA != cut {
+	if st, err = s.addWorktree(ctx, testPD, "demo", w); err != nil || st.BaseSHA != cut {
 		t.Errorf("adopted: base %s (%v), the branch was cut from %s", st.BaseSHA, err, cut)
 	}
 }
@@ -180,7 +180,7 @@ func TestEnsureSession_announcesWorktreesTheLogLacks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := s.addWorktree(ctx, "demo", flowdproto.WorktreeSpec{Repo: "trick77/ship", Branch: "flow/demo",
+	st, err := s.addWorktree(ctx, testPD, "demo", flowdproto.WorktreeSpec{Repo: "trick77/ship", Branch: "flow/demo",
 		BaseRef: "origin/master"})
 	if err != nil {
 		t.Fatal(err)

@@ -79,7 +79,8 @@ func newRig(t *testing.T) *rig {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	ps := projects.SQL{DB: db}
-	if err := ps.Create(t.Context(), projects.Project{ID: "01a21998-5a4f-7828-81be-b679dbb3324e", Name: "demo"},
+	if err := ps.Create(t.Context(), projects.Project{ID: "01a21998-5a4f-7828-81be-b679dbb3324e", Name: "demo",
+		Dir: "demo-b3324e"},
 		[]projects.Repo{{ID: "r1", FullName: "trick77/toolkit", DefaultBranch: "master"}}); err != nil {
 		t.Fatal(err)
 	}

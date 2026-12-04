@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/store"
 )
 
@@ -25,14 +26,14 @@ func notFound(err error, what string) error {
 func scanProject(sc interface{ Scan(...any) error }) (Project, error) {
 	var p Project
 	var created, updated string
-	err := sc.Scan(&p.ID, &p.Name, &p.DefaultModel, &p.Color, &created, &updated)
+	err := sc.Scan(&p.ID, &p.Name, &p.Dir, &p.DefaultModel, &p.Color, &created, &updated)
 	p.CreatedAt, p.UpdatedAt = store.Parse(created), store.Parse(updated)
 	return p, err
 }
 
 // List implements Store, oldest first.
 func (s SQL) List(ctx context.Context) ([]Project, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, name, default_model, color, created_at, updated_at FROM projects
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, name, dir, default_model, color, created_at, updated_at FROM projects
 		ORDER BY created_at, id`)
 	if err != nil {
 		return nil, err
@@ -51,9 +52,38 @@ func (s SQL) List(ctx context.Context) ([]Project, error) {
 
 // Get implements Store.
 func (s SQL) Get(ctx context.Context, id string) (Project, error) {
-	p, err := scanProject(s.DB.QueryRowContext(ctx, `SELECT id, name, default_model, color, created_at, updated_at
+	p, err := scanProject(s.DB.QueryRowContext(ctx, `SELECT id, name, dir, default_model, color, created_at, updated_at
 		FROM projects WHERE id = ?`, id))
 	return p, notFound(err, "project "+id)
+}
+
+// FillDirs gives every project without a directory (made before projects had one) its layout.ProjectDir. Run once at
+// Flow's start, before anything reaches a sandbox.
+func (s SQL) FillDirs(ctx context.Context) error {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, name FROM projects WHERE dir = ''`)
+	if err != nil {
+		return err
+	}
+	type row struct{ id, name string }
+	var todo []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.name); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		todo = append(todo, r)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, r := range todo {
+		if _, err := s.DB.ExecContext(ctx, `UPDATE projects SET dir = ? WHERE id = ? AND dir = ''`,
+			layout.ProjectDir(r.name, r.id), r.id); err != nil {
+			return fmt.Errorf("project %s: %w", r.id, err)
+		}
+	}
+	return nil
 }
 
 // Create implements Store: the project and its repositories in one transaction.
@@ -63,7 +93,7 @@ func (s SQL) Create(ctx context.Context, p Project, repos []Repo) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO projects (id, name) VALUES (?, ?)`, p.ID, p.Name); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO projects (id, name, dir) VALUES (?, ?, ?)`, p.ID, p.Name, p.Dir); err != nil {
 		return err
 	}
 	for i, r := range repos {

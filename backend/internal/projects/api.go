@@ -195,14 +195,16 @@ func (a *API) CreateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := Project{ID: store.NewID(), Name: name}
-	// Repositories become directories named after them (layout.RepoDir): a name that is no directory name, or two
-	// repositories that would share one, are refused here, before anything reaches a sandbox.
+	p.Dir = layout.ProjectDir(name, p.ID)
+	// Repositories become directories named after them (layout.RepoDir): a name that is no directory name, two
+	// repositories that would share one, or one whose setup job id would be no name, are refused here, before
+	// anything reaches a sandbox.
 	dirs := map[string]bool{}
 	var repos []Repo
 	for _, raw := range in.Repos {
 		full, ok := NormalizeRepo(raw)
 		dir, valid := layout.RepoDir(full)
-		if !ok || !valid || dirs[dir] {
+		if !ok || !valid || dirs[dir] || !layout.ValidName(layout.SetupJobID(p.Dir, dir)) {
 			httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "repos", Detail: raw})
 			return
 		}

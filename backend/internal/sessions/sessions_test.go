@@ -74,7 +74,7 @@ func newRig(t *testing.T) *rig {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	ps := projects.SQL{DB: db}
-	if err := ps.Create(t.Context(), projects.Project{ID: "p1", Name: "demo"}, []projects.Repo{
+	if err := ps.Create(t.Context(), projects.Project{ID: "p1", Name: "demo", Dir: "demo-p1"}, []projects.Repo{
 		{ID: "r1", FullName: "trick77/toolkit", DefaultBranch: "master"},
 		{ID: "r2", FullName: "trick77/ship", DefaultBranch: "main"}}); err != nil {
 		t.Fatal(err)
@@ -112,7 +112,8 @@ func TestCreateFollowAndList(t *testing.T) {
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	if s.Summary.Title != "Persist the sidebar width" || s.Summary.Branch != "flow/persist-the-sidebar-width" ||
-		s.Dir != "/home/flow/work/.sessions/persist-the-sidebar-width" || len(s.Worktrees) != 2 ||
+		s.Dir != "/home/flow/work/demo-p1/.sessions/persist-the-sidebar-width" || len(s.Worktrees) != 2 ||
+		s.Worktrees[0].Path != "/home/flow/work/demo-p1/.sessions/persist-the-sidebar-width/toolkit" ||
 		s.Worktrees[1].BaseRef != "origin/main" || s.Summary.ClaudeAuth != "subscription_token" {
 		t.Fatalf("session %+v", s)
 	}

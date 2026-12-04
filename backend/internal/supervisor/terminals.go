@@ -49,7 +49,12 @@ func termAuth(t flowdproto.TerminalSpec) event.ClaudeAuth {
 // validTermDir: a terminal is asked for in the agent's home or in a session directory, nowhere else (flowd moves a
 // session's terminal into the agent's working directory).
 func validTermDir(dir string) bool {
-	return dir == layout.Home || path.Dir(dir) == layout.Sessions && layout.ValidName(path.Base(dir))
+	if dir == layout.Home {
+		return true
+	}
+	name := path.Base(dir)
+	pd := path.Base(path.Dir(path.Dir(dir)))
+	return layout.ValidName(name) && layout.ValidProjectDir(pd) && dir == layout.SessionDir(pd, name)
 }
 
 func (s *Supervisor) termSocket(id string) string { return s.p(layout.TerminalSocket(id)) }

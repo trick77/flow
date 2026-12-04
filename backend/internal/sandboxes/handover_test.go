@@ -431,7 +431,7 @@ func TestCredentialPush_logsNoSecret(t *testing.T) {
 		}
 		if req.URL.Path == "/v1/repos" { // no clone from GitHub in a unit test
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"repo":"trick77/toolkit","path":"/home/flow/work/toolkit","headSha":"abc"}`))
+			_, _ = w.Write([]byte(`{"repo":"trick77/toolkit","path":"/home/flow/work/demo-b3324e/toolkit","headSha":"abc"}`))
 			return
 		}
 		flowd.Handler(tok).ServeHTTP(w, req)
@@ -491,7 +491,7 @@ func TestFlowdRestart_setPushedBeforeTheNextHost(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == "/v1/repos" { // no clone from GitHub in a unit test
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"repo":"trick77/toolkit","path":"/home/flow/work/toolkit","headSha":"abc"}`))
+			_, _ = w.Write([]byte(`{"repo":"trick77/toolkit","path":"/home/flow/work/demo-b3324e/toolkit","headSha":"abc"}`))
 			return
 		}
 		tok := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
@@ -502,7 +502,8 @@ func TestFlowdRestart_setPushedBeforeTheNextHost(t *testing.T) {
 	r.m.Env = func(context.Context) (flowdproto.Env, error) {
 		return flowdproto.Env{Revision: time.Now().UnixMicro(), ClaudeOAuthToken: "fake-token"}, nil
 	}
-	spec := flowdproto.SessionSpec{ID: "s1", Name: "demo", Provider: "claude", ClaudeAuth: "subscription_token"}
+	spec := flowdproto.SessionSpec{ID: "s1", Name: "demo", ProjectDir: "demo-b3324e", Provider: "claude",
+		ClaudeAuth: "subscription_token"}
 	api, err := r.m.Ensure(ctx, pid)
 	if err != nil {
 		t.Fatal(err)

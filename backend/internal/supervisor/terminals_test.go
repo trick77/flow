@@ -162,7 +162,7 @@ func newTermRig(t *testing.T) *termRig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
-	for _, d := range []string{layout.SessionDir("demo"), layout.Home} {
+	for _, d := range []string{layout.SessionDir(testPD, "demo"), layout.Home} {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -231,7 +231,7 @@ func TestTerminalLifecycle(t *testing.T) {
 		AnthropicAPIKey: "key-secret"}); err != nil {
 		t.Fatal(err)
 	}
-	spec := flowdproto.TerminalSpec{ID: "t1", Session: "s1", Dir: layout.SessionDir("demo"), Cols: 80, Rows: 24,
+	spec := flowdproto.TerminalSpec{ID: "t1", Session: "s1", Dir: layout.SessionDir(testPD, "demo"), Cols: 80, Rows: 24,
 		ClaudeAuth: event.ClaudeAuthSubscriptionToken}
 	st, err := r.api.EnsureTerminal(ctx, spec)
 	if err != nil {
@@ -429,25 +429,25 @@ func TestEnsureRestartsAnEndingTerminal(t *testing.T) {
 func TestSessionTerminal_startsInTheAgentsDir(t *testing.T) {
 	r := newTermRig(t)
 	ctx := context.Background()
-	wt := layout.Worktree("demo", "toolkit")
+	wt := layout.Worktree(testPD, "demo", "toolkit")
 	if err := os.MkdirAll(filepath.Join(r.root, wt), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Dir(r.sv.p(layout.SessionSpecFile("s1"))), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.sv.writeSpec(host.Spec{Session: flowdproto.SessionSpec{ID: "s1", Name: "demo"},
-		Dir: layout.SessionDir("demo"), Cwd: wt}); err != nil {
+	if err := r.sv.writeSpec(host.Spec{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo"},
+		Dir: layout.SessionDir(testPD, "demo"), Cwd: wt}); err != nil {
 		t.Fatal(err)
 	}
-	st, err := r.api.EnsureTerminal(ctx, flowdproto.TerminalSpec{ID: "t1", Session: "s1", Dir: layout.SessionDir("demo"),
+	st, err := r.api.EnsureTerminal(ctx, flowdproto.TerminalSpec{ID: "t1", Session: "s1", Dir: layout.SessionDir(testPD, "demo"),
 		Cols: 80, Rows: 24})
 	if err != nil || st.Dir != wt {
 		t.Fatalf("session terminal = %+v, %v; want dir %s", st, err, wt)
 	}
-	st, err = r.api.EnsureTerminal(ctx, flowdproto.TerminalSpec{ID: "t2", Session: "s2", Dir: layout.SessionDir("demo"),
+	st, err = r.api.EnsureTerminal(ctx, flowdproto.TerminalSpec{ID: "t2", Session: "s2", Dir: layout.SessionDir(testPD, "demo"),
 		Cols: 80, Rows: 24})
-	if err != nil || st.Dir != layout.SessionDir("demo") {
+	if err != nil || st.Dir != layout.SessionDir(testPD, "demo") {
 		t.Fatalf("terminal of a session without a spec = %+v, %v", st, err)
 	}
 }
@@ -460,7 +460,7 @@ func TestTerminalRefusals(t *testing.T) {
 		"id":       {ID: "../x", Dir: layout.Home, Cols: 80, Rows: 24},
 		"session":  {ID: "t2", Session: "A/B", Dir: layout.Home, Cols: 80, Rows: 24},
 		"dir":      {ID: "t2", Dir: "/etc", Cols: 80, Rows: 24},
-		"dir dots": {ID: "t2", Dir: layout.Sessions + "/../..", Cols: 80, Rows: 24},
+		"dir dots": {ID: "t2", Dir: layout.SessionsRoot(testPD) + "/../..", Cols: 80, Rows: 24},
 		"cols":     {ID: "t2", Dir: layout.Home, Cols: 0, Rows: 24},
 		"rows":     {ID: "t2", Dir: layout.Home, Cols: 80, Rows: flowdproto.TerminalMaxRows + 1},
 	} {
@@ -469,7 +469,7 @@ func TestTerminalRefusals(t *testing.T) {
 		}
 	}
 	missing := ok
-	missing.Dir = layout.SessionDir("gone")
+	missing.Dir = layout.SessionDir(testPD, "gone")
 	if _, err := r.api.EnsureTerminal(ctx, missing); !errors.Is(err, flowdproto.ErrNotFound) {
 		t.Errorf("missing directory: %v", err)
 	}
@@ -516,8 +516,13 @@ func TestTerminalRefusals(t *testing.T) {
 }
 
 func TestTermDirAndUnrooted(t *testing.T) {
-	for dir, want := range map[string]bool{layout.Home: true, layout.SessionDir("a-b"): true, "/etc": false,
-		layout.Sessions: false, layout.SessionDir(".x"): false, layout.SessionDir("a") + "/b": false} {
+	for dir, want := range map[string]bool{layout.Home: true, layout.SessionDir(testPD, "a-b"): true, "/etc": false,
+		layout.SessionDir(testPD, ".x"): false, layout.SessionDir(testPD, "a") + "/b": false,
+		layout.Work: false, layout.ProjectWork(testPD): false, layout.SessionsRoot(testPD): false,
+		layout.Checkout(testPD, "toolkit"): false, layout.SessionDir("..", "a"): false,
+		layout.SessionDir("a.b", "x"): false, layout.SessionDir("", "x"): false, layout.SessionDir("A", "x"): false,
+		layout.Work + "/x/other/a": false, layout.SessionDir(testPD, "a") + "/": false,
+		layout.Work + "/x/.sessions/../.sessions/a": false} {
 		if validTermDir(dir) != want {
 			t.Errorf("validTermDir(%q) != %v", dir, want)
 		}

@@ -70,7 +70,8 @@ func TestSessionEnv_oneCredentialPerMode(t *testing.T) {
 		{"s-replay", event.ClaudeAuthSubscriptionToken, ""},
 	} {
 		limits := flowdproto.Limits{MemoryMaxBytes: 5 << 30, CPUQuotaPercent: 300, TasksMax: 4096}
-		if _, err := api.EnsureSession(ctx, flowdproto.SessionSpec{ID: tc.id, Name: tc.id, Provider: event.ProviderClaude,
+		if _, err := api.EnsureSession(ctx, flowdproto.SessionSpec{ProjectDir: testPD, ID: tc.id, Name: tc.id,
+			Provider:   event.ProviderClaude,
 			ClaudeAuth: tc.auth, Model: "m", Mode: event.PermissionModeAsk, Limits: limits,
 			Replay: tc.id == "s-replay"}); err != nil {
 			t.Fatalf("%s: %v", tc.id, err)

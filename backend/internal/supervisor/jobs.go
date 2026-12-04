@@ -133,11 +133,11 @@ func validLimits(j flowdproto.JobSpec) bool {
 
 func (s *Supervisor) startSetup(ctx context.Context, j flowdproto.JobSpec) (flowdproto.JobState, error) {
 	dir, ok := repoDir(j.Repo)
-	if !ok || j.ID != layout.SetupJobID(dir) || !validLimits(j) {
-		return flowdproto.JobState{}, invalid("job %q of repo %q", j.ID, j.Repo)
+	if !ok || !layout.ValidProjectDir(j.ProjectDir) || j.ID != layout.SetupJobID(j.ProjectDir, dir) || !validLimits(j) {
+		return flowdproto.JobState{}, invalid("job %q of repo %q in project dir %q", j.ID, j.Repo, j.ProjectDir)
 	}
 	return s.startJobUnit(ctx, j, func() (jobArgv, []any, error) {
-		checkout := s.p(layout.Checkout(dir))
+		checkout := s.p(layout.Checkout(j.ProjectDir, dir))
 		commit, blob, err := s.setupScript(ctx, checkout)
 		if err != nil {
 			return nil, nil, err

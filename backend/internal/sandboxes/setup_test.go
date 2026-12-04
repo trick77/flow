@@ -28,7 +28,7 @@ const pidTwo = "01a21998-5a4f-7828-81be-000000000002"
 
 func (r *rig) twoRepoProject(t *testing.T) {
 	t.Helper()
-	if err := r.ps.Create(t.Context(), projects.Project{ID: pidTwo, Name: "two"}, []projects.Repo{
+	if err := r.ps.Create(t.Context(), projects.Project{ID: pidTwo, Name: "two", Dir: "two-000002"}, []projects.Repo{
 		{ID: "a1", FullName: "dev/alpha", DefaultBranch: "main"},
 		{ID: "b1", FullName: "dev/beta", DefaultBranch: "main"}}); err != nil {
 		t.Fatal(err)
@@ -51,7 +51,8 @@ func TestSetup_runsAtBuildInOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	specs := r.d.fake.JobSpecs()
-	if len(specs) != 2 || specs[0].ID != "setup-alpha" || specs[1].ID != "setup-beta" ||
+	if len(specs) != 2 || specs[0].ID != "setup-two-000002-alpha" || specs[1].ID != "setup-two-000002-beta" ||
+		specs[0].ProjectDir != "two-000002" ||
 		specs[0].Kind != flowdproto.JobSetup || specs[0].Repo != "dev/alpha" || specs[0].TimeoutSeconds != 420 ||
 		specs[0].Limits != r.m.SetupLimits {
 		t.Fatalf("jobs %+v", specs)
@@ -202,7 +203,7 @@ func TestSetup_logDuringSetupAndStopped(t *testing.T) {
 		log.Lines[1].Text != "still going" {
 		t.Errorf("log during setup %+v, %v", log, err)
 	}
-	r.d.fake.FinishJob("setup-toolkit")
+	r.d.fake.FinishJob("setup-demo-b3324e-toolkit")
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +277,7 @@ func TestWaitJob_flowdAwayAndCutOff(t *testing.T) {
 	fastSetupPoll(t)
 	r := newRig(t)
 	r.d.fake.HoldJobs = true
-	spec := flowdproto.JobSpec{ID: "setup-toolkit", Kind: flowdproto.JobSetup, Repo: "trick77/toolkit"}
+	spec := flowdproto.JobSpec{ID: "setup-demo-b3324e-toolkit", Kind: flowdproto.JobSetup, Repo: "trick77/toolkit"}
 	api := &flaky{API: r.d.fake}
 	if _, err := r.d.fake.StartJob(t.Context(), spec); err != nil {
 		t.Fatal(err)
@@ -323,7 +324,7 @@ func TestSetup_runsOnARecreatedWarmInstance(t *testing.T) {
 		if _, err := r.m.Ensure(ctx, pid); err != nil {
 			t.Fatal(err)
 		}
-		if specs := r.d.fake.JobSpecs(); len(specs) != 1 || specs[0].ID != "setup-toolkit" {
+		if specs := r.d.fake.JobSpecs(); len(specs) != 1 || specs[0].ID != "setup-demo-b3324e-toolkit" {
 			t.Errorf("forget %v: jobs %+v", forget, specs)
 		}
 	}

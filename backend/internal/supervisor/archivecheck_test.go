@@ -47,7 +47,7 @@ func TestArchiveCheck_dirtyAndOwnCommits(t *testing.T) {
 		sessionSpec("s1", "demo", "trick77/toolkit", "trick77/ship")); err != nil {
 		t.Fatal(err)
 	}
-	wt := filepath.Join(r.root, layout.Worktree("demo", "toolkit"))
+	wt := filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit"))
 	writeFile(t, filepath.Join(wt, "a.txt"), "a")
 	gitRun(t, wt, "add", "a.txt")
 	gitRun(t, wt, "commit", "--quiet", "-m", "a")
@@ -77,7 +77,7 @@ func TestArchiveCheck_rebaseMergedUpstream(t *testing.T) {
 	if _, err := r.api.EnsureSession(context.Background(), sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
 		t.Fatal(err)
 	}
-	wt := filepath.Join(r.root, layout.Worktree("demo", "toolkit"))
+	wt := filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit"))
 	writeFile(t, filepath.Join(wt, "feature.txt"), "feature")
 	gitRun(t, wt, "add", "feature.txt")
 	gitRun(t, wt, "commit", "--quiet", "-m", "feature")
@@ -107,7 +107,7 @@ func TestArchiveCheck_strayFiles(t *testing.T) {
 		sessionSpec("s1", "demo", "trick77/toolkit", "trick77/ship")); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(r.root, layout.SessionDir("demo"))
+	dir := filepath.Join(r.root, layout.SessionDir(testPD, "demo"))
 	writeFile(t, filepath.Join(dir, "plan.md"), "plan")
 	if err := os.Mkdir(filepath.Join(dir, "scratch"), 0o755); err != nil {
 		t.Fatal(err)
@@ -123,8 +123,8 @@ func TestArchiveCheck_claimOfAnotherSession(t *testing.T) {
 	if _, err := r.api.EnsureSession(context.Background(), sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(r.root, layout.Worktree("demo", "toolkit"), "x.txt"), "x")
-	writeFile(t, filepath.Join(r.root, layout.SessionClaim("demo")), "s2\n")
+	writeFile(t, filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit"), "x.txt"), "x")
+	writeFile(t, filepath.Join(r.root, layout.SessionClaim(testPD, "demo")), "s2\n")
 	if l := archiveCheck(t, r, "s1"); !l.Empty() {
 		t.Errorf("another session's directory: %+v", l)
 	}

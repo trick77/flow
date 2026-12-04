@@ -37,14 +37,15 @@ func scriptRemote(t *testing.T, base, full, script string) {
 func (r *rig) setupRepo(script string) flowdproto.RepoState {
 	r.t.Helper()
 	scriptRemote(r.t, r.base, "trick77/setup", script)
-	st, err := r.api.EnsureRepo(context.Background(), flowdproto.RepoSpec{Repo: "trick77/setup", DefaultBranch: "master"})
+	st, err := r.api.EnsureRepo(context.Background(), flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/setup", DefaultBranch: "master"})
 	if err != nil {
 		r.t.Fatal(err)
 	}
 	return st
 }
 
-var setupSpec = flowdproto.JobSpec{ID: "setup-setup", Kind: flowdproto.JobSetup, Repo: "trick77/setup",
+var setupSpec = flowdproto.JobSpec{ID: layout.SetupJobID(testPD, "setup"), ProjectDir: testPD, Kind: flowdproto.JobSetup,
+	Repo:   "trick77/setup",
 	Limits: flowdproto.Limits{MemoryMaxBytes: 1 << 30, CPUQuotaPercent: 200, TasksMax: 512}}
 
 // waitJob polls the job until it ended.
@@ -104,8 +105,8 @@ func TestSetupJob_runsOnceAndRecordsWhatRan(t *testing.T) {
 	}
 	lines := r.jobLog(setupSpec.ID)
 	if done.Lines != len(lines) || !slices.Contains(lines, "to stderr") ||
-		!slices.Contains(lines, filepath.Join(r.root, layout.Checkout("setup"))) &&
-			!slices.ContainsFunc(lines, func(l string) bool { return strings.HasSuffix(l, layout.Checkout("setup")) }) ||
+		!slices.Contains(lines, filepath.Join(r.root, layout.Checkout(testPD, "setup"))) &&
+			!slices.ContainsFunc(lines, func(l string) bool { return strings.HasSuffix(l, layout.Checkout(testPD, "setup")) }) ||
 		lines[len(lines)-1] != "[flow] .flow/setup.sh exited with status 0" {
 		t.Errorf("log %q", lines)
 	}
@@ -248,7 +249,10 @@ func TestSetupJob_refusals(t *testing.T) {
 	r := newRig(t)
 	r.setupRepo("echo hi\n")
 	ctx := context.Background()
-	for _, spec := range []flowdproto.JobSpec{{ID: "setup-other", Kind: flowdproto.JobSetup, Repo: "trick77/setup"},
+	for _, spec := range []flowdproto.JobSpec{{ID: "setup-other", ProjectDir: testPD, Kind: flowdproto.JobSetup, Repo: "trick77/setup"},
+		{ID: layout.SetupJobID(testPD, "setup"), Kind: flowdproto.JobSetup, Repo: "trick77/setup"},
+		{ID: layout.SetupJobID("a.b", "setup"), ProjectDir: "a.b", Kind: flowdproto.JobSetup, Repo: "trick77/setup"},
+		{ID: layout.SetupJobID("other-abc123", "setup"), ProjectDir: testPD, Kind: flowdproto.JobSetup, Repo: "trick77/setup"},
 		{ID: "../x", Kind: flowdproto.JobSetup, Repo: "trick77/setup"}} {
 		if _, err := r.api.StartJob(ctx, spec); !errors.Is(err, flowdproto.ErrInvalid) {
 			t.Errorf("%+v: %v", spec, err)
@@ -267,12 +271,12 @@ func TestSetupJob_refusals(t *testing.T) {
 		t.Errorf("unknown job: %v", err)
 	}
 
-	script := filepath.Join(r.root, layout.Checkout("setup"), layout.SetupScript)
+	script := filepath.Join(r.root, layout.Checkout(testPD, "setup"), layout.SetupScript)
 	_ = os.Remove(script)
 	if err := os.Symlink("/etc/passwd", script); err != nil {
 		t.Fatal(err)
 	}
-	if st, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: "trick77/setup"}); err != nil || st.SetupScript {
+	if st, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/setup"}); err != nil || st.SetupScript {
 		t.Errorf("a link counted as the setup script: %+v, %v", st, err)
 	}
 	if _, err := r.api.StartJob(ctx, setupSpec); !errors.Is(err, flowdproto.ErrInvalid) {

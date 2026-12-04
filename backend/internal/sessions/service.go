@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -153,24 +152,8 @@ func (s *Service) Start(ctx context.Context) error {
 	return nil
 }
 
-var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
-
 // Slug is a session directory name from free text: lower case words joined by dashes, at most 40 bytes.
-func Slug(text string) string {
-	s := strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(text), "-"), "-")
-	for len(s) > 40 {
-		i := strings.LastIndexByte(s[:40], '-')
-		if i <= 0 {
-			s = s[:40]
-			break
-		}
-		s = s[:i]
-	}
-	if s == "" {
-		return "session"
-	}
-	return s
-}
+func Slug(text string) string { return layout.Slug(text, 40, "session") }
 
 // repoDir is the repository's directory; project creation refused names without one (layout.RepoDir).
 func repoDir(full string) string {
@@ -265,7 +248,8 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 			return apitypes.Session{}, err
 		}
 	}
-	if _, err := s.Projects.Get(ctx, in.ProjectID); err != nil {
+	project, err := s.Projects.Get(ctx, in.ProjectID)
+	if err != nil {
 		if errors.Is(err, projects.ErrNotFound) {
 			return apitypes.Session{}, apitypes.Invalid("projectId")
 		}
@@ -320,7 +304,7 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 		var wts []Worktree
 		for _, r := range chosen {
 			wts = append(wts, Worktree{ID: store.NewID(), SessionID: se.ID, RepoID: r.ID, Branch: se.Branch,
-				Path: layout.Worktree(name, repoDir(r.FullName)), BaseRef: "origin/" + r.DefaultBranch})
+				Path: layout.Worktree(project.Dir, name, repoDir(r.FullName)), BaseRef: "origin/" + r.DefaultBranch})
 		}
 		err := s.Store.Create(ctx, se, wts)
 		if err == nil {
@@ -692,7 +676,12 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 	if err != nil {
 		return flowdproto.SessionSpec{}, err
 	}
-	spec := flowdproto.SessionSpec{ID: se.ID, ProjectID: se.ProjectID, Name: se.Name, Provider: event.Provider(se.Provider),
+	p, err := s.Projects.Get(ctx, se.ProjectID)
+	if err != nil {
+		return flowdproto.SessionSpec{}, err
+	}
+	spec := flowdproto.SessionSpec{ID: se.ID, ProjectID: se.ProjectID, Name: se.Name, ProjectDir: p.Dir,
+		Provider:   event.Provider(se.Provider),
 		ClaudeAuth: event.ClaudeAuth(se.ClaudeAuth), Model: se.Model, Effort: event.Effort(rowEffort(se)),
 		Mode:    event.PermissionMode(se.Mode),
 		ModeCap: event.PermissionMode(se.ModeCap), ProviderSessionID: se.ProviderSessionID,
@@ -1187,7 +1176,11 @@ func (s *Service) Describe(ctx context.Context, se Session) (apitypes.Session, e
 	if err != nil {
 		return apitypes.Session{}, err
 	}
-	out := apitypes.Session{Summary: summary(se, wts), Dir: layout.SessionDir(se.Name), LastSeq: se.LastSeq, Worktrees: []apitypes.Worktree{}}
+	p, err := s.Projects.Get(ctx, se.ProjectID)
+	if err != nil {
+		return apitypes.Session{}, err
+	}
+	out := apitypes.Session{Summary: summary(se, wts), Dir: layout.SessionDir(p.Dir, se.Name), LastSeq: se.LastSeq, Worktrees: []apitypes.Worktree{}}
 	for _, w := range wts {
 		r, err := s.Projects.Repo(ctx, w.RepoID)
 		if err != nil {

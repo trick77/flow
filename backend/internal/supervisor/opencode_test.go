@@ -604,10 +604,10 @@ func TestOpenCodeBusy(t *testing.T) {
 	}
 
 	for _, spec := range []flowdproto.SessionSpec{
-		{ID: "s-cl", Name: "s-cl", Provider: event.ProviderClaude, Model: "m", Mode: event.PermissionModeAsk,
-			Replay: true},
-		{ID: "s-oc", Name: "s-oc", Provider: event.ProviderOpencode, Model: "m", Mode: event.PermissionModeAsk,
-			Replay: true},
+		{ProjectDir: testPD, ID: "s-cl", Name: "s-cl", Provider: event.ProviderClaude, Model: "m",
+			Mode: event.PermissionModeAsk, Replay: true},
+		{ProjectDir: testPD, ID: "s-oc", Name: "s-oc", Provider: event.ProviderOpencode, Model: "m",
+			Mode: event.PermissionModeAsk, Replay: true},
 	} {
 		if _, err := r.api.EnsureSession(ctx, spec); err != nil {
 			t.Fatal(err)
@@ -651,8 +651,8 @@ func TestOpenCodeBusy(t *testing.T) {
 
 	// A host that no longer runs and so does not answer says nothing about the others: listed first, it must not end
 	// the search before the busy one.
-	gone := flowdproto.SessionSpec{ID: "s-gone", Name: "s-gone", Provider: event.ProviderOpencode, Model: "m",
-		Mode: event.PermissionModeAsk, Replay: true}
+	gone := flowdproto.SessionSpec{ProjectDir: testPD, ID: "s-gone", Name: "s-gone",
+		Provider: event.ProviderOpencode, Model: "m", Mode: event.PermissionModeAsk, Replay: true}
 	if _, err := r.api.EnsureSession(ctx, gone); err != nil {
 		t.Fatal(err)
 	}
@@ -928,7 +928,7 @@ func TestEnsureSessionOpenCode(t *testing.T) {
 	api := flowdclient.NewDialer().Dial(flowdproto.Endpoint{Address: strings.TrimPrefix(srv.URL, "http://"), Token: "tok"})
 	ctx := context.Background()
 	spec := func(id string) flowdproto.SessionSpec {
-		return flowdproto.SessionSpec{ID: id, Name: id, Provider: event.ProviderOpencode, Model: "m",
+		return flowdproto.SessionSpec{ProjectDir: testPD, ID: id, Name: id, Provider: event.ProviderOpencode, Model: "m",
 			Mode: event.PermissionModeAsk}
 	}
 	var fe *flowdclient.Error
@@ -1013,8 +1013,9 @@ func TestEnsureSessionSandboxStart(t *testing.T) {
 	if err := api.PutEnv(ctx, flowdproto.Env{Revision: 1}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = api.EnsureSession(ctx, flowdproto.SessionSpec{ID: "s-lost", Name: "s-lost", Provider: event.ProviderOpencode,
-		Model: "m", Mode: event.PermissionModeAsk, ResumeReason: event.ResumeReasonSandboxStart})
+	_, err = api.EnsureSession(ctx, flowdproto.SessionSpec{ProjectDir: testPD, ID: "s-lost", Name: "s-lost",
+		Provider: event.ProviderOpencode, Model: "m", Mode: event.PermissionModeAsk,
+		ResumeReason: event.ResumeReasonSandboxStart})
 	var fe *flowdclient.Error
 	if errors.As(err, &fe) && fe.Body.Code == flowdproto.CodeProviderUnavailable {
 		t.Errorf("a sandbox start refused as provider-unavailable: %v", err)
