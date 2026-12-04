@@ -37,6 +37,17 @@ type flaky struct {
 	broken bool
 	dials  []int64
 	sent   []event.Command
+	putErr error // PutSecret's answer when set
+}
+
+func (f *flaky) PutSecret(ctx context.Context, sessionID, name string, value []byte) error {
+	f.mu.Lock()
+	err := f.putErr
+	f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return f.Fake.PutSecret(ctx, sessionID, name, value)
 }
 
 func (f *flaky) Events(ctx context.Context, id string, after int64) iter.Seq2[event.Event, error] {
@@ -190,6 +201,7 @@ func newRig(t *testing.T) *rig {
 	mux.HandleFunc("POST /s/{sessionId}/permissions/{requestId}", a.ReplyPermission)
 	mux.HandleFunc("POST /s/{sessionId}/questions/{requestId}", a.ReplyQuestion)
 	mux.HandleFunc("POST /s/{sessionId}/plans/{requestId}", a.ReplyPlan)
+	mux.HandleFunc("POST /s/{sessionId}/secrets/{requestId}", a.ProvideSecret)
 	mux.HandleFunc("POST /s/{sessionId}/queue/{messageId}/send-now", a.SendQueuedNow)
 	mux.HandleFunc("DELETE /s/{sessionId}/queue/{messageId}", a.RemoveQueued)
 	mux.HandleFunc("GET /s/{sessionId}/log", a.ReadSessionLog)
