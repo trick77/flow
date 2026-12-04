@@ -3,7 +3,6 @@
 // navigation a notification click asks for. Strings: notifications
 // namespace.
 export { NotificationsSection } from "./NotificationsSection";
-export { leavePush } from "./pushDevice";
 export { useAttentionBadge } from "./useAttentionBadge";
 export { useNavigateTarget } from "./useNavigateTarget";
 export { usePresence } from "./usePresence";
