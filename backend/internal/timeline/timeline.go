@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -19,7 +21,9 @@ import (
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/httpapi"
+	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/redact"
+	sbx "github.com/trick77/flow/internal/sandboxes"
 	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/ssewire"
 	"github.com/trick77/flow/internal/store"
@@ -455,6 +459,152 @@ func (a *API) reply(w http.ResponseWriter, r *http.Request, se sessions.Session,
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+const (
+	// maxSecretBody bounds a secret's request body: a value of MaxSecret bytes JSON-escaped at worst (\u00XX, six
+	// bytes per byte) and the object around it.
+	maxSecretBody = 6*flowdproto.MaxSecret + 1024
+	// secretScan is how many of the log's newest events are read for the open secret request. The request holds the
+	// turn up, so it sits near the end; one further back is not found (request_not_pending).
+	secretScan = 2000
+)
+
+// ProvideSecret implements httpapi.Timeline: the owner's value for an open request_secret. It is written byte for
+// byte into the session's sandbox (flowd's PutSecret) and only then is the request allowed, under the reply's command
+// id, so a double submit is one reply. A request that expired meanwhile gets its file dropped again. The value goes
+// into no log line, error or event. Like every reply, it never starts a stopped sandbox.
+func (a *API) ProvideSecret(w http.ResponseWriter, r *http.Request) {
+	se, ok := a.Sessions.FromRequest(w, r)
+	if !ok {
+		return
+	}
+	var in apitypes.SecretValue
+	if err := decodeSecret(r, &in); err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	if in.Value == "" || len(in.Value) > flowdproto.MaxSecret {
+		httpapi.WriteError(w, apitypes.Invalid("value"))
+		return
+	}
+	req := r.PathValue("requestId")
+	api, name, err := a.pendingSecret(r.Context(), se, req)
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	if err := api.PutSecret(r.Context(), se.ID, name, []byte(in.Value)); err != nil {
+		switch {
+		case errors.Is(err, flowdproto.ErrNotFound):
+			err = apitypes.Fail(apitypes.ErrorCodeRequestNotPending, "")
+		case errors.Is(err, flowdproto.ErrInvalid):
+			err = apitypes.Fail(apitypes.ErrorCodeInvalidRequest, err.Error())
+		}
+		httpapi.WriteError(w, apitypes.OrSandboxUnavailable(err))
+		return
+	}
+	_, ran, err := a.Sessions.CommandIfRunning(r.Context(), se.ID, "reply-"+req, event.CmdPermissionReply,
+		event.PermissionReply{RequestID: req, Decision: event.ReplyDecisionAllowOnce})
+	if err == nil && !ran {
+		err = apitypes.Fail(apitypes.ErrorCodeRequestNotPending, "")
+	}
+	var ae *apitypes.Error
+	if errors.As(err, &ae) && ae.Code == apitypes.ErrorCodeRequestNotPending {
+		// The request ended between the lookup and the reply: nobody reads the file, it goes.
+		if derr := api.DropSecret(context.WithoutCancel(r.Context()), se.ID, name); derr != nil {
+			a.Sessions.Log.Warn("dropping the secret of an expired request", "session", se.ID, "secret", name,
+				"err", derr)
+		}
+	}
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// decodeSecret is httpapi.Decode for a secret's body: bounded by maxSecretBody, and its errors name no part of the
+// body (a decoder's message may quote what it choked on).
+func decodeSecret(r *http.Request, v *apitypes.SecretValue) error {
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		return apitypes.Invalid("Content-Type")
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxSecretBody+1))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil || dec.More() {
+		return apitypes.Invalid("value")
+	}
+	return nil
+}
+
+// pendingSecret finds the session's open secret request req in the newest events of its log: its permission.requested
+// of kind secret with no permission.resolved after it. It returns the sandbox's flowd and the secret's name. A
+// stopped sandbox, a session flowd does not know and any request that is not such an open one are
+// request_not_pending.
+func (a *API) pendingSecret(ctx context.Context, se sessions.Session, req string) (flowdproto.API, string, error) {
+	notPending := apitypes.Fail(apitypes.ErrorCodeRequestNotPending, "")
+	if se.ArchivedAt != nil {
+		return nil, "", apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
+	}
+	ctx, cancel := context.WithTimeout(ctx, logReadWait)
+	defer cancel()
+	api, err := a.Sessions.Sandboxes.Warm(ctx, se.ProjectID)
+	if errors.Is(err, sbx.ErrNotWarm) || errors.Is(err, sbx.ErrNotFound) {
+		return nil, "", notPending
+	}
+	if err != nil {
+		return nil, "", apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+	}
+	st, err := api.Session(ctx, se.ID)
+	if errors.Is(err, flowdproto.ErrNotFound) {
+		return nil, "", notPending
+	}
+	if err != nil {
+		return nil, "", apitypes.OrSandboxUnavailable(err)
+	}
+	var open *event.PermissionRequested
+	// A stream that breaks (flowd restarting) is dialled again from the next seq, a few times.
+	next := max(1, st.LastSeq-secretScan+1)
+	for attempt := 0; next <= st.LastSeq && attempt < 3; attempt++ {
+		for e, err := range api.Events(ctx, se.ID, next-1) {
+			if err != nil {
+				break
+			}
+			if e.Seq < next {
+				continue // ephemeral (no seq), or before the window
+			}
+			next = e.Seq + 1
+			switch e.Kind {
+			case event.KindPermissionRequested:
+				var p event.PermissionRequested
+				if json.Unmarshal(e.Data, &p) == nil && p.RequestID == req {
+					open = &p
+				}
+			case event.KindPermissionResolved:
+				var p event.PermissionResolved
+				if json.Unmarshal(e.Data, &p) == nil && p.RequestID == req {
+					open = nil
+				}
+			}
+			if next > st.LastSeq {
+				break
+			}
+		}
+	}
+	if next <= st.LastSeq {
+		return nil, "", apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, "log stream ended early")
+	}
+	if open == nil || open.Kind != event.PermissionKindSecret {
+		return nil, "", notPending
+	}
+	var in struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(open.Input, &in) != nil || !layout.ValidName(in.Name) {
+		return nil, "", notPending
+	}
+	return api, in.Name, nil
 }
 
 // ReplyQuestion implements httpapi.Timeline: chosen option ids and/or free text per question, or one text typed in
