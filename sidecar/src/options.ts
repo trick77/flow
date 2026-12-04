@@ -458,7 +458,18 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
       ),
     );
   }
-  if (spec.mcpServers !== undefined) o.mcpServers = spec.mcpServers;
+  if (spec.mcpServers !== undefined) {
+    o.mcpServers = spec.mcpServers;
+    // mcpServersDelivery stated: the SDK (0.3.332) warns
+    // CLAUDE_SDK_MCP_SERVERS_ARGV_DEPRECATED while it is unset and will
+    // switch the default to "initialize", which a Claude Code older than
+    // 2.1.261 answers with an unknown-option exit at startup. The CLI comes
+    // from the sandbox image, not from the release, so an existing sandbox
+    // may hold an older one. argv puts the server's env on Claude Code's
+    // command line: that is BACKEND_MCP_TOKEN, which the architecture already
+    // treats as readable inside the sandbox.
+    o.mcpServersDelivery = "argv";
+  }
   if (spec.additionalDirectories !== undefined) {
     o.additionalDirectories = spec.additionalDirectories;
   }
