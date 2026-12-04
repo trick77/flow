@@ -857,6 +857,7 @@ describe("stdio loop against a stand-in SDK", () => {
           env: { BACKEND_MCP_TOKEN: "t" },
         },
       },
+      mcpServersDelivery: "argv",
     });
     expect(o.resume).toBeUndefined();
     expect(o.extraArgs).toEqual({ "thinking-display": "summarized" });
@@ -880,6 +881,23 @@ describe("stdio loop against a stand-in SDK", () => {
     // A failed hook blocks the call instead of letting it run as the model
     // wrote it.
     expect(pre?.[0].onFailure).toBe("block");
+
+    // A start without MCP servers states no delivery either.
+    const bare = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const hb = harness(bare.query);
+    hb.start({ mcpServers: undefined });
+    hb.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await hb.kind("turn.ended");
+    await hb.close();
+    const ob = bare.calls[0].options;
+    expect(ob.mcpServers).toBeUndefined();
+    expect(ob.mcpServersDelivery).toBeUndefined();
   });
 
   it("[docs only] runs every subagent call in the foreground and leaves other tools alone", async () => {
