@@ -103,6 +103,11 @@ describe("LogPage", () => {
   });
 
   it("lists the records newest first under day lines and marks them seen", async () => {
+    // The day line compares against the clock at render: pin it to NOW so a
+    // run across midnight still reads "today". Only Date: findBy*/waitFor keep
+    // their real timers.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
     const calls = routeFetch({
       "GET /api/logs": page([
         rec(9, {
@@ -131,7 +136,9 @@ describe("LogPage", () => {
     expect(within(rowButton("message 8")).getByText("WARN")).toHaveClass(
       "lvl-warn",
     );
-    expect(markSeen).toHaveBeenCalledWith(9);
+    // markSeen runs in a passive effect, flushed after the commit findByRole
+    // saw: wait for it.
+    await waitFor(() => expect(markSeen).toHaveBeenCalledWith(9));
   });
 
   it("says when nothing is logged", async () => {
@@ -307,6 +314,7 @@ describe("LogPage", () => {
     });
     const { markSeen, rerender } = renderPage();
     await screen.findByText("message 4");
+    await act(async () => {});
     expect(markSeen).not.toHaveBeenCalled();
     rerender({ logRev: 1, logAlertId: 6 });
     await screen.findByText("message 6");
@@ -315,7 +323,7 @@ describe("LogPage", () => {
       (e) => e.textContent,
     );
     expect(msgs).toEqual(["message 6", "message 5", "message 4"]);
-    expect(markSeen).toHaveBeenCalledWith(6);
+    await waitFor(() => expect(markSeen).toHaveBeenCalledWith(6));
   });
 
   it("follows a burst larger than one page without a gap", async () => {
