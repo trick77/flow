@@ -459,6 +459,17 @@ func TestAddr_matchesLoad(t *testing.T) {
 
 // The preview domain defaults to the public FQDN's parent (oidc) or localhost (dev); an explicit one is
 // lower-cased; anything but a bare domain fails the start.
+func TestDefaultPreviewDomain(t *testing.T) {
+	for fqdn, want := range map[string]string{
+		"flow.example.com": "example.com", "FLOW.Example.Com": "example.com", "flow": "", "myflow.dev": "",
+		"flow.co.uk": "", "flow.com.au": "", "flow.example.co.uk": "example.co.uk", "a.b.ch": "b.ch",
+	} {
+		if got := DefaultPreviewDomain(fqdn); got != want {
+			t.Errorf("DefaultPreviewDomain(%q) = %q, want %q", fqdn, got, want)
+		}
+	}
+}
+
 func TestLoad_previewDomain(t *testing.T) {
 	dev := map[string]string{"BACKEND_AUTH_MODE": "dev", "BACKEND_ADDR": "127.0.0.1:1"}
 	for _, tc := range []struct {
@@ -469,6 +480,15 @@ func TestLoad_previewDomain(t *testing.T) {
 		{"oidc default", oidcVars(nil), "example.com"},
 		{"oidc deeper fqdn", oidcVars(map[string]string{"BACKEND_PUBLIC_FQDN": "Flow.Lab.Example.com"}), "lab.example.com"},
 		{"oidc one-label fqdn", oidcVars(map[string]string{"BACKEND_PUBLIC_FQDN": "flow"}), ""},
+		// A parent of one label (a TLD) or a two-label public suffix is no default: previews stay off.
+		{"oidc parent a TLD", oidcVars(map[string]string{"BACKEND_PUBLIC_FQDN": "myflow.dev"}), ""},
+		{"oidc parent a public suffix", oidcVars(map[string]string{"BACKEND_PUBLIC_FQDN": "flow.co.uk"}), ""},
+		{"oidc parent under a public suffix", oidcVars(map[string]string{"BACKEND_PUBLIC_FQDN": "flow.example.co.uk"}),
+			"example.co.uk"},
+		{"oidc public suffix, set", oidcVars(map[string]string{"BACKEND_PUBLIC_FQDN": "flow.co.uk",
+			"BACKEND_PREVIEW_DOMAIN": "previews.example.org"}), "previews.example.org"},
+		{"dev localhost, set", map[string]string{"BACKEND_AUTH_MODE": "dev", "BACKEND_ADDR": "127.0.0.1:1",
+			"BACKEND_PREVIEW_DOMAIN": "localhost"}, "localhost"},
 		{"oidc override", oidcVars(map[string]string{"BACKEND_PREVIEW_DOMAIN": "Preview.Example.NET"}), "preview.example.net"},
 		{"dev default", dev, "localhost"},
 		{"dev override", map[string]string{"BACKEND_AUTH_MODE": "dev", "BACKEND_ADDR": "127.0.0.1:1",
@@ -480,7 +500,7 @@ func TestLoad_previewDomain(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"*.example.com", "https://example.com", "example.com:443", "example.com.",
-		"example.com/x", "-x.com", "ex_ample.com"} {
+		"example.com/x", "-x.com", "ex_ample.com", "com", "dev"} {
 		if _, err := Load(lookup(oidcVars(map[string]string{"BACKEND_PREVIEW_DOMAIN": bad}))); err == nil ||
 			!strings.Contains(err.Error(), "BACKEND_PREVIEW_DOMAIN") {
 			t.Errorf("BACKEND_PREVIEW_DOMAIN=%q: %v", bad, err)

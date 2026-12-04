@@ -25,7 +25,7 @@ func TestCookies(t *testing.T) {
 
 	ck := c.Issue(hostA)
 	if ck.Name != CookieName || !ck.Secure || !ck.HttpOnly || ck.Path != "/" || ck.Domain != "" ||
-		ck.SameSite != http.SameSiteLaxMode || ck.MaxAge != 12*3600 {
+		ck.SameSite != http.SameSiteNoneMode || !ck.Partitioned || ck.MaxAge != 12*3600 {
 		t.Errorf("cookie attributes: %+v", ck)
 	}
 	if !c.Valid(withCookie(ck), hostA) {
@@ -76,7 +76,8 @@ func TestCookies_dev(t *testing.T) {
 		t.Fatal(err)
 	}
 	ck := c.Issue(hostA)
-	if ck.Name != DevCookieName || ck.Secure {
+	// http: no Secure, so no SameSite=None or Partitioned (both need it).
+	if ck.Name != DevCookieName || ck.Secure || ck.SameSite != http.SameSiteLaxMode || ck.Partitioned {
 		t.Errorf("dev cookie: %+v", ck)
 	}
 	if !c.Valid(withCookie(ck), hostA) {

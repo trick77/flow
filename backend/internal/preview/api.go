@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,6 +37,14 @@ type Activity interface {
 // touchEvery bounds Touch calls: one per session and minute is enough for an idle rule counted in minutes.
 const touchEvery = time.Minute
 
+// touchKeep is how long a session's last Touch is remembered; older entries are pruned (touchEvery is all that
+// needs them).
+const touchKeep = 10 * time.Minute
+
+// lookupTTL is how long a preview host's session lookup is reused: asset and HMR requests do not each scan the
+// sessions table, and an archive takes effect within it.
+const lookupTTL = 30 * time.Second
+
 // Options configures a Service.
 type Options struct {
 	// Domain is the preview domain (config.PreviewDomain).
@@ -44,6 +53,9 @@ type Options struct {
 	Scheme string
 	// Port is appended to the preview URLs: "" in production, Flow's listen port in dev mode.
 	Port string
+	// FlowOrigins are Flow's own origins (https://<BACKEND_PUBLIC_FQDN>; in dev mode the loopback ones): a
+	// same-site or cross-site request to a preview host is admitted from them or from the session's own previews.
+	FlowOrigins []string
 	// Secret is BACKEND_SESSION_SECRET, the cookie key's source; "" makes a key per process.
 	Secret   string
 	Sessions SessionStore
@@ -52,21 +64,31 @@ type Options struct {
 	Log      *slog.Logger
 }
 
-// Service is the preview area: the API (API) and the preview hosts (Handler) share its tickets, cookie key and the
-// ports opened by hand.
+// Service is the preview area: the API (API) and the preview hosts (Handler) share its tickets, cookie key, the
+// ports opened by hand and the cookie names each app set.
 type Service struct {
 	domain, scheme, port string
+	flowOrigins          []string
 	sessions             SessionStore
 	sandbox              Sandbox
 	activity             Activity
 	log                  *slog.Logger
 	tickets              *Tickets
 	cookies              *Cookies
+	jar                  *jar
 
 	mu      sync.Mutex
 	opened  map[string]map[int]bool // session id: ports opened through OpenPreview
 	touched map[string]time.Time    // session id: last Touch
+	shorts  map[string]lookup       // short id: the session it found, for lookupTTL
 	now     func() time.Time
+}
+
+// lookup is a preview host's session as GetByShortID found it.
+type lookup struct {
+	id       string // "" when no single session matched
+	archived bool
+	at       time.Time
 }
 
 // New returns the area.
@@ -79,9 +101,22 @@ func New(o Options) (*Service, error) {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{domain: o.Domain, scheme: o.Scheme, port: o.Port, sessions: o.Sessions, sandbox: o.Sandbox,
-		activity: o.Activity, log: log, tickets: NewTickets(), cookies: cookies,
-		opened: map[string]map[int]bool{}, touched: map[string]time.Time{}, now: time.Now}, nil
+	origins := make([]string, 0, len(o.FlowOrigins))
+	for _, v := range o.FlowOrigins {
+		origins = append(origins, strings.TrimSuffix(strings.ToLower(v), "/"))
+	}
+	return &Service{domain: o.Domain, scheme: o.Scheme, port: o.Port, flowOrigins: origins, sessions: o.Sessions,
+		sandbox: o.Sandbox, activity: o.Activity, log: log, tickets: NewTickets(), cookies: cookies, jar: newJar(),
+		opened: map[string]map[int]bool{}, touched: map[string]time.Time{}, shorts: map[string]lookup{},
+		now: time.Now}, nil
+}
+
+// forget drops what the service keeps of a session that is gone or archived.
+func (s *Service) forget(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.opened, id)
+	delete(s.touched, id)
 }
 
 // IsPreviewHost reports whether host (lower case, no port) is a preview host name (httpapi.Options.IsPreviewHost).
@@ -181,12 +216,14 @@ func (a *API) CreatePreviewTicket(w http.ResponseWriter, r *http.Request) {
 func (s *Service) ready(ctx context.Context, id string) (flowdproto.API, error) {
 	se, err := s.sessions.Get(ctx, id)
 	if errors.Is(err, sessions.ErrNotFound) {
+		s.forget(id)
 		return nil, apitypes.Fail(apitypes.ErrorCodeNotFound, "")
 	}
 	if err != nil {
 		return nil, err
 	}
 	if se.ArchivedAt != nil {
+		s.forget(id)
 		return nil, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
 	}
 	api, err := s.sandbox.Warm(ctx)
@@ -204,7 +241,7 @@ func (s *Service) list(ctx context.Context, api flowdproto.API, id string) ([]ap
 		ls, err = nil, nil
 	}
 	if err != nil {
-		return nil, apitypes.OrSandboxUnavailable(err)
+		return nil, scanError(err)
 	}
 	s.mu.Lock()
 	opened := maps.Clone(s.opened[id])
@@ -233,6 +270,16 @@ func (s *Service) list(ctx context.Context, api flowdproto.API, id string) ([]ap
 	return items, nil
 }
 
+// scanError maps a failed port scan: flowd's own error answer is upstream (the sandbox runs, starting it would not
+// help); a flowd that cannot be reached, or answers busy, is sandbox_unavailable.
+func scanError(err error) error {
+	var fe *flowdclient.Error
+	if errors.As(err, &fe) && !errors.Is(err, flowdproto.ErrUnavailable) {
+		return apitypes.Fail(apitypes.ErrorCodeUpstream, err.Error())
+	}
+	return apitypes.OrSandboxUnavailable(err)
+}
+
 // item is a preview of port without scan facts.
 func (s *Service) item(id string, port int) apitypes.Preview {
 	return apitypes.Preview{Port: port, URL: URL(Host{Short: ShortID(id), Port: port}, s.domain, s.scheme, s.port)}
@@ -248,6 +295,11 @@ func (s *Service) touch(id string) {
 	due := now.Sub(s.touched[id]) >= touchEvery
 	if due {
 		s.touched[id] = now
+		for k, t := range s.touched {
+			if now.Sub(t) >= touchKeep {
+				delete(s.touched, k)
+			}
+		}
 	}
 	s.mu.Unlock()
 	if due {

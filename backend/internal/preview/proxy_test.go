@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -44,12 +45,16 @@ func TestProxy_signIn(t *testing.T) {
 	w := r.get(hostA, ticketPath+"?t="+tok, false, nil)
 	res := w.Result()
 	if w.Code != http.StatusSeeOther || res.Header.Get("Location") != "/" ||
-		res.Header.Get("Referrer-Policy") != "no-referrer" || res.Header.Get("Cache-Control") != "no-store" {
+		res.Header.Get("Referrer-Policy") != "strict-origin" || res.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("redeem: %d %v", w.Code, res.Header)
 	}
 	cks := res.Cookies()
-	if len(cks) != 1 || cks[0].Name != CookieName || cks[0].Domain != "" || !cks[0].Secure || !cks[0].HttpOnly {
+	if len(cks) != 1 || cks[0].Name != CookieName || cks[0].Domain != "" || !cks[0].Secure || !cks[0].HttpOnly ||
+		cks[0].SameSite != http.SameSiteNoneMode || !cks[0].Partitioned {
 		t.Fatalf("cookie set: %+v", cks)
+	}
+	if sc := res.Header.Get("Set-Cookie"); !strings.Contains(sc, "SameSite=None") || !strings.Contains(sc, "Partitioned") {
+		t.Errorf("Set-Cookie %q", sc)
 	}
 	req := httptest.NewRequest("GET", "https://"+hostA+"/", nil)
 	req.AddCookie(&http.Cookie{Name: cks[0].Name, Value: cks[0].Value})
@@ -75,36 +80,105 @@ func TestProxy_signIn(t *testing.T) {
 	}
 }
 
+// The app sees only the cookies it set on its host: never Authorization, Flow's preview cookie, or a cookie of the
+// parent domain (the identity provider's sign-in); a cookie it deletes stops being forwarded.
 func TestProxy_strips(t *testing.T) {
 	r := newRig(t)
 	var seen http.Header
+	var setCookies []string
 	r.fake.SetPortHandler(3000, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		seen = req.Header.Clone()
-		hd := w.Header()
-		hd.Add("Set-Cookie", "own=1; Path=/; HttpOnly")
-		hd.Add("Set-Cookie", "wide=1; Domain=example.com; Path=/")
-		hd.Add("Set-Cookie", "dotted=1; Path=/; domain=.example.com")
-		hd.Add("Set-Cookie", "other=2")
+		for _, v := range setCookies {
+			w.Header().Add("Set-Cookie", v)
+		}
 		_, _ = w.Write([]byte("ok"))
 	}))
-	ck := r.s.cookies.Issue(hostA)
-	req := httptest.NewRequest("GET", "https://"+hostA+"/app", nil)
-	req.Header.Set("Authorization", "Bearer flow-token")
-	req.Header.Add("Cookie", "app=1; "+CookieName+"="+ck.Value)
-	req.Header.Add("Cookie", "theme=dark")
-	w := httptest.NewRecorder()
-	r.s.Handler().ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("proxied: %d %s", w.Code, w.Body)
+	send := func(host string) *httptest.ResponseRecorder {
+		t.Helper()
+		ck := r.s.cookies.Issue(host)
+		req := httptest.NewRequest("GET", "https://"+host+"/app", nil)
+		req.Header.Set("Authorization", "Bearer flow-token")
+		req.Header.Add("Cookie", "app=1; "+CookieName+"="+ck.Value+"; authelia_session=sso")
+		req.Header.Add("Cookie", "theme=dark; wide=1")
+		w := httptest.NewRecorder()
+		r.s.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("proxied: %d %s", w.Code, w.Body)
+		}
+		return w
 	}
+
+	// Before the app set anything, no cookie passes.
+	setCookies = []string{
+		"app=1; Path=/; HttpOnly",
+		"wide=1; Domain=example.com; Path=/",
+		"dotted=1; Path=/; domain=.example.com",
+		"theme=dark",
+		CookieName + "=forged; Path=/; Secure",
+	}
+	w := send(hostA)
 	if seen.Get("Authorization") != "" {
 		t.Errorf("Authorization reached the app: %q", seen.Get("Authorization"))
 	}
+	if c := seen.Values("Cookie"); len(c) != 0 {
+		t.Errorf("app saw cookies it never set: %q", c)
+	}
+	if got := w.Result().Header.Values("Set-Cookie"); strings.Join(got, "|") != "app=1; Path=/; HttpOnly|theme=dark" {
+		t.Errorf("Set-Cookie passed: %q", got)
+	}
+
+	// Now the host-only ones it set pass; the parent domain's and Flow's never.
+	setCookies = []string{"app=; Max-Age=0"}
+	send(hostA)
 	if c := seen.Values("Cookie"); len(c) != 1 || c[0] != "app=1; theme=dark" {
 		t.Errorf("app saw cookies %q", c)
 	}
-	if got := w.Result().Header.Values("Set-Cookie"); strings.Join(got, "|") != "own=1; Path=/; HttpOnly|other=2" {
-		t.Errorf("Set-Cookie passed: %q", got)
+	// app was deleted by the last answer; an Expires in the past deletes theme.
+	setCookies = []string{"theme=; Expires=Thu, 01 Jan 1970 00:00:00 GMT"}
+	send(hostA)
+	if c := seen.Values("Cookie"); len(c) != 1 || c[0] != "theme=dark" {
+		t.Errorf("after deleting app: %q", c)
+	}
+	setCookies = nil
+	send(hostA)
+	if c := seen.Values("Cookie"); len(c) != 0 {
+		t.Errorf("after deleting theme: %q", c)
+	}
+
+	// The names are per host: another port of the same session forwards nothing it did not set.
+	setCookies = []string{"app=1"}
+	send(hostA)
+	setCookies = nil
+	send("flow-0123456789ab-4000.example.com")
+	if c := seen.Values("Cookie"); len(c) != 0 {
+		t.Errorf("other port saw %q", c)
+	}
+}
+
+func TestJar_bounds(t *testing.T) {
+	j := newJar()
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	j.now = func() time.Time { return now }
+	for i := range maxJarNames + 10 {
+		j.set(hostA, &http.Cookie{Name: "c" + strconv.Itoa(i)})
+	}
+	if n := len(j.names(hostA)); n != maxJarNames {
+		t.Errorf("%d names kept", n)
+	}
+	for i := range maxJarHosts + 5 {
+		now = now.Add(time.Second)
+		j.set(Host{Short: "0123456789ab", Port: i + 1}.Name(domain), &http.Cookie{Name: "a"})
+	}
+	if n := len(j.hosts); n != maxJarHosts {
+		t.Errorf("%d hosts kept", n)
+	}
+	if j.names(Host{Short: "0123456789ab", Port: 1}.Name(domain)) != nil {
+		t.Error("least recently used host kept")
+	}
+	now = now.Add(jarIdle)
+	j.set(hostB, &http.Cookie{Name: "a"})
+	if n := len(j.hosts); n != 1 {
+		t.Errorf("%d hosts kept after a day without traffic", n)
 	}
 }
 
@@ -126,10 +200,98 @@ func TestProxy_crossSession(t *testing.T) {
 			"Sec-Fetch-Site": "same-origin"}, http.StatusOK},
 		{"Flow's referer", map[string]string{"Referer": "https://flow.example.com/s/1",
 			"Sec-Fetch-Site": "same-site"}, http.StatusOK},
+		// A no-cors GET from another session's page with referrerPolicy no-referrer: neither header, same site.
+		{"no-cors GET, no origin, same-site", map[string]string{"Sec-Fetch-Site": "same-site",
+			"Sec-Fetch-Mode": "no-cors"}, http.StatusForbidden},
+		{"no-cors GET, no origin, cross-site", map[string]string{"Sec-Fetch-Site": "cross-site"}, http.StatusForbidden},
+		{"other site's origin", map[string]string{"Origin": "https://evil.example.net", "Sec-Fetch-Site": "cross-site"},
+			http.StatusForbidden},
+		{"other site's referer", map[string]string{"Referer": "https://evil.example.net/", "Sec-Fetch-Site": "cross-site"},
+			http.StatusForbidden},
+		{"sibling host's origin", map[string]string{"Origin": "https://wiki.example.com", "Sec-Fetch-Site": "same-site"},
+			http.StatusForbidden},
+		{"origin of another session, referer of Flow", map[string]string{"Origin": "https://" + hostB,
+			"Referer": flowOrigin + "/", "Sec-Fetch-Site": "same-site"}, http.StatusForbidden},
+		{"same session's origin, same-site", map[string]string{"Origin": "https://flow-0123456789ab-4000.example.com",
+			"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "cors"}, http.StatusOK},
+		{"same session's referer, same-site", map[string]string{"Referer": "https://flow-0123456789ab-4000.example.com/",
+			"Sec-Fetch-Site": "same-site"}, http.StatusOK},
+		{"Flow's origin, cross-site", map[string]string{"Origin": flowOrigin, "Sec-Fetch-Site": "cross-site"},
+			http.StatusOK},
+		{"own page, same-origin", map[string]string{"Sec-Fetch-Site": "same-origin"}, http.StatusOK},
+		{"typed in, none", map[string]string{"Sec-Fetch-Site": "none"}, http.StatusOK},
 	} {
 		if w := r.get(hostA, "/", true, tc.hdr); w.Code != tc.want {
 			t.Errorf("%s: %d, want %d", tc.name, w.Code, tc.want)
 		}
+	}
+}
+
+// Flow's panel frame and the new tab Flow points at the ticket both navigate with Flow's origin as Referer: the
+// ticket and the redirect after it (whose Referer stays Flow's, the ticket's Referrer-Policy is strict-origin) pass.
+func TestProxy_navigationsFromFlow(t *testing.T) {
+	r := newRig(t)
+	for name, hdr := range map[string]map[string]string{
+		"iframe": {"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe",
+			"Referer": flowOrigin + "/"},
+		"new tab": {"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document",
+			"Referer": flowOrigin + "/"},
+		"dev iframe, cross-site": {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate",
+			"Sec-Fetch-Dest": "iframe", "Referer": flowOrigin + "/s/0190a1b2"},
+	} {
+		tok, _ := r.s.tickets.Issue(hostA)
+		w := r.get(hostA, ticketPath+"?t="+tok, false, hdr)
+		cks := w.Result().Cookies()
+		if w.Code != http.StatusSeeOther || len(cks) != 1 {
+			t.Errorf("%s: ticket %d", name, w.Code)
+			continue
+		}
+		req := httptest.NewRequest("GET", "https://"+hostA+"/", nil)
+		req.AddCookie(&http.Cookie{Name: cks[0].Name, Value: cks[0].Value})
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		r.s.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: redirect target %d", name, rec.Code)
+		}
+	}
+	// The same navigation from another session's page is refused, ticket and all.
+	tok, _ := r.s.tickets.Issue(hostA)
+	if w := r.get(hostA, ticketPath+"?t="+tok, false, map[string]string{"Sec-Fetch-Site": "same-site",
+		"Sec-Fetch-Mode": "navigate", "Referer": "https://" + hostB + "/"}); w.Code != http.StatusForbidden {
+		t.Errorf("ticket from another session's page: %d", w.Code)
+	}
+}
+
+// Nothing reaches the session lookup before the cookie is checked; with it, lookups are reused for lookupTTL.
+func TestProxy_lookupAfterCookie(t *testing.T) {
+	r := newRig(t)
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	r.s.now = func() time.Time { return now }
+	for _, w := range []*httptest.ResponseRecorder{
+		r.get(hostA, "/", false, nil),
+		r.get(hostA, "/app.js", false, nil),
+		r.get(hostA, ticketPath+"?t=nope", false, nil),
+	} {
+		if w.Code != http.StatusForbidden {
+			t.Errorf("unauthenticated: %d", w.Code)
+		}
+	}
+	if *r.store.calls != 0 {
+		t.Errorf("%d session lookups without a cookie", *r.store.calls)
+	}
+	for range 5 {
+		r.get(hostA, "/", true, nil)
+	}
+	if *r.store.calls != 1 {
+		t.Errorf("%d lookups for five requests", *r.store.calls)
+	}
+	now = now.Add(lookupTTL)
+	r.get(hostA, "/", true, nil)
+	if *r.store.calls != 2 {
+		t.Errorf("%d lookups after the TTL", *r.store.calls)
 	}
 }
 
@@ -247,7 +409,8 @@ func TestFilterHead(t *testing.T) {
 	head := "HTTP/1.1 101 Switching Protocols\r\nset-cookie: a=1; domain=.example.com\r\nSet-Cookie: b=2\r\n" +
 		"Set-Cookie: c=3; Domain=\r\nX: y\r\n"
 	want := "HTTP/1.1 101 Switching Protocols\r\nSet-Cookie: b=2\r\nSet-Cookie: c=3; Domain=\r\nX: y\r\n"
-	if got := string(filterHead([]byte(head))); got != want {
+	r := newRig(t)
+	if got := string(filterHead([]byte(head), r.s.keeper(hostA))); got != want {
 		t.Errorf("filterHead =\n%q\nwant\n%q", got, want)
 	}
 }

@@ -519,15 +519,21 @@ func githubService(cfg config.Config, creds *credentials.Service, hub *sse.Hub[a
 func wirePreviews(cfg config.Config, store preview.SessionStore, sandbox preview.Sandbox, activity preview.Activity,
 	opts *httpapi.Options) error {
 	if cfg.PreviewDomain == "" {
-		slog.Info("previews off: no preview domain")
+		slog.Warn("previews off: BACKEND_PUBLIC_FQDN's parent is no domain to put previews under, set "+
+			"BACKEND_PREVIEW_DOMAIN", "public_url", cfg.OIDC.PublicURL)
 		return nil
 	}
 	o := preview.Options{Domain: cfg.PreviewDomain, Scheme: "https", Secret: cfg.OIDC.SessionSecret,
-		Sessions: store, Sandbox: sandbox, Activity: activity, Log: areaLog("preview")}
+		FlowOrigins: []string{cfg.OIDC.PublicURL}, Sessions: store, Sandbox: sandbox, Activity: activity,
+		Log: areaLog("preview")}
 	if cfg.AuthMode == config.AuthDev {
-		o.Scheme, o.Secret = "http", ""
+		o.Scheme, o.Secret, o.FlowOrigins = "http", "", nil
 		if _, port, err := net.SplitHostPort(cfg.Addr); err == nil {
 			o.Port = port
+			// The owner opens dev mode on any loopback name.
+			for _, h := range []string{"localhost", "127.0.0.1", "[::1]"} {
+				o.FlowOrigins = append(o.FlowOrigins, "http://"+h+":"+port)
+			}
 		}
 	}
 	p, err := preview.New(o)
