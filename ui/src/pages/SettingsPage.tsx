@@ -26,6 +26,7 @@ import {
   type ErrorCode,
   type GitHubConnection,
   type Profile,
+  type Sandbox,
 } from "../api/types.gen";
 import { refreshCatalog } from "../composer";
 import { formatDateTime, formatNumber } from "../i18n/format";
@@ -35,6 +36,7 @@ import { DefaultModelField } from "./DefaultModelField";
 import { GitHubRow } from "./GitHubRow";
 import { Harnesses } from "./Harnesses";
 import { Page } from "./Page";
+import { SandboxSection } from "./SandboxSection";
 
 // MAX_SECRET is the backend's bound on a stored secret (credentials.MaxSecret).
 const MAX_SECRET = 4096;
@@ -52,17 +54,21 @@ type Loaded =
 // SettingsPage is the owner's profile (the git identity sessions commit with)
 // and the connections: GitHub and the agent credentials (the Claude
 // subscription token and API key, and the DeepSeek key OpenCode uses, shown
-// only as stored or not, never as their values), and the read-only API tokens.
+// only as stored or not, never as their values), the one sandbox and its
+// harnesses, and the read-only API tokens.
 // connectionsRev counts the app stream's connections.updated frames: each
 // one reads the connections again. profileRev counts its profile.updated
 // frames: each one reads the profile again for the config sync state (the
 // forms keep what is being edited).
 export function SettingsPage({
+  sandbox,
   nav,
   onBack,
   connectionsRev = 0,
   profileRev = 0,
 }: {
+  // sandbox: the one sandbox, as the app stream keeps it.
+  sandbox?: Sandbox;
   nav: ReactNode;
   onBack?: () => void;
   connectionsRev?: number;
@@ -169,7 +175,13 @@ export function SettingsPage({
   const onChanged = useCallback(() => setRefetch((n) => n + 1), []);
 
   return (
-    <Page title={t("title")} lead={t("lead")} nav={nav} onBack={onBack}>
+    <Page
+      title={t("title")}
+      lead={t("lead")}
+      nav={nav}
+      onBack={onBack}
+      sandbox={sandbox}
+    >
       {loaded.kind === "failed" && (
         <p className="page-error" role="alert">
           {t("loadFailed")} {t(loaded.code, { ns: "errors" })}
@@ -244,6 +256,13 @@ export function SettingsPage({
                 onChange={setKeys}
               />
             </div>
+          </section>
+          <section className="set-sec" aria-labelledby="set-sandbox">
+            <div>
+              <h2 id="set-sandbox">{t("sandbox")}</h2>
+              <p className="sec-hint">{t("sandboxHint")}</p>
+            </div>
+            <SandboxSection sandbox={sandbox} />
           </section>
           <section className="set-sec" aria-labelledby="set-harnesses">
             <div>

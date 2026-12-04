@@ -52,20 +52,18 @@ import { useSandboxStart } from "./useSandboxStart";
 
 // SandboxNotice stands in for a session's history while its sandbox does not
 // run: the log lives in the sandbox, so the timeline stays empty until it
-// starts. Start is the Projects page's start; the state that follows comes
+// starts. Start is the Settings page's start; the state that follows comes
 // from the app stream. Mount it with key={state}: a new state ends "starting".
 function SandboxNotice({
-  projectId,
   state,
   busy,
 }: {
-  projectId: string;
   state: SandboxState;
   // busy: an operation runs on the sandbox now; no start is offered then.
   busy: boolean;
 }) {
   const { t } = useTranslation("shell");
-  const { starting, failed, start } = useSandboxStart(projectId);
+  const { starting, failed, start } = useSandboxStart();
   const sb = { state, busy };
   const text = sandboxStale(sb)
     ? state === "setup"
@@ -264,7 +262,7 @@ export function SessionView({
   // onUpdated gets the fields of an accepted rename, model or mode change.
   onUpdated?: (fields: SessionPatch) => void;
   session: SessionSummary;
-  // sandbox is the project's, as the app stream keeps it.
+  // sandbox is the one sandbox, as the app stream keeps it.
   sandbox?: Sandbox;
   projectName?: string;
   EventSource?: EventSourceCtor;
@@ -593,7 +591,6 @@ export function SessionView({
           {downState && (
             <SandboxNotice
               key={`${downState}:${sandboxBusy(sandbox)}`}
-              projectId={session.projectId}
               state={downState}
               busy={sandboxBusy(sandbox)}
             />
@@ -646,7 +643,6 @@ export function SessionView({
       {panelOpen && (
         <ReviewPanel
           sessionId={session.id}
-          projectId={session.projectId}
           branch={session.branch}
           worktrees={detail.worktrees}
           worktreesError={detail.worktrees ? undefined : detail.error}

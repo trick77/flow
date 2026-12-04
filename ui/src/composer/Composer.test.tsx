@@ -147,7 +147,7 @@ describe("Composer", () => {
         projectName="riptide"
       />,
     );
-    expect(screen.getByText("Runs in the riptide sandbox")).toBeInTheDocument();
+    expect(screen.getByText("Runs in riptide")).toBeInTheDocument();
     expect(
       screen.getByRole("img", { name: "Model: Claude Code, claude-opus-5-5" }),
     ).toBeInTheDocument();

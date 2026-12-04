@@ -39,6 +39,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const {
     sessions,
     projects,
+    sandbox,
     loaded,
     error,
     projectsError,
@@ -204,8 +205,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const nav = <Nav view={view} onNavigate={setView} />;
   const back = selected ? () => setView("session") : undefined;
   const project = projects.find((p) => p.id === selected?.projectId);
-  // Open sessions per project, for the Projects page's refusal of a delete
-  // or rebuild.
+  // Open sessions per project, for the Projects page's refusal of a delete.
   const openSessions = useMemo(() => {
     const n: Record<string, number> = {};
     for (const s of sessions) n[s.projectId] = (n[s.projectId] ?? 0) + 1;
@@ -215,10 +215,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // pick in its project menu does; plain New session keeps what it shows.
   // When each project was last worked in: the new session's project menu
   // lists by it once it is long.
-  const lastUsed = useMemo(
-    () => lastUse(sessions, projects),
-    [sessions, projects],
-  );
+  const lastUsed = useMemo(() => lastUse(sessions), [sessions]);
   const startNew = (projectId?: string) => {
     if (projectId) setNewFor((f) => ({ projectId, seq: (f?.seq ?? 0) + 1 }));
     setNewOpened(true);
@@ -299,12 +296,14 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
               loaded={loaded}
               error={projectsError ?? error}
               onEvent={apply}
+              sandbox={sandbox}
               nav={nav}
               onBack={back}
             />
           )}
           {view === "settings" && (
             <SettingsPage
+              sandbox={sandbox}
               nav={nav}
               onBack={back}
               connectionsRev={connectionsRev}
@@ -335,7 +334,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             <SessionView
               key={selected.id}
               session={selected}
-              sandbox={project?.sandbox}
+              sandbox={sandbox}
               projectName={project?.name}
               catalog={catalog}
               EventSource={EventSource}

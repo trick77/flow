@@ -215,6 +215,10 @@
   .hdr .repos-wrap {
     display: none;
   }
+  /* A page header has room: the sandbox keeps its dot (the title names it). */
+  .hdr .sbx-chip.pg-chip {
+    display: inline-flex;
+  }
 }
 /* Phones: the diff panel toggle and Archive in one menu (SessionView). */
 .more-wrap {

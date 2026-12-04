@@ -98,7 +98,7 @@ describe("sidebar grouping", () => {
       id,
       name,
       repos: [],
-      sandbox: { state: "warm" },
+      setup: { state: "done", repos: [] },
       createdAt: "2026-11-26T10:00:00Z",
       defaultModel: "",
     });
@@ -127,38 +127,22 @@ describe("sidebar grouping", () => {
       ["pc", "empty", []],
       [null, undefined, ["x"]],
     ]);
-    expect(got[2].project?.sandbox.state).toBe("warm");
+    expect(got[2].project?.setup.state).toBe("done");
   });
 
   it("knows when each project was last worked in", () => {
-    const proj = (id: string, lastUsedAt?: string): Project => ({
-      id,
-      name: id,
-      repos: [],
-      sandbox: { state: "warm", lastUsedAt },
-      createdAt: "2026-11-26T10:00:00Z",
-      defaultModel: "",
-    });
     const at = (id: string, projectId: string, t: string) => ({
       ...s(id, "idle", t),
       projectId,
     });
-    const got = lastUse(
-      [
-        at("a1", "pa", "2026-11-26T10:00:00Z"),
-        at("a2", "pa", "2026-11-26T12:00:00Z"),
-        at("b1", "pb", "2026-11-20T10:00:00Z"),
-        at("bad", "pd", "not a time"),
-      ],
-      [
-        proj("pa", "2026-11-25T10:00:00Z"),
-        proj("pb", "2026-11-27T10:00:00Z"),
-        proj("pc"),
-        proj("pd"),
-      ],
-    );
+    const got = lastUse([
+      at("a1", "pa", "2026-11-26T10:00:00Z"),
+      at("a2", "pa", "2026-11-26T12:00:00Z"),
+      at("b1", "pb", "2026-11-20T10:00:00Z"),
+      at("bad", "pd", "not a time"),
+    ]);
     expect(got.get("pa")).toBe(Date.parse("2026-11-26T12:00:00Z"));
-    expect(got.get("pb")).toBe(Date.parse("2026-11-27T10:00:00Z"));
+    expect(got.get("pb")).toBe(Date.parse("2026-11-20T10:00:00Z"));
     expect(got.has("pc")).toBe(false);
     expect(got.has("pd")).toBe(false);
   });
@@ -247,7 +231,7 @@ describe("layouts", () => {
     id,
     name: id,
     repos: [],
-    sandbox: { state: "warm" },
+    setup: { state: "none", repos: [] },
     createdAt: "2026-11-26T10:00:00Z",
     defaultModel: "",
   });
@@ -442,44 +426,40 @@ describe("applyAppEvent", () => {
     expect(next.sessions[0].title).toBe("renamed");
   });
 
-  it("puts a sandbox's new state on its project", () => {
-    const p = (id: string) => ({
-      id,
-      name: id,
-      repos: [],
-      sandbox: { state: "setup" as const },
-      createdAt: "2026-11-26T10:00:00Z",
-      defaultModel: "",
-    });
-    const lists = { sessions: [], projects: [p("p1"), p("p2")] };
-    expect(
-      applyAppEvent(lists, { kind: "sandbox.updated", projectId: "p1" }),
-    ).toBe(lists);
+  it("keeps the one sandbox's new state", () => {
+    const lists = { sessions: [], projects: [] };
+    expect(applyAppEvent(lists, { kind: "sandbox.updated" })).toBe(lists);
     const next = applyAppEvent(lists, {
       kind: "sandbox.updated",
-      projectId: "p1",
       sandbox: { state: "warm" },
     });
-    expect(next.projects.map((x) => x.sandbox.state)).toEqual([
-      "warm",
-      "setup",
-    ]);
+    expect(next.sandbox).toEqual({ state: "warm" });
+    expect(next.projects).toBe(lists.projects);
   });
 });
 
 describe("applyAnswer", () => {
+  // "setup" is an answer's older setup state, "failed" the stream's newer.
   const p = (state: "setup" | "failed") => ({
     id: "p1",
     name: "apps",
     repos: [],
-    sandbox: { state },
+    setup: {
+      state: state === "setup" ? ("running" as const) : ("failed" as const),
+      repos: [],
+    },
     createdAt: "2026-11-26T10:00:00Z",
     defaultModel: "",
   });
 
-  it("never sets a project back to an answer's older state", () => {
-    // The stream showed failed before the creation's answer (setup) came back.
-    const lists = { sessions: [], projects: [p("failed")] };
+  it("never sets a project or the sandbox back to an answer's older state", () => {
+    // The stream showed failed before the creation's answer (running) came
+    // back.
+    const lists = {
+      sessions: [],
+      projects: [p("failed")],
+      sandbox: { state: "warm" as const },
+    };
     expect(
       applyAnswer(lists, {
         kind: "project.updated",
@@ -490,13 +470,12 @@ describe("applyAnswer", () => {
     expect(
       applyAnswer(lists, {
         kind: "sandbox.updated",
-        projectId: "p1",
         sandbox: { state: "setup" },
       }),
     ).toBe(lists);
   });
 
-  it("takes a known project's new name, not its sandbox", () => {
+  it("takes a known project's new name, not its setup state", () => {
     const lists = { sessions: [], projects: [p("failed")] };
     const renamed = applyAnswer(lists, {
       kind: "project.updated",

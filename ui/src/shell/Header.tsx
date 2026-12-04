@@ -79,8 +79,7 @@ function Title({
   );
 }
 
-// sandboxKeys name a sandbox's state as the header chip and the sidebar's
-// project dot say it.
+// sandboxKeys name the sandbox's state as the header chip says it.
 const sandboxKeys = {
   none: "sandboxChipNone",
   setup: "sandboxChipSetup",
@@ -91,9 +90,8 @@ const sandboxKeys = {
   deleting: "sandboxChipDeleting",
 } as const satisfies Record<SandboxState, string>;
 
-// sandboxLabelKey names a sandbox as the chip and the sidebar's project dot
-// say it: setup and stopping with nothing running did not finish, as the
-// project card says.
+// sandboxLabelKey names the sandbox as the chip says it: setup and stopping
+// with nothing running did not finish, as the Settings page says.
 export function sandboxLabelKey(state: SandboxState, busy: boolean) {
   if (sandboxStale({ state, busy })) {
     return state === "setup" ? "sandboxChipSetupStale" : "sandboxChipStopStale";
@@ -101,20 +99,27 @@ export function sandboxLabelKey(state: SandboxState, busy: boolean) {
   return sandboxKeys[state] ?? "sandboxChipNone";
 }
 
-// SandboxChip is the project sandbox's state; the text hides on tight
-// headers (CSS), the dot and the label stay.
+// SandboxChip is the one sandbox's state, in a session's header and on the
+// Projects and Settings pages; the text hides on tight headers (CSS), the
+// dot and the label stay. On a page header (onPage) the dot stays on phones
+// too; a session header gives that room to the title.
 export function SandboxChip({
   state,
   busy = false,
+  onPage = false,
 }: {
   state: SandboxState;
   busy?: boolean;
+  onPage?: boolean;
 }) {
   const { t } = useTranslation("shell");
   const label = t(sandboxLabelKey(state, busy));
   return (
     <span
-      className={`chip sbx-chip tone-${sandboxDot({ state, busy })}`}
+      className={
+        `chip sbx-chip tone-${sandboxDot({ state, busy })}` +
+        (onPage ? " pg-chip" : "")
+      }
       title={label}
     >
       <span className="chip-dot" aria-hidden="true" />

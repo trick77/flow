@@ -1,6 +1,11 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
-import type { AgentCatalog, Project, Sandbox } from "../api/types.gen";
+import type {
+  AgentCatalog,
+  Project,
+  ProjectSetup,
+  Sandbox,
+} from "../api/types.gen";
 import { resetCatalog } from "../composer/catalog";
 import { resources } from "../i18n/resources";
 import type { Answer } from "../sidebar/useSessions";
@@ -9,7 +14,7 @@ import { ProjectsPage } from "./ProjectsPage";
 const en = resources.en.projects;
 const errors = resources.en.errors;
 
-function project(over: Partial<Project> = {}, sandbox?: Sandbox): Project {
+function project(over: Partial<Project> = {}, setup?: ProjectSetup): Project {
   return {
     id: "p1",
     name: "apps",
@@ -17,10 +22,12 @@ function project(over: Partial<Project> = {}, sandbox?: Sandbox): Project {
       { id: "r1", fullName: "trick77/toolkit", defaultBranch: "master" },
       { id: "r2", fullName: "trick77/ship", defaultBranch: "master" },
     ],
-    sandbox: sandbox ?? {
-      state: "warm",
-      lastUsedAt: "2026-11-26T13:05:00Z",
-      flowdVersion: "0.1.0-abc",
+    setup: setup ?? {
+      state: "done",
+      repos: [
+        { repo: "trick77/toolkit", state: "done" },
+        { repo: "trick77/ship", state: "none" },
+      ],
     },
     createdAt: "2026-11-26T10:00:00Z",
     defaultModel: "",
@@ -76,7 +83,19 @@ function serve(answers: Response[]) {
 const json = (status: number, body?: unknown) =>
   new Response(body === undefined ? null : JSON.stringify(body), { status });
 
-function renderPage(projects: Project[], over: { error?: "internal" } = {}) {
+// A failed setup in the toolkit repository.
+const failedSetup: ProjectSetup = {
+  state: "failed",
+  repos: [
+    { repo: "trick77/toolkit", state: "failed" },
+    { repo: "trick77/ship", state: "done" },
+  ],
+};
+
+function renderPage(
+  projects: Project[],
+  over: { error?: "internal"; sandbox?: Sandbox } = {},
+) {
   const events: Answer[] = [];
   const onBack = vi.fn();
   const view = render(
@@ -85,6 +104,7 @@ function renderPage(projects: Project[], over: { error?: "internal" } = {}) {
       loaded
       error={over.error ?? null}
       onEvent={(e) => events.push(e)}
+      sandbox={over.sandbox}
       nav={<span>nav</span>}
       onBack={onBack}
     />,
@@ -102,114 +122,112 @@ afterEach(() => {
 });
 
 describe("ProjectsPage", () => {
-  it("lists projects with their repositories and sandbox", () => {
-    const { onBack } = renderPage([
-      project(),
-      project(
-        { id: "p2", name: "lab" },
-        { state: "failed", errorCode: "sandbox_network_missing" },
-      ),
-    ]);
+  it("lists projects with their repositories, no sandbox of their own", () => {
+    const { onBack } = renderPage([project()], {
+      sandbox: { state: "warm" },
+    });
     expect(screen.getByRole("heading", { name: en.title })).toBeInTheDocument();
+    expect(screen.getByText(en.lead)).toBeInTheDocument();
     const apps = screen.getByRole("article", { name: "apps" });
     expect(within(apps).getByText("AP")).toHaveClass("pbadge");
-    expect(within(apps).getByText(en.sandboxWarm)).toBeInTheDocument();
     expect(within(apps).getByText("2 repositories")).toBeInTheDocument();
     expect(within(apps).getByText("trick77/toolkit")).toBeInTheDocument();
     expect(within(apps).getByText("26.11.2026")).toBeInTheDocument();
-    expect(within(apps).getByText("0.1.0-abc")).toBeInTheDocument();
+    // A done setup says nothing; the sandbox is not the card's.
+    expect(within(apps).queryByRole("status")).toBeNull();
     expect(
-      within(apps).getByRole("button", { name: en.stop }),
-    ).toBeInTheDocument();
-    expect(within(apps).queryByRole("button", { name: en.start })).toBeNull();
-    const lab = screen.getByRole("article", { name: "lab" });
-    expect(within(lab).getByText(en.sandboxFailed)).toBeInTheDocument();
-    expect(
-      within(lab).getByText(errors.sandbox_network_missing),
-    ).toBeInTheDocument();
-    expect(within(lab).getByText(en.never)).toBeInTheDocument();
-    expect(
-      within(lab).getByRole("button", { name: en.start }),
-    ).toBeInTheDocument();
+      within(apps)
+        .getAllByRole("button")
+        .map((b) => b.textContent || b.getAttribute("aria-label")),
+    ).toEqual(["Rename apps", en.delete]);
+    // The one sandbox's state is the page header's chip.
+    expect(screen.getByTitle(resources.en.shell.sandboxChipWarm)).toHaveClass(
+      "sbx-chip",
+      "tone-warm",
+    );
     fireEvent.click(
       screen.getByRole("button", { name: resources.en.shell.backToSession }),
     );
     expect(onBack).toHaveBeenCalled();
   });
 
-  it("says a setup or stop left behind and offers start, rebuild and delete", () => {
-    // Nothing runs (not busy): the operation did not finish.
-    for (const [state, text] of [
-      ["setup", en.staleSetup],
-      ["stopping", en.staleStop],
-    ] as const) {
-      const { view } = renderPage([project({}, { state })]);
-      const card = screen.getByRole("article", { name: "apps" });
-      expect(within(card).getByRole("status")).toHaveTextContent(text);
-      expect(within(card).getByRole("status")).toHaveClass("failed");
-      expect(
-        within(card)
-          .getAllByRole("button")
-          .map((b) => b.textContent || b.getAttribute("aria-label")),
-      ).toEqual(["Rename apps", en.start, en.rebuild, en.delete]);
-      view.unmount();
-    }
+  it("shows a running setup", () => {
+    renderPage([
+      project(
+        {},
+        {
+          state: "running",
+          repos: [{ repo: "trick77/toolkit", state: "running" }],
+        },
+      ),
+    ]);
+    const card = screen.getByRole("article", { name: "apps" });
+    expect(within(card).getByRole("status")).toHaveTextContent(
+      en.setupRunningLabel,
+    );
+    expect(within(card).getByRole("status")).toHaveClass("busy");
+    expect(within(card).getByText(en.setupRunningNote)).toBeInTheDocument();
+    expect(
+      within(card).queryByRole("button", { name: en.retrySetup }),
+    ).toBeNull();
   });
 
-  it("shows what runs while busy and offers nothing that would wait", () => {
-    for (const [state, text] of [
-      ["setup", en.busySetup],
-      ["none", en.busySetup],
-      ["stopping", en.busyStopping],
-      ["deleting", en.busyDeleting],
-      ["warm", en.busyWorking],
-    ] as const) {
-      const { view } = renderPage([project({}, { state, busy: true })]);
-      const card = screen.getByRole("article", { name: "apps" });
-      expect(within(card).getByRole("status")).toHaveTextContent(text);
-      expect(within(card).getByRole("status")).toHaveClass("busy");
-      // A rename does not touch the sandbox: offered unless the project goes.
-      expect(
-        within(card)
-          .queryAllByRole("button")
-          .map((b) => b.getAttribute("aria-label")),
-      ).toEqual(state === "deleting" ? [] : ["Rename apps"]);
-      expect(within(card).getByText(en.busyNote)).toBeInTheDocument();
-      view.unmount();
-    }
-  });
-
-  it("drops an open confirmation once the sandbox turns busy", () => {
-    const { view, events } = renderPage([project()]);
-    fireEvent.click(screen.getByRole("button", { name: en.delete }));
-    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
-    view.rerender(
-      <ProjectsPage
-        projects={[project({}, { state: "warm", busy: true })]}
-        loaded
-        error={null}
-        onEvent={(e) => events.push(e)}
-        nav={null}
-      />,
+  it("shows a failed setup and retries it, the state left to the stream", async () => {
+    const calls = serve([
+      json(409, { code: "conflict" }),
+      json(202, project({}, failedSetup)),
+    ]);
+    const { events, view } = renderPage([project({}, failedSetup)]);
+    const card = screen.getByRole("article", { name: "apps" });
+    expect(within(card).getByRole("status")).toHaveTextContent(
+      en.setupFailedLabel,
     );
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    // Busy over: the confirmation does not come back on its own.
-    view.rerender(
-      <ProjectsPage
-        projects={[project()]}
-        loaded
-        error={null}
-        onEvent={(e) => events.push(e)}
-        nav={null}
-      />,
-    );
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(screen.getByRole("button", { name: en.delete })).toBeVisible();
+    expect(
+      within(card).getByText(
+        en.setupFailed.replace("{{repos}}", "trick77/toolkit"),
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(card)
+        .getAllByRole("button")
+        .map((b) => b.textContent || b.getAttribute("aria-label")),
+    ).toEqual(["Rename apps", en.retrySetup, en.setupLog, en.delete]);
+    const retry = within(card).getByRole("button", { name: en.retrySetup });
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(errors.conflict);
+    expect(retry).toBeEnabled();
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(calls.map((c) => [c.method, c.url])).toEqual([
+      ["POST", "/api/projects/p1/setup/retry"],
+      ["POST", "/api/projects/p1/setup/retry"],
+    ]);
+    // Accepted: no second retry until the stream shows the new state; the
+    // answer itself is not applied.
+    expect(retry).toBeDisabled();
+    expect(events).toEqual([]);
+    const rerender = (setup: ProjectSetup) =>
+      view.rerender(
+        <ProjectsPage
+          projects={[project({}, setup)]}
+          loaded
+          error={null}
+          onEvent={(e) => events.push(e)}
+          nav={null}
+        />,
+      );
+    rerender({ state: "running", repos: [] });
+    expect(screen.queryByRole("button", { name: en.retrySetup })).toBeNull();
+    rerender(failedSetup);
+    expect(screen.getByRole("button", { name: en.retrySetup })).toBeEnabled();
   });
 
   it("says sandbox_busy when an operation began meanwhile", async () => {
     serve([json(409, { code: "sandbox_busy" })]);
-    renderPage([project({}, { state: "setup" })]);
+    renderPage([project()]);
     fireEvent.click(screen.getByRole("button", { name: en.delete }));
     await act(async () => {
       fireEvent.click(
@@ -219,79 +237,12 @@ describe("ProjectsPage", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(errors.sandbox_busy);
   });
 
-  it("offers the delete again for a project left deleting", () => {
-    renderPage([project({}, { state: "deleting" })]);
-    const card = screen.getByRole("article", { name: "apps" });
-    expect(
-      within(card)
-        .getAllByRole("button")
-        .map((b) => b.textContent),
-    ).toEqual([en.delete]);
-  });
-
   it("shows an empty list and a failed load", () => {
     const { view } = renderPage([]);
     expect(screen.getByText(en.empty)).toBeInTheDocument();
     view.unmount();
     renderPage([], { error: "internal" });
     expect(screen.getByRole("alert")).toHaveTextContent(errors.internal);
-  });
-
-  it("starts and stops a sandbox and leaves its state to the stream", async () => {
-    const calls = serve([
-      json(202, { state: "setup" }),
-      json(202, { state: "stopped" }),
-    ]);
-    const { events, view } = renderPage([project({}, { state: "stopped" })]);
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: en.start }));
-    });
-    view.rerender(
-      <ProjectsPage
-        projects={[project()]}
-        loaded
-        error={null}
-        onEvent={(e) => events.push(e)}
-        nav={null}
-      />,
-    );
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: en.stop }));
-    });
-    expect(calls.map((c) => c.url)).toEqual([
-      "/api/projects/p1/sandbox/start",
-      "/api/projects/p1/sandbox/stop",
-    ]);
-    // The answers' sandboxes may be older than what the stream has shown:
-    // they are not applied.
-    expect(events).toEqual([]);
-    expect(
-      screen.queryByRole("button", { name: resources.en.shell.backToSession }),
-    ).toBeNull();
-  });
-
-  it("asks before a rebuild and says why one is refused", async () => {
-    const calls = serve([json(409, { code: "project_has_sessions" })]);
-    renderPage([project()]);
-    fireEvent.click(screen.getByRole("button", { name: en.rebuild }));
-    const ask = screen.getByRole("alertdialog");
-    expect(ask).toHaveTextContent("Rebuild the sandbox of apps");
-    fireEvent.click(within(ask).getByRole("button", { name: en.cancel }));
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(calls).toHaveLength(0);
-    fireEvent.click(screen.getByRole("button", { name: en.rebuild }));
-    await act(async () => {
-      fireEvent.click(
-        screen.getByRole("button", { name: en.confirmRebuildAction }),
-      );
-    });
-    expect(calls[0]).toMatchObject({
-      method: "POST",
-      url: "/api/projects/p1/sandbox/rebuild",
-    });
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      errors.project_has_sessions,
-    );
   });
 
   it("formats the repository count", () => {
@@ -345,7 +296,10 @@ describe("ProjectsPage", () => {
   });
 
   it("creates a project and hands it on, the form closed", async () => {
-    const created = project({ id: "p9", name: "cli" }, { state: "setup" });
+    const created = project(
+      { id: "p9", name: "cli" },
+      { state: "running", repos: [] },
+    );
     const calls = serve([
       json(200, {
         github: { state: "disconnected", available: false },
@@ -634,23 +588,6 @@ describe("ProjectsPage", () => {
     expect(screen.getByRole("alert").textContent).toBe(en.invalidName);
   });
 
-  it("offers no rename while the project is being deleted", () => {
-    const { view } = renderPage([project()]);
-    fireEvent.click(screen.getByRole("button", { name: "Rename apps" }));
-    expect(screen.getByRole("textbox")).toBeInTheDocument();
-    view.rerender(
-      <ProjectsPage
-        projects={[project({}, { state: "deleting", busy: true })]}
-        loaded
-        error={null}
-        onEvent={() => {}}
-        nav={<span>nav</span>}
-      />,
-    );
-    expect(screen.queryByRole("textbox")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Rename apps" })).toBeNull();
-  });
-
   describe("default model", () => {
     const select = () =>
       screen.getByRole("combobox", { name: "Default model of apps" });
@@ -789,14 +726,14 @@ describe("ProjectsPage", () => {
         json(200, project({ defaultModel: "opus" })),
       ]);
       await act(async () => {
-        renderPage([project({}, { state: "stopped" })]);
+        renderPage([project({}, failedSetup)]);
       });
       await act(async () => {
         fireEvent.change(select(), { target: { value: "opus" } });
       });
-      // A sandbox action does not clear the model's error.
+      // A retry of the setup does not clear the model's error.
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: en.start }));
+        fireEvent.click(screen.getByRole("button", { name: en.retrySetup }));
       });
       expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual([
         errors.internal,
@@ -826,14 +763,6 @@ describe("ProjectsPage", () => {
         />,
       );
       expect(select()).toHaveValue("sonnet");
-    });
-
-    it("is absent while the project is being deleted", async () => {
-      await act(async () => {
-        renderPage([project({}, { state: "deleting", busy: true })]);
-      });
-      expect(screen.queryByRole("combobox")).toBeNull();
-      expect(screen.queryByText(en.defaultModel)).toBeNull();
     });
   });
 });

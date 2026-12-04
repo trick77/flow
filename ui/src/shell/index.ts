@@ -11,7 +11,7 @@ export {
 } from "./badge";
 export { ProjectBadge } from "./ProjectBadge";
 export { DrawerContext, MenuButton, type Drawer } from "./drawer";
-export { Header } from "./Header";
+export { Header, SandboxChip } from "./Header";
 export { readStored, STORAGE_KEYS, writeStored } from "./storage";
 export { NARROW, useMediaQuery } from "./useMediaQuery";
 export { Icon, type IconName } from "./Icon";

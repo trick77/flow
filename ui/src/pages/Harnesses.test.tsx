@@ -19,7 +19,7 @@ const claude: Harness = {
   latest: "2.1.340",
   checkedAt,
   updateAvailable: true,
-  outdatedProjects: ["demo", "mem-a", "realtest"],
+  outdated: true,
   sdkVersion: "0.3.336",
 };
 
@@ -30,7 +30,7 @@ const opencode: Harness = {
   latest: "1.4.0",
   checkedAt,
   updateAvailable: false,
-  outdatedProjects: [],
+  outdated: false,
 };
 
 async function renderList(answer: Response) {
@@ -66,7 +66,7 @@ describe("Harnesses", () => {
     expect(row("OpenCode")).toBeInTheDocument();
   });
 
-  it("shows an available update and which sandboxes are outdated", async () => {
+  it("shows an available update and an outdated sandbox", async () => {
     await renderList(json(200, [claude]));
     const r = row("Claude Code");
     const lines = [...r.querySelectorAll(".ds")].map((d) => d.textContent);
@@ -76,25 +76,16 @@ describe("Harnesses", () => {
         "Agent SDK 0.3.336",
         "checked " + formatDateTime(new Date(checkedAt)),
       ].join(sep),
-      "Rebuild: demo, mem-a, realtest",
+      en.harnessRebuild,
     ]);
     const pills = within(r).getAllByRole("status");
     expect(pills.map((p) => p.textContent)).toEqual([
       "Update 2.1.340 available",
-      "3 sandboxes outdated",
+      en.harnessOutdated,
     ]);
     expect(pills[0]).toHaveClass("pill-sun");
     expect(pills[1]).toHaveClass("pill-sun");
-    expect(pills[1]).toHaveAttribute("title", "Rebuild: demo, mem-a, realtest");
-  });
-
-  it("says one sandbox in the singular", async () => {
-    await renderList(json(200, [{ ...claude, outdatedProjects: ["demo"] }]));
-    const pill = within(row("Claude Code")).getByText("1 sandbox outdated");
-    expect(pill).toHaveAttribute("title", "Rebuild: demo");
-    expect(within(row("Claude Code")).getByText("Rebuild: demo")).toHaveClass(
-      "ds",
-    );
+    expect(pills[1]).toHaveAttribute("title", en.harnessRebuild);
   });
 
   it("shows an up-to-date harness without an outdated pill", async () => {

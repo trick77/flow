@@ -78,15 +78,15 @@ export const shell = {
   cancel: "Cancel",
   // In place of a session's history while its sandbox does not run.
   sandboxStopped:
-    "This session's sandbox is stopped. Its history and agent come back when it runs.",
+    "The sandbox is stopped. This session's history and agent come back when it runs.",
   sandboxFailed:
-    "This session's sandbox failed. Start it again to see its history and continue.",
-  sandboxStopping: "This session's sandbox is stopping.",
+    "The sandbox failed. Start it again to see this session's history and continue.",
+  sandboxStopping: "The sandbox is stopping.",
   sandboxSetupStale:
-    "This session's sandbox did not finish setting up. Start it again to see its history and continue.",
+    "The sandbox did not finish setting up. Start it again to see this session's history and continue.",
   sandboxStopStale:
-    "This session's sandbox did not finish stopping. Start it again to see its history and continue.",
-  sandboxDeleting: "This session's sandbox is being deleted.",
+    "The sandbox did not finish stopping. Start it again to see this session's history and continue.",
+  sandboxDeleting: "The sandbox is being deleted.",
   sandboxStarting: "Starting the sandbox…",
   startSandbox: "Start sandbox",
 };

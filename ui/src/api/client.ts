@@ -403,7 +403,7 @@ export function listApiTokens(): Promise<ApiToken[]> {
 }
 
 // listHarnesses is each agent CLI: the version this release pins, the newest
-// upstream one and how many sandboxes run an older one than pinned.
+// upstream one and whether the sandbox runs an older one than pinned.
 export function listHarnesses(): Promise<Harness[]> {
   return request<Harness[]>("GET", "/api/harnesses");
 }
@@ -481,19 +481,28 @@ export function deleteProject(projectId: string): Promise<void> {
   return request<void>("DELETE", `/api/projects/${seg(projectId)}`);
 }
 
-// getSetupLog is the last setup run's log lines after line `after` (at most
-// 1000 per answer), or with `tail` its last that many lines; sandbox_unavailable
-// while the sandbox cannot answer.
-export function getSetupLog(
-  projectId: string,
-  after = 0,
-  tail = 0,
-): Promise<SetupLog> {
-  const q = tail > 0 ? `?tail=${tail}` : after > 0 ? `?after=${after}` : "";
-  return request<SetupLog>(
-    "GET",
-    `/api/projects/${seg(projectId)}/sandbox/setup-log${q}`,
+// retrySetup runs a project's failed setup scripts again in the background;
+// project.updated on the stream follows. conflict when none failed.
+export function retrySetup(projectId: string): Promise<Project> {
+  return request<Project>(
+    "POST",
+    `/api/projects/${seg(projectId)}/setup/retry`,
   );
+}
+
+// getSandbox is the one sandbox's state; sandbox.updated on the app stream
+// keeps it after that (the stream has no replay).
+export function getSandbox(): Promise<Sandbox> {
+  return request<Sandbox>("GET", "/api/sandbox");
+}
+
+// getSetupLog is the last setup run's log lines after line `after` (at most
+// 1000 per answer), or with `tail` its last that many lines: every project's
+// repositories, each after a header line. sandbox_unavailable while the
+// sandbox cannot answer.
+export function getSetupLog(after = 0, tail = 0): Promise<SetupLog> {
+  const q = tail > 0 ? `?tail=${tail}` : after > 0 ? `?after=${after}` : "";
+  return request<SetupLog>("GET", `/api/sandbox/setup-log${q}`);
 }
 
 // LogQuery narrows GET /api/logs: before pages back, after follows the log
@@ -518,15 +527,11 @@ export function listLogs(q: LogQuery = {}): Promise<LogPage> {
   return request<LogPage>("GET", `/api/logs${qs ? `?${qs}` : ""}`);
 }
 
-// SandboxAction is what the owner can do with a project's sandbox.
+// SandboxAction is what the owner can do with the sandbox.
 export type SandboxAction = "start" | "stop" | "rebuild";
 
-export function sandboxAction(
-  projectId: string,
-  action: SandboxAction,
-): Promise<Sandbox> {
-  return request<Sandbox>(
-    "POST",
-    `/api/projects/${seg(projectId)}/sandbox/${action}`,
-  );
+// sandboxAction asks for a start, stop or rebuild. Its answer is no state to
+// show: an event the stream has shown already may be newer.
+export function sandboxAction(action: SandboxAction): Promise<Sandbox> {
+  return request<Sandbox>("POST", `/api/sandbox/${action}`);
 }

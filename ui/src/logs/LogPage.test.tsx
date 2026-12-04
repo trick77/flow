@@ -19,7 +19,7 @@ const proj = (id: string, name: string): Project => ({
   id,
   name,
   repos: [],
-  sandbox: { state: "warm" },
+  setup: { state: "none", repos: [] },
   createdAt: "2026-11-20T10:00:00Z",
   defaultModel: "",
   color: "teal",

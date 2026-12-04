@@ -14,7 +14,8 @@ export const errors: Record<ErrorCode, string> = {
   upstream: "GitHub or the sandbox did not answer as expected.",
   github_not_connected: "Connect GitHub in Settings first.",
   sandbox_unavailable: "The sandbox is not reachable right now.",
-  sandbox_busy: "The sandbox is busy with setup. Try again shortly.",
+  sandbox_busy:
+    "The sandbox is busy with setup or a rebuild. Try again shortly.",
   session_archived: "This session is archived.",
   request_not_pending: "This request was already answered or has expired.",
   mode_above_cap:
@@ -29,7 +30,9 @@ export const errors: Record<ErrorCode, string> = {
   project_has_sessions:
     "Sessions of this project are still open. Archive them first.",
   sandbox_setup_failed:
-    "A setup script of this project failed. Read the setup log, fix the script or retry setup.",
+    "A setup script failed. Its setup log is in Settings under Sandbox; fix the script or retry setup on the project's card.",
   work_would_be_lost:
     "Archiving would delete unsaved work. Confirm to archive anyway.",
+  sandbox_migration_blocked:
+    "Archive every session to switch to the one sandbox. Flow moves archived sessions over by itself.",
 };

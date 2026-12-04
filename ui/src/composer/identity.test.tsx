@@ -263,7 +263,7 @@ describe("NewSession without a git identity", () => {
           repos: [
             { id: "r1", fullName: "dev/riptide", defaultBranch: "master" },
           ],
-          sandbox: { state: "warm" as const },
+          setup: { state: "none" as const, repos: [] },
           createdAt: "2026-11-01T00:00:00Z",
           defaultModel: "",
         },

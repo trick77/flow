@@ -23,7 +23,7 @@ const proj = (id: string, name: string): Project => ({
   id,
   name,
   repos: [],
-  sandbox: { state: "warm" },
+  setup: { state: "none", repos: [] },
   createdAt: ago(9000),
   defaultModel: "",
 });
@@ -86,7 +86,7 @@ function renderSidebar(over: Partial<Parameters<typeof Sidebar>[0]> = {}) {
 }
 
 // head is a project's head: its heading (the fold button), what it hides
-// while folded, the sandbox dot and the "+".
+// while folded and the "+".
 const head = (name: string) =>
   screen
     .getByRole("heading", { level: 2, name: new RegExp(`^${name}`) })
@@ -194,18 +194,12 @@ describe("Sidebar", () => {
     const { props } = renderSidebar({
       sessions: [sessions[4]],
       grouping: "project",
-      projects: [
-        proj("pa", "alpha"),
-        proj("pb", "beta"),
-        // A setup that runs (busy; one without it was left behind).
-        { ...proj("pc", "gamma"), sandbox: { state: "setup", busy: true } },
-      ],
+      projects: [proj("pa", "alpha"), proj("pb", "beta"), proj("pc", "gamma")],
     });
-    // beta has a session: its own head, its dot named.
+    // beta has a session: its own head. The one sandbox has no dot per
+    // project.
     const beta = head("beta");
-    expect(within(beta).getByRole("img", { name: "Sandbox warm" })).toHaveClass(
-      "dot-warm",
-    );
+    expect(within(beta).queryByRole("img")).toBeNull();
     fireEvent.click(
       within(beta).getByRole("button", { name: "New session in beta" }),
     );
@@ -213,9 +207,7 @@ describe("Sidebar", () => {
     // alpha and gamma: one line each under "No sessions yet".
     const idle = screen.getByRole("region", { name: en.noSessionsYet });
     expect(within(idle).getAllByRole("listitem")).toHaveLength(2);
-    expect(
-      within(idle).getByRole("img", { name: "Sandbox setting up" }),
-    ).toHaveClass("dot-busy");
+    expect(within(idle).queryByRole("img")).toBeNull();
     fireEvent.click(
       within(idle).getByRole("button", { name: "New session in gamma" }),
     );
@@ -226,18 +218,7 @@ describe("Sidebar", () => {
     expect(props.onNewSession).toHaveBeenLastCalledWith("pa");
   });
 
-  it("names a setup left behind as the card does", () => {
-    renderSidebar({
-      sessions: [],
-      grouping: "project",
-      projects: [{ ...proj("pc", "gamma"), sandbox: { state: "setup" } }],
-    });
-    expect(
-      screen.getByRole("img", { name: "Sandbox setup did not finish" }),
-    ).toHaveClass("dot-failed");
-  });
-
-  it("keeps the dot and the + out of the heading, the project out of its rows", () => {
+  it("keeps the + out of the heading, the project out of its rows", () => {
     renderSidebar({ grouping: "project" });
     const alpha = screen.getByRole("region", { name: "alpha" });
     const h = screen.getByRole("heading", { level: 2, name: /^alpha/ });
