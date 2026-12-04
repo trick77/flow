@@ -138,6 +138,9 @@ type Manager struct {
 	// setup log (guarded by mu).
 	projectLocks map[string]chan struct{}
 	repoErrs     map[string]string
+	// cleanupMu serializes Cleanup's passes; cleaning holds the passes a delete started (cleanupIfWarm).
+	cleanupMu sync.Mutex
+	cleaning  sync.WaitGroup
 }
 
 // ClaudeSignedIn reports whether the home volume holds a Claude login: the last answer flowd gave (false before the
@@ -1038,20 +1041,24 @@ func (m *Manager) removeInstance(ctx context.Context, name string) error {
 
 // Delete removes a project's rows (rows, nil: none) under the sandbox's lock, refused with sandbox_busy while a
 // bring-up holds it, so no bring-up reads a half-removed project. The sandbox itself stays: the other projects live
-// in it. The project's directory stays on disk. The caller has refused a project with sessions already.
+// in it. The rows commit the project's cleanup record; its job runs in the background once the lock is free when the
+// sandbox is warm, else at the next bring-up (Cleanup). The caller has refused a project with sessions already.
 func (m *Manager) Delete(ctx context.Context, projectID string, rows func(context.Context) error) error {
 	unlock, err := m.tryLock()
 	if err != nil {
 		return err
 	}
-	defer unlock()
 	if rows == nil {
+		unlock()
 		return nil
 	}
 	if err := rows(context.WithoutCancel(ctx)); err != nil {
+		unlock()
 		return err
 	}
+	unlock()
 	m.Log.Info("project removed from the sandbox", "project", projectID)
+	m.cleanupIfWarm()
 	return nil
 }
 

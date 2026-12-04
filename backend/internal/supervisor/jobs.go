@@ -26,8 +26,8 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
-// Jobs: a repository's .flow/setup.sh, run once per instance when Flow builds the sandbox, and the config sync
-// (configsync.go), a new job on every sync. Each job is a root unit
+// Jobs: a repository's .flow/setup.sh, run once per instance when Flow builds the sandbox, the config sync
+// (configsync.go), a new job on every sync, and a deleted project's cleanup (cleanup.go). Each job is a root unit
 // flow-job-<id> running `flowd job` (RunJob): the runner owns the job's log and result in layout.JobDir (root 0700,
 // files opened without following links) and runs the script as the agent user, with a session's limits and the
 // environment a terminal of the subscription_login mode gets (caches, gh; the git identity from /etc/gitconfig,
@@ -60,7 +60,8 @@ type jobResult struct {
 	Ended    time.Time          `json:"ended"`
 }
 
-// validJobID: a layout name, a setup job's (layout.SetupJobID) or a config sync's (layout.ConfigSyncJobID).
+// validJobID: a layout name, a setup job's (layout.SetupJobID), a config sync's (layout.ConfigSyncJobID) or a project
+// cleanup's (layout.CleanupJobID, a layout name).
 func validJobID(id string) bool {
 	if rest, ok := strings.CutPrefix(id, layout.ConfigSyncJobPrefix); ok && layout.ValidName(rest) {
 		return true
@@ -129,7 +130,7 @@ func (s *Supervisor) setupScript(ctx context.Context, checkout, branch string) (
 	return commit, f[2], nil
 }
 
-// StartJob implements flowdproto.API for setup and config sync jobs: a job that ended (its result) or runs is
+// StartJob implements flowdproto.API for setup, config sync and project cleanup jobs: a job that ended (its result) or runs is
 // reported as it is; otherwise its unit is started. A setup job's id must be the repository's layout.SetupJobID.
 func (s *Supervisor) StartJob(ctx context.Context, j flowdproto.JobSpec) (flowdproto.JobState, error) {
 	switch j.Kind {
@@ -137,6 +138,8 @@ func (s *Supervisor) StartJob(ctx context.Context, j flowdproto.JobSpec) (flowdp
 		return s.startSetup(ctx, j)
 	case flowdproto.JobConfigSync:
 		return s.startConfigSync(ctx, j)
+	case flowdproto.JobProjectCleanup:
+		return s.startCleanup(ctx, j)
 	}
 	return flowdproto.JobState{}, &codeError{code: flowdproto.CodeNotImplemented,
 		err: fmt.Errorf("%w: job kind %q", flowdproto.ErrNotImplemented, j.Kind)}
@@ -251,6 +254,9 @@ func (s *Supervisor) job(ctx context.Context, id string) (flowdproto.JobState, e
 	st := flowdproto.JobState{ID: id, Kind: flowdproto.JobSetup, Unit: unit}
 	if strings.HasPrefix(id, layout.ConfigSyncJobPrefix) {
 		st.Kind = flowdproto.JobConfigSync
+	}
+	if _, _, ok := layout.ParseCleanupJobID(id); ok {
+		st.Kind = flowdproto.JobProjectCleanup
 	}
 	if r, err := s.readResult(id); err == nil {
 		st.Done, st.ExitCode, st.TimedOut, st.Lines, st.Commit, st.Script, st.Files = true, r.ExitCode, r.TimedOut,
@@ -373,6 +379,9 @@ type jobArgs struct {
 	worktree string
 	// cloneURL and memory are a config sync's: the repository's URL and Claude Code's user memory.
 	cloneURL, memory string
+	// projectDir, sessions and root are a project cleanup's: what goes, below root (/ in a sandbox).
+	projectDir, root string
+	sessions         []string
 	timeout          time.Duration
 }
 
@@ -387,14 +396,20 @@ func RunJob(ctx context.Context, args []string, log *slog.Logger) error {
 	fs.StringVar(&kind, "kind", kind, "job kind")
 	for name, p := range map[string]*string{"id": &a.id, "repo": &a.repo, "dir": &a.dir, "script": &a.script,
 		"log": &a.log, "result": &a.result, "env-file": &a.envFile, "commit": &a.commit, "blob": &a.blob,
-		"clone-url": &a.cloneURL, "memory": &a.memory, "worktree": &a.worktree} {
+		"clone-url": &a.cloneURL, "memory": &a.memory, "worktree": &a.worktree, "project-dir": &a.projectDir,
+		"root": &a.root} {
 		fs.StringVar(p, name, "", name)
 	}
+	var sessions string
+	fs.StringVar(&sessions, "sessions", "", "session ids, comma-separated")
 	fs.DurationVar(&a.timeout, "timeout", flowdproto.JobTimeout, "time limit")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	a.kind = flowdproto.JobKind(kind)
+	if sessions != "" {
+		a.sessions = strings.Split(sessions, ",")
+	}
 	switch a.kind {
 	case flowdproto.JobSetup:
 		if a.id == "" || a.dir == "" || a.worktree == "" || a.commit == "" || a.script == "" || a.log == "" ||
@@ -411,6 +426,11 @@ func RunJob(ctx context.Context, args []string, log *slog.Logger) error {
 				"--clone-url or neither, are required")
 		}
 		return runConfigSync(ctx, a, log)
+	case flowdproto.JobProjectCleanup:
+		if a.id == "" || a.projectDir == "" || a.root == "" || a.log == "" || a.result == "" {
+			return errors.New("job: --id, --project-dir, --root, --log and --result are required")
+		}
+		return runCleanup(ctx, a, log)
 	}
 	return fmt.Errorf("job: unknown --kind %q", kind)
 }

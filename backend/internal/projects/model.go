@@ -36,3 +36,15 @@ type Repo struct {
 	SetupStatus  string
 	CreatedAt    time.Time
 }
+
+// Cleanup is a deleted project's work still to remove from the sandbox: Dir is its ProjectDir (never reused, so a
+// pending cleanup cannot hit another project), SessionIDs every session it had. Attempt counts the jobs started for
+// it (layout.CleanupJobID).
+//
+// Table: project_cleanups
+type Cleanup struct {
+	Dir        string
+	SessionIDs []string
+	Attempt    int
+	CreatedAt  time.Time
+}

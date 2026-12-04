@@ -325,6 +325,68 @@ func TestAPI_DeleteProject_sessionMadeMeanwhile(t *testing.T) {
 	}
 }
 
+// A delete records the project's cleanup with its directory and every session id, in the delete's transaction: a
+// delete refused for an open session records none. The record counts its attempts and goes when done.
+func TestSQL_DeleteRecordsCleanup(t *testing.T) {
+	s := open(t)
+	ctx := t.Context()
+	if err := s.Create(ctx, Project{ID: "p1", Name: "demo", Dir: "demo-aaaaa1"},
+		[]Repo{{ID: "r1", FullName: "a/b", DefaultBranch: "main"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Create(ctx, Project{ID: "p2", Name: "other", Dir: "other-bbbbb2"},
+		[]Repo{{ID: "r2", FullName: "a/c", DefaultBranch: "main"}}); err != nil {
+		t.Fatal(err)
+	}
+	addSession(t, s, "s2", "p1", "r1", true)
+	addSession(t, s, "s1", "p1", "r1", true)
+	addSession(t, s, "s3", "p2", "r2", true)
+	addSession(t, s, "s4", "p2", "r2", false)
+	if err := s.Delete(ctx, "p2"); !errors.Is(err, ErrHasSessions) {
+		t.Fatalf("Delete with an open session: %v", err)
+	}
+	if list, err := s.Cleanups(ctx); err != nil || len(list) != 0 {
+		t.Fatalf("a refused delete recorded %+v, %v", list, err)
+	}
+	if err := s.Delete(ctx, "p1"); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.Cleanups(ctx)
+	if err != nil || len(list) != 1 || list[0].Dir != "demo-aaaaa1" || strings.Join(list[0].SessionIDs, ",") != "s1,s2" ||
+		list[0].Attempt != 0 || list[0].CreatedAt.IsZero() {
+		t.Fatalf("Cleanups = %+v, %v", list, err)
+	}
+	for want := 1; want <= 2; want++ {
+		if n, err := s.CleanupAttempt(ctx, "demo-aaaaa1"); err != nil || n != want {
+			t.Errorf("attempt = %d, %v; want %d", n, err, want)
+		}
+	}
+	if _, err := s.CleanupAttempt(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("attempt of a missing cleanup: %v", err)
+	}
+	if err := s.CleanupDone(ctx, "demo-aaaaa1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CleanupDone(ctx, "demo-aaaaa1"); err != nil {
+		t.Errorf("done twice: %v", err)
+	}
+	if list, err := s.Cleanups(ctx); err != nil || len(list) != 0 {
+		t.Errorf("after done: %+v, %v", list, err)
+	}
+	// A project without sessions records an empty list, not null.
+	if err := s.Create(ctx, Project{ID: "p3", Name: "third", Dir: "third-ccccc3"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(ctx, "p3"); err != nil {
+		t.Fatal(err)
+	}
+	var ids string
+	if err := s.DB.QueryRowContext(ctx, `SELECT session_ids FROM project_cleanups WHERE project_dir = 'third-ccccc3'`).
+		Scan(&ids); err != nil || ids != "[]" {
+		t.Errorf("session ids %q, %v", ids, err)
+	}
+}
+
 // orderedSandboxes records SetupProject in the same log as the published events, and its bring-up fails at once.
 type orderedSandboxes struct {
 	fakeSandboxes

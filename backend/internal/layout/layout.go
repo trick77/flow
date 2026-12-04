@@ -286,8 +286,14 @@ func SessionEnvFile(sessionID string) string { return path.Join(SessionEnvDir, s
 // SessionClaim names the session id that owns a session directory: flowd never puts a second session's worktrees
 // into a directory another session id claimed, and frees the claim when it removes the worktrees.
 func SessionClaim(projectDir, name string) string {
-	return path.Join(sessionDirs, projectDir, name)
+	return path.Join(SessionClaims(projectDir), name)
 }
+
+// SessionClaims holds a project's session claims (SessionClaim).
+func SessionClaims(projectDir string) string { return path.Join(sessionDirs, projectDir) }
+
+// SessionLogDir holds a session's log, spec and SDK recording (EventLog, SessionSpecFile).
+func SessionLogDir(sessionID string) string { return path.Join(Logs, sessionID) }
 
 // HostSocket is where a session host takes commands and live subscriptions.
 func HostSocket(sessionID string) string { return path.Join(Run, "sessions", sessionID, "host.sock") }
@@ -398,6 +404,31 @@ const ConfigSyncJobPrefix = "config-sync-"
 // ConfigSyncJobID is one config sync's job: every sync is a new job (seq, a decimal string Flow picks, e.g. Unix
 // milliseconds, must be a ValidName), and flowd prunes the results of older ones when it starts the next.
 func ConfigSyncJobID(seq string) string { return ConfigSyncJobPrefix + seq }
+
+// CleanupJobPrefix starts every project cleanup's job id.
+const CleanupJobPrefix = "cleanup-"
+
+// CleanupJobID is attempt n of a deleted project's cleanup (its ProjectDir): a job with a result never runs again,
+// so every run is a new attempt. ProjectDir is at most 31 characters, so the id stays a ValidName for any n below
+// 10^23; Flow checks it when a project is created.
+func CleanupJobID(projectDir string, n int) string {
+	return CleanupJobPrefix + projectDir + "-" + strconv.Itoa(n)
+}
+
+// ParseCleanupJobID splits a CleanupJobID; ok is false for anything CleanupJobID never makes of a ValidProjectDir.
+func ParseCleanupJobID(id string) (projectDir string, n int, ok bool) {
+	rest, found := strings.CutPrefix(id, CleanupJobPrefix)
+	i := strings.LastIndexByte(rest, '-')
+	if !found || i <= 0 || !ValidName(id) {
+		return "", 0, false
+	}
+	projectDir, num := rest[:i], rest[i+1:]
+	n, err := strconv.Atoi(num)
+	if err != nil || n < 0 || strconv.Itoa(n) != num || !ValidProjectDir(projectDir) {
+		return "", 0, false
+	}
+	return projectDir, n, true
+}
 
 // TerminalUnit is a terminal's unit.
 func TerminalUnit(id string) string { return "flow-term-" + id + ".service" }

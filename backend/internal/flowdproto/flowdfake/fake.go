@@ -753,7 +753,8 @@ func (f *Fake) ReplyControl(_ context.Context, r flowdproto.ControlReply) error 
 }
 
 // StartJob implements flowdproto.API: the job finishes at once with JobScript's output and exit code (with
-// HoldJobs it runs until FinishJob). A job that ran or runs is reported, not started again.
+// HoldJobs it runs until FinishJob). A job that ran or runs is reported, not started again. A project cleanup's id
+// must be its project dir's (layout.CleanupJobID); its spec is kept like every other (JobSpecs).
 func (f *Fake) StartJob(_ context.Context, j flowdproto.JobSpec) (flowdproto.JobState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -765,6 +766,12 @@ func (f *Fake) StartJob(_ context.Context, j flowdproto.JobSpec) (flowdproto.Job
 		if blob := f.setupBlob(j.Repo); !ok || blob == "" || !strings.HasPrefix(blob, hash12) {
 			return flowdproto.JobState{}, fmt.Errorf("%w: job %s does not name %s's setup script", flowdproto.ErrInvalid,
 				j.ID, j.Repo)
+		}
+	}
+	if j.Kind == flowdproto.JobProjectCleanup {
+		if pd, _, ok := layout.ParseCleanupJobID(j.ID); !ok || pd != j.ProjectDir {
+			return flowdproto.JobState{}, fmt.Errorf("%w: job %s is no cleanup of %s", flowdproto.ErrInvalid, j.ID,
+				j.ProjectDir)
 		}
 	}
 	f.jobSpecs = append(f.jobSpecs, j)

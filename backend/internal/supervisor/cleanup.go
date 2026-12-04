@@ -1,0 +1,161 @@
+package supervisor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/layout"
+)
+
+// Project cleanup (flowdproto.JobProjectCleanup): a deleted project's work goes in two halves. flowd itself stops
+// what runs and drops its own state of the sessions (it alone holds that state), then a root job unit removes the
+// directories: removing a project's checkouts and node_modules takes longer than a call may.
+
+// cleanupWait bounds the terminal questions of a cleanup's start: a terminal that does not answer in time is judged
+// by its unit alone (and kept).
+const cleanupWait = 5 * time.Second
+
+// startCleanup starts a project cleanup as job j.ID (layout.CleanupJobID of j.ProjectDir). A cleanup that ended or
+// runs is reported as it is; otherwise every session's host and terminals are stopped first.
+func (s *Supervisor) startCleanup(ctx context.Context, j flowdproto.JobSpec) (flowdproto.JobState, error) {
+	pd, _, ok := layout.ParseCleanupJobID(j.ID)
+	if !ok || pd != j.ProjectDir || !validLimits(j) {
+		return flowdproto.JobState{}, invalid("job %q of project dir %q", j.ID, j.ProjectDir)
+	}
+	for _, id := range j.SessionIDs {
+		if !layout.ValidName(id) {
+			return flowdproto.JobState{}, invalid("job %q: session id %q", j.ID, id)
+		}
+	}
+	return s.startJobUnit(ctx, j, func() (jobArgv, []any, error) {
+		for _, id := range j.SessionIDs {
+			if err := s.dropSession(ctx, id); err != nil {
+				return nil, nil, fmt.Errorf("session %s: %w", id, err)
+			}
+		}
+		if err := s.closeProjectTerminals(ctx, pd, j.SessionIDs); err != nil {
+			return nil, nil, err
+		}
+		root := s.o.Root
+		if root == "" {
+			root = "/"
+		}
+		argv := func(envFile string, timeout time.Duration) []string {
+			return []string{s.o.Exe, "job", "--kind", string(flowdproto.JobProjectCleanup), "--id", j.ID,
+				"--project-dir", pd, "--sessions", strings.Join(j.SessionIDs, ","), "--root", root,
+				"--log", s.p(layout.JobLog(j.ID)), "--result", s.p(layout.JobResult(j.ID)), "--env-file", envFile,
+				"--timeout", timeout.String()}
+		}
+		return argv, []any{"projectDir", pd, "sessions", len(j.SessionIDs)}, nil
+	})
+}
+
+// dropSession is StopSession(remove) without a spec, for a session whose project is gone: its host stops, flowd
+// forgets it, its env file, secrets and Claude state go, and an OpenCode session its spec names is dropped on
+// opencode serve. Its directories are the job's (runCleanup). Safe to run again.
+func (s *Supervisor) dropSession(ctx context.Context, id string) error {
+	unit := layout.HostUnit(id)
+	defer s.lock(unit)()
+	s.shutdownHost(ctx, id, event.ShutdownReasonArchive)
+	if err := s.o.Units.Stop(ctx, unit); err != nil {
+		return err
+	}
+	if err := os.Remove(s.p(layout.SessionEnvFile(id))); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	s.dropSecrets(id)
+	s.forgetLog(id)
+	s.forgetNotices(id)
+	s.dropClaudeState(id)
+	// Without a spec nothing of the session ever ran on opencode serve (an archive keeps the spec).
+	if sp, err := s.readSpec(id); err == nil && sp.Session.Provider == event.ProviderOpencode {
+		s.dropOpenCodeSession(ctx, id)
+	}
+	return nil
+}
+
+// closeProjectTerminals closes every terminal of one of the sessions or opened in the project's directory.
+func (s *Supervisor) closeProjectTerminals(ctx context.Context, projectDir string, sessions []string) error {
+	qctx, cancel := context.WithTimeout(ctx, cleanupWait)
+	defer cancel()
+	list, err := s.terminals(ctx, qctx)
+	if err != nil {
+		return err
+	}
+	work := layout.ProjectWork(projectDir) + "/"
+	for _, t := range list {
+		if !slices.Contains(sessions, t.Session) && !strings.HasPrefix(t.Dir, work) {
+			continue
+		}
+		if err := s.CloseTerminal(ctx, t.ID); err != nil {
+			return fmt.Errorf("terminal %s: %w", t.ID, err)
+		}
+	}
+	return nil
+}
+
+// cleanupPaths are what a project cleanup removes, layout's paths only: each session's log directory, then the
+// project's session directories, its directory in layout.Work (checkouts) and its claims.
+func cleanupPaths(projectDir string, sessions []string) []string {
+	var out []string
+	for _, id := range sessions {
+		out = append(out, layout.SessionLogDir(id))
+	}
+	return append(out, layout.SessionsRoot(projectDir), layout.ProjectWork(projectDir),
+		layout.SessionClaims(projectDir))
+}
+
+// runCleanup is `flowd job --kind project_cleanup` (root): every path of cleanupPaths below --root goes, never
+// through a link (removeTreeNoFollow: the agent owns most of them). A path that is gone counts as removed; one that
+// cannot be removed fails the job (exit 1) after the others were tried.
+func runCleanup(ctx context.Context, a jobArgs, log *slog.Logger) error {
+	if !layout.ValidProjectDir(a.projectDir) {
+		return fmt.Errorf("job: project dir %q", a.projectDir)
+	}
+	for _, id := range a.sessions {
+		if !layout.ValidName(id) {
+			return fmt.Errorf("job: session id %q", id)
+		}
+	}
+	first := fmt.Sprintf("[flow] cleanup of project %s and its %d sessions", a.projectDir, len(a.sessions))
+	r := jobResult{ID: a.id, Kind: flowdproto.JobProjectCleanup}
+	failed := 0
+	return runLogged(ctx, a, log, first, r,
+		func(ctx context.Context, w *jobLog, _ *jobResult) (int, bool, error) {
+			for _, p := range cleanupPaths(a.projectDir, a.sessions) {
+				if err := ctx.Err(); err != nil {
+					return 0, false, err
+				}
+				if err := removeTreeNoFollow(a.root, p); err != nil {
+					w.note(fmt.Sprintf("[flow] %s not removed: %v", p, err))
+					failed++
+					continue
+				}
+				w.note("[flow] " + p + " gone")
+			}
+			if failed > 0 {
+				return 1, false, nil
+			}
+			return 0, false, nil
+		},
+		func(w *jobLog, code int, _ bool, err error) int {
+			switch {
+			case err != nil:
+				w.note("[flow] cleanup could not run: " + err.Error())
+				code = -1
+			case code == 0:
+				w.note("[flow] cleanup done")
+			default:
+				w.note(fmt.Sprintf("[flow] cleanup failed: %d paths left", failed))
+			}
+			return code
+		})
+}

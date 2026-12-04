@@ -2,7 +2,7 @@
 
 # Database schema
 
-26 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+27 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -579,6 +579,19 @@ Checks:
 - `CHECK (length(CAST(agent_instructions AS BLOB)) <= 4000)`
 - `CHECK (length(CAST(default_model AS BLOB)) <= 200)`
 
+## project_cleanups
+
+Go types:
+
+- `projects.Cleanup` (internal/projects): Cleanup is a deleted project's work still to remove from the sandbox: Dir is its ProjectDir (never reused, so a pending cleanup cannot hit another project), SessionIDs every session it had. Attempt counts the jobs started for it (layout.CleanupJobID).
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `project_dir` | TEXT | no |  | 1 |
+| `session_ids` | TEXT | no | `'[]'` |  |
+| `attempt` | INTEGER | no | `0` |  |
+| `created_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+
 ## project_repos
 
 Go types:
@@ -1076,6 +1089,12 @@ erDiagram
         TEXT agent_language
         TEXT agent_instructions
         TEXT default_model
+    }
+    project_cleanups {
+        TEXT project_dir PK
+        TEXT session_ids
+        INTEGER attempt
+        TEXT created_at
     }
     project_repos {
         TEXT id PK

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
@@ -267,6 +268,12 @@ func (a *API) CreateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	p := Project{ID: store.NewID(), Name: name}
 	p.Dir = layout.ProjectDir(name, p.ID)
+	// The delete's cleanup job is named after the directory (layout.CleanupJobID): one flowd would refuse would leave
+	// the project's work behind for good, so such a project is never made.
+	if _, _, ok := layout.ParseCleanupJobID(layout.CleanupJobID(p.Dir, math.MaxInt32)); !ok {
+		httpapi.WriteError(w, apitypes.Invalid("name"))
+		return
+	}
 	// Repositories become directories named after them (layout.RepoDir): a name that is no directory name or two
 	// repositories that would share one are refused here, before anything reaches a sandbox. Setup job ids are short
 	// whatever the names (layout.SetupJobID).

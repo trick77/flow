@@ -319,6 +319,9 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		svc.CloseLostTurns(context.WithoutCancel(ctx), api)
 		// Releases left by earlier deliveries go at every bring-up (janitor on only); Docker waits for the daily pass.
 		janitorAfterStart(api)
+		// Last: a deleted project's removal may take minutes, and nothing above waits for it. Shutdown ends the wait;
+		// the record stays for the next start.
+		manager.Cleanup(ctx, api)
 	}
 	// A project's rows go only when no session of it is in use (archived ones go with them).
 	active := func(ctx context.Context, projectID string) (int, error) {
