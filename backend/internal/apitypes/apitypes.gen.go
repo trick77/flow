@@ -923,6 +923,13 @@ type PermissionAnswer struct {
 	Message string `json:"message,omitempty"`
 }
 
+// SecretValue is part of the contract.
+type SecretValue struct {
+	// The secret as typed, at most 64 KiB; may span lines. Written to a file in the session's sandbox and nowhere
+	// else: never logged, never part of an event.
+	Value string `json:"value"`
+}
+
 // Answer is part of the contract.
 type Answer struct {
 	QuestionID string   `json:"questionId"`

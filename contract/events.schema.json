@@ -378,9 +378,10 @@
         "detached": { "type": "boolean", "description": "Only on rows with origin user: a user's bash-mode command exited, but processes it started still run in its process group. A later tool.finished of the same toolId without detached says they are gone (ended, or killed by a stop or the host's end); it repeats status and result of the first (status interrupted when a stop killed them). Its output: Claude's is the command's full output, including what its leftovers wrote since (head and tail kept); OpenCode's repeats the first row's (Flow sees no later output there). When the host stops, a detached row gets no final tool.finished." }
       }
     },
-    "PermissionKind": { "type": "string", "enum": ["command", "edit", "write", "read", "web", "mcp", "other"] },
+    "PermissionKind": { "type": "string", "enum": ["command", "edit", "write", "read", "web", "mcp", "secret", "other"] },
     "PermissionRequested": {
       "type": "object",
+      "description": "A tool call waiting for the owner. Kind secret: the agent asks for a secret through the flow tool server's request_secret, never with always; the owner hands the value to the server, never through an event.",
       "required": ["requestId", "tool", "kind", "mode", "canAlwaysAllow"],
       "properties": {
         "requestId": { "type": "string" },
@@ -390,7 +391,7 @@
         "command": { "type": "string" },
         "path": { "type": "string" },
         "cwd": { "type": "string" },
-        "input": {},
+        "input": { "description": "The tool's input; for kind secret {name, purpose}, never the value." },
         "mode": { "$ref": "#/$defs/PermissionMode" },
         "modeCap": { "$ref": "#/$defs/PermissionMode", "description": "Set when the mode is capped by the session that started this one." },
         "canAlwaysAllow": { "type": "boolean", "description": "The provider offered a rule to remember." }
@@ -399,6 +400,7 @@
     "PermissionDecision": { "type": "string", "enum": ["allow_once", "allow_always", "deny", "expired"] },
     "PermissionResolved": {
       "type": "object",
+      "description": "The answer to a permission request. For a secret request (allow_once once the value reached the sandbox, or deny) it says nothing about the value.",
       "required": ["requestId", "decision"],
       "properties": {
         "requestId": { "type": "string" },

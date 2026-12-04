@@ -69,6 +69,7 @@ var Routes = []Route{
 	{"DELETE", "/api/sessions/{sessionId}/queue/{messageId}", "removeQueued", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.RemoveQueued }},
 	{"POST", "/api/sessions/{sessionId}/interrupt", "interruptTurn", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.InterruptTurn }},
 	{"POST", "/api/sessions/{sessionId}/permissions/{requestId}", "replyPermission", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.ReplyPermission }},
+	{"POST", "/api/sessions/{sessionId}/secrets/{requestId}", "provideSecret", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.ProvideSecret }},
 	{"POST", "/api/sessions/{sessionId}/questions/{requestId}", "replyQuestion", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.ReplyQuestion }},
 	{"POST", "/api/sessions/{sessionId}/plans/{requestId}", "replyPlan", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.ReplyPlan }},
 
