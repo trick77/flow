@@ -1,16 +1,27 @@
 package sessions
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"iter"
+	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/trick77/flow/internal/event"
 )
+
+// sendHeld is the quiet time passing for the held note of s1: told while the stored row still has its status.
+func (s *Service) sendHeld(ctx context.Context, ns *noteState) {
+	ns.mu.Lock()
+	what := s.heldDueLocked(ctx, "s1", ns)
+	ns.mu.Unlock()
+	s.tell("s1", what)
+}
 
 // failingMirror refuses every ApplyMirror.
 type failingMirror struct{ SQL }
@@ -146,6 +157,17 @@ func TestMirror_notifies(t *testing.T) {
 		{"done", func(t *testing.T) []event.Event {
 			return []event.Event{turnEnded(t, 1, event.TurnOutcomeCompleted), status(t, 2, event.SessionStatusDone)}
 		}, want(NoteDone)},
+		{"done, then the next queued turn", func(t *testing.T) []event.Event {
+			return []event.Event{status(t, 1, event.SessionStatusDone), turnStarted(t, 2)}
+		}, nil},
+		{"done, then working", func(t *testing.T) []event.Event {
+			return []event.Event{status(t, 1, event.SessionStatusDone), status(t, 2, event.SessionStatusWorking)}
+		}, nil},
+		{"done is not sent on the next fresh event", func(t *testing.T) []event.Event {
+			return []event.Event{status(t, 1, event.SessionStatusDone),
+				ev(t, 2, 0, event.KindPermissionRequested, event.PermissionRequested{}),
+				status(t, 3, event.SessionStatusFailed)}
+		}, want(NoteFailed)},
 		{"failed", func(t *testing.T) []event.Event {
 			return []event.Event{turnEnded(t, 1, event.TurnOutcomeError), status(t, 2, event.SessionStatusFailed)}
 		}, want(NoteFailed)},
@@ -182,7 +204,9 @@ func TestMirror_notifies(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, se, n := noteRig(t)
-			r.svc.mirror(t.Context(), scripted{evs: tc.events(t)}, se, map[string]bool{}, map[string]toolInfo{})
+			ns := &noteState{}
+			r.svc.mirrorPass(t.Context(), scripted{evs: tc.events(t)}, se, map[string]bool{}, map[string]toolInfo{}, ns)
+			r.svc.sendHeld(t.Context(), ns) // the stream stayed quiet
 			if got := n.list(); !slices.Equal(got, tc.want) {
 				t.Errorf("notified %q, want %q", got, tc.want)
 			}
@@ -263,7 +287,7 @@ func TestMirror_heldNoteRechecksTheRow(t *testing.T) {
 	if err := r.svc.Store.ApplyMirror(t.Context(), "s1", Mirror{Status: "working"}); err != nil {
 		t.Fatal(err)
 	}
-	r.svc.sendHeld(t.Context(), "s1", ns)
+	r.svc.sendHeld(t.Context(), ns)
 	if got := n.list(); len(got) != 0 || ns.held != "" {
 		t.Errorf("moved on: notified %q, held %q", got, ns.held)
 	}
@@ -275,9 +299,109 @@ func TestMirror_heldNoteRechecksTheRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	ns.held, ns.heldStatus = NoteApproval, "approval"
-	r.svc.sendHeld(t.Context(), "s1", ns)
+	r.svc.sendHeld(t.Context(), ns)
 	if got := n.list(); len(got) != 0 {
 		t.Errorf("archived: notified %q", got)
+	}
+}
+
+// A done the session keeps through the quiet time is told by the timer once; one the row no longer has is not.
+func TestMirror_doneAfterTheQuietTime(t *testing.T) {
+	r, se, n := noteRig(t)
+	r.svc.doneQuiet = time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.svc.mirrorPass(ctx, following{scripted{evs: []event.Event{status(t, 1, event.SessionStatusDone)}}}, se,
+			map[string]bool{}, map[string]toolInfo{}, &noteState{})
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(n.list()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	<-done
+	if got := n.list(); !slices.Equal(got, want(NoteDone)) {
+		t.Errorf("notified %q", got)
+	}
+
+	r, se, n = noteRig(t)
+	ns := &noteState{}
+	r.svc.mirrorPass(t.Context(), scripted{evs: []event.Event{status(t, 1, event.SessionStatusDone)}}, se,
+		map[string]bool{}, map[string]toolInfo{}, ns)
+	if err := r.svc.Store.ApplyMirror(t.Context(), "s1", Mirror{Status: "working"}); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.sendHeld(t.Context(), ns)
+	if got := n.list(); len(got) != 0 {
+		t.Errorf("the row moved on: notified %q", got)
+	}
+}
+
+// flakyRead fails Get while fails is above 0, counting down.
+type flakyRead struct {
+	SQL
+	mu    sync.Mutex
+	fails int
+}
+
+func (f *flakyRead) Get(ctx context.Context, id string) (Session, error) {
+	f.mu.Lock()
+	if f.fails > 0 {
+		f.fails--
+		f.mu.Unlock()
+		return Session{}, errors.New("database is locked")
+	}
+	f.mu.Unlock()
+	return f.SQL.Get(ctx, id)
+}
+
+// A held note survives a failed read of the row and is sent on the next try (the quiet timer tries again by
+// itself); after maxHeldFails failed reads it is dropped with a warning.
+func TestMirror_heldNoteSurvivesAFailedRead(t *testing.T) {
+	r, se, n := noteRig(t)
+	ns := &noteState{}
+	r.svc.mirrorPass(t.Context(), scripted{evs: []event.Event{oldStatus(t, 1, event.SessionStatusApproval)}}, se,
+		map[string]bool{}, map[string]toolInfo{}, ns)
+	flaky := &flakyRead{SQL: r.svc.Store.(SQL), fails: 1}
+	r.svc.Store = flaky
+	r.svc.sendHeld(t.Context(), ns)
+	if ns.held != NoteApproval || len(n.list()) != 0 {
+		t.Fatalf("after a failed read: held %q, notified %q", ns.held, n.list())
+	}
+	r.svc.sendHeld(t.Context(), ns)
+	if got := n.list(); !slices.Equal(got, want(NoteApproval)) || ns.held != "" {
+		t.Errorf("next try: notified %q, held %q", got, ns.held)
+	}
+
+	// The timer tries again by itself after a failed read.
+	r.svc.noteQuiet = time.Millisecond
+	flaky.mu.Lock()
+	flaky.fails = 1
+	flaky.mu.Unlock()
+	ns = &noteState{held: NoteApproval, heldStatus: "approval"}
+	r.svc.armHeld(t.Context(), "s1", ns)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(n.list()) < 2 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	ns.endPass()
+	if got := n.list(); len(got) != 2 {
+		t.Errorf("timer retry: notified %q", got)
+	}
+
+	var logs bytes.Buffer
+	r.svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	flaky.mu.Lock()
+	flaky.fails = maxHeldFails
+	flaky.mu.Unlock()
+	ns = &noteState{held: NoteApproval, heldStatus: "approval"}
+	for range maxHeldFails {
+		r.svc.sendHeld(t.Context(), ns)
+	}
+	if ns.held != "" || strings.Count(logs.String(), "a held note dropped") != 1 || len(n.list()) != 2 {
+		t.Errorf("after %d failed reads: held %q, notified %q, log %s", maxHeldFails, ns.held, n.list(), logs.String())
 	}
 }
 

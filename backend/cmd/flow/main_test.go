@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -124,7 +125,8 @@ func TestNotifyService(t *testing.T) {
 		cfg := testConfig()
 		cfg.SealKey, cfg.OIDC.PublicURL = c.key, c.url
 		svc := notifyService(cfg, db, log)
-		if svc.Available() != c.on || (c.on && svc.PublicKey() == "") || svc.Presence == nil || svc.Profile == nil {
+		if svc.Available() != c.on || (c.on && svc.PublicKey() == "") || svc.Presence == nil || svc.Profile == nil ||
+			svc.Presence.Ended == nil {
 			t.Errorf("%s: available %t, want %t", name, svc.Available(), c.on)
 		}
 		if st, ok := svc.Store.(notify.SQL); !ok || st.DB != db {
@@ -293,10 +295,51 @@ func TestSerialChanges(t *testing.T) {
 	}
 }
 
-// notes records what the hooks hand on.
-type notes struct{ got []notify.Note }
+// notes records what the hooks hand on; Go runs in the background, waited for by wait.
+type notes struct {
+	mu  sync.Mutex
+	got []notify.Note
+	wg  sync.WaitGroup
+}
 
-func (n *notes) Notify(note notify.Note) { n.got = append(n.got, note) }
+func (n *notes) Notify(note notify.Note) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.got = append(n.got, note)
+}
+
+func (n *notes) Go(f func()) { n.wg.Go(f) }
+
+func (n *notes) list() []notify.Note {
+	n.wg.Wait()
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.got)
+}
+
+// noteText is a note without Still: what can be compared.
+type noteText struct {
+	Kind                  notify.Kind
+	Title, Body, URL, Tag string
+	Urgent                bool
+}
+
+func text(n notify.Note) noteText {
+	return noteText{Kind: n.Kind, Title: n.Title, Body: n.Body, URL: n.URL, Tag: n.Tag, Urgent: n.Urgent}
+}
+
+// slowProjects holds Get of project "slow" until gate closes.
+type slowProjects struct {
+	projects.SQL
+	gate chan struct{}
+}
+
+func (s slowProjects) Get(ctx context.Context, id string) (projects.Project, error) {
+	if id == "slow" {
+		<-s.gate
+	}
+	return s.SQL.Get(ctx, id)
+}
 
 // rows is a sessions store of the rows in a map; ids not in it are not found.
 type rows struct {
@@ -314,7 +357,8 @@ func (r rows) Get(_ context.Context, id string) (sessions.Session, error) {
 
 // Every hook hands its note on, the session and setup notes with the project's name, without it when the project
 // cannot be read; a session note carries the title stored when it is made, and a session that cannot be read sends
-// none. Every value the sessions package tells has a note.
+// none. A waiting note's Still holds while the session has the status it announced; other notes have none. Every
+// value the sessions package tells has a note.
 func TestAttachNotes(t *testing.T) {
 	db := testDB(t)
 	ps := projects.SQL{DB: db}
@@ -322,8 +366,8 @@ func TestAttachNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &notes{}
-	st := rows{m: map[string]sessions.Session{"s1": {ID: "s1", Title: "Fix it", ProjectID: "p1"},
-		"s2": {ID: "s2", ProjectID: "gone"}, "s3": {ID: "s3", ProjectID: "p1"}}}
+	st := rows{m: map[string]sessions.Session{"s1": {ID: "s1", Title: "Fix it", ProjectID: "p1", Status: "approval"},
+		"s2": {ID: "s2", ProjectID: "gone", Status: "question"}, "s3": {ID: "s3", ProjectID: "p1"}}}
 	svc, m, gh := &sessions.Service{Store: st}, &sandboxes.Manager{}, &github.Service{}
 	attachNotes(t.Context(), n, svc, m, gh, ps)
 	for _, what := range sessions.NoteValues {
@@ -332,7 +376,13 @@ func TestAttachNotes(t *testing.T) {
 		}
 	}
 	svc.Notify("s1", sessions.NoteApproval)
-	st.m["s1"] = sessions.Session{ID: "s1", Title: "Fix the build", ProjectID: "p1"} // named meanwhile
+	if still := n.list()[0].Still; still == nil || !still(t.Context()) {
+		t.Error("an approval still open: Still not true")
+	}
+	st.m["s1"] = sessions.Session{ID: "s1", Title: "Fix the build", ProjectID: "p1", Status: "done"} // named meanwhile
+	if n.list()[0].Still(t.Context()) {
+		t.Error("an approval answered: Still true")
+	}
 	svc.Notify("s1", sessions.NoteDone)
 	svc.Notify("s2", sessions.NoteQuestion)
 	svc.Notify("s3", "working")
@@ -340,6 +390,7 @@ func TestAttachNotes(t *testing.T) {
 	m.Failed("sandbox_unavailable")
 	m.StoppedUnexpectedly()
 	m.SetupFailed("p1", projects.Repo{FullName: "dev/alpha"})
+	n.wg.Wait() // its lookup runs in the background
 	gh.Lost()
 	want := []notify.Note{
 		{Kind: notify.KindNeedsYou, Title: "Fix it", Body: "Needs your approval in demo", URL: "/?session=s1",
@@ -353,12 +404,37 @@ func TestAttachNotes(t *testing.T) {
 		notify.SetupFailedNote("p1", "dev/alpha", "demo"),
 		notify.GitHubLostNote(),
 	}
-	if len(n.got) != len(want) {
-		t.Fatalf("notes %+v", n.got)
+	got := n.list()
+	if len(got) != len(want) {
+		t.Fatalf("notes %+v", got)
 	}
 	for i := range want {
-		if n.got[i] != want[i] {
-			t.Errorf("note %d: %+v, want %+v", i, n.got[i], want[i])
+		if text(got[i]) != text(want[i]) || (got[i].Still != nil) != (got[i].Kind == notify.KindNeedsYou) {
+			t.Errorf("note %d: %+v, want %+v", i, got[i], want[i])
 		}
+	}
+	if !got[2].Still(t.Context()) {
+		t.Error("a question still open: Still not true")
+	}
+}
+
+// The setup hook runs under the manager's lock: it hands the project lookup to Go and returns at once, even while
+// the lookup is blocked.
+func TestAttachNotes_setupHookDoesNotWait(t *testing.T) {
+	db := testDB(t)
+	ps := slowProjects{SQL: projects.SQL{DB: db}, gate: make(chan struct{})}
+	n := &notes{}
+	m := &sandboxes.Manager{}
+	attachNotes(t.Context(), n, &sessions.Service{}, m, &github.Service{}, ps)
+	returned := make(chan struct{})
+	go func() { m.SetupFailed("slow", projects.Repo{FullName: "dev/alpha"}); close(returned) }()
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the hook waited for the lookup")
+	}
+	close(ps.gate)
+	if got := n.list(); len(got) != 1 || text(got[0]) != text(notify.SetupFailedNote("slow", "dev/alpha", "")) {
+		t.Errorf("notes %+v", got)
 	}
 }

@@ -251,6 +251,8 @@ func sealKey(cfg config.Config) ([]byte, error) {
 func notifyService(cfg config.Config, db *sql.DB, log *slog.Logger) *notify.Service {
 	svc := &notify.Service{Store: notify.SQL{DB: db}, Profile: profile.SQL{DB: db}.Get, Presence: &notify.Presence{},
 		Log: log}
+	// The last tab leaving has the notes presence held back looked at now.
+	svc.Presence.Ended = svc.PresenceEnded
 	if cfg.SealKey == nil {
 		log.Info("push notifications off: BACKEND_SEAL_KEY unset")
 		return svc
@@ -429,14 +431,31 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	return svc, manager, notes, nil
 }
 
-// notifier takes the notes of the hooks (*notify.Service: it never blocks, and sends nothing while push is off).
-type notifier interface{ Notify(note notify.Note) }
+// notifier takes the notes of the hooks (*notify.Service: Notify never blocks and sends nothing while push is off;
+// Go runs a hook's work in the background, tracked by its Wait).
+type notifier interface {
+	Notify(note notify.Note)
+	Go(f func())
+}
 
-// attachNotes has the sessions, the sandbox and GitHub tell n what the owner should hear of. The session hook reads
-// the session (its title as stored now, not as its follower first read it) and both it and the setup hook the
-// project's name, in their caller's goroutine, reads by primary key bounded by changeLookupTimeout: nothing reads
-// the database after shutdown closed it. Order is n's: one worker delivers the notes in the order they were made.
-// A session that cannot be read sends nothing; a project that cannot be read, the note without its name.
+// waitsWith is the session status each waiting note announces: its Still holds while the session has it.
+var waitsWith = map[string]event.SessionStatus{sessions.NoteApproval: event.SessionStatusApproval,
+	sessions.NoteSecret: event.SessionStatusApproval, sessions.NoteQuestion: event.SessionStatusQuestion,
+	sessions.NotePlan: event.SessionStatusPlan}
+
+// attachNotes has the sessions, the sandbox and GitHub tell n what the owner should hear of. What each hook runs
+// under, and reads:
+//   - sessions' Notify: the session's follower goroutine or its quiet timer, no lock (the note lock is released
+//     first). It reads the session (its title as stored now, not as the follower first read it) and the project's name, by
+//     primary key, bounded by changeLookupTimeout; the follower is the only one waiting.
+//   - the manager's SetupFailed: the sandbox's or the project's lock. The project's name is read in n.Go, never
+//     under that lock; n's Wait waits for it, so nothing reads after shutdown closed the database.
+//   - the manager's Failed and StoppedUnexpectedly: the sandbox's lock; they read nothing.
+//   - GitHub's Lost: no lock (fired after the service's mu is released); reads nothing.
+//
+// Order is n's: one worker delivers the notes in the order they were made. A session that cannot be read sends
+// nothing; a project that cannot be read, the note without its name. A waiting note is deferrable: Still holds
+// while the stored session is not archived and still has the status the note announced.
 func attachNotes(ctx context.Context, n notifier, svc *sessions.Service, m *sandboxes.Manager, gh *github.Service,
 	ps projects.Store) {
 	project := func(id string) string {
@@ -455,14 +474,22 @@ func attachNotes(ctx context.Context, n notifier, svc *sessions.Service, m *sand
 		if err != nil {
 			return
 		}
-		if note, ok := notify.SessionNote(what, se.ID, se.Title, project(se.ProjectID)); ok {
-			n.Notify(note)
+		note, ok := notify.SessionNote(what, se.ID, se.Title, project(se.ProjectID))
+		if !ok {
+			return
 		}
+		if status, waits := waitsWith[what]; waits {
+			note.Still = func(ctx context.Context) bool {
+				se, err := svc.Store.Get(ctx, id)
+				return err == nil && se.ArchivedAt == nil && se.Status == string(status)
+			}
+		}
+		n.Notify(note)
 	}
 	m.Failed = func(string) { n.Notify(notify.SandboxFailedNote()) }
 	m.StoppedUnexpectedly = func() { n.Notify(notify.SandboxStoppedNote()) }
 	m.SetupFailed = func(projectID string, repo projects.Repo) {
-		n.Notify(notify.SetupFailedNote(projectID, repo.FullName, project(projectID)))
+		n.Go(func() { n.Notify(notify.SetupFailedNote(projectID, repo.FullName, project(projectID))) })
 	}
 	gh.Lost = func() { n.Notify(notify.GitHubLostNote()) }
 }

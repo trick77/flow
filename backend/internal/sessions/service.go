@@ -97,8 +97,8 @@ type Service struct {
 	// them all); an old waiting status only once the follower caught up and the session still waits. Must not
 	// block. nil: nobody.
 	Notify func(sessionID, what string)
-	// noteQuiet overrides the const noteQuiet (tests); 0: the const.
-	noteQuiet time.Duration
+	// noteQuiet and doneQuiet override the consts of the same names (tests); 0: the const.
+	noteQuiet, doneQuiet time.Duration
 	// Now is the idle rule's and Notify's clock; nil: time.Now.
 	Now func() time.Time
 	// SettleAfter is how long a session stays quiet before the server sets it aside (BACKEND_SESSION_SETTLE_DAYS);
@@ -1644,6 +1644,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 		case event.KindTurnStarted:
 			m.TurnStarted, publish = true, true
 			ns.lost = false
+			ns.dropDone() // the next queued turn: the session is not finished
 		case event.KindTurnEnded:
 			m.TurnEnded, m.Unseen, publish = true, true, true
 			if p, err := e.Payload(); err == nil {
@@ -1696,7 +1697,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			status = m.Status
 			s.note(se.ID, ns, status, fresh)
 		case fresh:
-			s.sendHeld(ctx, se.ID, ns) // caught up: a waiting status still held is the present
+			s.caughtUp(ctx, se.ID, ns) // a waiting status still held is the present
 		}
 		s.armHeld(ctx, se.ID, ns)
 	}
@@ -1710,28 +1711,67 @@ type noteState struct {
 	secret, lost bool
 
 	mu sync.Mutex
-	// held is a waiting note (approval, secret, question, plan) whose status event was older than noteMaxAge: the
-	// session may still wait, or the follower is catching up on history. heldStatus is that status.
+	// held is a note not sent yet, heldStatus its status: a waiting note (approval, secret, question, plan) whose
+	// status event was older than noteMaxAge (the session may still wait, or the follower is catching up on
+	// history), or a fresh done (the host writes done at every turn's end, also right before it starts the next
+	// queued message, and around a gate run).
 	held, heldStatus string
-	// timer sends held once the stream went quiet for noteQuiet; nil: none armed.
+	// fails counts the reads of the row that failed for held; at maxHeldFails it is dropped.
+	fails int
+	// timer sends held once the stream went quiet (noteQuiet, doneQuiet for a done); nil: none armed.
 	timer *time.Timer
 }
 
-// noteQuiet is how long a stream stays quiet before a held note is sent: the follower caught up.
-const noteQuiet = 2 * time.Second
+const (
+	// noteQuiet is how long a stream stays quiet before a held waiting note is sent: the follower caught up.
+	noteQuiet = 2 * time.Second
+	// doneQuiet is how long a session stays done before it is told: no queued turn started.
+	doneQuiet = 3 * time.Second
+	// maxHeldFails is how many failed reads of the row a held note survives.
+	maxHeldFails = 5
+)
 
-// note handles a session's new status: a fresh one is told at once, an old waiting one is held until the follower
-// caught up, an old done or failed is history. Any status drops a note held before it.
+// note handles a session's new status: a fresh failed or waiting one is told at once, a fresh done once the
+// session stayed done for doneQuiet, an old waiting one once the follower caught up; an old done or failed is
+// history. Any status drops a note held before it.
 func (s *Service) note(id string, ns *noteState, status string, fresh bool) {
 	what := noteFor(status, ns.secret, ns.lost)
 	ns.secret, ns.lost = false, false
 	ns.mu.Lock()
-	ns.held, ns.heldStatus = "", ""
-	if what != "" && !fresh && waiting(what) {
+	ns.held, ns.heldStatus, ns.fails = "", "", 0
+	if what == NoteDone && fresh || what != "" && !fresh && waiting(what) {
 		ns.held, ns.heldStatus = what, status
 	}
 	ns.mu.Unlock()
-	if what != "" && fresh && s.Notify != nil {
+	if what != NoteDone && fresh {
+		s.tell(id, what)
+	}
+}
+
+// dropDone drops a held done: a turn started, the session works again.
+func (ns *noteState) dropDone() {
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
+	if ns.held == NoteDone {
+		ns.held, ns.heldStatus, ns.fails = "", "", 0
+	}
+}
+
+// caughtUp sends a held waiting note on the first fresh event: the follower caught up and the session still waits.
+// A held done waits for its quiet time.
+func (s *Service) caughtUp(ctx context.Context, id string, ns *noteState) {
+	ns.mu.Lock()
+	what := ""
+	if ns.held != NoteDone {
+		what = s.heldDueLocked(ctx, id, ns)
+	}
+	ns.mu.Unlock()
+	s.tell(id, what)
+}
+
+// tell hands a note to Notify, never under ns.mu: the hook reads the database.
+func (s *Service) tell(id, what string) {
+	if what != "" && s.Notify != nil {
 		s.Notify(id, what)
 	}
 }
@@ -1767,6 +1807,11 @@ func waiting(what string) bool {
 func (s *Service) armHeld(ctx context.Context, id string, ns *noteState) {
 	ns.mu.Lock()
 	defer ns.mu.Unlock()
+	s.armHeldLocked(ctx, id, ns)
+}
+
+// armHeldLocked is armHeld under ns.mu.
+func (s *Service) armHeldLocked(ctx context.Context, id string, ns *noteState) {
 	if ns.timer != nil {
 		ns.timer.Stop()
 		ns.timer = nil
@@ -1774,25 +1819,28 @@ func (s *Service) armHeld(ctx context.Context, id string, ns *noteState) {
 	if ns.held == "" {
 		return
 	}
-	quiet := s.noteQuiet
-	if quiet == 0 {
-		quiet = noteQuiet
+	quiet := cmp.Or(s.noteQuiet, noteQuiet)
+	if ns.held == NoteDone {
+		quiet = cmp.Or(s.doneQuiet, doneQuiet)
 	}
 	var t *time.Timer
 	t = time.AfterFunc(quiet, func() {
 		ns.mu.Lock()
-		defer ns.mu.Unlock()
 		if ns.timer != t {
+			ns.mu.Unlock()
 			return // stopped or armed again after it fired: the pass ended or the stream spoke
 		}
 		ns.timer = nil
-		s.sendHeldLocked(ctx, id, ns)
+		what := s.heldDueLocked(ctx, id, ns)
+		s.armHeldLocked(ctx, id, ns) // a note kept after a failed read is tried again after the quiet time
+		ns.mu.Unlock()
+		s.tell(id, what)
 	})
 	ns.timer = t
 }
 
-// endPass stops the quiet timer as the pass ends; a send under way ends first (it holds mu). The held note stays
-// for the next pass.
+// endPass stops the quiet timer as the pass ends; a timer that already took the held note may still tell it (the
+// row was read just before). The held note stays for the next pass.
 func (ns *noteState) endPass() {
 	ns.mu.Lock()
 	defer ns.mu.Unlock()
@@ -1802,26 +1850,28 @@ func (ns *noteState) endPass() {
 	}
 }
 
-// sendHeld sends the held note, if any, while the stored row still waits with its status: not after an archive,
-// nor once the status moved on.
-func (s *Service) sendHeld(ctx context.Context, id string, ns *noteState) {
-	ns.mu.Lock()
-	defer ns.mu.Unlock()
-	s.sendHeldLocked(ctx, id, ns)
-}
-
-// sendHeldLocked is sendHeld under ns.mu.
-func (s *Service) sendHeldLocked(ctx context.Context, id string, ns *noteState) {
+// heldDueLocked takes the held note and says it is due ("": nothing to tell) while the stored row still has its
+// status and is not archived. Under ns.mu. A row that cannot be read keeps the note for the next event or quiet
+// time, maxHeldFails times.
+func (s *Service) heldDueLocked(ctx context.Context, id string, ns *noteState) string {
 	what, status := ns.held, ns.heldStatus
 	if what == "" {
-		return
+		return ""
 	}
-	ns.held, ns.heldStatus = "", ""
 	se, err := s.Store.Get(ctx, id)
-	if err != nil || se.ArchivedAt != nil || se.Status != status || s.Notify == nil {
-		return
+	if err != nil {
+		if ns.fails++; ns.fails >= maxHeldFails {
+			s.Log.Warn("follow: a held note dropped, the session could not be read", "session", id, "note", what,
+				"err", err)
+			ns.held, ns.heldStatus, ns.fails = "", "", 0
+		}
+		return ""
 	}
-	s.Notify(id, what)
+	ns.held, ns.heldStatus, ns.fails = "", "", 0
+	if se.ArchivedAt != nil || se.Status != status {
+		return ""
+	}
+	return what
 }
 
 // toolInfo is what the follower keeps of a started tool until it finishes, for its finish line.

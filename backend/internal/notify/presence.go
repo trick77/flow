@@ -16,6 +16,9 @@ const maxTabs = 32
 type Presence struct {
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+	// Ended is told when a tab's report of no longer being in front leaves no tab in front (Service.PresenceEnded),
+	// after Presence released its lock. nil: nobody.
+	Ended func()
 
 	mu   sync.Mutex
 	tabs map[string]time.Time // tab id → when it stops counting
@@ -40,14 +43,21 @@ func (p *Presence) expire(now time.Time) {
 // Mark records a tab's report: active counts it as in front for presenceTTL, not active forgets it at once. At most
 // maxTabs are kept; of the others, the one that would stop counting first goes.
 func (p *Presence) Mark(tab string, active bool) {
+	if !active {
+		p.mu.Lock()
+		p.expire(p.now())
+		delete(p.tabs, tab)
+		ended := len(p.tabs) == 0
+		p.mu.Unlock()
+		if ended && p.Ended != nil {
+			p.Ended()
+		}
+		return
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.now()
 	p.expire(now)
-	if !active {
-		delete(p.tabs, tab)
-		return
-	}
 	if p.tabs == nil {
 		p.tabs = map[string]time.Time{}
 	}

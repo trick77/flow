@@ -99,8 +99,8 @@ type Manager struct {
 	// start, the reconnect after a Flow restart or a dropped connection), with that flowd: the sessions area finishes
 	// archives made while the sandbox was stopped. nil: nobody.
 	Warmed func(api flowdproto.API)
-	// Failed is told, with the error code, when an operation's outcome turns the sandbox failed from another state
-	// (settle); Reconcile's repair at startup is not. SetupFailed is told when a repository's setup turns failed from
+	// Failed is told, with the error code, when an operation's outcome turns the sandbox failed and it was not failed
+	// before the operation began (settle): a retry that fails again is not; Reconcile's repair at startup is not. SetupFailed is told when a repository's setup turns failed from
 	// another status (setRepo). Both run under the lock and must not block. nil: nobody.
 	Failed      func(errCode string)
 	SetupFailed func(projectID string, repo projects.Repo)
@@ -148,6 +148,9 @@ type Manager struct {
 	api  cachedAPI
 	// bringing: a bring-up that may start the sandbox holds the lock (Warm answers at once).
 	bringing bool
+	// failedBefore: the row was failed when its current run of on-the-way states began (setState); settle reads it
+	// for a row on the way. In memory: after a restart Reconcile's failed row counts as failed before.
+	failedBefore bool
 	// ops counts the operations that run now or wait for the lock (a setup or start, a bring-up that may start the
 	// sandbox, a stop, a rebuild, a delete): the API's busy. Warm and the environment push are not counted, a
 	// reconnect of theirs neither.
@@ -458,6 +461,13 @@ func (m *Manager) changed() {
 // setState records a state on the way (setup, stopping, deleting; an outcome goes through settle) and tells it;
 // setup steps have no progress codes yet.
 func (m *Manager) setState(ctx context.Context, sb *Sandbox, state string) {
+	if !onTheWay(sb.State) {
+		// The first state on the way of an operation (or a chain: the setup mark, then the bring-up) replaces an
+		// outcome: whether that was failed decides settle's Failed.
+		m.mu.Lock()
+		m.failedBefore = sb.State == StateFailed
+		m.mu.Unlock()
+	}
 	sb.State, sb.ProgressCode, sb.ErrorCode = state, "", ""
 	if err := m.Store.SetState(ctx, sb.ID, state, ""); err != nil {
 		m.Log.Error("sandbox state", "sandbox", sb.Instance, "err", err)
@@ -467,16 +477,28 @@ func (m *Manager) setState(ctx context.Context, sb *Sandbox, state string) {
 
 // settle records an operation's outcome (stopped, failed, warm): told only when no operation runs, else the last
 // one's end tells it, so the outcome arrives not busy (a stopped sandbox never reads "busy" for a moment).
+// Failed is told only when the sandbox was not failed before the operation began: a retry of a failed sandbox that
+// fails again is no news.
 func (m *Manager) settle(ctx context.Context, sb *Sandbox, state, errCode string) {
-	prev := sb.State
+	wasFailed := sb.State == StateFailed
+	if onTheWay(sb.State) {
+		m.mu.Lock()
+		wasFailed = m.failedBefore
+		m.mu.Unlock()
+	}
 	sb.State, sb.ProgressCode, sb.ErrorCode = state, "", errCode
 	if err := m.Store.SetState(ctx, sb.ID, state, errCode); err != nil {
 		m.Log.Error("sandbox state", "sandbox", sb.Instance, "err", err)
 	}
 	m.settled()
-	if state == StateFailed && prev != StateFailed && m.Failed != nil {
+	if state == StateFailed && !wasFailed && m.Failed != nil {
 		m.Failed(errCode)
 	}
+}
+
+// onTheWay reports whether a state is one an operation records on its way, not an outcome.
+func onTheWay(state string) bool {
+	return state == StateSetup || state == StateStopping || state == StateDeleting
 }
 
 func (m *Manager) stoppedUnexpectedly() {

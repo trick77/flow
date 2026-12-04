@@ -1119,7 +1119,9 @@ Web Push to the owner's browsers (`internal/notify`, `internal/webpush`), one sw
   `plan`; sent urgent.
 - **turn done** (`notifyTurnDone`), **turn failed** (`notifyTurnFailed`): a session's status turns `done` or
   `failed`.
-- **system** (`notifySystem`): the sandbox turns `failed` from another state, a sandbox recorded warm is found
+- **system** (`notifySystem`): the sandbox turns `failed` and was not failed when the operation began (a retry of a
+  failed sandbox that fails again, or a failed stop of it, is no news; one that was warm in between is), a sandbox
+  recorded warm is found
   stopped behind Flow's back (Warm's look or its reconnect; never the owner's stop, a rebuild or a delete), a
   repository's setup turns failed, the GitHub connection is lost (refused or expired refresh token).
 
@@ -1128,15 +1130,21 @@ stream reconnects until the next `turn.started` or status change) nor for the cu
 ends every running turn at once, one sandbox note covers them. A `done` or `failed` older than 2 minutes is history
 (a follower catching up after an outage) and never sent. An older `approval`, `question` or `plan` may still be
 the present: it is held, dropped by any later status, and sent once the follower caught up (the first event younger
-than 2 minutes, or 2 s without an event) if the stored row still has that status and is not archived. A repeated
+than 2 minutes, or 2 s without an event) if the stored row still has that status and is not archived. A fresh
+`done` waits 3 s the same way: the host writes `done` at every turn's end, also right before it starts the next
+queued message and around a gate run, so a `turn.started` or any other status in that time drops it, and nothing
+is announced between queued turns. A row that cannot be read keeps a held note for the next try, 5 times. A repeated
 status, a refused mirror, `Reconcile`'s repair at startup and a failed state that stays failed send nothing. Texts
 are fixed sentences with the session's title as stored when the note is made and the project's name, never agent
 output: a note shows on a lock screen and passes the browser vendor's push service. One worker delivers the notes
 in the order they were made (a newer note of the same tag must arrive last); with 64 waiting, the oldest waiting
 one is dropped.
 
-Nothing is sent while a Flow tab is visible and focused: the tab reports every 20 s, the server forgets it after
-45 s (memory only). The signing key (VAPID) is derived from `BACKEND_SEAL_KEY`: a changed key orphans every
+Nothing is sent while a Flow tab is present: visible, focused and with input in the last 5 minutes (the UI decides
+and reports every 20 s; the server forgets a tab after 45 s without a report, memory only). A waiting note
+(`needs you`) held back that way is kept, the newest per session, at most 32: once no tab is present (the last
+tab's report that it left, else a look every 15 s) it is delivered if the session still waits with that status and
+is not archived, else forgotten. Other notes are dropped. The signing key (VAPID) is derived from `BACKEND_SEAL_KEY`: a changed key orphans every
 subscription (each is dropped at its next send), and dev mode without the variable has push off. An endpoint is
 accepted only on the browser vendors' push hosts (Google, Mozilla, Apple, Microsoft). Every session shares the one
 owner: notifications isolate nothing between sessions.

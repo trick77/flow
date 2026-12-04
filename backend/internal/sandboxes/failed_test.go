@@ -48,6 +48,54 @@ func TestFailed_toldOnEnteringFailed(t *testing.T) {
 	}
 }
 
+// failingStop refuses every Stop.
+type failingStop struct{ *sandboxfake.Runtime }
+
+func (failingStop) Stop(context.Context, string, time.Duration) error {
+	return errors.New("incus away")
+}
+
+// Failed counts the state before the operation, not the setup or stopping it wrote: a retry of a failed sandbox
+// that fails again, its setup mark (Setup) and a stop of it that fails are no news; a failure after it was warm
+// again is.
+func TestFailed_retriesOfAFailedSandboxAreSilent(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	var codes []string
+	r.m.Failed = func(code string) { codes = append(codes, code) }
+	failing := func(string, sandbox.Command) (sandbox.Result, error) {
+		return sandbox.Result{ExitCode: 1, Stderr: []byte("no systemd")}, nil
+	}
+	r.rt.ExecFunc = failing
+	r.m.Version = "other"
+	if _, err := r.m.Ensure(ctx); err == nil {
+		t.Fatal("Ensure: no error")
+	}
+	if _, err := r.m.Ensure(ctx); err == nil || len(codes) != 1 {
+		t.Fatalf("retry: %v, codes %v", err, codes)
+	}
+	r.m.markSetup() // a start's setup mark over the failed row, then the bring-up
+	if _, err := r.m.Ensure(ctx); err == nil || len(codes) != 1 {
+		t.Fatalf("start after the mark: %v, codes %v", err, codes)
+	}
+	r.m.Runtime = failingStop{r.rt}
+	if err := r.m.Stop(ctx); err == nil || len(codes) != 1 {
+		t.Fatalf("stop: %v, codes %v", err, codes)
+	}
+	r.m.Runtime = r.rt
+
+	r.rt.ExecFunc, r.m.Version = nil, "fake"
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.m.Forget()
+	_ = r.rt.Stop(ctx, "flow-sandbox", time.Second) // behind Flow's back: the next start delivers again and fails
+	r.rt.ExecFunc, r.m.Version = failing, "other"
+	if _, err := r.m.Ensure(ctx); err == nil || len(codes) != 2 {
+		t.Errorf("failure after warm: %v, codes %v", err, codes)
+	}
+}
+
 // A repository's setup turning failed tells SetupFailed once with the project and the repository; failing again
 // does not.
 func TestSetupFailed_toldOnEnteringFailed(t *testing.T) {
