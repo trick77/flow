@@ -258,6 +258,9 @@ type fakeServe struct {
 	shellHold   chan struct{}
 	shellStatus int
 	onShellKill func(id string)
+	// eventHold, when set, holds every /api/event request before its headers until the caller gives up: a connect
+	// that hangs.
+	eventHold chan struct{}
 }
 
 // shell answers POST /api/session/{id}/shell: it lasts as long as the command, which the test's hold stands for.
@@ -774,8 +777,15 @@ func answer(w http.ResponseWriter, status int) {
 func (f *fakeServe) events(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.eventCalls++
-	status, gate := f.eventStatus, f.gate
+	status, gate, hold := f.eventStatus, f.gate, f.eventHold
 	f.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-r.Context().Done():
+			return
+		}
+	}
 	if status != 0 {
 		w.WriteHeader(status)
 		return
@@ -7513,6 +7523,21 @@ func TestSubagentBreakChildRuns(t *testing.T) {
 // A break during which the child ended and its report run ran and ended: the child's rest and its end come from its
 // record, the report run's from the parent's, and the cover turn ends once with the sums of both.
 func TestSubagentBreakChildAndReportEnded(t *testing.T) {
+	t.Run("plain", func(t *testing.T) { subagentBreakChildAndReportEnded(t, nil) })
+	// A command the owner ran between the last end and the report, and its result item, start no run: the report run
+	// after them is still found.
+	t.Run("user shell before the report", func(t *testing.T) {
+		subagentBreakChildAndReportEnded(t, []map[string]any{
+			{"id": "msg_shellresult", "type": "synthetic",
+				"metadata": map[string]any{"source": "shell", "shellID": "sh_1", "state": "completed"}},
+			{"id": "msg_shell", "type": "shell", "shellID": "sh_1", "command": "ls"},
+		})
+	})
+}
+
+// subagentBreakChildAndReportEnded runs that break; between are record entries that sit between the last turn's end and
+// the report's trigger, newest first.
+func subagentBreakChildAndReportEnded(t *testing.T, between []map[string]any) {
 	const child = "ses_child"
 	f := newFake(t)
 	f.active = false
@@ -7527,9 +7552,9 @@ func TestSubagentBreakChildAndReportEnded(t *testing.T) {
 		recordStep("msg_rep", "the report", 10, 1),
 		{"id": "msg_res", "type": "synthetic",
 			"metadata": map[string]any{"source": "subagent", "childID": child, "state": "completed"}},
-		idleEntry("msg_lidle", "succeeded"),
-		{"id": firstPrompt, "type": "user"},
 	}
+	f.messageList = append(f.messageList, between...)
+	f.messageList = append(f.messageList, idleEntry("msg_lidle", "succeeded"), map[string]any{"id": firstPrompt, "type": "user"})
 	r := breakRig(t, opts{serve: f})
 	f.closeStreams()
 	r.waitKind(event.KindTurnEnded, 2)
@@ -9299,35 +9324,31 @@ func TestUserShellStartLostRecovered(t *testing.T) {
 	}
 }
 
-// A stop kills the owner's command that runs, with no turn open: the kill's end frame ends its row as interrupted.
+// A turn's stop leaves the owner's command running (the host also stops a turn to make way for a message); the stop of
+// the shells kills it, and the kill's end frame ends its row as interrupted.
 func TestUserShellInterruptKills(t *testing.T) {
 	_, killed := userShellFrames(t)
 	const run = "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c71"
 	f := newFake(t)
+	r := providerRig(t, f)
+	startProviderRun(t, r)
+	f.mu.Lock()
 	f.shellHold = make(chan struct{})
-	f.onShell = func(id, _ string) {
-		for _, fr := range killed {
-			raw := strings.ReplaceAll(fr.raw, userShellKilledStart, "evt_"+strings.TrimPrefix(id, "msg_"))
-			if fr.typ == "session.shell.ended" {
-				return
-			}
-			if fr.typ == "session.shell.started" || fr.typ == "shell.created" {
-				f.push(raw)
-			}
-		}
-	}
-	f.onShellKill = func(string) {
-		for _, fr := range killed {
-			if fr.typ != "session.shell.started" && fr.typ != "shell.created" {
-				f.push(fr.raw)
-			}
-		}
-		close(f.shellHold)
-	}
-	r := newRig(t, opts{serve: f})
+	f.onShell = func(id, _ string) { pushStart(f, killed, id) }
+	f.onShellKill = func(string) { pushKilledEnd(f, killed) }
+	f.mu.Unlock()
 	r.shellRun(run, "sleep 20; echo done")
 	r.waitKind(event.KindToolStarted, 1)
+	interrupts := f.interruptCount()
 	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	// The turn's stop reached the adapter once it interrupted the session.
+	waitFor(t, "the turn's stop", func() bool { return f.interruptCount() > interrupts })
+	if _, kills := f.shellCalls(); len(kills) != 0 {
+		t.Errorf("kills %v after the turn's stop, want none", kills)
+	}
+	if _, err := r.h.Command(command(t, "i2", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true})); err != nil {
 		t.Fatal(err)
 	}
 	evs := r.waitKind(event.KindToolFinished, 1)
@@ -9338,9 +9359,6 @@ func TestUserShellInterruptKills(t *testing.T) {
 	if len(ends) != 1 || ends[0].Status != event.ToolStatusInterrupted ||
 		ends[0].Output != "Shell command output is no longer available." {
 		t.Errorf("tool.finished %+v", ends)
-	}
-	if n := count(evs, event.KindTurnStarted); n != 0 {
-		t.Errorf("%d turn.started, want none", n)
 	}
 }
 
@@ -9380,5 +9398,16 @@ func TestUserShellKilledOnStop(t *testing.T) {
 	r.stop()
 	if _, kills := f.shellCalls(); !slices.Equal(kills, []string{userShellKilled}) {
 		t.Errorf("kills %v", kills)
+	}
+}
+
+// A host that stops while the event stream's connect hangs does not wait for the connect's bound.
+func TestStopDuringHangingConnect(t *testing.T) {
+	f := newFake(t)
+	f.eventHold = make(chan struct{})
+	r := newRig(t, opts{serve: f})
+	waitFor(t, "the connect", func() bool { return f.eventCount() > 0 })
+	if took := r.stop(); took > 2*time.Second {
+		t.Errorf("stop took %s, want it prompt", took)
 	}
 }
