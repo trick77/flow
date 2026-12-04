@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/trick77/flow/internal/adapterkit"
@@ -48,6 +49,8 @@ var (
 	// ShellStopWait bounds how long a host that goes away waits for the start frames of the owner's commands it
 	// started, so it can kill them (stopShells).
 	ShellStopWait = 2 * time.Second
+	// ShellKillGrace is how long a command the adapter sent SIGTERM has to end before its process group gets SIGKILL.
+	ShellKillGrace = 5 * time.Second
 )
 
 // reportStopTries is how many waits stopTurn spreads its interrupts of the parent over ReportStopBound with.
@@ -297,8 +300,10 @@ type run struct {
 	userShells   map[string]*userShell
 	shellRows    map[string]*userShell
 	shellAnswers chan shellAnswer
-	shellItems   map[string]bool
-	unposted     bool
+	// shellGrace brings a command whose SIGTERM grace ran out back into the loop (killShell, shellGraceOver).
+	shellGrace chan *userShell
+	shellItems map[string]bool
+	unposted   bool
 	// closedRuns are the runIds of the last commands whose row ended before their start frame was seen, oldest first,
 	// at most maxClosedRuns: a start frame that still comes for one is killed, not shown (closeShell).
 	closedRuns []string
@@ -318,7 +323,15 @@ type userShell struct {
 	// stop came before the start frame, so the shell is killed once its id is known. closed: the row ended without
 	// the end frame (a failed call, lost frames), and the command is forgotten (closeShell).
 	answered, unseen, kill, closed bool
+	// pid is the command's process (from the start frame), the leader of its own process group; 0 when unknown.
+	pid int
+	// killRequested: a stop or the time limit asked for its kill, so its end is interrupted whatever it reports.
+	// termSent: its process group got SIGTERM, and SIGKILL follows unless its end frame comes within ShellKillGrace.
+	killRequested, termSent bool
 }
+
+// KillGroup signals the process group pgid leads. A var for tests, which must never signal a real process.
+var KillGroup = func(pgid int, sig syscall.Signal) error { return syscall.Kill(-pgid, sig) }
 
 // shellAnswer is how a shell.run's call returned: err when it failed, timedOut when ShellTimeout ended it.
 type shellAnswer struct {
@@ -376,7 +389,8 @@ func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 		effort = event.EffortDefault
 	}
 	r := &run{a: a, ctx: ctx, out: out, sid: sessionID(a.cfg.Session), delay: a.cfg.Reconnect,
-		mode: mode, cap: modeCap, model: model, effort: effort, shellAnswers: make(chan shellAnswer, 16)}
+		mode: mode, cap: modeCap, model: model, effort: effort, shellAnswers: make(chan shellAnswer, 16),
+		shellGrace: make(chan *userShell)}
 	// The requests read the mode and cap at each prompt, since a settings.set changes them while the run lives, and
 	// the tool lookup from the open turn: without one no call is known.
 	r.requests = &requests{r: a.cfg.Client, sid: r.sid, cwd: a.cfg.Dir,
@@ -410,6 +424,8 @@ func (r *run) loop() {
 			return
 		case a := <-r.shellAnswers:
 			r.shellAnswered(a)
+		case sh := <-r.shellGrace:
+			r.shellGraceOver(sh)
 		case <-r.a.q.Wake():
 		case fr, ok := <-r.frames:
 			if !ok {
@@ -3237,7 +3253,7 @@ func (r *run) shellAnswered(a shellAnswer) {
 	switch {
 	case a.timedOut && sh.shellID != "" && !sh.unseen:
 		r.a.cfg.Log.Warn("opencode shell command timed out", "cmd", sh.cmd, "shell", sh.shellID)
-		r.killShell(r.ctx, sh.shellID)
+		r.killShell(r.ctx, sh)
 	case a.timedOut && sh.shellID == "":
 		r.closeShell(sh, fmt.Errorf("the command did not start within %s", ShellTimeout))
 	case a.err != nil && sh.shellID == "":
@@ -3245,7 +3261,7 @@ func (r *run) shellAnswered(a shellAnswer) {
 		r.closeShell(sh, a.err)
 	case sh.unseen:
 		if a.timedOut {
-			r.killShell(r.ctx, sh.shellID)
+			r.killShell(r.ctx, sh)
 		}
 		r.closeShell(sh, errors.New("the opencode event stream broke while the command ran: its output was not seen"))
 	}
@@ -3319,24 +3335,28 @@ func (r *run) userShellFrame(env Envelope) {
 			return // seen already
 		}
 		run := strings.TrimPrefix(env.ID, "evt_")
+		pid := shellPID(env.Data)
 		if i := slices.Index(r.closedRuns, run); i >= 0 {
-			// Its row ended already (the call failed or timed out first): the command is not left running unseen.
+			// Its row ended already (the call failed or timed out first): the command is not left running unseen. It
+			// is followed without a row until its end frame, so its process group is signalled only while it runs.
 			r.closedRuns = slices.Delete(r.closedRuns, i, i+1)
-			r.killShell(r.ctx, s.ID)
+			sh = &userShell{command: s.Command, shellID: s.ID, pid: pid, closed: true}
+			r.shellRows[s.ID] = sh
+			r.killShell(r.ctx, sh)
 			return
 		}
 		sh = r.userShells[run]
 		if sh == nil || sh.shellID != "" {
 			sh = &userShell{command: s.Command}
 		}
-		sh.shellID = s.ID
+		sh.shellID, sh.pid = s.ID, pid
 		r.shellRows[s.ID] = sh
 		sh.toolID = s.ID
 		start := userShellStarted(s)
 		start.Cmd = sh.cmd
 		r.emit(start)
 		if sh.kill {
-			r.killShell(r.ctx, s.ID)
+			r.killShell(r.ctx, sh)
 		}
 		return
 	}
@@ -3372,6 +3392,11 @@ func (r *run) userShellFrame(env Envelope) {
 			return
 		}
 	}
+	if sh.killRequested {
+		// The adapter's stop ended it, by the server's remove or its own signal: a command a SIGTERM ended reports
+		// itself exited (143) or signalled. The code it reported stays in the result.
+		s.Status = "killed"
+	}
 	end := userShellFinished(s, o)
 	end.Cmd = sh.cmd
 	r.emit(end)
@@ -3389,42 +3414,79 @@ func (r *run) killShells(ctx context.Context) {
 			sh.kill = true
 			continue
 		}
-		r.killShell(ctx, sh.shellID)
+		r.killShell(ctx, sh)
 	}
 }
 
 // stopShells kills the owner's commands that run when the host goes away: nobody would see their end. A command whose
-// start frame was not seen yet has no id to kill it by: the stream, still open, is read for those start frames for
-// at most ShellStopWait, and each is killed once its id comes.
+// start frame was not seen yet has no id to kill it by: the stream, still open, is read for those start frames, and
+// each is killed once its id comes. The same reading waits for the end frames of the commands whose process group got
+// SIGTERM, and what has not ended when the wait is over gets SIGKILL here: no grace timer outlives Run. The whole wait
+// is bounded by ShellStopWait, and by ShellKillGrace once a SIGTERM went out.
 func (r *run) stopShells() {
-	if len(r.userShells) == 0 {
+	if len(r.userShells) == 0 && !r.signalledShells() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), 5*time.Second)
 	defer cancel()
 	r.killShells(ctx)
-	deadline := time.NewTimer(ShellStopWait)
+	defer r.killSignalled()
+	deadline := time.NewTimer(min(ShellStopWait, ShellKillGrace))
 	defer deadline.Stop()
-	for r.frames != nil && r.unstartedShells() {
+	for r.frames != nil && (r.unstartedShells() || r.signalledShells()) {
 		select {
 		case fr, ok := <-r.frames:
 			if !ok || fr.err != nil {
 				return
 			}
 			env := fr.env
-			if env.SessionID != r.sid || env.Type != "session.shell.started" {
+			if env.SessionID != r.sid {
 				continue
 			}
-			sh := r.userShells[strings.TrimPrefix(env.ID, "evt_")]
 			s, _, ok := decodeUserShell(env.Data)
-			if sh == nil || sh.closed || sh.shellID != "" || !ok {
+			if !ok {
 				continue
 			}
-			sh.shellID = s.ID
-			r.killShell(ctx, s.ID)
+			switch env.Type {
+			case "session.shell.started":
+				sh := r.userShells[strings.TrimPrefix(env.ID, "evt_")]
+				if sh == nil || sh.closed || sh.shellID != "" {
+					continue
+				}
+				sh.shellID, sh.pid = s.ID, shellPID(env.Data)
+				if r.shellRows == nil {
+					r.shellRows = map[string]*userShell{}
+				}
+				r.shellRows[s.ID] = sh
+				r.killShell(ctx, sh)
+			case "session.shell.ended":
+				// It ended: its process group is no longer signalled. Nobody takes its row any more.
+				delete(r.shellRows, s.ID)
+			}
 		case <-deadline.C:
-			r.a.cfg.Log.Warn("opencode shell commands not seen started while stopping")
+			if r.unstartedShells() {
+				r.a.cfg.Log.Warn("opencode shell commands not seen started while stopping")
+			}
 			return
+		}
+	}
+}
+
+// signalledShells reports whether a command whose process group got SIGTERM has not ended yet.
+func (r *run) signalledShells() bool {
+	for _, sh := range r.shellRows {
+		if sh.termSent {
+			return true
+		}
+	}
+	return false
+}
+
+// killSignalled sends SIGKILL to every command that got SIGTERM and whose end frame has not come.
+func (r *run) killSignalled() {
+	for _, id := range slices.Sorted(maps.Keys(r.shellRows)) {
+		if sh := r.shellRows[id]; sh.termSent {
+			r.signalShell(sh, syscall.SIGKILL)
 		}
 	}
 }
@@ -3439,11 +3501,62 @@ func (r *run) unstartedShells() bool {
 	return false
 }
 
-// killShell stops one shell; its end frame (status killed) ends its row.
-func (r *run) killShell(ctx context.Context, id string) {
-	if err := r.a.cfg.Client.KillShell(ctx, id); err != nil {
-		r.a.cfg.Log.Warn("opencode shell command not killed", "shell", id, "err", err)
+// killShell stops one command of the owner's; its end frame ends its row, as interrupted. The server's remove ends a
+// command it spawned itself (measured on macOS), but on Linux the command runs in serve's pty daemon, where the remove
+// leaves it running (opencode 2.4.4): so the adapter also sends SIGTERM to the command's process group (the pid from
+// its start frame leads its own group, as the same user in the same container), and SIGKILL when its end frame has
+// not come within ShellKillGrace. Only while the end frame has not come: a pid is free for reuse after it.
+func (r *run) killShell(ctx context.Context, sh *userShell) {
+	sh.killRequested = true
+	if err := r.a.cfg.Client.KillShell(ctx, sh.shellID); err != nil {
+		r.a.cfg.Log.Warn("opencode shell command not killed", "shell", sh.shellID, "err", err)
 	}
+	if sh.pid <= 0 || sh.termSent || r.shellRows[sh.shellID] != sh {
+		return
+	}
+	sh.termSent = true
+	r.signalShell(sh, syscall.SIGTERM)
+	time.AfterFunc(ShellKillGrace, func() {
+		select {
+		case r.shellGrace <- sh:
+		case <-r.ctx.Done(): // the host stops: stopShells sends what is left its SIGKILL
+		}
+	})
+}
+
+// shellGraceOver sends SIGKILL to a command whose SIGTERM grace ran out, unless its end frame came meanwhile.
+func (r *run) shellGraceOver(sh *userShell) {
+	if r.shellRows[sh.shellID] != sh {
+		return
+	}
+	r.a.cfg.Log.Warn("opencode shell command did not end on SIGTERM", "shell", sh.shellID, "pid", sh.pid)
+	r.signalShell(sh, syscall.SIGKILL)
+}
+
+// signalShell signals a command's process group. One that is gone already (ESRCH), or no longer this user's (EPERM),
+// is nothing to stop.
+func (r *run) signalShell(sh *userShell, sig syscall.Signal) {
+	err := KillGroup(sh.pid, sig)
+	switch {
+	case err == nil:
+	case errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM):
+		r.a.cfg.Log.Debug("opencode shell command not signalled", "shell", sh.shellID, "pid", sh.pid, "sig", sig,
+			"err", err)
+	default:
+		r.a.cfg.Log.Warn("opencode shell command not signalled", "shell", sh.shellID, "pid", sh.pid, "sig", sig,
+			"err", err)
+	}
+}
+
+// shellPID is the pid a session.shell.started frame names for the command; 0 without one.
+func shellPID(data json.RawMessage) int {
+	var d struct {
+		Shell struct {
+			PID int `json:"pid"`
+		} `json:"shell"`
+	}
+	_ = json.Unmarshal(data, &d)
+	return d.Shell.PID
 }
 
 // userShellItem reports whether a synthetic inbox item carries the result of a command the owner ran: source shell
