@@ -27,9 +27,16 @@ type Store interface {
 	// field writes nothing and returns nil without looking. The caller validates (validName,
 	// apitypes.ValidDefaultModel).
 	Update(ctx context.Context, id string, p Patch) error
-	// Delete removes the project with its repositories, sandbox row and archived sessions; ErrHasSessions, and
-	// nothing removed, while another session exists (made after the caller's own count).
+	// Delete removes the project with its repositories, sandbox row and archived sessions, and records its Cleanup
+	// in the same transaction; ErrHasSessions, and nothing removed or recorded, while another session exists (made
+	// after the caller's own count).
 	Delete(ctx context.Context, id string) error
+	// Cleanups are the pending cleanups, oldest first.
+	Cleanups(ctx context.Context) ([]Cleanup, error)
+	// CleanupAttempt increments a cleanup's attempt and returns it; ErrNotFound when none is pending for dir.
+	CleanupAttempt(ctx context.Context, dir string) (int, error)
+	// CleanupDone drops a cleanup; one already gone is no error.
+	CleanupDone(ctx context.Context, dir string) error
 	Repos(ctx context.Context, projectID string) ([]Repo, error)
 	Repo(ctx context.Context, id string) (Repo, error)
 	AddRepo(ctx context.Context, r Repo) error

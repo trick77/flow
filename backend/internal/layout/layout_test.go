@@ -18,6 +18,8 @@ func TestPaths(t *testing.T) {
 		HostSocket(id):                           "/run/flow/sessions/" + id + "/host.sock",
 		SessionSpecFile(id):                      "/srv/flow-work/sessions/" + id + "/spec.json",
 		SessionClaim("web-4c5d", "flaky"):        "/srv/flow-work/session-dirs/web-4c5d/flaky",
+		SessionClaims("web-4c5d"):                "/srv/flow-work/session-dirs/web-4c5d",
+		SessionLogDir(id):                        "/srv/flow-work/sessions/" + id,
 		TerminalSocket("t1"):                     "/run/flow/terminals/t1.sock",
 		Release("0.3.0"):                         "/opt/flow/releases/0.3.0",
 		HostUnit(id):                             "flow-session-" + id + ".service",
@@ -140,6 +142,30 @@ func TestValidProjectDir(t *testing.T) {
 	} {
 		if ValidProjectDir(s) != want {
 			t.Errorf("ValidProjectDir(%q) = %v", s, !want)
+		}
+	}
+}
+
+// A cleanup job id of the longest project dir is a unit-name part, parses back, and refuses what it never makes.
+func TestCleanupJobID(t *testing.T) {
+	pd := ProjectDir(strings.Repeat("w", 40), "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d")
+	if len(pd) != 31 {
+		t.Fatalf("longest project dir %q (%d)", pd, len(pd))
+	}
+	id := CleanupJobID(pd, 1<<31-1)
+	if !ValidName(id) {
+		t.Errorf("id %q (%d)", id, len(id))
+	}
+	if got, n, ok := ParseCleanupJobID(id); !ok || got != pd || n != 1<<31-1 {
+		t.Errorf("parse %q: %s %d %v", id, got, n, ok)
+	}
+	if got, n, ok := ParseCleanupJobID("cleanup-web-4c5d-0"); !ok || got != "web-4c5d" || n != 0 {
+		t.Errorf("parse: %s %d %v", got, n, ok)
+	}
+	for _, bad := range []string{"cleanup-", "cleanup-web", "cleanup-web-", "cleanup--1", "cleanup-web.x-1",
+		"cleanup-web-01", "cleanup-web-1-", "cleanup-web-+1", "cleanup-Web-1", "setup-web-1", "cleanup-" + strings.Repeat("a", 60) + "-1"} {
+		if _, _, ok := ParseCleanupJobID(bad); ok {
+			t.Errorf("%q parsed", bad)
 		}
 	}
 }

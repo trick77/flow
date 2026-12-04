@@ -479,6 +479,11 @@ const (
 	// replaced (local commits or changes, or not a checkout git can read); any other non-zero: git failed (network,
 	// auth, repository missing).
 	JobConfigSync JobKind = "config_sync"
+	// JobProjectCleanup removes a deleted project's work (ProjectDir, layout.CleanupJobID): every SessionIDs
+	// session's host and terminals are stopped and flowd's state of it dropped, then, as root and never through a
+	// link, its log directory, the project's directory in layout.Work (checkouts, worktrees) and its claims go.
+	// Idempotent: what is gone already counts as removed. Exit 0: all of it is gone.
+	JobProjectCleanup JobKind = "project_cleanup"
 )
 
 // JobSpec starts a job; idempotent by ID (a running or finished job with the ID is reported, not started again).
@@ -488,8 +493,11 @@ type JobSpec struct {
 	Kind JobKind `json:"kind"`
 	// Repo is owner/name for JobSetup, the config repository for JobConfigSync (empty for a config sync: unlink).
 	Repo string `json:"repo"`
-	// ProjectDir is the project directory of a JobSetup's repository (layout.ProjectDir); unused by a config sync.
+	// ProjectDir is the project directory of a JobSetup's repository or a JobProjectCleanup's project
+	// (layout.ProjectDir); unused by a config sync.
 	ProjectDir string `json:"projectDir,omitempty"`
+	// SessionIDs are a JobProjectCleanup's sessions, every one the project had.
+	SessionIDs []string `json:"sessionIds,omitempty"`
 	// DefaultBranch is a JobSetup's branch, as in RepoSpec. flowd reads the script from origin/<DefaultBranch> and
 	// refuses the job when its blob is not the one the id names (layout.SetupJobID).
 	DefaultBranch string `json:"defaultBranch,omitempty"`

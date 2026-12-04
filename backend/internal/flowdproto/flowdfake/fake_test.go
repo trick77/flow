@@ -295,6 +295,21 @@ func TestJobs(t *testing.T) {
 	if _, err := f.JobLog(ctx, "x", 0); !errors.Is(err, flowdproto.ErrNotFound) {
 		t.Errorf("missing job log: %v", err)
 	}
+	f.JobScript = New("sb2").JobScript
+	if _, err := f.StartJob(ctx, flowdproto.JobSpec{ID: layout.CleanupJobID("demo-abc123", 1),
+		Kind: flowdproto.JobProjectCleanup, ProjectDir: "other-abc123"}); !errors.Is(err, flowdproto.ErrInvalid) {
+		t.Errorf("a cleanup of another project dir: %v", err)
+	}
+	cleanup := flowdproto.JobSpec{ID: layout.CleanupJobID("demo-abc123", 1), Kind: flowdproto.JobProjectCleanup,
+		ProjectDir: "demo-abc123", SessionIDs: []string{"s1", "s2"}}
+	if st, err := f.StartJob(ctx, cleanup); err != nil || !st.Done || st.ExitCode != 0 ||
+		st.Kind != flowdproto.JobProjectCleanup {
+		t.Errorf("cleanup = %+v, %v", st, err)
+	}
+	specs := f.JobSpecs()
+	if last := specs[len(specs)-1]; last.ID != cleanup.ID || strings.Join(last.SessionIDs, ",") != "s1,s2" {
+		t.Errorf("recorded spec %+v", last)
+	}
 }
 
 func TestJournal(t *testing.T) {
