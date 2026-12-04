@@ -299,7 +299,13 @@ type run struct {
 	shellAnswers chan shellAnswer
 	shellItems   map[string]bool
 	unposted     bool
+	// closedRuns are the runIds of the last commands whose row ended before their start frame was seen, oldest first,
+	// at most maxClosedRuns: a start frame that still comes for one is killed, not shown (closeShell).
+	closedRuns []string
 }
+
+// maxClosedRuns bounds closedRuns: a start frame comes within the call that started it, so only the last few matter.
+const maxClosedRuns = 32
 
 // userShell is one command the owner ran in bash mode, from its shell.run to its row's end.
 type userShell struct {
@@ -310,7 +316,7 @@ type userShell struct {
 	shellID, toolID string
 	// answered: the call returned. unseen: the stream broke while the command ran, so its frames may be lost. kill: a
 	// stop came before the start frame, so the shell is killed once its id is known. closed: the row ended without
-	// the end frame (a failed call, lost frames); a late frame of it is dropped.
+	// the end frame (a failed call, lost frames), and the command is forgotten (closeShell).
 	answered, unseen, kill, closed bool
 }
 
@@ -456,12 +462,21 @@ func (r *run) loop() {
 // open opens the event stream and starts its reader; a failure is logged once per run of failures and retried
 // after the growing wait.
 func (r *run) open() {
-	// The stream outlives ctx until closeStream: a host that stops still reads the start frames of the owner's
-	// commands it has to kill (stopShells). Every way out of Run closes it.
-	base := context.WithoutCancel(r.ctx)
+	// An open stream outlives ctx until closeStream: a host that stops still reads the start frames of the owner's
+	// commands it has to kill (stopShells), and every way out of Run closes it. The connect itself ends with ctx, so a
+	// stop during a connect that hangs does not wait for it.
+	base, cancel := context.WithCancel(context.WithoutCancel(r.ctx))
+	unhook := context.AfterFunc(r.ctx, cancel)
 	s, err := r.a.cfg.Client.Events(base)
+	if !unhook() && err == nil {
+		// ctx ended while the stream connected: nothing reads it any more.
+		_ = s.Close()
+		err = r.ctx.Err()
+	}
 	if err != nil {
-		if !r.openFailed {
+		cancel()
+		// A host that stops has nothing to report; the retry still goes in, so a wait for the stream sees ctx end.
+		if !r.openFailed && r.ctx.Err() == nil {
 			r.a.cfg.Log.Warn("opencode event stream not opened", "err", err)
 			r.openFailed = true
 		}
@@ -471,10 +486,9 @@ func (r *run) open() {
 	r.openFailed = false
 	r.stream = s
 	r.connected = false
-	stctx, cancel := context.WithCancel(base)
 	r.readCancel = cancel
 	r.frames = make(chan frameMsg, 64)
-	go r.read(stctx, s, r.frames)
+	go r.read(base, s, r.frames)
 }
 
 // read feeds a stream's frames to Run until the stream breaks or stctx ends. A frame whose envelope does not decode
@@ -776,6 +790,8 @@ func (r *run) reportRecord() (trigger string, rest []Message, ok bool) {
 			afterEnd = true
 		case afterEnd && m.Type == "synthetic" && m.Metadata.ChildID != "":
 			return m.ID, msgs[i:], true
+		case userShellEntry(m):
+			// A command of the owner's or its result starts no run: a report run after it still follows the end.
 		default:
 			afterEnd = false
 		}
@@ -2925,8 +2941,6 @@ func (r *run) command(c event.Command) {
 	case event.CmdShellRun:
 		r.shell(c)
 	case event.CmdTurnInterrupt:
-		// Any stop ends the owner's commands that run too, a turn open or not.
-		r.killShells(r.ctx)
 		var p event.TurnInterrupt
 		if len(c.Data) > 0 {
 			if err := json.Unmarshal(c.Data, &p); err != nil {
@@ -2936,7 +2950,9 @@ func (r *run) command(c event.Command) {
 			}
 		}
 		if p.Shells {
-			// A stop of the owner's commands alone: the turn and the background work go on.
+			// A stop of the owner's commands alone: the turn and the background work go on. Only this stop kills
+			// them: a plain one is also what the host sends to make way for a message, which must not end them.
+			r.killShells(r.ctx)
 			return
 		}
 		r.interrupt(p)
@@ -3174,9 +3190,11 @@ func (r *run) shell(c event.Command) {
 		r.a.cfg.Log.Warn("opencode shell.run unreadable", "cmd", c.ID, "err", err)
 		return
 	}
-	if r.userShells[p.RunID] != nil {
+	if sh := r.userShells[p.RunID]; sh != nil && !sh.closed {
 		return // a repeat of a command that runs
 	}
+	// A run started again after its row ended: a start frame under its runId is this run's from here.
+	r.closedRuns = slices.DeleteFunc(r.closedRuns, func(run string) bool { return run == p.RunID })
 	if r.userShells == nil {
 		r.userShells = map[string]*userShell{}
 	}
@@ -3249,9 +3267,23 @@ func (r *run) shellsUnseen() {
 }
 
 // closeShell ends a command's row without its end frame, as an error carrying why: its start too when that never went
-// out (under "shell-<runId>"). The command stays known as closed, so a late frame of it adds nothing.
+// out (under "shell-<runId>"). The command is forgotten; only its runId stays among the last closed ones, so a start
+// frame that still comes is killed instead of shown (userShellFrame). An end frame that still comes has no start this
+// life saw, and is dropped like any such end.
 func (r *run) closeShell(sh *userShell, why error) {
 	sh.closed = true
+	if r.userShells[sh.run] == sh {
+		delete(r.userShells, sh.run)
+	}
+	if sh.shellID != "" && r.shellRows[sh.shellID] == sh {
+		delete(r.shellRows, sh.shellID)
+	}
+	if sh.shellID == "" {
+		r.closedRuns = append(r.closedRuns, sh.run)
+		if len(r.closedRuns) > maxClosedRuns {
+			r.closedRuns = slices.Delete(r.closedRuns, 0, len(r.closedRuns)-maxClosedRuns)
+		}
+	}
 	if sh.toolID == "" {
 		sh.toolID = "shell-" + sh.run
 		start := userShellStarted(shellInfo{ID: sh.toolID, Command: sh.command})
@@ -3286,17 +3318,19 @@ func (r *run) userShellFrame(env Envelope) {
 		if sh != nil {
 			return // seen already
 		}
-		sh = r.userShells[strings.TrimPrefix(env.ID, "evt_")]
+		run := strings.TrimPrefix(env.ID, "evt_")
+		if i := slices.Index(r.closedRuns, run); i >= 0 {
+			// Its row ended already (the call failed or timed out first): the command is not left running unseen.
+			r.closedRuns = slices.Delete(r.closedRuns, i, i+1)
+			r.killShell(r.ctx, s.ID)
+			return
+		}
+		sh = r.userShells[run]
 		if sh == nil || sh.shellID != "" {
 			sh = &userShell{command: s.Command}
 		}
 		sh.shellID = s.ID
 		r.shellRows[s.ID] = sh
-		if sh.closed {
-			// Its row ended already (the call failed or timed out first): the command is not left running unseen.
-			r.killShell(r.ctx, s.ID)
-			return
-		}
 		sh.toolID = s.ID
 		start := userShellStarted(s)
 		start.Cmd = sh.cmd

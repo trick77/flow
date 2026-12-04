@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/trick77/flow/internal/adapterkit"
@@ -1291,5 +1294,32 @@ func TestUserShellFinished(t *testing.T) {
 	_ = json.Unmarshal(userShellFinished(ok, shellOutput{Output: strings.Repeat("y", adapterkit.Cap+1)}).Data, &tf)
 	if !tf.OutputTruncated || len(tf.Output) > adapterkit.Cap {
 		t.Errorf("long output: truncated %v, %d bytes", tf.OutputTruncated, len(tf.Output))
+	}
+}
+
+// Commands the owner runs while the server cannot be reached each end as an error row, and none of them stays behind:
+// a closed command is forgotten, and only the last few runIds are kept, for a start frame that still comes.
+func TestUserShellsClosedForgotten(t *testing.T) {
+	old := CallTimeout
+	CallTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { CallTimeout = old })
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close() // nothing answers there: every connect fails
+	a := New(Config{Client: NewClient(srv.URL, "pw"), Session: "s1", Log: slog.New(slog.DiscardHandler)})
+	out := make(chan event.EventDraft, 1024)
+	r := &run{a: a, ctx: t.Context(), out: out, sid: sessionID("s1"), delay: time.Hour,
+		shellAnswers: make(chan shellAnswer, 16)}
+	defer r.closeStream()
+	for i := range maxClosedRuns + 8 {
+		run := "run-" + strconv.Itoa(i)
+		data, _ := json.Marshal(event.ShellRun{RunID: run, Command: "!cmd"})
+		r.command(event.Command{ID: run, Kind: event.CmdShellRun, Data: data})
+	}
+	if len(r.userShells) != 0 || len(r.shellRows) != 0 || len(r.closedRuns) != maxClosedRuns {
+		t.Errorf("userShells %d, shellRows %d, closedRuns %d (want 0, 0, %d)", len(r.userShells), len(r.shellRows),
+			len(r.closedRuns), maxClosedRuns)
+	}
+	if n := len(out); n != 2*(maxClosedRuns+8) {
+		t.Errorf("%d drafts, want a start and an error end per command", n)
 	}
 }
