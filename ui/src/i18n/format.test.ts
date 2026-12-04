@@ -1,6 +1,7 @@
 import {
   LOCALE,
   formatAgo,
+  formatCompact,
   formatDate,
   formatDateTime,
   formatNumber,
@@ -33,6 +34,13 @@ describe("format", () => {
   it("passes Intl options through", () => {
     expect(formatNumber(0.256, { style: "percent" })).toBe("26%");
     expect(formatNumber(1.23456, { maximumFractionDigits: 2 })).toBe("1.23");
+  });
+
+  it("shortens counts to one decimal with a capital K", () => {
+    expect(formatCompact(300)).toBe("300");
+    expect(formatCompact(1234)).toBe("1.2K");
+    expect(formatCompact(12345)).toBe("12.3K");
+    expect(formatCompact(1_000_000)).toBe("1M");
   });
 
   it("writes dates as dd.mm.yyyy", () => {

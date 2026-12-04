@@ -174,8 +174,10 @@ export const timeline = {
   workingLate: "Running in the background",
   // The running turn's thinking estimate, in place of "Working…".
   thinkingNow: "Thinking…",
-  thinkingTokens_one: "about {{n}} token",
-  thinkingTokens_other: "about {{n}} tokens",
+  thinkingTokens_one: "↓ {{n}} token",
+  thinkingTokens_other: "↓ {{n}} tokens",
+  thinkingTokensTitle_one: "about {{n}} token received (estimate)",
+  thinkingTokensTitle_other: "about {{n}} tokens received (estimate)",
   // A row of the agent's thinking, folded to its first line.
   thought: "Thought",
   // One sentence per notice code (docs/events.md, "Notice codes"). Codes are

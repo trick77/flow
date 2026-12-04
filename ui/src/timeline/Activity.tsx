@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { TOOL_KIND_VALUES, type ToolKind } from "../contract/events.gen";
-import { formatNumber } from "../i18n/format";
+import { formatCompact, formatNumber } from "../i18n/format";
 import { Icon, type IconName } from "../shell/Icon";
 import {
   type ActivityRow,
@@ -744,6 +744,30 @@ function Clock({ fold }: { fold: FoldItem }) {
   return <>{outcome ? label + t("separator") + outcome : label}</>;
 }
 
+// ThinkingTokens is the running turn's thinking estimate, compact ("↓ 1.8K
+// tokens"); the exact count is on hover.
+export function ThinkingTokens({
+  tokens,
+  className,
+}: {
+  tokens: number;
+  className?: string;
+}) {
+  const { t } = useTranslation("timeline");
+  const full = t("thinkingTokensTitle", {
+    count: tokens,
+    n: formatNumber(tokens),
+  });
+  return (
+    <span
+      className={className ? `thinking-tokens ${className}` : "thinking-tokens"}
+      title={full}
+    >
+      {t("thinkingTokens", { count: tokens, n: formatCompact(tokens) })}
+    </span>
+  );
+}
+
 // FoldLine is a group's one line. live: the group is the running turn's
 // last item, the one live indication of the turn, with the clock and the
 // current step (or the thinking estimate), one line whatever arrives. Any
@@ -796,11 +820,9 @@ function FoldLine({
                 text={t("thinkingNow")}
                 followed={thinking.tokens !== undefined}
               />
-              {thinking.tokens !== undefined &&
-                t("thinkingTokens", {
-                  count: thinking.tokens,
-                  n: formatNumber(thinking.tokens),
-                })}
+              {thinking.tokens !== undefined && (
+                <ThinkingTokens tokens={thinking.tokens} />
+              )}
             </>
           ) : (
             step && <StepHead row={step} />
