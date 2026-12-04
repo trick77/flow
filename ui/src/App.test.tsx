@@ -1970,6 +1970,8 @@ describe("App notifications", () => {
   beforeEach(() => {
     FakeEventSource.reset();
     clearSessionStreamCache();
+    // The full sidebar, not the rail an earlier test may have left stored.
+    window.localStorage.clear();
   });
 
   afterEach(() => {
@@ -2025,6 +2027,31 @@ describe("App notifications", () => {
     render(<App EventSource={FakeEventSource} />);
     expect(
       await screen.findByRole("heading", { level: 1, name: en.settings.title }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens a session archived from its row while its undo still runs", async () => {
+    installPush();
+    serve({ sessions: two(), projects: [project], calls: [] });
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", { level: 2, name: summary({}).title });
+    const list = screen.getByRole("navigation", {
+      name: en.sidebar.listLabel,
+    });
+    const wrap = within(list).getByRole("button", { name: /Third one/ })
+      .parentElement as HTMLElement;
+    await act(async () => {
+      fireEvent.click(
+        within(wrap).getByRole("button", { name: en.sidebar.archiveRow }),
+      );
+    });
+    expect(
+      within(list).queryByRole("button", { name: /Third one/ }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: en.sidebar.undo })).toBeVisible();
+    act(() => workerMessage({ type: "flow:navigate", url: "/?session=s3" }));
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Third one" }),
     ).toBeInTheDocument();
   });
 

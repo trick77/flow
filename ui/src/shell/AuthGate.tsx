@@ -17,7 +17,7 @@ import {
   onUnauthenticated,
 } from "../api";
 import type { ErrorCode } from "../api/types.gen";
-import { dropPush, leavePush } from "../notifications/pushDevice";
+import { dropPush } from "../notifications/pushDevice";
 import signInImage from "./sign-in.webp";
 
 // Account is the signed-in owner as the shell shows it.
@@ -71,13 +71,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
       .then((next) => {
         if (live) setState(next);
       });
-    // A sign-in that ran out: this browser's push subscription goes too,
-    // locally only (the server would refuse the call; it forgets the
-    // endpoint once the push service reports it gone). Not waited for.
-    const lapsed = () => {
-      void dropPush();
-      setState({ kind: "signedOut" });
-    };
+    // A sign-in that ran out keeps this browser's push subscription: the
+    // owner signs in again and expects notifications to go on, and nothing
+    // could make a dropped one anew without a tap.
+    const lapsed = () => setState({ kind: "signedOut" });
     const offUnauthenticated = onUnauthenticated(lapsed);
     // A stream that ended does not say why; only a definite "signed out"
     // swaps (a network blip must not).
@@ -98,16 +95,18 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   // A failed sign-out leaves the session as it was: the menu stays usable for
   // another try (an expired one already swapped through onUnauthenticated).
-  // This browser's push subscription goes first, on the server and in the
-  // browser, given at most 3 s; sign-out goes on regardless. (A sign-in that
-  // ran out drops it in the browser only, above.)
+  // A sign-out that went through drops this browser's push subscription,
+  // in the browser only (the server, signed out, would refuse the call; it
+  // forgets the endpoint once the push service reports it gone). Not
+  // waited for. A failed sign-out leaves push as it was.
   const signOut = useCallback(() => {
-    leavePush()
-      .then(() => logout())
-      .then(
-        () => setState({ kind: "signedOut" }),
-        () => {},
-      );
+    logout().then(
+      () => {
+        void dropPush();
+        setState({ kind: "signedOut" });
+      },
+      () => {},
+    );
   }, []);
 
   const name = state.kind === "signedIn" ? state.name : null;

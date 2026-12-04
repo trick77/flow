@@ -192,7 +192,12 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // message from the service worker when a notification is clicked; it
   // opens as a click in the sidebar or on a header button would. A session
   // the list does not hold yet reads the lists again and is waited for.
-  const sessionIds = useMemo(() => sessions.map((s) => s.id), [sessions]);
+  // Every session picked can resolve to (see selected): the listed ones and
+  // those archived from their row whose undo still runs.
+  const sessionIds = useMemo(
+    () => [...sessions, ...hidden].map((s) => s.id),
+    [sessions, hidden],
+  );
   const onTargetSession = useCallback(
     (id: string) => {
       onSelect(id);

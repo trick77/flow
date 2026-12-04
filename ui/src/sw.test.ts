@@ -13,9 +13,43 @@ interface FakeClient {
   postMessage: ReturnType<typeof vi.fn>;
 }
 
+interface FakePort {
+  onmessage: ((e: { data: unknown }) => void) | null;
+  closed: boolean;
+  postMessage: (data: unknown) => void;
+  close: () => void;
+}
+
+// FakeChannel delivers at once: port2's message reaches port1 while open.
+class FakeChannel {
+  port1: FakePort;
+  port2: FakePort;
+  constructor() {
+    const port1: FakePort = {
+      onmessage: null,
+      closed: false,
+      postMessage: () => {},
+      close: () => {
+        port1.closed = true;
+      },
+    };
+    this.port1 = port1;
+    this.port2 = {
+      onmessage: null,
+      closed: false,
+      postMessage: (data) => {
+        if (!port1.closed) port1.onmessage?.({ data });
+      },
+      close: () => {},
+    };
+  }
+}
+
+// client is a window; ack: what the page answers on the port (the
+// navigated answer by default, null for none).
 function client(
   url: string,
-  opts: { focused?: boolean; visible?: boolean } = {},
+  opts: { focused?: boolean; visible?: boolean; ack?: unknown } = {},
 ): FakeClient {
   const c: FakeClient = {
     url,
@@ -25,8 +59,18 @@ function client(
     postMessage: vi.fn(),
   };
   c.focus.mockResolvedValue(c);
+  const ack = "ack" in opts ? opts.ack : { type: "flow:navigated" };
+  c.postMessage.mockImplementation((_msg: unknown, ports: FakePort[]) => {
+    if (ack !== null) ports[0].postMessage(ack);
+  });
   return c;
 }
+
+// posted is what a window got: the message and the port to answer on.
+const posted = (url: string) => [
+  { type: "flow:navigate", url },
+  [expect.objectContaining({ postMessage: expect.any(Function) })],
+];
 
 function load(windows: FakeClient[] = []) {
   const listeners = new Map<string, Handler>();
@@ -41,7 +85,7 @@ function load(windows: FakeClient[] = []) {
       openWindow: vi.fn().mockResolvedValue(null),
     },
   };
-  new Function("self", source)(self);
+  new Function("self", "MessageChannel", source)(self, FakeChannel);
 
   // Runs a handler and returns what it passed to waitUntil.
   function fire(type: string, fields: object = {}): Promise<unknown>[] {
@@ -197,10 +241,7 @@ describe("notificationclick", () => {
     const focused = client(`${ORIGIN}/c`, { focused: true, visible: true });
     const self = await click("/s/1", [hidden, visible, focused]);
     expect(focused.focus).toHaveBeenCalled();
-    expect(focused.postMessage).toHaveBeenCalledWith({
-      type: "flow:navigate",
-      url: "/s/1",
-    });
+    expect(focused.postMessage).toHaveBeenCalledWith(...posted("/s/1"));
     expect(visible.focus).not.toHaveBeenCalled();
     expect(hidden.focus).not.toHaveBeenCalled();
     expect(self.clients.openWindow).not.toHaveBeenCalled();
@@ -210,10 +251,7 @@ describe("notificationclick", () => {
     const hidden = client(`${ORIGIN}/a`);
     const visible = client(`${ORIGIN}/b`, { visible: true });
     await click("/s/2", [hidden, visible]);
-    expect(visible.postMessage).toHaveBeenCalledWith({
-      type: "flow:navigate",
-      url: "/s/2",
-    });
+    expect(visible.postMessage).toHaveBeenCalledWith(...posted("/s/2"));
     expect(hidden.focus).not.toHaveBeenCalled();
   });
 
@@ -221,11 +259,63 @@ describe("notificationclick", () => {
     const hidden = client(`${ORIGIN}/a`);
     const self = await click("/logs", [hidden]);
     expect(hidden.focus).toHaveBeenCalled();
-    expect(hidden.postMessage).toHaveBeenCalledWith({
-      type: "flow:navigate",
-      url: "/logs",
-    });
+    expect(hidden.postMessage).toHaveBeenCalledWith(...posted("/logs"));
     expect(self.clients.openWindow).not.toHaveBeenCalled();
+  });
+
+  describe("a window that does not take the target", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    // clickLater fires the click and leaves the waiting to the test.
+    function clickLater(url: string, windows: FakeClient[]) {
+      const { self, fire } = load(windows);
+      const [waited] = fire("notificationclick", {
+        notification: { close: vi.fn(), data: { url } },
+      });
+      let settled = false;
+      void waited.then(() => {
+        settled = true;
+      });
+      return { self, settled: () => settled };
+    }
+
+    it("is left alone when it answers in time", async () => {
+      const w = client(`${ORIGIN}/a`, { visible: true });
+      const { self, settled } = clickLater("/s/1", [w]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settled()).toBe(true);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(self.clients.openWindow).not.toHaveBeenCalled();
+    });
+
+    it("gives way to a new window after 1 s without an answer", async () => {
+      const w = client(`${ORIGIN}/a`, { visible: true, ack: null });
+      const { self, settled } = clickLater("/s/1", [w]);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(w.postMessage).toHaveBeenCalledWith(...posted("/s/1"));
+      expect(self.clients.openWindow).not.toHaveBeenCalled();
+      expect(settled()).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(self.clients.openWindow).toHaveBeenCalledWith(`${ORIGIN}/s/1`);
+      expect(settled()).toBe(true);
+    });
+
+    it("does not count another answer as taken", async () => {
+      const w = client(`${ORIGIN}/a`, { visible: true, ack: { type: "x" } });
+      const { self } = clickLater("/s/1", [w]);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(self.clients.openWindow).toHaveBeenCalledWith(`${ORIGIN}/s/1`);
+    });
+
+    it("gives way to a new window when it cannot be focused", async () => {
+      const w = client(`${ORIGIN}/a`, { visible: true });
+      w.focus.mockRejectedValue(new Error("not allowed"));
+      const { self } = clickLater("/s/1", [w]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(w.postMessage).not.toHaveBeenCalled();
+      expect(self.clients.openWindow).toHaveBeenCalledWith(`${ORIGIN}/s/1`);
+    });
   });
 
   it("ignores a window of another origin", async () => {

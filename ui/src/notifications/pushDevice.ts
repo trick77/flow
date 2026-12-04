@@ -178,9 +178,9 @@ export async function syncPush(publicKey: string): Promise<void> {
   }
 }
 
-// dropPush unsubscribes this browser without telling the server, for a
-// sign-in that ran out (the server would refuse the call): the push service
-// then reports the endpoint gone and the server forgets it at its next
+// dropPush unsubscribes this browser without telling the server, after a
+// sign-out went through (the server would refuse the call then): the push
+// service reports the endpoint gone and the server forgets it at its next
 // send. Never rejects.
 export async function dropPush(): Promise<void> {
   try {

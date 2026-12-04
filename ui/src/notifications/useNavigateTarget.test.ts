@@ -179,6 +179,44 @@ describe("useNavigateTarget", () => {
     expect(onView).toHaveBeenCalledTimes(1);
   });
 
+  it("tells the worker it took a well-formed target, waiting or not", () => {
+    push = installPush();
+    mount(true);
+    const taken = { type: "flow:navigated" };
+    let answers: unknown[] = [];
+    act(() => {
+      answers = workerMessage(
+        { type: "flow:navigate", url: "/?session=s1" },
+        true,
+      );
+    });
+    expect(answers).toEqual([taken]);
+    act(() => {
+      answers = workerMessage(
+        { type: "flow:navigate", url: "/?session=unknown" },
+        true,
+      );
+    });
+    expect(answers).toEqual([taken]);
+    act(() => {
+      answers = workerMessage(
+        { type: "flow:navigate", url: "/?view=projects" },
+        true,
+      );
+    });
+    expect(answers).toEqual([taken]);
+    for (const data of [
+      { type: "flow:navigate", url: "/?view=logs" },
+      { type: "flow:navigate", url: "https://x/?session=s1" },
+      { type: "other", url: "/?session=s1" },
+    ]) {
+      act(() => {
+        answers = workerMessage(data, true);
+      });
+      expect(answers).toEqual([]);
+    }
+  });
+
   it("stops listening when unmounted", () => {
     push = installPush();
     const { unmount, onSession } = mount(true);

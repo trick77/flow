@@ -256,11 +256,10 @@ describe("AuthGate", () => {
       vi.useRealTimers();
     });
 
-    it("drops this browser's subscription before signing out", async () => {
+    it("drops this browser's subscription locally once signed out", async () => {
       const push = installPush({ subscribed: "AQID" });
       const calls = serve({
         "GET /api/auth/session": signedIn,
-        "DELETE /api/push/subscription": { status: 204 },
         "POST /api/auth/logout": { status: 204 },
       });
       await renderGate();
@@ -268,32 +267,42 @@ describe("AuthGate", () => {
         fireEvent.click(screen.getByRole("button", { name: "out" }));
       });
       await expectSignIn();
-      expect(calls).toEqual([
-        "GET /api/auth/session",
-        "DELETE /api/push/subscription",
-        "POST /api/auth/logout",
-      ]);
-      expect(push.subscription).toBeNull();
+      // No server call for it: the server, signed out, would refuse it.
+      expect(calls).toEqual(["GET /api/auth/session", "POST /api/auth/logout"]);
+      expect(push.log).toEqual(["unsubscribe https://push.example/ep-1"]);
     });
 
-    it("drops this browser's subscription locally when the sign-in ran out", async () => {
+    it("leaves push alone when signing out fails", async () => {
       const push = installPush({ subscribed: "AQID" });
-      const calls = serve({
+      serve({
         "GET /api/auth/session": signedIn,
-        "GET /api/profile": { status: 401, body: { code: "unauthenticated" } },
+        "POST /api/auth/logout": { status: 500, body: { code: "internal" } },
       });
       await renderGate();
       await act(async () => {
-        await getProfile().catch(() => undefined);
+        fireEvent.click(screen.getByRole("button", { name: "out" }));
       });
-      await expectSignIn();
-      expect(push.log).toEqual(["unsubscribe https://push.example/ep-1"]);
-      // No server call for it: the server would refuse it.
-      expect(calls).toEqual(["GET /api/auth/session", "GET /api/profile"]);
+      expect(screen.getByRole("button", { name: "out" })).toBeInTheDocument();
+      expect(push.log).toEqual([]);
+      expect(push.subscription).not.toBeNull();
     });
 
-    it("shows the sign-in screen even when the browser does not answer", async () => {
+    it("shows the sign-in screen at once even when the browser does not answer", async () => {
       const push = installPush({ subscribed: "AQID", hang: true });
+      serve({
+        "GET /api/auth/session": signedIn,
+        "POST /api/auth/logout": { status: 204 },
+      });
+      await renderGate();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "out" }));
+      });
+      await expectSignIn();
+      expect(push.subscription).not.toBeNull();
+    });
+
+    it("keeps the subscription when the sign-in ran out", async () => {
+      const push = installPush({ subscribed: "AQID" });
       serve({
         "GET /api/auth/session": signedIn,
         "GET /api/profile": { status: 401, body: { code: "unauthenticated" } },
@@ -303,25 +312,22 @@ describe("AuthGate", () => {
         await getProfile().catch(() => undefined);
       });
       await expectSignIn();
+      expect(push.log).toEqual([]);
       expect(push.subscription).not.toBeNull();
     });
 
-    it("signs out after 3 s when the browser does not answer", async () => {
-      vi.useFakeTimers();
-      installPush({ subscribed: "AQID", hang: true });
-      const calls = serve({
-        "GET /api/auth/session": signedIn,
-        "POST /api/auth/logout": { status: 204 },
-      });
-      await renderGate();
-      fireEvent.click(screen.getByRole("button", { name: "out" }));
-      await act(() => vi.advanceTimersByTimeAsync(2999));
-      expect(calls).not.toContain("POST /api/auth/logout");
-      await act(() => vi.advanceTimersByTimeAsync(1));
-      expect(calls).toContain("POST /api/auth/logout");
-      expect(
-        screen.getByRole("link", { name: en.shell.signIn }),
-      ).toBeInTheDocument();
+    it("keeps the subscription when a stream ends signed out", async () => {
+      const push = installPush({ subscribed: "AQID" });
+      let session: Answer = signedIn;
+      serve({ "GET /api/auth/session": () => session, ...lists });
+      renderApp();
+      expect(await screen.findByText(en.shell.empty)).toBeInTheDocument();
+      session = { body: { signedIn: false, mode: "oidc" } };
+      await act(async () =>
+        FakeEventSource.forUrl("/api/events")[0].fail(true),
+      );
+      await expectSignIn();
+      expect(push.log).toEqual([]);
     });
   });
 
