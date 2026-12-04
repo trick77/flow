@@ -103,6 +103,11 @@ type Previews interface {
 	CreatePreviewTicket(w http.ResponseWriter, r *http.Request)
 }
 
+// Harnesses is the harnesses area: the agent CLIs' pinned and upstream versions.
+type Harnesses interface {
+	ListHarnesses(w http.ResponseWriter, r *http.Request)
+}
+
 // Logs is the logs area: the server's own stored log and its raw stderr lines.
 type Logs interface {
 	ListLogs(w http.ResponseWriter, r *http.Request)
@@ -128,6 +133,7 @@ type Areas struct {
 	Review      Review
 	Terminals   Terminals
 	Previews    Previews
+	Harnesses   Harnesses
 	Logs        Logs
 	Tokens      Tokens
 }
@@ -317,6 +323,9 @@ func (n NotImplemented) OpenPreview(w http.ResponseWriter, _ *http.Request) { n.
 
 // CreatePreviewTicket answers not_implemented.
 func (n NotImplemented) CreatePreviewTicket(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ListHarnesses answers not_implemented.
+func (n NotImplemented) ListHarnesses(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // ListLogs answers not_implemented.
 func (n NotImplemented) ListLogs(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

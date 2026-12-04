@@ -842,6 +842,12 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   afresh, then runs every repository's `.flow/setup.sh` again (the new instance holds no job results). Same
   refusals as the delete. Archived sessions' logs go with the old instance; their pending
   cleanups find nothing and are done (`sessions.Service.stop`).
+- **Agent CLI versions** (`internal/harness`, `internal/harnesses`). The image pins Claude Code and OpenCode
+  (`deploy/image/versions.sh`), auto-update off. Each flowd reports the image's versions from its inventory in Hello,
+  stored on the sandbox row; one older than this release's pins is `outdated`, and Rebuild brings it up.
+  `GET /api/harnesses` checks upstream on request (npm: the SDK's `claudeCodeVersion`, since Claude Code and the SDK
+  move together; GitHub releases for OpenCode), cached 6 h, 15 min after a failure. An update means bumping
+  versions.sh and the SDK, running `sandbox-image.sh`, then Rebuild.
 - **Setup scripts** (`sandboxes/setup.go`, `supervisor/jobs.go`). A bring-up that finds the sandbox not warm (the
   first after a create or Rebuild, a start, a retry after a failure; never a reconnect to a warm one) runs, after the
   clones, the job of each repository whose main checkout holds `.flow/setup.sh` as a regular file (no link at it or
