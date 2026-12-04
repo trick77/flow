@@ -10,6 +10,7 @@ import type {
   Options,
   PreToolUseHookInput,
   Settings,
+  StopHookInput,
 } from "@anthropic-ai/claude-agent-sdk";
 
 import {
@@ -255,6 +256,9 @@ export interface QueryState {
   // lostAgents: the defined subagents the start check found missing, read at
   // every subagent call (see subagentHook).
   lostAgents: () => ReadonlySet<string>;
+  // sessionCrons gets the Stop hook's session_crons at the end of every
+  // turn: everything scheduled in the session (see stopHook).
+  sessionCrons: (crons: unknown[]) => Promise<void>;
   // env is the sidecar's own environment, credentials included (flowd set
   // exactly one); it is passed on and never logged.
   env: Record<string, string | undefined>;
@@ -389,6 +393,22 @@ function subagentMatcher(
   };
 }
 
+// stopHook hands the Stop hook's session_crons to the session: every prompt
+// scheduled in the session (crons, /loop, a wake-up as a one-shot cron), the
+// one full list Claude Code gives. A CLI that sends none leaves the session's
+// list as it is. It decides nothing: the turn always stops.
+export function stopHook(
+  sessionCrons: (crons: unknown[]) => Promise<void>,
+): HookCallback {
+  return async (input) => {
+    if (input.hook_event_name !== "Stop") return {};
+    const stop: StopHookInput = input;
+    const crons: unknown = stop.session_crons;
+    if (Array.isArray(crons)) await sessionCrons(crons);
+    return {};
+  };
+}
+
 export function buildOptions(spec: StartSpec, st: QueryState): Options {
   const o: Options = {
     cwd: spec.cwd,
@@ -409,7 +429,14 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
     canUseTool: st.canUseTool,
     // Both names of the subagent tool: Agent, and Task from older Claude
     // Code versions (subagentHook above says why).
-    hooks: { PreToolUse: [subagentMatcher(spec, st.lostAgents)] },
+    hooks: {
+      PreToolUse: [subagentMatcher(spec, st.lostAgents)],
+      Stop: [{ hooks: [stopHook(st.sessionCrons)] }],
+    },
+    // A turn's interrupt spares the background tasks (workflows, background
+    // agents, shells), as Flow's stop rule says: without it Claude Code kills
+    // them with the turn. Each one is stopped on its own (stopTask).
+    perTaskStopAffordance: true,
     // env replaces the CLI's environment (typescript reference), so the
     // sidecar's own is spread first.
     env: {
