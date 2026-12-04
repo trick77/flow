@@ -73,6 +73,15 @@ function Resolved({ item }: { item: PermissionItem }) {
   );
 }
 
+// blank reports a value the server would refuse as empty: nothing but the
+// white space its secretEdge (backend/internal/timeline/timeline.go) trims,
+// Unicode White_Space and U+FEFF. JavaScript's \s is that set without U+0085,
+// so it is added; trim() alone strips U+FEFF but keeps U+0085, Go's TrimSpace
+// does the opposite.
+function blank(value: string): boolean {
+  return /^[\s\u0085]*$/.test(value);
+}
+
 // Lines the field grows to before it scrolls.
 const MAX_LINES = 5;
 
@@ -118,7 +127,7 @@ function Pending({
     setError(errorCode(err));
   };
   const handOver = () => {
-    if (value === "" || sent) return;
+    if (blank(value) || sent) return;
     setSent(true);
     setError(null);
     provideSecret(sessionId, r.requestId, value).then(() => {
@@ -209,7 +218,7 @@ function Pending({
         <button
           className="btn primary"
           type="button"
-          disabled={value === "" || sent}
+          disabled={blank(value) || sent}
           onClick={handOver}
         >
           {t("secretHandOver")}

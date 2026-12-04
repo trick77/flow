@@ -181,7 +181,8 @@ func TestToolsList(t *testing.T) {
 		!slices.Equal(schema.Required, []string{"name", "purpose"}) {
 		t.Errorf("inputSchema %s", tl["inputSchema"])
 	}
-	if !strings.Contains(string(tl["description"]), "it never appears in the chat") {
+	if !strings.Contains(string(tl["description"]), "it never appears in the chat") ||
+		!strings.Contains(string(tl["description"]), "a value of several lines ends in one newline") {
 		t.Errorf("description %s", tl["description"])
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/trick77/ship/kit/sse"
 
@@ -464,15 +465,33 @@ func (a *API) reply(w http.ResponseWriter, r *http.Request, se sessions.Session,
 
 const (
 	// maxSecretBody bounds a secret's request body: a value of MaxSecret bytes JSON-escaped at worst (\u00XX, six
-	// bytes per byte) and the object around it.
+	// bytes per byte) and the object around it. It bounds the body before the trim: a body padded past it is refused
+	// although its trimmed value would fit.
 	maxSecretBody = 6*flowdproto.MaxSecret + 1024
 	// secretWait bounds a hand-over: staging the value, the reply, and dropping the value again when it was refused.
 	secretWait = 30 * time.Second
 )
 
-// ProvideSecret implements httpapi.Timeline: the owner's value for an open request_secret. flowd stages it byte for
-// byte in the session's sandbox under the request's layout.SecretKey, then the reply goes to the host as allow_once
-// with provided; the host checks that the request is an open secret request and only then moves the value to the
+// secretEdge is what is trimmed off both ends of a secret: Unicode White_Space (unicode.IsSpace, U+0085 included)
+// and U+FEFF, a byte order mark pasted from a file. It mirrors instructionEdge in internal/profile/api.go; the
+// secret card tests the same set for "only white space" (ui/src/timeline/SecretCard.tsx).
+func secretEdge(r rune) bool { return unicode.IsSpace(r) || r == 0xFEFF }
+
+// normaliseSecret is a secret as staged: secretEdge trimmed off both ends, everything between as typed (a \r\n
+// inside included). A value still holding a line break after that ends in exactly one \n: a pasted token often
+// carries its line's newline or a space, which `$(cat file)` would hide and a file argument would not, while
+// OpenSSH (measured on 10.5) refuses a private key file without its final newline ("invalid format").
+func normaliseSecret(s string) string {
+	s = strings.TrimFunc(s, secretEdge)
+	if strings.Contains(s, "\n") {
+		s += "\n"
+	}
+	return s
+}
+
+// ProvideSecret implements httpapi.Timeline: the owner's value for an open request_secret, as normaliseSecret makes
+// it. flowd stages it in the session's sandbox under the request's layout.SecretKey, then the reply goes to the
+// host as allow_once with provided; the host checks that the request is an open secret request and only then moves the value to the
 // secret's name. The reply has its own command id ("secret-" + request id): a deny from another tab under the
 // browser's "reply-" id must not make it a silent duplicate, while a double submit is one reply. A value the host
 // did not take is dropped again. The value goes into no log line, error or event. Like every reply, it never starts
@@ -487,6 +506,7 @@ func (a *API) ProvideSecret(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
+	in.Value = normaliseSecret(in.Value)
 	if in.Value == "" || len(in.Value) > flowdproto.MaxSecret {
 		httpapi.WriteError(w, apitypes.Invalid("value"))
 		return

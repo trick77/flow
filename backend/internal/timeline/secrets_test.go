@@ -89,12 +89,13 @@ func (r *rig) staged(req string) bool {
 	return ok
 }
 
-// The value is staged byte for byte under the request's key, then the request is allowed once with provided under
-// the hand-over's own command id, and the host moves the value to the secret's name.
+// The value is staged under the request's key without the white space at both ends, the rest as typed and a
+// multi-line value ending in one newline, then the request is allowed once with provided under the hand-over's own
+// command id, and the host moves the value to the secret's name.
 func TestProvideSecret(t *testing.T) {
 	r := secretRig(t, "S1", event.PermissionKindSecret)
-	value := "  line one\nline two\t\n"
-	if code, body := r.do(t, "POST", "/s/"+r.id+"/secrets/S1", secretBody(t, value)); code != http.StatusNoContent {
+	value := "line one\n  line two\tx\n"
+	if code, body := r.do(t, "POST", "/s/"+r.id+"/secrets/S1", secretBody(t, "\n  "+value+"\t\n")); code != http.StatusNoContent {
 		t.Fatalf("provide: %d %s", code, body)
 	}
 	cmds := r.fake.replies()
@@ -138,16 +139,53 @@ func TestProvideSecret_doubleSubmit(t *testing.T) {
 	}
 }
 
-// Empty, oversized and malformed values are refused before anything reaches flowd, and the error names no part of
-// the value.
+// White space a paste carries along at either end (U+0085 and a byte order mark included) is not part of the
+// secret; a multi-line value ends in exactly one newline, its inner lines and indentation as typed. A value over the
+// limit only because of the white space around it passes.
+func TestProvideSecret_trimmed(t *testing.T) {
+	long := strings.Repeat("a", flowdproto.MaxSecret)
+	key := "-----BEGIN KEY-----\n  abc\r\n\tdef\n-----END KEY-----"
+	for name, tc := range map[string]struct{ sent, want string }{
+		"newline":                {"tok\n", "tok"},
+		"crlf":                   {"tok\r\n", "tok"},
+		"two newlines":           {"tok\n\n", "tok"},
+		"spaces":                 {" tok ", "tok"},
+		"space and tab":          {" tok\t", "tok"},
+		"mixed":                  {"\n\ttok \n", "tok"},
+		"byte order mark":        {"\ufefftok\n", "tok"},
+		"next line":              {"tok\u0085", "tok"},
+		"over by space":          {"  " + long + "\n", long},
+		"multi-line, newlines":   {"\n  " + key + "\n\n\n", key + "\n"},
+		"multi-line, no newline": {"\ufeff " + key, key + "\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := secretRig(t, "s1", event.PermissionKindSecret)
+			if code, _ := r.do(t, "POST", "/s/"+r.id+"/secrets/s1", secretBody(t, tc.sent)); code != http.StatusNoContent {
+				t.Fatalf("provide: %d", code)
+			}
+			if got, ok := r.fake.Secret(r.id, "db-password"); !ok || string(got) != tc.want {
+				t.Errorf("secret moved in: %v, %d bytes, want %d", ok, len(got), len(tc.want))
+			}
+		})
+	}
+}
+
+// Empty, white-space-only, oversized and malformed values are refused before anything reaches flowd, and the error
+// names no part of the value.
 func TestProvideSecret_invalid(t *testing.T) {
 	r := secretRig(t, "s1", event.PermissionKindSecret)
 	for name, body := range map[string]string{
 		"empty":     secretBody(t, ""),
+		"newline":   secretBody(t, "\n"),
+		"spaces":    secretBody(t, "   "),
+		"bom":       secretBody(t, "\ufeff"),
+		"next line": secretBody(t, "\u0085 \n"),
 		"oversized": secretBody(t, strings.Repeat("a", flowdproto.MaxSecret+1)),
-		"missing":   `{}`,
-		"unknown":   `{"value":"x","name":"y"}`,
-		"malformed": `{"value":"hunter2`,
+		// MaxSecret bytes as sent, one more with the newline a multi-line value ends in.
+		"over by its newline": secretBody(t, "a\n"+strings.Repeat("a", flowdproto.MaxSecret-2)),
+		"missing":             `{}`,
+		"unknown":             `{"value":"x","name":"y"}`,
+		"malformed":           `{"value":"hunter2`,
 	} {
 		code, b := r.do(t, "POST", "/s/"+r.id+"/secrets/s1", body)
 		if code != http.StatusBadRequest || !strings.Contains(string(b), "invalid_request") {

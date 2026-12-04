@@ -10,7 +10,8 @@ import (
 
 const requestSecretDescription = "Ask the owner for a secret only they know (a password, token, key or PIN). The " +
 	"owner types it into a field in Flow; it never appears in the chat. On success you get the path of a file " +
-	"holding the value. Use it by reference only, e.g. `\"$(cat <path>)\"` inside a command or the path as a " +
+	"holding the value. White space around the value is dropped; a value of several lines ends in one newline. " +
+	"Use it by reference only, e.g. `\"$(cat <path>)\"` inside a command or the path as a " +
 	"tool's file argument. Never print, echo, log or copy the value, never write it into a repository file, and " +
 	"never read the file just to look at it. The file lasts until this session stops; if it is gone, ask again. If " +
 	"the owner declines, continue without it or stop; do not ask for it in chat."
