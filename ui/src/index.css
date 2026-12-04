@@ -715,6 +715,56 @@ svg.i {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* Processes the command left running: a pulsing dot and what it means. */
+.shell-bg {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.shell-bg-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-bash);
+  animation: status-pulse 1.4s ease-in-out infinite;
+}
+.shell-stop {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 6px;
+  color: var(--color-ink-soft);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+.shell-stop svg.i {
+  width: 10px;
+  height: 10px;
+  fill: currentColor;
+  stroke: none;
+}
+.shell-stop:not(:disabled):hover {
+  background: var(--color-raised);
+  color: var(--color-ink);
+}
+.shell-stop:disabled {
+  opacity: 0.55;
+}
+.shell .card-error {
+  margin: 6px 0 0;
+  font-size: 0.75rem;
+}
 .shell-body {
   margin-top: 6px;
   font-size: 0.75rem;
@@ -1705,6 +1755,7 @@ svg.i {
   }
   .st-working::before,
   .sb-dot.dot-busy,
+  .shell-bg-dot,
   .spin {
     animation: none;
   }

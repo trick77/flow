@@ -98,6 +98,9 @@ export const timeline = {
   shellOutput_one: "Output, {{n}} line",
   shellOutput_other: "Output, {{n}} lines",
   shellNoOutput: "No output",
+  shellBackground: "in background",
+  shellStop: "Stop",
+  shellStopAria: "Stop {{command}}",
   // Generic rows: provider messages and tools nobody maps yet.
   passthrough: "Provider message",
   rawInput: "Input",
