@@ -386,7 +386,7 @@
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }, { "$ref": "#/components/parameters/RequestID" }],
       "post": {
         "tags": ["timeline"], "operationId": "provideSecret", "x-flow-area": "timeline",
-        "summary": "Hand over the value for a secret request", "description": "The value for an open permission request of kind secret. flowd stages it on tmpfs in the session's sandbox; the server then answers the request with allow_once, the session's host moves the value to the secret's file and the agent's call returns its path. Only the owner can send it; no agent tool can. An empty value or one past 64 KiB is invalid_request; a request that is not an open secret request is request_not_pending. Declining is replyPermission with deny.",
+        "summary": "Hand over the value for a secret request", "description": "The value for an open permission request of kind secret. flowd stages it on tmpfs in the session's sandbox; the server then answers the request with allow_once, the session's host moves the value to the secret's file and the agent's call returns its path. Only the owner can send it; no agent tool can. White space at both ends of the value (Unicode White_Space and U+FEFF) is dropped, the rest is kept as typed, and a value of several lines then ends in one newline; a value empty after that or past 64 KiB is invalid_request, and a request body past 385 KiB is refused before the trim although its trimmed value would fit; a request that is not an open secret request is request_not_pending. Declining is replyPermission with deny.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SecretValue" } } } },
         "responses": { "204": { "description": "Delivered." }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -1124,7 +1124,7 @@
       "SecretValue": {
         "type": "object", "required": ["value"],
         "properties": {
-          "value": { "type": "string", "description": "The secret as typed, at most 64 KiB; may span lines. Staged in the session's sandbox, then moved to the secret's file there, and nowhere else: never logged, never part of an event." }
+          "value": { "type": "string", "description": "The secret as typed, at most 64 KiB once white space at both ends (Unicode White_Space and U+FEFF) is dropped; may span lines, and a value of several lines then ends in one newline. The request body is bounded before the trim: one padded past 385 KiB is refused although its trimmed value would fit. Staged in the session's sandbox, then moved to the secret's file there, and nowhere else: never logged, never part of an event." }
         }
       },
       "Answer": {

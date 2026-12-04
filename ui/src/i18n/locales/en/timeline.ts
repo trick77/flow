@@ -154,7 +154,7 @@ export const timeline = {
   secretShow: "Show",
   secretHide: "Hide",
   secretNote:
-    "Stored as a file in the sandbox until this session stops. It never appears in the chat.",
+    "Stored as a file in the sandbox until this session stops. It never appears in the chat. Spaces and line breaks around it are dropped.",
   secretHandOver: "Hand over",
   secretDecline: "Decline",
   secretNotOpen: "This request is no longer open.",

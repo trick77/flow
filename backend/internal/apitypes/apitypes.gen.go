@@ -925,8 +925,10 @@ type PermissionAnswer struct {
 
 // SecretValue is part of the contract.
 type SecretValue struct {
-	// The secret as typed, at most 64 KiB; may span lines. Staged in the session's sandbox, then moved to the
-	// secret's file there, and nowhere else: never logged, never part of an event.
+	// The secret as typed, at most 64 KiB once white space at both ends (Unicode White_Space and U+FEFF) is dropped;
+	// may span lines, and a value of several lines then ends in one newline. The request body is bounded before the
+	// trim: one padded past 385 KiB is refused although its trimmed value would fit. Staged in the session's
+	// sandbox, then moved to the secret's file there, and nowhere else: never logged, never part of an event.
 	Value string `json:"value"`
 }
 

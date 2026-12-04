@@ -105,6 +105,28 @@ describe("SecretCard", () => {
     ).toBeDisabled();
   });
 
+  it.each([
+    ["spaces", "   "],
+    ["a byte order mark", "﻿"],
+    ["U+0085", "\u0085"],
+    ["spaces and a line break", "  \n"],
+  ])("keeps Hand over disabled for %s only", (_, value) => {
+    const calls = routeFetch({
+      "POST /api/sessions/s1/secrets/sec-1": json(204),
+    });
+    render(<SecretCard item={item()} sessionId="s1" />);
+    fireEvent.change(field(), { target: { value } });
+    expect(handOver()).toBeDisabled();
+    fireEvent.keyDown(field(), { key: "Enter", ctrlKey: true });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("enables Hand over for a value with white space around it", () => {
+    render(<SecretCard item={item()} sessionId="s1" />);
+    fireEvent.change(field(), { target: { value: " x " } });
+    expect(handOver()).toBeEnabled();
+  });
+
   it("hands over with Cmd or Ctrl+Enter, plain Enter stays in the field", () => {
     const calls = routeFetch({
       "POST /api/sessions/s1/secrets/sec-1": json(204),

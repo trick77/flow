@@ -526,7 +526,10 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
   ran in this boot, made there by flowd at that host start, since the password depends on no provider key. A restart
   or a stop waits for the running OpenCode turns, for at most 10 minutes; an owed one is a marker file beside the
   two, so a restarted flowd carries it out instead of losing it.
-- **Session secrets**: a value the owner typed for one secret request of one session.
+- **Session secrets**: a value the owner typed for one secret request of one session. The server trims white space
+  (Unicode White_Space and U+FEFF) off both ends and keeps the rest as typed; a value still holding a line break then
+  ends in one `\n` (OpenSSH 10.5 refuses a private key file without its final newline). Its body bound applies
+  before the trim: a body padded past it is refused although the trimmed value would fit.
   `PUT /v1/sessions/{id}/secrets/{key}` (raw body, `application/octet-stream`, never JSON, at most `flowdproto.MaxSecret`,
   64 KiB; 413 beyond) stages it at `layout.SecretPendingFile` (`/run/flow/secrets/<id>/.pending/<key>`, tmpfs, agent
   0600, temp file + rename, every step through an `os.Root` on the session's directory: below it everything is the
@@ -636,7 +639,8 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
   repositories goes through `gh`/`git` with the session's own credentials; other sandboxes and sessions are not
   reachable from it.
 - **`request_secret`** (`name`, a `layout.ValidName`; `purpose`, one sentence for the owner): the tool asks nobody.
-  The agent's permission step asks the owner (kind `secret`). Flow has flowd stage the typed value for the request,
+  The agent's permission step asks the owner (kind `secret`). Flow has flowd stage the typed value for the request
+  (white space around it dropped, a multi-line value ending in one newline),
   then sends the reply; the host moves the value to `layout.SecretFile` before the agent hears the allow (session
   secrets, see 5). The browser's reply route grants no secret: the host refuses an allow without the staged value
   (`request_not_pending`), so only a deny goes that way. The tool then only checks that a
