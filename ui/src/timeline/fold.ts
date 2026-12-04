@@ -329,8 +329,9 @@ export interface Folded {
   // The question waiting for an answer: unresolved and its turn still
   // running. A message typed in the composer answers it.
   pendingQuestion?: QuestionItem;
-  // A command the owner ran in bash mode has not finished: the composer's
-  // stop button kills it.
+  // A command the owner ran in bash mode has not exited: the composer's stop
+  // button kills it. Processes an exited one left running (a dev server
+  // started with &) do not count: only their row's own stop ends them.
   shellRunning: boolean;
 }
 
@@ -1208,8 +1209,9 @@ function createFolder(): Folder {
           };
           touchRow(row);
           openTools.delete(row);
-          // Leftover processes of the owner's command still run: it counts
-          // as running until its final tool.finished.
+          // Leftover processes of the owner's command still run: its row
+          // stays open until its final tool.finished (a host's end ends it
+          // too), the composer's stop no longer counts it.
           if (e.data.detached && row.origin === "user") {
             row.detached = true;
           } else {
@@ -1451,7 +1453,7 @@ function createFolder(): Folder {
       status,
       provider,
       lateWork: false,
-      shellRunning: openShells.size > 0,
+      shellRunning: [...openShells].some((r) => !r.detached),
       ...read,
     };
     const nextLive = new Map<string, TextItem>();

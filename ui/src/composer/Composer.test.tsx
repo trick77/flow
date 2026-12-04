@@ -1,6 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { resources } from "../i18n/resources";
+import { mk } from "../test/flowEvents";
+import { foldEvents } from "../timeline/fold";
+import { emptyStream, reduceStream } from "../timeline/state";
 import { Composer } from "./Composer";
 
 const en = resources.en;
@@ -427,6 +430,76 @@ describe("Composer bash mode", () => {
     fireEvent.click(screen.getByRole("button", { name: c.stopShell }));
     expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1/interrupt");
     expect(fetchMock.mock.calls[0][1]?.body).toBe('{"shells":true}');
+  });
+
+  describe("with the fold's shell flag", () => {
+    const shellRunning = (detached: boolean) => {
+      const events = [
+        mk(
+          "tool.started",
+          {
+            toolId: "sh-1",
+            name: "Bash",
+            kind: "bash",
+            command: detached ? "npm run dev &" : "sleep 60",
+            origin: "user",
+          },
+          { seq: 1 },
+        ),
+        ...(detached
+          ? [
+              mk(
+                "tool.finished",
+                {
+                  toolId: "sh-1",
+                  status: "ok",
+                  result: { exitCode: 0 },
+                  detached: true,
+                },
+                { seq: 2 },
+              ),
+            ]
+          : []),
+      ];
+      const state = events.reduce(
+        (s, event) => reduceStream(s, { type: "event", event }),
+        emptyStream,
+      );
+      return foldEvents(state).shellRunning;
+    };
+    const stops = () => [c.stop, c.stopShell, c.stopBackground];
+
+    it("offers no stop while only a command's leftovers run", () => {
+      render(
+        <Composer
+          sessionId="s1"
+          running={false}
+          shellRunning={shellRunning(true)}
+        />,
+      );
+      for (const name of stops()) {
+        expect(screen.queryByRole("button", { name })).toBeNull();
+      }
+      fireEvent.change(screen.getByLabelText(c.placeholder), {
+        target: { value: "!" },
+      });
+      for (const name of stops()) {
+        expect(screen.queryByRole("button", { name })).toBeNull();
+      }
+    });
+
+    it("stops a command still running", () => {
+      fetchMock.mockResolvedValue(reply(204));
+      render(
+        <Composer
+          sessionId="s1"
+          running={false}
+          shellRunning={shellRunning(false)}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: c.stopShell }));
+      expect(fetchMock.mock.calls[0][1]?.body).toBe('{"shells":true}');
+    });
   });
 
   it("stops background work, not the commands, outside bash mode", () => {
