@@ -65,6 +65,7 @@ const (
 	RouteTerminalAttach = "GET /v1/terminals/{id}/attach"
 	RouteTerminalDelete = "DELETE /v1/terminals/{id}"
 	RoutePort           = "/v1/ports/{port}/"
+	RoutePorts          = "GET /v1/ports"
 	RouteJobPut         = "PUT /v1/jobs/{id}"
 	RouteJobGet         = "GET /v1/jobs/{id}"
 	RouteJobLog         = "GET /v1/jobs/{id}/log"
@@ -642,6 +643,14 @@ type JanitorReport struct {
 	OpenCodeDropped int      `json:"openCodeDropped"`
 }
 
+// Listener is a TCP port listening inside the sandbox that a preview may reach.
+type Listener struct {
+	Port     int    `json:"port"`
+	Loopback bool   `json:"loopback,omitempty"` // bound to 127.0.0.1/::1 only
+	Session  string `json:"session,omitempty"`  // owning session id, "" when no session owns it
+	Process  string `json:"process,omitempty"`  // comm of the listening process (docker-proxy: the container name)
+}
+
 // JournalQuery asks for the tail of one unit's systemd journal. Unit is a name, never a systemd unit: "flowd"
 // (layout.FlowdUnit), "opencode" (layout.OpenCodeUnit), "docker" (docker.service) or "session:<id>"
 // (layout.HostUnit, whose journal carries the sidecar's stderr); any other is ErrInvalid. Lines is the number of
@@ -693,6 +702,8 @@ type API interface {
 	CloseTerminal(ctx context.Context, id string) error
 	// Port forwards HTTP and WebSocket requests to the port inside the sandbox (localhost there), for previews.
 	Port(port int) http.Handler
+	// Ports lists the listeners a preview may reach, sorted by port.
+	Ports(ctx context.Context) ([]Listener, error)
 	// Janitor frees disk: flowd releases nothing runs from, Docker's old images, build cache and anonymous volumes
 	// (never containers or named volumes), and retries the OpenCode session deletes archives left marked. Best
 	// effort: a step that fails is logged and the rest runs.

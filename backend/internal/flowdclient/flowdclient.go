@@ -382,3 +382,18 @@ func (c *Client) Port(int) http.Handler {
 		http.Error(w, ErrUnsupported.Error(), http.StatusNotImplemented)
 	})
 }
+
+// Ports implements flowdproto.API; a flowd that predates the route (404) is ErrUnsupported.
+func (c *Client) Ports(ctx context.Context) ([]flowdproto.Listener, error) {
+	var out []flowdproto.Listener
+	if err := c.call(ctx, http.MethodGet, "/v1/ports", nil, &out); err != nil {
+		if fe := (*Error)(nil); errors.As(err, &fe) && fe.Status == http.StatusNotFound {
+			return nil, fmt.Errorf("%w: flowd has no %s", ErrUnsupported, flowdproto.RoutePorts)
+		}
+		return nil, err
+	}
+	if out == nil {
+		out = []flowdproto.Listener{}
+	}
+	return out, nil
+}
