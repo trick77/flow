@@ -142,7 +142,7 @@ func TestPortRoute(t *testing.T) {
 }
 
 func TestPortProxyRefusals(t *testing.T) {
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	up := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 		t.Error("an unlisted port was reached")
 	}))
 	defer up.Close()
