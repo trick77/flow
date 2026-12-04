@@ -46,36 +46,51 @@ function passRun(r: LogRecord): string {
   return run === START_RUN ? "" : run;
 }
 
-// groupRecords folds all janitor records of the same pass into one row, at
-// the position of its newest member, however many other records lie between
-// them; every other record is a row of its own, in list order. records:
-// newest first.
+// The run id is 32 random bits, so two passes can share one; a pass never
+// pauses an hour between sandboxes.
+const PASS_GAP_MS = 60 * 60 * 1000;
+
+type PassRow = Extract<Row, { kind: "pass" }>;
+
+// groupRecords folds the janitor records of one pass into one row, at the
+// position of its newest member, however many other records lie between
+// them; a record more than PASS_GAP_MS before its run's open row's oldest
+// member starts a new pass row of that run. Every other record is a row of
+// its own, in list order. records: newest first.
 export function groupRecords(records: readonly LogRecord[]): Row[] {
   const rows: Row[] = [];
-  const passes = new Map<string, Extract<Row, { kind: "pass" }>>();
+  const passes = new Map<string, { row: PassRow; n: number }>();
   for (const r of records) {
     const run = passRun(r);
     if (run === "") {
       rows.push({ kind: "record", key: `r${r.id}`, record: r });
       continue;
     }
-    const pass = passes.get(run);
-    if (pass) {
-      pass.members.push(r);
-      if (levelRank(r.level) > levelRank(pass.level)) pass.level = r.level;
-      continue;
+    const open = passes.get(run);
+    if (open) {
+      const oldest = open.row.members[open.row.members.length - 1];
+      if (Date.parse(oldest.at) - Date.parse(r.at) <= PASS_GAP_MS) {
+        open.row.members.push(r);
+        if (levelRank(r.level) > levelRank(open.row.level)) {
+          open.row.level = r.level;
+        }
+        continue;
+      }
     }
-    const row: Extract<Row, { kind: "pass" }> = {
+    const n = open ? open.n + 1 : 1;
+    const row: PassRow = {
       kind: "pass",
-      // One row per run: the key holds when older members load below and
-      // when a newer member arrives on top (an open pass stays open).
-      key: `p${run}`,
+      // The newest row of a run is p<run>, each older one p<run>~2, ~3, …
+      // counted from the newest down: the key holds when older members load
+      // below and when a newer member arrives on top (an open pass stays
+      // open).
+      key: n === 1 ? `p${run}` : `p${run}~${n}`,
       run,
       level: r.level,
       at: r.at,
       members: [r],
     };
-    passes.set(run, row);
+    passes.set(run, { row, n });
     rows.push(row);
   }
   return rows;

@@ -225,37 +225,62 @@ describe("LogPage", () => {
   });
 
   it("folds a janitor pass and lists its members when expanded", async () => {
+    // Local times: two on 20.11.2026, one late the day before, within an hour.
+    const atA = new Date(2026, 10, 20, 0, 40).toISOString();
+    const atB = new Date(2026, 10, 20, 0, 20).toISOString();
+    const atC = new Date(2026, 10, 19, 23, 50).toISOString();
     routeFetch({
       "GET /api/logs": page([
-        jan(3, "sb-a"),
+        jan(3, "sb-a", { at: atA }),
         jan(2, "sb-b", {
-          at: OLD,
+          at: atB,
           level: "WARN",
           msg: "janitor: sandbox not reached",
           project: "gone",
         }),
+        jan(1, "sb-c", { at: atC }),
       ]),
     });
     renderPage();
     const row = await waitFor(() => rowButton(en.janitorPass));
     expect(within(row).getByText("WARN")).toBeInTheDocument();
-    expect(row.textContent).toContain("2 sandboxes");
+    expect(row.textContent).toContain("3 sandboxes");
     fireEvent.click(row);
     const item = row.closest("li") as HTMLElement;
     const members = item.querySelectorAll(".log-member");
-    expect(members).toHaveLength(2);
+    expect(members).toHaveLength(3);
     expect(members[0].textContent).toContain("sb-a");
     expect(members[0].textContent).toContain("alpha");
     expect(members[0].textContent).toContain("1 release removed, 2.0 MB freed");
     expect(members[1].textContent).toContain("not reached");
-    // Each member shows its own time, as the row shows its own.
+    // Each member shows its bare time; a day line, once, comes before the
+    // first member of the earlier day.
     const times = [...members].map(
       (m) => m.querySelector(".log-time")?.textContent,
     );
-    expect(times).toEqual([
-      formatTime(new Date(NOW)),
-      formatTime(new Date(OLD)),
-    ]);
+    expect(times).toEqual(["00:40", "00:20", "23:50"]);
+    const dayLines = item.querySelectorAll(".log-member-day");
+    expect(dayLines).toHaveLength(1);
+    expect(dayLines[0].textContent).toBe("19.11.2026");
+    expect(dayLines[0].nextElementSibling).toBe(members[2]);
+  });
+
+  it("shows no day line in a pass of one day", async () => {
+    routeFetch({
+      "GET /api/logs": page([
+        jan(3, "sb-a", { at: new Date(2026, 10, 20, 14, 5).toISOString() }),
+        jan(2, "sb-b", { at: new Date(2026, 10, 20, 13, 40).toISOString() }),
+      ]),
+    });
+    renderPage();
+    const row = await waitFor(() => rowButton(en.janitorPass));
+    fireEvent.click(row);
+    const item = row.closest("li") as HTMLElement;
+    const times = [...item.querySelectorAll(".log-member .log-time")].map(
+      (e) => e.textContent,
+    );
+    expect(times).toEqual(["14:05", "13:40"]);
+    expect(item.querySelector(".log-member-day")).toBeNull();
   });
 
   it("loads older records below", async () => {

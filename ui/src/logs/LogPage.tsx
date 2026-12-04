@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -75,6 +76,10 @@ function merge(a: readonly LogRecord[], b: readonly LogRecord[]): LogRecord[] {
 }
 
 const dayOf = (at: string) => formatDate(new Date(at));
+
+// dayLabel is a day line's text: todayText for today, else the date.
+const dayLabel = (day: string, todayText: string) =>
+  day === formatDate(new Date()) ? todayText : day;
 
 // LogPage shows the server's stored log, newest first, with filters on level,
 // area, project and text. A janitor pass folds into one row. While open it
@@ -286,7 +291,6 @@ export function LogPage({
     });
 
   const filtered = level !== "all" || area !== "" || project !== "" || q !== "";
-  const today = formatDate(new Date());
   const list: ReactNode[] = [];
   let day = "";
   for (const row of rows) {
@@ -296,7 +300,7 @@ export function LogPage({
       day = d;
       list.push(
         <li key={`d${d}-${row.key}`} className="log-day">
-          <span>{d === today ? t("today") : d}</span>
+          <span>{dayLabel(d, t("today"))}</span>
         </li>,
       );
     }
@@ -487,17 +491,32 @@ function LogRow({
       {open &&
         (pass ? (
           <ul className="log-members">
-            {row.members.map((m) => (
-              <li key={m.id} className="log-member">
-                <span className="log-time">{formatTime(new Date(m.at))}</span>
-                <LevelLabel level={m.level} />
-                <span className="log-member-sbx">{m.sandbox}</span>
-                <span className="log-member-proj">
-                  {m.project ? (projectName(m.project) ?? "") : ""}
-                </span>
-                <span className="log-member-text">{janitorText(m)}</span>
-              </li>
-            ))}
+            {row.members.map((m, i) => {
+              // A day line before the first member of another day than the
+              // one above it (the row's, for the first member).
+              const d = dayOf(m.at);
+              const above = i === 0 ? row.at : row.members[i - 1].at;
+              return (
+                <Fragment key={m.id}>
+                  {d !== dayOf(above) && (
+                    <li className="log-member-day">
+                      {dayLabel(d, t("today"))}
+                    </li>
+                  )}
+                  <li className="log-member">
+                    <span className="log-time">
+                      {formatTime(new Date(m.at))}
+                    </span>
+                    <LevelLabel level={m.level} />
+                    <span className="log-member-sbx">{m.sandbox}</span>
+                    <span className="log-member-proj">
+                      {m.project ? (projectName(m.project) ?? "") : ""}
+                    </span>
+                    <span className="log-member-text">{janitorText(m)}</span>
+                  </li>
+                </Fragment>
+              );
+            })}
           </ul>
         ) : (
           <RecordDetail record={row.record} />
