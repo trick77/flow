@@ -23,6 +23,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/credentials"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/harness"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/projects"
@@ -758,7 +759,7 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart, setup bool, 
 		m.Log.Info("sandbox created", "sandbox", sb.Instance, "address", addr, "ms", time.Since(t0).Milliseconds())
 		// A new instance has no flowd, whatever the row says about one deleted before: deliver, do not wait. Kept in
 		// the row at once, so a bring-up that fails later does not make the next one wait either.
-		sb.FlowdVersion = ""
+		sb.FlowdVersion, sb.Harnesses = "", nil
 		if err := m.Store.Put(ctx, *sb); err != nil {
 			return cachedAPI{}, err
 		}
@@ -890,6 +891,7 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 	}
 	now := time.Now()
 	sb.Arch, sb.FlowdVersion, sb.StartedAt, sb.LastUsedAt = st.Arch, cmp.Or(hello.Release, hello.Version), &now, &now
+	sb.Harnesses = hello.Harnesses
 	sb.State, sb.ProgressCode, sb.ErrorCode = StateWarm, "", ""
 	if err := m.Store.Put(ctx, *sb); err != nil {
 		return nil, err
@@ -1363,7 +1365,19 @@ func (m *Manager) Lookup(ctx context.Context, projectID string) (apitypes.Sandbo
 		return apitypes.Sandbox{State: apitypes.SandboxStateNone}, err
 	}
 	return apitypes.Sandbox{State: apitypes.SandboxState(sb.State), ProgressCode: sb.ProgressCode, Busy: m.Busy(projectID),
-		ErrorCode: apitypes.ErrorCode(sb.ErrorCode), LastUsedAt: sb.LastUsedAt, FlowdVersion: sb.FlowdVersion}, nil
+		ErrorCode: apitypes.ErrorCode(sb.ErrorCode), LastUsedAt: sb.LastUsedAt, FlowdVersion: sb.FlowdVersion,
+		Harnesses: harnessVersions(sb.Harnesses), Outdated: harness.Outdated(sb.Harnesses)}, nil
+}
+
+// harnessVersions is the API's list of the reported versions, in harness.IDs order.
+func harnessVersions(reported map[string]string) []apitypes.HarnessVersion {
+	var out []apitypes.HarnessVersion
+	for _, id := range harness.IDs {
+		if v, ok := reported[id]; ok {
+			out = append(out, apitypes.HarnessVersion{ID: id, Version: v})
+		}
+	}
+	return out
 }
 
 // Reconcile is called at Flow's start, before anything else touches a sandbox: no bring-up, stop or removal can run

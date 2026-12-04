@@ -41,6 +41,8 @@ const (
 	ClaudeCLI = "/usr/local/bin/claude"
 	// OpenCodeCLI is the image's OpenCode, never updated in place either: the sandbox's opencode serve runs it.
 	OpenCodeCLI = "/usr/local/bin/opencode"
+	// Inventory is the image's tool list (deploy/image/provision.sh): tab-separated tool, pinned, reported.
+	Inventory = "/usr/local/share/flow/inventory"
 	// SidecarDir is the sidecar bundle's directory inside a release, beside its flowd: package.json, dist/main.js
 	// and the production node_modules. A host finds it next to its own (resolved) executable.
 	SidecarDir = "sidecar"
