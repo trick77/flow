@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -40,7 +41,22 @@ func (d *legacyDialer) Dial(e flowdproto.Endpoint) flowdproto.API {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.endpoints = append(d.endpoints, e)
-	return d.fakes[e.Sandbox]
+	return rangeChecked{Fake: d.fakes[e.Sandbox], min: e.MinProtocol}
+}
+
+// rangeChecked is an old sandbox's fake flowd behind the protocol check flowdclient's Hello makes with the
+// endpoint's MinProtocol.
+type rangeChecked struct {
+	*flowdfake.Fake
+	min int
+}
+
+func (r rangeChecked) Hello(ctx context.Context) (flowdproto.Hello, error) {
+	h, err := r.Fake.Hello(ctx)
+	if err == nil && !flowdproto.CompatibleFrom(h, r.min) {
+		return h, fmt.Errorf("%w: flowd speaks %d..%d", flowdproto.ErrProtocol, h.MinProtocol, h.Protocol)
+	}
+	return h, err
 }
 
 type migrationRig struct {
@@ -181,6 +197,8 @@ func (r *migrationRig) legacy(t *testing.T, projectID, instance, ipv4 string) *f
 		t.Fatal(err)
 	}
 	f := flowdfake.New(instance)
+	// Never redeployed: it speaks the protocol of its day.
+	f.SetProtocol(flowdproto.LegacyProtocol, flowdproto.LegacyProtocol)
 	r.d.fakes[instance] = f
 	return f
 }
@@ -641,11 +659,11 @@ func TestLegacyAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	api, err := r.m.LegacyAPI(ctx, otherPID)
-	if err != nil || api != flowdproto.API(f) {
+	if rc, ok := api.(rangeChecked); err != nil || !ok || rc.Fake != f {
 		t.Fatalf("running old sandbox: %v, %v", api, err)
 	}
 	if e := r.d.endpoints[len(r.d.endpoints)-1]; e.Sandbox != "flow-bbb" || e.Address != "172.30.128.11:7433" ||
-		e.Token != r.tokens["flow-bbb"] {
+		e.Token != r.tokens["flow-bbb"] || e.MinProtocol != flowdproto.LegacyProtocol {
 		t.Errorf("endpoint %+v", e)
 	}
 	if n := f.EnvPushes(); n != 0 {
@@ -730,5 +748,85 @@ func TestDelete_removesTheProjectsOldSandbox(t *testing.T) {
 	}
 	if _, err := r.ps.Get(ctx, otherPID); !errors.Is(err, projects.ErrNotFound) {
 		t.Errorf("project after the delete: %v", err)
+	}
+}
+
+// While the migration is pending the old sandboxes legacy_sandboxes names are no orphans: the hint to remove one by
+// hand would lose the archived logs before the copy. An instance no row of either kind names still is.
+func TestOrphans_oldSandboxesAreKnown(t *testing.T) {
+	r := newMigrationRig(t)
+	ctx := t.Context()
+	logged := jsonLog(r.rig)
+	r.legacy(t, pid, "flow-aaa", "172.30.128.10")
+	r.legacy(t, otherPID, "flow-bbb", "172.30.128.11")
+	if err := r.rt.Create(ctx, sandbox.Spec{Name: "flow-leftover", Image: "flow-base"}); err != nil {
+		t.Fatal(err)
+	}
+	r.m.Orphans(ctx)
+	recs := logged.records(t, "janitor: orphan instance")
+	if len(recs) != 1 || recs[0]["instance"] != "flow-leftover" {
+		t.Errorf("orphan records %+v", recs)
+	}
+}
+
+// The server's start order: Legacy set, then Reconcile. Its orphan check at start knows the old sandboxes too, and
+// with the migration pending Reconcile changes nothing else (no bring-up, no sandbox row, the old instances as they
+// were). Reconcile before Legacy is set would report them: the order main.go keeps.
+func TestReconcile_afterLegacyIsSet(t *testing.T) {
+	r := newMigrationRig(t)
+	ctx := t.Context()
+	logged := jsonLog(r.rig)
+	r.legacy(t, pid, "flow-aaa", "172.30.128.10")
+	r.legacy(t, otherPID, "flow-bbb", "172.30.128.11")
+	if err := r.rt.Create(ctx, sandbox.Spec{Name: "flow-leftover", Image: "flow-base"}); err != nil {
+		t.Fatal(err)
+	}
+	if !r.m.MigrationPending() {
+		t.Fatal("migration not pending")
+	}
+	if err := r.m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	recs := logged.records(t, "janitor: orphan instance")
+	if len(recs) != 1 || recs[0]["instance"] != "flow-leftover" {
+		t.Errorf("orphan records %+v", recs)
+	}
+	if _, err := r.m.Store.Get(ctx); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a sandbox row after Reconcile: %v", err)
+	}
+	if r.rt.Starts != 0 || r.legacyRows(t) != 2 {
+		t.Errorf("starts %d, legacy rows %d", r.rt.Starts, r.legacyRows(t))
+	}
+
+	// Without Legacy (the order before the fix) the old sandboxes read as orphans.
+	logged = jsonLog(r.rig)
+	r.m.Legacy = nil
+	if err := r.m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if recs := logged.records(t, "janitor: orphan instance"); len(recs) != 3 {
+		t.Errorf("without Legacy: %+v", recs)
+	}
+}
+
+// An old flowd speaking only protocol 1 is migrated (the rig's old fakes all do, behind the client's range check);
+// one outside even LegacyProtocol..Protocol fails the pass at once, its error naming flowd once.
+func TestMigrate_oldFlowdProtocol(t *testing.T) {
+	r := newMigrationRig(t)
+	ctx := t.Context()
+	f := r.legacy(t, otherPID, "flow-bbb", "172.30.128.11")
+	r.session(t, f, "flow-bbb", otherPID, "s1", seqs(2), 2, specPlain)
+	f.SetProtocol(0, 0)
+	r.m.Wait = time.Hour // a refused protocol never waits
+	err := r.m.Migrate(ctx)
+	if !errors.Is(err, flowdproto.ErrProtocol) || strings.Contains(err.Error(), "flowd: flowd:") {
+		t.Fatalf("migrate with a protocol-0 flowd: %v", err)
+	}
+	f.SetProtocol(flowdproto.LegacyProtocol, flowdproto.LegacyProtocol)
+	if err := r.m.Migrate(ctx); err != nil {
+		t.Fatalf("migrate with a protocol-1 flowd: %v", err)
+	}
+	if r.m.MigrationPending() {
+		t.Error("migration not done")
 	}
 }
