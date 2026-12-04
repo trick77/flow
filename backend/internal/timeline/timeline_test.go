@@ -38,16 +38,17 @@ type flaky struct {
 	dials  []int64
 	sent   []event.Command
 	putErr error // PutSecret's answer when set
+	cmdErr error // Command's answer when set
 }
 
-func (f *flaky) PutSecret(ctx context.Context, sessionID, name string, value []byte) error {
+func (f *flaky) PutSecret(ctx context.Context, sessionID, key string, value []byte) error {
 	f.mu.Lock()
 	err := f.putErr
 	f.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	return f.Fake.PutSecret(ctx, sessionID, name, value)
+	return f.Fake.PutSecret(ctx, sessionID, key, value)
 }
 
 func (f *flaky) Events(ctx context.Context, id string, after int64) iter.Seq2[event.Event, error] {
@@ -76,7 +77,11 @@ func (f *flaky) Events(ctx context.Context, id string, after int64) iter.Seq2[ev
 func (f *flaky) Command(ctx context.Context, c event.Command) (flowdproto.CommandResult, error) {
 	f.mu.Lock()
 	f.sent = append(f.sent, c)
+	cmdErr := f.cmdErr
 	f.mu.Unlock()
+	if cmdErr != nil {
+		return flowdproto.CommandResult{}, cmdErr
+	}
 	if strings.Contains(string(c.Data), `"gone"`) {
 		return flowdproto.CommandResult{}, flowdproto.ErrNotPending
 	}

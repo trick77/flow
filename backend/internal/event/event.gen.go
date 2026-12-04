@@ -891,6 +891,9 @@ type PermissionReply struct {
 	RequestID string        `json:"requestId"`
 	Decision  ReplyDecision `json:"decision"`
 	Message   string        `json:"message,omitempty"`
+	// Set by the server only, with allow_once, after the owner's value for a secret request was staged in the
+	// sandbox; the browser's reply route never sets it. The host refuses an allow of a secret request without it.
+	Provided bool `json:"provided,omitempty"`
 }
 
 // QuestionReply is part of the contract.

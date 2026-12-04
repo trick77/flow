@@ -2,11 +2,13 @@ package host
 
 import (
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/hostproto"
 )
 
 func bash(id, command string, extra map[string]any) event.EventDraft {
@@ -156,7 +158,7 @@ func TestPermission_providerRuleUnchanged(t *testing.T) {
 }
 
 // A secret is granted by typing it, each time: a remembered allow for the same tool and input does not answer a
-// secret request, and the owner's allow for the session on one is passed on and logged as allow once.
+// secret request, and the owner's allow for the session on one is refused.
 func TestPermission_secretNeverRemembered(t *testing.T) {
 	const tool = "mcp__flow__request_secret"
 	in := json.RawMessage(`{"name":"GITHUB_TOKEN","purpose":"push the branch"}`)
@@ -185,17 +187,23 @@ func TestPermission_secretNeverRemembered(t *testing.T) {
 		if s := r.h.Hello(0).Status; s != event.SessionStatusApproval {
 			t.Fatalf("%s: status %s, want the secret request waiting for the owner", id, s)
 		}
+		// An allow for the session grants no secret: only its value does (secret_test.go).
+		var ce *CommandError
+		if _, err := r.h.Command(cmd(t, "always-"+id, event.CmdPermissionReply, event.PermissionReply{RequestID: id,
+			Decision: event.ReplyDecisionAllowAlways})); !errors.As(err, &ce) || ce.Code != hostproto.CodeNotPending {
+			t.Fatalf("%s: allow always: %v", id, err)
+		}
 		if _, err := r.h.Command(cmd(t, "reply-"+id, event.CmdPermissionReply, event.PermissionReply{RequestID: id,
-			Decision: event.ReplyDecisionAllowAlways})); err != nil {
+			Decision: event.ReplyDecisionDeny})); err != nil {
 			t.Fatal(err)
 		}
-		if gotID, p := nextReply(t, f); gotID != "reply-"+id || p.Decision != event.ReplyDecisionAllowOnce {
+		if gotID, p := nextReply(t, f); gotID != "reply-"+id || p.Decision != event.ReplyDecisionDeny {
 			t.Errorf("%s: adapter got %s %+v", id, gotID, p)
 		}
 	}
 	res := resolutions(t, r.waitKind(event.KindPermissionResolved, 3))
 	for _, id := range []string{"p1", "p2"} {
-		if got := res[id]; got.Decision != event.PermissionDecisionAllowOnce || got.Remembered {
+		if got := res[id]; got.Decision != event.PermissionDecisionDeny || got.Remembered {
 			t.Errorf("%s logged %+v", id, got)
 		}
 	}

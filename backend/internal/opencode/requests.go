@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
@@ -171,11 +172,12 @@ func (q *requests) permissionAsked(ctx context.Context, e Envelope, live bool) [
 	}
 	p.Tool = d.Action
 	if p.Kind == event.PermissionKindSecret {
-		if !secretInputValid(d.Metadata.Input) {
+		name, purpose, ok := secretInput(d.Metadata.Input)
+		if !ok {
 			q.refuseSecret(ctx, d.ID, e.SessionID)
 			return nil
 		}
-		return q.add(ctx, secretAsked(e, p, d.Metadata.Input), live)
+		return q.add(ctx, secretAsked(e, p, name, purpose), live)
 	}
 	if tool != nil && d.Source.ID != "" {
 		if name, input, ok := tool(d.Source.ID); ok {
@@ -193,35 +195,43 @@ func (q *requests) permissionAsked(ctx context.Context, e Envelope, live bool) [
 // {id, sessionID, action: "flow_request_secret", resources: ["*"], save: ["*"], metadata: {input: {name, purpose}},
 // source: {type: "tool", messageID, id}}; a subagent's call carries the child's session id, and its reply goes to that
 // session like any child's prompt. The prompt stays open at least 20 minutes, time enough for the owner to type. The
-// tool is the action, whatever the turn holds for the call, and the input is the frame's own metadata.input, the name
-// and purpose the owner decides on. Never "always", whatever save offers: a secret is granted by typing it, each time.
-// A frame without a valid name or a purpose never gets here: permissionAsked refuses it (refuseSecret).
-func secretAsked(e Envelope, p event.PermissionRequested, input json.RawMessage) *entry {
+// tool is the action, whatever the turn holds for the call, and the input is built from the frame's own
+// metadata.input: the validated name and purpose the owner decides on, nothing else. Never "always", whatever save
+// offers: a secret is granted by typing it, each time. A frame without a valid name and purpose never gets here:
+// permissionAsked refuses it (refuseSecret).
+func secretAsked(e Envelope, p event.PermissionRequested, name, purpose string) *entry {
 	p.CanAlwaysAllow = false
-	if len(input) > 0 && string(input) != "null" {
-		p.Input, _ = adapterkit.CapJSON(input, adapterkit.Cap)
-	}
+	p.Input, _ = json.Marshal(struct {
+		Name    string `json:"name"`
+		Purpose string `json:"purpose"`
+	}{name, purpose})
 	return &entry{kind: permissionRequest, id: p.RequestID, sid: e.SessionID, secret: true,
 		draft: adapterkit.Draft(event.KindPermissionRequested, p)}
 }
 
-// badSecretRequest is what the agent hears for a request_secret call refused by refuseSecret.
-const badSecretRequest = "request_secret needs a name (lowercase letters, digits, `.`, `_`, `-`) and a purpose. " +
-	"Load the tool's schema and call it again with both."
+// badSecretRequest is what the agent hears for a request_secret call refused by refuseSecret; the sidecar's
+// BAD_SECRET_REQUEST says the same.
+const badSecretRequest = "request_secret needs a name (lowercase letters, digits, `.`, `_`, `-`) and a purpose of " +
+	"at most 1000 characters. Load the tool's schema and call it again with both."
 
-// secretInputValid reports whether a request_secret call's input names a secret the server can store (a
-// layout.ValidName) and says what for (a non-empty purpose).
-func secretInputValid(input json.RawMessage) bool {
+// maxSecretPurpose bounds a request_secret call's purpose, in characters: one sentence for the owner. The sidecar
+// holds the same bound.
+const maxSecretPurpose = 1000
+
+// secretInput is a request_secret call's name and purpose; ok when the name is one the server can store a secret
+// under (a layout.ValidName) and the purpose says what for (non-empty, at most maxSecretPurpose characters).
+func secretInput(input json.RawMessage) (name, purpose string, ok bool) {
 	var in struct {
 		Name    any `json:"name"`
 		Purpose any `json:"purpose"`
 	}
 	if json.Unmarshal(input, &in) != nil {
-		return false
+		return "", "", false
 	}
-	name, _ := in.Name.(string)
-	purpose, _ := in.Purpose.(string)
-	return layout.ValidName(name) && purpose != ""
+	name, _ = in.Name.(string)
+	purpose, _ = in.Purpose.(string)
+	ok = layout.ValidName(name) && purpose != "" && utf8.RuneCountInString(purpose) <= maxSecretPurpose
+	return name, purpose, ok
 }
 
 // refuseSecret rejects a request_secret prompt without a valid name or a purpose at once, on the session it came from

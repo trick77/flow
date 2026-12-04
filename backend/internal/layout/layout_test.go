@@ -33,6 +33,8 @@ func TestPaths(t *testing.T) {
 		ProjectsFile:                  "/run/flow/projects.json",
 		SecretsDir:                    "/run/flow/secrets",
 		SecretFile(id, "db-password"): "/run/flow/secrets/" + id + "/db-password",
+		SecretPendingDir(id):          "/run/flow/secrets/" + id + "/.pending",
+		SecretPendingFile(id, "k1"):   "/run/flow/secrets/" + id + "/.pending/k1",
 	} {
 		if got != want {
 			t.Errorf("got %s, want %s", got, want)
@@ -53,6 +55,21 @@ func TestRepoDir(t *testing.T) {
 		if ok != (want != "") || (ok && got != want) {
 			t.Errorf("RepoDir(%q) = %q, %v", in, got, ok)
 		}
+	}
+}
+
+// A request id of any shape gives a key that is a ValidName, the same one every time, and never .pending.
+func TestSecretKey(t *testing.T) {
+	if got := SecretKey("per_ABC"); len(got) != 32 || got != SecretKey("per_ABC") || got == SecretKey("per_abc") {
+		t.Errorf("SecretKey(per_ABC) = %q", got)
+	}
+	for _, id := range []string{"per_ABC/../x", "", ".pending", "toolu_01XYZ"} {
+		if k := SecretKey(id); !ValidName(k) {
+			t.Errorf("SecretKey(%q) = %q, not a ValidName", id, k)
+		}
+	}
+	if ValidName(".pending") {
+		t.Error(".pending is a ValidName: a secret could take the staging directory's name")
 	}
 }
 

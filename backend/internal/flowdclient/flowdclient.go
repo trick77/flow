@@ -321,17 +321,17 @@ func (c *Client) Journal(ctx context.Context, q flowdproto.JournalQuery) ([]stri
 }
 
 // PutSecret implements flowdproto.API: the value is the raw body (rawBody).
-func (c *Client) PutSecret(ctx context.Context, sessionID, name string, value []byte) error {
-	return c.call(ctx, http.MethodPut, secretPath(sessionID, name), rawBody(value), nil)
+func (c *Client) PutSecret(ctx context.Context, sessionID, key string, value []byte) error {
+	return c.call(ctx, http.MethodPut, secretPath(sessionID, key), rawBody(value), nil)
 }
 
 // DropSecret implements flowdproto.API.
-func (c *Client) DropSecret(ctx context.Context, sessionID, name string) error {
-	return c.call(ctx, http.MethodDelete, secretPath(sessionID, name), nil, nil)
+func (c *Client) DropSecret(ctx context.Context, sessionID, key string) error {
+	return c.call(ctx, http.MethodDelete, secretPath(sessionID, key), nil, nil)
 }
 
-func secretPath(sessionID, name string) string {
-	return "/v1/sessions/" + url.PathEscape(sessionID) + "/secrets/" + url.PathEscape(name)
+func secretPath(sessionID, key string) string {
+	return "/v1/sessions/" + url.PathEscape(sessionID) + "/secrets/" + url.PathEscape(key)
 }
 
 // EnsureTerminal implements flowdproto.API.

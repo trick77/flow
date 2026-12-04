@@ -703,8 +703,8 @@ export interface PermissionAnswer {
 
 export interface SecretValue {
   /**
-   * The secret as typed, at most 64 KiB; may span lines. Written to a file in the session's sandbox and
-   * nowhere else: never logged, never part of an event.
+   * The secret as typed, at most 64 KiB; may span lines. Staged in the session's sandbox, then moved to
+   * the secret's file there, and nowhere else: never logged, never part of an event.
    */
   value: string;
 }

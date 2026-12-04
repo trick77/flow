@@ -63,8 +63,8 @@ const (
 	RouteJobLog         = "GET /v1/jobs/{id}/log"
 	RouteJanitor        = "POST /v1/janitor"
 	RouteJournal        = "GET /v1/journal"
-	RouteSecretPut      = "PUT /v1/sessions/{id}/secrets/{name}"
-	RouteSecretDelete   = "DELETE /v1/sessions/{id}/secrets/{name}" //nolint:gosec // a route, not a credential
+	RouteSecretPut      = "PUT /v1/sessions/{id}/secrets/{key}"
+	RouteSecretDelete   = "DELETE /v1/sessions/{id}/secrets/{key}" //nolint:gosec // a route, not a credential
 )
 
 // Errors, as the HTTP client maps flowd's error codes; test with errors.Is.
@@ -669,11 +669,13 @@ type API interface {
 	// Journal returns the newest lines of a unit's journal (JournalQuery names the units), oldest first, unredacted.
 	// On the wire: GET ?unit=&lines=&since= (RFC 3339).
 	Journal(ctx context.Context, q JournalQuery) ([]string, error)
-	// PutSecret writes value as the session's secret name (layout.SecretFile), replacing one of that name. The value is
-	// the request body as it is, never JSON, so it is in no decoded struct and no error text.
-	PutSecret(ctx context.Context, sessionID, name string, value []byte) error
-	// DropSecret removes it; a secret that is not there is no error.
-	DropSecret(ctx context.Context, sessionID, name string) error
+	// PutSecret stages value for the session's secret request whose layout.SecretKey is key
+	// (layout.SecretPendingFile), replacing one staged under that key. flowd never writes the secret itself: the
+	// session's host moves the staged value to layout.SecretFile when it accepts the reply. The value is the request
+	// body as it is, never JSON, so it is in no decoded struct and no error text.
+	PutSecret(ctx context.Context, sessionID, key string, value []byte) error
+	// DropSecret removes the staged value; one that is not there is no error.
+	DropSecret(ctx context.Context, sessionID, key string) error
 }
 
 // Endpoint is where and how Flow reaches one sandbox's flowd.

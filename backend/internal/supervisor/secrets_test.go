@@ -50,29 +50,36 @@ func secretRig(t *testing.T) (*rig, *syncBuffer) {
 	return r, logs
 }
 
-func checkSecretFile(t *testing.T, r *rig, name string, want []byte) {
+// checkStaged checks the value staged under key: the bytes sent, 0600, in .pending 0700 in the session's directory
+// 0700 below the secrets root 0711. flowd never writes the secret's own file.
+func checkStaged(t *testing.T, r *rig, key string, want []byte) {
 	t.Helper()
-	p := filepath.Join(r.root, layout.SecretFile("s1", name))
+	p := filepath.Join(r.root, layout.SecretPendingFile("s1", key))
 	got, err := os.ReadFile(p) //nolint:gosec // test path
 	if err != nil {
-		t.Fatalf("secret %s: %v", name, err)
+		t.Fatalf("staged %s: %v", key, err)
 	}
 	if !bytes.Equal(got, want) {
-		t.Fatalf("secret %s: %d bytes on disk, want the %d sent", name, len(got), len(want))
+		t.Fatalf("staged %s: %d bytes on disk, want the %d sent", key, len(got), len(want))
 	}
 	fi, err := os.Stat(p)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if fi.Mode().Perm() != 0o600 {
-		t.Errorf("secret file mode %v, want 0600", fi.Mode().Perm())
+		t.Errorf("staged file mode %v, want 0600", fi.Mode().Perm())
 	}
-	di, err := os.Stat(filepath.Dir(p))
-	if err != nil {
-		t.Fatal(err)
+	for _, d := range []string{filepath.Dir(p), filepath.Dir(filepath.Dir(p))} {
+		di, err := os.Lstat(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !di.IsDir() || di.Mode().Perm() != 0o700 {
+			t.Errorf("%s: mode %v, want a directory 0700", d, di.Mode())
+		}
 	}
-	if di.Mode().Perm() != 0o700 {
-		t.Errorf("secret directory mode %v, want 0700", di.Mode().Perm())
+	if _, err := os.Lstat(filepath.Join(r.root, layout.SecretFile("s1", key))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("flowd wrote the secret's own file: %v", err)
 	}
 	ri, err := os.Stat(filepath.Join(r.root, layout.SecretsDir))
 	if err != nil {
@@ -83,33 +90,38 @@ func checkSecretFile(t *testing.T, r *rig, name string, want []byte) {
 	}
 }
 
-// A multi-line value goes through flowdclient and the handler byte for byte, a second put replaces it, and neither
-// the value nor a part of it reaches flowd's log.
+// A multi-line value goes through flowdclient and the handler byte for byte into the staging directory, a second
+// put under the key replaces it, and neither the value nor a part of it reaches flowd's log.
 func TestPutSecret_roundTripAndReplace(t *testing.T) {
 	r, logs := secretRig(t)
 	ctx := context.Background()
+	key := layout.SecretKey("per_ABC1")
 	first := []byte("line one\r\nline two\n\x00\xff trailing \"quotes\" $HOME `x`\n")
-	if err := r.api.PutSecret(ctx, "s1", "db-password", first); err != nil {
+	if err := r.api.PutSecret(ctx, "s1", key, first); err != nil {
 		t.Fatal(err)
 	}
-	checkSecretFile(t, r, "db-password", first)
+	checkStaged(t, r, key, first)
 	second := []byte("replacement-value-7f3a")
-	if err := r.api.PutSecret(ctx, "s1", "db-password", second); err != nil {
+	if err := r.api.PutSecret(ctx, "s1", key, second); err != nil {
 		t.Fatal(err)
 	}
-	checkSecretFile(t, r, "db-password", second)
+	checkStaged(t, r, key, second)
 	// Exactly the limit is taken.
+	big := layout.SecretKey("per_ABC2")
 	full := bytes.Repeat([]byte("k"), flowdproto.MaxSecret)
-	if err := r.api.PutSecret(ctx, "s1", "big", full); err != nil {
+	if err := r.api.PutSecret(ctx, "s1", big, full); err != nil {
 		t.Fatal(err)
 	}
-	checkSecretFile(t, r, "big", full)
-	entries, err := os.ReadDir(filepath.Join(r.root, layout.SecretsDir, "s1"))
+	checkStaged(t, r, big, full)
+	entries, err := os.ReadDir(filepath.Join(r.root, layout.SecretPendingDir("s1")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(entries) != 2 {
-		t.Errorf("%d entries in the session's secrets directory, want 2 (no temp files left)", len(entries))
+		t.Errorf("%d entries in the staging directory, want 2 (no temp files left)", len(entries))
+	}
+	if entries, err := os.ReadDir(filepath.Join(r.root, layout.SecretsDir, "s1")); err != nil || len(entries) != 1 {
+		t.Errorf("session's secrets directory: %d entries, want .pending alone (%v)", len(entries), err)
 	}
 	for _, v := range [][]byte{[]byte("line one"), second} {
 		if strings.Contains(logs.String(), string(v)) {
@@ -131,6 +143,7 @@ func TestPutSecret_refusals(t *testing.T) {
 		{"s1", "../x", value, flowdproto.ErrInvalid},
 		{"s1", "a/b", value, flowdproto.ErrInvalid},
 		{"s1", ".hidden", value, flowdproto.ErrInvalid},
+		{"s1", ".pending", value, flowdproto.ErrInvalid},
 		{"s1", "Upper", value, flowdproto.ErrInvalid},
 		{"../s1", "name", value, flowdproto.ErrInvalid},
 		{"S1", "name", value, flowdproto.ErrInvalid},
@@ -178,7 +191,31 @@ func TestPutSecret_namesBelowHTTP(t *testing.T) {
 	}
 }
 
-// DropSecret removes one secret and leaves the others; one that is not there is no error.
+// A link the agent planted at .pending (its own directory) is refused, and nothing is written where it points.
+func TestPutSecret_plantedLink(t *testing.T) {
+	r, _ := secretRig(t)
+	ctx := context.Background()
+	if err := r.api.PutSecret(ctx, "s1", "k1", []byte("v")); err != nil {
+		t.Fatal(err)
+	}
+	pending := filepath.Join(r.root, layout.SecretPendingDir("s1"))
+	if err := os.RemoveAll(pending); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, pending); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.api.PutSecret(ctx, "s1", "k2", []byte("v")); err == nil {
+		t.Error("put through a planted link succeeded")
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Errorf("%d files written through the link", len(entries))
+	}
+}
+
+// DropSecret removes one staged value and leaves the others and the session's secrets; one that is not there is no
+// error.
 func TestDropSecret(t *testing.T) {
 	r, _ := secretRig(t)
 	ctx := context.Background()
@@ -187,22 +224,31 @@ func TestDropSecret(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A secret the host moved in earlier under the same name.
+	earlier := filepath.Join(r.root, layout.SecretFile("s1", "a"))
+	if err := os.WriteFile(earlier, []byte("earlier"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.api.DropSecret(ctx, "s1", "a"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(r.root, layout.SecretFile("s1", "a"))); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("dropped secret still there: %v", err)
+	if _, err := os.Stat(filepath.Join(r.root, layout.SecretPendingFile("s1", "a"))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("dropped staged value still there: %v", err)
 	}
-	checkSecretFile(t, r, "b", []byte("v-b"))
+	if _, err := os.Stat(earlier); err != nil {
+		t.Errorf("the drop removed the session's secret: %v", err)
+	}
+	checkStaged(t, r, "b", []byte("v-b"))
 	if err := r.api.DropSecret(ctx, "s1", "a"); err != nil {
-		t.Errorf("dropping a missing secret: %v", err)
+		t.Errorf("dropping a missing staged value: %v", err)
 	}
 	if err := r.api.DropSecret(ctx, "never", "x"); err != nil {
 		t.Errorf("dropping a secret of a session without any: %v", err)
 	}
 }
 
-// Stopping a session removes its secrets directory, with remove false and true, and leaves another session's.
+// Stopping a session removes its secrets directory, staged values and secrets alike, with remove false and true, and
+// leaves another session's.
 func TestStopSession_removesSecrets(t *testing.T) {
 	for _, remove := range []bool{false, true} {
 		r, _ := secretRig(t)
@@ -215,6 +261,9 @@ func TestStopSession_removesSecrets(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		if err := os.WriteFile(filepath.Join(r.root, layout.SecretFile("s1", "db")), []byte("v"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		if err := r.api.StopSession(ctx, "s1", remove); err != nil {
 			t.Fatalf("stop (remove %v): %v", remove, err)
 		}
@@ -222,8 +271,8 @@ func TestStopSession_removesSecrets(t *testing.T) {
 		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("remove %v: the session's secrets directory is left: %v", remove, err)
 		}
-		if _, err := os.Stat(filepath.Join(r.root, layout.SecretFile("s2", "token"))); err != nil {
-			t.Errorf("remove %v: another session's secret went too: %v", remove, err)
+		if _, err := os.Stat(filepath.Join(r.root, layout.SecretPendingFile("s2", "token"))); err != nil {
+			t.Errorf("remove %v: another session's staged value went too: %v", remove, err)
 		}
 	}
 }

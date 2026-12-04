@@ -424,7 +424,8 @@ func (a *API) InterruptTurn(w http.ResponseWriter, r *http.Request) {
 
 // ReplyPermission implements httpapi.Timeline: one reply per request (the command id is the request's), so a second
 // click or a retry changes nothing. In a stopped sandbox no request is pending (request_not_pending): the sandbox
-// is not started for it.
+// is not started for it. A secret request takes only a deny here: the host refuses an allow without the value
+// (ProvideSecret), which answers request_not_pending.
 func (a *API) ReplyPermission(w http.ResponseWriter, r *http.Request) {
 	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
@@ -465,15 +466,17 @@ const (
 	// maxSecretBody bounds a secret's request body: a value of MaxSecret bytes JSON-escaped at worst (\u00XX, six
 	// bytes per byte) and the object around it.
 	maxSecretBody = 6*flowdproto.MaxSecret + 1024
-	// secretScan is how many of the log's newest events are read for the open secret request. The request holds the
-	// turn up, so it sits near the end; one further back is not found (request_not_pending).
-	secretScan = 2000
+	// secretWait bounds a hand-over: staging the value, the reply, and dropping the value again when it was refused.
+	secretWait = 30 * time.Second
 )
 
-// ProvideSecret implements httpapi.Timeline: the owner's value for an open request_secret. It is written byte for
-// byte into the session's sandbox (flowd's PutSecret) and only then is the request allowed, under the reply's command
-// id, so a double submit is one reply. A request that expired meanwhile gets its file dropped again. The value goes
-// into no log line, error or event. Like every reply, it never starts a stopped sandbox.
+// ProvideSecret implements httpapi.Timeline: the owner's value for an open request_secret. flowd stages it byte for
+// byte in the session's sandbox under the request's layout.SecretKey, then the reply goes to the host as allow_once
+// with provided; the host checks that the request is an open secret request and only then moves the value to the
+// secret's name. The reply has its own command id ("secret-" + request id): a deny from another tab under the
+// browser's "reply-" id must not make it a silent duplicate, while a double submit is one reply. A value the host
+// did not take is dropped again. The value goes into no log line, error or event. Like every reply, it never starts
+// a stopped sandbox.
 func (a *API) ProvideSecret(w http.ResponseWriter, r *http.Request) {
 	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
@@ -488,13 +491,26 @@ func (a *API) ProvideSecret(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apitypes.Invalid("value"))
 		return
 	}
-	req := r.PathValue("requestId")
-	api, name, err := a.pendingSecret(r.Context(), se, req)
-	if err != nil {
-		httpapi.WriteError(w, err)
+	if se.ArchivedAt != nil {
+		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSessionArchived, ""))
 		return
 	}
-	if err := api.PutSecret(r.Context(), se.ID, name, []byte(in.Value)); err != nil {
+	req := r.PathValue("requestId")
+	// A browser that goes away must not leave the hand-over half done: a value staged with no reply sent, or a
+	// refused one not dropped.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), secretWait)
+	defer cancel()
+	api, err := a.Sessions.Sandboxes.Warm(ctx, se.ProjectID)
+	if errors.Is(err, sbx.ErrNotWarm) || errors.Is(err, sbx.ErrNotFound) {
+		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeRequestNotPending, ""))
+		return
+	}
+	if err != nil {
+		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error()))
+		return
+	}
+	key := layout.SecretKey(req)
+	if err := api.PutSecret(ctx, se.ID, key, []byte(in.Value)); err != nil {
 		switch {
 		case errors.Is(err, flowdproto.ErrNotFound):
 			err = apitypes.Fail(apitypes.ErrorCodeRequestNotPending, "")
@@ -504,17 +520,17 @@ func (a *API) ProvideSecret(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apitypes.OrSandboxUnavailable(err))
 		return
 	}
-	_, ran, err := a.Sessions.CommandIfRunning(r.Context(), se.ID, "reply-"+req, event.CmdPermissionReply,
-		event.PermissionReply{RequestID: req, Decision: event.ReplyDecisionAllowOnce})
+	res, ran, err := a.Sessions.CommandIfRunning(ctx, se.ID, "secret-"+req, event.CmdPermissionReply,
+		event.PermissionReply{RequestID: req, Decision: event.ReplyDecisionAllowOnce, Provided: true})
 	if err == nil && !ran {
 		err = apitypes.Fail(apitypes.ErrorCodeRequestNotPending, "")
 	}
-	var ae *apitypes.Error
-	if errors.As(err, &ae) && ae.Code == apitypes.ErrorCodeRequestNotPending {
-		// The request ended between the lookup and the reply: nobody reads the file, it goes.
-		if derr := api.DropSecret(context.WithoutCancel(r.Context()), se.ID, name); derr != nil {
-			a.Sessions.Log.Warn("dropping the secret of an expired request", "session", se.ID, "secret", name,
-				"err", derr)
+	if err != nil || res.Duplicate {
+		// Not taken (the request is not an open secret request, or the reply failed), or this hand-over was applied
+		// before and the value just staged is a second one nobody reads: it goes. The host removes a staged value
+		// itself when its request ends; this is the drop for the cases it never sees.
+		if derr := api.DropSecret(ctx, se.ID, key); derr != nil {
+			a.Sessions.Log.Warn("dropping a staged secret", "session", se.ID, "request", req, "err", derr)
 		}
 	}
 	if err != nil {
@@ -536,75 +552,6 @@ func decodeSecret(r *http.Request, v *apitypes.SecretValue) error {
 		return apitypes.Invalid("value")
 	}
 	return nil
-}
-
-// pendingSecret finds the session's open secret request req in the newest events of its log: its permission.requested
-// of kind secret with no permission.resolved after it. It returns the sandbox's flowd and the secret's name. A
-// stopped sandbox, a session flowd does not know and any request that is not such an open one are
-// request_not_pending.
-func (a *API) pendingSecret(ctx context.Context, se sessions.Session, req string) (flowdproto.API, string, error) {
-	notPending := apitypes.Fail(apitypes.ErrorCodeRequestNotPending, "")
-	if se.ArchivedAt != nil {
-		return nil, "", apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
-	}
-	ctx, cancel := context.WithTimeout(ctx, logReadWait)
-	defer cancel()
-	api, err := a.Sessions.Sandboxes.Warm(ctx, se.ProjectID)
-	if errors.Is(err, sbx.ErrNotWarm) || errors.Is(err, sbx.ErrNotFound) {
-		return nil, "", notPending
-	}
-	if err != nil {
-		return nil, "", apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
-	}
-	st, err := api.Session(ctx, se.ID)
-	if errors.Is(err, flowdproto.ErrNotFound) {
-		return nil, "", notPending
-	}
-	if err != nil {
-		return nil, "", apitypes.OrSandboxUnavailable(err)
-	}
-	var open *event.PermissionRequested
-	// A stream that breaks (flowd restarting) is dialled again from the next seq, a few times.
-	next := max(1, st.LastSeq-secretScan+1)
-	for attempt := 0; next <= st.LastSeq && attempt < 3; attempt++ {
-		for e, err := range api.Events(ctx, se.ID, next-1) {
-			if err != nil {
-				break
-			}
-			if e.Seq < next {
-				continue // ephemeral (no seq), or before the window
-			}
-			next = e.Seq + 1
-			switch e.Kind {
-			case event.KindPermissionRequested:
-				var p event.PermissionRequested
-				if json.Unmarshal(e.Data, &p) == nil && p.RequestID == req {
-					open = &p
-				}
-			case event.KindPermissionResolved:
-				var p event.PermissionResolved
-				if json.Unmarshal(e.Data, &p) == nil && p.RequestID == req {
-					open = nil
-				}
-			}
-			if next > st.LastSeq {
-				break
-			}
-		}
-	}
-	if next <= st.LastSeq {
-		return nil, "", apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, "log stream ended early")
-	}
-	if open == nil || open.Kind != event.PermissionKindSecret {
-		return nil, "", notPending
-	}
-	var in struct {
-		Name string `json:"name"`
-	}
-	if json.Unmarshal(open.Input, &in) != nil || !layout.ValidName(in.Name) {
-		return nil, "", notPending
-	}
-	return api, in.Name, nil
 }
 
 // ReplyQuestion implements httpapi.Timeline: chosen option ids and/or free text per question, or one text typed in
