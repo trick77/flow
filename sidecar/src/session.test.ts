@@ -14,6 +14,7 @@ import { PassThrough, Writable } from "node:stream";
 
 import type {
   AgentInfo,
+  HookInput,
   Options,
   PermissionResult,
   PermissionUpdate,
@@ -69,6 +70,10 @@ class Queue<T> implements AsyncIterable<T> {
     this.closed = true;
     for (const w of this.waiters.splice(0)) w({ value: undefined, done: true });
   }
+  // taken: every item is out and the reader waits for the next.
+  taken(): boolean {
+    return this.items.length === 0 && this.waiters.length > 0;
+  }
   [Symbol.asyncIterator](): AsyncIterator<T> {
     return {
       next: () => {
@@ -114,6 +119,9 @@ interface Ctx {
   interrupts: number;
   stopped: string[];
   failStop: Set<string>;
+  // drained resolves once the sidecar has taken every message emitted so
+  // far and handled it.
+  drained(): Promise<void>;
 }
 
 function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
@@ -145,6 +153,7 @@ function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
         }) as Promise<PermissionResult>;
       },
       interrupted: () => new Promise((r) => (onInterrupt = r)),
+      drained: () => waitFor(() => out.taken(), "the sidecar to take it all"),
     };
     const script = scripts[calls.length];
     calls.push(ctx);
@@ -202,7 +211,11 @@ function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
 
 function harness(
   query: QueryFn,
-  extra: { recordPath?: string; env?: Record<string, string> } = {},
+  extra: {
+    recordPath?: string;
+    env?: Record<string, string>;
+    now?: () => number;
+  } = {},
 ) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
@@ -3278,5 +3291,345 @@ describe("protocol", () => {
     expect(
       lines.map((l) => (JSON.parse(l) as { data: { code: string } }).data.code),
     ).toEqual(Array.from({ length: 200 }, (_, i) => `n${i}`));
+  });
+});
+
+// Rec is one line of a recording in contract/fixtures/mapping/claude-schedules
+// (the {"recorded"} header has no t).
+interface Rec {
+  t?: number;
+  msg?: Record<string, unknown>;
+  hook?: string;
+  input?: Record<string, unknown>;
+  action?: string;
+  text?: string;
+  taskId?: string;
+}
+
+function recording(name: string): Rec[] {
+  return fixtureLines<Rec>(`mapping/claude-schedules/${name}`).filter(
+    (r) => r.t !== undefined,
+  );
+}
+
+// RECORDED_AT is the session's clock in the replays: before every schedule
+// the recordings made, so no next run passes during a test.
+const RECORDED_AT = Date.UTC(2026, 11, 4, 23, 20);
+
+const at = (ms: number) => new Date(ms).toISOString();
+
+// replay plays a recording as Claude Code. The recordings carry no request
+// status and no uuid stamps, so it adds what a stamping CLI sends: a
+// requesting status after every init, naming the owner's message on its
+// turn, and that message's uuid on the turn's result. A send waits for the
+// sidecar's message; a Stop hook goes to the options' Stop hook once the
+// sidecar has handled every message before it, as do the other actions,
+// which act plays from the host's side.
+async function replay(
+  ctx: Ctx,
+  recs: Rec[],
+  act: (r: Rec) => Promise<void> | void,
+): Promise<void> {
+  const stop = ctx.options.hooks?.Stop?.[0].hooks[0];
+  if (stop === undefined) throw new Error("no Stop hook");
+  const signal = new AbortController().signal;
+  let sent: SDKUserMessage | undefined;
+  let owner: SDKUserMessage | undefined;
+  for (const r of recs) {
+    if (r.msg !== undefined) {
+      const m = r.msg;
+      if (m.type === "system" && m.subtype === "init") {
+        owner = sent;
+        sent = undefined;
+        ctx.emit({ ...init(), ...m });
+        ctx.emit(requesting(owner));
+        continue;
+      }
+      if (m.type === "result") {
+        ctx.emit({
+          ...m,
+          ...(owner !== undefined && {
+            user_message_uuid: owner.uuid,
+            user_message_uuids: [owner.uuid],
+          }),
+        });
+        owner = undefined;
+        continue;
+      }
+      ctx.emit(m);
+      continue;
+    }
+    if (r.hook === "Stop") {
+      await ctx.drained();
+      await stop(r.input as unknown as HookInput, undefined, { signal });
+      continue;
+    }
+    switch (r.action) {
+      case "send":
+        await ctx.drained();
+        await act(r);
+        sent = await ctx.next();
+        continue;
+      case "stopTask":
+      case "interrupt":
+        await ctx.drained();
+        await act(r);
+        continue;
+    }
+  }
+}
+
+// played runs a recording against the sidecar to the end of its query;
+// act gets its stopTask and interrupt actions.
+async function played(
+  name: string,
+  act: (
+    r: Rec,
+    h: ReturnType<typeof harness>,
+    ctx: Ctx,
+  ) => Promise<void> | void = () => {},
+) {
+  const recs = recording(name);
+  const first = recs.find((r) => r.action === "send");
+  let n = 0;
+  const send = (r: Rec) =>
+    h.send("message.send", {
+      messageId: `m${++n}`,
+      text: r.text,
+      origin: "user",
+    });
+  let done: Promise<void> | undefined;
+  const sdk = fakeSDK([
+    (ctx) => {
+      done = replay(ctx, recs, (r) => {
+        if (r.action !== "send") return act(r, h, ctx);
+        // The first message went out already: it starts the query.
+        if (r !== first) send(r);
+      });
+      return done;
+    },
+  ]);
+  const h = harness(sdk.query, { now: () => RECORDED_AT });
+  h.start();
+  if (first !== undefined) send(first);
+  await waitFor(() => done !== undefined, "the replay");
+  await done;
+  await h.close();
+  for (const d of h.drafts) expect(draftErrors(d), d.kind).toEqual([]);
+  return { h, sdk };
+}
+
+function snapshots(h: ReturnType<typeof harness>): unknown[] {
+  return h.drafts
+    .filter((d) => d.kind === "schedule.updated")
+    .map((d) => (d.data as { items: unknown[] }).items);
+}
+
+function started(h: ReturnType<typeof harness>): unknown[] {
+  return h.drafts.filter((d) => d.kind === "turn.started").map((d) => d.data);
+}
+
+describe("schedules from recorded Claude Code runs", () => {
+  it("asks for per-task stops and registers the Stop hook", async () => {
+    const { sdk } = await played("wakeup.jsonl");
+    const o = sdk.calls[0].options;
+    expect(o.perTaskStopAffordance).toBe(true);
+    expect(o.hooks?.Stop).toHaveLength(1);
+    expect(o.hooks?.Stop?.[0].hooks).toHaveLength(1);
+    // The PreToolUse hook stays as it was.
+    expect(o.hooks?.PreToolUse?.[0].matcher).toBe("Agent|Task");
+  });
+
+  it("wakeup.jsonl: one wake-up, then none once it fired; its turn says why it began", async () => {
+    const { h } = await played("wakeup.jsonl");
+    expect(snapshots(h)).toEqual([
+      [
+        {
+          id: "434204fa",
+          schedule: "26 23 * * *",
+          prompt: "say woke",
+          recurring: false,
+          nextAt: at(1796426760000),
+        },
+      ],
+      [],
+    ]);
+    expect(started(h)).toEqual([
+      {
+        origin: "provider",
+        trigger: "wakeup",
+        scheduledFor: "2026-12-04T23:26:00.000Z",
+      },
+    ]);
+    const ends = h.drafts.filter((d) => d.kind === "turn.ended");
+    expect(ends).toHaveLength(2);
+    expect(ends[1].data).toMatchObject({
+      outcome: "completed",
+      origin: "provider",
+    });
+    // command_lifecycle stays a pass-through, both of its states.
+    expect(
+      h.drafts.filter(
+        (d) =>
+          d.kind === "provider.passthrough" &&
+          (d.data as { name: string }).name === "command_lifecycle",
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("wakeup-close.jsonl: the wake-up dies with the process", async () => {
+    const { h } = await played("wakeup-close.jsonl");
+    expect(snapshots(h)).toEqual([
+      [
+        {
+          id: "7fe67f2d",
+          schedule: "39 23 * * *",
+          prompt: "say woke",
+          recurring: false,
+          nextAt: at(1796427540000),
+        },
+      ],
+      [],
+    ]);
+    expect(started(h)).toEqual([]);
+  });
+
+  it("loop.jsonl: /loop is a recurring cron, each run a cron turn, gone once deleted", async () => {
+    const { h } = await played("loop.jsonl");
+    expect(snapshots(h)).toEqual([
+      [
+        {
+          id: "c6ff786f",
+          schedule: "*/1 * * * *",
+          humanSchedule: "Every minute",
+          prompt: "say tick",
+          recurring: true,
+          nextAt: at(1796426843320.07),
+        },
+      ],
+      // CronDelete's result, before the turn's Stop hook.
+      [],
+    ]);
+    // The fires carry no scheduled_for.
+    expect(started(h)).toEqual(
+      Array.from({ length: 5 }, () => ({
+        origin: "provider",
+        trigger: "cron",
+      })),
+    );
+  });
+
+  it("cron.jsonl: created, fired or deleted, each change at once", async () => {
+    const { h } = await played("cron.jsonl");
+    expect(snapshots(h)).toEqual([
+      [
+        {
+          id: "31cb0833",
+          schedule: "35 23 4 12 *",
+          humanSchedule: "35 23 4 12 *",
+          prompt: "say oneshot",
+          recurring: false,
+          nextAt: at(1796427300000),
+        },
+      ],
+      // The one-shot fired: the Stop hook of its turn lists nothing.
+      [],
+      [
+        {
+          id: "50fda368",
+          schedule: "*/1 * * * *",
+          humanSchedule: "Every minute",
+          prompt: "say every",
+          recurring: true,
+          nextAt: at(1796427369491.1064),
+        },
+      ],
+      [],
+      // durable is not kept: the session made it session-only.
+      [
+        {
+          id: "5d72cff1",
+          schedule: "0 3 * * *",
+          humanSchedule: "Every day at 3:00 AM",
+          prompt: "say durable",
+          recurring: true,
+          nextAt: at(1796441400000),
+        },
+      ],
+      [],
+    ]);
+    expect(started(h)).toEqual([
+      { origin: "provider", trigger: "cron" },
+      { origin: "provider", trigger: "cron" },
+    ]);
+  });
+
+  it("workflow.jsonl: a turn a task's end began has no trigger", async () => {
+    const { h } = await played("workflow.jsonl");
+    expect(started(h)).toEqual([{ origin: "provider" }]);
+    expect(snapshots(h)).toEqual([]);
+  });
+
+  it("workflow-stoptask.jsonl: a stop with taskId stops that task alone", async () => {
+    const { h, sdk } = await played(
+      "workflow-stoptask.jsonl",
+      async (r, h, ctx) => {
+        if (r.action !== "stopTask" || r.taskId === undefined) return;
+        h.send("turn.interrupt", { taskId: r.taskId });
+        await waitFor(() => ctx.stopped.length === 1, "stopTask");
+      },
+    );
+    expect(sdk.calls[0].stopped).toEqual(["w1148nuji"]);
+    expect(sdk.calls[0].interrupts).toBe(0);
+    const stops = h.drafts.filter(
+      (d) =>
+        d.kind === "provider.passthrough" &&
+        (d.data as { name: string }).name === "system/task_notification",
+    );
+    expect(
+      (stops[0].data as { raw: Record<string, unknown> }).raw,
+    ).toMatchObject({ task_id: "w1148nuji", status: "stopped" });
+    expect(h.drafts.some((d) => d.kind === "notice")).toBe(false);
+  });
+
+  it("workflow-interrupt-affordance.jsonl: a turn's stop with no turn open stops nothing", async () => {
+    const { sdk } = await played(
+      "workflow-interrupt-affordance.jsonl",
+      (r, h) => {
+        if (r.action === "interrupt") h.send("turn.interrupt", {});
+      },
+    );
+    expect(sdk.calls[0].interrupts).toBe(0);
+    expect(sdk.calls[0].stopped).toEqual([]);
+  });
+});
+
+describe("stopping one task", () => {
+  it("leaves the running turn alone, and a task Claude Code refuses to stop is logged", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(init());
+        ctx.emit(requesting(u));
+        ctx.emit(assistant("msg_1", [{ type: "text", text: "working" }]));
+        await waitFor(() => ctx.stopped.length === 2, "two stopTask calls");
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "go", origin: "user" });
+    await h.kind("assistant.text");
+    sdk.calls[0].failStop.add("gone");
+    h.send("turn.interrupt", { taskId: "gone" });
+    h.send("turn.interrupt", { taskId: "bash_1" });
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      outcome: "completed",
+    });
+    await h.close();
+    expect(sdk.calls[0].stopped).toEqual(["gone", "bash_1"]);
+    expect(sdk.calls[0].interrupts).toBe(0);
+    expect(h.stderr()).toContain("stopping task gone failed: no task gone");
   });
 });

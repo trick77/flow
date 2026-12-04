@@ -22,6 +22,8 @@ import type {
   PlanResolved,
   QuestionResolved,
   TurnEnded,
+  TurnStarted,
+  TurnTrigger,
   TypedCommand,
 } from "./contract/events.gen.js";
 import { buildOptions, type StartAgent, type StartSpec } from "./options.js";
@@ -37,6 +39,7 @@ import {
   type RequestKind,
   type ToolRequest,
 } from "./requests.js";
+import { Schedules } from "./schedules.js";
 import {
   messageName,
   notice,
@@ -133,6 +136,21 @@ export function messageUUID(messageId: string, cmd: string): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${((parseInt(h[16], 16) & 3) | 8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
+// WAKEUP_SOURCES maps command_lifecycle's wakeup_source to the trigger of
+// the turn it begins: loop_wakeup is a ScheduleWakeup's, schedule_wakeup a
+// session cron's (CronCreate, /loop).
+const WAKEUP_SOURCES: Record<string, TurnTrigger> = {
+  loop_wakeup: "wakeup",
+  schedule_wakeup: "cron",
+};
+
+// Trigger is what fired the next turn Claude Code begins by itself.
+interface Trigger {
+  command: unknown;
+  trigger: TurnTrigger;
+  scheduledFor?: string;
+}
+
 const INTERRUPTED = "Interrupted by the user.";
 const CANCELLED = "The request was cancelled.";
 const TOO_LARGE = "The request was too large to show to the user.";
@@ -215,11 +233,18 @@ export class Session {
   private agentsChecking = false;
   private lostAgents: ReadonlySet<string> = new Set();
   private readonly agentsReported = new Set<string>();
+  // schedules: what the session has scheduled, as the last Stop hook and the
+  // tool results since tell.
+  private readonly schedules: Schedules;
+  // trigger: the schedule command_lifecycle said fired a command, until the
+  // turn Claude Code begins for it takes it or the command completes.
+  private trigger: Trigger | undefined;
 
   constructor(spec: StartSpec, deps: SessionDeps) {
     this.spec = spec;
     this.deps = deps;
     this.now = deps.now ?? Date.now;
+    this.schedules = new Schedules(this.now);
     this.mode = spec.mode;
     this.modeCap = spec.modeCap;
     this.model = spec.model;
@@ -256,7 +281,8 @@ export class Session {
         this.send(c.id, c.data.messageId, c.data.text);
         return;
       case "turn.interrupt":
-        void this.interrupt(c.data.background === true);
+        if (c.data.taskId !== undefined) void this.stopTask(c.data.taskId);
+        else void this.interrupt(c.data.background === true);
         return;
       case "permission.reply":
         this.settle(c.id, "permission", c.data.requestId, (req) => {
@@ -353,6 +379,7 @@ export class Session {
       effort: this.effort,
       canUseTool,
       lostAgents: () => this.lostAgents,
+      sessionCrons: (crons) => this.sessionCrons(crons),
       env: this.deps.env,
       stderr: this.deps.stderr,
     });
@@ -402,6 +429,9 @@ export class Session {
       this.agentsChecked = false;
       this.agentsChecking = false;
       this.lostAgents = new Set();
+      // Schedules live in the process: they went with it.
+      this.schedules.clear();
+      this.trigger = undefined;
     }
     // None of them reports its own end now: each gets one here, or the UI
     // would show it running (and a stop for it) with nothing behind it. They
@@ -430,7 +460,55 @@ export class Session {
         this.deps.log(`task ${t.id} end not written: ${errorText(err)}`);
       }
     }
+    await this.publishSchedules();
     await this.lost();
+  }
+
+  // sessionCrons takes the Stop hook's list of everything scheduled.
+  private async sessionCrons(crons: unknown[]): Promise<void> {
+    this.deps.record?.({ callback: "Stop", session_crons: crons });
+    this.schedules.crons(crons);
+    await this.publishSchedules();
+  }
+
+  // publishSchedules writes the schedule list when it changed since the
+  // last one written.
+  private async publishSchedules(): Promise<void> {
+    const items = this.schedules.take();
+    if (items === undefined) return;
+    try {
+      await this.emit({ kind: "schedule.updated", data: { items } });
+    } catch (err) {
+      this.deps.log(`schedule list not written: ${errorText(err)}`);
+    }
+  }
+
+  // lifecycle follows command_lifecycle, which Claude Code sends around a
+  // command it runs. A started one a schedule fired names the schedule
+  // (wakeup_source) before the turn begins; the turn takes it.
+  private lifecycle(m: SDKMessage): void {
+    const raw = m as Record<string, unknown>;
+    if (raw.type !== "command_lifecycle") return;
+    if (raw.state === "completed") {
+      if (this.trigger?.command === raw.command_uuid) this.trigger = undefined;
+      return;
+    }
+    if (raw.state !== "started" || typeof raw.wakeup_source !== "string") {
+      return;
+    }
+    const trigger = Object.hasOwn(WAKEUP_SOURCES, raw.wakeup_source)
+      ? WAKEUP_SOURCES[raw.wakeup_source]
+      : undefined;
+    if (trigger === undefined) return;
+    const t: Trigger = { command: raw.command_uuid, trigger };
+    if (
+      typeof raw.scheduled_for === "number" &&
+      Number.isFinite(raw.scheduled_for)
+    ) {
+      const d = new Date(raw.scheduled_for);
+      if (!Number.isNaN(d.getTime())) t.scheduledFor = d.toISOString();
+    }
+    this.trigger = t;
   }
 
   private async message(m: SDKMessage): Promise<void> {
@@ -440,6 +518,7 @@ export class Session {
       this.resumeNext = true;
     }
     if (m.type === "system") this.trackTask(m);
+    this.lifecycle(m);
     if (
       this.turn === undefined &&
       !this.stopping &&
@@ -459,7 +538,15 @@ export class Session {
         denied: new Set(),
         provider: true,
       };
-      await this.emit({ kind: "turn.started", data: { origin: "provider" } });
+      // A schedule that fired the command names the turn's cause.
+      const data: TurnStarted = { origin: "provider" };
+      const t = this.trigger;
+      this.trigger = undefined;
+      if (t !== undefined) {
+        data.trigger = t.trigger;
+        if (t.scheduledFor !== undefined) data.scheduledFor = t.scheduledFor;
+      }
+      await this.emit({ kind: "turn.started", data });
     }
     let t;
     try {
@@ -489,6 +576,15 @@ export class Session {
       if (d.kind === "tool.started")
         this.toolStarted((d.data as { toolId: string }).toolId);
     }
+    // A schedule tool's result changes the list at once, right after its
+    // own drafts.
+    let changed = false;
+    try {
+      changed = this.schedules.observe(m);
+    } catch (err) {
+      this.deps.log(`schedule tracking failed: ${errorText(err)}`);
+    }
+    if (changed) await this.publishSchedules();
     if (
       m.type === "system" &&
       m.subtype === "init" &&
@@ -655,6 +751,24 @@ export class Session {
       await q.interrupt();
     } catch (err) {
       this.deps.log(`interrupt failed: ${errorText(err)}`);
+    }
+  }
+
+  // stopTask stops the one background task the command names, whether a turn
+  // runs or not; the turn and the other tasks go on. The task's own
+  // task_notification reports the stop. A task Claude Code does not run (any
+  // more) is the SDK's to refuse, and a refusal is logged as a failed
+  // interrupt is.
+  private async stopTask(taskId: string): Promise<void> {
+    const q = this.q;
+    if (q === undefined) {
+      this.deps.log(`stopping task ${taskId} skipped: no query runs`);
+      return;
+    }
+    try {
+      await q.stopTask(taskId);
+    } catch (err) {
+      this.deps.log(`stopping task ${taskId} failed: ${errorText(err)}`);
     }
   }
 
