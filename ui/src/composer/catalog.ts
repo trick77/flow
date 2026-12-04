@@ -13,6 +13,7 @@ import type {
   Provider,
   ProviderInfo,
 } from "../api/types.gen";
+import { PERMISSION_MODE_VALUES } from "../contract/events.gen";
 import type { StartPrefs } from "./prefs";
 
 export type CatalogState =
@@ -288,15 +289,14 @@ export function defaultProject(
   );
 }
 
-// aboveCap: mode is more permissive than cap in the catalog's order (least
-// to most permissive). Without a cap, or a mode the list lacks, nothing is.
+// aboveCap: mode is more permissive than cap in the contract's order (least
+// to most permissive), so a cap the catalog does not list still holds.
+// Without a cap, or an unknown one, nothing is.
 export function aboveCap(
-  modes: readonly PermissionMode[],
   mode: PermissionMode,
   cap: PermissionMode | undefined,
 ): boolean {
   if (!cap) return false;
-  const at = modes.indexOf(mode);
-  const capAt = modes.indexOf(cap);
-  return at >= 0 && capAt >= 0 && at > capAt;
+  const capAt = PERMISSION_MODE_VALUES.indexOf(cap);
+  return capAt >= 0 && PERMISSION_MODE_VALUES.indexOf(mode) > capAt;
 }

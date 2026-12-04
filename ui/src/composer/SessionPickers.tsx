@@ -14,7 +14,7 @@ import type {
 import { AgentPill, useAgentName } from "../shell/AgentPill";
 import { Icon } from "../shell/Icon";
 import { aboveCap, efforts, modelLabel } from "./catalog";
-import { effortKeys, modeKeys } from "./modes";
+import { effortKeys, modeHintKey, modeKeys } from "./modes";
 import { Picker, type PickerOption } from "./Picker";
 
 // The fields the pickers change, as the answer gave them back.
@@ -104,13 +104,13 @@ export function SessionPickers({
     effort: t(effortKeys[shownEffort] ?? effortKeys.default),
   });
   const modes = (catalog?.modes ?? []).filter((m) => m in modeKeys);
-  const capped = modes.some((m) => aboveCap(modes, m, modeCap));
+  const capped = modes.some((m) => aboveCap(m, modeCap));
   const modeOptions: PickerOption<PermissionMode>[] = modes.map((m) => ({
     value: m,
     label: t(modeKeys[m].label),
-    description: t(modeKeys[m].hint),
+    description: t(modeHintKey(m, provider)),
     warn: m === "full_access",
-    disabled: aboveCap(modes, m, modeCap),
+    disabled: aboveCap(m, modeCap),
   }));
 
   const modelContent = (

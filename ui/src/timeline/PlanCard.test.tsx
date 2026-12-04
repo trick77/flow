@@ -274,6 +274,10 @@ describe("PlanCard", () => {
       "full_access",
     ]);
     expect(continueModes(ALL, "ask")).toEqual(["ask"]);
+    // A cap the catalog does not list still holds.
+    expect(continueModes(["plan", "auto"], "accept_edits")).toEqual([]);
+    expect(continueModes(["plan", "auto"], "auto")).toEqual(["auto"]);
+    expect(continueModes(["plan", "auto"])).toEqual(["auto"]);
     expect(defaultContinueMode(["ask", "auto"], "auto")).toBe("auto");
     expect(defaultContinueMode(["ask", "auto"], "plan")).toBe("ask");
     expect(defaultContinueMode([])).toBeUndefined();

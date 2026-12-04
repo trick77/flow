@@ -40,7 +40,7 @@ import {
   useCatalog,
 } from "./catalog";
 import "./composer.css";
-import { authKeys, effortKeys, modeKeys } from "./modes";
+import { authKeys, effortKeys, modeHintKey, modeKeys } from "./modes";
 import { Picker, type PickerOption } from "./Picker";
 import { useStartProfile } from "./identity";
 import { loadPrefs, savePrefs } from "./prefs";
@@ -375,7 +375,7 @@ export function NewSession({
   const modeOptions: PickerOption<PermissionMode>[] = modes.map((m) => ({
     value: m,
     label: t(modeKeys[m].label),
-    description: t(modeKeys[m].hint),
+    description: t(modeHintKey(m, choice?.provider.provider)),
     warn: m === "full_access",
   }));
   const effortOptions: PickerOption<Effort>[] = offeredEfforts.map((e) => ({
