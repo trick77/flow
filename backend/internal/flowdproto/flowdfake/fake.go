@@ -84,6 +84,8 @@ type Fake struct {
 	SetupBlobs   map[string]string
 	// RepoErrs fails EnsureRepo of a repository (owner/name) with its error.
 	RepoErrs map[string]error
+	// FetchErrs fails the fetch of a repository's existing checkout (SetFetchErr).
+	FetchErrs map[string]error
 	// HoldJobs keeps a started job running (its lines logged, no result) until FinishJob.
 	HoldJobs bool
 	// jobSpecs records every job start, in order.
@@ -222,10 +224,29 @@ func (f *Fake) EnsureRepo(_ context.Context, r flowdproto.RepoSpec) (flowdproto.
 	if err := f.RepoErrs[r.Repo]; err != nil {
 		return flowdproto.RepoState{}, err
 	}
+	if err := f.FetchErrs[r.Repo]; err != nil {
+		st, ok := f.repos[r.Repo]
+		if !ok {
+			return flowdproto.RepoState{}, err // no checkout yet: the clone fails
+		}
+		st.FetchError = err.Error()
+		return st, nil
+	}
 	st := flowdproto.RepoState{Repo: r.Repo, Path: layout.Checkout(r.ProjectDir, repoName(r.Repo)), HeadSHA: "0000000",
 		SetupCommit: "0000000", SetupBlob: f.setupBlob(r.Repo)}
 	f.repos[r.Repo] = st
 	return st, nil
+}
+
+// SetFetchErr makes the fetch of a repository's existing checkout fail with err (nil: work again): EnsureRepo
+// answers the checkout's last state with FetchError, as flowd does; without a checkout yet, the clone fails with err.
+func (f *Fake) SetFetchErr(repo string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.FetchErrs == nil {
+		f.FetchErrs = map[string]error{}
+	}
+	f.FetchErrs[repo] = err
 }
 
 // setupBlob is the repository's script blob, "" without one; callers hold mu.

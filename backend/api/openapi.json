@@ -832,7 +832,7 @@
           "version": { "type": "string" }
         }
       },
-      "SetupLine": { "type": "object", "required": ["n", "text"], "properties": { "n": { "type": "integer" }, "text": { "type": "string" } } },
+      "SetupLine": { "type": "object", "required": ["n", "text"], "properties": { "n": { "type": "integer" }, "text": { "type": "string" }, "header": { "type": "boolean", "description": "Flow's line before a repository's part, \"== owner/name (project): what ==\"; never a line a script printed." } } },
       "SetupLog": {
         "type": "object", "required": ["state", "lines"],
         "properties": {

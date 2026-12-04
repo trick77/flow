@@ -101,7 +101,7 @@ func (m *Manager) WaitJanitor() { m.janitoring.Wait() }
 // JanitorPass runs flowd's janitor on the sandbox when it is warm and running; a stopped one is never started for
 // it. Two calls: the releases and OpenCode retries under the lock (fast; skipped while a bring-up holds the lock),
 // then Docker without it, since a prune may take minutes and must not hold up a session's start. One log record
-// (logJanitor).
+// (logJanitor). Then the pending project cleanups (Cleanup).
 func (m *Manager) JanitorPass(ctx context.Context) {
 	run := janitorRun()
 	api, err := m.Warm(ctx)
@@ -120,6 +120,8 @@ func (m *Manager) JanitorPass(ctx context.Context) {
 		err = errors.Join(err, derr)
 	}
 	m.logJanitor(ctx, run, InstanceName, r, time.Since(t0), err)
+	// A deleted project's cleanup that failed retries here too, not only at the next bring-up.
+	m.Cleanup(ctx, api)
 }
 
 // JanitorAfterStart runs flowd's janitor without Docker on a sandbox just brought up: right after a start every

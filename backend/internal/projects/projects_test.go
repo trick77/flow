@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/layout"
@@ -676,5 +677,58 @@ func TestSQL_FillDirs(t *testing.T) {
 	// Two projects never share a directory.
 	if err := s.Create(ctx, Project{ID: "x", Name: "x", Dir: "kept-mine"}, nil); err == nil {
 		t.Error("a second project took a directory")
+	}
+}
+
+// heldUpdate is a store whose Update says it began and waits for release before it writes.
+type heldUpdate struct {
+	SQL
+	began, release chan struct{}
+}
+
+func (h heldUpdate) Update(ctx context.Context, id string, p Patch) error {
+	close(h.began)
+	<-h.release
+	return h.SQL.Update(ctx, id, p)
+}
+
+// A delete that comes while an update of the same project writes waits for the update's event: project.updated
+// never follows project.removed, which would show the deleted project again.
+func TestAPI_updateAndDeleteInOrder(t *testing.T) {
+	s := open(t)
+	ctx := t.Context()
+	if err := s.Create(ctx, Project{ID: "p1", Name: "demo"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	h := heldUpdate{SQL: s, began: make(chan struct{}), release: make(chan struct{})}
+	events := make(chan apitypes.AppEventKind, 4)
+	a := &API{Store: h, Sandboxes: &fakeSandboxes{},
+		Publish: func(e apitypes.AppEvent) { events <- e.Kind }}
+	path := map[string]string{"projectId": "p1"}
+	updated := make(chan int, 1)
+	go func() {
+		updated <- call(t, a.UpdateProject, "PATCH", "/", `{"name":"renamed"}`, path).Code
+	}()
+	<-h.began
+	deleted := make(chan int, 1)
+	go func() { deleted <- call(t, a.DeleteProject, "DELETE", "/", "", path).Code }()
+	select {
+	case code := <-deleted:
+		t.Fatalf("delete answered %d while the update wrote", code)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(h.release)
+	if code := <-updated; code != http.StatusOK {
+		t.Errorf("update: %d", code)
+	}
+	if code := <-deleted; code != http.StatusNoContent {
+		t.Errorf("delete: %d", code)
+	}
+	if first, second := <-events, <-events; first != apitypes.AppEventKindProjectUpdated ||
+		second != apitypes.AppEventKindProjectRemoved {
+		t.Errorf("events %s, %s", first, second)
+	}
+	if len(a.writing) != 0 {
+		t.Errorf("locks left: %v", a.writing)
 	}
 }

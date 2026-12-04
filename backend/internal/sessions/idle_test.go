@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"context"
+	"fmt"
 	"iter"
 	"slices"
 	"testing"
@@ -171,6 +172,11 @@ func TestIdleStop_skips(t *testing.T) {
 	ensures := r.sb.ensures.Load()
 	if n := idlePass(t, r); n != 0 || r.sb.ensures.Load() != ensures {
 		t.Errorf("cold sandbox: stopped %d, ensures %d -> %d", n, ensures, r.sb.ensures.Load())
+	}
+	// Being brought up (or not warm while it may run): no failure every pass, the next one looks again.
+	r.sb.warmErr = fmt.Errorf("%w (being brought up)", sandboxes.ErrMayRun)
+	if n, err := r.svc.IdleStop(t.Context()); n != 0 || err != nil {
+		t.Errorf("sandbox being brought up: stopped %d, %v", n, err)
 	}
 	r.sb.warmErr = nil
 
