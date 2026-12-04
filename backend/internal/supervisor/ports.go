@@ -40,17 +40,25 @@ func (s *Supervisor) Ports(ctx context.Context) ([]flowdproto.Listener, error) {
 // request.
 const portsCacheFor = time.Second
 
+// portsScanTimeout bounds one scan, whoever asked for it.
+const portsScanTimeout = 5 * time.Second
+
 // portCache serves scan's last answer for portsCacheFor; concurrent requests wait for one scan.
 type portCache struct {
 	scan func(ctx context.Context) ([]flowdproto.Listener, error)
 	now  func() time.Time
 	// log takes the proxy's upstream failures; nil is slog.Default.
-	log  *slog.Logger
-	mu   sync.Mutex
-	at   time.Time
-	list []flowdproto.Listener
+	log *slog.Logger
+	// timeout bounds a scan; 0 is portsScanTimeout.
+	timeout time.Duration
+	mu      sync.Mutex
+	at      time.Time
+	list    []flowdproto.Listener
 }
 
+// get answers the cached scan or runs one. The scan runs on its own context: it answers every waiting caller, so
+// one caller going away must not cut it short. A scan that ran out of time anyway (its terminal and Docker lookups
+// swallow that and leave listeners unattributed) answers only its caller and is not cached.
 func (c *portCache) get(ctx context.Context) ([]flowdproto.Listener, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -58,11 +66,19 @@ func (c *portCache) get(ctx context.Context) ([]flowdproto.Listener, error) {
 	if c.list != nil && now.Sub(c.at) < portsCacheFor && !now.Before(c.at) {
 		return slices.Clone(c.list), nil
 	}
-	ls, err := c.scan(ctx)
+	timeout := c.timeout
+	if timeout <= 0 {
+		timeout = portsScanTimeout
+	}
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	ls, err := c.scan(sctx)
 	if err != nil {
 		return nil, err
 	}
-	c.list, c.at = ls, now
+	if sctx.Err() == nil {
+		c.list, c.at = ls, now
+	}
 	return slices.Clone(ls), nil
 }
 

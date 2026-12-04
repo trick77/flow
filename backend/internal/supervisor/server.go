@@ -107,7 +107,6 @@ func (s *Supervisor) Handler(token string) http.Handler {
 	mux.HandleFunc(flowdproto.RouteJournal, s.journalRoute)
 	ports := &portCache{scan: s.Ports, now: time.Now, log: s.o.Log}
 	mux.HandleFunc(flowdproto.RoutePorts, ports.route)
-	mux.HandleFunc(flowdproto.RoutePort, ports.proxy)
 	mux.HandleFunc(flowdproto.RouteEvents, s.events)
 	s.terminalRoutes(mux)
 	s.jobRoutes(mux)
@@ -123,6 +122,11 @@ func (s *Supervisor) Handler(token string) http.Handler {
 				writeErr(w, http.StatusBadRequest, flowdproto.CodeProtocol, v)
 				return
 			}
+		}
+		// flowdproto.RoutePort bypasses the mux: ServeMux would clean the app's path and redirect.
+		if _, ok := portRoute(r.URL.EscapedPath()); ok {
+			ports.proxy(w, r)
+			return
 		}
 		mux.ServeHTTP(w, r)
 	})

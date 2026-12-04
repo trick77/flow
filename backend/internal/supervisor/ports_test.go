@@ -331,6 +331,58 @@ func TestPortCache(t *testing.T) {
 	}
 }
 
+// A caller that goes away mid-scan does not cut the scan short for the others; a scan that ran out of its own time
+// answers its caller only.
+func TestPortCacheScanContext(t *testing.T) {
+	now := time.Unix(1000, 0)
+	started, finish := make(chan struct{}), make(chan struct{})
+	full := []flowdproto.Listener{{Port: 3000, Session: "s1"}}
+	partial := []flowdproto.Listener{{Port: 3000}}
+	scans := 0
+	c := &portCache{now: func() time.Time { return now }, scan: func(ctx context.Context) ([]flowdproto.Listener, error) {
+		scans++
+		close(started)
+		<-finish
+		if ctx.Err() != nil {
+			return partial, nil // lookups swallowed the context's end
+		}
+		return full, nil
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan []flowdproto.Listener)
+	go func() {
+		ls, _ := c.get(ctx)
+		done <- ls
+	}()
+	<-started
+	cancel()
+	close(finish)
+	if ls := <-done; !reflect.DeepEqual(ls, full) {
+		t.Errorf("cancelled caller: %+v", ls)
+	}
+	if ls, _ := c.get(context.Background()); scans != 1 || !reflect.DeepEqual(ls, full) {
+		t.Errorf("next caller: %d scans, %+v", scans, ls)
+	}
+
+	// A scan past its own timeout is not cached.
+	now = now.Add(2 * time.Second)
+	scans = 0
+	c.timeout = time.Millisecond
+	c.scan = func(ctx context.Context) ([]flowdproto.Listener, error) {
+		scans++
+		<-ctx.Done()
+		return partial, nil
+	}
+	if ls, _ := c.get(context.Background()); !reflect.DeepEqual(ls, partial) {
+		t.Errorf("timed-out scan: %+v", ls)
+	}
+	c.timeout = 0
+	c.scan = func(context.Context) ([]flowdproto.Listener, error) { scans++; return full, nil }
+	if ls, _ := c.get(context.Background()); scans != 2 || !reflect.DeepEqual(ls, full) {
+		t.Errorf("after a timed-out scan: %d scans, %+v", scans, ls)
+	}
+}
+
 // The route answers an empty array, never null, behind the token.
 func TestPortsRoute(t *testing.T) {
 	s := New(Options{Root: t.TempDir()})

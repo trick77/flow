@@ -54,11 +54,26 @@ func canonicalPort(s string) (int, bool) {
 	return n, err == nil && n >= 1 && n <= 65535
 }
 
+// portPrefix starts flowdproto.RoutePort's paths.
+const portPrefix = "/v1/ports/"
+
+// portRoute reports whether an escaped path has flowdproto.RoutePort's form, /v1/ports/<seg>/…, and returns the
+// segment as sent. The proxy takes such a path before ServeMux would clean it: an app's "//" or "/./" must reach
+// the app, not come back as a redirect naming flowd's path.
+func portRoute(escaped string) (string, bool) {
+	rest, ok := strings.CutPrefix(escaped, portPrefix)
+	if !ok {
+		return "", false
+	}
+	seg, _, ok := strings.Cut(rest, "/")
+	return seg, ok
+}
+
 // proxy serves flowdproto.RoutePort: the request below /v1/ports/<port> goes to that port on the sandbox's
 // loopback, if the scan lists it. Only the scan's ports are reachable; a refused port and one nobody listens on
-// answer the same 404.
+// answer the same 404. The path is taken as sent, never cleaned.
 func (c *portCache) proxy(w http.ResponseWriter, r *http.Request) {
-	raw := r.PathValue("port")
+	raw, _ := portRoute(r.URL.EscapedPath())
 	port, ok := canonicalPort(raw)
 	if !ok {
 		writeErr(w, http.StatusBadRequest, flowdproto.CodeInvalid, "port: "+strconv.Quote(raw))
@@ -81,7 +96,7 @@ func (c *portCache) proxy(w http.ResponseWriter, r *http.Request) {
 	if log == nil {
 		log = slog.Default()
 	}
-	prefix := "/v1/ports/" + raw
+	prefix := portPrefix + raw
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			out, in := pr.Out, pr.In
