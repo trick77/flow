@@ -15,13 +15,20 @@ func agentFor(mode event.PermissionMode, agent string) string {
 }
 
 // rulesFor translates a mode into OpenCode's rules. OpenCode's default allows everything, so Flow has to send the
-// ask rules. auto and full access both return an empty list: they run on that default policy, nothing asks, and the
-// sandbox is the boundary. No mode returns nil: the PATCH needs the empty list to clear an earlier mode's rules. No mode
-// denies the subagent tool: a child session inherits the parent session's rules (measured, opencode serve 2.4.2: a
-// parent's `shell: ask` made the child ask), so no rule needs a copy for the child, and plan's edit deny holds for a
-// child of plan as well (planRules). A child keeps what it inherited at its creation, so a mode change sends its rules
-// to every running child too, and a change to plan stops the running children instead (modeToChildren).
+// ask rules. auto and full access have no rules of their own: they run on that default policy, nothing but a secret
+// asks, and the sandbox is the boundary. No mode returns nil: the PATCH needs the list to replace an earlier mode's
+// rules. No mode denies the subagent tool: a child session inherits the parent session's rules (measured, opencode
+// serve 2.4.2: a parent's `shell: ask` made the child ask), so no rule needs a copy for the child, and plan's edit deny
+// holds for a child of plan as well (planRules). A child keeps what it inherited at its creation, so a mode change sends its rules
+// to every running child too, and a change to plan stops the running children instead (modeToChildren). Every list
+// ends with the secret ask rule (withSecretAsk), the empty ones of auto and full access included: every caller that
+// sends rules, to the session or to a child, takes them from here.
 func rulesFor(mode event.PermissionMode) []Rule {
+	return withSecretAsk(modeRules(mode))
+}
+
+// modeRules are a mode's own rules, before the secret ask rule.
+func modeRules(mode event.PermissionMode) []Rule {
 	rules := []Rule{}
 	switch mode {
 	case event.PermissionModePlan:
@@ -33,7 +40,7 @@ func rulesFor(mode event.PermissionMode) []Rule {
 	case event.PermissionModeAcceptEdits:
 		rules = append(rules, ask("shell"))
 	case event.PermissionModeAuto, event.PermissionModeFullAccess:
-		// No ask rules of their own: everything runs.
+		// No ask rules of their own: everything but a secret runs.
 	}
 	return rules
 }
@@ -48,6 +55,22 @@ func rulesFor(mode event.PermissionMode) []Rule {
 // prompt. Plan is therefore not read-only for a child's shell.
 func planRules() []Rule {
 	return []Rule{{Action: "edit", Resource: "*", Effect: "deny"}}
+}
+
+// secretToolName is the flow tool server's tool that hands the agent a secret the owner types in.
+const secretToolName = "request_secret"
+
+// secretAction is OpenCode's permission action for a call of request_secret: an MCP tool's action is
+// "<server>_<tool>", the server being the name the flow tool server is registered under (mcpName).
+const secretAction = mcpName + "_" + secretToolName
+
+// withSecretAsk appends the rule that makes every request_secret call ask the owner, in every mode. Measured on
+// opencode 2.4.4: with no rule an MCP tool call is not asked at all; the rule {flow_request_secret, *, ask} makes it
+// ask, alone and after a plan rule such as {edit, *, deny}; a subagent's call is asked as well, in the child's session
+// (which inherits the rules). Of two matching rules the later one wins, so the rule goes last; only "alone" and "after
+// a plan rule" were measured.
+func withSecretAsk(rules []Rule) []Rule {
+	return append(rules, ask(secretAction))
 }
 
 // ask is a rule that asks the owner before the action runs, whatever resource it names.

@@ -1598,18 +1598,22 @@ func (r *rig) settings(id string, s event.SettingsSet) {
 	}
 }
 
-// planRules is what plan sends: file changes denied, nothing else, since the plan agent decides what it touches and
-// its children inherit the deny.
-var planRules = []opencode.Rule{{Action: "edit", Resource: "*", Effect: "deny"}}
+// secretRule is the rule every mode's list ends with: a request_secret call always asks the owner.
+var secretRule = opencode.Rule{Action: "flow_request_secret", Resource: "*", Effect: "ask"}
 
-// askRules is what the ask mode asks for: shell and edit, the whole resource.
+// planRules is what plan sends: file changes denied, nothing else but the secret ask, since the plan agent decides
+// what it touches and its children inherit the deny.
+var planRules = []opencode.Rule{{Action: "edit", Resource: "*", Effect: "deny"}, secretRule}
+
+// askRules is what the ask mode asks for: shell and edit, the whole resource, then the secret ask.
 var askRules = []opencode.Rule{
 	{Action: "shell", Resource: "*", Effect: "ask"},
 	{Action: "edit", Resource: "*", Effect: "ask"},
+	secretRule,
 }
 
-// acceptEditsRules is what accept_edits asks for: shell only.
-var acceptEditsRules = []opencode.Rule{{Action: "shell", Resource: "*", Effect: "ask"}}
+// acceptEditsRules is what accept_edits asks for: shell only, then the secret ask.
+var acceptEditsRules = []opencode.Rule{{Action: "shell", Resource: "*", Effect: "ask"}, secretRule}
 
 // findNotice is the first notice with the code, nil without one.
 func findNotice(t *testing.T, evs []event.Event, code string) *event.Notice {
@@ -4935,6 +4939,42 @@ func TestSubagentRequestAnswered(t *testing.T) {
 	waitFor(t, "the child's reply", func() bool { return len(f.permissionPaths()) == 1 })
 	if got, want := f.permissionPaths()[0], "/api/session/"+child+"/permission/per_child/reply"; got != want {
 		t.Errorf("path %q, want %q", got, want)
+	}
+}
+
+// A subagent's request_secret call is asked in the child's session: it reaches this session's owner as a secret
+// request, and the answer goes to the child's permission route, as any child prompt's does.
+func TestSubagentSecretRequestAnswered(t *testing.T) {
+	const child = "ses_child"
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
+		f.push(jsonFrame("permission.asked", map[string]any{"id": "per_secret", "sessionID": child,
+			"action": "flow_request_secret", "resources": []string{"*"}, "save": []string{"*"},
+			"metadata": map[string]any{"input": map[string]any{"name": "GITHUB_TOKEN", "purpose": "push"}},
+			"source":   map[string]any{"type": "tool", "messageID": "msg_c", "id": "call_secret"}}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	evs := r.waitKind(event.KindPermissionRequested, 1)
+	var asked event.PermissionRequested
+	turnEvent(t, evs, event.KindPermissionRequested, &asked)
+	if asked.RequestID != "per_secret" || asked.Kind != event.PermissionKindSecret ||
+		asked.Tool != "flow_request_secret" || asked.CanAlwaysAllow ||
+		string(asked.Input) != `{"name":"GITHUB_TOKEN","purpose":"push"}` {
+		t.Errorf("request %+v, want the child's secret request", asked)
+	}
+	if _, err := r.h.Command(command(t, "r1", event.CmdPermissionReply, event.PermissionReply{
+		RequestID: asked.RequestID, Decision: event.ReplyDecisionAllowOnce})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the child's reply", func() bool { return len(f.permissionPaths()) == 1 })
+	if got, want := f.permissionPaths()[0], "/api/session/"+child+"/permission/per_secret/reply"; got != want {
+		t.Errorf("path %q, want %q", got, want)
+	}
+	if decisions, _ := f.permissionReplies(); !slices.Equal(decisions, []string{"once"}) {
+		t.Errorf("decisions %v, want once", decisions)
 	}
 }
 
@@ -8366,11 +8406,17 @@ func TestSubagentModeChangeReachesIdleChild(t *testing.T) {
 		{event.PermissionModeAcceptEdits, acceptEditsRules},
 		{event.PermissionModePlan, planRules},
 		{event.PermissionModeAsk, askRules},
+		// A mode without rules of its own still sends the secret ask, to the session and to the child (the rig's cap
+		// is auto, so full access, which sends the same list, cannot be set here).
+		{event.PermissionModeAuto, []opencode.Rule{secretRule}},
 	} {
 		r.settings(fmt.Sprintf("s%d", i), event.SettingsSet{Mode: step.mode})
 		waitFor(t, "the child's rules", func() bool { return len(f.childRuleLists(child)) == i+1 })
 		if got := f.childRuleLists(child)[i]; !slices.Equal(got, step.rules) {
 			t.Errorf("%s: child's rules %+v, want %+v", step.mode, got, step.rules)
+		}
+		if lists := f.ruleLists(); len(lists) == 0 || !slices.Equal(lists[len(lists)-1], step.rules) {
+			t.Errorf("%s: session's rule lists %+v, want %+v last", step.mode, lists, step.rules)
 		}
 	}
 	if got := f.childInterrupts(); len(got) != 0 {

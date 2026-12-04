@@ -28,21 +28,29 @@ func TestAgentFor(t *testing.T) {
 	}
 }
 
+// secretAsk is the rule every list ends with.
+var secretAsk = Rule{Action: "flow_request_secret", Resource: "*", Effect: "ask"}
+
+// allModes is every mode, the empty one included.
+var allModes = []event.PermissionMode{event.PermissionModePlan, event.PermissionModeAsk,
+	event.PermissionModeAcceptEdits, event.PermissionModeAuto, event.PermissionModeFullAccess, ""}
+
 func TestRulesFor(t *testing.T) {
-	askRules := []Rule{{Action: "shell", Resource: "*", Effect: "ask"}}
+	askRules := []Rule{{Action: "shell", Resource: "*", Effect: "ask"}, secretAsk}
 	for _, tc := range []struct {
 		mode event.PermissionMode
 		want []Rule
 	}{
-		{event.PermissionModePlan, []Rule{{Action: "edit", Resource: "*", Effect: "deny"}}},
+		{event.PermissionModePlan, []Rule{{Action: "edit", Resource: "*", Effect: "deny"}, secretAsk}},
 		{event.PermissionModeAsk, []Rule{
 			{Action: "shell", Resource: "*", Effect: "ask"},
 			{Action: "edit", Resource: "*", Effect: "ask"},
+			secretAsk,
 		}},
 		{event.PermissionModeAcceptEdits, slices.Clone(askRules)},
-		{event.PermissionModeAuto, []Rule{}},
-		{event.PermissionModeFullAccess, []Rule{}},
-		{"", []Rule{}},
+		{event.PermissionModeAuto, []Rule{secretAsk}},
+		{event.PermissionModeFullAccess, []Rule{secretAsk}},
+		{"", []Rule{secretAsk}},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
 			got := rulesFor(tc.mode)
@@ -60,8 +68,7 @@ func TestRulesFor(t *testing.T) {
 // and a child session inherits the parent's rules, so no mode denies `subagent`, or `task`, the name it had in other
 // versions. Plan denies file changes instead, which its child inherits.
 func TestRulesForSubagent(t *testing.T) {
-	for _, mode := range []event.PermissionMode{event.PermissionModePlan, event.PermissionModeAsk,
-		event.PermissionModeAcceptEdits, event.PermissionModeAuto, event.PermissionModeFullAccess, ""} {
+	for _, mode := range allModes {
 		for _, r := range rulesFor(mode) {
 			if (r.Action == "subagent" || r.Action == "task") && r.Effect == "deny" {
 				t.Errorf("rulesFor(%q) denies %q, want the subagent tool allowed in every mode", mode, r.Action)
@@ -69,8 +76,33 @@ func TestRulesForSubagent(t *testing.T) {
 		}
 	}
 	plan := rulesFor(event.PermissionModePlan)
-	if want := []Rule{{Action: "edit", Resource: "*", Effect: "deny"}}; !slices.Equal(plan, want) {
+	if want := []Rule{{Action: "edit", Resource: "*", Effect: "deny"}, secretAsk}; !slices.Equal(plan, want) {
 		t.Errorf("plan's rules = %v, want %v", plan, want)
+	}
+}
+
+// Every list of rules Flow sends ends with the secret ask, the session's (create, adopt, a mode change), a child's
+// (modeToChildren) and the undo's alike: they all come from rulesFor, and OpenCode lets the later of two matching rules
+// win. The rule is the flow tool server's action, built from the name the server is registered under.
+func TestRulesEndWithSecretAsk(t *testing.T) {
+	if secretAction != "flow_request_secret" {
+		t.Fatalf("secretAction = %q, want flow_request_secret", secretAction)
+	}
+	for _, mode := range allModes {
+		t.Run(string(mode), func(t *testing.T) {
+			rules := rulesFor(mode)
+			if len(rules) == 0 || rules[len(rules)-1] != secretAsk {
+				t.Fatalf("rulesFor(%q) = %v, want it to end with %v", mode, rules, secretAsk)
+			}
+			for _, r := range rules[:len(rules)-1] {
+				if r.Action == secretAction {
+					t.Errorf("rulesFor(%q) = %v, want the secret rule only once, last", mode, rules)
+				}
+			}
+			if own := modeRules(mode); !slices.Equal(rules, append(own, secretAsk)) {
+				t.Errorf("rulesFor(%q) = %v, want the mode's own %v and the secret ask", mode, rules, own)
+			}
+		})
 	}
 }
 
