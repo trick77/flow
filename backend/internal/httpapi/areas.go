@@ -78,6 +78,7 @@ type Timeline interface {
 	RemoveQueued(w http.ResponseWriter, r *http.Request)
 	InterruptTurn(w http.ResponseWriter, r *http.Request)
 	ReplyPermission(w http.ResponseWriter, r *http.Request)
+	ProvideSecret(w http.ResponseWriter, r *http.Request)
 	ReplyQuestion(w http.ResponseWriter, r *http.Request)
 	ReplyPlan(w http.ResponseWriter, r *http.Request)
 }
@@ -290,6 +291,9 @@ func (n NotImplemented) InterruptTurn(w http.ResponseWriter, _ *http.Request) { 
 
 // ReplyPermission answers not_implemented.
 func (n NotImplemented) ReplyPermission(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ProvideSecret answers not_implemented.
+func (n NotImplemented) ProvideSecret(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // ReplyQuestion answers not_implemented.
 func (n NotImplemented) ReplyQuestion(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

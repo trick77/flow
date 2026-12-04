@@ -500,23 +500,27 @@ const (
 	PermissionKindRead    PermissionKind = "read"
 	PermissionKindWeb     PermissionKind = "web"
 	PermissionKindMCP     PermissionKind = "mcp"
+	PermissionKindSecret  PermissionKind = "secret"
 	PermissionKindOther   PermissionKind = "other"
 )
 
 // PermissionKindValues lists every PermissionKind.
-var PermissionKindValues = []PermissionKind{PermissionKindCommand, PermissionKindEdit, PermissionKindWrite, PermissionKindRead, PermissionKindWeb, PermissionKindMCP, PermissionKindOther}
+var PermissionKindValues = []PermissionKind{PermissionKindCommand, PermissionKindEdit, PermissionKindWrite, PermissionKindRead, PermissionKindWeb, PermissionKindMCP, PermissionKindSecret, PermissionKindOther}
 
-// PermissionRequested is part of the contract.
+// PermissionRequested: A tool call waiting for the owner. Kind secret: the agent asks for a secret through the
+// flow tool server's request_secret, never with always; the owner hands the value to the server, never through
+// an event.
 type PermissionRequested struct {
-	RequestID string          `json:"requestId"`
-	ToolID    string          `json:"toolId,omitempty"`
-	Tool      string          `json:"tool"`
-	Kind      PermissionKind  `json:"kind"`
-	Command   string          `json:"command,omitempty"`
-	Path      string          `json:"path,omitempty"`
-	Cwd       string          `json:"cwd,omitempty"`
-	Input     json.RawMessage `json:"input,omitempty"`
-	Mode      PermissionMode  `json:"mode"`
+	RequestID string         `json:"requestId"`
+	ToolID    string         `json:"toolId,omitempty"`
+	Tool      string         `json:"tool"`
+	Kind      PermissionKind `json:"kind"`
+	Command   string         `json:"command,omitempty"`
+	Path      string         `json:"path,omitempty"`
+	Cwd       string         `json:"cwd,omitempty"`
+	// The tool's input; for kind secret {name, purpose}, never the value.
+	Input json.RawMessage `json:"input,omitempty"`
+	Mode  PermissionMode  `json:"mode"`
 	// Set when the mode is capped by the session that started this one.
 	ModeCap PermissionMode `json:"modeCap,omitempty"`
 	// The provider offered a rule to remember.
@@ -537,7 +541,8 @@ const (
 // PermissionDecisionValues lists every PermissionDecision.
 var PermissionDecisionValues = []PermissionDecision{PermissionDecisionAllowOnce, PermissionDecisionAllowAlways, PermissionDecisionDeny, PermissionDecisionExpired}
 
-// PermissionResolved is part of the contract.
+// PermissionResolved: The answer to a permission request. For a secret request (allow_once once the value
+// reached the sandbox, or deny) it says nothing about the value.
 type PermissionResolved struct {
 	RequestID string             `json:"requestId"`
 	Decision  PermissionDecision `json:"decision"`

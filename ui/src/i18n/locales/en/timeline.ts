@@ -122,6 +122,7 @@ export const timeline = {
     read: "{{agent}} wants to read a file",
     web: "{{agent}} wants to open a web page",
     mcp: "{{agent}} wants to use {{tool}}",
+    secret: "{{agent}} asks for a secret",
     other: "{{agent}} wants to use {{tool}}",
   },
   approvalNeeded: "Approval needed",

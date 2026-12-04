@@ -360,9 +360,14 @@ export interface ToolFinished {
   detached?: boolean;
 }
 
-export type PermissionKind = "command" | "edit" | "write" | "read" | "web" | "mcp" | "other";
-export const PERMISSION_KIND_VALUES: readonly PermissionKind[] = ["command", "edit", "write", "read", "web", "mcp", "other"];
+export type PermissionKind = "command" | "edit" | "write" | "read" | "web" | "mcp" | "secret" | "other";
+export const PERMISSION_KIND_VALUES: readonly PermissionKind[] = ["command", "edit", "write", "read", "web", "mcp", "secret", "other"];
 
+/**
+ * A tool call waiting for the owner. Kind secret: the agent asks for a secret through the flow tool
+ * server's request_secret, never with always; the owner hands the value to the server, never through
+ * an event.
+ */
 export interface PermissionRequested {
   requestId: string;
   toolId?: string;
@@ -371,6 +376,7 @@ export interface PermissionRequested {
   command?: string;
   path?: string;
   cwd?: string;
+  /** The tool's input; for kind secret {name, purpose}, never the value. */
   input?: unknown;
   mode: PermissionMode;
   /** Set when the mode is capped by the session that started this one. */
@@ -382,6 +388,10 @@ export interface PermissionRequested {
 export type PermissionDecision = "allow_once" | "allow_always" | "deny" | "expired";
 export const PERMISSION_DECISION_VALUES: readonly PermissionDecision[] = ["allow_once", "allow_always", "deny", "expired"];
 
+/**
+ * The answer to a permission request. For a secret request (allow_once once the value reached the
+ * sandbox, or deny) it says nothing about the value.
+ */
 export interface PermissionResolved {
   requestId: string;
   decision: PermissionDecision;

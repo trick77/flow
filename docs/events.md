@@ -149,7 +149,7 @@ host logs the turn `lost` on its next start, which the sandbox's next bring-up m
 | idle | no turn yet |
 | working | a turn runs |
 | queued | the turn waits for the check queue |
-| approval / question / plan | a permission request / question / plan waits for the owner |
+| approval / question / plan | a permission request (a secret request too) / question / plan waits for the owner |
 | done / failed | the last turn ended completed or interrupted / error or lost, or its last `gate.finished` had a non-zero exit |
 
 Sidebar sections (UI derivation, mock): Needs you = approval, question, plan; Working = working, queued; Unseen
@@ -168,6 +168,7 @@ sit in a folded section below it.
 | assistant text, code blocks, tables | `assistant.text` (Markdown), live `assistant.text_delta` |
 | changed-files card | `files.changed` per repo at turn end; over very many files the list holds the first by path and `totalFiles`, `added`, `removed` carry the turn's totals over all of them |
 | permission card and its resolution, "capped at Plan by the parent" | `permission.requested` (`mode`, `modeCap`), `permission.resolved` (`remembered`: allowed by the session's earlier choice, no card shown waiting) |
+| secret request, value field | `permission.requested` kind `secret` (`input` `{name, purpose}`, `canAlwaysAllow` false), `permission.resolved` `allow_once` once the value reached flowd or `deny`; the value goes through `provideSecret`, never into an event |
 | question with options, "Answer in the composer" | `question.asked`, `question.resolved` (`answers` or `text`) |
 | plan card | `plan.proposed`, `plan.resolved` |
 | todo list | `todo.updated` (whole list) |
@@ -267,6 +268,7 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 | `tool_progress` | `tool.progress` |
 | `TodoWrite` input `todos[{content,status,activeForm}]`; `TaskCreate`/`TaskUpdate` | `todo.updated` (the sidecar keeps the list) |
 | `canUseTool(toolName, input, {toolUseID, requestId, suggestions})` | `permission.requested` (`canAlwaysAllow` = suggestions present) |
+| `canUseTool("mcp__flow__request_secret", {name, purpose})` | `permission.requested` kind `secret`, `input` `{name, purpose}`, `canAlwaysAllow` false (never "always"); the value is in no event |
 | `canUseTool("AskUserQuestion", {questions})` | `question.asked`; reply = allow with `updatedInput.answers` keyed by question text |
 | `canUseTool("ExitPlanMode", {plan?})` | `plan.proposed` (**provisional**: approval path not documented; allow = approve, deny + message = keep planning); an orchestrator session is created in `plan`; an approval without `mode` continues it in `auto` while it is still in plan mode, held to the cap, not when the cap is `plan` |
 | hook `PreToolUse`, matcher `Agent\|Task`, `onFailure: "block"` | no event: the sidecar returns `updatedInput` = the call's input plus `run_in_background: false`, in a session with a role also with the model and effort rewritten, and, only when the call's permission mode is `auto`, the permission decision allow, for the launch only (in a session with a role a `fork` call is denied instead; below, "Subagents in the foreground") |
@@ -415,7 +417,8 @@ A `permission.asked` frame is a prompt the owner answers, not the model's output
 `permission.requested.requestId`, `source.id` the `toolId`, and `tool` the name the turn holds for that call, the
 action when the frame names one it does not hold, with that call's `input` beside it. The kind follows the action:
 `shell` → `command`, `edit` → `edit` (or `write` when the call is OpenCode's write tool), `read` → `read`,
-`webfetch` and `websearch` → `web`, anything else `other`. A request names every resource it covers: `command` and
+`webfetch` and `websearch` → `web`, `flow_request_secret` → `secret` (input `{name, purpose}`, never `canAlwaysAllow`,
+the value in no event), anything else `other`. A request names every resource it covers: `command` and
 `path` carry all of them joined by `, ` (paths relative to the working directory), and for `web` and `other` the
 resources go into `command` the same way. `canAlwaysAllow` only when the frame carries `save` patterns, the rule
 OpenCode offers to remember; without one the host remembers by tool and input itself. The owner's answer is `once`,
@@ -636,7 +639,7 @@ frame of a shell job itself (`experimental.job.updated` was not seen for one), s
 | `message.send` | Flow (browser message, parent session) | idle: `message.user`, `turn.started`, deliver; busy: `message.queued` (or with interrupt `message.queued {front}`, then interrupt) |
 | `message.send_now`, `message.remove` | Flow | send now: `message.queued {front}` again under the message's id (it moves to the head; the queue holds each id once, where its last `message.queued` put it), interrupt + deliver; remove: drop it |
 | `turn.interrupt` | Flow | Without `background` (a turn's stop): a turn open → `interrupt()` / OpenCode interrupt; background tasks keep running (a dev server outlives the turn that started it). No turn open → nothing, so a stop that came late ends no background work. With `background: true` (the API's `{"background": true}`): no turn open → the host logs nothing and hands it to the adapter; Claude stops every background task Claude Code lists (the last `system/background_tasks_changed`, each one the whole list) except ambient ones (`ambient`, or `ambient`/`skip_transcript` on its `task_started`), each reporting `task_notification {stopped}`; OpenCode cancels the session's running jobs and interrupts the run each cancelled result wakes, announcing none (OpenCode section), each reported job ending `job/ended {stopped}`. A turn open → nothing. Tasks still listed when the query ends get a synthetic `task_notification {stopped, synthetic: true}` passthrough each, before the end of a turn still open, except ambient ones and those whose own `task_notification` already came; when the sidecar process dies the Claude adapter writes the same ends for the tasks it saw listed and the sidecar did not end. With `shells: true` (the API's `{"shells": true}`): only the user's bash-mode commands (`shell.run`) are killed, running ones and the leftover processes of detached ones, a running turn and background tasks go on; with none of either → nothing. `runId` (only with `shells`, the API refuses it without: `invalid`) narrows that stop to one run: its command or its leftover processes; a run that is neither running nor detached → nothing. A plain stop, the owner's or the host's own (a message sent with interrupt, send now), leaves them running, Claude and OpenCode alike |
-| `permission.reply`, `question.reply`, `plan.reply` | Flow (owner only) | resolve the open request; a `plan.reply` approval without `mode` in an orchestrator session still in plan mode continues it in `auto`, held to the cap, not when the cap is `plan` |
+| `permission.reply`, `question.reply`, `plan.reply` | Flow (owner only) | resolve the open request; a secret request's `allow_once` is sent by the server after the value (`provideSecret`) reached flowd, never carrying it; a `plan.reply` approval without `mode` in an orchestrator session still in plan mode continues it in `auto`, held to the cap, not when the cap is `plan` |
 | `settings.set` | Flow | `setModel`/`applyFlagSettings` (effort)/`setPermissionMode`, `session.settings` |
 | `gate.update` | Flow's gate queue | `gate.*`, status `queued`/`working` |
 | `child.start`, `child.report`, `report.sent` | Flow | `child.started`, queued `child.reported` + message, `session.reported` |
