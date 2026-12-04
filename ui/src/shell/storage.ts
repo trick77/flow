@@ -27,5 +27,6 @@ export const STORAGE_KEYS = {
   grouping: "flow.sidebar.grouping",
   folds: "flow.sidebar.folds",
   panelWidth: "flow.panel.width",
+  panelTab: "flow.panel.tab",
   newSession: "flow.newSession",
 } as const;
