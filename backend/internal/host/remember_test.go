@@ -155,6 +155,58 @@ func TestPermission_providerRuleUnchanged(t *testing.T) {
 	}
 }
 
+// A secret is granted by typing it, each time: a remembered allow for the same tool and input does not answer a
+// secret request, and the owner's allow for the session on one is passed on and logged as allow once.
+func TestPermission_secretNeverRemembered(t *testing.T) {
+	const tool = "mcp__flow__request_secret"
+	in := json.RawMessage(`{"name":"GITHUB_TOKEN","purpose":"push the branch"}`)
+	perm := func(id string, kind event.PermissionKind) event.EventDraft {
+		return draft(event.KindPermissionRequested, event.PermissionRequested{RequestID: id, Tool: tool, Kind: kind,
+			Input: in, Mode: event.PermissionModeAuto})
+	}
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	if _, err := r.h.Command(send(t, "m1", "go")); err != nil {
+		t.Fatal(err)
+	}
+	<-f.got
+	// The same tool and input as an ordinary request, allowed for the session: remembered.
+	f.out <- perm("p0", event.PermissionKindMCP)
+	r.waitKind(event.KindPermissionRequested, 1)
+	if _, err := r.h.Command(cmd(t, "reply-p0", event.CmdPermissionReply, event.PermissionReply{RequestID: "p0",
+		Decision: event.ReplyDecisionAllowAlways})); err != nil {
+		t.Fatal(err)
+	}
+	nextReply(t, f)
+
+	for i, id := range []string{"p1", "p2"} {
+		f.out <- perm(id, event.PermissionKindSecret)
+		r.waitKind(event.KindPermissionRequested, 2+i)
+		if s := r.h.Hello(0).Status; s != event.SessionStatusApproval {
+			t.Fatalf("%s: status %s, want the secret request waiting for the owner", id, s)
+		}
+		if _, err := r.h.Command(cmd(t, "reply-"+id, event.CmdPermissionReply, event.PermissionReply{RequestID: id,
+			Decision: event.ReplyDecisionAllowAlways})); err != nil {
+			t.Fatal(err)
+		}
+		if gotID, p := nextReply(t, f); gotID != "reply-"+id || p.Decision != event.ReplyDecisionAllowOnce {
+			t.Errorf("%s: adapter got %s %+v", id, gotID, p)
+		}
+	}
+	res := resolutions(t, r.waitKind(event.KindPermissionResolved, 3))
+	for _, id := range []string{"p1", "p2"} {
+		if got := res[id]; got.Decision != event.PermissionDecisionAllowOnce || got.Remembered {
+			t.Errorf("%s logged %+v", id, got)
+		}
+	}
+	r.h.mu.Lock()
+	n := len(r.h.allowed)
+	r.h.mu.Unlock()
+	if n != 1 {
+		t.Errorf("host remembers %d requests, want only the ordinary one", n)
+	}
+}
+
 func TestRememberKey(t *testing.T) {
 	req := func(tool string, kind event.PermissionKind, input string) *event.PermissionRequested {
 		return &event.PermissionRequested{Tool: tool, Kind: kind, Input: json.RawMessage(input)}
@@ -189,6 +241,7 @@ func TestRememberKey(t *testing.T) {
 	// Shortened by the sidecar to fit the log line: two long commands could read the same.
 	for _, r := range []*event.PermissionRequested{cmd(``), cmd(`{"description":"no command"}`), cmd(`[1]`),
 		req("", event.PermissionKindOther, `{"a":1}`), cmd(`{"command":"echo aaa\n…\nzzz"}`),
+		req("mcp__flow__request_secret", event.PermissionKindSecret, `{"name":"A","purpose":"b"}`),
 		m(`{"a":["x","head\n…\ntail"]}`), w("Write", `{"file_path":"/w/a.go","content":"h\n…\nt"}`)} {
 		if k, ok := rememberKey(r); ok {
 			t.Errorf("%s: key %q for a request with nothing to match", r.Input, k)

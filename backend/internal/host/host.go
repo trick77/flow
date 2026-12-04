@@ -634,9 +634,11 @@ func (h *Host) apply(c event.Command, p any) error {
 			return err
 		}
 		decision := event.PermissionDecision(p.Decision)
-		if p.Decision == event.ReplyDecisionAllowAlways && req != nil && !req.CanAlwaysAllow {
+		if p.Decision == event.ReplyDecisionAllowAlways && req != nil &&
+			(!req.CanAlwaysAllow || req.Kind == event.PermissionKindSecret) {
 			// The provider offered no rule to remember: Flow remembers this exact request for the session (logged as
-			// the owner chose it), the agent hears allow once. A request with nothing to match is allowed once.
+			// the owner chose it), the agent hears allow once. A request with nothing to match is allowed once, so
+			// is a secret (never remembered, see rememberKey), whatever the provider offered.
 			if !h.remember(req) {
 				decision = event.PermissionDecisionAllowOnce
 			}
@@ -808,7 +810,8 @@ func (h *Host) remember(r *event.PermissionRequested) bool {
 // an edit or write: the tool and the exact path it names; anything else: the tool and its whole input. ok false: no
 // input to match (never remembered).
 func rememberKey(r *event.PermissionRequested) (string, bool) {
-	if r.Tool == "" || len(r.Input) == 0 {
+	// A secret is granted by typing it, each time: its request is never remembered, never answered from memory.
+	if r.Kind == event.PermissionKindSecret || r.Tool == "" || len(r.Input) == 0 {
 		return "", false
 	}
 	dec := json.NewDecoder(bytes.NewReader(r.Input))
