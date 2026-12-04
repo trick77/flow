@@ -14,11 +14,6 @@ import (
 	"github.com/trick77/flow/internal/opencode"
 )
 
-// mcpCommand is the binary serving the flow MCP server ("<it> mcp"), empty while flowd has no mcp subcommand: the
-// start line then names no MCP server, and the sidecar configures none. Set it to the host's own executable once
-// flowd mcp exists.
-const mcpCommand = ""
-
 // Paths are the files the Claude adapter needs; empty Sidecar means the release's bundle beside this binary.
 type Paths struct {
 	Node, Sidecar, Claude, Settings string
@@ -66,7 +61,7 @@ func newClaudeAdapter(spec Spec, paths Paths, logPath, version string, environ [
 		Dir:  spec.AgentDir(),
 		Env:  env,
 		Session: claude.Session{ID: s.ID, Cwd: spec.AgentDir(), ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: paths.Claude,
-			SettingsPath: paths.Settings, Version: version, MCPCommand: mcpCommand, MCPToken: lookup(environ, claude.MCPTokenVar),
+			SettingsPath: paths.Settings, Version: version, MCPCommand: exe, MCPToken: lookup(environ, claude.MCPTokenVar),
 			Attribution: prefs.Attribution, OwnerPrompt: OwnerPrompt(prefs), Role: s.Role, Agents: s.Agents},
 		State: state,
 		Log:   log,

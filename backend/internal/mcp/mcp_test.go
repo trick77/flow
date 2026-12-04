@@ -1,0 +1,253 @@
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+type reply struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  json.RawMessage `json:"result"`
+	Error   *rpcError       `json:"error"`
+}
+
+// exchange feeds the lines to a server reading projectsFile and returns its replies, one per output line.
+func exchange(t *testing.T, projectsFile string, lines ...string) []reply {
+	t.Helper()
+	var out bytes.Buffer
+	if err := newServer(projectsFile).serve(context.Background(), strings.NewReader(strings.Join(lines, "\n")+"\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	var replies []reply
+	for _, l := range strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n") {
+		if l == "" {
+			continue
+		}
+		var r reply
+		if err := json.Unmarshal([]byte(l), &r); err != nil {
+			t.Fatalf("output line %q: %v", l, err)
+		}
+		replies = append(replies, r)
+	}
+	return replies
+}
+
+func one(t *testing.T, projectsFile, line string) reply {
+	t.Helper()
+	r := exchange(t, projectsFile, line)
+	if len(r) != 1 {
+		t.Fatalf("%d replies to %s", len(r), line)
+	}
+	return r[0]
+}
+
+type callResult struct {
+	Content []struct {
+		Type, Text string
+	} `json:"content"`
+	IsError *bool `json:"isError"`
+}
+
+func call(t *testing.T, projectsFile, line string) callResult {
+	t.Helper()
+	r := one(t, projectsFile, line)
+	if r.Error != nil {
+		t.Fatalf("error %+v", r.Error)
+	}
+	var res callResult
+	if err := json.Unmarshal(r.Result, &res); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Content) != 1 || res.Content[0].Type != "text" {
+		t.Fatalf("content %+v", res.Content)
+	}
+	return res
+}
+
+func writeProjects(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "projects.json")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestHandshake(t *testing.T) {
+	r := exchange(t, "/nonexistent",
+		`{"jsonrpc":"2.0","id":0,"method":"server/discover","params":{}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{}}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":"p","method":"ping"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}`,
+	)
+	if len(r) != 4 {
+		t.Fatalf("%d replies: %+v", len(r), r)
+	}
+	if string(r[0].ID) != "0" || r[0].Error == nil || r[0].Error.Code != -32601 || r[0].Result != nil {
+		t.Errorf("server/discover: %+v", r[0])
+	}
+	var init struct {
+		ProtocolVersion string                     `json:"protocolVersion"`
+		Capabilities    map[string]json.RawMessage `json:"capabilities"`
+		ServerInfo      struct{ Name, Version string }
+	}
+	if err := json.Unmarshal(r[1].Result, &init); err != nil {
+		t.Fatal(err)
+	}
+	if r[1].JSONRPC != "2.0" || string(r[1].ID) != "1" || init.ProtocolVersion != "2024-11-05" ||
+		string(init.Capabilities["tools"]) != "{}" || init.ServerInfo.Name != "flow" || init.ServerInfo.Version == "" {
+		t.Errorf("initialize: %+v %s", r[1], r[1].Result)
+	}
+	if string(r[2].ID) != `"p"` || string(r[2].Result) != "{}" || r[2].Error != nil {
+		t.Errorf("ping: %+v", r[2])
+	}
+	if err := json.Unmarshal(r[3].Result, &init); err != nil || init.ProtocolVersion != "2025-06-18" {
+		t.Errorf("initialize without a version: %s", r[3].Result)
+	}
+}
+
+func TestToolsList(t *testing.T) {
+	r := one(t, "/nonexistent", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	var res struct {
+		Tools []map[string]json.RawMessage `json:"tools"`
+	}
+	if err := json.Unmarshal(r.Result, &res); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Tools) != 1 {
+		t.Fatalf("tools %s", r.Result)
+	}
+	tl := res.Tools[0]
+	var ann struct {
+		ReadOnlyHint bool `json:"readOnlyHint"`
+	}
+	if err := json.Unmarshal(tl["annotations"], &ann); err != nil || !ann.ReadOnlyHint {
+		t.Errorf("annotations %s", tl["annotations"])
+	}
+	if _, ok := tl["_meta"]; ok {
+		t.Error("list_projects has _meta")
+	}
+	if string(tl["name"]) != `"list_projects"` || string(tl["inputSchema"]) != `{"properties":{},"type":"object"}` {
+		t.Errorf("tool %s", r.Result)
+	}
+	if !strings.Contains(string(tl["description"]), "marked `current`") {
+		t.Errorf("description %s", tl["description"])
+	}
+}
+
+func TestListProjects(t *testing.T) {
+	const content = `{"projects":[{"id":"p1","name":"one","current":true,"repos":[{"fullName":"o/r","defaultBranch":"master"}]}]}`
+	path := writeProjects(t, "\n"+content+"\n")
+	res := call(t, path, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_projects","arguments":{}}}`)
+	if res.IsError != nil || res.Content[0].Text != content {
+		t.Errorf("result %+v", res)
+	}
+
+	res = call(t, filepath.Join(t.TempDir(), "missing.json"),
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_projects"}}`)
+	if res.IsError == nil || !*res.IsError || res.Content[0].Text != projectsNotDelivered {
+		t.Errorf("missing file: %+v", res)
+	}
+
+	// A directory in place of the file: an error, without the path.
+	dir := t.TempDir()
+	res = call(t, dir, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_projects"}}`)
+	if res.IsError == nil || !*res.IsError || strings.Contains(res.Content[0].Text, dir) {
+		t.Errorf("unreadable file: %+v", res)
+	}
+}
+
+func TestUnknownTool(t *testing.T) {
+	r := one(t, "/nonexistent", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nope"}}`)
+	if r.Error == nil || r.Error.Code != -32602 || r.Result != nil {
+		t.Errorf("unknown tool: %+v", r)
+	}
+}
+
+// isParseError says r answers an unreadable line.
+func isParseError(r reply) bool {
+	return r.JSONRPC == "2.0" && string(r.ID) == "null" && r.Result == nil && r.Error != nil &&
+		r.Error.Code == -32700 && r.Error.Message == "parse error"
+}
+
+func TestUnreadableLines(t *testing.T) {
+	// A notification and an empty line stay unanswered; a line that is not JSON gets a parse error.
+	r := exchange(t, "/nonexistent",
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`not json`,
+		``,
+		`{"jsonrpc":"2.0","id":`,
+	)
+	if len(r) != 2 || !isParseError(r[0]) || !isParseError(r[1]) {
+		t.Errorf("replies %+v", r)
+	}
+}
+
+func TestProtocolVersion(t *testing.T) {
+	for _, c := range []struct{ asked, want string }{
+		{"2025-11-25", "2025-11-25"},
+		{"2025-06-18", "2025-06-18"},
+		{"2024-11-05", "2024-11-05"},
+		{"2025-03-26", "2025-11-25"}, // batches, not served
+		{"2099-01-01", "2025-11-25"},
+		{"2024-10-07", "2025-11-25"},
+	} {
+		r := one(t, "/nonexistent",
+			`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"`+c.asked+`"}}`)
+		var init struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		if err := json.Unmarshal(r.Result, &init); err != nil || init.ProtocolVersion != c.want {
+			t.Errorf("asked %s: answered %s, want %s", c.asked, r.Result, c.want)
+		}
+	}
+}
+
+func TestLargeProjectFile(t *testing.T) {
+	content := `{"projects":[{"id":"p","name":"` + strings.Repeat("x", 1<<20) + `","repos":[]}]}`
+	path := writeProjects(t, content)
+	res := call(t, path, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_projects"}}`)
+	if res.IsError != nil || res.Content[0].Text != content {
+		t.Errorf("1 MiB file did not round-trip (%d bytes)", len(res.Content[0].Text))
+	}
+}
+
+func TestLongLines(t *testing.T) {
+	// A request line near maxLine is served; one beyond it gets a parse error and the next is still answered.
+	big := `{"jsonrpc":"2.0","id":1,"method":"ping","params":{"pad":"` + strings.Repeat("a", maxLine-100) + `"}}`
+	tooBig := `{"jsonrpc":"2.0","id":2,"method":"ping","params":{"pad":"` + strings.Repeat("a", maxLine) + `"}}`
+	r := exchange(t, "/nonexistent", big, tooBig, `{"jsonrpc":"2.0","id":3,"method":"ping"}`)
+	if len(r) != 3 || string(r[0].ID) != "1" || !isParseError(r[1]) || string(r[2].ID) != "3" {
+		t.Errorf("replies %+v", r)
+	}
+}
+
+func TestRunEOF(t *testing.T) {
+	var out, errOut bytes.Buffer
+	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`) // last line without a newline
+	if code := Run(nil, in, &out, &errOut); code != 0 {
+		t.Errorf("exit %d", code)
+	}
+	if out.String() != `{"jsonrpc":"2.0","id":1,"result":{}}`+"\n" || errOut.Len() != 0 {
+		t.Errorf("stdout %q stderr %q", out.String(), errOut.String())
+	}
+}
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
+
+func TestRunWriteFails(t *testing.T) {
+	var errOut bytes.Buffer
+	if code := Run(nil, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`+"\n"), failWriter{}, &errOut); code != 1 ||
+		errOut.Len() == 0 {
+		t.Errorf("exit %d, stderr %q", code, errOut.String())
+	}
+}

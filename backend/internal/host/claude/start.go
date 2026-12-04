@@ -40,8 +40,9 @@ type StartSpec struct {
 	// AdditionalDirectories are the worktrees outside Cwd (a repository added to a session that works in its first
 	// one), so Claude Code's file tools reach them without asking.
 	AdditionalDirectories []string `json:"additionalDirectories,omitempty"`
-	// AppendSystemPrompt is the layout note: which directory holds which repository, when Cwd is not the session's
-	// one worktree. Flow's note on the environment only, never the owner's preferences.
+	// AppendSystemPrompt is Flow's note on the environment: the layout note (which directory holds which repository,
+	// when Cwd is not the session's one worktree), then the flow MCP server's (mcpNote) when it is configured. Never
+	// the owner's preferences.
 	AppendSystemPrompt string `json:"appendSystemPrompt,omitempty"`
 	// OwnerPrompt is the owner's preferences as text (host.OwnerPrompt), appended after AppendSystemPrompt.
 	OwnerPrompt string `json:"ownerPrompt,omitempty"`
@@ -140,6 +141,12 @@ func worktreeLayout(cwd string, wts []event.WorktreeAdded) (outside []string, no
 	return outside, strings.TrimSuffix(b.String(), "\n")
 }
 
+// mcpNote tells the model about the flow MCP server. Claude Code defers MCP tools until the model searches for
+// them, so the model must be told they exist. It depends only on MCPCommand, so it is the same at every start of
+// every session.
+const mcpNote = "The `flow` MCP server holds tools for this Flow installation. `list_projects` lists every project " +
+	"with its GitHub repositories; use it when a task spans more repositories than this session's."
+
 // NewStartSpec builds the start line's data. The MCP list is the same for every session (stable tool list).
 func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 	mode := st.Mode
@@ -157,6 +164,10 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 			srv.Env = map[string]string{MCPTokenVar: s.MCPToken}
 		}
 		spec.MCPServers = map[string]MCPServer{"flow": srv}
+		if spec.AppendSystemPrompt != "" {
+			spec.AppendSystemPrompt += "\n\n"
+		}
+		spec.AppendSystemPrompt += mcpNote
 	}
 	if st.Resume {
 		c := st.PriorCostUSD // rounded by the host

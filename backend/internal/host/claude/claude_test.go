@@ -27,6 +27,10 @@ import (
 
 const sid = "0193a8f2-9000-7000-8000-0000000000c1"
 
+// mcpNote is the note every session with the flow MCP server gets.
+const mcpNote = "The `flow` MCP server holds tools for this Flow installation. `list_projects` lists every project " +
+	"with its GitHub repositories; use it when a task spans more repositories than this session's."
+
 // syncBuffer is the journal: what the adapter logs.
 type syncBuffer struct {
 	mu sync.Mutex
@@ -307,7 +311,8 @@ func TestStartLine_firstStartAndResume(t *testing.T) {
 		Settings: json.RawMessage(`{"attribution":{"commit":"","pr":"","sessionUrl":false},"sandbox":{"enabled":false}}`),
 		MCPServers: map[string]claude.MCPServer{"flow": {Type: "stdio",
 			Command: "/opt/flow/releases/1.2.3/flowd", Args: []string{"mcp"},
-			Env: map[string]string{claude.MCPTokenVar: "mcp-token"}}}}
+			Env: map[string]string{claude.MCPTokenVar: "mcp-token"}}},
+		AppendSystemPrompt: mcpNote}
 	if raw(t, starts[0]) != raw(t, want) {
 		t.Errorf("first start\n got %s\nwant %s", raw(t, starts[0]), raw(t, want))
 	}
@@ -909,6 +914,32 @@ func TestStartSpec_worktreeLayout(t *testing.T) {
 	}
 }
 
+// A session with the flow MCP server is told it exists (Claude Code defers MCP tools until the model searches for
+// them), after the layout note; one without the server is not.
+func TestStartSpec_mcpNote(t *testing.T) {
+	const dir = "/home/flow/work/.sessions/fix"
+	wts := []event.WorktreeAdded{{Repo: "acme/api", Branch: "flow/fix", Path: dir + "/api", BaseRef: "origin/main"},
+		{Repo: "acme/web", Branch: "flow/fix", Path: dir + "/web", BaseRef: "origin/main"}}
+	layoutNote := claude.NewStartSpec(claude.Session{ID: sid, Cwd: dir}, adapterkit.AgentState{Worktrees: wts}).
+		AppendSystemPrompt
+	if layoutNote == "" || strings.Contains(layoutNote, "MCP") {
+		t.Fatalf("no MCP command: note %q", layoutNote)
+	}
+	const exe = "/opt/flow/releases/1.2.3/flowd"
+	if s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: dir + "/api"},
+		adapterkit.AgentState{Worktrees: wts[:1]}); s.AppendSystemPrompt != "" || s.MCPServers != nil {
+		t.Errorf("no MCP command, no layout note: note %q, servers %v", s.AppendSystemPrompt, s.MCPServers)
+	}
+	if s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: dir + "/api", MCPCommand: exe},
+		adapterkit.AgentState{Worktrees: wts[:1]}); s.AppendSystemPrompt != mcpNote {
+		t.Errorf("MCP command alone: note %q", s.AppendSystemPrompt)
+	}
+	if s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: dir, MCPCommand: exe},
+		adapterkit.AgentState{Worktrees: wts}); s.AppendSystemPrompt != layoutNote+"\n\n"+mcpNote {
+		t.Errorf("both: note %q", s.AppendSystemPrompt)
+	}
+}
+
 // The session's settings layer is the shared base plus empty attribution texts, unless the owner kept Claude's
 // attribution: then the key is absent and Claude Code's default applies. Nothing else: the agent language is in the
 // owner's text only, never Claude Code's language key. Same bytes at every start.
@@ -1007,7 +1038,8 @@ func TestRealSidecar_acceptsTheStartLine(t *testing.T) {
 		adapterkit.AgentState{Resume: true, PriorCostUSD: 1.25, Model: "m", Mode: event.PermissionModeAsk,
 			Worktrees: []event.WorktreeAdded{{Repo: "a/api", Branch: "flow/x", Path: "/nonexistent/x/api",
 				BaseRef: "origin/main"}}})
-	if spec.AppendSystemPrompt == "" || len(spec.AdditionalDirectories) != 1 {
+	if !strings.HasPrefix(spec.AppendSystemPrompt, "The session's repositories") ||
+		!strings.HasSuffix(spec.AppendSystemPrompt, "\n\n"+mcpNote) || len(spec.AdditionalDirectories) != 1 {
 		t.Fatalf("start spec without the layout: %+v", spec)
 	}
 	start, err := claude.StartLine("start-1", spec)

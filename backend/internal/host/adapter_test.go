@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -83,12 +84,13 @@ func TestNewAdapter_selection(t *testing.T) {
 	if st := cfg.State(); st.Model != "m" || st.Effort != event.EffortXhigh {
 		t.Errorf("state %+v", st)
 	}
-	// No MCP server until flowd mcp exists: Claude Code would start a command that is not there.
-	if s := claude.NewStartSpec(cfg.Session, AgentState{}); s.MCPServers != nil {
-		t.Errorf("start line names MCP servers %v", s.MCPServers)
+	// The flow MCP server is the host's own executable: "flowd mcp".
+	wantMCP := claude.MCPServer{Type: "stdio", Command: exe, Args: []string{"mcp"}, Env: map[string]string{claude.MCPTokenVar: "mcp"}}
+	if s := claude.NewStartSpec(cfg.Session, AgentState{}); len(s.MCPServers) != 1 || !reflect.DeepEqual(s.MCPServers["flow"], wantMCP) {
+		t.Errorf("start line MCP servers %+v", s.MCPServers)
 	}
 	if cfg.Dir != spec().Dir || cfg.Session.Cwd != spec().Dir || cfg.Session.ID != sid || cfg.Session.MCPToken != "mcp" ||
-		cfg.Session.MCPCommand != "" || cfg.Session.ClaudeExecutable != layout.ClaudeCLI || cfg.Session.Version != "1.2.3" {
+		cfg.Session.MCPCommand != exe || cfg.Session.ClaudeExecutable != layout.ClaudeCLI || cfg.Session.Version != "1.2.3" {
 		t.Errorf("session %+v", cfg.Session)
 	}
 	if !slices.Contains(cfg.Env, "ANTHROPIC_API_KEY=key") || slices.Contains(cfg.Env, "CLAUDE_CODE_OAUTH_TOKEN=tok") {

@@ -1,5 +1,5 @@
-// Package mcp is the child-session tool server (flowd mcp, an MCP stdio server each agent starts): create_session,
-// send_message, get_status, list_sessions, wait_for_sessions. It identifies the calling session by the token in its
-// environment and relays every call as a control request through flowd to Flow, which enforces the rules.
+// Package mcp is the flow tool server (flowd mcp, an MCP stdio server each agent starts). Today it serves
+// list_projects, which reads a file flowd writes (layout.ProjectsFile). Tools that need Flow to decide something
+// (sessions started by an agent) will relay through flowd and are not built.
 // Owner: flowd runtime area (docs/ownership.md).
 package mcp
