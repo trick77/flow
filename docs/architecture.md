@@ -28,8 +28,7 @@ sandbox (Incus system container `flow-sandbox`, one for all projects)
 | opencode serve | all OpenCode sessions of the sandbox, every project's (one instance per project if OpenCode does not separate projects by cwd; to be verified) | flowd and host restarts |
 | terminal | PTY, scrollback ring | flowd restarts |
 
-**Decision (2026-12-04): one sandbox for all projects.** Status: code still runs one sandbox per project until the
-one-sandbox change lands; this document describes the target. Why: Flow has a single owner on a dedicated host.
+**Decision (2026-12-04): one sandbox for all projects.** Why: Flow has a single owner on a dedicated host.
 What must hold is that host and Flow stay isolated from the agent and Flow's own secrets never enter the sandbox;
 all of that is the sandbox↔host/Flow boundary, which does not change. Isolation between projects is not a goal and
 was already void: the shared home volume holds logins, transcripts and hooks of every project, and the Claude and
@@ -817,18 +816,21 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   again before every start, so a changed setting reaches a stopped sandbox (a CPU count of 0 moves it to the
   reserve's set); the CPU limit also live at every bring-up of a running instance, memory not (a lower
   memory limit live would OOM-kill running work). Per session unit (the host and everything its agent runs):
-  `BACKEND_SESSION_MEMORY_MIB` (default the sandbox's host-derived limit less 1 GiB, `config/limits.go`, computed
-  once at Flow's start: host RAM unreadable then leaves sessions unbound until the next restart; owner decision: one
-  session may use nearly all of the sandbox), `BACKEND_SESSION_CPU_PERCENT` (default none; all but one of the
+  `BACKEND_SESSION_MEMORY_MIB` (default the sandbox's host-derived limit less 1 GiB, `config/limits.go`, resolved
+  at each bring-up from the host RAM it reads, so a host with other RAM counts from the next bring-up without a
+  restart of Flow; sessions start only after a bring-up; owner decision: one session may use nearly all of the
+  sandbox), `BACKEND_SESSION_CPU_PERCENT` (default none; all but one of the
   sandbox's CPUs × 100 when the sandbox has a limit), `BACKEND_SESSION_TASKS_MAX` 4096, `MemorySwapMax=0`; never
   above the sandbox's. Session units already running keep the quota they started with until their host restarts.
   The per-session cap does not protect the sandbox: with sessions of every project in one sandbox, several together
-  can reach the sandbox limit. So `flowd.service` and `flow-opencode.service` get `OOMScoreAdjust=-900` (session
-  and terminal units keep the default): the kernel's OOM killer takes a session's processes, not the supervisor,
-  and a hit kills one session's work, not all of them.
+  can reach the sandbox limit. So `flowd.service` gets `OOMScoreAdjust=-900` (session and terminal units keep the
+  default; sessions run as their own units, so nothing inherits it): the kernel's OOM killer takes a session's
+  processes, not the supervisor, and a hit kills one session's work, not all of them. `flow-opencode.service` keeps
+  the default: the OpenCode agent's shell commands (builds, tests) are its children and would inherit a lower score,
+  so the kernel would kill Claude sessions' processes first.
 - **No memory admission.** With one sandbox sized from host RAM there is nothing to admit:
   `BACKEND_SANDBOX_MEMORY_TOTAL_MIB` and `BACKEND_SANDBOX_MEMORY_HEADROOM_MIB` are refused at start;
-  `sandbox_memory_full` is no longer produced. Kept from
+  the `sandbox_memory_full` error code is gone. Kept from
   their measurements: a limit is a cap, not a reservation (owner decision: no fixed allocation; measured idle: empty
   96 MiB, one idle session 240 MiB, three 763 MiB); the instance state's `memory.usage` is `memory.current` with the
   page cache in it (measured, Incus 6.0.4: an idle sandbox just booted 270 MiB, 210 MiB of it inactive file cache),
@@ -1055,7 +1057,8 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   again from line 1. Exit status not 0 or time limit reached: that repository's project is marked failed (its
   sessions blocked), not the sandbox, which goes on serving the other projects; a failed result keeps the project
   blocked until the script's hash changes or the owner retries. `getSetupLog` reads the jobs in project order
-  without the sandbox's lock (a bring-up holds it): a header line per repository, numbered across all; 1000 lines
+  without the sandbox's lock (a bring-up holds it): a header line per repository (`== owner/name (project): … ==`, a project's card keeps its own parts by it),
+  numbered across all; 1000 lines
   per answer, from `after` or the last `tail` lines (the UI reads the end first: a failed script's error is there);
   for `setup`, `warm` and `failed` only (`sandbox_unavailable` otherwise). Config sync, the other job kind, is not
   in it.

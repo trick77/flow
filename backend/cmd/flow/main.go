@@ -260,9 +260,6 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	creds := &credentials.Service{Store: credentials.SQL{DB: db}, Sealer: sealer, Log: areaLog("credentials"),
 		Profile: profile.SQL{DB: db}}
 	manager := sandboxManager(cfg, db, projectStore, runtime, sealer, hub)
-	session := sessionLimits(ctx, cfg.Session, manager)
-	// A setup script runs with a session's limits.
-	manager.SetupLimits = session
 	manager.Env = creds.Env
 	// A changed credential reaches running sandboxes at once, new session hosts get it at their start.
 	creds.Changed = func() { go manager.PushEnv(context.WithoutCancel(ctx)) }
@@ -277,7 +274,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	}
 	svc := sessionService(db, projectStore, manager, hub)
 	svc.ProjectReady = manager.ProjectReady
-	svc.Limits = session
+	svc.Limits = manager.SessionLimits
 	svc.Replay = cfg.SessionReplay
 	svc.SettleAfter = time.Duration(cfg.SessionSettleDays) * 24 * time.Hour
 	svc.IdleStopAfter = cfg.SessionIdleStop
@@ -412,31 +409,6 @@ func handler(cfg config.Config, opts httpapi.Options) http.Handler {
 	return sandboxes.OffSandboxNetwork(httpapi.New(opts), cfg.SandboxNetwork.Subnet)
 }
 
-// hostMemoryWait bounds the startup's one read of the host's RAM.
-const hostMemoryWait = 10 * time.Second
-
-// sessionLimits are each session's (and setup script's) unit limits. Memory unset follows the sandbox's limit,
-// which comes from the host's RAM: read once here, as the sessions take fixed limits. A host that cannot be read
-// (Incus down, a reserve that leaves too little) leaves the session memory unbound until the next restart: the
-// sandbox's own limit still holds, and its bring-up reports the cause.
-func sessionLimits(ctx context.Context, l config.SessionLimits, m *sandboxes.Manager) flowdproto.Limits {
-	if l.MemoryFromSandbox {
-		hctx, cancel := context.WithTimeout(ctx, hostMemoryWait)
-		mem, err := m.SandboxMemory(hctx)
-		cancel()
-		if err == nil {
-			l, err = l.ForSandbox(mem)
-		}
-		if err != nil {
-			slog.Error("session memory bound unknown, sessions run without one until Flow restarts", "err", err)
-			l.MemoryBytes = 0
-		} else {
-			slog.Info("session memory bound", "sandbox_mib", mem>>20, "session_mib", l.MemoryBytes>>20)
-		}
-	}
-	return flowdproto.Limits{MemoryMaxBytes: l.MemoryBytes, CPUQuotaPercent: l.CPUPercent, TasksMax: l.Tasks}
-}
-
 // sandboxManager is the sandboxes area: the one sandbox on its fixed address, its memory limit the host's RAM less
 // the configured reserve.
 func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, runtime sandbox.Runtime,
@@ -463,10 +435,12 @@ func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, ru
 		Version: version.String(), Log: areaLog("sandboxes"), JanitorLog: areaLog("janitor"),
 		Wait: time.Minute, Poll: 200 * time.Millisecond,
 		LockWait: 2 * time.Second, JanitorEvery: time.Duration(cfg.JanitorHours) * time.Hour,
-		SetupTimeout: cfg.SetupTimeout,
+		SetupTimeout: cfg.SetupTimeout, Session: cfg.Session,
 		Flowd: func(arch string) ([]byte, error) {
 			return os.ReadFile(filepath.Join(cfg.FlowdDir, fmt.Sprintf("flowd-linux-%s", arch)))
 		}}
+	// A setup script runs with a session's limits.
+	m.SetupLimits = m.SessionLimits
 	m.Changed = serialChanges(m.Lookup, hub.Publish)
 	return m
 }

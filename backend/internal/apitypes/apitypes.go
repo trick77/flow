@@ -95,7 +95,7 @@ func (c ErrorCode) Status() int {
 		return http.StatusBadRequest
 	case ErrorCodeUpstream:
 		return http.StatusBadGateway
-	case ErrorCodeSandboxUnavailable, ErrorCodeSandboxNetworkMissing, ErrorCodeSandboxMemoryFull:
+	case ErrorCodeSandboxUnavailable, ErrorCodeSandboxNetworkMissing:
 		return http.StatusServiceUnavailable
 	case ErrorCodeInternal:
 		return http.StatusInternalServerError

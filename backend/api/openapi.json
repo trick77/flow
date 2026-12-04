@@ -226,7 +226,7 @@
     "/api/sandbox/setup-log": {
       "get": {
         "tags": ["sandboxes"], "operationId": "getSetupLog", "x-flow-area": "sandboxes", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
-        "summary": "Setup log", "description": "Lines of the last setup run after a line number; poll while state is setup. Every project's repositories' .flow/setup.sh logs, projects in list order and each project's repositories in its order, each after a header line, numbered from 1 across all of them; at most 1000 lines per answer, ask again after the last one. Each log keeps its first 4 MiB. Answered for a sandbox in setup, warm or failed (empty lines while flowd does not answer yet during setup); sandbox_unavailable for one that is stopped, never created or being deleted, or whose flowd does not answer.",
+        "summary": "Setup log", "description": "Lines of the last setup run after a line number; poll while state is setup. Every project's repositories' .flow/setup.sh logs, projects in list order and each project's repositories in its order, each after a header line \"== owner/name (project name): script or checkout error ==\", numbered from 1 across all of them; at most 1000 lines per answer, ask again after the last one. Each log keeps its first 4 MiB. Answered for a sandbox in setup, warm or failed (empty lines while flowd does not answer yet during setup); sandbox_unavailable for one that is stopped, never created or being deleted, or whose flowd does not answer.",
         "parameters": [{ "name": "after", "in": "query", "required": false, "description": "Last line number seen.", "schema": { "type": "integer" } },
           { "name": "tail", "in": "query", "required": false, "description": "Instead of after: the last this many lines (at most 1000), numbered as in the whole log, so a first line above 1 means earlier lines exist (read them with after). invalid_request together with after or below 1.", "schema": { "type": "integer" } }],
         "responses": { "200": { "description": "The lines.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SetupLog" } } } }, "400": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
@@ -438,7 +438,7 @@
     "/api/terminals": {
       "post": {
         "tags": ["terminals"], "operationId": "createTerminal", "x-flow-area": "terminals",
-        "summary": "Open a terminal", "description": "In a session's directory, or in a project's sandbox home without a session (Claude sign-in). Create or attach: one terminal per session (or project home), its id derived from the session's; a running terminal is returned as it is, an ended one is started again (the restart). Starts a stopped sandbox, as sending a message does; never starts the session's agent.",
+        "summary": "Open a terminal", "description": "In a session's directory, or in the sandbox's home without a session (Claude sign-in). Create or attach: one terminal per session (or project home), its id derived from the session's; a running terminal is returned as it is, an ended one is started again (the restart). Starts a stopped sandbox, as sending a message does; never starts the session's agent.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TerminalCreate" } } } },
         "responses": { "201": { "description": "Opened.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Terminal" } } } }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -578,8 +578,8 @@
           "not_implemented", "unauthenticated", "forbidden", "preview_origin", "not_found", "invalid_request",
           "conflict", "internal", "upstream", "github_not_connected", "sandbox_unavailable", "sandbox_busy",
           "session_archived", "request_not_pending", "mode_above_cap", "provider_unavailable", "repo_in_use",
-          "too_many_sessions", "sandbox_network_missing", "sandbox_memory_full", "project_has_sessions",
-          "sandbox_setup_failed", "work_would_be_lost", "sandbox_migration_blocked"
+          "too_many_sessions", "sandbox_network_missing", "project_has_sessions",
+          "sandbox_setup_failed", "project_setup_failed", "work_would_be_lost", "sandbox_migration_blocked"
         ]
       },
       "Error": {
@@ -868,7 +868,7 @@
       },
       "SetupState": {
         "type": "string",
-        "description": "none: no setup script, or not run yet. running: a script runs (or waits to run again). done: every script exited 0. failed: a script failed, ran past its limit, or a checkout failed; the project's sessions do not start (sandbox_setup_failed) until the script changes or the owner retries.",
+        "description": "none: no setup script, or not run yet. running: a script runs (or waits to run again). done: every script exited 0. failed: a script failed, ran past its limit, or a checkout failed; the project's sessions do not start (project_setup_failed) until the script changes or the owner retries.",
         "enum": ["none", "running", "done", "failed"]
       },
       "ProjectRepoSetup": {

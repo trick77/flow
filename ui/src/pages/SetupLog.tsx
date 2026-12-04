@@ -13,33 +13,42 @@ type State =
   | { kind: "error"; code: ErrorCode }
   | { kind: "ready"; lines: SetupLine[] };
 
-// The sandbox's setup log puts each repository's log after a header line,
-// "== owner/name: <script or checkout error> ==".
-const HEADER = /^== ([^\s:]+): .* ==$/;
+// The sandbox's setup log spans every project and puts each repository's log
+// after a header line, "== owner/name (project): <script or checkout error> ==".
+const HEADER = /^== [^\s:]+ \(.*\): .* ==$/;
 
-// ofRepos keeps the lines of the given repositories: each header of one and
-// the lines up to the next header. Lines before the first header shown belong
-// to a repository the page does not say: left out until earlier lines are
-// read.
-export function ofRepos(
+// SetupLogProject names the project whose parts a card shows: its name and its
+// repositories' owner/name.
+export interface SetupLogProject {
+  name: string;
+  repos: readonly string[];
+}
+
+// ofProject keeps the lines of the given project's repositories: each header
+// that names one of them and the project, and the lines up to the next header.
+// Another project with the same repository keeps its own parts. Lines before
+// the first header shown belong to a part the page does not say: left out
+// until earlier lines are read.
+export function ofProject(
   lines: readonly SetupLine[],
-  repos: readonly string[],
+  project: SetupLogProject,
 ): SetupLine[] {
-  const want = new Set(repos);
+  const prefixes = project.repos.map((r) => `== ${r} (${project.name}): `);
   let keep = false;
   return lines.filter((l) => {
-    const m = HEADER.exec(l.text);
-    if (m) keep = want.has(m[1]);
+    if (HEADER.test(l.text)) {
+      keep = prefixes.some((p) => l.text.startsWith(p));
+    }
     return keep;
   });
 }
 
 // SetupLog shows the sandbox's last setup run's log in a scrollable monospace
-// block; with repos only those repositories' parts (a project's card). It
-// reads the end first (a failed script's error and exit status are there) and
+// block; with project only that project's parts (a project's card). It reads
+// the end first (a failed script's error and exit status are there) and
 // earlier lines a page at a time on demand; while lines before the first read
 // exist, a note says the log is truncated.
-export function SetupLog({ repos }: { repos?: readonly string[] }) {
+export function SetupLog({ project }: { project?: SetupLogProject }) {
   const { t } = useTranslation("projects");
   const [state, setState] = useState<State>({ kind: "loading" });
   const [earlier, setEarlier] = useState<"idle" | "loading" | ErrorCode>(
@@ -62,7 +71,7 @@ export function SetupLog({ repos }: { repos?: readonly string[] }) {
   }, []);
 
   const all = state.kind === "ready" ? state.lines : [];
-  const shown = repos ? ofRepos(all, repos) : all;
+  const shown = project ? ofProject(all, project) : all;
 
   // The block opens at its end; earlier lines put in above keep the lines in
   // view where they were.

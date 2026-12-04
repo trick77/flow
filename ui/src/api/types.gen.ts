@@ -2,8 +2,8 @@
 // Regenerate: CONTRACTGEN_UPDATE=1 go test ./internal/contractgen/ (in backend/)
 
 /** Every error the API answers with. The UI maps each to a sentence in its errors namespace. */
-export type ErrorCode = "not_implemented" | "unauthenticated" | "forbidden" | "preview_origin" | "not_found" | "invalid_request" | "conflict" | "internal" | "upstream" | "github_not_connected" | "sandbox_unavailable" | "sandbox_busy" | "session_archived" | "request_not_pending" | "mode_above_cap" | "provider_unavailable" | "repo_in_use" | "too_many_sessions" | "sandbox_network_missing" | "sandbox_memory_full" | "project_has_sessions" | "sandbox_setup_failed" | "work_would_be_lost" | "sandbox_migration_blocked";
-export const ERROR_CODE_VALUES: readonly ErrorCode[] = ["not_implemented", "unauthenticated", "forbidden", "preview_origin", "not_found", "invalid_request", "conflict", "internal", "upstream", "github_not_connected", "sandbox_unavailable", "sandbox_busy", "session_archived", "request_not_pending", "mode_above_cap", "provider_unavailable", "repo_in_use", "too_many_sessions", "sandbox_network_missing", "sandbox_memory_full", "project_has_sessions", "sandbox_setup_failed", "work_would_be_lost", "sandbox_migration_blocked"];
+export type ErrorCode = "not_implemented" | "unauthenticated" | "forbidden" | "preview_origin" | "not_found" | "invalid_request" | "conflict" | "internal" | "upstream" | "github_not_connected" | "sandbox_unavailable" | "sandbox_busy" | "session_archived" | "request_not_pending" | "mode_above_cap" | "provider_unavailable" | "repo_in_use" | "too_many_sessions" | "sandbox_network_missing" | "project_has_sessions" | "sandbox_setup_failed" | "project_setup_failed" | "work_would_be_lost" | "sandbox_migration_blocked";
+export const ERROR_CODE_VALUES: readonly ErrorCode[] = ["not_implemented", "unauthenticated", "forbidden", "preview_origin", "not_found", "invalid_request", "conflict", "internal", "upstream", "github_not_connected", "sandbox_unavailable", "sandbox_busy", "session_archived", "request_not_pending", "mode_above_cap", "provider_unavailable", "repo_in_use", "too_many_sessions", "sandbox_network_missing", "project_has_sessions", "sandbox_setup_failed", "project_setup_failed", "work_would_be_lost", "sandbox_migration_blocked"];
 
 export interface Error {
   code: ErrorCode;
@@ -379,7 +379,7 @@ export interface Project {
 /**
  * none: no setup script, or not run yet. running: a script runs (or waits to run again). done: every
  * script exited 0. failed: a script failed, ran past its limit, or a checkout failed; the project's
- * sessions do not start (sandbox_setup_failed) until the script changes or the owner retries.
+ * sessions do not start (project_setup_failed) until the script changes or the owner retries.
  */
 export type SetupState = "none" | "running" | "done" | "failed";
 export const SETUP_STATE_VALUES: readonly SetupState[] = ["none", "running", "done", "failed"];

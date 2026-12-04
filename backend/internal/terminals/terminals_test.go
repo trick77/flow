@@ -302,8 +302,8 @@ func TestCreate_underTheSessionLock(t *testing.T) {
 
 func TestCreateFailures(t *testing.T) {
 	r := newRig(t)
-	r.sb.ensureErr = apitypes.Fail(apitypes.ErrorCodeSandboxMemoryFull, "")
-	if _, out := r.post(`{"projectId":"` + pid + `","cols":80,"rows":24}`); out["code"] != "sandbox_memory_full" {
+	r.sb.ensureErr = apitypes.Fail(apitypes.ErrorCodeSandboxNetworkMissing, "")
+	if _, out := r.post(`{"projectId":"` + pid + `","cols":80,"rows":24}`); out["code"] != "sandbox_network_missing" {
 		t.Fatalf("ensure failure = %v", out)
 	}
 	r.sb.ensureErr = errors.New("boom")

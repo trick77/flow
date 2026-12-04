@@ -45,6 +45,13 @@ var setupPoll = 2 * time.Second
 // setupLogPage bounds the lines one setup-log answer carries.
 const setupLogPage = flowdproto.JobLogPage
 
+// setupHeader is the setup log's line before a repository's part: "== owner/name (project): what ==". The log spans
+// every project and two projects may hold the same repository; a project's card keeps the parts whose header starts
+// with its own repository and name (ui/src/pages/SetupLog.tsx).
+func setupHeader(projectName, repo, what string) string {
+	return "== " + repo + " (" + projectName + "): " + what + " =="
+}
+
 func (m *Manager) setupTimeout() time.Duration {
 	if m.SetupTimeout > 0 {
 		return m.SetupTimeout
@@ -201,7 +208,7 @@ func (m *Manager) syncRepo(ctx context.Context, api flowdproto.API, p projects.P
 	}
 	spec := flowdproto.JobSpec{ID: layout.SetupJobID(p.Dir, dir, blob[:12], r.SetupAttempt), Kind: flowdproto.JobSetup,
 		Repo: r.FullName, ProjectDir: p.Dir, DefaultBranch: r.DefaultBranch,
-		Limits: m.SetupLimits, TimeoutSeconds: int(m.setupTimeout() / time.Second)}
+		Limits: m.setupLimits(), TimeoutSeconds: int(m.setupTimeout() / time.Second)}
 	t0 := time.Now()
 	jctx, cancel := context.WithTimeout(ctx, m.setupTimeout()+setupGrace)
 	st, err := m.waitJob(jctx, api, spec)
@@ -254,7 +261,7 @@ func (m *Manager) setRepo(ctx context.Context, projectID string, r *projects.Rep
 // so a script changed on the default branch runs now): one EnsureRepo per repository here rather than a blob in
 // flowd's session answer, since the check must come before the host starts. It waits for the project's lock (a
 // running job of the project, a bring-up taking it in) as long as ctx lasts, as Ensure waits for a bring-up; the
-// work itself runs to its end without the caller. sandbox_setup_failed while one of the project's scripts failed,
+// work itself runs to its end without the caller. project_setup_failed while one of the project's scripts failed,
 // sandbox_unavailable when one could not be settled.
 func (m *Manager) ProjectReady(ctx context.Context, api flowdproto.API, projectID string) error {
 	p, err := m.Projects.Get(ctx, projectID)
@@ -278,7 +285,7 @@ func (m *Manager) ProjectReady(ctx context.Context, api flowdproto.API, projectI
 	case err == nil:
 		return nil
 	case errors.Is(err, ErrSetupFailed):
-		return apitypes.Fail(apitypes.ErrorCodeSandboxSetupFailed, err.Error())
+		return apitypes.Fail(apitypes.ErrorCodeProjectSetupFailed, err.Error())
 	}
 	return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 }
@@ -453,7 +460,7 @@ func (m *Manager) setupLog(ctx context.Context, after, tail int) (apitypes.Setup
 					if why == "" {
 						why = "checkout failed"
 					}
-					jobs = append(jobs, job{header: "== " + r.FullName + ": " + why + " =="})
+					jobs = append(jobs, job{header: setupHeader(p.Name, r.FullName, why)})
 				}
 				continue
 			}
@@ -468,7 +475,7 @@ func (m *Manager) setupLog(ctx context.Context, after, tail int) (apitypes.Setup
 			if err != nil {
 				return unreachable(err)
 			}
-			jobs = append(jobs, job{header: "== " + r.FullName + ": " + layout.SetupScript + " ==", id: id, st: st})
+			jobs = append(jobs, job{header: setupHeader(p.Name, r.FullName, layout.SetupScript), id: id, st: st})
 		}
 	}
 	if tail > 0 {

@@ -220,12 +220,12 @@ describe("TerminalDrawer", () => {
     act(() => ws.end(4404));
     expect(screen.getByRole("status")).toHaveTextContent(en.gone);
     fetchMock.mockImplementationOnce(() =>
-      Promise.resolve(reply(409, { code: "sandbox_memory_full" })),
+      Promise.resolve(reply(409, { code: "sandbox_busy" })),
     );
     fireEvent.click(screen.getByRole("button", { name: en.restart }));
     await waitFor(() =>
       expect(screen.getByRole("status")).toHaveTextContent(
-        resources.en.errors.sandbox_memory_full,
+        resources.en.errors.sandbox_busy,
       ),
     );
     fireEvent.click(screen.getByRole("button", { name: en.restart }));

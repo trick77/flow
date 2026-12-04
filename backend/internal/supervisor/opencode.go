@@ -485,8 +485,9 @@ func openCodeArgv() []string {
 // the unit must come back for that turn instead of failing on a file that is not there. Restart=always because, unlike
 // a session host, nothing starts this unit again on the next message: the property overrides the Restart=no every
 // transient unit starts with, and a SIGTERM from a stray pkill is a clean exit for systemd. StartLimitIntervalSec=0 so
-// a crash loop never ends in a unit systemd then refuses to start again. OOMScoreAdjust as flowd's: under memory
-// pressure the kernel kills the agents' processes first, not the one server every OpenCode session talks to.
+// a crash loop never ends in a unit systemd then refuses to start again. No OOMScoreAdjust, unlike flowd's unit: the
+// OpenCode agent's shell commands (builds, tests) are this unit's children and would inherit it, so under memory
+// pressure the kernel would kill Claude sessions' processes first.
 func (s *Supervisor) openCodeProps() []string {
 	return []string{
 		"EnvironmentFile=-" + s.p(layout.ProviderEnv),
@@ -503,7 +504,6 @@ func (s *Supervisor) openCodeProps() []string {
 		"Restart=always",
 		"RestartSec=2",
 		"StartLimitIntervalSec=0",
-		"OOMScoreAdjust=-900",
 	}
 }
 

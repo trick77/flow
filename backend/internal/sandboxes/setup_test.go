@@ -44,7 +44,9 @@ func (r *rig) twoRepoProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.d.fake.SetupScripts = map[string]bool{"dev/alpha": true, "dev/beta": true}
-	r.m.SetupLimits = flowdproto.Limits{MemoryMaxBytes: 5 << 30, CPUQuotaPercent: 300, TasksMax: 4096}
+	r.m.SetupLimits = func() flowdproto.Limits {
+		return flowdproto.Limits{MemoryMaxBytes: 5 << 30, CPUQuotaPercent: 300, TasksMax: 4096}
+	}
 	r.m.SetupTimeout = 7 * time.Minute
 }
 
@@ -65,7 +67,7 @@ func TestSetup_runsAtBuildInOrder(t *testing.T) {
 		specs[1].ID != setupID("two-000002", "dev/beta", 0) || specs[0].DefaultBranch != "main" ||
 		specs[0].ProjectDir != "two-000002" ||
 		specs[0].Kind != flowdproto.JobSetup || specs[0].Repo != "dev/alpha" || specs[0].TimeoutSeconds != 420 ||
-		specs[0].Limits != r.m.SetupLimits {
+		specs[0].Limits != r.m.SetupLimits() {
 		t.Fatalf("jobs %+v", specs)
 	}
 	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateWarm {
@@ -82,8 +84,8 @@ func TestSetup_runsAtBuildInOrder(t *testing.T) {
 		}
 		texts = append(texts, l.Text)
 	}
-	want := []string{"== dev/alpha: .flow/setup.sh ==", "installing dev/alpha", "done",
-		"== dev/beta: .flow/setup.sh ==", "installing dev/beta", "done"}
+	want := []string{"== dev/alpha (two): .flow/setup.sh ==", "installing dev/alpha", "done",
+		"== dev/beta (two): .flow/setup.sh ==", "installing dev/beta", "done"}
 	if !slices.Equal(texts, want) || log.State != apitypes.SandboxStateWarm {
 		t.Errorf("log %s %q", log.State, texts)
 	}
@@ -182,7 +184,7 @@ func TestSetup_warmReconnectRunsAChangedScript(t *testing.T) {
 }
 
 // A failing script marks its repository failed, keeps its log and blocks the project's sessions
-// (sandbox_setup_failed), never the sandbox; a plain start runs it not again; a retry runs it as a new attempt; a
+// (project_setup_failed), never the sandbox; a plain start runs it not again; a retry runs it as a new attempt; a
 // rebuild (a new instance) runs the current attempt again.
 func TestSetup_failureThenStartRetryRebuild(t *testing.T) {
 	fastSetupPoll(t)
@@ -213,7 +215,7 @@ func TestSetup_failureThenStartRetryRebuild(t *testing.T) {
 		log.Lines[2].Text != "npm ERR! missing" {
 		t.Errorf("log %+v, %v", log, err)
 	}
-	if err := r.m.ProjectReady(ctx, api, pid); code(err) != apitypes.ErrorCodeSandboxSetupFailed {
+	if err := r.m.ProjectReady(ctx, api, pid); code(err) != apitypes.ErrorCodeProjectSetupFailed {
 		t.Errorf("session start of the blocked project: %v", err)
 	}
 	r.m.Forget()
@@ -270,7 +272,7 @@ func TestProjectReady_failedProjectOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.m.ProjectReady(ctx, api, pidTwo); code(err) != apitypes.ErrorCodeSandboxSetupFailed {
+	if err := r.m.ProjectReady(ctx, api, pidTwo); code(err) != apitypes.ErrorCodeProjectSetupFailed {
 		t.Errorf("blocked project: %v", err)
 	}
 	if err := r.m.ProjectReady(ctx, api, pid); err != nil {
@@ -306,7 +308,7 @@ func TestBringUp_brokenRepoBlocksItsProject(t *testing.T) {
 		!strings.Contains(log.Lines[0].Text, "repository not found") {
 		t.Errorf("log %+v, %v", log, err)
 	}
-	if err := r.m.ProjectReady(ctx, api, pidTwo); code(err) != apitypes.ErrorCodeSandboxSetupFailed {
+	if err := r.m.ProjectReady(ctx, api, pidTwo); code(err) != apitypes.ErrorCodeProjectSetupFailed {
 		t.Errorf("blocked project: %v", err)
 	}
 	if err := r.m.ProjectReady(ctx, api, pid); err != nil {
@@ -641,9 +643,22 @@ func TestBringUp_everyProject(t *testing.T) {
 			headers = append(headers, l.Text)
 		}
 	}
-	if err != nil || !slices.Equal(headers, []string{"== dev/alpha: .flow/setup.sh ==", "== dev/beta: .flow/setup.sh ==",
-		"== trick77/toolkit: .flow/setup.sh =="}) {
-		t.Errorf("log of every project %+v, %v", log, err)
+	// List order is (created_at, id): both projects may carry the same creation time, so the order comes from it.
+	ps, lerr := r.ps.List(ctx)
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
+	var wantHeaders []string
+	for _, p := range ps {
+		switch p.ID {
+		case pid:
+			wantHeaders = append(wantHeaders, "== trick77/toolkit (demo): .flow/setup.sh ==")
+		case pidTwo:
+			wantHeaders = append(wantHeaders, "== dev/alpha (two): .flow/setup.sh ==", "== dev/beta (two): .flow/setup.sh ==")
+		}
+	}
+	if err != nil || len(wantHeaders) != 3 || !slices.Equal(headers, wantHeaders) {
+		t.Errorf("log of every project %+v, %v, want headers %q", log, err, wantHeaders)
 	}
 	// A failing script of a project blocks that project only: the bring-up ends warm.
 	r.d.fake.ForgetJobs()

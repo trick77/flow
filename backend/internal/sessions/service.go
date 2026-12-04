@@ -63,8 +63,9 @@ type Service struct {
 	Retry, MaxRetry time.Duration
 	// Meter, when set, takes every event the follower reads (internal/metering).
 	Meter Meter
-	// Limits bound every session host unit (BACKEND_SESSION_*), sent with each spec.
-	Limits flowdproto.Limits
+	// Limits bound every session host unit (BACKEND_SESSION_*), asked for each spec: the memory bound follows the
+	// sandbox's limit of the last bring-up (sandboxes.Manager.SessionLimits). nil: none.
+	Limits func() flowdproto.Limits
 	// Replay has every host start play the recorded demo turn instead of the agent (BACKEND_SESSION_REPLAY):
 	// read at each host start, so a session that ran replayed turns runs its agent once the setting is off.
 	Replay bool
@@ -83,7 +84,7 @@ type Service struct {
 	BeforeHost func(ctx context.Context, api flowdproto.API, provider string)
 	// ProjectReady runs, with the session's flowd, before a call starts a session's host that does not run yet: it
 	// fetches the project's repositories and runs a setup script whose hash changed, waiting for one that runs, and
-	// fails the start with sandbox_setup_failed while a script of the project failed (sandboxes.Manager.ProjectReady).
+	// fails the start with project_setup_failed while a script of the project failed (sandboxes.Manager.ProjectReady).
 	// nil: none.
 	ProjectReady func(ctx context.Context, api flowdproto.API, projectID string) error
 	// Now is the idle rule's clock; nil: time.Now.
@@ -857,7 +858,10 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 		ClaudeAuth: event.ClaudeAuth(se.ClaudeAuth), Model: se.Model, Effort: event.Effort(rowEffort(se)),
 		Mode:    event.PermissionMode(se.Mode),
 		ModeCap: event.PermissionMode(se.ModeCap), ProviderSessionID: se.ProviderSessionID,
-		Worktrees: []flowdproto.WorktreeSpec{}, Limits: s.Limits, Replay: s.Replay}
+		Worktrees: []flowdproto.WorktreeSpec{}, Replay: s.Replay}
+	if s.Limits != nil {
+		spec.Limits = s.Limits()
+	}
 	if se.ParentID != nil {
 		spec.ParentID = *se.ParentID
 	}

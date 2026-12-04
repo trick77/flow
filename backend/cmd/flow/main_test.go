@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -20,13 +19,11 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/config"
-	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/sandbox"
-	"github.com/trick77/flow/internal/sandbox/sandboxfake"
 	"github.com/trick77/flow/internal/sandboxes"
 	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/store"
@@ -127,27 +124,6 @@ func TestSandboxManagerWiring(t *testing.T) {
 	}
 	if st, ok := m.Store.(sandboxes.SQL); !ok || st.DB != db {
 		t.Errorf("Store = %T, not the server's database", m.Store)
-	}
-}
-
-// Unset, a session's memory is the sandbox's host-derived limit less 1 GiB; a host that cannot be read leaves it
-// unbound rather than failing the start, and a set bound needs no host at all.
-func TestSessionLimits(t *testing.T) {
-	rt := sandboxfake.New()
-	rt.HostRAM = 16 << 30
-	m := &sandboxes.Manager{Runtime: rt, MemoryReserveMiB: 4096}
-	unset := config.SessionLimits{MemoryFromSandbox: true, CPUPercent: 200, Tasks: 4096}
-	want := flowdproto.Limits{MemoryMaxBytes: 12<<30 - 1<<30, CPUQuotaPercent: 200, TasksMax: 4096}
-	if got := sessionLimits(t.Context(), unset, m); got != want {
-		t.Errorf("derived: %+v, want %+v", got, want)
-	}
-	rt.HostRAMErr = errors.New("incus down")
-	if got := sessionLimits(t.Context(), unset, m); got.MemoryMaxBytes != 0 || got.TasksMax != 4096 {
-		t.Errorf("host unreadable: %+v", got)
-	}
-	set := config.SessionLimits{MemoryBytes: 3 << 30, Tasks: 4096}
-	if got := sessionLimits(t.Context(), set, m); got.MemoryMaxBytes != 3<<30 {
-		t.Errorf("set: %+v", got)
 	}
 }
 

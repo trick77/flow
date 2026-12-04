@@ -161,7 +161,7 @@ describe("SandboxSection", () => {
       "GET /api/sandbox/setup-log": json(200, {
         state: "failed",
         lines: [
-          { n: 1, text: "== dev/a: .flow/setup.sh ==" },
+          { n: 1, text: "== dev/a (web): .flow/setup.sh ==" },
           { n: 2, text: "exit 1" },
         ],
       }),
@@ -175,6 +175,6 @@ describe("SandboxSection", () => {
     });
     expect(
       screen.getByLabelText(resources.en.projects.setupLog).textContent,
-    ).toBe("== dev/a: .flow/setup.sh ==\nexit 1");
+    ).toBe("== dev/a (web): .flow/setup.sh ==\nexit 1");
   });
 });

@@ -403,8 +403,11 @@ func TestOpenCodeUnit(t *testing.T) {
 	if !slices.Contains(props, "Environment=OPENCODE_CONFIG=/etc/flow/opencode.json") {
 		t.Errorf("props without Flow's OpenCode config: %q", props)
 	}
-	if !slices.Contains(props, "OOMScoreAdjust=-900") {
-		t.Errorf("props without flowd's OOM score: %q", props)
+	// The agent's shell commands are the unit's children: an OOM score of the unit's would be theirs too.
+	for _, p := range props {
+		if strings.HasPrefix(p, "OOMScoreAdjust=") {
+			t.Errorf("props with an OOM score its children inherit: %q", props)
+		}
 	}
 	for _, f := range []string{layout.ProviderEnv, layout.OpenCodeEnv} {
 		if _, err := os.Stat(o.p(f)); err != nil {

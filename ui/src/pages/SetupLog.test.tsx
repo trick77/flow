@@ -86,15 +86,18 @@ describe("SetupLog", () => {
     ]);
   });
 
-  it("shows only the given repositories' parts", async () => {
+  it("shows only the given project's parts", async () => {
     const text = [
       "tail of an earlier part",
-      "== dev/a: .flow/setup.sh ==",
+      "== dev/a (web): .flow/setup.sh ==",
       "a 1",
-      "== dev/b: .flow/setup.sh ==",
+      "== dev/b (web): .flow/setup.sh ==",
       "b 1",
       "b 2",
-      "== dev/c: checkout failed ==",
+      // The same repository in another project: not this card's.
+      "== dev/b (api): .flow/setup.sh ==",
+      "other b",
+      "== dev/c (web): checkout failed: exit 128 ==",
     ];
     serve([
       {
@@ -105,13 +108,13 @@ describe("SetupLog", () => {
         },
       },
     ]);
-    render(<SetupLog repos={["dev/b", "dev/c"]} />);
+    render(<SetupLog project={{ name: "web", repos: ["dev/b", "dev/c"] }} />);
     expect((await screen.findByLabelText(en.setupLog)).textContent).toBe(
       [
-        "== dev/b: .flow/setup.sh ==",
+        "== dev/b (web): .flow/setup.sh ==",
         "b 1",
         "b 2",
-        "== dev/c: checkout failed ==",
+        "== dev/c (web): checkout failed: exit 128 ==",
       ].join("\n"),
     );
   });
@@ -152,9 +155,9 @@ describe("SetupLog", () => {
         body: {
           state: "warm",
           lines: [
-            { n: 1, text: "== dev/broken: .flow/setup.sh ==" },
+            { n: 1, text: "== dev/broken (broken): .flow/setup.sh ==" },
             { n: 2, text: "exit 1" },
-            { n: 3, text: "== dev/fine: .flow/setup.sh ==" },
+            { n: 3, text: "== dev/fine (fine): .flow/setup.sh ==" },
             { n: 4, text: "ok" },
           ],
         },
@@ -176,7 +179,9 @@ describe("SetupLog", () => {
     expect(show).toHaveLength(1);
     fireEvent.click(show[0]);
     const log = await screen.findByLabelText(en.setupLog);
-    expect(log.textContent).toBe("== dev/broken: .flow/setup.sh ==\nexit 1");
+    expect(log.textContent).toBe(
+      "== dev/broken (broken): .flow/setup.sh ==\nexit 1",
+    );
     const hide = screen.getByRole("button", { name: en.hideSetupLog });
     expect(hide).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(hide);
