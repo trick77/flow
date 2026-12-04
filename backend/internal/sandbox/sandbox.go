@@ -142,4 +142,6 @@ type Runtime interface {
 	// idle sandbox just booted: about 270 MiB, 210 MiB of it inactive file cache; measured, Incus 6.0.4). An
 	// instance missing from the map was not measured.
 	MemoryInUse(ctx context.Context) (map[string]int64, error)
+	// HostMemory is the host's RAM in bytes.
+	HostMemory(ctx context.Context) (int64, error)
 }

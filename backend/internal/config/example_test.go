@@ -15,8 +15,9 @@ import (
 // exampleFile is the owner's template for a production .env (docs/deploy.md).
 const exampleFile = "../../../deploy/flow.env.example"
 
-// notLoaded are settings the example lists that Load does not read: cmd/flow reads the log level itself.
-var notLoaded = []string{"BACKEND_LOG_LEVEL"}
+// notLoaded are settings the example lists that Load does not read: cmd/flow reads the log level itself; the
+// sandbox memory reserve is not wired into Load yet.
+var notLoaded = []string{"BACKEND_LOG_LEVEL", "BACKEND_SANDBOX_MEMORY_RESERVE_MIB"}
 
 // retired are names Load reads only to refuse them; the example must not list them. The provider's old name is
 // helperOn's model's.
