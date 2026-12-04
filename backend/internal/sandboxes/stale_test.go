@@ -2,7 +2,6 @@ package sandboxes
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -71,40 +70,6 @@ func TestTryLock_waitsForShortHolders(t *testing.T) {
 	}
 	if time.Since(t0) < 50*time.Millisecond {
 		t.Error("answered busy without waiting")
-	}
-}
-
-// The count of open sessions (of every project) is asked again under the lock: a session made after the API counted
-// keeps the sandbox from a rebuild.
-func TestRebuild_sessionMadeMeanwhile(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	open := 1
-	r.m.ActiveSessions = func(context.Context) (int, error) {
-		if open < 0 {
-			return 0, errors.New("down")
-		}
-		return open, nil
-	}
-	if err := r.m.Rebuild(ctx); code(err) != apitypes.ErrorCodeProjectHasSessions {
-		t.Errorf("rebuild: %v", err)
-	}
-	open = -1
-	if err := r.m.Rebuild(ctx); err == nil {
-		t.Error("count failed: no error")
-	}
-	if in, ok := r.rt.Instance(instance); !ok || in.Status != sandbox.StatusRunning {
-		t.Errorf("instance touched: %+v", in)
-	}
-	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateWarm {
-		t.Errorf("state %s", d.State)
-	}
-	// A project's delete leaves the count to the projects API: the sandbox's own is not asked.
-	if err := r.m.Delete(ctx, pid, nil); err != nil {
-		t.Errorf("delete: %v", err)
 	}
 }
 

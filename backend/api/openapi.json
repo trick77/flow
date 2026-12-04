@@ -215,7 +215,7 @@
       "parameters": [{ "$ref": "#/components/parameters/ProjectID" }],
       "post": {
         "tags": ["sandboxes"], "operationId": "rebuildSandbox", "x-flow-area": "sandboxes",
-        "summary": "Rebuild the sandbox", "description": "Deletes the instance and sets the sandbox up again from the base image in the background: fresh checkouts of every repository, each repository's .flow/setup.sh run again, flowd delivered again, the same address. Refused with project_has_sessions while a session of the project is not archived, and with sandbox_busy while a bring-up runs. Archived sessions' logs go with the old instance.",
+        "summary": "Rebuild the sandbox", "description": "Deletes the instance and sets the sandbox up again from the base image in the background: each repository's .flow/setup.sh run again, flowd delivered again, the same address. Checkouts, worktrees and session logs stay (work volume); running turns end; the instance's processes and its Docker data go. Refused with sandbox_busy while a bring-up runs.",
         "responses": { "202": { "$ref": "#/components/responses/Sandbox" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },

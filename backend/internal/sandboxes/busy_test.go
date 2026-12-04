@@ -206,23 +206,30 @@ func TestBusy_aReconnectIsNoOperation(t *testing.T) {
 	}
 }
 
-func TestBusy_aRefusedRebuildIsNoOperation(t *testing.T) {
+// Open sessions do not hold a rebuild back: their work is on the work volume. A refused one (sandbox_busy) is no
+// operation.
+func TestBusy_aRebuildWithSessionsProceeds(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
 	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.m.ActiveSessions = func(context.Context) (int, error) { return 1, nil }
 	var s seen
 	s.watch(r.m)
+	unlock := r.m.lock()
 	err := r.m.Rebuild(ctx)
+	unlock()
 	var ae *apitypes.Error
-	if !errors.As(err, &ae) || ae.Code != apitypes.ErrorCodeProjectHasSessions {
-		t.Fatalf("rebuild with sessions: %v", err)
+	if !errors.As(err, &ae) || ae.Code != apitypes.ErrorCodeSandboxBusy {
+		t.Fatalf("rebuild behind a bring-up: %v", err)
 	}
 	if got := s.take(); len(got) != 0 {
 		t.Errorf("a refused rebuild published %v", got)
 	}
+	if err := r.m.Rebuild(ctx); err != nil {
+		t.Fatalf("rebuild: %v", err)
+	}
+	waitState(t, r, apitypes.SandboxStateWarm)
 }
 
 // notBusyAs: no event shows the outcome state as busy (it is told once the operation ended).

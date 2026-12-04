@@ -16,7 +16,7 @@ type SQL struct{ DB *sql.DB }
 
 var _ Store = SQL{}
 
-// cols leaves out ipv4 (SQLAddresses owns it).
+// cols leaves out ipv4: an unused column, the address is Manager.Address.
 const cols = `id, instance, state, progress_code, error_code, arch, flowd_version, harnesses, flowd_token,
 	last_used_at, started_at, created_at, updated_at`
 

@@ -70,6 +70,9 @@ type Manager struct {
 	// HomeVolume is the one custom volume mounted at layout.HomeVolume in every sandbox, created when missing and
 	// attached at every bring-up (an instance made before it gets it then); "" mounts none.
 	HomeVolume string
+	// WorkVolume is the custom volume mounted at layout.WorkVolume (checkouts, worktrees, session logs and claims),
+	// made and attached like HomeVolume; a rebuild keeps it, so work survives one. "" mounts none.
+	WorkVolume string
 	// Sidecar returns the sidecar bundle delivered with flowd (layout.SidecarArchive, a gzip'd tar of the server
 	// image's sidecar directory); nil delivers none. Its bytes are part of the release's identity.
 	Sidecar func() ([]byte, error)
@@ -96,9 +99,6 @@ type Manager struct {
 	// skip): short holders (a Warm from a session follower or an environment push) pass, a bring-up does not. 0: not
 	// at all.
 	LockWait time.Duration
-	// ActiveSessions counts the sessions that are not archived, of every project, asked under the lock by Rebuild: a
-	// session made after a caller's own count must not lose its sandbox. nil counts none.
-	ActiveSessions func(ctx context.Context) (int, error)
 	// SetupTimeout is each setup script's time limit (0: flowdproto.JobTimeout); SetupLimits bound its unit, as a
 	// session's (setup.go).
 	SetupTimeout time.Duration
@@ -125,9 +125,10 @@ type Manager struct {
 	// first push).
 	pushMu         sync.Mutex
 	pushedProjects []flowdproto.ProjectRef
-	// volMu guards volReady: the home volume exists.
-	volMu    sync.Mutex
-	volReady bool
+	// volMu guards volReady and workReady: the home volume, the work volume exists.
+	volMu     sync.Mutex
+	volReady  bool
+	workReady bool
 	// claudeSignedIn is the last ClaudeSignedIn a flowd reported (guarded by mu).
 	claudeSignedIn bool
 }
@@ -332,22 +333,6 @@ func (m *Manager) Busy() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.ops > 0
-}
-
-// noSessions refuses with project_has_sessions while any session is not archived; asked under the lock, so a
-// session's start (Ensure) cannot slip in between the count and the removal.
-func (m *Manager) noSessions(ctx context.Context) error {
-	if m.ActiveSessions == nil {
-		return nil
-	}
-	n, err := m.ActiveSessions(ctx)
-	if err != nil {
-		return err
-	}
-	if n > 0 {
-		return apitypes.Fail(apitypes.ErrorCodeProjectHasSessions, "")
-	}
-	return nil
 }
 
 func (m *Manager) cached() cachedAPI {
@@ -573,6 +558,9 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart, setup bool, 
 	}
 	if err := m.homeVolume(ctx, sb.Instance); err != nil {
 		return cachedAPI{}, fmt.Errorf("home volume: %w", err)
+	}
+	if err := m.workVolume(ctx, sb.Instance); err != nil {
+		return cachedAPI{}, fmt.Errorf("work volume: %w", err)
 	}
 	// A running instance cut off from its bridge, or on another address, is stopped here and started onto them.
 	if st.Status == sandbox.StatusRunning {
@@ -823,6 +811,25 @@ func (m *Manager) homeVolume(ctx context.Context, instance string) error {
 	return m.Runtime.Attach(ctx, instance, sandbox.Mount{Volume: m.HomeVolume, Path: layout.HomeVolume})
 }
 
+// workVolume makes the work volume once per Flow process and attaches it to the instance (a no-op when attached).
+// Not shifted either, for homeVolume's reasons. flowd makes its directories (layout.WorkDirs), also when it appears
+// on a running instance.
+func (m *Manager) workVolume(ctx context.Context, instance string) error {
+	if m.WorkVolume == "" {
+		return nil
+	}
+	m.volMu.Lock()
+	if !m.workReady {
+		if err := m.Runtime.EnsureVolume(ctx, sandbox.Volume{Name: m.WorkVolume}); err != nil {
+			m.volMu.Unlock()
+			return err
+		}
+		m.workReady = true
+	}
+	m.volMu.Unlock()
+	return m.Runtime.Attach(ctx, instance, sandbox.Mount{Volume: m.WorkVolume, Path: layout.WorkVolume})
+}
+
 // Release is the release directory name a sandbox of arch gets: the version and a hash of the flowd binary and the
 // sidecar bundle, so two builds reporting the same version (an unstamped dev-<commit>-dirty) are told apart and
 // never share a directory, which is never overwritten.
@@ -1066,20 +1073,16 @@ func (m *Manager) Delete(ctx context.Context, projectID string, rows func(contex
 }
 
 // Rebuild makes the sandbox again from the base image: the instance is deleted (the row keeps its address and flowd
-// token) and a bring-up in the background creates it, delivers flowd and clones every repository afresh.
-// sandbox_busy while a bring-up holds the lock; project_has_sessions while any session is not archived
-// (ActiveSessions): whatever was on its filesystem (worktrees, logs) is gone.
+// token) and a bring-up in the background creates it, delivers flowd and runs every repository's setup again.
+// sandbox_busy while a bring-up holds the lock. Running turns end with the instance; the work stays on the work
+// volume (checkouts, worktrees, session logs), so sessions go on after it.
 func (m *Manager) Rebuild(ctx context.Context) error {
 	unlock, err := m.tryLock()
 	if err != nil {
 		return err
 	}
 	// Busy from the drop until the setup has begun its own operation: no moment in between reads as setup left
-	// behind. A rebuild refused for open sessions is no operation.
-	if err := m.noSessions(ctx); err != nil {
-		unlock()
-		return err
-	}
+	// behind.
 	defer m.beginOp().end()
 	err = m.dropInstance(ctx)
 	unlock()

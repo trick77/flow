@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/credentials"
 	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -75,6 +76,35 @@ func TestEnsure_homeVolume(t *testing.T) {
 	want := sandbox.Mount{Volume: "flow-home", Path: layout.HomeVolume}
 	if in, _ := r.rt.Instance("flow-sandbox"); !slices.Equal(in.Mounts, []sandbox.Mount{want}) {
 		t.Errorf("mounts %v", in.Mounts)
+	}
+}
+
+// The work volume is made and attached beside the home volume, also to an instance made before it; a rebuild
+// attaches the same volume to the new instance.
+func TestEnsure_workVolume(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.m.Forget()
+	r.m.HomeVolume, r.m.WorkVolume = "flow-home", "flow-work"
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.rt.Volume("flow-work"); !ok {
+		t.Error("work volume not made")
+	}
+	want := []sandbox.Mount{{Volume: "flow-home", Path: layout.HomeVolume}, {Volume: "flow-work", Path: layout.WorkVolume}}
+	if in, _ := r.rt.Instance("flow-sandbox"); !slices.Equal(in.Mounts, want) {
+		t.Errorf("mounts %v", in.Mounts)
+	}
+	if err := r.m.Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, r, apitypes.SandboxStateWarm)
+	if in, _ := r.rt.Instance("flow-sandbox"); !slices.Equal(in.Mounts, want) {
+		t.Errorf("mounts after a rebuild %v", in.Mounts)
 	}
 }
 

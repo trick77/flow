@@ -1,8 +1,9 @@
 // Package layout names every path and systemd unit inside a sandbox, so Flow, flowd, the session hosts and the
 // terminals agree on them. docs/architecture.md ("Sandbox layout") gives the reasons.
 //
-// Three storage classes, never mixed:
-//   - the sandbox's own root filesystem (persistent, per project): work trees, event logs, flowd state;
+// Four storage classes, never mixed:
+//   - the sandbox's own root filesystem (lost on a rebuild): flowd state, job logs and results; setup reruns;
+//   - the work volume (survives a rebuild): main checkouts, worktrees, event logs and specs, session claims;
 //   - the home volume (one, mounted into every sandbox): agent logins and config, shared caches; never work trees,
 //     logs or sockets, or projects would see each other's files;
 //   - /run (tmpfs, gone at reboot): sockets and the current credentials.
@@ -29,11 +30,9 @@ const (
 // Root filesystem.
 const (
 	Home     = "/home/flow"
-	Work     = Home + "/work"         // per project (ProjectWork): main checkouts and session directories
 	BinDir   = "/opt/flow/bin"        // flowd, multi-call: also git-credential-flow and the make shim
 	Releases = "/opt/flow/releases"   // Releases/<version>/{flowd,sidecar/}: never overwritten in place
 	State    = "/var/lib/flow"        // flowd state
-	Logs     = State + "/sessions"    // Logs/<session>/events.jsonl
 	Config   = "/etc/flow/flowd.json" // flowd's config and token, pushed by Flow, root 0600
 	Unit     = "/etc/systemd/system/flowd.service"
 	Settings = "/etc/flow/claude-settings.json" // the Flow settings layer for Claude Code (--settings)
@@ -85,6 +84,25 @@ var HomeDirs = []struct {
 	{ClaudeConfig, 0o700}, {XDGConfig, 0o755}, {XDGData, 0o755}, {AgentConfig, 0o755},
 	{HomeVolume + "/cache", 0o755}, {GoModCache, 0o755}, {NPMCache, 0o755},
 	{GoBuildCache, 0o755}, {LintCache, 0o755},
+}
+
+// Work volume, mounted at WorkVolume: what a sandbox rebuild must not lose.
+const (
+	WorkVolume = "/srv/flow-work"
+	Work       = WorkVolume + "/work"     // per project (ProjectWork): main checkouts and session directories
+	Logs       = WorkVolume + "/sessions" // Logs/<session>/events.jsonl
+	// sessionDirs holds the session claims (SessionClaim): root's, the agent must never forge or free one.
+	sessionDirs = WorkVolume + "/session-dirs"
+)
+
+// WorkDirs are the directories flowd makes on the work volume (at its start and on every environment push), parents
+// first, with their owner. A new volume's root is root 0711 (measured), so the agent can make none of them itself.
+var WorkDirs = []struct {
+	Path string
+	Mode uint32
+	Root bool // root-owned; otherwise the agent's
+}{
+	{Work, 0o755, false}, {Logs, 0o755, false}, {sessionDirs, 0o700, true},
 }
 
 // PlaywrightDir holds Playwright's browsers: in the image (owned by the agent user), not on the home volume, which
@@ -267,7 +285,7 @@ func SessionEnvFile(sessionID string) string { return path.Join(SessionEnvDir, s
 // SessionClaim names the session id that owns a session directory: flowd never puts a second session's worktrees
 // into a directory another session id claimed, and frees the claim when it removes the worktrees.
 func SessionClaim(projectDir, name string) string {
-	return path.Join(State, "session-dirs", projectDir, name)
+	return path.Join(sessionDirs, projectDir, name)
 }
 
 // HostSocket is where a session host takes commands and live subscriptions.

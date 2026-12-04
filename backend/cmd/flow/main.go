@@ -324,11 +324,6 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		list, err := svc.Store.List(ctx, sessions.ListFilter{ProjectID: projectID})
 		return len(list), err
 	}
-	// The sandbox is rebuilt only when no session of any project is in use.
-	manager.ActiveSessions = func(ctx context.Context) (int, error) {
-		list, err := svc.Store.List(ctx, sessions.ListFilter{})
-		return len(list), err
-	}
 	// Before the followers start: nothing runs yet, so a setup, stop or delete still recorded was cut off. It also
 	// reports the instances without a sandbox row, once per start, whether the janitor runs or not.
 	if err := manager.Reconcile(ctx); err != nil {
@@ -360,7 +355,8 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	areas.Sessions = &sessions.API{Service: svc, Keys: creds, ClaudeSignedIn: manager.ClaudeSignedIn}
 	areas.Timeline = &timeline.API{Sessions: svc, Hub: hub}
 	areas.Review = &review.API{Sessions: svc}
-	areas.Terminals = &terminals.API{Sessions: svc.Store, Projects: projectStore, Sandboxes: manager, Lock: svc.Lock}
+	areas.Terminals = &terminals.API{Sessions: svc.Store, Projects: projectStore, Sandboxes: manager, Lock: svc.Lock,
+		Touch: svc.Touch}
 	return svc, manager, nil
 }
 
@@ -432,7 +428,7 @@ func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, ru
 	m := &sandboxes.Manager{Store: sandboxes.SQL{DB: db}, Projects: projectStore, Runtime: runtime,
 		Dialer: flowdclient.NewDialer(), Sealer: sealer, Image: cfg.SandboxImage, Network: cfg.SandboxNetwork,
 		Address: cfg.SandboxAddress, MemoryReserveMiB: cfg.SandboxMemoryReserveMiB, CPUs: cfg.SandboxCPUs,
-		HomeVolume: cfg.HomeVolume, Sidecar: bundle,
+		HomeVolume: cfg.HomeVolume, WorkVolume: cfg.WorkVolume, Sidecar: bundle,
 		Version: version.String(), Log: areaLog("sandboxes"), JanitorLog: areaLog("janitor"),
 		Wait: time.Minute, Poll: 200 * time.Millisecond,
 		LockWait: 2 * time.Second, JanitorEvery: time.Duration(cfg.JanitorHours) * time.Hour,

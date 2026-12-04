@@ -38,7 +38,7 @@ const (
 
 // prepare makes the sandbox ready for sessions before flowd answers: the config holding the token root-only, the
 // settings layer and the OpenCode config readable by the agent, the release's sidecar bundle unpacked, the home
-// volume's directories. Only the config's mode is fatal: the rest is logged, and a session that needs it fails visibly
+// and work volumes' directories. Only the config's mode is fatal: the rest is logged, and a session that needs it fails visibly
 // at its start.
 func (s *Supervisor) prepare(configPath string) error {
 	if err := rootOnly(configPath); err != nil {
@@ -54,6 +54,7 @@ func (s *Supervisor) prepare(configPath string) error {
 		s.o.Log.Error("unpacking the sidecar bundle", "release", filepath.Dir(s.o.Exe), "err", err)
 	}
 	s.homeDirs()
+	s.workDirs()
 	return nil
 }
 
@@ -95,7 +96,30 @@ func (s *Supervisor) homeDirs() {
 	}
 }
 
+// workDirs makes layout.WorkDirs, each with its owner, like homeDirs: a new work volume's root is root 0711, so
+// without them the agent's first clone fails.
+func (s *Supervisor) workDirs() {
+	if err := os.MkdirAll(s.p(layout.WorkVolume), 0o755); err != nil { //nolint:gosec // traversed by the agent
+		s.o.Log.Error("work volume", "path", layout.WorkVolume, "err", err)
+		return
+	}
+	for _, d := range layout.WorkDirs {
+		uid, gid := layout.AgentUID, layout.AgentGID
+		if d.Root {
+			uid, gid = 0, 0
+		}
+		if err := s.ownedDir(s.p(d.Path), fs.FileMode(d.Mode), uid, gid); err != nil {
+			s.o.Log.Error("work volume directory", "path", d.Path, "err", err)
+		}
+	}
+}
+
 func (s *Supervisor) homeDir(p string, mode fs.FileMode) error {
+	return s.ownedDir(p, mode, layout.AgentUID, layout.AgentGID)
+}
+
+// ownedDir makes p a directory owned by uid:gid (when flowd is root), never recursively; a missing one gets mode.
+func (s *Supervisor) ownedDir(p string, mode fs.FileMode, uid, gid int) error {
 	fi, err := os.Lstat(p)
 	if errors.Is(err, os.ErrNotExist) {
 		if err := os.Mkdir(p, mode); err != nil && !errors.Is(err, os.ErrExist) {
@@ -115,10 +139,10 @@ func (s *Supervisor) homeDir(p string, mode fs.FileMode) error {
 	if os.Geteuid() != 0 {
 		return nil
 	}
-	if owner(fi) == layout.AgentUID {
+	if owner(fi) == uid {
 		return nil
 	}
-	return os.Lchown(p, layout.AgentUID, layout.AgentGID)
+	return os.Lchown(p, uid, gid)
 }
 
 // owner is a file's uid, -1 when the platform does not say.

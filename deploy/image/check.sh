@@ -112,6 +112,8 @@ for d in /srv/flow-home/claude /srv/flow-home/config /srv/flow-home/data /srv/fl
 	/srv/flow-home/cache/golangci-lint /opt/ms-playwright "$HOME"; do
 	is writable "$d" "$d is missing or not writable for $(id -un)" writable_dir "$d"
 done
+# The work volume's mount point; flowd (root) makes its directories.
+is work-volume /srv/flow-work "/srv/flow-work is missing" [ -d /srv/flow-work ]
 
 versions
 want docker-server "$DOCKER_VERSION" docker version --format '{{.Server.Version}}'

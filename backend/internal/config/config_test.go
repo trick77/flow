@@ -79,7 +79,7 @@ func TestLoad_limits(t *testing.T) {
 	if cfg.SandboxCPUs != 4 || cfg.Session.CPUPercent != 300 {
 		t.Errorf("sandbox cpus %d, session cpu %d%%, want 4 and 300%%", cfg.SandboxCPUs, cfg.Session.CPUPercent)
 	}
-	if cfg.SessionReplay || cfg.HomeVolume != "flow-home" || cfg.FlowdDir != "/opt/flow" ||
+	if cfg.SessionReplay || cfg.HomeVolume != "flow-home" || cfg.WorkVolume != "flow-work" || cfg.FlowdDir != "/opt/flow" ||
 		cfg.SidecarDir != "/opt/flow/sidecar" || cfg.IncusPool != "default" {
 		t.Errorf("cfg %+v", cfg)
 	}
@@ -108,6 +108,22 @@ func TestLoad_limits(t *testing.T) {
 }
 
 // The idle rule's days: 7 by default, 0 turns it off, anything but a whole number from 0 to 3650 fails the start.
+// The Incus device is named after the volume: the work volume must not be the home volume.
+func TestLoad_workVolume(t *testing.T) {
+	cfg, err := Load(lookup(oidcVars(map[string]string{"BACKEND_WORK_VOLUME": "work-b"})))
+	if err != nil || cfg.WorkVolume != "work-b" {
+		t.Errorf("work volume %q, %v", cfg.WorkVolume, err)
+	}
+	for _, vars := range []map[string]string{
+		{"BACKEND_WORK_VOLUME": "flow-home"},
+		{"BACKEND_HOME_VOLUME": "shared", "BACKEND_WORK_VOLUME": "shared"},
+	} {
+		if _, err := Load(lookup(oidcVars(vars))); err == nil || !strings.Contains(err.Error(), "BACKEND_WORK_VOLUME") {
+			t.Errorf("%v: %v", vars, err)
+		}
+	}
+}
+
 func TestLoad_sessionSettleDays(t *testing.T) {
 	for value, want := range map[string]int{"": 7, "0": 0, "14": 14, "3650": 3650} {
 		cfg, err := Load(lookup(oidcVars(map[string]string{"BACKEND_SESSION_SETTLE_DAYS": value})))

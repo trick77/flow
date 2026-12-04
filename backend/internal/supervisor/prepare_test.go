@@ -69,6 +69,11 @@ func TestPrepare_settingsAndToken(t *testing.T) {
 			t.Errorf("%s: %v, want %v", d.Path, m, os.FileMode(d.Mode))
 		}
 	}
+	for _, d := range layout.WorkDirs {
+		if m := mode(root + d.Path); m != os.FileMode(d.Mode) {
+			t.Errorf("%s: %v, want %v", d.Path, m, os.FileMode(d.Mode))
+		}
+	}
 	if logged.String() != "" {
 		t.Errorf("logged %s", logged)
 	}
@@ -106,6 +111,25 @@ func TestHomeDirs_leaveForeignEntries(t *testing.T) {
 	}
 	if !bytes.Contains([]byte(logged.String()), []byte("not a directory")) {
 		t.Errorf("not logged: %s", logged)
+	}
+}
+
+// A work volume attached after flowd started gets its directories at the next push.
+func TestWorkDirs_madeOnPush(t *testing.T) {
+	root := t.TempDir()
+	logged := &lockedBuffer{}
+	s := New(Options{Root: root, Run: ExecRunner{}, Log: slog.New(slog.NewTextHandler(logged, nil))})
+	if err := s.PutEnv(context.Background(), flowdproto.Env{Revision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range layout.WorkDirs {
+		fi, err := os.Stat(root + d.Path)
+		if err != nil || !fi.IsDir() || fi.Mode().Perm() != os.FileMode(d.Mode) {
+			t.Errorf("%s: %v %v", d.Path, fi, err)
+		}
+	}
+	if logged.String() != "" {
+		t.Errorf("logged %s", logged)
 	}
 }
 
