@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -9409,5 +9410,135 @@ func TestStopDuringHangingConnect(t *testing.T) {
 	waitFor(t, "the connect", func() bool { return f.eventCount() > 0 })
 	if took := r.stop(); took > 2*time.Second {
 		t.Errorf("stop took %s, want it prompt", took)
+	}
+}
+
+// groupSignal is one signal the adapter sent a command's process group.
+type groupSignal struct {
+	pgid int
+	sig  syscall.Signal
+}
+
+// signals records the adapter's process group signals; TestMain installs it, so no test signals a real process (the
+// fixtures' pids are real numbers).
+var signals struct {
+	mu   sync.Mutex
+	sent []groupSignal
+}
+
+func TestMain(m *testing.M) {
+	opencode.KillGroup = func(pgid int, sig syscall.Signal) error {
+		signals.mu.Lock()
+		defer signals.mu.Unlock()
+		signals.sent = append(signals.sent, groupSignal{pgid, sig})
+		return nil
+	}
+	os.Exit(m.Run())
+}
+
+// sentSignals is what the adapter signalled since the test began (resetSignals).
+func sentSignals() []groupSignal {
+	signals.mu.Lock()
+	defer signals.mu.Unlock()
+	return slices.Clone(signals.sent)
+}
+
+func resetSignals(t *testing.T) {
+	t.Helper()
+	signals.mu.Lock()
+	signals.sent = nil
+	signals.mu.Unlock()
+}
+
+// killedEnd is the killed command's end frame as a command a SIGTERM ended reports it on Linux: exited, code 143.
+func killedEnd(killed []fixtureFrame) string {
+	for _, fr := range killed {
+		if fr.typ == "session.shell.ended" {
+			raw := strings.Replace(fr.raw, `"status":"killed"`, `"status":"exited"`, 1)
+			return strings.Replace(raw, `"pid":74382},"output"`, `"pid":74382,"exit":143},"output"`, 1)
+		}
+	}
+	return ""
+}
+
+// shellKillRig runs the killed command and stops it with the shells' stop; onKill is what the fake does after it
+// answered the remove with 204.
+func shellKillRig(t *testing.T, onKill func(f *fakeServe)) (*rig, *fakeServe) {
+	t.Helper()
+	_, killed := userShellFrames(t)
+	f := newFake(t)
+	f.shellHold = make(chan struct{})
+	f.onShell = func(id, _ string) { pushStart(f, killed, id) }
+	f.onShellKill = func(string) { onKill(f) }
+	resetSignals(t)
+	r := newRig(t, opts{serve: f})
+	r.shellRun(userShellRun, "sleep 20; echo done")
+	r.waitKind(event.KindToolStarted, 1)
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true})); err != nil {
+		t.Fatal(err)
+	}
+	return r, f
+}
+
+// On Linux the server's remove answers 204 and leaves the command running in its pty daemon: the adapter sends its
+// process group SIGTERM, then SIGKILL once the grace is over with no end frame. The end that follows is the stop's:
+// the row is interrupted, with the code the command reported.
+func TestUserShellKillSignalsGroup(t *testing.T) {
+	old := opencode.ShellKillGrace
+	opencode.ShellKillGrace = 100 * time.Millisecond
+	t.Cleanup(func() { opencode.ShellKillGrace = old })
+	_, killed := userShellFrames(t)
+	r, f := shellKillRig(t, func(*fakeServe) {})
+	waitFor(t, "SIGKILL", func() bool { return len(sentSignals()) == 2 })
+	want := []groupSignal{{74382, syscall.SIGTERM}, {74382, syscall.SIGKILL}}
+	if got := sentSignals(); !slices.Equal(got, want) {
+		t.Errorf("signals %v, want %v", got, want)
+	}
+	if _, kills := f.shellCalls(); !slices.Equal(kills, []string{userShellKilled}) {
+		t.Errorf("kills %v, want the server's remove first", kills)
+	}
+	f.push(killedEnd(killed))
+	close(f.shellHold)
+	_, ends := userRows(t, r.waitKind(event.KindToolFinished, 1), userShellRun)
+	if len(ends) != 1 || ends[0].Status != event.ToolStatusInterrupted || ends[0].Result == nil ||
+		ends[0].Result.ExitCode != 143 {
+		t.Errorf("tool.finished %+v, want interrupted with code 143", ends)
+	}
+}
+
+// A command whose end frame comes within the grace gets no SIGKILL: after its end its pid may be another process's.
+func TestUserShellEndBeforeGraceNoKill(t *testing.T) {
+	old := opencode.ShellKillGrace
+	opencode.ShellKillGrace = 100 * time.Millisecond
+	t.Cleanup(func() { opencode.ShellKillGrace = old })
+	_, killed := userShellFrames(t)
+	r, _ := shellKillRig(t, func(f *fakeServe) {
+		f.push(killedEnd(killed))
+		close(f.shellHold)
+	})
+	r.waitKind(event.KindToolFinished, 1)
+	time.Sleep(300 * time.Millisecond) // past the grace
+	if got, want := sentSignals(), []groupSignal{{74382, syscall.SIGTERM}}; !slices.Equal(got, want) {
+		t.Errorf("signals %v, want %v", got, want)
+	}
+}
+
+// A host that goes away sends the commands it stops SIGTERM and, before Run returns, SIGKILL to those whose end did
+// not come: no grace timer outlives it.
+func TestUserShellSignalledOnStop(t *testing.T) {
+	_, killed := userShellFrames(t)
+	f := newFake(t)
+	f.shellHold = make(chan struct{})
+	f.onShell = func(id, _ string) { pushStart(f, killed, id) }
+	resetSignals(t)
+	r := newRig(t, opts{serve: f})
+	r.shellRun(userShellRun, "sleep 20; echo done")
+	r.waitKind(event.KindToolStarted, 1)
+	if took := r.stop(); took > opencode.ShellStopWait+time.Second {
+		t.Errorf("stop took %s", took)
+	}
+	want := []groupSignal{{74382, syscall.SIGTERM}, {74382, syscall.SIGKILL}}
+	if got := sentSignals(); !slices.Equal(got, want) {
+		t.Errorf("signals %v, want %v", got, want)
 	}
 }
