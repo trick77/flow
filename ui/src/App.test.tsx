@@ -585,8 +585,11 @@ describe("App", () => {
       within(needs).getByRole("button", { name: /Fix the flaky/ }),
     ).toHaveAttribute("aria-current", "true");
     expect(within(needs).getByText(en.sidebar.statusApproval)).toBeVisible();
-    const ask = FakeEventSource.forUrl("/api/sessions/s-ask/events");
-    expect(ask).toHaveLength(1);
+    // The stream opens in a passive effect, which may run after the commit
+    // that shows the heading.
+    const askUrl = "/api/sessions/s-ask/events";
+    await waitFor(() => expect(FakeEventSource.forUrl(askUrl)).toHaveLength(1));
+    const ask = FakeEventSource.forUrl(askUrl);
 
     // Switch to the done session: the old stream closes, a new one opens.
     const done = screen.getByRole("region", { name: en.sidebar.sectionDone });
