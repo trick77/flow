@@ -579,7 +579,7 @@
           "conflict", "internal", "upstream", "github_not_connected", "sandbox_unavailable", "sandbox_busy",
           "session_archived", "request_not_pending", "mode_above_cap", "provider_unavailable", "repo_in_use",
           "too_many_sessions", "sandbox_network_missing", "sandbox_memory_full", "project_has_sessions",
-          "sandbox_setup_failed", "work_would_be_lost"
+          "sandbox_setup_failed", "work_would_be_lost", "sandbox_migration_blocked"
         ]
       },
       "Error": {

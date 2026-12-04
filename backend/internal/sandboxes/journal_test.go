@@ -37,7 +37,7 @@ func TestJournal_redactedLines(t *testing.T) {
 	}
 	r.d.fake.SetJournal("flowd", []string{"old", "pushing with Authorization: Bearer abc.def",
 		"cloned https://x-access-token:ghs_secret@github.com/a/b", "token ghp_abcdef123"})
-	w := r.journal(t,"unit=flowd&lines=3")
+	w := r.journal(t, "unit=flowd&lines=3")
 	if w.Code != http.StatusOK {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
@@ -53,7 +53,7 @@ func TestJournal_redactedLines(t *testing.T) {
 	if strings.Contains(w.Body.String(), "secret") || strings.Contains(w.Body.String(), "abcdef") {
 		t.Errorf("a secret came through: %s", w.Body)
 	}
-	if w := r.journal(t,"unit=docker"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"lines":[]`) {
+	if w := r.journal(t, "unit=docker"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"lines":[]`) {
 		t.Errorf("empty journal: %d %s", w.Code, w.Body)
 	}
 }
@@ -66,7 +66,7 @@ func TestJournal_badRequest(t *testing.T) {
 	}
 	for _, q := range []string{"unit=sshd", "unit=session:../x", "", "unit=flowd&lines=0",
 		"unit=flowd&lines=2001", "unit=flowd&lines=x", "unit=flowd&since=yesterday"} {
-		w := r.journal(t,q)
+		w := r.journal(t, q)
 		if w.Code != http.StatusBadRequest || errCode(t, w) != apitypes.ErrorCodeInvalidRequest {
 			t.Errorf("%q: %d %s", q, w.Code, w.Body)
 		}
@@ -76,7 +76,7 @@ func TestJournal_badRequest(t *testing.T) {
 // A sandbox that is not warm is sandbox_unavailable and is never brought up: never set up, or stopped.
 func TestJournal_notWarm(t *testing.T) {
 	r := newRig(t)
-	if w := r.journal(t,"unit=flowd"); w.Code != http.StatusServiceUnavailable ||
+	if w := r.journal(t, "unit=flowd"); w.Code != http.StatusServiceUnavailable ||
 		errCode(t, w) != apitypes.ErrorCodeSandboxUnavailable {
 		t.Errorf("never set up: %d %s", w.Code, w.Body)
 	}
@@ -90,7 +90,7 @@ func TestJournal_notWarm(t *testing.T) {
 	if err := r.m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if w := r.journal(t,"unit=flowd"); w.Code != http.StatusServiceUnavailable ||
+	if w := r.journal(t, "unit=flowd"); w.Code != http.StatusServiceUnavailable ||
 		errCode(t, w) != apitypes.ErrorCodeSandboxUnavailable {
 		t.Errorf("stopped: %d %s", w.Code, w.Body)
 	}

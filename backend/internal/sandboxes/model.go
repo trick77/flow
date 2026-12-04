@@ -22,3 +22,16 @@ type Sandbox struct {
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 }
+
+// LegacySandbox is one per-project sandbox from before the one sandbox (store migration 0021): its instance still
+// holds the archived sessions' logs and specs until the migration copied them (Manager.Migrate).
+//
+// Table: legacy_sandboxes
+type LegacySandbox struct {
+	ID         string
+	ProjectID  string
+	Instance   string
+	FlowdToken []byte
+	// IPv4 is the address it held on the sandbox network, "" none.
+	IPv4 string
+}

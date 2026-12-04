@@ -333,6 +333,26 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	if err := manager.Reconcile(ctx); err != nil {
 		return nil, nil, err
 	}
+	// Set before anything may bring the sandbox up: until the switch from the per-project sandboxes is done only
+	// Migrate makes the one sandbox. A refusal (sessions still open) or a failed step only keeps it blocked; Flow
+	// serves on and GoMigrate tries again.
+	manager.Legacy = sandboxes.SQL{DB: db}
+	manager.MigrationDir = filepath.Join(filepath.Dir(cfg.DBPath), "migration")
+	manager.ActiveSessions = func(ctx context.Context) (int, error) {
+		list, err := svc.Store.List(ctx, sessions.ListFilter{})
+		return len(list), err
+	}
+	manager.ArchivedSessions = func(ctx context.Context, projectID string) ([]string, error) {
+		list, err := svc.Store.List(ctx, sessions.ListFilter{ProjectID: projectID, Archived: true})
+		ids := make([]string, 0, len(list))
+		for _, se := range list {
+			ids = append(ids, se.ID)
+		}
+		return ids, err
+	}
+	manager.CleanedUp = svc.Store.CleanedUp
+	manager.GoMigrate(ctx)
+	migrateOnArchive(ctx, hub, manager)
 	if err := svc.Start(ctx); err != nil {
 		return nil, nil, err
 	}
@@ -449,6 +469,34 @@ func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, ru
 		}}
 	m.Changed = serialChanges(m.Lookup, hub.Publish)
 	return m
+}
+
+// migrateOnArchive runs a migration pass after every archive while the migration is pending: the last archive
+// switches to the one sandbox without waiting for GoMigrate's next tick. A dropped event only waits for that tick.
+func migrateOnArchive(ctx context.Context, hub *sse.Hub[apitypes.AppEvent], manager *sandboxes.Manager) {
+	if !manager.MigrationPending() {
+		return
+	}
+	events, cancel, ok := hub.Subscribe("")
+	if !ok {
+		return
+	}
+	go func() {
+		defer cancel()
+		for manager.MigrationPending() {
+			select {
+			case <-ctx.Done():
+				return
+			case e, ok := <-events:
+				if !ok {
+					return
+				}
+				if e.Kind == apitypes.AppEventKindSessionRemoved {
+					manager.KickMigrate()
+				}
+			}
+		}
+	}()
 }
 
 // changeLookupTimeout bounds the row read of one sandbox change (and a project's read for its project.updated).

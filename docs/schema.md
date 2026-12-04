@@ -54,6 +54,10 @@ Checks:
 
 ## legacy_sandboxes
 
+Go types:
+
+- `sandboxes.LegacySandbox` (internal/sandboxes): LegacySandbox is one per-project sandbox from before the one sandbox (store migration 0021): its instance still holds the archived sessions' logs and specs until the migration copied them (Manager.Migrate).
+
 | Column | Type | Null | Default | PK |
 | --- | --- | --- | --- | --- |
 | `id` | TEXT | no |  | 1 |
