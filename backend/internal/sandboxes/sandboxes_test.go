@@ -6,18 +6,22 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/credentials"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
+	"github.com/trick77/flow/internal/harness"
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/sandbox"
@@ -427,8 +431,35 @@ func TestSQLAndInstanceName(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err := s.List(ctx)
-	if err != nil || len(list) != 1 || list[0].LastUsedAt == nil {
+	if err != nil || len(list) != 1 || list[0].LastUsedAt == nil || list[0].Harnesses != nil {
 		t.Errorf("List = %+v, %v", list, err)
+	}
+	reported := map[string]string{harness.Claude: "2.1.332", harness.OpenCode: harness.Pins[harness.OpenCode]}
+	if err := s.Put(ctx, Sandbox{ID: "s1", ProjectID: pid, Instance: "i", State: StateWarm,
+		Harnesses: reported}); err != nil {
+		t.Fatal(err)
+	}
+	if sb, err := s.ByProject(ctx, pid); err != nil || !maps.Equal(sb.Harnesses, reported) {
+		t.Errorf("ByProject harnesses = %v, %v", sb.Harnesses, err)
+	}
+	want := []apitypes.HarnessVersion{{ID: harness.Claude, Version: "2.1.332"},
+		{ID: harness.OpenCode, Version: harness.Pins[harness.OpenCode]}}
+	if d, err := r.m.Lookup(ctx, pid); err != nil || !slices.Equal(d.Harnesses, want) || !d.Outdated {
+		t.Errorf("Lookup = %+v, %v", d, err)
+	}
+	// A rebuild's new instance reports nothing until its flowd answered.
+	if err := s.Put(ctx, Sandbox{ID: "s1", ProjectID: pid, Instance: "i", State: StateWarm}); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := r.m.Lookup(ctx, pid); err != nil || d.Harnesses != nil || d.Outdated {
+		t.Errorf("Lookup without harnesses = %+v, %v", d, err)
+	}
+	// A malformed value reads as none, and List still answers.
+	if _, err := s.DB.ExecContext(ctx, `UPDATE sandboxes SET harnesses = '{"claude":' WHERE id = 's1'`); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := s.List(ctx); err != nil || len(list) != 1 || list[0].Harnesses != nil {
+		t.Errorf("List with a malformed harnesses value = %+v, %v", list, err)
 	}
 	if err := s.SetState(ctx, "nope", "warm", ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("SetState missing: %v", err)

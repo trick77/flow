@@ -788,7 +788,16 @@
           "lastUsedAt": { "type": "string", "format": "date-time" },
           "diskBytes": { "type": "integer", "format": "int64" },
           "memoryBytes": { "type": "integer", "format": "int64" },
-          "flowdVersion": { "type": "string" }
+          "flowdVersion": { "type": "string" },
+          "harnesses": { "type": "array", "items": { "$ref": "#/components/schemas/HarnessVersion" }, "description": "The agent CLIs' versions in the sandbox's image, as its flowd last reported them." },
+          "outdated": { "type": "boolean", "description": "A reported version is older than the one this Flow release pins: a rebuild from the current base image brings it up to date." }
+        }
+      },
+      "HarnessVersion": {
+        "type": "object", "required": ["id", "version"],
+        "properties": {
+          "id": { "type": "string", "description": "\"claude\" or \"opencode\"." },
+          "version": { "type": "string" }
         }
       },
       "SetupLine": { "type": "object", "required": ["n", "text"], "properties": { "n": { "type": "integer" }, "text": { "type": "string" } } },

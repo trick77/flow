@@ -14,6 +14,8 @@ type Sandbox struct {
 	ErrorCode    string
 	Arch         string
 	FlowdVersion string
+	// Harnesses are the agent CLIs' versions its flowd last reported, by harness id; nil none yet.
+	Harnesses map[string]string
 	// FlowdToken is the sealed bearer token Flow presents to this sandbox's flowd.
 	FlowdToken []byte
 	LastUsedAt *time.Time

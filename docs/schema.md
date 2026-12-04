@@ -615,6 +615,7 @@ Go types:
 | `created_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
 | `updated_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
 | `ipv4` | TEXT | yes |  |  |
+| `harnesses` | TEXT | no | `''` |  |
 
 Foreign keys:
 
@@ -1054,6 +1055,7 @@ erDiagram
         TEXT created_at
         TEXT updated_at
         TEXT ipv4
+        TEXT harnesses
     }
     session_worktrees {
         TEXT id PK

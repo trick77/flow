@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1317,5 +1318,28 @@ func TestEnsureSession_resumeReasonAndStarted(t *testing.T) {
 	sp.ID, sp.Name, sp.ResumeReason = "s2", "s2", "whenever"
 	if _, err := r.api.EnsureSession(ctx, sp); !errors.Is(err, flowdproto.ErrInvalid) {
 		t.Errorf("unknown reason: %v", err)
+	}
+}
+
+// Hello reports the agent CLIs' versions from the image's inventory, nothing without one.
+func TestHello_harnesses(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if h, err := r.api.Hello(ctx); err != nil || h.Harnesses != nil {
+		t.Fatalf("Hello without an inventory = %v, %v", h.Harnesses, err)
+	}
+	inv := filepath.Join(r.root, layout.Inventory)
+	if err := os.MkdirAll(filepath.Dir(inv), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rows := "tool\tpinned\treported\ngo\t1.27.4\t1.27.4\nclaude\t2.1.336\t2.1.336\n" +
+		"opencode\t2.4.4\t2.4.4\ndebian\t13\t13.2\n"
+	if err := os.WriteFile(inv, []byte(rows), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h, err := r.api.Hello(ctx)
+	if want := map[string]string{"claude": "2.1.336", "opencode": "2.4.4"}; err != nil ||
+		!maps.Equal(h.Harnesses, want) {
+		t.Errorf("Hello harnesses = %v, %v, want %v", h.Harnesses, err, want)
 	}
 }

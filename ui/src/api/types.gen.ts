@@ -302,6 +302,19 @@ export interface Sandbox {
   diskBytes?: number;
   memoryBytes?: number;
   flowdVersion?: string;
+  /** The agent CLIs' versions in the sandbox's image, as its flowd last reported them. */
+  harnesses?: HarnessVersion[];
+  /**
+   * A reported version is older than the one this Flow release pins: a rebuild from the current base
+   * image brings it up to date.
+   */
+  outdated?: boolean;
+}
+
+export interface HarnessVersion {
+  /** "claude" or "opencode". */
+  id: string;
+  version: string;
 }
 
 export interface SetupLine {

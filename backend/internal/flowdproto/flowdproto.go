@@ -140,9 +140,12 @@ type Hello struct {
 	// pushes again (its bring-up after the busy answer does).
 	EnvRevision int64 `json:"envRevision"`
 	// ClaudeSignedIn: the home volume holds a Claude login. flowd checks the file's presence, never reads it.
-	ClaudeSignedIn bool            `json:"claudeSignedIn"`
-	Sessions       []SessionState  `json:"sessions"`
-	Terminals      []TerminalState `json:"terminals"`
+	ClaudeSignedIn bool `json:"claudeSignedIn"`
+	// Harnesses: the agent CLIs' versions the sandbox's image pins (its inventory), by harness id; empty from a flowd
+	// older than the field or an image without an inventory.
+	Harnesses map[string]string `json:"harnesses,omitempty"`
+	Sessions  []SessionState    `json:"sessions"`
+	Terminals []TerminalState   `json:"terminals"`
 }
 
 // Env is everything sandbox-wide that flowd delivers to git, gh and the agents: the one place credentials enter a

@@ -26,6 +26,7 @@ import (
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/harness"
 	"github.com/trick77/flow/internal/host"
 	"github.com/trick77/flow/internal/hostproto"
 	"github.com/trick77/flow/internal/layout"
@@ -191,6 +192,7 @@ func (s *Supervisor) Hello(ctx context.Context) (flowdproto.Hello, error) {
 	if _, err := os.Stat(s.p(layout.ClaudeConfig + "/.credentials.json")); err == nil {
 		h.ClaudeSignedIn = true
 	}
+	h.Harnesses = harnesses(s.p(layout.Inventory))
 	ids, err := s.sessionIDs(ctx)
 	if err != nil {
 		return h, err
@@ -219,6 +221,28 @@ const (
 	helloSessionBudget  = 500 * time.Millisecond
 	helloTerminalBudget = 500 * time.Millisecond
 )
+
+// harnesses reads the agent CLIs' pinned versions from the image's inventory (layout.Inventory): check.sh fails the
+// image build when a tool reports another version than its pin. nil without a readable inventory: Hello never fails
+// for it.
+func harnesses(path string) map[string]string {
+	b, err := os.ReadFile(path) //nolint:gosec // the image's inventory, a fixed layout path
+	if err != nil {
+		return nil
+	}
+	var out map[string]string
+	for line := range strings.Lines(string(b)) {
+		f := strings.Split(strings.TrimRight(line, "\r\n"), "\t")
+		if len(f) < 2 || !slices.Contains(harness.IDs, f[0]) || f[1] == "" {
+			continue // the header (tool, pinned, reported) and every other tool
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[f[0]] = f[1]
+	}
+	return out
+}
 
 // release is the release directory flowd runs from (Hello.Release), "" when its binary is not in one.
 func (s *Supervisor) release() string {
