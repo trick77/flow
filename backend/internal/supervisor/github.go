@@ -279,10 +279,10 @@ func writeOwnedFile(path, content string, mode fs.FileMode, uid, gid int) error 
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp, path)
+		err = os.Rename(tmp, path) //nolint:gosec // flowd's own path; request-supplied elements passed layout.ValidName
 	}
 	if err != nil {
-		_ = os.Remove(tmp)
+		_ = os.Remove(tmp) //nolint:gosec // see above
 	}
 	return err
 }

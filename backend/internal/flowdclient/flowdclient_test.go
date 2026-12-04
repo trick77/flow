@@ -1,8 +1,10 @@
 package flowdclient
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -127,4 +129,36 @@ func TestCloneCallsOutliveTheCallTimeout(t *testing.T) {
 
 func flowdEventCommand(session string) event.Command {
 	return event.Command{V: 1, ID: "c", Session: session, Kind: event.CmdTurnInterrupt, Data: []byte(`{}`)}
+}
+
+// A secret goes as the raw body (octet-stream, no JSON) to its route, its names path-escaped; the drop is a DELETE
+// without a body.
+func TestSecrets(t *testing.T) {
+	value := []byte("multi\nline \"value\"\x00")
+	var gotMethod, gotPath, gotType string
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath, gotType = r.Method, r.URL.EscapedPath(), r.Header.Get("Content-Type")
+		gotBody, _ = io.ReadAll(r.Body)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	ctx := t.Context()
+	c := NewDialer().Dial(flowdproto.Endpoint{Address: strings.TrimPrefix(srv.URL, "http://"), Token: "t"})
+	if err := c.PutSecret(ctx, "s1", "db-password", value); err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != http.MethodPut || gotPath != "/v1/sessions/s1/secrets/db-password" ||
+		gotType != "application/octet-stream" {
+		t.Errorf("put: %s %s (%s)", gotMethod, gotPath, gotType)
+	}
+	if !bytes.Equal(gotBody, value) {
+		t.Errorf("put body: %d bytes, want the %d sent", len(gotBody), len(value))
+	}
+	if err := c.DropSecret(ctx, "s1", "a/b"); err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != http.MethodDelete || gotPath != "/v1/sessions/s1/secrets/a%2Fb" || len(gotBody) != 0 {
+		t.Errorf("drop: %s %s, %d body bytes", gotMethod, gotPath, len(gotBody))
+	}
 }
