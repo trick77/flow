@@ -69,6 +69,10 @@ type Supervisor struct {
 	// push retries it.
 	gitIDMu         sync.Mutex
 	gitIdentityOwed bool
+	// projMu serializes writing the project list (writeProjects); projectsOwed says the last write failed (mu), so
+	// the next push retries it, newer or not.
+	projMu       sync.Mutex
+	projectsOwed bool
 	// ocMu serializes the work on the sandbox's opencode serve unit; ocSkipped is the provider key names last left out
 	// of providers.env (guarded by ocMu). ocWorker starts the worker goroutine once, without ocMu, so a kick never waits
 	// for a running sync. ocNoWorker keeps the worker from running, so the tests drive the sync themselves. The restart
@@ -272,26 +276,37 @@ func (s *Supervisor) envReady() error {
 // push (envReady). The GitHub token takes effect at once: git's helper asks for it on every use (gitToken), and
 // gh's hosts.yml is rewritten (writeGitHub). So does the git identity: the system config's user.name/user.email
 // are rewritten (writeGitIdentity), which every git of every running session reads; one that failed is retried at
-// the next push, newer or not. The OpenCode provider keys
-// take effect right after the push as well: the sandbox's opencode serve unit is started, stopped or restarted in
-// line with them once the push has returned (kickOpenCode).
+// the next push, newer or not. The project list is written when a newer push carries one (writeProjects); a push
+// without a list keeps the one held, and a failed write is retried at the next push, newer or not. The OpenCode
+// provider keys take effect right after the push as well: the sandbox's opencode serve unit is started, stopped or
+// restarted in line with them once the push has returned (kickOpenCode).
 // Every push also makes the home volume's directories: Flow pushes at every bring-up, so a volume attached to a
 // running sandbox gets them without a flowd restart.
 func (s *Supervisor) PutEnv(ctx context.Context, e flowdproto.Env) error {
 	s.homeDirs()
 	s.mu.Lock()
 	newer := e.Revision > s.env
+	listed := newer && e.Projects != nil
 	if newer {
+		if e.Projects == nil {
+			e.Projects = s.envSet.Projects // a push without a list says nothing about the projects
+		}
 		s.env = e.Revision
 		s.envSet = e
 		close(s.envWake)
 		s.envWake = make(chan struct{})
 	}
 	owed := s.gitIdentityOwed
+	projectsOwed := s.projectsOwed
 	s.mu.Unlock()
 	if newer {
 		if err := s.writeGitHub(); err != nil {
 			s.o.Log.Error("writing gh's hosts.yml", "err", err)
+		}
+	}
+	if listed || projectsOwed {
+		if err := s.writeProjects(); err != nil {
+			s.o.Log.Error("writing the project list", "err", err)
 		}
 	}
 	if newer || owed {
