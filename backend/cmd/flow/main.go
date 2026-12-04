@@ -255,7 +255,7 @@ func notifyService(cfg config.Config, db *sql.DB, log *slog.Logger) *notify.Serv
 		log.Info("push notifications off: BACKEND_SEAL_KEY unset")
 		return svc
 	}
-	subject := "mailto:flow@localhost"
+	subject := "mailto:flow@example.com" // dev only; Apple's push service answers BadJwtToken for a localhost or .invalid subject (measured 2026-12)
 	if strings.HasPrefix(cfg.OIDC.PublicURL, "https://") {
 		subject = cfg.OIDC.PublicURL
 	}
