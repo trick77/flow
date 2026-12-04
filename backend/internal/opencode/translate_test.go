@@ -1240,3 +1240,56 @@ func TestTurn_brokenDataSkipped(t *testing.T) {
 		}
 	}
 }
+
+const userShellFixture = "../../../contract/fixtures/opencode/user-shell.sse"
+
+// The recorded commands the owner ran in bash mode map to rows of the user's: a start and an end per command, the one
+// that exits 3 an error carrying its code, the killed one interrupted. They open, end and leave nothing in the turn,
+// and the result items the server enqueues for them map to nothing.
+func TestTurn_userShellFixture(t *testing.T) {
+	tr := &turn{cwd: "/home/flow/work/.sessions/wal"}
+	drafts, ended := through(t, tr, fixtureFrames(t, userShellFixture)...)
+	if ended {
+		t.Error("a user command ended the turn")
+	}
+	if len(tr.tools) != 0 {
+		t.Errorf("the turn holds tools %v", tr.tools)
+	}
+	want := []struct {
+		kind event.EventKind
+		data string
+	}{
+		{event.KindToolStarted, `{"toolId":"sh_240a8f134002MxUQzLrkJtgQxc","name":"shell","kind":"bash",` +
+			`"command":"echo hello-out; echo hello-err >&2; exit 3","origin":"user"}`},
+		{event.KindToolFinished, `{"toolId":"sh_240a8f134002MxUQzLrkJtgQxc","status":"error",` +
+			`"result":{"exitCode":3},"output":"hello-out\nhello-err\n","durationMs":3}`},
+		{event.KindToolStarted, `{"toolId":"sh_240ab5014001m3TOh6IH4QTidG","name":"shell","kind":"bash",` +
+			`"command":"sleep 20; echo done","origin":"user"}`},
+		{event.KindToolFinished, `{"toolId":"sh_240ab5014001m3TOh6IH4QTidG","status":"interrupted",` +
+			`"output":"Shell command output is no longer available.","durationMs":2011}`},
+	}
+	if len(drafts) != len(want) {
+		t.Fatalf("%d drafts, want %d: %v", len(drafts), len(want), drafts)
+	}
+	for i, w := range want {
+		if drafts[i].Kind != w.kind || !sameJSON(t, drafts[i].Data, []byte(w.data)) {
+			t.Errorf("draft %d = %s %s, want %s %s", i, drafts[i].Kind, drafts[i].Data, w.kind, w.data)
+		}
+	}
+}
+
+// A command that exits 0 is ok; one the server cut, or whose output is longer than a row holds, says so.
+func TestUserShellFinished(t *testing.T) {
+	zero := 0.0
+	ok := shellInfo{ID: "sh_1", Status: "exited", Exit: &zero}
+	var tf event.ToolFinished
+	_ = json.Unmarshal(userShellFinished(ok, shellOutput{Output: "x", Truncated: true}).Data, &tf)
+	if tf.Status != event.ToolStatusOk || !tf.OutputTruncated || tf.Result == nil || tf.Result.ExitCode != 0 {
+		t.Errorf("exit 0 cut by the server = %+v", tf)
+	}
+	tf = event.ToolFinished{}
+	_ = json.Unmarshal(userShellFinished(ok, shellOutput{Output: strings.Repeat("y", adapterkit.Cap+1)}).Data, &tf)
+	if !tf.OutputTruncated || len(tf.Output) > adapterkit.Cap {
+		t.Errorf("long output: truncated %v, %d bytes", tf.OutputTruncated, len(tf.Output))
+	}
+}

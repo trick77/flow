@@ -249,6 +249,68 @@ type fakeServe struct {
 	onPrompt         func(n int, prompt string)
 	assistantID      func(n int) string
 	gate             chan struct{}
+	// shellPosts are the shell calls the fake took, shellKills the shell ids the kills named, both in order. onShell
+	// runs when a shell call arrives (it pushes the command's frames); the call is answered once shellHold, when set,
+	// is closed, else at once, with shellStatus when set. onShellKill runs after a kill was answered.
+	shellPosts  []promptPost
+	shellKills  []string
+	onShell     func(id, command string)
+	shellHold   chan struct{}
+	shellStatus int
+	onShellKill func(id string)
+}
+
+// shell answers POST /api/session/{id}/shell: it lasts as long as the command, which the test's hold stands for.
+func (f *fakeServe) shell(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID      string `json:"id"`
+		Command string `json:"command"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	f.mu.Lock()
+	f.shellPosts = append(f.shellPosts, promptPost{id: body.ID, text: body.Command})
+	f.order = append(f.order, "shell")
+	onShell, hold, status := f.onShell, f.shellHold, f.shellStatus
+	f.mu.Unlock()
+	if status != 0 {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, `{"_tag":"ShellError","message":"no shell"}`)
+		return
+	}
+	if onShell != nil {
+		onShell(body.ID, body.Command)
+	}
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-r.Context().Done():
+			return
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// shellKill answers DELETE /api/shell/{id}.
+func (f *fakeServe) shellKill(w http.ResponseWriter, r *http.Request) {
+	id := pathKey(r.URL.Path)
+	f.mu.Lock()
+	f.shellKills = append(f.shellKills, id)
+	f.order = append(f.order, "shell kill")
+	onKill := f.onShellKill
+	f.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
+	if onKill != nil {
+		onKill(id)
+	}
+}
+
+func (f *fakeServe) shellCalls() ([]promptPost, []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.shellPosts), slices.Clone(f.shellKills)
 }
 
 func newFake(t *testing.T) *fakeServe {
@@ -394,6 +456,11 @@ func (f *fakeServe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.create(w, r)
 	case strings.HasSuffix(r.URL.Path, "/prompt"):
 		f.prompt(w, r)
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/session/") &&
+		strings.HasSuffix(r.URL.Path, "/shell"):
+		f.shell(w, r)
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/shell/"):
+		f.shellKill(w, r)
 	case strings.HasSuffix(r.URL.Path, "/interrupt"):
 		f.interrupt(w, r)
 	case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/permission/") &&
@@ -4119,6 +4186,22 @@ func TestStreamBreakOutsideTurnRunNotResumed(t *testing.T) {
 			// A run whose first entry is a prompt, above the owner's ended turn.
 			return append([]map[string]any{{"id": "msg_run", "type": "assistant"},
 				{"id": "msg_other", "type": "user", "text": "x"}}, recorded(t)[3:]...)
+		}, 0},
+		{"user shell first", func(t *testing.T) []map[string]any {
+			// A run whose oldest entries are a command the owner ran and its result item, which the prompt above
+			// them took in: the result starts no run, so the prompt is the run's first entry.
+			return append([]map[string]any{{"id": "msg_run", "type": "assistant"},
+				{"id": "msg_other", "type": "user", "text": "x"},
+				{"id": "msg_shellresult", "type": "synthetic", "text": "The following shell command was executed by the user:",
+					"metadata": map[string]any{"source": "shell", "shellID": "sh_1", "state": "completed"}},
+				{"id": "msg_shell", "type": "shell", "shellID": "sh_1", "command": "ls"}}, recorded(t)[3:]...)
+		}, 0},
+		{"user shell result first", func(t *testing.T) []map[string]any {
+			return append([]map[string]any{{"id": "msg_run", "type": "assistant"},
+				{"id": "msg_other", "type": "user", "text": "x"},
+				{"id": "msg_shellresult", "type": "synthetic", "text": "The following shell command was executed by the user:",
+					"metadata": map[string]any{"source": "shell", "shellID": "sh_1", "state": "completed"}}},
+				recorded(t)[3:]...)
 		}, 0},
 		{"no idle", func(t *testing.T) []map[string]any {
 			// The list ends before any execution's end.
@@ -8952,5 +9035,196 @@ func TestSubagentDeletedChildForgotten(t *testing.T) {
 	}
 	if _, _, ok := parentOf(r.events(), "msg_late:0"); ok {
 		t.Error("a frame of the deleted session was logged, want it dropped")
+	}
+}
+
+const (
+	userShellFixture = "../../../contract/fixtures/opencode/user-shell.sse"
+	userShellSID     = "ses_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62"
+	// userShellRun is the runId the fixture's first start frame id was derived from (the call's id, msg_<runId>).
+	userShellRun    = "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c70"
+	userShellExited = "sh_240a8f134002MxUQzLrkJtgQxc"
+	userShellKilled = "sh_240ab5014001m3TOh6IH4QTidG"
+	// userShellKilledStart is the killed command's start frame id, which a test rewrites to its call's.
+	userShellKilledStart = "evt_240ab5018002njNlr7oA70XfYu"
+)
+
+// userShellFrames are the fixture's two commands under this rig's session: the one that exits 3 and the killed one,
+// each with its result item.
+func userShellFrames(t *testing.T) (exited, killed []fixtureFrame) {
+	t.Helper()
+	for _, fr := range readFrames(t, userShellFixture) {
+		if fr.typ == "server.connected" {
+			continue
+		}
+		fr.raw = strings.ReplaceAll(fr.raw, userShellSID, "ses_"+sid)
+		if strings.Contains(fr.raw, userShellExited) {
+			exited = append(exited, fr)
+		} else {
+			killed = append(killed, fr)
+		}
+	}
+	return exited, killed
+}
+
+func (r *rig) shellRun(run, text string) {
+	r.t.Helper()
+	if _, err := r.h.Command(command(r.t, run, event.CmdShellRun, event.ShellRun{RunID: run, Command: text})); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// userRows are the logged tool rows, each checked to belong to no turn and to carry the shell.run's id.
+func userRows(t *testing.T, evs []event.Event, run string) (starts []event.ToolStarted, ends []event.ToolFinished) {
+	t.Helper()
+	for _, e := range evs {
+		switch e.Kind {
+		case event.KindToolStarted:
+			var d event.ToolStarted
+			_ = json.Unmarshal(e.Data, &d)
+			starts = append(starts, d)
+		case event.KindToolFinished:
+			var d event.ToolFinished
+			_ = json.Unmarshal(e.Data, &d)
+			ends = append(ends, d)
+		default:
+			continue
+		}
+		if e.Turn != "" || e.Cmd != run {
+			t.Errorf("%s in turn %q with cmd %q, want no turn and cmd %q", e.Kind, e.Turn, e.Cmd, run)
+		}
+	}
+	return starts, ends
+}
+
+// A command the owner runs goes to the server's shell call under an id derived from its runId, and its frames become
+// a row of the user's that belongs to no turn: the command's result reaches the model with the next prompt (the
+// server's item), so nothing runs and no turn is announced. The session's first post still stops an earlier life's
+// execution first, though the shell created the session.
+func TestUserShellRun(t *testing.T) {
+	exited, _ := userShellFrames(t)
+	f := newFake(t)
+	f.onShell = func(string, string) {
+		for _, fr := range exited {
+			f.push(fr.raw)
+		}
+	}
+	r := newRig(t, opts{serve: f})
+	const text = "echo hello-out; echo hello-err >&2; exit 3"
+	r.shellRun(userShellRun, text)
+	evs := r.waitKind(event.KindToolFinished, 1)
+	posts, kills := f.shellCalls()
+	if len(posts) != 1 || posts[0].id != "msg_"+userShellRun || posts[0].text != text || len(kills) != 0 {
+		t.Errorf("shell calls %+v kills %v", posts, kills)
+	}
+	starts, ends := userRows(t, evs, userShellRun)
+	if len(starts) != 1 || starts[0].ToolID != userShellExited || starts[0].Origin != event.ToolOriginUser ||
+		starts[0].Kind != event.ToolKindBash || starts[0].Command != text {
+		t.Errorf("tool.started %+v", starts)
+	}
+	if len(ends) != 1 || ends[0].ToolID != userShellExited || ends[0].Status != event.ToolStatusError ||
+		ends[0].Result == nil || ends[0].Result.ExitCode != 3 || ends[0].Output != "hello-out\nhello-err\n" {
+		t.Errorf("tool.finished %+v", ends)
+	}
+	if n := count(evs, event.KindTurnStarted); n != 0 {
+		t.Errorf("%d turn.started, want none", n)
+	}
+	if n := count(evs, event.KindProviderPassthrough); n != 0 {
+		t.Errorf("%d provider.passthrough, want none: the shell frames and the result item are mapped", n)
+	}
+	n := len(f.requests())
+	r.send("m1", "one")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v", te)
+	}
+	if got := f.orderSince(n); !slices.Equal(got, []string{"interrupt", "prompt"}) {
+		t.Errorf("requests %v, want the first post after a stop", got)
+	}
+	if starts, _ := turnStarts(t, r.events()); len(starts) != 1 || starts[0].MessageID != "m1" {
+		t.Errorf("turn.started %+v, want the message's alone", starts)
+	}
+}
+
+// A stop kills the owner's command that runs, with no turn open: the kill's end frame ends its row as interrupted.
+func TestUserShellInterruptKills(t *testing.T) {
+	_, killed := userShellFrames(t)
+	const run = "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c71"
+	f := newFake(t)
+	f.shellHold = make(chan struct{})
+	f.onShell = func(id, _ string) {
+		for _, fr := range killed {
+			raw := strings.ReplaceAll(fr.raw, userShellKilledStart, "evt_"+strings.TrimPrefix(id, "msg_"))
+			if fr.typ == "session.shell.ended" {
+				return
+			}
+			if fr.typ == "session.shell.started" || fr.typ == "shell.created" {
+				f.push(raw)
+			}
+		}
+	}
+	f.onShellKill = func(string) {
+		for _, fr := range killed {
+			if fr.typ != "session.shell.started" && fr.typ != "shell.created" {
+				f.push(fr.raw)
+			}
+		}
+		close(f.shellHold)
+	}
+	r := newRig(t, opts{serve: f})
+	r.shellRun(run, "sleep 20; echo done")
+	r.waitKind(event.KindToolStarted, 1)
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	evs := r.waitKind(event.KindToolFinished, 1)
+	if _, kills := f.shellCalls(); !slices.Equal(kills, []string{userShellKilled}) {
+		t.Errorf("kills %v", kills)
+	}
+	_, ends := userRows(t, evs, run)
+	if len(ends) != 1 || ends[0].Status != event.ToolStatusInterrupted ||
+		ends[0].Output != "Shell command output is no longer available." {
+		t.Errorf("tool.finished %+v", ends)
+	}
+	if n := count(evs, event.KindTurnStarted); n != 0 {
+		t.Errorf("%d turn.started, want none", n)
+	}
+}
+
+// A shell call the server refuses ends the row it never started as an error, so it does not spin.
+func TestUserShellCallFails(t *testing.T) {
+	f := newFake(t)
+	f.shellStatus = http.StatusInternalServerError
+	r := newRig(t, opts{serve: f})
+	r.shellRun(userShellRun, "ls")
+	evs := r.waitKind(event.KindToolFinished, 1)
+	starts, ends := userRows(t, evs, userShellRun)
+	if len(starts) != 1 || starts[0].ToolID != "shell-"+userShellRun || starts[0].Origin != event.ToolOriginUser ||
+		starts[0].Command != "ls" {
+		t.Errorf("tool.started %+v", starts)
+	}
+	if len(ends) != 1 || ends[0].ToolID != "shell-"+userShellRun || ends[0].Status != event.ToolStatusError ||
+		!strings.Contains(ends[0].Output, "no shell") {
+		t.Errorf("tool.finished %+v", ends)
+	}
+}
+
+// A host that goes away kills the owner's command that runs: nobody would see its end.
+func TestUserShellKilledOnStop(t *testing.T) {
+	_, killed := userShellFrames(t)
+	f := newFake(t)
+	f.shellHold = make(chan struct{})
+	f.onShell = func(id, _ string) {
+		for _, fr := range killed {
+			if fr.typ == "session.shell.started" {
+				f.push(strings.ReplaceAll(fr.raw, userShellKilledStart, "evt_"+strings.TrimPrefix(id, "msg_")))
+			}
+		}
+	}
+	r := newRig(t, opts{serve: f})
+	r.shellRun(userShellRun, "sleep 20; echo done")
+	r.waitKind(event.KindToolStarted, 1)
+	r.stop()
+	if _, kills := f.shellCalls(); !slices.Equal(kills, []string{userShellKilled}) {
+		t.Errorf("kills %v", kills)
 	}
 }
