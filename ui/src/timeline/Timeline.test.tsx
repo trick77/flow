@@ -339,7 +339,12 @@ describe("Timeline", () => {
       true,
     );
     expect(container.querySelector(".working")).toHaveTextContent(
-      /^Working for [^·]+ · Thinking… · about 1'834 tokens$/,
+      /^Working for [^·]+ · Thinking… · ↓ 1\.8K tokens$/,
+    );
+    const tokens = container.querySelector(".working .thinking-tokens");
+    expect(tokens).toHaveAttribute(
+      "title",
+      expect.stringMatching(/^about 1['’]834 tokens received \(estimate\)$/),
     );
     expect(screen.queryByText(en.timeline.passthrough)).toBeNull();
     // No step yet: no group, the indicator alone.
@@ -703,7 +708,11 @@ describe("Timeline while a turn runs", () => {
       ]),
       true,
     );
-    expect(head()).toHaveTextContent(/ · Thinking… about 300 tokens$/);
+    expect(head()).toHaveTextContent(/ · Thinking… ↓ 300 tokens$/);
+    expect(head().querySelector(".thinking-tokens")).toHaveAttribute(
+      "title",
+      "about 300 tokens received (estimate)",
+    );
   });
 
   it("keeps requests, plans, questions and errors outside the folded groups", () => {

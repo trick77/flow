@@ -3,7 +3,13 @@ import { useTranslation } from "react-i18next";
 
 import { formatDateTime, formatNumber, formatTime } from "../i18n/format";
 import { Icon } from "../shell/Icon";
-import { Lines, RunningClock, ToolTarget, useToolVerb } from "./Activity";
+import {
+  Lines,
+  RunningClock,
+  ThinkingTokens,
+  ToolTarget,
+  useToolVerb,
+} from "./Activity";
 import type {
   FilesItem,
   NoticeItem,
@@ -202,10 +208,7 @@ export function WorkingIndicator({
         {showThinking && thinking.tokens !== undefined && (
           <span className="faint">
             {t("separator")}
-            {t("thinkingTokens", {
-              count: thinking.tokens,
-              n: formatNumber(thinking.tokens),
-            })}
+            <ThinkingTokens tokens={thinking.tokens} />
           </span>
         )}
         {tool && (

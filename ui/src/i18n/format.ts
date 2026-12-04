@@ -31,6 +31,11 @@ export function formatNumber(
   return new Intl.NumberFormat(LOCALE, options).format(value);
 }
 
+// formatCompact is a count shortened to one decimal: 300, 1.2K, 12.3K, 1M.
+export function formatCompact(value: number): string {
+  return formatNumber(value, { notation: "compact", maximumFractionDigits: 1 });
+}
+
 // formatDate is the day as dd.mm.yyyy, in the browser's time zone.
 export function formatDate(date: Date): string {
   return dateFormat.format(date);
