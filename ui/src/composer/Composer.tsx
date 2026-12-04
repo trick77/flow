@@ -27,6 +27,9 @@ import { SessionPickers, type SettingsPatch } from "./SessionPickers";
 // stop button interrupts the turn; the queue shows above the box. While the
 // agent waits on a question, the message answers it instead (the reply's
 // text, docs/events.md "question with options, Answer in the composer").
+// A "!" typed first switches to bash mode, as in the Claude Code CLI: the
+// text runs as a shell command in the sandbox instead of going to the agent;
+// Esc or Backspace on an empty box leaves it, and so does a sent command.
 export function Composer({
   sessionId,
   running,
@@ -42,6 +45,7 @@ export function Composer({
   queue = [],
   toolSince,
   questionId,
+  shellRunning = false,
   inputRef,
   onUpdated,
 }: {
@@ -66,6 +70,8 @@ export function Composer({
   toolSince?: string;
   // The request id of the question waiting for an answer, if any.
   questionId?: string;
+  // A command the owner ran in bash mode still runs: stop kills it.
+  shellRunning?: boolean;
   inputRef?: Ref<HTMLTextAreaElement>;
   // A model, effort or mode change the server accepted.
   onUpdated?: (fields: SettingsPatch) => void;
@@ -81,9 +87,19 @@ export function Composer({
   // server acknowledges it as a duplicate instead of sending the message twice.
   // It is renewed after a send succeeds and whenever the text changes.
   const draftId = useRef<string | null>(null);
+  const [bashOn, setBashOn] = useState(false);
+  // An answer to a waiting question is never a shell command: there "!" is
+  // plain text.
+  const bash = bashOn && !questionId;
 
   const edit = (value: string) => {
     draftId.current = null;
+    // A "!" typed or pasted first into an empty box switches to bash mode
+    // and is not kept.
+    if (!bash && !questionId && text === "" && value.startsWith("!")) {
+      setBashOn(true);
+      value = value.slice(1);
+    }
     setText(value);
   };
 
@@ -92,6 +108,7 @@ export function Composer({
     if (body === "" || sending) return;
     setSending(true);
     setError(null);
+    const shell = bash;
     // An answer to the waiting question goes to it, never as a message too.
     // On a refusal (already answered, expired) the draft stays for sending.
     const call = questionId
@@ -99,9 +116,14 @@ export function Composer({
       : sendMessage(sessionId, {
           clientId: (draftId.current ??= crypto.randomUUID()),
           text: body,
+          ...(shell ? { shell: true } : {}),
         });
     call
-      .then(() => edit(""))
+      .then(() => {
+        edit("");
+        // A command sent leaves bash mode, as in the CLI.
+        if (shell) setBashOn(false);
+      })
       .catch((err: unknown) => setError(errorCode(err)))
       .finally(() => setSending(false));
   };
@@ -120,20 +142,55 @@ export function Composer({
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       send();
+      return;
+    }
+    if (
+      bash &&
+      (e.key === "Escape" || (e.key === "Backspace" && text === ""))
+    ) {
+      e.preventDefault();
+      setBashOn(false);
     }
   };
 
-  const placeholder = questionId ? t("answerPlaceholder") : t("placeholder");
+  // In bash mode the turn's queue and interrupt stay out of sight; stop is
+  // there for a command that still runs.
+  const canStop = bash ? shellRunning : running || background || shellRunning;
+  const stopName = running
+    ? t("stop")
+    : background
+      ? t("stopBackground")
+      : t("stopShell");
+  const placeholder = questionId
+    ? t("answerPlaceholder")
+    : bash
+      ? t("bashPlaceholder")
+      : t("placeholder");
+  const sendName = questionId
+    ? t("answer")
+    : bash
+      ? t("runShell")
+      : running
+        ? t("queue")
+        : t("send");
   return (
     <div className="dock-in">
-      <QueueBar sessionId={sessionId} queue={queue} toolSince={toolSince} />
-      <form className="composer" onSubmit={onSubmit}>
+      {!bash && (
+        <QueueBar sessionId={sessionId} queue={queue} toolSince={toolSince} />
+      )}
+      <form className={bash ? "composer bash" : "composer"} onSubmit={onSubmit}>
         <label className="sr" htmlFor={inputId}>
           {placeholder}
         </label>
+        {bash && (
+          <span className="bash-chip" aria-hidden="true">
+            !
+          </span>
+        )}
         <textarea
           id={inputId}
           ref={inputRef}
@@ -162,11 +219,11 @@ export function Composer({
             />
           )}
           <span className="grow" />
-          {(running || background) && (
+          {canStop && (
             <button
               className="send stop"
               type="button"
-              aria-label={running ? t("stop") : t("stopBackground")}
+              aria-label={stopName}
               disabled={stopping}
               onClick={stop}
             >
@@ -175,14 +232,13 @@ export function Composer({
             </button>
           )}
           <button
-            className="send"
+            className={bash ? "send run" : "send"}
             type="submit"
-            aria-label={
-              questionId ? t("answer") : running ? t("queue") : t("send")
-            }
+            aria-label={sendName}
             disabled={sending || text.trim() === ""}
           >
-            <Icon name="arrowUp" />
+            <Icon name={bash ? "run" : "arrowUp"} />
+            {bash && <span>{t("runLabel")}</span>}
           </button>
         </div>
       </form>

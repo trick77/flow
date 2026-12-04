@@ -20,6 +20,11 @@ export const composer = {
   // While the agent waits on a question, the composer answers it.
   answerPlaceholder: "Answer the question",
   answer: "Send answer",
+  // Bash mode: "!" first runs the text as a shell command in the sandbox.
+  bashPlaceholder: "Run a shell command  (Esc to leave)",
+  runShell: "Run shell command",
+  runLabel: "Run",
+  stopShell: "Stop the shell command",
   modePlan: "Plan",
   modeAsk: "Ask",
   modeAcceptEdits: "Accept edits",

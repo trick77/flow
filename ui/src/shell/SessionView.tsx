@@ -630,6 +630,7 @@ export function SessionView({
                     : folded.turnOpen || status === "working"
                 }
                 background={!down && folded.lateWork}
+                shellRunning={shown.shellRunning}
               />
             }
           />

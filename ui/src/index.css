@@ -66,6 +66,9 @@
   /* Blues that are never the accent (the accent warns). */
   --color-rain: #7fb0de;
   --color-cold: #8fb4d9;
+  /* Bash mode: the owner's own shell commands, in the composer and on the
+     timeline. Neither the accent nor a warning. */
+  --color-bash: #6cc3b5;
   /* A good-to-extreme scale, muted for the dark ground. */
   --color-aq-good: #5fa97a;
   --color-aq-fair: #b5c46a;
@@ -671,6 +674,56 @@ svg.i {
 .u-meta {
   margin-top: 6px;
   color: var(--color-faint);
+  font-size: 0.75rem;
+}
+
+/* A command the owner ran in bash mode: on the user's side like a bubble. */
+.u-shell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.shell {
+  width: min(85%, 600px);
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--color-border-side);
+  border-left: 2px solid var(--color-bash);
+  border-radius: 12px;
+  background: var(--color-bubble);
+  color: var(--color-ink-bright);
+  font-size: 0.875rem;
+}
+.shell-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  line-height: 1.4rem;
+}
+.shell-mark {
+  flex: 0 0 auto;
+  color: var(--color-bash);
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+.shell-cmd {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.shell-body {
+  margin-top: 6px;
+  font-size: 0.75rem;
+}
+.shell-body > .fold-btn {
+  font-size: 0.75rem;
+}
+.shell-out {
+  margin: 6px 0 2px;
   font-size: 0.75rem;
 }
 .answer code,
