@@ -418,7 +418,12 @@ func (c *Client) Port(port int) http.Handler {
 		},
 		Transport:     c.http.Transport,
 		FlushInterval: -1,
-		ErrorLog:      slog.NewLogLogger(slog.Default().Handler(), slog.LevelDebug),
+		// flowd's protocol header is for Flow, never for a preview page.
+		ModifyResponse: func(resp *http.Response) error {
+			resp.Header.Del(flowdproto.HeaderProtocol)
+			return nil
+		},
+		ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelDebug),
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			slog.DebugContext(r.Context(), "flowd port proxy", "port", port, "err", err)
 			http.Error(w, "flowd unreachable", http.StatusBadGateway)

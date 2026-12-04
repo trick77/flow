@@ -38,14 +38,14 @@ func TestParseProcNetTCP(t *testing.T) {
 			tcpRow("00000000:1F41", "0A", "12") + // 0.0.0.0:8001
 			tcpRow("0200000A:1F42", "0A", "13") + // 10.0.0.2:8002
 			tcpRow("0100007F:0BB8", "01", "0"), // established: skipped
-			[]sock{{3000, 11, true}, {8001, 12, false}, {8002, 13, false}}},
+			[]sock{{3000, 11, true, false}, {8001, 12, false, true}, {8002, 13, false, false}}},
 		{"v6", true, tcpHeader +
 			tcpRow("00000000000000000000000001000000:0BB9", "0A", "21") + // [::1]:3001
 			tcpRow("00000000000000000000000000000000:0BBA", "0A", "22") + // [::]:3002
 			tcpRow("0000000000000000FFFF00000100007F:0BBB", "0A", "23") + // [::ffff:127.0.0.1]:3003
 			tcpRow("0000000000000000FFFF00000200000A:0BBC", "0A", "24") + // [::ffff:10.0.0.2]:3004
 			tcpRow("00000000000000000000000001000000:0BB9", "06", "0"), // time-wait: skipped
-			[]sock{{3001, 21, true}, {3002, 22, false}, {3003, 23, true}, {3004, 24, false}}},
+			[]sock{{3001, 21, true, false}, {3002, 22, false, true}, {3003, 23, true, false}, {3004, 24, false, false}}},
 		{"header only", false, tcpHeader, nil},
 	} {
 		got, err := parseProcNetTCP(strings.NewReader(c.in), c.v6)
@@ -154,24 +154,27 @@ func TestListenersAttribution(t *testing.T) {
 	sessDir := layout.SessionDir("proj", "fix-bug")
 	f := &fakeScan{
 		socks: []sock{
-			{3000, 1, true},   // session unit
-			{3000, 2, false},  // same port on v6, any address
-			{3001, 3, true},   // terminal of a session
-			{3002, 4, true},   // terminal without a session, working in a session directory
-			{3003, 5, false},  // job working in a session directory
-			{3004, 6, false},  // docker-proxy of a compose project in a session directory
-			{3005, 7, false},  // docker-proxy of a container without compose
-			{3006, 8, false},  // opencode serve's child outside any session directory
-			{3007, 9, false},  // flowd's own process
-			{3008, 10, false}, // no owner found
-			{flowdproto.Port, 11, false},
-			{layout.OpenCodePort, 12, true},
-			{3009, 13, true},  // job in a directory nobody claims
-			{3010, 14, true},  // allowed on v4 ...
-			{3010, 15, false}, // ... but an unknown process holds v6: the port is left out
+			{3000, 1, true, false},  // session unit
+			{3000, 2, false, true},  // same port on v6, any address
+			{3001, 3, true, false},  // terminal of a session
+			{3002, 4, true, false},  // terminal without a session, working in a session directory
+			{3003, 5, false, true},  // job working in a session directory
+			{3004, 6, false, true},  // docker-proxy of a compose project in a session directory
+			{3005, 7, false, true},  // docker-proxy of a container without compose
+			{3006, 8, false, true},  // opencode serve's child outside any session directory
+			{3007, 9, false, true},  // flowd's own process
+			{3008, 10, false, true}, // no owner found
+			{flowdproto.Port, 11, false, true},
+			{layout.OpenCodePort, 12, true, false},
+			{3009, 13, true, false},  // job in a directory nobody claims
+			{3010, 14, true, false},  // allowed on v4 ...
+			{3010, 15, false, true},  // ... but an unknown process holds v6: the port is left out
+			{3011, 16, false, false}, // session unit bound to one non-loopback address: the proxy can't reach it
+			{3012, 17, true, false},  // session unit on loopback ...
+			{3012, 18, false, false}, // ... and an unknown process on one other address: not reachable, ignored
 		},
 		pids: map[uint64]int{1: 101, 2: 101, 3: 103, 4: 104, 5: 105, 6: 106, 7: 107, 8: 108, 9: 109, 11: 109,
-			12: 108, 13: 113, 14: 101, 15: 109},
+			12: 108, 13: 113, 14: 101, 15: 109, 16: 101, 17: 101, 18: 109},
 		procs: map[int]procInfo{
 			101: {cg("flow-session-s1.service"), "node", "/"},
 			103: {cg("flow-term-t1.service"), "vite", "/"},
@@ -205,6 +208,7 @@ func TestListenersAttribution(t *testing.T) {
 		{Port: 3005, Process: "plain"},
 		{Port: 3006, Process: "opencode"},
 		{Port: 3009, Loopback: true, Process: "npm"},
+		{Port: 3012, Loopback: true, Session: "s1", Process: "node"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("listeners:\n got %+v\nwant %+v", got, want)
@@ -216,7 +220,7 @@ func TestListenersAttribution(t *testing.T) {
 
 func TestListenersDockerUnreachable(t *testing.T) {
 	f := &fakeScan{
-		socks:  []sock{{3004, 1, false}, {3005, 2, false}},
+		socks:  []sock{{3004, 1, false, true}, {3005, 2, false, true}},
 		pids:   map[uint64]int{1: 1, 2: 2},
 		procs:  map[int]procInfo{1: {cg("docker.service"), "docker-proxy", "/"}, 2: {cg("docker.service"), "docker-proxy", "/"}},
 		csErr:  errors.New("no socket"),
@@ -328,6 +332,22 @@ func TestPortCache(t *testing.T) {
 	now = now.Add(2 * time.Second)
 	if _, err := c.get(ctx); err == nil {
 		t.Error("a failed scan answered")
+	}
+}
+
+// A scan slower than portsCacheFor is fresh from when it ended: the next caller is served from the cache.
+func TestPortCacheSlowScan(t *testing.T) {
+	now := time.Unix(1000, 0)
+	scans := 0
+	c := &portCache{now: func() time.Time { return now }, scan: func(context.Context) ([]flowdproto.Listener, error) {
+		scans++
+		now = now.Add(1500 * time.Millisecond)
+		return []flowdproto.Listener{{Port: 3000}}, nil
+	}}
+	_, _ = c.get(context.Background())
+	now = now.Add(100 * time.Millisecond)
+	if ls, _ := c.get(context.Background()); scans != 1 || len(ls) != 1 {
+		t.Errorf("after a slow scan: %d scans, %+v", scans, ls)
 	}
 }
 

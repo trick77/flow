@@ -77,7 +77,8 @@ func (c *portCache) get(ctx context.Context) ([]flowdproto.Listener, error) {
 		return nil, err
 	}
 	if sctx.Err() == nil {
-		c.list, c.at = ls, now
+		// Fresh from when the scan ended: one slower than portsCacheFor still answers the next caller.
+		c.list, c.at = ls, c.now()
 	}
 	return slices.Clone(ls), nil
 }
@@ -93,6 +94,7 @@ type sock struct {
 	port     int
 	inode    uint64
 	loopback bool
+	wildcard bool // bound to 0.0.0.0 or ::
 }
 
 // tcpListen is the LISTEN state in /proc/net/tcp.
@@ -124,7 +126,8 @@ func parseProcNetTCP(r io.Reader, v6 bool) ([]sock, error) {
 		if err != nil {
 			return nil, fmt.Errorf("inode %q: %w", f[9], err)
 		}
-		out = append(out, sock{port: int(port), inode: inode, loopback: addr.Unmap().IsLoopback()})
+		addr = addr.Unmap()
+		out = append(out, sock{port: int(port), inode: inode, loopback: addr.IsLoopback(), wildcard: addr.IsUnspecified()})
 	}
 	return out, sc.Err()
 }
@@ -276,12 +279,14 @@ func (s *Supervisor) newPortScan() portScan {
 }
 
 // listeners scans: every listening port an allowed process holds, attributed to its session, sorted by port. A port
-// with a socket a preview may not reach (flowd's, an unknown process's) is left out entirely.
+// with a socket a preview may not reach (flowd's, an unknown process's) is left out entirely. A socket bound to one
+// non-loopback address (--host 10.10.0.5) is ignored: the proxy dials loopback only and would never reach it.
 func (p portScan) listeners(ctx context.Context) ([]flowdproto.Listener, error) {
-	socks, err := p.sockets()
+	all, err := p.sockets()
 	if err != nil {
 		return nil, err
 	}
+	socks := slices.DeleteFunc(all, func(sk sock) bool { return !sk.loopback && !sk.wildcard })
 	inodes := map[uint64]bool{}
 	for _, sk := range socks {
 		inodes[sk.inode] = true
