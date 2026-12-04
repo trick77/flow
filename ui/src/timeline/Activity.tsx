@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { errorCode, interruptTurn } from "../api";
+import type { ErrorCode } from "../api/types.gen";
 import { TOOL_KIND_VALUES, type ToolKind } from "../contract/events.gen";
 import { formatCompact, formatNumber, formatTime } from "../i18n/format";
 import { Icon, type IconName } from "../shell/Icon";
@@ -435,9 +437,46 @@ function ShellStatus({ row }: { row: ToolRow }) {
   return null;
 }
 
+// ShellStop stops just this command's run: the command while it runs, the
+// processes it left running after it exited.
+function ShellStop({
+  row,
+  onError,
+}: {
+  row: ToolRow;
+  onError: (code: ErrorCode | null) => void;
+}) {
+  const { t } = useTranslation("timeline");
+  const [stopping, setStopping] = useState(false);
+  const sessionId = row.sessionId;
+  if (sessionId === undefined || row.runId === undefined) return null;
+  const runId = row.runId;
+  const stop = () => {
+    setStopping(true);
+    onError(null);
+    interruptTurn(sessionId, { shells: true, runId })
+      .catch((err: unknown) => onError(errorCode(err)))
+      .finally(() => setStopping(false));
+  };
+  return (
+    <button
+      className="shell-stop"
+      type="button"
+      disabled={stopping}
+      aria-label={t("shellStopAria", { command: row.command ?? row.name })}
+      onClick={stop}
+    >
+      <Icon name="stop" />
+      {t("shellStop")}
+    </button>
+  );
+}
+
 // UserShellRow is a command the owner ran in bash mode: on the user's side,
 // its command, its output (open at first unless long) and how it ended. It
-// spins until it finished, whether a turn runs or not.
+// spins until it finished, whether a turn runs or not; processes it left
+// running show as in the background until they end. Either can be stopped
+// here.
 export function UserShellRow({
   row,
   itemKey,
@@ -447,7 +486,10 @@ export function UserShellRow({
 }) {
   const { t } = useTranslation("timeline");
   const [toggled, setToggled] = useState<boolean>();
+  const [error, setError] = useState<ErrorCode | null>(null);
   const fin = row.finished;
+  const detached = fin !== undefined && row.detached === true;
+  const live = !fin || detached;
   const output = fin?.output ?? "";
   const lines = outputLines(output);
   const open = toggled ?? lines <= SHELL_OPEN_LINES;
@@ -470,8 +512,20 @@ export function UserShellRow({
           {!fin && row.startedAt !== undefined && (
             <ToolElapsed startedAt={row.startedAt} />
           )}
-          <ShellStatus row={row} />
+          {detached && (
+            <span className="shell-bg">
+              <span className="shell-bg-dot" aria-hidden="true" />
+              {t("shellBackground")}
+            </span>
+          )}
+          {live && <ShellStop row={row} onError={setError} />}
+          {!detached && <ShellStatus row={row} />}
         </div>
+        {live && error && (
+          <p className="card-error" role="alert">
+            {t(error, { ns: "errors" })}
+          </p>
+        )}
         {lines > 0 && (
           <div className="shell-body">
             <Toggle open={open} onToggle={() => setToggled(!open)}>

@@ -51,6 +51,13 @@ export interface ToolRow {
   // user: a command the owner ran in bash mode, not the agent's call. Its
   // row is a group of its own, outside any turn.
   origin?: ToolOrigin;
+  // A user command's run (its tool.started's cmd, the shell.run command id)
+  // and its session: what a stop of just this command names.
+  runId?: string;
+  sessionId?: string;
+  // A user command exited while processes it started still run; a later
+  // tool.finished without detached says they are gone.
+  detached?: boolean;
   finished?: {
     status: ToolStatus;
     result?: ToolResult;
@@ -1150,6 +1157,8 @@ function createFolder(): Folder {
         // inside a turn's, whatever runs meanwhile (the host writes it
         // turnless).
         if (d.origin === "user") {
+          if (e.cmd !== undefined) row.runId = e.cmd;
+          row.sessionId = e.session;
           // A running turn's next rows go below the command, not into its
           // group above it.
           for (const [turn, info] of turns) {
@@ -1201,7 +1210,14 @@ function createFolder(): Folder {
           };
           touchRow(row);
           openTools.delete(row);
-          openShells.delete(row);
+          // Leftover processes of the owner's command still run: it counts
+          // as running until its final tool.finished.
+          if (e.data.detached && row.origin === "user") {
+            row.detached = true;
+          } else {
+            delete row.detached;
+            openShells.delete(row);
+          }
         }
         break;
       }
@@ -1363,7 +1379,9 @@ function createFolder(): Folder {
         endTasks();
         // The owner's commands went with it.
         for (const row of openShells) {
-          row.finished = { status: "interrupted" };
+          // A detached one's leftovers too; the command's own end stays.
+          if (row.detached) delete row.detached;
+          else row.finished = { status: "interrupted" };
           touchRow(row);
         }
         openShells.clear();
@@ -1522,6 +1540,11 @@ export function hostGone(folded: Folded): Folded {
     // The owner's command went with the process that ran it.
     if (r.type === "tool" && r.origin === "user" && !r.finished) {
       return { ...r, finished: { status: "interrupted" } };
+    }
+    // Its leftover processes too; the command's own end stays.
+    if (r.type === "tool" && r.origin === "user" && r.detached) {
+      const { detached: _, ...rest } = r;
+      return rest;
     }
     return r;
   };

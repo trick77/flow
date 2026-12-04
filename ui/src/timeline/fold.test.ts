@@ -2655,6 +2655,70 @@ describe("foldEvents with the owner's shell commands", () => {
     expect(row.finished?.result?.exitCode).toBe(0);
   });
 
+  it("keeps a command running while its leftovers run, until its final end", () => {
+    const started = { ...shell("shell-d", 1, "npm run dev &"), cmd: "run-7" };
+    const detached = foldGrown([
+      started,
+      mk(
+        "tool.finished",
+        {
+          toolId: "shell-d",
+          status: "ok",
+          output: "a\n",
+          result: { exitCode: 0 },
+          detached: true,
+        },
+        { seq: 2 },
+      ),
+    ]);
+    const row = (detached.items[0] as FoldItem).rows[0] as ToolRow;
+    expect(row).toMatchObject({
+      runId: "run-7",
+      sessionId: "s1",
+      detached: true,
+    });
+    expect(row.finished?.output).toBe("a\n");
+    // The composer's shells-only stop still covers it.
+    expect(detached.shellRunning).toBe(true);
+
+    const final = foldGrown([
+      started,
+      mk(
+        "tool.finished",
+        {
+          toolId: "shell-d",
+          status: "ok",
+          output: "a\n",
+          result: { exitCode: 0 },
+          detached: true,
+        },
+        { seq: 2 },
+      ),
+      mk(
+        "tool.finished",
+        {
+          toolId: "shell-d",
+          status: "interrupted",
+          output: "a\nb\n",
+          result: { exitCode: 0 },
+        },
+        { seq: 3 },
+      ),
+    ]);
+    const done = (final.items[0] as FoldItem).rows[0] as ToolRow;
+    expect(done.detached).toBeUndefined();
+    expect(done.finished?.status).toBe("interrupted");
+    expect(done.finished?.output).toBe("a\nb\n");
+    expect(final.shellRunning).toBe(false);
+
+    // The host gone takes the leftovers along; the command's end stays.
+    const gone = hostGone(detached);
+    const left = (gone.items[0] as FoldItem).rows[0] as ToolRow;
+    expect(left.detached).toBeUndefined();
+    expect(left.finished?.status).toBe("ok");
+    expect(gone.shellRunning).toBe(false);
+  });
+
   it("ends a running command with its host", () => {
     const events = [shell("shell-r1", 1)];
     const f = foldGrown([

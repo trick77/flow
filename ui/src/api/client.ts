@@ -330,13 +330,16 @@ export function checkArchive(sessionId: string): Promise<ArchiveCheck> {
 
 // interruptTurn stops the running turn; background stops the provider's
 // background tasks instead, while no turn is open; shells stops only the
-// owner's bash mode commands, the turn and background tasks go on.
+// owner's bash mode commands, the turn and background tasks go on; with
+// runId only that command's run (or the processes it left running).
 export function interruptTurn(
   sessionId: string,
-  { background = false, shells = false }: InterruptRequest = {},
+  { background = false, shells = false, runId }: InterruptRequest = {},
 ): Promise<void> {
   const body: InterruptRequest | undefined = shells
-    ? { shells: true }
+    ? runId !== undefined
+      ? { shells: true, runId }
+      : { shells: true }
     : background
       ? { background: true }
       : undefined;
