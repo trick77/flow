@@ -115,6 +115,36 @@ describe("groupRecords", () => {
     expect(after.members).toHaveLength(3);
   });
 
+  it("two passes sharing a run id, more than an hour apart, stay two rows", () => {
+    const rows = groupRecords([
+      jan("r5", "a", {}, { at: "2026-12-03T10:00:00Z" }),
+      jan("r5", "b", {}, { at: "2026-12-03T09:59:00Z" }),
+      rec({ msg: "between", at: "2026-12-02T12:00:00Z" }),
+      jan("r5", "c", {}, { at: "2026-12-02T10:00:00Z" }),
+      jan("r5", "d", {}, { at: "2026-12-02T09:59:00Z" }),
+    ]);
+    expect(rows.map((r) => r.kind)).toEqual(["pass", "record", "pass"]);
+    const [newer, , older] = rows;
+    if (newer.kind !== "pass" || older.kind !== "pass") {
+      throw new Error("not a pass");
+    }
+    expect(newer.members.map((m) => m.sandbox)).toEqual(["a", "b"]);
+    expect(older.members.map((m) => m.sandbox)).toEqual(["c", "d"]);
+    expect(newer.key).toBe("pr5");
+    expect(older.key).not.toBe(newer.key);
+  });
+
+  it("folds members 59 minutes apart", () => {
+    const rows = groupRecords([
+      jan("r6", "a", {}, { at: "2026-12-03T10:00:00Z" }),
+      jan("r6", "b", {}, { at: "2026-12-03T09:01:00Z" }),
+    ]);
+    expect(rows).toHaveLength(1);
+    const [pass] = rows;
+    if (pass.kind !== "pass") throw new Error("not a pass");
+    expect(pass.members).toHaveLength(2);
+  });
+
   it("folds a pass interrupted by sandbox starts into one row", () => {
     const rows = groupRecords([
       jan("r7", "s1", { releases_removed: "0", freed_bytes: "0" }),
