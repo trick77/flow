@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,12 @@ import (
 // shellRig is newRig with a time limit for the user's shell commands.
 func shellRig(t *testing.T, timeout time.Duration) *rig {
 	t.Helper()
+	return shellRigWith(t, timeout, os.Args[0])
+}
+
+// shellRigWith is shellRig with the sidecar's executable: a path a test can point elsewhere between starts.
+func shellRigWith(t *testing.T, timeout time.Duration, exe string) *rig {
+	t.Helper()
 	dir := t.TempDir()
 	logPath, dump := filepath.Join(dir, "events.jsonl"), filepath.Join(dir, "dump.jsonl")
 	env, _ := claude.Env(baseEnviron(), "")
@@ -28,7 +35,7 @@ func shellRig(t *testing.T, timeout time.Duration) *rig {
 	log := slog.New(slog.NewTextHandler(journal, nil))
 	var h *host.Host
 	a := claude.New(claude.Config{
-		Argv: []string{os.Args[0], "-test.run=^TestFakeSidecar$", "--", fakeMarker, dump}, Dir: dir, Env: env,
+		Argv: []string{exe, "-test.run=^TestFakeSidecar$", "--", fakeMarker, dump}, Dir: dir, Env: env,
 		Session: claude.Session{ID: sid, Cwd: dir, ClaudeExecutable: layout.ClaudeCLI, SettingsPath: layout.Settings,
 			Version: "1.2.3"},
 		State:        func() adapterkit.AgentState { return h.AgentState() },
@@ -197,5 +204,116 @@ func TestShell_outputBounded(t *testing.T) {
 	if end.Status != event.ToolStatusOk || !end.OutputTruncated || len(end.Output) > adapterkit.Cap ||
 		!strings.HasPrefix(end.Output, "first\n") || !strings.HasSuffix(end.Output, "last\n") {
 		t.Errorf("bounded output: status %s truncated %v len %d", end.Status, end.OutputTruncated, len(end.Output))
+	}
+}
+
+// A stop of only the user's commands kills them and leaves the turn running: the sidecar never hears of it.
+func TestShell_shellsStopLeavesTheTurn(t *testing.T) {
+	r := shellRig(t, 0)
+	r.send("m1", "wait")
+	r.waitCmds("message.send", 1)
+	r.shell("sh1", "sleep 30")
+	r.waitKind(event.KindToolStarted, 1)
+	time.Sleep(100 * time.Millisecond)
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true})); err != nil {
+		t.Fatal(err)
+	}
+	evs := r.waitKind(event.KindToolFinished, 1)
+	if _, _, end, _ := toolRows(t, evs, "shell-sh1"); end.Status != event.ToolStatusInterrupted {
+		t.Errorf("stopped command %+v", end)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := count(r.events(), event.KindTurnEnded); n != 0 || len(r.cmds("turn.interrupt")) != 0 {
+		t.Errorf("a shells stop ended %d turns, the sidecar got %d interrupts", n, len(r.cmds("turn.interrupt")))
+	}
+	_, _ = r.h.Command(command(t, "i2", event.CmdTurnInterrupt, event.TurnInterrupt{}))
+	if te, _ := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted {
+		t.Errorf("plain stop after it: %s", te.Outcome)
+	}
+}
+
+// The context of a message that never reached Claude Code goes with the next one: the sidecar did not start, then
+// it died before it took the message.
+func TestShell_contextSurvivesAMessageNotRun(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "sidecar")
+	r := shellRigWith(t, 0, exe)
+	r.shell("sh1", "echo kept")
+	r.waitKind(event.KindToolFinished, 1)
+	r.send("m1", "one") // no such executable: the sidecar does not start
+	r.waitKind(event.KindTurnEnded, 1)
+	if err := os.Symlink("/usr/bin/true", exe); err != nil { // starts and exits at once
+		t.Fatal(err)
+	}
+	r.send("m2", "two")
+	r.waitKind(event.KindTurnEnded, 2)
+	r.waitJournal("sidecar ended")
+	if err := os.Remove(exe); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(os.Args[0], exe); err != nil {
+		t.Fatal(err)
+	}
+	r.send("m3", "hello")
+	sent := r.waitCmds("message.send", 1)
+	var m event.MessageSend
+	_ = json.Unmarshal(sent[0].Data, &m)
+	if want := "<bash-input>echo kept</bash-input>\n<bash-stdout>kept\n</bash-stdout><bash-stderr></bash-stderr>\n\nhello"; m.Text != want {
+		t.Errorf("message after two that did not run\n got %q\nwant %q", m.Text, want)
+	}
+}
+
+// The context waiting for the next message is bounded: the oldest commands go whole, one line says how many.
+func TestShell_pendingContextBounded(t *testing.T) {
+	r := shellRig(t, 0)
+	for i := range 6 {
+		id := "sh" + strconv.Itoa(i)
+		r.shell(id, "echo "+id+"; head -c 16000 /dev/zero | tr '\\0' a")
+		r.waitKind(event.KindToolFinished, i+1)
+	}
+	r.send("m1", "hello")
+	sent := r.waitCmds("message.send", 1)
+	var m event.MessageSend
+	_ = json.Unmarshal(sent[0].Data, &m)
+	if !strings.HasPrefix(m.Text, "<bash-stderr>[2 earlier bash-mode commands omitted]</bash-stderr>\n<bash-input>echo sh2;") ||
+		!strings.HasSuffix(m.Text, "\n\nhello") || len(m.Text) > 4*adapterkit.Cap+200 {
+		t.Errorf("bounded context: %d bytes, starts %q", len(m.Text), m.Text[:min(len(m.Text), 120)])
+	}
+}
+
+// A shutdown when idle waits for a running user command and stops the host once it ended on its own; a shutdown now
+// kills it.
+func TestShell_shutdownWhenIdleWaits(t *testing.T) {
+	r := shellRig(t, 0)
+	r.shell("sh1", "sleep 0.5; echo done")
+	r.waitKind(event.KindToolStarted, 1)
+	if _, err := r.h.Command(command(t, "sd", event.CmdHostShutdown,
+		event.HostShutdown{Reason: event.ShutdownReasonStop, WhenIdle: true})); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-r.h.Stopped():
+		t.Fatal("the host stopped with a user command running")
+	case <-time.After(200 * time.Millisecond):
+	}
+	select {
+	case <-r.h.Stopped():
+	case <-time.After(5 * time.Second):
+		t.Fatal("no stop after the user command ended")
+	}
+	if _, _, end, _ := toolRows(t, r.events(), "shell-sh1"); end.Status != event.ToolStatusOk || end.Output != "done\n" {
+		t.Errorf("command a shutdown waited for: %+v", end)
+	}
+
+	r = shellRig(t, 0)
+	r.shell("sh2", "sleep 30")
+	r.waitKind(event.KindToolStarted, 1)
+	time.Sleep(100 * time.Millisecond)
+	if _, err := r.h.Command(command(t, "sd", event.CmdHostShutdown,
+		event.HostShutdown{Reason: event.ShutdownReasonStop})); err != nil {
+		t.Fatal(err)
+	}
+	evs := r.waitKind(event.KindToolFinished, 1)
+	if _, _, end, _ := toolRows(t, evs, "shell-sh2"); end.Status != event.ToolStatusInterrupted {
+		t.Errorf("command at a shutdown now: %+v", end)
 	}
 }

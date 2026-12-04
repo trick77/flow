@@ -548,6 +548,10 @@ func (h *Host) apply(c event.Command, p any) error {
 				return err
 			}
 			h.drain()
+		case h.turn == "" && h.shutdownIdle:
+			// Idle but for the user's shell commands a shutdown waits for: no turn starts on a host that is going;
+			// the message waits in the queue for the next start.
+			return h.enqueue(cmd, *p, false)
 		case h.turn == "":
 			return h.startTurn(cmd, *p)
 		case p.WhenBusy == event.WhenBusyInterrupt:
@@ -586,6 +590,11 @@ func (h *Host) apply(c event.Command, p any) error {
 		// Each stop does what it was meant for and nothing else: a turn's stop that arrives after the turn ended
 		// must not end background work, and a stop of background work must not interrupt a turn that began since.
 		switch {
+		case p.Shells:
+			// The stop of the user's bash-mode commands only: the turn and the background tasks go on.
+			if len(h.shells) > 0 && !h.stopped {
+				h.send(c)
+			}
 		case h.turn != "":
 			if !p.Background {
 				h.interrupt(cmd)
@@ -606,6 +615,13 @@ func (h *Host) apply(c event.Command, p any) error {
 	case *event.ShellRun:
 		// Bash mode: the adapter runs the command outside any turn, whether one runs or not; it never starts a
 		// turn and never queues. Its tool rows are the record, no message.user.
+		if p.RunID == "" || strings.TrimSpace(p.Command) == "" {
+			return &CommandError{Code: hostproto.CodeInvalid, Detail: "shell run without runId or command"}
+		}
+		if h.shutdownIdle {
+			// A host waiting to stop takes no new work it would have to wait for.
+			return &CommandError{Code: hostproto.CodeShutdown, Detail: "host is stopping"}
+		}
 		h.shells[p.RunID] = true
 		h.send(c)
 	case *event.PermissionReply:
@@ -692,8 +708,9 @@ func (h *Host) apply(c event.Command, p any) error {
 	case *event.GateUpdate:
 		h.gate(cmd, p)
 	case *event.HostShutdown:
-		// The adapter hears the shutdown in the host's own mode: when idle it lets the turn finish, else it stops now.
-		if h.turn != "" && p.WhenIdle {
+		// The adapter hears the shutdown in the host's own mode: when idle it lets the turn and the user's shell
+		// commands finish, else it stops now.
+		if (h.turn != "" || len(h.shells) > 0) && p.WhenIdle {
 			h.shutdownIdle = true
 			h.send(c)
 			return nil
@@ -1076,7 +1093,7 @@ func (h *Host) draft(d event.EventDraft) {
 		}
 		h.endTurn(turnEnded(d), h.interruptCmd)
 		if h.shutdownIdle {
-			h.requestStop()
+			h.stopWhenIdle()
 			return
 		}
 		h.drain()
@@ -1104,13 +1121,25 @@ func (h *Host) draft(d event.EventDraft) {
 		return
 	}
 	turn := h.turn
-	if h.userTool(d) {
+	user := h.userTool(d)
+	if user {
 		turn = "" // the user's bash-mode run belongs to no turn, also while one runs
 	}
 	h.write(event.Event{V: event.Version, TS: h.cfg.Now().UTC(), Session: h.cfg.Spec.Session.ID, Kind: d.Kind,
 		Turn: turn, ParentTool: d.ParentTool, Cmd: d.Cmd, Data: d.Data})
+	if user && d.Kind == event.KindToolFinished && h.shutdownIdle {
+		h.stopWhenIdle() // a shutdown when idle waited for this command too
+	}
 	if _, ok := resolvedOf[d.Kind]; ok && h.turn != "" {
 		h.setStatus(event.SessionStatusWorking) // a withdrawn request: the turn goes on
+	}
+}
+
+// stopWhenIdle stops the host for a host.shutdown that waited until idle, once neither a turn nor a user shell
+// command runs any more; callers hold mu.
+func (h *Host) stopWhenIdle() {
+	if h.turn == "" && len(h.shells) == 0 {
+		h.requestStop()
 	}
 }
 
@@ -1264,6 +1293,11 @@ func (h *Host) Pump(ctx context.Context) error {
 				}
 				break
 			}
+			// The user's shell commands went with the adapter: nothing is left to forward an interrupt to.
+			h.mu.Lock()
+			clear(h.shells)
+			clear(h.userTools)
+			h.mu.Unlock()
 			if ctx.Err() != nil {
 				// The adapter ended because the host stops: not a failure.
 				return nil //nolint:nilerr // see above

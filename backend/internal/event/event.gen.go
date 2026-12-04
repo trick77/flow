@@ -854,6 +854,8 @@ type MessageRemove struct {
 type TurnInterrupt struct {
 	// Stop the provider's background tasks instead of a turn; only acted on while no turn is open.
 	Background bool `json:"background,omitempty"`
+	// Stop only the user's bash-mode commands (shell.run); a running turn and background tasks go on.
+	Shells bool `json:"shells,omitempty"`
 }
 
 // ReplyDecision is part of the contract.

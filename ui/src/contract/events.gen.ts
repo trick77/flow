@@ -619,6 +619,8 @@ export interface MessageRemove {
 export interface TurnInterrupt {
   /** Stop the provider's background tasks instead of a turn; only acted on while no turn is open. */
   background?: boolean;
+  /** Stop only the user's bash-mode commands (shell.run); a running turn and background tasks go on. */
+  shells?: boolean;
 }
 
 export type ReplyDecision = "allow_once" | "allow_always" | "deny";

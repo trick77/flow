@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -31,13 +32,70 @@ const (
 	shellKilled = "Command was killed"
 )
 
+// maxPendingContext bounds the context of finished user commands that waits for the next message: past it the
+// oldest commands are dropped whole and one line says how many.
+const maxPendingContext = 4 * adapterkit.Cap
+
 // shells are the run's user commands: the running ones by runId, and the context of the finished ones that the
 // next message.send carries to Claude Code. The commands' goroutines and the Run loop share them.
 type shells struct {
 	mu      sync.Mutex
 	running map[string]chan struct{} // closed to kill the run
-	pending []string
+	ctx     shellCtx
 	wg      sync.WaitGroup
+}
+
+// shellCtx is the context of finished user commands, oldest first: one entry per command, and how many older ones
+// were dropped to keep it within maxPendingContext.
+type shellCtx struct {
+	entries []string
+	omitted int
+}
+
+// empty reports a context with nothing to say.
+func (c shellCtx) empty() bool { return len(c.entries) == 0 && c.omitted == 0 }
+
+// text is the context as Claude Code reads it.
+func (c shellCtx) text() string {
+	lines := c.entries
+	if c.omitted > 0 {
+		lines = append([]string{"<bash-stderr>[" + strconv.Itoa(c.omitted) + " earlier bash-mode commands omitted]" +
+			"</bash-stderr>"}, lines...)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// trim drops the oldest entries while the entries are over maxPendingContext.
+func (c *shellCtx) trim() {
+	size := 0
+	for _, e := range c.entries {
+		size += len(e) + 1
+	}
+	for size > maxPendingContext && len(c.entries) > 0 {
+		size -= len(c.entries[0]) + 1
+		c.entries = c.entries[1:]
+		c.omitted++
+	}
+}
+
+// add appends one finished command's context.
+func (s *shells) add(entry string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ctx.entries = append(s.ctx.entries, entry)
+	s.ctx.trim()
+}
+
+// restore puts a context taken for a message that never reached Claude Code back in front of what came since.
+func (s *shells) restore(c shellCtx) {
+	if c.empty() {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ctx = shellCtx{entries: append(append([]string{}, c.entries...), s.ctx.entries...),
+		omitted: c.omitted + s.ctx.omitted}
+	s.ctx.trim()
 }
 
 // killAll ends every running user command; each reports its own end.
@@ -50,12 +108,12 @@ func (s *shells) killAll() {
 	}
 }
 
-// take returns the pending context and forgets it; "" when none.
-func (s *shells) take() string {
+// take returns the pending context and forgets it.
+func (s *shells) take() shellCtx {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := strings.Join(s.pending, "\n")
-	s.pending = nil
+	out := s.ctx
+	s.ctx = shellCtx{}
 	return out
 }
 
@@ -118,8 +176,8 @@ func (r *run) shell(c event.Command) {
 		}
 		sh.mu.Lock()
 		delete(sh.running, p.RunID)
-		sh.pending = append(sh.pending, shellContext(p.Command, res))
 		sh.mu.Unlock()
+		sh.add(shellContext(p.Command, res))
 		end := adapterkit.Draft(event.KindToolFinished, f)
 		end.Cmd = c.ID
 		select {
@@ -130,22 +188,44 @@ func (r *run) shell(c event.Command) {
 }
 
 // withShellContext is a message.send whose text begins with the context of the user commands that finished since
-// the last message; the command itself when none did or it does not read.
+// the last message; the command itself when none did or it does not read. The context taken is kept in sentShell
+// until Claude Code shows it got the message (sentShellReached), so a message that never ran gives it back.
 func (r *run) withShellContext(c event.Command) event.Command {
 	var m event.MessageSend
 	if json.Unmarshal(c.Data, &m) != nil {
 		return c
 	}
 	pending := r.shells.take()
-	if pending == "" {
+	if pending.empty() {
 		return c
 	}
-	m.Text = pending + "\n\n" + m.Text
+	m.Text = pending.text() + "\n\n" + m.Text
 	out, err := event.NewCommand(c.ID, c.Session, c.Kind, m)
 	if err != nil {
+		r.shells.restore(pending)
 		return c
 	}
+	r.sentShell = pending
 	return out
+}
+
+// sentShellReached takes a draft of the sidecar's during the turn: the first one but a turn.ended shows Claude Code
+// took the message, context included; a turn.ended before any (refused, interrupted before it began) gives the
+// context back for the next message.
+func (r *run) sentShellReached(d event.EventDraft) {
+	if r.sentShell.empty() {
+		return
+	}
+	if d.Kind == event.KindTurnEnded {
+		r.shells.restore(r.sentShell)
+	}
+	r.sentShell = shellCtx{}
+}
+
+// sentShellLost gives the context of a message the sidecar never took back for the next message.
+func (r *run) sentShellLost() {
+	r.shells.restore(r.sentShell)
+	r.sentShell = shellCtx{}
 }
 
 // shellContext is one finished command as Claude Code's own bash mode hands it to the model.
@@ -187,7 +267,9 @@ func shellEnv(env []string) []string {
 
 // runShell runs command in the agent's directory in its own process group, its stdin empty, to its end, the time
 // limit, a kill or ctx's end; it returns the output and the exit status (128 + the signal that ended it). err is set
-// only when the command did not start.
+// only when the command did not start. A command that exits on its own leaves its process group alone: what it
+// started in the background (`server &`) is what the user asked for, is not tracked and runs on until the sandbox
+// stops; only a kill, the time limit or ctx's end signals the group.
 func (a *Adapter) runShell(ctx context.Context, command string, kill <-chan struct{}) (shellResult, error) {
 	cmd := exec.Command(shellPath, "-c", command) //nolint:gosec // the owner's own command, run as the agent user
 	cmd.Dir, cmd.Env = a.cfg.Dir, shellEnv(a.cfg.Env)

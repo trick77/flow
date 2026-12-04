@@ -136,3 +136,109 @@ func TestReplay_shellRun(t *testing.T) {
 		}
 	}
 }
+
+// A shell run without a runId or a command is refused and leaves nothing behind that would forward interrupts.
+func TestShellRun_invalidRefused(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	for _, p := range []event.ShellRun{{RunID: "", Command: "ls"}, {RunID: "sh1", Command: "  "}} {
+		if _, err := r.h.Command(cmd(t, "bad-"+p.RunID, event.CmdShellRun, p)); err == nil {
+			t.Errorf("shell run %+v accepted", p)
+		}
+	}
+	_, _ = r.h.Command(cmd(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{}))
+	f.none(t)
+}
+
+// A stop of the shells only reaches the adapter while one runs and never interrupts the turn.
+func TestShellRun_shellsStopLeavesTheTurn(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	_, _ = r.h.Command(cmd(t, "i0", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true}))
+	f.none(t)
+	_, _ = r.h.Command(send(t, "m1", "hi"))
+	f.next(t)
+	_, _ = r.h.Command(cmd(t, "sh1", event.CmdShellRun, event.ShellRun{RunID: "sh1", Command: "sleep 9"}))
+	f.next(t)
+	_, _ = r.h.Command(cmd(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true}))
+	c := f.next(t)
+	var p event.TurnInterrupt
+	if c.ID != "i1" || json.Unmarshal(c.Data, &p) != nil || !p.Shells {
+		t.Errorf("adapter got %s %s", c.ID, c.Data)
+	}
+	f.none(t)
+	if r.h.Hello(0).Status != event.SessionStatusWorking {
+		t.Errorf("status %s after a shells stop", r.h.Hello(0).Status)
+	}
+	// The turn still ends as the agent's own, not as interrupted.
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	for _, e := range evs {
+		if e.Kind == event.KindTurnEnded {
+			var te event.TurnEnded
+			_ = json.Unmarshal(e.Data, &te)
+			if te.Outcome != event.TurnOutcomeCompleted || e.Cmd != "" {
+				t.Errorf("turn ended %+v cmd %q", te, e.Cmd)
+			}
+		}
+	}
+}
+
+// A shutdown when idle waits for the user's shell commands as for a turn; meanwhile no turn starts and no new
+// command runs.
+func TestShellRun_shutdownWhenIdleWaits(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	_, _ = r.h.Command(cmd(t, "sh1", event.CmdShellRun, event.ShellRun{RunID: "sh1", Command: "ls"}))
+	f.next(t)
+	d := draft(event.KindToolStarted, event.ToolStarted{ToolID: "shell-sh1", Name: "Bash", Kind: event.ToolKindBash,
+		Origin: event.ToolOriginUser})
+	d.Cmd = "sh1"
+	f.out <- d
+	r.waitKind(event.KindToolStarted, 1)
+	if _, err := r.h.Command(cmd(t, "sd", event.CmdHostShutdown,
+		event.HostShutdown{Reason: event.ShutdownReasonStop, WhenIdle: true})); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.next(t); c.Kind != event.CmdHostShutdown {
+		t.Errorf("adapter got %s", c.Kind)
+	}
+	if _, err := r.h.Command(send(t, "m1", "hi")); err != nil || !r.h.Queued("m1") {
+		t.Errorf("message while waiting to stop: err %v, queued %v", err, r.h.Queued("m1"))
+	}
+	if _, err := r.h.Command(cmd(t, "sh2", event.CmdShellRun, event.ShellRun{RunID: "sh2", Command: "ls"})); err == nil {
+		t.Error("a host waiting to stop took a shell run")
+	}
+	select {
+	case <-r.h.Stopped():
+		t.Fatal("stopped with a user command running")
+	case <-time.After(50 * time.Millisecond):
+	}
+	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "shell-sh1", Status: event.ToolStatusOk})
+	select {
+	case <-r.h.Stopped():
+	case <-time.After(5 * time.Second):
+		t.Fatal("no stop after the user command ended")
+	}
+	if n := count(r.events(), event.KindTurnStarted); n != 0 {
+		t.Errorf("%d turns started on a stopping host", n)
+	}
+}
+
+// When the adapter's run ends its user commands are gone: no interrupt is forwarded for them any more.
+func TestShellRun_adapterEndForgetsShells(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	_, _ = r.h.Command(cmd(t, "sh1", event.CmdShellRun, event.ShellRun{RunID: "sh1", Command: "ls"}))
+	f.next(t)
+	close(f.out)
+	select {
+	case <-r.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Pump did not return")
+	}
+	r.done <- nil // for the rig's stop
+	_, _ = r.h.Command(cmd(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{}))
+	_, _ = r.h.Command(cmd(t, "i2", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true}))
+	f.none(t)
+}

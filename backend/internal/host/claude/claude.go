@@ -114,6 +114,9 @@ type run struct {
 	tasks tasks
 	// shells are the user's bash-mode commands (shell.go): they run beside the sidecar, not in it.
 	shells shells
+	// sentShell is the bash-mode context the turn's message.send carried, until the sidecar shows Claude Code took
+	// it; a message that never ran gives it back.
+	sentShell shellCtx
 }
 
 // task is one background task of Claude Code's: its run, the call that started it (the UI shows the task on that
@@ -292,15 +295,25 @@ func (r *run) command(c event.Command) {
 		c = r.withShellContext(c)
 		r.sent = c
 	case event.CmdTurnInterrupt:
-		// Every stop ends the user's shell commands too.
-		r.shells.killAll()
-		// A stop of the background work interrupts no turn: the sidecar ignores it while one is open.
 		var p event.TurnInterrupt
-		if r.turn && (json.Unmarshal(c.Data, &p) != nil || !p.Background) {
+		bad := json.Unmarshal(c.Data, &p) != nil
+		// Every stop ends the user's shell commands too; a stop of only those is the adapter's alone: the turn and
+		// the background tasks go on, the sidecar never hears of it.
+		r.shells.killAll()
+		if !bad && p.Shells {
+			return
+		}
+		// A stop of the background work interrupts no turn: the sidecar ignores it while one is open.
+		if r.turn && (bad || !p.Background) {
 			r.interrupted = true
 		}
 	case event.CmdHostShutdown:
-		r.shells.killAll()
+		// A shutdown when idle waits for the user's shell commands as for the turn (the host stops once they
+		// ended); stop() ends whatever still runs when the host goes.
+		var p event.HostShutdown
+		if json.Unmarshal(c.Data, &p) != nil || !p.WhenIdle {
+			r.shells.killAll()
+		}
 		if r.p != nil {
 			r.p.shutdown = true
 		}
@@ -316,6 +329,8 @@ func (r *run) draft(d event.EventDraft) {
 		// The sidecar refused its start line: it would never run a turn. Stop it; the turn fails as an exit.
 		r.a.cfg.Log.Error("sidecar refused its start line")
 		r.p.kill()
+	} else if r.turn {
+		r.sentShellReached(d)
 	}
 	r.forward(d)
 }
@@ -366,8 +381,15 @@ func (r *run) endTurn(outcome event.TurnOutcome, code string) {
 // its turn. The next message starts a new one.
 func (r *run) ended() {
 	p := r.p
-	p.reap(r.a.cfg.KillWait, r.forward)
+	p.reap(r.a.cfg.KillWait, func(d event.EventDraft) {
+		if r.turn {
+			r.sentShellReached(d)
+		}
+		r.forward(d)
+	})
 	r.p = nil
+	// The sidecar died before Claude Code showed it took the message: its bash-mode context goes with the next one.
+	r.sentShellLost()
 	r.a.cfg.Log.Warn("sidecar ended", "exit", p.exitText(), "turnOpen", r.turn)
 	// The background tasks went with the process. A sidecar that ended its query cleanly reported them itself, and
 	// those ends passed above; the rest get theirs here, or the UI shows them running with nothing behind them.
