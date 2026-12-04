@@ -5,13 +5,13 @@ import { errorCode, replyPlan } from "../api";
 import type { ErrorCode, PlanAnswer, SessionRole } from "../api/types.gen";
 import { modeKeys } from "../composer/modes";
 import { Picker, type PickerOption } from "../composer/Picker";
-import {
-  PERMISSION_MODE_VALUES,
-  type PermissionMode,
-} from "../contract/events.gen";
+import type { PermissionMode } from "../contract/events.gen";
 import { Icon } from "../shell/Icon";
 import type { PlanItem } from "./fold";
 import { Markdown } from "./Markdown";
+
+// What the card offers until the catalog has loaded: the catalog's own list.
+const DEFAULT_MODES: readonly PermissionMode[] = ["plan", "auto"];
 
 // continueModes are the modes an approved plan can continue in: every mode
 // but plan itself, in the catalog's order, those above the cap left out.
@@ -25,9 +25,9 @@ export function continueModes(
   );
 }
 
-// defaultContinueMode: the session's mode when it is not plan, else auto for
-// an orchestrator session (offered only within the cap), else accept edits,
-// else the most careful one offered.
+// defaultContinueMode: the session's mode when it is offered (never plan),
+// else auto for an orchestrator session (offered only within the cap), else
+// the most careful one offered.
 export function defaultContinueMode(
   offered: readonly PermissionMode[],
   current?: PermissionMode,
@@ -35,7 +35,6 @@ export function defaultContinueMode(
 ): PermissionMode | undefined {
   if (current && offered.includes(current)) return current;
   if (role === "orchestrator" && offered.includes("auto")) return "auto";
-  if (offered.includes("accept_edits")) return "accept_edits";
   return offered[0];
 }
 
@@ -91,7 +90,7 @@ function Resolved({ item }: { item: PlanItem }) {
 export function PlanCard({
   item,
   sessionId,
-  modes = PERMISSION_MODE_VALUES,
+  modes = DEFAULT_MODES,
   modeCap,
   mode,
   role,
