@@ -4952,7 +4952,7 @@ func TestSubagentSecretRequestAnswered(t *testing.T) {
 		f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
 		f.push(jsonFrame("permission.asked", map[string]any{"id": "per_secret", "sessionID": child,
 			"action": "flow_request_secret", "resources": []string{"*"}, "save": []string{"*"},
-			"metadata": map[string]any{"input": map[string]any{"name": "GITHUB_TOKEN", "purpose": "push"}},
+			"metadata": map[string]any{"input": map[string]any{"name": "github-token", "purpose": "push"}},
 			"source":   map[string]any{"type": "tool", "messageID": "msg_c", "id": "call_secret"}}))
 	}
 	r := newRig(t, opts{serve: f})
@@ -4962,7 +4962,7 @@ func TestSubagentSecretRequestAnswered(t *testing.T) {
 	turnEvent(t, evs, event.KindPermissionRequested, &asked)
 	if asked.RequestID != "per_secret" || asked.Kind != event.PermissionKindSecret ||
 		asked.Tool != "flow_request_secret" || asked.CanAlwaysAllow ||
-		string(asked.Input) != `{"name":"GITHUB_TOKEN","purpose":"push"}` {
+		string(asked.Input) != `{"name":"github-token","purpose":"push"}` {
 		t.Errorf("request %+v, want the child's secret request", asked)
 	}
 	if _, err := r.h.Command(command(t, "r1", event.CmdPermissionReply, event.PermissionReply{

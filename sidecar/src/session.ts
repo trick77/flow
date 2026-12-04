@@ -27,6 +27,8 @@ import type {
 import { buildOptions, type StartAgent, type StartSpec } from "./options.js";
 import { toSDKMode, fromSDKMode } from "./modes.js";
 import {
+  BAD_SECRET_REQUEST,
+  badSecretRequest,
   permissionResult,
   planResult,
   questionResult,
@@ -889,6 +891,13 @@ export class Session {
       };
       if (signal.aborted || this.stopping || this.turn?.interrupted) {
         p.resolve({ behavior: "deny", message: INTERRUPTED, interrupt: true });
+        return;
+      }
+      // A secret request the owner could not answer never reaches them: the
+      // agent hears at once how to call it, and the tool's row ends denied.
+      if (badSecretRequest(toolName, input)) {
+        this.turn?.denied.add(opts.toolUseID);
+        p.resolve({ behavior: "deny", message: BAD_SECRET_REQUEST });
         return;
       }
       signal.addEventListener("abort", () => this.aborted(p), { once: true });

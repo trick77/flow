@@ -33,10 +33,13 @@ type replyCall struct {
 type fakeReplier struct {
 	fail  int
 	calls []replyCall
+	// sids are the sessions of the permission replies, in call order.
+	sids []string
 }
 
-func (f *fakeReplier) ReplyPermission(_ context.Context, _, requestID, decision, message string) error {
+func (f *fakeReplier) ReplyPermission(_ context.Context, sessionID, requestID, decision, message string) error {
 	f.calls = append(f.calls, replyCall{kind: "permission", id: requestID, decision: decision, message: message})
+	f.sids = append(f.sids, sessionID)
 	return f.failFirst()
 }
 
@@ -931,7 +934,7 @@ func TestRequests_clear(t *testing.T) {
 func secretFrame(sid string) Envelope {
 	return Envelope{Type: "permission.asked", SessionID: sid, Data: json.RawMessage(`{"id":"per_secret",` +
 		`"sessionID":"` + sid + `","action":"flow_request_secret","resources":["*"],"save":["*"],` +
-		`"metadata":{"input":{"name":"GITHUB_TOKEN","purpose":"push the release branch"}},` +
+		`"metadata":{"input":{"name":"github-token","purpose":"push the release branch"}},` +
 		`"source":{"type":"tool","messageID":"msg_1","id":"call_secret"}}`)}
 }
 
@@ -953,7 +956,7 @@ func TestRequests_secret(t *testing.T) {
 			want := event.PermissionRequested{RequestID: "per_secret", ToolID: "call_secret",
 				Tool: "flow_request_secret", Kind: event.PermissionKindSecret, Cwd: "/home/flow/work/.sessions/wal",
 				Mode:  event.PermissionModeAsk,
-				Input: json.RawMessage(`{"name":"GITHUB_TOKEN","purpose":"push the release branch"}`)}
+				Input: json.RawMessage(`{"name":"github-token","purpose":"push the release branch"}`)}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("request = %+v, want %+v", got, want)
 			}
@@ -964,24 +967,49 @@ func TestRequests_secret(t *testing.T) {
 	}
 }
 
-// A secret prompt without an input, or without a name in it, is still shown: the agent waits for an answer, and the
-// server refuses a value without a valid name.
+// A secret prompt without a valid name or a purpose is never shown: it is rejected at once on the session it came
+// from, a child's included, with a note telling the agent how to call request_secret. The server's reply frame for
+// it is our own doing and shows nothing either.
 func TestRequests_secretWithoutName(t *testing.T) {
-	for _, data := range []string{
-		`{"id":"per_secret","action":"flow_request_secret","resources":["*"],"save":["*"]}`,
-		`{"id":"per_secret","action":"flow_request_secret","resources":["*"],"metadata":{"input":null}}`,
-		`{"id":"per_secret","action":"flow_request_secret","resources":["*"],"metadata":{"input":{"purpose":"x"}}}`,
-	} {
-		q := newRequests(&fakeReplier{}, nil)
-		drafts := q.frame(t.Context(), Envelope{Type: "permission.asked", SessionID: requestSID,
-			Data: json.RawMessage(data)}, true)
-		if len(drafts) != 1 {
-			t.Fatalf("%s: %d drafts, want one", data, len(drafts))
+	for _, sid := range []string{requestSID, "ses_child"} {
+		for _, input := range []string{
+			``,
+			`null`,
+			`{}`,
+			`{"purpose":"x"}`,
+			`{"name":"GitHub-token","purpose":"push"}`,
+			`{"name":"gh/token","purpose":"push"}`,
+			`{"name":"gh-token","purpose":""}`,
+			`{"name":"gh-token"}`,
+			`{"name":7,"purpose":"push"}`,
+		} {
+			data := `{"id":"per_secret","sessionID":"` + sid + `","action":"flow_request_secret","resources":["*"],` +
+				`"save":["*"],"source":{"type":"tool","messageID":"msg_1","id":"call_secret"}`
+			if input != "" {
+				data += `,"metadata":{"input":` + input + `}`
+			}
+			data += `}`
+			r := &fakeReplier{}
+			q := newRequests(r, nil)
+			if drafts := q.frame(t.Context(), Envelope{Type: "permission.asked", SessionID: sid,
+				Data: json.RawMessage(data)}, true); len(drafts) != 0 {
+				t.Errorf("%s %s: %d drafts, want none", sid, input, len(drafts))
+			}
+			want := replyCall{kind: "permission", id: "per_secret", decision: "reject", message: badSecretRequest}
+			if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0], want) || r.sids[0] != sid {
+				t.Errorf("%s %s: calls %+v on %v, want %+v on %s", sid, input, r.calls, r.sids, want, sid)
+			}
+			if q.shown != nil || len(q.queue) != 0 {
+				t.Errorf("%s %s: shown %+v, queue %d, want nothing held", sid, input, q.shown, len(q.queue))
+			}
+			if drafts := q.frame(t.Context(), repliedFrame(t, "per_secret", "reject"), true); len(drafts) != 0 {
+				t.Errorf("%s %s: %d drafts for our own reply frame, want none", sid, input, len(drafts))
+			}
 		}
-		got := permissionRequested(t, drafts[0])
-		if got.Kind != event.PermissionKindSecret || got.CanAlwaysAllow || got.Tool != "flow_request_secret" {
-			t.Errorf("%s: request %+v, want a secret request never allowed always", data, got)
-		}
+	}
+	if badSecretRequest != "request_secret needs a name (lowercase letters, digits, `.`, `_`, `-`) and a purpose. "+
+		"Load the tool's schema and call it again with both." {
+		t.Errorf("note %q", badSecretRequest)
 	}
 }
 

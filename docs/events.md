@@ -268,7 +268,7 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 | `tool_progress` | `tool.progress` |
 | `TodoWrite` input `todos[{content,status,activeForm}]`; `TaskCreate`/`TaskUpdate` | `todo.updated` (the sidecar keeps the list) |
 | `canUseTool(toolName, input, {toolUseID, requestId, suggestions})` | `permission.requested` (`canAlwaysAllow` = suggestions present) |
-| `canUseTool("mcp__flow__request_secret", {name, purpose})` | `permission.requested` kind `secret`, `input` `{name, purpose}`, `canAlwaysAllow` false (never "always"); the value is in no event |
+| `canUseTool("mcp__flow__request_secret", {name, purpose})` | `permission.requested` kind `secret`, `input` `{name, purpose}`, `canAlwaysAllow` false (never "always"); the value is in no event; a call whose `name` is no valid name (`layout.ValidName`) or whose `purpose` is empty (a model calling the deferred tool before loading its schema sends `{}`) is denied at once with a note telling the agent to load the schema and call again, no `permission.requested`, its `tool.finished` status `denied` |
 | `canUseTool("AskUserQuestion", {questions})` | `question.asked`; reply = allow with `updatedInput.answers` keyed by question text |
 | `canUseTool("ExitPlanMode", {plan?})` | `plan.proposed` (**provisional**: approval path not documented; allow = approve, deny + message = keep planning); an orchestrator session is created in `plan`; an approval without `mode` continues it in `auto` while it is still in plan mode, held to the cap, not when the cap is `plan` |
 | hook `PreToolUse`, matcher `Agent\|Task`, `onFailure: "block"` | no event: the sidecar returns `updatedInput` = the call's input plus `run_in_background: false`, in a session with a role also with the model and effort rewritten, and, only when the call's permission mode is `auto`, the permission decision allow, for the launch only (in a session with a role a `fork` call is denied instead; below, "Subagents in the foreground") |
@@ -419,6 +419,8 @@ action when the frame names one it does not hold, with that call's `input` besid
 `shell` → `command`, `edit` → `edit` (or `write` when the call is OpenCode's write tool), `read` → `read`,
 `webfetch` and `websearch` → `web`, `flow_request_secret` → `secret` (tool always the action, input the frame's
 `metadata.input` `{name, purpose}`, never `canAlwaysAllow`, an `allow_always` sent as `once`, the value in no event;
+a frame whose input has no valid name or an empty purpose is not shown: the adapter rejects it at once on the frame's
+session, a child's included, with a note telling the agent to load the schema and call again;
 every mode's rules end with `{flow_request_secret, *, ask}`, without which OpenCode never asks for an MCP tool),
 anything else `other`. A request names every resource it covers: `command` and
 `path` carry all of them joined by `, ` (paths relative to the working directory), and for `web` and `other` the

@@ -2662,6 +2662,86 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(h.drafts.some((d) => d.kind === "permission.requested")).toBe(false);
   });
 
+  it("a request_secret call without a valid name or purpose is denied at once, its row denied", async () => {
+    const bad: Record<string, unknown>[] = [
+      {},
+      { name: "GitHub-token", purpose: "push" },
+      { name: "gh/token", purpose: "push" },
+      { name: "gh-token", purpose: "" },
+    ];
+    const got: PermissionResult[] = [];
+    let good: PermissionResult | undefined;
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        for (const [i, input] of bad.entries()) {
+          const id = `toolu_s${i}`;
+          ctx.emit(
+            assistant(`msg_s${i}`, [
+              {
+                type: "tool_use",
+                id,
+                name: "mcp__flow__request_secret",
+                input,
+              },
+            ]),
+          );
+          const r = await ctx.ask("mcp__flow__request_secret", input, {
+            toolUseID: id,
+            requestId: `req_s${i}`,
+          });
+          got.push(r);
+          ctx.emit({
+            ...base,
+            type: "user",
+            parent_tool_use_id: null,
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: id,
+                  content: r.behavior === "deny" ? r.message : "",
+                  is_error: true,
+                },
+              ],
+            },
+          });
+        }
+        good = await ctx.ask(
+          "mcp__flow__request_secret",
+          { name: "gh-token", purpose: "push the branch" },
+          { toolUseID: "toolu_ok", requestId: "req_ok" },
+        );
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "go", origin: "user" });
+    expect((await h.kind("permission.requested")).data).toMatchObject({
+      requestId: "req_ok",
+      kind: "secret",
+    });
+    const message =
+      "request_secret needs a name (lowercase letters, digits, `.`, `_`, `-`) and a purpose. Load the tool's schema and call it again with both.";
+    expect(got).toEqual(bad.map(() => ({ behavior: "deny", message })));
+    const finished = h.drafts.filter((d) => d.kind === "tool.finished");
+    expect(finished.map((d) => d.data)).toEqual(
+      bad.map((_, i) =>
+        expect.objectContaining({ toolId: `toolu_s${i}`, status: "denied" }),
+      ),
+    );
+    expect(
+      h.drafts.filter((d) => d.kind === "permission.requested"),
+    ).toHaveLength(1);
+    h.send("permission.reply", { requestId: "req_ok", decision: "deny" });
+    await h.kind("turn.ended");
+    await h.close();
+    expect(good).toMatchObject({ behavior: "deny" });
+  });
+
   it("review 13: a message the mapping cannot handle is passed through and the turn goes on", async () => {
     const sdk = fakeSDK([
       async (ctx) => {

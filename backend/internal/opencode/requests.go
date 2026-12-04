@@ -10,6 +10,7 @@ import (
 
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/layout"
 )
 
 // replier is what a request needs from the server: the three calls that answer or withdraw one.
@@ -170,6 +171,10 @@ func (q *requests) permissionAsked(ctx context.Context, e Envelope, live bool) [
 	}
 	p.Tool = d.Action
 	if p.Kind == event.PermissionKindSecret {
+		if !secretInputValid(d.Metadata.Input) {
+			q.refuseSecret(ctx, d.ID, e.SessionID)
+			return nil
+		}
 		return q.add(ctx, secretAsked(e, p, d.Metadata.Input), live)
 	}
 	if tool != nil && d.Source.ID != "" {
@@ -190,8 +195,7 @@ func (q *requests) permissionAsked(ctx context.Context, e Envelope, live bool) [
 // session like any child's prompt. The prompt stays open at least 20 minutes, time enough for the owner to type. The
 // tool is the action, whatever the turn holds for the call, and the input is the frame's own metadata.input, the name
 // and purpose the owner decides on. Never "always", whatever save offers: a secret is granted by typing it, each time.
-// A frame without an input or a valid name is shown all the same: the agent waits for an answer, and the server
-// refuses to hand over a value without a valid name.
+// A frame without a valid name or a purpose never gets here: permissionAsked refuses it (refuseSecret).
 func secretAsked(e Envelope, p event.PermissionRequested, input json.RawMessage) *entry {
 	p.CanAlwaysAllow = false
 	if len(input) > 0 && string(input) != "null" {
@@ -199,6 +203,39 @@ func secretAsked(e Envelope, p event.PermissionRequested, input json.RawMessage)
 	}
 	return &entry{kind: permissionRequest, id: p.RequestID, sid: e.SessionID, secret: true,
 		draft: adapterkit.Draft(event.KindPermissionRequested, p)}
+}
+
+// badSecretRequest is what the agent hears for a request_secret call refused by refuseSecret.
+const badSecretRequest = "request_secret needs a name (lowercase letters, digits, `.`, `_`, `-`) and a purpose. " +
+	"Load the tool's schema and call it again with both."
+
+// secretInputValid reports whether a request_secret call's input names a secret the server can store (a
+// layout.ValidName) and says what for (a non-empty purpose).
+func secretInputValid(input json.RawMessage) bool {
+	var in struct {
+		Name    any `json:"name"`
+		Purpose any `json:"purpose"`
+	}
+	if json.Unmarshal(input, &in) != nil {
+		return false
+	}
+	name, _ := in.Name.(string)
+	purpose, _ := in.Purpose.(string)
+	return layout.ValidName(name) && purpose != ""
+}
+
+// refuseSecret rejects a request_secret prompt without a valid name or a purpose at once, on the session it came from
+// (a child's included), with a note telling the agent how to call it: a model that calls the deferred tool before
+// loading its schema sends {}, and the owner could not hand a value over for it. Nothing is shown.
+func (q *requests) refuseSecret(ctx context.Context, id, sid string) {
+	if q.held(id) || q.replied[id] {
+		return
+	}
+	q.log.Warn("opencode secret request without a valid name or purpose refused", "request", id)
+	q.markReplied(id)
+	if err := q.r.ReplyPermission(ctx, sid, id, "reject", badSecretRequest); err != nil {
+		q.log.Warn("opencode permission not refused", "request", id, "err", err)
+	}
 }
 
 // kindFor is the Flow kind of a permission's action: a shell command, a file edit, a write, a read, a fetch or a
