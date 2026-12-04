@@ -2662,12 +2662,13 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(h.drafts.some((d) => d.kind === "permission.requested")).toBe(false);
   });
 
-  it("a request_secret call without a valid name or purpose is denied at once, its row denied", async () => {
+  it("a request_secret call without a valid name or a purpose of at most 1000 characters is denied at once, its row denied", async () => {
     const bad: Record<string, unknown>[] = [
       {},
       { name: "GitHub-token", purpose: "push" },
       { name: "gh/token", purpose: "push" },
       { name: "gh-token", purpose: "" },
+      { name: "gh-token", purpose: "ä".repeat(1001) },
     ];
     const got: PermissionResult[] = [];
     let good: PermissionResult | undefined;
@@ -2710,7 +2711,7 @@ describe("stdio loop against a stand-in SDK", () => {
         }
         good = await ctx.ask(
           "mcp__flow__request_secret",
-          { name: "gh-token", purpose: "push the branch" },
+          { name: "gh-token", purpose: "😀".repeat(1000) },
           { toolUseID: "toolu_ok", requestId: "req_ok" },
         );
         ctx.emit(result(u));
@@ -2725,7 +2726,7 @@ describe("stdio loop against a stand-in SDK", () => {
       kind: "secret",
     });
     const message =
-      "request_secret needs a name (lowercase letters, digits, `.`, `_`, `-`) and a purpose. Load the tool's schema and call it again with both.";
+      "request_secret needs a name (lowercase letters, digits, `.`, `_`, `-`) and a purpose of at most 1000 characters. Load the tool's schema and call it again with both.";
     expect(got).toEqual(bad.map(() => ({ behavior: "deny", message })));
     const finished = h.drafts.filter((d) => d.kind === "tool.finished");
     expect(finished.map((d) => d.data)).toEqual(

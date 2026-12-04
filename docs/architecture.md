@@ -412,7 +412,7 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
 | root fs `/opt/flow/releases/<v>/`, `/etc/flow/` | flowd, sidecar, config, Claude settings layer | versioned, root-owned |
 | home volume `/srv/flow-home/` | `claude/` (`CLAUDE_CONFIG_DIR`), `config/` + `data/` (XDG for OpenCode), `agent-config/` (config sync), `cache/{go-mod,go-build,golangci-lint,npm}` | one volume, kept apart from the root filesystem so it outlives a rebuild; the build and lint caches live there so a gate in a rebuilt sandbox starts warm (measured: a per-container GOCACHE left every new sandbox compiling ship, the project and the lint analysis cold), both are safe for concurrent use and Go trims unused build-cache entries itself |
 | image `/opt/ms-playwright` | Playwright's browsers | the volume is not mounted when the image is built |
-| tmpfs `/run/flow/` | sockets, `credentials/` (gh hosts.yml, provider env), `session-env/<id>.env` (root 0700: each host unit's EnvironmentFile), `secrets/<id>/<name>` (agent 0600 in an agent 0700 directory, root 0711 above: a session's secrets, see 5), `projects.json` (the project list for `list_projects`) | gone at reboot, never on disk |
+| tmpfs `/run/flow/` | sockets, `credentials/` (gh hosts.yml, provider env), `session-env/<id>.env` (root 0700: each host unit's EnvironmentFile), `secrets/<id>/<name>` and `secrets/<id>/.pending/<key>` (agent 0600 in agent 0700 directories, root 0711 above: a session's secrets and the values staged for its open secret requests, see 5), `projects.json` (the project list for `list_projects`) | gone at reboot, never on disk |
 
 - **Project namespace.** Every project's checkouts, worktrees and directory claims sit below its `<project-dir>`:
   session names are unique only per project, and the repository directory drops the owner (`owner1/foo` and
@@ -526,13 +526,19 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
   ran in this boot, made there by flowd at that host start, since the password depends on no provider key. A restart
   or a stop waits for the running OpenCode turns, for at most 10 minutes; an owed one is a marker file beside the
   two, so a restarted flowd carries it out instead of losing it.
-- **Session secrets**: a value the owner typed for one session. `PUT /v1/sessions/{id}/secrets/{name}` (raw body,
-  `application/octet-stream`, never JSON, at most `flowdproto.MaxSecret`, 64 KiB; 413 beyond) writes it to
-  `layout.SecretFile` (`/run/flow/secrets/<id>/<name>`, tmpfs, agent 0600, temp file + rename); `DELETE` on the same
-  route removes it, a missing one is no error. Both names are `layout.ValidName`s, the session must have a spec.
-  Every session stop (stop or archive) removes the session's directory. No log line, error text or event carries the
-  value; refusals name the length. Every session of a sandbox runs as the same user: this keeps a value off disk and
-  out of logs, it does not separate sessions from each other.
+- **Session secrets**: a value the owner typed for one secret request of one session.
+  `PUT /v1/sessions/{id}/secrets/{key}` (raw body, `application/octet-stream`, never JSON, at most `flowdproto.MaxSecret`,
+  64 KiB; 413 beyond) stages it at `layout.SecretPendingFile` (`/run/flow/secrets/<id>/.pending/<key>`, tmpfs, agent
+  0600, temp file + rename, every step through an `os.Root` on the session's directory: below it everything is the
+  agent's); `key` is `layout.SecretKey(requestId)`, hex of a sha256 prefix, since a provider's request id need not be
+  a valid name. `DELETE` on the same route removes the staged value, a missing one is no error. flowd never writes
+  the secret itself: the session's host renames the staged file to `layout.SecretFile`
+  (`/run/flow/secrets/<id>/<name>`, the request's `input.name`) when it accepts the server's `permission.reply`
+  `allow_once` with `provided`, replacing an earlier secret of that name only then, and removes it when the request
+  ends any other way (deny, expiry, interrupt, a newer request). The host runs as the agent user, whose directories
+  these are. Every session stop (stop or archive) removes the session's directory. No log line, error text or event
+  carries the value; refusals name the length. Every session of a sandbox runs as the same user: this keeps a value
+  off disk and out of logs, it does not separate sessions from each other.
 - **GitHub App, Flow side** (`internal/github`, sources:
   [user tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app),
   [refresh](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens)).
@@ -630,15 +636,19 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
   repositories goes through `gh`/`git` with the session's own credentials; other sandboxes and sessions are not
   reachable from it.
 - **`request_secret`** (`name`, a `layout.ValidName`; `purpose`, one sentence for the owner): the tool asks nobody.
-  The agent's permission step asks the owner (kind `secret`), and before the call is let through Flow sends the
-  typed value to flowd, which writes `layout.SecretFile` (session secrets, see 5). The tool then only checks that a
+  The agent's permission step asks the owner (kind `secret`). Flow has flowd stage the typed value for the request,
+  then sends the reply; the host moves the value to `layout.SecretFile` before the agent hears the allow (session
+  secrets, see 5). The browser's reply route grants no secret: the host refuses an allow without the staged value
+  (`request_not_pending`), so only a deny goes that way. The tool then only checks that a
   regular file is there and answers its path, never opening it; no file (declined, or a call let through without
   the owner's value) is an error, never a path (fail closed). No session id in its environment: an error. The
   model uses the value by reference (`"$(cat <path>)"`, a file argument). The file lasts until the session stops;
   every session of the sandbox runs as the same user, so nothing separates one session's secrets from another's.
   The owner's answer never offers "always": every secret is asked for. Claude: `_meta`
-  `anthropic/requiresUserInteraction: true`, no `readOnlyHint`; measured on Claude Code 2.1.336, the permission
-  callback then fires in plan and in auto mode too. OpenCode: a permission rule the adapter sets. Both agents'
+  `anthropic/requiresUserInteraction: true`, no `readOnlyHint`; measured on Claude Code 2.1.336 / SDK 0.3.336, the
+  permission callback then fires in every mode Flow maps, `bypassPermissions` (full access) included, although the
+  SDK warns there that `canUseTool` is not invoked for ordinary calls. OpenCode: a permission rule the adapter sets.
+  A call without a valid name or with a purpose that is empty or over 1000 characters is refused at once. Both agents'
   notes tell the model never to ask for a secret in chat.
 - **Claude**: the SDK's `mcpServers: {flow: {type: "stdio", command, args, env}}`
   ([typescript](https://code.claude.com/docs/en/agent-sdk/typescript)), set by the host's start spec. Claude Code

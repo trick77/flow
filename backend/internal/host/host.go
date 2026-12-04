@@ -11,8 +11,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,6 +28,7 @@ import (
 	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/hostproto"
+	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/turnfacts"
 )
 
@@ -91,6 +95,9 @@ type Config struct {
 	ResumeReason event.ResumeReason
 	Now          func() time.Time
 	Log          *slog.Logger
+	// Root is the file system root layout's paths are below (the secrets the host moves in): "" is /, tests point it
+	// at a directory of their own.
+	Root string
 }
 
 // Host is one session's host.
@@ -630,15 +637,18 @@ func (h *Host) apply(c event.Command, p any) error {
 		h.send(c)
 	case *event.PermissionReply:
 		req := h.pendingPerm
+		if h.pendingKind == event.KindPermissionRequested && h.pendingID == p.RequestID {
+			if err := h.secretReply(req, p); err != nil {
+				return err
+			}
+		}
 		if err := h.resolve(event.KindPermissionRequested, p.RequestID); err != nil {
 			return err
 		}
 		decision := event.PermissionDecision(p.Decision)
-		if p.Decision == event.ReplyDecisionAllowAlways && req != nil &&
-			(!req.CanAlwaysAllow || req.Kind == event.PermissionKindSecret) {
+		if p.Decision == event.ReplyDecisionAllowAlways && req != nil && !req.CanAlwaysAllow {
 			// The provider offered no rule to remember: Flow remembers this exact request for the session (logged as
-			// the owner chose it), the agent hears allow once. A request with nothing to match is allowed once, so
-			// is a secret (never remembered, see rememberKey), whatever the provider offered.
+			// the owner chose it), the agent hears allow once. A request with nothing to match is allowed once.
 			if !h.remember(req) {
 				decision = event.PermissionDecisionAllowOnce
 			}
@@ -791,9 +801,68 @@ func (h *Host) resolve(kind event.EventKind, id string) error {
 	if h.pendingKind != kind || h.pendingID != id {
 		return &CommandError{Code: hostproto.CodeNotPending, Detail: id}
 	}
-	h.pendingID, h.pendingKind, h.pendingPerm = "", "", nil
+	h.endRequest()
 	return nil
 }
+
+// endRequest forgets the open request; callers hold mu. A secret request's staged value goes with it, so a value
+// the owner typed for a request that ended any other way than an accepted reply (deny, expiry, interrupt, a newer
+// request) never becomes the secret, and an earlier secret of that name stays. After an accepted reply secretReply
+// has moved it already.
+func (h *Host) endRequest() {
+	if h.pendingKind == event.KindPermissionRequested {
+		h.dropStaged(h.pendingPerm)
+	}
+	h.pendingID, h.pendingKind, h.pendingPerm = "", "", nil
+}
+
+// secretReply checks a reply to the open permission request r against what a secret request takes, and moves the
+// staged value in when it is the allow; callers hold mu. A secret is granted only by its value: an allow without
+// provided is refused (not pending, the request stays open), and so is provided on any other request. The provided
+// allow renames layout.SecretPendingFile (the request's layout.SecretKey) to layout.SecretFile of the request's name,
+// atomically in the session's directory, replacing an earlier secret of that name only now; no staged value or a
+// name that is not a layout.ValidName is refused too. The host runs as the agent user, whose directories these are.
+func (h *Host) secretReply(r *event.PermissionRequested, p *event.PermissionReply) error {
+	secret := r != nil && r.Kind == event.PermissionKindSecret
+	switch {
+	case p.Provided:
+		if !secret || p.Decision != event.ReplyDecisionAllowOnce {
+			return &CommandError{Code: hostproto.CodeNotPending, Detail: "provided on a request that takes no value"}
+		}
+	case secret && p.Decision != event.ReplyDecisionDeny:
+		return &CommandError{Code: hostproto.CodeNotPending, Detail: "a secret is allowed only with its value"}
+	default:
+		return nil
+	}
+	var in struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(r.Input, &in) != nil || !layout.ValidName(in.Name) {
+		return &CommandError{Code: hostproto.CodeNotPending, Detail: "secret request without a valid name"}
+	}
+	id := h.cfg.Spec.Session.ID
+	from := h.path(layout.SecretPendingFile(id, layout.SecretKey(r.RequestID)))
+	if err := os.Rename(from, h.path(layout.SecretFile(id, in.Name))); err != nil {
+		// The error names paths only, never a value.
+		h.cfg.Log.Warn("secret not moved in", "request", r.RequestID, "secret", in.Name, "err", err)
+		return &CommandError{Code: hostproto.CodeNotPending, Detail: "no value staged for " + r.RequestID}
+	}
+	return nil
+}
+
+// dropStaged removes the staged value of secret request r, if it is one and has one.
+func (h *Host) dropStaged(r *event.PermissionRequested) {
+	if r == nil || r.Kind != event.PermissionKindSecret {
+		return
+	}
+	p := h.path(layout.SecretPendingFile(h.cfg.Spec.Session.ID, layout.SecretKey(r.RequestID)))
+	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		h.cfg.Log.Warn("staged secret not removed", "request", r.RequestID, "err", err)
+	}
+}
+
+// path is a layout path below Config.Root.
+func (h *Host) path(p string) string { return filepath.Join(h.cfg.Root, p) }
 
 // remember adds a request to the session's allow list; false when it has nothing exact to match.
 func (h *Host) remember(r *event.PermissionRequested) bool {
@@ -1035,7 +1104,7 @@ func (h *Host) expire(cmd string) {
 		h.append(event.KindPlanResolved, cmd, event.PlanResolved{RequestID: h.pendingID,
 			Decision: event.PlanDecisionExpired})
 	}
-	h.pendingID, h.pendingKind, h.pendingPerm = "", "", nil
+	h.endRequest()
 }
 
 // strayEnd reports a turn.ended draft the adapter marked as the end of a turn it announced, while the open turn is
@@ -1205,16 +1274,19 @@ func (h *Host) request(d event.EventDraft) {
 		h.refuse(d.Kind, req.RequestID)
 		return
 	}
-	h.pendingPerm = nil
+	var perm *event.PermissionRequested
 	if d.Kind == event.KindPermissionRequested {
 		var p event.PermissionRequested
 		if json.Unmarshal(d.Data, &p) == nil {
 			if key, ok := rememberKey(&p); ok && h.allowed[key] && h.allowRemembered(p.RequestID) {
 				return
 			}
-			h.pendingPerm = &p
+			perm = &p
 		}
 	}
+	// A request still open is no longer the host's to answer: it is forgotten, its staged value with it.
+	h.endRequest()
+	h.pendingPerm = perm
 	h.pendingID, h.pendingKind = req.RequestID, d.Kind
 	if d.Kind == event.KindQuestionAsked {
 		var q event.QuestionAsked
@@ -1269,7 +1341,7 @@ func (h *Host) withdraw(d event.EventDraft) bool {
 		h.cfg.Log.Warn("adapter resolution dropped", "kind", d.Kind, "request", r.RequestID)
 		return false
 	}
-	h.pendingID, h.pendingKind, h.pendingPerm = "", "", nil
+	h.endRequest()
 	return true
 }
 

@@ -102,7 +102,7 @@ func (s *Supervisor) Handler(token string) http.Handler {
 	})
 	mux.HandleFunc(flowdproto.RouteSecretPut, s.putSecretRoute)
 	mux.HandleFunc(flowdproto.RouteSecretDelete, func(w http.ResponseWriter, r *http.Request) {
-		reply(w, struct{}{}, s.DropSecret(r.Context(), r.PathValue("id"), r.PathValue("name")))
+		reply(w, struct{}{}, s.DropSecret(r.Context(), r.PathValue("id"), r.PathValue("key")))
 	})
 	mux.HandleFunc(flowdproto.RouteJournal, s.journalRoute)
 	mux.HandleFunc(flowdproto.RouteEvents, s.events)
@@ -224,7 +224,7 @@ func (s *Supervisor) putSecretRoute(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, flowdproto.CodeInvalid, "secret body unreadable")
 		return
 	}
-	reply(w, struct{}{}, s.PutSecret(r.Context(), r.PathValue("id"), r.PathValue("name"), value))
+	reply(w, struct{}{}, s.PutSecret(r.Context(), r.PathValue("id"), r.PathValue("key"), value))
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {

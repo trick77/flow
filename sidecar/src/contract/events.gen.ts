@@ -654,6 +654,12 @@ export interface PermissionReply {
   requestId: string;
   decision: ReplyDecision;
   message?: string;
+  /**
+   * Set by the server only, with allow_once, after the owner's value for a secret request was staged in
+   * the sandbox; the browser's reply route never sets it. The host refuses an allow of a secret request
+   * without it.
+   */
+  provided?: boolean;
 }
 
 export interface QuestionReply {

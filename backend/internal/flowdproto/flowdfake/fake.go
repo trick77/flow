@@ -110,7 +110,10 @@ type host struct {
 	pending  []event.EventDraft // the rest of a paused turn
 	waitFor  string             // request id the turn waits on
 	waitKind event.EventKind    // and the kind that asked
-	started  time.Time
+	// waitSecret: the request waited on is a permission request of kind secret, for the secret waitName.
+	waitSecret bool
+	waitName   string
+	started    time.Time
 }
 
 // New returns a fake flowd for sandbox.
@@ -373,10 +376,26 @@ func (f *Fake) Command(_ context.Context, c event.Command) (flowdproto.CommandRe
 	if err != nil {
 		return flowdproto.CommandResult{}, err
 	}
+	if r, ok := p.(*event.PermissionReply); ok && !f.replyTaken(h, r) {
+		return flowdproto.CommandResult{}, fmt.Errorf("%w: %s", flowdproto.ErrNotPending, r.RequestID)
+	}
 	h.cmds[c.ID] = true
 	f.apply(h, c.ID, p)
 	f.notify()
 	return flowdproto.CommandResult{ID: c.ID, Queued: queued(h, c)}, nil
+}
+
+// replyTaken reports whether the host takes a permission reply, as the real host decides for secrets: a secret
+// request is allowed only with provided and its value staged, and provided fits nothing else. Any other reply to a
+// request the turn does not wait on is taken and ignored, as the fake always did. Callers hold mu.
+func (f *Fake) replyTaken(h *host, r *event.PermissionReply) bool {
+	waiting := h.waitFor == r.RequestID && h.waitKind == event.KindPermissionRequested
+	if r.Provided {
+		_, staged := f.secrets[stagedKey(h.spec.ID, layout.SecretKey(r.RequestID))]
+		return waiting && h.waitSecret && staged && layout.ValidName(h.waitName) &&
+			r.Decision == event.ReplyDecisionAllowOnce
+	}
+	return !waiting || !h.waitSecret || r.Decision == event.ReplyDecisionDeny
 }
 
 // queued reports, as the real host does, whether a message.send waits in the queue.
@@ -428,6 +447,13 @@ func (f *Fake) apply(h *host, cmd string, p any) {
 		}
 	case *event.PermissionReply:
 		if h.waitFor == p.RequestID {
+			if h.waitSecret {
+				// As the host: the staged value becomes the secret on the provided allow, and goes otherwise.
+				if p.Provided {
+					f.moveStaged(h.spec.ID, p.RequestID, h.waitName)
+				}
+				f.dropStaged(h.spec.ID, p.RequestID)
+			}
 			f.append(h, event.KindPermissionResolved, cmd, event.PermissionResolved{RequestID: p.RequestID,
 				Decision: event.PermissionDecision(p.Decision), Message: p.Message})
 			f.resume(h)
@@ -498,7 +524,7 @@ func (f *Fake) startTurn(h *host, cmd string, m event.MessageSend) {
 
 // resume plays the turn's drafts until one waits for the owner or the script ends.
 func (f *Fake) resume(h *host) {
-	h.waitFor, h.waitKind = "", ""
+	h.waitFor, h.waitKind, h.waitSecret, h.waitName = "", "", false, ""
 	if h.state.Status != event.SessionStatusWorking {
 		f.setStatus(h, event.SessionStatusWorking)
 	}
@@ -518,6 +544,15 @@ func (f *Fake) resume(h *host) {
 		case event.KindPermissionRequested, event.KindQuestionAsked, event.KindPlanProposed:
 			_ = json.Unmarshal(d.Data, &req)
 			h.waitFor, h.waitKind = req.RequestID, d.Kind
+			var p event.PermissionRequested
+			if d.Kind == event.KindPermissionRequested && json.Unmarshal(d.Data, &p) == nil &&
+				p.Kind == event.PermissionKindSecret {
+				var in struct {
+					Name string `json:"name"`
+				}
+				_ = json.Unmarshal(p.Input, &in)
+				h.waitSecret, h.waitName = true, in.Name
+			}
 			f.setStatus(h, map[event.EventKind]event.SessionStatus{
 				event.KindPermissionRequested: event.SessionStatusApproval,
 				event.KindQuestionAsked:       event.SessionStatusQuestion,
@@ -542,7 +577,10 @@ func (f *Fake) endTurn(h *host, outcome event.TurnOutcome, cmd string) {
 		f.append(h, event.KindPlanResolved, cmd, event.PlanResolved{RequestID: h.waitFor,
 			Decision: event.PlanDecisionExpired})
 	}
-	h.waitFor, h.waitKind = "", ""
+	if h.waitSecret {
+		f.dropStaged(h.spec.ID, h.waitFor)
+	}
+	h.waitFor, h.waitKind, h.waitSecret, h.waitName = "", "", false, ""
 	h.pending = nil
 	f.append(h, event.KindTurnEnded, cmd, event.TurnEnded{Outcome: outcome,
 		DurationMs: f.Now().Sub(h.started).Milliseconds()})

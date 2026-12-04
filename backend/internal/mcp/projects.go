@@ -19,9 +19,9 @@ const projectsNotDelivered = "The project list has not been delivered yet. Try a
 
 const projectsUnreadable = "The project list cannot be read."
 
-// listProjectsTool serves the project list flowd writes on every environment push, read fresh on every call. The
-// current mark is the server's own: exactly the project named by ProjectIDVar, whatever the file marks (none
-// without the variable).
+// listProjectsTool serves the project list flowd writes on every environment push, read fresh on every call. With
+// ProjectIDVar set the current mark is the server's own: exactly the project it names, whatever the file marks.
+// Without it (a host started from a spec written before the variable existed) the file's marks stand.
 func (s *server) listProjectsTool() tool {
 	return tool{
 		name:        "list_projects",
@@ -47,7 +47,9 @@ func (s *server) listProjectsTool() tool {
 			}
 			for i := range doc.Projects {
 				p := &doc.Projects[i]
-				p.Current = s.projectID != "" && p.ID == s.projectID
+				if s.projectID != "" {
+					p.Current = p.ID == s.projectID
+				}
 				if p.Repos == nil {
 					p.Repos = []flowdproto.RepoRef{}
 				}

@@ -967,6 +967,25 @@ func TestRequests_secret(t *testing.T) {
 	}
 }
 
+// The event's input is the validated name and purpose alone: whatever else the frame's input carries stays out, and
+// a purpose of exactly 1000 characters is taken whole.
+func TestRequests_secretInputNameAndPurposeOnly(t *testing.T) {
+	purpose := strings.Repeat("ä", 1000)
+	q := newRequests(&fakeReplier{}, nil)
+	drafts := q.frame(t.Context(), Envelope{Type: "permission.asked", SessionID: requestSID,
+		Data: json.RawMessage(`{"id":"per_secret","sessionID":"` + requestSID + `","action":"flow_request_secret",` +
+			`"resources":["*"],"metadata":{"input":{"purpose":"` + purpose + `","extra":{"x":1},"name":"gh-token"}},` +
+			`"source":{"type":"tool","messageID":"msg_1","id":"call_secret"}}`)}, true)
+	if len(drafts) != 1 {
+		t.Fatalf("%d drafts, want one", len(drafts))
+	}
+	got := permissionRequested(t, drafts[0])
+	want := `{"name":"gh-token","purpose":"` + purpose + `"}`
+	if string(got.Input) != want {
+		t.Errorf("input %d bytes, want the %d of name and purpose alone", len(got.Input), len(want))
+	}
+}
+
 // A secret prompt without a valid name or a purpose is never shown: it is rejected at once on the session it came
 // from, a child's included, with a note telling the agent how to call request_secret. The server's reply frame for
 // it is our own doing and shows nothing either.
@@ -982,6 +1001,7 @@ func TestRequests_secretWithoutName(t *testing.T) {
 			`{"name":"gh-token","purpose":""}`,
 			`{"name":"gh-token"}`,
 			`{"name":7,"purpose":"push"}`,
+			`{"name":"gh-token","purpose":"` + strings.Repeat("ä", 1001) + `"}`,
 		} {
 			data := `{"id":"per_secret","sessionID":"` + sid + `","action":"flow_request_secret","resources":["*"],` +
 				`"save":["*"],"source":{"type":"tool","messageID":"msg_1","id":"call_secret"}`
@@ -1007,8 +1027,8 @@ func TestRequests_secretWithoutName(t *testing.T) {
 			}
 		}
 	}
-	if badSecretRequest != "request_secret needs a name (lowercase letters, digits, `.`, `_`, `-`) and a purpose. "+
-		"Load the tool's schema and call it again with both." {
+	if badSecretRequest != "request_secret needs a name (lowercase letters, digits, `.`, `_`, `-`) and a purpose of "+
+		"at most 1000 characters. Load the tool's schema and call it again with both." {
 		t.Errorf("note %q", badSecretRequest)
 	}
 }

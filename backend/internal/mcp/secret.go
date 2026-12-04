@@ -22,8 +22,9 @@ const (
 )
 
 // requestSecretTool reports where the owner's value for a secret landed. The tool itself asks nobody: the agent's
-// permission step asks the owner before the call is let through, and Flow has flowd write the value to
-// layout.SecretFile by then. The handler only checks that the file is there and never opens it; a call let through
+// permission step asks the owner before the call is let through. Flow has flowd stage the value for the request
+// (layout.SecretPendingFile), and the session's host moves it to layout.SecretFile when it accepts the reply, before
+// the agent hears the allow. The handler only checks that the file is there and never opens it; a call let through
 // without the owner's value finds no file and yields no path (fail closed).
 func (s *server) requestSecretTool() tool {
 	return tool{
@@ -39,9 +40,11 @@ func (s *server) requestSecretTool() tool {
 			},
 			"required": []string{"name", "purpose"},
 		},
-		// Measured on Claude Code 2.1.336: this makes the permission callback fire for the call in plan and in auto
-		// mode too, where it would otherwise be let through unasked. OpenCode asks through a permission rule its
-		// adapter sets. No readOnlyHint: that would let the call pass without the owner.
+		// Measured on Claude Code 2.1.336 / SDK 0.3.336: with this the permission callback fires for the call in
+		// every mode Flow maps, bypassPermissions (full access) included, although the SDK warns there that
+		// canUseTool is not invoked for ordinary calls; without it the call would be let through unasked. OpenCode
+		// asks through a permission rule its adapter sets. No readOnlyHint: that would let the call pass without
+		// the owner.
 		meta: map[string]any{"anthropic/requiresUserInteraction": true},
 		call: func(_ context.Context, args, _ json.RawMessage) (string, bool) {
 			// purpose is for the owner: the permission step shows it, the handler has no use for it.

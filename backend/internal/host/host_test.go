@@ -38,6 +38,7 @@ type rig struct {
 	t      *testing.T
 	h      *Host
 	path   string
+	root   string // Config.Root: the secrets the host moves live below it
 	cancel context.CancelFunc
 	done   chan error
 }
@@ -50,13 +51,14 @@ func start(t *testing.T, path string, a Adapter) *rig {
 // startFor is start with the session.resumed reason the host is started for.
 func startFor(t *testing.T, path string, a Adapter, reason event.ResumeReason) *rig {
 	t.Helper()
+	root := t.TempDir()
 	h, err := New(Config{Spec: spec(), LogPath: path, Adapter: a, Version: "test", ResumeReason: reason,
-		Log: slog.New(slog.DiscardHandler)})
+		Log: slog.New(slog.DiscardHandler), Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &rig{t: t, h: h, path: path, cancel: cancel, done: make(chan error, 1)}
+	r := &rig{t: t, h: h, path: path, root: root, cancel: cancel, done: make(chan error, 1)}
 	go func() { r.done <- h.Pump(ctx) }()
 	t.Cleanup(r.stop)
 	return r

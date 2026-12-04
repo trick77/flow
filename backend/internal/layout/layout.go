@@ -9,6 +9,8 @@
 package layout
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"path"
 	"regexp"
 	"strings"
@@ -125,16 +127,35 @@ const (
 	// ProjectsFile is the project list flowd rewrites atomically on every environment push carrying one (root 0644),
 	// read by the flow tool server (flowd mcp) on every list_projects call.
 	ProjectsFile = Run + "/projects.json"
-	// SecretsDir (root 0711) holds the sessions' secrets (SecretFile): values the owner typed, which flowd writes
-	// here and removes when the session stops. Every session of the sandbox runs as the same user, so this keeps a
-	// value off disk and out of logs; it does not separate sessions from each other.
+	// SecretsDir (root 0711) holds the sessions' secrets (SecretFile): values the owner typed, which flowd stages
+	// here (SecretPendingFile) and removes when the session stops. Every session of the sandbox runs as the same
+	// user, so this keeps a value off disk and out of logs; it does not separate sessions from each other.
 	SecretsDir = Run + "/secrets"
 )
 
 // SecretFile is one secret of a session: one file per name, agent-owned 0600 in the session's agent-owned 0700
-// directory below SecretsDir, written by flowd from a value the owner typed and removed with the directory when the
-// session stops.
+// directory below SecretsDir. The session's host moves it there from SecretPendingFile when it accepts the owner's
+// reply to the request, replacing an earlier one of that name only then; it goes with the directory when the session
+// stops.
 func SecretFile(sessionID, name string) string { return path.Join(SecretsDir, sessionID, name) }
+
+// SecretPendingDir (agent-owned 0700) holds a session's staged values: flowd writes the owner's value for an open
+// secret request there before the reply goes to the host. Its name cannot collide with a secret's: ValidName wants
+// a leading letter or digit.
+func SecretPendingDir(sessionID string) string { return path.Join(SecretsDir, sessionID, ".pending") }
+
+// SecretPendingFile is the staged value of one secret request, named by SecretKey (agent-owned 0600). The host
+// renames it to SecretFile when it accepts the reply and removes it when the request ends otherwise.
+func SecretPendingFile(sessionID, key string) string {
+	return path.Join(SecretPendingDir(sessionID), key)
+}
+
+// SecretKey names a secret request's staged value: lower-case hex of the first 16 bytes of sha256(requestID). A
+// request id is the provider's and need not be a ValidName (OpenCode's has upper-case letters); the key always is.
+func SecretKey(requestID string) string {
+	sum := sha256.Sum256([]byte(requestID))
+	return hex.EncodeToString(sum[:16])
+}
 
 // GitCredentialHelper is the helper line flowd writes into SystemGitConfig for https://github.com: flowd's
 // multi-call binary (an absolute path: git runs it as written, appending get, store or erase), asking flowd for

@@ -314,7 +314,8 @@ func TestListProjects(t *testing.T) {
 	}
 }
 
-// The current mark is the server's project from its environment, never the file's; without one nothing is marked.
+// With a project in its environment the current mark is the server's, never the file's; without one the file's marks
+// stand (a host started from a spec written before the variable).
 func TestListProjects_currentFromEnvironment(t *testing.T) {
 	path := writeProjects(t, `{"projects":[`+
 		`{"id":"p1","name":"one","current":true,"repos":[{"fullName":"o/r","defaultBranch":"master"}]},`+
@@ -323,7 +324,7 @@ func TestListProjects_currentFromEnvironment(t *testing.T) {
 	for _, c := range []struct{ projectID, want string }{
 		{"p2", `{"projects":[{"id":"p1","name":"one","repos":[{"fullName":"o/r","defaultBranch":"master"}]},` +
 			`{"id":"p2","name":"two","current":true,"repos":[]}]}`},
-		{"", `{"projects":[{"id":"p1","name":"one","repos":[{"fullName":"o/r","defaultBranch":"master"}]},` +
+		{"", `{"projects":[{"id":"p1","name":"one","current":true,"repos":[{"fullName":"o/r","defaultBranch":"master"}]},` +
 			`{"id":"p2","name":"two","repos":[]}]}`},
 		{"p9", `{"projects":[{"id":"p1","name":"one","repos":[{"fullName":"o/r","defaultBranch":"master"}]},` +
 			`{"id":"p2","name":"two","repos":[]}]}`},

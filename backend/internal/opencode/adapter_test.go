@@ -26,6 +26,7 @@ import (
 	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host"
+	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/opencode"
 )
 
@@ -1478,7 +1479,7 @@ func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "probe", Provider: event.ProviderOpencode,
 		Model: m, Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort}, Dir: dir}
 	logPath := filepath.Join(dir, "events.jsonl")
-	h, err := host.New(host.Config{Spec: spec, LogPath: logPath, Adapter: a, Version: "test", Log: log})
+	h, err := host.New(host.Config{Spec: spec, LogPath: logPath, Adapter: a, Version: "test", Log: log, Root: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4965,8 +4966,16 @@ func TestSubagentSecretRequestAnswered(t *testing.T) {
 		string(asked.Input) != `{"name":"github-token","purpose":"push"}` {
 		t.Errorf("request %+v, want the child's secret request", asked)
 	}
+	// The owner's value, staged by flowd (the host's Root is the rig's directory).
+	staged := filepath.Join(filepath.Dir(r.logPath), layout.SecretPendingFile(sid, layout.SecretKey(asked.RequestID)))
+	if err := os.MkdirAll(filepath.Dir(staged), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staged, []byte("v"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := r.h.Command(command(t, "r1", event.CmdPermissionReply, event.PermissionReply{
-		RequestID: asked.RequestID, Decision: event.ReplyDecisionAllowOnce})); err != nil {
+		RequestID: asked.RequestID, Decision: event.ReplyDecisionAllowOnce, Provided: true})); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the child's reply", func() bool { return len(f.permissionPaths()) == 1 })
@@ -4975,6 +4984,9 @@ func TestSubagentSecretRequestAnswered(t *testing.T) {
 	}
 	if decisions, _ := f.permissionReplies(); !slices.Equal(decisions, []string{"once"}) {
 		t.Errorf("decisions %v, want once", decisions)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(r.logPath), layout.SecretFile(sid, "github-token"))); err != nil {
+		t.Errorf("the staged value was not moved in: %v", err)
 	}
 }
 

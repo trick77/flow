@@ -44,13 +44,20 @@ export function validName(s: unknown): boolean {
   return typeof s === "string" && NAME_RE.test(s);
 }
 
+// BAD_SECRET_REQUEST is badSecretRequest of the OpenCode adapter
+// (backend/internal/opencode) word for word.
 export const BAD_SECRET_REQUEST =
-  "request_secret needs a name (lowercase letters, digits, `.`, `_`, `-`) and a purpose. Load the tool's schema and call it again with both.";
+  "request_secret needs a name (lowercase letters, digits, `.`, `_`, `-`) and a purpose of at most 1000 characters. Load the tool's schema and call it again with both.";
+
+// MAX_SECRET_PURPOSE bounds a request_secret call's purpose in characters
+// (code points, as the OpenCode adapter counts them): one sentence for the
+// owner.
+const MAX_SECRET_PURPOSE = 1000;
 
 // badSecretRequest: a request_secret call without a valid name or a
-// non-empty purpose (a model calling the deferred tool before loading its
-// schema sends {}). The owner could not hand a value over for it, so it is
-// denied at once instead of shown.
+// non-empty purpose of at most MAX_SECRET_PURPOSE characters (a model calling
+// the deferred tool before loading its schema sends {}). The owner could not
+// hand a value over for it, so it is denied at once instead of shown.
 export function badSecretRequest(
   toolName: string,
   input: Record<string, unknown>,
@@ -58,7 +65,10 @@ export function badSecretRequest(
   if (toolName !== REQUEST_SECRET_TOOL) return false;
   const purpose = input.purpose;
   return (
-    !validName(input.name) || typeof purpose !== "string" || purpose === ""
+    !validName(input.name) ||
+    typeof purpose !== "string" ||
+    purpose === "" ||
+    [...purpose].length > MAX_SECRET_PURPOSE
   );
 }
 

@@ -671,7 +671,8 @@
       "properties": {
         "requestId": { "type": "string" },
         "decision": { "$ref": "#/$defs/ReplyDecision" },
-        "message": { "type": "string" }
+        "message": { "type": "string" },
+        "provided": { "type": "boolean", "description": "Set by the server only, with allow_once, after the owner's value for a secret request was staged in the sandbox; the browser's reply route never sets it. The host refuses an allow of a secret request without it." }
       }
     },
     "QuestionReply": {
