@@ -189,7 +189,8 @@ function ColorPicker({
 // ProjectCard is one project: its repositories, its setup state and what can
 // be done with it now. Delete asks first. The name is renamed in place, the
 // default model and the badge colour picked in the facts. A failed setup
-// shows which repositories failed, their setup log and a retry.
+// shows which repositories failed, their setup log and a retry; a running
+// one its setup log as it grows.
 function ProjectCard({
   project,
   open,
@@ -223,7 +224,8 @@ function ProjectCard({
     repos: project.repos.map((r) => r.fullName),
   };
   const [showLog, setShowLog] = useState(false);
-  if (showLog && !setupFailed) setShowLog(false);
+  const setupRunning = setup === "running";
+  if (showLog && !setupFailed && !setupRunning) setShowLog(false);
   const [renaming, setRenaming] = useState(false);
 
   const run = (call: () => Promise<void>) => {
@@ -455,7 +457,7 @@ function ProjectCard({
             : t("setupFailedAny")}
         </p>
       )}
-      {showLog && <SetupLog project={setupOf} />}
+      {showLog && <SetupLog project={setupOf} live={setupRunning} />}
       {failed && (
         <p className="pcard-err" role="alert">
           {failed === "project_has_sessions" && open > 0
@@ -496,7 +498,7 @@ function ProjectCard({
               {t("retrySetup")}
             </button>
           )}
-          {setupFailed && (
+          {(setupFailed || setupRunning) && (
             <button
               type="button"
               className="btn sm ghost"

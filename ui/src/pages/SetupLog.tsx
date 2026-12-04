@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, getSetupLog } from "../api";
@@ -7,6 +13,12 @@ import { formatNumber } from "../i18n/format";
 
 // The API answers at most this many lines at once.
 const PAGE = 1000;
+
+// While a setup runs, newer lines are read this often (ms).
+const POLL = 2000;
+
+// A block scrolled to within this many pixels of its end follows new lines.
+const STICK = 16;
 
 type State =
   | { kind: "loading" }
@@ -47,46 +59,149 @@ export function ofProject(
 // block; with project only that project's parts (a project's card). It reads
 // the end first (a failed script's error and exit status are there) and
 // earlier lines a page at a time on demand; while lines before the first read
-// exist, a note says the log is truncated.
-export function SetupLog({ project }: { project?: SetupLogProject }) {
+// exist, a note says the log is truncated. With live (a setup runs) it reads
+// newer lines every POLL while the page is visible, and once more when live
+// ends. A log that starts over (a page not following the last line read, a new
+// run going live) is read from its end again.
+export function SetupLog({
+  project,
+  live = false,
+}: {
+  project?: SetupLogProject;
+  live?: boolean;
+}) {
   const { t } = useTranslation("projects");
   const [state, setState] = useState<State>({ kind: "loading" });
   const [earlier, setEarlier] = useState<"idle" | "loading" | ErrorCode>(
     "idle",
   );
+  const [newer, setNewer] = useState<ErrorCode | null>(null);
+
+  // read: the lines read so far, null until the end was read. Reads run one
+  // after another (queue) so none appends what another already has; pending
+  // counts the ones queued, a poll is skipped while one waits.
+  const read = useRef<SetupLine[] | null>(null);
+  const alive = useRef(true);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const pending = useRef(0);
+  // height: the block's scroll height when last laid out, null to open it at
+  // its end.
+  const height = useRef<number | null>(null);
+
+  const put = useCallback((lines: SetupLine[]) => {
+    read.current = lines;
+    setState({ kind: "ready", lines });
+  }, []);
+
+  // readTail reads the end of the log: the first read, and again when the log
+  // started over. A failure keeps the lines already shown.
+  const readTail = useCallback(async () => {
+    try {
+      const got = await getSetupLog(0, PAGE);
+      if (!alive.current) return;
+      if (read.current !== null) height.current = null;
+      put(got.lines);
+      setEarlier("idle");
+      setNewer(null);
+    } catch (err) {
+      if (!alive.current) return;
+      if (read.current === null) {
+        setState({ kind: "error", code: errorCode(err) });
+      } else {
+        setNewer(errorCode(err));
+      }
+    }
+  }, [put]);
+
+  // readNewer appends the lines after the last one read, page after page
+  // until one is not full.
+  const readNewer = useCallback(async () => {
+    if (read.current === null) return readTail();
+    try {
+      for (;;) {
+        const have = read.current;
+        const after = have.length > 0 ? have[have.length - 1].n : 0;
+        const got = await getSetupLog(after);
+        if (!alive.current) return;
+        if (got.lines.length > 0 && got.lines[0].n !== after + 1) {
+          return readTail();
+        }
+        if (got.lines.length > 0) put([...read.current, ...got.lines]);
+        setNewer(null);
+        if (got.lines.length < PAGE) return;
+      }
+    } catch (err) {
+      if (alive.current) setNewer(errorCode(err));
+    }
+  }, [put, readTail]);
+
+  const run = useCallback((step: () => Promise<void>) => {
+    pending.current++;
+    queue.current = queue.current.then(step).finally(() => {
+      pending.current--;
+    });
+  }, []);
 
   useEffect(() => {
-    let live = true;
-    getSetupLog(0, PAGE).then(
-      (got) => {
-        if (live) setState({ kind: "ready", lines: got.lines });
-      },
-      (err: unknown) => {
-        if (live) setState({ kind: "error", code: errorCode(err) });
-      },
-    );
+    alive.current = true;
+    run(readTail);
     return () => {
-      live = false;
+      alive.current = false;
     };
-  }, []);
+  }, [run, readTail]);
+
+  // wasLive: live at the last effect; a change either way reads once.
+  const wasLive = useRef(live);
+  useEffect(() => {
+    const was = wasLive.current;
+    wasLive.current = live;
+    if (!live) {
+      if (was) run(readNewer);
+      return;
+    }
+    // A run that goes live starts the log over.
+    if (!was) run(readTail);
+    const tick = () => {
+      if (!document.hidden && pending.current === 0) run(readNewer);
+    };
+    const timer = setInterval(tick, POLL);
+    const shown = () => {
+      if (!document.hidden) tick();
+    };
+    document.addEventListener("visibilitychange", shown);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", shown);
+    };
+  }, [live, run, readNewer, readTail]);
 
   const all = state.kind === "ready" ? state.lines : [];
   const shown = project ? ofProject(all, project) : all;
 
   // The block opens at its end; earlier lines put in above keep the lines in
-  // view where they were.
+  // view where they were; newer lines are followed while the block is
+  // scrolled to its end, not while someone reads further up.
   const pre = useRef<HTMLPreElement>(null);
-  const height = useRef<number | null>(null);
+  const top = useRef<number | null>(null);
   const lineCount = shown.length;
+  const firstN = shown.length > 0 ? shown[0].n : null;
   useLayoutEffect(() => {
     const el = pre.current;
-    if (!el) return;
-    el.scrollTop =
-      height.current === null
-        ? el.scrollHeight
-        : el.scrollTop + el.scrollHeight - height.current;
+    if (!el) {
+      height.current = null;
+      return;
+    }
+    const was = height.current;
+    if (was === null) {
+      el.scrollTop = el.scrollHeight;
+    } else if (firstN !== top.current) {
+      el.scrollTop = el.scrollTop + el.scrollHeight - was;
+    } else if (was - el.scrollTop - el.clientHeight <= STICK) {
+      el.scrollTop = el.scrollHeight;
+    }
     height.current = el.scrollHeight;
-  }, [lineCount]);
+    top.current = firstN;
+  }, [lineCount, firstN]);
 
   if (state.kind === "loading") {
     return (
@@ -102,8 +217,18 @@ export function SetupLog({ project }: { project?: SetupLogProject }) {
       </p>
     );
   }
+  const newerNote = newer !== null && (
+    <p className="setup-log-note" role="status">
+      {t("setupLogNewerFailed")} {t(newer, { ns: "errors" })}
+    </p>
+  );
   if (all.length === 0) {
-    return <p className="setup-log-note">{t("setupLogEmpty")}</p>;
+    return (
+      <>
+        <p className="setup-log-note">{t("setupLogEmpty")}</p>
+        {newerNote}
+      </>
+    );
   }
   const first = all[0].n;
 
@@ -112,11 +237,19 @@ export function SetupLog({ project }: { project?: SetupLogProject }) {
     setEarlier("loading");
     getSetupLog(Math.max(first - 1 - PAGE, 0)).then(
       (got) => {
-        const before = got.lines.filter((l) => l.n < first);
-        setState({ kind: "ready", lines: [...before, ...all] });
+        if (!alive.current) return;
+        const have = read.current ?? [];
+        if (have.length === 0 || have[0].n !== first) {
+          // The log was read again meanwhile: this page is no longer its.
+          setEarlier("idle");
+          return;
+        }
+        put([...got.lines.filter((l) => l.n < first), ...have]);
         setEarlier("idle");
       },
-      (err: unknown) => setEarlier(errorCode(err)),
+      (err: unknown) => {
+        if (alive.current) setEarlier(errorCode(err));
+      },
     );
   };
 
@@ -159,6 +292,7 @@ export function SetupLog({ project }: { project?: SetupLogProject }) {
           {shown.map((l) => l.text).join("\n")}
         </pre>
       )}
+      {newerNote}
     </>
   );
 }
