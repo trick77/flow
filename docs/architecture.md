@@ -1174,10 +1174,14 @@ owner: notifications isolate nothing between sessions.
 ## Previews
 
 A dev server a session runs in the sandbox is reached at `flow-<short>-<port>.<preview domain>`
-(`BACKEND_PREVIEW_DOMAIN`; default the public FQDN's parent when that has two labels or more and is not a known
-two-label public suffix such as `co.uk`, else previews stay off with a warning at start; `localhost` in dev mode,
-where the URL carries Flow's port and http). `short` is the last 12 hex digits of the session id (a UUIDv7's random last group), the port is
-canonical 1-65535; exactly one label sits before the domain. Flow dispatches such hosts before anything else, so a
+(`BACKEND_PREVIEW_DOMAIN`; `localhost` in dev mode, where the URL carries Flow's port and http). Unset in oidc mode,
+previews are off; `BACKEND_PUBLIC_FQDN` itself is refused. The expected setup is a subdomain of Flow's domain
+(`preview.example.com` next to `flow.example.com`): it shares Flow's site, so the browser sends the preview hosts,
+which serve code the agents wrote, every cookie set for the parent domain (`Domain=example.com`), the identity
+provider's sign-in among them. The drop list (`BACKEND_PREVIEW_DROP_COOKIES`, default `authelia_session`) keeps
+those out of the apps; any other app's parent-domain cookie must be added to it. A preview domain of its own (another
+site) avoids the issue entirely: no cookie of Flow's site reaches it. `short` is the last 12 hex digits of the
+session id (a UUIDv7's random last group), the port is canonical 1-65535; exactly one label sits before the domain. Flow dispatches such hosts before anything else, so a
 preview host never reaches `/api/*` or the UI; the request goes through flowd's `Port` reverse proxy (HTTP and
 WebSocket) to localhost:<port> inside the sandbox. A host whose short id matches no session, or more than one, or an
 archived one, is a 404 page; a sandbox that is not warm a 503 page: a preview never starts the sandbox. The cookie
@@ -1193,22 +1197,20 @@ once a minute).
   access log never logs a query).
 - Cookie: `__Host-flow-preview` (Secure, HttpOnly, Path=/, no Domain, SameSite=None, Partitioned), value
   `<expiry unix>.<HMAC-SHA256(key, host|expiry)>`, 12 h, so it holds for its host only. SameSite=None and CHIPS
-  because Flow's panel frames the preview: when the preview domain is another site than Flow's, a Lax cookie set in
-  the frame is refused and the frame stays signed out. Partitioned, the frame keeps a cookie keyed by Flow's site and
+  because Flow's panel frames the preview: on a preview domain of its own the frame is cross-site to Flow, and a Lax
+  cookie set in it would be refused and the frame stay signed out. Partitioned, the frame keeps a cookie keyed by Flow's site and
   a new tab one of its own, each set by its own ticket. Other sites are kept out by the site rule below, not by
   SameSite. Dev mode (http) sets `flow-preview`, not Secure, SameSite=Lax: SameSite=None needs Secure, which browsers
   do not reliably accept on `http://*.localhost`; `localhost` and `flow-….localhost` are different sites, so in dev
   mode the panel's frame may stay signed out: open the preview in a new tab. The key is HKDF-SHA256 of
   `BACKEND_SESSION_SECRET` (info "flow preview cookie"), random per process in dev mode: a restart there signs
   previews out. Every request but the ticket needs it, else a 403 page.
-- Cookies to the app: only those the app set on this preview host itself. Flow records, per host, the names of the
-  host-only cookies its answers set (a deletion, `Max-Age<=0` or a past `Expires`, forgets the name; at most 64
-  names a host, hosts without traffic for 24 h go) and forwards only those pairs. The browser also sends every cookie
-  of the preview domain's parent, the identity provider's sign-in cookie included; none of them, nor Flow's preview
-  cookie or `Authorization`, reaches a dev server. The record is in memory: after Flow restarts a host forwards no
-  cookie until its app sets them again (a dev app's login may need repeating).
-- Stripped from the answer: every `Set-Cookie` with a `Domain` attribute, or naming Flow's preview cookie (host-only
-  ones pass), so an app cannot set cookies for the domain; the WebSocket 101 included.
+- Cookies to the app: the browser's cookies as it sent them (a dev app's login works), but for Flow's preview cookie
+  and the drop list's names (exact, case-sensitive); `Authorization` never. A parent-domain cookie missing from the
+  list reaches every preview app.
+- Stripped from the answer: every `Set-Cookie` with a `Domain` attribute (it would reach every session's previews on
+  the preview domain, or Flow's whole site) or naming Flow's preview cookie or a drop-list name; host-only ones pass.
+  The WebSocket 101 included.
 - Site rule: a request whose `Sec-Fetch-Site` is `same-site` or `cross-site` is admitted only when its `Origin`, or
   without one its `Referer`, is Flow's own origin (`https://<BACKEND_PUBLIC_FQDN>`; in dev mode any http origin on
   `localhost`, `127.0.0.1` or `[::1]`, whatever its port, so the UI on Vite's dev server counts) or a preview host
@@ -1222,9 +1224,10 @@ once a minute).
   or gone; `listening: false` while nothing listens). flowd's own error answer to the scan is `upstream`; a flowd that
   cannot be reached is `sandbox_unavailable`.
 - Residual risk: a preview page's script can still set a cookie with `Domain=<preview domain>` through
-  `document.cookie`, which Flow cannot strip. Every host under the domain receives it, the identity provider's too
-  if it lives there, so a page could fixate a cookie of it. Flow's own cookie is `__Host-` and immune; a separate
-  preview domain (`BACKEND_PREVIEW_DOMAIN`) avoids the rest.
+  `document.cookie`, which Flow cannot strip. It reaches every session's previews (one session's app could plant a
+  cookie in another's). On a subdomain of Flow's domain a script can also set one for the parent domain, which Flow
+  and the identity provider receive: it could fixate a cookie of the identity provider. Flow's own cookie is `__Host-`
+  and immune; a preview domain of its own closes the rest.
 
 ## Failures
 

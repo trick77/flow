@@ -519,12 +519,12 @@ func githubService(cfg config.Config, creds *credentials.Service, hub *sse.Hub[a
 func wirePreviews(cfg config.Config, store preview.SessionStore, sandbox preview.Sandbox, activity preview.Activity,
 	opts *httpapi.Options) error {
 	if cfg.PreviewDomain == "" {
-		slog.Warn("previews off: BACKEND_PUBLIC_FQDN's parent is no domain to put previews under, set "+
-			"BACKEND_PREVIEW_DOMAIN", "public_url", cfg.OIDC.PublicURL)
+		slog.Info("previews off: set BACKEND_PREVIEW_DOMAIN to a domain of its own")
 		return nil
 	}
 	o := preview.Options{Domain: cfg.PreviewDomain, Scheme: "https", Secret: cfg.OIDC.SessionSecret,
-		FlowOrigins: []string{cfg.OIDC.PublicURL}, Sessions: store, Sandbox: sandbox, Activity: activity,
+		FlowOrigins: []string{cfg.OIDC.PublicURL}, DropCookies: cfg.PreviewDropCookies, Sessions: store,
+		Sandbox: sandbox, Activity: activity,
 		Log: areaLog("preview")}
 	if cfg.AuthMode == config.AuthDev {
 		// The owner opens dev mode on any loopback name and port: Flow's own, or Vite's dev server.
@@ -538,7 +538,7 @@ func wirePreviews(cfg config.Config, store preview.SessionStore, sandbox preview
 		return err
 	}
 	opts.IsPreviewHost, opts.Preview, opts.Areas.Previews = p.IsPreviewHost, p.Handler(), p.API()
-	slog.Info("previews on", "domain", cfg.PreviewDomain)
+	slog.Info("previews on", "domain", cfg.PreviewDomain, "drop_cookies", cfg.PreviewDropCookies)
 	return nil
 }
 

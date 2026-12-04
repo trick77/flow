@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -83,8 +82,8 @@ func TestProxy_signIn(t *testing.T) {
 	}
 }
 
-// The app sees only the cookies it set on its host: never Authorization, Flow's preview cookie, or a cookie of the
-// parent domain (the identity provider's sign-in); a cookie it deletes stops being forwarded.
+// The app sees the browser's cookies as sent, but never Flow's preview cookie or Authorization; of its Set-Cookie
+// values, Domain ones and ones naming Flow's cookie are dropped, host-only ones pass.
 func TestProxy_strips(t *testing.T) {
 	r := newRig(t)
 	var seen http.Header
@@ -101,8 +100,8 @@ func TestProxy_strips(t *testing.T) {
 		ck := r.s.cookies.Issue(host)
 		req := httptest.NewRequest("GET", "https://"+host+"/app", nil)
 		req.Header.Set("Authorization", "Bearer flow-token")
-		req.Header.Add("Cookie", "app=1; "+CookieName+"="+ck.Value+"; authelia_session=sso")
-		req.Header.Add("Cookie", "theme=dark; wide=1")
+		req.Header.Add("Cookie", "app=1; "+CookieName+"="+ck.Value+"; authelia_session=sso; sid=abc")
+		req.Header.Add("Cookie", "theme=dark; "+DevCookieName+"=x; Authelia_Session=other; wide=1")
 		w := httptest.NewRecorder()
 		r.s.Handler().ServeHTTP(w, req)
 		if w.Code != http.StatusOK {
@@ -111,77 +110,72 @@ func TestProxy_strips(t *testing.T) {
 		return w
 	}
 
-	// Before the app set anything, no cookie passes.
 	setCookies = []string{
 		"app=1; Path=/; HttpOnly",
 		"wide=1; Domain=example.com; Path=/",
 		"dotted=1; Path=/; domain=.example.com",
 		"theme=dark",
 		CookieName + "=forged; Path=/; Secure",
+		DevCookieName + "=forged",
+		"authelia_session=planted; Path=/",
 	}
 	w := send(hostA)
 	if seen.Get("Authorization") != "" {
 		t.Errorf("Authorization reached the app: %q", seen.Get("Authorization"))
 	}
-	if c := seen.Values("Cookie"); len(c) != 0 {
-		t.Errorf("app saw cookies it never set: %q", c)
+	// The drop list (default authelia_session) matches exactly: another case is another cookie.
+	if c := seen.Values("Cookie"); len(c) != 1 || c[0] != "app=1; sid=abc; theme=dark; Authelia_Session=other; wide=1" {
+		t.Errorf("app saw cookies %q", c)
 	}
 	if got := w.Result().Header.Values("Set-Cookie"); strings.Join(got, "|") != "app=1; Path=/; HttpOnly|theme=dark" {
 		t.Errorf("Set-Cookie passed: %q", got)
 	}
 
-	// Now the host-only ones it set pass; the parent domain's and Flow's never.
-	setCookies = []string{"app=; Max-Age=0"}
-	send(hostA)
-	if c := seen.Values("Cookie"); len(c) != 1 || c[0] != "app=1; theme=dark" {
-		t.Errorf("app saw cookies %q", c)
-	}
-	// app was deleted by the last answer; an Expires in the past deletes theme.
-	setCookies = []string{"theme=; Expires=Thu, 01 Jan 1970 00:00:00 GMT"}
-	send(hostA)
-	if c := seen.Values("Cookie"); len(c) != 1 || c[0] != "theme=dark" {
-		t.Errorf("after deleting app: %q", c)
-	}
-	setCookies = nil
-	send(hostA)
+	// A request with only Flow's cookie reaches the app with none.
+	req := httptest.NewRequest("GET", "https://"+hostA+"/", nil)
+	req.AddCookie(&http.Cookie{Name: CookieName, Value: r.s.cookies.Issue(hostA).Value})
+	r.s.Handler().ServeHTTP(httptest.NewRecorder(), req)
 	if c := seen.Values("Cookie"); len(c) != 0 {
-		t.Errorf("after deleting theme: %q", c)
-	}
-
-	// The names are per host: another port of the same session forwards nothing it did not set.
-	setCookies = []string{"app=1"}
-	send(hostA)
-	setCookies = nil
-	send("flow-0123456789ab-4000.example.com")
-	if c := seen.Values("Cookie"); len(c) != 0 {
-		t.Errorf("other port saw %q", c)
+		t.Errorf("only Flow's cookie: app saw %q", c)
 	}
 }
 
-func TestJar_bounds(t *testing.T) {
-	j := newJar()
-	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
-	j.now = func() time.Time { return now }
-	for i := range maxJarNames + 10 {
-		j.set(hostA, &http.Cookie{Name: "c" + strconv.Itoa(i)})
-	}
-	if n := len(j.names(hostA)); n != maxJarNames {
-		t.Errorf("%d names kept", n)
-	}
-	for i := range maxJarHosts + 5 {
-		now = now.Add(time.Second)
-		j.set(Host{Short: "0123456789ab", Port: i + 1}.Name(domain), &http.Cookie{Name: "a"})
-	}
-	if n := len(j.hosts); n != maxJarHosts {
-		t.Errorf("%d hosts kept", n)
-	}
-	if j.names(Host{Short: "0123456789ab", Port: 1}.Name(domain)) != nil {
-		t.Error("least recently used host kept")
-	}
-	now = now.Add(jarIdle)
-	j.set(hostB, &http.Cookie{Name: "a"})
-	if n := len(j.hosts); n != 1 {
-		t.Errorf("%d hosts kept after a day without traffic", n)
+// A custom drop list replaces the default; an empty one drops Flow's cookie only.
+func TestProxy_dropList(t *testing.T) {
+	for _, tc := range []struct {
+		drop []string
+		want string
+	}{
+		{[]string{"_oauth2_proxy", "KEYCLOAK_IDENTITY"}, "authelia_session=sso; app=1"},
+		{nil, "authelia_session=sso; _oauth2_proxy=p; KEYCLOAK_IDENTITY=k; app=1"},
+	} {
+		r := newRig(t)
+		r.s.dropCookies = map[string]bool{}
+		for _, n := range tc.drop {
+			r.s.dropCookies[n] = true
+		}
+		var seen string
+		r.fake.SetPortHandler(3000, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			seen = req.Header.Get("Cookie")
+			w.Header().Add("Set-Cookie", "KEYCLOAK_IDENTITY=x")
+			w.Header().Add("Set-Cookie", "app=2")
+		}))
+		ck := r.s.cookies.Issue(hostA)
+		req := httptest.NewRequest("GET", "https://"+hostA+"/", nil)
+		req.Header.Set("Cookie", "authelia_session=sso; _oauth2_proxy=p; "+CookieName+"="+ck.Value+
+			"; KEYCLOAK_IDENTITY=k; app=1")
+		w := httptest.NewRecorder()
+		r.s.Handler().ServeHTTP(w, req)
+		if seen != tc.want {
+			t.Errorf("drop %q: app saw %q, want %q", tc.drop, seen, tc.want)
+		}
+		wantSet := "KEYCLOAK_IDENTITY=x|app=2"
+		if len(tc.drop) > 0 {
+			wantSet = "app=2"
+		}
+		if got := strings.Join(w.Result().Header.Values("Set-Cookie"), "|"); got != wantSet {
+			t.Errorf("drop %q: Set-Cookie %q, want %q", tc.drop, got, wantSet)
+		}
 	}
 }
 
@@ -419,7 +413,7 @@ func TestHeadFilter_tooLong(t *testing.T) {
 	} {
 		var out bytes.Buffer
 		bw := bufio.NewWriter(&out)
-		hf := &headFilter{w: bw, keep: r.s.keeper(hostA)}
+		hf := &headFilter{w: bw, keep: r.s.keepSetCookie}
 		var err error
 		for chunk := range slices.Chunk([]byte(head), 4096) {
 			if _, err = hf.Write(chunk); err != nil {
@@ -536,11 +530,11 @@ func TestProxy_trustLoopback(t *testing.T) {
 }
 
 func TestFilterHead(t *testing.T) {
-	head := "HTTP/1.1 101 Switching Protocols\r\nset-cookie: a=1; domain=.example.com\r\nSet-Cookie: b=2\r\n" +
-		"Set-Cookie: c=3; Domain=\r\nX: y\r\n"
-	want := "HTTP/1.1 101 Switching Protocols\r\nSet-Cookie: b=2\r\nSet-Cookie: c=3; Domain=\r\nX: y\r\n"
 	r := newRig(t)
-	if got := string(filterHead([]byte(head), r.s.keeper(hostA))); got != want {
+	head := "HTTP/1.1 101 Switching Protocols\r\nset-cookie: a=1; domain=.example.com\r\nSet-Cookie: b=2\r\n" +
+		"Set-Cookie: c=3; Domain=\r\nSet-Cookie: authelia_session=x\r\nX: y\r\n"
+	want := "HTTP/1.1 101 Switching Protocols\r\nSet-Cookie: b=2\r\nSet-Cookie: c=3; Domain=\r\nX: y\r\n"
+	if got := string(filterHead([]byte(head), r.s.keepSetCookie)); got != want {
 		t.Errorf("filterHead =\n%q\nwant\n%q", got, want)
 	}
 }

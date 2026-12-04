@@ -229,11 +229,14 @@ owner turns notifications on for a device. It needs egress to those hosts on 443
 ## Previews
 
 A session's dev server is opened from Flow at `https://flow-<12 hex>-<port>.<BACKEND_PREVIEW_DOMAIN>`
-(docs/architecture.md, "Previews"). That needs wildcard DNS `*.<BACKEND_PREVIEW_DOMAIN>` pointing at Traefik, a
-certificate Traefik serves for it (the wildcard `*.example.com` that covers `flow.example.com` covers the previews
-too). `BACKEND_PREVIEW_DOMAIN` defaults to the public FQDN's parent, but only when that parent has two labels or
-more and is not a common two-label public suffix (`flow.example.com`: `example.com`; `myflow.dev` or `flow.co.uk`:
-none, previews stay off and the start logs a warning: set it). `compose.yaml`'s second router,
+(docs/architecture.md, "Previews"). Set `BACKEND_PREVIEW_DOMAIN`, usually a subdomain of Flow's domain
+(`preview.example.com` next to `flow.example.com`; never `BACKEND_PUBLIC_FQDN` itself). It needs wildcard DNS
+`*.preview.example.com` pointing at Traefik and a certificate covering `*.preview.example.com` that Traefik serves: a
+`*.example.com` wildcard does not cover it (a wildcard covers one level only). Unset, previews are off (the start
+logs it). Such a subdomain shares Flow's site, so the browser sends the preview hosts every cookie set for
+`example.com`: `BACKEND_PREVIEW_DROP_COOKIES` (default `authelia_session`) names the ones Flow keeps from the apps;
+add any other sign-in cookie your apps set for the parent domain. A preview domain of its own (another site, e.g.
+`example-preview.com`) avoids that entirely. `compose.yaml`'s second router,
 `flow-preview`, matches `flow-<12 hex>-<port>.` under any domain with Traefik v3's `HostRegexp` and sends it to the
 same service; Flow checks the exact host and answers 404 to any other. Other names under the domain stay with
 whatever serves them.

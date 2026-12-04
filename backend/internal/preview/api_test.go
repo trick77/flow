@@ -106,7 +106,8 @@ func newRig(t *testing.T) *rig {
 	tc := &touches{n: map[string]int{}}
 	store.calls = new(int)
 	s, err := New(Options{Domain: domain, Scheme: "https", FlowOrigins: []string{flowOrigin},
-		Secret: strings.Repeat("s", 32), Sessions: store, Sandbox: sb, Activity: tc,
+		DropCookies: []string{"authelia_session"},
+		Secret:      strings.Repeat("s", 32), Sessions: store, Sandbox: sb, Activity: tc,
 		Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
