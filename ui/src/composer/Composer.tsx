@@ -87,17 +87,29 @@ export function Composer({
   // server acknowledges it as a duplicate instead of sending the message twice.
   // It is renewed after a send succeeds and whenever the text changes.
   const draftId = useRef<string | null>(null);
+  // Whether the draft id was made for a shell command: a draft sent in the
+  // other mode is another request, never a duplicate of it.
+  const draftShell = useRef(false);
   const [bashOn, setBashOn] = useState(false);
-  // An answer to a waiting question is never a shell command: there "!" is
-  // plain text.
+  // A waiting question ends bash mode: the answer is never a shell command,
+  // and after it the composer sends messages again.
+  if (questionId && bashOn) setBashOn(false);
   const bash = bashOn && !questionId;
+  // Stop ends only the owner's commands: in bash mode, or with no turn to
+  // stop. A turn's stop ends them too (the host kills them on it).
+  const shellStop = shellRunning && (bash || !running);
+
+  const switchBash = (on: boolean) => {
+    draftId.current = null;
+    setBashOn(on);
+  };
 
   const edit = (value: string) => {
     draftId.current = null;
     // A "!" typed or pasted first into an empty box switches to bash mode
     // and is not kept.
     if (!bash && !questionId && text === "" && value.startsWith("!")) {
-      setBashOn(true);
+      switchBash(true);
       value = value.slice(1);
     }
     setText(value);
@@ -109,6 +121,8 @@ export function Composer({
     setSending(true);
     setError(null);
     const shell = bash;
+    if (draftShell.current !== shell) draftId.current = null;
+    draftShell.current = shell;
     // An answer to the waiting question goes to it, never as a message too.
     // On a refusal (already answered, expired) the draft stays for sending.
     const call = questionId
@@ -122,7 +136,7 @@ export function Composer({
       .then(() => {
         edit("");
         // A command sent leaves bash mode, as in the CLI.
-        if (shell) setBashOn(false);
+        if (shell) switchBash(false);
       })
       .catch((err: unknown) => setError(errorCode(err)))
       .finally(() => setSending(false));
@@ -131,7 +145,10 @@ export function Composer({
   const stop = () => {
     setStopping(true);
     setError(null);
-    interruptTurn(sessionId, !running && background)
+    interruptTurn(
+      sessionId,
+      shellStop ? { shells: true } : { background: !running && background },
+    )
       .catch((err: unknown) => setError(errorCode(err)))
       .finally(() => setStopping(false));
   };
@@ -153,18 +170,18 @@ export function Composer({
       (e.key === "Escape" || (e.key === "Backspace" && text === ""))
     ) {
       e.preventDefault();
-      setBashOn(false);
+      switchBash(false);
     }
   };
 
   // In bash mode the turn's queue and interrupt stay out of sight; stop is
   // there for a command that still runs.
   const canStop = bash ? shellRunning : running || background || shellRunning;
-  const stopName = running
-    ? t("stop")
-    : background
-      ? t("stopBackground")
-      : t("stopShell");
+  const stopName = shellStop
+    ? t("stopShell")
+    : running
+      ? t("stop")
+      : t("stopBackground");
   const placeholder = questionId
     ? t("answerPlaceholder")
     : bash
