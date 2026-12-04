@@ -870,34 +870,64 @@ describe("Sidebar", () => {
     expect(screen.queryByRole("button", { name: en.archived })).toBeNull();
   });
 
-  it("has a Log row above the account, with a dot for unseen warnings", () => {
+  it("has a Log item in the account menu, with a dot for unseen warnings", () => {
+    const shell = resources.en.shell;
     const onOpenLogs = vi.fn();
-    const { props, rerender } = renderSidebar({ onOpenLogs });
-    const entry = screen.getByRole("button", { name: en.log });
-    expect(entry).toHaveClass("nav-row", "log");
-    expect(entry).not.toHaveAttribute("aria-current");
-    // Directly above the account.
-    expect(entry.parentElement?.nextElementSibling).toHaveClass("sb-foot");
-    expect(screen.queryByRole("img", { name: en.logUnseen })).toBeNull();
-    fireEvent.click(entry);
+    const { props, rerender, container } = renderSidebar({ onOpenLogs });
+    // No row in the list or the foot: only the menu has it.
+    expect(screen.queryByRole("button", { name: en.log })).toBeNull();
+    const account = screen.getByRole("button", { name: "Account: owner" });
+    expect(container.querySelector(".log-dot")).toBeNull();
+    expect(account).not.toHaveAttribute("aria-describedby");
+    fireEvent.click(account);
+    const items = screen.getAllByRole("menuitem");
+    // Between Settings and Sign out.
+    expect(items.map((i) => i.textContent)).toEqual([
+      shell.settings,
+      shell.log,
+      shell.signOut,
+    ]);
+    expect(items[1]).not.toHaveAttribute("aria-current");
+    expect(screen.queryByRole("img", { name: shell.logUnseen })).toBeNull();
+    // Arrow keys reach it.
+    expect(items[0]).toHaveFocus();
+    fireEvent.keyDown(items[0], { key: "ArrowDown" });
+    expect(items[1]).toHaveFocus();
+    fireEvent.keyDown(items[1], { key: "ArrowDown" });
+    expect(items[2]).toHaveFocus();
+    fireEvent.keyDown(items[2], { key: "ArrowUp" });
+    expect(items[1]).toHaveFocus();
+    fireEvent.click(items[1]);
     expect(onOpenLogs).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("menu")).toBeNull();
 
     const wrap = (p: object) => (
       <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
         <Sidebar {...props} {...p} />
       </AccountContext.Provider>
     );
+    // Unseen: a dot on the avatar with the menu closed, and on the item; the
+    // account keeps its name, the unseen state is its description. The log
+    // page open: the item is the current page.
     rerender(wrap({ logsOpen: true, logUnseen: true }));
-    const open = screen.getByRole("button", { name: new RegExp(en.log) });
-    expect(open).toHaveAttribute("aria-current", "page");
+    const dotted = screen.getByRole("button", { name: "Account: owner" });
+    expect(dotted).toHaveAccessibleDescription(shell.logUnseen);
+    expect(dotted.querySelector(".avatar .log-dot")).not.toBeNull();
+    fireEvent.click(dotted);
+    const item = screen.getByRole("menuitem", { name: new RegExp(shell.log) });
+    expect(item).toHaveAttribute("aria-current", "page");
     expect(
-      within(open).getByRole("img", { name: en.logUnseen }),
+      within(item).getByRole("img", { name: shell.logUnseen }),
     ).toBeInTheDocument();
+    fireEvent.click(item);
 
     // The drawer closes on it.
     rerender(wrap({ narrow: true, drawerOpen: true }));
-    fireEvent.click(screen.getByRole("button", { name: en.log }));
-    expect(onOpenLogs).toHaveBeenCalledTimes(2);
+    const plain = screen.getByRole("button", { name: "Account: owner" });
+    expect(plain).not.toHaveAttribute("aria-describedby");
+    fireEvent.click(plain);
+    fireEvent.click(screen.getByRole("menuitem", { name: shell.log }));
+    expect(onOpenLogs).toHaveBeenCalledTimes(3);
     expect(props.onCloseDrawer).toHaveBeenCalledTimes(1);
 
     // The rail: an icon button with the dot.
@@ -908,12 +938,18 @@ describe("Sidebar", () => {
       within(icon).getByRole("img", { name: en.logUnseen }),
     ).toBeInTheDocument();
     fireEvent.click(icon);
-    expect(onOpenLogs).toHaveBeenCalledTimes(3);
+    expect(onOpenLogs).toHaveBeenCalledTimes(4);
 
-    // Without the handler there is none.
+    // Without the handler there is none, and no dot on the avatar.
     cleanup();
-    renderSidebar();
+    const { container: bare } = renderSidebar({ logUnseen: true });
     expect(screen.queryByRole("button", { name: en.log })).toBeNull();
+    expect(bare.querySelector(".log-dot")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Account: owner" }));
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
+      resources.en.shell.settings,
+      resources.en.shell.signOut,
+    ]);
   });
 
   it("has no row actions without handlers or in the rail", () => {

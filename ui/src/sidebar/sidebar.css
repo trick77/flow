@@ -33,24 +33,8 @@
 .nav-row.arch:hover {
   color: var(--color-ink);
 }
-/* "Log" above the account, styled like the archived row; the gold dot marks
-   warnings and errors not seen yet. */
-.sb-log {
-  flex: 0 0 auto;
-  padding: 4px 10px;
-  border-top: 1px solid var(--color-border-side);
-}
-.nav-row.log {
-  color: var(--color-muted-2);
-  font-size: 0.8125rem;
-}
-.nav-row.log:hover {
-  color: var(--color-ink);
-}
-.nav-row.log .log-dot {
-  margin-left: auto;
-  margin-right: 4px;
-}
+/* The gold dot marks warnings and errors not seen yet: on the account menu's
+   Log item, the avatar and the rail's Log icon. */
 .log-dot {
   display: inline-block;
   flex: 0 0 auto;
@@ -602,6 +586,23 @@
 }
 .user-pop .opt {
   align-items: center;
+}
+.user-pop .opt .log-dot {
+  margin-right: 4px;
+}
+.user-btn .avatar {
+  position: relative;
+}
+.user-btn .avatar .log-dot {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  box-sizing: content-box;
+  border: 2px solid var(--color-panel);
+}
+.user-btn:hover .avatar .log-dot,
+.user-btn[aria-expanded="true"] .avatar .log-dot {
+  border-color: var(--color-raised);
 }
 
 /* The drawer's scrim on narrow screens. */

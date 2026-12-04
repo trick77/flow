@@ -102,7 +102,7 @@ export const sidebar = {
   // The sidebar's last entry, opening the archived sessions' page (its
   // strings: projects namespace).
   archived: "Archived sessions",
-  // Above the account: the server's log page; the dot marks warnings and
+  // The rail's icon for the server's log page; the dot marks warnings and
   // errors the owner has not seen yet.
   log: "Log",
   logUnseen: "Unseen warnings",
