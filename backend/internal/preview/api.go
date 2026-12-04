@@ -53,9 +53,12 @@ type Options struct {
 	Scheme string
 	// Port is appended to the preview URLs: "" in production, Flow's listen port in dev mode.
 	Port string
-	// FlowOrigins are Flow's own origins (https://<BACKEND_PUBLIC_FQDN>; in dev mode the loopback ones): a
-	// same-site or cross-site request to a preview host is admitted from them or from the session's own previews.
+	// FlowOrigins are Flow's own origins (https://<BACKEND_PUBLIC_FQDN>): a same-site or cross-site request to a
+	// preview host is admitted from them or from the session's own previews.
 	FlowOrigins []string
+	// TrustLoopback (dev mode) admits every http origin on localhost, 127.0.0.1 or [::1], whatever its port: the UI
+	// may run on Vite's dev server (http://localhost:5173) rather than on Flow's port.
+	TrustLoopback bool
 	// Secret is BACKEND_SESSION_SECRET, the cookie key's source; "" makes a key per process.
 	Secret   string
 	Sessions SessionStore
@@ -69,6 +72,7 @@ type Options struct {
 type Service struct {
 	domain, scheme, port string
 	flowOrigins          []string
+	trustLoopback        bool
 	sessions             SessionStore
 	sandbox              Sandbox
 	activity             Activity
@@ -81,6 +85,8 @@ type Service struct {
 	opened  map[string]map[int]bool // session id: ports opened through OpenPreview
 	touched map[string]time.Time    // session id: last Touch
 	shorts  map[string]lookup       // short id: the session it found, for lookupTTL
+	warmAPI flowdproto.API          // what Warm returned at warmAt, for warmTTL (nil: ask again)
+	warmAt  time.Time
 	now     func() time.Time
 }
 
@@ -105,7 +111,8 @@ func New(o Options) (*Service, error) {
 	for _, v := range o.FlowOrigins {
 		origins = append(origins, strings.TrimSuffix(strings.ToLower(v), "/"))
 	}
-	return &Service{domain: o.Domain, scheme: o.Scheme, port: o.Port, flowOrigins: origins, sessions: o.Sessions,
+	return &Service{domain: o.Domain, scheme: o.Scheme, port: o.Port, flowOrigins: origins,
+		trustLoopback: o.TrustLoopback, sessions: o.Sessions,
 		sandbox: o.Sandbox, activity: o.Activity, log: log, tickets: NewTickets(), cookies: cookies, jar: newJar(),
 		opened: map[string]map[int]bool{}, touched: map[string]time.Time{}, shorts: map[string]lookup{},
 		now: time.Now}, nil

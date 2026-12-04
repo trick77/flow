@@ -527,13 +527,10 @@ func wirePreviews(cfg config.Config, store preview.SessionStore, sandbox preview
 		FlowOrigins: []string{cfg.OIDC.PublicURL}, Sessions: store, Sandbox: sandbox, Activity: activity,
 		Log: areaLog("preview")}
 	if cfg.AuthMode == config.AuthDev {
-		o.Scheme, o.Secret, o.FlowOrigins = "http", "", nil
+		// The owner opens dev mode on any loopback name and port: Flow's own, or Vite's dev server.
+		o.Scheme, o.Secret, o.FlowOrigins, o.TrustLoopback = "http", "", nil, true
 		if _, port, err := net.SplitHostPort(cfg.Addr); err == nil {
 			o.Port = port
-			// The owner opens dev mode on any loopback name.
-			for _, h := range []string{"localhost", "127.0.0.1", "[::1]"} {
-				o.FlowOrigins = append(o.FlowOrigins, "http://"+h+":"+port)
-			}
 		}
 	}
 	p, err := preview.New(o)

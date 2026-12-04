@@ -2,12 +2,15 @@ package preview
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -402,6 +405,133 @@ func TestProxy_upgradeHeadAfterHijack(t *testing.T) {
 	b = make([]byte, 4)
 	if _, err := io.ReadFull(br, b); err != nil || string(b) != "ping" {
 		t.Errorf("echo: %q, %v", b, err)
+	}
+}
+
+// A head that outgrows maxHead is never written: the write fails, and every later one, so the proxy aborts.
+func TestHeadFilter_tooLong(t *testing.T) {
+	r := newRig(t)
+	for name, head := range map[string]string{
+		"no end": "HTTP/1.1 101 Switching Protocols\r\nSet-Cookie: wide=1; Domain=example.com\r\nX: " +
+			strings.Repeat("a", maxHead) + "\r\n",
+		"end past the limit": "HTTP/1.1 101 Switching Protocols\r\nX: " + strings.Repeat("a", maxHead) +
+			"\r\nSet-Cookie: wide=1; Domain=example.com\r\n\r\n",
+	} {
+		var out bytes.Buffer
+		bw := bufio.NewWriter(&out)
+		hf := &headFilter{w: bw, keep: r.s.keeper(hostA)}
+		var err error
+		for chunk := range slices.Chunk([]byte(head), 4096) {
+			if _, err = hf.Write(chunk); err != nil {
+				break
+			}
+		}
+		_ = bw.Flush()
+		if !errors.Is(err, errHeadTooLong) || out.Len() != 0 {
+			t.Errorf("%s: err %v, %d bytes written", name, err, out.Len())
+		}
+		if _, err := hf.Write([]byte("\r\n\r\n")); !errors.Is(err, errHeadTooLong) {
+			t.Errorf("%s: a later write: %v", name, err)
+		}
+	}
+}
+
+// Through the handler: the client gets no response at all, the connection closes.
+func TestProxy_upgradeHeadTooLong(t *testing.T) {
+	r := newRig(t)
+	r.fake.SetPortHandler(3000, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, brw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = brw.WriteString("HTTP/1.1 101 Switching Protocols\r\nSet-Cookie: wide=1; Domain=example.com\r\nX: " +
+			strings.Repeat("a", maxHead+10))
+		_ = brw.Flush()
+	}))
+	srv := httptest.NewServer(r.s.Handler())
+	defer srv.Close()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	ck := r.s.cookies.Issue(hostA)
+	_, _ = io.WriteString(conn, "GET / HTTP/1.1\r\nHost: "+hostA+"\r\nConnection: Upgrade\r\nUpgrade: x-test\r\n"+
+		"Cookie: "+ck.Name+"="+ck.Value+"\r\n\r\n")
+	b, err := io.ReadAll(conn)
+	if err != nil || len(b) != 0 {
+		t.Errorf("client read %d bytes, %v", len(b), err)
+	}
+}
+
+// Proxied requests reuse Warm's flowd for warmTTL; a Warm error is not kept, nor a flowd the proxy could not reach.
+func TestProxy_warmCache(t *testing.T) {
+	r := newRig(t)
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	r.s.now = func() time.Time { return now }
+	for range 20 {
+		if w := r.get(hostA, "/", true, nil); w.Code != http.StatusOK {
+			t.Fatalf("proxied: %d", w.Code)
+		}
+	}
+	if n := r.sb.calls.Load(); n != 1 {
+		t.Errorf("%d Warm calls for 20 requests", n)
+	}
+	now = now.Add(warmTTL)
+	r.get(hostA, "/", true, nil)
+	if n := r.sb.calls.Load(); n != 2 {
+		t.Errorf("%d Warm calls after the TTL", n)
+	}
+
+	r.s.dropWarm(r.fake)
+	r.sb.api, r.sb.err = nil, sandboxes.ErrNotWarm
+	for range 3 {
+		if w := r.get(hostA, "/", true, nil); w.Code != http.StatusServiceUnavailable {
+			t.Errorf("not warm: %d", w.Code)
+		}
+	}
+	if n := r.sb.calls.Load(); n != 5 {
+		t.Errorf("%d Warm calls, want an error not cached", n)
+	}
+
+	// flowd unreachable through the proxy (its 502) drops the cached flowd.
+	r.sb.api, r.sb.err = r.fake, nil
+	r.fake.SetPortHandler(3000, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "flowd unreachable", http.StatusBadGateway)
+	}))
+	r.get(hostA, "/", true, nil)
+	r.get(hostA, "/", true, nil)
+	if n := r.sb.calls.Load(); n != 7 {
+		t.Errorf("%d Warm calls, want the unreachable flowd dropped", n)
+	}
+}
+
+// Dev mode trusts every http loopback origin, whatever its port (Vite's dev server); nothing else is widened.
+func TestProxy_trustLoopback(t *testing.T) {
+	for _, trust := range []bool{false, true} {
+		r := newRig(t)
+		r.s.trustLoopback = trust
+		for _, tc := range []struct {
+			hdr  map[string]string
+			want bool // admitted with trust
+		}{
+			{map[string]string{"Origin": "http://localhost:5173", "Sec-Fetch-Site": "cross-site"}, true},
+			{map[string]string{"Referer": "http://127.0.0.1:5173/s/1", "Sec-Fetch-Site": "cross-site"}, true},
+			{map[string]string{"Referer": "http://[::1]:8080/", "Sec-Fetch-Site": "same-site"}, true},
+			{map[string]string{"Origin": "https://localhost:5173", "Sec-Fetch-Site": "cross-site"}, false},
+			{map[string]string{"Origin": "http://evil.localhost:5173", "Sec-Fetch-Site": "cross-site"}, false},
+			{map[string]string{"Origin": "http://127.0.0.2:5173", "Sec-Fetch-Site": "cross-site"}, false},
+		} {
+			want := http.StatusForbidden
+			if trust && tc.want {
+				want = http.StatusOK
+			}
+			if w := r.get(hostA, "/", true, tc.hdr); w.Code != want {
+				t.Errorf("trust %v, %v: %d, want %d", trust, tc.hdr, w.Code, want)
+			}
+		}
 	}
 }
 
