@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -96,6 +98,10 @@ type Note struct {
 	Tag string
 	// Urgent asks the push service to deliver at once (webpush.UrgencyHigh).
 	Urgent bool
+	// Still makes a note that waits for the owner deferrable: suppressed while a Flow tab is in front, it is kept
+	// (the newest per Tag) and delivered once nobody is present if Still then reports true, forgotten if false.
+	// nil: a suppressed note is dropped.
+	Still func(ctx context.Context) bool
 }
 
 // Service sends notes to the owner's browsers.
@@ -121,7 +127,22 @@ type Service struct {
 	queue   []Note
 	working bool
 	sends   sync.WaitGroup
+	// RecheckEvery is how often the kept notes are looked at while a tab is present (0: DefaultRecheck).
+	RecheckEvery time.Duration
+	// kept holds the deferrable notes presence suppressed, one per Tag, oldest first, at most maxKept; recheck is
+	// the one timer that looks at them again (nil: none armed); recheckDue tells the worker to look now (all guarded
+	// by mu). Presence is only ever asked without mu held, and Presence calls PresenceEnded after releasing its
+	// own lock: the two locks are never held together.
+	kept       []Note
+	recheck    *time.Timer
+	recheckDue bool
 }
+
+// DefaultRecheck is how often the kept notes are looked at while a Flow tab is present.
+const DefaultRecheck = 15 * time.Second
+
+// maxKept bounds the deferred notes: one per Tag, the oldest dropped.
+const maxKept = 32
 
 func (s *Service) now() time.Time {
 	if s.Now != nil {
@@ -174,16 +195,28 @@ func (s *Service) Notify(note Note) {
 		s.queue = s.queue[1:]
 	}
 	s.queue = append(s.queue, note)
+	s.startLocked()
+}
+
+// startLocked starts the worker unless it runs. Called with mu held.
+func (s *Service) startLocked() {
 	if !s.working {
 		s.working = true
 		s.sends.Go(s.work)
 	}
 }
 
-// work delivers the queued notes one after the other until the queue is empty.
+// work delivers the queued notes one after the other, and looks at the kept ones when that is due, until there is
+// nothing left to do.
 func (s *Service) work() {
 	for {
 		s.mu.Lock()
+		if s.recheckDue {
+			s.recheckDue = false
+			s.mu.Unlock()
+			s.recheckKept()
+			continue
+		}
 		if len(s.queue) == 0 {
 			s.working = false
 			s.mu.Unlock()
@@ -199,15 +232,102 @@ func (s *Service) work() {
 	}
 }
 
+// Go runs f in the background, tracked as the sends are: Wait waits for it, and once Wait began (or with push off)
+// f does not run. For a hook that must not read the database under its caller's lock before it calls Notify.
+func (s *Service) Go(f func()) {
+	if !s.Available() {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.waiting {
+		return
+	}
+	s.sends.Go(f)
+}
+
+// PresenceEnded has the kept notes looked at now: the last Flow tab said it is no longer in front.
+func (s *Service) PresenceEnded() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.recheck != nil {
+		s.recheck.Stop()
+		s.recheck = nil
+	}
+	if s.waiting || len(s.kept) == 0 {
+		return
+	}
+	s.recheckDue = true
+	s.startLocked()
+}
+
+// recheckKept looks at the kept notes: while a tab is present they wait on; else each whose Still holds is
+// delivered, the rest forgotten.
+func (s *Service) recheckKept() {
+	if s.Presence.Active() {
+		s.mu.Lock()
+		s.armRecheckLocked()
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Lock()
+	kept := s.kept
+	s.kept = nil
+	s.mu.Unlock()
+	for _, note := range kept {
+		ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
+		if note.Still(ctx) {
+			s.notify(ctx, note)
+		}
+		cancel()
+	}
+}
+
+// armRecheckLocked arms the re-check timer while notes are kept and none is armed. Called with mu held.
+func (s *Service) armRecheckLocked() {
+	if s.recheck != nil || s.waiting || len(s.kept) == 0 {
+		return
+	}
+	s.recheck = time.AfterFunc(cmp.Or(s.RecheckEvery, DefaultRecheck), s.PresenceEnded)
+}
+
+// suppressed handles a note presence held back: it replaces a kept note of its tag, and is kept itself when
+// deferrable.
+func (s *Service) suppressed(note Note) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.forgetKeptLocked(note.Tag)
+	if note.Still == nil || s.waiting {
+		return
+	}
+	s.kept = append(s.kept, note)
+	if len(s.kept) > maxKept {
+		s.kept = s.kept[1:]
+	}
+	s.armRecheckLocked()
+}
+
+// forgetKeptLocked drops the kept note of a tag: a newer one replaces it. Called with mu held.
+func (s *Service) forgetKeptLocked(tag string) {
+	s.kept = slices.DeleteFunc(s.kept, func(n Note) bool { return n.Tag == tag })
+}
+
 func (s *Service) notify(ctx context.Context, note Note) {
 	p, err := s.Profile(ctx)
 	if err != nil {
 		s.log().Warn("push: reading the profile", "err", err)
 		return
 	}
-	if !wanted(p, note.Kind) || s.Presence.Active() {
+	if !wanted(p, note.Kind) {
 		return
 	}
+	if s.Presence.Active() {
+		s.suppressed(note)
+		return
+	}
+	s.mu.Lock()
+	s.forgetKeptLocked(note.Tag)
+	s.mu.Unlock()
 	subs, err := s.Store.List(ctx)
 	if err != nil {
 		s.log().Warn("push: listing the subscriptions", "err", err)
@@ -232,10 +352,16 @@ func wanted(p profile.Profile, k Kind) bool {
 }
 
 // Wait waits up to d for the worker to deliver the notes queued and under way, at shutdown before the database
-// closes. Notify queues nothing from now on. false when d ran out first.
+// closes (and for the tracked hooks, Go). Notify queues nothing from now on, the kept notes are dropped. false
+// when d ran out first.
 func (s *Service) Wait(d time.Duration) bool {
 	s.mu.Lock()
 	s.waiting = true
+	s.kept = nil
+	if s.recheck != nil {
+		s.recheck.Stop()
+		s.recheck = nil
+	}
 	s.mu.Unlock()
 	ch := make(chan struct{})
 	go func() { s.sends.Wait(); close(ch) }()
