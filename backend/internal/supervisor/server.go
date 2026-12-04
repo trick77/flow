@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -98,6 +99,10 @@ func (s *Supervisor) Handler(token string) http.Handler {
 			rep, err := s.Janitor(r.Context(), o)
 			reply(w, rep, err)
 		}
+	})
+	mux.HandleFunc(flowdproto.RouteSecretPut, s.putSecretRoute)
+	mux.HandleFunc(flowdproto.RouteSecretDelete, func(w http.ResponseWriter, r *http.Request) {
+		reply(w, struct{}{}, s.DropSecret(r.Context(), r.PathValue("id"), r.PathValue("name")))
 	})
 	mux.HandleFunc(flowdproto.RouteJournal, s.journalRoute)
 	mux.HandleFunc(flowdproto.RouteEvents, s.events)
@@ -204,6 +209,22 @@ func position(r *http.Request) (int64, error) {
 		pos = max(pos, n)
 	}
 	return pos, nil
+}
+
+// putSecretRoute takes the secret's value as the raw body. Refusals carry fixed texts: the body is never decoded,
+// logged or quoted.
+func (s *Supervisor) putSecretRoute(w http.ResponseWriter, r *http.Request) {
+	value, err := io.ReadAll(http.MaxBytesReader(w, r.Body, flowdproto.MaxSecret+1))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeErr(w, http.StatusRequestEntityTooLarge, flowdproto.CodeInvalid, "secret too large")
+			return
+		}
+		writeErr(w, http.StatusBadRequest, flowdproto.CodeInvalid, "secret body unreadable")
+		return
+	}
+	reply(w, struct{}{}, s.PutSecret(r.Context(), r.PathValue("id"), r.PathValue("name"), value))
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {

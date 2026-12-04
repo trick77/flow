@@ -91,6 +91,10 @@ type Fake struct {
 	OnJanitor func(flowdproto.JanitorOptions)
 	janitors  []flowdproto.JanitorOptions
 	journal   map[string][]string
+	// secrets holds PutSecret's values by session id and name (secretKey); secretPuts and secretDrops count calls.
+	secrets     map[string][]byte
+	secretPuts  int
+	secretDrops int
 }
 
 var _ flowdproto.API = (*Fake)(nil)
@@ -291,6 +295,7 @@ func (f *Fake) StopSession(_ context.Context, id string, remove bool) error {
 		f.endTurn(h, event.TurnOutcomeLost, "")
 	}
 	h.state.Unit = flowdproto.UnitInactive
+	f.dropSecrets(id)
 	if remove {
 		h.state.Worktrees = nil
 	}

@@ -412,7 +412,7 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
 | root fs `/opt/flow/releases/<v>/`, `/etc/flow/` | flowd, sidecar, config, Claude settings layer | versioned, root-owned |
 | home volume `/srv/flow-home/` | `claude/` (`CLAUDE_CONFIG_DIR`), `config/` + `data/` (XDG for OpenCode), `agent-config/` (config sync), `cache/{go-mod,go-build,golangci-lint,npm}` | one volume, kept apart from the root filesystem so it outlives a rebuild; the build and lint caches live there so a gate in a rebuilt sandbox starts warm (measured: a per-container GOCACHE left every new sandbox compiling ship, the project and the lint analysis cold), both are safe for concurrent use and Go trims unused build-cache entries itself |
 | image `/opt/ms-playwright` | Playwright's browsers | the volume is not mounted when the image is built |
-| tmpfs `/run/flow/` | sockets, `credentials/` (gh hosts.yml, provider env), `session-env/<id>.env` (root 0700: each host unit's EnvironmentFile), `projects.json` (the project list for `list_projects`) | gone at reboot, never on disk |
+| tmpfs `/run/flow/` | sockets, `credentials/` (gh hosts.yml, provider env), `session-env/<id>.env` (root 0700: each host unit's EnvironmentFile), `secrets/<id>/<name>` (agent 0600 in an agent 0700 directory, root 0711 above: a session's secrets, see 5), `projects.json` (the project list for `list_projects`) | gone at reboot, never on disk |
 
 - **Project namespace.** Every project's checkouts, worktrees and directory claims sit below its `<project-dir>`:
   session names are unique only per project, and the repository directory drops the owner (`owner1/foo` and
@@ -526,6 +526,13 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
   ran in this boot, made there by flowd at that host start, since the password depends on no provider key. A restart
   or a stop waits for the running OpenCode turns, for at most 10 minutes; an owed one is a marker file beside the
   two, so a restarted flowd carries it out instead of losing it.
+- **Session secrets**: a value the owner typed for one session. `PUT /v1/sessions/{id}/secrets/{name}` (raw body,
+  `application/octet-stream`, never JSON, at most `flowdproto.MaxSecret`, 64 KiB; 413 beyond) writes it to
+  `layout.SecretFile` (`/run/flow/secrets/<id>/<name>`, tmpfs, agent 0600, temp file + rename); `DELETE` on the same
+  route removes it, a missing one is no error. Both names are `layout.ValidName`s, the session must have a spec.
+  Every session stop (stop or archive) removes the session's directory. No log line, error text or event carries the
+  value; refusals name the length. Every session of a sandbox runs as the same user: this keeps a value off disk and
+  out of logs, it does not separate sessions from each other.
 - **GitHub App, Flow side** (`internal/github`, sources:
   [user tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app),
   [refresh](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens)).

@@ -961,11 +961,12 @@ func (s *Supervisor) session(ctx, qctx context.Context, id string, fromLog bool)
 
 // StopSession implements flowdproto.API. The host is told to shut down first (host.shutdown, now), so a turn it runs
 // ends in the log as interrupted with its open request expired, instead of staying open until a next start calls it
-// lost; then the unit is stopped and its environment file removed. Those need no spec: one that is missing or
-// unreadable (it lies in the agent's directory) must not keep a host with its credential running. Only the remove
-// step works from the spec: archive is the owner's drop. Every worktree goes, dirty or not, with its branch, own
-// commits or not; then the session directory, its claim, Claude's transcripts and session-env, the SDK recording and
-// the OpenCode session. The log (events.jsonl) and spec.json stay. A directory another session claims is left alone.
+// lost; then the unit is stopped and its environment file and secrets removed. Those need no spec: one that is
+// missing or unreadable (it lies in the agent's directory) must not keep a host with its credential running. Only
+// the remove step works from the spec: archive is the owner's drop. Every worktree goes, dirty or not, with its
+// branch, own commits or not; then the session directory, its claim, Claude's transcripts and session-env, the SDK
+// recording and the OpenCode session. The log (events.jsonl) and spec.json stay. A directory another session claims
+// is left alone.
 // Under the unit's lock, as EnsureSession.
 func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) error {
 	if !layout.ValidName(id) {
@@ -984,6 +985,7 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 	if err := os.Remove(s.p(layout.SessionEnvFile(id))); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	s.dropSecrets(id)
 	sp, err := s.readSpec(id)
 	if !remove {
 		if errors.Is(err, flowdproto.ErrNotFound) {

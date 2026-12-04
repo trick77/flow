@@ -125,7 +125,16 @@ const (
 	// ProjectsFile is the project list flowd rewrites atomically on every environment push carrying one (root 0644),
 	// read by the flow tool server (flowd mcp) on every list_projects call.
 	ProjectsFile = Run + "/projects.json"
+	// SecretsDir (root 0711) holds the sessions' secrets (SecretFile): values the owner typed, which flowd writes
+	// here and removes when the session stops. Every session of the sandbox runs as the same user, so this keeps a
+	// value off disk and out of logs; it does not separate sessions from each other.
+	SecretsDir = Run + "/secrets"
 )
+
+// SecretFile is one secret of a session: one file per name, agent-owned 0600 in the session's agent-owned 0700
+// directory below SecretsDir, written by flowd from a value the owner typed and removed with the directory when the
+// session stops.
+func SecretFile(sessionID, name string) string { return path.Join(SecretsDir, sessionID, name) }
 
 // GitCredentialHelper is the helper line flowd writes into SystemGitConfig for https://github.com: flowd's
 // multi-call binary (an absolute path: git runs it as written, appending get, store or erase), asking flowd for

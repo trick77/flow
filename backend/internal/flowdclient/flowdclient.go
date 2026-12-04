@@ -66,14 +66,23 @@ var callTimeout = 5 * time.Minute
 // and starts from zero on every try. A var for tests.
 var cloneTimeout = 15 * time.Minute
 
+// rawBody is a request body sent as it is (application/octet-stream), not as JSON: a secret's value. Nothing in this
+// package logs a request body, and no error it returns quotes one.
+type rawBody []byte
+
 func (c *Client) request(ctx context.Context, method, path string, body any) (*http.Request, error) {
 	var rd io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
+	contentType := ""
+	switch b := body.(type) {
+	case nil:
+	case rawBody:
+		rd, contentType = bytes.NewReader(b), "application/octet-stream"
+	default:
+		j, err := json.Marshal(body)
 		if err != nil {
 			return nil, err
 		}
-		rd = bytes.NewReader(b)
+		rd, contentType = bytes.NewReader(j), "application/json"
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rd)
 	if err != nil {
@@ -81,8 +90,8 @@ func (c *Client) request(ctx context.Context, method, path string, body any) (*h
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set(flowdproto.HeaderProtocol, strconv.Itoa(flowdproto.Protocol))
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 	return req, nil
 }
@@ -309,6 +318,20 @@ func (c *Client) Journal(ctx context.Context, q flowdproto.JournalQuery) ([]stri
 	}
 	var lines []string
 	return lines, c.call(ctx, http.MethodGet, "/v1/journal?"+v.Encode(), nil, &lines)
+}
+
+// PutSecret implements flowdproto.API: the value is the raw body (rawBody).
+func (c *Client) PutSecret(ctx context.Context, sessionID, name string, value []byte) error {
+	return c.call(ctx, http.MethodPut, secretPath(sessionID, name), rawBody(value), nil)
+}
+
+// DropSecret implements flowdproto.API.
+func (c *Client) DropSecret(ctx context.Context, sessionID, name string) error {
+	return c.call(ctx, http.MethodDelete, secretPath(sessionID, name), nil, nil)
+}
+
+func secretPath(sessionID, name string) string {
+	return "/v1/sessions/" + url.PathEscape(sessionID) + "/secrets/" + url.PathEscape(name)
 }
 
 // EnsureTerminal implements flowdproto.API.
