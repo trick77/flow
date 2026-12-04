@@ -31,6 +31,10 @@ const (
 	// shellDrainWait bounds the wait for the rest of the output once a stop killed the group, or once the processes
 	// a detached command left ended.
 	shellDrainWait = time.Second
+	// shellSettle bounds the wait for the drains to copy what a detached command left in its pipes before its first
+	// row; shellQuiet is how long neither may have read anything to count as caught up.
+	shellSettle = 200 * time.Millisecond
+	shellQuiet  = 20 * time.Millisecond
 	// shellPath runs every user command; SHELL says the same to what it starts.
 	shellPath = "/bin/bash"
 	// shellKilled ends the stderr Claude Code hears for a command that did not run to its end.
@@ -230,6 +234,10 @@ func (r *run) shell(c event.Command) {
 		f.Output, f.OutputTruncated = adapterkit.CutHeadTail(merged(res.stdout, res.stderr), adapterkit.Cap)
 		f.OutputTruncated = f.OutputTruncated || res.truncated
 		sh.done(p.RunID, kill)
+		if r.ctx.Err() != nil {
+			// The host stops: a detached row gets no final row then (the UI ends it on the next session.resumed).
+			return
+		}
 		f.Detached = false
 		r.finishShell(c.ID, f)
 	}()
@@ -450,8 +458,9 @@ func (a *Adapter) runShell(ctx context.Context, command string, kill <-chan stru
 	res.detached = !stopped && groupAlive(pgid)
 	switch {
 	case res.detached:
-		// The output so far, now: the drains go on until the caller's watch ends (res.out.close).
+		// The output so far, once the drains caught up: they go on until the caller's watch ends (res.out.close).
 		res.out = out
+		out.settle()
 		out.collect(&res)
 	case stopped:
 		out.close(shellDrainWait, &res)
@@ -511,8 +520,35 @@ func (o *shellOutput) started() {
 
 // collect puts the output read so far into res.
 func (o *shellOutput) collect(res *shellResult) {
-	res.stdout, res.stderr = o.stdout.String(), o.stderr.String()
-	res.truncated = o.stdout.cut || o.stderr.cut
+	var outCut, errCut bool
+	res.stdout, outCut = o.stdout.snapshot()
+	res.stderr, errCut = o.stderr.snapshot()
+	res.truncated = outCut || errCut
+}
+
+// settle waits until the drains have copied what the exited command left in the pipes: until both reached EOF, or
+// neither wrote for shellQuiet, at most shellSettle. Without it the tail the command printed last can still sit in
+// the pipe when its first row is taken.
+func (o *shellOutput) settle() {
+	start := time.Now()
+	deadline := start.Add(shellSettle)
+	for time.Now().Before(deadline) {
+		select {
+		case <-o.drained:
+			return
+		default:
+		}
+		last := start
+		for _, w := range []time.Time{o.stdout.lastWrite(), o.stderr.lastWrite()} {
+			if w.After(last) {
+				last = w
+			}
+		}
+		if time.Since(last) >= shellQuiet {
+			return
+		}
+		time.Sleep(shellQuiet / 4)
+	}
 }
 
 // close waits up to wait for both streams to reach EOF, then closes the read ends (which ends the drains; a process
@@ -550,11 +586,13 @@ type headTail struct {
 	head []byte
 	tail []byte
 	cut  bool
+	last time.Time
 }
 
 func (w *headTail) Write(b []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.last = time.Now()
 	n := len(b)
 	if room := w.max - len(w.head); room > 0 {
 		k := min(room, len(b))
@@ -572,12 +610,20 @@ func (w *headTail) Write(b []byte) (int, error) {
 	return n, nil
 }
 
-// String is head and tail, the cut mark between them when bytes were dropped.
-func (w *headTail) String() string {
+// snapshot is head and tail, the cut mark between them when bytes were dropped, and whether they were: one read
+// under the lock, as the drain may write meanwhile.
+func (w *headTail) snapshot() (string, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.cut {
-		return strings.ToValidUTF8(string(w.head)+adapterkit.CutMark+string(w.tail), "")
+		return strings.ToValidUTF8(string(w.head)+adapterkit.CutMark+string(w.tail), ""), true
 	}
-	return string(w.head) + string(w.tail)
+	return string(w.head) + string(w.tail), false
+}
+
+// lastWrite is when the drain last wrote into it (zero before the first write).
+func (w *headTail) lastWrite() time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.last
 }
