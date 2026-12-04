@@ -47,10 +47,9 @@ RestartSec=1
 WantedBy=multi-user.target
 `
 
-// Manager brings a project's sandbox to warm: creates the instance from the base image with its NIC on the host
-// bridge, starts it, delivers flowd when its version differs (file API plus one bounded exec), greets flowd at the
-// sandbox's assigned address and makes sure the project's main checkouts exist. One sandbox per project; calls for
-// the same project are serialized.
+// Manager brings the one sandbox to warm: creates the instance from the base image with its NIC on the host bridge,
+// starts it, delivers flowd when its version differs (file API plus one bounded exec), greets flowd at the sandbox's
+// assigned address and makes sure every project's main checkouts exist. Calls are serialized on one lock.
 type Manager struct {
 	Store    Store
 	Projects projects.Store
@@ -70,8 +69,7 @@ type Manager struct {
 	// image's sidecar directory); nil delivers none. Its bytes are part of the release's identity.
 	Sidecar func() ([]byte, error)
 	// Env returns the sandbox-wide set (credentials, git identity), its Revision above every earlier one; the manager
-	// adds the project list (Projects, the sandbox's own marked current) and pushes it to flowd at every bring-up and
-	// by PushEnv. nil pushes nothing.
+	// adds the project list (Projects) and pushes it to flowd at every bring-up and by PushEnv. nil pushes nothing.
 	Env func(ctx context.Context) (flowdproto.Env, error)
 	// MemoryTotal is the memory all running sandboxes may use together: a sandbox is created and started only while
 	// the measured working sets of the running ones plus MemoryHeadroom fit under it, else ErrMemoryCeiling. A
@@ -89,19 +87,19 @@ type Manager struct {
 	JanitorLog *slog.Logger
 	// Wait bounds each wait (IPv4, flowd answering); Poll is the interval.
 	Wait, Poll time.Duration
-	// Changed is told when a project's sandbox state changes (the app event stream).
-	Changed func(projectID string)
-	// Warmed is told, in a goroutine of its own and outside the project's lock, after every bring-up that greeted
-	// flowd (a start, the reconnect after a Flow restart or a dropped connection), with that flowd: the sessions area
-	// finishes archives made while the sandbox was stopped. nil: nobody.
-	Warmed func(projectID string, api flowdproto.API)
-	// LockWait is how long Delete, Rebuild and the setup mark wait for a project's lock before they answer
-	// sandbox_busy (or skip): short holders (a Warm from a session follower or an environment push) pass, a bring-up
-	// does not. 0: not at all.
+	// Changed is told when the sandbox's state changes (the app event stream).
+	Changed func()
+	// Warmed is told, in a goroutine of its own and outside the lock, after every bring-up that greeted flowd (a
+	// start, the reconnect after a Flow restart or a dropped connection), with that flowd: the sessions area finishes
+	// archives made while the sandbox was stopped. nil: nobody.
+	Warmed func(api flowdproto.API)
+	// LockWait is how long Delete, Rebuild and the setup mark wait for the lock before they answer sandbox_busy (or
+	// skip): short holders (a Warm from a session follower or an environment push) pass, a bring-up does not. 0: not
+	// at all.
 	LockWait time.Duration
-	// ActiveSessions counts a project's sessions that are not archived, asked under the project's lock by Delete and
-	// Rebuild: a session made after a caller's own count must not lose its sandbox. nil counts none.
-	ActiveSessions func(ctx context.Context, projectID string) (int, error)
+	// ActiveSessions counts the sessions that are not archived, of every project, asked under the lock by Rebuild: a
+	// session made after a caller's own count must not lose its sandbox. nil counts none.
+	ActiveSessions func(ctx context.Context) (int, error)
 	// SetupTimeout is each setup script's time limit (0: flowdproto.JobTimeout); SetupLimits bound its unit, as a
 	// session's (setup.go).
 	SetupTimeout time.Duration
@@ -112,17 +110,18 @@ type Manager struct {
 	// janitoring holds the RunJanitor GoJanitor started.
 	janitoring sync.WaitGroup
 
-	mu    sync.Mutex
-	locks map[string]chan struct{}
-	apis  map[string]cachedAPI
-	// bringing marks the projects whose lock a bring-up that may start the sandbox holds (Warm answers at once).
-	bringing map[string]bool
-	// ops counts per project the operations that run now or wait for its lock (a setup or start, a bring-up that may
-	// start the sandbox, a stop, a rebuild, a delete): the API's busy. Warm and the environment push are not counted,
-	// a reconnect of theirs neither.
-	ops map[string]int
-	// dialed is the flowd each project's last bring-up greeted (logAPI).
-	dialed map[string]cachedAPI
+	mu sync.Mutex
+	// held is the sandbox's lock (sandboxLock).
+	held chan struct{}
+	api  cachedAPI
+	// bringing: a bring-up that may start the sandbox holds the lock (Warm answers at once).
+	bringing bool
+	// ops counts the operations that run now or wait for the lock (a setup or start, a bring-up that may start the
+	// sandbox, a stop, a rebuild, a delete): the API's busy. Warm and the environment push are not counted, a
+	// reconnect of theirs neither.
+	ops int
+	// dialed is the flowd the last bring-up greeted (logAPI).
+	dialed cachedAPI
 	// pushMu serializes PushProjects and guards pushedProjects, the project list it last pushed (nil before its
 	// first push).
 	pushMu         sync.Mutex
@@ -138,22 +137,15 @@ type Manager struct {
 	// volMu guards volReady: the home volume exists.
 	volMu    sync.Mutex
 	volReady bool
-	// claudeSignedIn is the last ClaudeSignedIn a flowd reported (guarded by mu): every sandbox mounts the one home
-	// volume, so any warm sandbox's answer holds for all.
+	// claudeSignedIn is the last ClaudeSignedIn a flowd reported (guarded by mu).
 	claudeSignedIn bool
 }
 
-// ClaudeSignedIn reports whether the home volume holds a Claude login: the last answer any flowd gave (false before
-// the first), refreshed by one short Hello to one cached (warm) sandbox, so a login made in a terminal shows without
-// a bring-up. Never starts a sandbox; a flowd that does not answer in time leaves the last value.
+// ClaudeSignedIn reports whether the home volume holds a Claude login: the last answer flowd gave (false before the
+// first), refreshed by one short Hello over the cached (warm) connection, so a login made in a terminal shows without
+// a bring-up. Never starts the sandbox; a flowd that does not answer in time leaves the last value.
 func (m *Manager) ClaudeSignedIn(ctx context.Context) bool {
-	m.mu.Lock()
-	var api flowdproto.API
-	for _, c := range m.apis {
-		api = c.api
-		break
-	}
-	m.mu.Unlock()
+	api := m.cached().api
 	if api != nil {
 		hctx, cancel := context.WithTimeout(ctx, signInWait)
 		if h, err := api.Hello(hctx); err == nil {
@@ -375,30 +367,25 @@ func (m *Manager) admit(ctx context.Context, name, step string) (release func(),
 	}), nil
 }
 
-// projectLock is a project's lock: a channel of one, so a waiter can give up when its caller leaves.
-func (m *Manager) projectLock(projectID string) chan struct{} {
+// sandboxLock is the sandbox's lock: a channel of one, so a waiter can give up when its caller leaves.
+func (m *Manager) sandboxLock() chan struct{} {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.locks == nil {
-		m.locks, m.apis = map[string]chan struct{}{}, map[string]cachedAPI{}
+	if m.held == nil {
+		m.held = make(chan struct{}, 1)
 	}
-	l, ok := m.locks[projectID]
-	if !ok {
-		l = make(chan struct{}, 1)
-		m.locks[projectID] = l
-	}
-	return l
+	return m.held
 }
 
-// lockPoll is how often a waiter for a project's lock looks again whether a bring-up took it meanwhile.
+// lockPoll is how often a waiter for the lock looks again whether a bring-up took it meanwhile.
 const lockPoll = 10 * time.Millisecond
 
-// lockCtx takes the project's lock, waiting as long as ctx lasts: a bring-up holds it for minutes (setup scripts), and a
+// lockCtx takes the lock, waiting as long as ctx lasts: a bring-up holds it for minutes (setup scripts), and a
 // caller that left must not stay parked behind it. warm (the no-start path) does not wait behind a bring-up at all:
 // it answers ErrMayRun at once (the sandbox is being brought up), since a reader of a warm sandbox's flowd has nothing
 // to gain from waiting minutes; short holders (another Warm, an environment push) are waited for.
-func (m *Manager) lockCtx(ctx context.Context, projectID string, warm bool) (func(), error) {
-	l := m.projectLock(projectID)
+func (m *Manager) lockCtx(ctx context.Context, warm bool) (func(), error) {
+	l := m.sandboxLock()
 	unlock := func() { <-l }
 	for {
 		select {
@@ -406,7 +393,7 @@ func (m *Manager) lockCtx(ctx context.Context, projectID string, warm bool) (fun
 			return unlock, nil
 		default:
 		}
-		if warm && m.isBringing(projectID) {
+		if warm && m.isBringing() {
 			return nil, fmt.Errorf("%w (being brought up)", ErrMayRun)
 		}
 		select {
@@ -419,11 +406,11 @@ func (m *Manager) lockCtx(ctx context.Context, projectID string, warm bool) (fun
 	}
 }
 
-// tryLock takes the project's lock when it is free within LockWait: a bring-up holds it for minutes, and an owner's
-// delete or rebuild answers sandbox_busy instead of waiting that long; a Warm or an environment push holds it for a
-// moment only and must not make them fail.
-func (m *Manager) tryLock(projectID string) (func(), error) {
-	l := m.projectLock(projectID)
+// tryLock takes the lock when it is free within LockWait: a bring-up holds it for minutes, and an owner's delete or
+// rebuild answers sandbox_busy instead of waiting that long; a Warm or an environment push holds it for a moment
+// only and must not make them fail.
+func (m *Manager) tryLock() (func(), error) {
+	l := m.sandboxLock()
 	deadline := time.Now().Add(m.LockWait)
 	for {
 		select {
@@ -438,87 +425,70 @@ func (m *Manager) tryLock(projectID string) (func(), error) {
 	}
 }
 
-// isBringing reports whether a bring-up that may start the sandbox holds the project's lock.
-func (m *Manager) isBringing(projectID string) bool {
+// isBringing reports whether a bring-up that may start the sandbox holds the lock.
+func (m *Manager) isBringing() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.bringing[projectID]
+	return m.bringing
 }
 
-func (m *Manager) setBringing(projectID string, on bool) {
+func (m *Manager) setBringing(on bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.bringing == nil {
-		m.bringing = map[string]bool{}
-	}
-	if on {
-		m.bringing[projectID] = true
-	} else {
-		delete(m.bringing, projectID)
-	}
+	m.bringing = on
 }
 
-// op is one counted operation on a project's sandbox (beginOp).
+// op is one counted operation on the sandbox (beginOp).
 type op struct {
 	m    *Manager
-	id   string
 	once sync.Once
 }
 
-// beginOp counts an operation on the project's sandbox until its end (once; later calls do nothing). The first one
-// to begin and the last one to end tell Changed, so the app event says busy from the start of an operation to its
-// end; one that begins inside another (a bring-up inside a setup) says nothing.
-func (m *Manager) beginOp(projectID string) *op {
+// beginOp counts an operation on the sandbox until its end (once; later calls do nothing). The first one to begin
+// and the last one to end tell Changed, so the app event says busy from the start of an operation to its end; one
+// that begins inside another (a bring-up inside a setup) says nothing.
+func (m *Manager) beginOp() *op {
 	m.mu.Lock()
-	if m.ops == nil {
-		m.ops = map[string]int{}
-	}
-	m.ops[projectID]++
-	first := m.ops[projectID] == 1
+	m.ops++
+	first := m.ops == 1
 	m.mu.Unlock()
 	if first {
-		m.changed(projectID)
+		m.changed()
 	}
-	return &op{m: m, id: projectID}
+	return &op{m: m}
 }
 
 // end ends the operation.
-func (o *op) end() { o.finish(true) }
-
-// endQuietly ends it without telling Changed: the project is gone (a sandbox.updated of state none would come
-// just before its project.removed).
-func (o *op) endQuietly() { o.finish(false) }
-
-func (o *op) finish(tell bool) {
+func (o *op) end() {
 	o.once.Do(func() {
 		m := o.m
 		m.mu.Lock()
-		m.ops[o.id]--
-		last := m.ops[o.id] <= 0
+		m.ops--
+		last := m.ops <= 0
 		if last {
-			delete(m.ops, o.id)
+			m.ops = 0
 		}
 		m.mu.Unlock()
-		if last && tell {
-			m.changed(o.id)
+		if last {
+			m.changed()
 		}
 	})
 }
 
-// Busy reports whether an operation on the project's sandbox runs now (beginOp).
-func (m *Manager) Busy(projectID string) bool {
+// Busy reports whether an operation on the sandbox runs now (beginOp).
+func (m *Manager) Busy() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.ops[projectID] > 0
+	return m.ops > 0
 }
 
-// noSessions refuses with project_has_sessions while a session of the project is not archived; asked under the
-// project's lock, so a session's start (Ensure) cannot slip in between the count and the removal.
-func (m *Manager) noSessions(ctx context.Context, projectID string) error {
+// noSessions refuses with project_has_sessions while any session is not archived; asked under the lock, so a
+// session's start (Ensure) cannot slip in between the count and the removal.
+func (m *Manager) noSessions(ctx context.Context) error {
 	if m.ActiveSessions == nil {
 		return nil
 	}
-	n, err := m.ActiveSessions(ctx, projectID)
+	n, err := m.ActiveSessions(ctx)
 	if err != nil {
 		return err
 	}
@@ -528,32 +498,28 @@ func (m *Manager) noSessions(ctx context.Context, projectID string) error {
 	return nil
 }
 
-func (m *Manager) cached(projectID string) cachedAPI {
+func (m *Manager) cached() cachedAPI {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.apis[projectID]
+	return m.api
 }
 
-func (m *Manager) remember(projectID string, c cachedAPI) {
+func (m *Manager) remember(c cachedAPI) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if c.api == nil {
-		delete(m.apis, projectID)
-	} else {
-		m.apis[projectID] = c
-	}
+	m.api = c
 }
 
 // Forget drops the cached connection, so the next Ensure checks the instance and flowd again. It takes only the
-// manager's own mutex, never the project's lock: a bring-up holds that for minutes, and the start endpoint calls
+// manager's own mutex, never the sandbox's lock: a bring-up holds that for minutes, and the start endpoint calls
 // Forget and must answer at once. A bring-up running meanwhile stores its own fresh connection when it ends.
-func (m *Manager) Forget(projectID string) {
-	m.remember(projectID, cachedAPI{})
+func (m *Manager) Forget() {
+	m.remember(cachedAPI{})
 }
 
-func (m *Manager) changed(projectID string) {
+func (m *Manager) changed() {
 	if m.Changed != nil {
-		m.Changed(projectID)
+		m.Changed()
 	}
 }
 
@@ -564,7 +530,7 @@ func (m *Manager) setState(ctx context.Context, sb *Sandbox, state string) {
 	if err := m.Store.SetState(ctx, sb.ID, state, ""); err != nil {
 		m.Log.Error("sandbox state", "sandbox", sb.Instance, "err", err)
 	}
-	m.changed(sb.ProjectID)
+	m.changed()
 }
 
 // settle records an operation's outcome (stopped, failed, warm): told only when no operation runs, else the last
@@ -574,36 +540,33 @@ func (m *Manager) settle(ctx context.Context, sb *Sandbox, state, errCode string
 	if err := m.Store.SetState(ctx, sb.ID, state, errCode); err != nil {
 		m.Log.Error("sandbox state", "sandbox", sb.Instance, "err", err)
 	}
-	m.settled(sb.ProjectID)
+	m.settled()
 }
 
 // settled tells Changed of an outcome unless an operation runs (its end tells).
-func (m *Manager) settled(projectID string) {
-	if !m.Busy(projectID) {
-		m.changed(projectID)
+func (m *Manager) settled() {
+	if !m.Busy() {
+		m.changed()
 	}
 }
 
-// InstanceName is a project's instance: a host name (letters first), unique by the id's random tail.
-func InstanceName(projectID string) string {
-	hexID := strings.ReplaceAll(projectID, "-", "")
-	return "flow-" + hexID[max(len(hexID)-12, 0):]
-}
+// InstanceName is the one sandbox's instance.
+const InstanceName = "flow-sandbox"
 
-// bringTimeout bounds one bring-up (create, start, deliver flowd, clone the project's repositories); a bring-up
+// bringTimeout bounds one bring-up (create, start, deliver flowd, clone every project's repositories); a bring-up
 // that may run setup scripts gets setupBudget on top.
 const bringTimeout = 15 * time.Minute
 
-// Ensure brings the project's sandbox to warm and returns its flowd.
-func (m *Manager) Ensure(ctx context.Context, projectID string) (flowdproto.API, error) {
-	return m.ensure(ctx, projectID, true, true)
+// Ensure brings the sandbox to warm and returns its flowd.
+func (m *Manager) Ensure(ctx context.Context) (flowdproto.API, error) {
+	return m.ensure(ctx, true, true)
 }
 
 // ensure is Ensure; with mayStart false a sandbox that is not running is ErrNotWarm (and recorded as stopped)
 // instead of being started, one not warm by the records but maybe running ErrMayRun. wait: wait for a bring-up that
-// holds the project (Ensure, the environment push); without it the no-start path answers ErrMayRun at once.
-func (m *Manager) ensure(ctx context.Context, projectID string, mayStart, wait bool) (flowdproto.API, error) {
-	unlock, err := m.lockCtx(ctx, projectID, !wait)
+// holds the lock (Ensure, the environment push); without it the no-start path answers ErrMayRun at once.
+func (m *Manager) ensure(ctx context.Context, mayStart, wait bool) (flowdproto.API, error) {
+	unlock, err := m.lockCtx(ctx, !wait)
 	if err != nil {
 		return nil, err
 	}
@@ -615,16 +578,8 @@ func (m *Manager) ensure(ctx context.Context, projectID string, mayStart, wait b
 	base, start := context.WithoutCancel(ctx), time.Now()
 	ctx, cancel := context.WithDeadline(base, start.Add(bringTimeout))
 	defer cancel()
-	sb, err := m.Store.ByProject(ctx, projectID)
-	if err == nil && sb.State == StateDeleting {
-		// Its instance is gone or going, the project's rows follow: nothing may make it again (a queued setup, an
-		// environment push, a session's start).
-		if !mayStart {
-			return nil, ErrNotWarm
-		}
-		return nil, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, "sandbox being deleted")
-	}
-	if c := m.cached(projectID); c.api != nil && err == nil {
+	sb, err := m.Store.Get(ctx)
+	if c := m.cached(); c.api != nil && err == nil {
 		// Two cheap looks: a sandbox stopped behind Flow's back, or running but cut off from the bridge or on another
 		// address, must not keep its dead connection. A look that fails (the runtime or the bridge's ports not
 		// readable just now) proves nothing: the connection stays.
@@ -637,11 +592,11 @@ func (m *Manager) ensure(ctx context.Context, projectID string, mayStart, wait b
 				return c.api, nil
 			}
 		}
-		m.remember(projectID, cachedAPI{})
+		m.remember(cachedAPI{})
 	}
 	if mayStart {
 		var cancelSetup context.CancelFunc
-		ctx, cancelSetup = context.WithDeadline(base, start.Add(bringTimeout+m.setupBudget(base, projectID)))
+		ctx, cancelSetup = context.WithDeadline(base, start.Add(bringTimeout+m.setupBudget(base)))
 		defer cancelSetup()
 	}
 	if !mayStart {
@@ -664,10 +619,7 @@ func (m *Manager) ensure(ctx context.Context, projectID string, mayStart, wait b
 		}
 	}
 	if errors.Is(err, ErrNotFound) {
-		if _, err := m.Projects.Get(ctx, projectID); err != nil {
-			return nil, err
-		}
-		sb = Sandbox{ID: store.NewID(), ProjectID: projectID, Instance: InstanceName(projectID), State: StateSetup}
+		sb = Sandbox{ID: store.NewID(), Instance: InstanceName, State: StateSetup}
 		err = m.Store.Put(ctx, sb)
 	}
 	if err != nil {
@@ -677,8 +629,8 @@ func (m *Manager) ensure(ctx context.Context, projectID string, mayStart, wait b
 	// so, to after the outcome's. A no-start reconnect (Warm, the environment push) is not counted: after a Flow
 	// restart with flowd away every read would flash the card busy.
 	if mayStart {
-		m.setBringing(projectID, true)
-		defer m.beginOp(projectID).end()
+		m.setBringing(true)
+		defer m.beginOp().end()
 	}
 	// Setup scripts run in a bring-up that finds the sandbox not warm or makes its instance anew, never on a
 	// reconnect to a warm one (setup.go).
@@ -689,7 +641,7 @@ func (m *Manager) ensure(ctx context.Context, projectID string, mayStart, wait b
 	var touched bool
 	c, err := m.bring(ctx, &sb, mayStart, setup, &touched)
 	if mayStart {
-		m.setBringing(projectID, false)
+		m.setBringing(false)
 	}
 	if errors.Is(err, ErrNotWarm) {
 		m.settle(ctx, &sb, StateStopped, "")
@@ -705,9 +657,9 @@ func (m *Manager) ensure(ctx context.Context, projectID string, mayStart, wait b
 		}
 		return nil, apitypes.Fail(failCode(err), err.Error())
 	}
-	m.remember(projectID, c)
+	m.remember(c)
 	if m.Warmed != nil {
-		go m.Warmed(projectID, c.api)
+		go m.Warmed(c.api)
 	}
 	return c.api, nil
 }
@@ -831,7 +783,7 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart, setup bool, 
 }
 
 // greet waits for the guest to have its address, then for flowd (delivering it when its version differs), makes
-// sure the project's checkouts exist, runs their setup scripts when setup is set, and records the sandbox warm.
+// sure every project's checkouts exist, runs their setup scripts when setup is set, and records the sandbox warm.
 func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, started, setup bool, t0 time.Time) (flowdproto.API, error) {
 	st, err := m.poll(ctx, func() (sandbox.State, bool, error) {
 		st, err := m.Runtime.State(ctx, sb.Instance)
@@ -846,7 +798,7 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 	}
 	api := m.Dialer.Dial(flowdproto.Endpoint{Sandbox: sb.Instance, Address: net.JoinHostPort(addr.String(),
 		strconv.Itoa(flowdproto.Port)), Token: token})
-	m.noteDialed(sb.ProjectID, cachedAPI{api: api, addr: addr})
+	m.noteDialed(cachedAPI{api: api, addr: addr})
 	rel, err := m.Release(st.Arch)
 	if err != nil {
 		return nil, err
@@ -872,30 +824,15 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 		return nil, fmt.Errorf("%w: flowd %s", flowdproto.ErrProtocol, hello.Version)
 	}
 	// After any delivery's restart: a restarted flowd holds no set.
-	if err := m.pushEnv(ctx, api, sb.ProjectID); err != nil {
+	if err := m.pushEnv(ctx, api); err != nil {
 		return nil, fmt.Errorf("environment: %w", err)
 	}
-	p, err := m.Projects.Get(ctx, sb.ProjectID)
+	ps, err := m.Projects.List(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("projects: %w", err)
 	}
-	repos, err := m.Projects.Repos(ctx, sb.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	var scripts []flowdproto.RepoState
-	for _, r := range repos {
-		rs, err := api.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: r.FullName, DefaultBranch: r.DefaultBranch,
-			ProjectDir: p.Dir})
-		if err != nil {
-			return nil, fmt.Errorf("repo %s: %w", r.FullName, err)
-		}
-		if rs.SetupScript {
-			scripts = append(scripts, rs)
-		}
-	}
-	if setup {
-		if err := m.runSetup(ctx, sb, api, p.Dir, scripts); err != nil {
+	for _, p := range ps {
+		if err := m.bringProject(ctx, sb, api, p, setup); err != nil {
 			return nil, err
 		}
 	}
@@ -906,10 +843,35 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 	if err := m.Store.Put(ctx, *sb); err != nil {
 		return nil, err
 	}
-	m.settled(sb.ProjectID)
+	m.settled()
 	m.Log.Info("sandbox warm", "sandbox", sb.Instance, "address", st.IPv4, "flowd", hello.Version,
 		"ms", time.Since(t0).Milliseconds())
 	return api, nil
+}
+
+// bringProject makes sure the project's main checkouts exist and, with setup, runs their setup scripts in project
+// order. A failed script fails the whole bring-up.
+func (m *Manager) bringProject(ctx context.Context, sb *Sandbox, api flowdproto.API, p projects.Project,
+	setup bool) error {
+	repos, err := m.Projects.Repos(ctx, p.ID)
+	if err != nil {
+		return fmt.Errorf("repos of project %s: %w", p.ID, err)
+	}
+	var scripts []flowdproto.RepoState
+	for _, r := range repos {
+		rs, err := api.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: r.FullName, DefaultBranch: r.DefaultBranch,
+			ProjectDir: p.Dir})
+		if err != nil {
+			return fmt.Errorf("repo %s: %w", r.FullName, err)
+		}
+		if rs.SetupScript {
+			scripts = append(scripts, rs)
+		}
+	}
+	if !setup {
+		return nil
+	}
+	return m.runSetup(ctx, sb, api, p.Dir, scripts)
 }
 
 // start sets the NIC (the assigned address, also for an instance made before) and starts the instance,
@@ -1052,11 +1014,10 @@ func (m *Manager) bundle() ([]byte, error) {
 	return m.Sidecar()
 }
 
-// pushEnv pushes the current set to the flowd of projectID's sandbox, with the project list marking that project.
-// The list never fails a push: credentials and a bring-up do not depend on the projects table. A list that cannot be
-// read (logged) and an unknown project ("", projectOf's fallback) send the set without one, and flowd keeps the list
-// it holds (flowdproto.Env.Projects).
-func (m *Manager) pushEnv(ctx context.Context, api flowdproto.API, projectID string) error {
+// pushEnv pushes the current set with the project list to flowd. The list never fails a push: credentials and a
+// bring-up do not depend on the projects table. A list that cannot be read (logged) sends the set without one, and
+// flowd keeps the list it holds (flowdproto.Env.Projects).
+func (m *Manager) pushEnv(ctx context.Context, api flowdproto.API) error {
 	if m.Env == nil {
 		return nil
 	}
@@ -1064,19 +1025,18 @@ func (m *Manager) pushEnv(ctx context.Context, api flowdproto.API, projectID str
 	if err != nil {
 		return err
 	}
-	if projectID != "" {
-		refs, err := m.projectRefs(ctx, projectID)
-		if err != nil {
-			m.Log.Warn("environment push without the project list", "project", projectID, "err", err)
-		} else {
-			e.Projects = refs
-		}
+	refs, err := m.projectRefs(ctx)
+	if err != nil {
+		m.Log.Warn("environment push without the project list", "err", err)
+	} else {
+		e.Projects = refs
 	}
 	return api.PutEnv(ctx, e)
 }
 
-// projectRefs lists every project with its repositories in the store's order, projectID's marked current.
-func (m *Manager) projectRefs(ctx context.Context, projectID string) ([]flowdproto.ProjectRef, error) {
+// projectRefs lists every project with its repositories in the store's order. None is marked current: a session's
+// own project reaches its flowd mcp through the session's environment.
+func (m *Manager) projectRefs(ctx context.Context) ([]flowdproto.ProjectRef, error) {
 	ps, err := m.Projects.List(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("projects: %w", err)
@@ -1087,8 +1047,7 @@ func (m *Manager) projectRefs(ctx context.Context, projectID string) ([]flowdpro
 		if err != nil {
 			return nil, fmt.Errorf("repos of project %s: %w", p.ID, err)
 		}
-		ref := flowdproto.ProjectRef{ID: p.ID, Name: p.Name, Current: p.ID == projectID,
-			Repos: make([]flowdproto.RepoRef, 0, len(repos))}
+		ref := flowdproto.ProjectRef{ID: p.ID, Name: p.Name, Repos: make([]flowdproto.RepoRef, 0, len(repos))}
 		for _, r := range repos {
 			ref.Repos = append(ref.Repos, flowdproto.RepoRef{FullName: r.FullName, DefaultBranch: r.DefaultBranch})
 		}
@@ -1097,30 +1056,15 @@ func (m *Manager) projectRefs(ctx context.Context, projectID string) ([]flowdpro
 	return refs, nil
 }
 
-// projectOf returns the project whose cached or last dialled flowd api is, "" for none: pushEnv then sends the set
-// without the project list rather than one marking no project current.
-func (m *Manager) projectOf(api flowdproto.API) string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, cs := range []map[string]cachedAPI{m.apis, m.dialed} {
-		for projectID, c := range cs {
-			if c.api == api {
-				return projectID
-			}
-		}
-	}
-	return ""
-}
-
 // PushProjects pushes the current set (PushEnv) when the project list differs from the one this call last pushed:
 // called on every project change, so one that leaves the list as it was (a colour, a default model) pushes nothing.
-// The list is compared without the current mark, which is per sandbox and never changes with a project. The first
-// call pushes. Calls run one at a time (pushMu), each reading the list once it has its turn, and the list is recorded
-// only after its push returned: two changes in quick succession never leave an older list recorded after a newer one.
+// The first call pushes. Calls run one at a time (pushMu), each reading the list once it has its turn, and the list
+// is recorded only after its push returned: two changes in quick succession never leave an older list recorded after
+// a newer one.
 func (m *Manager) PushProjects(ctx context.Context) {
 	m.pushMu.Lock()
 	defer m.pushMu.Unlock()
-	refs, err := m.projectRefs(ctx, "")
+	refs, err := m.projectRefs(ctx)
 	if err != nil {
 		m.Log.Warn("project list push", "err", err)
 		return
@@ -1133,37 +1077,26 @@ func (m *Manager) PushProjects(ctx context.Context) {
 }
 
 func sameProjectRef(a, b flowdproto.ProjectRef) bool {
-	return a.ID == b.ID && a.Name == b.Name && a.Current == b.Current && slices.Equal(a.Repos, b.Repos)
+	return a.ID == b.ID && a.Name == b.Name && slices.Equal(a.Repos, b.Repos)
 }
 
-// PushEnv pushes the current set to every warm sandbox, never starting one (a stopped sandbox gets it at its next
-// bring-up). Called when a credential changes and when the project list changed (PushProjects); failures are
-// logged, never with the set's values. The stored state
-// is not filtered on: a sandbox in setup has had its set pushed already and turns warm with it, so the push waits
-// for that bring-up (the project's lock) and follows it. One goroutine per sandbox, so a long bring-up holds up
-// no other; PushEnv returns when all are done.
+// PushEnv pushes the current set to the sandbox when it is warm, never starting it (a stopped sandbox gets it at its
+// next bring-up). Called when a credential changes and when the project list changed (PushProjects); failures are
+// logged, never with the set's values. The stored state is not filtered on: a sandbox in setup has had its set pushed
+// already and turns warm with it, so the push waits for that bring-up (the lock) and follows it.
 func (m *Manager) PushEnv(ctx context.Context) {
-	rows, err := m.Store.List(ctx)
-	if err != nil {
-		m.Log.Error("environment push: listing sandboxes", "err", err)
-		return
+	api, err := m.ensure(ctx, false, true) // Warm, waiting for a bring-up
+	if err == nil {
+		err = m.pushEnv(ctx, api)
 	}
-	var wg sync.WaitGroup
-	for _, sb := range rows {
-		wg.Go(func() {
-			api, err := m.ensure(ctx, sb.ProjectID, false, true) // Warm, waiting for a bring-up
-			if err == nil {
-				err = m.pushEnv(ctx, api, sb.ProjectID)
-			}
-			switch {
-			case err == nil:
-				m.Log.Info("environment pushed", "sandbox", sb.Instance)
-			case !errors.Is(err, ErrNotWarm) && !errors.Is(err, ErrMayRun): // not warm: its next bring-up pushes
-				m.Log.Warn("environment push", "sandbox", sb.Instance, "err", err)
-			}
-		})
+	switch {
+	case err == nil:
+		m.Log.Info("environment pushed", "sandbox", InstanceName)
+	case errors.Is(err, ErrNotFound), errors.Is(err, ErrNotWarm), errors.Is(err, ErrMayRun):
+		// not warm: its next bring-up pushes
+	default:
+		m.Log.Warn("environment push", "sandbox", InstanceName, "err", err)
 	}
-	wg.Wait()
 }
 
 // deliver pushes this release of flowd with the sidecar bundle, its unit and its config, then one bounded exec
@@ -1218,17 +1151,17 @@ var ErrMayRun = errors.New("sandboxes: not warm, but its instance may still run"
 
 // Warm returns the flowd of a sandbox that is warm by Flow's records, reconnecting after Flow's own restart; it
 // never starts a stopped sandbox. ErrNotWarm: nothing runs; ErrMayRun: not warm, the instance may run (also at once
-// while a bring-up holds the project).
-func (m *Manager) Warm(ctx context.Context, projectID string) (flowdproto.API, error) {
-	return m.ensure(ctx, projectID, false, false)
+// while a bring-up holds the lock). ErrNotFound: the sandbox was never brought up.
+func (m *Manager) Warm(ctx context.Context) (flowdproto.API, error) {
+	return m.ensure(ctx, false, false)
 }
 
-// Stop stops a project's sandbox; its filesystem stays. An instance that does not exist (a bring-up failed before
-// creating it, or deleted outside Flow) is stopped already.
-func (m *Manager) Stop(ctx context.Context, projectID string) error {
+// Stop stops the sandbox; its filesystem stays. An instance that does not exist (a bring-up failed before creating
+// it, or deleted outside Flow) is stopped already.
+func (m *Manager) Stop(ctx context.Context) error {
 	// Busy while it waits behind a bring-up as well: the stop is under way.
-	defer m.beginOp(projectID).end()
-	unlock, err := m.lockCtx(ctx, projectID, false)
+	defer m.beginOp().end()
+	unlock, err := m.lockCtx(ctx, false)
 	if err != nil {
 		return err
 	}
@@ -1237,13 +1170,10 @@ func (m *Manager) Stop(ctx context.Context, projectID string) error {
 	// cleanly stopping sandbox recorded failed or stopping.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
 	defer cancel()
-	m.remember(projectID, cachedAPI{})
-	sb, err := m.Store.ByProject(ctx, projectID)
+	m.remember(cachedAPI{})
+	sb, err := m.Store.Get(ctx)
 	if err != nil {
 		return err
-	}
-	if sb.State == StateDeleting {
-		return nil // nothing runs, and the state must stay what keeps a bring-up away
 	}
 	m.setState(ctx, &sb, StateStopping)
 	if err := m.Runtime.Stop(ctx, sb.Instance, 30*time.Second); err != nil && !errors.Is(err, sandbox.ErrNotFound) {
@@ -1280,100 +1210,61 @@ func (m *Manager) removeInstance(ctx context.Context, name string) error {
 	return nil
 }
 
-// Delete removes a project's sandbox instance for the project's deletion, refused with sandbox_busy while a
-// bring-up holds the project. The row stays in state deleting, so nothing brings the sandbox up again (a queued
-// setup, an environment push, a session start), until the project's rows take it with them; a project without a row
-// gets one in that state for the same reason. The address is released. A removal that fails leaves the row failed
-// and the project in place, so the delete can be tried again. The home volume stays: every sandbox shares it.
-// rows (nil: none) removes the project's rows after the instance, under the same hold of the project's lock, so no
-// bring-up comes between the two. When it fails (a session made after the count, a store error) the project stays
-// without an instance: the row turns stopped, from which a start, a rebuild and a delete all work, and rows' error
-// is returned as is.
+// Delete removes a project's rows (rows, nil: none) under the sandbox's lock, refused with sandbox_busy while a
+// bring-up holds it, so no bring-up reads a half-removed project. The sandbox itself stays: the other projects live
+// in it. The project's directory stays on disk. The caller has refused a project with sessions already.
 func (m *Manager) Delete(ctx context.Context, projectID string, rows func(context.Context) error) error {
-	unlock, err := m.tryLock(projectID)
+	unlock, err := m.tryLock()
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	if err := m.noSessions(ctx, projectID); err != nil {
-		return err
-	}
-	o := m.beginOp(projectID)
-	defer o.end()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeTimeout)
-	defer cancel()
-	m.remember(projectID, cachedAPI{})
-	sb, err := m.Store.ByProject(ctx, projectID)
-	if errors.Is(err, ErrNotFound) {
-		sb = Sandbox{ID: store.NewID(), ProjectID: projectID, Instance: InstanceName(projectID), State: StateDeleting}
-		err = m.Store.Put(ctx, sb)
-	}
-	if err != nil {
-		return err
-	}
-	m.setState(ctx, &sb, StateDeleting)
-	if err := m.removeInstance(ctx, sb.Instance); err != nil {
-		// ctx may be what ran out: the failure is recorded all the same.
-		m.settle(context.WithoutCancel(ctx), &sb, StateFailed, string(apitypes.ErrorCodeSandboxUnavailable))
-		return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
-	}
-	if addrs, err := m.addresses(ctx); err != nil {
-		m.Log.Warn("sandbox deleted, its address not released", "sandbox", sb.Instance, "err", err)
-	} else if err := addrs.Release(ctx, sb.ID); err != nil {
-		m.Log.Warn("sandbox deleted, its address not released", "sandbox", sb.Instance, "err", err)
-	}
-	m.Log.Info("sandbox deleted", "sandbox", sb.Instance)
 	if rows == nil {
 		return nil
 	}
-	// The instance is gone whatever the caller does now (or however long the removal took): the rows must follow it.
 	if err := rows(context.WithoutCancel(ctx)); err != nil {
-		m.settle(context.WithoutCancel(ctx), &sb, StateStopped, "")
 		return err
 	}
-	o.endQuietly()
+	m.Log.Info("project removed from the sandbox", "project", projectID)
 	return nil
 }
 
-// Rebuild makes the project's sandbox again from the base image: the instance is deleted (the row keeps its address
-// and flowd token) and a bring-up in the background creates it, delivers flowd and clones every repository afresh.
-// sandbox_busy while a bring-up holds the project; project_has_sessions while a session of the project is not
-// archived (ActiveSessions): whatever was on its filesystem (worktrees, logs) is gone.
-func (m *Manager) Rebuild(ctx context.Context, projectID string) error {
-	unlock, err := m.tryLock(projectID)
+// Rebuild makes the sandbox again from the base image: the instance is deleted (the row keeps its address and flowd
+// token) and a bring-up in the background creates it, delivers flowd and clones every repository afresh.
+// sandbox_busy while a bring-up holds the lock; project_has_sessions while any session is not archived
+// (ActiveSessions): whatever was on its filesystem (worktrees, logs) is gone.
+func (m *Manager) Rebuild(ctx context.Context) error {
+	unlock, err := m.tryLock()
 	if err != nil {
 		return err
 	}
 	// Busy from the drop until the setup has begun its own operation: no moment in between reads as setup left
-	// behind. A rebuild refused for open sessions is no operation (as Delete).
-	if err := m.noSessions(ctx, projectID); err != nil {
+	// behind. A rebuild refused for open sessions is no operation.
+	if err := m.noSessions(ctx); err != nil {
 		unlock()
 		return err
 	}
-	defer m.beginOp(projectID).end()
-	err = m.dropInstance(ctx, projectID)
+	defer m.beginOp().end()
+	err = m.dropInstance(ctx)
 	unlock()
 	if err != nil {
 		return err
 	}
-	m.Setup(projectID)
+	m.Setup()
 	return nil
 }
 
-// dropInstance is Rebuild's first half, under the project's lock: the row turns setup and the instance goes.
-func (m *Manager) dropInstance(ctx context.Context, projectID string) error {
+// dropInstance is Rebuild's first half, under the lock: the row turns setup and the instance goes.
+func (m *Manager) dropInstance(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeTimeout)
 	defer cancel()
-	m.remember(projectID, cachedAPI{})
-	sb, err := m.Store.ByProject(ctx, projectID)
+	m.remember(cachedAPI{})
+	sb, err := m.Store.Get(ctx)
 	if errors.Is(err, ErrNotFound) {
 		return nil // never brought up: the bring-up makes it
 	}
 	if err != nil {
 		return err
-	}
-	if sb.State == StateDeleting {
-		return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, "sandbox being deleted")
 	}
 	m.setState(ctx, &sb, StateSetup)
 	if err := m.removeInstance(ctx, sb.Instance); err != nil {
@@ -1385,69 +1276,115 @@ func (m *Manager) dropInstance(ctx context.Context, projectID string) error {
 	return nil
 }
 
-// Setup brings a sandbox up in the background. One that is not up shows setup at once, so the answer to the request
+// Setup brings the sandbox up in the background. One that is not up shows setup at once, so the answer to the request
 // that asked for it (a project's creation, a start) already says so, before the app event of the bring-up's own
 // state reaches a browser that may not know the project yet.
-func (m *Manager) Setup(projectID string) {
-	// Busy until the bring-up has ended, also while it waits for the project's lock.
-	o := m.beginOp(projectID)
-	m.markSetup(projectID)
+func (m *Manager) Setup() {
+	// Busy until the bring-up has ended, also while it waits for the lock.
+	o := m.beginOp()
+	m.markSetup()
 	go func() {
 		defer o.end()
-		// No bound of its own: it would only cut the wait for the project's lock, whose holders are bounded each.
-		if _, err := m.Ensure(context.Background(), projectID); err != nil {
-			m.Log.Error("sandbox setup", "project", projectID, "err", err)
+		// No bound of its own: it would only cut the wait for the lock, whose holders are bounded each.
+		if _, err := m.Ensure(context.Background()); err != nil {
+			m.Log.Error("sandbox setup", "err", err)
 		}
 	}()
 }
 
-// markSetup records a sandbox about to be brought up as setup: a project's first row, or a stopped or failed one.
-// Only while no bring-up holds the project (that one records its own state); a sandbox being deleted stays so.
-func (m *Manager) markSetup(projectID string) {
-	unlock, err := m.tryLock(projectID)
+// SetupProject brings a new project into the sandbox in the background: a sandbox that is not up is brought up as
+// Setup does, which takes every project in; then, under the lock, the project's checkouts are made and its setup
+// scripts run, so a project made while the sandbox is warm works without a new bring-up. flowd runs a setup job once,
+// so the scripts a bring-up just ran are only looked up. A failed script is logged and leaves the sandbox as it is:
+// the other projects keep working in it.
+func (m *Manager) SetupProject(projectID string) {
+	o := m.beginOp()
+	m.markSetup()
+	go func() {
+		defer o.end()
+		ctx := context.Background()
+		if _, err := m.Ensure(ctx); err != nil {
+			m.Log.Error("sandbox setup", "project", projectID, "err", err)
+			return
+		}
+		if err := m.setupProject(ctx, projectID); err != nil {
+			m.Log.Error("project setup", "project", projectID, "err", err)
+		}
+	}()
+}
+
+// setupProject is SetupProject's second half, on a warm sandbox.
+func (m *Manager) setupProject(ctx context.Context, projectID string) error {
+	unlock, err := m.lockCtx(ctx, false)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	c := m.cached()
+	if c.api == nil {
+		return nil // dropped meanwhile (a stop, a rebuild): the next bring-up takes the project in
+	}
+	p, err := m.Projects.Get(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	repos, err := m.Projects.Repos(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, bringTimeout+time.Duration(len(repos))*(m.setupTimeout()+setupGrace))
+	defer cancel()
+	sb, err := m.Store.Get(ctx)
+	if err != nil {
+		return err
+	}
+	return m.bringProject(ctx, &sb, c.api, p, true)
+}
+
+// markSetup records a sandbox about to be brought up as setup: its first row, or a stopped or failed one. Only while
+// no bring-up holds the lock (that one records its own state).
+func (m *Manager) markSetup() {
+	unlock, err := m.tryLock()
 	if err != nil {
 		return
 	}
 	defer unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	sb, err := m.Store.ByProject(ctx, projectID)
+	sb, err := m.Store.Get(ctx)
 	switch {
 	case errors.Is(err, ErrNotFound):
-		if _, err := m.Projects.Get(ctx, projectID); err != nil {
-			return
-		}
-		sb = Sandbox{ID: store.NewID(), ProjectID: projectID, Instance: InstanceName(projectID), State: StateSetup}
+		sb = Sandbox{ID: store.NewID(), Instance: InstanceName, State: StateSetup}
 		if err := m.Store.Put(ctx, sb); err != nil {
-			m.Log.Warn("sandbox row", "project", projectID, "err", err)
+			m.Log.Warn("sandbox row", "err", err)
 			return
 		}
-		m.changed(projectID)
+		m.changed()
 	case err != nil:
-		m.Log.Warn("sandbox row", "project", projectID, "err", err)
+		m.Log.Warn("sandbox row", "err", err)
 	case sb.State == StateStopped || sb.State == StateFailed || sb.State == StateNone:
 		m.setState(ctx, &sb, StateSetup)
 	}
 }
 
-// Describe is the API's view of a project's sandbox.
-func (m *Manager) Describe(ctx context.Context, projectID string) apitypes.Sandbox {
-	sb, _ := m.Lookup(ctx, projectID)
+// Describe is the API's view of the sandbox.
+func (m *Manager) Describe(ctx context.Context) apitypes.Sandbox {
+	sb, _ := m.Lookup(ctx)
 	return sb
 }
 
-// Lookup is Describe with the store's error: state none for a project without a row (and no error), state none and
-// the error when the row could not be read, so a caller can tell an unknown state from none.
-func (m *Manager) Lookup(ctx context.Context, projectID string) (apitypes.Sandbox, error) {
-	sb, err := m.Store.ByProject(ctx, projectID)
+// Lookup is Describe with the store's error: state none without a row (and no error), state none and the error when
+// the row could not be read, so a caller can tell an unknown state from none.
+func (m *Manager) Lookup(ctx context.Context) (apitypes.Sandbox, error) {
+	sb, err := m.Store.Get(ctx)
 	if errors.Is(err, ErrNotFound) {
-		// A setup queued for a new project is busy before its row exists.
-		return apitypes.Sandbox{State: apitypes.SandboxStateNone, Busy: m.Busy(projectID)}, nil
+		// A queued setup is busy before the row exists.
+		return apitypes.Sandbox{State: apitypes.SandboxStateNone, Busy: m.Busy()}, nil
 	}
 	if err != nil {
 		return apitypes.Sandbox{State: apitypes.SandboxStateNone}, err
 	}
-	return apitypes.Sandbox{State: apitypes.SandboxState(sb.State), ProgressCode: sb.ProgressCode, Busy: m.Busy(projectID),
+	return apitypes.Sandbox{State: apitypes.SandboxState(sb.State), ProgressCode: sb.ProgressCode, Busy: m.Busy(),
 		ErrorCode: apitypes.ErrorCode(sb.ErrorCode), LastUsedAt: sb.LastUsedAt, FlowdVersion: sb.FlowdVersion,
 		Harnesses: harnessVersions(sb.Harnesses), Outdated: harness.Outdated(sb.Harnesses)}, nil
 }
@@ -1493,6 +1430,7 @@ type API struct {
 	Manager *Manager
 }
 
+// known answers not_found for a project that does not exist; the routes still name one, whatever sandbox serves it.
 func (a *API) known(w http.ResponseWriter, r *http.Request) (string, bool) {
 	id := r.PathValue("projectId")
 	if _, err := a.Manager.Projects.Get(r.Context(), id); err != nil {
@@ -1507,43 +1445,41 @@ func (a *API) known(w http.ResponseWriter, r *http.Request) (string, bool) {
 
 // GetSandbox implements httpapi.Sandboxes.
 func (a *API) GetSandbox(w http.ResponseWriter, r *http.Request) {
-	if id, ok := a.known(w, r); ok {
-		httpapi.WriteJSON(w, http.StatusOK, a.Manager.Describe(r.Context(), id))
+	if _, ok := a.known(w, r); ok {
+		httpapi.WriteJSON(w, http.StatusOK, a.Manager.Describe(r.Context()))
 	}
 }
 
 // StartSandbox implements httpapi.Sandboxes: setup runs in the background; poll GetSandbox.
 func (a *API) StartSandbox(w http.ResponseWriter, r *http.Request) {
-	if id, ok := a.known(w, r); ok {
-		a.Manager.Forget(id)
-		a.Manager.Setup(id)
-		httpapi.WriteJSON(w, http.StatusAccepted, a.Manager.Describe(r.Context(), id))
+	if _, ok := a.known(w, r); ok {
+		a.Manager.Forget()
+		a.Manager.Setup()
+		httpapi.WriteJSON(w, http.StatusAccepted, a.Manager.Describe(r.Context()))
 	}
 }
 
 // StopSandbox implements httpapi.Sandboxes.
 func (a *API) StopSandbox(w http.ResponseWriter, r *http.Request) {
-	id, ok := a.known(w, r)
-	if !ok {
+	if _, ok := a.known(w, r); !ok {
 		return
 	}
-	if err := a.Manager.Stop(r.Context(), id); err != nil && !errors.Is(err, ErrNotFound) {
+	if err := a.Manager.Stop(r.Context()); err != nil && !errors.Is(err, ErrNotFound) {
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error()))
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusAccepted, a.Manager.Describe(r.Context(), id))
+	httpapi.WriteJSON(w, http.StatusAccepted, a.Manager.Describe(r.Context()))
 }
 
-// RebuildSandbox implements httpapi.Sandboxes: refused while a session of the project is not archived; the bring-up
-// runs in the background, poll GetSandbox or follow sandbox.updated.
+// RebuildSandbox implements httpapi.Sandboxes: refused while any session is not archived; the bring-up runs in the
+// background, poll GetSandbox or follow sandbox.updated.
 func (a *API) RebuildSandbox(w http.ResponseWriter, r *http.Request) {
-	id, ok := a.known(w, r)
-	if !ok {
+	if _, ok := a.known(w, r); !ok {
 		return
 	}
-	if err := a.Manager.Rebuild(r.Context(), id); err != nil {
+	if err := a.Manager.Rebuild(r.Context()); err != nil {
 		httpapi.WriteError(w, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusAccepted, a.Manager.Describe(r.Context(), id))
+	httpapi.WriteJSON(w, http.StatusAccepted, a.Manager.Describe(r.Context()))
 }

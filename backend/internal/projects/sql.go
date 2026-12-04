@@ -126,8 +126,8 @@ func (s SQL) Update(ctx context.Context, id string, p Patch) error {
 		args...)
 }
 
-// Delete implements Store: the project's archived sessions first, then the project with its repositories and sandbox
-// row, in one transaction. Sessions go first, so a session worktree's ON DELETE RESTRICT on its repository never
+// Delete implements Store: the project's archived sessions first, then the project with its repositories (and its
+// legacy_sandboxes row, by cascade; the one sandbox is no project's and stays), in one transaction. Sessions go first, so a session worktree's ON DELETE RESTRICT on its repository never
 // depends on the order in which the cascade visits the child tables. A session not archived left over (made after
 // the caller counted) rolls everything back: it would otherwise vanish without its session.removed.
 func (s SQL) Delete(ctx context.Context, id string) error {

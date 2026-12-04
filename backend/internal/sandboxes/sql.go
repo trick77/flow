@@ -16,15 +16,15 @@ type SQL struct{ DB *sql.DB }
 
 var _ Store = SQL{}
 
-// cols leaves out ipv4 (SQLAddresses owns it) and setup_hash (unused).
-const cols = `id, project_id, instance, state, progress_code, error_code, arch, flowd_version, harnesses, flowd_token,
+// cols leaves out ipv4 (SQLAddresses owns it).
+const cols = `id, instance, state, progress_code, error_code, arch, flowd_version, harnesses, flowd_token,
 	last_used_at, started_at, created_at, updated_at`
 
 func scan(sc interface{ Scan(...any) error }) (Sandbox, error) {
 	var s Sandbox
 	var lastUsed, started sql.NullString
 	var created, updated, harnesses string
-	err := sc.Scan(&s.ID, &s.ProjectID, &s.Instance, &s.State, &s.ProgressCode, &s.ErrorCode, &s.Arch, &s.FlowdVersion,
+	err := sc.Scan(&s.ID, &s.Instance, &s.State, &s.ProgressCode, &s.ErrorCode, &s.Arch, &s.FlowdVersion,
 		&harnesses, &s.FlowdToken, &lastUsed, &started, &created, &updated)
 	if err != nil {
 		return s, err
@@ -39,11 +39,11 @@ func scan(sc interface{ Scan(...any) error }) (Sandbox, error) {
 	return s, nil
 }
 
-// ByProject implements Store.
-func (s SQL) ByProject(ctx context.Context, projectID string) (Sandbox, error) {
-	sb, err := scan(s.DB.QueryRowContext(ctx, `SELECT `+cols+` FROM sandboxes WHERE project_id = ?`, projectID))
+// Get implements Store. The table holds at most one row; the oldest wins should another ever slip in.
+func (s SQL) Get(ctx context.Context) (Sandbox, error) {
+	sb, err := scan(s.DB.QueryRowContext(ctx, `SELECT `+cols+` FROM sandboxes ORDER BY created_at, id LIMIT 1`))
 	if errors.Is(err, sql.ErrNoRows) {
-		return sb, fmt.Errorf("%w: project %s", ErrNotFound, projectID)
+		return sb, ErrNotFound
 	}
 	return sb, err
 }
@@ -76,14 +76,14 @@ func (s SQL) Put(ctx context.Context, sb Sandbox) error {
 		}
 		harnesses = string(b)
 	}
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO sandboxes (id, project_id, instance, state, progress_code, error_code,
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO sandboxes (id, instance, state, progress_code, error_code,
 		arch, flowd_version, harnesses, flowd_token, last_used_at, started_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET instance = excluded.instance, state = excluded.state,
 		progress_code = excluded.progress_code, error_code = excluded.error_code, arch = excluded.arch,
 		flowd_version = excluded.flowd_version, harnesses = excluded.harnesses, flowd_token = excluded.flowd_token,
 		last_used_at = excluded.last_used_at, started_at = excluded.started_at, updated_at = ?`,
-		sb.ID, sb.ProjectID, sb.Instance, sb.State, sb.ProgressCode, sb.ErrorCode, sb.Arch, sb.FlowdVersion, harnesses,
+		sb.ID, sb.Instance, sb.State, sb.ProgressCode, sb.ErrorCode, sb.Arch, sb.FlowdVersion, harnesses,
 		sb.FlowdToken, store.Null(sb.LastUsedAt), store.Null(sb.StartedAt), store.Format(time.Now()))
 	return err
 }

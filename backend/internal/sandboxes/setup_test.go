@@ -3,10 +3,12 @@ package sandboxes
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -47,7 +49,7 @@ func TestSetup_runsAtBuildInOrder(t *testing.T) {
 	r.twoRepoProject(t)
 	r.d.fake.JobScript = func(j flowdproto.JobSpec) ([]string, int) { return []string{"installing " + j.Repo, "done"}, 0 }
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pidTwo); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	specs := r.d.fake.JobSpecs()
@@ -57,7 +59,7 @@ func TestSetup_runsAtBuildInOrder(t *testing.T) {
 		specs[0].Limits != r.m.SetupLimits {
 		t.Fatalf("jobs %+v", specs)
 	}
-	if d := r.m.Describe(ctx, pidTwo); d.State != apitypes.SandboxStateWarm {
+	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateWarm {
 		t.Errorf("state %+v", d)
 	}
 	log, err := r.m.SetupLog(ctx, pidTwo, 0)
@@ -99,15 +101,15 @@ func TestSetup_runsAtBuildInOrder(t *testing.T) {
 	}
 
 	// Ask again after a stop: flowd reports the jobs that ran, so nothing starts.
-	if err := r.m.Stop(ctx, pidTwo); err != nil {
+	if err := r.m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
 	r.d.fake.JobScript = func(flowdproto.JobSpec) ([]string, int) { t.Error("a script ran again"); return nil, 0 }
-	if _, err := r.m.Ensure(ctx, pidTwo); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.m.Forget(pidTwo)
-	if _, err := r.m.Warm(ctx, pidTwo); err != nil {
+	r.m.Forget()
+	if _, err := r.m.Warm(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(r.d.fake.JobSpecs()); n != 2 {
@@ -121,16 +123,16 @@ func TestSetup_notOnAWarmReconnect(t *testing.T) {
 	fastSetupPoll(t)
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
-	r.m.Forget(pid)
-	if _, err := r.m.Warm(ctx, pid); err != nil {
+	r.m.Forget()
+	if _, err := r.m.Warm(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.m.Forget(pid)
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	r.m.Forget()
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if specs := r.d.fake.JobSpecs(); len(specs) != 0 {
@@ -149,11 +151,11 @@ func TestSetup_failureThenStartThenRebuild(t *testing.T) {
 	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
 	r.d.fake.JobScript = func(flowdproto.JobSpec) ([]string, int) { return []string{"npm ci", "npm ERR! missing"}, 1 }
 	ctx := t.Context()
-	_, err := r.m.Ensure(ctx, pid)
+	_, err := r.m.Ensure(ctx)
 	if code(err) != apitypes.ErrorCodeSandboxSetupFailed || !strings.Contains(err.Error(), "exited with status 1") {
 		t.Fatalf("Ensure: %v", err)
 	}
-	if d := r.m.Describe(ctx, pid); d.State != apitypes.SandboxStateFailed ||
+	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateFailed ||
 		d.ErrorCode != apitypes.ErrorCodeSandboxSetupFailed {
 		t.Errorf("state %+v", d)
 	}
@@ -162,7 +164,7 @@ func TestSetup_failureThenStartThenRebuild(t *testing.T) {
 		log.Lines[2].Text != "npm ERR! missing" {
 		t.Errorf("log %+v, %v", log, err)
 	}
-	if _, err := r.m.Ensure(ctx, pid); code(err) != apitypes.ErrorCodeSandboxSetupFailed {
+	if _, err := r.m.Ensure(ctx); code(err) != apitypes.ErrorCodeSandboxSetupFailed {
 		t.Errorf("start after the failure: %v", err)
 	}
 	if n := len(r.d.fake.JobSpecs()); n != 1 {
@@ -171,7 +173,7 @@ func TestSetup_failureThenStartThenRebuild(t *testing.T) {
 
 	r.d.fake.ForgetJobs()
 	r.d.fake.JobScript = func(flowdproto.JobSpec) ([]string, int) { return []string{"fixed"}, 0 }
-	if err := r.m.Rebuild(ctx, pid); err != nil {
+	if err := r.m.Rebuild(ctx); err != nil {
 		t.Fatal(err)
 	}
 	waitState(t, r, apitypes.SandboxStateWarm)
@@ -190,7 +192,7 @@ func TestSetup_logDuringSetupAndStopped(t *testing.T) {
 	r.d.fake.JobScript = func(flowdproto.JobSpec) ([]string, int) { return []string{"still going"}, 0 }
 	ctx := t.Context()
 	done := make(chan error, 1)
-	go func() { _, err := r.m.Ensure(context.Background(), pid); done <- err }()
+	go func() { _, err := r.m.Ensure(context.Background()); done <- err }()
 	deadline := time.Now().Add(5 * time.Second)
 	for len(r.d.fake.JobSpecs()) == 0 {
 		if time.Now().After(deadline) {
@@ -207,7 +209,7 @@ func TestSetup_logDuringSetupAndStopped(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if err := r.m.Stop(ctx, pid); err != nil {
+	if err := r.m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.m.SetupLog(ctx, pid, 0); code(err) != apitypes.ErrorCodeSandboxUnavailable {
@@ -228,7 +230,7 @@ func TestGetSetupLog_redactedViaToken(t *testing.T) {
 	r := newRig(t)
 	r.twoRepoProject(t)
 	r.d.fake.JobScript = func(flowdproto.JobSpec) ([]string, int) { return []string{"token ghp_AbC123xyz set"}, 0 }
-	if _, err := r.m.Ensure(t.Context(), pidTwo); err != nil {
+	if _, err := r.m.Ensure(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	get := func(ctx context.Context) string {
@@ -312,16 +314,16 @@ func TestSetup_runsOnARecreatedWarmInstance(t *testing.T) {
 	for _, forget := range []bool{false, true} {
 		r := newRig(t)
 		ctx := t.Context()
-		if _, err := r.m.Ensure(ctx, pid); err != nil {
+		if _, err := r.m.Ensure(ctx); err != nil {
 			t.Fatal(err)
 		}
 		r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
-		_ = r.rt.Stop(ctx, "flow-b679dbb3324e", time.Second)
-		_ = r.rt.Delete(ctx, "flow-b679dbb3324e")
+		_ = r.rt.Stop(ctx, "flow-sandbox", time.Second)
+		_ = r.rt.Delete(ctx, "flow-sandbox")
 		if forget {
-			r.m.Forget(pid)
+			r.m.Forget()
 		}
-		if _, err := r.m.Ensure(ctx, pid); err != nil {
+		if _, err := r.m.Ensure(ctx); err != nil {
 			t.Fatal(err)
 		}
 		if specs := r.d.fake.JobSpecs(); len(specs) != 1 || specs[0].ID != "setup-demo-b3324e-toolkit" {
@@ -336,23 +338,23 @@ func TestSetup_recreateRecordsSetupBeforeGreet(t *testing.T) {
 	fastSetupPoll(t)
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
-	_ = r.rt.Stop(ctx, "flow-b679dbb3324e", time.Second)
-	_ = r.rt.Delete(ctx, "flow-b679dbb3324e")
+	_ = r.rt.Stop(ctx, "flow-sandbox", time.Second)
+	_ = r.rt.Delete(ctx, "flow-sandbox")
 	// The row as a Flow restart would find it: the first one recorded in setup, before greet settles warm.
 	var cut *Sandbox
-	r.m.Changed = func(string) {
+	r.m.Changed = func() {
 		if cut != nil {
 			return
 		}
-		if sb, err := r.m.Store.ByProject(context.WithoutCancel(ctx), pid); err == nil && sb.State == StateSetup {
+		if sb, err := r.m.Store.Get(context.WithoutCancel(ctx)); err == nil && sb.State == StateSetup {
 			cut = &sb
 		}
 	}
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if cut == nil || cut.State != StateSetup {
@@ -365,16 +367,196 @@ func TestSetup_recreateRecordsSetupBeforeGreet(t *testing.T) {
 	if err := r.m.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if d := r.m.Describe(ctx, pid); d.State != apitypes.SandboxStateFailed {
+	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateFailed {
 		t.Fatalf("after reconcile: %s", d.State)
 	}
 	// Cut off before its setup ran: the new instance holds no job yet.
 	r.d.fake.ForgetJobs()
-	r.m.Forget(pid)
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	r.m.Forget()
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if specs := r.d.fake.JobSpecs(); len(specs) != 2 {
 		t.Errorf("setup after a cut-off recreate: jobs %+v", specs)
+	}
+}
+
+// repoRecorder records every EnsureRepo a bring-up asks of flowd.
+type repoRecorder struct {
+	flowdproto.API
+	mu    *sync.Mutex
+	specs *[]flowdproto.RepoSpec
+}
+
+func (r repoRecorder) EnsureRepo(ctx context.Context, s flowdproto.RepoSpec) (flowdproto.RepoState, error) {
+	r.mu.Lock()
+	*r.specs = append(*r.specs, s)
+	r.mu.Unlock()
+	return r.API.EnsureRepo(ctx, s)
+}
+
+type recordingDialer struct {
+	d   flowdproto.Dialer
+	rec repoRecorder
+}
+
+func (rd recordingDialer) Dial(e flowdproto.Endpoint) flowdproto.API {
+	rec := rd.rec
+	rec.API = rd.d.Dial(e)
+	return rec
+}
+
+// recordRepos has the rig's flowd record the checkouts asked for; the returned func reads them.
+func recordRepos(r *rig) func() []flowdproto.RepoSpec {
+	var mu sync.Mutex
+	var specs []flowdproto.RepoSpec
+	r.m.Dialer = recordingDialer{d: r.d, rec: repoRecorder{mu: &mu, specs: &specs}}
+	return func() []flowdproto.RepoSpec {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(specs)
+	}
+}
+
+// One bring-up takes every project in: each project's checkouts in its own directory, each project's setup scripts
+// in it.
+func TestBringUp_everyProject(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	r.twoRepoProject(t)
+	r.d.fake.SetupScripts["trick77/toolkit"] = true
+	repos := recordRepos(r)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	dirs := map[string]string{}
+	for _, s := range repos() {
+		dirs[s.Repo] = s.ProjectDir
+	}
+	want := map[string]string{"trick77/toolkit": "demo-b3324e", "dev/alpha": "two-000002", "dev/beta": "two-000002"}
+	if !maps.Equal(dirs, want) {
+		t.Errorf("checkouts %v, want %v", dirs, want)
+	}
+	var ids []string
+	for _, s := range r.d.fake.JobSpecs() {
+		ids = append(ids, s.ID)
+	}
+	slices.Sort(ids)
+	if !slices.Equal(ids, []string{"setup-demo-b3324e-toolkit", "setup-two-000002-alpha", "setup-two-000002-beta"}) {
+		t.Errorf("setup jobs %v", ids)
+	}
+	// Each project's setup log holds its own repositories only.
+	if log, err := r.m.SetupLog(ctx, pid, 0); err != nil || len(log.Lines) == 0 ||
+		log.Lines[0].Text != "== trick77/toolkit: .flow/setup.sh ==" {
+		t.Errorf("log of the first project %+v, %v", log, err)
+	}
+	// A failing script of any project fails the bring-up.
+	r.d.fake.ForgetJobs()
+	r.d.fake.JobScript = func(j flowdproto.JobSpec) ([]string, int) {
+		if j.Repo == "dev/beta" {
+			return []string{"boom"}, 1
+		}
+		return nil, 0
+	}
+	if err := r.m.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.m.Ensure(ctx); code(err) != apitypes.ErrorCodeSandboxSetupFailed {
+		t.Errorf("bring-up with a failing script: %v", err)
+	}
+}
+
+// waitIdle waits until no operation runs on the sandbox.
+func waitIdle(t *testing.T, m *Manager) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for m.Busy() {
+		if time.Now().After(deadline) {
+			t.Fatal("still busy")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// A project made while the sandbox is warm gets its checkouts and its setup scripts without a restart.
+func TestSetupProject_warm(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	ctx := t.Context()
+	repos := recordRepos(r)
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	starts, endpoints := r.rt.Starts, len(r.d.endpoints)
+	r.twoRepoProject(t)
+	r.m.SetupProject(pidTwo)
+	waitIdle(t, r.m)
+	if r.rt.Starts != starts || len(r.d.endpoints) != endpoints {
+		t.Errorf("starts %d → %d, dials %d → %d: the sandbox was brought up again", starts, r.rt.Starts, endpoints,
+			len(r.d.endpoints))
+	}
+	got := map[string]string{}
+	for _, s := range repos() {
+		got[s.Repo] = s.ProjectDir
+	}
+	if got["dev/alpha"] != "two-000002" || got["dev/beta"] != "two-000002" {
+		t.Errorf("checkouts %v", got)
+	}
+	specs := r.d.fake.JobSpecs()
+	if len(specs) != 2 || specs[0].ID != "setup-two-000002-alpha" || specs[1].ID != "setup-two-000002-beta" {
+		t.Errorf("setup jobs %+v", specs)
+	}
+	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateWarm || d.Busy {
+		t.Errorf("after: %+v", d)
+	}
+}
+
+// On a sandbox that is not up, SetupProject behaves as Setup: setup shows at once, the bring-up takes every project
+// in, and the project's scripts run once.
+func TestSetupProject_cold(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	ctx := t.Context()
+	r.twoRepoProject(t)
+	r.m.SetupProject(pidTwo)
+	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateSetup || !d.Busy {
+		t.Errorf("right after: %+v", d)
+	}
+	waitIdle(t, r.m)
+	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateWarm {
+		t.Errorf("after: %+v", d)
+	}
+	if in, ok := r.rt.Instance(InstanceName); !ok || in.Status != "running" {
+		t.Errorf("instance %+v", in)
+	}
+	if specs := r.d.fake.JobSpecs(); len(specs) != 2 {
+		t.Errorf("setup jobs %+v", specs)
+	}
+}
+
+// A failing script of a project made on a warm sandbox is logged and leaves the sandbox warm: the other projects
+// keep working in it.
+func TestSetupProject_failingScriptKeepsTheSandbox(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	ctx := t.Context()
+	logged := jsonLog(r)
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.twoRepoProject(t)
+	r.d.fake.JobScript = func(flowdproto.JobSpec) ([]string, int) { return []string{"npm ERR!"}, 1 }
+	r.m.SetupProject(pidTwo)
+	waitIdle(t, r.m)
+	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateWarm || d.ErrorCode != "" {
+		t.Errorf("after a failed project setup: %+v", d)
+	}
+	if _, err := r.m.Warm(ctx); err != nil {
+		t.Errorf("Warm: %v", err)
+	}
+	recs := logged.records(t, "project setup")
+	if len(recs) != 1 || recs[0]["project"] != pidTwo || !strings.Contains(recs[0]["err"].(string), "exited with status 1") {
+		t.Errorf("records %+v", recs)
 	}
 }

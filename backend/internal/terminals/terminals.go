@@ -86,27 +86,27 @@ func parseID(id string) (target, bool) {
 	return target{}, false
 }
 
-// project finds the project whose sandbox holds a terminal; not_found for an id that names nothing. archived: the
-// terminal belongs to an archived session.
-func (a *API) project(ctx context.Context, id string) (projectID string, archived bool, err error) {
+// project checks that the session or project a terminal belongs to exists; not_found for an id that names nothing.
+// archived: the terminal belongs to an archived session.
+func (a *API) project(ctx context.Context, id string) (archived bool, err error) {
 	t, ok := parseID(id)
 	if !ok {
-		return "", false, apitypes.Fail(apitypes.ErrorCodeNotFound, "")
+		return false, apitypes.Fail(apitypes.ErrorCodeNotFound, "")
 	}
 	if t.sessionID != "" {
 		se, err := a.Sessions.Get(ctx, t.sessionID)
 		if errors.Is(err, sessions.ErrNotFound) {
-			return "", false, apitypes.Fail(apitypes.ErrorCodeNotFound, "")
+			return false, apitypes.Fail(apitypes.ErrorCodeNotFound, "")
 		}
-		return se.ProjectID, se.ArchivedAt != nil, err
+		return se.ArchivedAt != nil, err
 	}
 	if _, err := a.Projects.Get(ctx, t.projectID); err != nil {
 		if errors.Is(err, projects.ErrNotFound) {
-			return "", false, apitypes.Fail(apitypes.ErrorCodeNotFound, "")
+			return false, apitypes.Fail(apitypes.ErrorCodeNotFound, "")
 		}
-		return "", false, err
+		return false, err
 	}
-	return t.projectID, false, nil
+	return false, nil
 }
 
 // stopped reports whether a no-start lookup failed because the sandbox does not run (or does not exist), the only
@@ -190,14 +190,14 @@ func (a *API) CreateTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for attempt := 0; ; attempt++ {
-		api, err := a.Sandboxes.Ensure(ctx, in.ProjectID)
+		api, err := a.Sandboxes.Ensure(ctx)
 		if err != nil {
 			httpapi.WriteError(w, apitypes.OrSandboxUnavailable(err))
 			return
 		}
 		st, err := api.EnsureTerminal(ctx, spec)
 		if errors.Is(err, flowdproto.ErrUnavailable) && attempt == 0 {
-			a.Sandboxes.Forget(in.ProjectID) // a sandbox that stopped or restarted behind Flow's back
+			a.Sandboxes.Forget() // a sandbox that stopped or restarted behind Flow's back
 			continue
 		}
 		if errors.Is(err, flowdproto.ErrNotFound) {
@@ -229,7 +229,7 @@ func (a *API) CreateTerminal(w http.ResponseWriter, r *http.Request) {
 // cross-origin Origin on this GET.
 func (a *API) AttachTerminal(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("terminalId")
-	projectID, archived, err := a.project(r.Context(), id)
+	archived, err := a.project(r.Context(), id)
 	var ae *apitypes.Error
 	switch {
 	case errors.As(err, &ae) && ae.Code == apitypes.ErrorCodeNotFound && isWebSocket(r), err == nil && archived:
@@ -247,13 +247,13 @@ func (a *API) AttachTerminal(w http.ResponseWriter, r *http.Request) {
 			size = flowdproto.TerminalSize{Cols: c, Rows: n}
 		}
 	}
-	api, err := a.Sandboxes.Warm(r.Context(), projectID)
+	api, err := a.Sandboxes.Warm(r.Context())
 	var tc flowdproto.TerminalConn
 	if err == nil {
 		tc, err = api.AttachTerminal(r.Context(), id, size)
 		if errors.Is(err, flowdproto.ErrUnavailable) {
-			a.Sandboxes.Forget(projectID)
-			if api, err = a.Sandboxes.Warm(r.Context(), projectID); err == nil {
+			a.Sandboxes.Forget()
+			if api, err = a.Sandboxes.Warm(r.Context()); err == nil {
 				tc, err = api.AttachTerminal(r.Context(), id, size)
 			}
 		}
@@ -289,12 +289,11 @@ func (a *API) AttachTerminal(w http.ResponseWriter, r *http.Request) {
 // running has no terminals to stop, so it is not started for this; any other failure to reach it is reported, since
 // the shell (with the session's credential) may still run.
 func (a *API) CloseTerminal(w http.ResponseWriter, r *http.Request) {
-	projectID, _, err := a.project(r.Context(), r.PathValue("terminalId"))
-	if err != nil {
+	if _, err := a.project(r.Context(), r.PathValue("terminalId")); err != nil {
 		httpapi.WriteError(w, err)
 		return
 	}
-	api, err := a.Sandboxes.Warm(r.Context(), projectID)
+	api, err := a.Sandboxes.Warm(r.Context())
 	if stopped(err) {
 		w.WriteHeader(http.StatusNoContent)
 		return

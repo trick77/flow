@@ -19,12 +19,11 @@ const journalTimeout = 30 * time.Second
 // journalLines is a journal read's line count when the request names none.
 const journalLines = 500
 
-// ReadSandboxJournal implements httpapi.Sandboxes: the newest lines of one unit's journal in the project's sandbox,
+// ReadSandboxJournal implements httpapi.Sandboxes: the newest lines of one unit's journal in the sandbox,
 // redacted. It reads only a warm sandbox and never starts one: journal lines carry what an agent or a tool printed,
 // so a reader with only a read-only token must not be able to bring a sandbox up by asking.
 func (a *API) ReadSandboxJournal(w http.ResponseWriter, r *http.Request) {
-	id, ok := a.known(w, r)
-	if !ok {
+	if _, ok := a.known(w, r); !ok {
 		return
 	}
 	qs := r.URL.Query()
@@ -51,7 +50,7 @@ func (a *API) ReadSandboxJournal(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), journalTimeout)
 	defer cancel()
-	api, err := a.Manager.Warm(ctx, id)
+	api, err := a.Manager.Warm(ctx)
 	if err != nil {
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error()))
 		return

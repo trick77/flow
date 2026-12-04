@@ -169,8 +169,8 @@ type fakeSandboxes struct {
 	deleteErr       error
 }
 
-func (f *fakeSandboxes) Setup(id string) { f.setups = append(f.setups, id) }
-func (f *fakeSandboxes) Describe(context.Context, string) apitypes.Sandbox {
+func (f *fakeSandboxes) SetupProject(id string) { f.setups = append(f.setups, id) }
+func (f *fakeSandboxes) Describe(context.Context) apitypes.Sandbox {
 	return apitypes.Sandbox{State: apitypes.SandboxStateSetup}
 }
 func (f *fakeSandboxes) Delete(ctx context.Context, id string, rows func(context.Context) error) error {
@@ -210,7 +210,12 @@ func TestSQL_DeleteWithSessions(t *testing.T) {
 	}
 	addSession(t, s, "s1", "p1", "r1", true)
 	addSession(t, s, "s2", "p2", "r2", false)
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO sandboxes (id, project_id, instance) VALUES ('sb1', 'p1', 'flow-1')`); err != nil {
+	// The one sandbox is no project's: it stays. A legacy per-project row goes with its project.
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO sandboxes (id, instance) VALUES ('sb', 'flow-sandbox')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO legacy_sandboxes (id, project_id, instance)
+		VALUES ('sb1', 'p1', 'flow-1')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Delete(ctx, "p1"); err != nil {
@@ -221,7 +226,8 @@ func TestSQL_DeleteWithSessions(t *testing.T) {
 		`SELECT count(*) FROM sessions`:          1,
 		`SELECT count(*) FROM session_worktrees`: 1,
 		`SELECT count(*) FROM project_repos`:     1,
-		`SELECT count(*) FROM sandboxes`:         0,
+		`SELECT count(*) FROM sandboxes`:         1,
+		`SELECT count(*) FROM legacy_sandboxes`:  0,
 	} {
 		if err := s.DB.QueryRowContext(ctx, q).Scan(&n); err != nil || n != want {
 			t.Errorf("%s = %d, %v; want %d", q, n, err, want)
@@ -319,19 +325,19 @@ func TestAPI_DeleteProject_sessionMadeMeanwhile(t *testing.T) {
 	}
 }
 
-// orderedSandboxes records Setup in the same log as the published events, and its bring-up fails at once.
+// orderedSandboxes records SetupProject in the same log as the published events, and its bring-up fails at once.
 type orderedSandboxes struct {
 	fakeSandboxes
 	log   *[]string
 	state apitypes.SandboxState
 }
 
-func (o *orderedSandboxes) Setup(string) {
+func (o *orderedSandboxes) SetupProject(string) {
 	*o.log = append(*o.log, "setup")
 	o.state = apitypes.SandboxStateFailed
 }
 
-func (o *orderedSandboxes) Describe(context.Context, string) apitypes.Sandbox {
+func (o *orderedSandboxes) Describe(context.Context) apitypes.Sandbox {
 	return apitypes.Sandbox{State: o.state}
 }
 
@@ -493,28 +499,6 @@ func TestAPI_UpdateProject(t *testing.T) {
 			t.Errorf("%s: no field name in %s", body, w.Body)
 		}
 	}
-	a.Sandboxes = &orderedSandboxes{state: apitypes.SandboxStateDeleting}
-	if w := patch("p1", `{"name":"late"}`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "sandbox_busy") {
-		t.Errorf("rename while deleting: %d %s", w.Code, w.Body)
-	}
-	if w := patch("p1", `{"name":"late","defaultModel":"claude-opus-5-5"}`); w.Code != http.StatusConflict {
-		t.Errorf("rename and default while deleting: %d %s", w.Code, w.Body)
-	}
-	if got, _ := s.Get(ctx, "p1"); got.DefaultModel != "" {
-		t.Errorf("default written despite a refused rename: %q", got.DefaultModel)
-	}
-	// A default alone is refused too: its project.updated could follow the delete's project.removed. The refusal
-	// comes before validation, as for a name.
-	events = nil
-	for _, body := range []string{`{"defaultModel":"claude-opus-5-5"}`, `{"name":""}`} {
-		if w := patch("p1", body); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "sandbox_busy") {
-			t.Errorf("%s while deleting: %d %s", body, w.Code, w.Body)
-		}
-	}
-	if got, _ := s.Get(ctx, "p1"); got.DefaultModel != "" || len(events) != 0 {
-		t.Errorf("while deleting: stored %+v, events %+v", got, events)
-	}
-	a.Sandboxes = &fakeSandboxes{}
 	for _, body := range []string{`{"name":"x"}`, `{"name":""}`} {
 		if w := patch("nope", body); w.Code != http.StatusNotFound {
 			t.Errorf("%s on a missing project: %d %s", body, w.Code, w.Body)

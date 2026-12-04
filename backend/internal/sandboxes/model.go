@@ -2,12 +2,11 @@ package sandboxes
 
 import "time"
 
-// Sandbox is the one sandbox of a project as Flow last saw it; Incus holds the truth about the instance.
+// Sandbox is the one sandbox all projects share, as Flow last saw it; Incus holds the truth about the instance.
 //
 // Table: sandboxes
 type Sandbox struct {
 	ID           string
-	ProjectID    string
 	Instance     string
 	State        string
 	ProgressCode string

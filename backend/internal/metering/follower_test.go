@@ -25,9 +25,9 @@ import (
 
 type sandboxes struct{ api *flowdfake.Fake }
 
-func (f sandboxes) Ensure(context.Context, string) (flowdproto.API, error) { return f.api, nil }
-func (f sandboxes) Warm(context.Context, string) (flowdproto.API, error)   { return f.api, nil }
-func (sandboxes) Forget(string)                                            {}
+func (f sandboxes) Ensure(context.Context) (flowdproto.API, error) { return f.api, nil }
+func (f sandboxes) Warm(context.Context) (flowdproto.API, error)   { return f.api, nil }
+func (sandboxes) Forget()                                          {}
 
 type world struct {
 	db   *sql.DB

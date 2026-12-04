@@ -1037,8 +1037,8 @@ func TestDefaultBranch(t *testing.T) {
 
 type noSandboxes struct{ setups []string }
 
-func (n *noSandboxes) Setup(id string) { n.setups = append(n.setups, id) }
-func (n *noSandboxes) Describe(context.Context, string) apitypes.Sandbox {
+func (n *noSandboxes) SetupProject(id string) { n.setups = append(n.setups, id) }
+func (n *noSandboxes) Describe(context.Context) apitypes.Sandbox {
 	return apitypes.Sandbox{State: apitypes.SandboxStateNone}
 }
 func (n *noSandboxes) Delete(context.Context, string, func(context.Context) error) error { return nil }

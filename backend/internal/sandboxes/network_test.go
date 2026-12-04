@@ -88,16 +88,12 @@ func TestSQLAddresses(t *testing.T) {
 	if _, err := s.Assign(ctx, "nope", nil); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown sandbox: %v", err)
 	}
+	// The schema allows more than one row; the assignment must stay race-free whatever holds them.
 	ids := make([]string, 6)
 	for i := range ids {
-		project := store.NewID()
-		if err := r.ps.Create(ctx, projects.Project{ID: project, Name: "p" + project},
-			[]projects.Repo{{ID: "repo" + project, FullName: "trick77/r" + project[len(project)-6:], DefaultBranch: "master"}}); err != nil {
-			t.Fatal(err)
-		}
 		ids[i] = store.NewID()
-		if _, err := r.db.Exec(`INSERT INTO sandboxes (id, project_id, instance, state) VALUES (?, ?, ?, 'setup')`,
-			ids[i], project, "i"+ids[i]); err != nil {
+		if _, err := r.db.Exec(`INSERT INTO sandboxes (id, instance, state) VALUES (?, ?, 'setup')`,
+			ids[i], "i"+ids[i]); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -126,8 +122,8 @@ func TestSQLAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	fresh := store.NewID()
-	if _, err := r.db.Exec(`INSERT INTO sandboxes (id, project_id, instance, state) VALUES (?, ?, 'ifresh', 'setup')`,
-		fresh, pid); err != nil {
+	if _, err := r.db.Exec(`INSERT INTO sandboxes (id, instance, state) VALUES (?, 'ifresh', 'setup')`,
+		fresh); err != nil {
 		t.Fatal(err)
 	}
 	low := min(got[0].As4()[3], got[1].As4()[3])
@@ -139,17 +135,17 @@ func TestSQLAddresses(t *testing.T) {
 	}
 }
 
-// Sequential use against one sandbox per project, the shape the schema has today.
-func TestSQLAddresses_oneProject(t *testing.T) {
+// Sequential use against the one sandbox.
+func TestSQLAddresses_oneSandbox(t *testing.T) {
 	r := newRig(t)
 	addColumn(t, r)
 	ctx := t.Context()
 	s := SQLAddresses{DB: r.db, Network: labNetwork()}
 	r.m.Addresses = s
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	sb, _ := r.m.Store.ByProject(ctx, pid)
+	sb, _ := r.m.Store.Get(ctx)
 	if got, _ := s.Assign(ctx, sb.ID, nil); got != a("172.30.128.1") {
 		t.Errorf("row holds %s", got)
 	}
@@ -161,33 +157,44 @@ func TestSQLAddresses_oneProject(t *testing.T) {
 	}
 }
 
-// Switching from the in-memory assignment to the column moves no sandbox: the rows adopt what the NICs carry
-// before the first Assign, so B (made second, on .2) does not get .1 while A still runs there.
-func TestSQLAddresses_switchOver(t *testing.T) {
-	r := newRig(t)
-	r.secondProject(t)
-	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+// stray is a running instance that is not Flow's sandbox (another Flow's, a leftover), on addr when valid.
+func stray(t *testing.T, r *rig, name string, addr netip.Addr, limits sandbox.Limits) {
+	t.Helper()
+	spec := sandbox.Spec{Name: name, Limits: limits}
+	if addr.IsValid() {
+		spec.NIC = labNetwork().NIC(addr)
+	}
+	if err := r.rt.Create(t.Context(), spec); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.m.Ensure(ctx, pid2); err != nil {
+	if err := r.rt.Start(t.Context(), name); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Switching from the in-memory assignment to the column moves no sandbox: the row adopts what the NIC carries
+// before the first Assign, so the sandbox (made second, on .2) does not get .1 the stray instance runs on.
+func TestSQLAddresses_switchOver(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	stray(t, r, "stray", a("172.30.128.1"), sandbox.Limits{})
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	addColumn(t, r)
 	r.m.Addresses, r.m.addrReady = SQLAddresses{DB: r.db, Network: labNetwork()}, false // the coordinator wired it
-	r.m.Forget(pid2)
+	r.m.Forget()
 	starts := r.rt.Starts
-	if _, err := r.m.Ensure(ctx, pid2); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	a1, _ := r.rt.Instance("flow-b679dbb3324e")
-	b, _ := r.rt.Instance(InstanceName(pid2))
-	if a1.NIC.Address.Addr() != a("172.30.128.1") || b.NIC.Address.Addr() != a("172.30.128.2") || r.rt.Starts != starts {
-		t.Errorf("A %s B %s, starts %d → %d", a1.NIC.Address, b.NIC.Address, starts, r.rt.Starts)
+	in, _ := r.rt.Instance(InstanceName)
+	if in.NIC.Address.Addr() != a("172.30.128.2") || r.rt.Starts != starts {
+		t.Errorf("sandbox on %s, starts %d → %d", in.NIC.Address, starts, r.rt.Starts)
 	}
-	sb, _ := r.m.Store.ByProject(ctx, pid)
-	if got, _ := r.m.Addresses.Assign(ctx, sb.ID, nil); got != a("172.30.128.1") {
-		t.Errorf("A's row adopted %s", got)
+	sb, _ := r.m.Store.Get(ctx)
+	if got, _ := r.m.Addresses.Assign(ctx, sb.ID, nil); got != a("172.30.128.2") {
+		t.Errorf("the row adopted %s", got)
 	}
 	// An address another row already holds stays there.
 	s := r.m.Addresses.(SQLAddresses)
@@ -196,32 +203,27 @@ func TestSQLAddresses_switchOver(t *testing.T) {
 	}
 }
 
-// After a Flow restart the default assignment comes from the instances' NICs: every sandbox keeps its address
-// and a new one never gets an address an instance still carries, even one that is not Flow's.
+// After a Flow restart the default assignment comes from the instances' NICs: the sandbox keeps its address, and
+// never gets one an instance that is not Flow's still carries.
 func TestAddresses_seededFromInstances(t *testing.T) {
 	r := newRig(t)
-	r.secondProject(t)
 	ctx := t.Context()
-	n := labNetwork()
-	_ = r.rt.Create(ctx, sandbox.Spec{Name: "stray", NIC: n.NIC(a("172.30.128.2"))})
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	_ = r.rt.Create(ctx, sandbox.Spec{Name: "stray", NIC: labNetwork().NIC(a("172.30.128.1"))})
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	first, _ := r.rt.Instance("flow-b679dbb3324e")
+	first, _ := r.rt.Instance(InstanceName)
+	if first.NIC.Address.Addr() != a("172.30.128.2") {
+		t.Errorf("sandbox on %s, the stray's .1 taken", first.NIC.Address)
+	}
 	r.m.Addresses, r.m.addrReady = nil, false // a restarted Flow
-	r.m.Forget(pid)
-	if _, err := r.m.Ensure(ctx, pid2); err != nil {
+	r.m.Forget()
+	starts := r.rt.Starts
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	second, _ := r.rt.Instance(InstanceName(pid2))
-	if first.NIC.Address.Addr() != a("172.30.128.1") || second.NIC.Address.Addr() != a("172.30.128.3") {
-		t.Errorf("first %s second %s", first.NIC.Address, second.NIC.Address)
-	}
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
-		t.Fatal(err)
-	}
-	if in, _ := r.rt.Instance("flow-b679dbb3324e"); in.NIC.Address != first.NIC.Address || r.rt.Starts != 2 {
-		t.Errorf("first sandbox moved to %s (starts %d)", in.NIC.Address, r.rt.Starts)
+	if in, _ := r.rt.Instance(InstanceName); in.NIC.Address != first.NIC.Address || r.rt.Starts != starts {
+		t.Errorf("sandbox moved to %s (starts %d → %d)", in.NIC.Address, starts, r.rt.Starts)
 	}
 }
 
@@ -231,32 +233,32 @@ func TestEnsure_bridgeMissing(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
 	r.rt.RemoveBridge("flowbr0")
-	_, err := r.m.Ensure(ctx, pid)
+	_, err := r.m.Ensure(ctx)
 	if err == nil || !strings.Contains(err.Error(), "host bridge missing") {
 		t.Fatalf("Ensure: %v", err)
 	}
-	if _, ok := r.rt.Instance("flow-b679dbb3324e"); ok || r.rt.Starts != 0 || len(r.rt.Execs) != 0 {
+	if _, ok := r.rt.Instance("flow-sandbox"); ok || r.rt.Starts != 0 || len(r.rt.Execs) != 0 {
 		t.Error("created, started or delivered without a bridge")
 	}
-	if d := r.m.Describe(ctx, pid); d.State != "failed" || d.ErrorCode != "sandbox_network_missing" {
+	if d := r.m.Describe(ctx); d.State != "failed" || d.ErrorCode != "sandbox_network_missing" {
 		t.Errorf("Describe = %+v", d)
 	}
 	r.rt.AddBridge("flowbr0")
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatalf("after the bridge came back: %v", err)
 	}
 	// Gone under a running sandbox: reported, the sandbox left alone.
 	r.rt.RemoveBridge("flowbr0")
-	r.m.Forget(pid)
+	r.m.Forget()
 	starts := r.rt.Starts
-	if _, err := r.m.Ensure(ctx, pid); err == nil || r.rt.Starts != starts {
+	if _, err := r.m.Ensure(ctx); err == nil || r.rt.Starts != starts {
 		t.Errorf("Ensure with the bridge gone: %v, starts %d → %d", err, starts, r.rt.Starts)
 	}
 	// Start refused by the runtime itself (the bridge vanished between the check and the start).
 	r.rt.AddBridge("flowbr0")
-	_ = r.m.Stop(ctx, pid)
+	_ = r.m.Stop(ctx)
 	r.m.Runtime = vanishing{r.rt}
-	if _, err := r.m.Ensure(ctx, pid); err == nil || !strings.Contains(err.Error(), "Parent device") {
+	if _, err := r.m.Ensure(ctx); err == nil || !strings.Contains(err.Error(), "Parent device") {
 		t.Errorf("start without bridge: %v", err)
 	}
 }
@@ -274,23 +276,23 @@ func (v vanishing) Start(ctx context.Context, name string) error {
 func TestEnsure_bridgeRecreated(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	r.rt.RemoveBridge("flowbr0")
 	r.rt.AddBridge("flowbr0")
-	r.m.Forget(pid)
+	r.m.Forget()
 	starts := r.rt.Starts
-	if _, err := r.m.Warm(ctx, pid); err == nil || !strings.Contains(err.Error(), "cut off") || r.rt.Starts != starts {
+	if _, err := r.m.Warm(ctx); err == nil || !strings.Contains(err.Error(), "cut off") || r.rt.Starts != starts {
 		t.Errorf("Warm on a cut-off sandbox: %v (starts %d → %d)", err, starts, r.rt.Starts)
 	}
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !r.rt.Reachable("flow-b679dbb3324e") || r.rt.Starts != starts+1 {
+	if !r.rt.Reachable("flow-sandbox") || r.rt.Starts != starts+1 {
 		t.Errorf("not restarted onto the bridge (starts %d → %d)", starts, r.rt.Starts)
 	}
-	if d := r.m.Describe(ctx, pid); d.State != "warm" {
+	if d := r.m.Describe(ctx); d.State != "warm" {
 		t.Errorf("state %s", d.State)
 	}
 }
@@ -299,22 +301,20 @@ func TestEnsure_bridgeRecreated(t *testing.T) {
 // stopped, its turns gone.
 func TestEnsure_relocationRestartIsNotRefused(t *testing.T) {
 	r := newRig(t)
-	r.secondProject(t)
 	ctx := t.Context()
-	for _, p := range []string{pid, pid2} {
-		if _, err := r.m.Ensure(ctx, p); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
 	}
+	stray(t, r, "stray", netip.Addr{}, sandbox.Limits{})
 	r.m.MemoryTotal, r.m.MemoryHeadroom = 4<<30, 1<<30
-	r.rt.InUse = map[string]int64{InstanceName(pid2): 3<<30 + 1} // a new start would be refused
+	r.rt.InUse = map[string]int64{"stray": 3<<30 + 1} // a new start would be refused
 	r.rt.RemoveBridge("flowbr0")
 	r.rt.AddBridge("flowbr0")
-	r.m.Forget(pid)
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	r.m.Forget()
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatalf("relocation restart: %v", err)
 	}
-	if in, _ := r.rt.Instance(InstanceName(pid)); in.Status != sandbox.StatusRunning || !r.rt.Reachable(InstanceName(pid)) {
+	if in, _ := r.rt.Instance(InstanceName); in.Status != sandbox.StatusRunning || !r.rt.Reachable(InstanceName) {
 		t.Errorf("after the relocation: %s", in.Status)
 	}
 }
@@ -378,15 +378,15 @@ func (dd deliveredDialer) Dial(e flowdproto.Endpoint) flowdproto.API {
 func TestEnsure_recreatedInstanceGetsFlowdAtOnce(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	_ = r.rt.Stop(ctx, "flow-b679dbb3324e", time.Second)
-	_ = r.rt.Delete(ctx, "flow-b679dbb3324e")
-	r.m.Forget(pid)
+	_ = r.rt.Stop(ctx, "flow-sandbox", time.Second)
+	_ = r.rt.Delete(ctx, "flow-sandbox")
+	r.m.Forget()
 	r.m.Dialer, r.m.Wait = deliveredDialer{r.d, r.release(t)}, 5*time.Second
 	t0 := time.Now()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if d := time.Since(t0); d > 2*time.Second {
@@ -394,72 +394,65 @@ func TestEnsure_recreatedInstanceGetsFlowdAtOnce(t *testing.T) {
 	}
 }
 
-// Admission counts what running sandboxes use, not their limits: three sandboxes of a 6 GiB limit run under a
-// 14 GiB total while they are idle.
+// Admission counts what running instances use, not their limits: the sandbox of a 6 GiB limit starts under a
+// 14 GiB total next to two idle instances of the same limit.
 func TestEnsure_memoryMeasuredNotLimits(t *testing.T) {
 	r := newRig(t)
-	r.secondProject(t)
-	const pid3 = "01a21998-5a4f-7828-81be-00000000cafe"
-	if err := r.ps.Create(t.Context(), projects.Project{ID: pid3, Name: "third"},
-		[]projects.Repo{{ID: "r3", FullName: "trick77/loom", DefaultBranch: "master"}}); err != nil {
+	ctx := t.Context()
+	for _, name := range []string{"other-1", "other-2"} {
+		stray(t, r, name, netip.Addr{}, sandbox.Limits{MemoryBytes: 6 << 30})
+	}
+	r.m.Memory, r.m.MemoryTotal, r.m.MemoryHeadroom = 6<<30, 14<<30, 6<<30
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	ctx := t.Context()
-	r.m.Memory, r.m.MemoryTotal, r.m.MemoryHeadroom = 6<<30, 14<<30, 6<<30
-	for _, p := range []string{pid, pid2, pid3} {
-		if _, err := r.m.Ensure(ctx, p); err != nil {
-			t.Fatalf("%s: %v", p, err)
-		}
-	}
-	if in, _ := r.rt.Instance(InstanceName(pid3)); in.Status != sandbox.StatusRunning || in.Limits.MemoryBytes != 6<<30 {
-		t.Errorf("third sandbox %s, limits %+v: the per-sandbox limit stays", in.Status, in.Limits)
+	if in, _ := r.rt.Instance(InstanceName); in.Status != sandbox.StatusRunning || in.Limits.MemoryBytes != 6<<30 {
+		t.Errorf("sandbox %s, limits %+v: its limit stays", in.Status, in.Limits)
 	}
 }
 
 // A start is refused while the measured use plus the headroom passes the total; a refused new sandbox is refused
-// before its instance is made. Stopping a sandbox, or its use dropping, makes room.
+// before its instance is made. Another instance stopping, or its use dropping, makes room.
 func TestEnsure_memoryFull(t *testing.T) {
 	r := newRig(t)
-	r.secondProject(t)
 	ctx := t.Context()
+	stray(t, r, "stray", netip.Addr{}, sandbox.Limits{})
 	r.m.MemoryTotal, r.m.MemoryHeadroom = 4<<30, 1<<30
-	r.rt.InUse = map[string]int64{InstanceName(pid): 3<<30 + 1}
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
-		t.Fatal(err)
-	}
-	_, err := r.m.Ensure(ctx, pid2)
+	r.rt.InUse = map[string]int64{"stray": 3<<30 + 1}
+	_, err := r.m.Ensure(ctx)
 	if err == nil || !strings.Contains(err.Error(), "memory ceiling") {
-		t.Fatalf("second sandbox past the total: %v", err)
+		t.Fatalf("sandbox past the total: %v", err)
 	}
-	if d := r.m.Describe(ctx, pid2); d.State != "failed" || d.ErrorCode != "sandbox_memory_full" {
+	if d := r.m.Describe(ctx); d.State != "failed" || d.ErrorCode != "sandbox_memory_full" {
 		t.Errorf("Describe past the total = %+v", d)
 	}
-	if _, ok := r.rt.Instance(InstanceName(pid2)); ok {
+	if _, ok := r.rt.Instance(InstanceName); ok {
 		t.Error("the refused sandbox's instance was made")
 	}
-	r.rt.InUse[InstanceName(pid)] = 3 << 30 // exactly fits: 3 + 1 of 4 GiB
-	if _, err := r.m.Ensure(ctx, pid2); err != nil {
+	r.rt.InUse["stray"] = 3 << 30 // exactly fits: 3 + 1 of 4 GiB
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatalf("use dropped: %v", err)
 	}
 	// An existing instance is refused at its start: stopped, it stays stopped.
-	if err := r.m.Stop(ctx, pid2); err != nil {
+	if err := r.m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.rt.InUse[InstanceName(pid)] = 4 << 30
-	if _, err := r.m.Ensure(ctx, pid2); err == nil {
+	r.rt.InUse["stray"] = 4 << 30
+	if _, err := r.m.Ensure(ctx); err == nil {
 		t.Fatal("stopped sandbox started past the total")
 	}
-	if in, _ := r.rt.Instance(InstanceName(pid2)); in.Status != sandbox.StatusStopped {
+	if in, _ := r.rt.Instance(InstanceName); in.Status != sandbox.StatusStopped {
 		t.Errorf("refused start left %s", in.Status)
 	}
-	if err := r.m.Stop(ctx, pid); err != nil {
+	if err := r.rt.Stop(ctx, "stray", time.Second); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.m.Ensure(ctx, pid2); err != nil {
-		t.Errorf("after the first stopped: %v", err)
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Errorf("after the other stopped: %v", err)
 	}
 	r.m.MemoryTotal = 0
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	r.m.Forget()
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Errorf("no check: %v", err)
 	}
 }
@@ -468,19 +461,16 @@ func TestEnsure_memoryFull(t *testing.T) {
 // usage page cache included (the fake reports 114 MiB).
 func TestEnsure_memoryUnmeasured(t *testing.T) {
 	r := newRig(t)
-	r.secondProject(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
-		t.Fatal(err)
-	}
+	stray(t, r, "stray", netip.Addr{}, sandbox.Limits{})
 	r.rt.InUseErr = errors.New("metrics: 403")
 	r.m.MemoryHeadroom = 1 << 30
 	r.m.MemoryTotal = 1<<30 + 100<<20 // the 70 MiB working set would fit, the 114 MiB usage does not
-	if _, err := r.m.Ensure(ctx, pid2); err == nil || !strings.Contains(err.Error(), "memory ceiling") {
+	if _, err := r.m.Ensure(ctx); err == nil || !strings.Contains(err.Error(), "memory ceiling") {
 		t.Fatalf("unmeasured use not counted: %v", err)
 	}
 	r.m.MemoryTotal = 1<<30 + 120<<20
-	if _, err := r.m.Ensure(ctx, pid2); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Errorf("unmeasured use blocks for good: %v", err)
 	}
 }
@@ -488,7 +478,7 @@ func TestEnsure_memoryUnmeasured(t *testing.T) {
 func TestEnsure_networkNotConfigured(t *testing.T) {
 	r := newRig(t)
 	r.m.Network = sandbox.Network{}
-	if _, err := r.m.Ensure(t.Context(), pid); err == nil || !strings.Contains(err.Error(), "not configured") {
+	if _, err := r.m.Ensure(t.Context()); err == nil || !strings.Contains(err.Error(), "not configured") {
 		t.Errorf("Ensure: %v", err)
 	}
 }

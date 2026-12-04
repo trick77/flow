@@ -1,6 +1,6 @@
-// Package sandboxes is Flow's side of the sandbox lifecycle: one sandbox per project, created from the base image
-// through sandbox.Runtime, flowd delivered and started, setup scripts run, idle sandboxes stopped under the RAM
-// budget (owner: sandboxes area, docs/ownership.md).
+// Package sandboxes is Flow's side of the sandbox lifecycle: one sandbox for all projects, created from the base
+// image through sandbox.Runtime, flowd delivered and started, every project's checkouts and setup scripts brought in
+// (owner: sandboxes area, docs/ownership.md).
 package sandboxes
 
 import (
@@ -8,7 +8,7 @@ import (
 	"errors"
 )
 
-// ErrNotFound means the project has no sandbox row yet.
+// ErrNotFound means there is no sandbox row yet: it was never brought up.
 var ErrNotFound = errors.New("sandboxes: not found")
 
 // States of a sandbox, as the API reports them (apitypes.SandboxState).
@@ -24,7 +24,8 @@ const (
 
 // Store keeps sandbox rows.
 type Store interface {
-	ByProject(ctx context.Context, projectID string) (Sandbox, error)
+	// Get returns the sandbox row, ErrNotFound when there is none.
+	Get(ctx context.Context) (Sandbox, error)
 	List(ctx context.Context) ([]Sandbox, error)
 	Put(ctx context.Context, s Sandbox) error
 	// SetState sets the state and error code and clears the progress code.

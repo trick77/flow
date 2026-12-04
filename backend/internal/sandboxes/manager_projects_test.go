@@ -3,78 +3,33 @@ package sandboxes
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
 	"github.com/trick77/flow/internal/projects"
-	"github.com/trick77/flow/internal/sandbox/sandboxfake"
 )
-
-// perSandbox dials one fake flowd per sandbox, so each keeps the set pushed to it.
-type perSandbox struct {
-	mu    sync.Mutex
-	rt    *sandboxfake.Runtime
-	rel   string
-	fakes map[string]*flowdfake.Fake
-}
-
-func (d *perSandbox) Dial(e flowdproto.Endpoint) flowdproto.API {
-	return reachable{Fake: d.fake(e.Sandbox), rt: d.rt, name: e.Sandbox}
-}
-
-func (d *perSandbox) fake(name string) *flowdfake.Fake {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	f, ok := d.fakes[name]
-	if !ok {
-		f = flowdfake.New(name)
-		f.SetRelease(d.rel)
-		d.fakes[name] = f
-	}
-	return f
-}
 
 const pid3 = "01a21998-5a4f-7828-81be-b679dbb3324f"
 
-// Every set pushed carries all projects with their repositories, the sandbox's own project marked current.
+// Every set pushed carries all projects with their repositories, none marked current.
 func TestPushEnv_projects(t *testing.T) {
-	r := newRig(t)
+	r := envRig(t)
 	r.secondProject(t)
 	if err := r.ps.Create(t.Context(), projects.Project{ID: pid3, Name: "empty"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	d := &perSandbox{rt: r.rt, rel: r.release(t), fakes: map[string]*flowdfake.Fake{}}
-	r.m.Dialer = d
 	ctx := t.Context()
-	var mu sync.Mutex
-	rev := int64(0)
-	r.m.Env = func(context.Context) (flowdproto.Env, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		rev++
-		return flowdproto.Env{Revision: rev, ClaudeOAuthToken: "fake-token"}, nil
-	}
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.m.Ensure(ctx, pid2); err != nil {
-		t.Fatal(err)
-	}
-	envOf := func(projectID string) flowdproto.Env {
+	check := func(what string) {
 		t.Helper()
-		sb, err := r.m.Store.ByProject(ctx, projectID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return d.fake(sb.Instance).Env()
-	}
-	check := func(projectID string) {
-		t.Helper()
-		e := envOf(projectID)
+		e := r.d.fake.Env()
 		if e.ClaudeOAuthToken != "fake-token" {
-			t.Errorf("%s: credentials dropped from the set", projectID)
+			t.Errorf("%s: credentials dropped from the set", what)
 		}
 		want := map[string][]flowdproto.RepoRef{
 			pid:  {{FullName: "trick77/toolkit", DefaultBranch: "master"}},
@@ -82,42 +37,34 @@ func TestPushEnv_projects(t *testing.T) {
 			pid3: {},
 		}
 		if len(e.Projects) != len(want) {
-			t.Fatalf("%s: %d projects pushed, want %d", projectID, len(e.Projects), len(want))
+			t.Fatalf("%s: %d projects pushed, want %d", what, len(e.Projects), len(want))
 		}
 		for _, p := range e.Projects {
-			if p.Current != (p.ID == projectID) {
-				t.Errorf("%s: project %s current %v", projectID, p.ID, p.Current)
+			if p.Current {
+				t.Errorf("%s: project %s marked current", what, p.ID)
 			}
 			if p.Repos == nil {
-				t.Errorf("%s: project %s repos nil", projectID, p.ID)
+				t.Errorf("%s: project %s repos nil", what, p.ID)
 			}
 			w, ok := want[p.ID]
 			if !ok || len(p.Repos) != len(w) {
-				t.Errorf("%s: project %s repos %+v, want %+v", projectID, p.ID, p.Repos, w)
+				t.Errorf("%s: project %s repos %+v, want %+v", what, p.ID, p.Repos, w)
 				continue
 			}
 			for i := range w {
 				if p.Repos[i] != w[i] {
-					t.Errorf("%s: project %s repo %d %+v, want %+v", projectID, p.ID, i, p.Repos[i], w[i])
+					t.Errorf("%s: project %s repo %d %+v, want %+v", what, p.ID, i, p.Repos[i], w[i])
 				}
 			}
 		}
 	}
-	// Bring-up.
-	check(pid)
-	check(pid2)
-
-	before := map[string]int64{}
-	for _, id := range []string{pid, pid2} {
-		before[id] = envOf(id).Revision
-	}
+	check("bring-up")
+	before := r.d.fake.Env().Revision
 	r.m.PushEnv(ctx)
-	for _, id := range []string{pid, pid2} {
-		if envOf(id).Revision <= before[id] {
-			t.Errorf("%s: no set pushed by PushEnv", id)
-		}
-		check(id)
+	if r.d.fake.Env().Revision <= before {
+		t.Error("no set pushed by PushEnv")
 	}
+	check("PushEnv")
 }
 
 // failingList is a projects store whose list cannot be read.
@@ -142,27 +89,13 @@ func envRig(t *testing.T) *rig {
 	return r
 }
 
-// A project list that cannot be read never fails a bring-up: the set goes out without one.
+// A project list that cannot be read never fails a push: the set goes out without one. A bring-up needs the list
+// for the checkouts, so it fails, and says why.
 func TestPushEnv_projectsUnreadable(t *testing.T) {
 	r := envRig(t)
 	r.m.Projects = failingList{r.ps}
-	if _, err := r.m.Ensure(t.Context(), pid); err != nil {
-		t.Fatalf("bring-up failed on the project list: %v", err)
-	}
-	e := r.d.fake.Env()
-	if e.ClaudeOAuthToken != "fake-token" {
-		t.Error("credentials not pushed")
-	}
-	if e.Projects != nil {
-		t.Errorf("projects %+v pushed, want none", e.Projects)
-	}
-}
-
-// An unknown project (projectOf's fallback) gets the set without a list, never one marking no project current.
-func TestPushEnv_unknownProject(t *testing.T) {
-	r := envRig(t)
 	f := flowdfake.New("sb")
-	if err := r.m.pushEnv(t.Context(), f, ""); err != nil {
+	if err := r.m.pushEnv(t.Context(), f); err != nil {
 		t.Fatal(err)
 	}
 	e := f.Env()
@@ -172,13 +105,19 @@ func TestPushEnv_unknownProject(t *testing.T) {
 	if e.Projects != nil {
 		t.Errorf("projects %+v pushed, want none", e.Projects)
 	}
+	if _, err := r.m.Ensure(t.Context()); err == nil || !strings.Contains(err.Error(), "table locked") {
+		t.Errorf("bring-up without the project list: %v", err)
+	}
+	if e := r.d.fake.Env(); e.ClaudeOAuthToken != "fake-token" || e.Projects != nil {
+		t.Errorf("set pushed before the failure %+v", e)
+	}
 }
 
 // PushProjects pushes only a changed list: a rename does, an unchanged list and a colour change do not.
 func TestPushProjects(t *testing.T) {
 	r := envRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	pushes := r.d.fake.EnvPushes()
@@ -198,7 +137,7 @@ func TestPushProjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	step("rename", true)
-	if got := r.d.fake.Env().Projects; len(got) != 1 || got[0].Name != name || !got[0].Current {
+	if got := r.d.fake.Env().Projects; len(got) != 1 || got[0].Name != name || got[0].Current {
 		t.Errorf("pushed projects %+v", got)
 	}
 	step("same list again", false)
@@ -206,6 +145,9 @@ func TestPushProjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	step("colour change", false)
+	// A new project changes the list.
+	r.secondProject(t)
+	step("new project", true)
 }
 
 // Two changes in quick succession: the second call waits for the first's push and ends with its newer list
@@ -213,7 +155,7 @@ func TestPushProjects(t *testing.T) {
 func TestPushProjects_concurrent(t *testing.T) {
 	r := envRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	inner := r.m.Env
