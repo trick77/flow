@@ -18,6 +18,7 @@
     { "name": "review", "description": "Diffs per repository and the pull-request set." },
     { "name": "terminals", "description": "Terminals in a sandbox, over WebSocket." },
     { "name": "previews", "description": "Preview hosts for dev servers in a sandbox." },
+    { "name": "harnesses", "description": "The agent CLIs the sandbox image carries: pinned and upstream versions." },
     { "name": "logs", "description": "The server's own log: stored records and the raw stderr lines." },
     { "name": "tokens", "description": "Read-only API tokens for clients without the session cookie." },
     { "name": "meta", "description": "The running build." }
@@ -474,6 +475,13 @@
         "responses": { "200": { "description": "The ticket.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewTicket" } } } }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/harnesses": {
+      "get": {
+        "tags": ["harnesses"], "operationId": "listHarnesses", "x-flow-area": "harnesses", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
+        "summary": "Agent CLIs", "description": "Each agent CLI the sandbox image carries, in display order: the version this release pins, the newest upstream one (checked on request, cached), and how many sandboxes report an older version than the pin.",
+        "responses": { "200": { "description": "The agent CLIs.", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Harness" } } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/logs": {
       "get": {
         "tags": ["logs"], "operationId": "listLogs", "x-flow-area": "logs", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
@@ -791,6 +799,19 @@
           "flowdVersion": { "type": "string" },
           "harnesses": { "type": "array", "items": { "$ref": "#/components/schemas/HarnessVersion" }, "description": "The agent CLIs' versions in the sandbox's image, as its flowd last reported them." },
           "outdated": { "type": "boolean", "description": "A reported version is older than the one this Flow release pins: a rebuild from the current base image brings it up to date." }
+        }
+      },
+      "Harness": {
+        "type": "object", "required": ["id", "name", "pinned", "updateAvailable", "outdatedProjects"],
+        "properties": {
+          "id": { "type": "string", "description": "\"claude\" or \"opencode\"." },
+          "name": { "type": "string", "description": "\"Claude Code\" or \"OpenCode\"." },
+          "pinned": { "type": "string", "description": "The version this release pins." },
+          "latest": { "type": "string", "description": "The newest upstream version; absent until a check succeeded; a failed check keeps the last one. For Claude: the Claude Code version the newest Claude Agent SDK names (claudeCodeVersion), the pair a bump moves to together." },
+          "checkedAt": { "type": "string", "format": "date-time", "description": "When latest was fetched: the last successful check." },
+          "updateAvailable": { "type": "boolean", "description": "latest is newer than pinned." },
+          "outdatedProjects": { "type": "array", "items": { "type": "string" }, "description": "Names of the projects whose sandbox reports an older version than pinned, sorted; a sandbox being deleted is left out." },
+          "sdkVersion": { "type": "string", "description": "Claude only: the sidecar's Claude Agent SDK version." }
         }
       },
       "HarnessVersion": {

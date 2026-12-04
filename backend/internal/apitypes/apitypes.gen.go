@@ -407,6 +407,29 @@ type Sandbox struct {
 	Outdated bool `json:"outdated,omitempty"`
 }
 
+// Harness is part of the contract.
+type Harness struct {
+	// "claude" or "opencode".
+	ID string `json:"id"`
+	// "Claude Code" or "OpenCode".
+	Name string `json:"name"`
+	// The version this release pins.
+	Pinned string `json:"pinned"`
+	// The newest upstream version; absent until a check succeeded; a failed check keeps the last one. For Claude:
+	// the Claude Code version the newest Claude Agent SDK names (claudeCodeVersion), the pair a bump moves to
+	// together.
+	Latest string `json:"latest,omitempty"`
+	// When latest was fetched: the last successful check.
+	CheckedAt *time.Time `json:"checkedAt,omitempty"`
+	// latest is newer than pinned.
+	UpdateAvailable bool `json:"updateAvailable"`
+	// Names of the projects whose sandbox reports an older version than pinned, sorted; a sandbox being deleted is
+	// left out.
+	OutdatedProjects []string `json:"outdatedProjects"`
+	// Claude only: the sidecar's Claude Agent SDK version.
+	SdkVersion string `json:"sdkVersion,omitempty"`
+}
+
 // HarnessVersion is part of the contract.
 type HarnessVersion struct {
 	// "claude" or "opencode".

@@ -311,6 +311,32 @@ export interface Sandbox {
   outdated?: boolean;
 }
 
+export interface Harness {
+  /** "claude" or "opencode". */
+  id: string;
+  /** "Claude Code" or "OpenCode". */
+  name: string;
+  /** The version this release pins. */
+  pinned: string;
+  /**
+   * The newest upstream version; absent until a check succeeded; a failed check keeps the last one. For
+   * Claude: the Claude Code version the newest Claude Agent SDK names (claudeCodeVersion), the pair a
+   * bump moves to together.
+   */
+  latest?: string;
+  /** When latest was fetched: the last successful check. */
+  checkedAt?: string;
+  /** latest is newer than pinned. */
+  updateAvailable: boolean;
+  /**
+   * Names of the projects whose sandbox reports an older version than pinned, sorted; a sandbox being
+   * deleted is left out.
+   */
+  outdatedProjects: string[];
+  /** Claude only: the sidecar's Claude Agent SDK version. */
+  sdkVersion?: string;
+}
+
 export interface HarnessVersion {
   /** "claude" or "opencode". */
   id: string;

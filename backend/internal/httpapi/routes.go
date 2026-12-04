@@ -84,6 +84,8 @@ var Routes = []Route{
 	{"POST", "/api/sessions/{sessionId}/previews", "openPreview", "previews", false, false, func(a *Areas) http.HandlerFunc { return a.Previews.OpenPreview }},
 	{"POST", "/api/sessions/{sessionId}/previews/{port}/ticket", "createPreviewTicket", "previews", false, false, func(a *Areas) http.HandlerFunc { return a.Previews.CreatePreviewTicket }},
 
+	{"GET", "/api/harnesses", "listHarnesses", "harnesses", false, true, func(a *Areas) http.HandlerFunc { return a.Harnesses.ListHarnesses }},
+
 	{"GET", "/api/logs", "listLogs", "logs", false, true, func(a *Areas) http.HandlerFunc { return a.Logs.ListLogs }},
 	{"GET", "/api/logs/raw", "readRawLog", "logs", false, true, func(a *Areas) http.HandlerFunc { return a.Logs.ReadRawLog }},
 
@@ -124,6 +126,9 @@ func withDefaults(a Areas) *Areas {
 	}
 	if a.Previews == nil {
 		a.Previews = n
+	}
+	if a.Harnesses == nil {
+		a.Harnesses = n
 	}
 	if a.Logs == nil {
 		a.Logs = n

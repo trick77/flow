@@ -32,6 +32,7 @@ import (
 	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/github"
+	"github.com/trick77/flow/internal/harnesses"
 	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/logstore"
@@ -333,6 +334,10 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	areas.Projects = &projects.API{Store: projectStore, Sandboxes: manager, DefaultBranch: gh.DefaultBranch,
 		ActiveSessions: active, Publish: publish}
 	areas.Sandboxes = &sandboxes.API{Manager: manager}
+	areas.Harnesses = &harnesses.API{Sandboxes: sandboxes.SQL{DB: db}, Projects: projectStore,
+		SDKVersion: harnesses.SDKVersion(cfg.SidecarDir),
+		Upstream: &harnesses.Upstream{Client: &http.Client{Timeout: 10 * time.Second}, NPM: "https://registry.npmjs.org",
+			GitHub: "https://api.github.com", TTL: 6 * time.Hour, ErrorTTL: 15 * time.Minute, Log: areaLog("harnesses")}}
 	areas.Sessions = &sessions.API{Service: svc, Keys: creds, ClaudeSignedIn: manager.ClaudeSignedIn}
 	areas.Timeline = &timeline.API{Sessions: svc, Hub: hub}
 	areas.Review = &review.API{Sessions: svc}
