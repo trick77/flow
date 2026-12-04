@@ -110,6 +110,64 @@ describe("usePresence", () => {
     expect(posts).toEqual([]);
   });
 
+  it("stops after 5 minutes without input and resumes on the next one", async () => {
+    renderHook(() => usePresence());
+    const tab = posts[0].body.tab;
+    // Input at 2 minutes moves the end to 7 minutes.
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    window.dispatchEvent(new Event("keydown"));
+    await act(() => vi.advanceTimersByTimeAsync(180_000));
+    expect(posts.every((p) => p.body.active)).toBe(true);
+    const beats = posts.length;
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(posts.slice(beats).map((p) => p.body.active)).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+    ]);
+    expect(posts[posts.length - 1]).toEqual({
+      body: { tab, active: false },
+      keepalive: true,
+    });
+    // Away: silent, and focus alone does not bring it back.
+    const away = posts.length;
+    await act(() => vi.advanceTimersByTimeAsync(600_000));
+    focus();
+    expect(posts).toHaveLength(away);
+    // The next input posts at once and the beat goes on.
+    act(() => {
+      window.dispatchEvent(new Event("pointerdown"));
+    });
+    expect(posts).toHaveLength(away + 1);
+    expect(posts[away].body).toEqual({ tab, active: true });
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(posts).toHaveLength(away + 2);
+  });
+
+  it("posts nothing per input while in front", () => {
+    renderHook(() => usePresence());
+    act(() => {
+      for (let i = 0; i < 50; i++) {
+        window.dispatchEvent(new Event("pointermove"));
+        window.dispatchEvent(new Event("wheel"));
+        window.dispatchEvent(new Event("touchstart"));
+      }
+    });
+    expect(posts).toHaveLength(1);
+  });
+
+  it("does not wake for input while the page is not in front", () => {
+    renderHook(() => usePresence());
+    blur();
+    act(() => {
+      window.dispatchEvent(new Event("pointermove"));
+    });
+    expect(posts.map((p) => p.body.active)).toEqual([true, false]);
+  });
+
   it("ignores failures and stops on unmount", async () => {
     vi.stubGlobal(
       "fetch",

@@ -190,7 +190,8 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   usePushSync();
   // A notification's target: the address the page opened with, or a
   // message from the service worker when a notification is clicked; it
-  // opens as a click in the sidebar or on a header button would.
+  // opens as a click in the sidebar or on a header button would. A session
+  // the list does not hold yet reads the lists again and is waited for.
   const sessionIds = useMemo(() => sessions.map((s) => s.id), [sessions]);
   const onTargetSession = useCallback(
     (id: string) => {
@@ -208,6 +209,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     sessionIds,
     onSession: onTargetSession,
     onView: onTargetView,
+    reload,
   });
   // A session just started is listed at once, before the stream announces
   // it, and opens if New session is still on screen; started from a hidden

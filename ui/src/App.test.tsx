@@ -2030,12 +2030,19 @@ describe("App notifications", () => {
 
   it("follows a notification click the service worker passes on", async () => {
     installPush();
-    serve({ sessions: two(), projects: [project], calls: [] });
+    const server: Server = { sessions: two(), projects: [project], calls: [] };
+    serve(server);
     render(<App EventSource={FakeEventSource} />);
     await screen.findByRole("heading", { level: 2, name: summary({}).title });
     act(() => workerMessage({ type: "flow:navigate", url: "/?session=s3" }));
     expect(
       await screen.findByRole("heading", { level: 2, name: "Third one" }),
+    ).toBeInTheDocument();
+    // A session this tab does not know yet: the lists are read again.
+    server.sessions = [...two(), summary({ id: "s5", title: "Fifth one" })];
+    act(() => workerMessage({ type: "flow:navigate", url: "/?session=s5" }));
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Fifth one" }),
     ).toBeInTheDocument();
     act(() => workerMessage({ type: "flow:navigate", url: "/?view=projects" }));
     expect(

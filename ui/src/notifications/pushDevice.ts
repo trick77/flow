@@ -55,28 +55,28 @@ export function keyBytes(key: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-// otherKey: the subscription was made with a key other than this one. A
-// browser that does not say which key it used is taken at its word.
-function otherKey(sub: PushSubscription, key: Uint8Array): boolean {
+// madeWith says whether the subscription was made with this key: "unknown"
+// when the browser does not say which key it used. The server is never told
+// a key that is not known.
+function madeWith(
+  sub: PushSubscription,
+  key: Uint8Array,
+): "same" | "other" | "unknown" {
   const used = sub.options?.applicationServerKey;
-  if (!used) return false;
+  if (!used) return "unknown";
   const bytes = new Uint8Array(used);
-  return bytes.length !== key.length || bytes.some((b, i) => b !== key[i]);
+  const same =
+    bytes.length === key.length && bytes.every((b, i) => b === key[i]);
+  return same ? "same" : "other";
 }
 
-async function subscribe(
+function subscribe(
   manager: PushManager,
   publicKey: string,
-  existing: PushSubscription | null,
 ): Promise<PushSubscription> {
-  const key = keyBytes(publicKey);
-  if (existing) {
-    if (!otherKey(existing, key)) return existing;
-    await existing.unsubscribe();
-  }
   return manager.subscribe({
     userVisibleOnly: true,
-    applicationServerKey: key,
+    applicationServerKey: keyBytes(publicKey),
   });
 }
 
@@ -106,17 +106,28 @@ async function existing(): Promise<PushSubscription | null> {
 // enablePush asks for permission, subscribes with the server's key and
 // stores the subscription; the endpoint is the answer. The permission prompt
 // is the first thing awaited: Safari shows it only inside the tap that asked.
+// A subscription made with another or an unknown key is made anew. When the
+// server refuses the one this call made, it goes again: the browser must
+// not say "on" with nothing stored on the server. One that existed before
+// stays.
 export async function enablePush(publicKey: string): Promise<string> {
   const permission = await Notification.requestPermission();
   if (permission !== "granted") throw new PushPermissionError(permission);
   await navigator.serviceWorker.register("/sw.js");
   const reg = await navigator.serviceWorker.ready;
-  const sub = await subscribe(
-    reg.pushManager,
-    publicKey,
-    await reg.pushManager.getSubscription(),
-  );
-  await store(sub, publicKey);
+  const old = await reg.pushManager.getSubscription();
+  if (old && madeWith(old, keyBytes(publicKey)) === "same") {
+    await store(old, publicKey);
+    return old.endpoint;
+  }
+  if (old) await old.unsubscribe();
+  const sub = await subscribe(reg.pushManager, publicKey);
+  try {
+    await store(sub, publicKey);
+  } catch (err) {
+    await sub.unsubscribe().catch(() => undefined);
+    throw err;
+  }
   return sub.endpoint;
 }
 
@@ -142,8 +153,10 @@ export async function currentEndpoint(): Promise<string | null> {
 
 // syncPush runs on app load: a browser that has push on stores its
 // subscription again (a renewed one keeps the server's row fresh), made anew
-// when the server's key changed. It never prompts and never registers a
-// worker; failures are swallowed.
+// when the server's key changed. One whose key the browser does not say is
+// left alone: storing it would claim a key that is not known (Turn on makes
+// it anew). It never prompts and never registers a worker; failures are
+// swallowed.
 export async function syncPush(publicKey: string): Promise<void> {
   try {
     if (pushSupport() !== "supported") return;
@@ -152,9 +165,29 @@ export async function syncPush(publicKey: string): Promise<void> {
     if (!reg) return;
     const old = await reg.pushManager.getSubscription();
     if (!old) return;
-    await store(await subscribe(reg.pushManager, publicKey, old), publicKey);
+    const made = madeWith(old, keyBytes(publicKey));
+    if (made === "unknown") return;
+    let sub = old;
+    if (made === "other") {
+      await old.unsubscribe();
+      sub = await subscribe(reg.pushManager, publicKey);
+    }
+    await store(sub, publicKey);
   } catch {
     // Next load tries again.
+  }
+}
+
+// dropPush unsubscribes this browser without telling the server, for a
+// sign-in that ran out (the server would refuse the call): the push service
+// then reports the endpoint gone and the server forgets it at its next
+// send. Never rejects.
+export async function dropPush(): Promise<void> {
+  try {
+    const sub = await existing();
+    if (sub) await sub.unsubscribe();
+  } catch {
+    // Best effort.
   }
 }
 

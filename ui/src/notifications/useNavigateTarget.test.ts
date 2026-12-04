@@ -49,15 +49,20 @@ describe("navigateMessage", () => {
   });
 });
 
-function mount(loaded: boolean, sessionIds: string[] = ["s1", "s2"]) {
+function mount(
+  loaded: boolean,
+  sessionIds: string[] = ["s1", "s2"],
+  reactStrictMode = false,
+) {
   const onSession = vi.fn();
   const onView = vi.fn();
+  const reload = vi.fn();
   const hook = renderHook(
     (p: { loaded: boolean; sessionIds: string[] }) =>
-      useNavigateTarget({ ...p, onSession, onView }),
-    { initialProps: { loaded, sessionIds } },
+      useNavigateTarget({ ...p, onSession, onView, reload }),
+    { initialProps: { loaded, sessionIds }, reactStrictMode },
   );
-  return { ...hook, onSession, onView };
+  return { ...hook, onSession, onView, reload };
 }
 
 describe("useNavigateTarget", () => {
@@ -81,14 +86,76 @@ describe("useNavigateTarget", () => {
     expect(window.location.search).toBe("");
   });
 
-  it("ignores a session the list does not hold, and leaves other queries", () => {
-    window.history.replaceState(null, "", "/?session=gone");
-    const { onSession } = mount(true);
-    expect(onSession).not.toHaveBeenCalled();
-    expect(window.location.search).toBe("");
+  it("keeps the address's target through Strict Mode's second mount", () => {
+    window.history.replaceState(null, "", "/?view=settings");
+    const { onView, rerender } = mount(false, [], true);
+    rerender({ loaded: true, sessionIds: [] });
+    expect(onView).toHaveBeenCalledExactlyOnceWith("settings");
+  });
+
+  it("leaves a query without a target alone", () => {
     window.history.replaceState(null, "", "/?other=1");
-    mount(true);
+    const { reload } = mount(true);
     expect(window.location.search).toBe("?other=1");
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  describe("a session the list does not hold yet", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it("reads the lists once and opens it when they bring it", () => {
+      window.history.replaceState(null, "", "/?session=s9");
+      const { onSession, reload, rerender } = mount(true);
+      expect(window.location.search).toBe("");
+      expect(onSession).not.toHaveBeenCalled();
+      expect(reload).toHaveBeenCalledTimes(1);
+      rerender({ loaded: true, sessionIds: ["s1", "s2", "s3"] });
+      expect(reload).toHaveBeenCalledTimes(1);
+      act(() => vi.advanceTimersByTime(9_000));
+      rerender({ loaded: true, sessionIds: ["s1", "s9"] });
+      expect(onSession).toHaveBeenCalledExactlyOnceWith("s9");
+      rerender({ loaded: true, sessionIds: ["s9"] });
+      expect(onSession).toHaveBeenCalledTimes(1);
+    });
+
+    it("gives up after 10 s", () => {
+      window.history.replaceState(null, "", "/?session=s9");
+      const { onSession, rerender } = mount(true);
+      act(() => vi.advanceTimersByTime(10_000));
+      rerender({ loaded: true, sessionIds: ["s9"] });
+      expect(onSession).not.toHaveBeenCalled();
+    });
+
+    it("gives way to a newer target", () => {
+      push = installPush();
+      const { onSession, onView, reload, rerender } = mount(true);
+      act(() => workerMessage({ type: "flow:navigate", url: "/?session=s8" }));
+      act(() => workerMessage({ type: "flow:navigate", url: "/?session=s9" }));
+      // Each new target may read the lists once.
+      expect(reload).toHaveBeenCalledTimes(2);
+      rerender({ loaded: true, sessionIds: ["s8"] });
+      expect(onSession).not.toHaveBeenCalled();
+      rerender({ loaded: true, sessionIds: ["s8", "s9"] });
+      expect(onSession).toHaveBeenCalledExactlyOnceWith("s9");
+      // A page replaces a session waiting, and its clock goes with it.
+      act(() => workerMessage({ type: "flow:navigate", url: "/?session=s7" }));
+      act(() =>
+        workerMessage({ type: "flow:navigate", url: "/?view=settings" }),
+      );
+      expect(onView).toHaveBeenCalledExactlyOnceWith("settings");
+      rerender({ loaded: true, sessionIds: ["s7"] });
+      expect(onSession).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("drops its clock when unmounted", () => {
+      window.history.replaceState(null, "", "/?session=s9");
+      const { unmount } = mount(true);
+      expect(vi.getTimerCount()).toBe(1);
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 
   it("follows the service worker's messages, ignoring foreign shapes", () => {
