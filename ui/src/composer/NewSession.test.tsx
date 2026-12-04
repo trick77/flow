@@ -897,13 +897,13 @@ describe("NewSession", () => {
     fetchMock.mockImplementation(async (input) =>
       String(input) === "/api/agents"
         ? json(200, catalog)
-        : json(409, { code: "sandbox_memory_full" }),
+        : json(429, { code: "too_many_sessions" }),
     );
     const props = view();
     fireEvent.change(await box(), { target: { value: "Go" } });
     fireEvent.click(startButton());
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      en.errors.sandbox_memory_full,
+      en.errors.too_many_sessions,
     );
     expect(await box()).toHaveValue("Go");
     expect(props.onCreated).not.toHaveBeenCalled();
@@ -970,9 +970,9 @@ describe("NewSession", () => {
     ).toBeInTheDocument();
     await waitFor(() => expect(posted()).toBeDefined());
 
-    await answer(json(409, { code: "sandbox_memory_full" }));
+    await answer(json(429, { code: "too_many_sessions" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      en.errors.sandbox_memory_full,
+      en.errors.too_many_sessions,
     );
     expect(screen.queryByText("Go on", { selector: ".bubble" })).toBeNull();
     expect(screen.queryByText(en.composer.startingSession)).toBeNull();

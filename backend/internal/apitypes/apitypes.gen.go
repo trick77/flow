@@ -32,15 +32,15 @@ const (
 	ErrorCodeRepoInUse               ErrorCode = "repo_in_use"
 	ErrorCodeTooManySessions         ErrorCode = "too_many_sessions"
 	ErrorCodeSandboxNetworkMissing   ErrorCode = "sandbox_network_missing"
-	ErrorCodeSandboxMemoryFull       ErrorCode = "sandbox_memory_full"
 	ErrorCodeProjectHasSessions      ErrorCode = "project_has_sessions"
 	ErrorCodeSandboxSetupFailed      ErrorCode = "sandbox_setup_failed"
+	ErrorCodeProjectSetupFailed      ErrorCode = "project_setup_failed"
 	ErrorCodeWorkWouldBeLost         ErrorCode = "work_would_be_lost"
 	ErrorCodeSandboxMigrationBlocked ErrorCode = "sandbox_migration_blocked"
 )
 
 // ErrorCodeValues lists every ErrorCode.
-var ErrorCodeValues = []ErrorCode{ErrorCodeNotImplemented, ErrorCodeUnauthenticated, ErrorCodeForbidden, ErrorCodePreviewOrigin, ErrorCodeNotFound, ErrorCodeInvalidRequest, ErrorCodeConflict, ErrorCodeInternal, ErrorCodeUpstream, ErrorCodeGithubNotConnected, ErrorCodeSandboxUnavailable, ErrorCodeSandboxBusy, ErrorCodeSessionArchived, ErrorCodeRequestNotPending, ErrorCodeModeAboveCap, ErrorCodeProviderUnavailable, ErrorCodeRepoInUse, ErrorCodeTooManySessions, ErrorCodeSandboxNetworkMissing, ErrorCodeSandboxMemoryFull, ErrorCodeProjectHasSessions, ErrorCodeSandboxSetupFailed, ErrorCodeWorkWouldBeLost, ErrorCodeSandboxMigrationBlocked}
+var ErrorCodeValues = []ErrorCode{ErrorCodeNotImplemented, ErrorCodeUnauthenticated, ErrorCodeForbidden, ErrorCodePreviewOrigin, ErrorCodeNotFound, ErrorCodeInvalidRequest, ErrorCodeConflict, ErrorCodeInternal, ErrorCodeUpstream, ErrorCodeGithubNotConnected, ErrorCodeSandboxUnavailable, ErrorCodeSandboxBusy, ErrorCodeSessionArchived, ErrorCodeRequestNotPending, ErrorCodeModeAboveCap, ErrorCodeProviderUnavailable, ErrorCodeRepoInUse, ErrorCodeTooManySessions, ErrorCodeSandboxNetworkMissing, ErrorCodeProjectHasSessions, ErrorCodeSandboxSetupFailed, ErrorCodeProjectSetupFailed, ErrorCodeWorkWouldBeLost, ErrorCodeSandboxMigrationBlocked}
 
 // Error is part of the contract.
 type Error struct {
@@ -478,7 +478,7 @@ type Project struct {
 
 // SetupState: none: no setup script, or not run yet. running: a script runs (or waits to run again). done: every
 // script exited 0. failed: a script failed, ran past its limit, or a checkout failed; the project's sessions do
-// not start (sandbox_setup_failed) until the script changes or the owner retries.
+// not start (project_setup_failed) until the script changes or the owner retries.
 type SetupState string
 
 // SetupState values.

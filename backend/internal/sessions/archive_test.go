@@ -22,7 +22,8 @@ import (
 // The spec carries the server's session limits and the replay switch to every host start.
 func TestSpec_limitsAndReplay(t *testing.T) {
 	r := newRig(t)
-	r.svc.Limits = flowdproto.Limits{MemoryMaxBytes: 5 << 30, CPUQuotaPercent: 300, TasksMax: 4096}
+	limits := flowdproto.Limits{MemoryMaxBytes: 5 << 30, CPUQuotaPercent: 300, TasksMax: 4096}
+	r.svc.Limits = func() flowdproto.Limits { return limits }
 	r.svc.Replay = true
 	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"plan",
 		"claudeAuth":"api_key"}`)
@@ -32,7 +33,7 @@ func TestSpec_limitsAndReplay(t *testing.T) {
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	spec, ok := r.sb.api.Spec(s.Summary.ID)
-	if !ok || spec.Limits != r.svc.Limits || !spec.Replay || spec.ClaudeAuth != "api_key" || spec.Model != "m" ||
+	if !ok || spec.Limits != limits || !spec.Replay || spec.ClaudeAuth != "api_key" || spec.Model != "m" ||
 		spec.Mode != "plan" || spec.Provider != "claude" {
 		t.Errorf("spec %+v", spec)
 	}

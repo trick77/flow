@@ -218,7 +218,10 @@ function ProjectCard({
     .filter((r) => r.state === "failed")
     .map((r) => r.repo);
   // The sandbox's setup log holds every project's; the card shows this one's.
-  const setupRepos = project.repos.map((r) => r.fullName);
+  const setupOf = {
+    name: project.name,
+    repos: project.repos.map((r) => r.fullName),
+  };
   const [showLog, setShowLog] = useState(false);
   if (showLog && !setupFailed) setShowLog(false);
   const [renaming, setRenaming] = useState(false);
@@ -452,7 +455,7 @@ function ProjectCard({
             : t("setupFailedAny")}
         </p>
       )}
-      {showLog && <SetupLog repos={setupRepos} />}
+      {showLog && <SetupLog project={setupOf} />}
       {failed && (
         <p className="pcard-err" role="alert">
           {failed === "project_has_sessions" && open > 0

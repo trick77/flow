@@ -104,9 +104,12 @@ type Manager struct {
 	// at all.
 	LockWait time.Duration
 	// SetupTimeout is each setup script's time limit (0: flowdproto.JobTimeout); SetupLimits bound its unit, as a
-	// session's (setup.go).
+	// session's (setup.go), asked at each job's start (nil: none).
 	SetupTimeout time.Duration
-	SetupLimits  flowdproto.Limits
+	SetupLimits  func() flowdproto.Limits
+	// Session is BACKEND_SESSION_*: SessionLimits resolves its memory against the sandbox's limit of the last
+	// bring-up.
+	Session config.SessionLimits
 	// JanitorEvery is the interval of RunJanitor's passes over the running sandboxes (0: off); JanitorDelay the wait
 	// before the first (0: DefaultJanitorDelay).
 	JanitorEvery, JanitorDelay time.Duration
@@ -158,6 +161,61 @@ type Manager struct {
 	// cleanupMu serializes Cleanup's passes; cleaning holds the passes a delete started (cleanupIfWarm).
 	cleanupMu sync.Mutex
 	cleaning  sync.WaitGroup
+	// sessionMu guards session, Session resolved at the last host RAM read (deriveSession); derived is false
+	// until the first.
+	sessionMu sync.Mutex
+	session   flowdproto.Limits
+	derived   bool
+}
+
+// SessionLimits are each session's (and setup script's) unit limits: Session with its memory resolved against the
+// sandbox's limit as the last bring-up read it from the host's RAM, so a host with other RAM counts from its next
+// bring-up on, without a restart of Flow. Unset memory before any bring-up read the host is unbound: sessions start
+// only after a bring-up (Ensure), which reads it.
+func (m *Manager) SessionLimits() flowdproto.Limits {
+	m.sessionMu.Lock()
+	defer m.sessionMu.Unlock()
+	if !m.derived {
+		l := m.Session
+		if l.MemoryFromSandbox {
+			l.MemoryBytes = 0
+		}
+		return flowdproto.Limits{MemoryMaxBytes: l.MemoryBytes, CPUQuotaPercent: l.CPUPercent, TasksMax: l.Tasks}
+	}
+	return m.session
+}
+
+// deriveSession resolves Session against the sandbox's memory limit just read. A set bound above the sandbox's
+// leaves the session memory unbound: the sandbox's own limit still holds.
+func (m *Manager) deriveSession(sandboxMemory int64) {
+	l, err := m.Session.ForSandbox(sandboxMemory)
+	if err != nil {
+		m.Log.Error("session memory bound refused, sessions run without one", "err", err)
+		l.MemoryBytes = 0
+	}
+	got := flowdproto.Limits{MemoryMaxBytes: l.MemoryBytes, CPUQuotaPercent: l.CPUPercent, TasksMax: l.Tasks}
+	m.sessionMu.Lock()
+	changed := !m.derived || m.session != got
+	m.session, m.derived = got, true
+	m.sessionMu.Unlock()
+	if changed && err == nil {
+		m.Log.Info("session memory bound", "sandbox_mib", sandboxMemory>>20, "session_mib", l.MemoryBytes>>20)
+	}
+}
+
+// sessionDerived reports whether a host RAM read resolved Session yet.
+func (m *Manager) sessionDerived() bool {
+	m.sessionMu.Lock()
+	defer m.sessionMu.Unlock()
+	return m.derived
+}
+
+// setupLimits are SetupLimits' answer, none without it.
+func (m *Manager) setupLimits() flowdproto.Limits {
+	if m.SetupLimits == nil {
+		return flowdproto.Limits{}
+	}
+	return m.SetupLimits()
 }
 
 // ClaudeSignedIn reports whether the home volume holds a Claude login: the last answer flowd gave (false before the
@@ -682,6 +740,15 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 	if err := m.pushEnv(ctx, api); err != nil {
 		return nil, fmt.Errorf("environment: %w", err)
 	}
+	// A reconnect to a running instance (Flow restarted) read no host RAM: the setup scripts below and the sessions
+	// need the session limits. Unreadable now, the next bring-up reads it again; the sandbox's own limit holds.
+	if !m.sessionDerived() {
+		if mem, err := m.SandboxMemory(ctx); err != nil {
+			m.Log.Warn("session memory bound unknown until the next bring-up", "sandbox", sb.Instance, "err", err)
+		} else {
+			m.deriveSession(mem)
+		}
+	}
 	ps, err := m.Projects.List(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("projects: %w", err)
@@ -801,6 +868,7 @@ func (m *Manager) limits(ctx context.Context) (sandbox.Limits, error) {
 	if err != nil {
 		return sandbox.Limits{}, err
 	}
+	m.deriveSession(mem)
 	return sandbox.Limits{MemoryBytes: mem, CPUs: m.CPUs}, nil
 }
 

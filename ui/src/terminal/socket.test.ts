@@ -163,12 +163,10 @@ describe("TerminalSession", () => {
   });
 
   it("reports a refused create by its error code", async () => {
-    fetchMock.mockResolvedValueOnce(
-      reply(409, { code: "sandbox_memory_full" }),
-    );
+    fetchMock.mockResolvedValueOnce(reply(409, { code: "sandbox_busy" }));
     const ts = make();
     await ts.open();
-    expect(ts.current).toEqual({ kind: "failed", code: "sandbox_memory_full" });
+    expect(ts.current).toEqual({ kind: "failed", code: "sandbox_busy" });
     fetchMock.mockRejectedValueOnce(new TypeError("offline"));
     await ts.open();
     expect(ts.current).toEqual({ kind: "failed", code: "internal" });

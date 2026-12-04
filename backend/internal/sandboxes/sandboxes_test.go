@@ -110,6 +110,21 @@ func newRig(t *testing.T) *rig {
 		}
 		return sandbox.Result{}, nil
 	}
+	// Before the database closes and the temp dir goes (cleanups run last in, first out): a delete's cleanup pass, a
+	// background bring-up or project setup and the janitor still write to the database, and a write after the end of
+	// the test leaves files the temp dir's removal trips over.
+	t.Cleanup(func() {
+		r.m.cleaning.Wait()
+		deadline := time.Now().Add(10 * time.Second)
+		for r.m.Busy() {
+			if time.Now().After(deadline) {
+				t.Error("an operation still runs after the test")
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		r.m.WaitJanitor()
+	})
 	return r
 }
 

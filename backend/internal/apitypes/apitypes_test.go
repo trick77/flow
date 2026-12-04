@@ -38,10 +38,8 @@ func TestErrorCodeStatus(t *testing.T) {
 		ErrorCodeModeAboveCap:       http.StatusBadRequest,
 		ErrorCodeUpstream:           http.StatusBadGateway,
 		ErrorCodeSandboxUnavailable: http.StatusServiceUnavailable,
-		// The host's bridge is gone, or all running sandboxes hold the memory ceiling: the service, not the
-		// request.
+		// The host's bridge is gone: the service, not the request.
 		ErrorCodeSandboxNetworkMissing: http.StatusServiceUnavailable,
-		ErrorCodeSandboxMemoryFull:     http.StatusServiceUnavailable,
 		ErrorCodeInternal:              http.StatusInternalServerError,
 		ErrorCodeTooManySessions:       http.StatusTooManyRequests,
 	}

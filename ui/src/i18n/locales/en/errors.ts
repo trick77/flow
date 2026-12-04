@@ -25,12 +25,12 @@ export const errors: Record<ErrorCode, string> = {
   too_many_sessions: "Too many sessions are running. Wait for one to finish.",
   sandbox_network_missing:
     "The sandbox network is missing on the server. Run the host setup again.",
-  sandbox_memory_full:
-    "The running sandboxes use all the memory Flow may give them. Stop one first.",
   project_has_sessions:
     "Sessions of this project are still open. Archive them first.",
   sandbox_setup_failed:
     "A setup script failed. Its setup log is in Settings under Sandbox; fix the script or retry setup on the project's card.",
+  project_setup_failed:
+    "A setup script of this project failed. Its setup log is on the project's card under Projects; fix the script or retry setup there.",
   work_would_be_lost:
     "Archiving would delete unsaved work. Confirm to archive anyway.",
   sandbox_migration_blocked:
