@@ -420,19 +420,78 @@ describe("Composer bash mode", () => {
     });
   });
 
-  it("stops a running command through the interrupt", () => {
-    fetchMock.mockResolvedValueOnce(reply(204));
-    render(<Composer sessionId="s1" running={false} shellRunning />);
-    const stop = screen.getByRole("button", { name: c.stopShell });
-    fireEvent.click(stop);
+  it("stops only the commands with no turn running", () => {
+    fetchMock.mockResolvedValue(reply(204));
+    // Background work goes on too: the commands come first.
+    render(<Composer sessionId="s1" running={false} background shellRunning />);
+    expect(screen.queryByRole("button", { name: c.stopBackground })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: c.stopShell }));
     expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1/interrupt");
-    expect(fetchMock.mock.calls[0][1]?.body).toBeUndefined();
-    // Bash mode shows it too.
+    expect(fetchMock.mock.calls[0][1]?.body).toBe('{"shells":true}');
+  });
+
+  it("stops only the commands in bash mode while a turn runs", () => {
+    fetchMock.mockResolvedValue(reply(204));
+    render(<Composer sessionId="s1" running shellRunning />);
     fireEvent.change(screen.getByLabelText(c.placeholder), {
       target: { value: "!" },
     });
-    expect(
-      screen.getByRole("button", { name: c.stopShell }),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: c.stop })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: c.stopShell }));
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1/interrupt");
+    expect(fetchMock.mock.calls[0][1]?.body).toBe('{"shells":true}');
+  });
+
+  it("stops the turn outside bash mode while one runs", () => {
+    fetchMock.mockResolvedValue(reply(204));
+    render(<Composer sessionId="s1" running shellRunning />);
+    expect(screen.queryByRole("button", { name: c.stopShell })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: c.stop }));
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1/interrupt");
+    expect(fetchMock.mock.calls[0][1]?.body).toBeUndefined();
+  });
+
+  it("takes a new client id when the mode changes between two sends", async () => {
+    let n = 0;
+    vi.spyOn(crypto, "randomUUID").mockImplementation(
+      () =>
+        `0193a8f2-0000-7000-8000-00000000001${++n}` as `${string}-${string}-${string}-${string}-${string}`,
+    );
+    fetchMock.mockRejectedValueOnce(new TypeError("network"));
+    fetchMock.mockResolvedValueOnce(
+      reply(202, { messageId: "m", queued: false }),
+    );
+    render(<Composer sessionId="s1" running={false} />);
+    fireEvent.change(screen.getByLabelText(c.placeholder), {
+      target: { value: "!ls" },
+    });
+    fireEvent.keyDown(bashBox(), { key: "Enter" });
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    // The same text, now as a message.
+    fireEvent.keyDown(bashBox(), { key: "Escape" });
+    const box = screen.getByLabelText(c.placeholder);
+    expect(box).toHaveValue("ls");
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(box).toHaveValue(""));
+    const bodies = fetchMock.mock.calls.map(([, init]) =>
+      JSON.parse(String(init?.body)),
+    );
+    expect(bodies[0]).toMatchObject({ text: "ls", shell: true });
+    expect(bodies[1]).toEqual({ clientId: bodies[1].clientId, text: "ls" });
+    expect(bodies[1].clientId).not.toBe(bodies[0].clientId);
+  });
+
+  it("leaves bash mode for good when a question comes", () => {
+    const { rerender } = render(<Composer sessionId="s1" running />);
+    fireEvent.change(screen.getByLabelText(c.placeholder), {
+      target: { value: "!" },
+    });
+    expect(bashBox()).toBeInTheDocument();
+    rerender(<Composer sessionId="s1" running questionId="q1" />);
+    expect(screen.getByLabelText(c.answerPlaceholder)).toBeInTheDocument();
+    // Answered: a normal message again, not a shell command.
+    rerender(<Composer sessionId="s1" running />);
+    expect(screen.getByLabelText(c.placeholder)).toBeInTheDocument();
+    expect(screen.queryByLabelText(bashLabel)).toBeNull();
   });
 });

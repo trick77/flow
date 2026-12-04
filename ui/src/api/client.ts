@@ -329,14 +329,17 @@ export function checkArchive(sessionId: string): Promise<ArchiveCheck> {
 }
 
 // interruptTurn stops the running turn; background stops the provider's
-// background tasks instead, while no turn is open.
+// background tasks instead, while no turn is open; shells stops only the
+// owner's bash mode commands, the turn and background tasks go on.
 export function interruptTurn(
   sessionId: string,
-  background = false,
+  { background = false, shells = false }: InterruptRequest = {},
 ): Promise<void> {
-  const body: InterruptRequest | undefined = background
-    ? { background: true }
-    : undefined;
+  const body: InterruptRequest | undefined = shells
+    ? { shells: true }
+    : background
+      ? { background: true }
+      : undefined;
   return request<void>(
     "POST",
     `/api/sessions/${seg(sessionId)}/interrupt`,
