@@ -363,8 +363,10 @@ func TestPortCacheScanContext(t *testing.T) {
 		scans++
 		close(started)
 		<-finish
-		if ctx.Err() != nil {
+		select {
+		case <-ctx.Done():
 			return partial, nil // lookups swallowed the context's end
+		default:
 		}
 		return full, nil
 	}}

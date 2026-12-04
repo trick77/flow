@@ -276,7 +276,7 @@ func (c *cookieFilter) filter() {
 		return
 	}
 	c.done = true
-	hd := c.ResponseWriter.Header()
+	hd := c.Header()
 	vals := hd.Values("Set-Cookie")
 	if len(vals) == 0 {
 		return
