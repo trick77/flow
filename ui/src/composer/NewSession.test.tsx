@@ -72,6 +72,10 @@ const profile: Profile = {
   agentLanguage: "auto",
   agentInstructions: "",
   defaultModel: "",
+  notifyNeedsYou: true,
+  notifyTurnDone: true,
+  notifyTurnFailed: true,
+  notifySystem: true,
 };
 
 // withDefaults gives riptide (p1) and harbor (p2) these stored defaults.

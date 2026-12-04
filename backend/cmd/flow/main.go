@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 	_ "time/tzdata" // the image ships no zoneinfo; TZ from .env must load anyway
@@ -37,6 +38,7 @@ import (
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/logstore"
 	"github.com/trick77/flow/internal/metering"
+	"github.com/trick77/flow/internal/notify"
 	"github.com/trick77/flow/internal/profile"
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/review"
@@ -47,6 +49,7 @@ import (
 	"github.com/trick77/flow/internal/store"
 	"github.com/trick77/flow/internal/terminals"
 	"github.com/trick77/flow/internal/timeline"
+	"github.com/trick77/flow/internal/webpush"
 	"github.com/trick77/flow/web"
 )
 
@@ -56,6 +59,9 @@ const shutdownTimeout = 15 * time.Second
 // titleFlushTimeout bounds the wait for background title calls after the drain: they end with the base context, so
 // this is only their way out (a metering write under way ends with it too).
 const titleFlushTimeout = 5 * time.Second
+
+// pushWaitTimeout bounds the wait for push deliveries under way at shutdown, before the database closes.
+const pushWaitTimeout = 5 * time.Second
 
 // configSyncWait bounds how long a Claude session's start waits for the config sync.
 const configSyncWait = 30 * time.Second
@@ -150,12 +156,13 @@ func serve(logs *logstore.Store) (err error) {
 				err = fatalLogged{err}
 			}
 		}()
-		svc, manager, err := wire(base, cfg, db, hub, &opts.Areas)
+		svc, manager, notes, err := wire(base, cfg, db, hub, &opts.Areas)
 		if err != nil {
 			return err
 		}
 		// Runs before db.Close (defers run last first): background title calls, the idle rule and the janitor end
-		// with base and are waited for, so none touches the database after it closed.
+		// with base and are waited for, so none touches the database after it closed. Push deliveries have their own
+		// timeouts and are waited for too.
 		defer func() {
 			cancel()
 			svc.WaitSettle()
@@ -163,6 +170,9 @@ func serve(logs *logstore.Store) (err error) {
 			manager.WaitJanitor()
 			if !svc.FlushTitles(titleFlushTimeout) {
 				slog.Warn("helper title calls still running at shutdown")
+			}
+			if !notes.Wait(pushWaitTimeout) {
+				slog.Warn("push deliveries still running at shutdown")
 			}
 		}()
 	} else {
@@ -235,27 +245,51 @@ func sealKey(cfg config.Config) ([]byte, error) {
 	return key, nil
 }
 
-// wire builds the areas of the walking skeleton: projects, sandboxes on Incus, sessions, timeline, credentials.
+// notifyService builds the push notifications. Push is on only with a configured seal key: dev mode's per-run key
+// would orphan every subscription at each restart (the VAPID key is derived from it). The VAPID subject is the
+// public URL when it is https, a mailto: address otherwise (Apple's push service refuses a plain http one).
+func notifyService(cfg config.Config, db *sql.DB, log *slog.Logger) *notify.Service {
+	svc := &notify.Service{Store: notify.SQL{DB: db}, Profile: profile.SQL{DB: db}.Get, Presence: &notify.Presence{},
+		Log: log}
+	if cfg.SealKey == nil {
+		log.Info("push notifications off: BACKEND_SEAL_KEY unset")
+		return svc
+	}
+	subject := "mailto:flow@localhost"
+	if strings.HasPrefix(cfg.OIDC.PublicURL, "https://") {
+		subject = cfg.OIDC.PublicURL
+	}
+	v, err := webpush.DeriveVAPID(cfg.SealKey, subject)
+	if err != nil {
+		log.Error("push notifications off: deriving the VAPID key", "err", err)
+		return svc
+	}
+	svc.Sender = webpush.NewSender(v)
+	return svc
+}
+
+// wire builds the areas of the walking skeleton: projects, sandboxes on Incus, sessions, timeline, credentials,
+// notifications.
 func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apitypes.AppEvent],
-	areas *httpapi.Areas) (*sessions.Service, *sandboxes.Manager, error) {
+	areas *httpapi.Areas) (*sessions.Service, *sandboxes.Manager, *notify.Service, error) {
 	key, err := sealKey(cfg)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	sealer, err := credentials.NewAESSealer(key)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	runtime, err := incus.New(incus.Config{URL: cfg.IncusURL, Project: cfg.IncusProject, Pool: cfg.IncusPool,
 		CertFile: cfg.IncusCert, KeyFile: cfg.IncusKey, ServerCertFile: cfg.IncusServerCert,
 		ReservedCPUs: cfg.SandboxReservedCPUs})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	projectStore := projects.SQL{DB: db}
 	// Projects from before 0020 get their directory before any sandbox work names a path with it.
 	if err := projectStore.FillDirs(ctx); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	creds := &credentials.Service{Store: credentials.SQL{DB: db}, Sealer: sealer, Log: areaLog("credentials"),
 		Profile: profile.SQL{DB: db}}
@@ -279,7 +313,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.SettleAfter = time.Duration(cfg.SessionSettleDays) * 24 * time.Hour
 	svc.IdleStopAfter = cfg.SessionIdleStop
 	if err := attachHelper(svc, cfg.Helper, os.LookupEnv, meter, areaLog("helper")); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	svc.Preferences = func(ctx context.Context) (flowdproto.Preferences, error) {
 		p, err := profile.SQL{DB: db}.Get(ctx)
@@ -297,7 +331,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	cs := &configsync.Service{Profile: profile.SQL{DB: db}, Jobs: manager, Publish: publish, Log: areaLog("configsync")}
 	// A sync the last process left running never ends: recorded failed before anything serves.
 	if err := cs.Recover(ctx); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	// A Claude host starts with the owner's config as fresh as it gets in a bounded wait; a sync that takes longer
 	// finishes on its own, a failed one leaves the last good checkout.
@@ -349,12 +383,12 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	// reports the instances without a sandbox row, once per start, whether the janitor runs or not. After Legacy is
 	// set: the old sandboxes it names are no orphans. Before GoMigrate, whose bring-up records states of its own.
 	if err := manager.Reconcile(ctx); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	manager.GoMigrate(ctx)
 	migrateOnArchive(ctx, hub, manager)
 	if err := svc.Start(ctx); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	// After Reconcile: a renewal due at start pushes to sandbox rows that are settled.
 	go gh.Run(ctx)
@@ -388,7 +422,9 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	areas.Review = &review.API{Sessions: svc}
 	areas.Terminals = &terminals.API{Sessions: svc.Store, Projects: projectStore, Sandboxes: manager, Lock: svc.Lock,
 		Touch: svc.Touch}
-	return svc, manager, nil
+	notes := notifyService(cfg, db, areaLog("notifications"))
+	areas.Notifications = &notify.API{Service: notes}
+	return svc, manager, notes, nil
 }
 
 // githubService is the GitHub App area: the device flow and the user token, renewed by its Run loop and pushed to

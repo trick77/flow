@@ -22,6 +22,7 @@ import (
 	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/metering"
+	"github.com/trick77/flow/internal/notify"
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/sandbox"
 	"github.com/trick77/flow/internal/sandboxes"
@@ -97,6 +98,43 @@ func TestAttachHelper(t *testing.T) {
 	logHelperOff(log)
 	if out := buf.String(); !strings.Contains(out, "helper model off") || !strings.Contains(out, "BACKEND_HELPER_MODEL") {
 		t.Errorf("off: %q", out)
+	}
+}
+
+// Push is on only with a configured seal key, whatever the public URL; without one, or with a key no VAPID key derives
+// from, it is off and says so. The service always has its store, the profile and a presence.
+func TestNotifyService(t *testing.T) {
+	db := testDB(t)
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	key := bytes.Repeat([]byte{7}, 32)
+	for name, c := range map[string]struct {
+		key  []byte
+		url  string
+		on   bool
+		logs string
+	}{
+		"https":   {key, "https://flow.example.com", true, ""},
+		"http":    {key, "http://localhost:8080", true, ""},
+		"no key":  {nil, "https://flow.example.com", false, "BACKEND_SEAL_KEY unset"},
+		"bad key": {[]byte("short"), "", false, "deriving the VAPID key"},
+	} {
+		buf.Reset()
+		cfg := testConfig()
+		cfg.SealKey, cfg.OIDC.PublicURL = c.key, c.url
+		svc := notifyService(cfg, db, log)
+		if svc.Available() != c.on || (c.on && svc.PublicKey() == "") || svc.Presence == nil || svc.Profile == nil {
+			t.Errorf("%s: available %t, want %t", name, svc.Available(), c.on)
+		}
+		if st, ok := svc.Store.(notify.SQL); !ok || st.DB != db {
+			t.Errorf("%s: store %T, not the server's database", name, svc.Store)
+		}
+		if p, err := svc.Profile(t.Context()); err != nil || !p.NotifyNeedsYou {
+			t.Errorf("%s: profile %+v, %v", name, p, err)
+		}
+		if out := buf.String(); (c.logs == "") != (out == "") || !strings.Contains(out, c.logs) {
+			t.Errorf("%s: logged %q, want %q", name, out, c.logs)
+		}
 	}
 }
 

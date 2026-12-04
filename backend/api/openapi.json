@@ -21,6 +21,7 @@
     { "name": "harnesses", "description": "The agent CLIs the sandbox image carries: pinned and upstream versions." },
     { "name": "logs", "description": "The server's own log: stored records and the raw stderr lines." },
     { "name": "tokens", "description": "Read-only API tokens for clients without the session cookie." },
+    { "name": "notifications", "description": "Push notifications to the owner's browsers." },
     { "name": "meta", "description": "The running build." }
   ],
   "paths": {
@@ -541,6 +542,43 @@
         "parameters": [{ "$ref": "#/components/parameters/TokenID" }],
         "responses": { "204": { "description": "Deleted." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
+    },
+    "/api/push": {
+      "get": {
+        "tags": ["notifications"], "operationId": "getPush", "x-flow-area": "notifications",
+        "summary": "Push configuration", "description": "Whether the server sends push notifications and the public key (VAPID) a browser subscribes with. Push is off without a configured seal key.",
+        "responses": { "200": { "description": "The configuration.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PushConfig" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/push/subscription": {
+      "put": {
+        "tags": ["notifications"], "operationId": "savePushSubscription", "x-flow-area": "notifications",
+        "summary": "Remember a browser for push", "description": "Stores the browser's push subscription, or renews the one with the same endpoint. At most 10 are kept, the oldest goes. invalid_request (field endpoint, keys.p256dh or keys.auth) for a bad endpoint or key, (field applicationServerKey) for a key other than the server's current one: the browser subscribes again. conflict when push is off.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PushSubscription" } } } },
+        "responses": { "204": { "description": "Stored." }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      },
+      "delete": {
+        "tags": ["notifications"], "operationId": "deletePushSubscription", "x-flow-area": "notifications",
+        "summary": "Forget a browser for push", "description": "Deletes the subscription with this endpoint; also answers 204 when none is stored.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PushEndpoint" } } } },
+        "responses": { "204": { "description": "Deleted." }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/push/test": {
+      "post": {
+        "tags": ["notifications"], "operationId": "testPush", "x-flow-area": "notifications",
+        "summary": "Send a test notification", "description": "Sends a test notification to the browser with this endpoint and answers once the push service accepted it. not_found when the endpoint is not stored (also when the push service said it is gone and Flow forgot it), upstream when the push service refused, conflict when push is off.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PushEndpoint" } } } },
+        "responses": { "204": { "description": "Accepted by the push service." }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "502": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/presence": {
+      "post": {
+        "tags": ["notifications"], "operationId": "markPresence", "x-flow-area": "notifications",
+        "summary": "Report a tab in front", "description": "A Flow tab reports whether it is in front. While one reported active in the last 45 seconds, no push notification is sent: the owner sees Flow. Held in memory only. invalid_request (field tab) for a tab id other than 1 to 64 characters of A-Z, a-z, 0-9, _ and -.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Presence" } } } },
+        "responses": { "204": { "description": "Noted." }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
     }
   },
   "components": {
@@ -631,7 +669,7 @@
         }
       },
       "Profile": {
-        "type": "object", "required": ["gitName", "gitEmail", "language", "formatLocale", "timeZone", "sidebarGrouping", "configSync", "claudeAttribution", "agentLanguage", "agentInstructions", "defaultModel"],
+        "type": "object", "required": ["gitName", "gitEmail", "language", "formatLocale", "timeZone", "sidebarGrouping", "configSync", "claudeAttribution", "agentLanguage", "agentInstructions", "defaultModel", "notifyNeedsYou", "notifyTurnDone", "notifyTurnFailed", "notifySystem"],
         "properties": {
           "gitName": { "type": "string" },
           "gitEmail": { "type": "string" },
@@ -644,7 +682,11 @@
           "claudeAttribution": { "type": "boolean", "description": "Claude Code adds its attribution to commits and pull requests; off by default. New sessions get it." },
           "agentLanguage": { "$ref": "#/components/schemas/AgentLanguage" },
           "agentInstructions": { "type": "string", "description": "The owner's standing instructions, appended to the system prompt of every new session in every project. Empty: none." },
-          "defaultModel": { "type": "string", "description": "The model a new session is preselected with: a model id of the agent catalog, orchestrated, or empty for the catalog's default." }
+          "defaultModel": { "type": "string", "description": "The model a new session is preselected with: a model id of the agent catalog, orchestrated, or empty for the catalog's default." },
+          "notifyNeedsYou": { "type": "boolean", "description": "A session waits for an approval, an answer or a plan decision. On by default." },
+          "notifyTurnDone": { "type": "boolean", "description": "A session's turn ended. On by default." },
+          "notifyTurnFailed": { "type": "boolean", "description": "A session's turn failed. On by default." },
+          "notifySystem": { "type": "boolean", "description": "The sandbox or a repo's setup failed, or the GitHub connection was lost. On by default." }
         }
       },
       "AgentLanguage": {
@@ -665,7 +707,11 @@
           "claudeAttribution": { "type": "boolean" },
           "agentLanguage": { "$ref": "#/components/schemas/AgentLanguage" },
           "agentInstructions": { "type": "string", "description": "At most 4000 bytes of UTF-8 after trimming (Unicode white space and U+FEFF, so a leading byte order mark is not stored; U+FEFF inside the text is kept); line breaks and tabs allowed (CRLF taken as LF), other control characters refused. Empty string clears it." },
-          "defaultModel": { "type": "string", "description": "A model id of the agent catalog or orchestrated; white space, control characters and more than 200 bytes refused. Empty string clears it." }
+          "defaultModel": { "type": "string", "description": "A model id of the agent catalog or orchestrated; white space, control characters and more than 200 bytes refused. Empty string clears it." },
+          "notifyNeedsYou": { "type": "boolean", "description": "A session waits for an approval, an answer or a plan decision. On by default." },
+          "notifyTurnDone": { "type": "boolean", "description": "A session's turn ended. On by default." },
+          "notifyTurnFailed": { "type": "boolean", "description": "A session's turn failed. On by default." },
+          "notifySystem": { "type": "boolean", "description": "The sandbox or a repo's setup failed, or the GitHub connection was lost. On by default." }
         }
       },
       "GitHubState": {
@@ -742,6 +788,41 @@
         "properties": {
           "token": { "$ref": "#/components/schemas/ApiToken" },
           "secret": { "type": "string", "description": "The token itself, flow_ and 52 characters; shown in this answer only." }
+        }
+      },
+      "PushConfig": {
+        "type": "object", "required": ["available", "publicKey"],
+        "properties": {
+          "available": { "type": "boolean", "description": "The server sends push notifications; false without a configured seal key." },
+          "publicKey": { "type": "string", "description": "The server's VAPID public key, base64url, the browser's applicationServerKey; empty when push is off." }
+        }
+      },
+      "PushKeys": {
+        "type": "object", "required": ["p256dh", "auth"],
+        "properties": {
+          "p256dh": { "type": "string", "description": "The browser's P-256 public key, base64url." },
+          "auth": { "type": "string", "description": "The browser's authentication secret, base64url." }
+        }
+      },
+      "PushSubscription": {
+        "type": "object", "required": ["endpoint", "keys", "applicationServerKey"],
+        "properties": {
+          "endpoint": { "type": "string", "description": "The push service URL for this browser." },
+          "keys": { "$ref": "#/components/schemas/PushKeys" },
+          "applicationServerKey": { "type": "string", "description": "The server key the browser subscribed with (PushConfig.publicKey)." }
+        }
+      },
+      "PushEndpoint": {
+        "type": "object", "required": ["endpoint"],
+        "properties": {
+          "endpoint": { "type": "string", "description": "The push service URL of a stored subscription." }
+        }
+      },
+      "Presence": {
+        "type": "object", "required": ["tab", "active"],
+        "properties": {
+          "tab": { "type": "string", "description": "The tab's own id, 1 to 64 characters of A-Z, a-z, 0-9, _ and -." },
+          "active": { "type": "boolean", "description": "The tab is in front; false forgets it at once." }
         }
       },
       "Connections": {

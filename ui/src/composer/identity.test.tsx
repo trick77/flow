@@ -44,6 +44,10 @@ const profile: Profile = {
   agentLanguage: "auto",
   agentInstructions: "",
   defaultModel: "",
+  notifyNeedsYou: true,
+  notifyTurnDone: true,
+  notifyTurnFailed: true,
+  notifySystem: true,
 };
 
 const json = (status: number, body: unknown) =>

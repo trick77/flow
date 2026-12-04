@@ -123,21 +123,31 @@ type Tokens interface {
 	DeleteAPIToken(w http.ResponseWriter, r *http.Request)
 }
 
+// Notifications is the notifications area: push subscriptions of the owner's browsers and the tabs in front.
+type Notifications interface {
+	GetPush(w http.ResponseWriter, r *http.Request)
+	SavePushSubscription(w http.ResponseWriter, r *http.Request)
+	DeletePushSubscription(w http.ResponseWriter, r *http.Request)
+	TestPush(w http.ResponseWriter, r *http.Request)
+	MarkPresence(w http.ResponseWriter, r *http.Request)
+}
+
 // Areas holds one implementation per area; a nil one answers not_implemented.
 type Areas struct {
-	Auth        Auth
-	Profile     Profile
-	Connections Connections
-	Projects    Projects
-	Sandboxes   Sandboxes
-	Sessions    Sessions
-	Timeline    Timeline
-	Review      Review
-	Terminals   Terminals
-	Previews    Previews
-	Harnesses   Harnesses
-	Logs        Logs
-	Tokens      Tokens
+	Auth          Auth
+	Profile       Profile
+	Connections   Connections
+	Projects      Projects
+	Sandboxes     Sandboxes
+	Sessions      Sessions
+	Timeline      Timeline
+	Review        Review
+	Terminals     Terminals
+	Previews      Previews
+	Harnesses     Harnesses
+	Logs          Logs
+	Tokens        Tokens
+	Notifications Notifications
 }
 
 // Guard admits the owner: it wraps every route the spec does not mark public (security: []). The auth area
@@ -349,3 +359,18 @@ func (n NotImplemented) CreateAPIToken(w http.ResponseWriter, _ *http.Request) {
 
 // DeleteAPIToken answers not_implemented.
 func (n NotImplemented) DeleteAPIToken(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// GetPush answers not_implemented.
+func (n NotImplemented) GetPush(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// SavePushSubscription answers not_implemented.
+func (n NotImplemented) SavePushSubscription(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// DeletePushSubscription answers not_implemented.
+func (n NotImplemented) DeletePushSubscription(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// TestPush answers not_implemented.
+func (n NotImplemented) TestPush(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// MarkPresence answers not_implemented.
+func (n NotImplemented) MarkPresence(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

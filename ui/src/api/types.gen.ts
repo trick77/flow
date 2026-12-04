@@ -89,6 +89,14 @@ export interface Profile {
    * for the catalog's default.
    */
   defaultModel: string;
+  /** A session waits for an approval, an answer or a plan decision. On by default. */
+  notifyNeedsYou: boolean;
+  /** A session's turn ended. On by default. */
+  notifyTurnDone: boolean;
+  /** A session's turn failed. On by default. */
+  notifyTurnFailed: boolean;
+  /** The sandbox or a repo's setup failed, or the GitHub connection was lost. On by default. */
+  notifySystem: boolean;
 }
 
 /**
@@ -122,6 +130,14 @@ export interface ProfileUpdate {
    * bytes refused. Empty string clears it.
    */
   defaultModel?: string;
+  /** A session waits for an approval, an answer or a plan decision. On by default. */
+  notifyNeedsYou?: boolean;
+  /** A session's turn ended. On by default. */
+  notifyTurnDone?: boolean;
+  /** A session's turn failed. On by default. */
+  notifyTurnFailed?: boolean;
+  /** The sandbox or a repo's setup failed, or the GitHub connection was lost. On by default. */
+  notifySystem?: boolean;
 }
 
 /**
@@ -215,6 +231,43 @@ export interface ApiTokenCreated {
   token: ApiToken;
   /** The token itself, flow_ and 52 characters; shown in this answer only. */
   secret: string;
+}
+
+export interface PushConfig {
+  /** The server sends push notifications; false without a configured seal key. */
+  available: boolean;
+  /**
+   * The server's VAPID public key, base64url, the browser's applicationServerKey; empty when push is
+   * off.
+   */
+  publicKey: string;
+}
+
+export interface PushKeys {
+  /** The browser's P-256 public key, base64url. */
+  p256dh: string;
+  /** The browser's authentication secret, base64url. */
+  auth: string;
+}
+
+export interface PushSubscription {
+  /** The push service URL for this browser. */
+  endpoint: string;
+  keys: PushKeys;
+  /** The server key the browser subscribed with (PushConfig.publicKey). */
+  applicationServerKey: string;
+}
+
+export interface PushEndpoint {
+  /** The push service URL of a stored subscription. */
+  endpoint: string;
+}
+
+export interface Presence {
+  /** The tab's own id, 1 to 64 characters of A-Z, a-z, 0-9, _ and -. */
+  tab: string;
+  /** The tab is in front; false forgets it at once. */
+  active: boolean;
 }
 
 export interface Connections {

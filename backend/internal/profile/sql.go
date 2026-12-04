@@ -24,10 +24,12 @@ func (s SQL) Get(ctx context.Context) (Profile, error) {
 	var updated string
 	err := s.DB.QueryRowContext(ctx, `SELECT git_name, git_email, language, format_locale, time_zone,
 		sidebar_grouping, config_repo, config_sync_state, config_synced_at, config_commit, config_files,
-		config_error_code, claude_attribution, agent_language, agent_instructions, default_model, updated_at
+		config_error_code, claude_attribution, agent_language, agent_instructions, default_model, notify_needs_you,
+		notify_turn_done, notify_turn_failed, notify_system, updated_at
 		FROM owner_profile WHERE id = 1`).Scan(&p.GitName, &p.GitEmail, &p.Language, &p.FormatLocale, &p.TimeZone,
 		&p.SidebarGrouping, &p.ConfigRepo, &p.ConfigSyncState, &synced, &p.ConfigCommit, &p.ConfigFiles,
-		&p.ConfigErrorCode, &p.ClaudeAttribution, &p.AgentLanguage, &p.AgentInstructions, &p.DefaultModel, &updated)
+		&p.ConfigErrorCode, &p.ClaudeAttribution, &p.AgentLanguage, &p.AgentInstructions, &p.DefaultModel,
+		&p.NotifyNeedsYou, &p.NotifyTurnDone, &p.NotifyTurnFailed, &p.NotifySystem, &updated)
 	p.ConfigSyncedAt, p.UpdatedAt = store.ParseNull(synced), store.Parse(updated)
 	return p, err
 }
@@ -47,8 +49,15 @@ func (s SQL) Update(ctx context.Context, p Patch) (Profile, error) {
 			sets, args = append(sets, f.col+" = ?"), append(args, *f.v)
 		}
 	}
-	if p.ClaudeAttribution != nil {
-		sets, args = append(sets, "claude_attribution = ?"), append(args, *p.ClaudeAttribution)
+	for _, f := range []struct {
+		col string
+		v   *bool
+	}{{"claude_attribution", p.ClaudeAttribution}, {"notify_needs_you", p.NotifyNeedsYou},
+		{"notify_turn_done", p.NotifyTurnDone}, {"notify_turn_failed", p.NotifyTurnFailed},
+		{"notify_system", p.NotifySystem}} {
+		if f.v != nil {
+			sets, args = append(sets, f.col+" = ?"), append(args, *f.v)
+		}
 	}
 	// Only constant column names are joined; every value is a parameter.
 	if _, err := s.DB.ExecContext(ctx, `UPDATE owner_profile SET `+strings.Join(sets, ", ")+` WHERE id = 1`, //nolint:gosec // see above
