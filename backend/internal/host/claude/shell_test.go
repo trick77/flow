@@ -557,3 +557,50 @@ func TestShell_detachedStopByRunAndShutdown(t *testing.T) {
 		t.Error("a detached command's process outlived the adapter")
 	}
 }
+
+// A process a command left behind that keeps writing to the command's output keeps running: the detached row comes
+// at once, without waiting for the output to close, and its writes never meet a closed pipe. A stop kills it, and the
+// final row carries what it wrote since.
+func TestShell_detachedKeepsWriting(t *testing.T) {
+	r := shellRig(t, 0)
+	t0 := time.Now()
+	r.shell("sh1", "(while :; do echo tick; sleep 0.1; done) & echo $!; exit 0")
+	rows := finishedRows(r.waitKind(event.KindToolFinished, 1), "shell-sh1")
+	if d := time.Since(t0); d > time.Second {
+		t.Errorf("the detached row took %v", d)
+	}
+	if len(rows) != 1 || !rows[0].Detached || rows[0].Status != event.ToolStatusOk {
+		t.Fatalf("first row %+v", rows)
+	}
+	loop := shellPgid(t, rows[0]) // the loop's pid, the first line
+	time.Sleep(time.Second)
+	if err := syscall.Kill(loop, 0); err != nil {
+		t.Fatalf("the background loop died while writing: %v", err)
+	}
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true})); err != nil {
+		t.Fatal(err)
+	}
+	rows = finishedRows(r.waitKind(event.KindToolFinished, 2), "shell-sh1")
+	if len(rows) != 2 || rows[1].Detached || rows[1].Status != event.ToolStatusInterrupted ||
+		strings.Count(rows[1].Output, "tick") < 5 {
+		t.Errorf("final row %+v", rows)
+	}
+	for i := 0; syscall.Kill(loop, 0) == nil; i++ {
+		if i == 100 {
+			t.Fatal("the background loop outlived the stop")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A plain command is one row, its output whole.
+func TestShell_plainCommandOneRow(t *testing.T) {
+	r := shellRig(t, 0)
+	r.shell("sh1", "echo hi")
+	rows := finishedRows(r.waitKind(event.KindToolFinished, 1), "shell-sh1")
+	time.Sleep(200 * time.Millisecond)
+	if rows = finishedRows(r.events(), "shell-sh1"); len(rows) != 1 || rows[0].Detached ||
+		rows[0].Status != event.ToolStatusOk || rows[0].Output != "hi\n" {
+		t.Errorf("rows %+v", rows)
+	}
+}

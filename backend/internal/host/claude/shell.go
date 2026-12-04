@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -23,9 +25,12 @@ const (
 	DefaultShellTimeout = 10 * time.Minute
 	// shellGrace is how long a user command's processes get after SIGTERM before SIGKILL.
 	shellGrace = 5 * time.Second
-	// shellIOWait bounds the wait for the output of a command that exited while a process it left behind still
-	// holds its stdout or stderr.
+	// shellIOWait bounds the wait for the output of a command whose process group is empty at its exit while a
+	// process that left the group (setsid, a daemon) still holds its stdout or stderr.
 	shellIOWait = 5 * time.Second
+	// shellDrainWait bounds the wait for the rest of the output once a stop killed the group, or once the processes
+	// a detached command left ended.
+	shellDrainWait = time.Second
 	// shellPath runs every user command; SHELL says the same to what it starts.
 	shellPath = "/bin/bash"
 	// shellKilled ends the stderr Claude Code hears for a command that did not run to its end.
@@ -155,6 +160,8 @@ type shellResult struct {
 	// still run.
 	pgid     int
 	detached bool
+	// out is a detached command's output, still drained while its leftovers run; the caller closes it.
+	out *shellOutput
 }
 
 // shell starts one user command: its tool row now, its end when it ends. A command that does not read is dropped.
@@ -212,12 +219,16 @@ func (r *run) shell(c event.Command) {
 			return
 		}
 		// What the command started in the background (`server &`) runs on and is watched until it ends or a stop
-		// kills it; the final row repeats the first, interrupted when a stop ended it.
+		// kills it; the final row repeats the first, interrupted when a stop ended it, with the output they wrote
+		// since.
 		f.Detached = true
 		r.finishShell(c.ID, f)
 		if watchShell(r.ctx, res.pgid, kill) {
 			f.Status = event.ToolStatusInterrupted
 		}
+		res.out.close(shellDrainWait, &res)
+		f.Output, f.OutputTruncated = adapterkit.CutHeadTail(merged(res.stdout, res.stderr), adapterkit.Cap)
+		f.OutputTruncated = f.OutputTruncated || res.truncated
 		sh.done(p.RunID, kill)
 		f.Detached = false
 		r.finishShell(c.ID, f)
@@ -378,15 +389,19 @@ func (a *Adapter) runShell(ctx context.Context, command string, kill <-chan stru
 	cmd := exec.Command(shellPath, "-c", command) //nolint:gosec // the owner's own command, run as the agent user
 	cmd.Dir, cmd.Env = a.cfg.Dir, shellEnv(a.cfg.Env)
 	cmd.Stdin = nil // /dev/null
-	stdout, stderr := &headTail{max: adapterkit.Cap}, &headTail{max: adapterkit.Cap}
-	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	// A process the command left behind may hold the output open: Wait returns after this much once the command
-	// exited.
-	cmd.WaitDelay = shellIOWait
-	if err := cmd.Start(); err != nil {
+	// The adapter owns the pipes: Wait returns when the shell exits, and what the command left in the background keeps
+	// writing into pipes still read (never EPIPE) until its output is collected for the final row.
+	out, err := newShellOutput()
+	if err != nil {
 		return shellResult{}, err
 	}
+	cmd.Stdout, cmd.Stderr = out.wOut, out.wErr
+	if err := cmd.Start(); err != nil {
+		out.abort()
+		return shellResult{}, err
+	}
+	out.started()
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	pgid := cmd.Process.Pid
@@ -396,8 +411,8 @@ func (a *Adapter) runShell(ctx context.Context, command string, kill <-chan stru
 	var werr error
 	// end is a kill, the limit or ctx's end; a command that exited by then ended on its own: no signal goes to its
 	// group here (what it left in the background is detached; the caller's watch takes the kill or ctx's end).
-	// The process may also have exited while Wait still collects its output: then the signal meets an empty group
-	// and the exit status shows no signal, so only a death by signal after the stop counts as killed.
+	// The process may also have exited while Wait still reaps it: then the signal meets an empty group and the exit
+	// status shows no signal, so only a death by signal after the stop counts as killed.
 	stopped := false
 	end := func() error {
 		select {
@@ -417,11 +432,9 @@ func (a *Adapter) runShell(ctx context.Context, command string, kill <-chan stru
 	case <-ctx.Done():
 		werr = end()
 	}
-	res.stdout, res.stderr = stdout.String(), stderr.String()
-	res.truncated = stdout.cut || stderr.cut
 	var ee *exec.ExitError
 	switch {
-	case werr == nil, errors.Is(werr, exec.ErrWaitDelay):
+	case werr == nil:
 	case errors.As(werr, &ee):
 		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
 			res.code = 128 + int(ws.Signal())
@@ -435,7 +448,86 @@ func (a *Adapter) runShell(ctx context.Context, command string, kill <-chan stru
 	// A command that ended on its own may have left processes in its group; a stopped one had its group killed.
 	res.pgid = pgid
 	res.detached = !stopped && groupAlive(pgid)
+	switch {
+	case res.detached:
+		// The output so far, now: the drains go on until the caller's watch ends (res.out.close).
+		res.out = out
+		out.collect(&res)
+	case stopped:
+		out.close(shellDrainWait, &res)
+	default:
+		// The group is empty; a process that left it (setsid) may still hold the pipes: bounded, then cut off.
+		out.close(shellIOWait, &res)
+	}
 	return res, nil
+}
+
+// shellOutput is a user command's stdout and stderr: pipes the adapter owns, each drained into a headTail by its own
+// goroutine until EOF or until close cuts it off.
+type shellOutput struct {
+	stdout, stderr *headTail
+	rOut, rErr     *os.File
+	wOut, wErr     *os.File
+	drained        chan struct{} // closed once both drains returned
+}
+
+// newShellOutput makes the two pipes.
+func newShellOutput() (*shellOutput, error) {
+	rOut, wOut, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	rErr, wErr, err := os.Pipe()
+	if err != nil {
+		_, _ = rOut.Close(), wOut.Close()
+		return nil, err
+	}
+	return &shellOutput{stdout: &headTail{max: adapterkit.Cap}, stderr: &headTail{max: adapterkit.Cap},
+		rOut: rOut, rErr: rErr, wOut: wOut, wErr: wErr, drained: make(chan struct{})}, nil
+}
+
+// abort closes all four ends of a command that did not start.
+func (o *shellOutput) abort() {
+	_, _, _, _ = o.rOut.Close(), o.wOut.Close(), o.rErr.Close(), o.wErr.Close()
+}
+
+// started closes the adapter's copies of the write ends (the command has its own: EOF comes when the last process
+// holding them closes them) and starts the drains.
+func (o *shellOutput) started() {
+	_, _ = o.wOut.Close(), o.wErr.Close()
+	var wg sync.WaitGroup
+	wg.Add(2)
+	drain := func(dst *headTail, src *os.File) {
+		defer wg.Done()
+		_, _ = io.Copy(dst, src)
+	}
+	go drain(o.stdout, o.rOut)
+	go drain(o.stderr, o.rErr)
+	go func() {
+		wg.Wait()
+		close(o.drained)
+	}()
+}
+
+// collect puts the output read so far into res.
+func (o *shellOutput) collect(res *shellResult) {
+	res.stdout, res.stderr = o.stdout.String(), o.stderr.String()
+	res.truncated = o.stdout.cut || o.stderr.cut
+}
+
+// close waits up to wait for both streams to reach EOF, then closes the read ends (which ends the drains; a process
+// still writing then gets EPIPE, it left the group and is not tracked), waits for the drains and puts the full output
+// into res.
+func (o *shellOutput) close(wait time.Duration, res *shellResult) {
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-o.drained:
+	case <-t.C:
+	}
+	_, _ = o.rOut.Close(), o.rErr.Close()
+	<-o.drained
+	o.collect(res)
 }
 
 // endShell ends a user command's process group: SIGTERM, shellGrace, SIGKILL; it returns the command's wait result.
