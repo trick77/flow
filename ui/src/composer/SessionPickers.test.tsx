@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 
 import type { AgentCatalog } from "../api/types.gen";
 import { resources } from "../i18n/resources";
@@ -103,6 +109,32 @@ describe("SessionPickers", () => {
       screen.getByRole("button", { name: "Permission mode: Ask" }),
     ).toBeEnabled();
     expect(props.onUpdated).not.toHaveBeenCalled();
+  });
+
+  it("hints Auto per agent: Claude's asks for risky commands, OpenCode's never", () => {
+    view();
+    fireEvent.click(screen.getByRole("button", { name: /^Permission mode/ }));
+    expect(
+      screen.getByRole("menuitemradio", { name: /^Auto/ }),
+    ).toHaveTextContent(en.composer.modeAutoHint);
+    cleanup();
+    view({ provider: "opencode", model: "qwen" });
+    fireEvent.click(screen.getByRole("button", { name: /^Permission mode/ }));
+    expect(
+      screen.getByRole("menuitemradio", { name: /^Auto/ }),
+    ).toHaveTextContent(en.composer.modeAutoHintOpencode);
+  });
+
+  it("disables a mode above a cap the catalog does not list", () => {
+    view({
+      catalog: { ...catalog, modes: ["plan", "auto"] },
+      mode: "plan",
+      modeCap: "accept_edits",
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Permission mode/ }));
+    expect(screen.getByText(en.composer.modeCapped)).toBeInTheDocument();
+    expect(screen.getByRole("menuitemradio", { name: /^Plan/ })).toBeEnabled();
+    expect(screen.getByRole("menuitemradio", { name: /^Auto/ })).toBeDisabled();
   });
 
   it("disables the modes above the cap and says why", () => {

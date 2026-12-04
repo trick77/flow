@@ -6,7 +6,11 @@ import {
   waitFor,
 } from "@testing-library/react";
 
-import type { AgentCatalog, ProviderInfo } from "../api/types.gen";
+import type {
+  AgentCatalog,
+  PermissionMode,
+  ProviderInfo,
+} from "../api/types.gen";
 import {
   aboveCap,
   anyModelLabel,
@@ -354,13 +358,17 @@ describe("agent catalog", () => {
     expect(defaultEffort(claude, { effort: "max" })).toBeUndefined();
   });
 
-  it("compares modes with the cap in the catalog's order", () => {
-    const modes = ["plan", "ask", "accept_edits", "auto"] as const;
-    expect(aboveCap(modes, "auto", "ask")).toBe(true);
-    expect(aboveCap(modes, "ask", "ask")).toBe(false);
-    expect(aboveCap(modes, "plan", "ask")).toBe(false);
-    expect(aboveCap(modes, "auto", undefined)).toBe(false);
-    expect(aboveCap(modes, "full_access", "ask")).toBe(false);
+  it("compares modes with the cap in the contract's order", () => {
+    expect(aboveCap("auto", "ask")).toBe(true);
+    expect(aboveCap("ask", "ask")).toBe(false);
+    expect(aboveCap("plan", "ask")).toBe(false);
+    expect(aboveCap("auto", undefined)).toBe(false);
+    expect(aboveCap("full_access", "ask")).toBe(true);
+    expect(aboveCap("auto", "bogus" as PermissionMode)).toBe(false);
+    // A catalog of plan and auto under a cap it does not list.
+    expect(aboveCap("auto", "accept_edits")).toBe(true);
+    expect(aboveCap("plan", "accept_edits")).toBe(false);
+    expect(aboveCap("auto", "auto")).toBe(false);
   });
 });
 

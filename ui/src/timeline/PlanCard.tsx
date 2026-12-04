@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { errorCode, replyPlan } from "../api";
 import type { ErrorCode, PlanAnswer, SessionRole } from "../api/types.gen";
+import { aboveCap } from "../composer/catalog";
 import { modeKeys } from "../composer/modes";
 import { Picker, type PickerOption } from "../composer/Picker";
 import type { PermissionMode } from "../contract/events.gen";
@@ -14,14 +15,14 @@ import { Markdown } from "./Markdown";
 const DEFAULT_MODES: readonly PermissionMode[] = ["plan", "auto"];
 
 // continueModes are the modes an approved plan can continue in: every mode
-// but plan itself, in the catalog's order, those above the cap left out.
+// but plan itself, in the catalog's order, those above the cap (by the
+// contract's order, so a cap the catalog does not list still holds) left out.
 export function continueModes(
   modes: readonly PermissionMode[],
   cap?: PermissionMode,
 ): PermissionMode[] {
-  const capAt = cap ? modes.indexOf(cap) : -1;
   return modes.filter(
-    (m, i) => m !== "plan" && m in modeKeys && (capAt < 0 || i <= capAt),
+    (m) => m !== "plan" && m in modeKeys && !aboveCap(m, cap),
   );
 }
 
