@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { useContext, useId } from "react";
 import { useTranslation } from "react-i18next";
 
 import { AccountContext } from "./AuthGate";
@@ -11,23 +11,35 @@ function initial(name: string): string {
 }
 
 // UserMenu is the sidebar's foot: the owner's avatar, name, role and the
-// host Flow runs on, and a menu with Settings and sign-out. In the rail
-// (compact) only the avatar shows; it opens Settings. Renders nothing
+// host Flow runs on, and a menu with Settings, the server's log page and
+// sign-out. logsOpen marks the Log item as the page shown. logUnseen puts
+// the dot for unseen warnings on the Log item and, so it shows with the menu
+// closed, on the avatar; the account button keeps its name and gets the
+// unseen state as its description. In the rail (compact) only the avatar
+// shows; it opens Settings (the rail has its own Log icon). Renders nothing
 // outside AuthGate.
 export function UserMenu({
   onOpenSettings,
+  onOpenLogs,
+  logsOpen = false,
+  logUnseen = false,
   compact = false,
 }: {
   onOpenSettings?: () => void;
+  onOpenLogs?: () => void;
+  logsOpen?: boolean;
+  logUnseen?: boolean;
   compact?: boolean;
 }) {
   const account = useContext(AccountContext);
   const { t } = useTranslation("shell");
   const { open, setOpen, wrap, menu, button, onKeyDown } = useMenu();
+  const unseenId = useId();
 
   if (!account) return null;
   const name = account.name;
   const host = window.location.host;
+  const unseen = logUnseen && onOpenLogs !== undefined;
 
   if (compact) {
     return (
@@ -54,10 +66,12 @@ export function UserMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={t("account", { name })}
+        aria-describedby={unseen ? unseenId : undefined}
         onClick={() => setOpen((o) => !o)}
       >
         <span className="avatar" aria-hidden="true">
           {initial(name)}
+          {unseen && <span className="log-dot" />}
         </span>
         <span className="user-meta">
           <span className="nm">{name}</span>
@@ -67,6 +81,11 @@ export function UserMenu({
         </span>
         <Icon name="chevDown" />
       </button>
+      {unseen && (
+        <span id={unseenId} className="sr-only">
+          {t("logUnseen")}
+        </span>
+      )}
       {open && (
         <div className="pop user-pop" role="menu" ref={menu}>
           {onOpenSettings && (
@@ -81,6 +100,28 @@ export function UserMenu({
             >
               <Icon name="sliders" />
               <span className="grow">{t("settings")}</span>
+            </button>
+          )}
+          {onOpenLogs && (
+            <button
+              className="opt"
+              type="button"
+              role="menuitem"
+              aria-current={logsOpen ? "page" : undefined}
+              onClick={() => {
+                setOpen(false);
+                onOpenLogs();
+              }}
+            >
+              <Icon name="list" />
+              <span className="grow">{t("log")}</span>
+              {unseen && (
+                <span
+                  className="log-dot"
+                  role="img"
+                  aria-label={t("logUnseen")}
+                />
+              )}
             </button>
           )}
           <button

@@ -630,8 +630,9 @@ export function Sidebar({
   onOpenProjects?: () => void;
   // The archived sessions' page: the list's last entry (not in the rail).
   onOpenArchived?: () => void;
-  // The server's log page: a row above the account (an icon in the rail);
-  // logsOpen marks it as the view shown, logUnseen puts the dot on it.
+  // The server's log page: an item in the account menu (an icon in the
+  // rail); logsOpen marks it as the view shown, logUnseen puts the dot on
+  // it (and on the avatar).
   onOpenLogs?: () => void;
   logsOpen?: boolean;
   logUnseen?: boolean;
@@ -1145,21 +1146,12 @@ export function Sidebar({
             )}
           </nav>
           {notice && <NoticeBar notice={notice} onDismiss={onDismissNotice} />}
-          {openLogs && (
-            <div className="sb-log">
-              <button
-                type="button"
-                className="nav-row log"
-                aria-current={logsOpen ? "page" : undefined}
-                onClick={openLogs}
-              >
-                <Icon name="list" />
-                <span>{t("log")}</span>
-                {logDot}
-              </button>
-            </div>
-          )}
-          <UserMenu onOpenSettings={settings} />
+          <UserMenu
+            onOpenSettings={settings}
+            onOpenLogs={openLogs}
+            logsOpen={logsOpen}
+            logUnseen={logUnseen}
+          />
         </>
       )}
       {searching &&

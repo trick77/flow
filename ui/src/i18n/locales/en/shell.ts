@@ -19,6 +19,10 @@ export const shell = {
   owner: "Owner",
   // Under the owner's name in the sidebar foot: the host Flow runs on.
   ownerAt: "Owner · {{host}}",
+  // The account menu's item for the server's log page; the dot (on it and on
+  // the avatar) marks warnings and errors the owner has not seen yet.
+  log: "Log",
+  logUnseen: "Unseen warnings",
   // The header's menu button on narrow screens.
   openSidebar: "Open sidebar",
   // The header's sandbox chip, by Sandbox.state.
