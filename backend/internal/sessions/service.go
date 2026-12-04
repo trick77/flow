@@ -548,9 +548,10 @@ func (s *Service) dropClock(id string) {
 }
 
 // noActivity are the event kinds that do not refresh the idle clock: a session waiting for the owner is idle, and
-// the requests an idle stop expires must not restart the clock.
+// the requests an idle stop expires must not restart the clock. A schedule snapshot is no work either.
 var noActivity = []event.EventKind{event.KindPermissionRequested, event.KindQuestionAsked, event.KindPlanProposed,
-	event.KindPermissionResolved, event.KindQuestionResolved, event.KindPlanResolved, event.KindSessionStatus}
+	event.KindPermissionResolved, event.KindQuestionResolved, event.KindPlanResolved, event.KindSessionStatus,
+	event.KindScheduleUpdated}
 
 // IdleStop stops the host of every session without activity for IdleStopAfter (Touch, mirrored events); the
 // sandbox stays up and the next message resumes the session. A turn at work keeps its host (busy). A sandbox that

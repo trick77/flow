@@ -763,6 +763,11 @@ export interface InterruptRequest {
   shells?: boolean;
   /** Only with shells: stop only this bash-mode run (its command or its leftover background processes). */
   runId?: string;
+  /**
+   * Stop only this background task of the provider (a workflow, subagent or shell task; the task id its
+   * task rows carry) through the provider. Never together with background or shells: invalid_request.
+   */
+  taskId?: string;
 }
 
 export interface MessageAccepted {
