@@ -112,6 +112,13 @@ type instructionPost struct {
 	key, value string
 }
 
+// mcpPut is one tool server registration the fake took: the name in its path, the directory in its query and the
+// command its config carries.
+type mcpPut struct {
+	name, dir string
+	command   []string
+}
+
 // createBody is a session create as the fake read it; a nil Permissions means the body carried no list.
 type createBody struct {
 	ID          string           `json:"id"`
@@ -146,6 +153,17 @@ type fakeServe struct {
 	// removed, both in the order they arrived.
 	instructions        []instructionPost
 	instructionRemovals []string
+	// mcps are the tool server registrations the PUTs carried, in order, refused ones included; mcpStatus refuses them,
+	// mcpStatusFor (when set) the n-th from zero. mcpC gets one value per registration taken; mcpDeletes are the
+	// removals, as name and directory.
+	mcps         []mcpPut
+	mcpStatus    int
+	mcpStatusFor func(n int) int
+	mcpC         chan struct{}
+	mcpDeletes   []mcpPut
+	// mcpHold, when set (with mcpHeld), holds the first registration's answer until it is closed; mcpHeld is closed
+	// once that registration arrived.
+	mcpHold, mcpHeld chan struct{}
 	// decisions, messages, answers and withdraws are the request calls, in order; replyPaths are the paths the
 	// permission replies were posted to; hold is what a replayed turn waits on at a request until the reply that
 	// answers it arrives.
@@ -238,7 +256,7 @@ func newFake(t *testing.T) *fakeServe {
 	gate := make(chan struct{})
 	close(gate)
 	f := &fakeServe{t: t, sid: "ses_" + sid, streams: map[*fakeStream]struct{}{}, gate: gate, active: true,
-		seen: map[string]bool{}, frames: readFixture(t)}
+		seen: map[string]bool{}, frames: readFixture(t), mcpC: make(chan struct{}, 64)}
 	f.srv = httptest.NewServer(f)
 	t.Cleanup(f.srv.Close)
 	return f
@@ -393,6 +411,13 @@ func (f *fakeServe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.instruction(w, r)
 	case r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/instructions/entries/"):
 		f.instructionDelete(w, r)
+	case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/experimental/mcp/"):
+		f.mcp(w, r)
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/experimental/mcp/"):
+		f.mu.Lock()
+		f.mcpDeletes = append(f.mcpDeletes, mcpPut{name: pathKey(r.URL.Path), dir: r.URL.Query().Get("location[directory]")})
+		f.mu.Unlock()
+		answer(w, 0)
 	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/session/"):
 		f.permissions(w, r)
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/message"):
@@ -546,6 +571,68 @@ func (f *fakeServe) instructionAnswer() int {
 		return f.instructionStatusFor(n)
 	}
 	return 0
+}
+
+// mcp records a tool server registration; mcpStatus refuses it.
+func (f *fakeServe) mcp(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Config struct {
+			Type    string   `json:"type"`
+			Command []string `json:"command"`
+		} `json:"config"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	if body.Config.Type != "local" {
+		f.t.Errorf("mcp config type %q, want local", body.Config.Type)
+	}
+	f.mu.Lock()
+	f.order = append(f.order, "mcp")
+	status := f.mcpStatus
+	if f.mcpStatusFor != nil {
+		status = f.mcpStatusFor(len(f.mcps))
+	}
+	hold := len(f.mcps) == 0 && f.mcpHold != nil
+	f.mcps = append(f.mcps, mcpPut{name: pathKey(r.URL.Path), dir: r.URL.Query().Get("location[directory]"),
+		command: body.Config.Command})
+	f.mu.Unlock()
+	if hold {
+		close(f.mcpHeld)
+		select {
+		case <-f.mcpHold:
+		case <-r.Context().Done():
+		}
+	}
+	answer(w, status)
+	select {
+	case f.mcpC <- struct{}{}:
+	default: // more than a test waits for
+	}
+}
+
+// mcpTaken waits for n more registrations than it waited for before.
+func (f *fakeServe) mcpTaken(n int) {
+	f.t.Helper()
+	for range n {
+		select {
+		case <-f.mcpC:
+		case <-time.After(15 * time.Second):
+			f.t.Fatalf("timed out waiting for registration %d", n)
+		}
+	}
+}
+
+// mcpDeleted are the tool server removals, in order.
+func (f *fakeServe) mcpDeleted() []mcpPut {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.mcpDeletes)
+}
+
+// mcpPuts are the tool server registrations, in order.
+func (f *fakeServe) mcpPuts() []mcpPut {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.mcps)
 }
 
 // pathKey is the last segment of a path: an instruction entry's key.
@@ -1250,6 +1337,8 @@ type opts struct {
 	state func() opencode.State
 	// ownerPrompt is the owner's preferences as text the adapter gets; "" for none.
 	ownerPrompt string
+	// mcpCommand is the flow tool server's command the adapter gets; nil for none.
+	mcpCommand []string
 	// reportTimeout is the adapter's wait for a subagent's report run; zero is its default.
 	reportTimeout time.Duration
 }
@@ -1301,7 +1390,7 @@ func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
 		Client:  opencode.NewClient(o.serve.URL(), password),
 		Session: sid, Dir: dir, Model: m, Title: "flow probe", Reconnect: o.reconnect, Log: log,
 		Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort, State: o.state,
-		OwnerPrompt: o.ownerPrompt, ReportTimeout: o.reportTimeout,
+		OwnerPrompt: o.ownerPrompt, MCPCommand: o.mcpCommand, ReportTimeout: o.reportTimeout,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "probe", Provider: event.ProviderOpencode,
 		Model: m, Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort}, Dir: dir}
@@ -1800,16 +1889,16 @@ func TestOwnerInstruction(t *testing.T) {
 	if want := ownerInstructionText(ownerPromptText); got[0].value != want {
 		t.Errorf("instruction %q, want %q", got[0].value, want)
 	}
-	if n := len(f.instructionDeleteKeys()); n != 0 {
-		t.Errorf("%d removals, want none with a prompt", n)
+	if got := f.instructionDeleteKeys(); slices.Contains(got, "flow-owner") {
+		t.Errorf("removals %v, want no flow-owner with a prompt", got)
 	}
 	r.send("m2", "two")
 	r.waitKind(event.KindTurnEnded, 2)
 	if n := len(f.instructionSets()); n != 1 {
 		t.Errorf("%d instruction sets after the second turn, want one", n)
 	}
-	if n := len(f.instructionDeleteKeys()); n != 0 {
-		t.Errorf("%d removals after the second turn, want none", n)
+	if got := f.instructionDeleteKeys(); slices.Contains(got, "flow-owner") {
+		t.Errorf("removals %v after the second turn, want no flow-owner", got)
 	}
 }
 
@@ -1819,8 +1908,8 @@ func TestOwnerInstructionRemoved(t *testing.T) {
 	r := newRig(t, opts{serve: f})
 	r.send("m1", "one")
 	r.waitKind(event.KindTurnEnded, 1)
-	if got := f.instructionDeleteKeys(); !slices.Equal(got, []string{"flow-owner"}) {
-		t.Errorf("removals %v, want flow-owner once", got)
+	if got := f.instructionDeleteKeys(); !slices.Equal(got, []string{"flow-owner", "flow-tools"}) {
+		t.Errorf("removals %v, want flow-owner and flow-tools once", got)
 	}
 	if n := len(f.instructionSets()); n != 0 {
 		t.Errorf("%d instruction sets, want none without a prompt", n)
@@ -1854,6 +1943,223 @@ func TestOwnerInstructionRemovalFailure(t *testing.T) {
 	}
 	if n := f.promptCount(); n != 1 {
 		t.Errorf("%d prompts, want the turn's one", n)
+	}
+}
+
+// flowdMCP is the tool server command the MCP tests hand the adapter.
+var flowdMCP = []string{"/opt/flow/bin/flowd", "mcp"}
+
+// Every connect registers the flow tool server for the session's directory: a reconnect does it again, since a
+// restarted serve has forgotten it.
+func TestMCPRegisteredOnConnect(t *testing.T) {
+	f := newFake(t)
+	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP})
+	dir := filepath.Dir(r.logPath)
+	f.mcpTaken(1)
+	got := f.mcpPuts()[0]
+	if got.name != "flow" || got.dir != dir || !slices.Equal(got.command, flowdMCP) {
+		t.Errorf("registration %+v, want flow for %s with %v", got, dir, flowdMCP)
+	}
+	f.closeStreams()
+	f.mcpTaken(1)
+	if got := f.mcpPuts()[1]; got.name != "flow" || got.dir != dir || !slices.Equal(got.command, flowdMCP) {
+		t.Errorf("second registration %+v", got)
+	}
+}
+
+// A refused registration (an older opencode answers 404) leaves the session without the tools and without the hint,
+// not the turn without its prompt.
+func TestMCPRegistrationFailure(t *testing.T) {
+	f := newFake(t)
+	f.mcpStatus = http.StatusNotFound
+	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP})
+	r.send("m1", "hello")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v", te)
+	}
+	if n := f.promptCount(); n != 1 {
+		t.Errorf("%d prompts, want the turn's one", n)
+	}
+	if n := len(f.mcpPuts()); n < 1 {
+		t.Errorf("%d registrations, want the refused one", n)
+	}
+	if !strings.Contains(r.journal.String(), "opencode flow tool server not registered") {
+		t.Errorf("no warning for the refused registration: %s", r.journal.String())
+	}
+	if got := f.instructionSets(); len(got) != 0 {
+		t.Errorf("instruction sets %+v, want none without the server", got)
+	}
+	if keys := f.instructionDeleteKeys(); !slices.Contains(keys, "flow-tools") {
+		t.Errorf("removals %v, want flow-tools", keys)
+	}
+}
+
+// A registration refused at connect is tried again before the turn; once it is in place the model is told of it.
+func TestMCPRegisteredBeforeTurn(t *testing.T) {
+	f := newFake(t)
+	f.mcpStatusFor = func(n int) int {
+		if n == 0 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP})
+	f.mcpTaken(1) // the connect's, refused
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	if n := len(f.mcpPuts()); n != 2 {
+		t.Errorf("%d registrations, want the refused one and the retry", n)
+	}
+	if got := f.instructionSets(); len(got) != 1 || got[0].key != "flow-tools" {
+		t.Errorf("instruction sets %+v, want flow-tools once", got)
+	}
+	if keys := f.instructionDeleteKeys(); slices.Contains(keys, "flow-tools") {
+		t.Errorf("removals %v, want no flow-tools once registered", keys)
+	}
+}
+
+// A registration that lands after the entry was removed (a reconnect's, here) gets the model told before the next
+// turn: the hint follows the registration, however it came about.
+func TestMCPHintFollowsLateRegistration(t *testing.T) {
+	f := newFake(t)
+	f.mcpStatusFor = func(n int) int {
+		if n < 2 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP})
+	f.mcpTaken(1) // the connect's, refused
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	if got := f.instructionSets(); len(got) != 0 {
+		t.Fatalf("instruction sets %+v, want none while refused", got)
+	}
+	f.mcpTaken(1) // the retry before the turn, refused
+	f.closeStreams()
+	f.mcpTaken(1) // the reconnect's, taken
+	r.send("m2", "two")
+	r.waitKind(event.KindTurnEnded, 2)
+	if got := f.instructionSets(); len(got) != 1 || got[0].key != "flow-tools" {
+		t.Errorf("instruction sets %+v, want flow-tools once", got)
+	}
+	if n := len(f.mcpPuts()); n != 3 {
+		t.Errorf("%d registrations, want 3: none of the turn's own once one is in place", n)
+	}
+	keys := f.instructionDeleteKeys()
+	if n := len(keys) - len(slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return k == "flow-tools" })); n != 1 {
+		t.Errorf("removals %v, want flow-tools once", keys)
+	}
+	// A matching state costs no call.
+	r.send("m3", "three")
+	r.waitKind(event.KindTurnEnded, 3)
+	if n, sets := len(f.mcpPuts()), len(f.instructionSets()); n != 3 || sets != 1 {
+		t.Errorf("%d registrations, %d sets after a matching turn, want 3 and 1", n, sets)
+	}
+}
+
+// The turn waits for the connect's registration in flight instead of sending a second one beside it.
+func TestMCPNoSecondRegistration(t *testing.T) {
+	f := newFake(t)
+	f.mcpHold, f.mcpHeld = make(chan struct{}), make(chan struct{})
+	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP})
+	<-f.mcpHeld
+	r.send("m1", "one")
+	close(f.mcpHold)
+	r.waitKind(event.KindTurnEnded, 1)
+	if n := len(f.mcpPuts()); n != 1 {
+		t.Errorf("%d registrations, want the connect's only", n)
+	}
+	if got := f.instructionSets(); len(got) != 1 || got[0].key != "flow-tools" {
+		t.Errorf("instruction sets %+v, want flow-tools once", got)
+	}
+}
+
+// A host that stops with a turn of the session open keeps the registration: the run goes on until the interrupt lands,
+// and the next host registers again.
+func TestMCPKeptWithTurnOpen(t *testing.T) {
+	f := newFake(t)
+	prompted := make(chan struct{})
+	f.onPrompt = func(int, string) { close(prompted) }
+	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP})
+	r.send("m1", "one")
+	<-prompted
+	r.stop()
+	if got := f.mcpDeleted(); len(got) != 0 {
+		t.Errorf("removals %+v with a turn open, want none", got)
+	}
+}
+
+// The registration goes when an idle session's host stops, for the session's directory; without a command nothing
+// is removed.
+func TestMCPUnregisteredOnStop(t *testing.T) {
+	f := newFake(t)
+	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP})
+	f.mcpTaken(1)
+	r.stop()
+	want := []mcpPut{{name: "flow", dir: filepath.Dir(r.logPath)}}
+	if got := f.mcpDeleted(); !slices.EqualFunc(got, want, func(a, b mcpPut) bool {
+		return a.name == b.name && a.dir == b.dir
+	}) {
+		t.Errorf("removals %+v, want %+v", got, want)
+	}
+
+	f2 := newFake(t)
+	r2 := newRig(t, opts{serve: f2})
+	r2.send("m1", "one")
+	r2.waitKind(event.KindTurnEnded, 1)
+	r2.stop()
+	if got := f2.mcpDeleted(); len(got) != 0 {
+		t.Errorf("removals %+v without a command", got)
+	}
+}
+
+// With the tool server the session's ensure tells the model of it in its own instruction entry.
+func TestMCPInstruction(t *testing.T) {
+	f := newFake(t)
+	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	got := f.instructionSets()
+	if len(got) != 1 || got[0].key != "flow-tools" {
+		t.Fatalf("instruction sets %+v, want flow-tools once", got)
+	}
+	if !strings.Contains(got[0].value, "`flow` MCP server") || !strings.Contains(got[0].value, "`list_projects`") {
+		t.Errorf("instruction %q", got[0].value)
+	}
+	if keys := f.instructionDeleteKeys(); slices.Contains(keys, "flow-tools") {
+		t.Errorf("removals %v, want no flow-tools with the server", keys)
+	}
+}
+
+// The tools entry is only a hint: a refused one leaves the session without it, not the turn without its prompt.
+func TestMCPInstructionFailure(t *testing.T) {
+	f := newFake(t)
+	f.instructionStatusFor = func(int) int { return http.StatusInternalServerError }
+	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP})
+	r.send("m1", "hello")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v", te)
+	}
+	if n := f.promptCount(); n != 1 {
+		t.Errorf("%d prompts, want the turn's one", n)
+	}
+	if !strings.Contains(r.journal.String(), "opencode flow tools instruction not set") {
+		t.Errorf("no warning for the refused instruction: %s", r.journal.String())
+	}
+}
+
+// Without a command nothing is registered, and the entry goes like the owner's without preferences.
+func TestMCPNone(t *testing.T) {
+	f := newFake(t)
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	if n := len(f.mcpPuts()); n != 0 {
+		t.Errorf("%d registrations, want none without a command", n)
+	}
+	if keys := f.instructionDeleteKeys(); !slices.Contains(keys, "flow-tools") {
+		t.Errorf("removals %v, want flow-tools", keys)
 	}
 }
 

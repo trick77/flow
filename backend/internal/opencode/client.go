@@ -352,6 +352,41 @@ func (c *Client) RemoveInstruction(ctx context.Context, sessionID, key string) e
 	return err
 }
 
+// RegisterMCP connects a local MCP server under that name, its process started from command, at once. The
+// registration belongs to the directory: without one it lands on serve's own, and a session elsewhere does not see the
+// server. The same config again keeps the running process, calls in flight included, so a repeat is safe. Serve keeps
+// it in memory only: a restarted serve has forgotten it. The model calls a tool through serve's execute tool as
+// tools.<name>.<tool>(); "<name>_<tool>" is the name in a permission request's action (measured on 2.4.2).
+func (c *Client) RegisterMCP(ctx context.Context, directory, name string, command []string) error {
+	type config struct {
+		Type    string   `json:"type"`
+		Command []string `json:"command"`
+	}
+	body := struct {
+		Config config `json:"config"`
+	}{Config: config{Type: "local", Command: command}}
+	return c.call(ctx, http.MethodPut, mcpPath(directory, name), body, nil)
+}
+
+// UnregisterMCP removes the directory's MCP server under that name, which ends its process. A server serve does not
+// have is already gone, so a 404 is no error.
+func (c *Client) UnregisterMCP(ctx context.Context, directory, name string) error {
+	err := c.call(ctx, http.MethodDelete, mcpPath(directory, name), nil, nil)
+	if IsNotFound(err) {
+		return nil
+	}
+	return err
+}
+
+// mcpPath is the path of the MCP server under that name, for the directory when one is given.
+func mcpPath(directory, name string) string {
+	path := "/api/experimental/mcp/" + url.PathEscape(name)
+	if directory != "" {
+		path += "?" + url.Values{"location[directory]": {directory}}.Encode()
+	}
+	return path
+}
+
 // ReplyPermission answers a permission prompt: decision is OpenCode's own "once", "always" or "reject", and a
 // message goes to the agent with a rejection.
 func (c *Client) ReplyPermission(ctx context.Context, sessionID, requestID, decision, message string) error {
