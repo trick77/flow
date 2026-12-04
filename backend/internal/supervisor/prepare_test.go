@@ -12,11 +12,13 @@ import (
 	"testing"
 
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/layout"
 )
 
 // The token file ends root-only whatever mode it arrived with; the settings layer is exactly the documented one and
-// readable by the agent, also inside a directory a minimal image ships 0700; the home volume's directories exist.
+// readable by the agent, also inside a directory a minimal image ships 0700, and so is the OpenCode config; the home
+// volume's directories exist.
 func TestPrepare_settingsAndToken(t *testing.T) {
 	root := t.TempDir()
 	etc := filepath.Join(root, "etc", "flow")
@@ -52,8 +54,15 @@ func TestPrepare_settingsAndToken(t *testing.T) {
 	if m := mode(etc); m != 0o755 {
 		t.Errorf("/etc/flow %v, want 0755", m)
 	}
-	if b, _ := os.ReadFile(settings); string(b) != `{"sandbox": {"enabled": false}}`+"\n" { //nolint:gosec // test path
+	if b, _ := os.ReadFile(settings); string(b) != claude.BaseSettings+"\n" { //nolint:gosec // test path
 		t.Errorf("settings %q", b)
+	}
+	oc := root + "/etc/flow/opencode.json"
+	if m := mode(oc); m != 0o644 {
+		t.Errorf("opencode config %v, want 0644", m)
+	}
+	if b, _ := os.ReadFile(oc); string(b) != `{"share": "disabled", "autoupdate": false}`+"\n" { //nolint:gosec // test path
+		t.Errorf("opencode config %q", b)
 	}
 	for _, d := range layout.HomeDirs {
 		if m := mode(root + d.Path); m != os.FileMode(d.Mode) {

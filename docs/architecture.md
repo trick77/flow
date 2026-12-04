@@ -82,7 +82,8 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
   mode; a session of either provider plays that recording), else provider `claude` runs the sidecar
   (`internal/host/claude`) and `opencode` the OpenCode adapter (`internal/opencode`), which drives the sandbox's
   `opencode serve` at `127.0.0.1:4096` with the password flowd puts into the host unit's EnvironmentFile
-  (`OPENCODE_PASSWORD`). Before flowd starts such a host it makes sure the unit is up, waiting up to 15 s for a
+  (`OPENCODE_PASSWORD`); the unit's `OPENCODE_CONFIG=/etc/flow/opencode.json` merges Flow's config over the owner's
+  (no public share links, no self-update). Before flowd starts such a host it makes sure the unit is up, waiting up to 15 s for a
   start under way, and answers `provider_unavailable` when no provider key is stored, the code Flow passes to the
   browser as it is. One start is the exception: resume reason `sandbox_start` only closes a turn a sandbox stop cut
   off, so it waits for `opencode serve` not at all, since no agent runs in it. The host forwards `host.shutdown` to
@@ -258,7 +259,12 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
   `settings` = the session's Flow settings layer inline (the flag-settings layer, above user/project/local, below
   managed; the CLI's `--settings (inline JSON)`): `/etc/flow/claude-settings.json`'s content plus the attribution-off
   object unless the session keeps the attribution (`claude.SettingsLayer`). The path is passed only by a start line without `settings`;
-  the sidecar refuses a `settings` layer without `sandbox.enabled: false`, so no start loses the base key.
+  the sidecar refuses a `settings` layer without `sandbox.enabled: false`, so no start loses the base key. The base
+  also holds `crossSessionInbound: "refuse"` and `remoteControlAtStartup: false`, and the env sets
+  `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`, `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0` and
+  `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1`: Flow is the only channel to a session, and messages,
+  sessions, remote control or plugins arriving outside it are invisible to the owner. Workflows, `/loop`,
+  `ScheduleWakeup` and cron stay on deliberately: they run inside the session, and the timeline will show them.
   `env` replaces the CLI's environment instead of adding to it, so the sidecar passes its own environment plus
   Flow's variables. `agents` = the role's subagent definitions (description, prompt, model, effort, tools or
   disallowed tools), only for a session with a role; no `maxTurns`: it is a soft stop the main model continues past
@@ -444,13 +450,17 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
 - Claude transcripts, logins and hooks of every project share the one volume and the one sandbox: projects are not
   isolated from each other's agent history. Decided, not a gap: isolation between projects is no goal (see the
   decision under "Components").
-- Flow settings layer `/etc/flow/claude-settings.json`: `{"sandbox": {"enabled": false}}` (`claude.BaseSettings`)
-  and nothing that changes per session (stable tool lists keep the prompt cache). A session's start sends it inline
+- Flow settings layer `/etc/flow/claude-settings.json`: `{"sandbox": {"enabled": false}, "crossSessionInbound":
+  "refuse", "remoteControlAtStartup": false}` (`claude.BaseSettings`; Flow is the only channel to a session, so
+  messages from other sessions are refused and Remote Control never starts) and nothing that changes per session (stable tool lists keep the prompt cache). A session's start sends it inline
   with the attribution-off object added unless its kept preferences keep the attribution (fixed for the session, so
   still stable per session; the language is in the owner text, not here). flowd writes it at its start, root 0644, and keeps
   `/etc/flow` 0755 (a minimal image ships it 0700), while it makes `flowd.json` root 0600 whatever it arrived with. Passed as the SDK's `settings` option, which
   outranks user and project files but not managed settings
-  ([settings](https://code.claude.com/docs/en/settings)). The env adds `DISABLE_AUTOUPDATER=1` and
+  ([settings](https://code.claude.com/docs/en/settings)). The env adds `DISABLE_AUTOUPDATER=1`,
+  `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`, `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0`,
+  `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1` (no background sessions, agent teams or plugins outside
+  Flow's view; workflows, `/loop`, `ScheduleWakeup` and cron stay on, to be shown in the timeline later) and
   `CLAUDE_AGENT_SDK_CLIENT_APP=flow/<version>` and `CLAUDE_CODE_ENTRYPOINT=flow` (owner's decision; the variable is
   not documented in [env-vars](https://code.claude.com/docs/en/env-vars), and `flow` is not one of the entrypoint
   names the CLI knows, so what the CLI does with it is **provisional**).
@@ -525,7 +535,10 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
   password as `OPENCODE_PASSWORD` in its session environment file, read from `opencode.env` — or, when the unit never
   ran in this boot, made there by flowd at that host start, since the password depends on no provider key. A restart
   or a stop waits for the running OpenCode turns, for at most 10 minutes; an owed one is a marker file beside the
-  two, so a restarted flowd carries it out instead of losing it.
+  two, so a restarted flowd carries it out instead of losing it. The unit runs with
+  `OPENCODE_CONFIG=/etc/flow/opencode.json`, which flowd writes at its start (root 0644): `{"share": "disabled",
+  "autoupdate": false}`, merged over the owner's global config. A public share link would publish the session's code
+  on OpenCode's service, outside Flow and the owner's view; the CLI is the image's, never updated in place.
 - **Session secrets**: a value the owner typed for one secret request of one session. The server trims white space
   (Unicode White_Space and U+FEFF) off both ends and keeps the rest as typed; a value still holding a line break then
   ends in one `\n` (OpenSSH 10.5 refuses a private key file without its final newline). Its body bound applies

@@ -200,7 +200,10 @@ function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
   return { query, calls };
 }
 
-function harness(query: QueryFn, extra: { recordPath?: string } = {}) {
+function harness(
+  query: QueryFn,
+  extra: { recordPath?: string; env?: Record<string, string> } = {},
+) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const stderr = new PassThrough();
@@ -872,6 +875,9 @@ describe("stdio loop against a stand-in SDK", () => {
       CLAUDE_CODE_ENTRYPOINT: "flow",
       CLAUDE_AGENT_SDK_CLIENT_APP: "flow/0.1.0",
       DISABLE_AUTOUPDATER: "1",
+      CLAUDE_CODE_DISABLE_AGENT_VIEW: "1",
+      CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "0",
+      CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: "1",
     });
     // One PreToolUse matcher for both names of the subagent tool.
     const pre = o.hooks?.PreToolUse;
@@ -2777,7 +2783,7 @@ describe("stdio loop against a stand-in SDK", () => {
     await h.close();
   });
 
-  it("review 14: Flow's DISABLE_AUTOUPDATER wins over both environments", async () => {
+  it("review 14: Flow's DISABLE_AUTOUPDATER and channel switches win over both environments", async () => {
     const sdk = fakeSDK([
       async (ctx) => {
         const u = await ctx.next();
@@ -2785,12 +2791,25 @@ describe("stdio loop against a stand-in SDK", () => {
         await ctx.next();
       },
     ]);
-    const h = harness(sdk.query);
-    h.start({ env: { DISABLE_AUTOUPDATER: "0" } });
+    const flipped = {
+      DISABLE_AUTOUPDATER: "0",
+      CLAUDE_CODE_DISABLE_AGENT_VIEW: "0",
+      CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1",
+      CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: "0",
+    };
+    const h = harness(sdk.query, {
+      env: { PATH: "/usr/bin", ANTHROPIC_API_KEY: SECRET, ...flipped },
+    });
+    h.start({ env: flipped });
     h.send("message.send", { messageId: "m", text: "go", origin: "user" });
     await h.kind("turn.ended");
     await h.close();
-    expect(sdk.calls[0].options.env?.DISABLE_AUTOUPDATER).toBe("1");
+    expect(sdk.calls[0].options.env).toMatchObject({
+      DISABLE_AUTOUPDATER: "1",
+      CLAUDE_CODE_DISABLE_AGENT_VIEW: "1",
+      CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "0",
+      CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: "1",
+    });
   });
 
   it("ends a turn itself when Claude Code ignores the interrupt", async () => {

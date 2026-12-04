@@ -400,6 +400,9 @@ func TestOpenCodeUnit(t *testing.T) {
 	if !slices.Equal(props, o.openCodeProps()) {
 		t.Errorf("props %q", props)
 	}
+	if !slices.Contains(props, "Environment=OPENCODE_CONFIG=/etc/flow/opencode.json") {
+		t.Errorf("props without Flow's OpenCode config: %q", props)
+	}
 	for _, f := range []string{layout.ProviderEnv, layout.OpenCodeEnv} {
 		if _, err := os.Stat(o.p(f)); err != nil {
 			t.Errorf("%s: %v", f, err)

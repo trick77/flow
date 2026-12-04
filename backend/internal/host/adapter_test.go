@@ -193,8 +193,9 @@ func TestNewAdapter_languageOnlyInTheOwnersText(t *testing.T) {
 	if err := json.Unmarshal(st.Settings, &layer); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := layer["language"]; ok || len(layer) != 2 || layer["sandbox"] == nil || layer["attribution"] == nil {
-		t.Errorf("settings %s, want the sandbox key and the attribution-off object only", st.Settings)
+	if _, ok := layer["language"]; ok || len(layer) != 4 || layer["sandbox"] == nil || layer["attribution"] == nil ||
+		layer["crossSessionInbound"] != "refuse" || layer["remoteControlAtStartup"] != false {
+		t.Errorf("settings %s, want the base keys and the attribution-off object only", st.Settings)
 	}
 	if !strings.Contains(st.OwnerPrompt, "Talk to the owner in Swiss Standard German") ||
 		!strings.Contains(st.OwnerPrompt, "keep the repository's language") {
@@ -242,7 +243,8 @@ func TestNewAdapter_sessionFromBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := claude.NewStartSpec(a.(*claude.Adapter).Config().Session, AgentState{Resume: true})
-	want := `{"attribution":{"commit":"","pr":"","sessionUrl":false},"sandbox":{"enabled":false}}`
+	want := `{"attribution":{"commit":"","pr":"","sessionUrl":false},"crossSessionInbound":"refuse",` +
+		`"remoteControlAtStartup":false,"sandbox":{"enabled":false}}`
 	if string(st.Settings) != want {
 		t.Errorf("settings %s, want %s", st.Settings, want)
 	}

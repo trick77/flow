@@ -22,6 +22,14 @@ import (
 // docs/architecture.md, "Sandbox layout".
 const SettingsLayer = claude.BaseSettings + "\n"
 
+// OpenCodeConfig is Flow's OpenCode config (openCodeConfigPath), which OpenCode merges over the owner's global config
+// (OPENCODE_CONFIG): no public share links, since those publish a session's code on OpenCode's service, outside the
+// owner's view; no self-update, since the release pins the CLI. docs/architecture.md, "Sandbox layout".
+const OpenCodeConfig = `{"share": "disabled", "autoupdate": false}` + "\n"
+
+// openCodeConfigPath is where flowd writes OpenCodeConfig, next to the Claude settings layer.
+const openCodeConfigPath = "/etc/flow/opencode.json"
+
 // Bounds on an unpacked sidecar bundle: the real one is about 66 MB in a few thousand files.
 const (
 	maxBundleBytes   = 1 << 30
@@ -29,14 +37,18 @@ const (
 )
 
 // prepare makes the sandbox ready for sessions before flowd answers: the config holding the token root-only, the
-// settings layer readable by the agent, the release's sidecar bundle unpacked, the home volume's directories. Only
-// the config's mode is fatal: the rest is logged, and a session that needs it fails visibly at its start.
+// settings layer and the OpenCode config readable by the agent, the release's sidecar bundle unpacked, the home
+// volume's directories. Only the config's mode is fatal: the rest is logged, and a session that needs it fails visibly
+// at its start.
 func (s *Supervisor) prepare(configPath string) error {
 	if err := rootOnly(configPath); err != nil {
 		return fmt.Errorf("%s: %w", configPath, err)
 	}
 	if err := s.writeSettings(); err != nil {
 		s.o.Log.Error("writing the Claude settings layer", "path", layout.Settings, "err", err)
+	}
+	if err := writeRootFile(s.p(openCodeConfigPath), OpenCodeConfig, 0o644); err != nil {
+		s.o.Log.Error("writing the OpenCode config", "path", openCodeConfigPath, "err", err)
 	}
 	if err := s.unpackSidecar(); err != nil {
 		s.o.Log.Error("unpacking the sidecar bundle", "release", filepath.Dir(s.o.Exe), "err", err)
