@@ -1150,6 +1150,11 @@ function createFolder(): Folder {
         // inside a turn's, whatever runs meanwhile (the host writes it
         // turnless).
         if (d.origin === "user") {
+          // A running turn's next rows go below the command, not into its
+          // group above it.
+          for (const [turn, info] of turns) {
+            if (info.running) closeTurnFold(turn);
+          }
           const f: FoldItem = {
             type: "fold",
             key: `shell:${d.toolId}`,

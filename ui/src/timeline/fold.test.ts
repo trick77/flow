@@ -2578,9 +2578,14 @@ describe("foldEvents with the owner's shell commands", () => {
       ),
     ]);
     const folds = f.items.filter((i) => i.type === "fold") as FoldItem[];
-    expect(folds.map((g) => g.key)).toEqual([`turn:${t}`, "shell:shell-r1"]);
-    // The agent's next call joins its own turn's group, above.
-    expect(folds[0].rows.map((r) => r.key)).toEqual(["tool:a", "tool:b"]);
+    expect(folds.map((g) => g.key)).toEqual([
+      `turn:${t}`,
+      "shell:shell-r1",
+      `turn:${t}:2`,
+    ]);
+    // The agent's next call opens its turn's next group, below the command.
+    expect(folds[0].rows.map((r) => r.key)).toEqual(["tool:a"]);
+    expect(folds[2].rows.map((r) => r.key)).toEqual(["tool:b"]);
     expect(folds[1].rows).toHaveLength(1);
     expect(folds[1].rows[0]).toMatchObject({
       toolId: "shell-r1",
@@ -2591,6 +2596,35 @@ describe("foldEvents with the owner's shell commands", () => {
     expect(f.shellRunning).toBe(true);
     // Not the turn's open tool: the working indicator shows the agent's.
     expect(f.openTool?.toolId).toBe("b");
+  });
+
+  it("keeps the order: the turn's rows after the command come below it", () => {
+    const f = foldGrown([
+      mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t-1" }),
+      mk(
+        "tool.started",
+        { toolId: "a", name: "Read", kind: "read", path: "a.go" },
+        { seq: 2, turn: "t-1" },
+      ),
+      shell("shell-ls", 3, "ls"),
+      mk(
+        "tool.started",
+        { toolId: "b", name: "Read", kind: "read", path: "b.go" },
+        { seq: 4, turn: "t-1" },
+      ),
+      mk(
+        "assistant.text",
+        { blockId: "x", text: "Done." },
+        { seq: 5, turn: "t-1" },
+      ),
+    ]);
+    const order = f.items.map((i) =>
+      i.type === "fold" ? i.rows.map((r) => r.key).join(",") : i.type,
+    );
+    expect(order).toEqual(["tool:a", "tool:shell-ls", "tool:b", "text"]);
+    // The turn's clock moves to its latest group, below the command.
+    const folds = f.items.filter((i) => i.type === "fold") as FoldItem[];
+    expect(folds.map((g) => g.latest)).toEqual([false, false, true]);
   });
 
   it("gives each command its own group, apart from turnless agent rows", () => {

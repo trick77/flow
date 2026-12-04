@@ -95,9 +95,10 @@ export function Composer({
   // and after it the composer sends messages again.
   if (questionId && bashOn) setBashOn(false);
   const bash = bashOn && !questionId;
-  // Stop ends only the owner's commands: in bash mode, or with no turn to
-  // stop. A turn's stop ends them too (the host kills them on it).
-  const shellStop = shellRunning && (bash || !running);
+  // Stop ends only the owner's commands in bash mode. Outside it stop goes
+  // to the turn, else to background tasks, and to the commands only with
+  // neither; a turn's or background stop leaves the commands running.
+  const shellStop = shellRunning && (bash || (!running && !background));
 
   const switchBash = (on: boolean) => {
     draftId.current = null;
