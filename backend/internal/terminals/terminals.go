@@ -161,7 +161,12 @@ func (a *API) CreateTerminal(w http.ResponseWriter, r *http.Request) {
 			httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSessionArchived, ""))
 			return
 		}
-		spec.ID, spec.Session, spec.Dir = SessionTerminalID(se.ID, 1), se.ID, layout.SessionDir(se.Name)
+		p, err := a.Projects.Get(ctx, se.ProjectID)
+		if err != nil {
+			httpapi.WriteError(w, err)
+			return
+		}
+		spec.ID, spec.Session, spec.Dir = SessionTerminalID(se.ID, 1), se.ID, layout.SessionDir(p.Dir, se.Name)
 		if se.Provider == string(event.ProviderClaude) {
 			spec.ClaudeAuth = event.ClaudeAuth(se.ClaudeAuth) // the shell gets what the session's agent gets
 		}

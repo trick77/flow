@@ -135,7 +135,7 @@ func newRig(t *testing.T) *rig {
 		Sessions: sessionStore{sid: {ID: sid, ProjectID: pid, Name: "flaky-test", Provider: "claude", ClaudeAuth: "api_key"},
 			"oc":       {ID: "oc", ProjectID: pid, Name: "oc", Provider: "opencode", ClaudeAuth: "api_key"},
 			"archived": {ID: "archived", ProjectID: pid, Name: "old", ArchivedAt: &time.Time{}}},
-		Projects:  projectStore{pid: {ID: pid}, "other": {ID: "other"}, "Bad.Project": {ID: "Bad.Project"}},
+		Projects:  projectStore{pid: {ID: pid, Dir: "demo-p1"}, "other": {ID: "other", Dir: "other-p2"}, "Bad.Project": {ID: "Bad.Project"}},
 		Sandboxes: sb,
 	}
 	// The real handler with the dev-mode guard: the same-origin rule the browser meets.
@@ -216,7 +216,7 @@ func closeOf(t *testing.T, c *websocket.Conn) (websocket.StatusCode, []string) {
 func TestCreate(t *testing.T) {
 	r := newRig(t)
 	resp, out := r.post(`{"projectId":"` + pid + `","sessionId":"` + sid + `","cols":100,"rows":30}`)
-	if resp.StatusCode != http.StatusCreated || out["id"] != "s-"+sid+"-1" || out["cwd"] != layout.SessionDir("flaky-test") ||
+	if resp.StatusCode != http.StatusCreated || out["id"] != "s-"+sid+"-1" || out["cwd"] != layout.SessionDir("demo-p1", "flaky-test") ||
 		out["sessionId"] != sid || out["projectId"] != pid {
 		t.Fatalf("create = %d %v", resp.StatusCode, out)
 	}
@@ -232,7 +232,7 @@ func TestCreate(t *testing.T) {
 		t.Fatalf("sandbox ensured %d times, want 1 (a stopped sandbox starts as for a message)", r.sb.ensured)
 	}
 	h, _ := r.fake.Hello(context.Background())
-	if len(h.Terminals) != 2 || h.Terminals[0].Dir != layout.SessionDir("flaky-test") || h.Terminals[0].Session != sid {
+	if len(h.Terminals) != 2 || h.Terminals[0].Dir != layout.SessionDir("demo-p1", "flaky-test") || h.Terminals[0].Session != sid {
 		t.Fatalf("flowd terminals = %+v", h.Terminals)
 	}
 	if len(h.Sessions) != 0 {
@@ -268,7 +268,7 @@ func TestCreate_underTheSessionLock(t *testing.T) {
 	fake := flowdfake.New("sb")
 	store := sessionStore{sid: {ID: sid, ProjectID: pid, Name: "flaky-test", Provider: "claude"}}
 	locked := 0
-	a := &API{Sessions: store, Projects: projectStore{pid: {ID: pid}}, Sandboxes: &fakeSandboxes{api: fake},
+	a := &API{Sessions: store, Projects: projectStore{pid: {ID: pid, Dir: "demo-p1"}}, Sandboxes: &fakeSandboxes{api: fake},
 		Lock: func(id string) func() {
 			locked++
 			se := store[id]
@@ -346,7 +346,7 @@ func TestCreate_cwdIsFlowds(t *testing.T) {
 	r := newRig(t)
 	r.sb.api = inWorktree{r.fake}
 	resp, out := r.post(`{"projectId":"` + pid + `","sessionId":"` + sid + `","cols":80,"rows":24}`)
-	if resp.StatusCode != http.StatusCreated || out["cwd"] != layout.SessionDir("flaky-test")+"/api" {
+	if resp.StatusCode != http.StatusCreated || out["cwd"] != layout.SessionDir("demo-p1", "flaky-test")+"/api" {
 		t.Fatalf("create = %d %v", resp.StatusCode, out)
 	}
 }

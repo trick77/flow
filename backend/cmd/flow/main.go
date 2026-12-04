@@ -252,6 +252,10 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		return nil, nil, err
 	}
 	projectStore := projects.SQL{DB: db}
+	// Projects from before 0020 get their directory before any sandbox work names a path with it.
+	if err := projectStore.FillDirs(ctx); err != nil {
+		return nil, nil, err
+	}
 	creds := &credentials.Service{Store: credentials.SQL{DB: db}, Sealer: sealer, Log: areaLog("credentials"),
 		Profile: profile.SQL{DB: db}}
 	manager := sandboxManager(cfg, db, projectStore, runtime, sealer, hub)

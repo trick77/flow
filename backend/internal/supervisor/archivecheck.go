@@ -35,11 +35,12 @@ func (s *Supervisor) ArchiveCheck(ctx context.Context, id string) (flowdproto.Ar
 	if err != nil {
 		return loss, err
 	}
-	sessionDir := path.Clean(layout.SessionDir(sp.Session.Name))
-	if !layout.ValidName(sp.Session.Name) || path.Clean(sp.Dir) != sessionDir {
+	sessionDir := path.Clean(layout.SessionDir(sp.Session.ProjectDir, sp.Session.Name))
+	if !layout.ValidName(sp.Session.Name) || !layout.ValidProjectDir(sp.Session.ProjectDir) ||
+		path.Clean(sp.Dir) != sessionDir {
 		return loss, nil
 	}
-	if b, err := os.ReadFile(s.p(layout.SessionClaim(sp.Session.Name))); err == nil { //nolint:gosec // layout path
+	if b, err := os.ReadFile(s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name))); err == nil { //nolint:gosec // layout path
 		if strings.TrimSpace(string(b)) != id {
 			return loss, nil
 		}

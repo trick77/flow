@@ -875,13 +875,18 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 	if err := m.pushEnv(ctx, api, sb.ProjectID); err != nil {
 		return nil, fmt.Errorf("environment: %w", err)
 	}
+	p, err := m.Projects.Get(ctx, sb.ProjectID)
+	if err != nil {
+		return nil, err
+	}
 	repos, err := m.Projects.Repos(ctx, sb.ProjectID)
 	if err != nil {
 		return nil, err
 	}
 	var scripts []flowdproto.RepoState
 	for _, r := range repos {
-		rs, err := api.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: r.FullName, DefaultBranch: r.DefaultBranch})
+		rs, err := api.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: r.FullName, DefaultBranch: r.DefaultBranch,
+			ProjectDir: p.Dir})
 		if err != nil {
 			return nil, fmt.Errorf("repo %s: %w", r.FullName, err)
 		}
@@ -890,7 +895,7 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 		}
 	}
 	if setup {
-		if err := m.runSetup(ctx, sb, api, scripts); err != nil {
+		if err := m.runSetup(ctx, sb, api, p.Dir, scripts); err != nil {
 			return nil, err
 		}
 	}

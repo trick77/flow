@@ -22,7 +22,7 @@ func TestDiff(t *testing.T) {
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
 		t.Fatal(err)
 	}
-	wt := filepath.Join(r.root, layout.Worktree("demo", "toolkit"))
+	wt := filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit"))
 	write := func(name, content string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(wt, name), []byte(content), 0o644); err != nil {
@@ -133,7 +133,7 @@ func TestDiff_oneSnapshot(t *testing.T) {
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
 		t.Fatal(err)
 	}
-	wt := filepath.Join(r.root, layout.Worktree("demo", "toolkit"))
+	wt := filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit"))
 	if err := os.WriteFile(filepath.Join(wt, "b.txt"), []byte("bee\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

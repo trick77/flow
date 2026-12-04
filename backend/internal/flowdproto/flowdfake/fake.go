@@ -212,7 +212,7 @@ func (f *Fake) Env() flowdproto.Env {
 func (f *Fake) EnsureRepo(_ context.Context, r flowdproto.RepoSpec) (flowdproto.RepoState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	st := flowdproto.RepoState{Repo: r.Repo, Path: "/home/flow/work/" + repoName(r.Repo), HeadSHA: "0000000",
+	st := flowdproto.RepoState{Repo: r.Repo, Path: layout.Checkout(r.ProjectDir, repoName(r.Repo)), HeadSHA: "0000000",
 		SetupScript: f.SetupScripts[r.Repo]}
 	f.repos[r.Repo] = st
 	return st, nil
@@ -233,7 +233,7 @@ func (f *Fake) EnsureSession(_ context.Context, s flowdproto.SessionSpec) (flowd
 	h, ok := f.sessions[s.ID]
 	started := !ok || h.state.Unit != flowdproto.UnitActive
 	if !ok {
-		dir := "/home/flow/work/.sessions/" + s.Name
+		dir := layout.SessionDir(s.ProjectDir, s.Name)
 		h = &host{spec: s, cmds: map[string]bool{}, state: flowdproto.SessionState{ID: s.ID, Dir: dir,
 			Status: event.SessionStatusIdle}}
 		f.sessions[s.ID] = h

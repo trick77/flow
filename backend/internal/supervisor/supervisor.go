@@ -387,10 +387,10 @@ func (s *Supervisor) writeSpec(sp host.Spec) error {
 // fetch.
 func (s *Supervisor) EnsureRepo(ctx context.Context, r flowdproto.RepoSpec) (flowdproto.RepoState, error) {
 	name, ok := repoDir(r.Repo)
-	if !ok {
-		return flowdproto.RepoState{}, invalid("repo %q", r.Repo)
+	if !ok || !layout.ValidProjectDir(r.ProjectDir) {
+		return flowdproto.RepoState{}, invalid("repo %q of project dir %q", r.Repo, r.ProjectDir)
 	}
-	dir := s.p(layout.Checkout(name))
+	dir := s.p(layout.Checkout(r.ProjectDir, name))
 	defer s.lock(dir)()
 	state, err := s.inspect(ctx, dir)
 	if err != nil {
@@ -410,7 +410,7 @@ func (s *Supervisor) EnsureRepo(ctx context.Context, r flowdproto.RepoSpec) (flo
 	if err != nil {
 		return flowdproto.RepoState{}, err
 	}
-	return flowdproto.RepoState{Repo: r.Repo, Path: layout.Checkout(name), HeadSHA: head,
+	return flowdproto.RepoState{Repo: r.Repo, Path: layout.Checkout(r.ProjectDir, name), HeadSHA: head,
 		SetupScript: regularSetupScript(dir)}, nil
 }
 
@@ -500,19 +500,19 @@ func (s *Supervisor) clone(ctx context.Context, r flowdproto.RepoSpec, dir strin
 
 // addWorktree creates one worktree of the session, a sibling of the others in the session directory, on a fresh
 // fetch of its base.
-func (s *Supervisor) addWorktree(ctx context.Context, session string, w flowdproto.WorktreeSpec) (flowdproto.WorktreeState, error) {
+func (s *Supervisor) addWorktree(ctx context.Context, projectDir, session string, w flowdproto.WorktreeSpec) (flowdproto.WorktreeState, error) {
 	name, ok := repoDir(w.Repo)
 	if !ok || w.Branch == "" || w.BaseRef == "" {
 		return flowdproto.WorktreeState{}, invalid("worktree %+v", w)
 	}
-	rel := layout.Worktree(session, name)
+	rel := layout.Worktree(projectDir, session, name)
 	st := flowdproto.WorktreeState{Repo: w.Repo, Branch: w.Branch, Path: rel, BaseRef: w.BaseRef}
 	dir := s.p(rel)
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
-		if _, err := s.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: w.Repo}); err != nil {
+		if _, err := s.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: w.Repo, ProjectDir: projectDir}); err != nil {
 			return st, err
 		}
-		checkout := s.p(layout.Checkout(name))
+		checkout := s.p(layout.Checkout(projectDir, name))
 		_, statErr := os.Stat(dir)
 		existed := statErr == nil
 		// The base is resolved under the lock and the worktree cut from that commit: a fetch by another session
@@ -607,7 +607,8 @@ func (s *Supervisor) readSpec(id string) (host.Spec, error) {
 	}
 	// The file lies in a directory the agent user owns: flowd (root) removes its Dir and claim by these fields, so
 	// they must be what flowd wrote.
-	if sp.Session.ID != id || !layout.ValidName(sp.Session.Name) || sp.Dir != layout.SessionDir(sp.Session.Name) ||
+	if sp.Session.ID != id || !layout.ValidName(sp.Session.Name) || !layout.ValidProjectDir(sp.Session.ProjectDir) ||
+		sp.Dir != layout.SessionDir(sp.Session.ProjectDir, sp.Session.Name) ||
 		!validCwd(sp) {
 		return host.Spec{}, badSpec(id, "not this session's spec")
 	}
@@ -732,8 +733,9 @@ func agentPreferences(sp flowdproto.SessionSpec, logged bool) *flowdproto.Prefer
 // EnsureSession implements flowdproto.API: worktrees are created as needed, the spec is written beside the log and
 // the host unit is started unless it runs.
 func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpec) (flowdproto.SessionState, error) {
-	if !layout.ValidName(sp.ID) || !layout.ValidName(sp.Name) {
-		return flowdproto.SessionState{}, invalid("session id %q or name %q", sp.ID, sp.Name)
+	if !layout.ValidName(sp.ID) || !layout.ValidName(sp.Name) || !layout.ValidProjectDir(sp.ProjectDir) {
+		return flowdproto.SessionState{}, invalid("session id %q, name %q or project dir %q", sp.ID, sp.Name,
+			sp.ProjectDir)
 	}
 	if err := checkProvider(sp); err != nil {
 		return flowdproto.SessionState{}, err
@@ -769,7 +771,7 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 			return flowdproto.SessionState{}, err
 		}
 	}
-	spec := host.Spec{Session: sp, Dir: layout.SessionDir(sp.Name)}
+	spec := host.Spec{Session: sp, Dir: layout.SessionDir(sp.ProjectDir, sp.Name)}
 	switch old, err := s.readSpec(sp.ID); {
 	case err == nil: // a spec from before the preferences were kept has none: chosen below
 		spec.Worktrees, spec.Cwd, spec.Preferences = old.Worktrees, old.Cwd, old.Preferences
@@ -781,7 +783,7 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	default: // a read that failed (EIO, EMFILE, EACCES): may pass, the kept preferences must not be lost to it
 		return flowdproto.SessionState{}, err
 	}
-	for _, dir := range []string{s.p(layout.SessionDir(sp.Name)), filepath.Dir(s.p(layout.EventLog(sp.ID))),
+	for _, dir := range []string{s.p(layout.SessionDir(sp.ProjectDir, sp.Name)), filepath.Dir(s.p(layout.EventLog(sp.ID))),
 		filepath.Dir(s.p(layout.HostSocket(sp.ID)))} {
 		if err := s.mkdirAgent(dir); err != nil {
 			return flowdproto.SessionState{}, err
@@ -792,7 +794,7 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	if err := s.writeSpec(spec); err != nil {
 		return flowdproto.SessionState{}, err
 	}
-	if err := s.claim(sp.Name, sp.ID); err != nil {
+	if err := s.claim(sp.ProjectDir, sp.Name, sp.ID); err != nil {
 		return flowdproto.SessionState{}, err
 	}
 	// A host that resumes an existing log logs no worktree.added for its spec (only a first start does): worktrees
@@ -805,7 +807,7 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 		if hasWorktree(spec.Worktrees, w.Repo) {
 			continue
 		}
-		st, err := s.addWorktree(ctx, sp.Name, w)
+		st, err := s.addWorktree(ctx, sp.ProjectDir, sp.Name, w)
 		if err != nil {
 			return flowdproto.SessionState{}, err
 		}
@@ -1000,14 +1002,15 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 	s.forgetNotices(id)
 	// spec.json lies in a directory the agent can write, and flowd removes as root: what it removes must be what
 	// flowd would have written, checked here again before anything goes.
-	sessionDir := path.Clean(layout.SessionDir(sp.Session.Name))
-	if !layout.ValidName(sp.Session.Name) || path.Clean(sp.Dir) != sessionDir {
+	sessionDir := path.Clean(layout.SessionDir(sp.Session.ProjectDir, sp.Session.Name))
+	if !layout.ValidName(sp.Session.Name) || !layout.ValidProjectDir(sp.Session.ProjectDir) ||
+		path.Clean(sp.Dir) != sessionDir {
 		s.o.Log.Warn("session spec names a directory flowd did not make: nothing removed", "session", id,
 			"dir", sp.Dir)
 		return nil
 	}
 	// The directory's claim decides whose work lies there: one another session holds is never touched.
-	claim := s.p(layout.SessionClaim(sp.Session.Name))
+	claim := s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name))
 	if b, err := os.ReadFile(claim); err == nil { //nolint:gosec // layout path
 		if owner := strings.TrimSpace(string(b)); owner != id {
 			s.o.Log.Warn("session directory belongs to another session: nothing removed", "session", id,
@@ -1030,7 +1033,7 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 			s.o.Log.Warn("session spec names another session's branch: branch kept", "session", id,
 				"worktree", w.Path, "branch", w.Branch)
 		}
-		checkout := s.p(layout.Checkout(dir))
+		checkout := s.p(layout.Checkout(sp.Session.ProjectDir, dir))
 		unlock := s.lock(checkout)
 		err := s.removeWorktree(ctx, checkout, s.p(w.Path), w, own)
 		unlock()
@@ -1169,8 +1172,8 @@ func (s *Supervisor) removeWorktree(ctx context.Context, checkout, dir string, w
 
 // claim makes session id the owner of the session directory name, or refuses when another id owns it: worktrees
 // found there belong to that session, and adopting them would hand one session's branch to another.
-func (s *Supervisor) claim(name, id string) error {
-	path := s.p(layout.SessionClaim(name))
+func (s *Supervisor) claim(projectDir, name, id string) error {
+	path := s.p(layout.SessionClaim(projectDir, name))
 	if b, err := os.ReadFile(path); err == nil { //nolint:gosec // layout path of a checked name
 		if owner := strings.TrimSpace(string(b)); owner != id {
 			return invalid("session directory %s belongs to session %s", name, owner)

@@ -15,8 +15,11 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
+// testPD is the project directory the tests' sessions and checkouts live in.
+const testPD = "proj-abc123"
+
 func sessionSpec(id, name string, repos ...string) flowdproto.SessionSpec {
-	sp := flowdproto.SessionSpec{ID: id, Name: name, Provider: event.ProviderClaude, Model: "m", Mode: "ask",
+	sp := flowdproto.SessionSpec{ProjectDir: testPD, ID: id, Name: name, Provider: event.ProviderClaude, Model: "m", Mode: "ask",
 		Replay: true}
 	for _, r := range repos {
 		sp.Worktrees = append(sp.Worktrees, flowdproto.WorktreeSpec{Repo: r, Branch: "flow/" + name, BaseRef: "origin/master"})
@@ -44,7 +47,7 @@ func TestFailedCreationCanBeUndone(t *testing.T) {
 	if err := r.api.StopSession(ctx, "s1", true); err != nil {
 		t.Fatalf("undo of the failed creation: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(r.root, layout.Worktree("same", "toolkit"))); err == nil {
+	if _, err := os.Stat(filepath.Join(r.root, layout.Worktree(testPD, "same", "toolkit"))); err == nil {
 		t.Error("the worktree made before the failure is still there")
 	}
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s2", "same", "trick77/toolkit")); err != nil {
@@ -73,15 +76,15 @@ func TestStopWithRemove_isRetryable(t *testing.T) {
 		t.Fatal(err)
 	}
 	// An earlier attempt got as far as the first worktree.
-	checkout := filepath.Join(r.root, layout.Checkout("toolkit"))
-	gitRun(t, checkout, "worktree", "remove", "--force", filepath.Join(r.root, layout.Worktree("demo", "toolkit")))
+	checkout := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
+	gitRun(t, checkout, "worktree", "remove", "--force", filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit")))
 	if err := r.api.StopSession(ctx, "s1", true); err != nil {
 		t.Fatalf("retried stop-with-remove: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(r.root, layout.Worktree("demo", "ship"))); err == nil {
+	if _, err := os.Stat(filepath.Join(r.root, layout.Worktree(testPD, "demo", "ship"))); err == nil {
 		t.Error("the second worktree was not removed")
 	}
-	if _, err := os.Stat(filepath.Join(r.root, layout.SessionClaim("demo"))); err == nil {
+	if _, err := os.Stat(filepath.Join(r.root, layout.SessionClaim(testPD, "demo"))); err == nil {
 		t.Error("the claim was not freed")
 	}
 }
@@ -92,10 +95,10 @@ func TestStopWithRemove_isRetryable(t *testing.T) {
 func TestLeftoverBranches(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
-	if _, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: "trick77/toolkit", DefaultBranch: "master"}); err != nil {
+	if _, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit", DefaultBranch: "master"}); err != nil {
 		t.Fatal(err)
 	}
-	checkout := filepath.Join(r.root, layout.Checkout("toolkit"))
+	checkout := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
 	old := gitOut(t, checkout, "rev-parse", "HEAD")
 	gitRun(t, checkout, "branch", "flow/empty", old) // a leftover with nothing of its own
 	// The remote moves on.
@@ -111,7 +114,7 @@ func TestLeftoverBranches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if head := gitOut(t, filepath.Join(r.root, layout.Worktree("empty", "toolkit")), "rev-parse", "HEAD"); head != fresh || st.Worktrees[0].BaseSHA != fresh {
+	if head := gitOut(t, filepath.Join(r.root, layout.Worktree(testPD, "empty", "toolkit")), "rev-parse", "HEAD"); head != fresh || st.Worktrees[0].BaseSHA != fresh {
 		t.Errorf("new session on %s (base recorded %s), want the fresh base %s", head, st.Worktrees[0].BaseSHA, fresh)
 	}
 
@@ -139,7 +142,7 @@ func TestLeftoverBranches(t *testing.T) {
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s3", "work", "trick77/toolkit")); err != nil {
 		t.Fatal(err)
 	}
-	wt := filepath.Join(r.root, layout.Worktree("work", "toolkit"))
+	wt := filepath.Join(r.root, layout.Worktree(testPD, "work", "toolkit"))
 	_ = os.WriteFile(filepath.Join(wt, "w.txt"), []byte("w"), 0o644)
 	gitRun(t, wt, "add", ".")
 	gitRun(t, wt, "commit", "--quiet", "-m", "session work")

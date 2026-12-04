@@ -59,14 +59,16 @@ func (m *Manager) setupBudget(ctx context.Context, projectID string) time.Durati
 
 // runSetup runs the setup job of each repository in repos (those with a script, in project order), one after
 // another, and fails at the first that does not end with status 0.
-func (m *Manager) runSetup(ctx context.Context, sb *Sandbox, api flowdproto.API, repos []flowdproto.RepoState) error {
+func (m *Manager) runSetup(ctx context.Context, sb *Sandbox, api flowdproto.API, projectDir string,
+	repos []flowdproto.RepoState) error {
 	for _, r := range repos {
 		dir, ok := layout.RepoDir(r.Repo)
 		if !ok {
 			return fmt.Errorf("repo %s: no valid directory name", r.Repo)
 		}
-		spec := flowdproto.JobSpec{ID: layout.SetupJobID(dir), Kind: flowdproto.JobSetup, Repo: r.Repo,
-			Limits: m.SetupLimits, TimeoutSeconds: int(m.setupTimeout() / time.Second)}
+		spec := flowdproto.JobSpec{ID: layout.SetupJobID(projectDir, dir), Kind: flowdproto.JobSetup, Repo: r.Repo,
+			ProjectDir: projectDir,
+			Limits:     m.SetupLimits, TimeoutSeconds: int(m.setupTimeout() / time.Second)}
 		t0 := time.Now()
 		jctx, cancel := context.WithTimeout(ctx, m.setupTimeout()+setupGrace)
 		st, err := m.waitJobOf(jctx, api, spec, sb.ProjectID)
@@ -208,6 +210,10 @@ func (m *Manager) setupLog(ctx context.Context, projectID string, after, tail in
 	if api == nil {
 		return unreachable(errors.New("the sandbox's flowd is not reachable"))
 	}
+	p, err := m.Projects.Get(ctx, projectID)
+	if err != nil {
+		return apitypes.SetupLog{}, err
+	}
 	repos, err := m.Projects.Repos(ctx, projectID)
 	if err != nil {
 		return apitypes.SetupLog{}, err
@@ -222,7 +228,7 @@ func (m *Manager) setupLog(ctx context.Context, projectID string, after, tail in
 		if !ok {
 			continue
 		}
-		id := layout.SetupJobID(dir)
+		id := layout.SetupJobID(p.Dir, dir)
 		st, err := api.Job(ctx, id)
 		if errors.Is(err, flowdproto.ErrNotFound) {
 			continue

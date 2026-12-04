@@ -316,14 +316,14 @@ func kindIs(k event.EventKind) func(event.Event) bool {
 func TestSessionLifecycle(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
-	st, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: "trick77/toolkit", DefaultBranch: "master"})
-	if err != nil || st.Path != "/home/flow/work/toolkit" || len(st.HeadSHA) != 40 {
+	st, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit", DefaultBranch: "master"})
+	if err != nil || st.Path != "/home/flow/work/proj-abc123/toolkit" || len(st.HeadSHA) != 40 {
 		t.Fatalf("EnsureRepo = %+v, %v", st, err)
 	}
-	if _, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: "trick77/toolkit"}); err != nil {
+	if _, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit"}); err != nil {
 		t.Fatalf("fetch of an existing checkout: %v", err)
 	}
-	spec := flowdproto.SessionSpec{ID: "s1", Name: "demo", Provider: event.ProviderClaude, Model: "m",
+	spec := flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo", Provider: event.ProviderClaude, Model: "m",
 		Mode: event.PermissionModeAsk, Limits: flowdproto.Limits{MemoryMaxBytes: 1 << 30, CPUQuotaPercent: 200}, Replay: true,
 		Worktrees: []flowdproto.WorktreeSpec{
 			{Repo: "trick77/toolkit", Branch: "flow/demo", BaseRef: "origin/master"},
@@ -332,11 +332,11 @@ func TestSessionLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ss.Unit != flowdproto.UnitActive || len(ss.Worktrees) != 2 || ss.Dir != "/home/flow/work/.sessions/demo" {
+	if ss.Unit != flowdproto.UnitActive || len(ss.Worktrees) != 2 || ss.Dir != "/home/flow/work/proj-abc123/.sessions/demo" {
 		t.Fatalf("session %+v", ss)
 	}
 	for _, repo := range []string{"toolkit", "ship"} {
-		if _, err := os.Stat(filepath.Join(r.root, layout.Worktree("demo", repo), "README")); err != nil {
+		if _, err := os.Stat(filepath.Join(r.root, layout.Worktree(testPD, "demo", repo), "README")); err != nil {
 			t.Errorf("worktree %s: %v", repo, err)
 		}
 	}
@@ -433,7 +433,7 @@ func TestSessionLifecycle(t *testing.T) {
 	if err := r.api.StopSession(ctx, "s1", true); err != nil {
 		t.Errorf("stop and remove: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(r.root, layout.Worktree("demo", "ship"))); err == nil {
+	if _, err := os.Stat(filepath.Join(r.root, layout.Worktree(testPD, "demo", "ship"))); err == nil {
 		t.Error("worktree left after remove")
 	}
 }
@@ -442,12 +442,30 @@ func TestRefusals(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
 	for name, err := range map[string]error{
-		"bad repo":    func() error { _, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: "../x"}); return err }(),
-		"bad session": func() error { _, err := r.api.EnsureSession(ctx, flowdproto.SessionSpec{ID: "A/B"}); return err }(),
-		"unknown":     func() error { _, err := r.api.Session(ctx, "nope"); return err }(),
-		"stop":        r.api.StopSession(ctx, "nope", false),
+		"bad repo": func() error {
+			_, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "../x"})
+			return err
+		}(),
+		"bad session": func() error {
+			_, err := r.api.EnsureSession(ctx, flowdproto.SessionSpec{ProjectDir: testPD, ID: "A/B"})
+			return err
+		}(),
+		"repo without a project dir": func() error {
+			_, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: "trick77/toolkit"})
+			return err
+		}(),
+		"repo in a dotted project dir": func() error {
+			_, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: "..", Repo: "trick77/toolkit"})
+			return err
+		}(),
+		"session without a project dir": func() error {
+			_, err := r.api.EnsureSession(ctx, flowdproto.SessionSpec{ID: "s1", Name: "demo"})
+			return err
+		}(),
+		"unknown": func() error { _, err := r.api.Session(ctx, "nope"); return err }(),
+		"stop":    r.api.StopSession(ctx, "nope", false),
 		"missing repo": func() error {
-			_, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: "trick77/missing"})
+			_, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/missing"})
 			return err
 		}(),
 	} {
@@ -562,7 +580,7 @@ func TestSpec_plantedLinkAndTamperedFields(t *testing.T) {
 	if err := os.Symlink(victim, path); err != nil {
 		t.Fatal(err)
 	}
-	sp := host.Spec{Session: flowdproto.SessionSpec{ID: "s1", Name: "demo"}, Dir: layout.SessionDir("demo")}
+	sp := host.Spec{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo"}, Dir: layout.SessionDir(testPD, "demo")}
 	if err := s.writeSpec(sp); err != nil {
 		t.Fatal(err)
 	}
@@ -576,7 +594,7 @@ func TestSpec_plantedLinkAndTamperedFields(t *testing.T) {
 		t.Errorf("read back %+v, %v", got, err)
 	}
 	withCwd := sp
-	withCwd.Cwd = layout.Worktree("demo", "toolkit")
+	withCwd.Cwd = layout.Worktree(testPD, "demo", "toolkit")
 	if err := s.writeSpec(withCwd); err != nil {
 		t.Fatal(err)
 	}
@@ -587,16 +605,23 @@ func TestSpec_plantedLinkAndTamperedFields(t *testing.T) {
 		t.Errorf("temporary files left: %v", left)
 	}
 	for _, bad := range []host.Spec{
-		{Session: flowdproto.SessionSpec{ID: "s1", Name: "demo"}, Dir: "/etc"},
-		{Session: flowdproto.SessionSpec{ID: "s1", Name: "../x"}, Dir: layout.SessionDir("../x")},
-		{Session: flowdproto.SessionSpec{ID: "s2", Name: "demo"}, Dir: layout.SessionDir("demo")},
-		{Session: flowdproto.SessionSpec{ID: "s1", Name: "demo"}, Dir: layout.SessionDir("demo"), Cwd: "/etc"},
-		{Session: flowdproto.SessionSpec{ID: "s1", Name: "demo"}, Dir: layout.SessionDir("demo"),
-			Cwd: layout.SessionDir("other") + "/x"},
-		{Session: flowdproto.SessionSpec{ID: "s1", Name: "demo"}, Dir: layout.SessionDir("demo"),
-			Cwd: layout.SessionDir("demo") + "/a/b"},
-		{Session: flowdproto.SessionSpec{ID: "s1", Name: "demo"}, Dir: layout.SessionDir("demo"),
-			Cwd: layout.SessionDir("demo") + "/.."},
+		{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo"}, Dir: "/etc"},
+		{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "../x"}, Dir: layout.SessionDir(testPD, "../x")},
+		{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s2", Name: "demo"}, Dir: layout.SessionDir(testPD, "demo")},
+		{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo"}, Dir: layout.SessionDir(testPD, "demo"), Cwd: "/etc"},
+		{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo"}, Dir: layout.SessionDir(testPD, "demo"),
+			Cwd: layout.SessionDir(testPD, "other") + "/x"},
+		{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo"}, Dir: layout.SessionDir(testPD, "demo"),
+			Cwd: layout.SessionDir(testPD, "demo") + "/a/b"},
+		{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo"}, Dir: layout.SessionDir(testPD, "demo"),
+			Cwd: layout.SessionDir(testPD, "demo") + "/.."},
+		// The project directory is the agent's to write too: an invalid one, or a Dir of another project.
+		{Session: flowdproto.SessionSpec{ID: "s1", Name: "demo"}, Dir: layout.SessionDir("", "demo")},
+		{Session: flowdproto.SessionSpec{ProjectDir: "..", ID: "s1", Name: "demo"}, Dir: layout.SessionDir("..", "demo")},
+		{Session: flowdproto.SessionSpec{ProjectDir: "a.b", ID: "s1", Name: "demo"}, Dir: layout.SessionDir("a.b", "demo")},
+		{Session: flowdproto.SessionSpec{ProjectDir: "a/b", ID: "s1", Name: "demo"}, Dir: layout.SessionDir("a/b", "demo")},
+		{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo"}, Dir: layout.SessionDir("other-abc123", "demo")},
+		{Session: flowdproto.SessionSpec{ProjectDir: "other-abc123", ID: "s1", Name: "demo"}, Dir: layout.SessionDir(testPD, "demo")},
 	} {
 		b, _ := json.Marshal(bad)
 		_ = os.WriteFile(path, b, 0o600)
@@ -628,10 +653,10 @@ func TestMkdirAgent_parentsTraversable(t *testing.T) {
 // An interrupted clone leaves .git without a HEAD; the next EnsureRepo must clone again, not fetch forever.
 func TestEnsureRepo_recoversFromAnInterruptedClone(t *testing.T) {
 	r := newRig(t)
-	broken := filepath.Join(r.root, layout.Checkout("toolkit"))
+	broken := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
 	_ = os.MkdirAll(broken, 0o755)
 	gitRun(t, broken, "init", "--quiet")
-	st, err := r.api.EnsureRepo(context.Background(), flowdproto.RepoSpec{Repo: "trick77/toolkit", DefaultBranch: "master"})
+	st, err := r.api.EnsureRepo(context.Background(), flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit", DefaultBranch: "master"})
 	if err != nil || len(st.HeadSHA) != 40 {
 		t.Fatalf("EnsureRepo over a broken checkout = %+v, %v", st, err)
 	}
@@ -646,7 +671,7 @@ func TestEnsureSession_adoptsOnlyItsOwnWorktrees(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
 	spec := func(id string) flowdproto.SessionSpec {
-		return flowdproto.SessionSpec{ID: id, Name: "same", Provider: event.ProviderClaude, Model: "m", Mode: "ask",
+		return flowdproto.SessionSpec{ProjectDir: testPD, ID: id, Name: "same", Provider: event.ProviderClaude, Model: "m", Mode: "ask",
 			Replay: true, Worktrees: []flowdproto.WorktreeSpec{{Repo: "trick77/toolkit", Branch: "flow/same", BaseRef: "origin/master"}}}
 	}
 	if _, err := r.api.EnsureSession(ctx, spec("s1")); err != nil {
@@ -677,7 +702,7 @@ func TestEnsureSession_agentCwd(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
 	spec := func(id, name string, repos ...string) flowdproto.SessionSpec {
-		sp := flowdproto.SessionSpec{ID: id, Name: name, Provider: event.ProviderClaude, Model: "m", Mode: "ask",
+		sp := flowdproto.SessionSpec{ProjectDir: testPD, ID: id, Name: name, Provider: event.ProviderClaude, Model: "m", Mode: "ask",
 			Replay: true}
 		for _, repo := range repos {
 			sp.Worktrees = append(sp.Worktrees, flowdproto.WorktreeSpec{Repo: repo, Branch: "flow/" + name,
@@ -708,7 +733,7 @@ func TestEnsureSession_agentCwd(t *testing.T) {
 	if _, err := r.api.EnsureSession(ctx, spec("s1", "one", "trick77/toolkit")); err != nil {
 		t.Fatal(err)
 	}
-	wt := layout.Worktree("one", "toolkit")
+	wt := layout.Worktree(testPD, "one", "toolkit")
 	if got := cwd("s1"); got != wt || started("s1") != wt {
 		t.Errorf("one repository: spec cwd %q, session.started cwd %q, want %q", got, started("s1"), wt)
 	}
@@ -725,7 +750,7 @@ func TestEnsureSession_agentCwd(t *testing.T) {
 	if _, err := r.api.EnsureSession(ctx, spec("s2", "two", "trick77/toolkit", "trick77/ship")); err != nil {
 		t.Fatal(err)
 	}
-	if got := cwd("s2"); got != layout.SessionDir("two") || started("s2") != got {
+	if got := cwd("s2"); got != layout.SessionDir(testPD, "two") || started("s2") != got {
 		t.Errorf("two repositories: cwd %q, session.started cwd %q", got, started("s2"))
 	}
 
@@ -768,7 +793,7 @@ func TestEnsureSession_agentCwd(t *testing.T) {
 		t.Fatal(err)
 	}
 	e, _ := event.New("s3", event.KindSessionStarted, time.Now(), event.SessionStarted{Provider: event.ProviderClaude,
-		Model: "m", Mode: "ask", Cwd: layout.SessionDir("old")})
+		Model: "m", Mode: "ask", Cwd: layout.SessionDir(testPD, "old")})
 	if _, err := w.Append(e); err != nil {
 		t.Fatal(err)
 	}
@@ -777,7 +802,7 @@ func TestEnsureSession_agentCwd(t *testing.T) {
 	if _, err := r.api.EnsureSession(ctx, sp3); err != nil {
 		t.Fatal(err)
 	}
-	if got := cwd("s3"); got != layout.SessionDir("old") {
+	if got := cwd("s3"); got != layout.SessionDir(testPD, "old") {
 		t.Errorf("existing session: cwd %q, want its session directory", got)
 	}
 }
@@ -790,7 +815,7 @@ func TestEnsureSession_keepsTheFirstPreferences(t *testing.T) {
 	ctx := context.Background()
 	sv := New(Options{Root: r.root})
 	spec := func(id, name string, p flowdproto.Preferences) flowdproto.SessionSpec {
-		return flowdproto.SessionSpec{ID: id, Name: name, Provider: event.ProviderClaude, Model: "m", Mode: "ask",
+		return flowdproto.SessionSpec{ProjectDir: testPD, ID: id, Name: name, Provider: event.ProviderClaude, Model: "m", Mode: "ask",
 			Replay: true, Preferences: p}
 	}
 	kept := func(id string) *flowdproto.Preferences {
@@ -847,7 +872,7 @@ func TestEnsureSession_storesTheSentRoleAndAgents(t *testing.T) {
 	ctx := context.Background()
 	sv := New(Options{Root: r.root})
 	spec := func(agents []flowdproto.AgentSpec) flowdproto.SessionSpec {
-		return flowdproto.SessionSpec{ID: "s1", Name: "one", Provider: event.ProviderClaude, Model: "m", Mode: "ask",
+		return flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "one", Provider: event.ProviderClaude, Model: "m", Mode: "ask",
 			Replay: true, Role: "orchestrator", Agents: agents}
 	}
 	if _, err := r.api.EnsureSession(ctx, spec([]flowdproto.AgentSpec{{Name: "Explore", Model: "a"}})); err != nil {
@@ -884,7 +909,7 @@ func TestEnsureSession_unreadableSpec(t *testing.T) {
 	ctx := context.Background()
 	sv := New(Options{Root: r.root})
 	first := flowdproto.Preferences{Attribution: true, Instructions: "Commit in small steps."}
-	spec := flowdproto.SessionSpec{ID: "s1", Name: "one", Provider: event.ProviderClaude, Model: "m", Mode: "ask",
+	spec := flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "one", Provider: event.ProviderClaude, Model: "m", Mode: "ask",
 		Replay: true, Preferences: first}
 	const warning = "session spec unreadable"
 	asides := func() []string {
@@ -957,7 +982,7 @@ func TestEnsureSession_unreadableSpec(t *testing.T) {
 
 	// JSON, but not flowd's: the warning names the class, never a field the agent wrote.
 	restart()
-	tampered, _ := json.Marshal(host.Spec{Session: flowdproto.SessionSpec{ID: "s1", Name: "one"},
+	tampered, _ := json.Marshal(host.Spec{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "one"},
 		Dir: "/etc/leak-marker", Cwd: "/leak-marker"})
 	if err := os.WriteFile(sv.p(layout.SessionSpecFile("s1")), tampered, 0o600); err != nil {
 		t.Fatal(err)
@@ -1081,7 +1106,7 @@ func TestEnsureSession_clearsADeactivatingUnit(t *testing.T) {
 	if err := r.api.PutEnv(ctx, flowdproto.Env{Revision: 1}); err != nil {
 		t.Fatal(err)
 	}
-	spec := flowdproto.SessionSpec{ID: "s1", Name: "demo", Provider: event.ProviderClaude, Model: "m", Mode: "ask",
+	spec := flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo", Provider: event.ProviderClaude, Model: "m", Mode: "ask",
 		Replay: true, Worktrees: []flowdproto.WorktreeSpec{}}
 	unit := layout.HostUnit("s1")
 	if _, err := r.api.EnsureSession(ctx, spec); err != nil {
@@ -1126,7 +1151,7 @@ func (f flakyGit) Run(ctx context.Context, c Cmd) ([]byte, error) {
 // session's work looks like.
 func checkoutWithWork(t *testing.T, r *rig) string {
 	t.Helper()
-	dir := filepath.Join(r.root, layout.Checkout("toolkit"))
+	dir := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
 	gitRun(t, "", "clone", "--quiet", r.base+"trick77/toolkit.git", dir)
 	gitRun(t, dir, "checkout", "--quiet", "-b", "flow/work")
 	_ = os.WriteFile(filepath.Join(dir, "work.txt"), []byte("unpushed"), 0o644)
@@ -1148,7 +1173,7 @@ func survives(t *testing.T, dir string) {
 
 func TestEnsureRepo_neverDeletesWork(t *testing.T) {
 	r := newRig(t)
-	spec := flowdproto.RepoSpec{Repo: "trick77/toolkit", DefaultBranch: "master"}
+	spec := flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit", DefaultBranch: "master"}
 	sv := func(run Runner) *Supervisor {
 		return New(Options{Root: r.root, Run: run, Units: r.units, CloneBase: "file://" + r.base,
 			Log: slog.New(slog.DiscardHandler)})
@@ -1186,14 +1211,14 @@ func TestEnsureRepo_neverDeletesWork(t *testing.T) {
 		gitRun(t, dir, "checkout", "--quiet", "flow/work")
 	})
 	t.Run("a directory that is not a repository", func(t *testing.T) {
-		other := filepath.Join(r.root, layout.Checkout("ship"))
+		other := filepath.Join(r.root, layout.Checkout(testPD, "ship"))
 		_ = os.MkdirAll(other, 0o755)
 		_ = os.WriteFile(filepath.Join(other, "keep.txt"), []byte("x"), 0o644)
-		if _, err := sv(ExecRunner{}).EnsureRepo(context.Background(), flowdproto.RepoSpec{Repo: "trick77/ship"}); !errors.Is(err, errRepoBroken) {
+		if _, err := sv(ExecRunner{}).EnsureRepo(context.Background(), flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/ship"}); !errors.Is(err, errRepoBroken) {
 			t.Errorf("non-empty directory without .git: %v", err)
 		}
 		// Over the wire it is the same error.
-		if _, err := r.api.EnsureRepo(context.Background(), flowdproto.RepoSpec{Repo: "trick77/ship"}); !errors.Is(err, flowdproto.ErrRepoBroken) {
+		if _, err := r.api.EnsureRepo(context.Background(), flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/ship"}); !errors.Is(err, flowdproto.ErrRepoBroken) {
 			t.Errorf("over HTTP: %v", err)
 		}
 		if _, err := os.Stat(filepath.Join(other, "keep.txt")); err != nil {

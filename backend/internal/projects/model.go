@@ -8,6 +8,9 @@ import "time"
 type Project struct {
 	ID   string
 	Name string
+	// Dir is the project's directory in the sandbox (layout.ProjectDir of its first name and id), never changed: a
+	// rename would orphan its checkouts and worktrees.
+	Dir string
 	// DefaultModel is the model a new session of the project is preselected with: a model id of the agent catalog,
 	// apitypes.Orchestrated, or empty for the owner's default.
 	DefaultModel string

@@ -582,9 +582,11 @@ Go types:
 | `updated_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
 | `default_model` | TEXT | no | `''` |  |
 | `color` | TEXT | no | `'auto'` |  |
+| `dir` | TEXT | no | `''` |  |
 
 Indexes:
 
+- `projects_dir` (`dir`) unique where `dir != ''`
 - `sqlite_autoindex_projects_2` (`name`) unique
 
 Checks:
@@ -1038,6 +1040,7 @@ erDiagram
         TEXT updated_at
         TEXT default_model
         TEXT color
+        TEXT dir
     }
     sandboxes {
         TEXT id PK

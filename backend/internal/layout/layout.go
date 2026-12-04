@@ -29,8 +29,7 @@ const (
 // Root filesystem.
 const (
 	Home     = "/home/flow"
-	Work     = Home + "/work"         // main checkouts: Work/<repo>
-	Sessions = Work + "/.sessions"    // session directories: Sessions/<name>/<repo>
+	Work     = Home + "/work"         // per project (ProjectWork): main checkouts and session directories
 	BinDir   = "/opt/flow/bin"        // flowd, multi-call: also git-credential-flow and the make shim
 	Releases = "/opt/flow/releases"   // Releases/<version>/{flowd,sidecar/}: never overwritten in place
 	State    = "/var/lib/flow"        // flowd state
@@ -188,15 +187,61 @@ func RepoDir(fullName string) (dir string, ok bool) {
 	return dir, ValidName(dir)
 }
 
+var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+// Slug is a directory name from free text: lower case words joined by dashes, at most limit bytes (cut at a dash
+// where there is one), fallback when nothing is left.
+func Slug(text string, limit int, fallback string) string {
+	s := strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(text), "-"), "-")
+	for len(s) > limit {
+		i := strings.LastIndexByte(s[:limit], '-')
+		if i <= 0 {
+			s = s[:limit]
+			break
+		}
+		s = s[:i]
+	}
+	if s == "" {
+		return fallback
+	}
+	return s
+}
+
+// projectIDTail is how many characters of the project id end a ProjectDir.
+const projectIDTail = 6
+
+// ProjectDir is a project's directory in Work, chosen once at creation and never renamed (a rename would orphan
+// every checkout and worktree in the sandbox): the slug of its name and the id's tail. The tail, not the head: ids
+// are UUIDv7, whose head is a timestamp two projects made close together share; the tail is random.
+func ProjectDir(name, id string) string {
+	tail := nonSlug.ReplaceAllString(strings.ToLower(id), "")
+	if len(tail) > projectIDTail {
+		tail = tail[len(tail)-projectIDTail:]
+	}
+	return Slug(name, 24, "project") + "-" + tail
+}
+
+// ValidProjectDir reports whether s can be a project directory: a ValidName without dots, so neither "." nor ".."
+// nor anything a session directory's parent could be mistaken for.
+func ValidProjectDir(s string) bool { return ValidName(s) && !strings.Contains(s, ".") }
+
+// ProjectWork holds a project's main checkouts (Work/<project>/<repo>) and its session directories (SessionsRoot).
+func ProjectWork(projectDir string) string { return path.Join(Work, projectDir) }
+
+// SessionsRoot holds a project's session directories: SessionsRoot/<name>/<repo>.
+func SessionsRoot(projectDir string) string { return path.Join(Work, projectDir, ".sessions") }
+
 // SessionDir holds one sibling worktree per repository; it is the agent's working directory when there are several
 // (host.Spec.Cwd says which).
-func SessionDir(name string) string { return path.Join(Sessions, name) }
+func SessionDir(projectDir, name string) string { return path.Join(SessionsRoot(projectDir), name) }
 
 // Worktree is a repository's worktree in a session.
-func Worktree(session, repo string) string { return path.Join(Sessions, session, repo) }
+func Worktree(projectDir, session, repo string) string {
+	return path.Join(SessionsRoot(projectDir), session, repo)
+}
 
 // Checkout is a repository's main checkout, the source of its worktrees.
-func Checkout(repo string) string { return path.Join(Work, repo) }
+func Checkout(projectDir, repo string) string { return path.Join(Work, projectDir, repo) }
 
 // EventLog is a session's append-only log.
 func EventLog(sessionID string) string { return path.Join(Logs, sessionID, "events.jsonl") }
@@ -221,7 +266,9 @@ func SessionEnvFile(sessionID string) string { return path.Join(SessionEnvDir, s
 
 // SessionClaim names the session id that owns a session directory: flowd never puts a second session's worktrees
 // into a directory another session id claimed, and frees the claim when it removes the worktrees.
-func SessionClaim(name string) string { return path.Join(State, "session-dirs", name) }
+func SessionClaim(projectDir, name string) string {
+	return path.Join(State, "session-dirs", projectDir, name)
+}
 
 // HostSocket is where a session host takes commands and live subscriptions.
 func HostSocket(sessionID string) string { return path.Join(Run, "sessions", sessionID, "host.sock") }
@@ -277,9 +324,10 @@ func JobEnvFile(id string) string { return path.Join(SessionEnvDir, "job-"+id+".
 // SetupScript is a repository's setup script, relative to its main checkout.
 const SetupScript = ".flow/setup.sh"
 
-// SetupJobID is the job that runs a repository's setup script (RepoDir name): one per repository and instance, so a
-// restarted Flow or flowd finds it again instead of starting a second.
-func SetupJobID(repoDir string) string { return "setup-" + repoDir }
+// SetupJobID is the job that runs a repository's setup script (ProjectDir, RepoDir name): one per repository of a
+// project and instance, so a restarted Flow or flowd finds it again instead of starting a second. Flow refuses a
+// project whose ids would not be a ValidName.
+func SetupJobID(projectDir, repoDir string) string { return "setup-" + projectDir + "-" + repoDir }
 
 // ConfigSyncJobPrefix starts every config sync's job id.
 const ConfigSyncJobPrefix = "config-sync-"

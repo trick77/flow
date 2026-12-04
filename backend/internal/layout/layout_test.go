@@ -8,33 +8,35 @@ import (
 func TestPaths(t *testing.T) {
 	id := "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d"
 	for got, want := range map[string]string{
-		SessionDir("flaky"):           "/home/flow/work/.sessions/flaky",
-		Worktree("flaky", "riptide"):  "/home/flow/work/.sessions/flaky/riptide",
-		Checkout("riptide"):           "/home/flow/work/riptide",
-		EventLog(id):                  "/var/lib/flow/sessions/" + id + "/events.jsonl",
-		HostSocket(id):                "/run/flow/sessions/" + id + "/host.sock",
-		SessionSpecFile(id):           "/var/lib/flow/sessions/" + id + "/spec.json",
-		SessionClaim("flaky"):         "/var/lib/flow/session-dirs/flaky",
-		TerminalSocket("t1"):          "/run/flow/terminals/t1.sock",
-		Release("0.3.0"):              "/opt/flow/releases/0.3.0",
-		HostUnit(id):                  "flow-session-" + id + ".service",
-		HostUnitSession(HostUnit(id)): id,
-		HostUnits:                     "flow-session-*",
-		TerminalUnit("t1"):            "flow-term-t1.service",
-		JobUnit("j1"):                 "flow-job-j1.service",
-		JobLog("j1"):                  "/var/lib/flow/jobs/j1.log",
-		JobResult("setup-ship"):       "/var/lib/flow/jobs/setup-ship.json",
-		JobEnvFile("setup-ship"):      "/run/flow/session-env/job-setup-ship.env",
-		SetupJobID("ship"):            "setup-ship",
-		ProviderEnv:                   "/run/flow/credentials/providers.env",
-		OpenCodeEnv:                   "/run/flow/credentials/opencode.env",
-		OpenCodeRestart:               "/run/flow/credentials/opencode.restart",
-		OpenCodeCLI:                   "/usr/local/bin/opencode",
-		ProjectsFile:                  "/run/flow/projects.json",
-		SecretsDir:                    "/run/flow/secrets",
-		SecretFile(id, "db-password"): "/run/flow/secrets/" + id + "/db-password",
-		SecretPendingDir(id):          "/run/flow/secrets/" + id + "/.pending",
-		SecretPendingFile(id, "k1"):   "/run/flow/secrets/" + id + "/.pending/k1",
+		ProjectWork("web-4c5d"):                  "/home/flow/work/web-4c5d",
+		SessionsRoot("web-4c5d"):                 "/home/flow/work/web-4c5d/.sessions",
+		SessionDir("web-4c5d", "flaky"):          "/home/flow/work/web-4c5d/.sessions/flaky",
+		Worktree("web-4c5d", "flaky", "riptide"): "/home/flow/work/web-4c5d/.sessions/flaky/riptide",
+		Checkout("web-4c5d", "riptide"):          "/home/flow/work/web-4c5d/riptide",
+		EventLog(id):                             "/var/lib/flow/sessions/" + id + "/events.jsonl",
+		HostSocket(id):                           "/run/flow/sessions/" + id + "/host.sock",
+		SessionSpecFile(id):                      "/var/lib/flow/sessions/" + id + "/spec.json",
+		SessionClaim("web-4c5d", "flaky"):        "/var/lib/flow/session-dirs/web-4c5d/flaky",
+		TerminalSocket("t1"):                     "/run/flow/terminals/t1.sock",
+		Release("0.3.0"):                         "/opt/flow/releases/0.3.0",
+		HostUnit(id):                             "flow-session-" + id + ".service",
+		HostUnitSession(HostUnit(id)):            id,
+		HostUnits:                                "flow-session-*",
+		TerminalUnit("t1"):                       "flow-term-t1.service",
+		JobUnit("j1"):                            "flow-job-j1.service",
+		JobLog("j1"):                             "/var/lib/flow/jobs/j1.log",
+		JobResult("setup-ship"):                  "/var/lib/flow/jobs/setup-ship.json",
+		JobEnvFile("setup-ship"):                 "/run/flow/session-env/job-setup-ship.env",
+		SetupJobID("web-4c5d", "ship"):           "setup-web-4c5d-ship",
+		ProviderEnv:                              "/run/flow/credentials/providers.env",
+		OpenCodeEnv:                              "/run/flow/credentials/opencode.env",
+		OpenCodeRestart:                          "/run/flow/credentials/opencode.restart",
+		OpenCodeCLI:                              "/usr/local/bin/opencode",
+		ProjectsFile:                             "/run/flow/projects.json",
+		SecretsDir:                               "/run/flow/secrets",
+		SecretFile(id, "db-password"):            "/run/flow/secrets/" + id + "/db-password",
+		SecretPendingDir(id):                     "/run/flow/secrets/" + id + "/.pending",
+		SecretPendingFile(id, "k1"):              "/run/flow/secrets/" + id + "/.pending/k1",
 	} {
 		if got != want {
 			t.Errorf("got %s, want %s", got, want)
@@ -80,6 +82,43 @@ func TestValidName(t *testing.T) {
 	} {
 		if ValidName(s) != want {
 			t.Errorf("ValidName(%q) = %v", s, !want)
+		}
+	}
+}
+
+func TestProjectDir(t *testing.T) {
+	id := "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d"
+	for name, want := range map[string]string{
+		"Flow Web":                               "flow-web-3b4c5d",
+		"  --Ümlaut & Co.--  ":                   "mlaut-co-3b4c5d",
+		"":                                       "project-3b4c5d",
+		"!!!":                                    "project-3b4c5d",
+		"the quick brown fox jumps over the dog": "the-quick-brown-fox-3b4c5d",
+		strings.Repeat("x", 30):                  strings.Repeat("x", 24) + "-3b4c5d",
+		"abcdefghijklmnopqrstuvw yz":             "abcdefghijklmnopqrstuvw-3b4c5d",
+	} {
+		got := ProjectDir(name, id)
+		if got != want {
+			t.Errorf("ProjectDir(%q) = %q, want %q", name, got, want)
+		}
+		if !ValidProjectDir(got) {
+			t.Errorf("ProjectDir(%q) = %q is not valid", name, got)
+		}
+	}
+	// Two ids made in the same millisecond share their head, never (practically) their tail.
+	if ProjectDir("a", "0193a8f2-5d1e-7c3a-9b2e-000000aaaaaa") == ProjectDir("a", "0193a8f2-5d1e-7c3a-9b2e-000000bbbbbb") {
+		t.Error("ProjectDir ignores the id's tail")
+	}
+}
+
+func TestValidProjectDir(t *testing.T) {
+	for s, want := range map[string]bool{
+		"flow-web-3b4c5d": true, "p1": true,
+		"": false, ".": false, "..": false, "a.b": false, ".sessions": false, "A": false, "a/b": false,
+		strings.Repeat("a", 64): false,
+	} {
+		if ValidProjectDir(s) != want {
+			t.Errorf("ValidProjectDir(%q) = %v", s, !want)
 		}
 	}
 }

@@ -208,10 +208,12 @@ const (
 	GitHubDisconnected = "disconnected"
 )
 
-// RepoSpec asks for a main checkout under ~/work/<name>, cloned or fetched.
+// RepoSpec asks for a main checkout (layout.Checkout), cloned or fetched.
 type RepoSpec struct {
 	Repo          string `json:"repo"` // owner/name
 	DefaultBranch string `json:"defaultBranch"`
+	// ProjectDir is the project's directory (layout.ProjectDir); flowd refuses an empty or invalid one.
+	ProjectDir string `json:"projectDir,omitempty"`
 }
 
 // RepoState is a main checkout after EnsureRepo.
@@ -253,8 +255,10 @@ type SessionSpec struct {
 	ID string `json:"id"`
 	// ProjectID is the session's project, for the flow tool server (it marks that project current); absent from a
 	// Flow before it.
-	ProjectID         string               `json:"projectId,omitempty"`
-	Name              string               `json:"name"` // directory under ~/work/.sessions
+	ProjectID string `json:"projectId,omitempty"`
+	Name      string `json:"name"` // directory under layout.SessionsRoot(ProjectDir)
+	// ProjectDir is the session's project directory (layout.ProjectDir); flowd refuses an empty or invalid one.
+	ProjectDir        string               `json:"projectDir,omitempty"`
 	Provider          event.Provider       `json:"provider"`
 	ClaudeAuth        event.ClaudeAuth     `json:"claudeAuth,omitempty"`
 	Model             string               `json:"model"`
@@ -479,6 +483,8 @@ type JobSpec struct {
 	Kind JobKind `json:"kind"`
 	// Repo is owner/name for JobSetup, the config repository for JobConfigSync (empty for a config sync: unlink).
 	Repo string `json:"repo"`
+	// ProjectDir is the project directory of a JobSetup's repository (layout.ProjectDir); unused by a config sync.
+	ProjectDir string `json:"projectDir,omitempty"`
 	// Limits bound the job's unit as a session's (zero: unset); TimeoutSeconds ends it (0: flowd's default,
 	// JobTimeout).
 	Limits         Limits `json:"limits,omitzero"`

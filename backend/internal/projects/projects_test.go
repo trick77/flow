@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/store"
 )
 
@@ -398,6 +399,9 @@ func TestAPI(t *testing.T) {
 	if len(p.Repos) != 2 || p.Repos[0].FullName != "trick77/toolkit" || p.Sandbox.State != "setup" || len(sb.setups) != 1 {
 		t.Errorf("project %+v, setups %v", p, sb.setups)
 	}
+	if row, err := s.Get(t.Context(), p.ID); err != nil || row.Dir != layout.ProjectDir("demo", p.ID) {
+		t.Errorf("dir %q, %v", row.Dir, err)
+	}
 	var published []apitypes.AppEvent
 	a.Publish = func(e apitypes.AppEvent) { published = append(published, e) }
 	if w := call(t, a.CreateProject, "POST", "/api/projects", `{"name":"second","repos":["a/b"]}`, nil); w.Code != 201 ||
@@ -405,16 +409,17 @@ func TestAPI(t *testing.T) {
 		t.Errorf("create with an event stream: %d, events %+v", w.Code, published)
 	}
 	for body, code := range map[string]int{
-		`{"name":"demo","repos":["a/b"]}`:           http.StatusConflict,
-		`{"name":"","repos":["a/b"]}`:               http.StatusBadRequest,
-		`{"name":"x","repos":[]}`:                   http.StatusBadRequest,
-		`{"name":"x","repos":["nope"]}`:             http.StatusBadRequest,
-		`{"name":"x","repos":["a/b","A/B"]}`:        http.StatusBadRequest,
-		`{"name":"x","repos":["a/tool","b/Tool"]}`:  http.StatusBadRequest, // one directory for two repositories
-		`{"name":"x","repos":["a/.github"]}`:        http.StatusBadRequest, // valid on GitHub, not as a directory
-		`{"name":"x","repos":["a/_x"]}`:             http.StatusBadRequest,
-		`{"name":"x","repos":["a/broken"]}`:         http.StatusBadGateway,
-		`{"name":"x","repos":["a/b"],"extra":true}`: http.StatusBadRequest,
+		`{"name":"demo","repos":["a/b"]}`:                            http.StatusConflict,
+		`{"name":"","repos":["a/b"]}`:                                http.StatusBadRequest,
+		`{"name":"x","repos":[]}`:                                    http.StatusBadRequest,
+		`{"name":"x","repos":["nope"]}`:                              http.StatusBadRequest,
+		`{"name":"x","repos":["a/b","A/B"]}`:                         http.StatusBadRequest,
+		`{"name":"x","repos":["a/tool","b/Tool"]}`:                   http.StatusBadRequest, // one directory for two repositories
+		`{"name":"x","repos":["a/.github"]}`:                         http.StatusBadRequest, // valid on GitHub, not as a directory
+		`{"name":"x","repos":["a/_x"]}`:                              http.StatusBadRequest,
+		`{"name":"x","repos":["a/` + strings.Repeat("x", 56) + `"]}`: http.StatusBadRequest, // its setup job id would be too long
+		`{"name":"x","repos":["a/broken"]}`:                          http.StatusBadGateway,
+		`{"name":"x","repos":["a/b"],"extra":true}`:                  http.StatusBadRequest,
 	} {
 		if w := call(t, a.CreateProject, "POST", "/api/projects", body, nil); w.Code != code {
 			t.Errorf("%s: %d, want %d", body, w.Code, code)
@@ -610,5 +615,33 @@ func TestAPI_UpdateProject_color(t *testing.T) {
 	}
 	if got, _ := s.Get(ctx, "p1"); got.Color != "auto" || got.Name != "demo" {
 		t.Errorf("after refusals: %+v", got)
+	}
+}
+
+// A project from before 0020 gets its directory at Flow's start; one that has a directory keeps it.
+func TestSQL_FillDirs(t *testing.T) {
+	s := open(t)
+	ctx := t.Context()
+	const old, kept = "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d", "0193a8f2-5d1e-7c3a-9b2e-000000abcdef"
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO projects (id, name) VALUES (?, ?)`, old, "Old One"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Create(ctx, Project{ID: kept, Name: "Kept", Dir: "kept-mine"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // a second run changes nothing
+		if err := s.FillDirs(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if p, err := s.Get(ctx, old); err != nil || p.Dir != "old-one-3b4c5d" {
+			t.Errorf("old: %q, %v", p.Dir, err)
+		}
+		if p, err := s.Get(ctx, kept); err != nil || p.Dir != "kept-mine" {
+			t.Errorf("kept: %q, %v", p.Dir, err)
+		}
+	}
+	// Two projects never share a directory.
+	if err := s.Create(ctx, Project{ID: "x", Name: "x", Dir: "kept-mine"}, nil); err == nil {
+		t.Error("a second project took a directory")
 	}
 }
