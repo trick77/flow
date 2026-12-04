@@ -700,7 +700,9 @@ type API interface {
 	AttachTerminal(ctx context.Context, id string, size TerminalSize) (TerminalConn, error)
 	// CloseTerminal stops the terminal (its shell is hung up) and forgets its exit status.
 	CloseTerminal(ctx context.Context, id string) error
-	// Port forwards HTTP and WebSocket requests to the port inside the sandbox (localhost there), for previews.
+	// Port forwards HTTP and WebSocket requests to the port inside the sandbox (localhost there), for previews: the
+	// request's path reaches the app as the path below /v1/ports/<port>. Authorization is never forwarded to the app;
+	// only ports Ports lists are reachable.
 	Port(port int) http.Handler
 	// Ports lists the listeners a preview may reach, sorted by port.
 	Ports(ctx context.Context) ([]Listener, error)

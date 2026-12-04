@@ -95,11 +95,6 @@ func TestUnsupportedAndErrors(t *testing.T) {
 			t.Errorf("call %d: %v", i, err)
 		}
 	}
-	w := httptest.NewRecorder()
-	c.Port(3000).ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
-	if w.Code != http.StatusNotImplemented {
-		t.Errorf("port: %d", w.Code)
-	}
 	if !errors.Is(&Error{Body: flowdproto.ErrorBody{Code: flowdproto.CodeInvalid}}, flowdproto.ErrInvalid) ||
 		!errors.Is(&Error{Body: flowdproto.ErrorBody{Code: flowdproto.CodeRepoBroken}}, flowdproto.ErrRepoBroken) ||
 		!errors.Is(&Error{Body: flowdproto.ErrorBody{Code: flowdproto.CodeNotImplemented}}, flowdproto.ErrNotImplemented) ||

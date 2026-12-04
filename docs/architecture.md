@@ -808,6 +808,12 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   session unit's id; a terminal's session; a cwd inside a claimed session directory; for docker-proxy the container
   publishing the port (Engine API on `/var/run/docker.sock`, compose working_dir inside a session directory). Docker
   unreachable → no session, never a failed scan. An older flowd answers 404: the client's `ErrUnsupported`.
+  `/v1/ports/<port>/…` (any method, WebSocket upgrades included) proxies to that port on the sandbox's loopback
+  (127.0.0.1, ::1 when that refuses), behind the same bearer token, only for a port the cached scan lists; any other
+  is 404, refused and not listening alike, a dead upstream 502. The path below the prefix reaches the app with
+  `Host: localhost:<port>` (Vite refuses unknown hosts); `Authorization` and `Flow-Protocol` never do. No timeout,
+  streams flush at once (SSE, HMR). The client's `Port(port)` is the matching reverse proxy, flowd's answers as
+  they are.
 - **Missing bridge.** `docker network rm` deletes `flowbr0` even with the sandbox attached; it runs on, cut off,
   and Incus never re-attaches it. Flow checks the bridge's ports before every bring-up: bridge missing → the
   sandbox is `failed` (`sandbox_network_missing`), nothing is created, started or delivered and nothing retries by

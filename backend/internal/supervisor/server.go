@@ -105,8 +105,9 @@ func (s *Supervisor) Handler(token string) http.Handler {
 		reply(w, struct{}{}, s.DropSecret(r.Context(), r.PathValue("id"), r.PathValue("key")))
 	})
 	mux.HandleFunc(flowdproto.RouteJournal, s.journalRoute)
-	ports := &portCache{scan: s.Ports, now: time.Now}
+	ports := &portCache{scan: s.Ports, now: time.Now, log: s.o.Log}
 	mux.HandleFunc(flowdproto.RoutePorts, ports.route)
+	mux.HandleFunc(flowdproto.RoutePort, ports.proxy)
 	mux.HandleFunc(flowdproto.RouteEvents, s.events)
 	s.terminalRoutes(mux)
 	s.jobRoutes(mux)

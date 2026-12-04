@@ -101,6 +101,7 @@ type Fake struct {
 	janitors  []flowdproto.JanitorOptions
 	journal   map[string][]string
 	ports     []flowdproto.Listener
+	portHs    map[int]http.Handler
 	// secrets holds PutSecret's values by session id and name (secretKey); secretPuts and secretDrops count calls.
 	secrets     map[string][]byte
 	secretPuts  int
@@ -952,10 +953,32 @@ func journalUnit(name string) bool {
 	return ok && layout.ValidName(id)
 }
 
-// Port implements flowdproto.API with a page that names the port.
+// SetPortHandler puts h behind port: Port hands it out instead of the default page (nil: the page again).
+func (f *Fake) SetPortHandler(port int, h http.Handler) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.portHs == nil {
+		f.portHs = map[int]http.Handler{}
+	}
+	if h == nil {
+		delete(f.portHs, port)
+		return
+	}
+	f.portHs[port] = h
+}
+
+// Port implements flowdproto.API: what SetPortHandler set for port, else a page that names the port. The handler is
+// looked up per request, so a later SetPortHandler reaches handlers Port returned before.
 func (f *Fake) Port(port int) http.Handler {
 	page := fmt.Sprintf("preview of port %d", port)
-	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		h := f.portHs[port]
+		f.mu.Unlock()
+		if h != nil {
+			h.ServeHTTP(w, r)
+			return
+		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = io.WriteString(w, page)
 	})

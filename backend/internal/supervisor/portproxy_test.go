@@ -1,0 +1,266 @@
+package supervisor
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/trick77/flow/internal/flowdproto"
+)
+
+// upstreamPort is the port of an httptest server on 127.0.0.1.
+func upstreamPort(t *testing.T, srv *httptest.Server) int {
+	t.Helper()
+	_, p, err := net.SplitHostPort(srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _ := strconv.Atoi(p)
+	return n
+}
+
+// proxyServer serves RoutePort over a cache whose scan lists ports; scans counts the scans.
+func proxyServer(t *testing.T, scans *atomic.Int32, ports ...int) *httptest.Server {
+	t.Helper()
+	c := &portCache{now: time.Now, log: slog.New(slog.DiscardHandler),
+		scan: func(context.Context) ([]flowdproto.Listener, error) {
+			if scans != nil {
+				scans.Add(1)
+			}
+			ls := []flowdproto.Listener{}
+			for _, p := range ports {
+				ls = append(ls, flowdproto.Listener{Port: p, Loopback: true})
+			}
+			return ls, nil
+		}}
+	mux := http.NewServeMux()
+	mux.HandleFunc(flowdproto.RoutePort, c.proxy)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func errCode(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	var b flowdproto.ErrorBody
+	if err := json.NewDecoder(resp.Body).Decode(&b); err != nil {
+		t.Fatalf("error body: %v", err)
+	}
+	return b.Code
+}
+
+func TestPortProxyRequest(t *testing.T) {
+	type seen struct {
+		method, uri, host, auth, proto, fwdHost, fwdProto, body string
+	}
+	got := make(chan seen, 4)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got <- seen{r.Method, r.RequestURI, r.Host, r.Header.Get("Authorization"), r.Header.Get(flowdproto.HeaderProtocol),
+			r.Header.Get("X-Forwarded-Host"), r.Header.Get("X-Forwarded-Proto"), string(b)}
+		w.Header().Set("X-App", "yes")
+		w.WriteHeader(http.StatusTeapot)
+		_, _ = io.WriteString(w, "app")
+	}))
+	defer up.Close()
+	port := upstreamPort(t, up)
+	var scans atomic.Int32
+	srv := proxyServer(t, &scans, port)
+	p := strconv.Itoa(port)
+
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/ports/"+p+"/a/b%2Fc/?x=1&y=%20", strings.NewReader("hi"))
+	req.Header.Set("Authorization", "Bearer secret")
+	req.Header.Set(flowdproto.HeaderProtocol, "1")
+	req.Header.Set("X-Forwarded-Host", "preview.example")
+	req.Header.Set("X-Forwarded-Proto", "https")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusTeapot || string(b) != "app" || resp.Header.Get("X-App") != "yes" {
+		t.Errorf("answer %d %q %v", resp.StatusCode, b, resp.Header)
+	}
+	s := <-got
+	want := seen{http.MethodPost, "/a/b%2Fc/?x=1&y=%20", "localhost:" + p, "", "", "preview.example", "https", "hi"}
+	if s != want {
+		t.Errorf("upstream saw %+v, want %+v", s, want)
+	}
+
+	// The root keeps its slash; no caller X-Forwarded-* → none set.
+	resp, err = http.Get(srv.URL + "/v1/ports/" + p + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if s := <-got; s.uri != "/" || s.fwdHost != "" || s.fwdProto != "" || s.host != "localhost:"+p {
+		t.Errorf("root: %+v", s)
+	}
+	if n := scans.Load(); n != 1 {
+		t.Errorf("%d scans for two requests within the cache's second", n)
+	}
+}
+
+func TestPortProxyRefusals(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("an unlisted port was reached")
+	}))
+	defer up.Close()
+	unlisted := upstreamPort(t, up)
+
+	dead, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, dp, _ := net.SplitHostPort(dead.Addr().String())
+	_ = dead.Close()
+	deadPort, _ := strconv.Atoi(dp)
+
+	srv := proxyServer(t, nil, deadPort)
+	for _, c := range []struct {
+		path   string
+		status int
+		code   string
+	}{
+		{"/v1/ports/" + strconv.Itoa(unlisted) + "/", http.StatusNotFound, flowdproto.CodeNotFound},
+		{"/v1/ports/" + dp + "/x", http.StatusBadGateway, flowdproto.CodeBusy},
+		{"/v1/ports/0/", http.StatusBadRequest, flowdproto.CodeInvalid},
+		{"/v1/ports/065535/", http.StatusBadRequest, flowdproto.CodeInvalid},
+		{"/v1/ports/65536/", http.StatusBadRequest, flowdproto.CodeInvalid},
+		{"/v1/ports/+80/", http.StatusBadRequest, flowdproto.CodeInvalid},
+		{"/v1/ports/abc/", http.StatusBadRequest, flowdproto.CodeInvalid},
+	} {
+		resp, err := http.Get(srv.URL + c.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != c.status {
+			t.Errorf("%s: %d, want %d", c.path, resp.StatusCode, c.status)
+		} else if code := errCode(t, resp); code != c.code {
+			t.Errorf("%s: code %q, want %q", c.path, code, c.code)
+		}
+		_ = resp.Body.Close()
+	}
+}
+
+func TestCanonicalPort(t *testing.T) {
+	for s, want := range map[string]int{"1": 1, "80": 80, "65535": 65535, "0": 0, "": 0, "08": 0, "-1": 0,
+		"+1": 0, "65536": 0, "999999": 0, "1e3": 0, " 1": 0} {
+		n, ok := canonicalPort(s)
+		if ok != (want != 0) || ok && n != want {
+			t.Errorf("canonicalPort(%q) = %d, %v", s, n, ok)
+		}
+	}
+}
+
+func TestPortProxyWebSocket(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/hmr" || r.Header.Get("Authorization") != "" {
+			http.Error(w, "unexpected "+r.URL.Path, http.StatusBadRequest)
+			return
+		}
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.CloseNow() }()
+		for {
+			typ, b, err := c.Read(r.Context())
+			if err != nil {
+				return
+			}
+			if c.Write(r.Context(), typ, append([]byte("echo "), b...)) != nil {
+				return
+			}
+		}
+	}))
+	defer up.Close()
+	port := upstreamPort(t, up)
+	srv := proxyServer(t, nil, port)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	u := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/ports/" + strconv.Itoa(port) + "/hmr"
+	c, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer t"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.CloseNow() }()
+	for _, msg := range []string{"one", "two"} {
+		if err := c.Write(ctx, websocket.MessageText, []byte(msg)); err != nil {
+			t.Fatal(err)
+		}
+		_, b, err := c.Read(ctx)
+		if err != nil || string(b) != "echo "+msg {
+			t.Fatalf("read %q, %v", b, err)
+		}
+	}
+	_ = c.Close(websocket.StatusNormalClosure, "")
+}
+
+func TestPortProxySSEFlushes(t *testing.T) {
+	release := make(chan struct{})
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: first\n\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer up.Close()
+	defer close(release)
+	port := upstreamPort(t, up)
+	srv := proxyServer(t, nil, port)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/ports/"+strconv.Itoa(port)+"/events", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	line, err := bufio.NewReader(resp.Body).ReadString('\n')
+	if err != nil || line != "data: first\n" {
+		t.Fatalf("first event before the stream ended: %q, %v", line, err)
+	}
+}
+
+func TestPortProxyBehindToken(t *testing.T) {
+	s := New(Options{Root: t.TempDir(), Log: slog.New(slog.DiscardHandler)})
+	srv := httptest.NewServer(s.Handler("tok"))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/v1/ports/5173/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("without token: %d", resp.StatusCode)
+	}
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/ports/0/", nil)
+	req.Header.Set("Authorization", "Bearer tok")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("with token, bad port: %d", resp.StatusCode)
+	}
+}
