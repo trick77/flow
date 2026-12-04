@@ -103,6 +103,29 @@ func (s SQL) Get(ctx context.Context, id string) (Session, error) {
 	return se, notFound(err, "session "+id)
 }
 
+// GetByShortID returns every session whose id ends in "-" + short (a preview host's short id, the last group of a
+// UUIDv7), archived ones included. A short that is not 12 lowercase hex digits matches none: it must not reach the
+// LIKE pattern. A caller treats any count but one as not found.
+func (s SQL) GetByShortID(ctx context.Context, short string) ([]Session, error) {
+	if len(short) != 12 || strings.Trim(short, "0123456789abcdef") != "" {
+		return nil, nil
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE id LIKE '%-' || ? ORDER BY id`, short)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Session
+	for rows.Next() {
+		se, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, se)
+	}
+	return out, rows.Err()
+}
+
 // ByClientID implements Store.
 func (s SQL) ByClientID(ctx context.Context, clientID string) (Session, error) {
 	se, err := scan(s.DB.QueryRowContext(ctx, `SELECT `+cols+` FROM sessions WHERE client_id = ?`, clientID))

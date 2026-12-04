@@ -456,3 +456,34 @@ func TestAddr_matchesLoad(t *testing.T) {
 		t.Errorf("Addr unset = %q, want %q", got, DefaultAddr)
 	}
 }
+
+// The preview domain defaults to the public FQDN's parent (oidc) or localhost (dev); an explicit one is
+// lower-cased; anything but a bare domain fails the start.
+func TestLoad_previewDomain(t *testing.T) {
+	dev := map[string]string{"BACKEND_AUTH_MODE": "dev", "BACKEND_ADDR": "127.0.0.1:1"}
+	for _, tc := range []struct {
+		name string
+		vars map[string]string
+		want string
+	}{
+		{"oidc default", oidcVars(nil), "example.com"},
+		{"oidc deeper fqdn", oidcVars(map[string]string{"BACKEND_PUBLIC_FQDN": "Flow.Lab.Example.com"}), "lab.example.com"},
+		{"oidc one-label fqdn", oidcVars(map[string]string{"BACKEND_PUBLIC_FQDN": "flow"}), ""},
+		{"oidc override", oidcVars(map[string]string{"BACKEND_PREVIEW_DOMAIN": "Preview.Example.NET"}), "preview.example.net"},
+		{"dev default", dev, "localhost"},
+		{"dev override", map[string]string{"BACKEND_AUTH_MODE": "dev", "BACKEND_ADDR": "127.0.0.1:1",
+			"BACKEND_PREVIEW_DOMAIN": "dev.test"}, "dev.test"},
+	} {
+		cfg, err := Load(lookup(tc.vars))
+		if err != nil || cfg.PreviewDomain != tc.want {
+			t.Errorf("%s: preview domain %q, %v; want %q", tc.name, cfg.PreviewDomain, err, tc.want)
+		}
+	}
+	for _, bad := range []string{"*.example.com", "https://example.com", "example.com:443", "example.com.",
+		"example.com/x", "-x.com", "ex_ample.com"} {
+		if _, err := Load(lookup(oidcVars(map[string]string{"BACKEND_PREVIEW_DOMAIN": bad}))); err == nil ||
+			!strings.Contains(err.Error(), "BACKEND_PREVIEW_DOMAIN") {
+			t.Errorf("BACKEND_PREVIEW_DOMAIN=%q: %v", bad, err)
+		}
+	}
+}

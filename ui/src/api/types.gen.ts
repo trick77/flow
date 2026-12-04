@@ -910,6 +910,12 @@ export interface Preview {
   port: number;
   /** https://flow-<session short id>-<port>.<preview domain> */
   url: string;
+  /** Something listens on the port right now. */
+  listening?: boolean;
+  /** The listener belongs to no session (started outside one); every session's previews list it. */
+  shared?: boolean;
+  /** The listening process's name, when known. */
+  process?: string;
 }
 
 export interface PreviewList {

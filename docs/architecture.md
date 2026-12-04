@@ -1171,6 +1171,37 @@ subscription (each is dropped at its next send), and dev mode without the variab
 accepted only on the browser vendors' push hosts (Google, Mozilla, Apple, Microsoft). Every session shares the one
 owner: notifications isolate nothing between sessions.
 
+## Previews
+
+A dev server a session runs in the sandbox is reached at `flow-<short>-<port>.<preview domain>`
+(`BACKEND_PREVIEW_DOMAIN`; default the public FQDN's parent, `localhost` in dev mode, where the URL carries Flow's
+port and http). `short` is the last 12 hex digits of the session id (a UUIDv7's random last group), the port is
+canonical 1-65535; exactly one label sits before the domain. Flow dispatches such hosts before anything else, so a
+preview host never reaches `/api/*` or the UI; the request goes through flowd's `Port` reverse proxy (HTTP and
+WebSocket) to localhost:<port> inside the sandbox. A host whose short id matches no session, or more than one, or an
+archived one, is a 404 page; a sandbox that is not warm a 503 page: a preview never starts the sandbox. Each served
+request counts as activity of the session (`Touch`, at most once a minute).
+
+- Ticket: `createPreviewTicket` hands the UI `<preview origin>/__flow/ticket?t=<token>`: 32 random bytes, in memory,
+  valid 60 s, one use, bound to that host. Redeemed, it sets the host's cookie and redirects to `/` with
+  `Referrer-Policy: no-referrer` and `Cache-Control: no-store`; a failed redemption is a 403 page and logged, never
+  the token (the access log never logs a query).
+- Cookie: `__Host-flow-preview` (Secure, HttpOnly, Path=/, no Domain, SameSite=Lax; dev mode over http
+  `flow-preview`, not Secure), value `<expiry unix>.<HMAC-SHA256(key, host|expiry)>`, 12 h, so it holds for its host
+  only. The key is HKDF-SHA256 of `BACKEND_SESSION_SECRET` (info "flow preview cookie"), random per process in dev
+  mode: a restart there signs previews out. Every request but the ticket needs it, else a 403 page.
+- Stripped: the preview cookie and `Authorization` from the request (the app's own cookies pass); every `Set-Cookie`
+  with a `Domain` attribute from the response (host-only ones pass), so an app cannot set cookies for the domain.
+- Cross-session: a request whose `Origin` (or `Referer`, when `Sec-Fetch-Site` is not `same-origin` or `none`) names
+  the preview host of another session is refused (403); Flow's own origin may embed the preview. Previews of one
+  session share its trust.
+- Listing: `listPreviews` reads flowd's port scan (`Ports`): the session's own listeners, unattributed ones
+  (`shared`), and ports opened with `openPreview` (kept in Flow's memory; `listening: false` while nothing listens).
+- Residual risk: a preview page's script can still set a cookie with `Domain=<preview domain>` through
+  `document.cookie`, which Flow cannot strip. Every host under the domain receives it, the identity provider's too
+  if it lives there, so a page could fixate a cookie of it. Flow's own cookie is `__Host-` and immune; a separate
+  preview domain (`BACKEND_PREVIEW_DOMAIN`) avoids the rest.
+
 ## Failures
 
 | Failure | What happens | Recovery |
@@ -1211,7 +1242,8 @@ owner: notifications isolate nothing between sessions.
   but the auth endpoints needs the session cookie and answers `unauthenticated` without it; state changes must come
   from Flow's public origin.
 - Flow's API refuses requests whose `Origin`/`Referer` is a preview host (`preview_origin`); preview hosts get
-  their own host-only cookie through a one-use ticket; the proxy strips `Cookie` and `Authorization`.
+  their own host-only cookie through a one-use ticket; the proxy strips that cookie and `Authorization`
+  ("Previews").
 - Everything the sandbox sends (events, control requests, diffs) is untrusted input; a request's project is the
   calling session's (`sessions.project_id`), never an id the sandbox names.
 - Nothing on the sandbox network answers without authentication: sandboxes reach Flow's container there at L2.

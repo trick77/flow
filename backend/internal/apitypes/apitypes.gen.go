@@ -1171,6 +1171,12 @@ type Preview struct {
 	Port int `json:"port"`
 	// https://flow-<session short id>-<port>.<preview domain>
 	URL string `json:"url"`
+	// Something listens on the port right now.
+	Listening bool `json:"listening,omitempty"`
+	// The listener belongs to no session (started outside one); every session's previews list it.
+	Shared bool `json:"shared,omitempty"`
+	// The listening process's name, when known.
+	Process string `json:"process,omitempty"`
 }
 
 // PreviewList is part of the contract.

@@ -48,6 +48,12 @@ services:
       # Whatever certificate Traefik serves for the name (its own wildcard, say) covers it: no certresolver.
       traefik.http.routers.flow.tls: "true"
       traefik.http.routers.flow.service: flow
+      # Preview hosts, flow-<session short id>-<port>.<BACKEND_PREVIEW_DOMAIN>, to the same service (Traefik v3
+      # HostRegexp). Any domain: Flow checks the exact host name itself, so compose needs no variable for it.
+      traefik.http.routers.flow-preview.rule: HostRegexp(`^flow-[0-9a-f]{12}-[0-9]{1,5}\.`)
+      traefik.http.routers.flow-preview.entrypoints: websecure
+      traefik.http.routers.flow-preview.tls: "true"
+      traefik.http.routers.flow-preview.service: flow
       traefik.http.services.flow.loadbalancer.server.port: "8080"
     healthcheck:
       test: ["CMD", "/flow", "healthcheck"]

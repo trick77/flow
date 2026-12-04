@@ -85,6 +85,10 @@ type Config struct {
 	// renewal need only it, no client secret (docs/deploy.md, "GitHub App"). Empty: the GitHub connection is
 	// reported unavailable and repositories are reached anonymously.
 	GitHubClientID string
+	// PreviewDomain is the domain preview hosts live under, flow-<short>-<port>.<PreviewDomain>
+	// (BACKEND_PREVIEW_DOMAIN). Unset: oidc mode takes BACKEND_PUBLIC_FQDN's parent (flow.example.com: example.com),
+	// dev mode localhost (browsers resolve *.localhost to loopback). Empty: previews are off.
+	PreviewDomain string
 	// Helper is the helper model (internal/helper): session titles. Zero: off, titles stay derived from the first
 	// message.
 	Helper Helper
@@ -234,6 +238,7 @@ func Load(getenv func(string) string) (Config, error) {
 			r.Fail("BACKEND_AUTH_MODE=oidc needs BACKEND_SEAL_KEY (32 bytes, base64): credentials are stored sealed")
 		}
 	}
+	cfg.PreviewDomain = loadPreviewDomain(r, cfg)
 	if cfg.IncusURL != "" {
 		if cfg.IncusCert == "" || cfg.IncusKey == "" || cfg.IncusServerCert == "" {
 			r.Fail("BACKEND_INCUS_URL needs BACKEND_INCUS_CERT, BACKEND_INCUS_KEY and BACKEND_INCUS_SERVER_CERT")
@@ -288,6 +293,27 @@ func loadHelper(r *env.Reader, getenv func(string) string) Helper {
 		return Helper{}
 	}
 	return Helper{Model: model}
+}
+
+// loadPreviewDomain reads BACKEND_PREVIEW_DOMAIN, a bare host name, lower-cased; unset, the mode's default: the
+// public FQDN's parent in oidc mode (none for a one-label FQDN: previews off), localhost in dev mode.
+func loadPreviewDomain(r *env.Reader, cfg Config) string {
+	if d := r.String("BACKEND_PREVIEW_DOMAIN", ""); d != "" {
+		u, err := url.Parse("https://" + d)
+		if err != nil || u.Hostname() != d || !hostName(d) {
+			r.Fail("BACKEND_PREVIEW_DOMAIN: want a bare domain such as example.com (no scheme, port, path, wildcard "+
+				"or trailing dot), got %q", d)
+			return ""
+		}
+		return strings.ToLower(d)
+	}
+	if cfg.AuthMode == AuthDev {
+		return "localhost"
+	}
+	if _, parent, ok := strings.Cut(strings.TrimPrefix(cfg.OIDC.PublicURL, "https://"), "."); ok {
+		return parent
+	}
+	return ""
 }
 
 // loadOIDC reads the oidc mode's settings; every one but the TTL and one of subject and group is required.
