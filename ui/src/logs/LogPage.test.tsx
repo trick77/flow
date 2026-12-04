@@ -229,6 +229,7 @@ describe("LogPage", () => {
       "GET /api/logs": page([
         jan(3, "sb-a"),
         jan(2, "sb-b", {
+          at: OLD,
           level: "WARN",
           msg: "janitor: sandbox not reached",
           project: "gone",
@@ -247,6 +248,14 @@ describe("LogPage", () => {
     expect(members[0].textContent).toContain("alpha");
     expect(members[0].textContent).toContain("1 release removed, 2.0 MB freed");
     expect(members[1].textContent).toContain("not reached");
+    // Each member shows its own time, as the row shows its own.
+    const times = [...members].map(
+      (m) => m.querySelector(".log-time")?.textContent,
+    );
+    expect(times).toEqual([
+      formatTime(new Date(NOW)),
+      formatTime(new Date(OLD)),
+    ]);
   });
 
   it("loads older records below", async () => {

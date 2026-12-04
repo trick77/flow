@@ -99,9 +99,20 @@ describe("groupRecords", () => {
   it("keeps a pass's key when a newer member arrives on top", () => {
     const top = [jan("r9", "a"), jan("r9", "b")];
     const [before] = groupRecords(top);
-    const [after] = groupRecords([jan("r9", "z"), ...top]);
-    expect(after.kind).toBe("pass");
+    const newer = jan(
+      "r9",
+      "z",
+      {},
+      { id: top[0].id + 100, at: "2026-12-03T10:05:00Z" },
+    );
+    const rows = groupRecords([newer, ...top]);
+    const after = rows[0];
+    if (after.kind !== "pass") throw new Error("not a pass");
+    expect(rows).toHaveLength(1);
     expect(after.key).toBe(before.key);
+    expect(after.at).toBe(newer.at);
+    expect(after.members[0]).toBe(newer);
+    expect(after.members).toHaveLength(3);
   });
 
   it("folds a pass interrupted by sandbox starts into one row", () => {

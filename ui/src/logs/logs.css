@@ -177,15 +177,15 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* A pass's members, under the row's level column. */
+/* A pass's members: time and level under the row's, then their own columns. */
 .log-members {
   margin: 0;
-  padding: 2px 8px 10px calc(8px + 3.25rem + 10px);
+  padding: 2px 8px 10px;
   list-style: none;
 }
 .log-member {
   display: grid;
-  grid-template-columns: 3.5rem 9.5rem 6.5rem minmax(0, 1fr);
+  grid-template-columns: 3.25rem 3.5rem 9.5rem 6.5rem minmax(0, 1fr);
   align-items: baseline;
   gap: 10px;
   padding: 4px 0;
@@ -229,11 +229,8 @@
     max-width: none;
     flex: 1 1 140px;
   }
-  .log-members {
-    padding-left: 8px;
-  }
   .log-member {
-    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-columns: auto auto auto minmax(0, 1fr);
   }
   .log-member-text {
     grid-column: 1 / -1;
