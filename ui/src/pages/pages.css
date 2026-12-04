@@ -992,6 +992,10 @@ textarea.input.prose {
   .conn-main .label-pill {
     margin-left: 42px;
   }
+  /* A second pill sits next to the first, the row's gap apart. */
+  .conn-main .label-pill + .label-pill {
+    margin-left: 0;
+  }
   .conn-main .acts {
     margin-left: auto;
   }

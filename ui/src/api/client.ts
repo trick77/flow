@@ -16,6 +16,7 @@ import {
   type GitHubConnection,
   type GitHubInstallations,
   type GitHubRepoList,
+  type Harness,
   type InterruptRequest,
   type LogPage,
   type MessageAccepted,
@@ -376,6 +377,12 @@ export function deleteApiKey(keyId: string): Promise<void> {
 // listApiTokens is every read-only API token, newest first; never a secret.
 export function listApiTokens(): Promise<ApiToken[]> {
   return request<ApiToken[]>("GET", "/api/tokens");
+}
+
+// listHarnesses is each agent CLI: the version this release pins, the newest
+// upstream one and how many sandboxes run an older one than pinned.
+export function listHarnesses(): Promise<Harness[]> {
+  return request<Harness[]>("GET", "/api/harnesses");
 }
 
 // createApiToken makes a read-only API token living expiresInDays (0: never);

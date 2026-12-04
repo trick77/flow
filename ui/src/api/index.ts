@@ -25,6 +25,7 @@ export {
   listApiTokens,
   listGitHubInstallations,
   listGitHubRepos,
+  listHarnesses,
   listLogs,
   listProjects,
   listArchivedSessions,
