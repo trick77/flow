@@ -383,10 +383,9 @@ func (m *Manager) migrateLegacy(ctx context.Context, l LegacySandbox) (int, erro
 	}); err != nil {
 		return 0, fmt.Errorf("address %s not up in the guest: %w", addr, err)
 	}
-	api := m.Dialer.Dial(flowdproto.Endpoint{Sandbox: l.Instance, Address: net.JoinHostPort(addr.String(),
-		strconv.Itoa(flowdproto.Port)), Token: string(token)})
+	api := m.Dialer.Dial(legacyEndpoint(l.Instance, addr.String(), string(token)))
 	if err := m.legacyHello(ctx, api); err != nil {
-		return 0, fmt.Errorf("flowd: %w", err)
+		return 0, fmt.Errorf("hello: %w", err) // the error names flowd already
 	}
 	// A host left running (archived where Flow could not reach it) would write on past the LastSeq read below.
 	for _, id := range todo {
@@ -437,21 +436,28 @@ func (m *Manager) LegacyAPI(ctx context.Context, projectID string) (flowdproto.A
 		if err != nil {
 			return nil, fmt.Errorf("old sandbox %s: flowd token unreadable with this seal key: %w", l.Instance, err)
 		}
-		return m.Dialer.Dial(flowdproto.Endpoint{Sandbox: l.Instance, Address: net.JoinHostPort(l.IPv4,
-			strconv.Itoa(flowdproto.Port)), Token: string(token)}), nil
+		return m.Dialer.Dial(legacyEndpoint(l.Instance, l.IPv4, string(token))), nil
 	}
 	return nil, nil
 }
 
+// legacyEndpoint is an old sandbox's flowd: it was never redeployed and speaks the protocol of its day, so the
+// connection accepts flowdproto.LegacyProtocol (only the calls that kept their shape go to it).
+func legacyEndpoint(instance, ipv4, token string) flowdproto.Endpoint {
+	return flowdproto.Endpoint{Sandbox: instance, Address: net.JoinHostPort(ipv4, strconv.Itoa(flowdproto.Port)),
+		Token: token, MinProtocol: flowdproto.LegacyProtocol}
+}
+
 // legacyHello waits for an old flowd to answer. Not hello: what an old flowd reports must not reach the sandbox's
-// state (its Claude login).
+// state (its Claude login). A flowd outside LegacyProtocol..Protocol fails at once.
 func (m *Manager) legacyHello(ctx context.Context, api flowdproto.API) error {
 	deadline := time.Now().Add(m.Wait)
 	for {
 		hctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		_, err := api.Hello(hctx)
 		cancel()
-		if err == nil || errors.Is(err, flowdproto.ErrUnauthorized) || time.Now().After(deadline) {
+		if err == nil || errors.Is(err, flowdproto.ErrUnauthorized) || errors.Is(err, flowdproto.ErrProtocol) ||
+			time.Now().After(deadline) {
 			return err
 		}
 		select {

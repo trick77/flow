@@ -36,6 +36,18 @@ func TestUnsupportedAndErrors(t *testing.T) {
 	if _, err := c.Hello(ctx); !errors.Is(err, flowdproto.ErrProtocol) {
 		t.Errorf("newer flowd: %v", err)
 	}
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"protocol":1,"minProtocol":1}`))
+	}))
+	defer old.Close()
+	e := flowdproto.Endpoint{Address: strings.TrimPrefix(old.URL, "http://"), Token: "t"}
+	if _, err := NewDialer().Dial(e).Hello(ctx); !errors.Is(err, flowdproto.ErrProtocol) {
+		t.Errorf("protocol-1 flowd on a current endpoint: %v", err)
+	}
+	e.MinProtocol = flowdproto.LegacyProtocol
+	if h, err := NewDialer().Dial(e).Hello(ctx); err != nil || h.Protocol != 1 {
+		t.Errorf("protocol-1 flowd on a legacy endpoint: %+v, %v", h, err)
+	}
 	if _, err := c.Command(ctx, flowdEventCommand("busy")); !errors.Is(err, flowdproto.ErrUnavailable) {
 		t.Errorf("busy: %v", err)
 	}
