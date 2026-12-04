@@ -406,7 +406,7 @@ func (a *API) InterruptTurn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, _, err := a.Sessions.CommandIfRunning(r.Context(), se.ID, "interrupt-"+store.NewID(), event.CmdTurnInterrupt,
-		event.TurnInterrupt{Background: in.Background}); err != nil {
+		event.TurnInterrupt{Background: in.Background, Shells: in.Shells}); err != nil {
 		httpapi.WriteError(w, err)
 		return
 	}

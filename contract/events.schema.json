@@ -656,7 +656,8 @@
     "TurnInterrupt": {
       "type": "object",
       "properties": {
-        "background": { "type": "boolean", "description": "Stop the provider's background tasks instead of a turn; only acted on while no turn is open." }
+        "background": { "type": "boolean", "description": "Stop the provider's background tasks instead of a turn; only acted on while no turn is open." },
+        "shells": { "type": "boolean", "description": "Stop only the user's bash-mode commands (shell.run); a running turn and background tasks go on." }
       }
     },
     "ReplyDecision": { "type": "string", "enum": ["allow_once", "allow_always", "deny"] },

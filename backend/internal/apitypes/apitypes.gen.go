@@ -890,6 +890,8 @@ type MessageCreate struct {
 type InterruptRequest struct {
 	// Stop the provider's background tasks instead of the running turn; acted on only while no turn is open.
 	Background bool `json:"background,omitempty"`
+	// Stop only the user's bash-mode commands (shell.run); a running turn and background tasks go on.
+	Shells bool `json:"shells,omitempty"`
 }
 
 // MessageAccepted is part of the contract.

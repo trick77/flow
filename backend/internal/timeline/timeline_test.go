@@ -353,6 +353,14 @@ func TestInterruptTurn_backgroundIntent(t *testing.T) {
 	if c := r.fake.last(); c.Kind != event.CmdTurnInterrupt || json.Unmarshal(c.Data, &p) != nil || !p.Background {
 		t.Errorf("background stop sent %s %s", c.Kind, c.Data)
 	}
+	if c := r.post(t, "/s/"+r.id+"/interrupt", `{"shells":true}`); c != http.StatusNoContent {
+		t.Fatalf("shells stop: %d", c)
+	}
+	p = event.TurnInterrupt{}
+	if c := r.fake.last(); c.Kind != event.CmdTurnInterrupt || json.Unmarshal(c.Data, &p) != nil || !p.Shells ||
+		p.Background {
+		t.Errorf("shells stop sent %s %s", c.Kind, c.Data)
+	}
 	for _, body := range []string{`nope`, `{"background":"yes"}`, `{"turn":true}`} {
 		if c := r.post(t, "/s/"+r.id+"/interrupt", body); c != http.StatusBadRequest {
 			t.Errorf("interrupt %s: %d, want 400", body, c)
