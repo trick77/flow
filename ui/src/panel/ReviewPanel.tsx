@@ -186,19 +186,17 @@ function DiffBody({ diff, branch }: { diff: Diff; branch: string }) {
 
 function DiffError({
   code,
-  projectId,
   sandboxState,
   sandboxBusy = false,
   onRetry,
 }: {
   code: ErrorCode;
-  projectId: string;
   sandboxState?: SandboxState;
   sandboxBusy?: boolean;
   onRetry: () => void;
 }) {
   const { t } = useTranslation("panel");
-  const { starting, failed, start } = useSandboxStart(projectId);
+  const { starting, failed, start } = useSandboxStart();
   if (code !== "sandbox_unavailable") {
     return (
       <div className="rp-empty" role="alert">
@@ -320,7 +318,6 @@ function ResizeHandle({
 // and Escape closes it.
 export function ReviewPanel({
   sessionId,
-  projectId,
   branch,
   worktrees,
   worktreesError,
@@ -335,7 +332,6 @@ export function ReviewPanel({
   narrow = false,
 }: {
   sessionId: string;
-  projectId: string;
   branch: string;
   // undefined while the session's worktrees are being read.
   worktrees?: Worktree[];
@@ -398,7 +394,6 @@ export function ReviewPanel({
           // A new sandbox state ends a "starting" (as the sandbox notice).
           key={`${code}:${sandboxState ?? ""}:${sandboxBusy}`}
           code={code}
-          projectId={projectId}
           sandboxState={sandboxState}
           sandboxBusy={sandboxBusy}
           onRetry={onRefresh}

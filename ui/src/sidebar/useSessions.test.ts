@@ -172,3 +172,46 @@ describe("useSessions log.recorded", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe("useSessions sandbox", () => {
+  beforeEach(() => FakeEventSource.reset());
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("loads the one sandbox and keeps it by sandbox.updated alone", async () => {
+    routeFetch({
+      "GET /api/sessions": json(200, { items: [] }),
+      "GET /api/projects": json(200, { items: [] }),
+      "GET /api/sandbox": [
+        json(200, { state: "stopped" }),
+        json(503, { code: "sandbox_unavailable" }),
+      ],
+    });
+    const { result } = renderHook(() => useSessions(FakeEventSource));
+    await waitFor(() => expect(result.current.sandbox?.state).toBe("stopped"));
+    act(() =>
+      FakeEventSource.forUrl("/api/events")[0].emit("app", {
+        kind: "sandbox.updated",
+        sandbox: { state: "warm", busy: false },
+      }),
+    );
+    expect(result.current.sandbox?.state).toBe("warm");
+    // A frame without a sandbox changes nothing.
+    act(() =>
+      FakeEventSource.forUrl("/api/events")[0].emit("app", {
+        kind: "sandbox.updated",
+      }),
+    );
+    expect(result.current.sandbox?.state).toBe("warm");
+    // An answer never sets it: it may be older than the stream.
+    act(() =>
+      result.current.apply({
+        kind: "sandbox.updated",
+        sandbox: { state: "setup" },
+      }),
+    );
+    expect(result.current.sandbox?.state).toBe("warm");
+    // A reload that cannot read the sandbox keeps the one known.
+    await act(() => result.current.reload());
+    expect(result.current.sandbox?.state).toBe("warm");
+  });
+});

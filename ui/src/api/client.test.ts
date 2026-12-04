@@ -23,6 +23,9 @@ import {
   getProfile,
   getSession,
   getSessionDiff,
+  getSandbox,
+  getSetupLog,
+  retrySetup,
   sandboxAction,
   updateProfile,
   interruptTurn,
@@ -261,23 +264,40 @@ describe("API client", () => {
     expect(fetchMock.mock.calls[0][1]?.signal).toBe(ctl.signal);
   });
 
-  it("creates and deletes projects and drives their sandboxes", async () => {
+  it("creates and deletes projects, retries their setup and drives the sandbox", async () => {
     fetchMock.mockResolvedValueOnce(respond(201, { id: "p" }));
     fetchMock.mockResolvedValueOnce(respond(204));
+    fetchMock.mockResolvedValueOnce(respond(202, { id: "p 1" }));
     await createProject({ name: "n", repos: ["a/b"] });
     await deleteProject("p");
+    await retrySetup("p 1");
     for (const a of ["start", "stop", "rebuild"] as const) {
       fetchMock.mockResolvedValueOnce(respond(202, { state: "setup" }));
-      await expect(sandboxAction("p", a)).resolves.toEqual({ state: "setup" });
+      await expect(sandboxAction(a)).resolves.toEqual({ state: "setup" });
     }
+    fetchMock.mockResolvedValueOnce(respond(200, { state: "warm" }));
+    await expect(getSandbox()).resolves.toEqual({ state: "warm" });
+    for (let i = 0; i < 3; i++) {
+      fetchMock.mockResolvedValueOnce(
+        respond(200, { state: "failed", lines: [] }),
+      );
+    }
+    await getSetupLog();
+    await getSetupLog(5);
+    await getSetupLog(0, 1000);
     expect(
       fetchMock.mock.calls.map(([url, init]) => [url, init?.method]),
     ).toEqual([
       ["/api/projects", "POST"],
       ["/api/projects/p", "DELETE"],
-      ["/api/projects/p/sandbox/start", "POST"],
-      ["/api/projects/p/sandbox/stop", "POST"],
-      ["/api/projects/p/sandbox/rebuild", "POST"],
+      ["/api/projects/p%201/setup/retry", "POST"],
+      ["/api/sandbox/start", "POST"],
+      ["/api/sandbox/stop", "POST"],
+      ["/api/sandbox/rebuild", "POST"],
+      ["/api/sandbox", "GET"],
+      ["/api/sandbox/setup-log", "GET"],
+      ["/api/sandbox/setup-log?after=5", "GET"],
+      ["/api/sandbox/setup-log?tail=1000", "GET"],
     ]);
   });
 

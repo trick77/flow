@@ -149,6 +149,30 @@ afterEach(() => {
 });
 
 describe("SettingsPage", () => {
+  it("shows the sandbox before the harnesses and its chip in the header", async () => {
+    serve(profile, []);
+    await act(async () => {
+      render(
+        <SettingsPage
+          nav={null}
+          sandbox={{ state: "warm", flowdVersion: "0.9.0" }}
+        />,
+      );
+    });
+    const headings = screen
+      .getAllByRole("heading", { level: 2 })
+      .map((h) => h.textContent);
+    expect(headings.indexOf(en.sandbox)).toBe(
+      headings.indexOf(en.harnesses) - 1,
+    );
+    expect(
+      within(row(en.sandbox)).getByText(/flowd 0\.9\.0/),
+    ).toBeInTheDocument();
+    expect(screen.getByTitle(resources.en.shell.sandboxChipWarm)).toHaveClass(
+      "sbx-chip",
+    );
+  });
+
   it("shows the profile and which secrets are stored, never a value", async () => {
     serve({ ...profile, gitName: "Jan", gitEmail: "jan@example.com" }, [token]);
     await renderPage();

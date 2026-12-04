@@ -116,7 +116,7 @@ describe("agent catalog", () => {
       id,
       name: id,
       repos: [],
-      sandbox: { state: "warm" as const },
+      setup: { state: "none" as const, repos: [] },
       createdAt: "",
       defaultModel: "",
     });

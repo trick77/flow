@@ -19,8 +19,6 @@ import { formatNumber } from "../i18n/format";
 import { AgentPill } from "../shell/AgentPill";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { SIDEBAR_ID } from "../shell/drawer";
-import { sandboxBusy, sandboxDot } from "../api";
-import { sandboxLabelKey } from "../shell/Header";
 import { Icon, type IconName } from "../shell/Icon";
 import { UserMenu } from "../shell/UserMenu";
 import {
@@ -282,23 +280,6 @@ function NoticeBar({
   );
 }
 
-// SandboxDot is a project's sandbox state as a dot, named for screen readers
-// and in its tooltip.
-function SandboxDotMark({ project }: { project: Project }) {
-  const { t } = useTranslation("shell");
-  const label = t(
-    sandboxLabelKey(project.sandbox.state, sandboxBusy(project.sandbox)),
-  );
-  return (
-    <span
-      className={`sb-dot dot-${sandboxDot(project.sandbox)}`}
-      role="img"
-      aria-label={label}
-      title={label}
-    />
-  );
-}
-
 // AddButton is the "+" that starts a new session in one project.
 function AddButton({
   project,
@@ -385,7 +366,7 @@ function FoldedHint({ rows }: { rows: readonly Row[] }) {
 
 // ProjectHead is a project with sessions in the "By project" grouping: a
 // fold button with the badge, name and session count, then (folded) what
-// it hides, the sandbox dot and the "+". Without a project it is the head
+// it hides and the "+". Without a project it is the head
 // of the sessions of unknown projects.
 function ProjectHead({
   project,
@@ -402,8 +383,8 @@ function ProjectHead({
 }) {
   const { t } = useTranslation("sidebar");
   const count = countSessions(rows);
-  // The heading holds the fold button only; the dot and the "+" sit beside
-  // it, not inside.
+  // The heading holds the fold button only; the "+" sits beside it, not
+  // inside.
   return (
     <div className="sb-proj-head">
       <h2 className="sb-section-h sb-proj-h is-fold">
@@ -425,7 +406,6 @@ function ProjectHead({
         </button>
       </h2>
       {!open && <FoldedHint rows={rows} />}
-      {project && <SandboxDotMark project={project} />}
       {project && onAdd && <AddButton project={project} onAdd={onAdd} />}
     </div>
   );
@@ -466,7 +446,6 @@ function IdleProjects({
           >
             <ProjectBadge project={p} />
             <span className="nm">{p.name}</span>
-            <SandboxDotMark project={p} />
             {onAdd && <AddButton project={p} onAdd={onAdd} />}
           </li>
         ))}

@@ -21,7 +21,7 @@ const created: Project = {
   id: "p9",
   name: "x",
   repos: [],
-  sandbox: { state: "setup" },
+  setup: { state: "running", repos: [] },
   createdAt: "2026-11-28T10:00:00Z",
   defaultModel: "",
 };

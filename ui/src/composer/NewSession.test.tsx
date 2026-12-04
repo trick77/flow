@@ -25,7 +25,7 @@ const projects: Project[] = [
       { id: "r1", fullName: "dev/riptide", defaultBranch: "master" },
       { id: "r2", fullName: "dev/riptide-docs", defaultBranch: "main" },
     ],
-    sandbox: { state: "warm" },
+    setup: { state: "none", repos: [] },
     createdAt: "2026-11-01T00:00:00Z",
     defaultModel: "",
   },
@@ -33,7 +33,7 @@ const projects: Project[] = [
     id: "p2",
     name: "harbor",
     repos: [{ id: "r3", fullName: "dev/harbor", defaultBranch: "master" }],
-    sandbox: { state: "stopped" },
+    setup: { state: "none", repos: [] },
     createdAt: "2026-11-01T00:00:00Z",
     defaultModel: "",
   },
@@ -191,7 +191,7 @@ describe("NewSession", () => {
     expect(
       screen.getByRole("button", { name: "Permission mode: Plan" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Runs in the riptide sandbox")).toBeInTheDocument();
+    expect(screen.getByText("Runs in riptide")).toBeInTheDocument();
 
     fireEvent.keyDown(await box(), { key: "Enter" });
     await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
@@ -1264,7 +1264,7 @@ describe("NewSession", () => {
       fullName: `dev/${id}-${i}`,
       defaultBranch: "main",
     })),
-    sandbox: { state: "warm" },
+    setup: { state: "none", repos: [] },
     createdAt: "2026-11-01T00:00:00Z",
     defaultModel: "",
   });

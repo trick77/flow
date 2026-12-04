@@ -61,7 +61,7 @@ describe("SetupLog", () => {
       { status: 200, body: { state: "failed", lines: lines(501, 1000) } },
       { status: 200, body: { state: "failed", lines: lines(1, 1000) } },
     ]);
-    render(<SetupLog projectId="p 1" />);
+    render(<SetupLog />);
     expect(screen.getByRole("status")).toHaveTextContent(en.setupLogLoading);
     const log = await screen.findByLabelText(en.setupLog);
     expect(log.textContent?.split("\n")).toHaveLength(1000);
@@ -80,15 +80,45 @@ describe("SetupLog", () => {
     expect(log.textContent).toMatch(/^line 1\n/);
     expect(log.textContent?.split("\n")).toHaveLength(2500);
     expect(calls).toEqual([
-      "/api/projects/p%201/sandbox/setup-log?tail=1000",
-      "/api/projects/p%201/sandbox/setup-log?after=500",
-      "/api/projects/p%201/sandbox/setup-log",
+      "/api/sandbox/setup-log?tail=1000",
+      "/api/sandbox/setup-log?after=500",
+      "/api/sandbox/setup-log",
     ]);
+  });
+
+  it("shows only the given repositories' parts", async () => {
+    const text = [
+      "tail of an earlier part",
+      "== dev/a: .flow/setup.sh ==",
+      "a 1",
+      "== dev/b: .flow/setup.sh ==",
+      "b 1",
+      "b 2",
+      "== dev/c: checkout failed ==",
+    ];
+    serve([
+      {
+        status: 200,
+        body: {
+          state: "failed",
+          lines: text.map((t, i) => ({ n: i + 1, text: t })),
+        },
+      },
+    ]);
+    render(<SetupLog repos={["dev/b", "dev/c"]} />);
+    expect((await screen.findByLabelText(en.setupLog)).textContent).toBe(
+      [
+        "== dev/b: .flow/setup.sh ==",
+        "b 1",
+        "b 2",
+        "== dev/c: checkout failed ==",
+      ].join("\n"),
+    );
   });
 
   it("says nothing of truncation for a log shown whole", async () => {
     serve([{ status: 200, body: { state: "failed", lines: lines(1, 3) } }]);
-    render(<SetupLog projectId="p1" />);
+    render(<SetupLog />);
     expect(await screen.findByLabelText(en.setupLog)).toHaveTextContent(
       "line 3",
     );
@@ -97,29 +127,42 @@ describe("SetupLog", () => {
 
   it("says an empty log and a refusal", async () => {
     serve([{ status: 200, body: { state: "failed", lines: [] } }]);
-    const { unmount } = render(<SetupLog projectId="p1" />);
+    const { unmount } = render(<SetupLog />);
     expect(await screen.findByText(en.setupLogEmpty)).toBeInTheDocument();
     unmount();
     serve([{ status: 503, body: { code: "sandbox_unavailable" } }]);
-    render(<SetupLog projectId="p1" />);
+    render(<SetupLog />);
     expect(await screen.findByRole("alert")).toHaveTextContent(
       `${en.setupLogFailed} ${resources.en.errors.sandbox_unavailable}`,
     );
   });
 
-  it("is offered on the Projects page only for a failed setup script", async () => {
-    const p = (errorCode?: "sandbox_setup_failed" | "internal"): Project => ({
-      id: errorCode ?? "ok",
-      name: errorCode ?? "ok",
-      repos: [],
-      sandbox: { state: "failed", errorCode },
+  it("is offered on the Projects page only for a failed setup", async () => {
+    const p = (id: string, state: "failed" | "running" | "done"): Project => ({
+      id,
+      name: id,
+      repos: [{ id: `${id}-r`, fullName: `dev/${id}`, defaultBranch: "main" }],
+      setup: { state, repos: [{ repo: `dev/${id}`, state }] },
       createdAt: "2026-11-26T10:00:00Z",
       defaultModel: "",
     });
-    serve([{ status: 200, body: { state: "failed", lines: lines(1, 1) } }]);
+    serve([
+      {
+        status: 200,
+        body: {
+          state: "warm",
+          lines: [
+            { n: 1, text: "== dev/broken: .flow/setup.sh ==" },
+            { n: 2, text: "exit 1" },
+            { n: 3, text: "== dev/fine: .flow/setup.sh ==" },
+            { n: 4, text: "ok" },
+          ],
+        },
+      },
+    ]);
     render(
       <ProjectsPage
-        projects={[p("sandbox_setup_failed"), p("internal")]}
+        projects={[p("broken", "failed"), p("fine", "done")]}
         loaded
         error={null}
         onEvent={() => {}}
@@ -127,14 +170,13 @@ describe("SetupLog", () => {
       />,
     );
     expect(
-      screen.getByText(resources.en.errors.sandbox_setup_failed),
+      screen.getByText(en.setupFailed.replace("{{repos}}", "dev/broken")),
     ).toBeInTheDocument();
     const show = screen.getAllByRole("button", { name: en.setupLog });
     expect(show).toHaveLength(1);
     fireEvent.click(show[0]);
-    expect(await screen.findByLabelText(en.setupLog)).toHaveTextContent(
-      "line 1",
-    );
+    const log = await screen.findByLabelText(en.setupLog);
+    expect(log.textContent).toBe("== dev/broken: .flow/setup.sh ==\nexit 1");
     const hide = screen.getByRole("button", { name: en.hideSetupLog });
     expect(hide).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(hide);

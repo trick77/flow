@@ -54,7 +54,7 @@ export function Composer({
   // No turn runs, a background task still does: stop ends it. A message
   // sent meanwhile is sent, not queued.
   background?: boolean;
-  // projectName names the sandbox in the note under the box.
+  // projectName names the project in the note under the box.
   projectName?: string;
   // The session's agent, model, effort and permission mode: pickers in the bar.
   provider?: Provider;

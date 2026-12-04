@@ -12,11 +12,7 @@ import {
   ApiError,
   deleteProject,
   errorCode,
-  sandboxAction,
-  sandboxBusy,
-  sandboxStale,
-  sandboxStartable,
-  type SandboxAction,
+  retrySetup,
   updateProject,
 } from "../api";
 import type {
@@ -24,9 +20,8 @@ import type {
   Project,
   ProjectColor,
   Sandbox,
-  SandboxState,
 } from "../api/types.gen";
-import { formatDate, formatDateTime, formatNumber } from "../i18n/format";
+import { formatDate, formatNumber } from "../i18n/format";
 import { BADGE_COLORS, badgeColor, Icon, projectBadge } from "../shell";
 import type { Answer } from "../sidebar/useSessions";
 import { AddProject } from "./AddProject";
@@ -34,18 +29,20 @@ import { DefaultModelSelect } from "./DefaultModelField";
 import { Page } from "./Page";
 import { SetupLog } from "./SetupLog";
 
-// ProjectsPage lists the projects with their sandboxes and creates, renames,
-// starts, stops, rebuilds and deletes them. The list is the app's (kept by the app
-// event stream). A creation's, a deletion's and a change's answer go to
-// onEvent at once, a change's naming the fields it set; a sandbox's state comes
-// from the stream alone (an answer may be older than an event the stream has
-// shown already).
+// ProjectsPage lists the projects with their setup state and creates,
+// renames, retries the setup of and deletes them. They all run in the one
+// sandbox, whose controls live in Settings; the header's chip shows its
+// state. The list is the app's (kept by the app event stream). A creation's,
+// a deletion's and a change's answer go to onEvent at once, a change's naming
+// the fields it set; the setup state comes from the stream alone (an answer
+// may be older than an event the stream has shown already).
 export function ProjectsPage({
   projects,
   openSessions = {},
   loaded,
   error,
   onEvent,
+  sandbox,
   nav,
   onBack,
 }: {
@@ -55,6 +52,7 @@ export function ProjectsPage({
   loaded: boolean;
   error: ErrorCode | null;
   onEvent: (e: Answer) => void;
+  sandbox?: Sandbox;
   nav: ReactNode;
   onBack?: () => void;
 }) {
@@ -66,6 +64,7 @@ export function ProjectsPage({
       lead={t("lead")}
       nav={nav}
       onBack={onBack}
+      sandbox={sandbox}
       action={
         !adding && (
           <button
@@ -112,62 +111,6 @@ export function ProjectsPage({
     </Page>
   );
 }
-
-const stateKey: Record<
-  SandboxState,
-  | "sandboxNone"
-  | "sandboxSetup"
-  | "sandboxWarm"
-  | "sandboxStopping"
-  | "sandboxStopped"
-  | "sandboxFailed"
-  | "sandboxDeleting"
-> = {
-  none: "sandboxNone",
-  setup: "sandboxSetup",
-  warm: "sandboxWarm",
-  stopping: "sandboxStopping",
-  stopped: "sandboxStopped",
-  failed: "sandboxFailed",
-  deleting: "sandboxDeleting",
-};
-
-type Label = {
-  key:
-    | (typeof stateKey)[SandboxState]
-    | "busySetup"
-    | "busyStopping"
-    | "busyDeleting"
-    | "busyWorking"
-    | "staleSetup"
-    | "staleStop";
-  tone: string;
-};
-
-// stateLabel is the card's state line: what runs now while the server is
-// busy with the sandbox; a setup or stop left behind in words of its own.
-function stateLabel(sb: Sandbox): Label {
-  if (sandboxBusy(sb)) {
-    const key =
-      sb.state === "stopping"
-        ? "busyStopping"
-        : sb.state === "deleting"
-          ? "busyDeleting"
-          : sb.state === "warm"
-            ? "busyWorking"
-            : "busySetup";
-    return { key, tone: "busy" };
-  }
-  if (sandboxStale(sb)) {
-    return {
-      key: sb.state === "setup" ? "staleSetup" : "staleStop",
-      tone: "failed",
-    };
-  }
-  return { key: stateKey[sb.state], tone: sb.state };
-}
-
-type Pending = "rebuild" | "delete" | null;
 
 const colorKeys = {
   auto: "colorAuto",
@@ -243,10 +186,10 @@ function ColorPicker({
   );
 }
 
-// ProjectCard is one project: its repositories, its sandbox's state and what
-// can be done with it now. Rebuild and delete ask first. The name is renamed
-// in place, the default model and the badge colour picked in the facts,
-// while the sandbox is busy too (none touches it).
+// ProjectCard is one project: its repositories, its setup state and what can
+// be done with it now. Delete asks first. The name is renamed in place, the
+// default model and the badge colour picked in the facts. A failed setup
+// shows which repositories failed, their setup log and a retry.
 function ProjectCard({
   project,
   open,
@@ -259,36 +202,31 @@ function ProjectCard({
   const { t } = useTranslation("projects");
   // sending: this card's own request is under way.
   const [sending, setSending] = useState(false);
-  const [confirm, setConfirm] = useState<Pending>(null);
+  const [confirm, setConfirm] = useState(false);
   const [failed, setFailed] = useState<ErrorCode | null>(null);
-  const sb = project.sandbox;
-  const state = sb.state;
-  // While the server runs an operation on the sandbox, start, stop, rebuild
-  // and delete would wait or be refused with sandbox_busy: none is offered.
-  const busy = sandboxBusy(sb);
-  // A confirmation open when the sandbox turns busy is dropped, not kept for
-  // when it ends (the owner asked about a sandbox that has changed since).
-  const [wasBusy, setWasBusy] = useState(busy);
-  if (busy !== wasBusy) {
-    setWasBusy(busy);
-    if (busy) setConfirm(null);
+  const setup = project.setup.state;
+  const setupFailed = setup === "failed";
+  // retried: a retry was accepted; its button stays off until the stream
+  // shows the setup state it brought.
+  const [retried, setRetried] = useState(false);
+  const [retriedFrom, setRetriedFrom] = useState(setup);
+  if (setup !== retriedFrom) {
+    setRetriedFrom(setup);
+    setRetried(false);
   }
-  // A failed setup script: its log says why.
-  const setupFailed = sb.errorCode === "sandbox_setup_failed";
+  const failedRepos = project.setup.repos
+    .filter((r) => r.state === "failed")
+    .map((r) => r.repo);
+  // The sandbox's setup log holds every project's; the card shows this one's.
+  const setupRepos = project.repos.map((r) => r.fullName);
   const [showLog, setShowLog] = useState(false);
+  if (showLog && !setupFailed) setShowLog(false);
   const [renaming, setRenaming] = useState(false);
-  // A rename form open when the delete starts goes (the server refuses it).
-  if (renaming && state === "deleting") setRenaming(false);
-  // A setup or stopping state left behind (nothing runs) is offered start,
-  // rebuild and delete. Stop never: the sandbox is not known to run. A
-  // project left in deleting (its rows failed to go) offers the delete again.
-  const startable = sandboxStartable(sb);
-  const label = stateLabel(sb);
 
   const run = (call: () => Promise<void>) => {
     setSending(true);
     setFailed(null);
-    setConfirm(null);
+    setConfirm(false);
     call().then(
       () => setSending(false),
       (err: unknown) => {
@@ -297,8 +235,10 @@ function ProjectCard({
       },
     );
   };
-  const act = (action: SandboxAction) =>
-    run(() => sandboxAction(project.id, action).then(() => undefined));
+  // The answer is no setup state to show: project.updated on the stream
+  // brings the one the retry starts.
+  const retry = () =>
+    run(() => retrySetup(project.id).then(() => setRetried(true)));
   const remove = () =>
     run(() =>
       deleteProject(project.id).then(() =>
@@ -433,7 +373,7 @@ function ProjectCard({
             })}
           </div>
         </div>
-        {!renaming && state !== "deleting" && (
+        {!renaming && (
           <button
             type="button"
             className="btn sm ghost"
@@ -444,9 +384,16 @@ function ProjectCard({
             <Icon name="edit" />
           </button>
         )}
-        <span className={`sbx ${label.tone}`} role="status">
-          {t(label.key)}
-        </span>
+        {setup === "running" && (
+          <span className="sbx busy" role="status">
+            {t("setupRunningLabel")}
+          </span>
+        )}
+        {setupFailed && (
+          <span className="sbx failed" role="status">
+            {t("setupFailedLabel")}
+          </span>
+        )}
       </div>
       {renaming && (
         <RenameForm
@@ -475,49 +422,37 @@ function ProjectCard({
       <dl>
         <dt>{t("created")}</dt>
         <dd>{formatDate(new Date(project.createdAt))}</dd>
-        <dt>{t("lastUsed")}</dt>
-        <dd>
-          {sb.lastUsedAt ? formatDateTime(new Date(sb.lastUsedAt)) : t("never")}
+        <dt>{t("defaultModel")}</dt>
+        <dd className="pcard-model">
+          <DefaultModelSelect
+            aria-label={t("defaultModelLabel", { name: project.name })}
+            noneLabel={t("defaultModelNone")}
+            value={wantedModel ?? project.defaultModel}
+            onChange={chooseModel}
+          />
         </dd>
-        {sb.flowdVersion && (
-          <>
-            <dt>{t("flowd")}</dt>
-            <dd className="mono" title={sb.flowdVersion}>
-              {sb.flowdVersion}
-            </dd>
-          </>
-        )}
-        {state !== "deleting" && (
-          <>
-            <dt>{t("defaultModel")}</dt>
-            <dd className="pcard-model">
-              <DefaultModelSelect
-                aria-label={t("defaultModelLabel", { name: project.name })}
-                noneLabel={t("defaultModelNone")}
-                value={wantedModel ?? project.defaultModel}
-                onChange={chooseModel}
-              />
-            </dd>
-            <dt>{t("colorLabel")}</dt>
-            <dd className="pcard-color">
-              <ColorPicker
-                project={project}
-                value={shownColor}
-                onChange={chooseColor}
-              />
-            </dd>
-          </>
-        )}
+        <dt>{t("colorLabel")}</dt>
+        <dd className="pcard-color">
+          <ColorPicker
+            project={project}
+            value={shownColor}
+            onChange={chooseColor}
+          />
+        </dd>
       </dl>
       {modelFailed && (
         <p className="pcard-err" role="alert">
           {t(modelFailed, { ns: "errors" })}
         </p>
       )}
-      {sb.errorCode && state === "failed" && (
-        <p className="pcard-err">{t(sb.errorCode, { ns: "errors" })}</p>
+      {setupFailed && (
+        <p className="pcard-err">
+          {failedRepos.length > 0
+            ? t("setupFailed", { repos: failedRepos.join(", ") })
+            : t("setupFailedAny")}
+        </p>
       )}
-      {setupFailed && showLog && <SetupLog projectId={project.id} />}
+      {showLog && <SetupLog repos={setupRepos} />}
       {failed && (
         <p className="pcard-err" role="alert">
           {failed === "project_has_sessions" && open > 0
@@ -525,52 +460,37 @@ function ProjectCard({
             : t(failed, { ns: "errors" })}
         </p>
       )}
-      {busy && <p className="pcard-busy">{t("busyNote")}</p>}
-      {confirm && !busy && (
+      {setup === "running" && (
+        <p className="pcard-busy">{t("setupRunningNote")}</p>
+      )}
+      {confirm && (
         <div className="confirm" role="alertdialog" aria-label={project.name}>
-          {confirm === "rebuild"
-            ? t("confirmRebuild", { name: project.name })
-            : t("confirmDelete", { name: project.name })}
+          {t("confirmDelete", { name: project.name })}
           <div className="row-inline">
-            <button
-              type="button"
-              className="btn sm danger"
-              onClick={confirm === "rebuild" ? () => act("rebuild") : remove}
-            >
-              {confirm === "rebuild"
-                ? t("confirmRebuildAction")
-                : t("confirmDeleteAction")}
+            <button type="button" className="btn sm danger" onClick={remove}>
+              {t("confirmDeleteAction")}
             </button>
             <button
               type="button"
               className="btn sm ghost"
-              onClick={() => setConfirm(null)}
+              onClick={() => setConfirm(false)}
             >
               {t("cancel")}
             </button>
           </div>
         </div>
       )}
-      {!confirm && !busy && (
+      {!confirm && (
         <div className="pcard-foot">
-          {startable && (
+          {setupFailed && (
             <button
               type="button"
               className="btn sm"
-              disabled={sending}
-              onClick={() => act("start")}
+              disabled={sending || retried}
+              onClick={retry}
             >
-              {t("start")}
-            </button>
-          )}
-          {state === "warm" && (
-            <button
-              type="button"
-              className="btn sm"
-              disabled={sending}
-              onClick={() => act("stop")}
-            >
-              {t("stop")}
+              <Icon name="reload" />
+              {t("retrySetup")}
             </button>
           )}
           {setupFailed && (
@@ -584,22 +504,11 @@ function ProjectCard({
               {showLog ? t("hideSetupLog") : t("setupLog")}
             </button>
           )}
-          {state !== "deleting" && (
-            <button
-              type="button"
-              className="btn sm ghost"
-              disabled={sending}
-              onClick={() => setConfirm("rebuild")}
-            >
-              <Icon name="reload" />
-              {t("rebuild")}
-            </button>
-          )}
           <button
             type="button"
             className="btn sm ghost"
             disabled={sending}
-            onClick={() => setConfirm("delete")}
+            onClick={() => setConfirm(true)}
           >
             <Icon name="trash" />
             {t("delete")}

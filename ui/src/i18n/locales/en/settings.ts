@@ -103,10 +103,49 @@ export const settings = {
     "Paste the whole value on one line; at most {{max}} characters.",
   confirmRemove:
     "Delete the stored {{what}}? Sessions that use it stop working until you store another.",
+  // The one sandbox.
+  sandbox: "Sandbox",
+  sandboxHint:
+    "The one sandbox every project and session runs in. A session that sends a message starts it when it is stopped.",
+  sandboxUnknown: "The sandbox state is not known yet.",
+  sandboxNone: "Not set up",
+  sandboxSetup: "Setting up",
+  sandboxWarm: "Warm",
+  sandboxStopping: "Stopping",
+  sandboxStopped: "Stopped",
+  sandboxFailed: "Failed",
+  sandboxDeleting: "Deleting",
+  // An operation runs on the sandbox now (busy).
+  sandboxBusySetup: "Setting up…",
+  sandboxBusyStopping: "Stopping…",
+  sandboxBusyDeleting: "Deleting…",
+  sandboxBusyWorking: "Working…",
+  sandboxBusyNote: "Start, stop and rebuild return once this is done.",
+  // setup or stopping with nothing running: the operation did not finish.
+  sandboxStaleSetup: "Setup did not finish",
+  sandboxStaleStop: "Stop did not finish",
+  sandboxLastUsed: "Last used {{time}}",
+  sandboxNeverUsed: "Never used",
+  sandboxFlowd: "flowd {{version}}",
+  sandboxMemory: "Memory {{size}}",
+  sandboxDisk: "Disk {{size}}",
+  sandboxGiB: "{{n}} GiB",
+  sandboxMiB: "{{n}} MiB",
+  // sandbox_setup_failed here: the log is right below.
+  sandboxSetupFailed:
+    "A setup script failed. Its setup log says why; fix the script, then retry setup on the project's card.",
+  sandboxOutdatedHint:
+    "The sandbox runs older agent CLIs than this Flow release pins. Rebuild it to bring them up to date.",
+  sandboxStart: "Start",
+  sandboxStop: "Stop",
+  sandboxRebuild: "Rebuild",
+  confirmRebuild:
+    "Rebuild the sandbox? Running turns of every project end. The work stays: checkouts, worktrees and sessions. The sandbox is set up again from the base image and every project's setup scripts run again.",
+  confirmRebuildAction: "Rebuild sandbox",
   // Harnesses.
   harnesses: "Harnesses",
   harnessesHint:
-    "The agent CLIs in the sandbox image. Flow pins them and never updates them in place: a Flow release bumps the pins, the base image is rebuilt, then Rebuild brings each sandbox up to date.",
+    "The agent CLIs in the sandbox image. Flow pins them and never updates them in place: a Flow release bumps the pins, the base image is rebuilt, then Rebuild brings the sandbox up to date.",
   harnessesLoadFailed: "The harnesses could not be loaded.",
   harnessPinned: "Pinned {{version}}",
   harnessSdk: "Agent SDK {{version}}",
@@ -115,9 +154,9 @@ export const settings = {
   harnessUpdate: "Update {{version}} available",
   harnessCurrent: "Up to date",
   harnessUnknown: "Unknown",
-  harnessOutdated_one: "{{count}} sandbox outdated",
-  harnessOutdated_other: "{{count}} sandboxes outdated",
-  harnessRebuild: "Rebuild: {{names}}",
+  harnessOutdated: "Sandbox outdated",
+  harnessRebuild:
+    "The sandbox runs an older version than pinned. Rebuild it under Sandbox to bring it up to date.",
   harnessesLoading: "Checking versions…",
   // API tokens.
   tokens: "API tokens",

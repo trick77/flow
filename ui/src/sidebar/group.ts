@@ -232,21 +232,19 @@ export function cutRows(
   return { shown, hidden: rows.length - shown.length };
 }
 
-// lastUse is when each project was last worked in, in milliseconds: the
-// later of its latest session activity and its sandbox's lastUsedAt (the
-// server sets that on a sandbox start only, so it covers a project whose
-// sessions are all archived). A project with neither is missing.
+// lastUse is when each project was last worked in, in milliseconds: its
+// latest session activity. The one sandbox's lastUsedAt says nothing about a
+// project. A project without sessions is missing.
 export function lastUse(
   sessions: readonly SessionSummary[],
-  projects: readonly Project[],
 ): Map<string, number> {
   const out = new Map<string, number>();
-  const note = (id: string, iso: string | undefined) => {
-    const at = iso ? Date.parse(iso) : NaN;
-    if (!Number.isNaN(at) && at > (out.get(id) ?? -Infinity)) out.set(id, at);
-  };
-  for (const s of sessions) note(s.projectId, s.lastActivityAt);
-  for (const p of projects) note(p.id, p.sandbox.lastUsedAt);
+  for (const s of sessions) {
+    const at = s.lastActivityAt ? Date.parse(s.lastActivityAt) : NaN;
+    if (!Number.isNaN(at) && at > (out.get(s.projectId) ?? -Infinity)) {
+      out.set(s.projectId, at);
+    }
+  }
   return out;
 }
 

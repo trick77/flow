@@ -416,24 +416,6 @@
 .sb-prow .nm {
   flex: 1 1 auto;
 }
-.sb-dot {
-  flex: 0 0 auto;
-  width: 6px;
-  height: 6px;
-  margin: 0 4px;
-  border-radius: 50%;
-  background: var(--color-faint);
-}
-.sb-dot.dot-warm {
-  background: var(--color-success);
-}
-.sb-dot.dot-busy {
-  background: var(--color-sun);
-  animation: status-pulse 1.4s ease-in-out infinite;
-}
-.sb-dot.dot-failed {
-  background: var(--color-danger);
-}
 .icon-btn.sb-add {
   width: 24px;
   height: 24px;

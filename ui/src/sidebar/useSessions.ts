@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   errorCode,
+  getSandbox,
   listProjects,
   listSessions,
   streamAppEvents,
@@ -11,6 +12,7 @@ import type {
   AppEvent,
   ErrorCode,
   Project,
+  Sandbox,
   SessionStatus,
   SessionSummary,
 } from "../api/types.gen";
@@ -37,6 +39,8 @@ export type Answer = AppEvent & {
 export interface Lists {
   sessions: SessionSummary[];
   projects: Project[];
+  // sandbox is the one sandbox all projects run in; undefined until read.
+  sandbox?: Sandbox;
 }
 
 function upsert<T extends { id: string }>(list: T[], item: T): T[] {
@@ -66,17 +70,8 @@ export function applyAppEvent(lists: Lists, e: AppEvent): Lists {
         ...lists,
         projects: lists.projects.filter((p) => p.id !== e.projectId),
       };
-    case "sandbox.updated": {
-      const sandbox = e.sandbox;
-      return sandbox
-        ? {
-            ...lists,
-            projects: lists.projects.map((p) =>
-              p.id === e.projectId ? { ...p, sandbox } : p,
-            ),
-          }
-        : lists;
-    }
+    case "sandbox.updated":
+      return e.sandbox ? { ...lists, sandbox: e.sandbox } : lists;
     default:
       return lists;
   }
@@ -89,7 +84,8 @@ export function applyAppEvent(lists: Lists, e: AppEvent): Lists {
 // are applied as they are (they cannot be stale). A known project takes only
 // the fields the request set (e.set; none named: the name) from the answer:
 // what the owner set shows at once. The rest of the answer may be older than
-// the stream (another tab's change, the sandbox) and is left alone. A set
+// the stream (another tab's change, the setup state) and is left alone. The
+// sandbox never comes from an answer, only from the stream. A set
 // field whose value in the list is no longer the one it had when the request
 // was sent (e.was) has been changed by the stream meanwhile: the stream's
 // value stays.
@@ -201,7 +197,7 @@ type Change = { e: Answer; answer: boolean };
 const replayChange = (lists: Lists, c: Change) =>
   c.answer ? applyAnswer(lists, c.e) : applyAppEvent(lists, c.e);
 
-// useSessions keeps the session and project lists: loaded on mount and on
+// useSessions keeps the session and project lists and the sandbox: loaded on mount and on
 // every (re)open of /api/events (it has no replay), changed by its events in
 // between. Events that arrive while a load is under way are applied again on
 // top of its answer; only the newest of overlapping loads counts.
@@ -234,8 +230,10 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
         return null;
       },
     );
-    return Promise.all([listSessions(), projects]).then(
-      ([sessions, projectItems]) => {
+    // A sandbox that cannot be read keeps the state known so far.
+    const sandbox = getSandbox().catch(() => null);
+    return Promise.all([listSessions(), projects, sandbox]).then(
+      ([sessions, projectItems, sandboxNow]) => {
         if (gen !== generation.current) return;
         const replay = during.current ?? [];
         during.current = null;
@@ -243,6 +241,7 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
           replay.reduce(replayChange, {
             sessions: sessions.items,
             projects: projectItems ?? prev.projects,
+            sandbox: sandboxNow ?? prev.sandbox,
           }),
         );
         setError(null);

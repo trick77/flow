@@ -1,7 +1,7 @@
 // The Projects page. Owned by the projects and settings pages area.
 export const projects = {
   title: "Projects",
-  lead: "A project is one or more GitHub repositories in one warm sandbox. Sessions run in worktrees inside it.",
+  lead: "A project is one or more GitHub repositories. All projects share one sandbox; sessions run in worktrees inside it.",
   add: "Add project",
   empty: "No projects yet.",
   emptyHint: "Add one with the repositories its sessions will work in.",
@@ -77,9 +77,6 @@ export const projects = {
   repoCount_other: "{{n}} repositories",
   reposIn: "Repositories in {{name}}",
   created: "Created",
-  lastUsed: "Last used",
-  flowd: "flowd",
-  never: "Never",
   defaultModel: "Default model",
   defaultModelLabel: "Default model of {{name}}",
   defaultModelNone: "Your default",
@@ -94,25 +91,15 @@ export const projects = {
   colorBlue: "Blue",
   colorPurple: "Purple",
   colorRose: "Rose",
-  sandboxNone: "Not set up",
-  sandboxSetup: "Setting up",
-  sandboxWarm: "Warm",
-  sandboxStopping: "Stopping",
-  sandboxStopped: "Stopped",
-  sandboxFailed: "Failed",
-  sandboxDeleting: "Deleting",
-  // An operation runs on the sandbox now (busy).
-  busySetup: "Setting up…",
-  busyStopping: "Stopping…",
-  busyDeleting: "Deleting…",
-  busyWorking: "Working…",
-  busyNote: "Start, stop, rebuild and delete return once this is done.",
-  // setup or stopping with nothing running: the operation did not finish.
-  staleSetup: "Setup did not finish",
-  staleStop: "Stop did not finish",
-  start: "Start sandbox",
-  stop: "Stop sandbox",
-  rebuild: "Rebuild",
+  // The project's setup scripts (Project.setup).
+  setupRunningLabel: "Setting up",
+  setupRunningNote: "The setup scripts of this project are running.",
+  setupFailedLabel: "Setup failed",
+  setupFailed:
+    "Setup failed in {{repos}}. Sessions of this project do not start until the script is fixed or setup runs again.",
+  setupFailedAny:
+    "Setup failed. Sessions of this project do not start until the script is fixed or setup runs again.",
+  retrySetup: "Retry setup",
   // The log of the last setup run, offered when a setup script failed.
   setupLog: "Setup log",
   hideSetupLog: "Hide setup log",
@@ -130,12 +117,9 @@ export const projects = {
   renameLabel: "New name of {{name}}",
   save: "Save",
   saving: "Saving…",
-  // Confirmations: what goes, in plain words.
-  confirmRebuild:
-    "Rebuild the sandbox of {{name}}? Running turns end. The work stays: checkouts and sessions. The sandbox is set up again from the base image.",
-  confirmRebuildAction: "Rebuild sandbox",
+  // Confirmation: what goes, in plain words.
   confirmDelete:
-    "Delete {{name}}? Its sandbox, the archived sessions and everything on the sandbox's disk go. Repositories on GitHub are not touched.",
+    "Delete {{name}}? Its archived sessions and its files in the sandbox go. The sandbox and the other projects stay. Repositories on GitHub are not touched.",
   confirmDeleteAction: "Delete project",
   cancel: "Cancel",
   // project_has_sessions with the count the app knows.

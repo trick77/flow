@@ -95,7 +95,6 @@ const URL2 = "/api/sessions/s1/repos/r2/diff";
 function renderPanel(over: Partial<Parameters<typeof ReviewPanel>[0]> = {}) {
   const props = {
     sessionId: "s1",
-    projectId: "p1",
     branch: "feat/x",
     worktrees: [wt("r1", "org/app"), wt("r2", "org/lib")],
     rev: 0,
@@ -218,7 +217,7 @@ describe("ReviewPanel", () => {
   it("offers Start when the sandbox does not run, and says a refusal", async () => {
     const calls = serve({
       [URL1]: [{ status: 503, body: { code: "sandbox_unavailable" } }],
-      "/api/projects/p1/sandbox/start": [
+      "/api/sandbox/start": [
         { status: 409, body: { code: "sandbox_busy" } },
         { status: 202, body: { state: "setup" } },
       ],
@@ -232,7 +231,7 @@ describe("ReviewPanel", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: en.startSandbox }));
     expect(screen.getByText(en.sandboxStarting)).toBeInTheDocument();
-    expect(calls).toContain("POST /api/projects/p1/sandbox/start");
+    expect(calls).toContain("POST /api/sandbox/start");
     // The start failed later: the new state offers Start again.
     rerender(<ReviewPanel {...props} sandboxState="failed" />);
     expect(

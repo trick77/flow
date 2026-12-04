@@ -8,7 +8,12 @@ import {
 } from "@testing-library/react";
 
 import { App } from "./App";
-import type { ArchiveCheck, Project, SessionSummary } from "./api/types.gen";
+import type {
+  ArchiveCheck,
+  Project,
+  Sandbox,
+  SessionSummary,
+} from "./api/types.gen";
 import { resources } from "./i18n/resources";
 import { FakeWebSocket } from "./terminal/fakeSocket";
 import { FakeEventSource } from "./test/fakeEventSource";
@@ -39,7 +44,7 @@ const project: Project = {
   id: "p1",
   name: "scener",
   repos: [],
-  sandbox: { state: "warm" },
+  setup: { state: "done", repos: [] },
   createdAt: "2026-11-26T10:00:00Z",
   defaultModel: "",
 };
@@ -47,6 +52,8 @@ const project: Project = {
 interface Server {
   sessions: SessionSummary[];
   projects: Project[];
+  // sandbox answers GET /api/sandbox; warm by default.
+  sandbox?: Sandbox;
   sessionsStatus?: number;
   projectsStatus?: number;
   // archive answers DELETE /api/sessions/{id}: 204 or an error code.
@@ -171,6 +178,11 @@ function serve(server: Server) {
       }
       if (url === "/api/projects") {
         return new Response(JSON.stringify({ items: server.projects }));
+      }
+      if (url === "/api/sandbox") {
+        return new Response(
+          JSON.stringify(server.sandbox ?? { state: "warm" }),
+        );
       }
       if (init?.method === "POST" && url.endsWith("/sandbox/start")) {
         return new Response(JSON.stringify({ state: "setup" }), {
@@ -697,7 +709,8 @@ describe("App", () => {
   it("says the session's sandbox is stopped and starts it from there", async () => {
     const server: Server = {
       sessions: [summary({ status: "failed" })],
-      projects: [{ ...project, sandbox: { state: "stopped" } }],
+      projects: [project],
+      sandbox: { state: "stopped" },
       calls: [],
     };
     serve(server);
@@ -712,7 +725,7 @@ describe("App", () => {
     fireEvent.click(
       screen.getByRole("button", { name: en.shell.startSandbox }),
     );
-    expect(server.calls).toContain("/api/projects/p1/sandbox/start");
+    expect(server.calls).toContain("/api/sandbox/start");
     expect(screen.getByText(en.shell.sandboxStarting)).toBeVisible();
     expect(
       screen.queryByRole("button", { name: en.shell.startSandbox }),
@@ -722,7 +735,6 @@ describe("App", () => {
     act(() => {
       app.emit("app", {
         kind: "sandbox.updated",
-        projectId: "p1",
         sandbox: { state: "warm" },
       });
     });
@@ -769,7 +781,6 @@ describe("App", () => {
     act(() => {
       FakeEventSource.forUrl("/api/events")[0].emit("app", {
         kind: "sandbox.updated",
-        projectId: "p1",
         sandbox: { state: "stopped" },
       });
     });
@@ -787,7 +798,8 @@ describe("App", () => {
   it("offers no start while the sandbox is busy, one for a setup left behind", async () => {
     serve({
       sessions: [summary({ status: "failed" })],
-      projects: [{ ...project, sandbox: { state: "setup", busy: true } }],
+      projects: [project],
+      sandbox: { state: "setup", busy: true },
       calls: [],
     });
     render(<App EventSource={FakeEventSource} />);
@@ -802,7 +814,6 @@ describe("App", () => {
     act(() => {
       app.emit("app", {
         kind: "sandbox.updated",
-        projectId: "p1",
         sandbox: { state: "setup" },
       });
     });
@@ -816,7 +827,6 @@ describe("App", () => {
     act(() => {
       app.emit("app", {
         kind: "sandbox.updated",
-        projectId: "p1",
         sandbox: { state: "stopping", busy: true },
       });
     });
@@ -827,7 +837,6 @@ describe("App", () => {
     act(() => {
       app.emit("app", {
         kind: "sandbox.updated",
-        projectId: "p1",
         sandbox: { state: "stopping" },
       });
     });
@@ -1668,7 +1677,8 @@ describe("App", () => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const server: Server = {
       sessions: [summary({ unseen: true, status: "failed", lastSeq: 42 })],
-      projects: [{ ...project, sandbox: { state: "stopped" } }],
+      projects: [project],
+      sandbox: { state: "stopped" },
       calls: [],
     };
     serve(server);

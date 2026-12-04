@@ -85,8 +85,8 @@ export const composer = {
   starting: "Starting…",
   // Under the first message while the server makes the session.
   startingSession: "Starting the session…",
-  // Under the composer: where the session's agent runs.
-  runsIn: "Runs in the {{project}} sandbox",
+  // Under the composer: the project the session's agent works in.
+  runsIn: "Runs in {{project}}",
   agentUnavailable: "Not signed in",
   agentNoKey: "No key stored",
   noAgent:

@@ -12,8 +12,8 @@ type Listed =
   | { kind: "ready"; harnesses: Harness[] };
 
 // Harnesses is each agent CLI in the sandbox image: the version Flow pins,
-// whether upstream has a newer one, and how many sandboxes still run an
-// older one than pinned (a Rebuild brings each up to date).
+// whether upstream has a newer one, and whether the sandbox still runs an
+// older one than pinned (a Rebuild brings it up to date).
 export function Harnesses() {
   const { t } = useTranslation("settings");
   const [listed, setListed] = useState<Listed>({ kind: "loading" });
@@ -69,11 +69,8 @@ function HarnessRow({ harness: h }: { harness: Harness }) {
       t("harnessChecked", { time: formatDateTime(new Date(h.checkedAt)) }),
     );
   }
-  // rebuild names the projects whose sandbox is older than pinned.
-  const rebuild =
-    h.outdatedProjects.length > 0
-      ? t("harnessRebuild", { names: h.outdatedProjects.join(", ") })
-      : null;
+  // The sandbox reports an older version than pinned: a rebuild helps.
+  const rebuild = h.outdated ? t("harnessRebuild") : null;
   return (
     <div className="conn-row">
       <div className="conn-main">
@@ -107,7 +104,7 @@ function HarnessRow({ harness: h }: { harness: Harness }) {
         )}
         {rebuild && (
           <span className="label-pill pill-sun" role="status" title={rebuild}>
-            {t("harnessOutdated", { count: h.outdatedProjects.length })}
+            {t("harnessOutdated")}
           </span>
         )}
       </div>
