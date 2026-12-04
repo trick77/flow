@@ -22,7 +22,8 @@ below. A change to a contract or a shared file goes through the coordinator.
 - `docs/architecture.md`, `docs/events.md`, `docs/ownership.md`, `AGENTS.md`; `docs/schema.md` is generated
 
 Dependencies the coordinator adds when an area starts (vetted: stars, last commit 2026-11): `github.com/trick77/ship/kit/auth`
-(house), `github.com/trick77/toolkit` (house: llmwire, mcpserver), `github.com/coder/websocket` (5.6k stars, 2026-11-19;
+(house), `github.com/trick77/toolkit` (house: llmwire; not its mcpserver, HTTP-only with a short tool timeout: `internal/mcp`
+serves the stdio subset itself), `github.com/coder/websocket` (5.6k stars, 2026-11-19;
 terminal WebSocket on both legs), `@anthropic-ai/claude-agent-sdk` (sidecar). The gate runs `go mod tidy`, so none
 is added before code imports it.
 

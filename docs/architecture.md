@@ -85,8 +85,10 @@ sandbox (Incus system container, one per project)
   when `SessionSpec.record`), cwd = the agent's working directory (below), own process group. First stdin line `sidecar.start`
   (`StartSpec`): `sessionId`, `resume`, `cwd`, current `model`/`effort`/`mode`/`modeCap`, `claudeAuth`, `claudeExecutable` =
   `layout.ClaudeCLI`, `settingsPath` = `layout.Settings`, `settings` = the session's settings layer (below),
-  `mcpServers.flow` = `{stdio, <flowd> mcp,
-  env BACKEND_MCP_TOKEN}` once `flowd mcp` exists (none until then), `version` (the sidecar sets
+  `mcpServers.flow` = `{stdio, <flowd> mcp, env BACKEND_MCP_TOKEN}` (the flow tool server, see 6; the sidecar
+  states `mcpServersDelivery: "argv"`: the SDK's coming default `initialize` makes a Claude Code older than 2.1.261,
+  which an existing sandbox's image may hold, exit at startup; argv puts the token on the command line, which counts
+  as readable inside the sandbox anyway) and its note in `appendSystemPrompt`, `version` (the sidecar sets
   `CLAUDE_CODE_ENTRYPOINT=flow` and `CLAUDE_AGENT_SDK_CLIENT_APP=flow/<version>` from it), `priorCostUsd` on a
   resume. All of it is read from the log at each sidecar start, never from the sidecar. `resume`: the first
   `session.started` draft (the SDK's `system/init`) inside a turn is logged once as `notice {provider_session}`, the
@@ -387,7 +389,7 @@ sandbox (Incus system container, one per project)
 | root fs `/opt/flow/releases/<v>/`, `/etc/flow/` | flowd, sidecar, config, Claude settings layer | versioned, root-owned |
 | home volume `/srv/flow-home/` | `claude/` (`CLAUDE_CONFIG_DIR`), `config/` + `data/` (XDG for OpenCode), `agent-config/` (config sync), `cache/{go-mod,go-build,golangci-lint,npm}` | one volume, all sandboxes; the build and lint caches are shared so a gate in a new sandbox starts warm (measured: a per-container GOCACHE left every new sandbox compiling ship, the project and the lint analysis cold), both are safe for concurrent use and Go trims unused build-cache entries itself |
 | image `/opt/ms-playwright` | Playwright's browsers | the volume is not mounted when the image is built |
-| tmpfs `/run/flow/` | sockets, `credentials/` (gh hosts.yml, provider env), `session-env/<id>.env` (root 0700: each host unit's EnvironmentFile) | gone at reboot, never on disk |
+| tmpfs `/run/flow/` | sockets, `credentials/` (gh hosts.yml, provider env), `session-env/<id>.env` (root 0700: each host unit's EnvironmentFile), `projects.json` (the project list for `list_projects`) | gone at reboot, never on disk |
 
 - Agent user `flow`, uid/gid 65532 (not 1000, the host's first user).
 - **Home volume** `BACKEND_HOME_VOLUME` (default `flow-home`, pool `BACKEND_INCUS_POOL`): made by Flow when missing,
@@ -455,6 +457,13 @@ sandbox (Incus system container, one per project)
     that carries an identity also removes `user.name`/`user.email` (only those keys, as the agent user) from the
     agent's global files `/home/flow/.gitconfig` and `$XDG_CONFIG_HOME/git/config`, which would outrank it; a push
     without one leaves them alone. A repository's own `user.*` (`.git/config`) still wins over it, git's precedence.
+  - project list (no credential, same set): `Env.Projects`, every project with its repositories, the sandbox's own
+    marked `current`; flowd rewrites `/run/flow/projects.json` (root 0644, temp file + rename) on every push that
+    carries a list. A push without one (the projects table unreadable, logged; or a re-push to a flowd whose project
+    is unknown) leaves the file as it is: the list never fails a push, credentials and bring-ups do not depend on
+    it. A sandbox belongs to a project, so a real list is never empty. A failed write is retried at the next push,
+    same revision or not. A project created, changed or deleted pushes the set to warm sandboxes only when the list
+    (names, repositories) changed: a colour or default model pushes nothing. Read by `list_projects` (see 6).
 - **Claude, per session** (owner decision): `claudeAuth` on the session (DB, API, `SessionSpec`, `session.started`),
   default `subscription_token`. flowd sets exactly one: `CLAUDE_CODE_OAUTH_TOKEN` (the one-year token from
   `claude setup-token`) for `subscription_token`, nothing for `subscription_login` (CLI login on the home volume),
@@ -559,16 +568,41 @@ sandbox (Incus system container, one per project)
   credential is then skipped with a warning and left out of `getConnections` (store it again), a flowd token is
   made again (see 3).
 
-### 6. Child-session tools
+### 6. Flow tool server
 
-- **Decision.** An MCP stdio server, `flowd mcp`, configured identically for every session (stable tool list):
-  Claude through the SDK's `mcpServers: {flow: {type: "stdio", command, args, env}}`
-  ([typescript](https://code.claude.com/docs/en/agent-sdk/typescript)); OpenCode through
-  `mcp.servers.flow = {type: "local", command}`. Tools: `create_session`, `send_message`, `get_status`,
-  `list_sessions`, `wait_for_sessions` (≤ 600 s; `MCP_TOOL_TIMEOUT` defaults to about 28 hours, so the cap is
-  Flow's). No tool answers permission requests or changes modes. Why stdio: survives flowd restarts (it reconnects
-  to `flowd.sock` per call) and needs no port. Rejected: an HTTP MCP endpoint in flowd (a flowd restart breaks the
-  MCP session).
+- **Decision.** One MCP stdio server, `flowd mcp` (`internal/mcp`: newline-delimited JSON-RPC on stdin/stdout, a
+  tool table), configured identically for every session (stable tool list). Why stdio: it survives flowd restarts
+  (a tool that needs flowd reconnects to `flowd.sock` per call) and needs no port. Rejected: an HTTP MCP endpoint in
+  flowd (a flowd restart breaks the MCP session). The house `toolkit/mcpserver` is not used: it serves HTTP only,
+  with a short tool timeout; the stdio subset is served in-house.
+- **`list_projects`** (the one tool built): returns `/run/flow/projects.json` (see 5), read fresh on every call; no
+  socket, no token, no decision by Flow. Before the first push it answers an error saying the list is not delivered
+  yet. Every session sees the names and repositories of all projects (owner decision). Work in another project's
+  repositories goes through `gh`/`git` with the session's own credentials; other sandboxes and sessions are not
+  reachable from it.
+- **Claude**: the SDK's `mcpServers: {flow: {type: "stdio", command, args, env}}`
+  ([typescript](https://code.claude.com/docs/en/agent-sdk/typescript)), set by the host's start spec. Claude Code
+  defers MCP tools until the model searches for them, so the host also appends a short note naming the server and
+  `list_projects` to the system prompt; it depends on nothing per session.
+- **OpenCode**: the session's adapter registers the server at runtime, `PUT
+  /api/experimental/mcp/flow?location[directory]=<session dir>` with `{config: {type: "local", command:
+  [<BinDir>/flowd, mcp]}}`, on every `server.connected`, off the frame path. Measured on opencode 2.4.2: a
+  registration belongs to one directory, a repeated one does not restart the process, a restarted serve has
+  forgotten it (hence every connect); `DELETE` on the same path answers 204, 404 when there is none. One not in
+  place is tried again before every turn. The model is told through a session instruction entry (`flow-tools`),
+  set only while the server is registered and removed otherwise (an older opencode answers 404: no hint). An idle
+  session's host end removes the registration (best effort), which ends that directory's `flowd mcp`; one that ends
+  with a turn still open keeps it, so a call in flight keeps its process. The next start registers again.
+- **Identical prefix.** A session started by another gets exactly what any session gets: the same system prompt
+  preset, the same settings layer, the same MCP list and tools, the same MCP note; everything specific to it (the
+  parent's instructions) is its first user message. So its prompt prefix matches the parent's and every other
+  session's and hits the cache.
+
+**Child-session tools** (designed, not built: of what follows only the token's delivery exists, nothing reads it):
+
+- **Decision.** Tools on the same server: `create_session`, `send_message`, `get_status`, `list_sessions`,
+  `wait_for_sessions` (≤ 600 s; `MCP_TOOL_TIMEOUT` defaults to about 28 hours, so the cap is Flow's). They relay
+  through flowd as control requests, since Flow decides them. No tool answers permission requests or changes modes.
 - **Caller identity.** flowd writes `BACKEND_MCP_TOKEN` (random per host start) into the host unit's environment file;
   the host puts it only into the MCP server's `env`, not the agent's; `flowd mcp` sends
   it with each call; flowd maps it to the session and raises a control request. Spoofable inside the sandbox (see
@@ -579,9 +613,6 @@ sandbox (Incus system container, one per project)
   as `mode_cap`; later mode changes above the cap are `mode_above_cap`. Because the agent user is effectively root
   inside its sandbox, the mode cap and the own-sessions-only rule guard against mistakes within a project, not
   against a deliberately hostile agent in that project; the hard boundary is the sandbox.
-- **Identical prefix.** A started session gets exactly what any session gets: the same system prompt preset, the
-  same settings layer, the same MCP list and tools; everything specific to it (the parent's instructions) is its
-  first user message. So its prompt prefix matches the parent's and every other session's and hits the cache.
 - **Reports.** When a child's turn ends (done, failed, or waiting for the owner), Flow sends the parent
   `child.report`; the parent host queues it until the parent is between turns, then logs `child.reported` and
   delivers it as a message with origin `child_report`. The child logs `session.reported`. Never mid-turn.
