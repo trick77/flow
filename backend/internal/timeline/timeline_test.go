@@ -111,7 +111,7 @@ type sandboxes struct {
 	warms   int
 }
 
-func (s *sandboxes) Ensure(context.Context, string) (flowdproto.API, error) {
+func (s *sandboxes) Ensure(context.Context) (flowdproto.API, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensures++
@@ -119,7 +119,7 @@ func (s *sandboxes) Ensure(context.Context, string) (flowdproto.API, error) {
 	return s.api, nil
 }
 
-func (s *sandboxes) Warm(context.Context, string) (flowdproto.API, error) {
+func (s *sandboxes) Warm(context.Context) (flowdproto.API, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.warms++
@@ -132,7 +132,7 @@ func (s *sandboxes) Warm(context.Context, string) (flowdproto.API, error) {
 	return s.api, nil
 }
 
-func (s *sandboxes) Forget(string) {}
+func (s *sandboxes) Forget() {}
 
 func (s *sandboxes) set(stopped bool) (ensures, warms int) {
 	s.mu.Lock()

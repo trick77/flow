@@ -19,8 +19,8 @@ type seen struct {
 }
 
 func (s *seen) watch(m *Manager) {
-	m.Changed = func(id string) {
-		sb, _ := m.Lookup(context.Background(), id)
+	m.Changed = func() {
+		sb, _ := m.Lookup(context.Background())
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.list = append(s.list, fmt.Sprintf("%s/%v", sb.State, sb.Busy))
@@ -45,7 +45,7 @@ func idle(t *testing.T, m *Manager, s *seen) {
 		n := len(s.list)
 		ended := n > 0 && strings.HasSuffix(s.list[n-1], "/false")
 		s.mu.Unlock()
-		if !m.Busy(pid) && ended {
+		if !m.Busy() && ended {
 			return
 		}
 		if time.Now().After(deadline) {
@@ -77,7 +77,7 @@ func TestBusy_spansEachOperation(t *testing.T) {
 	s.watch(r.m)
 	ctx := t.Context()
 
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	got := s.take()
@@ -90,45 +90,48 @@ func TestBusy_spansEachOperation(t *testing.T) {
 	notBusyAs(t, "bring-up", got, "warm")
 
 	// A reconnect to a cached warm sandbox is no operation.
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.take(); len(got) != 0 {
 		t.Errorf("cached Ensure published %v", got)
 	}
 
-	if err := r.m.Stop(ctx, pid); err != nil {
+	if err := r.m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
 	got = s.take()
 	busyThroughout(t, "stop", got, "stopped")
 	notBusyAs(t, "stop", got, "stopped")
 
-	r.m.Setup(pid)
+	r.m.Setup()
 	idle(t, r.m, &s)
 	got = s.take()
 	busyThroughout(t, "setup", got, "warm")
 	notBusyAs(t, "setup", got, "warm")
 
-	if err := r.m.Rebuild(ctx, pid); err != nil {
+	if err := r.m.Rebuild(ctx); err != nil {
 		t.Fatal(err)
 	}
 	idle(t, r.m, &s)
 	busyThroughout(t, "rebuild", s.take(), "warm")
 
+	// A project's delete leaves the sandbox alone: no operation, no event.
 	if err := r.m.Delete(ctx, pid, nil); err != nil {
 		t.Fatal(err)
 	}
-	busyThroughout(t, "delete", s.take(), "deleting")
+	if got := s.take(); len(got) != 0 {
+		t.Errorf("a project's delete published %v", got)
+	}
 }
 
 func TestBusy_aSetupLeftBehindIsNot(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if err := r.m.Store.Put(ctx, Sandbox{ID: "s1", ProjectID: pid, Instance: InstanceName(pid), State: StateSetup}); err != nil {
+	if err := r.m.Store.Put(ctx, Sandbox{ID: "s1", Instance: InstanceName, State: StateSetup}); err != nil {
 		t.Fatal(err)
 	}
-	sb := r.m.Describe(ctx, pid)
+	sb := r.m.Describe(ctx)
 	if sb.State != apitypes.SandboxStateSetup || sb.Busy {
 		t.Errorf("describe %+v", sb)
 	}
@@ -140,9 +143,9 @@ func TestBusy_whileASetupWaitsTheDeleteIsRefused(t *testing.T) {
 	s.watch(r.m)
 	ctx := t.Context()
 	// A holder of the project's lock: a setup started now waits for it, busy all along.
-	unlock := r.m.lock(pid)
-	r.m.Setup(pid)
-	if !r.m.Busy(pid) || !r.m.Describe(ctx, pid).Busy {
+	unlock := r.m.lock()
+	r.m.Setup()
+	if !r.m.Busy() || !r.m.Describe(ctx).Busy {
 		t.Fatal("a waiting setup is not busy")
 	}
 	err := r.m.Delete(ctx, pid, nil)
@@ -152,48 +155,44 @@ func TestBusy_whileASetupWaitsTheDeleteIsRefused(t *testing.T) {
 	}
 	unlock()
 	idle(t, r.m, &s)
-	if sb := r.m.Describe(ctx, pid); sb.State != apitypes.SandboxStateWarm || sb.Busy {
+	if sb := r.m.Describe(ctx); sb.State != apitypes.SandboxStateWarm || sb.Busy {
 		t.Errorf("after: %+v", sb)
 	}
 }
 
 func TestBusy_endsOnce(t *testing.T) {
 	r := newRig(t)
-	outer := r.m.beginOp(pid)
-	inner := r.m.beginOp(pid)
+	outer := r.m.beginOp()
+	inner := r.m.beginOp()
 	inner.end()
 	inner.end()
-	if !r.m.Busy(pid) {
+	if !r.m.Busy() {
 		t.Fatal("the outer operation ended with the inner one")
 	}
 	outer.end()
-	if r.m.Busy(pid) {
+	if r.m.Busy() {
 		t.Fatal("still busy")
 	}
 	// Changed: once at the outer begin, once at its end.
 	if len(r.events) != 2 {
 		t.Errorf("events %v", r.events)
 	}
-	r.m.beginOp(pid).endQuietly()
-	if r.m.Busy(pid) || len(r.events) != 3 {
-		t.Errorf("a quiet end: busy %v, events %v", r.m.Busy(pid), r.events)
-	}
 }
 
 func TestBusy_aReconnectIsNoOperation(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var s seen
 	s.watch(r.m)
 	// Nothing cached (a Flow restart) and flowd out of reach: every read's Warm reconnects and fails. None of them
 	// may flash the card busy.
-	r.m.Forget(pid)
+	r.m.Forget()
 	r.rt.RemoveBridge("flowbr0")
 	for range 3 {
-		if _, err := r.m.Warm(ctx, pid); err == nil {
+		if _, err := r.m.Warm(ctx); err == nil {
 			t.Fatal("the reconnect worked with the bridge gone")
 		}
 	}
@@ -202,7 +201,7 @@ func TestBusy_aReconnectIsNoOperation(t *testing.T) {
 			t.Errorf("a failing reconnect published busy: %s", e)
 		}
 	}
-	if r.m.Busy(pid) {
+	if r.m.Busy() {
 		t.Error("busy")
 	}
 }
@@ -210,13 +209,13 @@ func TestBusy_aReconnectIsNoOperation(t *testing.T) {
 func TestBusy_aRefusedRebuildIsNoOperation(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.m.ActiveSessions = func(context.Context, string) (int, error) { return 1, nil }
+	r.m.ActiveSessions = func(context.Context) (int, error) { return 1, nil }
 	var s seen
 	s.watch(r.m)
-	err := r.m.Rebuild(ctx, pid)
+	err := r.m.Rebuild(ctx)
 	var ae *apitypes.Error
 	if !errors.As(err, &ae) || ae.Code != apitypes.ErrorCodeProjectHasSessions {
 		t.Fatalf("rebuild with sessions: %v", err)
@@ -236,24 +235,30 @@ func notBusyAs(t *testing.T, what string, got []string, outcome string) {
 	}
 }
 
-func TestBusy_aProjectDeleteEndsWithoutAnEvent(t *testing.T) {
+// A project's delete removes its rows and nothing else: the sandbox stays warm, its instance running, and no
+// sandbox.updated goes out.
+func TestBusy_aProjectDeleteLeavesTheSandbox(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var s seen
 	s.watch(r.m)
-	if err := r.m.Delete(ctx, pid, func(context.Context) error { return nil }); err != nil {
-		t.Fatal(err)
+	ran := false
+	if err := r.m.Delete(ctx, pid, func(context.Context) error { ran = true; return nil }); err != nil || !ran {
+		t.Fatalf("delete: %v, rows ran %v", err, ran)
 	}
-	// The project's removal follows; a sandbox.updated of state none before it would flash a card.
-	for _, e := range s.take() {
-		if e[len(e)-5:] == "false" {
-			t.Errorf("an event after the delete's end: %s", e)
-		}
+	if got := s.take(); len(got) != 0 {
+		t.Errorf("events %v", got)
 	}
-	if r.m.Busy(pid) {
+	if r.m.Busy() {
 		t.Error("still busy")
+	}
+	if in, ok := r.rt.Instance(InstanceName); !ok || in.Status != "running" {
+		t.Errorf("instance after a project's delete: %+v", in)
+	}
+	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateWarm {
+		t.Errorf("state after a project's delete: %+v", d)
 	}
 }

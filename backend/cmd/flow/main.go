@@ -309,18 +309,22 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	// closed.
 	// The janitor starts before any bring-up can call its hook; its first pass waits minutes anyway.
 	janitorAfterStart := manager.GoJanitor(ctx)
-	manager.Warmed = func(projectID string, api flowdproto.API) {
-		svc.Sweep(context.WithoutCancel(ctx), projectID, api)
-		svc.CloseLostTurns(context.WithoutCancel(ctx), projectID, api)
+	manager.Warmed = func(api flowdproto.API) {
+		svc.Sweep(context.WithoutCancel(ctx), api)
+		svc.CloseLostTurns(context.WithoutCancel(ctx), api)
 		// Releases left by earlier deliveries go at every bring-up (janitor on only); Docker waits for the daily pass.
-		janitorAfterStart(projectID, api)
+		janitorAfterStart(api)
 	}
-	// A project's sandbox and rows go only when no session of it is in use (archived ones go with them).
+	// A project's rows go only when no session of it is in use (archived ones go with them).
 	active := func(ctx context.Context, projectID string) (int, error) {
 		list, err := svc.Store.List(ctx, sessions.ListFilter{ProjectID: projectID})
 		return len(list), err
 	}
-	manager.ActiveSessions = active
+	// The sandbox is rebuilt only when no session of any project is in use.
+	manager.ActiveSessions = func(ctx context.Context) (int, error) {
+		list, err := svc.Store.List(ctx, sessions.ListFilter{})
+		return len(list), err
+	}
 	// Before the followers start: nothing runs yet, so a setup, stop or delete still recorded was cut off. It also
 	// reports the instances without a sandbox row, once per start, whether the janitor runs or not.
 	if err := manager.Reconcile(ctx); err != nil {
@@ -409,47 +413,42 @@ func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, ru
 		Flowd: func(arch string) ([]byte, error) {
 			return os.ReadFile(filepath.Join(cfg.FlowdDir, fmt.Sprintf("flowd-linux-%s", arch)))
 		}}
-	m.Changed = serialChanges(m.Lookup, hub.Publish)
+	m.Changed = serialChanges(m.Lookup, projectStore.List, hub.Publish)
 	return m
 }
 
-// changeLookupTimeout bounds the row read of one sandbox change.
+// changeLookupTimeout bounds the row and project reads of one sandbox change.
 const changeLookupTimeout = 10 * time.Second
 
-// serialChanges publishes a sandbox's change. The event carries the state, so the UI shows a setup turning warm
-// without asking again; a row that cannot be read publishes nothing (a made-up none would show a warm sandbox as not
-// set up), the next change or a reload brings the truth.
-// It reads and publishes as one step, one change of a project at a time: changes come from several
-// goroutines (an operation's start in one, another's end in the next), and two that read in one order and published
-// in the other would leave the older state (busy or not) shown until the next change, maybe a whole bring-up later.
-// Projects do not wait for each other, and a read that hangs gives up after changeLookupTimeout. publish must not
-// block (sse.Hub.Publish drops for a full subscriber).
-func serialChanges(lookup func(context.Context, string) (apitypes.Sandbox, error),
-	publish func(apitypes.AppEvent)) func(projectID string) {
+// serialChanges publishes the sandbox's change, once per project: the UI and the sessions' wait for a sandbox still
+// go by project, and every project shows the one sandbox. The event carries the state, so the UI shows a setup
+// turning warm without asking again; a row that cannot be read publishes nothing (a made-up none would show a warm
+// sandbox as not set up), nor does a project list that cannot be read; the next change or a reload brings the truth.
+// It reads and publishes as one step, one change at a time: changes come from several goroutines (an operation's
+// start in one, another's end in the next), and two that read in one order and published in the other would leave
+// the older state (busy or not) shown until the next change, maybe a whole bring-up later. A read that hangs gives up
+// after changeLookupTimeout. publish must not block (sse.Hub.Publish drops for a full subscriber).
+func serialChanges(lookup func(context.Context) (apitypes.Sandbox, error),
+	list func(context.Context) ([]projects.Project, error), publish func(apitypes.AppEvent)) func() {
 	var mu sync.Mutex
-	locks := map[string]*sync.Mutex{}
-	lockOf := func(projectID string) *sync.Mutex {
+	return func() {
 		mu.Lock()
 		defer mu.Unlock()
-		l, ok := locks[projectID]
-		if !ok {
-			l = &sync.Mutex{}
-			locks[projectID] = l
-		}
-		return l
-	}
-	return func(projectID string) {
-		l := lockOf(projectID)
-		l.Lock()
-		defer l.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), changeLookupTimeout)
 		defer cancel()
-		sb, err := lookup(ctx, projectID)
+		sb, err := lookup(ctx)
 		if err != nil {
-			slog.Warn("sandbox change not published: its row could not be read", "project", projectID, logging.Err(err))
+			slog.Warn("sandbox change not published: its row could not be read", logging.Err(err))
 			return
 		}
-		publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSandboxUpdated, ProjectID: projectID, Sandbox: &sb})
+		ps, err := list(ctx)
+		if err != nil {
+			slog.Warn("sandbox change not published: the projects could not be read", logging.Err(err))
+			return
+		}
+		for _, p := range ps {
+			publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSandboxUpdated, ProjectID: p.ID, Sandbox: &sb})
+		}
 	}
 }
 

@@ -42,7 +42,7 @@ type fakeSandboxes struct {
 	proceed  chan struct{}
 }
 
-func (f *fakeSandboxes) Ensure(context.Context, string) (flowdproto.API, error) {
+func (f *fakeSandboxes) Ensure(context.Context) (flowdproto.API, error) {
 	f.ensures.Add(1)
 	if f.ensuring != nil {
 		f.ensuring <- struct{}{}
@@ -51,14 +51,14 @@ func (f *fakeSandboxes) Ensure(context.Context, string) (flowdproto.API, error) 
 	return f.api, f.err
 }
 
-func (f *fakeSandboxes) Warm(context.Context, string) (flowdproto.API, error) {
+func (f *fakeSandboxes) Warm(context.Context) (flowdproto.API, error) {
 	f.warms.Add(1)
 	if f.warmErr != nil {
 		return nil, f.warmErr
 	}
 	return f.api, f.err
 }
-func (f *fakeSandboxes) Forget(string) { f.forgets++ }
+func (f *fakeSandboxes) Forget() { f.forgets++ }
 
 type rig struct {
 	svc *Service
@@ -378,7 +378,7 @@ func TestCloseLostTurns(t *testing.T) {
 		_ = r.sb.api.StopSession(ctx, id, false)
 	}
 	api := &ensureCounter{API: r.sb.api}
-	r.svc.CloseLostTurns(ctx, "p1", api)
+	r.svc.CloseLostTurns(ctx, api)
 	if !slices.Equal(api.ids, []string{ids["cut"]}) {
 		t.Errorf("hosts started for %v, want only %s", api.ids, ids["cut"])
 	}
@@ -395,7 +395,7 @@ func TestCloseLostTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	api = &ensureCounter{API: r.sb.api}
-	r.svc.CloseLostTurns(ctx, "p1", api)
+	r.svc.CloseLostTurns(ctx, api)
 	if len(api.stopped) != 0 {
 		t.Errorf("a running host was stopped: %v", api.stopped)
 	}
@@ -618,9 +618,9 @@ func (f *failingCommand) StopSession(ctx context.Context, id string, remove bool
 
 type fakeSandboxesAPI struct{ api flowdproto.API }
 
-func (f *fakeSandboxesAPI) Ensure(context.Context, string) (flowdproto.API, error) { return f.api, nil }
-func (f *fakeSandboxesAPI) Warm(context.Context, string) (flowdproto.API, error)   { return f.api, nil }
-func (f *fakeSandboxesAPI) Forget(string)                                          {}
+func (f *fakeSandboxesAPI) Ensure(context.Context) (flowdproto.API, error) { return f.api, nil }
+func (f *fakeSandboxesAPI) Warm(context.Context) (flowdproto.API, error)   { return f.api, nil }
+func (f *fakeSandboxesAPI) Forget()                                        {}
 
 func TestCreate_titleCutOnARune(t *testing.T) {
 	r := newRig(t)
@@ -773,16 +773,16 @@ type staleSandboxes struct {
 	forgot bool
 }
 
-func (f *staleSandboxes) Ensure(ctx context.Context, id string) (flowdproto.API, error) {
+func (f *staleSandboxes) Ensure(ctx context.Context) (flowdproto.API, error) {
 	if !f.forgot {
 		return f.dead, nil
 	}
-	return f.fakeSandboxes.Ensure(ctx, id)
+	return f.fakeSandboxes.Ensure(ctx)
 }
 
-func (f *staleSandboxes) Forget(id string) {
+func (f *staleSandboxes) Forget() {
 	f.forgot = true
-	f.fakeSandboxes.Forget(id)
+	f.fakeSandboxes.Forget()
 }
 
 // A cached flowd that does not answer gets no BeforeHost (whose sync would wait out its bound there): it runs once,

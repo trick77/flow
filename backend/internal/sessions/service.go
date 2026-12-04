@@ -26,14 +26,14 @@ import (
 
 // Sandboxes is what sessions need of the sandboxes area.
 type Sandboxes interface {
-	// Ensure brings the project's sandbox to warm and returns its flowd.
-	Ensure(ctx context.Context, projectID string) (flowdproto.API, error)
-	// Warm returns the flowd of a sandbox that is warm by Flow's records, never starting one: sandboxes.ErrNotWarm
+	// Ensure brings the sandbox to warm and returns its flowd.
+	Ensure(ctx context.Context) (flowdproto.API, error)
+	// Warm returns the flowd of the sandbox when it is warm by Flow's records, never starting it: sandboxes.ErrNotWarm
 	// (or sandboxes.ErrNotFound, no sandbox yet) when it does not run, sandboxes.ErrMayRun when it is not warm but
 	// its instance may run.
-	Warm(ctx context.Context, projectID string) (flowdproto.API, error)
+	Warm(ctx context.Context) (flowdproto.API, error)
 	// Forget drops a cached connection after it failed.
-	Forget(projectID string)
+	Forget()
 }
 
 // Meter takes each event of a session's log before the follower records its progress: one handed on just before
@@ -328,7 +328,7 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 	// stopped sandbox stays stopped, then the row. A retry then neither finds a half-made session nor its leftovers.
 	undo := func(err error) (apitypes.Session, error) {
 		ctx := context.WithoutCancel(ctx)
-		if api, werr := s.Sandboxes.Warm(ctx, se.ProjectID); werr == nil {
+		if api, werr := s.Sandboxes.Warm(ctx); werr == nil {
 			if serr := s.stop(ctx, api, se.ID, true); serr != nil {
 				s.Log.Warn("removing a failed session in its sandbox", "session", se.ID, "err", serr)
 			}
@@ -744,9 +744,9 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 	}
 	sandbox := func() (flowdproto.API, error) {
 		if mayStart {
-			return s.Sandboxes.Ensure(ctx, se.ProjectID)
+			return s.Sandboxes.Ensure(ctx)
 		}
-		api, err := s.Sandboxes.Warm(ctx, se.ProjectID)
+		api, err := s.Sandboxes.Warm(ctx)
 		if err != nil && !errors.Is(err, sandboxes.ErrNotWarm) && !errors.Is(err, sandboxes.ErrNotFound) {
 			return nil, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 		}
@@ -786,7 +786,7 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 		}
 		st, err := api.EnsureSession(ctx, spec)
 		if errors.Is(err, flowdproto.ErrUnavailable) && attempt == 0 {
-			s.Sandboxes.Forget(se.ProjectID) // a sandbox that stopped or restarted behind Flow's back
+			s.Sandboxes.Forget() // a sandbox that stopped or restarted behind Flow's back
 			api = nil
 			continue
 		}
@@ -897,7 +897,7 @@ func (s *Service) archive(ctx context.Context, id string, drop bool) error {
 	if err != nil || se.ArchivedAt != nil {
 		return err
 	}
-	api, err := s.Sandboxes.Warm(ctx, se.ProjectID)
+	api, err := s.Sandboxes.Warm(ctx)
 	// Only these prove nothing runs; any other failure (sandboxes.ErrMayRun among them: not warm, the instance not
 	// proven stopped) may leave a host with the session's credential running.
 	pending := errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound)
@@ -954,7 +954,7 @@ func (s *Service) CheckArchive(ctx context.Context, id string) (apitypes.Archive
 	if se.ArchivedAt != nil {
 		return apitypes.ArchiveCheck{}, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
 	}
-	api, err := s.Sandboxes.Warm(ctx, se.ProjectID)
+	api, err := s.Sandboxes.Warm(ctx)
 	if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound) {
 		return unchecked(), nil
 	}
@@ -993,12 +993,12 @@ func losesWork(c apitypes.ArchiveCheck) bool {
 	return c.StrayFiles > 0 || len(c.Repos) > 0
 }
 
-// Sweep finishes the archives made while the project's sandbox was stopped (terminals, host, worktrees), now that
-// api reaches its flowd: called after every bring-up. A failure is logged and stays pending for the next one.
-func (s *Service) Sweep(ctx context.Context, projectID string, api flowdproto.API) {
-	list, err := s.Store.List(ctx, ListFilter{ProjectID: projectID, Archived: true, CleanupPending: true})
+// Sweep finishes the archives of every project made while the sandbox was stopped (terminals, host, worktrees), now
+// that api reaches its flowd: called after every bring-up. A failure is logged and stays pending for the next one.
+func (s *Service) Sweep(ctx context.Context, api flowdproto.API) {
+	list, err := s.Store.List(ctx, ListFilter{Archived: true, CleanupPending: true})
 	if err != nil {
-		s.Log.Warn("archived sessions to clean up", "project", projectID, "err", err)
+		s.Log.Warn("archived sessions to clean up", "err", err)
 		return
 	}
 	for _, se := range list {
@@ -1021,17 +1021,17 @@ const (
 	lostTurnWait  = time.Minute
 )
 
-// CloseLostTurns starts the hosts of the project's sessions whose log ends in an open turn (the row's
+// CloseLostTurns starts the hosts of the sessions (every project's) whose log ends in an open turn (the row's
 // turn_started_at: a sandbox stop cut it off, turnCutOff), so each host logs that turn lost now (requests expired,
 // turn.ended lost, session.resumed sandbox_start) and an open timeline shows it closed without a message first.
 // Such a host leaves queued messages queued (nobody asked for a turn) and is stopped again right after: no idle host
 // stays, and the owner's next message starts one that drains the queue. Every other host starts on demand. Called
 // after every bring-up, in the Warmed goroutine, so the sandbox turns warm without waiting for it. A host that runs
 // already (a reconnect) is left as it is. Failures are logged; the next message closes the turn then.
-func (s *Service) CloseLostTurns(ctx context.Context, projectID string, api flowdproto.API) {
-	list, err := s.Store.List(ctx, ListFilter{ProjectID: projectID})
+func (s *Service) CloseLostTurns(ctx context.Context, api flowdproto.API) {
+	list, err := s.Store.List(ctx, ListFilter{})
 	if err != nil {
-		s.Log.Warn("sessions with a lost turn", "project", projectID, "err", err)
+		s.Log.Warn("sessions with a lost turn", "err", err)
 		return
 	}
 	sem := make(chan struct{}, lostTurnHosts)
@@ -1258,7 +1258,7 @@ func (s *Service) follow(ctx context.Context, id string, f *follower) {
 			// A transient store error (locked, I/O): try again after the wait rather than freeze the sidebar status.
 			s.Log.Warn("follow: reading the session", "session", id, "err", err)
 		default:
-			api, err := s.Sandboxes.Warm(ctx, se.ProjectID)
+			api, err := s.Sandboxes.Warm(ctx)
 			switch {
 			case err == nil:
 				s.mirror(ctx, api, se, unknown, tools)

@@ -40,7 +40,7 @@ func (a *API) GetSessionDiff(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	api, err := a.Sessions.Sandboxes.Warm(ctx, se.ProjectID)
+	api, err := a.Sessions.Sandboxes.Warm(ctx)
 	if err != nil {
 		// Whatever keeps the sandbox from answering (its own failure codes too) is sandbox_unavailable: the diff
 		// offers the start only for that.

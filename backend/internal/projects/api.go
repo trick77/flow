@@ -23,13 +23,13 @@ var nowFunc = time.Now
 
 // Sandboxes is what the projects area needs of the sandboxes area.
 type Sandboxes interface {
-	// Setup starts preparing a new project's sandbox in the background.
-	Setup(projectID string)
-	// Describe is the project's sandbox as the API shows it.
-	Describe(ctx context.Context, projectID string) apitypes.Sandbox
-	// Delete stops and deletes the project's sandbox instance and keeps anything from bringing it up again; an
-	// *apitypes.Error (sandbox_busy, sandbox_unavailable) when it cannot. Then rows removes the project's rows with
-	// no bring-up in between; its error is returned as is, the project left usable without an instance.
+	// SetupProject brings a new project into the sandbox in the background (its checkouts and setup scripts),
+	// bringing the sandbox up when it is not.
+	SetupProject(projectID string)
+	// Describe is the sandbox, the one every project shares, as the API shows it.
+	Describe(ctx context.Context) apitypes.Sandbox
+	// Delete runs rows (the project's removal) with no bring-up in between; an *apitypes.Error (sandbox_busy) when a
+	// bring-up holds the sandbox. rows' error is returned as is. The sandbox stays: the other projects live in it.
 	Delete(ctx context.Context, projectID string, rows func(context.Context) error) error
 }
 
@@ -125,7 +125,7 @@ func (a *API) project(ctx context.Context, p Project) (apitypes.Project, error) 
 		return apitypes.Project{}, err
 	}
 	out := apitypes.Project{ID: p.ID, Name: p.Name, CreatedAt: p.CreatedAt, Repos: []apitypes.ProjectRepo{},
-		Sandbox: a.Sandboxes.Describe(ctx, p.ID), DefaultModel: p.DefaultModel, Color: apitypes.ProjectColor(p.Color)}
+		Sandbox: a.Sandboxes.Describe(ctx), DefaultModel: p.DefaultModel, Color: apitypes.ProjectColor(p.Color)}
 	for _, r := range repos {
 		out.Repos = append(out.Repos, apitypes.ProjectRepo{ID: r.ID, FullName: r.FullName, DefaultBranch: r.DefaultBranch})
 	}
@@ -241,14 +241,13 @@ func (a *API) CreateProject(w http.ResponseWriter, r *http.Request) {
 	// The project's event goes out before its setup starts: a browser drops a sandbox.updated of a project it does
 	// not know yet, and a bring-up that fails at once would otherwise be followed by this event's older state.
 	a.publish(apitypes.AppEvent{Kind: apitypes.AppEventKindProjectUpdated, Project: &ap, ProjectID: ap.ID})
-	a.Sandboxes.Setup(p.ID)
-	ap.Sandbox = a.Sandboxes.Describe(r.Context(), p.ID)
+	a.Sandboxes.SetupProject(p.ID)
+	ap.Sandbox = a.Sandboxes.Describe(r.Context())
 	httpapi.WriteJSON(w, http.StatusCreated, ap)
 }
 
 // UpdateProject implements httpapi.Projects: renames the project and sets or clears its default model. In this order:
-// not_found for a missing project; sandbox_busy while it is being deleted, when either field was sent; invalid_request
-// for a field that is no name or default model; then both fields in one write (conflict when another project has the
+// not_found for a missing project; invalid_request for a field that is no name or default model; then both fields in one write (conflict when another project has the
 // name). Absent fields leave the project as it is (with neither, the answer is the project and no event goes out). The
 // name is display only: the sandbox, its directories and the sessions go by id.
 func (a *API) UpdateProject(w http.ResponseWriter, r *http.Request) {
@@ -267,12 +266,6 @@ func (a *API) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	changed := in.Name != nil || in.DefaultModel != nil || in.Color != nil
 	p, err := a.Store.Get(r.Context(), id)
 	if err == nil && changed {
-		// A project on its way out is not changed: the change's project.updated could follow the delete's
-		// project.removed and bring the project back in every list.
-		if a.Sandboxes.Describe(r.Context(), id).State == apitypes.SandboxStateDeleting {
-			httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSandboxBusy, ""))
-			return
-		}
 		patch := Patch{DefaultModel: in.DefaultModel, Color: in.Color}
 		if in.Name != nil {
 			name, ok := validName(*in.Name)
@@ -318,7 +311,7 @@ func (a *API) UpdateProject(w http.ResponseWriter, r *http.Request) {
 
 // DeleteProject implements httpapi.Projects: refused while a session of the project is not archived (the owner
 // archives first: archiving is the owner's drop of a session's work, one by one and confirmed; a delete would drop it
-// unasked); then the sandbox instance goes, then the project's rows with its archived sessions.
+// unasked); then the project's rows go with its archived sessions, while no bring-up runs. The sandbox stays.
 func (a *API) DeleteProject(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("projectId")
 	if _, err := a.Store.Get(r.Context(), id); err != nil {

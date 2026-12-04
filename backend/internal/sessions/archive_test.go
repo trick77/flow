@@ -202,7 +202,7 @@ func TestArchive_stoppedSandbox(t *testing.T) {
 	}
 	// The sandbox is up again.
 	r.sb.warmErr = nil
-	r.svc.Sweep(ctx, "p1", r.sb.api)
+	r.svc.Sweep(ctx, r.sb.api)
 	if st, _ := r.sb.api.Session(ctx, id); st.Unit != flowdproto.UnitInactive || len(st.Worktrees) != 0 {
 		t.Errorf("host after the sweep %+v", st)
 	}

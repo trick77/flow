@@ -132,15 +132,18 @@ func TestSandboxManagerWiring(t *testing.T) {
 	}
 }
 
-// A sandbox change goes out with the row's state; a row that cannot be read publishes nothing rather than none.
+// A sandbox change goes out with the row's state, once for every project; a row that cannot be read publishes
+// nothing rather than none.
 func TestSandboxChanged(t *testing.T) {
 	db := testDB(t)
 	ps := projects.SQL{DB: db}
-	if err := ps.Create(t.Context(), projects.Project{ID: "p1", Name: "demo"}, nil); err != nil {
-		t.Fatal(err)
+	for _, p := range []projects.Project{{ID: "p1", Name: "demo"}, {ID: "p2", Name: "other"}} {
+		if err := ps.Create(t.Context(), p, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := db.ExecContext(t.Context(), `INSERT INTO sandboxes (id, project_id, instance, state)
-		VALUES ('sb1', 'p1', 'flow-1', 'warm')`); err != nil {
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO sandboxes (id, instance, state)
+		VALUES ('sb1', 'flow-sandbox', 'warm')`); err != nil {
 		t.Fatal(err)
 	}
 	hub := sse.NewHub[apitypes.AppEvent](sse.HubOptions{})
@@ -148,17 +151,25 @@ func TestSandboxChanged(t *testing.T) {
 	ch, cancel, _ := hub.Subscribe("t")
 	defer cancel()
 	m := sandboxManager(testConfig(), db, ps, nil, nil, hub)
-	m.Changed("p1")
-	select {
-	case e := <-ch:
-		if e.Kind != apitypes.AppEventKindSandboxUpdated || e.Sandbox == nil || e.Sandbox.State != apitypes.SandboxStateWarm {
-			t.Errorf("event %+v", e)
+	m.Changed()
+	got := map[string]bool{}
+	for range 2 {
+		select {
+		case e := <-ch:
+			if e.Kind != apitypes.AppEventKindSandboxUpdated || e.Sandbox == nil ||
+				e.Sandbox.State != apitypes.SandboxStateWarm {
+				t.Errorf("event %+v", e)
+			}
+			got[e.ProjectID] = true
+		case <-time.After(time.Second):
+			t.Fatal("no event")
 		}
-	case <-time.After(time.Second):
-		t.Fatal("no event")
+	}
+	if !got["p1"] || !got["p2"] {
+		t.Errorf("events for %v, want p1 and p2", got)
 	}
 	_ = db.Close()
-	m.Changed("p1")
+	m.Changed()
 	select {
 	case e := <-ch:
 		t.Errorf("published on a read error: %+v", e)
@@ -202,16 +213,9 @@ func TestSerialChanges(t *testing.T) {
 	read := make(chan struct{}, 2)
 	hold := make(chan struct{})
 	first := true
-	var others []string
-	lookup := func(ctx context.Context, id string) (apitypes.Sandbox, error) {
+	lookup := func(ctx context.Context) (apitypes.Sandbox, error) {
 		if _, ok := ctx.Deadline(); !ok {
 			t.Error("the lookup has no deadline")
-		}
-		if id != "p1" {
-			mu.Lock()
-			others = append(others, id)
-			mu.Unlock()
-			return apitypes.Sandbox{State: apitypes.SandboxStateWarm}, nil
 		}
 		mu.Lock()
 		sb := apitypes.Sandbox{State: apitypes.SandboxStateSetup, Busy: busy}
@@ -231,23 +235,16 @@ func TestSerialChanges(t *testing.T) {
 			published = append(published, e.Sandbox.Busy)
 		}
 	}
-	changed := serialChanges(lookup, publish)
+	list := func(context.Context) ([]projects.Project, error) { return []projects.Project{{ID: "p1"}}, nil }
+	changed := serialChanges(lookup, list, publish)
 
 	done := make(chan struct{})
-	go func() { changed("p1"); done <- struct{}{} }()
+	go func() { changed(); done <- struct{}{} }()
 	<-read // the older change read busy false and is held
-	// Another project's change does not wait for it.
-	other := make(chan struct{})
-	go func() { changed("p2"); close(other) }()
-	select {
-	case <-other:
-	case <-time.After(5 * time.Second):
-		t.Fatal("another project's change waited for p1's")
-	}
 	mu.Lock()
 	busy = true
 	mu.Unlock()
-	go func() { changed("p1"); done <- struct{}{} }()
+	go func() { changed(); done <- struct{}{} }()
 	select {
 	case <-read:
 		t.Fatal("the newer change read while the older one had not published")
@@ -260,8 +257,5 @@ func TestSerialChanges(t *testing.T) {
 	defer mu.Unlock()
 	if len(published) != 2 || published[0] || !published[1] {
 		t.Errorf("published busy %v, want [false true]", published)
-	}
-	if len(others) != 1 {
-		t.Errorf("p2's changes %v", others)
 	}
 }

@@ -44,42 +44,37 @@ func TestRelease_namesTheBuild(t *testing.T) {
 	if second == first || third == first || second == third {
 		t.Errorf("releases %s %s %s: a different build kept a release", first, second, third)
 	}
-	if _, err := r.m.Ensure(t.Context(), pid); err != nil {
+	if _, err := r.m.Ensure(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	in, _ := r.rt.Instance("flow-b679dbb3324e")
+	in, _ := r.rt.Instance("flow-sandbox")
 	archive := in.Files[layout.Release(third)+"/"+layout.SidecarArchive]
 	if string(archive.Content) != "bundle-b" || archive.Mode != 0o600 {
 		t.Errorf("sidecar bundle not delivered into the release: %+v", archive)
 	}
 }
 
-// One home volume for the installation, mounted at the layout's path in every sandbox, also in one made before.
+// The home volume is mounted at the layout's path, also in a sandbox made before it was configured.
 func TestEnsure_homeVolume(t *testing.T) {
 	r := newRig(t)
-	r.secondProject(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil { // made before the volume existed
+	if _, err := r.m.Ensure(ctx); err != nil { // made before the volume existed
 		t.Fatal(err)
 	}
-	if in, _ := r.rt.Instance("flow-b679dbb3324e"); len(in.Mounts) != 0 {
+	if in, _ := r.rt.Instance("flow-sandbox"); len(in.Mounts) != 0 {
 		t.Fatalf("mounted without a volume configured: %v", in.Mounts)
 	}
-	r.m.Forget(pid)
+	r.m.Forget()
 	r.m.HomeVolume = "flow-home"
-	for _, p := range []string{pid, pid2} {
-		if _, err := r.m.Ensure(ctx, p); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
 	}
 	if v, ok := r.rt.Volume("flow-home"); !ok {
 		t.Errorf("volume %+v %v", v, ok)
 	}
 	want := sandbox.Mount{Volume: "flow-home", Path: layout.HomeVolume}
-	for _, name := range []string{"flow-b679dbb3324e", InstanceName(pid2)} {
-		if in, _ := r.rt.Instance(name); !slices.Equal(in.Mounts, []sandbox.Mount{want}) {
-			t.Errorf("%s mounts %v", name, in.Mounts)
-		}
+	if in, _ := r.rt.Instance("flow-sandbox"); !slices.Equal(in.Mounts, []sandbox.Mount{want}) {
+		t.Errorf("mounts %v", in.Mounts)
 	}
 }
 
@@ -87,17 +82,17 @@ func TestEnsure_homeVolume(t *testing.T) {
 func TestStart_setsLimits(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.m.Stop(ctx, pid); err != nil {
+	if err := r.m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
 	r.m.Memory, r.m.CPUs = 6<<30, 4
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if in, _ := r.rt.Instance("flow-b679dbb3324e"); in.Limits != (sandbox.Limits{MemoryBytes: 6 << 30, CPUs: 4}) {
+	if in, _ := r.rt.Instance("flow-sandbox"); in.Limits != (sandbox.Limits{MemoryBytes: 6 << 30, CPUs: 4}) {
 		t.Errorf("limits %+v", in.Limits)
 	}
 }
@@ -107,17 +102,17 @@ func TestStart_setsLimits(t *testing.T) {
 func TestBring_setsLimitsLive(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.m.Forget(pid)
+	r.m.Forget()
 	starts := r.rt.Starts
 	mem := r.m.Memory
 	r.m.Memory, r.m.CPUs = mem/2, 2
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	in, _ := r.rt.Instance("flow-b679dbb3324e")
+	in, _ := r.rt.Instance("flow-sandbox")
 	if in.Status != sandbox.StatusRunning || r.rt.Starts != starts {
 		t.Errorf("status %s, starts %d → %d: restarted", in.Status, starts, r.rt.Starts)
 	}
@@ -126,7 +121,8 @@ func TestBring_setsLimitsLive(t *testing.T) {
 	}
 }
 
-// Every bring-up pushes the current set; PushEnv reaches warm sandboxes and starts no stopped one.
+// Every bring-up pushes the current set with every project, none marked current; PushEnv reaches the warm sandbox
+// and starts no stopped one.
 func TestPushEnv(t *testing.T) {
 	r := newRig(t)
 	r.secondProject(t)
@@ -136,27 +132,39 @@ func TestPushEnv(t *testing.T) {
 		rev++
 		return flowdproto.Env{Revision: rev, ClaudeOAuthToken: "fake-token"}, nil
 	}
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	r.m.PushEnv(ctx) // never brought up: nothing to push to, nothing made
+	if _, err := r.m.Store.Get(ctx); !errors.Is(err, ErrNotFound) || r.d.fake.EnvPushes() != 0 {
+		t.Errorf("PushEnv before a bring-up: row %v, pushes %d", err, r.d.fake.EnvPushes())
+	}
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if e := r.d.fake.Env(); e.Revision != 1 || e.ClaudeOAuthToken != "fake-token" {
+	e := r.d.fake.Env()
+	if e.Revision != 1 || e.ClaudeOAuthToken != "fake-token" || len(e.Projects) != 2 {
 		t.Errorf("env after bring-up %+v", e)
 	}
-	if _, err := r.m.Ensure(ctx, pid2); err != nil {
-		t.Fatal(err)
+	for _, p := range e.Projects {
+		if p.Current {
+			t.Errorf("project %s marked current", p.ID)
+		}
 	}
-	if err := r.m.Stop(ctx, pid2); err != nil {
+	pushes := r.d.fake.EnvPushes()
+	r.m.PushEnv(ctx)
+	if r.d.fake.EnvPushes() != pushes+1 {
+		t.Errorf("warm: pushes %d → %d", pushes, r.d.fake.EnvPushes())
+	}
+	if err := r.m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
 	starts := r.rt.Starts
-	pushes := r.d.fake.EnvPushes()
+	pushes = r.d.fake.EnvPushes()
 	r.m.PushEnv(ctx)
-	if r.d.fake.EnvPushes() != pushes+1 || r.rt.Starts != starts {
-		t.Errorf("pushes %d → %d, starts %d → %d", pushes, r.d.fake.EnvPushes(), starts, r.rt.Starts)
+	if r.d.fake.EnvPushes() != pushes || r.rt.Starts != starts {
+		t.Errorf("stopped: pushes %d → %d, starts %d → %d", pushes, r.d.fake.EnvPushes(), starts, r.rt.Starts)
 	}
 	r.m.Env = func(context.Context) (flowdproto.Env, error) { return flowdproto.Env{}, errors.New("db gone") }
-	r.m.Forget(pid)
-	if _, err := r.m.Ensure(ctx, pid); err == nil || !strings.Contains(err.Error(), "environment") {
+	r.m.Forget()
+	if _, err := r.m.Ensure(ctx); err == nil || !strings.Contains(err.Error(), "environment") {
 		t.Errorf("bring-up with no set: %v", err)
 	}
 }
@@ -192,11 +200,7 @@ func TestWarmed_afterEveryBringUp(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
 	warmed := make(chan flowdproto.API, 4)
-	r.m.Warmed = func(projectID string, api flowdproto.API) {
-		if projectID == pid {
-			warmed <- api
-		}
-	}
+	r.m.Warmed = func(api flowdproto.API) { warmed <- api }
 	next := func(what string) flowdproto.API {
 		t.Helper()
 		select {
@@ -207,25 +211,25 @@ func TestWarmed_afterEveryBringUp(t *testing.T) {
 			return nil
 		}
 	}
-	api, err := r.m.Ensure(ctx, pid)
+	api, err := r.m.Ensure(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := next("the first start"); got != api {
 		t.Error("Warmed got another flowd than Ensure returned")
 	}
-	if _, err := r.m.Warm(ctx, pid); err != nil { // cached
+	if _, err := r.m.Warm(ctx); err != nil { // cached
 		t.Fatal(err)
 	}
-	r.m.Forget(pid) // as after Flow's restart: the next call greets again
-	if _, err := r.m.Warm(ctx, pid); err != nil {
+	r.m.Forget() // as after Flow's restart: the next call greets again
+	if _, err := r.m.Warm(ctx); err != nil {
 		t.Fatal(err)
 	}
 	next("the reconnect")
-	if err := r.m.Stop(ctx, pid); err != nil {
+	if err := r.m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	next("the start after a stop")
@@ -253,9 +257,9 @@ func TestPushEnv_reachesASandboxInSetup(t *testing.T) {
 	gate := repoGate{entered: make(chan struct{}), once: &sync.Once{}, release: make(chan struct{})}
 	r.m.Dialer = gateDialer{d: r.d, gate: gate}
 	up := make(chan error, 1)
-	go func() { _, err := r.m.Ensure(ctx, pid); up <- err }()
+	go func() { _, err := r.m.Ensure(ctx); up <- err }()
 	<-gate.entered
-	if sb, _ := r.m.Store.ByProject(ctx, pid); sb.State != StateSetup || r.d.fake.Env().ClaudeOAuthToken != "fake-old" {
+	if sb, _ := r.m.Store.Get(ctx); sb.State != StateSetup || r.d.fake.Env().ClaudeOAuthToken != "fake-old" {
 		t.Fatalf("not held in setup with the old set: %s %+v", sb.State, r.d.fake.Env())
 	}
 	mu.Lock()
@@ -279,30 +283,30 @@ func TestPushEnv_reachesASandboxInSetup(t *testing.T) {
 func TestToken_rotatesWhenUnreadable(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	old := r.d.endpoints[0].Token
 	r.m.Sealer, _ = credentials.NewAESSealer(bytes.Repeat([]byte{2}, 32))
-	r.m.Forget(pid)
+	r.m.Forget()
 	r.m.Dialer = tokenDialer{d: r.d} // flowd refuses the new token until its config carries it
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	last := r.d.endpoints[len(r.d.endpoints)-1].Token
-	in, _ := r.rt.Instance("flow-b679dbb3324e")
+	in, _ := r.rt.Instance("flow-sandbox")
 	if last == old || !strings.Contains(string(in.Files[layout.Config].Content), last) {
 		t.Errorf("token not rotated and delivered (old %s, new %s)", old, last)
 	}
 
 	// After a start, a flowd that refuses the new token is not waited for (Wait is long), it gets the delivery.
-	if err := r.m.Stop(ctx, pid); err != nil {
+	if err := r.m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
 	r.m.Sealer, _ = credentials.NewAESSealer(bytes.Repeat([]byte{3}, 32))
 	r.m.Wait = 5 * time.Second
 	t0 := time.Now()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if d := time.Since(t0); d > 2*time.Second {
@@ -443,7 +447,7 @@ func TestCredentialPush_logsNoSecret(t *testing.T) {
 	creds.Changed = func() { r.m.PushEnv(ctx) }
 	api := &credentials.API{Service: creds}
 	// flowd runs this build's release: the bring-up finds it answering and pushes the set.
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	req := httptest.NewRequest("POST", "/api/connections/api-keys",
@@ -504,7 +508,7 @@ func TestFlowdRestart_setPushedBeforeTheNextHost(t *testing.T) {
 	}
 	spec := flowdproto.SessionSpec{ID: "s1", Name: "demo", ProjectDir: "demo-b3324e", Provider: "claude",
 		ClaudeAuth: "subscription_token"}
-	api, err := r.m.Ensure(ctx, pid)
+	api, err := r.m.Ensure(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -512,8 +516,8 @@ func TestFlowdRestart_setPushedBeforeTheNextHost(t *testing.T) {
 	if _, err := api.EnsureSession(ctx, spec); !errors.Is(err, flowdproto.ErrUnavailable) {
 		t.Fatalf("host start on a flowd without a set: %v", err)
 	}
-	r.m.Forget(pid) // sessions.Service.Host on ErrUnavailable
-	if api, err = r.m.Ensure(ctx, pid); err != nil {
+	r.m.Forget() // sessions.Service.Host on ErrUnavailable
+	if api, err = r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if h, err := api.Hello(ctx); err != nil || h.EnvRevision == 0 {
@@ -530,17 +534,17 @@ func TestFlowdRestart_setPushedBeforeTheNextHost(t *testing.T) {
 func TestDeliver_oldReleaseStillAnswers(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.m.Forget(pid)
+	r.m.Forget()
 	r.d.fake.SetRelease("old")
 	r.rt.ExecFunc = nil // the activation exits 0, the switch never happens
-	_, err := r.m.Ensure(ctx, pid)
+	_, err := r.m.Ensure(ctx)
 	if err == nil || !strings.Contains(err.Error(), `"old" answers`) {
 		t.Fatalf("Ensure: %v", err)
 	}
-	sb, _ := r.m.Store.ByProject(ctx, pid)
+	sb, _ := r.m.Store.Get(ctx)
 	if sb.FlowdVersion == "old" {
 		t.Errorf("old release recorded: %+v", sb)
 	}
@@ -550,7 +554,7 @@ func TestDeliver_oldReleaseStillAnswers(t *testing.T) {
 func (r *rig) installedFlowd(t *testing.T, log *slog.Logger) *supervisor.Supervisor {
 	t.Helper()
 	root := t.TempDir()
-	return supervisor.New(supervisor.Options{Version: "test", Sandbox: "flow-b679dbb3324e", Root: root,
+	return supervisor.New(supervisor.Options{Version: "test", Sandbox: "flow-sandbox", Root: root,
 		Exe: filepath.Join(root, layout.Release(r.release(t)), "flowd"), Units: fakeUnits{}, Run: supervisor.ExecRunner{},
 		Log: log})
 }

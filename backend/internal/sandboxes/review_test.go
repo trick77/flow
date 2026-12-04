@@ -17,21 +17,21 @@ import (
 func TestEnsure_cacheSeesACutOff(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	first, err := r.m.Ensure(ctx, pid)
+	first, err := r.m.Ensure(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.rt.RemoveBridge("flowbr0")
 	r.rt.AddBridge("flowbr0") // no Forget: the cache still holds the connection
-	if _, err := r.m.Warm(ctx, pid); err == nil {
+	if _, err := r.m.Warm(ctx); err == nil {
 		t.Error("Warm handed out the cached connection of a cut-off sandbox")
 	}
 	starts := r.rt.Starts
-	again, err := r.m.Ensure(ctx, pid)
+	again, err := r.m.Ensure(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !r.rt.Reachable("flow-b679dbb3324e") || r.rt.Starts != starts+1 || again == nil || first == nil {
+	if !r.rt.Reachable("flow-sandbox") || r.rt.Starts != starts+1 || again == nil || first == nil {
 		t.Errorf("Ensure kept the dead connection (starts %d → %d)", starts, r.rt.Starts)
 	}
 }
@@ -45,10 +45,10 @@ func TestSQLAddresses_rowlessInstanceKeepsItsAddress(t *testing.T) {
 	r.m.Addresses = SQLAddresses{DB: r.db, Network: labNetwork()}
 	_ = r.rt.Create(ctx, sandbox.Spec{Name: "orphan", NIC: labNetwork().NIC(a("172.30.128.1"))})
 	_ = r.rt.Start(ctx, "orphan")
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if in, _ := r.rt.Instance("flow-b679dbb3324e"); in.NIC.Address.Addr() == a("172.30.128.1") {
+	if in, _ := r.rt.Instance("flow-sandbox"); in.NIC.Address.Addr() == a("172.30.128.1") {
 		t.Error("the new sandbox got the address the orphaned instance carries")
 	}
 }
@@ -60,10 +60,10 @@ func TestAddresses_onlyAssignable(t *testing.T) {
 	addColumn(t, r)
 	ctx := t.Context()
 	s := SQLAddresses{DB: r.db, Network: labNetwork()}
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	sb, _ := r.m.Store.ByProject(ctx, pid)
+	sb, _ := r.m.Store.Get(ctx)
 	for _, bad := range []string{"10.1.2.3", "172.30.255.254", "172.30.0.7"} { // outside, builder's, Docker's part
 		if _, err := r.db.Exec(`UPDATE sandboxes SET ipv4 = NULL WHERE id = ?`, sb.ID); err != nil {
 			t.Fatal(err)
@@ -116,13 +116,13 @@ func (s *settling) State(ctx context.Context, name string) (sandbox.State, error
 func TestEnsure_settlingInstanceIsNotRestarted(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	_ = r.m.Stop(ctx, pid)
-	r.m.Runtime = &settling{Runtime: r.rt, name: "flow-b679dbb3324e"}
+	_ = r.m.Stop(ctx)
+	r.m.Runtime = &settling{Runtime: r.rt, name: "flow-sandbox"}
 	starts := r.rt.Starts
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if r.rt.Starts != starts+1 {
@@ -148,20 +148,20 @@ func (r *rig) failFirstDelivery() {
 func TestEnsure_recreatedVersionClearIsPersisted(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	_ = r.rt.Stop(ctx, "flow-b679dbb3324e", time.Second)
-	_ = r.rt.Delete(ctx, "flow-b679dbb3324e")
-	r.m.Forget(pid)
+	_ = r.rt.Stop(ctx, "flow-sandbox", time.Second)
+	_ = r.rt.Delete(ctx, "flow-sandbox")
+	r.m.Forget()
 	r.m.Dialer, r.m.Wait = deliveredDialer{r.d, r.release(t)}, 3*time.Second
 	r.failFirstDelivery()
-	if _, err := r.m.Ensure(ctx, pid); err == nil {
+	if _, err := r.m.Ensure(ctx); err == nil {
 		t.Fatal("first delivery did not fail")
 	}
-	_ = r.rt.Stop(ctx, "flow-b679dbb3324e", time.Second)
+	_ = r.rt.Stop(ctx, "flow-sandbox", time.Second)
 	t0 := time.Now()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if d := time.Since(t0); d > 2*time.Second {
@@ -189,19 +189,19 @@ func (s *stoppingBehind) State(ctx context.Context, name string) (sandbox.State,
 func TestWarm_neverStartsInBring(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.m.Forget(pid)
+	r.m.Forget()
 	r.m.Runtime = &stoppingBehind{Runtime: r.rt}
 	starts := r.rt.Starts
-	if _, err := r.m.Warm(ctx, pid); !errors.Is(err, ErrNotWarm) {
+	if _, err := r.m.Warm(ctx); !errors.Is(err, ErrNotWarm) {
 		t.Errorf("Warm: %v", err)
 	}
 	if r.rt.Starts != starts {
 		t.Error("Warm started the sandbox")
 	}
-	if d := r.m.Describe(ctx, pid); d.State != "stopped" {
+	if d := r.m.Describe(ctx); d.State != "stopped" {
 		t.Errorf("state %s", d.State)
 	}
 }
@@ -210,21 +210,21 @@ func TestWarm_neverStartsInBring(t *testing.T) {
 func TestWarm_addressMismatchIsNotABridgeError(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	sb, _ := r.m.Store.ByProject(ctx, pid)
+	sb, _ := r.m.Store.Get(ctx)
 	r.m.Addresses = NewMemoryAddresses(labNetwork(), map[string]netip.Addr{sb.ID: a("172.30.128.9")})
-	r.m.Forget(pid)
-	_, err := r.m.Warm(ctx, pid)
+	r.m.Forget()
+	_, err := r.m.Warm(ctx)
 	if err == nil || errors.Is(err, sandbox.ErrNetworkMissing) || strings.Contains(err.Error(), "bridge missing") ||
 		!strings.Contains(err.Error(), "172.30.128.9") {
 		t.Errorf("Warm on a mismatched address: %v", err)
 	}
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if in, _ := r.rt.Instance("flow-b679dbb3324e"); in.NIC.Address.Addr() != a("172.30.128.9") {
+	if in, _ := r.rt.Instance("flow-sandbox"); in.NIC.Address.Addr() != a("172.30.128.9") {
 		t.Errorf("Ensure left it on %s", in.NIC.Address)
 	}
 }

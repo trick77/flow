@@ -1,5 +1,5 @@
 // Package harnesses is the harnesses area: the agent CLIs this release pins, the newest upstream versions and the
-// projects whose sandbox is still on older ones.
+// projects the sandbox still runs older ones for (all of them, as they share it).
 package harnesses
 
 import (
@@ -52,10 +52,12 @@ func (a *API) ListHarnesses(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	name := make(map[string]string, len(list))
+	// Every project lives in the one sandbox: an outdated sandbox makes them all outdated.
+	all := make([]string, 0, len(list))
 	for _, p := range list {
-		name[p.ID] = p.Name
+		all = append(all, p.Name)
 	}
+	slices.Sort(all)
 	latest := a.Upstream.Latest(r.Context())
 	out := make([]apitypes.Harness, 0, len(harness.IDs))
 	for _, id := range harness.IDs {
@@ -66,14 +68,11 @@ func (a *API) ListHarnesses(w http.ResponseWriter, r *http.Request) {
 		for _, sb := range rows {
 			// A deleting row's instance is on its way out. A failed one stays in: its instance may still run, and
 			// a Rebuild is what brings it up to date.
-			if sb.State == sandboxes.StateDeleting || !harness.Older(sb.Harnesses[id], h.Pinned) {
-				continue
-			}
-			if n, ok := name[sb.ProjectID]; ok {
-				h.OutdatedProjects = append(h.OutdatedProjects, n)
+			if sb.State != sandboxes.StateDeleting && harness.Older(sb.Harnesses[id], h.Pinned) {
+				h.OutdatedProjects = slices.Clone(all)
+				break
 			}
 		}
-		slices.Sort(h.OutdatedProjects)
 		if id == harness.Claude {
 			h.SdkVersion = a.SDKVersion
 		}

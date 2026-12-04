@@ -60,7 +60,7 @@ type fakeSandboxes struct {
 	forgot    int
 }
 
-func (s *fakeSandboxes) Ensure(context.Context, string) (flowdproto.API, error) {
+func (s *fakeSandboxes) Ensure(context.Context) (flowdproto.API, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensured++
@@ -71,7 +71,7 @@ func (s *fakeSandboxes) Ensure(context.Context, string) (flowdproto.API, error) 
 	return s.api, nil
 }
 
-func (s *fakeSandboxes) Warm(context.Context, string) (flowdproto.API, error) {
+func (s *fakeSandboxes) Warm(context.Context) (flowdproto.API, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.warmErr != nil {
@@ -83,7 +83,7 @@ func (s *fakeSandboxes) Warm(context.Context, string) (flowdproto.API, error) {
 	return s.api, nil
 }
 
-func (s *fakeSandboxes) Forget(string) {
+func (s *fakeSandboxes) Forget() {
 	s.mu.Lock()
 	s.forgot++
 	s.mu.Unlock()

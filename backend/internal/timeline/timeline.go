@@ -123,7 +123,7 @@ func (a *API) StreamSessionEvents(w http.ResponseWriter, r *http.Request) {
 	wait := a.retry()
 	for ctx.Err() == nil {
 		sessions.DrainChanges(changes) // only changes after this look count
-		api, err := a.Sessions.Sandboxes.Warm(ctx, se.ProjectID)
+		api, err := a.Sessions.Sandboxes.Warm(ctx)
 		if err != nil {
 			sessions.WaitForSandbox(ctx, changes, se.ProjectID, wait)
 			if sessions.NotRunning(err) {
@@ -200,7 +200,7 @@ func (a *API) ReadSessionLog(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), logReadWait)
 	defer cancel()
-	api, err := a.Sessions.Sandboxes.Warm(ctx, se.ProjectID)
+	api, err := a.Sessions.Sandboxes.Warm(ctx)
 	if err != nil {
 		// Whatever keeps the sandbox from answering (its own failure codes too) is sandbox_unavailable: the timeline
 		// offers the start only for that.
@@ -520,7 +520,7 @@ func (a *API) ProvideSecret(w http.ResponseWriter, r *http.Request) {
 	// refused one not dropped.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), secretWait)
 	defer cancel()
-	api, err := a.Sessions.Sandboxes.Warm(ctx, se.ProjectID)
+	api, err := a.Sessions.Sandboxes.Warm(ctx)
 	if errors.Is(err, sbx.ErrNotWarm) || errors.Is(err, sbx.ErrNotFound) {
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeRequestNotPending, ""))
 		return

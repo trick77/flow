@@ -71,7 +71,7 @@ func TestJanitorLog_fallsBackToLog(t *testing.T) {
 	r := newRig(t)
 	logged := &syncBuffer{}
 	r.m.Log, r.m.JanitorLog = slog.New(slog.NewJSONHandler(logged, nil)).With("area", "sandboxes"), nil
-	if _, err := r.m.Ensure(t.Context(), pid); err != nil {
+	if _, err := r.m.Ensure(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	r.m.JanitorPass(t.Context())
@@ -91,7 +91,7 @@ type lockedCall struct {
 func recordLock(r *rig) func() []lockedCall {
 	var mu sync.Mutex
 	var calls []lockedCall
-	l := r.m.projectLock(pid)
+	l := r.m.sandboxLock()
 	r.d.fake.OnJanitor = func(o flowdproto.JanitorOptions) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -110,7 +110,7 @@ func TestJanitorPass_dockerWithoutTheLock(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
 	r.d.fake.JanitorReport = flowdproto.JanitorReport{ReleasesRemoved: []string{"0.1.0-abc"}, FreedBytes: 480 << 20}
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	calls := recordLock(r)
@@ -120,14 +120,14 @@ func TestJanitorPass_dockerWithoutTheLock(t *testing.T) {
 	if got := calls(); !slices.Equal(got, want) {
 		t.Errorf("running: calls %+v, want %+v", got, want)
 	}
-	if err := r.m.Stop(ctx, pid); err != nil {
+	if err := r.m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
 	r.m.JanitorPass(ctx)
 	if got := calls(); len(got) != 2 {
 		t.Errorf("stopped: calls %+v", got)
 	}
-	if in, _ := r.rt.Instance(InstanceName(pid)); in.Status != sandbox.StatusStopped {
+	if in, _ := r.rt.Instance(InstanceName); in.Status != sandbox.StatusStopped {
 		t.Errorf("the pass started the sandbox: %s", in.Status)
 	}
 }
@@ -136,17 +136,17 @@ func TestJanitorPass_dockerWithoutTheLock(t *testing.T) {
 func TestJanitorAfterStart_skipsDockerUnderTheLock(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	api, err := r.m.Ensure(ctx, pid)
+	api, err := r.m.Ensure(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	logged := jsonLog(r)
 	calls := recordLock(r)
-	unlock := r.m.lock(pid)
+	unlock := r.m.lock()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		r.m.JanitorAfterStart(ctx, pid, api)
+		r.m.JanitorAfterStart(ctx, api)
 	}()
 	select {
 	case <-done:
@@ -171,7 +171,7 @@ func TestJanitorPass_oneRecordPerSandbox(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
 	logged := jsonLog(r)
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	r.d.fake.JanitorReport = flowdproto.JanitorReport{ReleasesRemoved: []string{"a", "b"}, FreedBytes: 960,
@@ -182,7 +182,10 @@ func TestJanitorPass_oneRecordPerSandbox(t *testing.T) {
 		t.Fatalf("records %+v", recs)
 	}
 	rec := recs[0]
-	for k, v := range map[string]any{"area": "janitor", "sandbox": InstanceName(pid), "project": pid,
+	if _, ok := rec["project"]; ok {
+		t.Errorf("a project on the sandbox's record: %v", rec["project"])
+	}
+	for k, v := range map[string]any{"area": "janitor", "sandbox": InstanceName,
 		"releases_removed": 2.0,
 		"freed_bytes":      960.0, "docker": "image prune: Total reclaimed space: 0B", "opencode_dropped": 1.0} {
 		if rec[k] != v {
@@ -220,7 +223,7 @@ func TestReconcile_reportsOrphansWithTheJanitorOff(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
 	logged := jsonLog(r)
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.rt.Create(ctx, sandbox.Spec{Name: "flow-leftover"}); err != nil {
@@ -244,14 +247,14 @@ func TestReconcile_reportsOrphansWithTheJanitorOff(t *testing.T) {
 }
 
 // bringUp brings the project up with the Warmed hook calling hook, and waits for the hook's end.
-func bringUp(t *testing.T, r *rig, hook func(string, flowdproto.API)) {
+func bringUp(t *testing.T, r *rig, hook func(flowdproto.API)) {
 	t.Helper()
 	done := make(chan struct{})
-	r.m.Warmed = func(projectID string, api flowdproto.API) {
+	r.m.Warmed = func(api flowdproto.API) {
 		defer close(done)
-		hook(projectID, api)
+		hook(api)
 	}
-	if _, err := r.m.Ensure(t.Context(), pid); err != nil {
+	if _, err := r.m.Ensure(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -283,7 +286,7 @@ func TestWaitJanitor_waitsForTheBringUpCall(t *testing.T) {
 	defer cancel()
 	r.m.JanitorEvery, r.m.JanitorDelay = time.Hour, time.Hour
 	hook := r.m.GoJanitor(ctx)
-	api, err := r.m.Ensure(ctx, pid)
+	api, err := r.m.Ensure(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +295,7 @@ func TestWaitJanitor_waitsForTheBringUpCall(t *testing.T) {
 		close(entered)
 		<-release
 	}
-	go hook(pid, api)
+	go hook(api)
 	<-entered
 	cancel()
 	waited := make(chan struct{})
@@ -312,7 +315,7 @@ func TestWaitJanitor_waitsForTheBringUpCall(t *testing.T) {
 		t.Fatal("WaitJanitor never returned")
 	}
 	r.d.fake.OnJanitor = nil
-	hook(pid, api) // after shutdown: returns at once, no call
+	hook(api) // after shutdown: returns at once, no call
 	if got := r.d.fake.Janitors(); len(got) != 1 {
 		t.Errorf("janitor calls %+v", got)
 	}
@@ -323,7 +326,7 @@ func TestRunJanitor(t *testing.T) {
 	r := newRig(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	r.m.RunJanitor(ctx) // off: returns at once

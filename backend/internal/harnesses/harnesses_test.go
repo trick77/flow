@@ -230,20 +230,12 @@ func TestListHarnesses(t *testing.T) {
 	f := newFake(t)
 	f.failGH.Store(true)
 	pins := harness.Pins
+	// The one sandbox runs an older Claude Code and the pinned OpenCode: every project is outdated for Claude Code
+	// only.
 	a := &API{Upstream: f.upstream(newClock()), SDKVersion: "0.3.0",
-		Projects: projectList{{ID: "p1", Name: "zeta"}, {ID: "p2", Name: "alpha"}, {ID: "p3", Name: "mid"},
-			{ID: "p4", Name: "gone"}, {ID: "p5", Name: "current"}},
-		Sandboxes: rows{
-			{ProjectID: "p1", State: sandboxes.StateWarm,
-				Harnesses: map[string]string{harness.Claude: "2.1.1", harness.OpenCode: pins[harness.OpenCode]}},
-			{ProjectID: "p2", State: sandboxes.StateFailed, // its instance may still run
-				Harnesses: map[string]string{harness.Claude: "2.1.2", harness.OpenCode: "1.0.0"}},
-			{ProjectID: "p3", State: sandboxes.StateStopped, Harnesses: map[string]string{harness.Claude: "2.1.3"}},
-			{ProjectID: "p4", State: sandboxes.StateDeleting, Harnesses: map[string]string{harness.Claude: "2.1.4"}},
-			{ProjectID: "p5", State: sandboxes.StateWarm, Harnesses: map[string]string{harness.Claude: pins[harness.Claude]}},
-			{ProjectID: "nope", State: sandboxes.StateWarm, Harnesses: map[string]string{harness.Claude: "2.1.5"}},
-			{ProjectID: "p6", State: sandboxes.StateWarm}, // never reported: not outdated
-		}}
+		Projects: projectList{{ID: "p1", Name: "zeta"}, {ID: "p2", Name: "alpha"}, {ID: "p3", Name: "mid"}},
+		Sandboxes: rows{{State: sandboxes.StateFailed, // its instance may still run
+			Harnesses: map[string]string{harness.Claude: "2.1.1", harness.OpenCode: pins[harness.OpenCode]}}}}
 	rec := httptest.NewRecorder()
 	a.ListHarnesses(rec, httptest.NewRequest("GET", "/api/harnesses", nil))
 	var out []apitypes.Harness
@@ -257,8 +249,21 @@ func TestListHarnesses(t *testing.T) {
 		t.Errorf("claude = %+v", cl)
 	}
 	if oc.ID != harness.OpenCode || oc.Name != "OpenCode" || oc.Latest != "" || oc.CheckedAt != nil ||
-		oc.UpdateAvailable || !slices.Equal(oc.OutdatedProjects, []string{"alpha"}) || oc.SdkVersion != "" {
+		oc.UpdateAvailable || len(oc.OutdatedProjects) != 0 || oc.SdkVersion != "" {
 		t.Errorf("opencode = %+v", oc)
+	}
+
+	// A deleting row and one that never reported make nothing outdated.
+	for _, sb := range []sandboxes.Sandbox{
+		{State: sandboxes.StateDeleting, Harnesses: map[string]string{harness.Claude: "2.1.4"}},
+		{State: sandboxes.StateWarm},
+	} {
+		a.Sandboxes = rows{sb}
+		rec = httptest.NewRecorder()
+		a.ListHarnesses(rec, httptest.NewRequest("GET", "/api/harnesses", nil))
+		if body := rec.Body.String(); !containsEmpty(body) {
+			t.Errorf("%s sandbox: %s", sb.State, body)
+		}
 	}
 
 	// None outdated is an empty list, never null.

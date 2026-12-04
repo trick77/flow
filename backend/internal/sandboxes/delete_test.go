@@ -14,7 +14,7 @@ import (
 	"github.com/trick77/flow/internal/sandbox"
 )
 
-const instance = "flow-b679dbb3324e"
+const instance = InstanceName
 
 // failingDelete is the fake runtime with a delete (or a state read) that fails.
 type failingDelete struct {
@@ -44,142 +44,69 @@ func code(err error) apitypes.ErrorCode {
 	return ""
 }
 
-// Delete stops and deletes a running instance, frees its address and leaves the row deleting: nothing brings the
-// sandbox up again until the project's rows take the row with them.
+// A project's delete runs its rows under the sandbox's lock and leaves the sandbox as it was: the other projects live
+// in it. The rows' error comes back as is.
 func TestDelete(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.m.Delete(ctx, pid, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := r.rt.Instance(instance); ok {
-		t.Error("instance still there")
-	}
-	sb, err := r.m.Store.ByProject(ctx, pid)
-	if err != nil || sb.State != StateDeleting {
-		t.Errorf("row %+v, %v", sb, err)
-	}
-	if _, err := r.m.Ensure(ctx, pid); code(err) != apitypes.ErrorCodeSandboxUnavailable {
-		t.Errorf("Ensure of a deleted sandbox: %v", err)
-	}
-	if _, err := r.m.Warm(ctx, pid); !errors.Is(err, ErrNotWarm) {
-		t.Errorf("Warm of a deleted sandbox: %v", err)
-	}
-	if err := r.m.Stop(ctx, pid); err != nil {
-		t.Errorf("Stop of a deleted sandbox: %v", err)
-	}
-	if err := r.m.Rebuild(ctx, pid); code(err) != apitypes.ErrorCodeSandboxUnavailable {
-		t.Errorf("Rebuild of a deleted sandbox: %v", err)
-	}
-	if _, ok := r.rt.Instance(instance); ok {
-		t.Error("something made the instance again")
-	}
-	if d := r.m.Describe(ctx, pid); d.State != apitypes.SandboxStateDeleting {
-		t.Errorf("Describe = %+v", d)
-	}
-	// Again (a retry after the rows failed to go): the instance is gone already.
-	if err := r.m.Delete(ctx, pid, nil); err != nil {
-		t.Errorf("second delete: %v", err)
-	}
-}
-
-// The project's rows go under the same hold of the lock as the instance. When they cannot (a session made after the
-// count), the project stays usable without an instance: the row turns stopped and a bring-up makes the instance anew.
-func TestDelete_rowsFail(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
 	r.m.LockWait = 20 * time.Millisecond
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	refused := errors.New("project has sessions")
-	err := r.m.Delete(ctx, pid, func(context.Context) error {
-		if unlock, err := r.m.tryLock(pid); err == nil {
+	ran := false
+	if err := r.m.Delete(ctx, pid, func(context.Context) error {
+		if unlock, err := r.m.tryLock(); err == nil {
 			unlock()
-			t.Error("rows ran without the project's lock")
+			t.Error("rows ran without the sandbox's lock")
 		}
-		if d := r.m.Describe(ctx, pid); d.State != apitypes.SandboxStateDeleting {
-			t.Errorf("state while the rows go %s", d.State)
-		}
-		return refused
-	})
-	if !errors.Is(err, refused) {
-		t.Fatalf("Delete = %v, want the rows' error", err)
-	}
-	if d := r.m.Describe(ctx, pid); d.State != apitypes.SandboxStateStopped {
-		t.Errorf("after the rows failed: %+v", d)
-	}
-	if _, err := r.m.Warm(ctx, pid); !errors.Is(err, ErrNotWarm) {
-		t.Errorf("Warm: %v", err)
-	}
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
-		t.Fatalf("Ensure after the rows failed: %v", err)
+		ran = true
+		return nil
+	}); err != nil || !ran {
+		t.Fatalf("Delete = %v, rows ran %v", err, ran)
 	}
 	if in, ok := r.rt.Instance(instance); !ok || in.Status != sandbox.StatusRunning {
-		t.Errorf("instance %+v", in)
+		t.Errorf("instance after a project's delete %+v", in)
 	}
-	if d := r.m.Describe(ctx, pid); d.State != apitypes.SandboxStateWarm {
-		t.Errorf("after the bring-up: %+v", d)
+	if sb, err := r.m.Store.Get(ctx); err != nil || sb.State != StateWarm {
+		t.Errorf("row %+v, %v", sb, err)
+	}
+	if _, err := r.m.Warm(ctx); err != nil {
+		t.Errorf("Warm after a project's delete: %v", err)
+	}
+	refused := errors.New("project has sessions")
+	if err := r.m.Delete(ctx, pid, func(context.Context) error { return refused }); !errors.Is(err, refused) {
+		t.Errorf("Delete = %v, want the rows' error", err)
+	}
+	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateWarm {
+		t.Errorf("after the rows failed: %+v", d)
+	}
+	if err := r.m.Delete(ctx, pid, nil); err != nil {
+		t.Errorf("Delete without rows: %v", err)
 	}
 }
 
-// A project never brought up gets a row in state deleting, so a setup queued before the delete cannot make an
-// instance the project's rows would no longer know.
+// A delete before any bring-up makes no sandbox row.
 func TestDelete_neverBroughtUp(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if err := r.m.Delete(ctx, pid, nil); err != nil {
+	if err := r.m.Delete(ctx, pid, func(context.Context) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.m.Ensure(ctx, pid); err == nil {
-		t.Error("a bring-up after the delete went through")
+	if _, err := r.m.Store.Get(ctx); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a row after the delete: %v", err)
 	}
 	if _, ok := r.rt.Instance(instance); ok {
-		t.Error("instance made after the delete")
+		t.Error("instance made by the delete")
 	}
 }
 
-// A stopped instance is deleted without a stop; one that cannot be deleted leaves the row failed and says why.
-func TestDelete_stoppedAndFailing(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.m.Stop(ctx, pid); err != nil {
-		t.Fatal(err)
-	}
-	fake := r.m.Runtime
-	r.m.Runtime = failingDelete{Runtime: fake, deleteErr: errors.New("incus said no")}
-	if err := r.m.Delete(ctx, pid, nil); code(err) != apitypes.ErrorCodeSandboxUnavailable {
-		t.Errorf("failing delete: %v", err)
-	}
-	if d := r.m.Describe(ctx, pid); d.State != apitypes.SandboxStateFailed {
-		t.Errorf("after a failed delete: %+v", d)
-	}
-	r.m.Runtime = failingDelete{Runtime: fake, stateErr: errors.New("incus away")}
-	if err := r.m.Delete(ctx, pid, nil); code(err) != apitypes.ErrorCodeSandboxUnavailable {
-		t.Errorf("unreadable state: %v", err)
-	}
-	r.m.Runtime = fake
-	if err := r.m.Delete(ctx, pid, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := r.rt.Instance(instance); ok {
-		t.Error("stopped instance not deleted")
-	}
-}
-
-// Delete and Rebuild answer sandbox_busy while a bring-up holds the project, instead of waiting minutes for it.
+// Delete and Rebuild answer sandbox_busy while a bring-up holds the lock, instead of waiting minutes for it.
 func TestDeleteAndRebuild_busy(t *testing.T) {
 	r := newRig(t)
-	unlock := r.m.lock(pid)
+	unlock := r.m.lock()
 	defer unlock()
 	done := make(chan [2]error)
-	go func() { done <- [2]error{r.m.Delete(t.Context(), pid, nil), r.m.Rebuild(t.Context(), pid)} }()
+	go func() { done <- [2]error{r.m.Delete(t.Context(), pid, nil), r.m.Rebuild(t.Context())} }()
 	select {
 	case errs := <-done:
 		for _, err := range errs {
@@ -195,9 +122,9 @@ func TestDeleteAndRebuild_busy(t *testing.T) {
 func waitState(t *testing.T, r *rig, state apitypes.SandboxState) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
-	for r.m.Describe(t.Context(), pid).State != state {
+	for r.m.Describe(t.Context()).State != state {
 		if time.Now().After(deadline) {
-			t.Fatalf("state %s, want %s", r.m.Describe(t.Context(), pid).State, state)
+			t.Fatalf("state %s, want %s", r.m.Describe(t.Context()).State, state)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -208,15 +135,15 @@ func waitState(t *testing.T, r *rig, state apitypes.SandboxState) {
 func TestRebuild(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	before, _ := r.m.Store.ByProject(ctx, pid)
+	before, _ := r.m.Store.Get(ctx)
 	// Something on the old instance's filesystem, which a new instance does not have.
 	if err := r.rt.Push(ctx, instance, sandbox.File{Path: layout.Config + ".old", Content: []byte("x")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.m.Rebuild(ctx, pid); err != nil {
+	if err := r.m.Rebuild(ctx); err != nil {
 		t.Fatal(err)
 	}
 	waitState(t, r, apitypes.SandboxStateWarm)
@@ -227,14 +154,14 @@ func TestRebuild(t *testing.T) {
 	if _, ok := in.Files[layout.Config+".old"]; ok {
 		t.Error("the old instance's filesystem survived the rebuild")
 	}
-	after, _ := r.m.Store.ByProject(ctx, pid)
+	after, _ := r.m.Store.Get(ctx)
 	eps := r.d.endpoints
 	if after.ID != before.ID || len(eps) != 2 || eps[0].Address != eps[1].Address || eps[0].Token != eps[1].Token {
 		t.Errorf("row before %+v, after %+v, endpoints %+v", before, after, eps)
 	}
-	// A project never brought up: the rebuild is its first bring-up.
+	// A sandbox never brought up: the rebuild is its first bring-up.
 	r2 := newRig(t)
-	if err := r2.m.Rebuild(t.Context(), pid); err != nil {
+	if err := r2.m.Rebuild(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	waitState(t, r2, apitypes.SandboxStateWarm)
@@ -243,73 +170,65 @@ func TestRebuild(t *testing.T) {
 func TestRebuild_failingDelete(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	r.m.Runtime = failingDelete{Runtime: r.m.Runtime, deleteErr: errors.New("incus said no")}
-	if err := r.m.Rebuild(ctx, pid); code(err) != apitypes.ErrorCodeSandboxUnavailable {
+	if err := r.m.Rebuild(ctx); code(err) != apitypes.ErrorCodeSandboxUnavailable {
 		t.Errorf("failing delete: %v", err)
 	}
-	if d := r.m.Describe(ctx, pid); d.State != apitypes.SandboxStateFailed {
+	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateFailed {
 		t.Errorf("after a failed rebuild: %+v", d)
 	}
-	_ = r.db.Close()
-	if err := r.m.Rebuild(ctx, pid); err == nil {
-		t.Error("closed database: no error")
+	r.m.Runtime = failingDelete{Runtime: r.rt, stateErr: errors.New("incus away")}
+	if err := r.m.Rebuild(ctx); code(err) != apitypes.ErrorCodeSandboxUnavailable {
+		t.Errorf("unreadable state: %v", err)
 	}
-	if err := r.m.Delete(ctx, pid, nil); err == nil {
+	_ = r.db.Close()
+	if err := r.m.Rebuild(ctx); err == nil {
 		t.Error("closed database: no error")
 	}
 }
 
-// A setup asked for shows at once: a new project's first row, a stopped sandbox. A bring-up running records its own
-// state, and a sandbox being deleted stays so.
+// A setup asked for shows at once: the first row, a stopped sandbox. A bring-up running records its own state.
 func TestMarkSetup(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	unlock := r.m.lock(pid)
-	r.m.markSetup(pid)
+	unlock := r.m.lock()
+	r.m.markSetup()
 	unlock()
-	if _, err := r.m.Store.ByProject(ctx, pid); !errors.Is(err, ErrNotFound) {
+	if _, err := r.m.Store.Get(ctx); !errors.Is(err, ErrNotFound) {
 		t.Errorf("marked during a bring-up: %v", err)
 	}
-	r.m.markSetup("no-such-project")
-	if rows, _ := r.m.Store.List(ctx); len(rows) != 0 {
-		t.Errorf("a row for a missing project: %+v", rows)
+	r.m.markSetup()
+	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateSetup {
+		t.Errorf("first row: %+v", d)
 	}
-	r.m.markSetup(pid)
-	if d := r.m.Describe(ctx, pid); d.State != apitypes.SandboxStateSetup {
-		t.Errorf("new project: %+v", d)
+	if sb, _ := r.m.Store.Get(ctx); sb.Instance != InstanceName {
+		t.Errorf("row %+v", sb)
 	}
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.m.markSetup(pid)
-	if d := r.m.Describe(ctx, pid); d.State != apitypes.SandboxStateWarm {
+	r.m.markSetup()
+	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateWarm {
 		t.Errorf("warm sandbox: %+v", d)
 	}
-	if err := r.m.Stop(ctx, pid); err != nil {
+	if err := r.m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.m.markSetup(pid)
-	if d := r.m.Describe(ctx, pid); d.State != apitypes.SandboxStateSetup {
+	r.m.markSetup()
+	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateSetup {
 		t.Errorf("stopped sandbox: %+v", d)
 	}
-	if err := r.m.Delete(ctx, pid, nil); err != nil {
-		t.Fatal(err)
-	}
-	r.m.markSetup(pid)
-	if d := r.m.Describe(ctx, pid); d.State != apitypes.SandboxStateDeleting {
-		t.Errorf("deleted sandbox: %+v", d)
-	}
 	_ = r.db.Close()
-	r.m.markSetup(pid) // logged, nothing else
+	r.m.markSetup() // logged, nothing else
 }
 
 func TestAPI_RebuildSandbox(t *testing.T) {
 	r := newRig(t)
 	active := 1
-	r.m.ActiveSessions = func(context.Context, string) (int, error) {
+	r.m.ActiveSessions = func(context.Context) (int, error) {
 		if active < 0 {
 			return 0, errors.New("down")
 		}
@@ -338,7 +257,7 @@ func TestAPI_RebuildSandbox(t *testing.T) {
 		t.Errorf("rebuild: %d %s", w.Code, w.Body)
 	}
 	waitState(t, r, apitypes.SandboxStateWarm)
-	unlock := r.m.lock(pid)
+	unlock := r.m.lock()
 	if w := do(pid); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "sandbox_busy") {
 		t.Errorf("during a bring-up: %d %s", w.Code, w.Body)
 	}

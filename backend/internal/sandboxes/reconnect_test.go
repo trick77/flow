@@ -40,20 +40,20 @@ func (d failingRepoDialer) Dial(e flowdproto.Endpoint) flowdproto.API {
 func TestWarm_failedReconnectKeepsTheSandboxWarm(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	fails := &atomic.Int32{}
 	fails.Store(1)
 	r.m.Dialer = failingRepoDialer{d: r.d, fails: fails}
-	r.m.Forget(pid) // as after Flow's restart
-	if _, err := r.m.Warm(ctx, pid); err == nil || errors.Is(err, ErrNotWarm) {
+	r.m.Forget() // as after Flow's restart
+	if _, err := r.m.Warm(ctx); err == nil || errors.Is(err, ErrNotWarm) {
 		t.Fatalf("Warm with a failing fetch: %v", err)
 	}
-	if d := r.m.Describe(ctx, pid); d.State != "warm" {
+	if d := r.m.Describe(ctx); d.State != "warm" {
 		t.Errorf("state after a failed reconnect: %s", d.State)
 	}
-	if _, err := r.m.Warm(ctx, pid); err != nil {
+	if _, err := r.m.Warm(ctx); err != nil {
 		t.Errorf("Warm after the fetch recovered: %v", err)
 	}
 }
@@ -63,20 +63,20 @@ func TestWarm_failedReconnectKeepsTheSandboxWarm(t *testing.T) {
 func TestEnsure_failedReconnectKeepsTheSandboxWarm(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	fails := &atomic.Int32{}
 	fails.Store(1)
 	r.m.Dialer = failingRepoDialer{d: r.d, fails: fails}
-	r.m.Forget(pid) // as after Flow's restart
-	if _, err := r.m.Ensure(ctx, pid); err == nil {
+	r.m.Forget() // as after Flow's restart
+	if _, err := r.m.Ensure(ctx); err == nil {
 		t.Fatal("Ensure with a failing fetch: no error")
 	}
-	if d := r.m.Describe(ctx, pid); d.State != "warm" {
+	if d := r.m.Describe(ctx); d.State != "warm" {
 		t.Errorf("state after a failed reconnect: %s", d.State)
 	}
-	if _, err := r.m.Warm(ctx, pid); err != nil {
+	if _, err := r.m.Warm(ctx); err != nil {
 		t.Errorf("Warm after the fetch recovered: %v", err)
 	}
 }
@@ -98,17 +98,17 @@ func (f *failingState) State(ctx context.Context, name string) (sandbox.State, e
 func TestWarm_failedStateLookKeepsTheConnection(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	api, err := r.m.Ensure(ctx, pid)
+	api, err := r.m.Ensure(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rt := &failingState{Runtime: r.rt}
 	rt.on.Store(true)
 	r.m.Runtime = rt
-	if again, err := r.m.Warm(ctx, pid); err != nil || again != api {
+	if again, err := r.m.Warm(ctx); err != nil || again != api {
 		t.Errorf("Warm on a failed look: %v", err)
 	}
-	if r.m.cached(pid).api != api {
+	if r.m.cached().api != api {
 		t.Error("the connection was dropped")
 	}
 }
@@ -130,15 +130,15 @@ func (l leavingStop) Stop(ctx context.Context, name string, wait time.Duration) 
 // A stop runs to its end when its caller leaves: the sandbox is recorded stopped, not failed or stopping.
 func TestStop_callerLeaves(t *testing.T) {
 	r := newRig(t)
-	if _, err := r.m.Ensure(t.Context(), pid); err != nil {
+	if _, err := r.m.Ensure(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	r.m.Runtime = leavingStop{Runtime: r.rt, leave: cancel}
-	if err := r.m.Stop(ctx, pid); err != nil {
+	if err := r.m.Stop(ctx); err != nil {
 		t.Errorf("stop: %v", err)
 	}
-	if d := r.m.Describe(t.Context(), pid); d.State != "stopped" {
+	if d := r.m.Describe(t.Context()); d.State != "stopped" {
 		t.Errorf("state after the caller left: %+v", d)
 	}
 }
@@ -147,18 +147,18 @@ func TestStop_callerLeaves(t *testing.T) {
 // returns instead of waiting minutes for the lock.
 func TestLock_bringUpHoldsNoWaiter(t *testing.T) {
 	r := newRig(t)
-	unlock := r.m.lock(pid)
-	r.m.setBringing(pid, true)
+	unlock := r.m.lock()
+	r.m.setBringing(true)
 	defer unlock()
 	warm, ensure := make(chan error, 1), make(chan error, 1)
 	go func() {
-		_, err := r.m.Warm(t.Context(), pid)
+		_, err := r.m.Warm(t.Context())
 		warm <- err
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	go func() {
-		_, err := r.m.Ensure(ctx, pid)
+		_, err := r.m.Ensure(ctx)
 		ensure <- err
 	}()
 	for _, w := range []struct {
@@ -183,10 +183,10 @@ func TestWarm_answersDuringABringUp(t *testing.T) {
 	gate := repoGate{entered: make(chan struct{}), once: &sync.Once{}, release: make(chan struct{})}
 	r.m.Dialer = gateDialer{d: r.d, gate: gate}
 	up := make(chan error, 1)
-	go func() { _, err := r.m.Ensure(ctx, pid); up <- err }()
+	go func() { _, err := r.m.Ensure(ctx); up <- err }()
 	<-gate.entered
 	warm := make(chan error, 1)
-	go func() { _, err := r.m.Warm(ctx, pid); warm <- err }()
+	go func() { _, err := r.m.Warm(ctx); warm <- err }()
 	select {
 	case err := <-warm:
 		if !errors.Is(err, ErrMayRun) {
@@ -199,7 +199,7 @@ func TestWarm_answersDuringABringUp(t *testing.T) {
 	if err := <-up; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.m.Warm(ctx, pid); err != nil {
+	if _, err := r.m.Warm(ctx); err != nil {
 		t.Errorf("Warm after the bring-up: %v", err)
 	}
 }
@@ -209,16 +209,16 @@ func TestWarm_answersDuringABringUp(t *testing.T) {
 func TestWarm_cutOffSandboxIsRecordedFailed(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	r.rt.RemoveBridge("flowbr0")
 	r.rt.AddBridge("flowbr0")
-	r.m.Forget(pid)
-	if _, err := r.m.Warm(ctx, pid); err == nil {
+	r.m.Forget()
+	if _, err := r.m.Warm(ctx); err == nil {
 		t.Fatal("Warm on a cut-off sandbox: no error")
 	}
-	if d := r.m.Describe(ctx, pid); d.State != "failed" || d.ErrorCode != "sandbox_network_missing" {
+	if d := r.m.Describe(ctx); d.State != "failed" || d.ErrorCode != "sandbox_network_missing" {
 		t.Errorf("cut-off sandbox after Warm: %+v", d)
 	}
 }
@@ -241,22 +241,22 @@ func (f *flakyPorts) BridgePorts(ctx context.Context, bridge string) ([]string, 
 func TestEnsure_bridgePortsHiccupStopsNothing(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	api, err := r.m.Ensure(ctx, pid)
+	api, err := r.m.Ensure(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const name = "flow-b679dbb3324e"
+	const name = "flow-sandbox"
 	// Cached path: the look fails, the connection stays.
 	r.m.Runtime = &flakyPorts{Runtime: r.rt, fail: map[int32]bool{1: true}}
 	dials := len(r.d.endpoints)
-	if again, err := r.m.Ensure(ctx, pid); err != nil || again != api || len(r.d.endpoints) != dials {
+	if again, err := r.m.Ensure(ctx); err != nil || again != api || len(r.d.endpoints) != dials {
 		t.Errorf("cached Ensure on a failed look: %v (dials %d → %d)", err, dials, len(r.d.endpoints))
 	}
 	// Bring-up: the first read (the bridge exists) succeeds, the one in misplaced fails.
-	r.m.Forget(pid)
+	r.m.Forget()
 	r.m.Runtime = &flakyPorts{Runtime: r.rt, fail: map[int32]bool{2: true}}
 	starts := r.rt.Starts
-	if _, err := r.m.Ensure(ctx, pid); err == nil {
+	if _, err := r.m.Ensure(ctx); err == nil {
 		t.Error("Ensure with a failed bridge look: no error")
 	}
 	if in, _ := r.rt.Instance(name); in.Status != sandbox.StatusRunning || r.rt.Starts != starts {
@@ -269,22 +269,22 @@ func TestEnsure_bridgePortsHiccupStopsNothing(t *testing.T) {
 func TestWarm_notWarmButRunningIsNotStopped(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	sb, _ := r.m.Store.ByProject(ctx, pid)
+	sb, _ := r.m.Store.Get(ctx)
 	if err := r.m.Store.SetState(ctx, sb.ID, StateFailed, "sandbox_unavailable"); err != nil {
 		t.Fatal(err)
 	}
-	r.m.Forget(pid)
-	_, err := r.m.Warm(ctx, pid)
+	r.m.Forget()
+	_, err := r.m.Warm(ctx)
 	if !errors.Is(err, ErrMayRun) || errors.Is(err, ErrNotWarm) {
 		t.Errorf("Warm on a failed, running sandbox: %v", err)
 	}
 	if err := r.rt.Stop(ctx, sb.Instance, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.m.Warm(ctx, pid); !errors.Is(err, ErrNotWarm) {
+	if _, err := r.m.Warm(ctx); !errors.Is(err, ErrNotWarm) {
 		t.Errorf("Warm on a failed, stopped sandbox: %v", err)
 	}
 }

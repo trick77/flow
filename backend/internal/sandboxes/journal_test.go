@@ -33,7 +33,7 @@ func errCode(t *testing.T, w *httptest.ResponseRecorder) apitypes.ErrorCode {
 // The journal of a warm sandbox comes back newest lines last, secrets blanked.
 func TestJournal_redactedLines(t *testing.T) {
 	r := newRig(t)
-	if _, err := r.m.Ensure(t.Context(), pid); err != nil {
+	if _, err := r.m.Ensure(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	r.d.fake.SetJournal("flowd", []string{"old", "pushing with Authorization: Bearer abc.def",
@@ -62,7 +62,7 @@ func TestJournal_redactedLines(t *testing.T) {
 // A unit flowd refuses, a missing unit and bad bounds are invalid_request.
 func TestJournal_badRequest(t *testing.T) {
 	r := newRig(t)
-	if _, err := r.m.Ensure(t.Context(), pid); err != nil {
+	if _, err := r.m.Ensure(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []string{"unit=sshd", "unit=session:../x", "", "unit=flowd&lines=0",
@@ -81,24 +81,24 @@ func TestJournal_notWarm(t *testing.T) {
 		errCode(t, w) != apitypes.ErrorCodeSandboxUnavailable {
 		t.Errorf("never set up: %d %s", w.Code, w.Body)
 	}
-	if _, ok := r.rt.Instance("flow-b679dbb3324e"); ok {
+	if _, ok := r.rt.Instance("flow-sandbox"); ok {
 		t.Error("the read created the sandbox")
 	}
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.m.Stop(ctx, pid); err != nil {
+	if err := r.m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if w := r.journal(t, pid, "unit=flowd"); w.Code != http.StatusServiceUnavailable ||
 		errCode(t, w) != apitypes.ErrorCodeSandboxUnavailable {
 		t.Errorf("stopped: %d %s", w.Code, w.Body)
 	}
-	if in, ok := r.rt.Instance("flow-b679dbb3324e"); !ok || in.Status != sandbox.StatusStopped {
+	if in, ok := r.rt.Instance("flow-sandbox"); !ok || in.Status != sandbox.StatusStopped {
 		t.Errorf("the read started the sandbox: %+v %v", in, ok)
 	}
-	if d := r.m.Describe(ctx, pid); d.State != apitypes.SandboxStateStopped {
+	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateStopped {
 		t.Errorf("state %s", d.State)
 	}
 }

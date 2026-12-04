@@ -25,8 +25,8 @@ type sbs struct {
 	warmErr error // Warm's answer when set
 }
 
-func (s *sbs) Ensure(context.Context, string) (flowdproto.API, error) { return s.api, nil }
-func (s *sbs) Warm(context.Context, string) (flowdproto.API, error) {
+func (s *sbs) Ensure(context.Context) (flowdproto.API, error) { return s.api, nil }
+func (s *sbs) Warm(context.Context) (flowdproto.API, error) {
 	if s.warmErr != nil {
 		return nil, s.warmErr
 	}
@@ -35,7 +35,7 @@ func (s *sbs) Warm(context.Context, string) (flowdproto.API, error) {
 	}
 	return s.api, nil
 }
-func (s *sbs) Forget(string) {}
+func (s *sbs) Forget() {}
 
 // The diff of a session's repository comes from flowd by the repository's full name; an unknown session or a
 // repository without a worktree is not_found, a stopped sandbox sandbox_unavailable (never started for it).

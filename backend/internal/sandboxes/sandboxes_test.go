@@ -90,11 +90,11 @@ func newRig(t *testing.T) *rig {
 	r.m = &Manager{Store: SQL{DB: db}, Projects: ps, Runtime: r.rt, Dialer: r.d, Sealer: sealer, Image: "flow-base",
 		Network: labNetwork(), Memory: 1 << 30, Version: "fake", Log: slog.New(slog.DiscardHandler), Wait: time.Second,
 		Poll: time.Millisecond, Flowd: func(arch string) ([]byte, error) { return []byte("bin-" + arch), nil },
-		Changed: func(id string) {
+		Changed: func() {
 			// A setup's goroutine tells its end after the request answered.
 			r.mu.Lock()
 			defer r.mu.Unlock()
-			r.events = append(r.events, id)
+			r.events = append(r.events, "changed")
 		}}
 	// The fake flowd runs this build's release, as one delivered before does.
 	rel, err := r.m.Release("amd64")
@@ -113,9 +113,9 @@ func newRig(t *testing.T) *rig {
 	return r
 }
 
-// lock takes the project's lock as a holder that never gives up does.
-func (m *Manager) lock(projectID string) func() {
-	unlock, _ := m.lockCtx(context.Background(), projectID, false)
+// lock takes the sandbox's lock as a holder that never gives up does.
+func (m *Manager) lock() func() {
+	unlock, _ := m.lockCtx(context.Background(), false)
 	return unlock
 }
 
@@ -134,28 +134,34 @@ const pid = "01a21998-5a4f-7828-81be-b679dbb3324e"
 func TestEnsure(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Warm(ctx, pid); !errors.Is(err, ErrNotFound) {
+	if _, err := r.m.Warm(ctx); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Warm before setup: %v", err)
 	}
-	api, err := r.m.Ensure(ctx, pid)
+	if d := r.m.Describe(ctx); d.State != "none" {
+		t.Errorf("Describe of nothing = %+v", d)
+	}
+	if err := r.m.Stop(ctx); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Stop without sandbox: %v", err)
+	}
+	api, err := r.m.Ensure(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	in, ok := r.rt.Instance("flow-b679dbb3324e")
+	in, ok := r.rt.Instance("flow-sandbox")
 	if !ok || in.Status != sandbox.StatusRunning || !in.Spec.Nesting || in.Limits.MemoryBytes != 1<<30 {
 		t.Fatalf("instance %+v", in)
 	}
 	if len(in.Files) != 0 {
 		t.Errorf("flowd delivered although its version matched: %v", in.Files)
 	}
-	if again, _ := r.m.Ensure(ctx, pid); again != api || len(r.d.endpoints) != 1 {
+	if again, _ := r.m.Ensure(ctx); again != api || len(r.d.endpoints) != 1 {
 		t.Error("second Ensure dialled again")
 	}
-	sb, _ := r.m.Store.ByProject(ctx, pid)
+	sb, _ := r.m.Store.Get(ctx)
 	if sb.State != StateWarm || sb.FlowdVersion != r.release(t) || len(sb.FlowdToken) == 0 || sb.Arch != "amd64" {
 		t.Errorf("row %+v", sb)
 	}
-	if d := r.m.Describe(ctx, pid); d.State != "warm" || d.FlowdVersion != r.release(t) {
+	if d := r.m.Describe(ctx); d.State != "warm" || d.FlowdVersion != r.release(t) {
 		t.Errorf("Describe = %+v", d)
 	}
 	token := r.d.endpoints[0].Token
@@ -169,12 +175,12 @@ func TestEnsure(t *testing.T) {
 	}
 
 	// A new build delivers flowd: release, unit, config, one exec.
-	r.m.Forget(pid)
+	r.m.Forget()
 	r.m.Version = "2.0.0"
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	in, _ = r.rt.Instance("flow-b679dbb3324e")
+	in, _ = r.rt.Instance("flow-sandbox")
 	if rel := r.release(t); !strings.HasPrefix(rel, "2.0.0-") {
 		t.Errorf("release %s does not carry the version", rel)
 	}
@@ -190,19 +196,19 @@ func TestEnsure(t *testing.T) {
 		t.Errorf("execs %+v", r.rt.Execs)
 	}
 
-	if err := r.m.Stop(ctx, pid); err != nil {
+	if err := r.m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.m.Warm(ctx, pid); !errors.Is(err, ErrNotWarm) {
+	if _, err := r.m.Warm(ctx); !errors.Is(err, ErrNotWarm) {
 		t.Errorf("Warm after stop: %v", err)
 	}
-	if in, _ := r.rt.Instance("flow-b679dbb3324e"); in.Status != sandbox.StatusStopped {
+	if in, _ := r.rt.Instance("flow-sandbox"); in.Status != sandbox.StatusStopped {
 		t.Error("instance still running")
 	}
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.m.Warm(ctx, pid); err != nil {
+	if _, err := r.m.Warm(ctx); err != nil {
 		t.Errorf("Warm after start: %v", err)
 	}
 	if len(r.events) == 0 {
@@ -219,7 +225,7 @@ func TestClaudeSignedIn(t *testing.T) {
 	if r.m.ClaudeSignedIn(ctx) {
 		t.Error("signed in before any sandbox answered")
 	}
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if !r.m.ClaudeSignedIn(ctx) {
@@ -236,11 +242,11 @@ func TestClaudeSignedIn(t *testing.T) {
 // start endpoint calls it and is documented to answer at once).
 func TestForget_doesNotWaitForABringUp(t *testing.T) {
 	r := newRig(t)
-	unlock := r.m.lock(pid) // a bring-up in progress
+	unlock := r.m.lock() // a bring-up in progress
 	defer unlock()
 	done := make(chan struct{})
 	go func() {
-		r.m.Forget(pid)
+		r.m.Forget()
 		close(done)
 	}()
 	select {
@@ -253,20 +259,20 @@ func TestForget_doesNotWaitForABringUp(t *testing.T) {
 func TestWarm_neverStarts(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	_ = r.rt.Stop(ctx, "flow-b679dbb3324e", time.Second) // behind Flow's back
-	r.m.Forget(pid)
-	if _, err := r.m.Warm(ctx, pid); !errors.Is(err, ErrNotWarm) {
+	_ = r.rt.Stop(ctx, "flow-sandbox", time.Second) // behind Flow's back
+	r.m.Forget()
+	if _, err := r.m.Warm(ctx); !errors.Is(err, ErrNotWarm) {
 		t.Errorf("Warm of a stopped instance: %v", err)
 	}
-	if in, _ := r.rt.Instance("flow-b679dbb3324e"); in.Status != sandbox.StatusRunning && in.Status != sandbox.StatusStopped {
+	if in, _ := r.rt.Instance("flow-sandbox"); in.Status != sandbox.StatusRunning && in.Status != sandbox.StatusStopped {
 		t.Fatal(in.Status)
 	} else if in.Status == sandbox.StatusRunning {
 		t.Error("Warm started the sandbox")
 	}
-	if d := r.m.Describe(ctx, pid); d.State != "stopped" {
+	if d := r.m.Describe(ctx); d.State != "stopped" {
 		t.Errorf("state after Warm found it stopped: %s", d.State)
 	}
 }
@@ -275,17 +281,17 @@ func TestWarm_neverStarts(t *testing.T) {
 func TestWarm_seesAStopBehindTheCache(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	_ = r.rt.Stop(ctx, "flow-b679dbb3324e", time.Second) // no Forget: the cache still holds the connection
-	if _, err := r.m.Warm(ctx, pid); !errors.Is(err, ErrNotWarm) {
+	_ = r.rt.Stop(ctx, "flow-sandbox", time.Second) // no Forget: the cache still holds the connection
+	if _, err := r.m.Warm(ctx); !errors.Is(err, ErrNotWarm) {
 		t.Errorf("Warm with a stale cache: %v", err)
 	}
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatalf("Ensure after: %v", err)
 	}
-	if in, _ := r.rt.Instance("flow-b679dbb3324e"); in.Status != sandbox.StatusRunning {
+	if in, _ := r.rt.Instance("flow-sandbox"); in.Status != sandbox.StatusRunning {
 		t.Error("Ensure trusted the stale cache and did not start the sandbox")
 	}
 }
@@ -307,8 +313,8 @@ func TestEnsure_callerCancelDoesNotFailTheSandbox(t *testing.T) {
 	r.m.Runtime = cancelling{r.rt}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, _ = r.m.Ensure(ctx, pid)
-	if d := r.m.Describe(t.Context(), pid); d.State != "warm" {
+	_, _ = r.m.Ensure(ctx)
+	if d := r.m.Describe(t.Context()); d.State != "warm" {
 		t.Errorf("state after the caller left: %s %s", d.State, d.ErrorCode)
 	}
 }
@@ -336,26 +342,26 @@ func (d slowDialer) Dial(flowdproto.Endpoint) flowdproto.API { return d.api }
 func TestStart_waitsForTheInstalledFlowd(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.m.Stop(ctx, pid); err != nil {
+	if err := r.m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
 	slow := &slowFlowd{Fake: r.d.fake, fails: 3}
 	r.m.Dialer = slowDialer{api: slow}
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if in, _ := r.rt.Instance("flow-b679dbb3324e"); len(in.Files) != 0 || slow.fails != 0 {
+	if in, _ := r.rt.Instance("flow-sandbox"); len(in.Files) != 0 || slow.fails != 0 {
 		t.Errorf("flowd delivered again after a start (files %d, hellos left %d)", len(in.Files), slow.fails)
 	}
-	r.m.Forget(pid)
+	r.m.Forget()
 	r.m.Version = "3.0.0"
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	in, _ := r.rt.Instance("flow-b679dbb3324e")
+	in, _ := r.rt.Instance("flow-sandbox")
 	rel := layout.Release(r.release(t))
 	if _, ok := in.Files[rel+"/flowd.new"]; !ok {
 		t.Errorf("flowd not pushed to a temporary name: %v", in.Files)
@@ -369,28 +375,19 @@ func TestStart_waitsForTheInstalledFlowd(t *testing.T) {
 func TestEnsure_failures(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, "missing"); !errors.Is(err, projects.ErrNotFound) {
-		t.Errorf("unknown project: %v", err)
-	}
 	r.rt.ExecFunc = func(string, sandbox.Command) (sandbox.Result, error) {
 		return sandbox.Result{ExitCode: 1, Stderr: []byte("no systemd")}, nil
 	}
 	r.m.Version = "other"
-	if _, err := r.m.Ensure(ctx, pid); err == nil || !strings.Contains(err.Error(), "no systemd") {
+	if _, err := r.m.Ensure(ctx); err == nil || !strings.Contains(err.Error(), "no systemd") {
 		t.Errorf("failed activation: %v", err)
 	}
-	if d := r.m.Describe(ctx, pid); d.State != "failed" || d.ErrorCode != "sandbox_unavailable" {
+	if d := r.m.Describe(ctx); d.State != "failed" || d.ErrorCode != "sandbox_unavailable" {
 		t.Errorf("Describe after failure = %+v", d)
 	}
 	r.m.Flowd = func(string) ([]byte, error) { return nil, errors.New("no binary") }
-	if _, err := r.m.Ensure(ctx, pid); err == nil {
+	if _, err := r.m.Ensure(ctx); err == nil {
 		t.Error("missing binary: no error")
-	}
-	if d := r.m.Describe(ctx, "missing"); d.State != "none" {
-		t.Errorf("Describe of nothing = %+v", d)
-	}
-	if err := r.m.Stop(ctx, "missing"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("Stop without sandbox: %v", err)
 	}
 	ctx2, cancel := context.WithCancel(ctx)
 	cancel()
@@ -408,17 +405,17 @@ func TestEnsure_failures(t *testing.T) {
 func TestStop_missingInstanceIsStopped(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx, pid); err != nil {
+	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	_ = r.rt.Stop(ctx, "flow-b679dbb3324e", time.Second)
-	if err := r.rt.Delete(ctx, "flow-b679dbb3324e"); err != nil {
+	_ = r.rt.Stop(ctx, "flow-sandbox", time.Second)
+	if err := r.rt.Delete(ctx, "flow-sandbox"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.m.Stop(ctx, pid); err != nil {
+	if err := r.m.Stop(ctx); err != nil {
 		t.Fatalf("stop of a missing instance: %v", err)
 	}
-	if d := r.m.Describe(ctx, pid); d.State != "stopped" || d.ErrorCode != "" {
+	if d := r.m.Describe(ctx); d.State != "stopped" || d.ErrorCode != "" {
 		t.Errorf("after the stop: %+v", d)
 	}
 }
@@ -428,7 +425,10 @@ func TestSQLAndInstanceName(t *testing.T) {
 	ctx := t.Context()
 	s := r.m.Store.(SQL)
 	now := time.Now()
-	if err := s.Put(ctx, Sandbox{ID: "s1", ProjectID: pid, Instance: "i", State: StateSetup, LastUsedAt: &now}); err != nil {
+	if _, err := s.Get(ctx); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Get without a row: %v", err)
+	}
+	if err := s.Put(ctx, Sandbox{ID: "s1", Instance: "i", State: StateSetup, LastUsedAt: &now}); err != nil {
 		t.Fatal(err)
 	}
 	list, err := s.List(ctx)
@@ -436,23 +436,22 @@ func TestSQLAndInstanceName(t *testing.T) {
 		t.Errorf("List = %+v, %v", list, err)
 	}
 	reported := map[string]string{harness.Claude: "2.1.332", harness.OpenCode: harness.Pins[harness.OpenCode]}
-	if err := s.Put(ctx, Sandbox{ID: "s1", ProjectID: pid, Instance: "i", State: StateWarm,
-		Harnesses: reported}); err != nil {
+	if err := s.Put(ctx, Sandbox{ID: "s1", Instance: "i", State: StateWarm, Harnesses: reported}); err != nil {
 		t.Fatal(err)
 	}
-	if sb, err := s.ByProject(ctx, pid); err != nil || !maps.Equal(sb.Harnesses, reported) {
-		t.Errorf("ByProject harnesses = %v, %v", sb.Harnesses, err)
+	if sb, err := s.Get(ctx); err != nil || !maps.Equal(sb.Harnesses, reported) {
+		t.Errorf("Get harnesses = %v, %v", sb.Harnesses, err)
 	}
 	want := []apitypes.HarnessVersion{{ID: harness.Claude, Version: "2.1.332"},
 		{ID: harness.OpenCode, Version: harness.Pins[harness.OpenCode]}}
-	if d, err := r.m.Lookup(ctx, pid); err != nil || !slices.Equal(d.Harnesses, want) || !d.Outdated {
+	if d, err := r.m.Lookup(ctx); err != nil || !slices.Equal(d.Harnesses, want) || !d.Outdated {
 		t.Errorf("Lookup = %+v, %v", d, err)
 	}
 	// A rebuild's new instance reports nothing until its flowd answered.
-	if err := s.Put(ctx, Sandbox{ID: "s1", ProjectID: pid, Instance: "i", State: StateWarm}); err != nil {
+	if err := s.Put(ctx, Sandbox{ID: "s1", Instance: "i", State: StateWarm}); err != nil {
 		t.Fatal(err)
 	}
-	if d, err := r.m.Lookup(ctx, pid); err != nil || d.Harnesses != nil || d.Outdated {
+	if d, err := r.m.Lookup(ctx); err != nil || d.Harnesses != nil || d.Outdated {
 		t.Errorf("Lookup without harnesses = %+v, %v", d, err)
 	}
 	// A malformed value reads as none, and List still answers.
@@ -465,8 +464,13 @@ func TestSQLAndInstanceName(t *testing.T) {
 	if err := s.SetState(ctx, "nope", "warm", ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("SetState missing: %v", err)
 	}
-	if n := InstanceName("01a21998-5a4f-7828-81be-b679dbb3324e"); n != "flow-b679dbb3324e" {
-		t.Errorf("InstanceName = %s", n)
+	// Should a second row ever slip in, the oldest is the sandbox.
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO sandboxes (id, instance, created_at)
+		VALUES ('s0', 'j', '2000-01-01T00:00:00.000Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if sb, err := s.Get(ctx); err != nil || sb.ID != "s0" {
+		t.Errorf("Get with two rows = %+v, %v", sb, err)
 	}
 }
 
@@ -490,7 +494,7 @@ func TestAPI(t *testing.T) {
 		t.Errorf("start: %d", w.Code)
 	}
 	deadline := time.Now().Add(5 * time.Second)
-	for r.m.Describe(t.Context(), pid).State != "warm" && time.Now().Before(deadline) {
+	for r.m.Describe(t.Context()).State != "warm" && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	if w := do(a.StopSandbox, pid); w.Code != 202 || !strings.Contains(w.Body.String(), `"stopped"`) {

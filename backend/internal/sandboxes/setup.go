@@ -47,14 +47,22 @@ func (m *Manager) setupTimeout() time.Duration {
 	return flowdproto.JobTimeout
 }
 
-// setupBudget is the time a bring-up of the project may spend in setup scripts on top of bringTimeout: each
-// repository's limit and grace, as they run one after another.
-func (m *Manager) setupBudget(ctx context.Context, projectID string) time.Duration {
-	repos, err := m.Projects.Repos(ctx, projectID)
+// setupBudget is the time a bring-up may spend in setup scripts on top of bringTimeout: each repository's limit and
+// grace, over every project, as they run one after another.
+func (m *Manager) setupBudget(ctx context.Context) time.Duration {
+	ps, err := m.Projects.List(ctx)
 	if err != nil {
 		return 0 // the bring-up fails reading them again
 	}
-	return time.Duration(len(repos)) * (m.setupTimeout() + setupGrace)
+	n := 0
+	for _, p := range ps {
+		repos, err := m.Projects.Repos(ctx, p.ID)
+		if err != nil {
+			return 0
+		}
+		n += len(repos)
+	}
+	return time.Duration(n) * (m.setupTimeout() + setupGrace)
 }
 
 // runSetup runs the setup job of each repository in repos (those with a script, in project order), one after
@@ -71,7 +79,7 @@ func (m *Manager) runSetup(ctx context.Context, sb *Sandbox, api flowdproto.API,
 			Limits:     m.SetupLimits, TimeoutSeconds: int(m.setupTimeout() / time.Second)}
 		t0 := time.Now()
 		jctx, cancel := context.WithTimeout(ctx, m.setupTimeout()+setupGrace)
-		st, err := m.waitJobOf(jctx, api, spec, sb.ProjectID)
+		st, err := m.waitJob(jctx, api, spec)
 		cancel()
 		switch {
 		case err != nil:
@@ -92,15 +100,8 @@ func (m *Manager) runSetup(ctx context.Context, sb *Sandbox, api flowdproto.API,
 // waitJob starts the job (or finds it) and polls it until it ended. flowd away for a moment (its restart) is waited
 // out: the start is asked again, which is idempotent, after the set is pushed again (a restarted flowd holds none
 // and starts no unit without it). A job that ended without a result is a failure: it is started again only by a
-// later bring-up. The set pushed again marks the project whose flowd api is (projectOf), and goes without the list
-// when that is unknown.
+// later bring-up.
 func (m *Manager) waitJob(ctx context.Context, api flowdproto.API, spec flowdproto.JobSpec) (flowdproto.JobState, error) {
-	return m.waitJobOf(ctx, api, spec, m.projectOf(api))
-}
-
-// waitJobOf is waitJob on the flowd of projectID's sandbox.
-func (m *Manager) waitJobOf(ctx context.Context, api flowdproto.API, spec flowdproto.JobSpec,
-	projectID string) (flowdproto.JobState, error) {
 	st, err := api.StartJob(ctx, spec)
 	for {
 		switch {
@@ -120,7 +121,7 @@ func (m *Manager) waitJobOf(ctx context.Context, api flowdproto.API, spec flowdp
 		case <-time.After(setupPoll):
 		}
 		if err != nil {
-			if perr := m.pushEnv(ctx, api, projectID); perr != nil {
+			if perr := m.pushEnv(ctx, api); perr != nil {
 				m.Log.Debug("environment push while waiting for a job", "job", spec.ID, "err", perr)
 			}
 			st, err = api.StartJob(ctx, spec)
@@ -131,24 +132,21 @@ func (m *Manager) waitJobOf(ctx context.Context, api flowdproto.API, spec flowdp
 }
 
 // noteDialed keeps the flowd a bring-up greets, so the setup log is read during the bring-up (which holds the
-// project's lock) and after one that failed.
-func (m *Manager) noteDialed(projectID string, c cachedAPI) {
+// lock) and after one that failed.
+func (m *Manager) noteDialed(c cachedAPI) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.dialed == nil {
-		m.dialed = map[string]cachedAPI{}
-	}
-	m.dialed[projectID] = c
+	m.dialed = c
 }
 
-// logAPI is a flowd for reading a sandbox's setup log without the project's lock: the cached or last dialled one,
-// else one dialled now at the instance's address with the sealed token (never made anew here: that is a bring-up's).
-// nil when there is none to reach.
+// logAPI is a flowd for reading the setup log without the lock: the cached or last dialled one, else one dialled now
+// at the instance's address with the sealed token (never made anew here: that is a bring-up's). nil when there is
+// none to reach.
 func (m *Manager) logAPI(ctx context.Context, sb Sandbox) flowdproto.API {
 	m.mu.Lock()
-	c, ok := m.apis[sb.ProjectID]
-	if !ok {
-		c = m.dialed[sb.ProjectID]
+	c := m.api
+	if c.api == nil {
+		c = m.dialed
 	}
 	m.mu.Unlock()
 	if c.api != nil {
@@ -169,7 +167,7 @@ func (m *Manager) logAPI(ctx context.Context, sb Sandbox) flowdproto.API {
 		strconv.Itoa(flowdproto.Port)), Token: string(token)})
 }
 
-// SetupLog is the setup log of the project's sandbox after line after: each repository's job log in project order
+// SetupLog is the setup log of the project's repositories in the sandbox after line after: each one's job log in order
 // after a header line, numbered across them. Jobs run in that order, one at a time, so every number stays what it
 // was: only the last job's lines grow. A sandbox that is stopped, never made or being deleted has no log to read
 // (sandbox_unavailable); one in setup whose flowd does not answer yet has no lines yet.
@@ -186,7 +184,7 @@ func (m *Manager) SetupLogTail(ctx context.Context, projectID string, tail int) 
 // setupLog is SetupLog; tail above 0 replaces after with the number tail lines before the end of the jobs' logs as
 // their states count them now.
 func (m *Manager) setupLog(ctx context.Context, projectID string, after, tail int) (apitypes.SetupLog, error) {
-	sb, err := m.Store.ByProject(ctx, projectID)
+	sb, err := m.Store.Get(ctx)
 	if errors.Is(err, ErrNotFound) {
 		return apitypes.SetupLog{}, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, "the sandbox was never set up")
 	}
