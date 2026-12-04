@@ -325,6 +325,17 @@ func (f *Fake) Session(_ context.Context, id string) (flowdproto.SessionState, e
 	return h.state, nil
 }
 
+// Seed puts a stopped session with the log events as it is (gaps and all) and lastSeq as Session reports it, for a
+// log flowd wrote before.
+func (f *Fake) Seed(id string, events []event.Event, lastSeq int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sessions[id] = &host{cmds: map[string]bool{}, log: slices.Clone(events),
+		state: flowdproto.SessionState{ID: id, Unit: flowdproto.UnitInactive, LastSeq: lastSeq,
+			Status: event.SessionStatusIdle}}
+	f.notify()
+}
+
 // Spec returns the spec a session's host was last ensured with.
 func (f *Fake) Spec(id string) (flowdproto.SessionSpec, bool) {
 	f.mu.Lock()

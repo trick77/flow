@@ -31,3 +31,11 @@ type Store interface {
 	// SetState sets the state and error code and clears the progress code.
 	SetState(ctx context.Context, id, state, errorCode string) error
 }
+
+// LegacyStore keeps the per-project rows. Gone with their table once the migration finished.
+type LegacyStore interface {
+	// LegacyList returns every row, none once the table is dropped.
+	LegacyList(ctx context.Context) ([]LegacySandbox, error)
+	LegacyDelete(ctx context.Context, id string) error
+	LegacyDrop(ctx context.Context) error
+}

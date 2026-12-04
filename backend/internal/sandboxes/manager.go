@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -111,6 +112,22 @@ type Manager struct {
 	JanitorEvery, JanitorDelay time.Duration
 	// janitoring holds the RunJanitor GoJanitor started.
 	janitoring sync.WaitGroup
+	// Legacy holds the per-project sandboxes from before the one sandbox; nil: none, Migrate does nothing.
+	// MigrationDir is where Migrate copies their archived sessions (data/migration/<session id>/).
+	Legacy       LegacyStore
+	MigrationDir string
+	// ActiveSessions counts the sessions not archived; ArchivedSessions lists a project's archived ones by id.
+	ActiveSessions   func(ctx context.Context) (int, error)
+	ArchivedSessions func(ctx context.Context, projectID string) ([]string, error)
+	// CleanedUp clears an archived session's pending cleanup: its host and worktrees went with its old instance.
+	CleanedUp func(ctx context.Context, sessionID string) error
+	// MigrateEvery is GoMigrate's interval (0: a minute).
+	MigrateEvery time.Duration
+	// migMu serializes Migrate; migDone: the switch is finished, anyone may bring the sandbox up. migKick wakes
+	// GoMigrate (KickMigrate).
+	migMu   sync.Mutex
+	migDone atomic.Bool
+	migKick chan struct{}
 
 	mu sync.Mutex
 	// held is the sandbox's lock (sandboxLock).
@@ -413,6 +430,15 @@ func (m *Manager) Ensure(ctx context.Context) (flowdproto.API, error) {
 // instead of being started, one not warm by the records but maybe running ErrMayRun. wait: wait for a bring-up that
 // holds the lock (Ensure, the environment push); without it the no-start path answers ErrMayRun at once.
 func (m *Manager) ensure(ctx context.Context, mayStart, wait bool) (flowdproto.API, error) {
+	// Only a bring-up that may start is refused: Warm must keep answering, an archive during the wait needs it.
+	if mayStart && m.MigrationPending() {
+		return nil, errMigrationBlocked()
+	}
+	return m.bringUp(ctx, mayStart, wait)
+}
+
+// bringUp is ensure past the migration's block: the migration's own bring-up (Migrate).
+func (m *Manager) bringUp(ctx context.Context, mayStart, wait bool) (flowdproto.API, error) {
 	unlock, err := m.lockCtx(ctx, !wait)
 	if err != nil {
 		return nil, err
@@ -1165,6 +1191,9 @@ func (m *Manager) setupProject(ctx context.Context, projectID string) error {
 // markSetup records a sandbox about to be brought up as setup: its first row, or a stopped or failed one. Only while
 // no bring-up holds the lock (that one records its own state).
 func (m *Manager) markSetup() {
+	if m.MigrationPending() {
+		return // the bring-up is refused: a setup row would stay behind
+	}
 	unlock, err := m.tryLock()
 	if err != nil {
 		return
@@ -1197,6 +1226,14 @@ func (m *Manager) Describe(ctx context.Context) apitypes.Sandbox {
 // Lookup is Describe with the store's error: state none without a row (and no error), state none and the error when
 // the row could not be read, so a caller can tell an unknown state from none.
 func (m *Manager) Lookup(ctx context.Context) (apitypes.Sandbox, error) {
+	d, err := m.lookup(ctx)
+	if err == nil && m.MigrationPending() {
+		d.State, d.ProgressCode, d.ErrorCode = apitypes.SandboxStateFailed, "", apitypes.ErrorCodeSandboxMigrationBlocked
+	}
+	return d, err
+}
+
+func (m *Manager) lookup(ctx context.Context) (apitypes.Sandbox, error) {
 	sb, err := m.Store.Get(ctx)
 	if errors.Is(err, ErrNotFound) {
 		// A queued setup is busy before the row exists.
