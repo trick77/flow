@@ -14,6 +14,7 @@ import (
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/mcp"
 )
 
 // StartKind is the sidecar's own first command (sidecar/src/options.ts START_KIND); not a contract kind.
@@ -80,6 +81,8 @@ type Session struct {
 	// MCPCommand is the flowd binary serving "flowd mcp"; MCPToken identifies the session to it (MCPTokenVar).
 	MCPCommand string
 	MCPToken   string
+	// ProjectID is the session's project, passed to the flow tool server (mcp.ProjectIDVar); empty: none.
+	ProjectID string
 	// Attribution keeps Claude Code's own attribution in commits and pull requests (the owner's preference as the
 	// session started with it, flowdproto.Preferences); off by default.
 	Attribution bool
@@ -147,7 +150,9 @@ func worktreeLayout(cwd string, wts []event.WorktreeAdded) (outside []string, no
 const mcpNote = "The `flow` MCP server holds tools for this Flow installation. `list_projects` lists every project " +
 	"with its GitHub repositories; use it when a task spans more repositories than this session's."
 
-// NewStartSpec builds the start line's data. The MCP list is the same for every session (stable tool list).
+// NewStartSpec builds the start line's data. The flow MCP server's env is per session (its token, the session's id
+// and project, mcp.SessionIDVar and mcp.ProjectIDVar), while the tool list and the system prompt note stay the same
+// for every session (stable tool list).
 func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 	mode := st.Mode
 	if mode == "" {
@@ -159,9 +164,13 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 	spec.AdditionalDirectories, spec.AppendSystemPrompt = worktreeLayout(s.Cwd, st.Worktrees)
 	spec.RolePrompt, spec.Agents, spec.SubagentPolicy = Role(s.Role, s.Agents)
 	if s.MCPCommand != "" {
-		srv := MCPServer{Type: "stdio", Command: s.MCPCommand, Args: []string{"mcp"}}
+		srv := MCPServer{Type: "stdio", Command: s.MCPCommand, Args: []string{"mcp"},
+			Env: map[string]string{mcp.SessionIDVar: s.ID}}
+		if s.ProjectID != "" {
+			srv.Env[mcp.ProjectIDVar] = s.ProjectID
+		}
 		if s.MCPToken != "" {
-			srv.Env = map[string]string{MCPTokenVar: s.MCPToken}
+			srv.Env[MCPTokenVar] = s.MCPToken
 		}
 		spec.MCPServers = map[string]MCPServer{"flow": srv}
 		if spec.AppendSystemPrompt != "" {

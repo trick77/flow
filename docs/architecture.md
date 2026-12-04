@@ -107,7 +107,7 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
   when `SessionSpec.record`), cwd = the agent's working directory (below), own process group. First stdin line `sidecar.start`
   (`StartSpec`): `sessionId`, `resume`, `cwd`, current `model`/`effort`/`mode`/`modeCap`, `claudeAuth`, `claudeExecutable` =
   `layout.ClaudeCLI`, `settingsPath` = `layout.Settings`, `settings` = the session's settings layer (below),
-  `mcpServers.flow` = `{stdio, <flowd> mcp, env BACKEND_MCP_TOKEN}` (the flow tool server, see 6; the sidecar
+  `mcpServers.flow` = `{stdio, <flowd> mcp, env BACKEND_MCP_TOKEN, BACKEND_SESSION_ID, BACKEND_PROJECT_ID}` (the flow tool server, see 6; the sidecar
   states `mcpServersDelivery: "argv"`: the SDK's coming default `initialize` makes a Claude Code older than 2.1.261,
   which an existing sandbox's image may hold, exit at startup; argv puts the token on the command line, which counts
   as readable inside the sandbox anyway) and its note in `appendSystemPrompt`, `version` (the sidecar sets
@@ -612,18 +612,23 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
   (a tool that needs flowd reconnects to `flowd.sock` per call) and needs no port. Rejected: an HTTP MCP endpoint in
   flowd (a flowd restart breaks the MCP session). The house `toolkit/mcpserver` is not used: it serves HTTP only,
   with a short tool timeout; the stdio subset is served in-house.
-- **`list_projects`** (the one tool built): returns `/run/flow/projects.json` (see 5), read fresh on every call; no
-  socket, no token, no decision by Flow. Before the first push it answers an error saying the list is not delivered
-  yet. Every session sees the names and repositories of all projects (owner decision). Work in another project's
+- **Caller.** Each adapter puts `BACKEND_SESSION_ID` (the Flow session) and `BACKEND_PROJECT_ID` (its project,
+  `SessionSpec.projectId`) into the server's own process environment (Claude: the start spec's `env`; OpenCode: the
+  registration's `environment`), never the session's; `flowd mcp` reads these two once at start. Under OpenCode a
+  subagent's call reaches its parent's process, so they name the parent session.
+- **`list_projects`** (the one tool built): returns the projects of `/run/flow/projects.json` (see 5), read fresh on
+  every call, with `current` set on exactly the project `BACKEND_PROJECT_ID` names (none without it), whatever the
+  file marks; no socket, no token, no decision by Flow. Before the first push it answers an error saying the list
+  is not delivered yet; a file that does not parse is an error too. Every session sees the names and repositories of all projects (owner decision). Work in another project's
   repositories goes through `gh`/`git` with the session's own credentials; other sandboxes and sessions are not
   reachable from it.
 - **Claude**: the SDK's `mcpServers: {flow: {type: "stdio", command, args, env}}`
   ([typescript](https://code.claude.com/docs/en/agent-sdk/typescript)), set by the host's start spec. Claude Code
   defers MCP tools until the model searches for them, so the host also appends a short note naming the server and
-  `list_projects` to the system prompt; it depends on nothing per session.
+  `list_projects` to the system prompt; it depends on nothing per session (only the server's `env` does).
 - **OpenCode**: the session's adapter registers the server at runtime, `PUT
   /api/experimental/mcp/flow?location[directory]=<session dir>` with `{config: {type: "local", command:
-  [<BinDir>/flowd, mcp]}}`, on every `server.connected`, off the frame path. Measured on opencode 2.4.2: a
+  [<BinDir>/flowd, mcp], environment}}`, on every `server.connected`, off the frame path. Measured on opencode 2.4.2: a
   registration belongs to one directory, a repeated one does not restart the process, a restarted serve has
   forgotten it (hence every connect); `DELETE` on the same path answers 204, 404 when there is none. One not in
   place is tried again before every turn. The model is told through a session instruction entry (`flow-tools`),

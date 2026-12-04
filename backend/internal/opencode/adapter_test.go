@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -118,6 +119,7 @@ type instructionPost struct {
 type mcpPut struct {
 	name, dir string
 	command   []string
+	env       map[string]string
 }
 
 // createBody is a session create as the fake read it; a nil Permissions means the body carried no list.
@@ -648,8 +650,9 @@ func (f *fakeServe) instructionAnswer() int {
 func (f *fakeServe) mcp(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Config struct {
-			Type    string   `json:"type"`
-			Command []string `json:"command"`
+			Type        string            `json:"type"`
+			Command     []string          `json:"command"`
+			Environment map[string]string `json:"environment"`
 		} `json:"config"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
@@ -664,7 +667,7 @@ func (f *fakeServe) mcp(w http.ResponseWriter, r *http.Request) {
 	}
 	hold := len(f.mcps) == 0 && f.mcpHold != nil
 	f.mcps = append(f.mcps, mcpPut{name: pathKey(r.URL.Path), dir: r.URL.Query().Get("location[directory]"),
-		command: body.Config.Command})
+		command: body.Config.Command, env: body.Config.Environment})
 	f.mu.Unlock()
 	if hold {
 		close(f.mcpHeld)
@@ -1417,6 +1420,8 @@ type opts struct {
 	ownerPrompt string
 	// mcpCommand is the flow tool server's command the adapter gets; nil for none.
 	mcpCommand []string
+	// mcpEnv is the flow tool server's environment the adapter gets; nil for none.
+	mcpEnv map[string]string
 	// reportTimeout is the adapter's wait for a subagent's report run; zero is its default.
 	reportTimeout time.Duration
 }
@@ -1468,7 +1473,7 @@ func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
 		Client:  opencode.NewClient(o.serve.URL(), password),
 		Session: sid, Dir: dir, Model: m, Title: "flow probe", Reconnect: o.reconnect, Log: log,
 		Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort, State: o.state,
-		OwnerPrompt: o.ownerPrompt, MCPCommand: o.mcpCommand, ReportTimeout: o.reportTimeout,
+		OwnerPrompt: o.ownerPrompt, MCPCommand: o.mcpCommand, MCPEnv: o.mcpEnv, ReportTimeout: o.reportTimeout,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "probe", Provider: event.ProviderOpencode,
 		Model: m, Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort}, Dir: dir}
@@ -2027,20 +2032,22 @@ func TestOwnerInstructionRemovalFailure(t *testing.T) {
 // flowdMCP is the tool server command the MCP tests hand the adapter.
 var flowdMCP = []string{"/opt/flow/bin/flowd", "mcp"}
 
-// Every connect registers the flow tool server for the session's directory: a reconnect does it again, since a
-// restarted serve has forgotten it.
+// Every connect registers the flow tool server for the session's directory, with its environment: a reconnect does
+// it again, since a restarted serve has forgotten it.
 func TestMCPRegisteredOnConnect(t *testing.T) {
 	f := newFake(t)
-	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP})
+	env := map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_PROJECT_ID": "p1"}
+	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP, mcpEnv: env})
 	dir := filepath.Dir(r.logPath)
 	f.mcpTaken(1)
 	got := f.mcpPuts()[0]
-	if got.name != "flow" || got.dir != dir || !slices.Equal(got.command, flowdMCP) {
-		t.Errorf("registration %+v, want flow for %s with %v", got, dir, flowdMCP)
+	if got.name != "flow" || got.dir != dir || !slices.Equal(got.command, flowdMCP) || !maps.Equal(got.env, env) {
+		t.Errorf("registration %+v, want flow for %s with %v and %v", got, dir, flowdMCP, env)
 	}
 	f.closeStreams()
 	f.mcpTaken(1)
-	if got := f.mcpPuts()[1]; got.name != "flow" || got.dir != dir || !slices.Equal(got.command, flowdMCP) {
+	if got := f.mcpPuts()[1]; got.name != "flow" || got.dir != dir || !slices.Equal(got.command, flowdMCP) ||
+		!maps.Equal(got.env, env) {
 		t.Errorf("second registration %+v", got)
 	}
 }

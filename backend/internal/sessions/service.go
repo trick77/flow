@@ -692,7 +692,7 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 	if err != nil {
 		return flowdproto.SessionSpec{}, err
 	}
-	spec := flowdproto.SessionSpec{ID: se.ID, Name: se.Name, Provider: event.Provider(se.Provider),
+	spec := flowdproto.SessionSpec{ID: se.ID, ProjectID: se.ProjectID, Name: se.Name, Provider: event.Provider(se.Provider),
 		ClaudeAuth: event.ClaudeAuth(se.ClaudeAuth), Model: se.Model, Effort: event.Effort(rowEffort(se)),
 		Mode:    event.PermissionMode(se.Mode),
 		ModeCap: event.PermissionMode(se.ModeCap), ProviderSessionID: se.ProviderSessionID,

@@ -362,14 +362,19 @@ func (c *Client) RemoveInstruction(ctx context.Context, sessionID, key string) e
 // server. The same config again keeps the running process, calls in flight included, so a repeat is safe. Serve keeps
 // it in memory only: a restarted serve has forgotten it. The model calls a tool through serve's execute tool as
 // tools.<name>.<tool>(); "<name>_<tool>" is the name in a permission request's action (measured on 2.4.2).
-func (c *Client) RegisterMCP(ctx context.Context, directory, name string, command []string) error {
+// env goes as config.environment (left out when empty). Measured on 2.4.4: environment reaches the process; the same
+// config again keeps the process; a changed config starts a new process; a subagent's call reaches the same process
+// (the registration is the directory's), so the variables name the parent Flow session, while
+// _meta["ai.opencode/sessionID"] of that call names the child.
+func (c *Client) RegisterMCP(ctx context.Context, directory, name string, command []string, env map[string]string) error {
 	type config struct {
-		Type    string   `json:"type"`
-		Command []string `json:"command"`
+		Type        string            `json:"type"`
+		Command     []string          `json:"command"`
+		Environment map[string]string `json:"environment,omitempty"`
 	}
 	body := struct {
 		Config config `json:"config"`
-	}{Config: config{Type: "local", Command: command}}
+	}{Config: config{Type: "local", Command: command, Environment: env}}
 	return c.call(ctx, http.MethodPut, mcpPath(directory, name), body, nil)
 }
 

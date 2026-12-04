@@ -11,6 +11,7 @@ import (
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/layout"
+	"github.com/trick77/flow/internal/mcp"
 	"github.com/trick77/flow/internal/opencode"
 )
 
@@ -62,7 +63,7 @@ func newClaudeAdapter(spec Spec, paths Paths, logPath, version string, environ [
 		Env:  env,
 		Session: claude.Session{ID: s.ID, Cwd: spec.AgentDir(), ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: paths.Claude,
 			SettingsPath: paths.Settings, Version: version, MCPCommand: exe, MCPToken: lookup(environ, claude.MCPTokenVar),
-			Attribution: prefs.Attribution, OwnerPrompt: OwnerPrompt(prefs), Role: s.Role, Agents: s.Agents},
+			ProjectID: s.ProjectID, Attribution: prefs.Attribution, OwnerPrompt: OwnerPrompt(prefs), Role: s.Role, Agents: s.Agents},
 		State: state,
 		Log:   log,
 	}
@@ -94,12 +95,23 @@ func newOpenCodeAdapter(spec Spec, environ []string, state func() AgentState, lo
 		OwnerPrompt: OwnerPrompt(prefs),
 		// BinDir's symlink, not this host's resolved binary: serve outlives the host, and old releases are pruned.
 		MCPCommand: []string{layout.BinDir + "/flowd", "mcp"},
+		MCPEnv:     mcpEnv(s.ID, s.ProjectID),
 		State: func() opencode.State {
 			a := state()
 			return opencode.State{Model: a.Model, Effort: a.Effort, Mode: a.Mode, ModeCap: a.ModeCap}
 		},
 		Log: log,
 	}), nil
+}
+
+// mcpEnv names the session and, when it has one, its project to the flow tool server (mcp.SessionIDVar,
+// mcp.ProjectIDVar).
+func mcpEnv(sessionID, projectID string) map[string]string {
+	env := map[string]string{mcp.SessionIDVar: sessionID}
+	if projectID != "" {
+		env[mcp.ProjectIDVar] = projectID
+	}
+	return env
 }
 
 func lookup(environ []string, name string) string {
