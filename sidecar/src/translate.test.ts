@@ -1590,6 +1590,48 @@ describe("permission callback", () => {
     ).toEqual({ behavior: "deny", message: "not now" });
   });
 
+  it("a request_secret call is a secret request, allowed once only", () => {
+    const suggestions = [
+      {
+        type: "addRules" as const,
+        rules: [{ toolName: "mcp__flow__request_secret" }],
+        behavior: "allow" as const,
+        destination: "localSettings" as const,
+      },
+    ];
+    const input = { name: "GITHUB_TOKEN", purpose: "push the branch" };
+    const r = req("mcp__flow__request_secret", input, { suggestions });
+    const d = requestDraft(r, { cwd: CWD, mode: "auto" });
+    expect(valid([d])[0].data).toMatchObject({
+      tool: "mcp__flow__request_secret",
+      kind: "secret",
+      input,
+      canAlwaysAllow: false,
+    });
+    expect(
+      permissionResult(r, { requestId: "req_9", decision: "allow_always" }),
+    ).toEqual({ behavior: "allow", updatedInput: input });
+    expect(
+      permissionResult(r, { requestId: "req_9", decision: "deny" }),
+    ).toMatchObject({ behavior: "deny" });
+
+    const other = req(
+      "mcp__flow__list_projects",
+      {},
+      {
+        suggestions: [
+          {
+            ...suggestions[0],
+            rules: [{ toolName: "mcp__flow__list_projects" }],
+          },
+        ],
+      },
+    );
+    expect(
+      valid([requestDraft(other, { cwd: CWD, mode: "ask" })])[0].data,
+    ).toMatchObject({ kind: "mcp", canAlwaysAllow: true });
+  });
+
   it("[docs only] no always-allow when the SDK suppresses the rule", () => {
     const d = requestDraft(
       req(

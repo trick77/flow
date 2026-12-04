@@ -25,6 +25,17 @@ import { obj, str } from "./util.js";
 
 export type RequestKind = "permission" | "question" | "plan";
 
+// REQUEST_SECRET_TOOL is the flow tool server's request_secret as Claude
+// names it: the server is registered as "flow" in the start spec, the tool
+// is request_secret of backend/internal/mcp. A secret is granted by typing
+// it, each time: its request is never allowed for the session and never
+// answered without the owner.
+export const REQUEST_SECRET_TOOL = "mcp__flow__request_secret";
+
+function isSecretRequest(req: ToolRequest): boolean {
+  return req.toolName === REQUEST_SECRET_TOOL;
+}
+
 // ToolRequest is one canUseTool call.
 export interface ToolRequest {
   requestId: string;
@@ -121,15 +132,17 @@ export function requestDraft(
       };
   }
   const fields = toolFields(req.toolName, req.input, ctx.cwd);
+  const secret = isSecretRequest(req);
   const data: PermissionRequested = {
     requestId: req.requestId,
     toolId: req.toolUseID,
     tool: req.toolName,
-    kind: permissionKind(req.toolName),
+    kind: secret ? "secret" : permissionKind(req.toolName),
     cwd: ctx.cwd,
     input: req.input,
     mode: ctx.mode,
     canAlwaysAllow:
+      !secret &&
       (req.suggestions?.length ?? 0) > 0 &&
       req.suppressAlwaysAllowRule !== true,
   };
@@ -155,6 +168,9 @@ export function permissionResult(
     case "allow_once":
       return { behavior: "allow", updatedInput: req.input };
     case "allow_always":
+      // A secret request takes no rule: allowed this once only.
+      if (isSecretRequest(req))
+        return { behavior: "allow", updatedInput: req.input };
       // "Allow for this session": the provider's suggestions, kept for the
       // session's agent only. Their own destination (often localSettings)
       // would write a settings file into the session's worktree and outlive
