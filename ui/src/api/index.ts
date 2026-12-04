@@ -35,6 +35,7 @@ export {
   markSessionSeen,
   onUnauthenticated,
   pollGitHubDeviceFlow,
+  provideSecret,
   removeQueued,
   replyPermission,
   replyPlan,

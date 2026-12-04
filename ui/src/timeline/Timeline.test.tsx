@@ -715,6 +715,24 @@ describe("Timeline while a turn runs", () => {
     );
   });
 
+  it("shows a secret request as its own card", () => {
+    const req = {
+      requestId: "sec",
+      tool: "mcp__flow__request_secret",
+      kind: "secret" as const,
+      input: { name: "NPM_TOKEN", purpose: "Publish the package" },
+      mode: "ask" as const,
+      canAlwaysAllow: false,
+    };
+    show(running(1, [mk("permission.requested", req, { seq: 90, turn: "t" })]));
+    const card = row("perm:sec");
+    expect(card).toHaveClass("secret");
+    expect(within(card).getByText("NPM_TOKEN")).toBeInTheDocument();
+    expect(
+      within(card).queryByRole("button", { name: en.timeline.allowOnce }),
+    ).toBeNull();
+  });
+
   it("keeps requests, plans, questions and errors outside the folded groups", () => {
     const req = {
       requestId: "r",
