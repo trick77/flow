@@ -100,7 +100,8 @@ export const projects = {
   setupFailedAny:
     "Setup failed. Sessions of this project do not start until the script is fixed or setup runs again.",
   retrySetup: "Retry setup",
-  // The log of the last setup run, offered when a setup script failed.
+  // The log of the last setup run, offered while a setup runs and when a
+  // setup script failed.
   setupLog: "Setup log",
   hideSetupLog: "Hide setup log",
   setupLogLoading: "Reading the setup log…",
@@ -111,6 +112,8 @@ export const projects = {
   setupLogTruncated_other: "Truncated — showing the last {{n}} lines.",
   setupLogEarlier: "Load earlier lines",
   setupLogEarlierLoading: "Loading earlier lines…",
+  // While a setup runs the log follows it; a failed read is tried again.
+  setupLogNewerFailed: "Newer lines could not be read.",
   delete: "Delete",
   // Renaming from the card's header.
   rename: "Rename {{name}}",

@@ -59,7 +59,12 @@ describe("SandboxSection", () => {
       const { unmount } = render(<SandboxSection sandbox={{ state }} />);
       expect(within(row()).getByRole("status")).toHaveTextContent(text);
       expect(within(row()).getByRole("status")).toHaveClass("pill-err");
-      expect(buttons()).toEqual([en.sandboxStart, en.sandboxRebuild]);
+      // A setup's log is offered in state setup.
+      expect(buttons()).toEqual(
+        state === "setup"
+          ? [en.sandboxStart, en.sandboxRebuild, resources.en.projects.setupLog]
+          : [en.sandboxStart, en.sandboxRebuild],
+      );
       unmount();
     }
   });
@@ -76,7 +81,10 @@ describe("SandboxSection", () => {
       );
       expect(within(row()).getByRole("status")).toHaveTextContent(text);
       expect(within(row()).getByRole("status")).toHaveClass("pill-sun");
-      expect(buttons()).toEqual([]);
+      // Nothing but the running setup's log.
+      expect(buttons()).toEqual(
+        state === "setup" ? [resources.en.projects.setupLog] : [],
+      );
       expect(screen.getByText(en.sandboxBusyNote)).toBeInTheDocument();
       unmount();
     }
@@ -176,5 +184,68 @@ describe("SandboxSection", () => {
     expect(
       screen.getByLabelText(resources.en.projects.setupLog).textContent,
     ).toBe("== dev/a (web): .flow/setup.sh ==\nexit 1");
+  });
+
+  it("offers the setup log while a setup runs and closes it once warm", async () => {
+    const calls = routeFetch({
+      "GET /api/sandbox/setup-log": json(200, {
+        state: "setup",
+        lines: [
+          { n: 1, text: "== dev/a (web): .flow/setup.sh ==", header: true },
+          { n: 2, text: "installing" },
+        ],
+      }),
+    });
+    const { rerender } = render(
+      <SandboxSection sandbox={{ state: "setup", busy: true }} />,
+    );
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: resources.en.projects.setupLog }),
+      );
+    });
+    expect(
+      screen.getByLabelText(resources.en.projects.setupLog).textContent,
+    ).toBe("== dev/a (web): .flow/setup.sh ==\ninstalling");
+    expect(calls.map((c) => c.url)).toEqual([
+      "/api/sandbox/setup-log?tail=1000",
+    ]);
+    rerender(<SandboxSection sandbox={{ state: "warm" }} />);
+    expect(screen.queryByLabelText(resources.en.projects.setupLog)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: resources.en.projects.setupLog }),
+    ).toBeNull();
+  });
+
+  it("shows a setup left behind its log without following it", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const calls = routeFetch({
+        "GET /api/sandbox/setup-log": json(200, {
+          state: "setup",
+          lines: [
+            { n: 1, text: "== dev/a (web): .flow/setup.sh ==", header: true },
+            { n: 2, text: "installing" },
+          ],
+        }),
+      });
+      render(<SandboxSection sandbox={{ state: "setup" }} />);
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: resources.en.projects.setupLog }),
+        );
+      });
+      expect(
+        screen.getByLabelText(resources.en.projects.setupLog).textContent,
+      ).toBe("== dev/a (web): .flow/setup.sh ==\ninstalling");
+      await act(async () => {
+        vi.advanceTimersByTime(6000);
+      });
+      expect(calls.map((c) => c.url)).toEqual([
+        "/api/sandbox/setup-log?tail=1000",
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

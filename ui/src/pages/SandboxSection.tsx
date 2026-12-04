@@ -87,7 +87,9 @@ export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
   }
   const setupFailed =
     sb?.state === "failed" && sb.errorCode === "sandbox_setup_failed";
-  if (showLog && !setupFailed) setShowLog(false);
+  // While a setup runs its log is offered as it grows.
+  const settingUp = sb?.state === "setup";
+  if (showLog && !setupFailed && !settingUp) setShowLog(false);
 
   if (!sb) {
     return (
@@ -136,6 +138,21 @@ export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
   }
   const startable = sandboxStartable(sb);
   const label = t(stateLabel(sb));
+  const logToggle = (
+    <div className="row-inline">
+      <button
+        type="button"
+        className="btn sm ghost"
+        aria-expanded={showLog}
+        onClick={() => setShowLog((s) => !s)}
+      >
+        <Icon name="list" />
+        {showLog
+          ? t("hideSetupLog", { ns: "projects" })
+          : t("setupLog", { ns: "projects" })}
+      </button>
+    </div>
+  );
 
   return (
     <div className="conn">
@@ -204,22 +221,15 @@ export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
                 ? t("sandboxSetupFailed")
                 : t(sb.errorCode, { ns: "errors" })}
             </p>
-            {setupFailed && (
-              <div className="row-inline">
-                <button
-                  type="button"
-                  className="btn sm ghost"
-                  aria-expanded={showLog}
-                  onClick={() => setShowLog((s) => !s)}
-                >
-                  <Icon name="list" />
-                  {showLog
-                    ? t("hideSetupLog", { ns: "projects" })
-                    : t("setupLog", { ns: "projects" })}
-                </button>
-              </div>
-            )}
+            {setupFailed && logToggle}
             {showLog && <SetupLog />}
+          </div>
+        )}
+        {settingUp && (
+          <div className="conn-note">
+            {logToggle}
+            {/* A setup left behind runs nothing: its log is not followed. */}
+            {showLog && <SetupLog live={settingUp && busy} />}
           </div>
         )}
         {sb.outdated && (
