@@ -3,7 +3,6 @@ package sandboxes
 import (
 	"context"
 	"errors"
-	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -33,62 +32,6 @@ func TestEnsure_cacheSeesACutOff(t *testing.T) {
 	}
 	if !r.rt.Reachable("flow-sandbox") || r.rt.Starts != starts+1 || again == nil || first == nil {
 		t.Errorf("Ensure kept the dead connection (starts %d → %d)", starts, r.rt.Starts)
-	}
-}
-
-// 2. An address an instance without a row still carries (its project deleted, the instance left running) is
-// never handed to a new sandbox, with the SQL assignment too.
-func TestSQLAddresses_rowlessInstanceKeepsItsAddress(t *testing.T) {
-	r := newRig(t)
-	addColumn(t, r)
-	ctx := t.Context()
-	r.m.Addresses = SQLAddresses{DB: r.db, Network: labNetwork()}
-	_ = r.rt.Create(ctx, sandbox.Spec{Name: "orphan", NIC: labNetwork().NIC(a("172.30.128.1"))})
-	_ = r.rt.Start(ctx, "orphan")
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if in, _ := r.rt.Instance("flow-sandbox"); in.NIC.Address.Addr() == a("172.30.128.1") {
-		t.Error("the new sandbox got the address the orphaned instance carries")
-	}
-}
-
-// 3. Neither adoption, a stored value nor the in-memory seed can pin a sandbox to an address that is not
-// assignable.
-func TestAddresses_onlyAssignable(t *testing.T) {
-	r := newRig(t)
-	addColumn(t, r)
-	ctx := t.Context()
-	s := SQLAddresses{DB: r.db, Network: labNetwork()}
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	sb, _ := r.m.Store.Get(ctx)
-	for _, bad := range []string{"10.1.2.3", "172.30.255.254", "172.30.0.7"} { // outside, builder's, Docker's part
-		if _, err := r.db.Exec(`UPDATE sandboxes SET ipv4 = NULL WHERE id = ?`, sb.ID); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.Adopt(ctx, sb.ID, a(bad)); err != nil {
-			t.Fatal(err)
-		}
-		if got, err := s.Assign(ctx, sb.ID, nil); err != nil || !labNetwork().Assignable(got) {
-			t.Errorf("adopted %s: Assign = %s, %v", bad, got, err)
-		}
-		if _, err := r.db.Exec(`UPDATE sandboxes SET ipv4 = ? WHERE id = ?`, bad, sb.ID); err != nil {
-			t.Fatal(err)
-		}
-		if got, err := s.Assign(ctx, sb.ID, nil); err != nil || !labNetwork().Assignable(got) {
-			t.Errorf("stored %s: Assign = %s, %v", bad, got, err)
-		}
-	}
-	m := NewMemoryAddresses(labNetwork(), map[string]netip.Addr{"x": a("172.30.255.254"), "y": a("172.30.128.0")})
-	for _, k := range []string{"x", "y"} {
-		if got, _ := m.Assign(ctx, k, nil); !labNetwork().Assignable(got) {
-			t.Errorf("seeded %s kept %s", k, got)
-		}
-	}
-	if got, _ := m.Assign(ctx, "z", []netip.Addr{a("172.30.128.1")}); got == a("172.30.128.1") {
-		t.Error("memory assignment handed out a busy address")
 	}
 }
 
@@ -206,15 +149,15 @@ func TestWarm_neverStartsInBring(t *testing.T) {
 	}
 }
 
-// 7. A sandbox on another address than its assigned one is not reported as a missing bridge.
+// 7. A sandbox on another address than its fixed one (BACKEND_SANDBOX_ADDRESS changed while it ran) is not reported
+// as a missing bridge; Ensure restarts it onto the new address.
 func TestWarm_addressMismatchIsNotABridgeError(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
 	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	sb, _ := r.m.Store.Get(ctx)
-	r.m.Addresses = NewMemoryAddresses(labNetwork(), map[string]netip.Addr{sb.ID: a("172.30.128.9")})
+	r.m.Address = a("172.30.128.9")
 	r.m.Forget()
 	_, err := r.m.Warm(ctx)
 	if err == nil || errors.Is(err, sandbox.ErrNetworkMissing) || strings.Contains(err.Error(), "bridge missing") ||

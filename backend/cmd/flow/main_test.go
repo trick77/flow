@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -19,11 +20,13 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/config"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/sandbox"
+	"github.com/trick77/flow/internal/sandbox/sandboxfake"
 	"github.com/trick77/flow/internal/sandboxes"
 	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/store"
@@ -106,29 +109,45 @@ func envMap(vars map[string]string) func(string) (string, bool) {
 }
 
 func testConfig() config.Config {
-	return config.Config{SandboxMemory: 4 << 30, SandboxMemoryTotal: 14 << 30, SandboxMemoryHeadroom: 3 << 30,
+	return config.Config{SandboxMemoryReserveMiB: 3072, SandboxAddress: netip.MustParseAddr("172.30.128.5"),
 		SandboxNetwork: sandbox.Network{Bridge: config.DefaultSandboxBridge,
 			Subnet: netip.MustParsePrefix(config.DefaultSandboxSubnet),
 			Range:  netip.MustParsePrefix(config.DefaultSandboxRange)}}
 }
 
-// The sandbox manager keeps addresses in the sandbox rows on the server's database and holds the configured
-// memory ceiling for all running sandboxes.
+// The sandbox manager runs the one sandbox on the configured address, with the configured memory reserve, its rows
+// on the server's database.
 func TestSandboxManagerWiring(t *testing.T) {
 	db := testDB(t)
 	cfg := testConfig()
 	m := sandboxManager(cfg, db, projects.SQL{DB: db}, nil, nil, nil)
-	addrs, ok := m.Addresses.(sandboxes.SQLAddresses)
-	if !ok || addrs.DB != db || addrs.Network.Range != cfg.SandboxNetwork.Range {
-		t.Errorf("Addresses = %#v, want SQLAddresses on the server's database and network", m.Addresses)
-	}
-	if m.MemoryTotal != cfg.SandboxMemoryTotal || m.Memory != cfg.SandboxMemory ||
-		m.MemoryHeadroom != cfg.SandboxMemoryHeadroom {
-		t.Errorf("memory %d, total %d, headroom %d, want %d, %d, %d", m.Memory, m.MemoryTotal, m.MemoryHeadroom,
-			cfg.SandboxMemory, cfg.SandboxMemoryTotal, cfg.SandboxMemoryHeadroom)
+	if m.Address != cfg.SandboxAddress || m.MemoryReserveMiB != cfg.SandboxMemoryReserveMiB ||
+		m.Network.Range != cfg.SandboxNetwork.Range {
+		t.Errorf("address %s, reserve %d, range %s", m.Address, m.MemoryReserveMiB, m.Network.Range)
 	}
 	if st, ok := m.Store.(sandboxes.SQL); !ok || st.DB != db {
 		t.Errorf("Store = %T, not the server's database", m.Store)
+	}
+}
+
+// Unset, a session's memory is the sandbox's host-derived limit less 1 GiB; a host that cannot be read leaves it
+// unbound rather than failing the start, and a set bound needs no host at all.
+func TestSessionLimits(t *testing.T) {
+	rt := sandboxfake.New()
+	rt.HostRAM = 16 << 30
+	m := &sandboxes.Manager{Runtime: rt, MemoryReserveMiB: 4096}
+	unset := config.SessionLimits{MemoryFromSandbox: true, CPUPercent: 200, Tasks: 4096}
+	want := flowdproto.Limits{MemoryMaxBytes: 12<<30 - 1<<30, CPUQuotaPercent: 200, TasksMax: 4096}
+	if got := sessionLimits(t.Context(), unset, m); got != want {
+		t.Errorf("derived: %+v, want %+v", got, want)
+	}
+	rt.HostRAMErr = errors.New("incus down")
+	if got := sessionLimits(t.Context(), unset, m); got.MemoryMaxBytes != 0 || got.TasksMax != 4096 {
+		t.Errorf("host unreadable: %+v", got)
+	}
+	set := config.SessionLimits{MemoryBytes: 3 << 30, Tasks: 4096}
+	if got := sessionLimits(t.Context(), set, m); got.MemoryMaxBytes != 3<<30 {
+		t.Errorf("set: %+v", got)
 	}
 }
 

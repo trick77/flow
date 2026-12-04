@@ -78,7 +78,8 @@ func TestEnsure_homeVolume(t *testing.T) {
 	}
 }
 
-// Limits are the settings', set before every start, so a changed setting reaches a stopped sandbox.
+// Limits are set before every start: memory the host's RAM less the reserve, so a changed reserve or host reaches a
+// stopped sandbox.
 func TestStart_setsLimits(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
@@ -88,12 +89,41 @@ func TestStart_setsLimits(t *testing.T) {
 	if err := r.m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.m.Memory, r.m.CPUs = 6<<30, 4
+	r.rt.HostRAM = 16816517120 // flow-dev
+	r.m.MemoryReserveMiB, r.m.CPUs = 4096, 4
 	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if in, _ := r.rt.Instance("flow-sandbox"); in.Limits != (sandbox.Limits{MemoryBytes: 6 << 30, CPUs: 4}) {
-		t.Errorf("limits %+v", in.Limits)
+	want := sandbox.Limits{MemoryBytes: 16816517120 - 4<<30, CPUs: 4}
+	if in, _ := r.rt.Instance("flow-sandbox"); in.Limits != want {
+		t.Errorf("limits %+v, want %+v", in.Limits, want)
+	}
+}
+
+// A reserve that leaves the sandbox less than 2048 MiB, or a host whose RAM cannot be read, fails the bring-up
+// before anything is created: never a sandbox without a limit.
+func TestEnsure_memoryReserveTooBig(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	r.m.MemoryReserveMiB = 15 << 10 // 16 GiB host: 1 GiB left
+	_, err := r.m.Ensure(ctx)
+	if err == nil || !strings.Contains(err.Error(), "BACKEND_SANDBOX_MEMORY_RESERVE_MIB") {
+		t.Fatalf("Ensure: %v", err)
+	}
+	if _, ok := r.rt.Instance("flow-sandbox"); ok {
+		t.Error("instance created without a limit")
+	}
+	if d := r.m.Describe(ctx); d.State != "failed" || d.ErrorCode != "sandbox_unavailable" {
+		t.Errorf("Describe = %+v", d)
+	}
+	r.m.MemoryReserveMiB = 14 << 10
+	r.rt.HostRAMErr = errors.New("incus down")
+	if _, err := r.m.Ensure(ctx); err == nil || !strings.Contains(err.Error(), "host memory") {
+		t.Errorf("host RAM unreadable: %v", err)
+	}
+	r.rt.HostRAMErr = nil
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -107,12 +137,13 @@ func TestBring_setsLimitsLive(t *testing.T) {
 	}
 	r.m.Forget()
 	starts := r.rt.Starts
-	mem := r.m.Memory
-	r.m.Memory, r.m.CPUs = mem/2, 2
+	in, _ := r.rt.Instance("flow-sandbox")
+	mem := in.Limits.MemoryBytes
+	r.m.MemoryReserveMiB, r.m.CPUs = 13<<10, 2
 	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	in, _ := r.rt.Instance("flow-sandbox")
+	in, _ = r.rt.Instance("flow-sandbox")
 	if in.Status != sandbox.StatusRunning || r.rt.Starts != starts {
 		t.Errorf("status %s, starts %d → %d: restarted", in.Status, starts, r.rt.Starts)
 	}

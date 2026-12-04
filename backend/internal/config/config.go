@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -43,10 +44,11 @@ type Config struct {
 	// SandboxNetwork is how sandboxes are networked: the host's Docker bridge, its subnet and gateway, the
 	// sandboxes' address range and resolvers (network.go).
 	SandboxNetwork sandbox.Network
-	// SandboxMemory is each sandbox's limits.memory in bytes (0: none). Setting it also keeps the sandbox from
-	// swapping (spike finding 7). A sandbox starts while the running ones' measured memory plus
-	// SandboxMemoryHeadroom fits under SandboxMemoryTotal (0: no check).
-	SandboxMemory, SandboxMemoryTotal, SandboxMemoryHeadroom int64
+	// SandboxAddress is the one sandbox's fixed address, inside SandboxNetwork.Range (network.go).
+	SandboxAddress netip.Addr
+	// SandboxMemoryReserveMiB is the host RAM the sandbox leaves to Flow, Traefik and the host: its limits.memory is
+	// the host's RAM less this (SandboxMemoryFromHost), which also keeps it from swapping (spike finding 7).
+	SandboxMemoryReserveMiB int64
 	// SandboxCPUs is each sandbox's limits.cpu (0, the default: all of the host's threads but the reserved ones).
 	SandboxCPUs int
 	// SandboxReservedCPUs is how many of the host's lowest threads sandboxes are kept off when SandboxCPUs is 0, so
@@ -169,7 +171,6 @@ func Load(getenv func(string) string) (Config, error) {
 		IncusPool:           r.String("BACKEND_INCUS_POOL", "default"),
 		SandboxImage:        r.String("BACKEND_SANDBOX_IMAGE", "flow-base"),
 		SandboxNetwork:      loadSandboxNetwork(r),
-		SandboxMemory:       int64(r.Int("BACKEND_SANDBOX_MEMORY_MIB", DefaultSandboxMemoryMiB)) << 20,
 		SandboxCPUs:         r.Int("BACKEND_SANDBOX_CPUS", DefaultSandboxCPUs),
 		SandboxReservedCPUs: r.Int("BACKEND_SANDBOX_RESERVED_CPUS", DefaultSandboxReservedCPUs),
 		SessionReplay:       r.Bool("BACKEND_SESSION_REPLAY", false),
@@ -183,8 +184,10 @@ func Load(getenv func(string) string) (Config, error) {
 		FlowdDir:   r.String("BACKEND_FLOWD_DIR", "/opt/flow"),
 		SidecarDir: r.String("BACKEND_SIDECAR_DIR", "/opt/flow/sidecar"),
 	}
-	cfg.SandboxMemoryTotal, cfg.SandboxMemoryHeadroom = loadSandboxMemoryTotal(r, cfg.SandboxMemory)
-	cfg.Session = loadSessionLimits(r, cfg.SandboxMemory, cfg.SandboxCPUs)
+	cfg.SandboxAddress = loadSandboxAddress(r, cfg.SandboxNetwork)
+	cfg.SandboxMemoryReserveMiB = loadSandboxMemoryReserve(r)
+	refuseRetiredMemory(r)
+	cfg.Session = loadSessionLimits(r, cfg.SandboxCPUs)
 	if cfg.SandboxReservedCPUs < 0 {
 		r.Fail("BACKEND_SANDBOX_RESERVED_CPUS: want 0 (no reserve) or more")
 	}

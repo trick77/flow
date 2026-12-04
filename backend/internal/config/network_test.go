@@ -24,48 +24,59 @@ func TestSandboxNetwork_defaults(t *testing.T) {
 		n.Gateway.String() != "172.30.0.1" || len(n.Resolvers) != 2 || n.Resolvers[1].String() != "9.9.9.9" {
 		t.Errorf("network %+v", n)
 	}
-	if !n.Configured() || cfg.SandboxMemoryTotal != 14<<30 || cfg.SandboxMemoryHeadroom != 6<<30 {
-		t.Errorf("configured %v, total %d, headroom %d", n.Configured(), cfg.SandboxMemoryTotal,
-			cfg.SandboxMemoryHeadroom)
-	}
-}
-
-// The headroom follows the sandbox's limit unless set; a total of 0 turns the admission check off.
-func TestSandboxMemoryHeadroom(t *testing.T) {
-	for name, c := range map[string]struct {
-		vars            map[string]string
-		total, headroom int64
-	}{
-		"follows the limit":   {map[string]string{"BACKEND_SANDBOX_MEMORY_MIB": "2048"}, 14 << 30, 2 << 30},
-		"no limit":            {map[string]string{"BACKEND_SANDBOX_MEMORY_MIB": "0", "BACKEND_SESSION_MEMORY_MIB": "0"}, 14 << 30, 6 << 30},
-		"set":                 {map[string]string{"BACKEND_SANDBOX_MEMORY_HEADROOM_MIB": "1024"}, 14 << 30, 1 << 30},
-		"no check":            {map[string]string{"BACKEND_SANDBOX_MEMORY_TOTAL_MIB": "0"}, 0, 6 << 30},
-		"total under a limit": {map[string]string{"BACKEND_SANDBOX_MEMORY_TOTAL_MIB": "4096", "BACKEND_SANDBOX_MEMORY_HEADROOM_MIB": "2048"}, 4 << 30, 2 << 30},
-	} {
-		cfg, err := Load(lookup(devVars(c.vars)))
-		if err != nil || cfg.SandboxMemoryTotal != c.total || cfg.SandboxMemoryHeadroom != c.headroom {
-			t.Errorf("%s: total %d, headroom %d, %v", name, cfg.SandboxMemoryTotal, cfg.SandboxMemoryHeadroom, err)
-		}
-	}
-	for _, vars := range []map[string]string{{"BACKEND_SANDBOX_MEMORY_TOTAL_MIB": "-1"},
-		{"BACKEND_SANDBOX_MEMORY_HEADROOM_MIB": "-1"}} {
-		if _, err := Load(lookup(devVars(vars))); err == nil {
-			t.Errorf("%v: no error", vars)
-		}
+	if !n.Configured() || cfg.SandboxAddress != netip.MustParseAddr("172.30.128.1") {
+		t.Errorf("configured %v, address %s", n.Configured(), cfg.SandboxAddress)
 	}
 }
 
 func TestSandboxNetwork_fromEnv(t *testing.T) {
 	cfg, err := Load(lookup(devVars(map[string]string{"BACKEND_SANDBOX_BRIDGE": "sbx0",
 		"BACKEND_SANDBOX_SUBNET": "10.88.0.0/20", "BACKEND_SANDBOX_RANGE": "10.88.8.0/21",
-		"BACKEND_SANDBOX_RESOLVERS": " 10.88.0.53 , 9.9.9.9", "BACKEND_SANDBOX_MEMORY_TOTAL_MIB": "8192"})))
+		"BACKEND_SANDBOX_RESOLVERS": " 10.88.0.53 , 9.9.9.9"})))
 	if err != nil {
 		t.Fatal(err)
 	}
 	n := cfg.SandboxNetwork
 	if n.Bridge != "sbx0" || n.Gateway != netip.MustParseAddr("10.88.0.1") || n.Resolvers[0].String() != "10.88.0.53" ||
-		cfg.SandboxMemoryTotal != 8<<30 {
-		t.Errorf("network %+v, total %d", n, cfg.SandboxMemoryTotal)
+		cfg.SandboxAddress != netip.MustParseAddr("10.88.8.1") {
+		t.Errorf("network %+v, address %s (want the range's first)", n, cfg.SandboxAddress)
+	}
+}
+
+// The one sandbox's address: the range's first assignable one, or BACKEND_SANDBOX_ADDRESS when that is one.
+func TestSandboxAddress(t *testing.T) {
+	cfg, err := Load(lookup(devVars(map[string]string{"BACKEND_SANDBOX_ADDRESS": "172.30.200.7"})))
+	if err != nil || cfg.SandboxAddress != netip.MustParseAddr("172.30.200.7") {
+		t.Errorf("override: %s, %v", cfg.SandboxAddress, err)
+	}
+	for name, v := range map[string]string{
+		"outside the range": "172.30.0.9",
+		"another subnet":    "10.1.2.3",
+		"the builder's":     "172.30.255.254",
+		"ending in .0":      "172.30.130.0",
+		"garbage":           "sandbox",
+	} {
+		if _, err := Load(lookup(devVars(map[string]string{"BACKEND_SANDBOX_ADDRESS": v}))); err == nil ||
+			!strings.Contains(err.Error(), "BACKEND_SANDBOX_ADDRESS") {
+			t.Errorf("%s (%s): %v", name, v, err)
+		}
+	}
+	// The gateway in the range is refused as the gateway's own fault; the address may never be it either.
+	_, err = Load(lookup(devVars(map[string]string{"BACKEND_SANDBOX_GATEWAY": "172.30.128.1",
+		"BACKEND_SANDBOX_ADDRESS": "172.30.128.1"})))
+	if err == nil || !strings.Contains(err.Error(), "BACKEND_SANDBOX_ADDRESS") {
+		t.Errorf("the gateway: %v", err)
+	}
+}
+
+// The per-sandbox memory settings are gone: set, they fail the start and name the replacement.
+func TestRetiredMemorySettings(t *testing.T) {
+	for _, name := range retiredMemory {
+		_, err := Load(lookup(devVars(map[string]string{name: "6144"})))
+		if err == nil || !strings.Contains(err.Error(), name) ||
+			!strings.Contains(err.Error(), "BACKEND_SANDBOX_MEMORY_RESERVE_MIB") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
@@ -92,7 +103,6 @@ func TestSandboxNetwork_faults(t *testing.T) {
 		"no resolver":            {map[string]string{"BACKEND_SANDBOX_RESOLVERS": " , "}, "at least one"},
 		"bridge name too long":   {map[string]string{"BACKEND_SANDBOX_BRIDGE": "a-very-long-bridge"}, "BACKEND_SANDBOX_BRIDGE"},
 		"range of one address":   {map[string]string{"BACKEND_SANDBOX_RANGE": "172.30.255.255/32"}, "BACKEND_SANDBOX_RANGE"},
-		"ceiling below one":      {map[string]string{"BACKEND_SANDBOX_MEMORY_TOTAL_MIB": "1024"}, "not even one sandbox"},
 		"listening on the flows": {map[string]string{"BACKEND_ADDR": "172.30.0.2:8080", "BACKEND_AUTH_MODE": ""}, "sandbox network"},
 	} {
 		_, err := Load(lookup(devVars(c.vars)))

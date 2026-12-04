@@ -56,10 +56,10 @@ func TestLoad_limits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.SandboxMemory != 6<<30 || cfg.SandboxCPUs != 0 || cfg.SandboxMemoryTotal != 14<<30 {
-		t.Errorf("sandbox defaults: memory %d, cpus %d, total %d", cfg.SandboxMemory, cfg.SandboxCPUs, cfg.SandboxMemoryTotal)
+	if cfg.SandboxMemoryReserveMiB != 4096 || cfg.SandboxCPUs != 0 {
+		t.Errorf("sandbox defaults: reserve %d MiB, cpus %d", cfg.SandboxMemoryReserveMiB, cfg.SandboxCPUs)
 	}
-	if want := (SessionLimits{MemoryBytes: 5 << 30, CPUPercent: 0, Tasks: 4096}); cfg.Session != want {
+	if want := (SessionLimits{MemoryFromSandbox: true, CPUPercent: 0, Tasks: 4096}); cfg.Session != want {
 		t.Errorf("session defaults %+v, want %+v", cfg.Session, want)
 	}
 	if cfg.SandboxReservedCPUs != 1 {
@@ -83,21 +83,23 @@ func TestLoad_limits(t *testing.T) {
 		cfg.SidecarDir != "/opt/flow/sidecar" || cfg.IncusPool != "default" {
 		t.Errorf("cfg %+v", cfg)
 	}
-	cfg, err = Load(lookup(oidcVars(map[string]string{"BACKEND_SANDBOX_MEMORY_MIB": "2048", "BACKEND_SANDBOX_CPUS": "1",
-		"BACKEND_SESSION_REPLAY": "true"})))
+	cfg, err = Load(lookup(oidcVars(map[string]string{"BACKEND_SANDBOX_CPUS": "1", "BACKEND_SESSION_REPLAY": "true",
+		"BACKEND_SESSION_MEMORY_MIB": "3072", "BACKEND_SANDBOX_MEMORY_RESERVE_MIB": "2048"})))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Session.MemoryBytes != 1<<30 || cfg.Session.CPUPercent != 100 || !cfg.SessionReplay {
-		t.Errorf("derived session limits %+v, replay %v", cfg.Session, cfg.SessionReplay)
+	if cfg.Session.MemoryBytes != 3<<30 || cfg.Session.MemoryFromSandbox || cfg.Session.CPUPercent != 100 ||
+		!cfg.SessionReplay || cfg.SandboxMemoryReserveMiB != 2048 {
+		t.Errorf("session limits %+v, replay %v, reserve %d", cfg.Session, cfg.SessionReplay, cfg.SandboxMemoryReserveMiB)
 	}
 	for name, extra := range map[string]map[string]string{
-		"session above the sandbox": {"BACKEND_SESSION_MEMORY_MIB": "7000"},
-		"cpu above the sandbox":     {"BACKEND_SANDBOX_CPUS": "4", "BACKEND_SESSION_CPU_PERCENT": "401"},
-		"negative tasks":            {"BACKEND_SESSION_TASKS_MAX": "-1"},
-		"negative cpus":             {"BACKEND_SANDBOX_CPUS": "-1"},
-		"negative reserved cpus":    {"BACKEND_SANDBOX_RESERVED_CPUS": "-1"},
-		"bad replay":                {"BACKEND_SESSION_REPLAY": "maybe"},
+		"negative session memory": {"BACKEND_SESSION_MEMORY_MIB": "-1"},
+		"negative reserve":        {"BACKEND_SANDBOX_MEMORY_RESERVE_MIB": "-1"},
+		"cpu above the sandbox":   {"BACKEND_SANDBOX_CPUS": "4", "BACKEND_SESSION_CPU_PERCENT": "401"},
+		"negative tasks":          {"BACKEND_SESSION_TASKS_MAX": "-1"},
+		"negative cpus":           {"BACKEND_SANDBOX_CPUS": "-1"},
+		"negative reserved cpus":  {"BACKEND_SANDBOX_RESERVED_CPUS": "-1"},
+		"bad replay":              {"BACKEND_SESSION_REPLAY": "maybe"},
 	} {
 		if _, err := Load(lookup(oidcVars(extra))); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -403,7 +405,8 @@ func TestLoad_devAuthAndIncus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.AuthMode != AuthDev || len(cfg.SealKey) != 32 || cfg.SandboxImage != "flow-base" || cfg.SandboxMemory != 6<<30 {
+	if cfg.AuthMode != AuthDev || len(cfg.SealKey) != 32 || cfg.SandboxImage != "flow-base" ||
+		cfg.SandboxMemoryReserveMiB != 4096 {
 		t.Errorf("cfg %+v", cfg)
 	}
 	if cfg.OIDC != (OIDC{}) {
