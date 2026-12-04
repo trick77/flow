@@ -124,8 +124,18 @@ export function installPush(opts: FakePushOptions = {}): FakePush {
   return push;
 }
 
-// workerMessage dispatches a message from the service worker to the page.
-export function workerMessage(data: unknown) {
+// workerMessage dispatches a message from the service worker to the page;
+// with a port it carries one to answer on, as the worker's click does.
+// Returns what the page answered on it.
+export function workerMessage(data: unknown, withPort = false): unknown[] {
   const worker = navigator.serviceWorker as unknown as EventTarget;
-  worker.dispatchEvent(new MessageEvent("message", { data }));
+  const answers: unknown[] = [];
+  const event = new Event("message");
+  const port = { postMessage: (m: unknown) => answers.push(m) };
+  Object.defineProperties(event, {
+    data: { value: data },
+    ports: { value: withPort ? [port] : [] },
+  });
+  worker.dispatchEvent(event);
+  return answers;
 }

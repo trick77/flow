@@ -33,18 +33,25 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function blur() {
+// settled lets the posts under way finish: the next one goes only then.
+async function settled() {
+  await act(() => vi.advanceTimersByTimeAsync(0));
+}
+
+async function blur() {
   focused = false;
   act(() => {
     window.dispatchEvent(new Event("blur"));
   });
+  await settled();
 }
 
-function focus() {
+async function focus() {
   focused = true;
   act(() => {
     window.dispatchEvent(new Event("focus"));
   });
+  await settled();
 }
 
 describe("tabId", () => {
@@ -72,17 +79,17 @@ describe("usePresence", () => {
   it("posts inactive once on blur, with keepalive, then stays silent", async () => {
     renderHook(() => usePresence());
     const tab = posts[0].body.tab;
-    blur();
-    blur();
+    await blur();
+    await blur();
     expect(posts).toHaveLength(2);
     expect(posts[1]).toEqual({ body: { tab, active: false }, keepalive: true });
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(posts).toHaveLength(2);
-    focus();
+    await focus();
     expect(posts[2].body).toEqual({ tab, active: true });
   });
 
-  it("says inactive when the tab hides or the page goes away", () => {
+  it("says inactive when the tab hides or the page goes away", async () => {
     const { unmount } = renderHook(() => usePresence());
     const hidden = vi
       .spyOn(document, "visibilityState", "get")
@@ -90,11 +97,14 @@ describe("usePresence", () => {
     act(() => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
+    await settled();
     expect(posts.map((p) => p.body.active)).toEqual([true, false]);
     hidden.mockReturnValue("visible");
     act(() => {
       window.dispatchEvent(new Event("pageshow"));
     });
+    // A page going away posts at once, without waiting for the post under
+    // way.
     act(() => {
       window.dispatchEvent(new Event("pagehide"));
     });
@@ -135,7 +145,7 @@ describe("usePresence", () => {
     // Away: silent, and focus alone does not bring it back.
     const away = posts.length;
     await act(() => vi.advanceTimersByTimeAsync(600_000));
-    focus();
+    await focus();
     expect(posts).toHaveLength(away);
     // The next input posts at once and the beat goes on.
     act(() => {
@@ -159,9 +169,77 @@ describe("usePresence", () => {
     expect(posts).toHaveLength(1);
   });
 
-  it("does not wake for input while the page is not in front", () => {
+  describe("with the server slow to answer", () => {
+    // held: each request waits until the test lets it through.
+    let held: (() => void)[] = [];
+    beforeEach(() => {
+      held = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(
+          (_url: string, init: RequestInit) =>
+            new Promise<Response>((resolve) => {
+              posts.push({
+                body: JSON.parse(String(init.body)),
+                keepalive: init.keepalive === true,
+              });
+              held.push(() => resolve(new Response(null, { status: 204 })));
+            }),
+        ),
+      );
+    });
+
+    async function answer() {
+      held.shift()!();
+      await settled();
+    }
+
+    it("sends false then true in order, the true only once the false is answered", async () => {
+      renderHook(() => usePresence());
+      await answer();
+      await blur();
+      expect(posts.map((p) => p.body.active)).toEqual([true, false]);
+      // Back while the false is still under way: the true waits for it.
+      await focus();
+      act(() => {
+        window.dispatchEvent(new Event("pointerdown"));
+      });
+      expect(posts.map((p) => p.body.active)).toEqual([true, false]);
+      await answer();
+      expect(posts.map((p) => p.body.active)).toEqual([true, false, true]);
+      expect(posts[1].keepalive).toBe(true);
+      expect(posts[2].keepalive).toBe(false);
+    });
+
+    it("collapses quick flips to the latest state", async () => {
+      renderHook(() => usePresence());
+      // The first true is under way; false, true, false wait behind it.
+      await blur();
+      act(() => {
+        focused = true;
+        window.dispatchEvent(new Event("pointerdown"));
+      });
+      await blur();
+      expect(posts).toHaveLength(1);
+      await answer();
+      expect(posts.map((p) => p.body.active)).toEqual([true, false]);
+      await answer();
+      expect(posts).toHaveLength(2);
+    });
+
+    it("waits for no post when the page goes away", async () => {
+      renderHook(() => usePresence());
+      act(() => {
+        window.dispatchEvent(new Event("pagehide"));
+      });
+      expect(posts.map((p) => p.body.active)).toEqual([true, false]);
+      expect(posts[1].keepalive).toBe(true);
+    });
+  });
+
+  it("does not wake for input while the page is not in front", async () => {
     renderHook(() => usePresence());
-    blur();
+    await blur();
     act(() => {
       window.dispatchEvent(new Event("pointermove"));
     });

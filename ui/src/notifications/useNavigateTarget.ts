@@ -147,6 +147,9 @@ export function useNavigateTarget({
       settle(pending);
       pending.current = { target, asked: false, timer: null };
       attempt(pending, latest.current, wait.current);
+      // Taken (applied or waiting for its session): the worker opens no
+      // window of its own.
+      e.ports[0]?.postMessage({ type: "flow:navigated" });
     };
     worker.addEventListener("message", onMessage);
     return () => worker.removeEventListener("message", onMessage);

@@ -41,8 +41,27 @@ export function usePresence(intervalMs = PRESENCE_MS, idleMs = IDLE_MS): void {
     let lastInput = Date.now();
     let timer: ReturnType<typeof setInterval> | null = null;
     let idle: ReturnType<typeof setTimeout> | null = null;
-    const send = (active: boolean) => {
+    // Posts go one after the other: a false and a true sent at once could
+    // reach the server swapped and make it forget a tab in front. What waits
+    // collapses to the latest state. A page going away cannot wait: its
+    // last post goes at once.
+    let busy = false;
+    let waiting: boolean | null = null;
+    const post = (active: boolean) =>
       postPresence({ tab, active }, !active).catch(() => undefined);
+    const flush = () => {
+      if (busy || waiting === null) return;
+      const active = waiting;
+      waiting = null;
+      busy = true;
+      void post(active).then(() => {
+        busy = false;
+        flush();
+      });
+    };
+    const send = (active: boolean) => {
+      waiting = active;
+      flush();
     };
     // watchIdle wakes up when the last input is idleMs old: away then, or
     // asleep again for what is left.
@@ -62,14 +81,20 @@ export function usePresence(intervalMs = PRESENCE_MS, idleMs = IDLE_MS): void {
       timer = setInterval(() => send(true), intervalMs);
       watchIdle();
     };
-    const stop = () => {
+    const stop = (now = false) => {
       if (timer === null) return;
       clearInterval(timer);
       timer = null;
       if (idle !== null) clearTimeout(idle);
       idle = null;
-      send(false);
+      if (!now) {
+        send(false);
+        return;
+      }
+      waiting = null;
+      void post(false);
     };
+    const leave = () => stop(true);
     const update = () =>
       pageActive() && Date.now() - lastInput < idleMs ? start() : stop();
     const onInput = () => {
@@ -80,7 +105,7 @@ export function usePresence(intervalMs = PRESENCE_MS, idleMs = IDLE_MS): void {
     window.addEventListener("focus", update);
     window.addEventListener("blur", update);
     window.addEventListener("pageshow", update);
-    window.addEventListener("pagehide", stop);
+    window.addEventListener("pagehide", leave);
     document.addEventListener("visibilitychange", update);
     for (const e of INPUT) {
       window.addEventListener(e, onInput, { passive: true });
@@ -89,7 +114,7 @@ export function usePresence(intervalMs = PRESENCE_MS, idleMs = IDLE_MS): void {
       window.removeEventListener("focus", update);
       window.removeEventListener("blur", update);
       window.removeEventListener("pageshow", update);
-      window.removeEventListener("pagehide", stop);
+      window.removeEventListener("pagehide", leave);
       document.removeEventListener("visibilitychange", update);
       for (const e of INPUT) window.removeEventListener(e, onInput);
       stop();

@@ -8,7 +8,7 @@
  * Plain script, no build step: Vite copies it from public/ to the site root,
  * which gives it scope "/".
  */
-/* global self, URL */
+/* global self, URL, MessageChannel, setTimeout, clearTimeout */
 
 self.addEventListener("install", () => {
   self.skipWaiting();
@@ -69,24 +69,51 @@ function pickClient(clients) {
   );
 }
 
+// How long a window has to say it took the target.
+const ACK_MS = 1000;
+
+// navigated posts the target to a window and resolves true once the page
+// answers flow:navigated on the port, false after ACK_MS: a window that does
+// not listen (the sign-in screen, a page from before this worker) stays
+// silent.
+function navigated(client, url) {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const timer = setTimeout(() => {
+      channel.port1.close();
+      resolve(false);
+    }, ACK_MS);
+    channel.port1.onmessage = (e) => {
+      if (!e.data || e.data.type !== "flow:navigated") return;
+      clearTimeout(timer);
+      channel.port1.close();
+      resolve(true);
+    };
+    client.postMessage({ type: "flow:navigate", url }, [channel.port2]);
+  });
+}
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const url = samePath(event.notification.data && event.notification.data.url);
+  const open = () =>
+    self.clients.openWindow(new URL(url, self.location.origin).href);
   event.waitUntil(
     self.clients
       .matchAll({ type: "window", includeUncontrolled: true })
       .then((clients) => {
         const client = pickClient(clients);
-        if (!client) {
-          return self.clients.openWindow(
-            new URL(url, self.location.origin).href,
-          );
-        }
+        if (!client) return open();
         // The page routes itself; client.navigate() would reload it and drop
-        // drafts and open streams.
-        return client.focus().then(() => {
-          client.postMessage({ type: "flow:navigate", url });
-        });
+        // drafts and open streams. A window that cannot be focused or does
+        // not take the target gives way to a new one.
+        return client
+          .focus()
+          .then(
+            () => navigated(client, url),
+            () => false,
+          )
+          .then((ok) => (ok ? undefined : open()));
       }),
   );
 });
