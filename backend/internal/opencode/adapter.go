@@ -308,7 +308,8 @@ func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 		model, effort, mode, modeCap = st.Model, st.Effort, st.Mode, st.ModeCap
 	}
 	if mode == "" {
-		mode = event.PermissionModeAsk
+		// No mode anywhere: plan, a mode the owner can pick, and the narrowest of them.
+		mode = event.PermissionModePlan
 	}
 	if effort == "" {
 		// The effort in force is always named: an unset one is the model's default, and a settings frame that puts
