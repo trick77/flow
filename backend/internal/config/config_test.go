@@ -2,6 +2,7 @@ package config
 
 import (
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -457,19 +458,9 @@ func TestAddr_matchesLoad(t *testing.T) {
 	}
 }
 
-// The preview domain defaults to the public FQDN's parent (oidc) or localhost (dev); an explicit one is
-// lower-cased; anything but a bare domain fails the start.
-func TestDefaultPreviewDomain(t *testing.T) {
-	for fqdn, want := range map[string]string{
-		"flow.example.com": "example.com", "FLOW.Example.Com": "example.com", "flow": "", "myflow.dev": "",
-		"flow.co.uk": "", "flow.com.au": "", "flow.example.co.uk": "example.co.uk", "a.b.ch": "b.ch",
-	} {
-		if got := DefaultPreviewDomain(fqdn); got != want {
-			t.Errorf("DefaultPreviewDomain(%q) = %q, want %q", fqdn, got, want)
-		}
-	}
-}
-
+// The preview domain has no default in oidc mode (previews off), localhost in dev; a set one is lower-cased, may
+// share Flow's site (a subdomain of Flow's domain is the expected setup) but is never Flow's FQDN itself; anything
+// but a bare domain fails the start.
 func TestLoad_previewDomain(t *testing.T) {
 	dev := map[string]string{"BACKEND_AUTH_MODE": "dev", "BACKEND_ADDR": "127.0.0.1:1"}
 	for _, tc := range []struct {
@@ -477,19 +468,16 @@ func TestLoad_previewDomain(t *testing.T) {
 		vars map[string]string
 		want string
 	}{
-		{"oidc default", oidcVars(nil), "example.com"},
-		{"oidc deeper fqdn", oidcVars(map[string]string{"BACKEND_PUBLIC_FQDN": "Flow.Lab.Example.com"}), "lab.example.com"},
-		{"oidc one-label fqdn", oidcVars(map[string]string{"BACKEND_PUBLIC_FQDN": "flow"}), ""},
-		// A parent of one label (a TLD) or a two-label public suffix is no default: previews stay off.
-		{"oidc parent a TLD", oidcVars(map[string]string{"BACKEND_PUBLIC_FQDN": "myflow.dev"}), ""},
-		{"oidc parent a public suffix", oidcVars(map[string]string{"BACKEND_PUBLIC_FQDN": "flow.co.uk"}), ""},
-		{"oidc parent under a public suffix", oidcVars(map[string]string{"BACKEND_PUBLIC_FQDN": "flow.example.co.uk"}),
-			"example.co.uk"},
-		{"oidc public suffix, set", oidcVars(map[string]string{"BACKEND_PUBLIC_FQDN": "flow.co.uk",
-			"BACKEND_PREVIEW_DOMAIN": "previews.example.org"}), "previews.example.org"},
+		{"oidc unset: off", oidcVars(nil), ""},
+		{"oidc subdomain of Flow's domain", oidcVars(map[string]string{"BACKEND_PREVIEW_DOMAIN": "preview.example.com"}),
+			"preview.example.com"},
+		{"oidc Flow's parent", oidcVars(map[string]string{"BACKEND_PREVIEW_DOMAIN": "example.com"}), "example.com"},
+		{"oidc under a public suffix", oidcVars(map[string]string{"BACKEND_PUBLIC_FQDN": "flow.example.co.uk",
+			"BACKEND_PREVIEW_DOMAIN": "x.example.co.uk"}), "x.example.co.uk"},
+		{"oidc other site", oidcVars(map[string]string{"BACKEND_PREVIEW_DOMAIN": "Preview.Example.NET"}),
+			"preview.example.net"},
 		{"dev localhost, set", map[string]string{"BACKEND_AUTH_MODE": "dev", "BACKEND_ADDR": "127.0.0.1:1",
 			"BACKEND_PREVIEW_DOMAIN": "localhost"}, "localhost"},
-		{"oidc override", oidcVars(map[string]string{"BACKEND_PREVIEW_DOMAIN": "Preview.Example.NET"}), "preview.example.net"},
 		{"dev default", dev, "localhost"},
 		{"dev override", map[string]string{"BACKEND_AUTH_MODE": "dev", "BACKEND_ADDR": "127.0.0.1:1",
 			"BACKEND_PREVIEW_DOMAIN": "dev.test"}, "dev.test"},
@@ -504,6 +492,40 @@ func TestLoad_previewDomain(t *testing.T) {
 		if _, err := Load(lookup(oidcVars(map[string]string{"BACKEND_PREVIEW_DOMAIN": bad}))); err == nil ||
 			!strings.Contains(err.Error(), "BACKEND_PREVIEW_DOMAIN") {
 			t.Errorf("BACKEND_PREVIEW_DOMAIN=%q: %v", bad, err)
+		}
+	}
+	// Flow's own FQDN is refused, whatever its case.
+	for _, preview := range []string{"flow.example.com", "Flow.Example.COM"} {
+		_, err := Load(lookup(oidcVars(map[string]string{"BACKEND_PREVIEW_DOMAIN": preview})))
+		if err == nil || !strings.Contains(err.Error(), "BACKEND_PUBLIC_FQDN itself") {
+			t.Errorf("BACKEND_PREVIEW_DOMAIN=%s: %v", preview, err)
+		}
+	}
+}
+
+// The cookies the preview proxy drops: authelia_session by default, a list of names when set, none but Flow's own
+// for "none"; a name that is no cookie token fails the start.
+func TestLoad_previewDropCookies(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value string
+		want  []string
+	}{
+		{"unset", "", []string{"authelia_session"}},
+		{"blank", "  ", []string{"authelia_session"}},
+		{"list", " authelia_session, _oauth2_proxy ,KEYCLOAK_IDENTITY", []string{"authelia_session", "_oauth2_proxy",
+			"KEYCLOAK_IDENTITY"}},
+		{"none", "none", []string{}},
+	} {
+		cfg, err := Load(lookup(oidcVars(map[string]string{"BACKEND_PREVIEW_DROP_COOKIES": tc.value})))
+		if err != nil || !slices.Equal(cfg.PreviewDropCookies, tc.want) {
+			t.Errorf("%s: %q, %v; want %q", tc.name, cfg.PreviewDropCookies, err, tc.want)
+		}
+	}
+	for _, bad := range []string{"a b", "a;b", "a=b", "sess,ion\"", "é"} {
+		if _, err := Load(lookup(oidcVars(map[string]string{"BACKEND_PREVIEW_DROP_COOKIES": bad}))); err == nil ||
+			!strings.Contains(err.Error(), "BACKEND_PREVIEW_DROP_COOKIES") {
+			t.Errorf("BACKEND_PREVIEW_DROP_COOKIES=%q: %v", bad, err)
 		}
 	}
 }

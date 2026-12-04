@@ -59,6 +59,9 @@ type Options struct {
 	// TrustLoopback (dev mode) admits every http origin on localhost, 127.0.0.1 or [::1], whatever its port: the UI
 	// may run on Vite's dev server (http://localhost:5173) rather than on Flow's port.
 	TrustLoopback bool
+	// DropCookies are cookie names never forwarded to an app nor taken from its answers, besides Flow's own
+	// (config.PreviewDropCookies): a preview domain under Flow's gets the parent domain's cookies.
+	DropCookies []string
 	// Secret is BACKEND_SESSION_SECRET, the cookie key's source; "" makes a key per process.
 	Secret   string
 	Sessions SessionStore
@@ -67,19 +70,19 @@ type Options struct {
 	Log      *slog.Logger
 }
 
-// Service is the preview area: the API (API) and the preview hosts (Handler) share its tickets, cookie key, the
-// ports opened by hand and the cookie names each app set.
+// Service is the preview area: the API (API) and the preview hosts (Handler) share its tickets, cookie key and the
+// ports opened by hand.
 type Service struct {
 	domain, scheme, port string
 	flowOrigins          []string
 	trustLoopback        bool
+	dropCookies          map[string]bool
 	sessions             SessionStore
 	sandbox              Sandbox
 	activity             Activity
 	log                  *slog.Logger
 	tickets              *Tickets
 	cookies              *Cookies
-	jar                  *jar
 
 	mu      sync.Mutex
 	opened  map[string]map[int]bool // session id: ports opened through OpenPreview
@@ -111,9 +114,13 @@ func New(o Options) (*Service, error) {
 	for _, v := range o.FlowOrigins {
 		origins = append(origins, strings.TrimSuffix(strings.ToLower(v), "/"))
 	}
+	drop := make(map[string]bool, len(o.DropCookies))
+	for _, n := range o.DropCookies {
+		drop[n] = true
+	}
 	return &Service{domain: o.Domain, scheme: o.Scheme, port: o.Port, flowOrigins: origins,
-		trustLoopback: o.TrustLoopback, sessions: o.Sessions,
-		sandbox: o.Sandbox, activity: o.Activity, log: log, tickets: NewTickets(), cookies: cookies, jar: newJar(),
+		trustLoopback: o.TrustLoopback, dropCookies: drop, sessions: o.Sessions,
+		sandbox: o.Sandbox, activity: o.Activity, log: log, tickets: NewTickets(), cookies: cookies,
 		opened: map[string]map[int]bool{}, touched: map[string]time.Time{}, shorts: map[string]lookup{},
 		now: time.Now}, nil
 }

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -86,9 +87,14 @@ type Config struct {
 	// reported unavailable and repositories are reached anonymously.
 	GitHubClientID string
 	// PreviewDomain is the domain preview hosts live under, flow-<short>-<port>.<PreviewDomain>
-	// (BACKEND_PREVIEW_DOMAIN). Unset: oidc mode takes BACKEND_PUBLIC_FQDN's parent (flow.example.com: example.com),
-	// dev mode localhost (browsers resolve *.localhost to loopback). Empty: previews are off.
+	// (BACKEND_PREVIEW_DOMAIN), typically a subdomain of Flow's (preview.example.com), never BACKEND_PUBLIC_FQDN
+	// itself. Unset: off in oidc mode, localhost in dev mode (browsers resolve *.localhost to loopback). Empty: previews
+	// are off.
 	PreviewDomain string
+	// PreviewDropCookies are cookie names the preview proxy never forwards to an app (BACKEND_PREVIEW_DROP_COOKIES,
+	// default DefaultPreviewDropCookies): a preview domain under Flow's shares its site, and the browser sends it the
+	// parent domain's cookies, the identity provider's sign-in among them.
+	PreviewDropCookies []string
 	// Helper is the helper model (internal/helper): session titles. Zero: off, titles stay derived from the first
 	// message.
 	Helper Helper
@@ -239,6 +245,7 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 	cfg.PreviewDomain = loadPreviewDomain(r, cfg)
+	cfg.PreviewDropCookies = loadPreviewDropCookies(r)
 	if cfg.IncusURL != "" {
 		if cfg.IncusCert == "" || cfg.IncusKey == "" || cfg.IncusServerCert == "" {
 			r.Fail("BACKEND_INCUS_URL needs BACKEND_INCUS_CERT, BACKEND_INCUS_KEY and BACKEND_INCUS_SERVER_CERT")
@@ -296,48 +303,70 @@ func loadHelper(r *env.Reader, getenv func(string) string) Helper {
 }
 
 // loadPreviewDomain reads BACKEND_PREVIEW_DOMAIN, a bare host name of at least two labels (localhost aside),
-// lower-cased; unset, the mode's default: localhost in dev mode, in oidc mode the public FQDN's parent when that is
-// safe to put cookies and hosts under (DefaultPreviewDomain), else none: previews off.
+// lower-cased, not BACKEND_PUBLIC_FQDN itself. A subdomain of Flow's domain (preview.example.com) is the expected
+// setup: it shares Flow's site, so the browser sends its hosts every cookie of the parent domain, and
+// PreviewDropCookies keeps the identity provider's from the apps. Unset: localhost in dev mode, none in oidc mode
+// (previews off).
 func loadPreviewDomain(r *env.Reader, cfg Config) string {
-	if d := r.String("BACKEND_PREVIEW_DOMAIN", ""); d != "" {
-		u, err := url.Parse("https://" + d)
-		if err != nil || u.Hostname() != d || !hostName(d) {
-			r.Fail("BACKEND_PREVIEW_DOMAIN: want a bare domain such as example.com (no scheme, port, path, wildcard "+
-				"or trailing dot), got %q", d)
-			return ""
+	d := r.String("BACKEND_PREVIEW_DOMAIN", "")
+	if d == "" {
+		if cfg.AuthMode == AuthDev {
+			return "localhost"
 		}
-		d = strings.ToLower(d)
-		if !strings.Contains(d, ".") && d != "localhost" {
-			r.Fail("BACKEND_PREVIEW_DOMAIN: want a domain of at least two labels such as example.com, got %q", d)
-			return ""
-		}
-		return d
-	}
-	if cfg.AuthMode == AuthDev {
-		return "localhost"
-	}
-	return DefaultPreviewDomain(strings.TrimPrefix(cfg.OIDC.PublicURL, "https://"))
-}
-
-// twoLabelSuffixes are public suffixes of two labels a derived preview domain must not be: flow.co.uk's parent
-// co.uk is a registry, not the owner's domain. A short list of common ones, not the Public Suffix List; any other
-// setup names BACKEND_PREVIEW_DOMAIN.
-var twoLabelSuffixes = map[string]bool{
-	"co.uk": true, "org.uk": true, "ac.uk": true, "gov.uk": true, "me.uk": true,
-	"com.au": true, "net.au": true, "org.au": true,
-	"co.nz": true, "co.jp": true, "co.za": true, "co.in": true, "co.kr": true,
-	"com.br": true, "com.cn": true, "com.mx": true, "com.tr": true,
-}
-
-// DefaultPreviewDomain is fqdn's parent when it has at least two labels and is not a known two-label public suffix
-// (flow.example.com: example.com; myflow.dev, flow.co.uk: none); "" means previews stay off until
-// BACKEND_PREVIEW_DOMAIN names a domain.
-func DefaultPreviewDomain(fqdn string) string {
-	_, parent, ok := strings.Cut(strings.ToLower(fqdn), ".")
-	if !ok || !strings.Contains(parent, ".") || twoLabelSuffixes[parent] {
 		return ""
 	}
-	return parent
+	u, err := url.Parse("https://" + d)
+	if err != nil || u.Hostname() != d || !hostName(d) {
+		r.Fail("BACKEND_PREVIEW_DOMAIN: want a bare domain such as example.com (no scheme, port, path, wildcard "+
+			"or trailing dot), got %q", d)
+		return ""
+	}
+	d = strings.ToLower(d)
+	if !strings.Contains(d, ".") && d != "localhost" {
+		r.Fail("BACKEND_PREVIEW_DOMAIN: want a domain of at least two labels such as example.com, got %q", d)
+		return ""
+	}
+	if fqdn := strings.TrimPrefix(cfg.OIDC.PublicURL, "https://"); fqdn != "" && fqdn == d {
+		r.Fail("BACKEND_PREVIEW_DOMAIN %q is BACKEND_PUBLIC_FQDN itself: preview hosts go under a domain of their "+
+			"own, e.g. preview.%s", d, d)
+		return ""
+	}
+	return d
+}
+
+// DefaultPreviewDropCookies is BACKEND_PREVIEW_DROP_COOKIES unset: Authelia's sign-in cookie.
+var DefaultPreviewDropCookies = []string{"authelia_session"}
+
+// noDropCookies is the BACKEND_PREVIEW_DROP_COOKIES value that drops none but Flow's own: blank means unset.
+const noDropCookies = "none"
+
+// loadPreviewDropCookies reads BACKEND_PREVIEW_DROP_COOKIES: comma-separated cookie names the preview proxy never
+// forwards (the parent domain's sign-in cookies), each a cookie-name token; unset or blank: the default, "none":
+// no name besides Flow's own preview cookie.
+func loadPreviewDropCookies(r *env.Reader) []string {
+	names := r.List("BACKEND_PREVIEW_DROP_COOKIES", DefaultPreviewDropCookies)
+	if len(names) == 1 && names[0] == noDropCookies {
+		return []string{}
+	}
+	for _, n := range names {
+		if !cookieToken(n) {
+			r.Fail("BACKEND_PREVIEW_DROP_COOKIES: %q is no cookie name (letters, digits and !#$%%&'*+-.^_`|~ only)", n)
+		}
+	}
+	return slices.Clone(names)
+}
+
+// cookieToken reports whether s is an HTTP token (RFC 9110 tchar), what a cookie name must be.
+func cookieToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || strings.ContainsRune("!#$%&'*+-.^_`|~", c)) {
+			return false
+		}
+	}
+	return true
 }
 
 // loadOIDC reads the oidc mode's settings; every one but the TTL and one of subject and group is required.

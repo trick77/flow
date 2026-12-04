@@ -57,10 +57,12 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	out := r.Clone(r.Context())
 	out.Header.Del("Authorization")
-	forwardCookies(out.Header, s.jar.names(name))
+	s.forwardCookies(out.Header)
 	s.touch(id)
-	cf := &cookieFilter{ResponseWriter: w, keep: s.keeper(name)}
+	cf := &cookieFilter{ResponseWriter: w, keep: s.keepSetCookie}
 	api.Port(h.Port).ServeHTTP(cf, out)
+	// An answer that wrote nothing has its header sent by net/http after this returns: filter it here too.
+	cf.filter()
 	// flowdclient's proxy answers 502 when flowd cannot be reached; an app's own 502 costs only one Warm more.
 	if cf.status == http.StatusBadGateway {
 		s.dropWarm(api)
@@ -223,16 +225,22 @@ func (s *Service) trusted(v string, h Host) bool {
 	return ok && o.Short == h.Short
 }
 
-// forwardCookies keeps, of every Cookie header, only the pairs whose name the app set on this host (names); Flow's
-// preview cookie never passes. Cookies of the parent domain (an identity provider's) are dropped with the rest.
-func forwardCookies(hd http.Header, names map[string]bool) {
+// dropped reports whether a cookie name never reaches an app: Flow's preview cookie, or a name on the drop list
+// (exact, case-sensitive, as browsers match cookie names).
+func (s *Service) dropped(name string) bool {
+	return name == CookieName || name == DevCookieName || s.dropCookies[name]
+}
+
+// forwardCookies passes the browser's cookies to the app as sent, but for the dropped ones. A preview domain under
+// Flow's shares its site: the browser sends it every cookie of the parent domain, and the drop list keeps the
+// identity provider's sign-in out.
+func (s *Service) forwardCookies(hd http.Header) {
 	var keep []string
 	for _, line := range hd.Values("Cookie") {
 		for part := range strings.SplitSeq(line, ";") {
 			p := strings.TrimSpace(part)
 			n, _, _ := strings.Cut(p, "=")
-			n = strings.TrimSpace(n)
-			if p == "" || n == CookieName || n == DevCookieName || !names[n] {
+			if p == "" || s.dropped(strings.TrimSpace(n)) {
 				continue
 			}
 			keep = append(keep, p)
@@ -244,21 +252,16 @@ func forwardCookies(hd http.Header, names map[string]bool) {
 	}
 }
 
-// keeper judges the app's Set-Cookie values on host: a widening one (a Domain attribute, unparsable) or one naming
-// Flow's preview cookie is dropped; a kept one is recorded in the jar (its deletion forgets the name).
-func (s *Service) keeper(host string) func(string) bool {
-	return func(v string) bool {
-		ck, err := http.ParseSetCookie(v)
-		if err != nil || ck.Domain != "" || hasDomainAttr(v) || ck.Name == CookieName || ck.Name == DevCookieName {
-			return false
-		}
-		s.jar.set(host, ck)
-		return true
-	}
+// keepSetCookie judges one of the app's Set-Cookie values: a widening one (a Domain attribute: it would reach every
+// session's previews on the preview domain, and Flow's site; or unparsable) or one naming a dropped cookie (Flow's,
+// the drop list's) is dropped, host-only ones pass.
+func (s *Service) keepSetCookie(v string) bool {
+	ck, err := http.ParseSetCookie(v)
+	return err == nil && ck.Domain == "" && !hasDomainAttr(v) && !s.dropped(ck.Name)
 }
 
 // cookieFilter passes the app's Set-Cookie values through keep before the header goes out, so an app cannot set a
-// cookie for the whole preview domain; host-only ones pass and are recorded. A WebSocket upgrade is covered as
+// cookie for the whole preview domain; host-only ones pass. A WebSocket upgrade is covered as
 // well: the reverse proxy hijacks first and writes the 101 itself, so the head written to the hijacked connection
 // is filtered too.
 type cookieFilter struct {
