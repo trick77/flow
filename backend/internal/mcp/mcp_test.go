@@ -139,7 +139,7 @@ func TestToolsList(t *testing.T) {
 	if err := json.Unmarshal(r.Result, &res); err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Tools) != 1 {
+	if len(res.Tools) != 2 {
 		t.Fatalf("tools %s", r.Result)
 	}
 	tl := res.Tools[0]
@@ -157,6 +157,133 @@ func TestToolsList(t *testing.T) {
 	}
 	if !strings.Contains(string(tl["description"]), "marked `current`") {
 		t.Errorf("description %s", tl["description"])
+	}
+
+	// request_secret: the interaction flag in _meta, no annotations (a read-only hint would skip the owner).
+	tl = res.Tools[1]
+	if string(tl["name"]) != `"request_secret"` {
+		t.Fatalf("second tool %s", tl["name"])
+	}
+	if _, ok := tl["annotations"]; ok {
+		t.Errorf("request_secret has annotations %s", tl["annotations"])
+	}
+	var meta map[string]any
+	if err := json.Unmarshal(tl["_meta"], &meta); err != nil || meta["anthropic/requiresUserInteraction"] != true {
+		t.Errorf("_meta %s", tl["_meta"])
+	}
+	var schema struct {
+		Type       string                       `json:"type"`
+		Properties map[string]map[string]string `json:"properties"`
+		Required   []string                     `json:"required"`
+	}
+	if err := json.Unmarshal(tl["inputSchema"], &schema); err != nil || schema.Type != "object" ||
+		schema.Properties["name"]["type"] != "string" || schema.Properties["purpose"]["type"] != "string" ||
+		!slices.Equal(schema.Required, []string{"name", "purpose"}) {
+		t.Errorf("inputSchema %s", tl["inputSchema"])
+	}
+	if !strings.Contains(string(tl["description"]), "it never appears in the chat") {
+		t.Errorf("description %s", tl["description"])
+	}
+}
+
+// secretServer is a server of the session whose secrets live below a temporary directory, returned too.
+func secretServer(t *testing.T, sessionID string) (*server, string) {
+	t.Helper()
+	root := t.TempDir()
+	s := newServer("/nonexistent", sessionID, "")
+	s.secretFile = func(session, name string) string { return filepath.Join(root, session, name) }
+	return s, root
+}
+
+func secretCall(name string) string {
+	return `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"request_secret","arguments":{"name":"` +
+		name + `","purpose":"Publish the package."}}}`
+}
+
+// writeSecret puts a secret file where the owner's value would land.
+func writeSecret(t *testing.T, root, session, name, content string, mode os.FileMode) string {
+	t.Helper()
+	dir := filepath.Join(root, session)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestRequestSecret(t *testing.T) {
+	s, root := secretServer(t, "s1")
+	const value = "hunter2-do-not-leak"
+	path := writeSecret(t, root, "s1", "npm-token", value, 0o600)
+	res := callWith(t, s, secretCall("npm-token"))
+	want := "The secret is in " + path + ". Use it by reference; do not print it."
+	switch {
+	case strings.Contains(res.Content[0].Text, value):
+		t.Error("answer carries the secret's content") // never printed
+	case res.IsError != nil || res.Content[0].Text != want:
+		t.Errorf("file present: %+v, want %q", res, want)
+	}
+
+	// No file: the call was let through without the owner's value.
+	res = callWith(t, s, secretCall("db-password"))
+	if res.IsError == nil || !*res.IsError || res.Content[0].Text != secretNotGranted {
+		t.Errorf("file absent: %+v", res)
+	}
+
+	// A directory in place of the file is no secret.
+	if err := os.MkdirAll(filepath.Join(root, "s1", "a-dir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	res = callWith(t, s, secretCall("a-dir"))
+	if res.IsError == nil || !*res.IsError || res.Content[0].Text != secretNotGranted {
+		t.Errorf("directory: %+v", res)
+	}
+
+	// Another session's secret is not this session's.
+	writeSecret(t, root, "s2", "other", "x", 0o600)
+	res = callWith(t, s, secretCall("other"))
+	if res.IsError == nil || !*res.IsError || res.Content[0].Text != secretNotGranted {
+		t.Errorf("other session's file: %+v", res)
+	}
+}
+
+// The handler only looks for the file: an unreadable one still yields its path.
+func TestRequestSecret_doesNotRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a 0000 file")
+	}
+	s, root := secretServer(t, "s1")
+	path := writeSecret(t, root, "s1", "pin", "1234", 0o000)
+	res := callWith(t, s, secretCall("pin"))
+	if res.IsError != nil || !strings.Contains(res.Content[0].Text, path) {
+		t.Errorf("unreadable file: %+v", res)
+	}
+}
+
+func TestRequestSecret_badName(t *testing.T) {
+	s, root := secretServer(t, "s1")
+	writeSecret(t, root, "s1", "x", "v", 0o600)
+	for _, name := range []string{"", "../s1/x", "Upper", ".hidden", "a/b", strings.Repeat("a", 64)} {
+		res := callWith(t, s, secretCall(name))
+		if res.IsError == nil || !*res.IsError || res.Content[0].Text != secretBadName {
+			t.Errorf("name %q: %+v", name, res)
+		}
+	}
+	res := callWith(t, s, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"request_secret"}}`)
+	if res.IsError == nil || !*res.IsError || res.Content[0].Text != secretBadName {
+		t.Errorf("no arguments: %+v", res)
+	}
+}
+
+func TestRequestSecret_noSession(t *testing.T) {
+	s, root := secretServer(t, "")
+	writeSecret(t, root, "", "npm-token", "v", 0o600)
+	res := callWith(t, s, secretCall("npm-token"))
+	if res.IsError == nil || !*res.IsError || res.Content[0].Text != secretNoSession {
+		t.Errorf("no session: %+v", res)
 	}
 }
 

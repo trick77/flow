@@ -148,7 +148,8 @@ func worktreeLayout(cwd string, wts []event.WorktreeAdded) (outside []string, no
 // them, so the model must be told they exist. It depends only on MCPCommand, so it is the same at every start of
 // every session.
 const mcpNote = "The `flow` MCP server holds tools for this Flow installation. `list_projects` lists every project " +
-	"with its GitHub repositories; use it when a task spans more repositories than this session's."
+	"with its GitHub repositories; use it when a task spans more repositories than this session's. Never ask the " +
+	"owner to type a password, token or other secret into the chat: call `request_secret` and use the file it returns."
 
 // NewStartSpec builds the start line's data. The flow MCP server's env is per session (its token, the session's id
 // and project, mcp.SessionIDVar and mcp.ProjectIDVar), while the tool list and the system prompt note stay the same

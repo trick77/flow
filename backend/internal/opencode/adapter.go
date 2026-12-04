@@ -3815,7 +3815,9 @@ const toolsInstructionKey = "flow-tools"
 // toolsInstruction tells the model the flow tool server exists: a registered server alone does not make it reach for
 // a tool.
 const toolsInstruction = "The `flow` MCP server holds tools for this Flow installation. `list_projects` lists every " +
-	"project with its GitHub repositories; use it when a task spans more repositories than this session's."
+	"project with its GitHub repositories; use it when a task spans more repositories than this session's. Never ask " +
+	"the owner to type a password, token or other secret into the chat: call `request_secret` and use the file it " +
+	"returns."
 
 // ownerInstruction is the owner's preferences as the text of the session's instruction entry. The sentence in front
 // says who the owner is: measured against deepseek-flash, "Talk to the owner in German …" changed nothing until the text

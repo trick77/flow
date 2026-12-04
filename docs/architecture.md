@@ -623,16 +623,27 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
   `SessionSpec.projectId`) into the server's own process environment (Claude: the start spec's `env`; OpenCode: the
   registration's `environment`), never the session's; `flowd mcp` reads these two once at start. Under OpenCode a
   subagent's call reaches its parent's process, so they name the parent session.
-- **`list_projects`** (the one tool built): returns the projects of `/run/flow/projects.json` (see 5), read fresh on
+- **`list_projects`**: returns the projects of `/run/flow/projects.json` (see 5), read fresh on
   every call, with `current` set on exactly the project `BACKEND_PROJECT_ID` names (none without it), whatever the
   file marks; no socket, no token, no decision by Flow. Before the first push it answers an error saying the list
   is not delivered yet; a file that does not parse is an error too. Every session sees the names and repositories of all projects (owner decision). Work in another project's
   repositories goes through `gh`/`git` with the session's own credentials; other sandboxes and sessions are not
   reachable from it.
+- **`request_secret`** (`name`, a `layout.ValidName`; `purpose`, one sentence for the owner): the tool asks nobody.
+  The agent's permission step asks the owner (kind `secret`), and before the call is let through Flow sends the
+  typed value to flowd, which writes `layout.SecretFile` (session secrets, see 5). The tool then only checks that a
+  regular file is there and answers its path, never opening it; no file (declined, or a call let through without
+  the owner's value) is an error, never a path (fail closed). No session id in its environment: an error. The
+  model uses the value by reference (`"$(cat <path>)"`, a file argument). The file lasts until the session stops;
+  every session of the sandbox runs as the same user, so nothing separates one session's secrets from another's.
+  The owner's answer never offers "always": every secret is asked for. Claude: `_meta`
+  `anthropic/requiresUserInteraction: true`, no `readOnlyHint`; measured on Claude Code 2.1.336, the permission
+  callback then fires in plan and in auto mode too. OpenCode: a permission rule the adapter sets. Both agents'
+  notes tell the model never to ask for a secret in chat.
 - **Claude**: the SDK's `mcpServers: {flow: {type: "stdio", command, args, env}}`
   ([typescript](https://code.claude.com/docs/en/agent-sdk/typescript)), set by the host's start spec. Claude Code
-  defers MCP tools until the model searches for them, so the host also appends a short note naming the server and
-  `list_projects` to the system prompt; it depends on nothing per session (only the server's `env` does).
+  defers MCP tools until the model searches for them, so the host also appends a short note naming the server,
+  `list_projects` and `request_secret` to the system prompt; it depends on nothing per session (only the server's `env` does).
 - **OpenCode**: the session's adapter registers the server at runtime, `PUT
   /api/experimental/mcp/flow?location[directory]=<session dir>` with `{config: {type: "local", command:
   [<BinDir>/flowd, mcp], environment}}`, on every `server.connected`, off the frame path. Measured on opencode 2.4.2: a
