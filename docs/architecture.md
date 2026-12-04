@@ -772,9 +772,10 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
 - **Guest configuration** from outside, no exec: before every start Flow writes eth0's systemd-networkd unit
   (`layout.NetworkConfig`: address, gateway, resolvers, `LinkLocalAddressing=no`) with the file API, which works on
   stopped containers. The base image has no DHCP unit and no address of its own.
-- **Address.** The sandbox has one fixed address from config, in the range (never `.0`/`.255`, the gateway, a
-  resolver or the image builder's, `sandbox.Network.BuilderAddress`). The address pool (`sandboxes.ipv4`,
-  `sandboxes.SQLAddresses`) goes: with one sandbox there is nothing to assign.
+- **Address.** The sandbox has one fixed address, `BACKEND_SANDBOX_ADDRESS` (default the range's first usable), in
+  the range (never `.0`/`.255`, the gateway, a resolver or the image builder's, `sandbox.Network.BuilderAddress`),
+  set on the NIC before every start. The address pool is gone: with one sandbox there is nothing to assign; the
+  `sandboxes.ipv4` column is no longer written.
 - **What sandboxes reach** (measured from Flow's own sandboxes): internet and public DNS; nothing on the host (any
   address, loopback-bound services, IPv6); no container of another Docker network, published ports included; no
   private, link-local or shared network behind the host; no other sandbox, also not through the gateway; with a
@@ -805,18 +806,19 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   `sandbox_unavailable`) → the next bring-up restarts it onto the bridge (`Warm` only reports it). A cached flowd
   connection is handed out only while the instance runs, carries its address and is a port of the bridge.
 - **Limits.** Sandbox memory = host RAM less `BACKEND_SANDBOX_MEMORY_RESERVE_MIB` (default 4096), host RAM read
-  from Incus `GET /1.0/resources`; if the restricted certificate may not read it (to be verified), an explicit
-  `BACKEND_SANDBOX_MEMORY_MIB` sets the limit instead. Host RAM less the reserve below 2048 MiB: Flow refuses to
-  start with a config error (never 0, which would mean no limit). (One project's full check peaks at about 4 GiB, page cache
+  from Incus `GET /1.0/resources` at every create and start (the restricted certificate may read it, measured).
+  Host RAM less the reserve below 2048 MiB, or host RAM unreadable: the bring-up fails (`sandbox_unavailable`), never
+  a limit of 0, which would mean none. `BACKEND_SANDBOX_MEMORY_MIB` is retired, refused at start. (One project's full check peaks at about 4 GiB, page cache
   included; 4 GiB was the floor per project sandbox.) `BACKEND_SANDBOX_CPUS` 0 (no cap; a 4-CPU cap held a
   race-enabled gate at its quota for about 10 min). With CPUS 0 the sandbox is pinned (an Incus CPU set, cpuset) to
   all host threads but the lowest `BACKEND_SANDBOX_RESERVED_CPUS` (default 1), so the host keeps a thread however
   much builds; an explicit count is a plain number, which Incus load-balances over every thread as before. Reading
   the host's threads needs /1.0/resources; without it, no reserve (no limit). Both limits are set at create and
-  again before every start, so a changed setting reaches a stopped sandbox (0 lifts the limit there, a CPU count of
-  0 to the reserve's set); the CPU limit also live at every bring-up of a running instance, memory not (a lower
+  again before every start, so a changed setting reaches a stopped sandbox (a CPU count of 0 moves it to the
+  reserve's set); the CPU limit also live at every bring-up of a running instance, memory not (a lower
   memory limit live would OOM-kill running work). Per session unit (the host and everything its agent runs):
-  `BACKEND_SESSION_MEMORY_MIB` (default as today, the sandbox's less 1 GiB, `config/limits.go`; owner decision: one
+  `BACKEND_SESSION_MEMORY_MIB` (default the sandbox's host-derived limit less 1 GiB, `config/limits.go`, computed
+  once at Flow's start: host RAM unreadable then leaves sessions unbound until the next restart; owner decision: one
   session may use nearly all of the sandbox), `BACKEND_SESSION_CPU_PERCENT` (default none; all but one of the
   sandbox's CPUs × 100 when the sandbox has a limit), `BACKEND_SESSION_TASKS_MAX` 4096, `MemorySwapMax=0`; never
   above the sandbox's. Session units already running keep the quota they started with until their host restarts.
@@ -825,7 +827,8 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   and terminal units keep the default): the kernel's OOM killer takes a session's processes, not the supervisor,
   and a hit kills one session's work, not all of them.
 - **No memory admission.** With one sandbox sized from host RAM there is nothing to admit:
-  `BACKEND_SANDBOX_MEMORY_TOTAL_MIB`, `BACKEND_SANDBOX_MEMORY_HEADROOM_MIB` and `sandbox_memory_full` go. Kept from
+  `BACKEND_SANDBOX_MEMORY_TOTAL_MIB` and `BACKEND_SANDBOX_MEMORY_HEADROOM_MIB` are refused at start;
+  `sandbox_memory_full` is no longer produced. Kept from
   their measurements: a limit is a cap, not a reservation (owner decision: no fixed allocation; measured idle: empty
   96 MiB, one idle session 240 MiB, three 763 MiB); the instance state's `memory.usage` is `memory.current` with the
   page cache in it (measured, Incus 6.0.4: an idle sandbox just booted 270 MiB, 210 MiB of it inactive file cache),
@@ -842,8 +845,10 @@ unchanged setup script not run again). The sandbox stays up: it stops only by ha
 whole sandbox for memory (the earlier least-recently-used stop is gone).
 
 **Session idle.** Per session: a session's host stops after `BACKEND_SESSION_IDLE_STOP` (default 60 min, 0 off)
-without activity: a command (message, reply, interrupt, settings), a log event, a `Touch` (a preview request).
-Waiting for an approval, a question or a plan does not count, nor do those requests' resolutions or status changes.
+without activity: a command (message, reply, interrupt, settings), a log event, a `Touch` (a preview request),
+attaching the session's terminal or typing in it (output alone does not count). An open turn at work keeps the host
+however long it logs nothing (a long tool call). Waiting for an approval, a question or a plan does not count, nor do
+those requests' resolutions or status changes: a turn waiting on the owner is stopped.
 The sandbox stays up; a sandbox that does not run is never started for the rule. The stop is the host's graceful
 shutdown: an open request ends `expired`, a running turn `interrupted`; a later answer is refused
 `request_not_pending`. The clock lives in Flow's memory: a Flow restart restarts every clock, so a running host gets

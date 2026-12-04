@@ -88,7 +88,7 @@ func newRig(t *testing.T) *rig {
 	r := &rig{rt: sandboxfake.New(), ps: ps, db: db}
 	r.d = &dialer{fake: flowdfake.New("sb"), rt: r.rt}
 	r.m = &Manager{Store: SQL{DB: db}, Projects: ps, Runtime: r.rt, Dialer: r.d, Sealer: sealer, Image: "flow-base",
-		Network: labNetwork(), Memory: 1 << 30, Version: "fake", Log: slog.New(slog.DiscardHandler), Wait: time.Second,
+		Network: labNetwork(), Address: netip.MustParseAddr("172.30.128.1"), MemoryReserveMiB: 14 << 10, Version: "fake", Log: slog.New(slog.DiscardHandler), Wait: time.Second,
 		Poll: time.Millisecond, Flowd: func(arch string) ([]byte, error) { return []byte("bin-" + arch), nil },
 		Changed: func() {
 			// A setup's goroutine tells its end after the request answered.
@@ -148,7 +148,7 @@ func TestEnsure(t *testing.T) {
 		t.Fatal(err)
 	}
 	in, ok := r.rt.Instance("flow-sandbox")
-	if !ok || in.Status != sandbox.StatusRunning || !in.Spec.Nesting || in.Limits.MemoryBytes != 1<<30 {
+	if !ok || in.Status != sandbox.StatusRunning || !in.Spec.Nesting || in.Limits.MemoryBytes != 2<<30 {
 		t.Fatalf("instance %+v", in)
 	}
 	if len(in.Files) != 0 {

@@ -73,15 +73,14 @@ Settings in `.env` for this host:
 
 | Setting | Value |
 |---|---|
-| `BACKEND_SANDBOX_MEMORY_TOTAL_MIB` | `26624` (26 GiB; 6 GiB stay for the host, Docker and Flow) |
-| `BACKEND_SANDBOX_MEMORY_MIB` | `6144` |
-| `BACKEND_SANDBOX_MEMORY_HEADROOM_MIB` | default (one sandbox's limit) |
+| `BACKEND_SANDBOX_MEMORY_RESERVE_MIB` | default `4096` (the sandbox gets the host's RAM less 4 GiB for the host, Docker and Flow) |
 | `BACKEND_SANDBOX_CPUS` | `0` (all of the host's threads but the reserved ones) |
 | `BACKEND_SANDBOX_RESERVED_CPUS` | `1` (the host's lowest thread stays the host's; 0: no reserve) |
 
-Measured: an idle sandbox with one session uses about 0.25 GiB and a full project check peaks near 4 GiB, so the
-memory budget holds many idle sandboxes and several builds; builds are not CPU-capped, parallel builds share the
-host's threads.
+Measured: an idle session uses about 0.25 GiB and a full project check peaks near 4 GiB, so the sandbox's limit
+holds many idle sessions and several builds; builds are not CPU-capped, parallel builds share the host's threads.
+`BACKEND_SANDBOX_MEMORY_MIB`, `_TOTAL_MIB` and `_HEADROOM_MIB` are retired: an `.env` still setting them fails the
+start.
 
 ## 1. Host setup
 

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -21,6 +20,7 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/config"
 	"github.com/trick77/flow/internal/credentials"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/harness"
@@ -42,6 +42,8 @@ Wants=network-online.target
 ExecStart=` + layout.BinDir + `/flowd
 Restart=always
 RestartSec=1
+# Under memory pressure the kernel kills the agents first: flowd keeps the sessions' state and their hosts.
+OOMScoreAdjust=-900
 
 [Install]
 WantedBy=multi-user.target
@@ -49,19 +51,22 @@ WantedBy=multi-user.target
 
 // Manager brings the one sandbox to warm: creates the instance from the base image with its NIC on the host bridge,
 // starts it, delivers flowd when its version differs (file API plus one bounded exec), greets flowd at the sandbox's
-// assigned address and makes sure every project's main checkouts exist. Calls are serialized on one lock.
+// fixed address and makes sure every project's main checkouts exist. Calls are serialized on one lock.
 type Manager struct {
 	Store    Store
 	Projects projects.Store
 	Runtime  sandbox.Runtime
 	Dialer   flowdproto.Dialer
 	Sealer   credentials.Sealer
-	// Image is the base image alias, Network how sandboxes are networked, Memory and CPUs each instance's limits
-	// (0: unset), set at create and again before every start, so a changed setting reaches a stopped sandbox.
+	// Image is the base image alias, Network how sandboxes are networked, Address the sandbox's fixed address on it.
 	Image   string
 	Network sandbox.Network
-	Memory  int64
-	CPUs    int
+	Address netip.Addr
+	// MemoryReserveMiB is the host RAM the sandbox leaves to Flow, Traefik and the host: its memory limit is the
+	// host's RAM (Runtime.HostMemory) less this, config.SandboxMemoryFromHost. CPUs is its CPU count (0: unset).
+	// Both are set at create and again before every start, so a changed setting reaches a stopped sandbox.
+	MemoryReserveMiB int64
+	CPUs             int
 	// HomeVolume is the one custom volume mounted at layout.HomeVolume in every sandbox, created when missing and
 	// attached at every bring-up (an instance made before it gets it then); "" mounts none.
 	HomeVolume string
@@ -71,12 +76,6 @@ type Manager struct {
 	// Env returns the sandbox-wide set (credentials, git identity), its Revision above every earlier one; the manager
 	// adds the project list (Projects) and pushes it to flowd at every bring-up and by PushEnv. nil pushes nothing.
 	Env func(ctx context.Context) (flowdproto.Env, error)
-	// MemoryTotal is the memory all running sandboxes may use together: a sandbox is created and started only while
-	// the measured working sets of the running ones plus MemoryHeadroom fit under it, else ErrMemoryCeiling. A
-	// limit is a cap, not a reservation: idle sandboxes hold a fraction of theirs. 0: no check.
-	MemoryTotal, MemoryHeadroom int64
-	// Addresses assigns sandbox addresses; nil uses a MemoryAddresses seeded from the instances' NICs.
-	Addresses Addresses
 	// Flowd returns the flowd binary for a Go architecture.
 	Flowd func(arch string) ([]byte, error)
 	// Version is this build's; the release flowd must report (Release) carries it.
@@ -126,14 +125,6 @@ type Manager struct {
 	// first push).
 	pushMu         sync.Mutex
 	pushedProjects []flowdproto.ProjectRef
-	// addrMu guards setting up Addresses (addrReady).
-	addrMu    sync.Mutex
-	addrReady bool
-	// admitMu makes each memory check and its reservation one step. reserved counts, per instance, the creates and
-	// starts admitted and not finished yet: each holds MemoryHeadroom of its own (a sandbox just started measures
-	// almost nothing), so concurrent ones cannot all take the same headroom.
-	admitMu  sync.Mutex
-	reserved map[string]int
 	// volMu guards volReady: the home volume exists.
 	volMu    sync.Mutex
 	volReady bool
@@ -173,20 +164,17 @@ type cachedAPI struct {
 	addr netip.Addr
 }
 
-// ErrMemoryCeiling means the running sandboxes' measured memory plus the headroom does not fit under
-// Manager.MemoryTotal.
-var ErrMemoryCeiling = errors.New("sandboxes: memory ceiling for all sandboxes reached")
+// errMoved means a running instance's NIC carries another address than the sandbox's fixed one (BACKEND_SANDBOX_ADDRESS
+// changed while it ran, or it ran on an address of the pool before).
+var errMoved = errors.New("sandboxes: sandbox not on its address")
 
-// errMoved means a running instance's NIC carries another address than the sandbox's assignment.
-var errMoved = errors.New("sandboxes: sandbox not on its assigned address")
-
-// misplaced checks a running instance against its assignment addr: nil when its NIC carries addr and is a port of
+// misplaced checks a running instance against its address addr: nil when its NIC carries addr and is a port of
 // the bridge; errMoved when it carries another address; sandbox.ErrNetworkMissing when the bridge is gone or the NIC
 // is not one of its ports (Docker made the bridge again under it; Incus never re-attaches a NIC). The ports are read
 // now, after the instance's status is known: a list read earlier misses an instance that was still starting.
 func (m *Manager) misplaced(ctx context.Context, st sandbox.State, addr netip.Addr) error {
 	if st.Address != addr {
-		return fmt.Errorf("%w: %s carries %s, not its assigned %s", errMoved, st.Name, st.Address, addr)
+		return fmt.Errorf("%w: %s carries %s, not %s", errMoved, st.Name, st.Address, addr)
 	}
 	ports, err := m.Runtime.BridgePorts(ctx, m.Network.Bridge)
 	if err != nil {
@@ -205,166 +193,30 @@ func relocate(err error) bool {
 	return errors.Is(err, errMoved) || errors.Is(err, sandbox.ErrNetworkMissing)
 }
 
-// busy is the addresses on the NICs of every instance but name's own: whatever the assignment knows, none of them
-// may go to this sandbox (an instance whose row is gone keeps its address while it exists).
-func (m *Manager) busy(ctx context.Context, name string) ([]netip.Addr, error) {
-	list, err := m.Runtime.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var out []netip.Addr
-	for _, st := range list {
-		if st.Name != name && st.Address.IsValid() {
-			out = append(out, st.Address)
-		}
-	}
-	return out, nil
-}
-
-// failCode is the error code a failed bring-up records: a missing or re-made host bridge, a full memory ceiling and
-// a failed setup script have their own, everything else is sandbox_unavailable (the returned error's detail names
-// the cause).
+// failCode is the error code a failed bring-up records: a missing or re-made host bridge and a failed setup script
+// have their own, everything else is sandbox_unavailable (the returned error's detail names the cause).
 func failCode(err error) apitypes.ErrorCode {
 	switch {
 	case errors.Is(err, ErrSetupFailed):
 		return apitypes.ErrorCodeSandboxSetupFailed
 	case errors.Is(err, sandbox.ErrNetworkMissing):
 		return apitypes.ErrorCodeSandboxNetworkMissing
-	case errors.Is(err, ErrMemoryCeiling):
-		return apitypes.ErrorCodeSandboxMemoryFull
 	}
 	return apitypes.ErrorCodeSandboxUnavailable
 }
 
-// adopter is an Addresses that can take over assignments it did not make (SQLAddresses).
-type adopter interface {
-	Adopt(ctx context.Context, sandboxID string, a netip.Addr) error
-}
-
-// addresses is m.Addresses, set up on first use from the address on each instance's NIC: by default an in-memory
-// assignment seeded with them, so a Flow restart keeps every sandbox's address and never hands out one an instance
-// still carries; an adopter takes them over, so switching to it moves no sandbox.
-func (m *Manager) addresses(ctx context.Context) (Addresses, error) {
-	m.addrMu.Lock()
-	defer m.addrMu.Unlock()
-	if m.addrReady {
-		return m.Addresses, nil
-	}
-	held, err := m.instanceAddresses(ctx)
+// SandboxMemory is the sandbox's memory limit: the host's RAM less MemoryReserveMiB. An error when the host's RAM
+// cannot be read or the reserve leaves less than config.MinSandboxMemoryMiB: the sandbox never runs without a limit.
+func (m *Manager) SandboxMemory(ctx context.Context) (int64, error) {
+	host, err := m.Runtime.HostMemory(ctx)
 	if err != nil {
-		return nil, err
+		return 0, fmt.Errorf("host memory: %w", err)
 	}
-	switch a := m.Addresses.(type) {
-	case nil:
-		m.Addresses = NewMemoryAddresses(m.Network, held)
-	case adopter:
-		for _, id := range slices.Sorted(maps.Keys(held)) {
-			if strings.HasPrefix(id, "instance:") {
-				continue // no row to record it in
-			}
-			if err := a.Adopt(ctx, id, held[id]); err != nil {
-				return nil, err
-			}
-		}
-	}
-	m.addrReady = true
-	return m.Addresses, nil
-}
-
-// instanceAddresses maps each sandbox id (or "instance:<name>" for an instance without a row) to the address on
-// its NIC.
-func (m *Manager) instanceAddresses(ctx context.Context) (map[string]netip.Addr, error) {
-	rows, err := m.Store.List(ctx)
+	limit, err := config.SandboxMemoryFromHost(host, m.MemoryReserveMiB)
 	if err != nil {
-		return nil, err
+		return 0, fmt.Errorf("sandbox memory: %w", err)
 	}
-	states, err := m.Runtime.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	ids := map[string]string{}
-	for _, r := range rows {
-		ids[r.Instance] = r.ID
-	}
-	held := map[string]netip.Addr{}
-	for _, st := range states {
-		if !st.Address.IsValid() {
-			continue
-		}
-		key, ok := ids[st.Name]
-		if !ok {
-			key = "instance:" + st.Name // not Flow's, but its address is taken all the same
-		}
-		held[key] = st.Address
-	}
-	return held, nil
-}
-
-// admit checks that the instance name may be created or started (step): the working sets of all other instances
-// that are not stopped (Runtime.MemoryInUse), plus MemoryHeadroom for it and for every other create or start in
-// flight (reserved), fit under MemoryTotal. An instance the metrics do not measure (they failed, or it is missing
-// from them) counts with its cgroup usage page cache included (State.MemoryBytes): too much rather than nothing, so
-// a broken measurement neither admits everything nor blocks for good. An instance list that fails refuses the start
-// (sandbox_unavailable); the next start asks again. Admitted, it holds its headroom until release is called.
-func (m *Manager) admit(ctx context.Context, name, step string) (release func(), err error) {
-	if m.MemoryTotal <= 0 {
-		return func() {}, nil
-	}
-	m.admitMu.Lock()
-	defer m.admitMu.Unlock()
-	list, err := m.Runtime.List(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("measuring sandbox memory: %w", err)
-	}
-	inUse, err := m.Runtime.MemoryInUse(ctx)
-	used := int64(0)
-	var unmeasured []string
-	for _, s := range list {
-		if s.Name == name || s.Status == sandbox.StatusStopped {
-			continue
-		}
-		if v, ok := inUse[s.Name]; ok {
-			used += v
-			continue
-		}
-		used += s.MemoryBytes
-		unmeasured = append(unmeasured, s.Name)
-	}
-	switch {
-	case err != nil:
-		m.Log.Warn("sandbox memory: metrics failed, counting usage with page cache", "sandbox", name,
-			"unmeasured", unmeasured, "err", err)
-	case len(unmeasured) > 0:
-		// Incus serves its metrics from a cache: an instance started seconds ago is not in them yet (measured).
-		m.Log.Info("sandbox memory: not in the metrics yet, counting usage with page cache", "sandbox", name,
-			"unmeasured", unmeasured)
-	}
-	inFlight := 0
-	for n := range m.reserved {
-		if n != name {
-			inFlight++
-		}
-	}
-	headroom := m.MemoryHeadroom * int64(inFlight+1)
-	attrs := []any{"sandbox", name, "step", step, "measured_mib", used >> 20, "headroom_mib", headroom >> 20,
-		"in_flight", inFlight, "total_mib", m.MemoryTotal >> 20}
-	if used+headroom > m.MemoryTotal {
-		m.Log.Warn("sandbox refused: memory full", attrs...)
-		return nil, fmt.Errorf("%w: running sandboxes use %d MiB, with %d MiB headroom past %d MiB", ErrMemoryCeiling,
-			used>>20, headroom>>20, m.MemoryTotal>>20)
-	}
-	m.Log.Info("sandbox admitted", attrs...)
-	if m.reserved == nil {
-		m.reserved = map[string]int{}
-	}
-	m.reserved[name]++
-	return sync.OnceFunc(func() {
-		m.admitMu.Lock()
-		defer m.admitMu.Unlock()
-		if m.reserved[name]--; m.reserved[name] <= 0 {
-			delete(m.reserved, name)
-		}
-	}), nil
+	return limit, nil
 }
 
 // sandboxLock is the sandbox's lock: a channel of one, so a waiter can give up when its caller leaves.
@@ -666,7 +518,7 @@ func (m *Manager) ensure(ctx context.Context, mayStart, wait bool) (flowdproto.A
 
 // bring brings the instance up. A missing bridge fails it before anything is created, started or delivered: Flow
 // records the error and waits for the next bring-up, it never retries by itself. A running instance cut off from
-// the bridge or carrying another address than its assigned one is restarted when mayStart, else reported; without
+// the bridge or carrying another address than Address is restarted when mayStart, else reported; without
 // mayStart a stopped instance is ErrNotWarm, never started. setup: run the repositories' setup scripts (greet); an
 // instance made here runs them whatever setup says, its results lived in the one that is gone. touched is set once the instance was found missing, stopped or misplaced: this call creates, starts or moves it.
 func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart, setup bool, touched *bool) (cachedAPI, error) {
@@ -674,24 +526,15 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart, setup bool, 
 	if !m.Network.Configured() {
 		return cachedAPI{}, errors.New("sandbox network not configured")
 	}
-	addrs, err := m.addresses(ctx)
-	if err != nil {
-		return cachedAPI{}, err
-	}
-	busy, err := m.busy(ctx, sb.Instance)
-	if err != nil {
-		return cachedAPI{}, err
-	}
-	addr, err := addrs.Assign(ctx, sb.ID, busy)
-	if err != nil {
-		return cachedAPI{}, err
+	addr := m.Address
+	if !m.Network.Assignable(addr) {
+		return cachedAPI{}, fmt.Errorf("sandbox address %s is not one of the range %s", addr, m.Network.Range)
 	}
 	nic := m.Network.NIC(addr)
 	if _, err := m.Runtime.BridgePorts(ctx, nic.Bridge); err != nil {
 		return cachedAPI{}, fmt.Errorf("bridge %s: %w", nic.Bridge, err)
 	}
 	st, err := m.Runtime.State(ctx, sb.Instance)
-	releaseCreate := func() {}
 	if errors.Is(err, sandbox.ErrNotFound) {
 		*touched, setup = true, true
 		// A warm row whose instance is gone: setup is recorded before anything is made, so a bring-up cut off from
@@ -700,16 +543,13 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart, setup bool, 
 		if sb.State != StateSetup {
 			m.setState(ctx, sb, StateSetup)
 		}
-		// Before the create (about 40 s): a start refused afterwards would leave a whole instance behind. Its headroom
-		// stays reserved until the start below returned; start checks again, the authoritative one.
-		release, aerr := m.admit(ctx, sb.Instance, "create")
-		if aerr != nil {
-			return cachedAPI{}, aerr
+		// Before the create (about 40 s): a reserve that leaves too little fails it before an instance exists.
+		limits, lerr := m.limits(ctx)
+		if lerr != nil {
+			return cachedAPI{}, lerr
 		}
-		defer release()
-		releaseCreate = release
 		err = m.Runtime.Create(ctx, sandbox.Spec{Name: sb.Instance, Image: m.Image, NIC: nic, Nesting: true,
-			Limits: m.limits()})
+			Limits: limits})
 		if err != nil {
 			return cachedAPI{}, fmt.Errorf("create: %w", err)
 		}
@@ -734,9 +574,7 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart, setup bool, 
 	if err := m.homeVolume(ctx, sb.Instance); err != nil {
 		return cachedAPI{}, fmt.Errorf("home volume: %w", err)
 	}
-	// restart: a running instance stopped here to move it onto its bridge or address. Its start is not admitted
-	// again: it ran a moment ago, and a refusal would leave it stopped with its turns gone.
-	restart := false
+	// A running instance cut off from its bridge, or on another address, is stopped here and started onto them.
 	if st.Status == sandbox.StatusRunning {
 		if why := m.misplaced(ctx, st, addr); why != nil {
 			if !relocate(why) {
@@ -747,8 +585,8 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart, setup bool, 
 				return cachedAPI{}, fmt.Errorf("%w: start it again", why)
 			}
 			if errors.Is(why, errMoved) {
-				m.Log.Warn("sandbox not on its assigned address, restarting", "sandbox", sb.Instance,
-					"address", st.Address, "assigned", addr)
+				m.Log.Warn("sandbox not on its address, restarting", "sandbox", sb.Instance,
+					"address", st.Address, "want", addr)
 			} else {
 				m.Log.Warn("sandbox cut off from its bridge, restarting", "sandbox", sb.Instance, "bridge", nic.Bridge)
 			}
@@ -756,7 +594,6 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart, setup bool, 
 				return cachedAPI{}, fmt.Errorf("stop: %w", err)
 			}
 			st.Status = sandbox.StatusStopped
-			restart = true
 		}
 	}
 	// A running instance gets the configured CPU limit live (Incus applies limits.cpu to a running container), so a
@@ -773,11 +610,10 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart, setup bool, 
 			return cachedAPI{}, ErrNotWarm
 		}
 		started, *touched = true, true
-		if err := m.start(ctx, st, nic, !restart); err != nil {
+		if err := m.start(ctx, st, nic); err != nil {
 			return cachedAPI{}, err
 		}
 	}
-	releaseCreate()
 	api, err := m.greet(ctx, sb, addr, started, setup, t0)
 	return cachedAPI{api: api, addr: addr}, err
 }
@@ -874,18 +710,14 @@ func (m *Manager) bringProject(ctx context.Context, sb *Sandbox, api flowdproto.
 	return m.runSetup(ctx, sb, api, p.Dir, scripts)
 }
 
-// start sets the NIC (the assigned address, also for an instance made before) and starts the instance,
-// when the measured memory admits it (admit false: a restart of an instance that was running, see bring).
-func (m *Manager) start(ctx context.Context, st sandbox.State, nic sandbox.NIC, admit bool) error {
-	if admit {
-		release, err := m.admit(ctx, st.Name, "start")
-		if err != nil {
-			return err
-		}
-		defer release()
+// start sets the limits and the NIC (the fixed address, also for an instance made before) and starts the instance.
+func (m *Manager) start(ctx context.Context, st sandbox.State, nic sandbox.NIC) error {
+	// The configured limits, also for an instance made under other settings or on a host with other RAM.
+	limits, err := m.limits(ctx)
+	if err != nil {
+		return err
 	}
-	// The configured limits, also for an instance made under other settings.
-	if err := m.Runtime.SetLimits(ctx, st.Name, m.limits()); err != nil {
+	if err := m.Runtime.SetLimits(ctx, st.Name, limits); err != nil {
 		return fmt.Errorf("set limits: %w", err)
 	}
 	if err := m.Runtime.SetNIC(ctx, st.Name, nic); err != nil {
@@ -963,9 +795,13 @@ func (m *Manager) token(ctx context.Context, sb *Sandbox) (string, error) {
 	return token, m.Store.Put(ctx, *sb)
 }
 
-// limits are the instance limits from the settings.
-func (m *Manager) limits() sandbox.Limits {
-	return sandbox.Limits{MemoryBytes: m.Memory, CPUs: m.CPUs}
+// limits are the instance limits: memory from the host's RAM (SandboxMemory), CPUs from the settings.
+func (m *Manager) limits(ctx context.Context) (sandbox.Limits, error) {
+	mem, err := m.SandboxMemory(ctx)
+	if err != nil {
+		return sandbox.Limits{}, err
+	}
+	return sandbox.Limits{MemoryBytes: mem, CPUs: m.CPUs}, nil
 }
 
 // homeVolume makes the home volume once per Flow process and attaches it to the instance (a no-op when attached).

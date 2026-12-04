@@ -8,9 +8,8 @@ import (
 
 // Resource defaults. One project's full check (loom's make check) peaks at about 4 GiB in its sandbox, page cache
 // included, with about 2.4 GiB anonymous; an idle sandbox with Docker running holds about 108 MiB (measured in the
-// image lab). 4 GiB was the floor, so a sandbox gets 6 GiB.
+// image lab).
 const (
-	DefaultSandboxMemoryMiB = 6 << 10
 	// DefaultSandboxCPUs: no CPU count, a build may use all of the host's threads but the reserved ones (measured: a
 	// race-enabled Go test run held exactly the 3-core session quota for about 10 min). The memory and tasks bounds
 	// stay.
@@ -29,14 +28,28 @@ const (
 	MinSandboxMemoryMiB = 2 << 10
 )
 
+// retiredMemory are the per-sandbox memory settings of the sandbox-per-project era, refused at start: one sandbox
+// sized from host RAM has no fixed limit and nothing to admit.
+var retiredMemory = []string{"BACKEND_SANDBOX_MEMORY_MIB", "BACKEND_SANDBOX_MEMORY_TOTAL_MIB",
+	"BACKEND_SANDBOX_MEMORY_HEADROOM_MIB"}
+
+// refuseRetiredMemory fails the start for each retired memory setting that is set, naming the replacement.
+func refuseRetiredMemory(r *env.Reader) {
+	for _, name := range retiredMemory {
+		if r.String(name, "") != "" {
+			r.Fail("%s is no longer read: the sandbox gets the host's RAM less BACKEND_SANDBOX_MEMORY_RESERVE_MIB", name)
+		}
+	}
+}
+
 // loadSandboxMemoryReserve reads BACKEND_SANDBOX_MEMORY_RESERVE_MIB, the host RAM the one sandbox leaves to Flow,
-// Traefik and the host, in bytes.
+// Traefik and the host, in MiB.
 func loadSandboxMemoryReserve(r *env.Reader) int64 {
 	mib := r.Int("BACKEND_SANDBOX_MEMORY_RESERVE_MIB", DefaultSandboxMemoryReserveMiB)
 	if mib < 0 {
 		r.Fail("BACKEND_SANDBOX_MEMORY_RESERVE_MIB: want 0 or more")
 	}
-	return int64(mib) << 20
+	return int64(mib)
 }
 
 // SandboxMemoryFromHost is the one sandbox's memory limit in bytes: one sandbox holds all projects, so it gets the
@@ -59,33 +72,49 @@ func SandboxMemoryFromHost(hostBytes, reserveMiB int64) (int64, error) {
 
 // SessionLimits bound one session host unit and everything its agent runs. Zero leaves a bound unset.
 type SessionLimits struct {
-	MemoryBytes int64
-	CPUPercent  int
-	Tasks       int
+	// MemoryBytes is BACKEND_SESSION_MEMORY_MIB; with MemoryFromSandbox (unset) ForSandbox derives it.
+	MemoryBytes       int64
+	MemoryFromSandbox bool
+	CPUPercent        int
+	Tasks             int
 }
 
-// loadSessionLimits reads BACKEND_SESSION_MEMORY_MIB, _CPU_PERCENT and _TASKS_MAX. The defaults follow the
-// sandbox's: memory is the sandbox's less 1 GiB (5 GiB of 6: a full check plus Claude Code and the sidecar, and room
-// left for flowd, Docker's daemon and a terminal), CPU all but one of its CPUs only when the sandbox has a CPU limit
-// (none by default), so the session past its bound is what the kernel kills or throttles, never the sandbox.
-func loadSessionLimits(r *env.Reader, sandboxMemory int64, sandboxCPUs int) SessionLimits {
-	defMem := 0
-	if mib := int(sandboxMemory >> 20); mib > 0 {
-		defMem = max(mib-1024, mib/2)
+// ForSandbox resolves the memory bound against the sandbox's limit, known only once the host's RAM is: unset, the
+// sandbox's less 1 GiB (a full check plus Claude Code and the sidecar, and room left for flowd, Docker's daemon and
+// a terminal; half on a small sandbox), so the session past its bound is what the kernel kills, never the sandbox.
+// A set bound above the sandbox's is an error.
+func (l SessionLimits) ForSandbox(sandboxMemory int64) (SessionLimits, error) {
+	if l.MemoryFromSandbox {
+		mib := sandboxMemory >> 20
+		l.MemoryBytes, l.MemoryFromSandbox = max(mib-1024, mib/2)<<20, false
+		return l, nil
 	}
+	if l.MemoryBytes > sandboxMemory {
+		return l, fmt.Errorf("BACKEND_SESSION_MEMORY_MIB: %d MiB, above the sandbox's %d MiB", l.MemoryBytes>>20,
+			sandboxMemory>>20)
+	}
+	return l, nil
+}
+
+// loadSessionLimits reads BACKEND_SESSION_MEMORY_MIB, _CPU_PERCENT and _TASKS_MAX. Memory unset follows the
+// sandbox's limit (ForSandbox); CPU defaults to all but one of the sandbox's CPUs only when the sandbox has a CPU
+// limit (none by default).
+func loadSessionLimits(r *env.Reader, sandboxCPUs int) SessionLimits {
 	defCPU := 0
 	if sandboxCPUs > 0 {
 		defCPU = max(sandboxCPUs-1, 1) * 100
 	}
 	l := SessionLimits{
-		MemoryBytes: int64(r.Int("BACKEND_SESSION_MEMORY_MIB", defMem)) << 20,
-		CPUPercent:  r.Int("BACKEND_SESSION_CPU_PERCENT", defCPU),
-		Tasks:       r.Int("BACKEND_SESSION_TASKS_MAX", DefaultSessionTasks),
+		MemoryFromSandbox: r.String("BACKEND_SESSION_MEMORY_MIB", "") == "",
+		CPUPercent:        r.Int("BACKEND_SESSION_CPU_PERCENT", defCPU),
+		Tasks:             r.Int("BACKEND_SESSION_TASKS_MAX", DefaultSessionTasks),
 	}
-	switch {
-	case l.MemoryBytes < 0, sandboxMemory > 0 && l.MemoryBytes > sandboxMemory:
-		r.Fail("BACKEND_SESSION_MEMORY_MIB: %d MiB, want 0 (unset) up to the sandbox's %d MiB", l.MemoryBytes>>20,
-			sandboxMemory>>20)
+	if !l.MemoryFromSandbox {
+		l.MemoryBytes = int64(r.Int("BACKEND_SESSION_MEMORY_MIB", 0)) << 20
+		if l.MemoryBytes < 0 {
+			r.Fail("BACKEND_SESSION_MEMORY_MIB: %d MiB, want 0 (no bound) or more; unset follows the sandbox",
+				l.MemoryBytes>>20)
+		}
 	}
 	switch {
 	case l.CPUPercent < 0, sandboxCPUs > 0 && l.CPUPercent > sandboxCPUs*100:
@@ -94,9 +123,6 @@ func loadSessionLimits(r *env.Reader, sandboxMemory int64, sandboxCPUs int) Sess
 	}
 	if l.Tasks < 0 {
 		r.Fail("BACKEND_SESSION_TASKS_MAX: %d, want 0 (unset) or more", l.Tasks)
-	}
-	if sandboxMemory < 0 {
-		r.Fail("BACKEND_SANDBOX_MEMORY_MIB: want 0 (unset) or more")
 	}
 	if sandboxCPUs < 0 {
 		r.Fail("BACKEND_SANDBOX_CPUS: want 0 (all of the host's threads but the reserved ones) or more")
