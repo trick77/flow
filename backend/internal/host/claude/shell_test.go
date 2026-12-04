@@ -611,9 +611,9 @@ func TestShell_detachedKeepsWriting(t *testing.T) {
 func TestShell_plainCommandOneRow(t *testing.T) {
 	r := shellRig(t, 0)
 	r.shell("sh1", "echo hi")
-	rows := finishedRows(r.waitKind(event.KindToolFinished, 1), "shell-sh1")
+	r.waitKind(event.KindToolFinished, 1)
 	time.Sleep(200 * time.Millisecond)
-	if rows = finishedRows(r.events(), "shell-sh1"); len(rows) != 1 || rows[0].Detached ||
+	if rows := finishedRows(r.events(), "shell-sh1"); len(rows) != 1 || rows[0].Detached ||
 		rows[0].Status != event.ToolStatusOk || rows[0].Output != "hi\n" {
 		t.Errorf("rows %+v", rows)
 	}

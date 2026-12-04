@@ -3628,11 +3628,11 @@ func (r *run) signalledShells() bool {
 func (r *run) killSignalled() {
 	for _, id := range slices.Sorted(maps.Keys(r.shellRows)) {
 		if sh := r.shellRows[id]; sh.termSent {
-			r.signalShell(sh, syscall.SIGKILL)
+			_ = r.signalShell(sh, syscall.SIGKILL) // the last signal: nothing follows that a gone group would change
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(r.detached)) {
-		r.signalShell(r.detached[id], syscall.SIGKILL)
+		_ = r.signalShell(r.detached[id], syscall.SIGKILL) // forgotten either way
 		delete(r.detached, id)
 	}
 }
@@ -3661,7 +3661,7 @@ func (r *run) killShell(ctx context.Context, sh *userShell) {
 		return
 	}
 	sh.termSent = true
-	r.signalShell(sh, syscall.SIGTERM)
+	_ = r.signalShell(sh, syscall.SIGTERM) // a gone group still sends its end frame, which ends the row
 	time.AfterFunc(ShellKillGrace, func() {
 		select {
 		case r.shellGrace <- sh:
@@ -3677,7 +3677,7 @@ func (r *run) shellGraceOver(sh *userShell) {
 		return
 	}
 	r.a.cfg.Log.Warn("opencode shell command did not end on SIGTERM", "shell", sh.shellID, "pid", sh.pid)
-	r.signalShell(sh, syscall.SIGKILL)
+	_ = r.signalShell(sh, syscall.SIGKILL) // the last signal: nothing follows that a gone group would change
 }
 
 // signalShell signals a command's process group. One that is gone already (ESRCH), or no longer this user's (EPERM),
