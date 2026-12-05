@@ -1081,6 +1081,7 @@
           "createdAt": { "type": "string", "format": "date-time" },
           "pinned": { "type": "boolean" },
           "settled": { "type": "boolean", "description": "Set aside by the owner or by the idle rule: out of the sidebar's main list, not archived." },
+          "scheduled": { "type": "boolean", "description": "The session's host has prompts scheduled to run later: its last schedule.updated had items." },
           "archivedAt": { "type": "string", "format": "date-time", "description": "Only on an archived session." }
         }
       },

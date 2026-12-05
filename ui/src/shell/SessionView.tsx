@@ -240,7 +240,6 @@ export function SessionView({
   WebSocket,
   createEmulator,
   onStatus,
-  onScheduled,
   onSeen,
   onUpdated,
   onArchived,
@@ -276,9 +275,6 @@ export function SessionView({
   WebSocket?: WebSocketCtor;
   createEmulator?: EmulatorFactory;
   onStatus?: (status: SessionStatus) => void;
-  // onScheduled is told whether the session has something scheduled (its
-  // last schedule snapshot), at mount and on each change.
-  onScheduled?: (scheduled: boolean) => void;
   // onArchived is told once the session is archived (or found gone).
   onArchived?: () => void;
   // nav is the header's Projects and Settings buttons, after the toggles.
@@ -319,10 +315,6 @@ export function SessionView({
     return { ...base, ended: true, items: [item, ...base.items] };
   }, [down, folded, echo]);
   const status = down ? session.status : (folded.status ?? session.status);
-  const scheduled = shown.schedule !== undefined;
-  useEffect(() => {
-    onScheduled?.(scheduled);
-  }, [scheduled, onScheduled]);
   useMarkSeen({
     sessionId: session.id,
     // With the sandbox down the stream delivers nothing: the row's mirrored
