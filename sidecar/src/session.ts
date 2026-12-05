@@ -14,7 +14,9 @@ import type {
   Options,
 } from "@anthropic-ai/claude-agent-sdk";
 
+import { loadImages, type ImageBlock } from "./attachments.js";
 import type {
+  Attachment,
   Effort,
   EventDraft,
   PermissionMode,
@@ -166,6 +168,9 @@ interface Trigger {
 const INTERRUPTED = "Interrupted by the user.";
 const CANCELLED = "The request was cancelled.";
 const TOO_LARGE = "The request was too large to show to the user.";
+// ATTACHMENT_FAILED: the errorCode of a turn whose message's attachments
+// could not be read.
+const ATTACHMENT_FAILED = "attachment_failed";
 
 // Change is one settings.set value of a setting on its way to the SDK. before
 // is the value to put back if the SDK refuses it; next is a later change of
@@ -232,6 +237,10 @@ export class Session {
   // query holds nothing up.
   private settingsChain: Promise<void> = Promise.resolve();
   private settingsQuery: Query | undefined;
+  // deliveryChain passes user messages waiting for their attachments' files
+  // to the prompt stream in order; deliveries counts those still on it.
+  private deliveryChain: Promise<void> = Promise.resolve();
+  private deliveries = 0;
   // The latest change of each setting still on the chain.
   private modeChange: Change<PermissionMode> | undefined;
   private modelChange: Change<string | undefined> | undefined;
@@ -295,7 +304,12 @@ export class Session {
     }
     switch (c.kind) {
       case "message.send":
-        this.send(c.id, c.data.messageId, c.data.text);
+        this.send(
+          c.id,
+          c.data.messageId,
+          c.data.text,
+          c.data.attachments ?? [],
+        );
         return;
       case "turn.interrupt":
         if (c.data.taskId !== undefined) void this.stopTask(c.data.taskId);
@@ -338,7 +352,12 @@ export class Session {
     return this.deps.emit(d);
   }
 
-  private send(cmd: string, messageId: string, text: string): void {
+  private send(
+    cmd: string,
+    messageId: string,
+    text: string,
+    attachments: Attachment[],
+  ): void {
     const uuid = messageUUID(messageId, cmd);
     if (this.turn?.provider === true) {
       // The host started this message's turn before it read the announcement
@@ -354,13 +373,7 @@ export class Session {
       this.turn.interrupted = false;
       if (this.interruptTimer !== undefined) clearTimeout(this.interruptTimer);
       this.interruptTimer = undefined;
-      this.ensureQuery();
-      this.input?.push({
-        type: "user",
-        message: { role: "user", content: text },
-        parent_tool_use_id: null,
-        uuid: uuid as SDKUserMessage["uuid"],
-      });
+      this.deliver(this.turn, cmd, messageId, uuid, text, attachments, true);
       return;
     }
     if (this.turn !== undefined) {
@@ -376,13 +389,114 @@ export class Session {
     };
     // A schedule's command no turn took yet is not this turn's cause.
     this.trigger = undefined;
-    this.ensureQuery();
-    this.input?.push({
-      type: "user",
-      message: { role: "user", content: text },
-      parent_tool_use_id: null,
-      uuid: uuid as SDKUserMessage["uuid"],
+    this.deliver(this.turn, cmd, messageId, uuid, text, attachments, false);
+  }
+
+  // deliver pushes the message into the prompt stream, its images first. The
+  // files are read before; messages leave in the order they came, so one
+  // without attachments waits for the reads of those before it. A message
+  // whose images cannot be read, or whose turn was stopped meanwhile, is not
+  // sent and its turn ends here. The pushed message is neither
+  // logged nor recorded: it carries the image bytes.
+  private deliver(
+    turn: RunningTurn,
+    cmd: string,
+    messageId: string,
+    uuid: string,
+    text: string,
+    attachments: Attachment[],
+    merged: boolean,
+  ): void {
+    const push = (images: ImageBlock[]) => {
+      this.ensureQuery();
+      this.input?.push({
+        type: "user",
+        message: {
+          role: "user",
+          content:
+            images.length === 0 ? text : [...images, { type: "text", text }],
+        },
+        parent_tool_use_id: null,
+        uuid: uuid as SDKUserMessage["uuid"],
+      });
+    };
+    if (attachments.length === 0 && this.deliveries === 0) {
+      push([]);
+      return;
+    }
+    const loaded = loadImages(this.spec.attachmentsDir, attachments).then(
+      (images) => ({ images }),
+      (err: unknown) => ({ err }),
+    );
+    this.deliveries++;
+    // Until it is pushed, no result ends the turn (see Turn.unsent).
+    turn.unsent = true;
+    this.deliveryChain = this.deliveryChain.then(async () => {
+      try {
+        const r = await loaded;
+        turn.unsent = false;
+        // The turn ended while the files were read (the query was lost, a
+        // shutdown): the message never reached the agent, and the owner is
+        // told so. It is not sent again.
+        if (this.turn !== turn) {
+          await this.emit(
+            notice("sidecar_message_dropped", "warning", { messageId }),
+            cmd,
+          );
+          return;
+        }
+        // Stopped while the files were read: the message is not sent. No
+        // result of Claude Code's ends the turn (no query yet, an idle one, or
+        // a provider turn whose unstamped result no longer belongs to it), so
+        // it ends here, before the grace would close the query.
+        if (turn.interrupted || this.stopping) {
+          turn.interrupted = true;
+          await this.lost();
+          return;
+        }
+        if ("err" in r) {
+          await this.undeliverable(turn, cmd, messageId, r.err, merged);
+          return;
+        }
+        push(r.images);
+      } catch (err) {
+        this.deps.log(`message ${messageId} not delivered: ${errorText(err)}`);
+      } finally {
+        this.deliveries--;
+      }
     });
+  }
+
+  // undeliverable fails the turn of a message whose attachments could not
+  // be read, the way a query that cannot start does.
+  private async undeliverable(
+    turn: RunningTurn,
+    cmd: string,
+    messageId: string,
+    err: unknown,
+    merged: boolean,
+  ): Promise<void> {
+    this.deps.log(`message ${messageId} not sent: ${errorText(err)}`);
+    await this.emit(
+      notice("sidecar_attachment_failed", "error", {
+        messageId,
+        reason: errorText(err),
+      }),
+      cmd,
+    );
+    if (this.turn !== turn) return;
+    const q = this.q;
+    await this.lost(ATTACHMENT_FAILED);
+    if (merged && q !== undefined) {
+      // The provider turn ran on and stood for this message, which never
+      // reached it: it is stopped. Its result, unstamped, ends no turn of
+      // the owner's.
+      try {
+        await q.interrupt();
+      } catch (err2) {
+        this.deps.log(`interrupt failed: ${errorText(err2)}`);
+      }
+    }
   }
 
   private ensureQuery(): void {
@@ -768,7 +882,7 @@ export class Session {
   // lost ends a turn whose query is gone (Claude Code exited or the SDK
   // failed): the next message starts a new query that resumes the session.
   // The end of a turn the session announced is marked, as the result's is.
-  private async lost(): Promise<void> {
+  private async lost(errorCode = "provider_exited"): Promise<void> {
     this.cancelRequests(CANCELLED);
     const turn = this.turn;
     if (turn === undefined) return;
@@ -777,7 +891,7 @@ export class Session {
     const durationMs = this.now() - turn.startedAt;
     const data: TurnEnded = turn.interrupted
       ? { outcome: "interrupted", durationMs }
-      : { outcome: "error", durationMs, errorCode: "provider_exited" };
+      : { outcome: "error", durationMs, errorCode };
     if (turn.provider === true) data.origin = "provider";
     await this.emit({ kind: "turn.ended", data });
   }

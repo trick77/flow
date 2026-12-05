@@ -6,7 +6,7 @@
 // is taken from the SDK's documentation and types: "[docs only]" until a
 // recorded real session confirms it.
 
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -30,6 +30,21 @@ import type { QueryFn } from "./session.js";
 import { messageUUID, Session } from "./session.js";
 import { DraftWriter, parseLine, runSidecar } from "./stdio.js";
 import { draftErrors, fixtureLines } from "./testing/schema.js";
+
+// attachmentReads.gate, when set, holds every attachment read open until it resolves.
+const attachmentReads = vi.hoisted(() => ({
+  gate: undefined as Promise<void> | undefined,
+}));
+vi.mock("./attachments.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./attachments.js")>();
+  return {
+    ...real,
+    loadImages: async (...args: Parameters<typeof real.loadImages>) => {
+      await attachmentReads.gate;
+      return real.loadImages(...args);
+    },
+  };
+});
 
 const SID = "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d";
 const CWD = "/home/flow/work/.sessions/flaky";
@@ -1803,6 +1818,289 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(sdk.calls).toHaveLength(0);
     expect(h.drafts).toEqual([]);
     await h.close();
+  });
+
+  it("sends a message's attachments as image blocks before its text; one without stays plain text", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "flow-att-"));
+    const png = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7,
+    ]);
+    writeFileSync(join(dir, "img-1"), png);
+    const recordPath = join(mkdtempSync(join(tmpdir(), "flow-rec-")), "r");
+    const got: SDKUserMessage[] = [];
+    const sdk = fakeSDK([
+      async (ctx) => {
+        for (;;) {
+          const u = await ctx.next();
+          if (u === undefined) return;
+          got.push(u);
+          ctx.emit(result(u));
+        }
+      },
+    ]);
+    const h = harness(sdk.query, { recordPath });
+    h.start({ attachmentsDir: dir });
+    const attachment = {
+      id: "img-1",
+      name: "shot.gif",
+      mediaType: "image/gif",
+      size: png.length,
+    };
+    h.send("message.send", {
+      messageId: "m1",
+      text: "look",
+      origin: "user",
+      attachments: [attachment],
+    });
+    await h.kind("turn.ended");
+    h.send("message.send", { messageId: "m2", text: "plain", origin: "user" });
+    await h.kind("turn.ended");
+    await h.close();
+    expect(got.map(messageText)).toEqual([
+      [
+        {
+          type: "image",
+          source: {
+            type: "base64",
+            media_type: "image/png",
+            data: png.toString("base64"),
+          },
+        },
+        { type: "text", text: "look" },
+      ],
+      "plain",
+    ]);
+    const b64 = png.toString("base64");
+    expect(h.lines.join("\n")).not.toContain(b64);
+    expect(h.stderr()).not.toContain(b64);
+    expect(readFileSync(recordPath, "utf8")).not.toContain(b64);
+  });
+
+  it("a stop while a message's files are read ends its turn as interrupted; the message is never sent and the query stays", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "flow-att-"));
+    writeFileSync(
+      join(dir, "img-1"),
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7]),
+    );
+    const got: SDKUserMessage[] = [];
+    const sdk = fakeSDK([
+      async (ctx) => {
+        for (;;) {
+          const u = await ctx.next();
+          if (u === undefined) return;
+          got.push(u);
+          ctx.emit(result(u));
+        }
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start({ attachmentsDir: dir });
+    h.send("message.send", { messageId: "m0", text: "first", origin: "user" });
+    await h.kind("turn.ended");
+    let release = () => {};
+    attachmentReads.gate = new Promise<void>((r) => (release = r));
+    try {
+      h.send("message.send", {
+        messageId: "m1",
+        text: "look",
+        origin: "user",
+        attachments: [
+          { id: "img-1", name: "a.png", mediaType: "image/png", size: 9 },
+        ],
+      });
+      await settle(20);
+      h.send("turn.interrupt", {});
+      await waitFor(() => sdk.calls[0].interrupts === 1, "the interrupt");
+    } finally {
+      attachmentReads.gate = undefined;
+      release();
+    }
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      outcome: "interrupted",
+    });
+    h.send("message.send", { messageId: "m2", text: "again", origin: "user" });
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      outcome: "completed",
+    });
+    // Past the 500 ms grace: it closed nothing.
+    await settle(600);
+    expect(sdk.calls[0].closed).toBe(false);
+    await h.close();
+    expect(got.map(messageText)).toEqual(["first", "again"]);
+    expect(sdk.calls).toHaveLength(1);
+  });
+
+  it("a result that comes while a message's files are read does not end its turn; the message goes out after", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "flow-att-"));
+    writeFileSync(
+      join(dir, "img-1"),
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7]),
+    );
+    const got: SDKUserMessage[] = [];
+    let stray = () => {};
+    const strayDue = new Promise<void>((r) => (stray = r));
+    const sdk = fakeSDK([
+      async (ctx) => {
+        // An older CLI: no result is stamped, so an unstamped one would end
+        // whatever turn runs.
+        got.push((await ctx.next())!);
+        ctx.emit(result(undefined));
+        await strayDue;
+        ctx.emit(result(undefined));
+        const u = await ctx.next();
+        if (u === undefined) return;
+        got.push(u);
+        ctx.emit(result(undefined));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start({ attachmentsDir: dir });
+    h.send("message.send", { messageId: "m0", text: "first", origin: "user" });
+    await h.kind("turn.ended");
+    let release = () => {};
+    attachmentReads.gate = new Promise<void>((r) => (release = r));
+    try {
+      h.send("message.send", {
+        messageId: "m1",
+        text: "look",
+        origin: "user",
+        attachments: [
+          { id: "img-1", name: "a.png", mediaType: "image/png", size: 9 },
+        ],
+      });
+      await settle(20);
+      stray();
+      await h.until(
+        (d) =>
+          d.kind === "provider.passthrough" &&
+          (d.data as { name: string }).name === "result",
+        "the stray result passed through",
+      );
+    } finally {
+      attachmentReads.gate = undefined;
+      release();
+    }
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      outcome: "completed",
+    });
+    await h.close();
+    expect(got).toHaveLength(2);
+    expect(messageText(got[1])).toMatchObject([
+      { type: "image" },
+      { type: "text", text: "look" },
+    ]);
+    expect(h.drafts.filter((d) => d.kind === "turn.ended")).toHaveLength(2);
+    expect(
+      h.drafts.some(
+        (d) =>
+          d.kind === "notice" &&
+          (d.data as { code: string }).code === "sidecar_message_dropped",
+      ),
+    ).toBe(false);
+  });
+
+  it("a message whose turn ended while its files were read is dropped with a notice", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "flow-att-"));
+    writeFileSync(
+      join(dir, "img-1"),
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7]),
+    );
+    const got: SDKUserMessage[] = [];
+    let exit = () => {};
+    const exitDue = new Promise<void>((r) => (exit = r));
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        got.push(u!);
+        ctx.emit(result(u));
+        // Claude Code exits while the next message's files are read.
+        await exitDue;
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start({ attachmentsDir: dir });
+    h.send("message.send", { messageId: "m0", text: "first", origin: "user" });
+    await h.kind("turn.ended");
+    let release = () => {};
+    attachmentReads.gate = new Promise<void>((r) => (release = r));
+    const cmd = h.send("message.send", {
+      messageId: "m1",
+      text: "look",
+      origin: "user",
+      attachments: [
+        { id: "img-1", name: "a.png", mediaType: "image/png", size: 9 },
+      ],
+    });
+    try {
+      await settle(20);
+      exit();
+      expect((await h.kind("turn.ended")).data).toMatchObject({
+        outcome: "error",
+        errorCode: "provider_exited",
+      });
+    } finally {
+      attachmentReads.gate = undefined;
+      release();
+    }
+    const n = await h.kind("notice");
+    expect(n.cmd).toBe(cmd);
+    expect(n.data).toEqual({
+      code: "sidecar_message_dropped",
+      level: "warning",
+      params: { messageId: "m1" },
+    });
+    await h.close();
+    expect(got.map(messageText)).toEqual(["first"]);
+    expect(sdk.calls).toHaveLength(1);
+  });
+
+  it("fails the turn of a message whose attachment cannot be read, with no image dropped silently", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "flow-att-"));
+    writeFileSync(join(dir, "doc"), "not an image");
+    const got: SDKUserMessage[] = [];
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        if (u !== undefined) {
+          got.push(u);
+          ctx.emit(result(u));
+        }
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start({ attachmentsDir: dir });
+    const cmd = h.send("message.send", {
+      messageId: "m1",
+      text: "look",
+      origin: "user",
+      attachments: [
+        { id: "doc", name: "a.png", mediaType: "image/png", size: 12 },
+      ],
+    });
+    const n = await h.kind("notice");
+    expect(n.cmd).toBe(cmd);
+    expect(n.data).toMatchObject({
+      code: "sidecar_attachment_failed",
+      level: "error",
+      params: { messageId: "m1" },
+    });
+    expect((n.data as { params: { reason: string } }).params.reason).toMatch(
+      /doc/,
+    );
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      outcome: "error",
+      errorCode: "attachment_failed",
+    });
+    // No query started for it; the next message starts its turn as usual.
+    expect(sdk.calls).toHaveLength(0);
+    h.send("message.send", { messageId: "m2", text: "again", origin: "user" });
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      outcome: "completed",
+    });
+    await h.close();
+    expect(got.map(messageText)).toEqual(["again"]);
   });
 
   it("[docs only] a resume start passes resume, never sessionId", async () => {

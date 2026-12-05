@@ -92,4 +92,48 @@ describe("parseLine", () => {
     });
     expect(parseLine("{")).toEqual({ type: "invalid", reason: "not_json" });
   });
+
+  it("takes up to ten attachments with bare file name ids, refuses the rest", () => {
+    const send = (attachments: unknown) =>
+      parseLine(
+        JSON.stringify({
+          v: 1,
+          id: "c",
+          kind: "message.send",
+          data: { messageId: "m", text: "hi", origin: "user", attachments },
+        }),
+      );
+    const a = (id: unknown) => ({
+      id,
+      name: "x.png",
+      mediaType: "image/png",
+      size: 1,
+    });
+    expect(send([a("0193a8f2-5d1e-7c3a"), a("img_1.png")]).type).toBe(
+      "command",
+    );
+    expect(send(undefined).type).toBe("command");
+    expect(send([]).type).toBe("command");
+    const many = Array.from({ length: 10 }, (_, i) => a(`a${i}`));
+    expect(send(many).type).toBe("command");
+    for (const bad of [
+      [...many, a("a10")],
+      "a1",
+      [null],
+      [[]],
+      [a(1)],
+      [a("")],
+      [a(".hidden")],
+      [a("../etc")],
+      [a("a/b")],
+      [a("a\\b")],
+      [a("x".repeat(65))],
+    ]) {
+      expect(send(bad), JSON.stringify(bad)).toEqual({
+        type: "invalid",
+        reason: "data.attachments",
+        id: "c",
+      });
+    }
+  });
 });
