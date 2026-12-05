@@ -2991,6 +2991,11 @@ func (r *run) command(c event.Command) {
 			r.killShells(r.ctx, p.RunID)
 			return
 		}
+		if p.TaskID != "" {
+			// The stop of one provider task (Claude's task_id): OpenCode has no such task, so it names none that
+			// runs, which is nothing. Never taken as a stop of the run.
+			return
+		}
 		r.interrupt(p)
 	case event.CmdSettingsSet:
 		r.settings(c)

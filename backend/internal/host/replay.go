@@ -177,6 +177,11 @@ func (r *Replay) play(ctx context.Context, turn string, out chan<- event.EventDr
 						return false
 					}
 				case event.CmdTurnInterrupt:
+					// The demo runs no background task: the stop of one is a stop of a task not running, nothing.
+					var p event.TurnInterrupt
+					if json.Unmarshal(c.Data, &p) == nil && p.TaskID != "" {
+						continue
+					}
 					timer.Stop()
 					return end(event.TurnOutcomeInterrupted, nil)
 				case event.CmdPermissionReply:

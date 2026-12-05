@@ -121,6 +121,9 @@ type Service struct {
 	locks   map[string]*sessionLock
 	// lastActive is each session's last activity (Touch), in memory only: a Flow restart restarts every clock.
 	lastActive map[string]time.Time
+	// scheduled is, per session, whether its host has work scheduled (the last schedule.updated was not empty), in
+	// memory only. A session missing has not been looked at since Flow started: scheduledWork reads its log.
+	scheduled map[string]bool
 	// flushing: FlushTitles began, no title call starts any more (guarded by mu, as titling.Go is).
 	flushing bool
 }
@@ -554,8 +557,9 @@ var noActivity = []event.EventKind{event.KindPermissionRequested, event.KindQues
 	event.KindScheduleUpdated}
 
 // IdleStop stops the host of every session without activity for IdleStopAfter (Touch, mirrored events); the
-// sandbox stays up and the next message resumes the session. A turn at work keeps its host (busy). A sandbox that
-// does not run is never started for it.
+// sandbox stays up and the next message resumes the session. A turn at work keeps its host (busy), and so does work
+// the agent scheduled (scheduledWork): a wake-up or cron dies with the host. A sandbox that does not run is never
+// started for it.
 // The count of hosts stopped; a session that failed is logged and tried again by the next pass. A no-op while
 // IdleStopAfter is 0.
 func (s *Service) IdleStop(ctx context.Context) (int, error) {
@@ -631,6 +635,7 @@ func (s *Service) idleStopOne(ctx context.Context, api flowdproto.API, id string
 	st, err := api.Session(ctx, id)
 	if errors.Is(err, flowdproto.ErrNotFound) {
 		s.dropClock(id)
+		s.setScheduled(id, false)
 		return false, nil
 	}
 	if err != nil {
@@ -638,6 +643,14 @@ func (s *Service) idleStopOne(ctx context.Context, api flowdproto.API, id string
 	}
 	if st.Unit != flowdproto.UnitActive {
 		s.dropClock(id)
+		s.setScheduled(id, false)
+		return false, nil
+	}
+	pending, err := s.scheduledWork(ctx, api, id)
+	if err != nil {
+		return false, err
+	}
+	if pending {
 		return false, nil
 	}
 	if err := s.stop(ctx, api, id, false); err != nil {
@@ -646,6 +659,83 @@ func (s *Service) idleStopOne(ctx context.Context, api flowdproto.API, id string
 	s.dropClock(id)
 	s.Log.Info("idle session host stopped", "session", id, "idle", idle.Round(time.Second))
 	return true, nil
+}
+
+// scheduleRecoverWait bounds scheduledWork's read of a session's log.
+const scheduleRecoverWait = 30 * time.Second
+
+// setScheduled records whether the session's host has work scheduled now: the mirror's latest schedule.updated, a
+// new host (none yet), a host that ended (none any more).
+func (s *Service) setScheduled(id string, pending bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.scheduled == nil {
+		s.scheduled = map[string]bool{}
+	}
+	s.scheduled[id] = pending
+}
+
+func (s *Service) dropScheduled(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.scheduled, id)
+}
+
+// scheduledWork reports whether the session's running host has work scheduled (a wake-up, a cron): an idle stop
+// would end it with the agent process, so such a host is kept (owner decision). A session not seen since Flow
+// started (a restart) is read from its log once, up to the read-back's end: its last schedule.updated, or none
+// when a host started after it (session.started, session.resumed: a new process has nothing scheduled). What the
+// mirror recorded meanwhile wins: it is newer than the read-back.
+func (s *Service) scheduledWork(ctx context.Context, api flowdproto.API, id string) (bool, error) {
+	s.mu.Lock()
+	pending, ok := s.scheduled[id]
+	s.mu.Unlock()
+	if ok {
+		return pending, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, scheduleRecoverWait)
+	defer cancel()
+	pending = false
+	for e, err := range api.Events(ctx, id, 0) {
+		if err != nil {
+			return false, fmt.Errorf("reading the schedule from the log: %w", err)
+		}
+		if e.Kind == event.KindStreamCaughtUp {
+			break
+		}
+		if p, ok := scheduleChange(e); ok {
+			pending = p
+		}
+	}
+	if ctx.Err() != nil {
+		return false, fmt.Errorf("reading the schedule from the log: %w", ctx.Err())
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.scheduled[id]; ok {
+		return p, nil
+	}
+	if s.scheduled == nil {
+		s.scheduled = map[string]bool{}
+	}
+	s.scheduled[id] = pending
+	return pending, nil
+}
+
+// scheduleChange is what an event says about the host's scheduled work: a schedule.updated its items, a host's
+// start (session.started, session.resumed) none. ok false for every other event.
+func scheduleChange(e event.Event) (pending, ok bool) {
+	switch e.Kind {
+	case event.KindScheduleUpdated:
+		p, err := e.Payload()
+		if err != nil {
+			return false, false
+		}
+		return len(p.(*event.ScheduleUpdated).Items) > 0, true
+	case event.KindSessionStarted, event.KindSessionResumed:
+		return false, true
+	}
+	return false, false
 }
 
 // RunIdle applies the idle stop at once and then every IdleTick until ctx ends; at once returns while IdleStopAfter
@@ -1080,6 +1170,8 @@ func (s *Service) stop(ctx context.Context, api flowdproto.API, id string, remov
 	}
 	if err := api.StopSession(ctx, id, remove); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
 		errs = append(errs, err)
+	} else {
+		s.setScheduled(id, false) // the schedules died with the agent process
 	}
 	return errors.Join(errs...)
 }
@@ -1462,6 +1554,7 @@ func (s *Service) follow(ctx context.Context, id string, f *follower) {
 			delete(s.follows, id)
 		}
 		s.mu.Unlock()
+		s.dropScheduled(id) // archived or gone; read from the log again should it come back
 	}()
 	maxRetry := s.MaxRetry
 	if maxRetry == 0 {
@@ -1491,6 +1584,7 @@ func (s *Service) follow(ctx context.Context, id string, f *follower) {
 			case err == nil:
 				s.mirrorPass(ctx, api, se, unknown, tools, notes)
 			case errors.Is(err, sandboxes.ErrNotWarm):
+				s.setScheduled(id, false) // a stopped sandbox ended the host and its schedules
 				s.turnCutOff(ctx, se)
 			}
 			if NotRunning(err) {
@@ -1633,6 +1727,9 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 		last = e.Seq
 		if !slices.Contains(noActivity, e.Kind) {
 			s.Touch(se.ID)
+		}
+		if pending, ok := scheduleChange(e); ok {
+			s.setScheduled(se.ID, pending)
 		}
 		m := Mirror{LastSeq: e.Seq, At: e.TS}
 		publish := false

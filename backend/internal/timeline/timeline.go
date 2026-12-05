@@ -415,8 +415,14 @@ func (a *API) InterruptTurn(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apitypes.Invalid("runId"))
 		return
 	}
+	// A task id names one task to stop; with background or shells the stop would mean two things at once.
+	if in.TaskID != "" && (in.Background || in.Shells) {
+		httpapi.WriteError(w, apitypes.Invalid("taskId"))
+		return
+	}
 	if _, _, err := a.Sessions.CommandIfRunning(r.Context(), se.ID, "interrupt-"+store.NewID(), event.CmdTurnInterrupt,
-		event.TurnInterrupt{Background: in.Background, Shells: in.Shells, RunID: in.RunID}); err != nil {
+		event.TurnInterrupt{Background: in.Background, Shells: in.Shells, RunID: in.RunID,
+			TaskID: in.TaskID}); err != nil {
 		httpapi.WriteError(w, err)
 		return
 	}
