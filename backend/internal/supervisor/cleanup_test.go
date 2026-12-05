@@ -503,3 +503,120 @@ func TestRepoCleanup_brokenCheckout(t *testing.T) {
 		t.Errorf("checkout stayed: %v", err)
 	}
 }
+
+// The repository's kept setup results go with it: added again, the same setup job id runs the script on the new
+// checkout instead of reporting the old result.
+func TestRepoCleanup_setupRunsAgainAfterTheRepositoryIsAddedAgain(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	counter := filepath.Join(t.TempDir(), "count")
+	setup := specOf(r.setupRepo("echo ran >> " + counter + "\n"))
+	if _, err := r.api.StartJob(ctx, setup); err != nil {
+		t.Fatal(err)
+	}
+	if st := r.waitJob(setup.ID); st.ExitCode != 0 || runs(t, counter) != 1 {
+		t.Fatalf("setup %+v, runs %d", st, runs(t, counter))
+	}
+	if st := r.runRepoCleanup(repoCleanupSpec("trick77/setup", 1)); st.ExitCode != 0 {
+		t.Fatalf("cleanup %+v, log %q", st, r.jobLog(st.ID))
+	}
+	for _, p := range []string{layout.JobResult(setup.ID), layout.JobLog(setup.ID)} {
+		if _, err := os.Lstat(filepath.Join(r.root, p)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s stayed: %v", p, err)
+		}
+	}
+	if _, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/setup",
+		DefaultBranch: "master"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.api.StartJob(ctx, setup); err != nil {
+		t.Fatal(err)
+	}
+	if st := r.waitJob(setup.ID); st.ExitCode != 0 || runs(t, counter) != 2 {
+		t.Errorf("setup after the repository came back %+v, runs %d", st, runs(t, counter))
+	}
+}
+
+// stuckSetupUnits never stops a setup job's unit: its stop succeeds and the unit runs on.
+type stuckSetupUnits struct{ *procUnits }
+
+func (u stuckSetupUnits) Stop(ctx context.Context, unit string) error {
+	if strings.HasPrefix(unit, "flow-job-"+layout.SetupJobPrefix) {
+		return nil
+	}
+	return u.procUnits.Stop(ctx, unit)
+}
+
+// A setup job of the repository that still runs is stopped before anything goes; one that will not stop fails the
+// cleanup's start with nothing removed.
+func TestRepoCleanup_stopsARunningSetupJob(t *testing.T) {
+	for _, stuck := range []bool{false, true} {
+		t.Run(map[bool]string{false: "stops", true: "stuck"}[stuck], func(t *testing.T) {
+			r := newRig(t)
+			ctx := context.Background()
+			if stuck {
+				r.over = stuckSetupUnits{r.units}
+				r.flowd()
+				if err := r.api.PutEnv(ctx, flowdproto.Env{Revision: 1}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setup := specOf(r.setupRepo("sleep 60\n"))
+			if st, err := r.api.StartJob(ctx, setup); err != nil || !st.Running() {
+				t.Fatalf("setup %+v, %v", st, err)
+			}
+			unit := layout.JobUnit(setup.ID)
+			checkout := filepath.Join(r.root, layout.Checkout(testPD, "setup"))
+			spec := repoCleanupSpec("trick77/setup", 1)
+			_, err := r.api.StartJob(ctx, spec)
+			st, _ := r.units.State(ctx, unit)
+			if stuck {
+				if err == nil || st != flowdproto.UnitActive {
+					t.Errorf("start with a setup job that runs on: %v, setup unit %s", err, st)
+				}
+				if _, err := os.Stat(filepath.Join(checkout, layout.SetupScript)); err != nil {
+					t.Errorf("checkout touched: %v", err)
+				}
+				if slices.Contains(r.units.started, layout.JobUnit(spec.ID)) {
+					t.Error("the cleanup's unit started")
+				}
+				return
+			}
+			if err != nil || st != flowdproto.UnitMissing {
+				t.Fatalf("start: %v, setup unit %s", err, st)
+			}
+			if done := r.waitJob(spec.ID); done.ExitCode != 0 {
+				t.Errorf("cleanup %+v, log %q", done, r.jobLog(spec.ID))
+			}
+			if _, err := os.Lstat(checkout); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("checkout stayed: %v", err)
+			}
+		})
+	}
+}
+
+// A worktree no session owns keeps nothing: one the agent made in the project's work directory goes with the
+// checkout, one outside it only loses its registration.
+func TestRepoCleanup_foreignWorktrees(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit"}); err != nil {
+		t.Fatal(err)
+	}
+	checkout := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
+	scratch := filepath.Join(r.root, layout.ProjectWork(testPD), "scratch")
+	outside := filepath.Join(t.TempDir(), "outside")
+	gitRun(t, checkout, "worktree", "add", "--quiet", "--detach", scratch)
+	gitRun(t, checkout, "worktree", "add", "--quiet", "--detach", outside)
+	if st := r.runRepoCleanup(repoCleanupSpec("trick77/toolkit", 1)); st.ExitCode != 0 {
+		t.Fatalf("cleanup %+v, log %q", st, r.jobLog(st.ID))
+	}
+	for _, p := range []string{checkout, scratch} {
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s stayed: %v", p, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(outside, "README")); err != nil {
+		t.Errorf("a directory outside the project went: %v", err)
+	}
+}

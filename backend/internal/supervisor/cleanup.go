@@ -85,6 +85,9 @@ func (s *Supervisor) startRepoCleanup(ctx context.Context, j flowdproto.JobSpec)
 	}
 	pd := j.ProjectDir
 	return s.startJobUnit(ctx, j, func() (jobArgv, []any, error) {
+		if err := s.stopSetupJobs(ctx, key); err != nil {
+			return nil, nil, err
+		}
 		for _, id := range j.SessionIDs {
 			if err := s.dropArchivedSession(ctx, id); err != nil {
 				return nil, nil, fmt.Errorf("session %s: %w", id, err)
@@ -105,6 +108,47 @@ func (s *Supervisor) startRepoCleanup(ctx context.Context, j flowdproto.JobSpec)
 		}
 		return argv, []any{"projectDir", pd, "sessions", len(j.SessionIDs)}, nil
 	})
+}
+
+// stopSetupJobs stops every setup job unit of the repository whose layout.SetupKey is key, each under its job unit's
+// lock as startJobUnit takes it, and fails when one still runs afterwards: its script works in the checkout (and its
+// setup worktree) the cleanup removes. Flow's own lock does not cover a job it lost track of (its restart, a wait that
+// timed out). A stopped job records no result; the cleanup removes the results the others kept.
+func (s *Supervisor) stopSetupJobs(ctx context.Context, key string) error {
+	prefix := strings.TrimSuffix(layout.JobUnit(layout.SetupJobPrefix+key+"-"), ".service")
+	units, err := s.o.Units.List(ctx, prefix+"*")
+	if err != nil {
+		return fmt.Errorf("setup jobs: %w", err)
+	}
+	for _, unit := range units {
+		id, ok := strings.CutSuffix(strings.TrimPrefix(unit, strings.TrimSuffix(layout.JobUnit(""), ".service")),
+			".service")
+		if k, _, _, setup := layout.ParseSetupJobID(id); !ok || !setup || k != key {
+			continue
+		}
+		if err := s.stopJobUnit(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// stopJobUnit stops job id's unit under its lock and reports one that still runs after the stop.
+func (s *Supervisor) stopJobUnit(ctx context.Context, id string) error {
+	unit := layout.JobUnit(id)
+	defer s.lock(unit)()
+	if err := s.o.Units.Stop(ctx, unit); err != nil {
+		return fmt.Errorf("setup job %s: %w", id, err)
+	}
+	st, err := s.o.Units.State(ctx, unit)
+	if err != nil {
+		return fmt.Errorf("setup job %s: %w", id, err)
+	}
+	if st == flowdproto.UnitActive || st == flowdproto.UnitActivating {
+		return fmt.Errorf("setup job %s still runs (%s) after its stop", id, st)
+	}
+	s.o.Log.Info("repo cleanup: setup job stopped", "job", id)
+	return nil
 }
 
 // dropArchivedSession removes what an archived session left in the sandbox before a repository cleanup removes a
@@ -340,11 +384,12 @@ func runCleanup(ctx context.Context, a jobArgs, log *slog.Logger) error {
 		})
 }
 
-// runRepoCleanup is `flowd job --kind repo_cleanup` (root): the named sessions' log directories go, then the
-// repository's setup worktree, then its main checkout below --root, never through a link (removeTreeNoFollow), unless
-// a worktree of it is still in use: git still has one registered after a prune (registeredWorktrees), or, when git
-// cannot read the checkout, a session directory still holds the repository's worktree (sessionWorktreeDirs). The job
-// fails with the checkout kept then. A path that is gone counts as removed; one that cannot be removed fails the job
+// runRepoCleanup is `flowd job --kind repo_cleanup` (root): the named sessions' log directories go, the kept results
+// of the repository's setup jobs, its setup worktree, then its main checkout below --root, never through a link
+// (removeTreeNoFollow), unless a session's worktree of it is still in use: git still has one below the project's
+// sessions root registered after a prune (registeredWorktrees, classifyWorktrees), or, when git cannot read the
+// checkout, a session directory still holds the repository's worktree (sessionWorktreeDirs). The job fails with the
+// checkout kept then. A worktree no session owns goes with the checkout. A path that is gone counts as removed; one that cannot be removed fails the job
 // (exit 1) after the others were tried.
 func runRepoCleanup(ctx context.Context, a jobArgs, log *slog.Logger) error {
 	dir, ok := repoDir(a.repo)
@@ -381,14 +426,25 @@ func runRepoCleanup(ctx context.Context, a jobArgs, log *slog.Logger) error {
 			if err := ctx.Err(); err != nil {
 				return 0, false, err
 			}
+			// Kept setup results go whatever happens to the checkout: the repository added again starts its setup
+			// job ids at attempt 0 again, and a kept result would be reported instead of the script running.
+			if n, err := dropSetupResults(a.root, layout.SetupKey(a.projectDir, dir)); err != nil {
+				w.note(fmt.Sprintf("[flow] setup job results not all removed: %v", err))
+				failed++
+			} else if n > 0 {
+				w.note(fmt.Sprintf("[flow] %d setup job files gone", n))
+			}
 			full := filepath.Join(a.root, checkout)
 			if dropRepoSetupWorktree(ctx, full, filepath.Join(a.root, layout.SetupWorktree(a.projectDir, dir))) {
 				w.note("[flow] " + layout.SetupWorktree(a.projectDir, dir) + " gone")
 			}
-			busy, err := registeredWorktrees(ctx, full)
+			var busy, foreign []string
+			paths, err := registeredWorktrees(ctx, full)
 			if err != nil && ctx.Err() == nil {
 				w.note(fmt.Sprintf("[flow] git cannot read %s (%v): judged by the session directories", checkout, err))
 				busy, err = sessionWorktreeDirs(a.root, a.projectDir, dir)
+			} else if err == nil {
+				busy, foreign = classifyWorktrees(a.root, a.projectDir, checkout, paths)
 			}
 			switch {
 			case ctx.Err() != nil:
@@ -401,6 +457,21 @@ func runRepoCleanup(ctx context.Context, a jobArgs, log *slog.Logger) error {
 					strings.Join(busy, ", ")))
 				failed++
 			default:
+				// Worktrees no session owns go first: a retry still finds the ones that failed through the checkout.
+				left := 0
+				for _, p := range foreign {
+					if err := removeTreeNoFollow(a.root, p); err != nil {
+						w.note(fmt.Sprintf("[flow] %s not removed: %v", p, err))
+						left++
+						continue
+					}
+					w.note("[flow] " + p + " gone")
+				}
+				if left > 0 {
+					w.note(fmt.Sprintf("[flow] %s kept: %d of its worktrees are left", checkout, left))
+					failed += left
+					break
+				}
 				if err := removeTreeNoFollow(a.root, checkout); err != nil {
 					w.note(fmt.Sprintf("[flow] %s not removed: %v", checkout, err))
 					failed++
@@ -475,6 +546,82 @@ func registeredWorktrees(ctx context.Context, dir string) ([]string, error) {
 		out = append(out, wt.path)
 	}
 	return out, nil
+}
+
+// classifyWorktrees sorts the worktrees git still registers in the checkout (paths as git reports them, below root)
+// into those in use, a session's (below layout.SessionsRoot, layout paths), and those to remove with the checkout:
+// one the agent made elsewhere in the project's work directory (a directory with a .git file, a worktree's mark, so
+// never another checkout). The rest (below the checkout, outside the project's work directory, the work directory
+// itself, a directory that is no worktree) only lose their registration, which goes with the checkout.
+func classifyWorktrees(root, projectDir, checkout string, paths []string) (busy, remove []string) {
+	roots := []string{root}
+	if resolved, err := filepath.EvalSymlinks(root); err == nil && resolved != root {
+		roots = append(roots, resolved) // git may report the path resolved
+	}
+	work := layout.ProjectWork(projectDir)
+	for _, p := range paths {
+		rel, ok := layoutPathBelow(filepath.Clean(p), roots, work)
+		switch {
+		case !ok || rel == work || pathAtOrBelow(rel, checkout):
+		case pathAtOrBelow(rel, layout.SessionsRoot(projectDir)):
+			busy = append(busy, rel)
+		default:
+			if fi, err := os.Lstat(filepath.Join(root, rel, ".git")); err == nil && fi.Mode().IsRegular() {
+				remove = append(remove, rel)
+			}
+		}
+	}
+	return busy, remove
+}
+
+// layoutPathBelow is p (a host path below one of roots) as a layout path at or below base; ok is false when p lies
+// elsewhere.
+func layoutPathBelow(p string, roots []string, base string) (string, bool) {
+	for _, r := range roots {
+		b := filepath.Join(r, base)
+		if p == b {
+			return base, true
+		}
+		if rest, ok := strings.CutPrefix(p, b+string(filepath.Separator)); ok {
+			return path.Join(base, filepath.ToSlash(rest)), true
+		}
+	}
+	return "", false
+}
+
+// dropSetupResults removes the logs and results the repository's setup jobs (layout.SetupJobID with key) left in
+// layout.JobDir below root, never through a link (os.Remove removes a link as itself), and reports how many went.
+func dropSetupResults(root, key string) (int, error) {
+	entries, err := os.ReadDir(filepath.Join(root, layout.JobDir))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	var errs []error
+	for _, e := range entries {
+		p := ""
+		if id, ok := strings.CutSuffix(e.Name(), ".log"); ok {
+			if k, _, _, setup := layout.ParseSetupJobID(id); setup && k == key {
+				p = layout.JobLog(id)
+			}
+		} else if id, ok := strings.CutSuffix(e.Name(), ".json"); ok {
+			if k, _, _, setup := layout.ParseSetupJobID(id); setup && k == key {
+				p = layout.JobResult(id)
+			}
+		}
+		if p == "" {
+			continue
+		}
+		if err := os.Remove(filepath.Join(root, p)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+			continue
+		}
+		n++
+	}
+	return n, errors.Join(errs...)
 }
 
 // registered is one entry of `git worktree list --porcelain`.
