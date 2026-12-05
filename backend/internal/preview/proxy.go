@@ -55,12 +55,24 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 			"The sandbox is not running. Start it from Flow, then reload.")
 		return
 	}
+	if s.otherSession(r.Context(), api, id, h.Port) {
+		page(w, http.StatusForbidden, "Another session's port",
+			"This port belongs to another session. Open it from that session in Flow.")
+		return
+	}
 	out := r.Clone(r.Context())
 	out.Header.Del("Authorization")
 	s.forwardCookies(out.Header)
 	s.touch(id)
 	cf := &cookieFilter{ResponseWriter: w, keep: s.keepSetCookie}
-	api.Port(h.Port).ServeHTTP(cf, out)
+	rf := &refusalCatcher{ResponseWriter: cf}
+	api.Port(h.Port).ServeHTTP(rf, out)
+	if rf.refused {
+		clear(w.Header())
+		page(w, http.StatusNotFound, "Nothing listening",
+			"Nothing listens on this port yet. Start the dev server, then reload.")
+		return
+	}
 	// An answer that wrote nothing has its header sent by net/http after this returns: filter it here too.
 	cf.filter()
 	// flowdclient's proxy answers 502 when flowd cannot be reached; an app's own 502 costs only one Warm more.
@@ -399,6 +411,56 @@ func (c *cookieFilter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 func (c *cookieFilter) Flush() {
 	c.filter()
 	_ = http.NewResponseController(c.ResponseWriter).Flush()
+}
+
+// headerPortRefused marks flowd's own 404 for a port its scan does not list (flowd's supervisor sets it and strips
+// it from every app answer, so an app's own 404 never carries it).
+const headerPortRefused = "Flow-Port-Refused"
+
+// refusalCatcher holds back flowd's own 404 refusal (headerPortRefused) so serve can answer its page instead; every
+// other answer passes on, the header stripped.
+type refusalCatcher struct {
+	http.ResponseWriter
+	refused bool
+	wrote   bool
+}
+
+func (c *refusalCatcher) check(code int) {
+	if c.wrote {
+		return
+	}
+	c.wrote = true
+	hd := c.Header()
+	c.refused = code == http.StatusNotFound && hd.Get(headerPortRefused) != ""
+	hd.Del(headerPortRefused)
+}
+
+func (c *refusalCatcher) WriteHeader(code int) {
+	// 1xx responses are not the final header.
+	if code >= 200 || code == http.StatusSwitchingProtocols {
+		c.check(code)
+	}
+	if !c.refused {
+		c.ResponseWriter.WriteHeader(code)
+	}
+}
+
+func (c *refusalCatcher) Write(b []byte) (int, error) {
+	c.check(http.StatusOK)
+	if c.refused {
+		return len(b), nil
+	}
+	return c.ResponseWriter.Write(b)
+}
+
+// Unwrap lets http.ResponseController reach Flush, Hijack and the deadlines.
+func (c *refusalCatcher) Unwrap() http.ResponseWriter { return c.ResponseWriter }
+
+// Flush passes on unless the answer is held back.
+func (c *refusalCatcher) Flush() {
+	if !c.refused {
+		_ = http.NewResponseController(c.ResponseWriter).Flush()
+	}
 }
 
 // page answers a minimal HTML page of fixed text.

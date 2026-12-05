@@ -54,6 +54,10 @@ func canonicalPort(s string) (int, bool) {
 	return n, err == nil && n >= 1 && n <= 65535
 }
 
+// headerPortRefused marks flowd's own 404 for a port the scan does not list, so Flow can tell it from an app's 404
+// (the preview package matches the same name). An app's answer never carries it: the proxy strips it.
+const headerPortRefused = "Flow-Port-Refused"
+
 // portPrefix starts flowdproto.RoutePort's paths.
 const portPrefix = "/v1/ports/"
 
@@ -89,6 +93,7 @@ func (c *portCache) proxy(w http.ResponseWriter, r *http.Request) {
 		listed = listed || l.Port == port
 	}
 	if !listed {
+		w.Header().Set(headerPortRefused, "1")
 		writeErr(w, http.StatusNotFound, flowdproto.CodeNotFound, "port "+raw+" is not reachable")
 		return
 	}
@@ -124,7 +129,11 @@ func (c *portCache) proxy(w http.ResponseWriter, r *http.Request) {
 		},
 		Transport:     portTransport,
 		FlushInterval: -1,
-		ErrorLog:      slog.NewLogLogger(log.Handler(), slog.LevelDebug),
+		ModifyResponse: func(resp *http.Response) error {
+			resp.Header.Del(headerPortRefused)
+			return nil
+		},
+		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelDebug),
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			log.DebugContext(r.Context(), "port proxy", "port", port, "err", err)
 			writeErr(w, http.StatusBadGateway, flowdproto.CodeBusy, "port "+raw+" unreachable")

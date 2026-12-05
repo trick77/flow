@@ -55,6 +55,7 @@ export const panel = {
   openNewTab: "Open in new tab",
   openPortNewTab: "Open port {{port}} in a new tab",
   openFailed: "The preview could not be opened.",
+  popupBlocked: "The browser blocked the new tab.",
   portField: "Port",
   portPlaceholder: "Port, e.g. 5173",
   openByNumber: "Open port",

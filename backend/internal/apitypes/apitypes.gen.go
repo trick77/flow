@@ -505,7 +505,8 @@ type SetupLog struct {
 	State SandboxState `json:"state"`
 	Lines []SetupLine  `json:"lines"`
 	// Names the setup runs the log is read from: changes when any repository's setup runs again (a retry, a changed
-	// script); re-read the end.
+	// script); re-read the end. Empty (with no lines) while flowd does not answer during setup: no run, keep the
+	// lines read.
 	Run string `json:"run"`
 }
 
@@ -1175,7 +1176,7 @@ type Preview struct {
 	// https://flow-<session short id>-<port>.<preview domain>
 	URL string `json:"url"`
 	// Something listens on the port right now.
-	Listening bool `json:"listening,omitempty"`
+	Listening bool `json:"listening"`
 	// The listener belongs to no session (started outside one); every session's previews list it.
 	Shared bool `json:"shared,omitempty"`
 	// The listening process's name, when known.

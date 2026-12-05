@@ -8,7 +8,11 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { errorCode, getSetupLog } from "../api";
-import type { ErrorCode, SetupLine } from "../api/types.gen";
+import type {
+  ErrorCode,
+  SetupLine,
+  SetupLog as SetupLogAnswer,
+} from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
 
 // The API answers at most this many lines at once.
@@ -53,6 +57,12 @@ export function ofProject(
     }
     return keep;
   });
+}
+
+// noRun says an answer names no run (flowd does not answer during setup): it
+// carries no lines and must not pass for a new run's empty log.
+function noRun(got: SetupLogAnswer): boolean {
+  return got.run === "" && got.lines.length === 0;
 }
 
 // SetupLog shows the sandbox's last setup run's log in a scrollable monospace
@@ -103,6 +113,10 @@ export function SetupLog({
     try {
       const got = await getSetupLog(0, PAGE);
       if (!alive.current) return;
+      // No run: flowd does not answer for now, the lines read stay.
+      if (noRun(got) && read.current !== null && read.current.length > 0) {
+        return;
+      }
       if (read.current !== null) height.current = null;
       logRun.current = got.run;
       put(got.lines);
@@ -128,6 +142,7 @@ export function SetupLog({
         const after = have.length > 0 ? have[have.length - 1].n : 0;
         const got = await getSetupLog(after);
         if (!alive.current) return;
+        if (noRun(got) && have.length > 0) return;
         if (
           got.run !== logRun.current ||
           (got.lines.length > 0 && got.lines[0].n !== after + 1)

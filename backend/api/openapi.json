@@ -921,7 +921,7 @@
           "lines": { "type": "array", "items": { "$ref": "#/components/schemas/SetupLine" } },
           "run": {
             "type": "string",
-            "description": "Names the setup runs the log is read from: changes when any repository's setup runs again (a retry, a changed script); re-read the end."
+            "description": "Names the setup runs the log is read from: changes when any repository's setup runs again (a retry, a changed script); re-read the end. Empty (with no lines) while flowd does not answer during setup: no run, keep the lines read."
           }
         }
       },
@@ -1339,7 +1339,7 @@
       },
       "TerminalExit": { "type": "object", "required": ["code"], "properties": { "code": { "type": "integer", "description": "The shell's exit code, or 128 + the signal that ended it." } } },
       "Preview": {
-        "type": "object", "required": ["port", "url"],
+        "type": "object", "required": ["port", "url", "listening"],
         "properties": {
           "port": { "type": "integer" },
           "url": { "type": "string", "description": "https://flow-<session short id>-<port>.<preview domain>" },

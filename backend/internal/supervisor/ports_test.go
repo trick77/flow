@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -386,7 +388,7 @@ func TestPortCacheScanContext(t *testing.T) {
 		t.Errorf("next caller: %d scans, %+v", scans, ls)
 	}
 
-	// A scan past its own timeout is not cached.
+	// A scan past its own timeout answers the previous list, stale, and holds off the next scan for portsCacheFor.
 	now = now.Add(2 * time.Second)
 	scans = 0
 	c.timeout = time.Millisecond
@@ -395,13 +397,83 @@ func TestPortCacheScanContext(t *testing.T) {
 		<-ctx.Done()
 		return partial, nil
 	}
-	if ls, _ := c.get(context.Background()); !reflect.DeepEqual(ls, partial) {
+	if ls, _ := c.get(context.Background()); !reflect.DeepEqual(ls, full) {
 		t.Errorf("timed-out scan: %+v", ls)
 	}
 	c.timeout = 0
 	c.scan = func(context.Context) ([]flowdproto.Listener, error) { scans++; return full, nil }
+	now = now.Add(500 * time.Millisecond)
+	if ls, _ := c.get(context.Background()); scans != 1 || !reflect.DeepEqual(ls, full) {
+		t.Errorf("within a second of a timed-out scan: %d scans, %+v", scans, ls)
+	}
+	now = now.Add(600 * time.Millisecond)
 	if ls, _ := c.get(context.Background()); scans != 2 || !reflect.DeepEqual(ls, full) {
-		t.Errorf("after a timed-out scan: %d scans, %+v", scans, ls)
+		t.Errorf("a second after a timed-out scan: %d scans, %+v", scans, ls)
+	}
+}
+
+// A timed-out first scan has no previous list: its own stands, and still holds off the next scan.
+func TestPortCacheFirstScanTimedOut(t *testing.T) {
+	now := time.Unix(1000, 0)
+	partial := []flowdproto.Listener{{Port: 3000}}
+	scans := 0
+	c := &portCache{now: func() time.Time { return now }, timeout: time.Millisecond,
+		scan: func(ctx context.Context) ([]flowdproto.Listener, error) {
+			scans++
+			<-ctx.Done()
+			return partial, nil
+		}}
+	if ls, _ := c.get(context.Background()); !reflect.DeepEqual(ls, partial) {
+		t.Errorf("first timed-out scan: %+v", ls)
+	}
+	now = now.Add(500 * time.Millisecond)
+	if ls, _ := c.get(context.Background()); scans != 1 || !reflect.DeepEqual(ls, partial) {
+		t.Errorf("within a second: %d scans, %+v", scans, ls)
+	}
+}
+
+// Concurrent callers share one scan, and none holds the lock while it runs.
+func TestPortCacheSingleFlight(t *testing.T) {
+	now := time.Unix(1000, 0)
+	var scans atomic.Int32
+	started, finish := make(chan struct{}), make(chan struct{})
+	full := []flowdproto.Listener{{Port: 3000, Session: "s1"}}
+	c := &portCache{now: func() time.Time { return now }, scan: func(context.Context) ([]flowdproto.Listener, error) {
+		if scans.Add(1) == 1 {
+			close(started)
+		}
+		<-finish
+		return full, nil
+	}}
+	const n = 8
+	results := make(chan []flowdproto.Listener, n)
+	go func() {
+		ls, _ := c.get(context.Background())
+		results <- ls
+	}()
+	<-started
+	var wg sync.WaitGroup
+	for range n - 1 {
+		wg.Go(func() {
+			ls, _ := c.get(context.Background())
+			results <- ls
+		})
+	}
+	// The lock is free while the scan blocks: a waiting caller that gives up returns at once.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.get(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled waiter: %v", err)
+	}
+	close(finish)
+	wg.Wait()
+	for range n {
+		if ls := <-results; !reflect.DeepEqual(ls, full) {
+			t.Errorf("waiter: %+v", ls)
+		}
+	}
+	if got := scans.Load(); got != 1 {
+		t.Errorf("%d scans for %d concurrent callers", got, n)
 	}
 }
 

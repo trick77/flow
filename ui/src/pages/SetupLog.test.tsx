@@ -241,6 +241,43 @@ describe("SetupLog live", () => {
     ]);
   });
 
+  it("keeps the lines while an answer names no run", async () => {
+    const log: Parameters<typeof follow>[0] = { total: 3, run: "r1" };
+    const calls = follow(log);
+    const { rerender } = render(<SetupLog live />);
+    const pre = await screen.findByLabelText(en.setupLog);
+    // flowd does not answer for now: no run, no lines.
+    log.run = "";
+    log.total = 0;
+    // The reads change nothing shown: wait for each by its call (waitFor
+    // polls on the faked interval).
+    const reads = async (n: number) => {
+      for (let i = 0; i < 50 && calls.length < n; i++) {
+        await act(() => new Promise((r) => setTimeout(r, 0)));
+      }
+      await act(() => new Promise((r) => setTimeout(r, 0)));
+      expect(calls).toHaveLength(n);
+    };
+    await tick();
+    await reads(2);
+    rerender(<SetupLog live={false} />);
+    await reads(3);
+    rerender(<SetupLog live />);
+    await reads(4);
+    expect(pre.textContent).toBe("line 1\nline 2\nline 3");
+    log.run = "r1";
+    log.total = 4;
+    await tick();
+    await waitFor(() => expect(pre.textContent).toMatch(/line 3\nline 4$/));
+    expect(calls).toEqual([
+      "/api/sandbox/setup-log?tail=1000",
+      "/api/sandbox/setup-log?after=3",
+      "/api/sandbox/setup-log?after=3",
+      "/api/sandbox/setup-log?tail=1000",
+      "/api/sandbox/setup-log?after=3",
+    ]);
+  });
+
   it("reads the log from its end again when it starts over", async () => {
     const log = { total: 5 };
     const calls = follow(log);
