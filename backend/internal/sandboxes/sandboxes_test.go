@@ -573,3 +573,51 @@ func TestOutdated_baseImage(t *testing.T) {
 		t.Errorf("after a rebuild: %+v", d)
 	}
 }
+
+// A missing instance is not outdated: the janitor's read clears a flag set before.
+func TestOutdated_missingInstanceClears(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.rt.SetImageStale(true, nil)
+	r.m.JanitorPass(ctx)
+	if !r.m.isImageStale() {
+		t.Fatal("janitor pass: not outdated")
+	}
+	r.m.Forget()
+	if err := r.m.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.rt.Delete(ctx, InstanceName); err != nil {
+		t.Fatal(err)
+	}
+	r.m.JanitorPass(ctx)
+	if r.m.isImageStale() {
+		t.Error("missing instance: still outdated")
+	}
+}
+
+// While a bring-up holds the lock, the janitor's pass leaves the base image flag to it: a read there could land
+// after a rebuild cleared the flag.
+func TestOutdated_janitorSkipsWhileBringing(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.rt.SetImageStale(true, nil)
+	unlock := r.m.lock()
+	r.m.setBringing(true)
+	r.m.JanitorPass(ctx)
+	r.m.setBringing(false)
+	unlock()
+	if r.m.isImageStale() {
+		t.Error("janitor pass under a bring-up: flag set")
+	}
+	r.m.JanitorPass(ctx)
+	if !r.m.isImageStale() {
+		t.Error("janitor pass with the lock free: not outdated")
+	}
+}

@@ -102,9 +102,10 @@ func (m *Manager) WaitJanitor() { m.janitoring.Wait() }
 // it. Two calls: the releases and OpenCode retries under the lock (fast; skipped while a bring-up holds the lock),
 // then Docker without it, since a prune may take minutes and must not hold up a session's start. One log record
 // (logJanitor). Then the pending project cleanups (Cleanup). Last, whatever the rest did, the base image comparison
-// (refreshImage), stopped sandbox included: a base image published since the last bring-up shows outdated here.
+// (janitorRefreshImage), stopped sandbox included: a base image published since the last bring-up shows outdated
+// here.
 func (m *Manager) JanitorPass(ctx context.Context) {
-	defer m.refreshImage(ctx, InstanceName, m.janitorLog())
+	defer m.janitorRefreshImage(ctx)
 	run := janitorRun()
 	api, err := m.Warm(ctx)
 	if err != nil {
@@ -124,6 +125,18 @@ func (m *Manager) JanitorPass(ctx context.Context) {
 	m.logJanitor(ctx, run, InstanceName, r, time.Since(t0), err)
 	// A deleted project's cleanup that failed retries here too, not only at the next bring-up.
 	m.Cleanup(ctx, api)
+}
+
+// janitorRefreshImage is the janitor's base image comparison (refreshImage), under the lock: unlocked, a read of the
+// old instance could land after a rebuild cleared the flag and set it again. Skipped while a bring-up holds the lock
+// (ErrMayRun); that bring-up compares at its end.
+func (m *Manager) janitorRefreshImage(ctx context.Context) {
+	unlock, err := m.lockCtx(ctx, true)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	m.refreshImage(ctx, InstanceName, m.janitorLog())
 }
 
 // JanitorAfterStart runs flowd's janitor without Docker on a sandbox just brought up: right after a start every
