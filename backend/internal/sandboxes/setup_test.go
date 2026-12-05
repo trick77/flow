@@ -920,7 +920,7 @@ func TestDelete_waitsForTheProjectsSetup(t *testing.T) {
 	r.m.cleaning.Wait()
 	n := len(repos())
 	// A setup that read the project before the delete and took the lock after it.
-	if err := r.m.bringIn(ctx, api, p, false); err != nil {
+	if err := r.m.bringIn(ctx, api, p); err != nil {
 		t.Errorf("bringIn of a deleted project: %v", err)
 	}
 	r.m.SetupProject(pidTwo)

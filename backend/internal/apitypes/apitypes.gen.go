@@ -458,6 +458,9 @@ type Sandbox struct {
 	Step     SandboxStep `json:"step,omitempty"`
 	// The repository (owner/name) the step works on; only with checkout and setup_script.
 	StepRepo string `json:"stepRepo,omitempty"`
+	// The id of the project whose repository the step works on; only with checkout and setup_script (several
+	// projects may hold the same repository).
+	StepProject string `json:"stepProject,omitempty"`
 }
 
 // SandboxStep: The step a bring-up or a project's setup runs now; absent when none runs. create: the instance is

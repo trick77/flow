@@ -560,8 +560,9 @@ func (a *API) DeleteProject(w http.ResponseWriter, r *http.Request) {
 // the background (sandboxes.Manager.RemoveRepo). In this order: not_found for a project without such a repository and
 // invalid_request on repoId for its only one, both read before the sandbox is asked (no lock is taken for them);
 // then sandbox_busy while a bring-up or a setup of the project holds a lock; then repo_in_use, decided in the
-// removal's transaction, which checks the first two again (a race). The deleted sessions get no event of their own,
-// as a project's delete sends none for its archived ones.
+// removal's transaction, which checks the first two again (a race). sandbox_busy is not answered while only a
+// repository cleanup of the project holds its lock: the removal waits for it. After the commit, session.removed for
+// each deleted archived session, then project.updated.
 func (a *API) RemoveProjectRepo(w http.ResponseWriter, r *http.Request) {
 	id, repoID := r.PathValue("projectId"), r.PathValue("repoId")
 	defer a.lock(id)()
@@ -569,8 +570,10 @@ func (a *API) RemoveProjectRepo(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
+	var removed []string
 	rows := func(ctx context.Context) error {
-		_, err := a.Store.RemoveRepo(ctx, id, repoID)
+		ids, err := a.Store.RemoveRepo(ctx, id, repoID)
+		removed = ids
 		return err
 	}
 	if err := a.Sandboxes.RemoveRepo(r.Context(), id, repoID, rows); err != nil {
@@ -586,7 +589,11 @@ func (a *API) RemoveProjectRepo(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	// The rows are gone: the event follows even when the client went away meanwhile.
+	// The rows are gone: the events follow even when the client went away meanwhile. The deleted archived sessions
+	// first, as an archive's session.removed: another client's archived list drops them.
+	for _, sid := range removed {
+		a.publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSessionRemoved, SessionID: sid})
+	}
 	ctx, cancel := afterWrite(r)
 	defer cancel()
 	a.PublishProject(ctx, id)

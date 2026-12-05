@@ -991,8 +991,14 @@ func TestAPI_RemoveProjectRepo_archivedSessions(t *testing.T) {
 	if err != nil || len(list) != 1 || strings.Join(list[0].SessionIDs, ",") != "s1,s2,s4" {
 		t.Errorf("RepoCleanups = %+v, %v", list, err)
 	}
-	if len(*events) != 1 || (*events)[0].Project.Repos[0].ArchivedSessions != 1 {
-		t.Errorf("events %+v", *events)
+	// session.removed for each deleted session, after the commit and before the project's event.
+	var kinds []string
+	for _, e := range *events {
+		kinds = append(kinds, string(e.Kind)+" "+e.SessionID)
+	}
+	if strings.Join(kinds, ",") != "session.removed s1,session.removed s2,session.removed s4,project.updated " ||
+		(*events)[3].Project.Repos[0].ArchivedSessions != 1 {
+		t.Errorf("events %v", kinds)
 	}
 	// None archived: the field is absent.
 	w = call(t, a.GetProject, "GET", "/", "", map[string]string{"projectId": "p2"})
@@ -1071,7 +1077,7 @@ type cancelOnRows struct {
 	cancel context.CancelFunc
 }
 
-func (c *cancelOnRows) RemoveRepo(ctx context.Context, id, repoID string, rows func(context.Context) error) error {
+func (c *cancelOnRows) RemoveRepo(ctx context.Context, _, _ string, rows func(context.Context) error) error {
 	err := rows(context.WithoutCancel(ctx))
 	c.cancel()
 	return err

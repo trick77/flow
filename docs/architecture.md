@@ -915,10 +915,12 @@ push flowd, `Hello`, `PUT /v1/env`, clone every project's repos not yet on the w
 unchanged setup script not run again). The sandbox stays up: it stops only by hand or for a rebuild; there is no stop of the
 whole sandbox for memory (the earlier least-recently-used stop is gone).
 While a bring-up or a project's setup works, the API's `Sandbox.step` names the phase (`create`, `start`,
-`connect`, `flowd`, `env`, `checkout`, `setup_script`), `stepRepo` the repository of the last two; absent when
-none runs. In memory only (no column): each piece of work (the bring-up, each project's sync, which run at once
-under their project's lock) owns its step and drops it when it ends, failed or not; the latest one that names a
-step is reported. A session's start (`ProjectReady`) names no checkout: its fetch of a set-up project is no setup
+`connect`, `flowd`, `env`, `checkout`, `setup_script`), `stepRepo` the repository of the last two and
+`stepProject` its project's id (several projects may hold one repository); absent when none runs. In memory only
+(no column): each piece of work (the bring-up, each project's sync, which run at once under their project's lock)
+owns its step and drops it when it ends, failed or not; the latest one that names a step is reported. An outcome
+that ends the instance's work (stopped, failed, the instance dropped) blanks every owner's step; a warm one leaves
+a project's sync running under its own lock with its step. A session's start (`ProjectReady`) names no checkout: its fetch of a set-up project is no setup
 and publishes nothing; a script it really starts is named.
 
 **Session idle.** Per session: a session's host stops after `BACKEND_SESSION_IDLE_STOP` (default 60 min, 0 off)
@@ -1067,14 +1069,17 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   pending: the setup finishes that cleanup before it clones (below).
 - **Repository remove** (`DELETE /api/projects/{id}/repos/{repoId}`). In this order: `not_found` for a project
   without that repository and `invalid_request` on `repoId` for the project's only one, both read before any lock is
-  asked for; `sandbox_busy` while a bring-up or a setup of the project holds a lock; `repo_in_use` while a session
+  asked for; `sandbox_busy` while a bring-up or a setup of the project holds a lock (a repository cleanup holding
+  the project's lock, the pass after an earlier removal, is waited for instead, bounded by the request and two
+  minutes; a project delete waits the same way); `repo_in_use` while a session
   that is not archived has a worktree of it (decided in the transaction, which checks the first two again). Then, in
   one transaction under both locks,
   the archived sessions with a worktree of it (their worktree rows cascade), a `repo_cleanups` record (`<project-dir>`,
   owner/name, those session ids) and the repository's row; a session made after the count fails the worktree's
   `ON DELETE RESTRICT` and rolls all of it back as `repo_in_use`. A failed setup of the repository goes with it: the
-  project is no longer blocked. `project.updated` follows (it re-pushes the project list), also when the client
-  disconnected after the commit; the deleted sessions get no event of their own, as for a project delete.
+  project is no longer blocked. After the commit, `session.removed` for each deleted archived session (another
+  client's archived list drops them), then `project.updated` (it re-pushes the project list), also when the client
+  disconnected after the commit.
   `ProjectRepo.archivedSessions` shows beforehand how many go.
 - **Repository cleanup.** flowd's `repo_cleanup` job works from that record: every named session first loses what an
   archive removes, then their `/srv/flow-work/sessions/<id>/` and the checkout
@@ -1191,7 +1196,7 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   bring-up holds the lock). `sandbox.updated` carries the sandbox, so the header chip and Settings follow setup →
   warm from the app stream alone; the browser never applies an answer's sandbox, which may be older than an event
   already shown. A sandbox row that cannot be read publishes no `sandbox.updated` (never a made-up `none`).
-  A change of the reported `step`/`stepRepo` publishes `sandbox.updated` too, only when it changed; a reload of
+  A change of the reported `step`/`stepRepo`/`stepProject` publishes `sandbox.updated` too, only when it changed; a reload of
   the sandbox (`Lookup`) carries it, so a reconnecting browser gets the running step.
 - At Flow's start, before any follower runs, a row still `setup` or `stopping` was left by an operation cut off (a
   restart mid bring-up, a store error after the state was written) and turns `failed` (`Manager.Reconcile`): start
