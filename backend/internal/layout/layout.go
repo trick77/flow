@@ -34,7 +34,7 @@ const (
 // Root filesystem.
 const (
 	Home     = "/home/flow"
-	BinDir   = "/opt/flow/bin"        // flowd, multi-call: also git-credential-flow and the make shim
+	BinDir   = "/opt/flow/bin"        // flowd, multi-call: host, term, job, mcp, git-credential (no make shim yet)
 	Releases = "/opt/flow/releases"   // Releases/<version>/{flowd,sidecar/}: never overwritten in place
 	State    = "/var/lib/flow"        // flowd state
 	Config   = "/etc/flow/flowd.json" // flowd's config and token, pushed by Flow, root 0600
@@ -142,8 +142,8 @@ const (
 	// session host unit (SessionEnvFile), root 0600, rewritten on every host start: the one Claude credential of the
 	// session's mode, the MCP token (the git identity is in SystemGitConfig). systemd reads it as root.
 	SessionEnvDir = Run + "/session-env"
-	// FlowdSocket takes local requests: git's credential helper (asked on every git operation), the MCP server, the
-	// gate shim.
+	// FlowdSocket takes local requests: git's credential helper (flowd git-credential, asked on every git operation)
+	// and the MCP server (flowd mcp); the gate shim is designed, not built.
 	FlowdSocket = Run + "/flowd.sock"
 	// ProjectsFile is the project list flowd rewrites atomically on every environment push carrying one (root 0644),
 	// read by the flow tool server (flowd mcp) on every list_projects call.

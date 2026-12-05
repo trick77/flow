@@ -1,6 +1,6 @@
 // Package flowdfake is an in-memory flowd: flowdproto.API with session hosts that behave like the real ones at the
 // event level (queueing, turns, permission, question and plan requests, idempotent commands), driven by scripts
-// instead of agents. Flow's tests use it; so does the UI demo mode, replaying a recorded stream as the script.
+// instead of agents. Only Flow's tests use it; Replay turns a recorded stream into a script.
 package flowdfake
 
 import (
@@ -745,8 +745,8 @@ func (f *Fake) Events(ctx context.Context, sessionID string, after int64) iter.S
 	}
 }
 
-// Request queues a control request as flowd would on an MCP tool call or a gate shim; it returns the reply once
-// Flow sends one, or ctx's error.
+// Request queues a control request as flowd would on an MCP tool call or a gate shim (both designed, not built:
+// the real flowd raises none); it returns the reply once Flow sends one, or ctx's error.
 func (f *Fake) Request(ctx context.Context, r flowdproto.ControlRequest) (flowdproto.ControlReply, error) {
 	f.mu.Lock()
 	if r.Created.IsZero() {
