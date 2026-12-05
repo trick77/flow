@@ -373,7 +373,7 @@ func SetupWorktree(projectDir, repo string) string {
 // SetupJobPrefix starts every setup job's id.
 const SetupJobPrefix = "setup-"
 
-// SetupKey names a repository of a project in its setup job ids: 12 hex of sha256(projectDir/repoDir). A hash, not
+// SetupKey names a repository of a project in its setup and repository cleanup job ids: 12 hex of sha256(projectDir/repoDir). A hash, not
 // the names: a project dir and a repository name together exceed a unit-name part (ValidName, 63) easily.
 func SetupKey(projectDir, repoDir string) string {
 	sum := sha256.Sum256([]byte(projectDir + "/" + repoDir))
@@ -443,6 +443,32 @@ func ParseCleanupJobID(id string) (projectDir string, n int, ok bool) {
 		return "", 0, false
 	}
 	return projectDir, n, true
+}
+
+// RepoCleanupJobPrefix starts every repository cleanup's job id. No CleanupJobID starts with it, and no
+// RepoCleanupJobID with CleanupJobPrefix.
+const RepoCleanupJobPrefix = "repo-cleanup-"
+
+// RepoCleanupJobID is attempt n of removing one repository's main checkout (RepoDir name) from a project that stays:
+// a job with a result never runs again, so every run is a new attempt. The repository is named by its SetupKey, as in
+// a SetupJobID: at most 45 characters for any n below 10^19, whatever the names.
+func RepoCleanupJobID(projectDir, repoDir string, n int) string {
+	return RepoCleanupJobPrefix + SetupKey(projectDir, repoDir) + "-" + strconv.Itoa(n)
+}
+
+// ParseRepoCleanupJobID splits a RepoCleanupJobID into the repository's SetupKey and the attempt; ok is false for
+// anything RepoCleanupJobID never makes.
+func ParseRepoCleanupJobID(id string) (key string, n int, ok bool) {
+	rest, found := strings.CutPrefix(id, RepoCleanupJobPrefix)
+	key, num, cut := strings.Cut(rest, "-")
+	if !found || !cut || !hex12(key) {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(num)
+	if err != nil || n < 0 || strconv.Itoa(n) != num {
+		return "", 0, false
+	}
+	return key, n, true
 }
 
 // TerminalUnit is a terminal's unit.
