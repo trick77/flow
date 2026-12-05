@@ -426,3 +426,89 @@ func TestArchive_checkFailsWhileWarm(t *testing.T) {
 		t.Errorf("check while the sandbox may run: %v", err)
 	}
 }
+
+// removeFails is a flowd whose StopSession with remove stops the host and then answers err.
+type removeFails struct {
+	flowdproto.API
+	err error
+}
+
+func (f removeFails) StopSession(ctx context.Context, id string, remove bool) error {
+	if err := f.API.StopSession(ctx, id, remove); err != nil || !remove {
+		return err
+	}
+	return f.err
+}
+
+// A remove that stopped the host but left leftovers (and failed with nothing else) archives the session with its
+// cleanup pending, for the next bring-up's Sweep; the archive is told on. Any other failure, alone or joined with
+// it, leaves the session unarchived as before.
+func TestArchive_cleanupIncomplete(t *testing.T) {
+	newSession := func(t *testing.T, r *rig, repo string) string {
+		t.Helper()
+		w := create(t, r, `{"projectId":"p1","repoIds":["`+repo+`"],"provider":"claude","model":"m","mode":"ask"}`)
+		var s apitypes.Session
+		_ = json.Unmarshal(w.Body.Bytes(), &s)
+		return s.Summary.ID
+	}
+	for _, drop := range []bool{true, false} {
+		t.Run(fmt.Sprintf("drop=%v", drop), func(t *testing.T) {
+			r := newRig(t)
+			ctx := t.Context()
+			var told []string
+			r.svc.Archived = func(id string) { told = append(told, id) }
+
+			id := newSession(t, r, "r1")
+			r.sb.api.SetCleanupFails(id, true)
+			if code, e := archiveHTTP(t, r, id, drop); code != http.StatusNoContent {
+				t.Fatalf("archive with cleanup incomplete: %d %+v", code, e)
+			}
+			if se, _ := r.svc.Store.Get(ctx, id); se.ArchivedAt == nil || !se.CleanupPending {
+				t.Fatalf("row %+v", se)
+			}
+			if st, _ := r.sb.api.Session(ctx, id); st.Unit != flowdproto.UnitInactive {
+				t.Errorf("host %+v", st)
+			}
+			if len(told) != 1 || told[0] != id {
+				t.Errorf("told %v", told)
+			}
+			// The next bring-up's sweep fails the same way: the row stays pending.
+			r.svc.Sweep(ctx, r.sb.api)
+			if se, _ := r.svc.Store.Get(ctx, id); !se.CleanupPending {
+				t.Error("no longer pending after a failing sweep")
+			}
+			r.sb.api.SetCleanupFails(id, false)
+			r.svc.Sweep(ctx, r.sb.api)
+			if se, _ := r.svc.Store.Get(ctx, id); se.CleanupPending {
+				t.Error("still pending after the sweep")
+			}
+
+			other := errors.New("flowd gone")
+			for _, err := range []error{other, errors.Join(other, flowdproto.ErrCleanupIncomplete)} {
+				id := newSession(t, r, "r2")
+				r.svc.Sandboxes = &fakeSandboxesAPI{api: removeFails{API: r.sb.api, err: err}}
+				if code, _ := archiveHTTP(t, r, id, drop); code != http.StatusServiceUnavailable {
+					t.Errorf("archive failing with %v: %d", err, code)
+				}
+				if se, _ := r.svc.Store.Get(ctx, id); se.ArchivedAt != nil {
+					t.Errorf("archived although the remove failed with %v", err)
+				}
+				r.svc.Sandboxes = r.sb
+			}
+			if len(told) != 1 {
+				t.Errorf("told %v", told)
+			}
+		})
+	}
+	// A terminal that failed to close joined with an incomplete cleanup is no archive either.
+	r := newRig(t)
+	id := newSession(t, r, "r1")
+	r.sb.api.SetCleanupFails(id, true)
+	r.svc.CloseTerminals = func(context.Context, flowdproto.API, string) error { return errors.New("flowd gone") }
+	if code, _ := archiveHTTP(t, r, id, true); code != http.StatusServiceUnavailable {
+		t.Errorf("archive with a terminal failure: %d", code)
+	}
+	if se, _ := r.svc.Store.Get(t.Context(), id); se.ArchivedAt != nil {
+		t.Error("archived although its terminal was not closed")
+	}
+}

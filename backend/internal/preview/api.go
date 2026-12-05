@@ -137,6 +137,20 @@ func (s *Service) forget(id string) {
 	delete(s.touched, id)
 }
 
+// Forget drops what the service keeps of a session the server just archived, its preview host's cached lookup
+// included: the next preview request asks the store again and answers as for an archived session, instead of
+// passing through for up to lookupTTL.
+func (s *Service) Forget(id string) {
+	s.forget(id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for short, l := range s.shorts {
+		if l.id == id {
+			delete(s.shorts, short)
+		}
+	}
+}
+
 // IsPreviewHost reports whether host (lower case, no port) is a preview host name (httpapi.Options.IsPreviewHost).
 func (s *Service) IsPreviewHost(host string) bool {
 	_, ok := ParseHost(host, s.domain)

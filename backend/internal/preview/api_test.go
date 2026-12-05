@@ -455,3 +455,30 @@ func TestService_prunes(t *testing.T) {
 		t.Error("archived session's opened ports kept after a host lookup")
 	}
 }
+
+// An archive tells the service at once: the preview host's cached lookup goes with the session's state, so the next
+// request answers as for an archived session instead of passing through until lookupTTL ends.
+func TestService_Forget(t *testing.T) {
+	r := newRig(t)
+	if w := r.get(hostA, "/", true, nil); w.Code == http.StatusNotFound {
+		t.Fatalf("live session: %d", w.Code)
+	}
+	r.s.mu.Lock()
+	r.s.opened[idA] = map[int]bool{3000: true}
+	r.s.mu.Unlock()
+	archived := time.Now()
+	r.store.m[idA] = sessions.Session{ID: idA, ArchivedAt: &archived}
+	if w := r.get(hostA, "/", true, nil); w.Code == http.StatusNotFound {
+		t.Fatalf("cached lookup expected before Forget: %d", w.Code)
+	}
+	r.s.Forget(idA)
+	r.s.mu.Lock()
+	_, opened := r.s.opened[idA]
+	r.s.mu.Unlock()
+	if opened {
+		t.Error("opened ports kept")
+	}
+	if w := r.get(hostA, "/", true, nil); w.Code != http.StatusNotFound {
+		t.Errorf("after Forget: %d", w.Code)
+	}
+}

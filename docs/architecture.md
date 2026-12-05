@@ -829,7 +829,8 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   through the container's compose label `com.docker.compose.project.working_dir`, matched to the session's
   worktree; a container without that label (plain `docker run`) is attributed to no session. Compose names a project after its directory's basename (`<repo>`), so two checkouts of a repository with the same
   name (two sessions on one repository, as today within a project, or two projects) share a compose project in the
-  one Docker daemon. Flow sets no `COMPOSE_PROJECT_NAME`; accepted, as on a laptop.
+  one Docker daemon. Flow sets no `COMPOSE_PROJECT_NAME`; accepted, as on a laptop. So an archive removes a
+  session's containers by ID and leaves the project's volumes and networks (see "What an archive ends").
   flowd's `GET /v1/ports` lists them (`flowdproto.Listener`, sorted by port): it reads `/proc/net/tcp{,6}` and the
   socket owners' cgroup, comm and cwd on request only, cached 1 s, no poller. Only processes in a session, terminal,
   job, `flow-opencode` or Docker unit count; flowd's port 7433 and opencode serve's 4096 never. Attribution: the
@@ -917,8 +918,8 @@ retry of every OpenCode delete left in `/var/lib/flow/opencode-drop/`. Flow runs
 started for it) as two calls: releases and OpenCode retries under the sandbox's lock, the one its delivery of a release
 holds, then Docker without it (a prune may take minutes and must not hold up a session's start). After every
 bring-up it makes only the first (right after a start every container without a restart policy is exited, so its
-image would look unused). One `janitor` log record per sandbox and run. Never touched: containers (no `container
-prune`, no `system prune`: a stopped compose stack and its volumes survive), named volumes, the home volume's
+image would look unused). One `janitor` log record per sandbox and run. Never touched by it: containers (no `container
+prune`, no `system prune`: a stopped compose stack and its volumes survive; an archive removes its session's own), named volumes, the home volume's
 caches, metering. At every start Flow also lists its Incus project and logs every instance no sandbox row names
 (`janitor: orphan instance`), whatever the interval; it never deletes one, since a dev and a production Flow may
 share the project. Everything is best effort and logged.
@@ -976,6 +977,17 @@ may start the sandbox or not; `failed` is recorded only when it was not warm bef
 or move its instance, or it is cut off from its bridge or on another address. Archive and
 whatever starts the session's host or terminal hold one per-session lock, so a send in flight cannot recreate them
 after an archive. A stopped host restarts on the next message with resume and logs `session.resumed`.
+
+**What an archive ends.** The session's host unit with everything in it (the agent and every process it started);
+every terminal of the session; for OpenCode, after the session is dropped on serve, the processes in
+`flow-opencode.service` whose working directory lies in the session directory; Docker containers whose compose
+`working_dir` label or a bind mount lies in the session directory, removed by ID. Volumes and networks stay: they
+hang on the compose project name, which two sessions of one repository share (see "Ports"). A worktree holding
+root-owned files (a container's bind mount wrote them) is removed by flowd as root. Limits: a process or container
+with no tie to the session directory (a `docker run` without a bind mount there, a process started elsewhere) is not
+found. An idle stop ends only the host unit and the terminals: containers and OpenCode processes stay, since the
+session may go on. A cleanup that fails after the host stopped leaves the session archived with its cleanup pending
+(a warning in the log); every sandbox start retries it (`Sweep`), one warning per session and failed try.
 
 **Session flags.** The owner pins a session (`pinned`) or sets it aside (`settled_at`) through `PATCH
 /api/sessions/{id}`: both touch only the row, never start a sandbox or move `last_activity_at`, and exclude each
