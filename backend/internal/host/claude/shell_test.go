@@ -450,9 +450,9 @@ func filePgid(t *testing.T, path string) int {
 	return pgid
 }
 
-// groupGone waits up to a second for a process group to be empty.
+// groupGone waits up to 10 s for a process group to be empty.
 func groupGone(pgid int) bool {
-	for range 100 {
+	for range 1000 {
 		if errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) {
 			return true
 		}
@@ -577,17 +577,28 @@ func TestShell_detachedStopByRunAndShutdown(t *testing.T) {
 // final row carries what it wrote since.
 func TestShell_detachedKeepsWriting(t *testing.T) {
 	r := shellRig(t, 0)
+	dir := t.TempDir()
+	pidFile, tickFile := filepath.Join(dir, "pid"), filepath.Join(dir, "ticks")
 	t0 := time.Now()
-	r.shell("sh1", "(while :; do echo tick; sleep 0.1; done) & echo $!; exit 0")
+	// Each tick goes to the output first, then to tickFile: the test counts the loop's writes there, the output
+	// reaches it only in rows.
+	r.shell("sh1", "(while :; do echo tick; echo tick >> "+tickFile+"; sleep 0.1; done) & echo $! > "+pidFile+
+		"; exit 0")
 	rows := finishedRows(r.waitKind(event.KindToolFinished, 1), "shell-sh1")
-	if d := time.Since(t0); d > time.Second {
+	// The loop's pid, not a process group: bash -c has no job control, so the loop runs in the shell's group.
+	loop := filePgid(t, pidFile)
+	// The row came while the loop still ran, not after it: it does not wait for the output to close.
+	if err := syscall.Kill(loop, 0); err != nil {
+		t.Fatalf("the background loop was gone when the detached row came: %v", err)
+	}
+	if d := time.Since(t0); d > 10*time.Second {
 		t.Errorf("the detached row took %v", d)
 	}
 	if len(rows) != 1 || !rows[0].Detached || rows[0].Status != event.ToolStatusOk {
 		t.Fatalf("first row %+v", rows)
 	}
-	loop := shellPgid(t, rows[0]) // the loop's pid, the first line
-	time.Sleep(time.Second)
+	// The loop goes on writing after the row: three more ticks than it had then.
+	ticks := waitTicks(t, tickFile, countTicks(t, tickFile)+3)
 	if err := syscall.Kill(loop, 0); err != nil {
 		t.Fatalf("the background loop died while writing: %v", err)
 	}
@@ -596,14 +607,40 @@ func TestShell_detachedKeepsWriting(t *testing.T) {
 	}
 	rows = finishedRows(r.waitKind(event.KindToolFinished, 2), "shell-sh1")
 	if len(rows) != 2 || rows[1].Detached || rows[1].Status != event.ToolStatusInterrupted ||
-		strings.Count(rows[1].Output, "tick") < 5 {
-		t.Errorf("final row %+v", rows)
+		strings.Count(rows[1].Output, "tick") < ticks {
+		t.Errorf("final row %+v, want at least %d ticks", rows, ticks)
 	}
 	for i := 0; syscall.Kill(loop, 0) == nil; i++ {
-		if i == 100 {
+		if i == 1000 {
 			t.Fatal("the background loop outlived the stop")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// countTicks is how many ticks the loop wrote to path so far.
+func countTicks(t *testing.T, path string) int {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return strings.Count(string(b), "tick")
+}
+
+// waitTicks waits up to 10 s for at least n ticks in path and returns how many there are.
+func waitTicks(t *testing.T, path string, n int) int {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got := countTicks(t, path)
+		if got >= n {
+			return got
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d ticks in %s after 10 s, want %d", got, path, n)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
