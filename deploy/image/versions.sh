@@ -11,11 +11,16 @@ GO_VERSION=1.27.4
 GO_SHA256_amd64=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
 GO_SHA256_arm64=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
 
-# Node with its npm: nodejs.org/dist/v<version>/SHASUMS256.txt (Node calls amd64 x64).
+# Node: nodejs.org/dist/v<version>/SHASUMS256.txt (Node calls amd64 x64).
 NODE_VERSION=26.13.1
-NPM_VERSION=11.20.0
 NODE_SHA256_amd64=5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864
 NODE_SHA256_arm64=89e1853138db51e8b82d3e98ba9c0d3f2956a28e5e55ea1b7e12d25aae92d5dd
+
+# npm, its own pin, installed over the one Node bundles. SHA-256 of registry.npmjs.org/npm/-/npm-<version>.tgz,
+# computed from the download: the registry publishes only sha512 (dist.integrity). A Node whose bundled npm is
+# newer than NPM_VERSION fails the build.
+NPM_VERSION=12.2.3
+NPM_SHA256=fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897
 
 # Claude Code CLI, the native build: its release bucket's <version>/manifest.json. The version the sidecar's
 # Claude Agent SDK names as claudeCodeVersion (sidecar/package-lock.json, the SDK's package.json);
