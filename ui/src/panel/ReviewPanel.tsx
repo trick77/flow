@@ -36,9 +36,10 @@ import "./panel.css";
 
 export const PANEL_ID = "review-panel";
 
-// Counts is "+12 −3", read out as a sentence.
+// Counts is "+12 −3", read out as a sentence; nothing when both are zero.
 function Counts({ added, removed }: { added: number; removed: number }) {
   const { t } = useTranslation("panel");
+  if (added === 0 && removed === 0) return null;
   const a = formatNumber(added);
   const r = formatNumber(removed);
   return (

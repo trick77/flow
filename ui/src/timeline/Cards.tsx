@@ -112,9 +112,11 @@ export function FilesCard({ item }: { item: FilesItem }) {
             {t("filesChanged", { count, n: formatNumber(count) })}
           </span>
           <span className="card-sub mono">{item.repo}</span>
-          <span className="counts">
-            <Lines added={added} removed={removed} always />
-          </span>
+          {(added !== 0 || removed !== 0) && (
+            <span className="counts">
+              <Lines added={added} removed={removed} always />
+            </span>
+          )}
         </button>
       </div>
       {open && (
@@ -133,9 +135,11 @@ export function FilesCard({ item }: { item: FilesItem }) {
                       : t("fileChange.renamed")}
                 </span>
               )}
-              <span className="counts">
-                <Lines added={f.added} removed={f.removed} always />
-              </span>
+              {(f.added !== 0 || f.removed !== 0) && (
+                <span className="counts">
+                  <Lines added={f.added} removed={f.removed} always />
+                </span>
+              )}
             </li>
           ))}
           {more > 0 && (

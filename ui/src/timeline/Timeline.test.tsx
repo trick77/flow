@@ -409,6 +409,46 @@ describe("Timeline", () => {
     expect(screen.getByText(/testdb.New hands every/)).toBeInTheDocument();
   });
 
+  it("shows no counts for an edit without lines, and still says it failed", () => {
+    const t = "x";
+    const events = [
+      mk("turn.started", { messageId: "m" }, { seq: 1, turn: t }),
+      mk(
+        "tool.started",
+        { toolId: "a", name: "Edit", kind: "edit", path: "a.png" },
+        { seq: 2, turn: t },
+      ),
+      mk(
+        "tool.finished",
+        { toolId: "a", status: "error", result: { added: 0, removed: 0 } },
+        { seq: 3, turn: t },
+      ),
+      mk(
+        "tool.started",
+        { toolId: "b", name: "Edit", kind: "edit", path: "b.png" },
+        { seq: 4, turn: t },
+      ),
+      mk(
+        "tool.finished",
+        { toolId: "b", status: "ok", result: { added: 0, removed: 0 } },
+        { seq: 5, turn: t },
+      ),
+      mk(
+        "turn.ended",
+        { outcome: "completed", durationMs: 1000 },
+        { seq: 6, turn: t },
+      ),
+    ];
+    show(foldEvents(stateOf(events)));
+    fireEvent.click(screen.getByRole("button", { name: /Worked for/ }));
+    const failed = row("tool:a").querySelector(".tsrc.bad");
+    expect(failed).toHaveTextContent(en.timeline.toolFailed);
+    expect(row("tool:a")).not.toHaveTextContent(/\+0|−0/);
+    expect(row("tool:b")).toHaveTextContent("b.png");
+    expect(row("tool:b")).not.toHaveTextContent(/\+0|−0/);
+    expect(row("tool:b").querySelector(".tsrc")).toBeNull();
+  });
+
   it("summarizes tool results and outcomes", () => {
     const t = "x";
     const events = [

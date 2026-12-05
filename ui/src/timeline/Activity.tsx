@@ -66,7 +66,8 @@ function Summary({ tone, children }: { tone?: Tone; children: ReactNode }) {
   return <span className={tone ? `tsrc ${tone}` : "tsrc"}>{children}</span>;
 }
 
-// Lines is "+18 −4"; a zero removal is left out unless always is set.
+// Lines is "+18 −4"; a zero removal is left out unless always is set; nothing
+// when both are zero.
 export function Lines({
   added,
   removed,
@@ -77,6 +78,7 @@ export function Lines({
   always?: boolean;
 }) {
   const { t } = useTranslation("timeline");
+  if ((added ?? 0) === 0 && (removed ?? 0) === 0) return null;
   const showRemoved = removed !== undefined && (always || removed > 0);
   return (
     <>
@@ -156,7 +158,8 @@ function ToolSummary({ row }: { row: ToolRow }) {
       </Summary>
     );
   }
-  if (r.added !== undefined || r.removed !== undefined) {
+  // A change without lines (a binary file) falls through to the rest.
+  if ((r.added ?? 0) !== 0 || (r.removed ?? 0) !== 0) {
     return (
       <Summary tone={fact()}>
         <Lines added={r.added} removed={r.removed} />
