@@ -158,21 +158,34 @@ func serve(logs *logstore.Store) (err error) {
 				err = fatalLogged{err}
 			}
 		}()
-		svc, manager, notes, err := wire(base, cfg, db, hub, &opts.Areas)
+		var p *preview.Service
+		svc, manager, notes, err := wire(base, cfg, db, hub, &opts.Areas,
+			func(svc *sessions.Service, manager *sandboxes.Manager) (*preview.Service, error) {
+				var err error
+				p, err = wirePreviews(cfg, sessions.SQL{DB: db}, manager, svc, &opts)
+				return p, err
+			})
 		if err != nil {
 			return err
 		}
-		if err := wirePreviews(cfg, sessions.SQL{DB: db}, manager, svc, &opts); err != nil {
-			return err
+		previewPushed := make(chan struct{})
+		if p != nil {
+			go func() {
+				defer close(previewPushed)
+				p.RunPush(base)
+			}()
+		} else {
+			close(previewPushed)
 		}
-		// Runs before db.Close (defers run last first): background title calls, the idle rule and the janitor end
-		// with base and are waited for, so none touches the database after it closed. Push deliveries have their own
-		// timeouts and are waited for too.
+		// Runs before db.Close (defers run last first): background title calls, the idle rule, the janitor and the
+		// preview log push end with base and are waited for, so none touches the database after it closed. Push
+		// deliveries have their own timeouts and are waited for too.
 		defer func() {
 			cancel()
 			svc.WaitSettle()
 			svc.WaitIdle()
 			manager.WaitJanitor()
+			<-previewPushed
 			if !svc.FlushTitles(titleFlushTimeout) {
 				slog.Warn("helper title calls still running at shutdown")
 			}
@@ -276,9 +289,11 @@ func notifyService(cfg config.Config, db *sql.DB, log *slog.Logger) *notify.Serv
 }
 
 // wire builds the areas of the walking skeleton: projects, sandboxes on Incus, sessions, timeline, credentials,
-// notifications.
+// notifications. previews builds the preview service (nil while previews are off) once the sessions and the sandbox
+// manager exist, before any of their hooks is set or can run.
 func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apitypes.AppEvent],
-	areas *httpapi.Areas) (*sessions.Service, *sandboxes.Manager, *notify.Service, error) {
+	areas *httpapi.Areas, previews func(*sessions.Service, *sandboxes.Manager) (*preview.Service, error),
+) (*sessions.Service, *sandboxes.Manager, *notify.Service, error) {
 	key, err := sealKey(cfg)
 	if err != nil {
 		return nil, nil, nil, err
@@ -316,6 +331,10 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	}
 	svc := sessionService(db, projectStore, manager, hub)
 	// Before anything that may call a hook starts (the janitor, Reconcile, the followers, gh.Run).
+	p, err := previews(svc, manager)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	notes := notifyService(cfg, db, areaLog("notifications"))
 	attachNotes(ctx, notes, svc, manager, gh, projectStore)
 	svc.ProjectReady = manager.ProjectReady
@@ -357,6 +376,10 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	// The janitor starts before any bring-up can call its hook; its first pass waits minutes anyway.
 	janitorAfterStart := manager.GoJanitor(ctx)
 	manager.Warmed = func(api flowdproto.API) {
+		// The sandbox keeps a copy of each preview request log; a bring-up's /run is fresh, so all go again.
+		if p != nil {
+			p.RepushAll()
+		}
 		svc.Sweep(context.WithoutCancel(ctx), api)
 		svc.CloseLostTurns(context.WithoutCancel(ctx), api)
 		// Releases left by earlier deliveries go at every bring-up (janitor on only); Docker waits for the daily pass.
@@ -496,12 +519,13 @@ func githubService(cfg config.Config, creds *credentials.Service, hub *sse.Hub[a
 
 // wirePreviews serves the preview hosts and the previews area when there is a preview domain; without one both stay
 // off (no host is a preview host, the area answers not_implemented). Dev mode serves them over http on Flow's own
-// port (*.localhost resolves to loopback). An archive of svc's drops the session's preview state at once.
+// port (*.localhost resolves to loopback). An archive of svc's drops the session's preview state at once. The
+// service is returned for its push loop; nil while previews are off.
 func wirePreviews(cfg config.Config, store preview.SessionStore, sandbox preview.Sandbox, svc *sessions.Service,
-	opts *httpapi.Options) error {
+	opts *httpapi.Options) (*preview.Service, error) {
 	if cfg.PreviewDomain == "" {
 		slog.Info("previews off: set BACKEND_PREVIEW_DOMAIN to a domain of its own")
-		return nil
+		return nil, nil
 	}
 	o := preview.Options{Domain: cfg.PreviewDomain, Scheme: "https", Secret: cfg.OIDC.SessionSecret,
 		FlowOrigins: []string{cfg.OIDC.PublicURL}, DropCookies: cfg.PreviewDropCookies, Sessions: store,
@@ -516,12 +540,12 @@ func wirePreviews(cfg config.Config, store preview.SessionStore, sandbox preview
 	}
 	p, err := preview.New(o)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	opts.IsPreviewHost, opts.Preview, opts.Areas.Previews = p.IsPreviewHost, p.Handler(), p.API()
 	svc.Archived = p.Forget
 	slog.Info("previews on", "domain", cfg.PreviewDomain, "drop_cookies", cfg.PreviewDropCookies)
-	return nil
+	return p, nil
 }
 
 // previewEnv is where the owner reaches previews, for the sandbox's preview tool: the scheme, domain and port
