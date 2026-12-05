@@ -1155,6 +1155,68 @@ describe("App", () => {
     ).toHaveAttribute("aria-checked", "true");
   });
 
+  it("offers Preview left of the diff toggle, on phones in the More menu", async () => {
+    const previews = (url: string) =>
+      url === "/api/sessions/s-done/previews"
+        ? new Response(
+            JSON.stringify({
+              items: [
+                {
+                  port: 5173,
+                  url: "https://p.example/",
+                  listening: true,
+                  process: "node",
+                },
+              ],
+            }),
+          )
+        : undefined;
+    serve({
+      sessions: [summary({})],
+      projects: [project],
+      calls: [],
+      extra: previews,
+    });
+    const wide = render(<App EventSource={FakeEventSource} />);
+    const button = await screen.findByRole("button", {
+      name: `${en.preview.button}:5173`,
+    });
+    expect(button).toHaveAttribute("aria-haspopup", "menu");
+    const toggle = screen.getByRole("button", { name: en.shell.togglePanel });
+    expect(
+      button.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    fireEvent.click(button);
+    expect(
+      screen.getByRole("menu", { name: en.preview.listLabel }),
+    ).toBeInTheDocument();
+    wide.unmount();
+
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: [
+        "(max-width: 420px)",
+        "(max-width: 900px)",
+        "(max-width: 1180px)",
+      ].includes(q),
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    render(<App EventSource={FakeEventSource} />);
+    const more = await screen.findByRole("button", { name: en.shell.more });
+    expect(screen.queryByRole("button", { name: /^Preview/ })).toBeNull();
+    fireEvent.click(more);
+    const item = await screen.findByRole("menuitem", {
+      name: en.preview.menuItem,
+    });
+    fireEvent.click(item);
+    expect(screen.queryByRole("menu", { name: en.shell.moreMenu })).toBeNull();
+    const list = screen.getByRole("menu", { name: en.preview.listLabel });
+    expect(within(list).getByRole("menuitem")).toHaveTextContent(":5173");
+    fireEvent.keyDown(within(list).getByRole("menuitem"), { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(more).toHaveFocus();
+  });
+
   it("goes back to the session from a page, and to a session picked in the sidebar", async () => {
     serve({
       sessions: [summary({}), summary({ id: "s2", title: "Second one" })],

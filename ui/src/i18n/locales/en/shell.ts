@@ -46,11 +46,11 @@ export const shell = {
   reposHint: "Select a repository to open its diff",
   repoNoWorktree: "worktree created with the first message",
   // The toggle of the review panel beside the timeline.
-  togglePanel: "Toggle diff panel",
+  togglePanel: "Toggle diff",
   // Phones: the diff panel and Archive in one menu of the session header.
   more: "More actions",
   moreMenu: "Session actions",
-  panelItem: "Diff and preview panel",
+  panelItem: "Diff",
   projects: "Projects",
   settings: "Settings",
   backToSession: "Back to session",

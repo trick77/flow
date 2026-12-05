@@ -244,7 +244,9 @@ describe("ReviewPanel", () => {
       shell.panelBroken,
     );
     const panel = screen.getByRole("complementary", { name: en.label });
-    expect(within(panel).getByRole("tablist")).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("heading", { name: en.diff }),
+    ).toBeInTheDocument();
     expect(
       within(panel).getByRole("button", { name: en.close }),
     ).toBeInTheDocument();
@@ -389,72 +391,18 @@ describe("ReviewPanel", () => {
     fireEvent.pointerUp(handle);
   });
 
-  it("switches between Diff and Preview and remembers the tab", async () => {
-    // Every switch to Preview reads the list at once.
-    const empty = { status: 200, body: { items: [] } };
-    const calls = serve({
-      [URL1]: [
-        { status: 200, body: diff },
-        { status: 200, body: diff },
-      ],
-      "/api/sessions/s1/previews": Array.from({ length: 5 }, () => empty),
-    });
-    const view = renderPanel({ sandboxState: "warm" });
-    await screen.findByRole("list", { name: en.filesLabel });
-    const tabs = screen.getByRole("tablist", { name: en.tabs });
-    const [diffTab, previewTab] = within(tabs).getAllByRole("tab");
-    expect(diffTab).toHaveTextContent(en.diff);
-    expect(diffTab).toHaveAttribute("aria-selected", "true");
-    expect(diffTab).toHaveAttribute("aria-controls", "review-panel-pane-diff");
-    expect(screen.getByRole("tabpanel")).toHaveAttribute(
-      "aria-labelledby",
-      diffTab.id,
-    );
-    // The preview is not asked for behind the Diff tab.
-    expect(calls).toEqual([`GET ${URL1}`]);
-
-    fireEvent.click(previewTab);
-    expect(previewTab).toHaveAttribute("aria-selected", "true");
-    expect(window.localStorage.getItem(STORAGE_KEYS.panelTab)).toBe("preview");
-    expect(await screen.findByText(en.previewEmpty)).toBeVisible();
-    expect(screen.queryByRole("button", { name: en.refresh })).toBeNull();
-    expect(screen.getByRole("tabpanel")).toHaveAttribute(
-      "id",
-      "review-panel-pane-preview",
-    );
-
-    fireEvent.keyDown(previewTab, { key: "ArrowRight" });
-    expect(diffTab).toHaveAttribute("aria-selected", "true");
-    expect(diffTab).toHaveFocus();
-    expect(window.localStorage.getItem(STORAGE_KEYS.panelTab)).toBe("diff");
-    fireEvent.keyDown(diffTab, { key: "End" });
-    expect(previewTab).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(previewTab, { key: "Home" });
-    expect(diffTab).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(diffTab, { key: "ArrowLeft" });
-    expect(previewTab).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(previewTab, { key: "a" });
-    expect(previewTab).toHaveAttribute("aria-selected", "true");
-    view.unmount();
-
-    // A new panel opens on the remembered tab.
-    renderPanel({ sandboxState: "warm" });
-    expect(screen.getByRole("tab", { name: en.preview })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(await screen.findByText(en.previewEmpty)).toBeVisible();
-  });
-
-  it("offers Start on the Preview tab while the sandbox does not run", () => {
-    window.localStorage.setItem(STORAGE_KEYS.panelTab, "preview");
+  it("is the diff only: no tabs, no preview read", async () => {
     const calls = serve({ [URL1]: [{ status: 200, body: diff }] });
-    renderPanel({ sandboxState: "stopped" });
-    expect(screen.getByText(en.previewSandboxDown)).toBeVisible();
+    renderPanel({ sandboxState: "warm" });
+    await screen.findByRole("list", { name: en.filesLabel });
     expect(
-      screen.getByRole("button", { name: en.startSandbox }),
+      screen.getByRole("complementary", { name: en.label }),
     ).toBeInTheDocument();
-    expect(calls).not.toContain("GET /api/sessions/s1/previews");
+    expect(screen.getByRole("heading", { name: en.diff })).toBeVisible();
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.getByRole("button", { name: en.refresh })).toBeVisible();
+    expect(calls).toEqual([`GET ${URL1}`]);
   });
 
   it("covers the session when narrow (no handle) and closes on Escape while it overlays", async () => {

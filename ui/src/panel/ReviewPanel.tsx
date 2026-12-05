@@ -29,14 +29,10 @@ import {
   PANEL_MIN,
   panelMax,
 } from "./diff";
-import { PreviewPane } from "./PreviewPane";
 import { useDiff } from "./useDiff";
 import "./panel.css";
 
 export const PANEL_ID = "review-panel";
-
-const PANEL_TABS = ["diff", "preview"] as const;
-type PanelTab = (typeof PANEL_TABS)[number];
 
 // Counts is "+12 −3", read out as a sentence.
 function Counts({ added, removed }: { added: number; removed: number }) {
@@ -193,17 +189,11 @@ function PanelError({
   code,
   sandboxState,
   sandboxBusy = false,
-  failedText,
-  downText,
   onRetry,
 }: {
   code: ErrorCode;
   sandboxState?: SandboxState;
   sandboxBusy?: boolean;
-  // failedText leads an error's sentence, downText says what a sandbox that
-  // does not run keeps from the tab.
-  failedText: string;
-  downText: string;
   onRetry: () => void;
 }) {
   const { t } = useTranslation("panel");
@@ -212,7 +202,7 @@ function PanelError({
     return (
       <div className="rp-empty" role="alert">
         <p>
-          {failedText} {t(code, { ns: "errors" })}
+          {t("failed")} {t(code, { ns: "errors" })}
         </p>
         <button type="button" className="btn sm" onClick={onRetry}>
           {t("retry")}
@@ -234,7 +224,7 @@ function PanelError({
     (sandboxBusy && sandboxState !== "stopping" && sandboxState !== "deleting");
   return (
     <div className="rp-empty" role="status">
-      <p>{comingUp ? t("sandboxStarting") : downText}</p>
+      <p>{comingUp ? t("sandboxStarting") : t("sandboxDown")}</p>
       {failed && (
         <p className="rp-err" role="alert">
           {t(failed, { ns: "errors" })}
@@ -321,12 +311,11 @@ function ResizeHandle({
   );
 }
 
-// ReviewPanel is the session's diff and preview beside the timeline, one tab
-// each (the choice remembered in this browser). Diff: a switch per
+// ReviewPanel is the session's diff beside the timeline: a switch per
 // repository, the changed files with their counts, the unified hunks; rev
-// changes ask for the diff again (the refresh button, a turn's end).
-// Preview: PreviewPane, kept mounted behind the Diff tab so a frame stays. Its
-// width is the owner's (remembered in this browser); on narrow screens it
+// changes ask for the diff again (the refresh button, a turn's end). Previews
+// are no part of it: they open in a new tab (preview area). Its width is the
+// owner's (remembered in this browser); on narrow screens it
 // covers the session (CSS), and while it overlays (overlay) it takes focus
 // and Escape closes it.
 export function ReviewPanel({
@@ -399,52 +388,19 @@ export function ReviewPanel({
     }
   };
 
-  const [tab, setTabState] = useState<PanelTab>(() =>
-    readStored(STORAGE_KEYS.panelTab) === "preview" ? "preview" : "diff",
-  );
-  const setTab = (next: PanelTab) => {
-    setTabState(next);
-    writeStored(STORAGE_KEYS.panelTab, next);
-  };
-  const tabKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-    e.preventDefault();
-    const i = PANEL_TABS.indexOf(tab);
-    const next =
-      e.key === "Home"
-        ? PANEL_TABS[0]
-        : e.key === "End"
-          ? PANEL_TABS[PANEL_TABS.length - 1]
-          : PANEL_TABS[
-              (i + (e.key === "ArrowRight" ? 1 : -1) + PANEL_TABS.length) %
-                PANEL_TABS.length
-            ];
-    setTab(next);
-    document.getElementById(`${PANEL_ID}-tab-${next}`)?.focus();
-  };
-
-  const panelError = (
-    code: ErrorCode,
-    onRetry: () => void,
-    failedText: string,
-    downText: string,
-  ) => (
-    <PanelError
-      // A new sandbox state ends a "starting" (as the sandbox notice).
-      key={`${code}:${sandboxState ?? ""}:${sandboxBusy}`}
-      code={code}
-      sandboxState={sandboxState}
-      sandboxBusy={sandboxBusy}
-      failedText={failedText}
-      downText={downText}
-      onRetry={onRetry}
-    />
-  );
-
   const content = () => {
     const code = worktreesError ?? state.error;
     if (code) {
-      return panelError(code, onRefresh, t("failed"), t("sandboxDown"));
+      return (
+        <PanelError
+          // A new sandbox state ends a "starting" (as the sandbox notice).
+          key={`${code}:${sandboxState ?? ""}:${sandboxBusy}`}
+          code={code}
+          sandboxState={sandboxState}
+          sandboxBusy={sandboxBusy}
+          onRetry={onRefresh}
+        />
+      );
     }
     if (worktrees !== undefined && worktrees.length === 0) {
       return <p className="rp-empty">{t("noWorktree")}</p>;
@@ -477,41 +433,18 @@ export function ReviewPanel({
         />
       )}
       <div className="rp-h">
-        <div
-          className="rp-tabs"
-          role="tablist"
-          aria-label={t("tabs")}
-          onKeyDown={tabKey}
-        >
-          {PANEL_TABS.map((k) => (
-            <button
-              key={k}
-              type="button"
-              role="tab"
-              className="rp-tab"
-              id={`${PANEL_ID}-tab-${k}`}
-              aria-selected={tab === k}
-              aria-controls={`${PANEL_ID}-pane-${k}`}
-              tabIndex={tab === k ? 0 : -1}
-              onClick={() => setTab(k)}
-            >
-              {t(k)}
-            </button>
-          ))}
-        </div>
+        <h2 className="rp-title">{t("diff")}</h2>
         <span className="hdr-spacer" />
-        {tab === "diff" && (
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={t("refresh")}
-            title={t("refresh")}
-            aria-busy={loading}
-            onClick={onRefresh}
-          >
-            <Icon name="reload" className={loading ? "turning" : undefined} />
-          </button>
-        )}
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={t("refresh")}
+          title={t("refresh")}
+          aria-busy={loading}
+          onClick={onRefresh}
+        >
+          <Icon name="reload" className={loading ? "turning" : undefined} />
+        </button>
         <button
           ref={closeBtn}
           type="button"
@@ -523,13 +456,7 @@ export function ReviewPanel({
           <Icon name="x" />
         </button>
       </div>
-      <div
-        className="rp-body"
-        id={`${PANEL_ID}-pane-diff`}
-        role="tabpanel"
-        aria-labelledby={`${PANEL_ID}-tab-diff`}
-        hidden={tab !== "diff"}
-      >
+      <div className="rp-body">
         {worktrees && worktrees.length > 1 && (
           <div
             className="seg repo-seg"
@@ -570,32 +497,14 @@ export function ReviewPanel({
             ))}
           </div>
         )}
-        {/* A diff that cannot be rendered fails here only: the panel, its
-          tabs and the preview stay; a new repository or rev tries again. */}
+        {/* A diff that cannot be rendered fails here only: the panel and
+          its header stay; a new repository or rev tries again. */}
         <ErrorBoundary
           label={t("panelBroken", { ns: "shell" })}
           resetKey={`${picked?.repoId ?? ""}\n${rev}`}
         >
           {content()}
         </ErrorBoundary>
-      </div>
-      <div
-        className="rp-body pv-body"
-        id={`${PANEL_ID}-pane-preview`}
-        role="tabpanel"
-        aria-labelledby={`${PANEL_ID}-tab-preview`}
-        hidden={tab !== "preview"}
-      >
-        <PreviewPane
-          key={sessionId}
-          sessionId={sessionId}
-          active={tab === "preview"}
-          // Unknown (not read yet): ask, the server says if it does not run.
-          sandboxDown={sandboxState !== undefined && sandboxState !== "warm"}
-          renderError={(code, retry) =>
-            panelError(code, retry, t("previewFailed"), t("previewSandboxDown"))
-          }
-        />
       </div>
     </aside>
   );

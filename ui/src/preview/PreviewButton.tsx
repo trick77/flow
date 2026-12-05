@@ -1,0 +1,310 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
+import { useTranslation } from "react-i18next";
+
+import { createPreviewTicket, openPreview as addPort } from "../api";
+import type { ErrorCode, Preview } from "../api/types.gen";
+import { formatNumber } from "../i18n/format";
+import {
+  openInTab,
+  openPreview,
+  parsePort,
+  type OpenResult,
+} from "./openPreview";
+import { POLL_MS, usePreviews } from "./usePreviews";
+import "./preview.css";
+
+// PreviewFile is a file of the session a preview can land on (to).
+export interface PreviewFile {
+  label: string;
+  path: string;
+}
+
+// PreviewTargets is what can be opened: the listening ports and the files.
+export interface PreviewTargets {
+  ports: Preview[];
+  files: PreviewFile[];
+  count: number;
+  // refresh reads the ports again at once.
+  refresh: () => void;
+}
+
+const NO_FILES: PreviewFile[] = [];
+
+// usePreviewTargets reads the session's ports while enabled (usePreviews);
+// null while there is nothing to open: previews off, not read yet, no port
+// listening and no file. Nothing on screen offers a retry, so an error is
+// read again after POLL_MS.
+export function usePreviewTargets(
+  sessionId: string,
+  enabled: boolean,
+  files: PreviewFile[] = NO_FILES,
+): PreviewTargets | null {
+  const { state, refresh } = usePreviews(sessionId, enabled);
+  const failed = state.kind === "error";
+  useEffect(() => {
+    if (!enabled || !failed) return;
+    const timer = setTimeout(refresh, POLL_MS);
+    return () => clearTimeout(timer);
+  }, [enabled, failed, refresh]);
+  if (!enabled || state.kind !== "ready") return null;
+  const ports = state.items.filter((p) => p.listening);
+  const count = ports.length + files.length;
+  return count === 0 ? null : { ports, files, count, refresh };
+}
+
+type Failure = ErrorCode | "popupBlocked" | "portInvalid";
+
+// PreviewPopup is the list of targets under its button (anchor): a row per
+// file and port opens it in a new tab, the port field opens a port by
+// number. Up and Down move between the rows; Escape, a click outside and an
+// opened tab close it, the focus goes back to the anchor.
+export function PreviewPopup({
+  sessionId,
+  targets,
+  anchor,
+  onClose,
+  className = "",
+}: {
+  sessionId: string;
+  targets: PreviewTargets;
+  anchor: RefObject<HTMLButtonElement | null>;
+  onClose: () => void;
+  className?: string;
+}) {
+  const { t } = useTranslation("preview");
+  const root = useRef<HTMLDivElement>(null);
+  const [failed, setFailed] = useState<Failure | null>(null);
+  const [portText, setPortText] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const close = () => {
+    onClose();
+    anchor.current?.focus();
+  };
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
+  useEffect(() => {
+    root.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, []);
+
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      const n = e.target as Node;
+      if (root.current?.contains(n) || anchor.current?.contains(n)) return;
+      onCloseRef.current();
+      // The press's own focus change comes after this handler: the button
+      // takes the focus back only when the press left it nowhere.
+      setTimeout(() => {
+        const at = document.activeElement;
+        if (at === null || at === document.body) anchor.current?.focus();
+      });
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [anchor]);
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+      return;
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    if (e.target instanceof HTMLInputElement) return;
+    const items = [
+      ...(root.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ??
+        []),
+    ];
+    if (items.length === 0) return;
+    e.preventDefault();
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    const step = e.key === "ArrowDown" ? 1 : -1;
+    items[(i + step + items.length) % items.length].focus();
+  };
+
+  // done takes an open's result: the opened tab ends the list.
+  const done = (r: OpenResult) => {
+    if (r === "opened") close();
+    else setFailed(r === "blocked" ? "popupBlocked" : r);
+  };
+  const open = (port: number, to?: string) => {
+    setFailed(null);
+    void openPreview(sessionId, port, to).then(done);
+  };
+
+  // openByNumber opens the tab inside the submit, then makes the port the
+  // session's and asks for its ticket.
+  const openByNumber = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const port = parsePort(portText);
+    if (port === null) {
+      setFailed("portInvalid");
+      return;
+    }
+    setFailed(null);
+    setBusy(true);
+    void openInTab(() =>
+      addPort(sessionId, port).then(() => createPreviewTicket(sessionId, port)),
+    ).then((r) => {
+      setBusy(false);
+      if (r === "opened") {
+        setPortText("");
+        targets.refresh();
+      }
+      done(r);
+    });
+  };
+
+  const invalid = failed === "portInvalid";
+  return (
+    <div
+      ref={root}
+      className={`pop down pv-pop ${className}`}
+      onKeyDown={onKeyDown}
+    >
+      <div className="pop-h" aria-hidden="true">
+        {t("listLabel")}
+      </div>
+      <div role="menu" aria-label={t("listLabel")}>
+        {targets.files.map((f) => (
+          <button
+            key={`f:${f.path}`}
+            type="button"
+            className="opt pv-opt"
+            role="menuitem"
+            onClick={() => open(0, f.path)}
+          >
+            <span className="grow">
+              <span className="t pv-name">{f.label}</span>
+              <span className="d mono pv-path">{f.path}</span>
+            </span>
+            <span className="pv-act">{t("open")}</span>
+          </button>
+        ))}
+        {targets.ports.map((p) => (
+          <button
+            key={`p:${p.port}`}
+            type="button"
+            className="opt pv-opt"
+            role="menuitem"
+            onClick={() => open(p.port)}
+          >
+            <span className="pv-port mono">
+              {t("port", { port: String(p.port) })}
+            </span>
+            <span className="grow pv-proc mono">{p.process}</span>
+            {p.shared && (
+              <span className="label-pill pill-cold" title={t("sharedHint")}>
+                {t("shared")}
+              </span>
+            )}
+            <span className="pv-act">{t("open")}</span>
+          </button>
+        ))}
+      </div>
+      <div className="pop-sep" role="separator" />
+      <form className="pv-add" onSubmit={openByNumber} noValidate>
+        <input
+          className="pv-input mono"
+          type="text"
+          inputMode="numeric"
+          autoComplete="off"
+          aria-label={t("portField")}
+          placeholder={t("portPlaceholder")}
+          aria-invalid={invalid}
+          aria-describedby={failed ? "pv-err" : undefined}
+          value={portText}
+          onChange={(e) => {
+            setPortText(e.target.value);
+            if (invalid) setFailed(null);
+          }}
+        />
+        <button type="submit" className="btn sm" disabled={busy}>
+          {t("openPort")}
+        </button>
+      </form>
+      {failed && (
+        <p className="pv-err" id="pv-err" role="alert">
+          {failed === "portInvalid"
+            ? t("portInvalid")
+            : failed === "popupBlocked"
+              ? t("popupBlocked")
+              : `${t("openFailed")} ${t(failed, { ns: "errors" })}`}
+        </p>
+      )}
+    </div>
+  );
+}
+
+// PreviewButton is the session header's Preview: shown while something can
+// be opened, polling while the session is shown (shown) and its sandbox
+// runs. Its list opens each target in a new tab: Flow never frames a
+// preview.
+export function PreviewButton({
+  sessionId,
+  sandboxWarm,
+  shown = true,
+  files,
+}: {
+  sessionId: string;
+  sandboxWarm: boolean;
+  shown?: boolean;
+  // files: rows above the ports, each landing on its path.
+  files?: PreviewFile[];
+}) {
+  const targets = usePreviewTargets(sessionId, sandboxWarm && shown, files);
+  if (!targets) return null;
+  return <PreviewMenuButton sessionId={sessionId} targets={targets} />;
+}
+
+function PreviewMenuButton({
+  sessionId,
+  targets,
+}: {
+  sessionId: string;
+  targets: PreviewTargets;
+}) {
+  const { t } = useTranslation("preview");
+  const button = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const one =
+    targets.ports.length === 1 && targets.files.length === 0
+      ? t("port", { port: String(targets.ports[0].port) })
+      : formatNumber(targets.count);
+  return (
+    <div className="pv-wrap">
+      <button
+        ref={button}
+        type="button"
+        className="chip chip-btn pv-btn"
+        title={t("buttonHint")}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <span className="chip-dot pv-dot" aria-hidden="true" />
+        <span className="pv-btn-t">{t("button")}</span>
+        <span className="mono">{one}</span>
+      </button>
+      {open && (
+        <PreviewPopup
+          sessionId={sessionId}
+          targets={targets}
+          anchor={button}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </div>
+  );
+}

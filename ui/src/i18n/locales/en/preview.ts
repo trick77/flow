@@ -1,0 +1,20 @@
+// The header's Preview button and its list: what of the session can be
+// opened in a new tab. Owned by the preview area.
+export const preview = {
+  button: "Preview",
+  buttonHint: "Open the session's dev servers in a new tab",
+  // A port is an identifier: passed raw, never grouped.
+  port: ":{{port}}",
+  listLabel: "Open in a new tab",
+  open: "Open in new tab",
+  shared: "shared",
+  // Read out with the badge: the listener belongs to no session.
+  sharedHint: "Started outside a session; every session lists it.",
+  portField: "Port",
+  portPlaceholder: "Port, e.g. 5173",
+  openPort: "Open port",
+  portInvalid: "Enter a port from 1 to 65535.",
+  openFailed: "The preview could not be opened.",
+  popupBlocked: "The browser blocked the new tab. Allow pop-ups for Flow.",
+  menuItem: "Preview",
+};
