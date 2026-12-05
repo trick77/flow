@@ -35,6 +35,8 @@ export const shell = {
   sandboxChipStopStale: "Sandbox stop did not finish",
   // The step a bring-up or a project's setup runs now (Sandbox.step), with
   // the repository it works on (Sandbox.stepRepo).
+  // The chip's title and spoken text while a step runs.
+  sandboxChipWithStep: "{{label}}: {{step}}",
   sandboxStepCreate: "Creating the sandbox…",
   sandboxStepStart: "Starting the sandbox…",
   sandboxStepConnect: "Waiting for the sandbox…",

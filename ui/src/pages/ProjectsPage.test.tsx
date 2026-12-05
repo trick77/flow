@@ -522,7 +522,7 @@ describe("ProjectsPage", () => {
     });
   });
 
-  it("names the step the sandbox runs on one of the project's repositories", () => {
+  it("names the step the sandbox runs for the project", () => {
     const running = project(
       {},
       { state: "running", repos: [{ repo: "trick77/ship", state: "running" }] },
@@ -533,6 +533,7 @@ describe("ProjectsPage", () => {
         busy: true,
         step: "setup_script",
         stepRepo: "trick77/ship",
+        stepProject: "p1",
       },
     });
     const card = () => screen.getByRole("article", { name: "apps" });
@@ -540,7 +541,7 @@ describe("ProjectsPage", () => {
       within(card()).getByText("Running the setup script of trick77/ship…"),
     ).toHaveClass("pcard-busy");
     expect(within(card()).queryByText(en.setupRunningNote)).toBeNull();
-    // Another project's repository: the card says its own setup runs.
+    // Another project's step: the card says its own setup runs.
     view.rerender(
       <ProjectsPage
         projects={[running]}
@@ -552,6 +553,7 @@ describe("ProjectsPage", () => {
           busy: true,
           step: "checkout",
           stepRepo: "other/repo",
+          stepProject: "p2",
         }}
         nav={null}
       />,
@@ -561,13 +563,14 @@ describe("ProjectsPage", () => {
     );
   });
 
-  it("names a checkout of one of its repositories whatever its setup state", () => {
+  it("names a checkout of the project whatever its setup state", () => {
     renderPage([project()], {
       sandbox: {
         state: "warm",
         busy: true,
         step: "checkout",
         stepRepo: "trick77/ship",
+        stepProject: "p1",
       },
     });
     const card = screen.getByRole("article", { name: "apps" });
@@ -575,6 +578,25 @@ describe("ProjectsPage", () => {
       "pcard-busy",
     );
     expect(within(card).queryByText(en.setupRunningNote)).toBeNull();
+  });
+
+  it("names the step only on the card of the step's project, not on another holding the same repository", () => {
+    renderPage([project(), project({ id: "p2", name: "tools" })], {
+      sandbox: {
+        state: "warm",
+        busy: true,
+        step: "checkout",
+        stepRepo: "trick77/ship",
+        stepProject: "p2",
+      },
+    });
+    const apps = screen.getByRole("article", { name: "apps" });
+    const tools = screen.getByRole("article", { name: "tools" });
+    expect(within(apps).queryByText("Fetching trick77/ship…")).toBeNull();
+    expect(apps.querySelector(".pcard-busy")).toBeNull();
+    expect(within(tools).getByText("Fetching trick77/ship…")).toHaveClass(
+      "pcard-busy",
+    );
   });
 
   it("creates a project and hands it on, the form closed", async () => {
