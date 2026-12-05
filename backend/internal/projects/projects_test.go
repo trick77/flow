@@ -493,6 +493,120 @@ func TestAPI(t *testing.T) {
 	}
 }
 
+// addRepoAPI is an API on a fresh store holding project p1 with the repository a/tool.
+func addRepoAPI(t *testing.T) (*API, SQL, *[]string) {
+	t.Helper()
+	s := open(t)
+	if err := s.Create(t.Context(), Project{ID: "p1", Name: "demo"},
+		[]Repo{{ID: "r1", ProjectID: "p1", FullName: "a/tool", DefaultBranch: "main"}}); err != nil {
+		t.Fatal(err)
+	}
+	var log []string
+	a := &API{Store: s, Sandboxes: &orderedSandboxes{log: &log},
+		DefaultBranch: func(context.Context, string) (string, error) { return "trunk", nil },
+		Publish:       func(e apitypes.AppEvent) { log = append(log, string(e.Kind)) }}
+	return a, s, &log
+}
+
+func addRepo(t *testing.T, a *API, id, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	return call(t, a.AddProjectRepo, "POST", "/", body, map[string]string{"projectId": id})
+}
+
+// A repository added to a project: stored last, the answer lists both, the event goes out before the one setup.
+func TestAPI_AddProjectRepo(t *testing.T) {
+	a, s, log := addRepoAPI(t)
+	w := addRepo(t, a, "p1", `{"fullName":"https://github.com/b/other.git"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("add: %d %s", w.Code, w.Body)
+	}
+	var p apitypes.Project
+	_ = json.Unmarshal(w.Body.Bytes(), &p)
+	if p.ID != "p1" || len(p.Repos) != 2 || p.Repos[0].FullName != "a/tool" || p.Repos[1].FullName != "b/other" ||
+		p.Repos[1].DefaultBranch != "trunk" {
+		t.Errorf("project %+v", p)
+	}
+	repos, err := s.Repos(t.Context(), "p1")
+	if err != nil || len(repos) != 2 || repos[1].FullName != "b/other" || repos[1].Position != 1 ||
+		repos[1].SetupStatus != SetupNone || repos[1].SetupHash != "" {
+		t.Errorf("rows %+v, %v", repos, err)
+	}
+	if strings.Join(*log, ",") != "project.updated,setup" {
+		t.Errorf("order %v", *log)
+	}
+}
+
+// Refusals leave the project as it is: no row, no event, no setup.
+func TestAPI_AddProjectRepo_refused(t *testing.T) {
+	for name, c := range map[string]struct {
+		id, body string
+		code     int
+		want     string
+	}{
+		"missing project": {"nope", `{"fullName":"b/other"}`, http.StatusNotFound, "not_found"},
+		"duplicate":       {"p1", `{"fullName":"a/tool"}`, http.StatusBadRequest, `"fullName"`},
+		"duplicate as url": {"p1", `{"fullName":"https://github.com/a/tool"}`, http.StatusBadRequest,
+			`"fullName"`},
+		"directory clash": {"p1", `{"fullName":"B/Tool"}`, http.StatusBadRequest, `"fullName"`},
+		"bad name":        {"p1", `{"fullName":"nope"}`, http.StatusBadRequest, `"fullName"`},
+		"no directory":    {"p1", `{"fullName":"a/.github"}`, http.StatusBadRequest, `"fullName"`},
+		"empty":           {"p1", `{"fullName":""}`, http.StatusBadRequest, `"fullName"`},
+		"extra field":     {"p1", `{"fullName":"b/other","extra":true}`, http.StatusBadRequest, "extra"},
+	} {
+		a, s, log := addRepoAPI(t)
+		w := addRepo(t, a, c.id, c.body)
+		if w.Code != c.code || !strings.Contains(w.Body.String(), c.want) {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+		if repos, err := s.Repos(t.Context(), "p1"); err != nil || len(repos) != 1 || len(*log) != 0 {
+			t.Errorf("%s: rows %+v, %v, log %v", name, repos, err, *log)
+		}
+	}
+}
+
+// The lookup's own API errors reach the owner as they are, with their field; anything else is upstream.
+func TestAPI_AddProjectRepo_lookupErrors(t *testing.T) {
+	for name, c := range map[string]struct {
+		err  error
+		code int
+		want string
+	}{
+		"not connected": {&apitypes.Error{Code: apitypes.ErrorCodeGithubNotConnected, Field: "repos"}, 409, "github_not_connected"},
+		"other":         {errors.New("boom"), 502, "upstream"},
+	} {
+		a, s, log := addRepoAPI(t)
+		a.DefaultBranch = func(context.Context, string) (string, error) { return "", c.err }
+		w := addRepo(t, a, "p1", `{"fullName":"octo/private"}`)
+		if w.Code != c.code || !strings.Contains(w.Body.String(), c.want) {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+		if repos, err := s.Repos(t.Context(), "p1"); err != nil || len(repos) != 1 || len(*log) != 0 {
+			t.Errorf("%s: rows %+v, %v, log %v", name, repos, err, *log)
+		}
+	}
+}
+
+// staleRepos is the SQL store whose Repos misses the rows: the repository was added after the handler looked.
+type staleRepos struct{ SQL }
+
+func (staleRepos) Repos(context.Context, string) ([]Repo, error) { return nil, nil }
+
+// A repository another add stored meanwhile is refused by the row's uniqueness, as the same invalid_request.
+func TestAPI_AddProjectRepo_race(t *testing.T) {
+	a, s, log := addRepoAPI(t)
+	a.Store = staleRepos{s}
+	w := addRepo(t, a, "p1", `{"fullName":"a/tool"}`)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_request") ||
+		!strings.Contains(w.Body.String(), `"fullName"`) || len(*log) != 0 {
+		t.Errorf("race: %d %s, log %v", w.Code, w.Body, *log)
+	}
+	a.Store = s
+	_ = s.DB.Close()
+	if w := addRepo(t, a, "p1", `{"fullName":"b/other"}`); w.Code != 500 {
+		t.Errorf("closed database: %d", w.Code)
+	}
+}
+
 // failingUpdate is the SQL store whose Update fails.
 type failingUpdate struct{ SQL }
 
