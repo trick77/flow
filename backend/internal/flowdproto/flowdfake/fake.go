@@ -111,6 +111,8 @@ type Fake struct {
 	secretDrops int
 	// files holds SetFiles' contents by session id, then path.
 	files map[string]map[string]string
+	// cleanupFails holds the sessions whose archive fails with ErrCleanupIncomplete (SetCleanupFails).
+	cleanupFails map[string]bool
 }
 
 var _ flowdproto.API = (*Fake)(nil)
@@ -390,11 +392,27 @@ func (f *Fake) StopSession(_ context.Context, id string, remove bool) error {
 	}
 	h.state.Unit = flowdproto.UnitInactive
 	f.dropSecrets(id)
+	if remove && f.cleanupFails[id] {
+		f.notify()
+		return fmt.Errorf("%w: session %s", flowdproto.ErrCleanupIncomplete, id)
+	}
 	if remove {
 		h.state.Worktrees = nil
 	}
 	f.notify()
 	return nil
+}
+
+// SetCleanupFails makes a session's StopSession with remove fail as flowd's does when it cannot remove the
+// session's leftovers: the host stops, the worktrees stay, the answer is ErrCleanupIncomplete (false: succeed
+// again).
+func (f *Fake) SetCleanupFails(sessionID string, fails bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.cleanupFails == nil {
+		f.cleanupFails = map[string]bool{}
+	}
+	f.cleanupFails[sessionID] = fails
 }
 
 // SetArchiveLoss sets what ArchiveCheck answers for a session (nothing lost until set).

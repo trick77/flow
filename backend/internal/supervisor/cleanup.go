@@ -68,8 +68,19 @@ func (s *Supervisor) dropSession(ctx context.Context, id string) error {
 	s.forgetLog(id)
 	s.forgetNotices(id)
 	s.dropClaudeState(id)
-	// Without a spec nothing of the session ever ran on opencode serve (an archive keeps the spec).
-	if sp, err := s.readSpec(id); err == nil && sp.Session.Provider == event.ProviderOpencode {
+	sp, err := s.readSpec(id)
+	if err != nil {
+		return nil //nolint:nilerr // no spec: no directory to find containers by, nothing ran on opencode serve
+	}
+	// The job removes the session directory next: containers mounting it go first. Only a directory flowd made
+	// (specSessionDir); the cleanup job runs again after a failure.
+	if dir, ok := specSessionDir(sp); ok {
+		if err := s.removeSessionContainers(ctx, dir); err != nil {
+			return err
+		}
+	}
+	// An archive keeps the spec, so an archived OpenCode session is found here too.
+	if sp.Session.Provider == event.ProviderOpencode {
 		s.dropOpenCodeSession(ctx, id)
 	}
 	return nil

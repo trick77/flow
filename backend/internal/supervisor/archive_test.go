@@ -3,10 +3,12 @@ package supervisor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -339,5 +341,38 @@ func TestSession_readsTheLogOnFromTheLastRead(t *testing.T) {
 	s.mu.Unlock()
 	if kept {
 		t.Error("the reader of a removed session stays")
+	}
+}
+
+// failWorktreeRemove fails git worktree remove, as a root-owned file a container wrote into the worktree does.
+type failWorktreeRemove struct{ ExecRunner }
+
+func (f failWorktreeRemove) Run(ctx context.Context, c Cmd) ([]byte, error) {
+	if c.Name == "git" && len(c.Args) > 1 && c.Args[0] == "worktree" && c.Args[1] == "remove" {
+		return nil, errors.New("failed to delete: Permission denied")
+	}
+	return f.ExecRunner.Run(ctx, c)
+}
+
+// A worktree git cannot remove is removed by flowd itself; git forgets it and the branch goes as before.
+func TestStopWithRemove_worktreeGitCannotRemove(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
+		t.Fatal(err)
+	}
+	r.flowdWith(failWorktreeRemove{}, "")
+	if err := r.api.StopSession(ctx, "s1", true); err != nil {
+		t.Fatalf("archive: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit"))); err == nil {
+		t.Error("worktree kept")
+	}
+	checkout := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
+	if got := gitOut(t, checkout, "branch", "--list", "flow/demo"); got != "" {
+		t.Errorf("branch kept: %q", got)
+	}
+	if got := gitOut(t, checkout, "worktree", "list"); strings.Contains(got, "demo") {
+		t.Errorf("git still lists the worktree: %q", got)
 	}
 }

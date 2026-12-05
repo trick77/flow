@@ -251,6 +251,10 @@ func reply(w http.ResponseWriter, v any, err error) {
 	}
 	var ce *codeError
 	switch {
+	case errors.Is(err, flowdproto.ErrCleanupIncomplete):
+		// First: it wraps the step's own error, which may match a case below.
+		slog.Warn("flowd request", "err", err)
+		writeErr(w, http.StatusInternalServerError, flowdproto.CodeCleanupIncomplete, err.Error())
 	case errors.As(err, &ce) && ce.code == flowdproto.CodeProviderUnavailable:
 		// The request is fine; the sandbox's state refuses it, as one of a broken main checkout is.
 		writeErr(w, http.StatusConflict, ce.code, err.Error())
