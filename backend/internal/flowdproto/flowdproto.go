@@ -58,6 +58,7 @@ const (
 	RouteCommands       = "POST /v1/sessions/{id}/commands"
 	RouteEvents         = "GET /v1/sessions/{id}/events"
 	RouteDiff           = "GET /v1/sessions/{id}/diff"
+	RouteFiles          = "GET /v1/sessions/{id}/files/{path...}"
 	RouteArchiveCheck   = "GET /v1/sessions/{id}/archive-check"
 	RouteControl        = "GET /v1/control"
 	RouteControlReply   = "POST /v1/control/{id}"
@@ -192,6 +193,18 @@ type Env struct {
 	// Nil means this push says nothing about the projects: flowd keeps the list it holds and leaves the file as it
 	// is. A sandbox belongs to a project, so a real list is never empty.
 	Projects []ProjectRef `json:"projects,omitempty"`
+	// Preview is where the owner reaches a session's previews, for the flow tool server's preview tool
+	// (layout.PreviewFile). Nil means previews are off: flowd removes the file. A flowd from before the field ignores
+	// it, and its absence from an older Flow reads as off.
+	Preview *Preview `json:"preview,omitempty"`
+}
+
+// Preview is the scheme, domain and port of every preview address, scheme://flow-<short>-<port>.<domain>[:Port].
+type Preview struct {
+	Scheme string `json:"scheme"`
+	Domain string `json:"domain"`
+	// Port is Flow's own listen port in dev mode, 0 behind the proxy's default port.
+	Port int `json:"port"`
 }
 
 // ProjectRef is one project in Env.Projects.
@@ -704,6 +717,10 @@ type API interface {
 	// request's path reaches the app as the path below /v1/ports/<port>. Authorization is never forwarded to the app;
 	// only ports Ports lists are reachable.
 	Port(port int) http.Handler
+	// Files serves the session's worktree files read-only (GET and HEAD), for previews of static pages: the
+	// request's path is the file path, its first segment the worktree's directory name. A directory serves its
+	// index.html; .git, a missing file and anything outside the worktree are 404. The caller's Authorization never reaches flowd.
+	Files(id string) http.Handler
 	// Ports lists the listeners a preview may reach, sorted by port.
 	Ports(ctx context.Context) ([]Listener, error)
 	// Janitor frees disk: flowd releases nothing runs from, Docker's old images, build cache and anonymous volumes

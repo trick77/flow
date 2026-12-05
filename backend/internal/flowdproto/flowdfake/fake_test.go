@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -457,5 +458,28 @@ func TestSandboxWideCalls(t *testing.T) {
 	f.Port(5173).ServeHTTP(rec, httptest.NewRequest("GET", "/x", nil))
 	if rec.Body.String() != "preview of port 5173" {
 		t.Errorf("port page = %q", rec.Body.String())
+	}
+	files := f.Files("s1")
+	f.SetFiles("s1", map[string]string{"repo/index.html": "<p>mock</p>", "repo/blob": "x"})
+	for p, want := range map[string]struct {
+		code        int
+		ctype, body string
+	}{
+		"/repo/index.html": {http.StatusOK, "text/html; charset=utf-8", "<p>mock</p>"},
+		"/repo/blob":       {http.StatusOK, "application/octet-stream", "x"},
+		"/repo/missing":    {code: http.StatusNotFound},
+	} {
+		rec := httptest.NewRecorder()
+		files.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
+		if rec.Code != want.code || want.code == http.StatusOK &&
+			(rec.Header().Get("Content-Type") != want.ctype || rec.Body.String() != want.body) {
+			t.Errorf("%s: %d %q %q", p, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+		}
+	}
+	f.SetFiles("s1", nil)
+	rec = httptest.NewRecorder()
+	files.ServeHTTP(rec, httptest.NewRequest("GET", "/repo/index.html", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("forgotten files: %d", rec.Code)
 	}
 }

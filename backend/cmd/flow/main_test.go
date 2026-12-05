@@ -20,6 +20,7 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/config"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/github"
 	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/httpapi"
@@ -165,6 +166,27 @@ func TestSandboxManagerWiring(t *testing.T) {
 	}
 	if st, ok := m.Store.(sandboxes.SQL); !ok || st.DB != db {
 		t.Errorf("Store = %T, not the server's database", m.Store)
+	}
+}
+
+// The preview settings pushed to the sandbox are the ones the preview hosts are served with: none without a domain,
+// https on the proxy's default port, dev mode http on Flow's own port.
+func TestPreviewEnv(t *testing.T) {
+	cfg := testConfig()
+	if p := previewEnv(cfg); p != nil {
+		t.Errorf("previews off: %+v", p)
+	}
+	cfg.PreviewDomain, cfg.AuthMode, cfg.Addr = "preview.example.com", config.AuthOIDC, ":8080"
+	if p := previewEnv(cfg); p == nil || *p != (flowdproto.Preview{Scheme: "https", Domain: "preview.example.com"}) {
+		t.Errorf("oidc: %+v", p)
+	}
+	cfg.PreviewDomain, cfg.AuthMode, cfg.Addr = "localhost", config.AuthDev, "127.0.0.1:8081"
+	if p := previewEnv(cfg); p == nil || *p != (flowdproto.Preview{Scheme: "http", Domain: "localhost", Port: 8081}) {
+		t.Errorf("dev: %+v", p)
+	}
+	cfg.Addr = "bad"
+	if p := previewEnv(cfg); p == nil || p.Port != 0 || p.Scheme != "http" {
+		t.Errorf("dev without a port: %+v", p)
 	}
 }
 

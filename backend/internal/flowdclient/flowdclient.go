@@ -387,13 +387,25 @@ func (c *Client) Port(port int) http.Handler {
 			http.Error(w, "port out of range", http.StatusBadRequest)
 		})
 	}
+	prefix := "/v1/ports/" + strconv.Itoa(port)
+	return c.proxy(prefix, prefix, "port "+strconv.Itoa(port))
+}
+
+// Files implements flowdproto.API: a reverse proxy to flowd's /v1/sessions/<id>/files, the request's path appended.
+// flowd's answers pass through as they are; a flowd without the route answers its plain 404.
+func (c *Client) Files(id string) http.Handler {
+	return c.proxy("/v1/sessions/"+id+"/files", "/v1/sessions/"+url.PathEscape(id)+"/files", "files of session "+id)
+}
+
+// proxy is a reverse proxy to flowd below prefix (rawPrefix escaped), with flowd's token in place of the caller's
+// Authorization. No timeout: WebSockets and HMR streams stay open. target names it in debug logs.
+func (c *Client) proxy(prefix, rawPrefix, target string) http.Handler {
 	base, err := url.Parse(c.base)
 	if err != nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "flowd address: "+err.Error(), http.StatusInternalServerError)
 		})
 	}
-	prefix := "/v1/ports/" + strconv.Itoa(port)
 	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			out, in := pr.Out, pr.In
@@ -404,8 +416,12 @@ func (c *Client) Port(port int) http.Handler {
 			}
 			out.URL.Path = prefix + p
 			out.URL.RawPath = ""
-			if strings.HasPrefix(in.URL.RawPath, "/") {
-				out.URL.RawPath = prefix + in.URL.RawPath
+			if rawPrefix != prefix || strings.HasPrefix(in.URL.RawPath, "/") {
+				ep := in.URL.EscapedPath()
+				if !strings.HasPrefix(ep, "/") {
+					ep = "/" + ep
+				}
+				out.URL.RawPath = rawPrefix + ep
 			}
 			out.URL.RawQuery = in.URL.RawQuery
 			out.Header.Set("Authorization", "Bearer "+c.token)
@@ -425,7 +441,7 @@ func (c *Client) Port(port int) http.Handler {
 		},
 		ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelDebug),
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			slog.DebugContext(r.Context(), "flowd port proxy", "port", port, "err", err)
+			slog.DebugContext(r.Context(), "flowd proxy", "target", target, "err", err)
 			http.Error(w, "flowd unreachable", http.StatusBadGateway)
 		},
 	}

@@ -199,3 +199,26 @@ func TestPushProjects_concurrent(t *testing.T) {
 		t.Errorf("an unchanged list pushed again (%d pushes, want %d)", n, pushes)
 	}
 }
+
+// Every set pushed carries the preview settings the manager holds, a copy of them; none while previews are off.
+func TestPushEnv_preview(t *testing.T) {
+	r := envRig(t)
+	f := flowdfake.New("sb")
+	if err := r.m.pushEnv(t.Context(), f); err != nil {
+		t.Fatal(err)
+	}
+	if e := f.Env(); e.Preview != nil {
+		t.Errorf("previews off: pushed %+v", e.Preview)
+	}
+	r.m.Preview = &flowdproto.Preview{Scheme: "https", Domain: "preview.example.com"}
+	if err := r.m.pushEnv(t.Context(), f); err != nil {
+		t.Fatal(err)
+	}
+	e := f.Env()
+	if e.Preview == nil || *e.Preview != *r.m.Preview || e.Preview == r.m.Preview {
+		t.Errorf("preview %+v, want a copy of %+v", e.Preview, r.m.Preview)
+	}
+	if e.ClaudeOAuthToken != "fake-token" {
+		t.Error("credentials not pushed")
+	}
+}
