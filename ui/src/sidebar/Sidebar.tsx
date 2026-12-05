@@ -1,5 +1,6 @@
 import {
   Fragment,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -34,6 +35,7 @@ import {
   type SectionId,
 } from "./group";
 import { RelativeTime } from "./RelativeTime";
+import { ScheduledContext } from "./scheduled";
 import { SearchPalette } from "./SearchPalette";
 import { isSearchShortcut, shortcutKey } from "./shortcut";
 import { showsTime, statusClass, statusKey } from "./status";
@@ -165,6 +167,7 @@ function SessionRow({
   const name = project?.name ?? "";
   const settled = isSettled(session);
   const unseen = session.unseen && !settled;
+  const scheduled = useContext(ScheduledContext).has(session.id);
   const twoLine = inProject || child;
   const status = (
     <span className="s-right">
@@ -227,6 +230,16 @@ function SessionRow({
                 count: childCount,
                 n: formatNumber(childCount),
               })}
+            </span>
+          )}
+          {scheduled && (
+            <span
+              className="s-sched"
+              role="img"
+              aria-label={t("scheduled")}
+              title={t("scheduled")}
+            >
+              <Icon name="clock" />
             </span>
           )}
         </span>

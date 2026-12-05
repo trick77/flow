@@ -84,6 +84,8 @@ export const sidebar = {
   repoCount_other: "· {{n}} repos",
   // A session with activity the owner has not seen (its title is bold).
   unseen: "New activity",
+  // A session that has prompts scheduled to run later (wake-ups, crons).
+  scheduled: "Has scheduled prompts",
   // A row's actions (on hover or focus; on touch behind its "more" button).
   pin: "Pin",
   unpin: "Unpin",

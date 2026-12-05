@@ -10,6 +10,7 @@ import type {
   Provider,
   QuestionAsked,
   QuestionResolved,
+  ScheduleItem,
   SessionStatus,
   TodoItem,
   ToolKind,
@@ -17,6 +18,7 @@ import type {
   ToolResult,
   ToolStatus,
   TurnOutcome,
+  TurnTrigger,
   TypedEvent,
 } from "../contract/events.gen";
 import { sameLine, type StreamState } from "./state";
@@ -98,7 +100,32 @@ export interface GateRow {
 export type TaskStatus =
   "completed" | "failed" | "stopped" | "paused" | "continued";
 
-export interface ToolTask {
+// What a task has used so far (Claude's task_progress and task_notification
+// usage): tokens, tool calls, run time.
+export interface TaskUsage {
+  tokens?: number;
+  toolUses?: number;
+  durationMs?: number;
+}
+
+// Claude's task_type of a workflow script (the Workflow tool).
+export const WORKFLOW_TASK = "local_workflow";
+
+// What a task row shows besides its status, a call's row and a quiet row
+// alike.
+interface TaskFacts {
+  // The provider's task id: a stop of just this task names it.
+  taskId: string;
+  // Claude's task_type (local_workflow, local_bash, local_agent, ...).
+  taskType?: string;
+  // A workflow's name (task_started's workflow_name, else its description).
+  workflowName?: string;
+  // The task_started envelope's time: a running task's clock.
+  startedAt?: string;
+  usage?: TaskUsage;
+}
+
+export interface ToolTask extends TaskFacts {
   // Runs in the background: the call returned at once, the task goes on.
   background: boolean;
   // Not activity (the SDK's ambient: watchers, housekeeping): no spinner, no
@@ -110,7 +137,7 @@ export interface ToolTask {
 
 // A task no tool call of its turn announced: what it was asked and how it
 // stands. Its later bookends update this row wherever it sits.
-export interface TaskRow {
+export interface TaskRow extends TaskFacts {
   type: "task";
   key: string;
   description?: string;
@@ -121,10 +148,25 @@ export interface TaskRow {
   nested: boolean;
 }
 
+// The task fields a message may set or clear, on either kind of row.
+const OPTIONAL_TASK_FIELDS = [
+  "status",
+  "summary",
+  "taskType",
+  "workflowName",
+  "startedAt",
+  "usage",
+] as const satisfies readonly (keyof ToolTask & keyof TaskRow)[];
+
 // taskRuns: a background task (a call's or a row of its own) still runs: no
 // end yet, and not ambient work.
 export function taskRuns(t: ToolTask | TaskRow | undefined): boolean {
   return t?.background === true && !t.ambient && t.status === undefined;
+}
+
+// isWorkflow: the task runs a workflow script.
+export function isWorkflow(t: ToolTask | TaskRow | undefined): boolean {
+  return t?.taskType === WORKFLOW_TASK;
 }
 
 // A subagent's text (assistant.text with parentTool): under its subagent's
@@ -184,6 +226,10 @@ export interface FoldItem {
   // The agent began this turn by itself: its first group says so, as no
   // user message stands above it.
   selfStarted?: boolean;
+  // With selfStarted: the schedule that fired it (a wake-up, a scheduled
+  // prompt) and when it was due, when the adapter said so.
+  trigger?: TurnTrigger;
+  scheduledFor?: string;
   rows: ActivityRow[];
 }
 
@@ -333,6 +379,9 @@ export interface Folded {
   // button kills it. Processes an exited one left running (a dev server
   // started with &) do not count: only their row's own stop ends them.
   shellRunning: boolean;
+  // What the agent has scheduled in the session: the last schedule.updated
+  // snapshot; empty or absent, nothing.
+  schedule?: readonly ScheduleItem[];
 }
 
 // open: a request of this turn that has no resolution yet. A request whose
@@ -413,8 +462,21 @@ function thinkingTokens(raw: unknown): number | undefined {
 export const TASK_STARTED = "system/task_started";
 export const TASK_NOTIFICATION = "system/task_notification";
 export const TASK_UPDATED = "system/task_updated";
+// A running task's progress: its usage so far. Like a patch, it never opens
+// a row.
+export const TASK_PROGRESS = "system/task_progress";
 
-const TASK_MESSAGES = new Set([TASK_STARTED, TASK_NOTIFICATION, TASK_UPDATED]);
+const TASK_MESSAGES = new Set([
+  TASK_STARTED,
+  TASK_NOTIFICATION,
+  TASK_UPDATED,
+  TASK_PROGRESS,
+]);
+
+// patchLike: the message changes a task the fold already shows; it opens no
+// row of its own.
+const patchLike = (name: string) =>
+  name === TASK_UPDATED || name === TASK_PROGRESS;
 
 // task_notification's end states.
 const TASK_ENDS = new Set<string>(["completed", "failed", "stopped"]);
@@ -445,10 +507,34 @@ interface TaskMessage {
   // running: it runs (again); absent: no change.
   status?: TaskStatus | "running";
   summary?: string;
+  // Only on task_started.
+  taskType?: string;
+  workflowName?: string;
+  // On task_progress and task_notification.
+  usage?: TaskUsage;
 }
 
 const str = (v: unknown): string | undefined =>
   typeof v === "string" && v !== "" ? v : undefined;
+
+const count = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0
+    ? Math.round(v)
+    : undefined;
+
+// taskUsage reads the SDK's usage {total_tokens, tool_uses, duration_ms}.
+function taskUsage(v: unknown): TaskUsage | undefined {
+  if (v === null || typeof v !== "object") return undefined;
+  const u = v as Record<string, unknown>;
+  const out: TaskUsage = {};
+  const tokens = count(u.total_tokens);
+  const toolUses = count(u.tool_uses);
+  const durationMs = count(u.duration_ms);
+  if (tokens !== undefined) out.tokens = tokens;
+  if (toolUses !== undefined) out.toolUses = toolUses;
+  if (durationMs !== undefined) out.durationMs = durationMs;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 
 // taskMessage reads a task message, or nothing when it does not have the
 // shape the SDK documents: such a message keeps its generic row.
@@ -467,9 +553,18 @@ function taskMessage(name: string, raw: unknown): TaskMessage | undefined {
   switch (name) {
     case TASK_STARTED:
       out.description = str(m.description);
+      out.taskType = str(m.task_type);
+      if (out.taskType === WORKFLOW_TASK) {
+        // Its row's name: the script's name, else what it was asked.
+        out.workflowName = str(m.workflow_name) ?? out.description;
+      }
       // Absent on some task types: a resumed run keeps what the task was.
       if (typeof m.is_backgrounded === "boolean") {
         out.background = m.is_backgrounded;
+      } else if (out.taskType === WORKFLOW_TASK) {
+        // A workflow always runs in the background: its call returns at
+        // once with the task id ("Workflow launched in background").
+        out.background = true;
       }
       out.status = "running";
       return out;
@@ -479,6 +574,10 @@ function taskMessage(name: string, raw: unknown): TaskMessage | undefined {
       }
       out.status = m.status as TaskStatus;
       out.summary = str(m.summary);
+      out.usage = taskUsage(m.usage);
+      return out;
+    case TASK_PROGRESS:
+      out.usage = taskUsage(m.usage);
       return out;
     default: {
       // task_updated: the patch fields the SDK defines that a row shows.
@@ -557,6 +656,11 @@ interface TaskRecord {
   // A new host ended its row (session.resumed): a start that follows says
   // the task outlived the host, and runs on that row again.
   resumed?: boolean;
+  taskType?: string;
+  workflowName?: string;
+  // The current run's start and usage.
+  startedAt?: string;
+  usage?: TaskUsage;
 }
 
 // Kinds that show the agent doing something else than thinking: an estimate
@@ -579,6 +683,8 @@ interface TurnInfo {
   outcome?: TurnOutcome;
   // turn.started's origin was provider.
   selfStarted?: boolean;
+  trigger?: TurnTrigger;
+  scheduledFor?: string;
 }
 
 // How far the stream has read the log: the Folded fields of the same names.
@@ -640,6 +746,8 @@ function createFolder(): Folder {
   let turnlessFold: FoldItem | undefined;
   // The latest thinking estimate, until the agent does something else.
   let thinking: { turn?: string; tokens?: number } | undefined;
+  // The last schedule.updated snapshot.
+  let schedule: readonly ScheduleItem[] | undefined;
 
   // Items and rows changed since the last snapshot, and what each snapshot
   // handed out.
@@ -667,6 +775,9 @@ function createFolder(): Folder {
         durationMs: latest ? info?.durationMs : undefined,
         outcome: latest ? info?.outcome : undefined,
         selfStarted: i === 0 && info?.selfStarted ? true : undefined,
+        trigger: i === 0 && info?.selfStarted ? info.trigger : undefined,
+        scheduledFor:
+          i === 0 && info?.selfStarted ? info.scheduledFor : undefined,
       };
       if (
         f.running !== next.running ||
@@ -674,9 +785,13 @@ function createFolder(): Folder {
         f.startedAt !== next.startedAt ||
         f.durationMs !== next.durationMs ||
         f.outcome !== next.outcome ||
-        f.selfStarted !== next.selfStarted
+        f.selfStarted !== next.selfStarted ||
+        f.trigger !== next.trigger ||
+        f.scheduledFor !== next.scheduledFor
       ) {
         Object.assign(f, next);
+        if (next.trigger === undefined) delete f.trigger;
+        if (next.scheduledFor === undefined) delete f.scheduledFor;
         dirty.add(f);
       }
     });
@@ -873,7 +988,7 @@ function createFolder(): Folder {
       if (m.runId < rec.runId) return true;
     }
     if (rec === undefined) {
-      if (name === TASK_UPDATED) return false;
+      if (patchLike(name)) return false;
       rec = { background: false, ambient: false, skip: false };
       tasks.set(m.taskId, rec);
     }
@@ -881,6 +996,17 @@ function createFolder(): Folder {
     const rerun =
       rec.runId !== undefined && m.runId !== undefined && m.runId !== rec.runId;
     if (m.runId !== undefined) rec.runId = m.runId;
+    // A new run counts from its own start.
+    if (rerun || name === TASK_STARTED) {
+      rec.usage = undefined;
+      rec.startedAt = undefined;
+    }
+    if (name === TASK_STARTED) {
+      rec.startedAt = e.ts;
+      if (m.taskType !== undefined) rec.taskType = m.taskType;
+      if (m.workflowName !== undefined) rec.workflowName = m.workflowName;
+    }
+    if (m.usage !== undefined) rec.usage = { ...rec.usage, ...m.usage };
     if (name === TASK_STARTED) {
       rec.skip = m.skip;
       rec.ambient = m.ambient;
@@ -913,13 +1039,14 @@ function createFolder(): Folder {
       row = undefined;
     }
     if (row === undefined) {
-      if (name === TASK_UPDATED) return true;
+      if (patchLike(name)) return true;
       // A step of its own: the thinking before it is over.
       if (!rec.ambient) thinking = undefined;
       row = {
         type: "task",
         // Without a seq, the row's place in the group addRow puts it in.
         key: `task:${m.taskId}:${e.seq ?? foldFor(e).rows.length}`,
+        taskId: m.taskId,
         background: rec.background,
         ambient: rec.ambient,
         nested: false,
@@ -933,6 +1060,7 @@ function createFolder(): Folder {
     rec.row = row;
     const cur = rerun ? undefined : row.type === "tool" ? row.task : row;
     const next: ToolTask = {
+      taskId: m.taskId,
       background: rec.background,
       ambient: rec.ambient,
       status:
@@ -941,20 +1069,23 @@ function createFolder(): Folder {
           : m.status === "running"
             ? undefined
             : m.status,
-      summary:
-        name === TASK_UPDATED
-          ? (m.summary ?? cur?.summary)
-          : name === TASK_STARTED
-            ? undefined
-            : m.summary,
+      summary: patchLike(name)
+        ? (m.summary ?? cur?.summary)
+        : name === TASK_STARTED
+          ? undefined
+          : m.summary,
+      taskType: rec.taskType,
+      workflowName: rec.workflowName,
+      startedAt: rec.startedAt,
+      usage: rec.usage,
     };
-    if (next.status === undefined) delete next.status;
-    if (next.summary === undefined) delete next.summary;
+    for (const k of OPTIONAL_TASK_FIELDS) {
+      if (next[k] === undefined) delete next[k];
+    }
     if (row.type === "tool") {
       row.task = next;
     } else {
-      delete row.status;
-      delete row.summary;
+      for (const k of OPTIONAL_TASK_FIELDS) delete row[k];
       Object.assign(row, next);
       if (rec.description !== undefined) row.description = rec.description;
     }
@@ -1008,12 +1139,19 @@ function createFolder(): Folder {
         });
         break;
       case "turn.started": {
+        const self = e.data.origin === "provider";
+        // Only a turn the agent began has a schedule behind it.
+        const trigger = self ? e.data.trigger : undefined;
+        const scheduledFor =
+          trigger !== undefined ? e.data.scheduledFor : undefined;
         if (e.turn !== undefined) {
           turns.set(e.turn, {
             ...turns.get(e.turn),
             running: true,
             startedAt: e.ts,
-            selfStarted: e.data.origin === "provider" ? true : undefined,
+            selfStarted: self ? true : undefined,
+            trigger,
+            scheduledFor,
           });
           syncTurn(e.turn);
           // No user message stands above a turn the agent began: its first
@@ -1026,7 +1164,9 @@ function createFolder(): Folder {
           const f = foldFor(e);
           f.running = true;
           f.startedAt = e.ts;
-          if (e.data.origin === "provider") f.selfStarted = true;
+          if (self) f.selfStarted = true;
+          if (trigger !== undefined) f.trigger = trigger;
+          if (scheduledFor !== undefined) f.scheduledFor = scheduledFor;
           dirty.add(f);
           turnlessFold = f;
         }
@@ -1386,7 +1526,14 @@ function createFolder(): Folder {
           touchRow(row);
         }
         openShells.clear();
+        // Claude's schedules live in its process (session-only): they died
+        // with the old host, whether or not its empty snapshot was written.
+        schedule = undefined;
         items.push({ type: "resumed", key: `resumed:${e.seq}`, ts: e.ts });
+        break;
+      case "schedule.updated":
+        // A full snapshot: it replaces the last one.
+        schedule = e.data.items;
         break;
       case "notice":
         // provider_session is the host's marker that the provider has the
@@ -1456,6 +1603,7 @@ function createFolder(): Folder {
       shellRunning: [...openShells].some((r) => !r.detached),
       ...read,
     };
+    if (schedule !== undefined && schedule.length > 0) out.schedule = schedule;
     const nextLive = new Map<string, TextItem>();
     for (const b of live) {
       if (texts.has(b.blockId) || notes.has(b.blockId)) continue;
@@ -1554,7 +1702,9 @@ export function hostGone(folded: Folded): Folded {
     const rows = i.rows.map(stop);
     return rows.some((r, k) => r !== i.rows[k]) ? { ...i, rows } : i;
   });
-  return { ...folded, items, lateWork: false, shellRunning: false };
+  // Claude's schedules are session-only: they went with the process.
+  const { schedule: _, ...rest } = folded;
+  return { ...rest, items, lateWork: false, shellRunning: false };
 }
 
 // The folder of each log seen, by its first event: a stream's next state

@@ -41,7 +41,13 @@ import {
   type EmulatorFactory,
   type WebSocketCtor,
 } from "../terminal";
-import { foldEvents, hostGone, Timeline, useSessionStream } from "../timeline";
+import {
+  foldEvents,
+  hostGone,
+  ScheduleBar,
+  Timeline,
+  useSessionStream,
+} from "../timeline";
 import type { UserItem } from "../timeline/fold";
 import { Header, type RepoEntry } from "./Header";
 import { Icon } from "./Icon";
@@ -234,6 +240,7 @@ export function SessionView({
   WebSocket,
   createEmulator,
   onStatus,
+  onScheduled,
   onSeen,
   onUpdated,
   onArchived,
@@ -269,6 +276,9 @@ export function SessionView({
   WebSocket?: WebSocketCtor;
   createEmulator?: EmulatorFactory;
   onStatus?: (status: SessionStatus) => void;
+  // onScheduled is told whether the session has something scheduled (its
+  // last schedule snapshot), at mount and on each change.
+  onScheduled?: (scheduled: boolean) => void;
   // onArchived is told once the session is archived (or found gone).
   onArchived?: () => void;
   // nav is the header's Projects and Settings buttons, after the toggles.
@@ -309,6 +319,10 @@ export function SessionView({
     return { ...base, ended: true, items: [item, ...base.items] };
   }, [down, folded, echo]);
   const status = down ? session.status : (folded.status ?? session.status);
+  const scheduled = shown.schedule !== undefined;
+  useEffect(() => {
+    onScheduled?.(scheduled);
+  }, [scheduled, onScheduled]);
   useMarkSeen({
     sessionId: session.id,
     // With the sandbox down the stream delivers nothing: the row's mirrored
@@ -606,29 +620,36 @@ export function SessionView({
             role={session.role}
             onAnswerInComposer={() => composerInput.current?.focus()}
             dock={
-              <Composer
-                sessionId={session.id}
-                provider={session.provider}
-                role={session.role}
-                model={session.model}
-                effort={session.effort}
-                mode={session.mode}
-                modeCap={session.modeCap}
-                catalog={catalog}
-                projectName={projectName}
-                queue={folded.queue}
-                toolSince={oldestCommandStart(folded.runningTools)}
-                questionId={folded.pendingQuestion?.request.requestId}
-                inputRef={composerInput}
-                onUpdated={onUpdated}
-                running={
-                  down
-                    ? status === "working"
-                    : folded.turnOpen || status === "working"
-                }
-                background={!down && folded.lateWork}
-                shellRunning={shown.shellRunning}
-              />
+              <>
+                {shown.schedule && (
+                  <div className="dock-in">
+                    <ScheduleBar items={shown.schedule} />
+                  </div>
+                )}
+                <Composer
+                  sessionId={session.id}
+                  provider={session.provider}
+                  role={session.role}
+                  model={session.model}
+                  effort={session.effort}
+                  mode={session.mode}
+                  modeCap={session.modeCap}
+                  catalog={catalog}
+                  projectName={projectName}
+                  queue={folded.queue}
+                  toolSince={oldestCommandStart(folded.runningTools)}
+                  questionId={folded.pendingQuestion?.request.requestId}
+                  inputRef={composerInput}
+                  onUpdated={onUpdated}
+                  running={
+                    down
+                      ? status === "working"
+                      : folded.turnOpen || status === "working"
+                  }
+                  background={!down && folded.lateWork}
+                  shellRunning={shown.shellRunning}
+                />
+              </>
             }
           />
           <TerminalDrawer

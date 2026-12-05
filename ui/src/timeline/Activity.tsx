@@ -3,13 +3,20 @@ import { useTranslation } from "react-i18next";
 
 import { errorCode, interruptTurn } from "../api";
 import type { ErrorCode } from "../api/types.gen";
-import { TOOL_KIND_VALUES, type ToolKind } from "../contract/events.gen";
+import {
+  TOOL_KIND_VALUES,
+  TURN_TRIGGER_VALUES,
+  type Provider,
+  type ToolKind,
+  type TurnTrigger,
+} from "../contract/events.gen";
 import { formatCompact, formatNumber, formatTime } from "../i18n/format";
 import { Icon, type IconName } from "../shell/Icon";
 import {
   type ActivityRow,
   type FoldItem,
   type GateRow,
+  isWorkflow,
   type NoteRow,
   type RawRow,
   type TaskRow,
@@ -17,8 +24,16 @@ import {
   type Thinking,
   type ThoughtRow,
   type ToolRow,
+  type ToolTask,
 } from "./fold";
 import { Markdown } from "./Markdown";
+import {
+  formatWhen,
+  scheduleFacts,
+  scheduleTool,
+  type ScheduleFacts,
+  type ScheduleTool,
+} from "./schedule";
 import { useFormatDuration, useNow } from "./time";
 import { WorkingDots } from "./WorkingDots";
 
@@ -330,9 +345,17 @@ function Verb({ text, followed }: { text: string; followed: boolean }) {
   );
 }
 
-// ToolHead is a call's verb, running or done, and its target.
+// ToolHead is a call's verb, running or done, and its target. A workflow
+// and the schedule tools say what they are in their own words.
 function ToolHead({ row, running }: { row: ToolRow; running: boolean }) {
   const verb = useToolVerb();
+  if (isWorkflow(row.task)) {
+    return <WorkflowHead task={row.task!} />;
+  }
+  const sched = scheduleTool(row.name);
+  if (sched !== undefined) {
+    return <ScheduleHead row={row} tool={sched} running={running} />;
+  }
   return (
     <>
       <Verb text={verb(row, running)} followed={toolHasTarget(row)} />
@@ -356,7 +379,407 @@ function ToolElapsed({ startedAt }: { startedAt: string }) {
   return <Summary>{duration(ms)}</Summary>;
 }
 
-function ToolRowView({ row, live }: { row: ToolRow; live: boolean }) {
+// TaskStop stops just this background task through the provider (a
+// workflow, a subagent, a shell task): the turn and the other tasks go on.
+function TaskStop({
+  taskId,
+  name,
+  sessionId,
+  onError,
+}: {
+  taskId: string;
+  name: string;
+  sessionId: string;
+  onError: (code: ErrorCode | null) => void;
+}) {
+  const { t } = useTranslation("timeline");
+  const [stopping, setStopping] = useState(false);
+  const stop = () => {
+    setStopping(true);
+    onError(null);
+    interruptTurn(sessionId, { taskId })
+      .catch((err: unknown) => onError(errorCode(err)))
+      .finally(() => setStopping(false));
+  };
+  return (
+    <button
+      className="shell-stop task-stop"
+      type="button"
+      disabled={stopping}
+      aria-label={t("taskStopAria", { name })}
+      onClick={stop}
+    >
+      <Icon name="stop" />
+      {t("taskStop")}
+    </button>
+  );
+}
+
+// useTaskStop is a running background task's stop and the error of its last
+// try; nothing for a task that does not run, or without a session to stop
+// it in.
+function useTaskStop(
+  task: ToolTask | TaskRow | undefined,
+  live: boolean,
+  name: string,
+  sessionId?: string,
+): { stop: ReactNode; error: ReactNode } {
+  const { t } = useTranslation("timeline");
+  const [error, setError] = useState<ErrorCode | null>(null);
+  const runs = live && task !== undefined && taskRuns(task);
+  if (!runs || sessionId === undefined) return { stop: null, error: null };
+  return {
+    stop: (
+      <TaskStop
+        taskId={task.taskId}
+        name={name}
+        sessionId={sessionId}
+        onError={setError}
+      />
+    ),
+    error: error && (
+      <p className="card-error" role="alert">
+        {t(error, { ns: "errors" })}
+      </p>
+    ),
+  };
+}
+
+// TaskFacts is a workflow's state, how long it ran and what it used:
+// "running · 1m 05s · 43.6K tokens · 3 tool uses".
+function TaskFacts({
+  task,
+  failed,
+}: {
+  task: ToolTask | TaskRow;
+  failed: boolean;
+}) {
+  const { t } = useTranslation("timeline");
+  const duration = useFormatDuration();
+  const runs = taskRuns(task);
+  const u = task.usage;
+  const parts: ReactNode[] = [];
+  parts.push(
+    task.status
+      ? t(`taskStatus.${task.status}`)
+      : runs && t("taskStatusRunning"),
+  );
+  if (runs && task.startedAt !== undefined) {
+    parts.push(<TaskElapsed key="clock" startedAt={task.startedAt} />);
+  } else if (u?.durationMs !== undefined) {
+    parts.push(duration(u.durationMs));
+  }
+  if (u?.tokens !== undefined && u.tokens > 0) {
+    parts.push(
+      <span
+        key="tokens"
+        title={t("taskTokensTitle", {
+          count: u.tokens,
+          n: formatNumber(u.tokens),
+        })}
+      >
+        {t("taskTokens", { count: u.tokens, n: formatCompact(u.tokens) })}
+      </span>,
+    );
+  }
+  if (u?.toolUses !== undefined && u.toolUses > 0) {
+    parts.push(
+      t("taskToolUses", { count: u.toolUses, n: formatNumber(u.toolUses) }),
+    );
+  }
+  const shown = parts.filter((p) => p !== false && p !== undefined && p !== "");
+  if (shown.length === 0) return null;
+  return (
+    <Summary tone={failed ? "bad" : undefined}>
+      {shown.map((p, i) => (
+        <span key={i}>
+          {i > 0 && t("separator")}
+          {p}
+        </span>
+      ))}
+    </Summary>
+  );
+}
+
+// TaskElapsed is a running task's clock from its start.
+function TaskElapsed({ startedAt }: { startedAt: string }) {
+  const now = useNow();
+  const duration = useFormatDuration();
+  const start = Date.parse(startedAt);
+  if (Number.isNaN(start)) return null;
+  return <>{duration(now - start)}</>;
+}
+
+// WorkflowHead is a workflow's verb, running or done, and its name.
+function WorkflowHead({ task }: { task: ToolTask | TaskRow }) {
+  const { t } = useTranslation("timeline");
+  const name = task.workflowName;
+  return (
+    <>
+      <Verb
+        text={t(taskRuns(task) ? "workflowRunning" : "workflowRan")}
+        followed={name !== undefined}
+      />
+      {name !== undefined && <span>{name}</span>}
+    </>
+  );
+}
+
+// workflowScript is the script a Workflow call ran, when its input has it.
+function workflowScript(input: unknown): string | undefined {
+  if (input === null || typeof input !== "object") return undefined;
+  const s = (input as { script?: unknown }).script;
+  return typeof s === "string" && s !== "" ? s : undefined;
+}
+
+// WorkflowRowView is a workflow script the agent runs in the background: its
+// name, state, clock and usage, a stop while it runs, and the script on
+// demand. row is the Workflow call's row, or the task's own row.
+function WorkflowRowView({
+  row,
+  live,
+  sessionId,
+}: {
+  row: ToolRow | TaskRow;
+  live: boolean;
+  sessionId?: string;
+}) {
+  const { t } = useTranslation("timeline");
+  const [open, setOpen] = useState(false);
+  const task = row.type === "tool" ? row.task! : row;
+  const name = task.workflowName ?? t("workflowRan");
+  const { stop, error } = useTaskStop(task, live, name, sessionId);
+  const script = row.type === "tool" ? workflowScript(row.input) : undefined;
+  const head = <WorkflowHead task={task} />;
+  return (
+    <div
+      className={row.nested ? "trow wf nested" : "trow wf"}
+      data-testid={row.key}
+      title={task.summary}
+    >
+      <TraceIcon spin={live && taskRuns(task)} name="stack" />
+      <div className="ttext">
+        {script !== undefined ? (
+          <Toggle open={open} onToggle={() => setOpen(!open)}>
+            {head}
+          </Toggle>
+        ) : (
+          head
+        )}
+        {open && script !== undefined && (
+          <RawBlock label={t("workflowScript")} value={script} />
+        )}
+        {error}
+      </div>
+      <TaskFacts task={task} failed={rowFailed(row)} />
+      {stop}
+    </div>
+  );
+}
+
+// ScheduleHead is a schedule tool's verb and what it scheduled: when a
+// wake-up fires, a prompt's schedule, the id cancelled.
+function ScheduleHead({
+  row,
+  tool,
+  running,
+}: {
+  row: ToolRow;
+  tool: ScheduleTool;
+  running: boolean;
+}) {
+  const { t } = useTranslation("timeline");
+  const duration = useFormatDuration();
+  const f = scheduleFacts(row, tool);
+  const verb = t(`scheduleTools.${tool}${running ? "Running" : ""}`);
+  let target: ReactNode = null;
+  switch (tool) {
+    case "wakeup":
+      if (f.delayMs !== undefined) {
+        target = (
+          <span>
+            {f.at !== undefined
+              ? t("wakeupWhen", {
+                  duration: duration(f.delayMs),
+                  time: formatWhen(f.at),
+                })
+              : t("wakeupIn", { duration: duration(f.delayMs) })}
+          </span>
+        );
+      }
+      break;
+    case "cronCreate":
+      if (f.humanSchedule !== undefined) {
+        target = <span>{f.humanSchedule}</span>;
+      } else if (f.cron !== undefined) {
+        target = <span className="mono">{f.cron}</span>;
+      }
+      break;
+    case "cronDelete":
+      if (f.id !== undefined) target = <span className="mono">{f.id}</span>;
+      break;
+    case "cronList":
+      break;
+  }
+  return (
+    <>
+      <Verb text={verb} followed={target !== null} />
+      {target}
+    </>
+  );
+}
+
+// ScheduleSummary is the right-hand fact of a schedule tool's row: whether a
+// prompt repeats, how many the list found.
+function ScheduleSummary({
+  f,
+  tool,
+}: {
+  f: ScheduleFacts;
+  tool: ScheduleTool;
+}) {
+  const { t } = useTranslation("timeline");
+  if (tool === "cronCreate" && f.recurring !== undefined) {
+    return (
+      <Summary>{t(f.recurring ? "scheduleRecurring" : "scheduleOnce")}</Summary>
+    );
+  }
+  if (tool === "cronList" && f.jobs !== undefined) {
+    const n = f.jobs.length;
+    return (
+      <Summary>{t("scheduleCount", { count: n, n: formatNumber(n) })}</Summary>
+    );
+  }
+  return null;
+}
+
+// ScheduleDetails is what opens below a schedule tool's row: the wake-up's
+// reason and prompt, the prompt's schedule, next run and id, the jobs listed.
+function ScheduleDetails({ f, row }: { f: ScheduleFacts; row: ToolRow }) {
+  const { t } = useTranslation("timeline");
+  const fields: [string, ReactNode][] = [];
+  if (f.reason !== undefined) {
+    fields.push([t("scheduleField.reason"), f.reason]);
+  }
+  if (f.prompt !== undefined) {
+    fields.push([t("scheduleField.prompt"), f.prompt]);
+  }
+  if (f.cron !== undefined) {
+    fields.push([
+      t("scheduleField.schedule"),
+      <span className="mono">{f.cron}</span>,
+    ]);
+  }
+  if (f.next !== undefined) {
+    fields.push([t("scheduleField.next"), formatWhen(f.next)]);
+  }
+  if (f.id !== undefined) {
+    fields.push([t("scheduleField.id"), <span className="mono">{f.id}</span>]);
+  }
+  const fin = row.finished;
+  // A failure says why in its text result; the list shows its jobs.
+  const failed = fin !== undefined && fin.status !== "ok";
+  return (
+    <div className="sched-details">
+      {fields.length > 0 && (
+        <dl className="sched-fields">
+          {fields.map(([k, v]) => (
+            <div key={k}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {f.jobs !== undefined && f.jobs.length > 0 && (
+        <ul className="sched-jobs">
+          {f.jobs.map((j, i) => (
+            <li key={j.id ?? i}>
+              {j.schedule !== undefined && (
+                <span className="sched-when">{j.schedule}</span>
+              )}
+              {j.prompt !== undefined && <span>{j.prompt}</span>}
+              {j.id !== undefined && <span className="mono">{j.id}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {(failed || (fields.length === 0 && f.jobs === undefined)) &&
+        fin?.output !== undefined && (
+          <RawBlock
+            label={t("rawResult")}
+            value={fin.output}
+            truncated={fin.outputTruncated}
+          />
+        )}
+    </div>
+  );
+}
+
+// ScheduleRowView is a call of one of Claude's schedule tools: a readable
+// line, its details on demand.
+function ScheduleRowView({
+  row,
+  live,
+  tool,
+}: {
+  row: ToolRow;
+  live: boolean;
+  tool: ScheduleTool;
+}) {
+  const [open, setOpen] = useState(false);
+  const running = live && !row.finished;
+  const f = scheduleFacts(row, tool);
+  const fin = row.finished;
+  const plain = fin === undefined || fin.status === "ok";
+  return (
+    <div className={row.nested ? "trow nested" : "trow"} data-testid={row.key}>
+      <TraceIcon spin={running} name="clock" />
+      <div className="ttext">
+        <Toggle open={open} onToggle={() => setOpen(!open)}>
+          <ScheduleHead row={row} tool={tool} running={running} />
+        </Toggle>
+        {open && <ScheduleDetails f={f} row={row} />}
+      </div>
+      {running && row.startedAt !== undefined ? (
+        <ToolElapsed startedAt={row.startedAt} />
+      ) : plain ? (
+        <ScheduleSummary f={f} tool={tool} />
+      ) : (
+        <ToolSummary row={row} />
+      )}
+    </div>
+  );
+}
+
+function ToolRowView({
+  row,
+  live,
+  sessionId,
+}: {
+  row: ToolRow;
+  live: boolean;
+  sessionId?: string;
+}) {
+  if (isWorkflow(row.task)) {
+    return <WorkflowRowView row={row} live={live} sessionId={sessionId} />;
+  }
+  const sched = scheduleTool(row.name);
+  if (sched !== undefined) {
+    return <ScheduleRowView row={row} live={live} tool={sched} />;
+  }
+  return <CallRowView row={row} live={live} sessionId={sessionId} />;
+}
+
+function CallRowView({
+  row,
+  live,
+  sessionId,
+}: {
+  row: ToolRow;
+  live: boolean;
+  sessionId?: string;
+}) {
   const [open, setOpen] = useState(false);
   // The verb says whether the call returned; the spinner whether its work,
   // a background task's included, goes on.
@@ -364,6 +787,12 @@ function ToolRowView({ row, live }: { row: ToolRow; live: boolean }) {
   const spin = live && rowRunning(row);
   const kind = knownKind(row.kind);
   const fin = row.finished;
+  const { stop, error } = useTaskStop(
+    row.task,
+    live,
+    row.description ?? row.command ?? row.name,
+    sessionId,
+  );
   // A tool the adapter does not know: name, input and result, collapsible.
   const generic =
     kind === "other" &&
@@ -391,6 +820,12 @@ function ToolRowView({ row, live }: { row: ToolRow; live: boolean }) {
             ) : (
               <pre className="cmd cmd-wrap">{row.command}</pre>
             ))}
+          {error}
+        </div>
+      ) : error ? (
+        <div className="ttext">
+          {head}
+          {error}
         </div>
       ) : (
         <span className="ttext">{head}</span>
@@ -400,6 +835,7 @@ function ToolRowView({ row, live }: { row: ToolRow; live: boolean }) {
       ) : (
         <ToolSummary row={row} />
       )}
+      {stop}
     </div>
   );
 }
@@ -645,8 +1081,38 @@ function GateRowView({ row, live }: { row: GateRow; live: boolean }) {
 // TaskRowView is a subagent or background task without a tool row to sit on
 // here: what it was asked and how it ended. As on a call's row (ToolSummary),
 // only a background task says that it still runs.
-function TaskRowView({ row, live }: { row: TaskRow; live: boolean }) {
+function TaskRowView({
+  row,
+  live,
+  sessionId,
+}: {
+  row: TaskRow;
+  live: boolean;
+  sessionId?: string;
+}) {
+  if (isWorkflow(row)) {
+    return <WorkflowRowView row={row} live={live} sessionId={sessionId} />;
+  }
+  return <PlainTaskRowView row={row} live={live} sessionId={sessionId} />;
+}
+
+function PlainTaskRowView({
+  row,
+  live,
+  sessionId,
+}: {
+  row: TaskRow;
+  live: boolean;
+  sessionId?: string;
+}) {
   const { t } = useTranslation("timeline");
+  const { stop, error } = useTaskStop(
+    row,
+    live,
+    row.description ?? t("taskBackground"),
+    sessionId,
+  );
+  const head = <TaskHead row={row} />;
   return (
     <div
       className={row.nested ? "trow nested" : "trow"}
@@ -654,14 +1120,20 @@ function TaskRowView({ row, live }: { row: TaskRow; live: boolean }) {
       title={row.summary}
     >
       <TraceIcon spin={live && rowRunning(row)} name="agent" />
-      <span className="ttext">
-        <TaskHead row={row} />
-      </span>
+      {error ? (
+        <div className="ttext">
+          {head}
+          {error}
+        </div>
+      ) : (
+        <span className="ttext">{head}</span>
+      )}
       {(row.status || taskRuns(row)) && (
         <Summary tone={rowFailed(row) ? "bad" : undefined}>
           {row.status ? t(`taskStatus.${row.status}`) : t("taskRunning")}
         </Summary>
       )}
+      {stop}
     </div>
   );
 }
@@ -732,6 +1204,7 @@ function ThoughtHead({ row, open }: { row: ThoughtRow; open: boolean }) {
 
 function TaskHead({ row }: { row: TaskRow }) {
   const { t } = useTranslation("timeline");
+  if (isWorkflow(row)) return <WorkflowHead task={row} />;
   return (
     <>
       <Verb
@@ -743,16 +1216,24 @@ function TaskHead({ row }: { row: TaskRow }) {
   );
 }
 
-function Row({ row, live }: { row: ActivityRow; live: boolean }) {
+function Row({
+  row,
+  live,
+  sessionId,
+}: {
+  row: ActivityRow;
+  live: boolean;
+  sessionId?: string;
+}) {
   switch (row.type) {
     case "gate":
       return <GateRowView row={row} live={live} />;
     case "raw":
       return <RawRowView row={row} />;
     case "task":
-      return <TaskRowView row={row} live={live} />;
+      return <TaskRowView row={row} live={live} sessionId={sessionId} />;
     case "tool":
-      return <ToolRowView row={row} live={live} />;
+      return <ToolRowView row={row} live={live} sessionId={sessionId} />;
     case "note":
       return <NoteRowView row={row} />;
     case "thought":
@@ -992,22 +1473,51 @@ function FoldLine({
   );
 }
 
+// TurnCause is the line above a turn the agent began by itself: what fired
+// it (a wake-up, a scheduled prompt) and when that was due, else that it
+// continued on its own (a background task ended).
+export function TurnCause({
+  trigger,
+  scheduledFor,
+}: {
+  trigger?: TurnTrigger;
+  scheduledFor?: string;
+}) {
+  const { t } = useTranslation("timeline");
+  // Enum values may grow: one this build does not know says no more.
+  if (trigger === undefined || !TURN_TRIGGER_VALUES.includes(trigger)) {
+    return <>{t("selfStarted")}</>;
+  }
+  const due = scheduledFor !== undefined ? Date.parse(scheduledFor) : NaN;
+  return (
+    <>
+      {t(`triggered.${trigger}`)}
+      {!Number.isNaN(due) &&
+        t("separator") + t("triggeredAt", { time: formatWhen(due) })}
+    </>
+  );
+}
+
 // ActivityFold is a group of a turn's activity: folded on one line while the
 // turn runs and after it ended, opened only by the owner. Their choice holds
 // as steps arrive.
 export function ActivityFold({
   fold,
   sessionId,
+  provider,
   live = false,
   thinking,
 }: {
   fold: FoldItem;
   sessionId: string;
+  // The session's agent: only Claude's tasks can be stopped one by one
+  // (turn.interrupt taskId).
+  provider?: Provider;
   live?: boolean;
   thinking?: Thinking;
 }) {
-  const { t } = useTranslation("timeline");
   const [open, setOpen] = useState(false);
+  const stopIn = provider === "claude" ? sessionId : undefined;
   // The owner's own command: on the user's side, never folded away.
   const shell = fold.rows.length === 1 ? fold.rows[0] : undefined;
   if (shell?.type === "tool" && shell.origin === "user") {
@@ -1019,7 +1529,9 @@ export function ActivityFold({
   // An ended turn's group: only work that outlived the turn runs.
   const late = fold.running ? undefined : lateRows(fold.rows);
   const note = fold.selfStarted && (
-    <div className="fold-note">{t("selfStarted")}</div>
+    <div className="fold-note">
+      <TurnCause trigger={fold.trigger} scheduledFor={fold.scheduledFor} />
+    </div>
   );
   // A turn the agent began opens its group before any row: until a row, the
   // live clock or its end gives it a line, the note stands alone.
@@ -1050,6 +1562,7 @@ export function ActivityFold({
               key={row.key}
               row={row}
               live={late ? late.has(row) : fold.running}
+              sessionId={stopIn}
             />
           ))}
         </div>

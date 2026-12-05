@@ -604,6 +604,18 @@
   font-size: 0.6875rem;
 }
 
+/* The clock of a session with prompts scheduled to run later. */
+.s-branch .s-sched {
+  display: inline-flex;
+  flex: 0 0 auto;
+  overflow: visible;
+}
+.s-branch .s-sched svg.i {
+  width: 12px;
+  height: 12px;
+  color: var(--color-muted-2);
+}
+
 /* The search palette: centred over the app, its list as tall as its
    content up to 60% of the viewport, the height change animated. */
 .pal-scrim {

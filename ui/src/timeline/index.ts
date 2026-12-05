@@ -8,6 +8,7 @@ export {
   type QueuedMessage,
   type TimelineItem,
 } from "./fold";
+export { ScheduleBar } from "./ScheduleBar";
 export { emptyStream, reduceStream, type StreamState } from "./state";
 export { Timeline } from "./Timeline";
 export { useSessionStream } from "./useSessionStream";

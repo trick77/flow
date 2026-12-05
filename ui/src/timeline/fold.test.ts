@@ -20,6 +20,9 @@ import {
 } from "./fold";
 import { emptyStream, reduceStream, type StreamState } from "./state";
 
+// mk's default envelope time: a task's start.
+const TS = "2026-11-26T12:00:00Z";
+
 function stateOf(events: TypedEvent[]): StreamState {
   return events.reduce<StreamState>(
     (s, event) => reduceStream(s, { type: "event", event }),
@@ -701,10 +704,12 @@ describe("provider messages the timeline does not show", () => {
       const f = foldRaw([started, agent, startedOf("ag", 3), endOf("ag", 4)]);
       expect(rows(f).map((r) => r.key)).toEqual(["tool:ag"]);
       expect((rows(f)[0] as ToolRow).task).toEqual({
+        taskId: "k-ag",
         background: false,
         ambient: false,
         status: "completed",
         summary: "Task completed",
+        startedAt: TS,
       });
     });
 
@@ -756,10 +761,12 @@ describe("provider messages the timeline does not show", () => {
         {
           type: "task",
           key: "task:w:2",
+          taskId: "w",
           description: "watch",
           background: false,
           ambient: false,
           status: "stopped",
+          startedAt: TS,
           nested: false,
         },
       ]);
@@ -812,10 +819,12 @@ describe("provider messages the timeline does not show", () => {
         {
           type: "task",
           key: "task:w:2",
+          taskId: "w",
           description: "watch the logs",
           background: true,
           ambient: false,
           status: "completed",
+          startedAt: TS,
           nested: false,
         },
       ]);
@@ -906,7 +915,9 @@ describe("provider messages the timeline does not show", () => {
           6,
         ),
       ]);
+      // A new run: the old run's start no longer counts.
       expect((rows(f)[0] as ToolRow).task).toEqual({
+        taskId: "k-ag",
         background: true,
         ambient: false,
       });
@@ -934,8 +945,10 @@ describe("provider messages the timeline does not show", () => {
       const f = foldRaw(head);
       expect(rows(f).map((r) => r.key)).toEqual(["tool:ag"]);
       expect((rows(f)[0] as ToolRow).task).toEqual({
+        taskId: "k-ag",
         background: true,
         ambient: false,
+        startedAt: TS,
       });
       const taskOf = (evs: TypedEvent[]) =>
         (rows(foldRaw(evs))[0] as ToolRow).task;
@@ -1059,8 +1072,10 @@ describe("provider messages the timeline does not show", () => {
         ),
       ]);
       expect((rows(f)[0] as ToolRow).task).toEqual({
+        taskId: "k-bg",
         background: true,
         ambient: true,
+        startedAt: TS,
       });
       expect(rows(f)[1]).toMatchObject({ type: "task", ambient: true });
     });
@@ -2355,8 +2370,10 @@ describe("OpenCode's background jobs", () => {
     const rows = (f.items[0] as FoldItem).rows;
     expect(rows.map((r) => r.key)).toEqual(["tool:call_1"]);
     expect((rows[0] as ToolRow).task).toEqual({
+      taskId: "sh_1",
       background: true,
       ambient: false,
+      startedAt: TS,
     });
   });
 
