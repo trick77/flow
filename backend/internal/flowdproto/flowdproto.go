@@ -91,6 +91,9 @@ var (
 	// OpenCode without a stored provider key. Flow offers such a session only where it can run, so this is the answer
 	// to a request that outran that.
 	ErrProviderUnavailable = errors.New("flowd: provider unavailable in this sandbox")
+	// ErrCleanupIncomplete: an archive (StopSession with remove) stopped the host, but the session's leftovers
+	// (containers, worktrees, branches, its directory) are not all removed (CodeCleanupIncomplete). Safe to retry.
+	ErrCleanupIncomplete = errors.New("flowd: host stopped, session cleanup incomplete")
 )
 
 // ErrorBody is every non-2xx response body; Code is one of the Code* constants.
@@ -115,6 +118,8 @@ const (
 	// CodeProviderUnavailable: the session's provider cannot run in this sandbox now, e.g. OpenCode without a
 	// provider key, which it has no model to run.
 	CodeProviderUnavailable = "provider_unavailable"
+	// CodeCleanupIncomplete: the host is stopped, the session's leftovers are not all removed; safe to retry.
+	CodeCleanupIncomplete = "cleanup_incomplete"
 )
 
 // UnitState is a systemd unit's state as flowd sees it.

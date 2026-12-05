@@ -58,6 +58,8 @@ type Supervisor struct {
 	mu     sync.Mutex
 	env    int64
 	envSet flowdproto.Env
+	// dockerSock is the Docker Engine socket an archive removes the session's containers through (below Root).
+	dockerSock string
 	// envWake is closed (and replaced) by every newer push: the credential helper waits on it.
 	envWake chan struct{}
 	// ghMu serializes writing gh's files; notices holds when a session last got a GitHub notice of a code (mu).
@@ -151,6 +153,7 @@ func New(o Options) *Supervisor {
 	s.ocRetryMax, s.ocSyncTimeout = time.Minute, 2*time.Minute
 	s.ocHold = 10 * time.Minute
 	s.ocStartWait = 15 * time.Second
+	s.dockerSock = s.p(dockerSocket)
 	return s
 }
 
@@ -980,11 +983,9 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 	}
 	s.forgetLog(id)
 	s.forgetNotices(id)
-	// spec.json lies in a directory the agent can write, and flowd removes as root: what it removes must be what
-	// flowd would have written, checked here again before anything goes.
-	sessionDir := path.Clean(layout.SessionDir(sp.Session.ProjectDir, sp.Session.Name))
-	if !layout.ValidName(sp.Session.Name) || !layout.ValidProjectDir(sp.Session.ProjectDir) ||
-		path.Clean(sp.Dir) != sessionDir {
+	// Checked here again before anything goes (specSessionDir).
+	sessionDir, ok := specSessionDir(sp)
+	if !ok {
 		s.o.Log.Warn("session spec names a directory flowd did not make: nothing removed", "session", id,
 			"dir", sp.Dir)
 		return nil
@@ -998,7 +999,13 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 			return nil
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+		return cleanupIncomplete(err)
+	}
+	// From here the host is stopped: a failure leaves only leftovers, and a retry finds them (ErrCleanupIncomplete).
+	// Containers go first, while the worktrees they mount still exist: one left running would write into a
+	// directory removed under it, and a retry must still find them by their mounts.
+	if err := s.removeSessionContainers(ctx, sessionDir); err != nil {
+		return cleanupIncomplete(err)
 	}
 	// Safe to run again after any partial run: a worktree or branch already gone counts as removed.
 	for _, w := range sp.Worktrees {
@@ -1015,19 +1022,19 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 		}
 		checkout := s.p(layout.Checkout(sp.Session.ProjectDir, dir))
 		unlock := s.lock(checkout)
-		err := s.removeWorktree(ctx, checkout, s.p(w.Path), w, own)
+		err := s.removeWorktree(ctx, checkout, w, own)
 		unlock()
 		if err != nil {
-			return err
+			return cleanupIncomplete(err)
 		}
 	}
 	// Root removes in directories the agent owns: never through a link it planted on the way.
 	if err := removeTreeNoFollow(s.o.Root, sp.Dir); err != nil {
-		return err
+		return cleanupIncomplete(err)
 	}
 	// The directory is gone: its name may serve another session. The claim is absent or this session's (above).
 	if err := os.Remove(claim); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return cleanupIncomplete(err)
 	}
 	s.dropClaudeState(id)
 	// The log's directory is the agent's (the host writes there): the same guard.
@@ -1158,12 +1165,27 @@ func (s *Supervisor) shutdownHost(ctx context.Context, id string, reason event.S
 // removeWorktree drops one worktree of a session and its branch; callers hold the checkout's lock. Archive is the
 // owner's drop: uncommitted and untracked changes go with the worktree (forced twice, so a locked one goes too), and
 // the branch is deleted whether it holds commits of its own or not, pushed or not. deleteBranch false (the spec names
-// a branch that is not the session's own) leaves the branch.
-func (s *Supervisor) removeWorktree(ctx context.Context, checkout, dir string, w flowdproto.WorktreeState,
+// a branch that is not the session's own) leaves the branch. w.Path is the layout path the caller checked to lie
+// directly in the session's directory.
+func (s *Supervisor) removeWorktree(ctx context.Context, checkout string, w flowdproto.WorktreeState,
 	deleteBranch bool) error {
+	rel := path.Clean(w.Path)
+	dir := s.p(rel)
 	if _, err := os.Stat(dir); err == nil {
 		if _, err := s.git(ctx, checkout, "worktree", "remove", "--force", "--force", dir); err != nil {
-			return err
+			// git runs as the agent user: a file a container wrote into its bind mount (root's) stops it. flowd
+			// (root) removes the directory itself, never through a link, and git forgets the worktree.
+			if _, serr := os.Lstat(dir); serr != nil && !errors.Is(serr, os.ErrNotExist) {
+				return errors.Join(err, serr)
+			} else if serr == nil {
+				if rerr := removeTreeNoFollow(s.o.Root, rel); rerr != nil {
+					return errors.Join(err, rerr)
+				}
+				s.o.Log.Warn("archive: worktree removed by flowd after git failed", "worktree", rel, "err", err)
+			}
+			if _, err := s.git(ctx, checkout, "worktree", "prune"); err != nil {
+				return err
+			}
 		}
 	} else if errors.Is(err, os.ErrNotExist) {
 		if _, err := s.git(ctx, checkout, "worktree", "prune"); err != nil {

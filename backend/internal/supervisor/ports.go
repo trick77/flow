@@ -258,11 +258,20 @@ type procInfo struct {
 	cwd    string
 }
 
-// container is the part of a Docker Engine GET /containers/json entry a scan reads.
+// container is the part of a Docker Engine GET /containers/json entry a port scan and an archive read.
 type container struct {
+	ID     string            `json:"Id"`
+	State  string            `json:"State"`
 	Names  []string          `json:"Names"`
 	Ports  []containerPort   `json:"Ports"`
 	Labels map[string]string `json:"Labels"`
+	Mounts []containerMount  `json:"Mounts"`
+}
+
+// containerMount is one of a container's mounts; Source is the host (here: sandbox) path of a bind mount.
+type containerMount struct {
+	Type   string `json:"Type"`
+	Source string `json:"Source"`
 }
 
 // containerPort is a container's port; PublicPort is the host (here: sandbox) side, 0 when unpublished.
@@ -439,14 +448,27 @@ const dockerSocket = "/var/run/docker.sock"
 
 // dockerContainers asks the Docker Engine at the unix socket sock for its running containers.
 func dockerContainers(ctx context.Context, sock string) ([]container, error) {
-	hc := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{
+	return listContainers(ctx, dockerClient(sock, 2*time.Second), false)
+}
+
+// dockerClient talks to the Docker Engine at the unix socket sock, each request bounded by timeout.
+func dockerClient(sock string, timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "unix", sock)
 		},
 	}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/containers/json", nil)
+}
+
+// listContainers is GET /containers/json: the running containers, every one with all.
+func listContainers(ctx context.Context, hc *http.Client, all bool) ([]container, error) {
+	u := "http://docker/containers/json"
+	if all {
+		u += "?all=1"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}

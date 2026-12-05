@@ -94,8 +94,9 @@ func TestUnsupportedAndErrors(t *testing.T) {
 	if !errors.Is(&Error{Body: flowdproto.ErrorBody{Code: flowdproto.CodeInvalid}}, flowdproto.ErrInvalid) ||
 		!errors.Is(&Error{Body: flowdproto.ErrorBody{Code: flowdproto.CodeRepoBroken}}, flowdproto.ErrRepoBroken) ||
 		!errors.Is(&Error{Body: flowdproto.ErrorBody{Code: flowdproto.CodeNotImplemented}}, flowdproto.ErrNotImplemented) ||
-		!errors.Is(&Error{Body: flowdproto.ErrorBody{Code: flowdproto.CodeProviderUnavailable}}, flowdproto.ErrProviderUnavailable) {
-		t.Error("invalid, repo_broken, not_implemented or provider_unavailable not mapped")
+		!errors.Is(&Error{Body: flowdproto.ErrorBody{Code: flowdproto.CodeProviderUnavailable}}, flowdproto.ErrProviderUnavailable) ||
+		!errors.Is(&Error{Body: flowdproto.ErrorBody{Code: flowdproto.CodeCleanupIncomplete}}, flowdproto.ErrCleanupIncomplete) {
+		t.Error("invalid, repo_broken, not_implemented, provider_unavailable or cleanup_incomplete not mapped")
 	}
 	if (&Error{Body: flowdproto.ErrorBody{Code: "other"}}).Is(flowdproto.ErrNotFound) {
 		t.Error("unknown code matched")

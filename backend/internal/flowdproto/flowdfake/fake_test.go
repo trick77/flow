@@ -168,6 +168,26 @@ func TestQuestionPlanInterruptAndStop(t *testing.T) {
 }
 
 // A stop of the background work leaves the open turn running, as the host does; a plain stop then ends it.
+// An archive whose cleanup fails stops the host and keeps the worktrees; once it works again, they go.
+func TestArchiveCleanupFails(t *testing.T) {
+	f := newSession(t)
+	ctx := context.Background()
+	f.SetCleanupFails(sid, true)
+	if err := f.StopSession(ctx, sid, true); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+		t.Fatalf("archive = %v, want ErrCleanupIncomplete", err)
+	}
+	if st, _ := f.Session(ctx, sid); st.Unit != flowdproto.UnitInactive || len(st.Worktrees) != 1 {
+		t.Errorf("after the failed archive: %+v", st)
+	}
+	f.SetCleanupFails(sid, false)
+	if err := f.StopSession(ctx, sid, true); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := f.Session(ctx, sid); len(st.Worktrees) != 0 {
+		t.Errorf("worktrees kept: %+v", st.Worktrees)
+	}
+}
+
 func TestBackgroundStopLeavesTheTurn(t *testing.T) {
 	f := newSession(t)
 	f.Script = func(string) []event.EventDraft {

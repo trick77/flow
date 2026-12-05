@@ -155,6 +155,8 @@ func (e *Error) Is(target error) bool {
 		return target == flowdproto.ErrNotImplemented
 	case flowdproto.CodeProviderUnavailable:
 		return target == flowdproto.ErrProviderUnavailable
+	case flowdproto.CodeCleanupIncomplete:
+		return target == flowdproto.ErrCleanupIncomplete
 	}
 	return false
 }
