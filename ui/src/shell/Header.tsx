@@ -190,7 +190,7 @@ export function ReposMenu({
           {repos.map((r) => {
             const id = r.repoId;
             const counts =
-              r.added !== undefined || r.removed !== undefined
+              (r.added ?? 0) !== 0 || (r.removed ?? 0) !== 0
                 ? `+${formatNumber(r.added ?? 0)} −${formatNumber(r.removed ?? 0)}`
                 : undefined;
             return (

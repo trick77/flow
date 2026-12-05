@@ -150,6 +150,23 @@ describe("ReviewPanel", () => {
     fireEvent.click(within(list).getByText("gone.ts"));
   });
 
+  it("shows no counts for a change without lines", async () => {
+    const png = diff.files[2];
+    serve({ [URL1]: [{ status: 200, body: { ...diff, files: [png] } }] });
+    renderPanel();
+    const list = await screen.findByRole("list", { name: en.filesLabel });
+    const row = within(list).getByRole("button");
+    expect(row).toHaveTextContent("logo.png");
+    expect(row).not.toHaveTextContent(/\+0|−0/);
+    const section = screen.getByRole("region", { name: "logo.png" });
+    expect(section).not.toHaveTextContent(/\+0|−0/);
+    expect(within(section).getByText(en.binary)).toBeInTheDocument();
+    expect(within(section).getByText(en.changeAdded)).toBeInTheDocument();
+    const meta = document.querySelector(".rp-meta") as HTMLElement;
+    expect(meta).not.toHaveTextContent(/\+0|−0/);
+    expect(screen.queryByLabelText(/lines added/)).toBeNull();
+  });
+
   it("switches repositories with the tabs and arrow keys, empty diff said so", async () => {
     serve({
       [URL1]: [{ status: 200, body: diff }],

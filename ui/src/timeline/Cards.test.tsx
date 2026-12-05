@@ -67,4 +67,32 @@ describe("FilesCard", () => {
     expect(within(list).getAllByRole("listitem")).toHaveLength(3);
     expect(list).not.toHaveTextContent(/more file/);
   });
+
+  it("shows no counts for files without lines", () => {
+    const png: FileChange = {
+      path: ".shots/a.png",
+      change: "added",
+      added: 0,
+      removed: 0,
+    };
+    const { unmount } = render(
+      <FilesCard item={item({ files: [png, file("b.go")] })} />,
+    );
+    let head = screen.getByRole("button", { name: /2 files changed/ });
+    expect(head).toHaveTextContent("+2 −1");
+    let entries = within(open(head)).getAllByRole("listitem");
+    expect(entries[0]).toHaveTextContent(".shots/a.png");
+    expect(entries[0]).not.toHaveTextContent(/\+0|−0/);
+    expect(entries[0].querySelector(".counts")).toBeNull();
+    expect(entries[1]).toHaveTextContent("b.go+2 −1");
+    unmount();
+
+    render(<FilesCard item={item({ files: [png] })} />);
+    head = screen.getByRole("button", { name: /1 file changed/ });
+    expect(head).not.toHaveTextContent(/\+0|−0/);
+    expect(head.querySelector(".counts")).toBeNull();
+    entries = within(open(head)).getAllByRole("listitem");
+    expect(entries[0]).not.toHaveTextContent(/\+0|−0/);
+    expect(entries[0].querySelector(".counts")).toBeNull();
+  });
 });

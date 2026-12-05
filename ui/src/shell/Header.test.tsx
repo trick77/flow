@@ -187,6 +187,24 @@ describe("Header", () => {
     expect(onOpen).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(en.shell.reposHint)).toBeNull();
 
+    // A repository without changed lines shows no counts (menu still open).
+    rerender(
+      <Header
+        title="T"
+        branch="feat/x"
+        repos={[
+          { repoId: "r1", name: "org/app", added: 0, removed: 0 },
+          { repoId: "r2", name: "org/lib", added: 0, removed: 2 },
+        ]}
+        onOpenRepo={onOpen}
+      />,
+    );
+    const [zero, some] = screen.getAllByRole("menuitem");
+    expect(zero).toHaveTextContent("org/app");
+    expect(zero).not.toHaveTextContent(/\+0|−0/);
+    expect(some).toHaveTextContent("org/lib+0 −2");
+    fireEvent.keyDown(zero, { key: "Escape" });
+
     // One repository: no menu.
     rerender(<Header title="T" branch="b" repos={[{ name: "app" }]} />);
     expect(screen.queryByRole("button", { name: /repositor/ })).toBeNull();
