@@ -262,9 +262,17 @@ describe("SessionView terminal toggle", () => {
   beforeEach(() => {
     FakeEventSource.reset();
     FakeWebSocket.reset();
+    // The header's Preview button reads the preview log while the sandbox
+    // does not run; everything else gets the terminal.
     vi.stubGlobal(
       "fetch",
-      vi.fn(() => Promise.resolve(reply(201, created))),
+      vi.fn((input: RequestInfo | URL) =>
+        Promise.resolve(
+          String(input).includes("/preview-log")
+            ? reply(200, { log: "", items: [] })
+            : reply(201, created),
+        ),
+      ),
     );
   });
 
