@@ -246,14 +246,12 @@ function ProjectCard({
   if (showLog && !setupFailed && !setupRunning) setShowLog(false);
   const [renaming, setRenaming] = useState(false);
   const [editingRepos, setEditingRepos] = useState(false);
-  // The step the sandbox runs, when it works on one of these repositories:
-  // a checkout runs while no repository's setup is running yet, so the
-  // setup state does not gate it.
-  const stepRepo = sandbox?.stepRepo;
+  // The step the sandbox runs for this project (another project may hold
+  // the same repository): a checkout runs while no repository's setup is
+  // running yet, so the setup state does not gate it.
   const stepText =
     (sandbox?.step === "checkout" || sandbox?.step === "setup_script") &&
-    stepRepo !== undefined &&
-    project.repos.some((r) => repoKey(r.fullName) === repoKey(stepRepo))
+    sandbox.stepProject === project.id
       ? stepOf(sandbox)
       : null;
 

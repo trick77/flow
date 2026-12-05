@@ -121,7 +121,9 @@ export function SandboxChip({
   const { t } = useTranslation("shell");
   const stepText = useSandboxStep()({ step, stepRepo });
   const label = t(sandboxLabelKey(state, busy));
-  const full = stepText ? `${label}: ${stepText}` : label;
+  const full = stepText
+    ? t("sandboxChipWithStep", { label, step: stepText })
+    : label;
   return (
     <span
       className={

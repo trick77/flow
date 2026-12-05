@@ -136,7 +136,10 @@ describe("Header", () => {
         sandboxStepRepo="a/b"
       />,
     );
-    const full = `${en.shell.sandboxChipSetup}: Running the setup script of a/b…`;
+    const full = en.shell.sandboxChipWithStep
+      .replace("{{label}}", en.shell.sandboxChipSetup)
+      .replace("{{step}}", "Running the setup script of a/b…");
+    expect(full).toBe("Sandbox setting up: Running the setup script of a/b…");
     const chip = screen.getByTitle(full);
     expect(chip).toHaveClass("tone-busy");
     // The visible label stays short.
