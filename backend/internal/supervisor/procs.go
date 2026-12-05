@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/trick77/flow/internal/layout"
 )
 
 // An archived OpenCode session's processes outlive it: opencode serve runs every session's commands in its own unit
@@ -20,8 +22,8 @@ import (
 // with the session's worktree as its cwd, after serve deleted the session. Claude sessions need none of this: their
 // processes end with the session's host unit.
 
-// procKill is how killUnitProcs finds and signals processes: the cgroup v2 mount, the /proc mount, the signal and
-// how long a process has to go after SIGTERM (poll: how often that is checked). Replaced by tests.
+// procKill is how killOpenCodeProcs finds and signals processes: the cgroup v2 mount, the /proc mount, the signal
+// and how long a process has to go after SIGTERM (poll: how often that is checked). Replaced by tests.
 type procKill struct {
 	cgroupRoot string
 	procRoot   string
@@ -35,25 +37,23 @@ func defaultProcKill() procKill {
 		poll: 50 * time.Millisecond}
 }
 
-// killUnitProcs ends every process of unit's cgroup tree whose cwd is sessionDir (a layout path) or lies below it,
-// never the unit's main process: SIGTERM, up to procKill.grace to go, then SIGKILL for what is left. Only processes
-// still in the unit's cgroup tree are ever signalled. A unit without a cgroup has nothing to end; a process gone
-// meanwhile counts as ended.
-func (s *Supervisor) killUnitProcs(ctx context.Context, unit, sessionDir string) error {
+// killOpenCodeProcs ends every process of opencode serve's cgroup tree (layout.OpenCodeUnit) whose cwd is sessionDir
+// (a layout path) or lies below it, never serve's main process: SIGTERM, up to procKill.grace to go, then SIGKILL for
+// what is left. Only processes still in that cgroup tree are ever signalled. Serve without a cgroup has nothing to
+// end; a process gone meanwhile counts as ended.
+func (s *Supervisor) killOpenCodeProcs(ctx context.Context, sessionDir string) error {
 	dir := path.Clean(s.p(sessionDir))
 	if !path.IsAbs(dir) || dir == "/" {
 		return fmt.Errorf("refusing to end processes below %q", sessionDir)
 	}
-	if strings.ContainsAny(unit, "/\\") || unit == "" || unit == "." || unit == ".." {
-		return fmt.Errorf("refusing unit %q", unit)
-	}
+	unit := layout.OpenCodeUnit
 	cg := filepath.Join(s.procs.cgroupRoot, "system.slice", unit)
 	pids, err := s.sessionProcs(cg, dir, 0)
 	if err != nil || len(pids) == 0 {
 		return err
 	}
 	// The main process is serve itself, whatever its cwd: only systemd knows which one it is.
-	main, err := s.unitMainPID(ctx, unit)
+	main, err := s.openCodeMainPID(ctx)
 	if err != nil {
 		return err
 	}
@@ -162,8 +162,9 @@ func cgroupPids(cg string) ([]int, error) {
 	return pids, err
 }
 
-// unitMainPID is unit's main process as systemd knows it; 0 when it has none.
-func (s *Supervisor) unitMainPID(ctx context.Context, unit string) (int, error) {
+// openCodeMainPID is opencode serve's main process as systemd knows it; 0 when it has none.
+func (s *Supervisor) openCodeMainPID(ctx context.Context) (int, error) {
+	unit := layout.OpenCodeUnit
 	if s.o.Run == nil {
 		return 0, errors.New("no runner to ask systemd for the main process")
 	}

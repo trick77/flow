@@ -167,7 +167,6 @@ func TestQuestionPlanInterruptAndStop(t *testing.T) {
 	}
 }
 
-// A stop of the background work leaves the open turn running, as the host does; a plain stop then ends it.
 // An archive whose cleanup fails stops the host and keeps the worktrees; once it works again, they go.
 func TestArchiveCleanupFails(t *testing.T) {
 	f := newSession(t)
@@ -188,6 +187,7 @@ func TestArchiveCleanupFails(t *testing.T) {
 	}
 }
 
+// A stop of the background work leaves the open turn running, as the host does; a plain stop then ends it.
 func TestBackgroundStopLeavesTheTurn(t *testing.T) {
 	f := newSession(t)
 	f.Script = func(string) []event.EventDraft {

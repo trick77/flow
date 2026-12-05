@@ -97,7 +97,7 @@ func (f *fakeProcs) supervisor(run Runner) *Supervisor {
 
 // The processes of serve's cgroup tree working in the session directory end, a stubborn one by SIGKILL; serve itself,
 // a sibling session sharing the name's prefix and a process outside the tree are never signalled.
-func TestKillUnitProcs(t *testing.T) {
+func TestKillOpenCodeProcs(t *testing.T) {
 	f := newFakeProcs(t)
 	unit := "system.slice/" + layout.OpenCodeUnit
 	dir := "/srv/flow-work/work/p/.sessions/demo"
@@ -110,7 +110,7 @@ func TestKillUnitProcs(t *testing.T) {
 	f.stubborn[104] = true
 	run := &fakeRun{out: "100\n"}
 	s := f.supervisor(run)
-	if err := s.killUnitProcs(context.Background(), layout.OpenCodeUnit, dir); err != nil {
+	if err := s.killOpenCodeProcs(context.Background(), dir); err != nil {
 		t.Fatal(err)
 	}
 	term, kill := []syscall.Signal{syscall.SIGTERM}, []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL}
@@ -127,20 +127,20 @@ func TestKillUnitProcs(t *testing.T) {
 
 // No cgroup (serve not running) is nothing to end, without asking systemd; a main process systemd cannot name fails
 // before anything is signalled; a session directory of / is refused.
-func TestKillUnitProcs_refusalsAndNothing(t *testing.T) {
+func TestKillOpenCodeProcs_refusalsAndNothing(t *testing.T) {
 	ctx := context.Background()
 	dir := "/srv/flow-work/work/p/.sessions/demo"
 	f := newFakeProcs(t)
 	run := &fakeRun{out: "100\n"}
-	if err := f.supervisor(run).killUnitProcs(ctx, layout.OpenCodeUnit, dir); err != nil || len(run.cmds) != 0 {
+	if err := f.supervisor(run).killOpenCodeProcs(ctx, dir); err != nil || len(run.cmds) != 0 {
 		t.Errorf("no cgroup: %v, %+v", err, run.cmds)
 	}
 	f.add("system.slice/"+layout.OpenCodeUnit, 101, dir+"/repo")
-	if err := f.supervisor(&fakeRun{err: errors.New("systemctl failed")}).killUnitProcs(ctx, layout.OpenCodeUnit,
+	if err := f.supervisor(&fakeRun{err: errors.New("systemctl failed")}).killOpenCodeProcs(ctx,
 		dir); err == nil || len(f.sent) != 0 {
 		t.Errorf("unknown main process: %v, sent %v", err, f.sent)
 	}
-	if err := f.supervisor(run).killUnitProcs(ctx, layout.OpenCodeUnit, "/"); err == nil || len(f.sent) != 0 {
+	if err := f.supervisor(run).killOpenCodeProcs(ctx, "/"); err == nil || len(f.sent) != 0 {
 		t.Errorf("session dir /: %v, sent %v", err, f.sent)
 	}
 }
@@ -156,7 +156,7 @@ func (u ocActiveUnits) State(ctx context.Context, unit string) (flowdproto.UnitS
 }
 
 // An OpenCode session's archive drops it on serve, then ends its processes, both before its containers and worktrees
-// go; a kill that fails leaves everything for a retry.
+// go; a kill that fails keeps nothing else from going, ends in ErrCleanupIncomplete, and a retry kills again.
 func TestStopWithRemove_openCodeDropAndKillFirst(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
@@ -167,14 +167,17 @@ func TestStopWithRemove_openCodeDropAndKillFirst(t *testing.T) {
 	d := newFakeDocker(t, mountContainer("bind", "bind", layout.Worktree(testPD, "demo", "toolkit")))
 	var mu sync.Mutex
 	var steps []string
+	first := true
 	step := func(name string) {
 		mu.Lock()
 		defer mu.Unlock()
-		if _, err := os.Stat(wt); err != nil {
-			t.Errorf("%s: worktree already gone: %v", name, err)
-		}
-		if got := d.removed(); len(got) != 0 {
-			t.Errorf("%s: containers already removed: %v", name, got)
+		if first {
+			if _, err := os.Stat(wt); err != nil {
+				t.Errorf("%s: worktree already gone: %v", name, err)
+			}
+			if got := d.removed(); len(got) != 0 {
+				t.Errorf("%s: containers already removed: %v", name, got)
+			}
 		}
 		steps = append(steps, name)
 	}
@@ -207,57 +210,119 @@ func TestStopWithRemove_openCodeDropAndKillFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	killErr := errors.New("kill failed")
-	s.killProcs = func(_ context.Context, unit, dir string) error {
-		if unit != layout.OpenCodeUnit || dir != layout.SessionDir(testPD, "demo") {
-			t.Errorf("kill in %s below %s", unit, dir)
+	s.killProcs = func(_ context.Context, dir string) error {
+		if dir != layout.SessionDir(testPD, "demo") {
+			t.Errorf("kill below %s", dir)
 		}
 		step("kill")
 		return killErr
 	}
-	if err := s.StopSession(ctx, "s1", true); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
-		t.Fatalf("archive with a failing kill = %v, want ErrCleanupIncomplete", err)
+	err = s.StopSession(ctx, "s1", true)
+	if !errors.Is(err, flowdproto.ErrCleanupIncomplete) || !errors.Is(err, killErr) {
+		t.Fatalf("archive with a failing kill = %v, want ErrCleanupIncomplete with the kill's error", err)
 	}
-	if _, err := os.Stat(wt); err != nil {
-		t.Errorf("worktree gone after the failed kill: %v", err)
+	if _, err := os.Stat(wt); err == nil {
+		t.Error("worktree kept after the failed kill")
 	}
-	killErr = nil
+	if got := d.removed(); !slices.Equal(got, []string{"bind"}) {
+		t.Errorf("containers removed %v after the failed kill", got)
+	}
+	mu.Lock()
+	first, killErr = false, nil
+	mu.Unlock()
 	if err := s.StopSession(ctx, "s1", true); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"drop", "kill", "drop", "kill"}; !slices.Equal(steps, want) {
 		t.Errorf("steps %v, want %v", steps, want)
 	}
-	if got := d.removed(); !slices.Equal(got, []string{"bind"}) {
-		t.Errorf("containers removed %v", got)
-	}
-	if _, err := os.Stat(wt); err == nil {
-		t.Error("worktree kept")
+	if got := gitOut(t, filepath.Join(r.root, layout.Checkout(testPD, "toolkit")), "branch", "--list", "flow/demo"); got != "" {
+		t.Errorf("branch kept: %q", got)
 	}
 }
 
-// A plain stop closes every terminal of the session, and only those.
-func TestStopSession_closesTheSessionsTerminals(t *testing.T) {
+// startTerminals opens the terminals ids (id: session) in the session directory of demo.
+func startTerminals(t *testing.T, r *termRig, ids map[string]string) {
+	t.Helper()
+	dir := layout.SessionDir(testPD, "demo")
+	for id, session := range ids {
+		if _, err := r.api.EnsureTerminal(context.Background(), flowdproto.TerminalSpec{ID: id, Session: session,
+			Dir: dir, Cols: 80, Rows: 24}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// writeDemoSpec writes session s1's spec for the directory of demo.
+func writeDemoSpec(t *testing.T, sv *Supervisor) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(sv.p(layout.SessionSpecFile("s1"))), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := sv.writeSpec(host.Spec{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo"},
+		Dir: layout.SessionDir(testPD, "demo")}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A plain stop leaves every terminal; an archive closes every terminal of the session by its id (s-<session>-<slot>),
+// and only those: not another session's, not one of a session whose id starts with this one's.
+func TestStopSession_terminalsOnlyOnArchive(t *testing.T) {
 	r := newTermRig(t)
 	ctx := context.Background()
-	dir := layout.SessionDir(testPD, "demo")
-	if err := os.MkdirAll(filepath.Dir(r.sv.p(layout.SessionSpecFile("s1"))), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.sv.writeSpec(host.Spec{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo"}, Dir: dir}); err != nil {
-		t.Fatal(err)
-	}
-	for _, tm := range []struct{ id, session string }{{"t1", "s1"}, {"t2", "s1"}, {"t3", "s2"}} {
-		if _, err := r.api.EnsureTerminal(ctx, flowdproto.TerminalSpec{ID: tm.id, Session: tm.session, Dir: dir,
-			Cols: 80, Rows: 24}); err != nil {
-			t.Fatal(err)
+	writeDemoSpec(t, r.sv)
+	startTerminals(t, r, map[string]string{"s-s1-1": "s1", "s-s1-2": "s1", "s-s2-1": "s2", "s-s1-x-1": "s1-x"})
+	running := func(want map[string]bool) {
+		t.Helper()
+		for id, run := range want {
+			if st, _ := r.units.State(ctx, layout.TerminalUnit(id)); (st == flowdproto.UnitActive) != run {
+				t.Errorf("terminal %s: %s, want running %v", id, st, run)
+			}
 		}
 	}
 	if err := r.sv.StopSession(ctx, "s1", false); err != nil {
 		t.Fatal(err)
 	}
-	for id, running := range map[string]bool{"t1": false, "t2": false, "t3": true} {
-		if st, _ := r.units.State(ctx, layout.TerminalUnit(id)); (st == flowdproto.UnitActive) != running {
-			t.Errorf("terminal %s: %s, want running %v", id, st, running)
-		}
+	running(map[string]bool{"s-s1-1": true, "s-s1-2": true, "s-s2-1": true, "s-s1-x-1": true})
+	if err := r.sv.StopSession(ctx, "s1", true); err != nil {
+		t.Fatal(err)
+	}
+	running(map[string]bool{"s-s1-1": false, "s-s1-2": false, "s-s2-1": true, "s-s1-x-1": true})
+	if _, err := os.Stat(r.sv.p(layout.SessionEnvFile("s-s1-1"))); err == nil {
+		t.Error("closed terminal's env file kept")
+	}
+}
+
+// failTermStop fails stopping one unit, as a terminal systemd cannot stop.
+type failTermStop struct {
+	*termUnits
+	unit string
+}
+
+func (u failTermStop) Stop(ctx context.Context, unit string) error {
+	if unit == u.unit {
+		return errors.New("stop failed")
+	}
+	return u.termUnits.Stop(ctx, unit)
+}
+
+// A terminal of the session that cannot be closed fails the archive as it is, not as ErrCleanupIncomplete, before
+// anything is removed: it still holds the session's credential.
+func TestStopWithRemove_terminalCloseFails(t *testing.T) {
+	r := newTermRig(t)
+	ctx := context.Background()
+	writeDemoSpec(t, r.sv)
+	startTerminals(t, r, map[string]string{"s-s1-1": "s1", "s-s1-2": "s1"})
+	sv := New(Options{Version: "test", Root: r.root, Units: failTermStop{r.units, layout.TerminalUnit("s-s1-1")},
+		Run: ExecRunner{}, Exe: "flowd", Log: slog.New(slog.DiscardHandler)})
+	err := sv.StopSession(ctx, "s1", true)
+	if err == nil || errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+		t.Fatalf("archive = %v, want the terminal's failure", err)
+	}
+	if _, err := os.Stat(sv.p(layout.SessionDir(testPD, "demo"))); err != nil {
+		t.Errorf("session directory gone after the failed close: %v", err)
+	}
+	if st, _ := r.units.State(ctx, layout.TerminalUnit("s-s1-2")); st != flowdproto.UnitMissing {
+		t.Errorf("the other terminal: %s, want closed", st)
 	}
 }

@@ -20,10 +20,18 @@ import (
 // dockerDeleteWait bounds one forced container removal: force kills, so a stop timeout does not apply.
 const dockerDeleteWait = 30 * time.Second
 
-// cleanupIncomplete wraps a failure of an archive's removal steps, all after the host stopped:
-// flowdproto.ErrCleanupIncomplete, with err kept for errors.Is.
-func cleanupIncomplete(err error) error {
-	return fmt.Errorf("%w: %w", flowdproto.ErrCleanupIncomplete, err)
+// cleanupIncomplete wraps the failures of an archive's removal steps, all after the host stopped:
+// flowdproto.ErrCleanupIncomplete, with errs (joined when more than one) kept for errors.Is as one chain
+// (flowdproto.CleanupError). Nil without a failure.
+func cleanupIncomplete(errs ...error) error {
+	err := errors.Join(errs...)
+	if err == nil {
+		return nil
+	}
+	if len(errs) == 1 {
+		err = errs[0]
+	}
+	return &flowdproto.CleanupError{Err: err}
 }
 
 // specSessionDir is the session directory a spec names, ok only when it is the one flowd made: spec.json lies in a
@@ -63,7 +71,9 @@ func sessionContainer(c container, sessionDir string) bool {
 
 // removeSessionContainers stops and removes every Docker container of the session at sessionDir (sessionContainer),
 // running or not, by ID; volumes stay. sessionDir is the sandbox-absolute path, the one Docker sees. No Docker
-// socket (no Docker in the sandbox) is nothing to remove.
+// socket (no Docker in the sandbox) is nothing to remove. One that cannot be removed does not keep the others: the
+// failures come back joined. Docker keeps a container's labels and mount paths after the directory is gone, so a
+// retry finds what is left.
 func (s *Supervisor) removeSessionContainers(ctx context.Context, sessionDir string) error {
 	if _, err := os.Stat(s.dockerSock); errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -74,16 +84,18 @@ func (s *Supervisor) removeSessionContainers(ctx context.Context, sessionDir str
 		return err
 	}
 	hc := dockerClient(s.dockerSock, dockerDeleteWait)
+	var errs []error
 	for _, c := range cs {
 		if c.ID == "" || !sessionContainer(c, sessionDir) {
 			continue
 		}
 		if err := deleteContainer(ctx, hc, c.ID); err != nil {
-			return err
+			errs = append(errs, err)
+			continue
 		}
 		s.o.Log.Info("session container removed", "dir", sessionDir, "container", c.ID, "state", c.State)
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // deleteContainer is DELETE /containers/<id>?force=1: a running container is killed first. Anonymous and named

@@ -165,8 +165,8 @@ func TestStopWithRemove_removesSessionContainers(t *testing.T) {
 	}
 }
 
-// A container that cannot be removed fails the archive as ErrCleanupIncomplete, across the HTTP hop, before anything
-// else goes: the worktree stays for the retry.
+// A container that cannot be removed fails the archive as ErrCleanupIncomplete, across the HTTP hop, after the rest
+// went: worktree, branch, session directory and claim. A retry still finds the container by its mount and removes it.
 func TestStopWithRemove_containerRemovalFails(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
@@ -180,11 +180,13 @@ func TestStopWithRemove_containerRemovalFails(t *testing.T) {
 	if !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
 		t.Fatalf("archive = %v, want ErrCleanupIncomplete", err)
 	}
-	if _, err := os.Stat(filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit"))); err != nil {
-		t.Errorf("worktree gone after the failed archive: %v", err)
+	for _, p := range []string{layout.SessionDir(testPD, "demo"), layout.SessionClaim(testPD, "demo")} {
+		if _, err := os.Stat(filepath.Join(r.root, p)); err == nil {
+			t.Errorf("%s kept after the failed container removal", p)
+		}
 	}
-	if got := gitOut(t, filepath.Join(r.root, layout.Checkout(testPD, "toolkit")), "branch", "--list", "flow/demo"); got == "" {
-		t.Error("branch gone after the failed archive")
+	if got := gitOut(t, filepath.Join(r.root, layout.Checkout(testPD, "toolkit")), "branch", "--list", "flow/demo"); got != "" {
+		t.Errorf("branch kept after the failed container removal: %q", got)
 	}
 	d.mu.Lock()
 	d.deleteStatus = 0
@@ -194,6 +196,82 @@ func TestStopWithRemove_containerRemovalFails(t *testing.T) {
 	}
 	if got := d.removed(); !slices.Equal(got, []string{"bind"}) {
 		t.Errorf("removed %v on retry", got)
+	}
+}
+
+// The archive's failures are ErrCleanupIncomplete as one chain: errors.Is reaches the causes, joined or not, and the
+// top is never a multi-unwrap error (which reads as independent failures).
+func TestCleanupIncomplete_oneChain(t *testing.T) {
+	a, b := errors.New("a"), errors.New("b")
+	if err := cleanupIncomplete(); err != nil {
+		t.Errorf("no failure = %v", err)
+	}
+	for _, err := range []error{cleanupIncomplete(a), cleanupIncomplete(a, b)} {
+		if !errors.Is(err, flowdproto.ErrCleanupIncomplete) || !errors.Is(err, a) {
+			t.Errorf("%v: not ErrCleanupIncomplete with its cause", err)
+		}
+		if _, multi := err.(interface{ Unwrap() []error }); multi {
+			t.Errorf("%v: multi-unwrap at the top", err)
+		}
+		if _, single := err.(interface{ Unwrap() error }); !single {
+			t.Errorf("%v: no single unwrap", err)
+		}
+	}
+	if err := cleanupIncomplete(a, b); !errors.Is(err, b) {
+		t.Errorf("%v: second cause lost", err)
+	}
+}
+
+// The archive's listing reads past the port scan's limit: a sandbox may hold many exited containers.
+func TestListContainers_allReadsPastTheScanLimit(t *testing.T) {
+	pad := strings.Repeat("x", runningContainersMax)
+	d := newFakeDocker(t, map[string]any{"Id": "big", "Labels": map[string]string{"pad": pad}},
+		mountContainer("bind", "bind", layout.Worktree(testPD, "demo", "toolkit")))
+	cs, err := listContainers(context.Background(), dockerClient(d.sock, 5*time.Second), true)
+	if err != nil || len(cs) != 2 {
+		t.Fatalf("listing = %d containers, %v", len(cs), err)
+	}
+}
+
+// A locked worktree git cannot remove is removed by flowd, unlocked and pruned, so its branch goes too.
+func TestStopWithRemove_lockedWorktreeGitCannotRemove(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
+		t.Fatal(err)
+	}
+	checkout := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
+	gitOut(t, checkout, "worktree", "lock", filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit")))
+	r.flowdWith(failWorktreeRemove{}, "")
+	if err := r.api.StopSession(ctx, "s1", true); err != nil {
+		t.Fatalf("archive: %v", err)
+	}
+	if got := gitOut(t, checkout, "branch", "--list", "flow/demo"); got != "" {
+		t.Errorf("branch kept: %q", got)
+	}
+	if got := gitOut(t, checkout, "worktree", "list"); strings.Contains(got, "demo") {
+		t.Errorf("git still lists the worktree: %q", got)
+	}
+}
+
+// A retry that finds a locked worktree's directory already gone unlocks and prunes it as well.
+func TestStopWithRemove_lockedWorktreeAlreadyGone(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
+		t.Fatal(err)
+	}
+	checkout := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
+	wt := filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit"))
+	gitOut(t, checkout, "worktree", "lock", wt)
+	if err := os.RemoveAll(wt); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.api.StopSession(ctx, "s1", true); err != nil {
+		t.Fatalf("archive: %v", err)
+	}
+	if got := gitOut(t, checkout, "branch", "--list", "flow/demo"); got != "" {
+		t.Errorf("branch kept: %q", got)
 	}
 }
 

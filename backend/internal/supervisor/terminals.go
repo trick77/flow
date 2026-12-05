@@ -235,24 +235,35 @@ func (s *Supervisor) terminals(ctx, qctx context.Context) ([]flowdproto.Terminal
 	return out, nil
 }
 
-// closeSessionTerminals closes every terminal of session id. A terminal that does not answer within cleanupWait says
-// nothing of its session and is kept (closeProjectTerminals).
+// sessionTerminalPrefix starts every terminal id Flow gives a session's terminal: s-<session id>-<slot>
+// (terminals.SessionTerminalID).
+const sessionTerminalPrefix = "s-"
+
+// sessionTerminal reports whether terminal id is one of session's: s-<session>-<slot>, the slot all digits, so
+// session a's terminals are never a-b's.
+func sessionTerminal(id, session string) bool {
+	slot, ok := strings.CutPrefix(id, sessionTerminalPrefix+session+"-")
+	return ok && slot != "" && strings.Trim(slot, "0123456789") == ""
+}
+
+// closeSessionTerminals closes every terminal of session id, found by its unit's name alone: no terminal is asked
+// anything, so one that hangs keeps none of them. Every one is tried; those that fail to close come back joined.
 func (s *Supervisor) closeSessionTerminals(ctx context.Context, id string) error {
-	qctx, cancel := context.WithTimeout(ctx, cleanupWait)
-	defer cancel()
-	list, err := s.terminals(ctx, qctx)
+	units, err := s.o.Units.List(ctx, layout.TerminalUnits)
 	if err != nil {
-		return err
+		return fmt.Errorf("terminals of session %s: %w", id, err)
 	}
-	for _, t := range list {
-		if t.Session != id {
+	var errs []error
+	for _, u := range units {
+		tid := layout.TerminalUnitID(u)
+		if !layout.ValidName(tid) || !sessionTerminal(tid, id) {
 			continue
 		}
-		if err := s.CloseTerminal(ctx, t.ID); err != nil {
-			return fmt.Errorf("terminal %s: %w", t.ID, err)
+		if err := s.CloseTerminal(ctx, tid); err != nil {
+			errs = append(errs, fmt.Errorf("terminal %s: %w", tid, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // ReattachTerminals finds the terminals that survived flowd's restart; nothing needs re-establishing, since every
