@@ -179,20 +179,7 @@ func (s SQL) Delete(ctx context.Context, id string) error {
 
 // sessionIDs are all of a project's session ids, archived or not ([] for none).
 func sessionIDs(ctx context.Context, tx *sql.Tx, projectID string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM sessions WHERE project_id = ? ORDER BY id`, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	ids := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+	return textColumn(ctx, tx, `SELECT id FROM sessions WHERE project_id = ? ORDER BY id`, projectID)
 }
 
 // Cleanups implements Store. A record whose session ids do not read as a JSON array fails the call: flowd would
@@ -296,7 +283,146 @@ func (s SQL) SetRepoSetup(ctx context.Context, id, hash string, attempt int, sta
 		WHERE id = ?`, hash, attempt, status, id)
 }
 
-// RemoveRepo implements Store.
-func (s SQL) RemoveRepo(ctx context.Context, id string) error {
-	return s.exec(ctx, "repo "+id, `DELETE FROM project_repos WHERE id = ?`, id)
+// RemoveRepo implements Store: the archived sessions with a worktree of the repository first (their worktree rows
+// cascade), then the repository, in one transaction. A worktree left over makes the repository's ON DELETE RESTRICT
+// fail (a session made after the count: session creation does not wait for the caller): ErrRepoInUse, everything
+// rolled back. The RepoCleanup commits with the rows, as a project's Cleanup does.
+func (s SQL) RemoveRepo(ctx context.Context, projectID, repoID string) ([]string, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var full, dir string
+	if err := tx.QueryRowContext(ctx, `SELECT r.full_name, p.dir FROM project_repos r JOIN projects p ON p.id = r.project_id
+		WHERE r.id = ? AND r.project_id = ?`, repoID, projectID).Scan(&full, &dir); err != nil {
+		return nil, notFound(err, "repo "+repoID+" of project "+projectID)
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM project_repos WHERE project_id = ?`, projectID).
+		Scan(&n); err != nil {
+		return nil, err
+	}
+	if n <= 1 {
+		return nil, fmt.Errorf("%w: repo %s", ErrLastRepo, repoID)
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM session_worktrees w JOIN sessions s ON s.id = w.session_id
+		WHERE w.repo_id = ? AND s.archived_at IS NULL`, repoID).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n > 0 {
+		return nil, fmt.Errorf("%w: repo %s has %d", ErrRepoInUse, repoID, n)
+	}
+	ids, err := textColumn(ctx, tx, `SELECT DISTINCT s.id FROM sessions s JOIN session_worktrees w ON w.session_id = s.id
+		WHERE w.repo_id = ? AND s.archived_at IS NOT NULL ORDER BY s.id`, repoID)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, id); err != nil {
+			return nil, err
+		}
+	}
+	// A directory flowd would refuse names nothing it made: no record (a project made before projects had one).
+	if _, ok := layout.RepoDir(full); ok && layout.ValidProjectDir(dir) {
+		b, err := json.Marshal(ids)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO repo_cleanups (id, project_dir, repo, session_ids)
+			VALUES (?, ?, ?, ?)`, store.NewID(), dir, full, string(b)); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM project_repos WHERE id = ?`, repoID); err != nil {
+		if strings.Contains(err.Error(), "FOREIGN KEY") {
+			return nil, fmt.Errorf("%w: repo %s: %v", ErrRepoInUse, repoID, err)
+		}
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		if strings.Contains(err.Error(), "FOREIGN KEY") {
+			return nil, fmt.Errorf("%w: repo %s: %v", ErrRepoInUse, repoID, err)
+		}
+		return nil, err
+	}
+	return ids, nil
+}
+
+// textColumn is a query's one text column ([] for no rows).
+func textColumn(ctx context.Context, tx *sql.Tx, q string, args ...any) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []string{}
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// ArchivedSessions implements Store in one grouped query.
+func (s SQL) ArchivedSessions(ctx context.Context, projectID string) (map[string]int, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT w.repo_id, count(DISTINCT s.id) FROM session_worktrees w
+		JOIN sessions s ON s.id = w.session_id WHERE s.project_id = ? AND s.archived_at IS NOT NULL GROUP BY w.repo_id`,
+		projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]int{}
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
+}
+
+// RepoCleanups implements Store. A record whose session ids do not read as a JSON array fails the call, as in
+// Cleanups.
+func (s SQL) RepoCleanups(ctx context.Context) ([]RepoCleanup, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, project_dir, repo, session_ids, attempt, created_at FROM repo_cleanups
+		ORDER BY created_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []RepoCleanup
+	for rows.Next() {
+		var c RepoCleanup
+		var ids, created string
+		if err := rows.Scan(&c.ID, &c.Dir, &c.Repo, &ids, &c.Attempt, &created); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(ids), &c.SessionIDs); err != nil {
+			return nil, fmt.Errorf("repo cleanup %s: session ids: %w", c.ID, err)
+		}
+		c.CreatedAt = store.Parse(created)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// RepoCleanupAttempt implements Store.
+func (s SQL) RepoCleanupAttempt(ctx context.Context, id string) (int, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `UPDATE repo_cleanups SET attempt = attempt + 1 WHERE id = ? RETURNING attempt`,
+		id).Scan(&n)
+	return n, notFound(err, "repo cleanup "+id)
+}
+
+// RepoCleanupDone implements Store.
+func (s SQL) RepoCleanupDone(ctx context.Context, id string) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM repo_cleanups WHERE id = ?`, id)
+	return err
 }

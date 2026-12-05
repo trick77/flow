@@ -1042,6 +1042,9 @@ func (n *noSandboxes) Describe(context.Context) apitypes.Sandbox {
 	return apitypes.Sandbox{State: apitypes.SandboxStateNone}
 }
 func (n *noSandboxes) Delete(context.Context, string, func(context.Context) error) error { return nil }
+func (n *noSandboxes) RemoveRepo(context.Context, string, string, func(context.Context) error) error {
+	return nil
+}
 
 // A project with a private repository: refused while GitHub is not connected (the UI offers to connect), created
 // with the repository's default branch once connected. flowd clones it through the credential helper.

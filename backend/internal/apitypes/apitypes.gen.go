@@ -538,6 +538,8 @@ type ProjectRepo struct {
 	ID            string `json:"id"`
 	FullName      string `json:"fullName"`
 	DefaultBranch string `json:"defaultBranch"`
+	// Archived sessions with a worktree of it: a removal deletes them. Absent when none.
+	ArchivedSessions int `json:"archivedSessions,omitempty"`
 }
 
 // Project is part of the contract.
