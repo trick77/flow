@@ -89,4 +89,12 @@ export const shell = {
   sandboxDeleting: "The sandbox is being deleted.",
   sandboxStarting: "Starting the sandbox…",
   startSandbox: "Start sandbox",
+  // In place of a part that failed to render; the button renders it again.
+  panelBroken: "The diff could not be shown.",
+  viewBroken: "This view could not be shown.",
+  sidebarBroken: "The sidebar could not be shown.",
+  tryAgain: "Try again",
+  // The last resort when the whole app fails to render.
+  appBroken: "Flow could not be shown.",
+  reload: "Reload",
 };

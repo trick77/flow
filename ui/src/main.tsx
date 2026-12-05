@@ -5,11 +5,14 @@ import { App } from "./App";
 import "./i18n";
 import "./index.css";
 import { AuthGate } from "./shell";
+import { RootBoundary } from "./shell/ErrorBoundary";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <AuthGate>
-      <App />
-    </AuthGate>
+    <RootBoundary>
+      <AuthGate>
+        <App />
+      </AuthGate>
+    </RootBoundary>
   </React.StrictMode>,
 );

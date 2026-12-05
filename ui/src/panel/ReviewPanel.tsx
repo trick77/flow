@@ -18,6 +18,7 @@ import type {
   Worktree,
 } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
+import { ErrorBoundary } from "../shell/ErrorBoundary";
 import { Icon } from "../shell/Icon";
 import { readStored, STORAGE_KEYS, writeStored } from "../shell/storage";
 import { useSandboxStart } from "../shell/useSandboxStart";
@@ -569,7 +570,14 @@ export function ReviewPanel({
             ))}
           </div>
         )}
-        {content()}
+        {/* A diff that cannot be rendered fails here only: the panel, its
+          tabs and the preview stay; a new repository or rev tries again. */}
+        <ErrorBoundary
+          label={t("panelBroken", { ns: "shell" })}
+          resetKey={`${picked?.repoId ?? ""}\n${rev}`}
+        >
+          {content()}
+        </ErrorBoundary>
       </div>
       <div
         className="rp-body pv-body"

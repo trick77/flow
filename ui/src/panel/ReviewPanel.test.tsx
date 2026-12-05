@@ -109,6 +109,7 @@ function renderPanel(over: Partial<Parameters<typeof ReviewPanel>[0]> = {}) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   window.localStorage.clear();
 });
 
@@ -181,6 +182,83 @@ describe("ReviewPanel", () => {
       await screen.findByText("No changes against origin/main yet."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: en.filesLabel })).toBeNull();
+  });
+
+  it("reads null files and hunks (an older server) as empty", async () => {
+    serve({
+      [URL1]: [
+        {
+          status: 200,
+          body: {
+            repo: "org/app",
+            baseRef: "origin/main",
+            baseSha: "x",
+            files: null,
+          },
+        },
+      ],
+      [URL2]: [
+        {
+          status: 200,
+          body: {
+            ...diff,
+            files: [{ ...diff.files[1], hunks: null }],
+            truncated: false,
+          },
+        },
+      ],
+    });
+    const { props, rerender } = renderPanel();
+    expect(
+      await screen.findByText("No changes against origin/main yet."),
+    ).toBeInTheDocument();
+    rerender(<ReviewPanel {...props} repoId="r2" />);
+    expect(
+      await screen.findByRole("list", { name: en.filesLabel }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("src/b.ts").length).toBeGreaterThan(0);
+  });
+
+  it("keeps the panel when a diff cannot render, and tries again on a new repo or rev", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    // A hunk without lines: no server sends it, the diff fails to render.
+    const bad = {
+      ...diff,
+      files: [
+        {
+          ...diff.files[0],
+          hunks: [{ ...diff.files[0].hunks[0], lines: null }],
+        },
+      ],
+    };
+    serve({
+      [URL1]: [
+        { status: 200, body: bad },
+        { status: 200, body: diff },
+      ],
+      [URL2]: [{ status: 200, body: bad }],
+    });
+    const shell = resources.en.shell;
+    const { props, rerender } = renderPanel();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      shell.panelBroken,
+    );
+    const panel = screen.getByRole("complementary", { name: en.label });
+    expect(within(panel).getByRole("tablist")).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("button", { name: en.close }),
+    ).toBeInTheDocument();
+    // Another repository: tried again (and broken again).
+    rerender(<ReviewPanel {...props} repoId="r2" />);
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(shell.panelBroken),
+    );
+    // A new rev of the first: tried again, renders.
+    rerender(<ReviewPanel {...props} repoId="r1" rev={1} />);
+    expect(
+      await screen.findByRole("list", { name: en.filesLabel }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(shell.panelBroken)).toBeNull();
   });
 
   it("reads again on a new rev and drops an older answer", async () => {

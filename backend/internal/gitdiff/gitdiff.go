@@ -88,7 +88,7 @@ func SplitDiff(b []byte) (names, counts, patch []byte, cut bool) {
 func ParseNameStatus(b []byte) ([]apitypes.DiffFile, []int, bool) {
 	cut := len(b) > MaxListBytes
 	f := bytes.Split(bytes.TrimSuffix(b[:min(len(b), MaxListBytes)], []byte{0}), []byte{0})
-	var out []apitypes.DiffFile
+	out := []apitypes.DiffFile{}
 	var sections []int
 	for i := 0; i < len(f) && len(f[i]) > 0; {
 		status := string(f[i])

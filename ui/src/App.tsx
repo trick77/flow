@@ -25,7 +25,9 @@ import {
   writeStored,
   type View,
 } from "./shell";
-import type { Echo } from "./shell/SessionView";
+import { SIDEBAR_ID } from "./shell/drawer";
+import { ErrorBoundary, Fallback, ViewBoundary } from "./shell/ErrorBoundary";
+import { ArchiveConfirm, type Echo } from "./shell/SessionView";
 import {
   lastUse,
   orderSessions,
@@ -270,130 +272,170 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   return (
     <DrawerContext.Provider value={drawer}>
       <div className={appClass}>
-        <Sidebar
-          sessions={sessions}
-          projects={projects}
-          selectedId={view === "session" ? selectedId : undefined}
-          onSelect={onSelect}
-          onNewSession={startNew}
-          newSessionOpen={view === "new"}
-          loaded={loaded}
-          error={error}
-          grouping={grouping}
-          onGrouping={setGrouping}
-          rail={rail}
-          onRail={setRail}
-          narrow={narrow}
-          drawerOpen={drawerOpen}
-          onCloseDrawer={closeDrawer}
-          onOpenSettings={() => setView("settings")}
-          onOpenProjects={() => setView("projects")}
-          onOpenArchived={() => {
-            // The page shows at once; an archive still waiting for its undo
-            // is sent now, and the page reads its list again once it is.
-            setView("archived");
-            void actions.flush().then((sent) => {
-              if (sent) setFlushedRev((r) => r + 1);
-            });
-          }}
-          onOpenLogs={() => setView("logs")}
-          logsOpen={view === "logs"}
-          logUnseen={logDot.unseen}
-          projectsError={projectsError ?? error}
-          onPin={actions.pin}
-          onSettle={actions.settle}
-          onArchive={actions.archive}
-          notice={actions.notice}
-          onDismissNotice={actions.dismiss}
-        />
+        <ErrorBoundary
+          label={t("sidebarBroken")}
+          fallback={(retry) => (
+            <aside className="sidebar" id={SIDEBAR_ID}>
+              <Fallback label={t("sidebarBroken")} onRetry={retry} />
+            </aside>
+          )}
+        >
+          <Sidebar
+            sessions={sessions}
+            projects={projects}
+            selectedId={view === "session" ? selectedId : undefined}
+            onSelect={onSelect}
+            onNewSession={startNew}
+            newSessionOpen={view === "new"}
+            loaded={loaded}
+            error={error}
+            grouping={grouping}
+            onGrouping={setGrouping}
+            rail={rail}
+            onRail={setRail}
+            narrow={narrow}
+            drawerOpen={drawerOpen}
+            onCloseDrawer={closeDrawer}
+            onOpenSettings={() => setView("settings")}
+            onOpenProjects={() => setView("projects")}
+            onOpenArchived={() => {
+              // The page shows at once; an archive still waiting for its undo
+              // is sent now, and the page reads its list again once it is.
+              setView("archived");
+              void actions.flush().then((sent) => {
+                if (sent) setFlushedRev((r) => r + 1);
+              });
+            }}
+            onOpenLogs={() => setView("logs")}
+            logsOpen={view === "logs"}
+            logUnseen={logDot.unseen}
+            projectsError={projectsError ?? error}
+            onPin={actions.pin}
+            onSettle={actions.settle}
+            onArchive={actions.archive}
+            notice={actions.notice}
+            onDismissNotice={actions.dismiss}
+          />
+        </ErrorBoundary>
         {narrow && drawerOpen && (
           <div className="scrim" aria-hidden="true" onClick={closeDrawer} />
         )}
         <main className="main">
+          {/* Each view has its own boundary: one that cannot render keeps
+            its header (menu button, nav), the rest of the app stays. */}
           {newOpened && (
-            <NewSession
-              key={newKey}
-              hidden={view !== "new"}
-              profileRev={profileRev}
-              projects={projects}
-              projectsLoaded={loaded}
-              projectsError={projectsError ?? error}
-              currentProjectId={selected?.projectId}
-              pick={newFor}
-              lastUse={lastUsed}
-              nav={nav}
-              onCreated={onCreated}
-              onAnswerLost={reload}
-              onOpenSettings={() => setView("settings")}
-              onOpenProjects={() => setView("projects")}
-            />
+            <ViewBoundary nav={nav} resetKey={newKey} hidden={view !== "new"}>
+              <NewSession
+                key={newKey}
+                hidden={view !== "new"}
+                profileRev={profileRev}
+                projects={projects}
+                projectsLoaded={loaded}
+                projectsError={projectsError ?? error}
+                currentProjectId={selected?.projectId}
+                pick={newFor}
+                lastUse={lastUsed}
+                nav={nav}
+                onCreated={onCreated}
+                onAnswerLost={reload}
+                onOpenSettings={() => setView("settings")}
+                onOpenProjects={() => setView("projects")}
+              />
+            </ViewBoundary>
           )}
           {view === "projects" && (
-            <ProjectsPage
-              projects={projects}
-              openSessions={openSessions}
-              loaded={loaded}
-              error={projectsError ?? error}
-              onEvent={apply}
-              sandbox={sandbox}
-              nav={nav}
-              onBack={back}
-            />
+            <ViewBoundary nav={nav}>
+              <ProjectsPage
+                projects={projects}
+                openSessions={openSessions}
+                loaded={loaded}
+                error={projectsError ?? error}
+                onEvent={apply}
+                sandbox={sandbox}
+                nav={nav}
+                onBack={back}
+              />
+            </ViewBoundary>
           )}
           {view === "settings" && (
-            <SettingsPage
-              sandbox={sandbox}
-              nav={nav}
-              onBack={back}
-              connectionsRev={connectionsRev}
-              profileRev={profileRev}
-            />
+            <ViewBoundary nav={nav}>
+              <SettingsPage
+                sandbox={sandbox}
+                nav={nav}
+                onBack={back}
+                connectionsRev={connectionsRev}
+                profileRev={profileRev}
+              />
+            </ViewBoundary>
           )}
           {view === "archived" && (
-            <ArchivedPage
-              projects={projects}
-              rev={removedRev + flushedRev}
-              nav={nav}
-              onBack={back}
-            />
+            <ViewBoundary nav={nav}>
+              <ArchivedPage
+                projects={projects}
+                rev={removedRev + flushedRev}
+                nav={nav}
+                onBack={back}
+              />
+            </ViewBoundary>
           )}
           {view === "logs" && (
-            <LogPage
-              projects={projects}
-              logRev={logRev}
-              logAlertId={logAlertId}
-              markSeen={logDot.markSeen}
-              nav={nav}
-              onBack={back}
-            />
+            <ViewBoundary nav={nav}>
+              <LogPage
+                projects={projects}
+                logRev={logRev}
+                logAlertId={logAlertId}
+                markSeen={logDot.markSeen}
+                nav={nav}
+                onBack={back}
+              />
+            </ViewBoundary>
           )}
           {/* The session stays mounted under a page: its draft, terminal and
             stream survive a look at Projects or Settings. */}
           {selected ? (
-            <SessionView
-              key={selected.id}
-              session={selected}
-              sandbox={sandbox}
-              projectName={project?.name}
-              catalog={catalog}
-              EventSource={EventSource}
-              onStatus={onStatus}
-              onSeen={onSeen}
-              onUpdated={onUpdated}
-              onArchived={onArchived}
-              archiveAsk={
-                actions.asking?.sessionId === selected.id
-                  ? actions.asking.check
-                  : undefined
-              }
-              onConfirmArchive={actions.confirmArchive}
-              onCancelArchive={actions.cancelArchive}
+            <ViewBoundary
               nav={nav}
+              name={t("session")}
+              resetKey={selected.id}
               hidden={view !== "session"}
-              echo={
-                echoFor?.sessionId === selected.id ? echoFor.echo : undefined
+              // An archive from the sidebar asks here: a view that cannot
+              // render still asks, so its session can still be archived.
+              extra={
+                actions.asking?.sessionId === selected.id && (
+                  <ArchiveConfirm
+                    title={selected.title}
+                    check={actions.asking.check}
+                    onConfirm={actions.confirmArchive}
+                    onCancel={actions.cancelArchive}
+                  />
+                )
               }
-            />
+            >
+              <SessionView
+                key={selected.id}
+                session={selected}
+                sandbox={sandbox}
+                projectName={project?.name}
+                catalog={catalog}
+                EventSource={EventSource}
+                onStatus={onStatus}
+                onSeen={onSeen}
+                onUpdated={onUpdated}
+                onArchived={onArchived}
+                archiveAsk={
+                  actions.asking?.sessionId === selected.id
+                    ? actions.asking.check
+                    : undefined
+                }
+                onConfirmArchive={actions.confirmArchive}
+                onCancelArchive={actions.cancelArchive}
+                nav={nav}
+                hidden={view !== "session"}
+                echo={
+                  echoFor?.sessionId === selected.id ? echoFor.echo : undefined
+                }
+              />
+            </ViewBoundary>
           ) : view !== "session" ? null : (
             <section className="view" aria-label={t("session")}>
               <header className="hdr">
