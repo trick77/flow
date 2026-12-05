@@ -20,6 +20,7 @@
         { "kind": "message.dequeued", "payload": "MessageDequeued" },
         { "kind": "turn.started", "payload": "TurnStarted" },
         { "kind": "turn.ended", "payload": "TurnEnded" },
+        { "kind": "context.updated", "payload": "ContextUsage" },
         { "kind": "assistant.text", "payload": "AssistantText" },
         { "kind": "assistant.text_delta", "payload": "AssistantTextDelta", "ephemeral": true },
         { "kind": "assistant.thinking", "payload": "AssistantThinking" },
@@ -281,6 +282,15 @@
         "costUsd": { "type": "number", "description": "This model's share of the turn's cost as the provider reports it; absent when it reports none (not the same as 0)." }
       }
     },
+    "ContextUsage": {
+      "type": "object",
+      "description": "How full the session's context window is. tokens: what the latest model call of the main conversation read (its input, cached or not), not the size after its answer: the answer's output joins with the next call. limit: the size at which the provider compacts the conversation or, where it does not compact on its own, the model's context window; absent when the provider does not report one.",
+      "required": ["tokens"],
+      "properties": {
+        "tokens": { "type": "integer", "format": "int64" },
+        "limit": { "type": "integer", "format": "int64" }
+      }
+    },
     "TurnEnded": {
       "type": "object",
       "required": ["outcome", "durationMs"],
@@ -289,6 +299,7 @@
         "durationMs": { "type": "integer", "format": "int64" },
         "usage": { "$ref": "#/$defs/Usage" },
         "models": { "type": "array", "items": { "$ref": "#/$defs/ModelUsage" }, "description": "The turn's work per model, one entry per model, when the adapter can tell: a turn whose subagents ran on another model has several. Absent when the adapter has no breakdown. The entries need not add up to usage: a provider may count calls in one that it leaves out of the other." },
+        "context": { "$ref": "#/$defs/ContextUsage", "description": "The context window as the turn ended; absent when the provider reported none." },
         "costUsd": { "type": "number", "description": "The turn's cost as the provider reports it; absent when it reports none (not the same as 0)." },
         "errorCode": { "type": "string", "description": "A code, never a sentence: max_turns, budget, provider_error, ..." },
         "provider": { "$ref": "#/$defs/Provider" },

@@ -149,6 +149,21 @@ for default: the model's own), there is no setter. Metering records the effort F
 level the model lacks without saying so (`max` runs as `high`). **Provisional:** that the mid-session change keeps
 the flag-settings file layer (`settings` path) and takes effect from the next request is not verified.
 
+## Context window
+
+`context.updated {tokens, limit?}` is durable. An adapter sends it during a turn when an answer of the main
+conversation changed the value; the last one wins. The Claude sidecar also sends it at a compaction itself; OpenCode's
+compaction frame stays unmapped, so the size after one shows with the next step. The sidecar sends it between turns
+too when only the limit changed (a model change, a limit learned late). A subagent's own context is never
+reported. `turn.ended.context` is the same object as the turn ended, for the ledger: written once per turn, so a later
+change of the model's limits does not rewrite history.
+
+`tokens` is the input side of the latest model call of the main conversation (input + cache read + cache write), not
+a sum over the turn; `turn.ended.usage` stays the turn's sum. `limit` is the size at which the session compacts,
+never the model's maximum when the provider compacts earlier; absent when unknown, and a reader then shows no fill.
+OpenCode: `limit` is the model's limit as the server lists it, not a measured compaction threshold; the server
+compacts a configurable buffer below it, which the adapter does not know.
+
 ## Status
 
 The host derives `session.status` and writes it on change; Flow mirrors it into `sessions.status`. A sandbox stop
@@ -292,14 +307,16 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 | hook `PreToolUse`, matcher `Agent\|Task`, `onFailure: "block"` | no event: the sidecar returns `updatedInput` = the call's input plus `run_in_background: false`, in a session with a role also with the model and effort rewritten, and, only when the call's permission mode is `auto`, the permission decision allow, for the launch only (in a session with a role a `fork` call is denied instead; below, "Subagents in the foreground") |
 | `permission.reply` allow_once / allow_always / deny | `{behavior:"allow"}` / allow + `updatedPermissions` = suggestions with `destination: "session"` (the UI's "Allow for this session"; the SDK's own destination, often `localSettings`, would write a settings file into the worktree) / `{behavior:"deny", message}`. For a request without suggestions (`canAlwaysAllow` false) the host remembers the exact request itself and passes allow_once on (docs/architecture.md, "Session allow list"); a later identical request is answered by the host, `permission.resolved {allow_always, remembered: true}` |
 | `system`/`status` `requesting` that names no `user_message_uuids`, after a `system/init` since the last `result`, on a CLI that stamps its frames, with no turn running | `turn.started {origin: provider}` draft, before any draft of that turn (below, "Turns Claude Code begins by itself") |
-| `result` `success` | `turn.ended {completed}` with `usage`, `duration_ms`, `costUsd` = this turn's share of the cumulative `total_cost_usd`; `model` from `modelUsage` (largest `costUSD` growth; with no baseline, the first result after a resume, largest cumulative `costUSD`), `models` from each entry's growth, `provider` claude |
+| `result` `success` | `turn.ended {completed}` with `usage`, `duration_ms`, `costUsd` = this turn's share of the cumulative `total_cost_usd`; `model` from `modelUsage` (largest `costUSD` growth; with no baseline, the first result after a resume, largest cumulative `costUSD`), `models` from each entry's growth, `provider` claude, `context` = the last reported value |
+| `assistant` (main thread, `message.usage`) | also `context.updated {tokens}` when the value changed; `tokens` = `input_tokens` + `cache_creation_input_tokens` + `cache_read_input_tokens` |
+| query's `getContextUsage()` | `limit` of `context.updated`: `autoCompactThreshold` while auto-compact is on, else `maxTokens`; asked beside the message pump after `init`, after a model change and after a compaction, never awaited by an event |
 | `assistant` content `tool_use` of a tool not in the list above | `tool.started` kind `other`, `name` and `input` as given |
 | `user` message `tool_use_result` (structured result) | `tool.finished.rawResult` |
 | any other message type or subtype | `provider.passthrough` (`name` = `type` or `type/subtype`) |
 | `result` `error_during_execution` after `interrupt()` | `turn.ended {interrupted}` |
 | `result` other `error_*` | `turn.ended {error, errorCode}` (max_turns, budget, …) |
 | `result` that belongs to no turn (a CLI that does not stamp its frames began one, a session shutting down took none, a result stamped for another turn) | `provider.passthrough` (`name` `result`); its spend counts in the next turn that ends |
-| `system`/`compact_boundary` | `notice {context_compacted}` |
+| `system`/`compact_boundary` | `notice {context_compacted}`; also `context.updated {tokens: post_tokens}` when `post_tokens` is set |
 | `system`/`status` with `compact_result: failed` | `notice {context_compaction_failed}` |
 | `rate_limit_event` rejected / allowed_warning, `system`/`api_retry`, `auth_status` errors | `notice` (`rate_limited`, `rate_limit_warning`, `api_retry`, `auth_required`) |
 | `assistant` message `error` | `notice` (`rate_limited`, `auth_required`, else `provider_error`) |
@@ -418,7 +435,7 @@ to the session's `sessionID`; envelope `{id, type, location, data}`.
 | `session.inbox.enqueued` with `metadata.source: shell` and no `jobID` | nothing: the result of a command the owner ran, enqueued with `resume: false`, so no run starts, no `session.inbox.delivered` or `session.execution.started` follows; the next prompt takes it in. No job's end, never muted, never a run's trigger (neither its delivery nor its record entry, nor the `shell` entry the message list holds for the command) |
 | `session.inbox.delivered` (`inboxID` = the prompt id) | starts the turn: only from here are its frames translated. A crossed message's delivery makes the run its turn; the first delivery in a provider turn names the run's trigger, the anchor its record is found by, and stops the run when it names a prompt whose turn ended as not started |
 | `session.execution.succeeded` / `.interrupted` / `.failed` | `turn.ended` completed / interrupted / error |
-| `session.step.ended` (`cost`, `tokens`) | summed into `turn.ended.usage`, `costUsd`, and per model into `models` |
+| `session.step.ended` (`cost`, `tokens`) | summed into `turn.ended.usage`, `costUsd`, and per model into `models`; for a step of the main session also `context.updated`: `tokens` = `tokens.input` + `tokens.cache.read` + `tokens.cache.write`, `limit` = the step model's `limit.input`, else `limit.context`, from the server's model list (`GET /api/model`, scoped to the session's directory; absent when the list or the model is missing); `turn.ended.context` = the last one. Subagent sessions' steps produce none |
 | `session.retry.scheduled`, `session.compaction.ended` | no mapping yet: neither was seen in a recording, so they travel like any other `session.*` frame (`provider.passthrough`) |
 | any other event type | `provider.passthrough` (`name` = `type`, `raw` = the whole envelope) |
 | reconnect | the turn stays open; `GET /api/session/{id}/message`, paged by cursor, read from the turn's prompt on: drafts for what the stream missed, the turn's usage and cost from the list, and its end when an idle entry is there |

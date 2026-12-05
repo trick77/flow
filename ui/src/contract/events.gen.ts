@@ -236,6 +236,18 @@ export interface ModelUsage {
   costUsd?: number;
 }
 
+/**
+ * How full the session's context window is. tokens: what the latest model call of the main
+ * conversation read (its input, cached or not), not the size after its answer: the answer's output
+ * joins with the next call. limit: the size at which the provider compacts the conversation or, where
+ * it does not compact on its own, the model's context window; absent when the provider does not report
+ * one.
+ */
+export interface ContextUsage {
+  tokens: number;
+  limit?: number;
+}
+
 export interface TurnEnded {
   outcome: TurnOutcome;
   durationMs: number;
@@ -246,6 +258,8 @@ export interface TurnEnded {
    * up to usage: a provider may count calls in one that it leaves out of the other.
    */
   models?: ModelUsage[];
+  /** The context window as the turn ended; absent when the provider reported none. */
+  context?: ContextUsage;
   /** The turn's cost as the provider reports it; absent when it reports none (not the same as 0). */
   costUsd?: number;
   /** A code, never a sentence: max_turns, budget, provider_error, ... */
@@ -895,6 +909,7 @@ export interface EventPayloads {
   "message.dequeued": MessageDequeued;
   "turn.started": TurnStarted;
   "turn.ended": TurnEnded;
+  "context.updated": ContextUsage;
   "assistant.text": AssistantText;
   "assistant.text_delta": AssistantTextDelta;
   "assistant.thinking": AssistantThinking;
@@ -945,6 +960,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "message.dequeued",
   "turn.started",
   "turn.ended",
+  "context.updated",
   "assistant.text",
   "assistant.text_delta",
   "assistant.thinking",
