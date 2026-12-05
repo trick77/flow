@@ -50,6 +50,8 @@ type fake struct {
 	resourcesDown bool
 	// memTotal is the host RAM /1.0/resources reports in memory.total.
 	memTotal int64
+	// aliases are the image aliases and the fingerprints they name.
+	aliases map[string]string
 	// patchConfigFails refuses every PATCH carrying config, as Incus does to a CPU set naming a gone CPU.
 	patchConfigFails bool
 	// patches counts the instance PATCHes and PUTs carrying config.
@@ -202,6 +204,13 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case parts[0] == "storage-pools" && r.Method == http.MethodPost:
 		f.volumes[body["name"].(string)] = true
 		f.async(w, "", nil)
+	case parts[0] == "images" && len(parts) == 3 && parts[1] == "aliases" && r.Method == http.MethodGet:
+		target, ok := f.aliases[parts[2]]
+		if !ok {
+			fail(w, 404, "Image alias not found")
+			return
+		}
+		sync200(w, map[string]any{"name": parts[2], "target": target, "type": "container"})
 	default:
 		fail(w, 404, "not found "+p)
 	}
@@ -574,6 +583,37 @@ func TestHostMemory(t *testing.T) {
 	}
 	if !slices.Contains(f.projects, "flow") {
 		t.Error("resources not asked for Flow's project")
+	}
+}
+
+// ImageStale compares the instance's volatile.base_image with the alias' target; nothing to compare is false.
+func TestImageStale(t *testing.T) {
+	f := newFake()
+	_, c := serve(t, f)
+	ctx := context.Background()
+	if _, err := c.ImageStale(ctx, "missing", "flow-base"); !errors.Is(err, sandbox.ErrNotFound) {
+		t.Errorf("missing instance: %v", err)
+	}
+	if err := c.Create(ctx, sandbox.Spec{Name: "sb", Image: "flow-base", NIC: testNIC("172.30.128.1")}); err != nil {
+		t.Fatal(err)
+	}
+	f.aliases = map[string]string{"flow-base": "aaa"}
+	if stale, err := c.ImageStale(ctx, "sb", "flow-base"); err != nil || stale {
+		t.Errorf("no base image recorded: %v, %v", stale, err)
+	}
+	f.instances["sb"].config["volatile.base_image"] = "aaa"
+	if stale, err := c.ImageStale(ctx, "sb", "flow-base"); err != nil || stale {
+		t.Errorf("same image: %v, %v", stale, err)
+	}
+	f.aliases["flow-base"] = "bbb"
+	if stale, err := c.ImageStale(ctx, "sb", "flow-base"); err != nil || !stale {
+		t.Errorf("newer image: %v, %v", stale, err)
+	}
+	if stale, err := c.ImageStale(ctx, "sb", "aaa"); err != nil || stale {
+		t.Errorf("no alias: %v, %v", stale, err)
+	}
+	if !slices.Contains(f.projects, "flow") {
+		t.Error("not asked in Flow's project")
 	}
 }
 

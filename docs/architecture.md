@@ -1052,7 +1052,14 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   in the header chip and Settings, not on the project card.
 - **Agent CLI versions** (`internal/harness`, `internal/harnesses`). The image pins Claude Code and OpenCode
   (`deploy/image/versions.sh`), auto-update off. Each flowd reports the image's versions from its inventory in Hello,
-  stored on the sandbox row; one older than this release's pins is `outdated`, and Rebuild brings it up. With one
+  stored on the sandbox row; one older than this release's pins is `outdated`, and Rebuild brings it up. The sandbox
+  is `outdated` as well when its instance was created from an older base image than `BACKEND_SANDBOX_IMAGE`'s alias
+  names now: the instance's `volatile.base_image` against the alias' target, two strings (publishing deletes the
+  image it replaces; a fingerprint configured instead of an alias, or an instance that records none, compares
+  nothing). Read after every bring-up that ends warm and in every janitor pass (`BACKEND_JANITOR_HOURS`, a stopped
+  sandbox too), so a publish shows up to that long after it; with the janitor off only at the next bring-up. Kept in
+  memory (a failed read keeps the last answer, a new instance clears it), never read by `GET /api/sandbox` itself.
+  It only shows: nothing rebuilds by itself. With one
   sandbox the harness view shows one "sandbox outdated" state with the rebuild action, not a list of projects.
   `GET /api/harnesses` checks upstream on request (npm: the SDK's `claudeCodeVersion`, since Claude Code and the SDK
   move together; GitHub releases for OpenCode), cached 6 h, 15 min after a failure. An update means bumping

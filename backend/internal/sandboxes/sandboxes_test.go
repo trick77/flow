@@ -515,3 +515,61 @@ func TestAPI(t *testing.T) {
 		t.Errorf("stop on a closed database: %d", w.Code)
 	}
 }
+
+// A sandbox made from an older base image than the alias names now is outdated: read after a warm bring-up and in
+// every janitor pass, kept when a read fails, cleared by a rebuild; a change is told.
+func TestOutdated_baseImage(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	changes := func() int {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return len(r.events)
+	}
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := r.m.Lookup(ctx); d.Outdated {
+		t.Errorf("same image: outdated %+v", d)
+	}
+	r.rt.SetImageStale(true, nil)
+	if d, _ := r.m.Lookup(ctx); d.Outdated {
+		t.Error("Lookup asked the runtime")
+	}
+	before := changes()
+	r.m.JanitorPass(ctx)
+	if d, _ := r.m.Lookup(ctx); !d.Outdated {
+		t.Error("janitor pass: not outdated")
+	}
+	if changes() == before {
+		t.Error("janitor pass: change not told")
+	}
+	r.m.Forget()
+	if err := r.m.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.rt.SetImageStale(false, nil)
+	r.m.JanitorPass(ctx) // a stopped sandbox is compared too
+	if d, _ := r.m.Lookup(ctx); d.Outdated {
+		t.Error("janitor pass on a stopped sandbox: still outdated")
+	}
+	r.rt.SetImageStale(true, nil)
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := r.m.Lookup(ctx); !d.Outdated {
+		t.Error("warm bring-up: not outdated")
+	}
+	r.rt.SetImageStale(false, errors.New("incus down"))
+	r.m.JanitorPass(ctx)
+	if d, _ := r.m.Lookup(ctx); !d.Outdated {
+		t.Error("failed read: flag lost")
+	}
+	if err := r.m.Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, r.m)
+	if d, _ := r.m.Lookup(ctx); d.State != apitypes.SandboxStateWarm || d.Outdated {
+		t.Errorf("after a rebuild: %+v", d)
+	}
+}

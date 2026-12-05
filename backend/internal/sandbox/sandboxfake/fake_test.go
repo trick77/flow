@@ -161,6 +161,28 @@ func TestHostMemory(t *testing.T) {
 	}
 }
 
+func TestImageStale(t *testing.T) {
+	r := New()
+	ctx := context.Background()
+	if _, err := r.ImageStale(ctx, "sb", "flow-base"); !errors.Is(err, sandbox.ErrNotFound) {
+		t.Errorf("missing instance: %v", err)
+	}
+	if err := r.Create(ctx, sandbox.Spec{Name: "sb", Image: "flow-base"}); err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := r.ImageStale(ctx, "sb", "flow-base"); err != nil || stale {
+		t.Errorf("default: %v, %v", stale, err)
+	}
+	r.SetImageStale(true, nil)
+	if stale, err := r.ImageStale(ctx, "sb", "flow-base"); err != nil || !stale {
+		t.Errorf("set stale: %v, %v", stale, err)
+	}
+	r.SetImageStale(false, errors.New("down"))
+	if _, err := r.ImageStale(ctx, "sb", "flow-base"); err == nil {
+		t.Error("set error: no error")
+	}
+}
+
 // The bridge's lifecycle as Docker and Incus play it: removing it cuts running instances off and stops new
 // starts; making it again lets new starts through but leaves the running ones cut off until restarted.
 func TestBridge(t *testing.T) {
