@@ -420,7 +420,7 @@ describe("Timeline", () => {
       ),
       mk(
         "tool.finished",
-        { toolId: "a", status: "ok", result: { exitCode: 2 } },
+        { toolId: "a", status: "error", result: { exitCode: 2 } },
         { seq: 3, turn: t },
       ),
       mk(
@@ -524,10 +524,17 @@ describe("Timeline", () => {
     ];
     show(foldEvents(stateOf(events)));
     const fold = screen.getByRole("button", {
-      name: line("Worked for 1h 02m", "interrupted", "10 steps", "3 failed"),
+      name: line("Worked for 1h 02m", "interrupted", "10 steps", "2 failed"),
     });
     fireEvent.click(fold);
-    expect(row("tool:a")).toHaveTextContent("Ran falseexit 2");
+    // A command that ran and exited non-zero is no failure: its code shows
+    // faintly once the row is opened.
+    expect(row("tool:a")).toHaveTextContent(/^Ran false$/);
+    expect(row("tool:a").querySelector(".tsrc")).toBeNull();
+    fireEvent.click(within(row("tool:a")).getByRole("button"));
+    const exit = within(row("tool:a")).getByText("exit 2");
+    expect(exit).toHaveClass("tsrc");
+    expect(exit).not.toHaveClass("bad");
     expect(row("tool:b")).toHaveTextContent("Ran tests24 passed");
     expect(row("tool:b").querySelector(".tsrc.ok")).not.toBeNull();
     expect(row("tool:c")).toHaveTextContent("Read a.godenied");
@@ -560,6 +567,79 @@ describe("Timeline", () => {
     expect(row("gate:22")).toHaveTextContent("Ran the checks o/rfailed");
     expect(screen.getByText("Notice: brand_new")).toBeInTheDocument();
     expect(screen.getByText(en.timeline.fromParent)).toBeInTheDocument();
+  });
+
+  it("counts a command's non-zero exit as no failure, a failed call as one", () => {
+    const t = "x";
+    const bash = (toolId: string, seq: number) =>
+      mk(
+        "tool.started",
+        { toolId, name: "Bash", kind: "bash", command: `test -f ${toolId}` },
+        { seq, turn: t },
+      );
+    const events = [
+      mk("turn.started", { messageId: "m" }, { seq: 1, turn: t }),
+      // OpenCode: the code alone.
+      bash("oc", 2),
+      mk(
+        "tool.finished",
+        { toolId: "oc", status: "error", result: { exitCode: 3 } },
+        { seq: 3, turn: t },
+      ),
+      // Claude: the code and the output that carries it.
+      bash("cc", 4),
+      mk(
+        "tool.finished",
+        {
+          toolId: "cc",
+          status: "error",
+          output: "Exit code 1",
+          result: { exitCode: 1 },
+        },
+        { seq: 5, turn: t },
+      ),
+      bash("to", 6),
+      mk(
+        "tool.finished",
+        { toolId: "to", status: "error", output: "Command timed out" },
+        { seq: 7, turn: t },
+      ),
+      // OpenCode without the command: the code still opens the row.
+      mk(
+        "tool.started",
+        { toolId: "nc", name: "bash", kind: "bash" },
+        { seq: 8, turn: t },
+      ),
+      mk(
+        "tool.finished",
+        { toolId: "nc", status: "error", result: { exitCode: 2 } },
+        { seq: 9, turn: t },
+      ),
+      mk(
+        "turn.ended",
+        { outcome: "completed", durationMs: 5000 },
+        { seq: 10, turn: t },
+      ),
+    ];
+    show(foldEvents(stateOf(events)));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: line("Worked for 5s", "4 steps", "1 failed"),
+      }),
+    );
+    fireEvent.click(within(row("tool:nc")).getByRole("button"));
+    const ncExit = within(row("tool:nc")).getByText("exit 2");
+    expect(ncExit).toHaveClass("tsrc");
+    expect(ncExit).not.toHaveClass("bad");
+    for (const key of ["tool:oc", "tool:cc", "tool:nc"]) {
+      expect(row(key)).not.toHaveTextContent("failed");
+      expect(row(key).querySelector(".bad")).toBeNull();
+    }
+    expect(row("tool:to").querySelector(".tsrc.bad")).toHaveTextContent(
+      "failed",
+    );
+    fireEvent.click(within(row("tool:oc")).getByRole("button"));
+    expect(within(row("tool:oc")).getByText("exit 3")).not.toHaveClass("bad");
   });
 
   it("shows live text while it is written", () => {
