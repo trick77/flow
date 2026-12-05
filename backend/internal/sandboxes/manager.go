@@ -163,6 +163,9 @@ type Manager struct {
 	// setup log (guarded by mu).
 	projectLocks map[string]chan struct{}
 	repoErrs     map[string]string
+	// cleanupHeld marks the projects whose lock the cleanup pass holds for a repository cleanup (guarded by mu):
+	// projectTryLock waits for it instead of answering sandbox_busy.
+	cleanupHeld map[string]bool
 	// steppers are the steps' owners still running, in the order they began (beginStep; guarded by mu).
 	steppers []*stepper
 	// cleanupMu serializes Cleanup's passes; cleaning holds the passes a delete started (cleanupIfWarm).
@@ -488,7 +491,11 @@ func (m *Manager) settle(ctx context.Context, sb *Sandbox, state, errCode string
 	if err := m.Store.SetState(ctx, sb.ID, state, errCode); err != nil {
 		m.Log.Error("sandbox state", "sandbox", sb.Instance, "err", err)
 	}
-	m.clearSteps()
+	// Stopped or failed: the instance's work ends, every owner's step with it. Warm: the bring-up's own owner ended
+	// before its outcome; a project's sync running under its own lock keeps its step.
+	if state != StateWarm {
+		m.clearSteps()
+	}
 	m.settled()
 	if state == StateFailed && !wasFailed && m.Failed != nil {
 		m.Failed()
@@ -506,10 +513,12 @@ func (m *Manager) stoppedUnexpectedly() {
 	}
 }
 
-// stepState is a step with the repository it works on, the API's Sandbox.step and stepRepo.
+// stepState is a step with the repository it works on and that repository's project, the API's Sandbox.step,
+// stepRepo and stepProject (several projects may hold one repository).
 type stepState struct {
-	step apitypes.SandboxStep
-	repo string
+	step    apitypes.SandboxStep
+	repo    string
+	project string
 }
 
 // stepper owns one piece of work's step (a bring-up, one project's sync): a bring-up and the syncs of several projects
@@ -517,14 +526,19 @@ type stepState struct {
 // reports the step of the latest one that began and names one. A nil stepper names nothing: work that is no operation
 // (a no-start reconnect, Warm) never shows a step nor tells one.
 type stepper struct {
-	m     *Manager
-	cur   stepState
-	ended bool
+	m *Manager
+	// project is the project whose sync this owner is ("" a bring-up): it names every step with a repository.
+	project string
+	cur     stepState
+	ended   bool
 }
 
 // beginStep begins an owner with no step; its end drops it. Nothing is told until it names one.
-func (m *Manager) beginStep() *stepper {
-	s := &stepper{m: m}
+func (m *Manager) beginStep() *stepper { return m.beginProjectStep("") }
+
+// beginProjectStep begins the owner of one project's sync (beginStep): its steps with a repository name the project.
+func (m *Manager) beginProjectStep(projectID string) *stepper {
+	s := &stepper{m: m, project: projectID}
 	m.mu.Lock()
 	m.steppers = append(m.steppers, s)
 	m.mu.Unlock()
@@ -544,6 +558,9 @@ func (s *stepper) set(step apitypes.SandboxStep, repo string) {
 	}
 	before := m.stepLocked()
 	s.cur = stepState{step: step, repo: repo}
+	if repo != "" {
+		s.cur.project = s.project
+	}
 	changed := m.stepLocked() != before
 	m.mu.Unlock()
 	if changed {
@@ -589,8 +606,8 @@ func (m *Manager) currentStep() stepState {
 	return m.stepLocked()
 }
 
-// clearSteps blanks every owner's step without telling: an outcome that leaves the sandbox not running (settle) or a
-// dropped instance ends what they work on; the caller's own event carries it. An owner still running names its next
+// clearSteps blanks every owner's step without telling: an outcome that leaves the sandbox not running (settle stopped
+// or failed) or a dropped instance ends what they work on; the caller's own event carries it. An owner still running names its next
 // step again.
 func (m *Manager) clearSteps() {
 	m.mu.Lock()
@@ -1498,7 +1515,7 @@ func (m *Manager) setupProject(ctx context.Context, projectID string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, bringTimeout+time.Duration(len(repos))*(m.setupTimeout()+setupGrace))
 	defer cancel()
-	return m.bringIn(ctx, c.api, p, false)
+	return m.bringIn(ctx, c.api, p)
 }
 
 // markSetup records a sandbox about to be brought up as setup: its first row, or a stopped or failed one. Only while
@@ -1548,7 +1565,7 @@ func (m *Manager) Lookup(ctx context.Context) (apitypes.Sandbox, error) {
 	return apitypes.Sandbox{State: apitypes.SandboxState(sb.State), Busy: m.Busy(),
 		ErrorCode: apitypes.ErrorCode(sb.ErrorCode), LastUsedAt: sb.LastUsedAt, FlowdVersion: sb.FlowdVersion,
 		Harnesses: harnessVersions(sb.Harnesses), Outdated: harness.Outdated(sb.Harnesses) || m.isImageStale(),
-		Step: step.step, StepRepo: step.repo}, nil
+		Step: step.step, StepRepo: step.repo, StepProject: step.project}, nil
 }
 
 // harnessVersions is the API's list of the reported versions, in harness.IDs order.

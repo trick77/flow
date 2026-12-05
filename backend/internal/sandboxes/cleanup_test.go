@@ -635,3 +635,78 @@ func TestRepoCleanup_reAddWhileStoppedClonesAfterCleanup(t *testing.T) {
 		t.Errorf("repo %+v, %v", repo, err)
 	}
 }
+
+// A removal right after another waits for the first one's cleanup job, which holds the project's lock, instead of
+// answering sandbox_busy; a real setup holding the lock still answers sandbox_busy after LockWait.
+func TestRepoCleanup_removalWaitsForRunningCleanup(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRepoRig(t)
+	ctx := t.Context()
+	r.m.LockWait = 20 * time.Millisecond
+	if err := r.ps.AddRepo(ctx, projects.Repo{ID: "r3", ProjectID: pid, FullName: "trick77/third",
+		DefaultBranch: "master"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.d.fake.HoldJobs = true
+	if err := r.m.RemoveRepo(ctx, pid, "r2", r.removeRepoRows); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(r.repoCleanupJobs()) == 0 || !r.m.cleanupHolds(pid) {
+		if time.Now().After(deadline) {
+			t.Fatal("the first cleanup job never started")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	first := r.repoCleanupJobs()[0].ID
+	done := make(chan error, 1)
+	go func() {
+		done <- r.m.RemoveRepo(ctx, pid, "r3", func(ctx context.Context) error {
+			_, err := r.ps.RemoveRepo(ctx, pid, "r3")
+			return err
+		})
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("the second removal answered while the first cleanup runs: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	r.d.fake.FinishJob(first)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("second removal: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the second removal never ended")
+	}
+	var third string
+	for deadline := time.Now().Add(5 * time.Second); third == ""; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the second cleanup job never started")
+		}
+		for _, j := range r.repoCleanupJobs() {
+			if j.Repo == "trick77/third" {
+				third = j.ID
+			}
+		}
+	}
+	r.d.fake.FinishJob(third)
+	r.m.cleaning.Wait()
+	if repos, err := r.ps.Repos(ctx, pid); err != nil || len(repos) != 1 {
+		t.Errorf("repos %+v, %v", repos, err)
+	}
+
+	// A setup holding the lock is no cleanup: sandbox_busy after LockWait.
+	unlock, err := r.m.projectLock(ctx, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if err := r.m.Delete(ctx, pid, nil); !strings.Contains(fmt.Sprint(err), "sandbox_busy") {
+		t.Errorf("delete during a setup: %v", err)
+	}
+}

@@ -362,6 +362,11 @@ export interface Sandbox {
   step?: SandboxStep;
   /** The repository (owner/name) the step works on; only with checkout and setup_script. */
   stepRepo?: string;
+  /**
+   * The id of the project whose repository the step works on; only with checkout and setup_script
+   * (several projects may hold the same repository).
+   */
+  stepProject?: string;
 }
 
 /**

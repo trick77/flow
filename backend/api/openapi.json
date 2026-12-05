@@ -901,7 +901,8 @@
           "harnesses": { "type": "array", "items": { "$ref": "#/components/schemas/HarnessVersion" }, "description": "The agent CLIs' versions in the sandbox's image, as its flowd last reported them." },
           "outdated": { "type": "boolean", "description": "A reported agent CLI version is older than this Flow release pins, or the sandbox was created from an older base image than the alias names now: a rebuild from the current base image brings it up to date." },
           "step": { "$ref": "#/components/schemas/SandboxStep" },
-          "stepRepo": { "type": "string", "description": "The repository (owner/name) the step works on; only with checkout and setup_script." }
+          "stepRepo": { "type": "string", "description": "The repository (owner/name) the step works on; only with checkout and setup_script." },
+          "stepProject": { "type": "string", "description": "The id of the project whose repository the step works on; only with checkout and setup_script (several projects may hold the same repository)." }
         }
       },
       "SandboxStep": {

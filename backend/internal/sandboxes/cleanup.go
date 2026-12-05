@@ -138,6 +138,8 @@ func (m *Manager) repoCleanup(ctx context.Context, api flowdproto.API, c project
 			return nil
 		}
 		defer unlock()
+		// An owner's removal or delete meanwhile waits for this job rather than answering sandbox_busy.
+		defer m.holdForCleanup(p.ID)()
 		pending, err := m.pendingRepoCleanups(ctx, c.Dir)
 		if err != nil {
 			return err

@@ -132,32 +132,74 @@ func (m *Manager) projectChanged(projectID string) {
 	}
 }
 
+// cleanupLockWait bounds an owner's wait behind a repository cleanup that holds the project's lock (projectTryLock):
+// its job drops the removed sessions and the checkout, seconds as a rule.
+const cleanupLockWait = 2 * time.Minute
+
 // projectTryLock takes the project's lock when it is free within LockWait, else sandbox_busy: an owner's delete
-// answers at once instead of waiting minutes for a running setup job.
+// answers at once instead of waiting minutes for a running setup job. A repository cleanup holding the lock (the pass
+// after a removal) is no setup: it is waited for, as long as ctx lasts and at most cleanupLockWait, and LockWait counts
+// again from its end.
 func (m *Manager) projectTryLock(ctx context.Context, projectID string) (func(), error) {
 	l := m.projectLockChan(projectID)
 	unlock := func() { <-l }
-	select {
-	case l <- struct{}{}:
-		return unlock, nil
-	default:
-	}
-	t := time.NewTimer(m.LockWait)
-	defer t.Stop()
-	select {
-	case l <- struct{}{}:
-		return unlock, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-t.C:
-		return nil, apitypes.Fail(apitypes.ErrorCodeSandboxBusy, "a setup of the project runs")
+	start := time.Now()
+	deadline := start.Add(m.LockWait)
+	tick := time.NewTicker(lockPoll)
+	defer tick.Stop()
+	for {
+		select {
+		case l <- struct{}{}:
+			return unlock, nil
+		default:
+		}
+		now := time.Now()
+		switch {
+		case m.cleanupHolds(projectID):
+			if now.Sub(start) > cleanupLockWait {
+				return nil, apitypes.Fail(apitypes.ErrorCodeSandboxBusy, "a repository cleanup of the project runs")
+			}
+			deadline = now.Add(m.LockWait)
+		case !now.Before(deadline):
+			return nil, apitypes.Fail(apitypes.ErrorCodeSandboxBusy, "a setup of the project runs")
+		}
+		select {
+		case l <- struct{}{}:
+			return unlock, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-tick.C:
+		}
 	}
 }
 
-// bringIn is syncProject under the project's lock. A project deleted while it waited for the lock is left alone:
+// holdForCleanup marks the project's lock, taken by the caller, as held by a repository cleanup until the returned
+// func runs (before the unlock).
+func (m *Manager) holdForCleanup(projectID string) func() {
+	m.mu.Lock()
+	if m.cleanupHeld == nil {
+		m.cleanupHeld = map[string]bool{}
+	}
+	m.cleanupHeld[projectID] = true
+	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		delete(m.cleanupHeld, projectID)
+		m.mu.Unlock()
+	}
+}
+
+func (m *Manager) cleanupHolds(projectID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cleanupHeld[projectID]
+}
+
+// bringIn is syncProject under the project's lock, naming every step and asking no kept job again (a new project, a
+// retry; a bring-up rechecks through bringInNaming). A project deleted while it waited for the lock is left alone:
 // its directory went with its cleanup and must not be cloned again.
-func (m *Manager) bringIn(ctx context.Context, api flowdproto.API, p projects.Project, recheck bool) error {
-	return m.bringInNaming(ctx, api, p, recheck, namesAll)
+func (m *Manager) bringIn(ctx context.Context, api flowdproto.API, p projects.Project) error {
+	return m.bringInNaming(ctx, api, p, false, namesAll)
 }
 
 // stepNaming says which steps a sync names (Sandbox.step).
@@ -215,7 +257,7 @@ func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p project
 	}
 	var steps *stepper // nil names nothing
 	if naming != namesNone {
-		steps = m.beginStep()
+		steps = m.beginProjectStep(p.ID)
 		defer steps.end()
 	}
 	states := make([]flowdproto.RepoState, len(repos))
