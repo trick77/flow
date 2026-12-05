@@ -886,8 +886,6 @@
           "busy": { "type": "boolean", "description": "An operation on the sandbox runs now (a setup or start, a stop, a rebuild, a delete): another one waits for it or is refused with sandbox_busy. A setup or stopping state without it was left by an operation that did not finish (Flow restarted mid-way)." },
           "errorCode": { "$ref": "#/components/schemas/ErrorCode" },
           "lastUsedAt": { "type": "string", "format": "date-time" },
-          "diskBytes": { "type": "integer", "format": "int64" },
-          "memoryBytes": { "type": "integer", "format": "int64" },
           "flowdVersion": { "type": "string" },
           "harnesses": { "type": "array", "items": { "$ref": "#/components/schemas/HarnessVersion" }, "description": "The agent CLIs' versions in the sandbox's image, as its flowd last reported them." },
           "outdated": { "type": "boolean", "description": "A reported version is older than the one this Flow release pins: a rebuild from the current base image brings it up to date." }

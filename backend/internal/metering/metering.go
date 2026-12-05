@@ -5,9 +5,9 @@
 // Two ways in. Recorder.Observe takes every event the session follower reads and writes turn starts and turns,
 // status transitions, owner waits, permission requests and decisions, file-change counts, subagent calls, the
 // commits a turn added, the pull requests a tool's result names and the counters below.
-// The Record* methods take what the stream does not carry (check runs, helper-model calls, pull requests, sandbox
-// samples, rate-limit and other waits, restart and renewal counters); their owners call them. The package imports
-// no area: every area can call it (sessions does, for its follower).
+// The Record* methods take what the stream does not carry (check runs, helper-model calls, pull requests,
+// rate-limit and other waits, restart and renewal counters); their owners call them. The package imports no area:
+// every area can call it (sessions does, for its follower).
 //
 // Rules every row follows: inserted once, never updated; a stable id; UTC times, stream rows timed by the event's
 // ts, never the clock; names, codes, counts and times only, never prompt, message, command, path or code content.
@@ -527,19 +527,6 @@ func (r *Recorder) RecordPullRequest(ctx context.Context, p PullRequest) error {
 	}
 	p.ID = r.id(p.ID)
 	return r.Store.RecordPullRequest(ctx, p)
-}
-
-// RecordSandboxSample records one sample of a sandbox or a session's unit (owner: sandboxes, flowd runtime). At
-// defaults to now.
-func (r *Recorder) RecordSandboxSample(ctx context.Context, s SandboxSample) error {
-	if s.SandboxID == "" || s.State == "" {
-		return invalid("sample sandbox or state")
-	}
-	if s.At.IsZero() {
-		s.At = r.now()
-	}
-	s.ID = r.id(s.ID)
-	return r.Store.RecordSandboxSample(ctx, s)
 }
 
 // RecordCounter records an occurrence of a reliability event outside a session's log (flowd and Flow restarts,

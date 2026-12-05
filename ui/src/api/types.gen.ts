@@ -350,8 +350,6 @@ export interface Sandbox {
   busy?: boolean;
   errorCode?: ErrorCode;
   lastUsedAt?: string;
-  diskBytes?: number;
-  memoryBytes?: number;
   flowdVersion?: string;
   /** The agent CLIs' versions in the sandbox's image, as its flowd last reported them. */
   harnesses?: HarnessVersion[];

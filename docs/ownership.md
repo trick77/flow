@@ -80,7 +80,6 @@ the sessions service (one per server):
 | subagent calls: `metering_subagent_starts` (type and background from the `tool.started` fields) and `metering_subagents` (times, duration, status, background copied from the start) | the follower | a `tool.started` of kind `subagent`, and the `tool.finished` that closes it |
 | `metering_commits` (the commits the turn added, ahead of the base ref) | the follower | `commits.added`, written by the host at a turn's end |
 | `metering_turn_models` (one row per model that worked in the turn; the same model's entries summed into one) | the follower | a `turn.ended` with `models` |
-| `RecordSandboxSample` (memory, swap, disk, CPU, PSI totals, OOM kills) | sandboxes and Incus, flowd runtime (per unit) | every sampling interval |
 | `RecordCounter` `flowd_restart`, `flow_restart`, `reconnect` | sandboxes / `cmd/flow` / flowdclient | on each occurrence |
 
 Rules: an area that needs a new endpoint, event kind, column or dependency asks the coordinator; it never edits the

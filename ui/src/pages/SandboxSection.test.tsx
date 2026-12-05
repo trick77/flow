@@ -19,7 +19,7 @@ const buttons = () =>
 afterEach(() => vi.unstubAllGlobals());
 
 describe("SandboxSection", () => {
-  it("shows the state, last use, flowd, memory and disk", () => {
+  it("shows the state, last use and flowd", () => {
     const lastUsedAt = "2026-11-26T13:05:00Z";
     render(
       <SandboxSection
@@ -27,8 +27,6 @@ describe("SandboxSection", () => {
           state: "warm",
           lastUsedAt,
           flowdVersion: "0.1.0-abc",
-          memoryBytes: 1.5 * 1024 ** 3,
-          diskBytes: 512 * 1024 ** 2,
         }}
       />,
     );
@@ -38,8 +36,6 @@ describe("SandboxSection", () => {
       [
         "Last used " + formatDateTime(new Date(lastUsedAt)),
         "flowd 0.1.0-abc",
-        "Memory 1.5 GiB",
-        "Disk 512 MiB",
       ].join(sep),
     );
     expect(buttons()).toEqual([en.sandboxStop, en.sandboxRebuild]);
