@@ -1,8 +1,8 @@
-// Command flowd is the supervisor daemon inside each sandbox's system container. The server pushes the binary
-// matching the sandbox's architecture into it. Multi-call: "flowd host" is a session host, started by flowd as a
-// transient systemd unit; "flowd term" a terminal, "flowd job" a job's runner (a repository's setup script),
-// "flowd git-credential" git's credential helper for github.com (asks flowd for the token), "flowd mcp" the flow
-// tool server each agent starts (MCP over stdio).
+// Command flowd is the supervisor daemon inside the sandbox's system container (one for all projects). The server
+// pushes the binary matching the sandbox's architecture into it. Multi-call: "flowd host" is a session host, started
+// by flowd as a transient systemd unit; "flowd term" a terminal, "flowd job" a job's runner (a repository's setup
+// script), "flowd git-credential" git's credential helper for github.com (asks flowd for the token), "flowd mcp" the
+// flow tool server each agent starts (MCP over stdio).
 package main
 
 import (

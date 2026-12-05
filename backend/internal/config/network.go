@@ -11,8 +11,8 @@ import (
 )
 
 // Sandbox network defaults, the layout measured in the lab (docs/architecture.md, "Sandbox network"): the Docker
-// network flow on bridge flowbr0, Docker's own allocations in 172.30.0.0/24, sandboxes in the upper half. They must
-// match what deploy/host-setup.sh created, which reads the same variables.
+// network flow on bridge flowbr0, Docker's own allocations in 172.30.0.0/24, the sandbox range in the upper half.
+// They must match what deploy/host-setup.sh created, which reads the same variables.
 const (
 	DefaultSandboxBridge    = "flowbr0"
 	DefaultSandboxSubnet    = "172.30.0.0/16"
@@ -74,7 +74,7 @@ func loadSandboxNetwork(r *env.Reader) sandbox.Network {
 	return n
 }
 
-// lanNets are deploy/host-lib.sh's LAN_DESTINATIONS: what sandboxes may not reach behind the host.
+// lanNets are deploy/host-lib.sh's LAN_DESTINATIONS: what the sandbox may not reach behind the host.
 var lanNets = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"),
 	netip.MustParsePrefix("192.168.0.0/16"), netip.MustParsePrefix("169.254.0.0/16"),
 	netip.MustParsePrefix("100.64.0.0/10")}
@@ -109,7 +109,7 @@ func loadSandboxAddress(r *env.Reader, n sandbox.Network) netip.Addr {
 	return a
 }
 
-// checkAddrOffSandboxNetwork refuses a listen address on the sandbox subnet: sandboxes reach everything on it.
+// checkAddrOffSandboxNetwork refuses a listen address on the sandbox subnet: the sandbox reaches everything on it.
 func checkAddrOffSandboxNetwork(r *env.Reader, addr string, n sandbox.Network) {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {

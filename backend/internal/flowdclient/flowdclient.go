@@ -1,6 +1,6 @@
 // Package flowdclient is Flow's HTTP implementation of flowdproto.API and flowdproto.Dialer (bearer token,
-// Flow-Protocol header, SSE with Last-Event-ID, terminals over WebSocket, diffs, jobs, port previews). Control is
-// not part of the walking skeleton and answers ErrUnsupported. Owner: flowd runtime area (docs/ownership.md).
+// Flow-Protocol header, SSE with Last-Event-ID, terminals over WebSocket, diffs, jobs, port previews and the port
+// list). Control is not built yet and answers ErrUnsupported. Owner: flowd runtime area (docs/ownership.md).
 package flowdclient
 
 import (

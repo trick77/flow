@@ -27,7 +27,7 @@ type Store interface {
 	// field writes nothing and returns nil without looking. The caller validates (validName,
 	// apitypes.ValidDefaultModel).
 	Update(ctx context.Context, id string, p Patch) error
-	// Delete removes the project with its repositories, sandbox row and archived sessions, and records its Cleanup
+	// Delete removes the project with its repositories and archived sessions, and records its Cleanup
 	// in the same transaction; ErrHasSessions, and nothing removed or recorded, while another session exists (made
 	// after the caller's own count).
 	Delete(ctx context.Context, id string) error

@@ -3,10 +3,10 @@
 // HTTP client in Flow (flowd runtime area), flowd's core behind its HTTP server, and flowdfake for Flow's tests and
 // the UI demo. docs/architecture.md explains the rules; this file holds the wire names.
 //
-// Authentication: every request carries "Authorization: Bearer <token>", the per-sandbox token Flow generated and
-// pushed to /etc/flow/flowd.json through the Incus file API. Flow addresses flowd by the bridge IP Incus reports,
-// and the NIC's MAC/IPv4 filtering keeps another sandbox from answering on it; nothing flowd sends is trusted
-// beyond the sandbox it came from.
+// Authentication: every request carries "Authorization: Bearer <token>", the sandbox's token Flow generated and
+// pushed to /etc/flow/flowd.json through the Incus file API; it authenticates Flow to flowd, since anything on the
+// sandbox network can reach flowd's port. Flow addresses flowd at the sandbox's fixed address, only while Incus
+// reports it on the bridge; nothing flowd sends is trusted beyond the sandbox it came from.
 //
 // Versioning: both ends send HeaderProtocol. flowd serves the range [MinProtocol, Protocol] it reports in Hello;
 // Flow refuses a flowd outside its own range with ErrProtocol and redeploys flowd. Within a protocol version a
@@ -179,7 +179,8 @@ type Env struct {
 	// Projects is every project of this Flow installation with its repositories, for the flow tool server's
 	// list_projects (layout.ProjectsFile). Names only: no credential, and nothing a sandbox could not learn through gh.
 	// Nil means this push says nothing about the projects: flowd keeps the list it holds and leaves the file as it
-	// is. A sandbox belongs to a project, so a real list is never empty.
+	// is. Flow sends every project, none marked Current; with no project at all the empty list is dropped by
+	// omitempty, so flowd keeps the list it holds.
 	Projects []ProjectRef `json:"projects,omitempty"`
 	// Preview is where the owner reaches a session's previews, for the flow tool server's preview tool
 	// (layout.PreviewFile). Nil means previews are off: flowd removes the file. A flowd from before the field ignores
@@ -199,7 +200,7 @@ type Preview struct {
 type ProjectRef struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// Current marks the project of the sandbox this set was pushed to.
+	// Current marks the calling session's project: Flow never sets it, flowd mcp does when it serves the list.
 	Current bool      `json:"current,omitempty"`
 	Repos   []RepoRef `json:"repos"`
 }
@@ -629,7 +630,7 @@ type JanitorOptions struct {
 	// an image prune then would take images a stopped stack still needs.
 	SkipDocker bool `json:"skipDocker,omitempty"`
 	// SkipReleases leaves the releases and the OpenCode retries alone: the Docker-only call Flow makes without its
-	// per-sandbox lock, since a prune may take minutes and must not hold up a session's start.
+	// sandbox lock, since a prune may take minutes and must not hold up a session's start.
 	SkipReleases bool `json:"skipReleases,omitempty"`
 }
 
@@ -725,7 +726,7 @@ type API interface {
 	DropSecret(ctx context.Context, sessionID, key string) error
 }
 
-// Endpoint is where and how Flow reaches one sandbox's flowd.
+// Endpoint is where and how Flow reaches the sandbox's flowd.
 type Endpoint struct {
 	Sandbox string
 	// Address is host:port on the bridge.

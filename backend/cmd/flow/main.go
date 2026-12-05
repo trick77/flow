@@ -303,7 +303,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	manager := sandboxManager(cfg, db, projectStore, runtime, sealer, hub)
 	manager.Env = creds.Env
 	manager.Preview = previewEnv(cfg)
-	// A changed credential reaches running sandboxes at once, new session hosts get it at their start.
+	// A changed credential reaches the running sandbox at once, new session hosts get it at their start.
 	creds.Changed = func() { go manager.PushEnv(context.WithoutCancel(ctx)) }
 	gh := githubService(cfg, creds, hub)
 	creds.GitHub = gh
@@ -388,7 +388,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	projectsAPI := &projects.API{Store: projectStore, Sandboxes: manager, DefaultBranch: gh.DefaultBranch,
 		ActiveSessions: active, Retry: manager.RetrySetup, Publish: func(e apitypes.AppEvent) {
 			publish(e)
-			// The pushed set carries the project list: every warm sandbox gets a change of it at once.
+			// The pushed set carries the project list: the warm sandbox gets a change of it at once.
 			if e.Kind == apitypes.AppEventKindProjectUpdated || e.Kind == apitypes.AppEventKindProjectRemoved {
 				go manager.PushProjects(context.WithoutCancel(ctx))
 			}
@@ -478,7 +478,7 @@ func attachNotes(ctx context.Context, n notifier, svc *sessions.Service, m *sand
 }
 
 // githubService is the GitHub App area: the device flow and the user token, renewed by its Run loop and pushed to
-// warm sandboxes on every change (creds.Changed); unavailable without BACKEND_GITHUB_CLIENT_ID.
+// the warm sandbox on every change (creds.Changed); unavailable without BACKEND_GITHUB_CLIENT_ID.
 func githubService(cfg config.Config, creds *credentials.Service, hub *sse.Hub[apitypes.AppEvent]) *github.Service {
 	gh := &github.Service{Store: creds.Store, Sealer: creds.Sealer, Log: areaLog("github"),
 		Changed:   func() { creds.Changed() },

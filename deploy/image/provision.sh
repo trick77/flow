@@ -85,7 +85,7 @@ apt-get install -y -qq "docker-ce=$DOCKER_APT_VERSION" "docker-ce-cli=$DOCKER_AP
 apt-mark hold docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
 # Inside a sandbox (an unprivileged Incus container with security.nesting): containerd's snapshotter gives native
 # overlayfs on the sandbox's root filesystem (spike 4: no fuse-overlayfs or vfs fallback, no warnings). No IPv6:
-# sandboxes have none. The local log driver rotates, so a chatty test container cannot fill the disk.
+# the sandbox has none. The local log driver rotates, so a chatty test container cannot fill the disk.
 install -d -m 0755 /etc/docker
 cat >/etc/docker/daemon.json <<'EOF'
 {
@@ -181,7 +181,7 @@ step "environment"
 # For every user and every way a process starts: systemd units (flowd's run as the agent user without a shell)
 # through DefaultEnvironment, PAM sessions (su, login) through /etc/environment, other shells through profile.d.
 # Every tool sits in /usr/local/bin, on the default PATH of all three; PATH only adds go install's directory.
-# PLAYWRIGHT_BROWSERS_PATH is per sandbox, not shared, so root may see it too.
+# PLAYWRIGHT_BROWSERS_PATH is on the image's root filesystem, not the shared home volume, so root may see it too.
 ENVIRONMENT="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$HOME_DIR/go/bin
 LANG=C.UTF-8
 PLAYWRIGHT_BROWSERS_PATH=$BROWSERS
@@ -195,7 +195,7 @@ install -d -m 0755 /etc/systemd/system.conf.d
 	printf '\n'
 } >/etc/systemd/system.conf.d/flow-environment.conf
 # The shared caches only for the agent user: root's go and npm keep their own under /root, so nothing root runs
-# leaves root-owned files in the caches every sandbox shares. Set in the agent's own tool configuration, which go
+# leaves root-owned files in the caches every project shares. Set in the agent's own tool configuration, which go
 # and npm read in any process of that user (units without these variables included), and for its shells;
 # golangci-lint has no such file, its cache comes from the shells and claude.Env.
 install -d -o "$AGENT" -g "$AGENT" -m 0755 "$HOME_DIR/.config" "$HOME_DIR/.config/go"

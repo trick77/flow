@@ -42,18 +42,18 @@ type Config struct {
 	IncusURL, IncusProject, IncusCert, IncusKey, IncusServerCert string
 	// SandboxImage is the base image alias.
 	SandboxImage string
-	// SandboxNetwork is how sandboxes are networked: the host's Docker bridge, its subnet and gateway, the
-	// sandboxes' address range and resolvers (network.go).
+	// SandboxNetwork is how the sandbox is networked: the host's Docker bridge, its subnet and gateway, the
+	// sandbox range (the sandbox's and the image builder's addresses) and resolvers (network.go).
 	SandboxNetwork sandbox.Network
 	// SandboxAddress is the one sandbox's fixed address, inside SandboxNetwork.Range (network.go).
 	SandboxAddress netip.Addr
 	// SandboxMemoryReserveMiB is the host RAM the sandbox leaves to Flow, Traefik and the host: its limits.memory is
 	// the host's RAM less this (SandboxMemoryFromHost), which also keeps it from swapping (spike finding 7).
 	SandboxMemoryReserveMiB int64
-	// SandboxCPUs is each sandbox's limits.cpu (0, the default: all of the host's threads but the reserved ones).
+	// SandboxCPUs is the sandbox's limits.cpu (0, the default: all of the host's threads but the reserved ones).
 	SandboxCPUs int
-	// SandboxReservedCPUs is how many of the host's lowest threads sandboxes are kept off when SandboxCPUs is 0, so
-	// the host keeps them however many sandboxes build (0: no reserve).
+	// SandboxReservedCPUs is how many of the host's lowest threads the sandbox is kept off when SandboxCPUs is 0, so
+	// the host keeps them however much the sandbox builds (0: no reserve).
 	SandboxReservedCPUs int
 	// Session bounds each session host unit and everything its agent runs (systemd MemoryMax, CPUQuota, TasksMax;
 	// MemorySwapMax=0 always).
@@ -69,15 +69,15 @@ type Config struct {
 	// SessionIdleStop: a running session host without activity that long is stopped (sessions.Service.RunIdle);
 	// 0 turns the rule off.
 	SessionIdleStop time.Duration
-	// JanitorHours is the interval of the sandbox janitor on running sandboxes (sandboxes.Manager.RunJanitor);
+	// JanitorHours is the interval of the sandbox janitor while the sandbox runs (sandboxes.Manager.RunJanitor);
 	// 0 turns it off.
 	JanitorHours int
-	// HomeVolume is the custom volume mounted into every sandbox (layout.HomeVolume); IncusPool holds it.
+	// HomeVolume is the custom volume mounted into the sandbox (layout.HomeVolume); IncusPool holds it.
 	HomeVolume, IncusPool string
 	// WorkVolume is the custom volume mounted at layout.WorkVolume (checkouts, worktrees, session logs): a rebuild
 	// keeps it. Never HomeVolume: the Incus device is named after the volume, one would replace the other.
 	WorkVolume string
-	// FlowdDir holds flowd-linux-amd64 and flowd-linux-arm64, the binaries Flow pushes into sandboxes; SidecarDir
+	// FlowdDir holds flowd-linux-amd64 and flowd-linux-arm64, the binaries Flow pushes into the sandbox; SidecarDir
 	// the sidecar bundle delivered with them (package.json, dist/, production node_modules).
 	FlowdDir, SidecarDir string
 	// OIDC is the oidc mode's sign-in; empty in dev mode.

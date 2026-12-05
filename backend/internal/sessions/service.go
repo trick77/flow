@@ -1740,7 +1740,7 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 		maxRetry = 30 * time.Second
 	}
 	// A sandbox that does not run is asked again ever more rarely, each time a lock and a look at the instance; a
-	// change of the project's sandbox (a start) asks at once.
+	// change of the sandbox (a start) asks at once.
 	changes, unsubscribe := SandboxChanges(s.Hub)
 	defer unsubscribe()
 	wait := retry

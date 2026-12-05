@@ -1,5 +1,5 @@
 #!/bin/sh
-# Prepares a systemd host that already runs Docker behind firewalld for Flow's sandboxes, without touching anything
+# Prepares a systemd host that already runs Docker behind firewalld for Flow's sandbox, without touching anything
 # it did not create. Run by the owner by hand, as root, never by Flow:
 #
 #   sh deploy/host-setup.sh --dry-run    prints what it would change, changes nothing
@@ -16,10 +16,10 @@
 #      Docker bridge is in zone `docker`, and a client certificate alone was the only bar before). Matched by source
 #      address: a container on $DOCKER_NETWORK with raw sockets could forge it or take the address over on the
 #      bridge (not measured); Incus' client certificate stays the other bar.
-#   3. One DOCKER-USER rule: sandboxes may not reach other containers' published ports (firewalld accepts DNAT'd
+#   3. One DOCKER-USER rule: the sandbox may not reach other containers' published ports (firewalld accepts DNAT'd
 #      traffic before any policy). Persistence: the systemd unit flow-sandbox-published.service, bound to
 #      docker.service (WantedBy + PartOf + After) and ordered before incus.service, inserts it once Docker has made
-#      DOCKER-USER (at boot, before Incus autostarts sandboxes) and checks it again whenever Docker restarts.
+#      DOCKER-USER (at boot, before Incus autostarts the sandbox) and checks it again whenever Docker restarts.
 #      Chosen as the least invasive: it owns exactly this one rule; the teardown deletes it.
 #      Rejected: iptables-persistent (saves and restores the whole ruleset, fighting Docker and firewalld over
 #      theirs), firewalld direct rules (deprecated; applied when firewalld starts, before Docker made the chain).
@@ -32,7 +32,7 @@
 #      Other Docker networks keep their IPv6 untouched (firewalld rejects no IPv6: its rules cannot name a bridge).
 #   4. Incus (containers only; installed with apt-get as incus-base when missing, before any other change, elsewhere
 #      install it first) without any managed network; the storage pool $BACKEND_INCUS_POOL (when missing); the API
-#      on $INCUS_LISTEN (default: $BRIDGE's gateway, which Flow's container reaches and sandboxes do not). The
+#      on $INCUS_LISTEN (default: $BRIDGE's gateway, which Flow's container reaches and the sandbox does not). The
 #      project's default profile gets its root disk on that pool; a root disk on another pool is refused, never
 #      re-pointed.
 #      The pool is a loop file of $POOL_SIZE, or with POOL_PATH an existing btrfs filesystem the owner made and
@@ -41,7 +41,7 @@
 #      the path exists, is a directory on btrfs, is not on a non-btrfs root filesystem, and is empty (or holds what
 #      an earlier run with this manifest started); a pool made on another path is refused, never moved.
 #   5. systemd drop-in: incus.service starts after Docker has made $BRIDGE (else autostart fails three times and
-#      leaves the sandboxes stopped; measured), waiting at most 120 s. The unit flow-incus-listen.service (bound to
+#      leaves the sandbox stopped; measured), waiting at most 120 s. The unit flow-incus-listen.service (bound to
 #      docker.service like the rule's unit, after incus.service) makes Incus listen on $INCUS_LISTEN once the
 #      address exists: Incus started before it (Docker slow at boot) tries once more after 30 s and then never.
 #   6. The restricted Incus project $PROJECT and Flow's client certificate, trusted for that project only. The
@@ -52,7 +52,7 @@
 #   Flow's container (not made here) joins $DOCKER_NETWORK at $CONTAINER_ADDRESS (compose.yaml) to dial flowd and
 #   Incus, and must also be on the reverse proxy's network, where the proxy reaches it (Traefik: label
 #   traefik.docker.network=<the proxy's network>). Flow refuses every browser request arriving over $DOCKER_NETWORK,
-#   which sandboxes reach at L2; with no other network it answers nothing and logs that at start. A Flow container
+#   which the sandbox reaches at L2; with no other network it answers nothing and logs that at start. A Flow container
 #   made before flow-sb-incus existed has another address: `docker compose up -d` makes it again.
 #
 # Required, else it refuses before changing anything (preflight in host-lib.sh): firewalld on nftables with
@@ -128,11 +128,11 @@ if command -v incus >/dev/null 2>&1; then
 		if [ "$POOL_DRIVER" = btrfs ] && ! incus storage show "$POOL" </dev/null >/dev/null 2>&1; then
 			command -v btrfs >/dev/null 2>&1 || die "btrfs not found: install btrfs-progs for the pool $POOL, or POOL_DRIVER=dir"
 		fi
-		# Flow creates sandboxes from the project's default profile: its root disk must be on the configured pool.
-		# Never re-pointed here: sandboxes made since keep their disks on the old pool.
+		# Flow creates the sandbox from the project's default profile: its root disk must be on the configured pool.
+		# Never re-pointed here: a sandbox made since keeps its disk on the old pool.
 		root_pool="$(incus profile device get default root pool --project "$PROJECT" </dev/null 2>/dev/null || true)"
 		[ -z "$root_pool" ] || [ "$root_pool" = "$POOL" ] ||
-			die "project $PROJECT's default profile puts root disks on pool $root_pool, not $POOL (BACKEND_INCUS_POOL): set BACKEND_INCUS_POOL=$root_pool, or move the project's sandboxes and the profile's root device by hand"
+			die "project $PROJECT's default profile puts root disks on pool $root_pool, not $POOL (BACKEND_INCUS_POOL): set BACKEND_INCUS_POOL=$root_pool, or move the sandbox and the profile's root device by hand"
 	fi
 else
 	for c in apt-get apt-cache; do
@@ -196,8 +196,8 @@ size_bytes() {
 		END { exit !ok }'
 }
 # loop_space_check: the loop file Incus makes for the pool ($INCUS_DIR/disks/<pool>.img) is sparse, so it takes
-# its space only as sandboxes write; a POOL_SIZE larger than the free space of the filesystem it lands on would let
-# the pool outgrow it later (sandboxes failing on a full root filesystem, the host with them). Refused before
+# its space only as the sandbox writes; a POOL_SIZE larger than the free space of the filesystem it lands on would
+# let the pool outgrow it later (the sandbox failing on a full root filesystem, the host with it). Refused before
 # anything changes, in a dry run too.
 loop_space_check() {
 	want="$(size_bytes "$POOL_SIZE")" || die "POOL_SIZE $POOL_SIZE is not a size Incus reads (e.g. 300GiB)"
@@ -286,7 +286,7 @@ if [ "$net_new" = 1 ]; then
 fi
 
 # 3b (header). No IPv6 on the bridge, and its unit, before any policy changes: on an upgrade the reload below
-# takes the earlier zone-wide IPv6 reject away, and running sandboxes must not see a gap. The table needs no
+# takes the earlier zone-wide IPv6 reject away, and a running sandbox must not see a gap. The table needs no
 # bridge; the sysctl waits for it (ip link, as Incus' drop-in), and a kernel without IPv6 (ipv6.disable=1: no
 # /proc/sys/net/ipv6) has none to switch off. $$ is systemd's escape for a literal $.
 if ! nft list table bridge "$IPV6_TABLE" >/dev/null 2>&1; then
@@ -403,7 +403,7 @@ fi
 
 # 3. The DOCKER-USER rule and its unit.
 # No ExecStop: stopping Docker must not take the rule away (Docker keeps DOCKER-USER, and starts containers before
-# its unit is active); host-teardown.sh deletes it. Before incus.service: sandboxes autostarted at boot find it.
+# its unit is active); host-teardown.sh deletes it. Before incus.service: the sandbox autostarted at boot finds it.
 unit_text="[Unit]
 Description=Flow: sandboxes may not reach other containers' published ports (DOCKER-USER)
 After=docker.service

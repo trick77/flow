@@ -58,7 +58,7 @@ type Manager struct {
 	Runtime  sandbox.Runtime
 	Dialer   flowdproto.Dialer
 	Sealer   credentials.Sealer
-	// Image is the base image alias, Network how sandboxes are networked, Address the sandbox's fixed address on it.
+	// Image is the base image alias, Network how the sandbox is networked, Address the sandbox's fixed address on it.
 	Image   string
 	Network sandbox.Network
 	Address netip.Addr
@@ -67,7 +67,7 @@ type Manager struct {
 	// Both are set at create and again before every start, so a changed setting reaches a stopped sandbox.
 	MemoryReserveMiB int64
 	CPUs             int
-	// HomeVolume is the one custom volume mounted at layout.HomeVolume in every sandbox, created when missing and
+	// HomeVolume is the one custom volume mounted at layout.HomeVolume in the sandbox, created when missing and
 	// attached at every bring-up (an instance made before it gets it then); "" mounts none.
 	HomeVolume string
 	// WorkVolume is the custom volume mounted at layout.WorkVolume (checkouts, worktrees, session logs and claims),
@@ -122,7 +122,7 @@ type Manager struct {
 	// Session is BACKEND_SESSION_*: SessionLimits resolves its memory against the sandbox's limit of the last
 	// bring-up.
 	Session config.SessionLimits
-	// JanitorEvery is the interval of RunJanitor's passes over the running sandboxes (0: off); JanitorDelay the wait
+	// JanitorEvery is the interval of RunJanitor's passes while the sandbox runs (0: off); JanitorDelay the wait
 	// before the first (0: DefaultJanitorDelay).
 	JanitorEvery, JanitorDelay time.Duration
 	// janitoring holds the RunJanitor GoJanitor started.
@@ -903,8 +903,8 @@ func (m *Manager) homeVolume(ctx context.Context, instance string) error {
 	}
 	m.volMu.Lock()
 	if !m.volReady {
-		// Not shifted: idmapped mounts are not available on every pool (measured), and the sandboxes share the
-		// project's idmap, so Incus maps the volume the same for all of them (layout.AgentUID).
+		// Not shifted: idmapped mounts are not available on every pool (measured), and the sandbox uses the Incus
+		// project's one idmap, so Incus maps the volume like its root filesystem, across rebuilds too (layout.AgentUID).
 		if err := m.Runtime.EnsureVolume(ctx, sandbox.Volume{Name: m.HomeVolume}); err != nil {
 			m.volMu.Unlock()
 			return err

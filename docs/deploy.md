@@ -20,8 +20,10 @@ For a host that runs Flow and nothing else, e.g. 4 cores / 8 threads, 32 GB RAM,
 The host scripts never format, wipe or mount a disk: the layout is the installer's and the owner's.
 
 **One root filesystem (the usual layout).** Installer partitioning: `/` ext4 on a software RAID 1 (md) across both
-drives, about 418 GB, nothing else to spare. The sandboxes' storage pool is then Incus' default, a btrfs pool in a
-loop file under `/var/lib/incus/disks/` on `/`, sized with `POOL_SIZE`:
+drives, about 418 GB, nothing else to spare. The sandbox's storage pool is then Incus' default, a btrfs pool in a
+loop file under `/var/lib/incus/disks/` on `/`, sized with `POOL_SIZE`. Why btrfs: it is Incus' default pool driver
+and gives the mirror with checksums on the server (RAID 1, "A partition of its own" below). Since the one-sandbox change nothing at runtime depends
+on a btrfs feature (no clone, snapshot or quota), so a `dir` pool works where loop devices are refused.
 
 ```sh
 POOL_SIZE=300GiB sh deploy/host-setup.sh --dry-run
@@ -29,7 +31,7 @@ POOL_SIZE=300GiB sh deploy/host-setup.sh
 ```
 
 300 GiB (about 322 GB) on a 418 GB root leaves room for the system, Docker's images and Flow's data. The file is
-sparse: it takes space only as sandboxes write, and the md RAID below mirrors it like everything else on `/`. The
+sparse: it takes space only as the sandbox writes, and the md RAID below mirrors it like everything else on `/`. The
 setup refuses, also in the dry run, a `POOL_SIZE` larger than the free space where the file goes (a pool allowed
 to outgrow its filesystem would fill `/`). The size is fixed at creation; a later run with another `POOL_SIZE`
 changes nothing.
@@ -53,10 +55,10 @@ nothing, so the fstab line has to carry it. Then `mount /srv/flow-pool` and
 source=/srv/flow-pool` (the existing-filesystem example of Incus' storage pool how-to). It refuses, before any
 change, a path that does not exist, is no directory, is not on btrfs, lies on a root filesystem that is not btrfs,
 or is not empty; a re-run with the same path changes nothing, another path is refused. The teardown deletes only
-the pool (refused while sandboxes use it); the filesystem, its mount and the fstab line stay.
+the pool (refused while the sandbox or its volumes use it); the filesystem, its mount and the fstab line stay.
 
 A drive missing at boot: btrfs RAID 1 does not mount degraded unless told, so the mount fails; `nofail` lets the boot
-go on, and the pool is unavailable with its sandboxes stopped. Recovery, by hand (`btrfs filesystem show` lists the
+go on, and the pool is unavailable with the sandbox stopped. Recovery, by hand (`btrfs filesystem show` lists the
 missing devid):
 
 ```sh
@@ -93,7 +95,7 @@ Creates the sandbox network (`flow` on `flowbr0`), the firewall policies, the In
 the sandbox network's gateway (`172.30.0.1:8443`, `INCUS_LISTEN`) and Flow's restricted client certificate in
 `/etc/flow-host/incus` (`CERT_DIR`), owned by 65532 so the container can read it. Only Flow's container, at its
 static address on the sandbox network (`CONTAINER_ADDRESS`, default `172.30.1.2`, set in `compose.yaml`), reaches
-the API; every other container is refused (firewalld policy `flow-sb-incus`). Sandboxes have no IPv6: the unit
+the API; every other container is refused (firewalld policy `flow-sb-incus`). The sandbox has no IPv6: the unit
 `flow-sandbox-ipv6.service` keeps the nftables table `bridge flow_sandbox` (drops every IPv6 or VLAN-tagged frame on `flowbr0`)
 and `disable_ipv6` on the bridge; other Docker networks, an IPv6 one for Traefik included, are not touched, and
 the preflight lists those with IPv6. A host set up before that (its `flow-sb-host` carries
@@ -111,7 +113,8 @@ sh deploy/sandbox-image.sh
 ```
 
 Builds the base image and publishes it as `flow-base` (`BACKEND_SANDBOX_IMAGE`). Takes a while; repeat it to
-update the tools in new sandboxes.
+update the tools, then the running sandbox gets the new image through Rebuild (Settings, or
+`POST /api/sandbox/rebuild`), which keeps the home and work volumes and loses the Docker data inside.
 
 ## 3. Settings
 
@@ -251,10 +254,10 @@ docker image prune -f
 ```
 
 (`docker compose up -d --build` when building from the checkout.) The prune drops the image the update replaced;
-every update leaves one behind otherwise. Sandboxes keep running across Flow's restart; Flow pushes its own flowd
-into each sandbox when the versions differ. The old releases pile up inside the sandboxes: Flow's janitor removes
+every update leaves one behind otherwise. The sandbox keeps running across Flow's restart; Flow pushes its own flowd
+into it when the versions differ. The old releases pile up inside the sandbox: Flow's janitor removes
 those nothing runs from after each bring-up and, with Docker's old images and build cache, every
-`BACKEND_JANITOR_HOURS` (default 24, 0 off) in each running sandbox (docs/architecture.md, "Janitor"). Flow's own
+`BACKEND_JANITOR_HOURS` (default 24, 0 off) while the sandbox runs (docs/architecture.md, "Janitor"). Flow's own
 container logs through Docker's `local` driver (compose.yaml), which rotates them. After a change to `deploy/`, run
 `deploy/host-setup.sh` again (it completes what is missing) and `deploy/sandbox-image.sh` for new base images.
 An installation older than 0.1.26 updates to 0.1.28 first (that release moves the per-project sandboxes into the one
@@ -269,5 +272,6 @@ sh deploy/host-teardown.sh --delete-sandboxes
 ```
 
 The teardown refuses while a container is attached to the sandbox network (`docker compose down` first) and while
-sandboxes exist unless `--delete-sandboxes` is given. It removes only what host-setup created; `./data`, `.env` and
+the Incus project still holds an instance (the sandbox) or a custom volume (home, work) unless `--delete-sandboxes`
+is given. It removes only what host-setup created; `./data`, `.env` and
 the image `flow-base` stay (`incus image delete flow-base`).

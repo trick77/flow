@@ -1,11 +1,11 @@
-// Package layout names every path and systemd unit inside a sandbox, so Flow, flowd, the session hosts and the
+// Package layout names every path and systemd unit inside the sandbox, so Flow, flowd, the session hosts and the
 // terminals agree on them. docs/architecture.md ("Sandbox layout") gives the reasons.
 //
 // Four storage classes, never mixed:
 //   - the sandbox's own root filesystem (lost on a rebuild): flowd state, job logs and results; setup reruns;
 //   - the work volume (survives a rebuild): main checkouts, worktrees, event logs and specs, session claims;
-//   - the home volume (one, mounted into every sandbox): agent logins and config, shared caches; never work trees,
-//     logs or sockets, or projects would see each other's files;
+//   - the home volume (survives a rebuild, shared by every project): agent logins and config, shared caches; never
+//     work trees, logs or sockets, which the work volume and /run hold;
 //   - /run (tmpfs, gone at reboot): sockets and the current credentials.
 package layout
 
@@ -23,8 +23,8 @@ import (
 
 // AgentUser is the unprivileged account agents, hosts and terminals run as. Not 1000: that uid belongs to the
 // host's first user. The home volume is not shifted (idmapped mounts: "Required idmapping abilities not available"
-// on the lab's dir pool, measured), so Incus maps it like the root filesystems: every sandbox shares the project's
-// one idmap (never security.idmap.isolated), and the volume's files carry host uid 1000000 + 65532 (measured).
+// on the lab's dir pool, measured), so Incus maps it like the root filesystem: with the Incus project's one
+// idmap (never security.idmap.isolated), and the volume's files carry host uid 1000000 + 65532 (measured).
 const (
 	AgentUser = "flow"
 	AgentUID  = 65532
@@ -58,7 +58,7 @@ const (
 	NetworkConfig = "/etc/systemd/network/00-flow-eth0.network"
 )
 
-// Home volume, mounted at HomeVolume in every sandbox.
+// Home volume, mounted at HomeVolume in the sandbox.
 const (
 	HomeVolume   = "/srv/flow-home"
 	ClaudeConfig = HomeVolume + "/claude"              // CLAUDE_CONFIG_DIR: login, settings, transcripts

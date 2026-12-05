@@ -10,19 +10,20 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
-// Network is how every sandbox is networked (docs/architecture.md, "Sandbox network"): one NIC bridged on a host
+// Network is how the sandbox is networked (docs/architecture.md, "Sandbox network"): one NIC bridged on a host
 // bridge that Docker created and owns, so Docker provides forwarding, masquerading, the firewalld zone and the
-// separation from other Docker networks. Each NIC has a static IPv4 address from Range that Flow assigns; Docker
-// allocates its own containers, Flow's among them, from the rest of Subnet. No IPv6.
+// separation from other Docker networks. The sandbox has one fixed IPv4 address in Range, which also holds the image
+// builder's (BuilderAddress); Docker allocates its own containers, Flow's among them, from the rest of Subnet. No
+// IPv6.
 type Network struct {
 	// Bridge is the host bridge (Docker's com.docker.network.bridge.name), flowbr0.
 	Bridge string
 	// Subnet is the Docker network's subnet; Gateway its gateway, the host's address on the bridge.
 	Subnet  netip.Prefix
 	Gateway netip.Addr
-	// Range is the sandboxes' part of Subnet, outside Docker's --ip-range. The host's firewalld policies match it.
+	// Range is the sandbox's part of Subnet, outside Docker's --ip-range. The host's firewalld policies match it.
 	Range netip.Prefix
-	// Resolvers are the DNS servers sandboxes use; never the host, which sandboxes cannot reach.
+	// Resolvers are the DNS servers the sandbox uses; never the host, which the sandbox cannot reach.
 	Resolvers []netip.Addr
 }
 
@@ -52,7 +53,8 @@ func (n Network) Assignable(a netip.Addr) bool {
 }
 
 // BuilderAddress is the address deploy/sandbox-image.sh gives its build instance: the highest usable address of
-// Range, never assigned to a sandbox, so building an image while sandboxes run cannot collide with one.
+// Range, never the sandbox's (Assignable refuses it), so building an image while the sandbox runs cannot collide
+// with it.
 func (n Network) BuilderAddress() netip.Addr {
 	for a := lastAddr(n.Range); a.IsValid() && n.Range.Contains(a); a = a.Prev() {
 		if last := a.As4()[3]; last != 0 && last != 255 && a != lastAddr(n.Subnet) && a != n.Gateway {
@@ -73,9 +75,9 @@ func lastAddr(p netip.Prefix) netip.Addr {
 }
 
 // NIC is one instance's network interface eth0: a bridged port on Bridge with port isolation (no traffic to other
-// isolated ports, so sandboxes cannot see each other at L2) and MAC and IPv4 filtering (frames only with its own MAC
-// and Address: no ARP spoofing of the gateway, Flow or another sandbox, no foreign source addresses, which the
-// host's source-based firewalld policies rely on).
+// isolated ports, so the sandbox and the image builder cannot see each other at L2) and MAC and IPv4 filtering
+// (frames only with its own MAC and Address: no ARP spoofing of the gateway, Flow or another container, no foreign
+// source addresses, which the host's source-based firewalld policies rely on).
 type NIC struct {
 	Bridge string
 	// Address is the instance's address with the subnet's length (172.30.128.5/16): the gateway and Flow's
