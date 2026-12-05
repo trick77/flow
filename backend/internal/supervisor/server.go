@@ -306,7 +306,7 @@ func run(ctx context.Context, log *slog.Logger, version, configPath string, o *O
 		}
 		o = &Options{Units: Systemd{Run: ExecRunner{}}, Run: ExecRunner{}, Exe: exe}
 	}
-	o.Version, o.Sandbox, o.CloneBase, o.Log = version, cfg.Sandbox, cfg.CloneBase, log
+	o.Version, o.CloneBase, o.Log = version, cfg.CloneBase, log
 	s := New(*o)
 	if err := s.prepare(configPath); err != nil {
 		return err

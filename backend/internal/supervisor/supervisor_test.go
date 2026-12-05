@@ -263,7 +263,7 @@ func (r *rig) flowd() {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	s := New(Options{Version: "test", Sandbox: "sb", Root: r.root, Units: units, Run: ExecRunner{}, Exe: "flowd",
+	s := New(Options{Version: "test", Root: r.root, Units: units, Run: ExecRunner{}, Exe: "flowd",
 		HostArgs: []string{"--pace", "0"}, CloneBase: "file://" + r.base, Log: log})
 	s.Reattach(context.Background())
 	r.srv = httptest.NewServer(s.Handler("tok"))

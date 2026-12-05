@@ -986,7 +986,8 @@ func (m *Manager) pushEnv(ctx context.Context, api flowdproto.API) error {
 }
 
 // projectRefs lists every project with its repositories in the store's order. None is marked current: a session's
-// own project reaches its flowd mcp through the session's environment.
+// own project reaches its flowd mcp through the session's environment. A table read without a project gives an
+// empty, non-nil list (flowdproto.Env.Projects: no project), an error a nil one.
 func (m *Manager) projectRefs(ctx context.Context) ([]flowdproto.ProjectRef, error) {
 	ps, err := m.Projects.List(ctx)
 	if err != nil {

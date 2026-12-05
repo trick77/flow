@@ -34,7 +34,6 @@ import (
 // Options wire a Supervisor.
 type Options struct {
 	Version string
-	Sandbox string
 	// Root prefixes every layout path; "" on a real sandbox, a temporary directory in tests.
 	Root  string
 	Units Units
@@ -913,12 +912,6 @@ func hasWorktree(ws []flowdproto.WorktreeState, repo string) bool {
 
 // Session implements flowdproto.API: the unit, and the host's own view when it runs, else the log's.
 func (s *Supervisor) Session(ctx context.Context, id string) (flowdproto.SessionState, error) {
-	return s.session(ctx, ctx, id, true)
-}
-
-// session is Session with qctx bounding the question to the host's socket; fromLog false reports a host that does
-// not answer by its unit state alone.
-func (s *Supervisor) session(ctx, qctx context.Context, id string, fromLog bool) (flowdproto.SessionState, error) {
 	sp, err := s.readSpec(id)
 	if err != nil {
 		return flowdproto.SessionState{}, err
@@ -931,11 +924,8 @@ func (s *Supervisor) session(ctx, qctx context.Context, id string, fromLog bool)
 	if st.Worktrees == nil {
 		st.Worktrees = []flowdproto.WorktreeState{}
 	}
-	if h, err := s.hostHello(qctx, id); err == nil {
+	if h, err := s.hostHello(ctx, id); err == nil {
 		st.LastSeq, st.Status = h.LastSeq, h.Status
-		return st, nil
-	}
-	if !fromLog {
 		return st, nil
 	}
 	// From the log, read on from where the last read ended.

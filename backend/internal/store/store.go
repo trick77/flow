@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 
@@ -34,9 +35,55 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkLegacySandboxes(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
 	if _, err := kitmigrate.Up(ctx, db, Migrations(), kitmigrate.Options{Dialect: kitmigrate.SQLite}); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("migrate %s: %w", path, err)
 	}
 	return db, nil
+}
+
+// checkLegacySandboxes refuses a database whose move to the one sandbox never finished: per-project rows, which
+// migration 0027 would drop together with the instances, tokens and addresses only they record. They sit in
+// legacy_sandboxes (0021 applied), or, before 0021, still in sandboxes, marked by its project_id column (0021 renames
+// that table to legacy_sandboxes and 0027 drops it in the same run; the one-sandbox table has no project_id). A
+// database without either (fresh, or already moved) passes.
+func checkLegacySandboxes(ctx context.Context, db *sql.DB) error {
+	moved, err := hasRows(ctx, db, "legacy_sandboxes",
+		`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'legacy_sandboxes'`,
+		`SELECT count(*) > 0 FROM legacy_sandboxes`)
+	if err != nil {
+		return err
+	}
+	unmoved, err := hasRows(ctx, db, "sandboxes",
+		`SELECT count(*) FROM pragma_table_info('sandboxes') WHERE name = 'project_id'`,
+		`SELECT count(*) > 0 FROM sandboxes`)
+	if err != nil {
+		return err
+	}
+	if moved || unmoved {
+		return errors.New("this installation still has per-project sandboxes; " +
+			"start release 0.1.28 once and let it finish the move, then update")
+	}
+	return nil
+}
+
+// hasRows reports whether table holds a row (query nonEmpty), when present (a count above 0) says the table is there
+// in the shape asked for.
+func hasRows(ctx context.Context, db *sql.DB, table, present, nonEmpty string) (bool, error) {
+	var n int
+	if err := db.QueryRowContext(ctx, present).Scan(&n); err != nil {
+		return false, fmt.Errorf("check %s: %w", table, err)
+	}
+	if n == 0 {
+		return false, nil
+	}
+	var rows bool
+	if err := db.QueryRowContext(ctx, nonEmpty).Scan(&rows); err != nil {
+		return false, fmt.Errorf("check %s: %w", table, err)
+	}
+	return rows, nil
 }

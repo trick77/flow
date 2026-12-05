@@ -10,7 +10,8 @@
 //
 // Versioning: both ends send HeaderProtocol. flowd serves the range [MinProtocol, Protocol] it reports in Hello;
 // Flow refuses a flowd outside its own range with ErrProtocol and redeploys flowd. Within a protocol version a
-// side only adds optional fields, new control kinds and new routes, and ignores unknown ones.
+// side only adds optional fields, new control kinds and new routes, and ignores unknown ones. Fields no build ever
+// read may be removed without a new version (Hello's sandbox, arch, bootId, sessions, terminals went that way).
 package flowdproto
 
 import (
@@ -179,9 +180,9 @@ type Env struct {
 	// Projects is every project of this Flow installation with its repositories, for the flow tool server's
 	// list_projects (layout.ProjectsFile). Names only: no credential, and nothing a sandbox could not learn through gh.
 	// Nil means this push says nothing about the projects: flowd keeps the list it holds and leaves the file as it
-	// is. Flow sends every project, none marked Current; with no project at all the empty list is dropped by
-	// omitempty, so flowd keeps the list it holds.
-	Projects []ProjectRef `json:"projects,omitempty"`
+	// is. Flow sends every project, none marked Current. An empty, non-nil list says there is no project: omitzero
+	// sends it as [] (omitempty would drop it), and flowd rewrites the file to list none.
+	Projects []ProjectRef `json:"projects,omitzero"`
 	// Preview is where the owner reaches a session's previews, for the flow tool server's preview tool
 	// (layout.PreviewFile). Nil means previews are off: flowd removes the file. A flowd from before the field ignores
 	// it, and its absence from an older Flow reads as off.

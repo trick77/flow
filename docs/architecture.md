@@ -517,9 +517,9 @@ against targeted escapes.
     without one leaves them alone. A repository's own `user.*` (`.git/config`) still wins over it, git's precedence.
   - project list (no credential, same set): `Env.Projects`, every project with its repositories, none marked
     `current` (`flowd mcp` marks the caller's project from the project id in the session's environment); flowd rewrites `/run/flow/projects.json` (root 0644, temp file + rename) on every push that
-    carries a list. A push without one (the projects table unreadable, logged; or no project at all: an empty list is
-    dropped by `omitempty`) leaves the file as it is: the list never fails a push, credentials and bring-ups do not
-    depend on it. A failed write is retried at the next push, same revision or not. A project created, changed or deleted pushes the set to the warm sandbox only when the list
+    carries a list, an empty one included (no project left: the file then lists none). A push without one (the
+    projects table unreadable, logged) leaves the file as it is: the list never fails a push, credentials and
+    bring-ups do not depend on it. A failed write is retried at the next push, same revision or not. A project created, changed or deleted pushes the set to the warm sandbox only when the list
     (names, repositories) changed: a colour or default model pushes nothing. Read by `list_projects` (see 6).
 - **Claude, per session** (owner decision): `claudeAuth` on the session (DB, API, `SessionSpec`, `session.started`),
   default `subscription_token`. flowd sets exactly one: `CLAUDE_CODE_OAUTH_TOKEN` (the one-year token from
@@ -805,8 +805,7 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   stopped containers. The base image has no DHCP unit and no address of its own.
 - **Address.** The sandbox has one fixed address, `BACKEND_SANDBOX_ADDRESS` (default the range's first usable), in
   the range (never `.0`/`.255`, the gateway, a resolver or the image builder's, `sandbox.Network.BuilderAddress`),
-  set on the NIC before every start. The address pool is gone: with one sandbox there is nothing to assign; the
-  `sandboxes.ipv4` column is no longer written.
+  set on the NIC before every start. The address pool is gone: with one sandbox there is nothing to assign.
 - **What the sandbox reaches** (measured from Flow's own sandboxes): internet and public DNS; nothing on the host (any
   address, loopback-bound services, IPv6); no container of another Docker network, published ports included; no
   private, link-local or shared network behind the host; nothing on `flowbr0` through the gateway (other containers on the
