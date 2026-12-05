@@ -170,13 +170,6 @@ function ToolSummary({ row }: { row: ToolRow }) {
       </Summary>
     );
   }
-  if (r.exitCode !== undefined && r.exitCode !== 0) {
-    return (
-      <Summary tone={fact()}>
-        {t("exitCode", { code: formatNumber(r.exitCode) })}
-      </Summary>
-    );
-  }
   if (failed) {
     return <Summary tone="bad">{t("toolFailed")}</Summary>;
   }
@@ -784,6 +777,7 @@ function CallRowView({
   live: boolean;
   sessionId?: string;
 }) {
+  const { t } = useTranslation("timeline");
   const [open, setOpen] = useState(false);
   // The verb says whether the call returned; the spinner whether its work,
   // a background task's included, goes on.
@@ -805,6 +799,10 @@ function CallRowView({
       fin?.output !== undefined);
   // A command: the row's line cuts it, the whole of it opens below, wrapped.
   const command = kind === "bash" && row.command !== undefined;
+  // A call that exited non-zero says so faintly once opened, not as a
+  // failure; the code alone makes a row open.
+  const exitCode = fin?.result?.exitCode;
+  const exited = exitCode !== undefined && exitCode !== 0;
   const head = <ToolHead row={row} running={running} />;
   return (
     <div
@@ -813,17 +811,20 @@ function CallRowView({
       title={row.task?.summary}
     >
       <TraceIcon spin={spin} name={kindIcons[kind]} />
-      {generic || command ? (
+      {generic || command || exited ? (
         <div className="ttext">
           <Toggle open={open} onToggle={() => setOpen(!open)}>
             {head}
           </Toggle>
-          {open &&
-            (generic ? (
-              <UnknownToolDetails row={row} />
-            ) : (
-              <pre className="cmd cmd-wrap">{row.command}</pre>
-            ))}
+          {open && generic && <UnknownToolDetails row={row} />}
+          {open && !generic && command && (
+            <pre className="cmd cmd-wrap">{row.command}</pre>
+          )}
+          {open && exited && (
+            <div className="tsrc">
+              {t("exitCode", { code: formatNumber(exitCode) })}
+            </div>
+          )}
           {error}
         </div>
       ) : error ? (
@@ -1298,7 +1299,9 @@ function lateRows(rows: ActivityRow[]): Set<ActivityRow> {
 // rowFailed is a step whose row shows a failure, the one rule for the row's
 // tone and the folded line's count, so a failure is never hidden in a closed
 // group. A finished check failed unless it exited 0; a call the owner denied
-// did not fail.
+// did not fail. A command that ran and exited non-zero is the agent's business
+// (an existence check, a grep without a match), not a failure the owner must
+// see; the owner's own shell says its exit code itself.
 function rowFailed(row: ActivityRow): boolean {
   switch (row.type) {
     case "gate":
@@ -1313,11 +1316,11 @@ function rowFailed(row: ActivityRow): boolean {
       const fin = row.finished;
       if (!fin) return false;
       const r = fin.result ?? {};
+      const exited = r.exitCode !== undefined && r.exitCode !== 0;
       return (
-        fin.status === "error" ||
+        (fin.status === "error" && !exited) ||
         row.task?.status === "failed" ||
-        (r.testsFailed !== undefined && r.testsFailed > 0) ||
-        (r.exitCode !== undefined && r.exitCode !== 0)
+        (r.testsFailed !== undefined && r.testsFailed > 0)
       );
     }
   }
