@@ -58,12 +58,12 @@ func (c *Cookies) Name() string {
 	return DevCookieName
 }
 
-// Issue is a cookie for host, valid CookieTTL: host-only (no Domain), Path=/, HttpOnly. Over https it is
-// SameSite=None and Partitioned (CHIPS): Flow's panel frames the preview, and when the preview domain is another
-// site than Flow's a Lax cookie set inside that frame is refused; partitioned, the frame keeps a cookie of its own
-// keyed by Flow's site, a new tab another one, each set by its own ticket. Its HMAC still binds it to host, and
-// crossSession keeps other sites' requests out. Dev mode (http) stays Lax: SameSite=None needs Secure, which
-// browsers do not reliably take on http://*.localhost, so there the frame may stay signed out (open in a new tab).
+// Issue is a cookie for host, valid CookieTTL: host-only (no Domain), Path=/, HttpOnly. Flow opens every preview in
+// a browser tab of its own, a top-level navigation to the ticket, which a Lax cookie serves as well. Over https it
+// is still SameSite=None and Partitioned (CHIPS), left from when Flow framed previews: a frame on a preview domain
+// of its own is cross-site to Flow, where a Lax cookie set inside it is refused. Its HMAC binds it to host, and
+// crossSession keeps other sites' requests out, not SameSite. Dev mode (http) stays Lax: SameSite=None needs Secure,
+// which browsers do not reliably take on http://*.localhost.
 func (c *Cookies) Issue(host string) *http.Cookie {
 	exp := c.now().Add(CookieTTL)
 	unix := strconv.FormatInt(exp.Unix(), 10)
