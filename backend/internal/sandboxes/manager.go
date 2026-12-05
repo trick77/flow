@@ -179,9 +179,14 @@ func (m *Manager) SessionLimits() flowdproto.Limits {
 		if l.MemoryFromSandbox {
 			l.MemoryBytes = 0
 		}
-		return flowdproto.Limits{MemoryMaxBytes: l.MemoryBytes, CPUQuotaPercent: l.CPUPercent, TasksMax: l.Tasks}
+		return unitLimits(l)
 	}
 	return m.session
+}
+
+// unitLimits are the unit limits of resolved session limits.
+func unitLimits(l config.SessionLimits) flowdproto.Limits {
+	return flowdproto.Limits{MemoryMaxBytes: l.MemoryBytes, CPUQuotaPercent: l.CPUPercent, TasksMax: l.Tasks}
 }
 
 // deriveSession resolves Session against the sandbox's memory limit just read. A set bound above the sandbox's
@@ -192,7 +197,7 @@ func (m *Manager) deriveSession(sandboxMemory int64) {
 		m.Log.Error("session memory bound refused, sessions run without one", "err", err)
 		l.MemoryBytes = 0
 	}
-	got := flowdproto.Limits{MemoryMaxBytes: l.MemoryBytes, CPUQuotaPercent: l.CPUPercent, TasksMax: l.Tasks}
+	got := unitLimits(l)
 	m.sessionMu.Lock()
 	changed := !m.derived || m.session != got
 	m.session, m.derived = got, true
@@ -754,9 +759,6 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 		}
 		m.Log.Info("flowd delivered", "sandbox", sb.Instance, "release", rel, "version", hello.Version,
 			"ms", time.Since(t2).Milliseconds())
-	}
-	if !flowdproto.Compatible(hello) {
-		return nil, fmt.Errorf("%w: flowd %s", flowdproto.ErrProtocol, hello.Version)
 	}
 	// After any delivery's restart: a restarted flowd holds no set.
 	if err := m.pushEnv(ctx, api); err != nil {

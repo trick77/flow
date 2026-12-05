@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -126,18 +125,13 @@ func (s *Supervisor) EnsureTerminal(ctx context.Context, t flowdproto.TerminalSp
 	if err := s.o.Units.Start(ctx, unit, argv, append(termProps(t.Limits), "EnvironmentFile="+envFile)); err != nil {
 		return flowdproto.TerminalState{}, err
 	}
-	deadline := time.Now().Add(s.o.HostWait)
-	for {
-		if _, err := term.Query(ctx, sock); err == nil {
-			break
-		} else if time.Now().After(deadline) {
-			return flowdproto.TerminalState{}, fmt.Errorf("terminal %s did not come up: %w", t.ID, err)
-		}
-		select {
-		case <-ctx.Done():
-			return flowdproto.TerminalState{}, ctx.Err()
-		case <-time.After(50 * time.Millisecond):
-		}
+	if err := s.waitUp(ctx, func() error {
+		_, err := term.Query(ctx, sock)
+		return err
+	}, func(err error) error {
+		return fmt.Errorf("terminal %s did not come up: %w", t.ID, err)
+	}); err != nil {
+		return flowdproto.TerminalState{}, err
 	}
 	s.o.Log.Info("terminal started", "terminal", t.ID, "session", t.Session, "unit", unit)
 	return s.terminal(ctx, t.ID)
@@ -224,13 +218,13 @@ func (s *Supervisor) Terminals(ctx context.Context) ([]flowdproto.TerminalState,
 
 // terminals is Terminals with qctx bounding the questions to the sockets (terminalState).
 func (s *Supervisor) terminals(ctx, qctx context.Context) ([]flowdproto.TerminalState, error) {
-	units, err := s.o.Units.List(ctx, "flow-term-*")
+	units, err := s.o.Units.List(ctx, layout.TerminalUnits)
 	if err != nil {
 		return nil, err
 	}
 	out := []flowdproto.TerminalState{}
 	for _, u := range units {
-		id := strings.TrimSuffix(strings.TrimPrefix(u, "flow-term-"), ".service")
+		id := layout.TerminalUnitID(u)
 		if !layout.ValidName(id) {
 			continue
 		}

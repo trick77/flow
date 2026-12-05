@@ -386,7 +386,7 @@ func (s *Supervisor) serveCredential(ctx context.Context, conn net.Conn) {
 
 // cgroupSessionRE finds the session host unit in a /proc/<pid>/cgroup: every process an agent runs (git, and the
 // helper git runs) is in its session's unit.
-var cgroupSessionRE = cgroupUnitRE("flow-session-")
+var cgroupSessionRE = cgroupUnitRE(strings.TrimSuffix(layout.HostUnit(""), ".service"))
 
 // cgroupUnitRE matches a /proc/<pid>/cgroup line inside the service unit prefix<id>, nested paths below it
 // included; the id is the first group (a layout.ValidName still to be checked: the pattern allows a trailing dot).
