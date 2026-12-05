@@ -257,7 +257,7 @@ func TestCreatePreviewTicket_otherSession(t *testing.T) {
 func TestCreatePreviewTicket(t *testing.T) {
 	r := newRig(t)
 	api := r.s.API()
-	for _, port := range []string{"0", "65536", "03000", "x"} {
+	for _, port := range []string{"00", "65536", "03000", "-1", "x"} {
 		if w := r.call(api.CreatePreviewTicket, "POST", idA, port, ""); errCode(t, w) != apitypes.ErrorCodeInvalidRequest {
 			t.Errorf("port %q: %d", port, w.Code)
 		}
@@ -273,8 +273,48 @@ func TestCreatePreviewTicket(t *testing.T) {
 		u.Query().Get("t") == "" || time.Until(tk.ExpiresAt) > TicketTTL {
 		t.Fatalf("ticket: %d %+v", w.Code, tk)
 	}
-	if !r.s.tickets.Redeem(u.Query().Get("t"), hostA) {
-		t.Error("the ticket does not redeem on its host")
+	if to, ok := r.s.tickets.Redeem(u.Query().Get("t"), hostA); !ok || to != "/" {
+		t.Errorf("the ticket does not redeem on its host: %q, %v", to, ok)
+	}
+}
+
+// Port 0 (the session's files) takes a ticket, never checked against the port scan; to is where the redeem lands,
+// and only a path on the preview host is accepted.
+func TestCreatePreviewTicket_files(t *testing.T) {
+	r := newRig(t)
+	api := r.s.API()
+	r.fake.SetPorts([]flowdproto.Listener{{Port: 0, Session: idB}})
+	ticket := func(port, to string, set bool) *httptest.ResponseRecorder {
+		target := "/api/sessions/" + idA + "/previews/" + port + "/ticket"
+		if set {
+			target += "?to=" + url.QueryEscape(to)
+		}
+		req := httptest.NewRequest("POST", target, nil)
+		req.SetPathValue("sessionId", idA)
+		req.SetPathValue("port", port)
+		w := httptest.NewRecorder()
+		api.CreatePreviewTicket(w, req)
+		return w
+	}
+	const files = "flow-0123456789ab-0.example.com"
+	w := ticket("0", "/repo/docs/index.html?v=2", true)
+	var tk apitypes.PreviewTicket
+	_ = json.Unmarshal(w.Body.Bytes(), &tk)
+	u, err := url.Parse(tk.URL)
+	if w.Code != http.StatusOK || err != nil || u.Host != files || u.Path != ticketPath || len(u.Query()) != 1 {
+		t.Fatalf("files ticket: %d %s", w.Code, w.Body)
+	}
+	if to, ok := r.s.tickets.Redeem(u.Query().Get("t"), files); !ok || to != "/repo/docs/index.html?v=2" {
+		t.Errorf("redeem: %q, %v", to, ok)
+	}
+	if w := ticket("3000", "/a", true); w.Code != http.StatusOK {
+		t.Errorf("a port with to: %d %s", w.Code, w.Body)
+	}
+	for _, to := range []string{"", "a", "//evil.example", "https://evil.example/", `/\evil.example`, "/a\r\nb",
+		"/a\x00", "/" + strings.Repeat("a", maxTo)} {
+		if w := ticket("0", to, true); w.Code != http.StatusBadRequest || errCode(t, w) != apitypes.ErrorCodeInvalidRequest {
+			t.Errorf("to %q: %d %s", to, w.Code, w.Body)
+		}
 	}
 }
 

@@ -19,7 +19,11 @@ func TestParseHost(t *testing.T) {
 		{"flow-0123456789a-3000.example.com", Host{}, false},
 		{"flow-0123456789abc-3000.example.com", Host{}, false},
 		{"flow-0123456789ag-3000.example.com", Host{}, false},
-		{"flow-0123456789ab-0.example.com", Host{}, false},
+		{"flow-0123456789ab-0.example.com", Host{"0123456789ab", 0}, true},
+		{"flow-0123456789ab-00.example.com", Host{}, false},
+		{"flow-0123456789ab-000000.example.com", Host{}, false},
+		{"flow-0123456789ab-01.example.com", Host{}, false},
+		{"flow-0123456789ab-123456.example.com", Host{}, false},
 		{"flow-0123456789ab-65536.example.com", Host{}, false},
 		{"flow-0123456789ab-03000.example.com", Host{}, false},
 		{"flow-0123456789ab-+300.example.com", Host{}, false},
@@ -56,7 +60,11 @@ func TestShortIDAndURL(t *testing.T) {
 	if u := URL(h, "localhost", "http", "8080"); u != "http://flow-0123456789ab-5173.localhost:8080" {
 		t.Errorf("dev URL = %q", u)
 	}
-	if got, ok := ParseHost(h.Name("example.com"), "example.com"); !ok || got != h {
+	if got, ok := ParseHost(h.Name("example.com"), "example.com"); !ok || got != h || got.Files() {
 		t.Errorf("Name does not parse back: %+v, %v", got, ok)
+	}
+	files := Host{Short: "0123456789ab"}
+	if got, ok := ParseHost(files.Name("example.com"), "example.com"); !ok || got != files || !got.Files() {
+		t.Errorf("files host: %+v, %v", got, ok)
 	}
 }

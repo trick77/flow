@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"html"
 	"net"
 	"net/http"
 	"net/url"
@@ -41,8 +42,7 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.cookies.Valid(r, name) {
-		page(w, http.StatusForbidden, "Open the preview from Flow",
-			"This preview is signed out. Open it from its session in Flow.")
+		s.signedOut(w, r, name)
 		return
 	}
 	id, ok := s.session(w, r, name, h)
@@ -55,7 +55,7 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 			"The sandbox is not running. Start it from Flow, then reload.")
 		return
 	}
-	if s.otherSession(r.Context(), api, id, h.Port) {
+	if !h.Files() && s.otherSession(r.Context(), api, id, h.Port) {
 		page(w, http.StatusForbidden, "Another session's port",
 			"This port belongs to another session. Open it from that session in Flow.")
 		return
@@ -63,9 +63,13 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	out := r.Clone(r.Context())
 	out.Header.Del("Authorization")
 	s.forwardCookies(out.Header)
+	if h.Files() {
+		s.files(w, out, api, id)
+		return
+	}
 	s.touch(id)
 	cf := &cookieFilter{ResponseWriter: w, keep: s.keepSetCookie}
-	rf := &refusalCatcher{ResponseWriter: cf}
+	rf := &refusalCatcher{ResponseWriter: cf, refuse: portRefused}
 	api.Port(h.Port).ServeHTTP(rf, out)
 	if rf.refused {
 		clear(w.Header())
@@ -79,6 +83,51 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	if cf.status == http.StatusBadGateway {
 		s.dropWarm(api)
 	}
+}
+
+// files serves a port 0 host: the session's worktree files through flowd, read-only. flowd's 404 (a missing file,
+// .git, anything outside the worktrees) and the root, which names no worktree, answer a page; everything else, a
+// directory's relative redirect included, passes as flowd sent it.
+func (s *Service) files(w http.ResponseWriter, r *http.Request, api flowdproto.API, id string) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		page(w, http.StatusMethodNotAllowed, "Read-only", "A preview of the session's files only reads them.")
+		return
+	}
+	s.touch(id)
+	if r.URL.Path == "/" {
+		noFile(w)
+		return
+	}
+	rf := &refusalCatcher{ResponseWriter: w, refuse: func(code int, _ http.Header) bool {
+		return code == http.StatusNotFound
+	}}
+	api.Files(id).ServeHTTP(rf, r)
+	if rf.refused {
+		clear(w.Header())
+		noFile(w)
+		return
+	}
+	if rf.status == http.StatusBadGateway {
+		s.dropWarm(api)
+	}
+}
+
+// noFile is the page of a file flowd does not serve.
+func noFile(w http.ResponseWriter) {
+	page(w, http.StatusNotFound, "No such file", "This file is not in the session's worktrees.")
+}
+
+// signedOut answers a request without the host's cookie: a page linking to Flow, which opens the preview from its
+// session (preview: the host's label, to: the path asked for). Nothing about the session is looked up for it.
+func (s *Service) signedOut(w http.ResponseWriter, r *http.Request, name string) {
+	link := ""
+	if len(s.flowOrigins) > 0 {
+		label, _, _ := strings.Cut(name, ".")
+		href := s.flowOrigins[0] + "/?preview=" + url.QueryEscape(label) + "&to=" + url.QueryEscape(r.URL.RequestURI())
+		link = "<p><a href=\"" + html.EscapeString(href) + "\">Open Flow</a></p>\n"
+	}
+	pageHTML(w, http.StatusForbidden, "Open the preview from Flow", "Previews open from their session in Flow.", link)
 }
 
 // warmTTL is how long a proxied request reuses the flowd Warm returned: Warm takes the sandbox manager's lock and
@@ -164,12 +213,17 @@ func (s *Service) lookup(ctx context.Context, short string) (lookup, error) {
 	return l, nil
 }
 
-// redeem turns a ticket into this host's cookie and sends the browser to the root; the token never goes to a log.
+// redeem turns a ticket into this host's cookie and sends the browser to the ticket's path (the root unless it named
+// one); the token never goes to a log.
 // The redirect's Referrer-Policy is strict-origin, not no-referrer: the redirected request keeps the referrer of
 // the navigation that brought the ticket (Flow's origin), which crossSession needs to admit it.
 func (s *Service) redeem(w http.ResponseWriter, r *http.Request, name string, h Host) {
 	w.Header().Set("Cache-Control", "no-store")
-	if r.Method != http.MethodGet || !s.tickets.Redeem(r.URL.Query().Get("t"), name) {
+	to, ok := "", false
+	if r.Method == http.MethodGet {
+		to, ok = s.tickets.Redeem(r.URL.Query().Get("t"), name)
+	}
+	if !ok {
 		s.log.WarnContext(r.Context(), "preview ticket refused", "host", name, "method", r.Method)
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		page(w, http.StatusForbidden, "Link expired", "This preview link is used up or expired. Open the preview from "+
@@ -181,7 +235,9 @@ func (s *Service) redeem(w http.ResponseWriter, r *http.Request, name string, h 
 	}
 	w.Header().Set("Referrer-Policy", "strict-origin")
 	http.SetCookie(w, s.cookies.Issue(name))
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	// to passed validTo when the ticket was made: a path on this host, sent as is (http.Redirect would clean it).
+	w.Header().Set("Location", to)
+	w.WriteHeader(http.StatusSeeOther)
 }
 
 // crossSession reports whether r must be refused for where it comes from. A same-site or cross-site request
@@ -417,21 +473,28 @@ func (c *cookieFilter) Flush() {
 // it from every app answer, so an app's own 404 never carries it).
 const headerPortRefused = "Flow-Port-Refused"
 
-// refusalCatcher holds back flowd's own 404 refusal (headerPortRefused) so serve can answer its page instead; every
-// other answer passes on, the header stripped.
+// portRefused reports flowd's own 404 for a port it does not reach (headerPortRefused), not an app's.
+func portRefused(code int, hd http.Header) bool {
+	return code == http.StatusNotFound && hd.Get(headerPortRefused) != ""
+}
+
+// refusalCatcher holds back an answer refuse picks by its final status and header (flowd's own refusal) so the
+// caller can answer its page instead; every other answer passes on, headerPortRefused stripped.
 type refusalCatcher struct {
 	http.ResponseWriter
+	refuse  func(code int, hd http.Header) bool
 	refused bool
 	wrote   bool
+	status  int // the final status, 0 before
 }
 
 func (c *refusalCatcher) check(code int) {
 	if c.wrote {
 		return
 	}
-	c.wrote = true
+	c.wrote, c.status = true, code
 	hd := c.Header()
-	c.refused = code == http.StatusNotFound && hd.Get(headerPortRefused) != ""
+	c.refused = c.refuse(code, hd)
 	hd.Del(headerPortRefused)
 }
 
@@ -465,11 +528,16 @@ func (c *refusalCatcher) Flush() {
 
 // page answers a minimal HTML page of fixed text.
 func page(w http.ResponseWriter, status int, title, text string) {
+	pageHTML(w, status, title, text, "")
+}
+
+// pageHTML is page with extra, already escaped, HTML after the text.
+func pageHTML(w http.ResponseWriter, status int, title, text, extra string) {
 	hd := w.Header()
 	hd.Set("Content-Type", "text/html; charset=utf-8")
 	hd.Set("Cache-Control", "no-store")
 	hd.Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte("<!doctype html>\n<meta charset=\"utf-8\">\n<title>" + title + "</title>\n<h1>" + title +
-		"</h1>\n<p>" + text + "</p>\n"))
+		"</h1>\n<p>" + text + "</p>\n" + extra))
 }

@@ -8,6 +8,7 @@ import {
   sendQueuedNow,
   updateSession,
   createApiKey,
+  createPreviewTicket,
   createProject,
   createSession,
   deleteApiKey,
@@ -93,6 +94,21 @@ describe("API client", () => {
     fetchMock.mockResolvedValueOnce(respond(200, { lastSeq: 3 }));
     await getSession("a/b");
     expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/a%2Fb");
+  });
+
+  it("asks a preview ticket, with the path it lands on", async () => {
+    const ticket = { url: "https://p/__flow/ticket?t=x", expiresAt: "z" };
+    fetchMock.mockResolvedValueOnce(respond(200, ticket));
+    fetchMock.mockResolvedValueOnce(respond(200, ticket));
+    expect(await createPreviewTicket("s1", 5173)).toEqual(ticket);
+    await createPreviewTicket("s1", 0, "/repo/a b.html?x=1");
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "/api/sessions/s1/previews/5173/ticket",
+    );
+    expect(fetchMock.mock.calls[0][1]?.method).toBe("POST");
+    expect(fetchMock.mock.calls[1][0]).toBe(
+      "/api/sessions/s1/previews/0/ticket?to=%2Frepo%2Fa%20b.html%3Fx%3D1",
+    );
   });
 
   it("reads a worktree's diff", async () => {
