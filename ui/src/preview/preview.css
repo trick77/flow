@@ -186,3 +186,179 @@
 .pv-notice .btn {
   flex: 0 0 auto;
 }
+/* The Requests dialog: a table of the session's preview requests over a
+   scrim, newest at the bottom. */
+.pvr-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 8vh 16px 16px;
+  background: rgba(0, 0, 0, 0.5);
+}
+.pvr {
+  display: flex;
+  flex-direction: column;
+  width: min(880px, 100%);
+  max-height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 14px;
+  background: var(--color-popover);
+  box-shadow: 0 18px 32px rgba(0, 0, 0, 0.38);
+  color: var(--color-ink-dim);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.pvr-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-border);
+}
+.pvr-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-ink-bright);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Pressed: filled light, so it reads as on with or without focus (the focus
+   ring is the accent outline). */
+.pvr-toggle[aria-pressed="true"],
+.pvr-toggle[aria-pressed="true"]:not(:disabled):hover {
+  border-color: var(--color-ink-btn);
+  background: var(--color-ink-btn);
+  color: var(--color-bg);
+}
+.pvr-err {
+  border-bottom: 1px solid var(--color-border);
+}
+.pvr-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 60vh;
+  overflow: auto;
+}
+.pvr-none {
+  padding: 14px;
+}
+.pvr-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.pvr-table th {
+  position: sticky;
+  top: 0;
+  background: var(--color-popover);
+  color: var(--color-muted);
+  font-weight: 500;
+  text-align: left;
+}
+.pvr-table th,
+.pvr-table td {
+  padding: 3px 6px;
+  white-space: nowrap;
+}
+.pvr-table th:first-child,
+.pvr-table td:first-child {
+  padding-left: 14px;
+}
+.pvr-table th:last-child,
+.pvr-table td:last-child {
+  padding-right: 14px;
+}
+.pvr-table tbody tr:hover {
+  background: var(--color-raised);
+}
+.pvr-time {
+  width: 80px;
+}
+.pvr-method {
+  width: 64px;
+}
+.pvr-port {
+  width: 56px;
+}
+.pvr-path {
+  overflow: hidden;
+  color: var(--color-ink-soft);
+  text-overflow: ellipsis;
+}
+.pvr-status {
+  width: 52px;
+}
+.pvr-ms,
+.pvr-table th.pvr-ms {
+  width: 64px;
+  text-align: right;
+}
+.pvr-st-4 {
+  color: var(--color-sun);
+}
+.pvr-st-5 {
+  color: var(--color-danger);
+}
+/* Phones: narrower fixed columns, the path keeps the room; the dialog
+   fills the screen. */
+@media (max-width: 560px) {
+  .pvr-scrim {
+    padding: 8px;
+  }
+  .pvr-body {
+    height: auto;
+  }
+  .pvr-table {
+    font-size: 0.6875rem;
+  }
+  .pvr-table th,
+  .pvr-table td {
+    padding: 3px 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .pvr-table th:first-child,
+  .pvr-table td:first-child {
+    padding-left: 10px;
+  }
+  .pvr-table th:last-child,
+  .pvr-table td:last-child {
+    padding-right: 10px;
+  }
+  .pvr-time {
+    width: 72px;
+  }
+  .pvr-method {
+    width: 42px;
+  }
+  .pvr-port {
+    width: 44px;
+  }
+  .pvr-status {
+    width: 44px;
+  }
+  .pvr-ms,
+  .pvr-table th.pvr-ms {
+    width: 40px;
+  }
+}
+/* Narrow phones: the port goes (the path matters more), the method keeps
+   room for its header and POST. */
+@media (max-width: 479px) {
+  .pvr-table .pvr-port {
+    display: none;
+  }
+  .pvr-table .pvr-method {
+    width: 54px;
+    text-overflow: clip;
+  }
+}

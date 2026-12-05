@@ -88,7 +88,8 @@ Read-only access without the cookie, for a client on another machine (an agent r
   the cookie; a token cannot list, create or revoke tokens.
 - A token is sent as `Authorization: Bearer flow_…` and admits only GET on the operations whose `security` lists
   `apiToken` in `backend/api/openapi.json`: `listLogs`, `readRawLog`, `listProjects`, `getProject`, `getSandbox`,
-  `getSetupLog`, `readSandboxJournal`, `listSessions`, `getSession`, `readSessionLog`. Anything else with a valid token is
+  `getSetupLog`, `readSandboxJournal`, `listSessions`, `getSession`, `readSessionLog`, `readPreviewLog`. Anything
+  else with a valid token is
   `403 forbidden`; an unknown, expired or malformed one is `401 unauthenticated`. Without a database (no
   `BACKEND_INCUS_URL`) every token request is `401`.
 - A request with the header is judged by the token alone: no cookie, no `Origin`/`Referer` rule (a browser never

@@ -1225,7 +1225,23 @@ is checked before the session is looked up, so a request without one costs no da
 30 s (an archive takes effect within that). Each served request counts as activity of the session (`Touch`, at most
 once a minute). Preview requests are not in the server log: an app's 502 or a dev server's every asset is its
 session's traffic. Flow's own failed hop to flowd is a WARN `flowd proxy` (`target`, `err`), at most one per target
-per 30 s, the next one with `suppressed=<n>`; a browser that went away mid-request stays debug.
+per 30 s (across re-dials); lines held back are counted in `suppressed=<n>` on the next line, or on one written when
+the window closes; a browser that went away mid-request stays debug.
+
+Instead, each request once its session is known (the 503 and other-session pages included) goes to that session's
+request log in Flow's memory: method, path, port, status (101 for a WebSocket upgrade, its duration the socket's
+life), duration. The path goes without the query, and an opaque segment (32 or more of `A-Za-z0-9_-` with a letter
+and a digit: a token or signed id) reads `…`, as a query could carry one; at most 2048 bytes. Two rings: the last
+5000 requests and, apart, the last 1000 with status 400 and up, so an asset flood never pushes a 5xx out;
+`errors=true` reads that ring alone. Owner decision: no database; a restart empties it. `Forget` (the sessions area's
+`Archived` hook: an archive, a failed create's delete) drops it with the rest; a request in flight takes its log inside
+its `begin` window, so one that began before the archive never makes it again; a log unwritten for 24 h is dropped
+too, the backstop for a session gone without the hook. Each log has a random `log` name:
+a reader holding another one (a restart, a log made again) reads the tail again, as seqs start over. `readPreviewLog`
+(`GET /api/sessions/{id}/preview-log`, `after`/`tail` as the setup log, an API token too) reads it without touching
+the sandbox; the session view's Requests dialog polls it. A request turned away before its session is known (not a
+preview host, another site, signed out, no such session) is an INFO `preview refused` (`host`, `status`, `reason`,
+`method`, `path` as stored); a refused ticket stays the WARN it was.
 
 Previews open only in a browser tab of their own (the header's Preview button points it at a ticket); Flow frames
 nothing (owner decision).

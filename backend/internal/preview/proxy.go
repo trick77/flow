@@ -29,12 +29,12 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	name := hostname(r.Host)
 	h, ok := ParseHost(name, s.domain)
 	if !ok {
+		s.refused(r, name, http.StatusNotFound, "not a preview host")
 		page(w, http.StatusNotFound, "No such preview", "This address is not a Flow preview.")
 		return
 	}
 	if s.crossSession(r, h) {
-		s.log.WarnContext(r.Context(), "preview request from another site refused", "host", name,
-			"fetch_site", r.Header.Get("Sec-Fetch-Site"))
+		s.refused(r, name, http.StatusForbidden, "another site", "fetch_site", r.Header.Get("Sec-Fetch-Site"))
 		page(w, http.StatusForbidden, "Refused", "Only Flow and this session's own previews can reach this preview.")
 		return
 	}
@@ -43,6 +43,7 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.cookies.Valid(r, name) {
+		s.refused(r, name, http.StatusForbidden, "signed out")
 		s.signedOut(w, r, name)
 		return
 	}
@@ -54,14 +55,27 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// From here on every request goes to the session's request log, its path without the query. The log is taken
+	// now, inside begin's window: a Forget since then leaves it nil, one later takes it from the session.
+	start, status, lg := s.now(), 0, s.logFor(id, gen)
+	var cf *cookieFilter
+	var rf *refusalCatcher
+	defer func() {
+		if rf != nil { // the proxy ran, or panicked out (an aborted copy)
+			status = proxyStatus(rf, cf)
+		}
+		s.record(id, lg, previewRequest{at: start, method: r.Method, path: r.URL.Path, port: h.Port,
+			status: status, dur: s.now().Sub(start)})
+	}()
 	api, err := s.warm(r.Context())
 	if err != nil {
-		page(w, http.StatusServiceUnavailable, "Sandbox not running",
-			"The sandbox is not running. Start it from Flow, then reload.")
+		status = http.StatusServiceUnavailable
+		page(w, status, "Sandbox not running", "The sandbox is not running. Start it from Flow, then reload.")
 		return
 	}
 	if !h.Files() && s.otherSession(r.Context(), api, id, h.Port) {
-		page(w, http.StatusForbidden, "Another session's port",
+		status = http.StatusForbidden
+		page(w, status, "Another session's port",
 			"This port belongs to another session. Open it from that session in Flow.")
 		return
 	}
@@ -69,13 +83,13 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	out.Header.Del("Authorization")
 	s.forwardCookies(out.Header)
 	if h.Files() {
-		s.files(w, out, api, id, gen, end)
+		status = s.files(w, out, api, id, gen, end)
 		return
 	}
 	s.touch(id, gen)
 	end()
-	cf := &cookieFilter{ResponseWriter: w, keep: s.keepSetCookie}
-	rf := &refusalCatcher{ResponseWriter: cf, refuse: portRefused}
+	cf = &cookieFilter{ResponseWriter: w, keep: s.keepSetCookie}
+	rf = &refusalCatcher{ResponseWriter: cf, refuse: portRefused}
 	api.Port(h.Port).ServeHTTP(rf, out)
 	if rf.refused {
 		clear(w.Header())
@@ -91,25 +105,37 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// proxyStatus is the status a proxied request answered: flowd's refusal is the 404 page, an answer that wrote
+// nothing a 200.
+func proxyStatus(rf *refusalCatcher, cf *cookieFilter) int {
+	switch {
+	case rf.refused:
+		return http.StatusNotFound
+	case cf.status == 0:
+		return http.StatusOK
+	}
+	return cf.status
+}
+
 // files serves a port 0 host: the session's worktree files through flowd, read-only. The path is cleaned first:
 // flowd's mux answers an unclean one (a double slash, a dot segment, encoded or not) with a redirect to its own
 // route's path, which means nothing on the preview host. flowd's 404 (a missing file, .git, anything outside the
 // worktrees), a redirect to an absolute path or URL, and the root, which names no worktree, answer a page;
 // everything else, a directory's relative redirect included, passes as flowd sent it. r is the caller's clone; gen
-// and end are its begin, ended once the session is touched.
+// and end are its begin, ended once the session is touched. It returns the status answered.
 func (s *Service) files(w http.ResponseWriter, r *http.Request, api flowdproto.API, id string, gen uint64,
-	end func()) {
+	end func()) int {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		page(w, http.StatusMethodNotAllowed, "Read-only", "A preview of the session's files only reads them.")
-		return
+		return http.StatusMethodNotAllowed
 	}
 	s.touch(id, gen)
 	end()
 	p, ok := cleanFilesPath(r.URL.Path)
 	if !ok || p == "/" {
 		noFile(w)
-		return
+		return http.StatusNotFound
 	}
 	if p != r.URL.Path {
 		r.URL.Path, r.URL.RawPath = p, ""
@@ -121,11 +147,15 @@ func (s *Service) files(w http.ResponseWriter, r *http.Request, api flowdproto.A
 	if rf.refused {
 		clear(w.Header())
 		noFile(w)
-		return
+		return http.StatusNotFound
 	}
 	if rf.status == http.StatusBadGateway {
 		s.dropWarm(api)
 	}
+	if rf.status == 0 {
+		return http.StatusOK
+	}
+	return rf.status
 }
 
 // cleanFilesPath is the decoded request path p cleaned (no empty or dot segments), a trailing slash kept; false for
@@ -214,10 +244,19 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request, name string, h
 		return "", false
 	}
 	if l.id == "" || l.archived {
+		s.refused(r, name, http.StatusNotFound, "no such session")
 		page(w, http.StatusNotFound, "No such preview", "This preview's session does not exist or is archived.")
 		return "", false
 	}
 	return l.id, true
+}
+
+// refused logs a request a preview host turned away before its session was known: no session's request log has
+// it, and the access log leaves preview hosts out. reason is a short fixed string; the path goes without its query
+// (a ticket or a token can sit there).
+func (s *Service) refused(r *http.Request, host string, status int, reason string, attrs ...any) {
+	s.log.InfoContext(r.Context(), "preview refused", append([]any{"host", host, "status", status,
+		"reason", reason, "method", r.Method, "path", storedPath(r.URL.Path)}, attrs...)...)
 }
 
 // lookup is GetByShortID behind a lookupTTL cache. Any count but one is no session (more than one is logged); an
@@ -451,6 +490,11 @@ func (c *cookieFilter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	headPending := !c.done
 	c.filter()
 	conn, brw, err := http.NewResponseController(c.ResponseWriter).Hijack()
+	// A taken connection is an upgrade (a WebSocket, Vite's HMR): its 101 goes to the connection, never through
+	// WriteHeader, so status says it here.
+	if err == nil && c.status == 0 {
+		c.status = http.StatusSwitchingProtocols
+	}
 	if err != nil || !headPending {
 		return conn, brw, err
 	}

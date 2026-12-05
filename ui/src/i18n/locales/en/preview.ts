@@ -33,4 +33,22 @@ export const preview = {
   needsSandboxFor: "{{target}}: this preview needs the sandbox running.",
   dismiss: "Dismiss",
   retry: "Try again",
+  // The menu row and the dialog of the requests through the session's
+  // preview hosts, kept in Flow's memory.
+  requests: "Requests",
+  requestsShow: "Show",
+  requestsTitle: "Preview requests",
+  requestsEmpty: "No requests yet. Open a preview to see its traffic here.",
+  requestsErrorsEmpty: "No failed requests.",
+  requestsErrorsOnly: "Errors only",
+  requestsClose: "Close",
+  requestsFailed: "The requests could not be read.",
+  colTime: "Time",
+  colMethod: "Method",
+  colPort: "Port",
+  colPath: "Path",
+  colStatus: "Status",
+  colDuration: "ms",
+  // Port 0: the session's files.
+  filesPort: "files",
 };

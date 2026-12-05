@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -634,6 +635,17 @@ func TestProxy_webSocket(t *testing.T) {
 	if n := r.touches.count(idA); n != 1 {
 		t.Errorf("touched %d times", n)
 	}
+	// The upgrade is logged as the 101 it was once the socket ends, not as a 200.
+	_ = c.Close(websocket.StatusNormalClosure, "")
+	var got []previewRequest
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if _, got = r.s.requests(idA, 0, 0, false); len(got) > 0 {
+			break
+		}
+	}
+	if len(got) != 1 || got[0].path != "/hmr" || got[0].status != http.StatusSwitchingProtocols {
+		t.Errorf("recorded %+v", got)
+	}
 }
 
 // filesHandler replaces a flowd's Files with h.
@@ -803,5 +815,81 @@ func TestProxy_ticketToAndSignedOut(t *testing.T) {
 	r.s.flowOrigins = nil
 	if w := r.get(hostA, "/", false, nil); w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "<a ") {
 		t.Errorf("no origin: %d %s", w.Code, w.Body)
+	}
+}
+
+// Every request after the session lookup lands in its log with the status it answered and its path without the
+// query; earlier refusals do not.
+func TestProxy_requestLog(t *testing.T) {
+	r := newRig(t)
+	r.fake.SetPortHandler(3000, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/bad":
+			w.WriteHeader(http.StatusBadGateway)
+		case "/gone":
+			w.Header().Set(headerPortRefused, "1")
+			w.WriteHeader(http.StatusNotFound)
+		case "/empty":
+		default:
+			_, _ = io.WriteString(w, "ok")
+		}
+	}))
+	r.fake.SetFiles(idA, map[string]string{"repo/a.txt": "a"})
+	const files = "flow-0123456789ab-0.example.com"
+
+	r.get(hostA, "/", false, nil)                       // signed out: not recorded
+	r.get("nope.example.com", "/", true, nil)           // no preview host: not recorded
+	r.get(hostA, "/app.js?token=secret&v=1", true, nil) // 200
+	r.get(hostA, "/bad", true, nil)                     // the app's 502
+	r.get(hostA, "/gone", true, nil)                    // flowd's refusal: the 404 page
+	r.get(hostA, "/empty", true, nil)                   // wrote nothing: 200
+	r.get(files, "/repo/a.txt", true, nil)              // files: 200
+	r.get(files, "/repo/missing", true, nil)            // files: 404
+	// An opaque segment (a token in the path) is masked.
+	r.get(hostA, "/reset/eyJhbGciOiJIUzI1NiJ9abcdef0123456789/done", true, nil)
+	r.sb.err, r.s.warmAPI = errors.New("stopped"), nil
+	r.get(hostA, "/later", true, nil) // 503 page
+
+	_, got := r.s.requests(idA, 0, 0, false)
+	type row struct {
+		path         string
+		port, status int
+	}
+	want := []row{{"/app.js", 3000, 200}, {"/bad", 3000, 502}, {"/gone", 3000, 404}, {"/empty", 3000, 200},
+		{"/repo/a.txt", 0, 200}, {"/repo/missing", 0, 404}, {"/reset/…/done", 3000, 200}, {"/later", 3000, 503}}
+	if len(got) != len(want) {
+		t.Fatalf("recorded %d: %+v", len(got), got)
+	}
+	for i, e := range got {
+		if (row{e.path, e.port, e.status}) != want[i] || e.method != http.MethodGet || e.seq != int64(i+1) ||
+			e.at.IsZero() || e.dur < 0 {
+			t.Errorf("%d: %+v, want %+v", i, e, want[i])
+		}
+	}
+	if _, es := r.s.requests(idB, 0, 0, false); len(es) != 0 {
+		t.Errorf("session B got %d", len(es))
+	}
+}
+
+// A request turned away before its session is known goes to the server log at info: host, status, a fixed reason,
+// method and the path without its query.
+func TestProxy_refusedLogged(t *testing.T) {
+	r := newRig(t)
+	var buf bytes.Buffer
+	r.s.log = slog.New(slog.NewJSONHandler(&buf, nil))
+	r.get(hostA, "/page?t=secret", false, nil)
+	var line map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &line); err != nil {
+		t.Fatalf("log %q: %v", buf.String(), err)
+	}
+	want := map[string]any{"level": "INFO", "msg": "preview refused", "host": hostA, "status": float64(403),
+		"reason": "signed out", "method": "GET", "path": "/page"}
+	for k, v := range want {
+		if line[k] != v {
+			t.Errorf("%s = %v, want %v", k, line[k], v)
+		}
+	}
+	if strings.Contains(buf.String(), "secret") {
+		t.Error("the query reached the log")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -95,6 +96,9 @@ type Service struct {
 	forgotten map[string]uint64
 	warmAPI   flowdproto.API // what Warm returned at warmAt, for warmTTL (nil: ask again)
 	warmAt    time.Time
+	// reqs is each session's request log, in memory on purpose (a restart empties it); sweptAt the last sweep.
+	reqs    map[string]*requestLog
+	sweptAt time.Time
 	// portsList is what portsAPI's Ports answered at portsAt, for portsTTL (otherSession).
 	portsList []flowdproto.Listener
 	portsAPI  flowdproto.API
@@ -131,27 +135,96 @@ func New(o Options) (*Service, error) {
 		trustLoopback: o.TrustLoopback, dropCookies: drop, sessions: o.Sessions,
 		sandbox: o.Sandbox, activity: o.Activity, log: log, tickets: NewTickets(), cookies: cookies,
 		opened: map[string]map[int]bool{}, touched: map[string]time.Time{}, shorts: map[string]lookup{},
-		forgotten: map[string]uint64{}, now: time.Now}, nil
+		forgotten: map[string]uint64{}, reqs: map[string]*requestLog{}, now: time.Now}, nil
 }
 
-// forget drops what the service keeps of a session that is gone or archived.
+// reqIdle is how long a request log goes unwritten before it is dropped: the backstop for a session forgotten
+// nowhere else (deleted with its project, say). sweepEvery bounds how often the logs are looked at.
+const (
+	reqIdle    = 24 * time.Hour
+	sweepEvery = time.Minute
+)
+
+// forget drops what the service keeps of a session that is gone or archived, its request log included.
 func (s *Service) forget(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.opened, id)
 	delete(s.touched, id)
+	delete(s.reqs, id)
 }
 
-// Forget drops what the service keeps of a session the server just archived, its preview host's cached lookup
-// included: the next preview request asks the store again and answers as for an archived session, instead of
+// logFor is the session's request log, made when it has none; nil when Forget named the session since begin
+// returned gen. Taken while the request's begin holds (its end comes before a proxied stream ends): record later
+// adds to it only while it is still the session's.
+func (s *Service) logFor(id string, gen uint64) *requestLog {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.forgottenLocked(id, gen) {
+		return nil
+	}
+	now := s.now()
+	s.sweep(now)
+	l := s.reqs[id]
+	if l == nil {
+		l = newRequestLog(now)
+		s.reqs[id] = l
+	}
+	return l
+}
+
+// record adds a request (storedPath) to l, the log logFor gave, unless the session lost it meanwhile (a Forget, the
+// idle sweep): a request that outlived its session's archive is not kept, nor does it make the log again.
+func (s *Service) record(id string, l *requestLog, e previewRequest) {
+	if l == nil {
+		return
+	}
+	e.path = storedPath(e.path)
+	s.mu.Lock()
+	live, now := s.reqs[id] == l, s.now()
+	s.mu.Unlock()
+	if live {
+		l.add(e, now)
+	}
+}
+
+// requests reads the session's log (requestLog.read) and names it (requestLog.id); none and "" for a session
+// without one.
+func (s *Service) requests(id string, after int64, tail int, errs bool) (string, []previewRequest) {
+	s.mu.Lock()
+	s.sweep(s.now())
+	l := s.reqs[id]
+	s.mu.Unlock()
+	if l == nil {
+		return "", nil
+	}
+	return l.id, l.read(after, tail, errs)
+}
+
+// sweep drops the request logs unwritten for reqIdle, at most once per sweepEvery. s.mu is held.
+func (s *Service) sweep(now time.Time) {
+	if now.Sub(s.sweptAt) < sweepEvery {
+		return
+	}
+	s.sweptAt = now
+	for id, l := range s.reqs {
+		if l.idleSince(now.Add(-reqIdle)) {
+			delete(s.reqs, id)
+		}
+	}
+}
+
+// Forget drops what the service keeps of a session the server just archived, its preview host's cached lookup and
+// its request log included: the next preview request asks the store again and answers as for an archived session, instead of
 // passing through for up to lookupTTL.
 // A request in flight meanwhile (begin) may have read the session before the archive: it learns from forgotten that
-// the session is gone, and neither caches, serves, touches nor opens a port for it.
+// the session is gone, and neither caches, serves, touches, logs nor opens a port for it.
 func (s *Service) Forget(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.opened, id)
 	delete(s.touched, id)
+	delete(s.reqs, id)
 	s.gen++
 	if s.reading > 0 {
 		s.forgotten[id] = s.gen
@@ -305,6 +378,63 @@ func (a *API) CreatePreviewTicket(w http.ResponseWriter, r *http.Request) {
 	token, exp := a.s.tickets.Issue(h.Name(a.s.domain), to)
 	httpapi.WriteJSON(w, http.StatusOK, apitypes.PreviewTicket{
 		URL: URL(h, a.s.domain, a.s.scheme, a.s.port) + ticketPath + "?t=" + token, ExpiresAt: exp})
+}
+
+// ReadPreviewLog answers the session's preview requests, kept in Flow: the sandbox is never asked or warmed.
+func (a *API) ReadPreviewLog(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	var after int64
+	if v := q.Get("after"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			httpapi.WriteError(w, apitypes.Invalid("after"))
+			return
+		}
+		after = n
+	}
+	tail := 0
+	if v := q.Get("tail"); v != "" {
+		n, err := strconv.Atoi(v)
+		// An empty or zero after is none: only a real one excludes tail.
+		if err != nil || n < 1 || n > maxRead || after > 0 {
+			httpapi.WriteError(w, apitypes.Invalid("tail"))
+			return
+		}
+		tail = n
+	}
+	errs := false
+	if v := q.Get("errors"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			httpapi.WriteError(w, apitypes.Invalid("errors"))
+			return
+		}
+		errs = b
+	}
+	id := r.PathValue("sessionId")
+	se, err := a.s.sessions.Get(r.Context(), id)
+	if errors.Is(err, sessions.ErrNotFound) {
+		a.s.forget(id)
+		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeNotFound, ""))
+		return
+	}
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	items := []apitypes.PreviewRequest{}
+	if se.ArchivedAt != nil {
+		// Its log went with the archive.
+		a.s.forget(id)
+		httpapi.WriteJSON(w, http.StatusOK, apitypes.PreviewLog{Items: items})
+		return
+	}
+	logID, es := a.s.requests(id, after, tail, errs)
+	for _, e := range es {
+		items = append(items, apitypes.PreviewRequest{Seq: int(e.seq), At: e.at, Method: e.method, Path: e.path,
+			Port: e.port, Status: e.status, DurationMs: float64(e.dur.Microseconds()) / 1000})
+	}
+	httpapi.WriteJSON(w, http.StatusOK, apitypes.PreviewLog{Log: logID, Items: items})
 }
 
 // ready checks the session (not_found, session_archived) and returns the warm sandbox's flowd from warm

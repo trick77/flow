@@ -6,6 +6,7 @@ import {
   formatDateTime,
   formatNumber,
   formatTime,
+  formatTimeSeconds,
 } from "./format";
 
 // Local time on both sides: the same wall clock in every time zone the tests
@@ -52,6 +53,12 @@ describe("format", () => {
     expect(formatTime(afternoon)).toBe("14:05");
     expect(formatTime(morning)).toBe("07:04");
     expect(formatTime(new Date(2026, 0, 1, 0, 30))).toBe("00:30");
+  });
+
+  it("writes times with seconds on a 24-hour clock", () => {
+    expect(formatTimeSeconds(afternoon)).toBe("14:05:09");
+    expect(formatTimeSeconds(morning)).toBe("07:04:00");
+    expect(formatTimeSeconds(new Date(2026, 0, 1, 0, 0, 5))).toBe("00:00:05");
   });
 
   it("writes date and time together", () => {

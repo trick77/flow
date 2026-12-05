@@ -17,6 +17,10 @@ const timeFields: Intl.DateTimeFormatOptions = {
 
 const dateFormat = new Intl.DateTimeFormat(LOCALE, dateFields);
 const timeFormat = new Intl.DateTimeFormat(LOCALE, timeFields);
+const timeSecondsFormat = new Intl.DateTimeFormat(LOCALE, {
+  ...timeFields,
+  second: "2-digit",
+});
 const dateTimeFormat = new Intl.DateTimeFormat(LOCALE, {
   ...dateFields,
   ...timeFields,
@@ -44,6 +48,12 @@ export function formatDate(date: Date): string {
 // formatTime is hh:mm on a 24-hour clock.
 export function formatTime(date: Date): string {
   return timeFormat.format(date);
+}
+
+// formatTimeSeconds is hh:mm:ss on a 24-hour clock, where seconds tell
+// events apart (a page load is dozens of requests within one).
+export function formatTimeSeconds(date: Date): string {
+  return timeSecondsFormat.format(date);
 }
 
 // formatDateTime is both, "26.11.2026, 14:05".

@@ -479,6 +479,17 @@
         "responses": { "201": { "description": "Opened.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Preview" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/sessions/{sessionId}/preview-log": {
+      "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
+      "get": {
+        "tags": ["previews"], "operationId": "readPreviewLog", "x-flow-area": "previews", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
+        "summary": "Preview request log", "description": "Requests through the session's preview hosts, oldest first: the 5000 most recent and the 1000 most recent errors (status 400 and up). Kept in memory per session; gone after a server restart or when the session is archived or deleted (an archived session answers an empty list). Never warms the sandbox.",
+        "parameters": [{ "name": "after", "in": "query", "required": false, "description": "Last seq seen; at most 1000 entries per answer, ask again after the last one.", "schema": { "type": "integer" } },
+          { "name": "tail", "in": "query", "required": false, "description": "Instead of after: the last this many entries (1-1000, 200 when neither is given). invalid_request together with after, below 1 or above 1000.", "schema": { "type": "integer" } },
+          { "name": "errors", "in": "query", "required": false, "description": "Read the errors ring alone (status 400 and up, the last 1000), so an error the recent ring lost stays reachable; after and tail apply to it. seq is shared.", "schema": { "type": "boolean" } }],
+        "responses": { "200": { "description": "The requests.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewLog" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/sessions/{sessionId}/previews/{port}/ticket": {
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }, { "$ref": "#/components/parameters/Port" }],
       "post": {
@@ -1348,6 +1359,25 @@
       },
       "PreviewList": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Preview" } } } },
       "PreviewCreate": { "type": "object", "required": ["port"], "properties": { "port": { "type": "integer" } } },
+      "PreviewLog": {
+        "type": "object", "required": ["log", "items"],
+        "properties": {
+          "log": { "type": "string", "description": "Names this log, random per log: another value (a restart, a log made again) starts seq over, so a reader drops what it holds and reads the tail again. Empty while the session has none." },
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/PreviewRequest" } }
+        }
+      },
+      "PreviewRequest": {
+        "type": "object", "required": ["seq", "at", "method", "path", "port", "status", "durationMs"],
+        "properties": {
+          "seq": { "type": "integer", "description": "Ascending per session, from 1." },
+          "at": { "type": "string", "format": "date-time" },
+          "method": { "type": "string" },
+          "path": { "type": "string", "description": "Without the query; an opaque segment (32 or more of A-Z a-z 0-9 _ -, a letter and a digit among them: a token) reads …, and a path over 2048 bytes is cut and ends in …." },
+          "port": { "type": "integer", "description": "0: the session's files." },
+          "status": { "type": "integer" },
+          "durationMs": { "type": "number" }
+        }
+      },
       "PreviewTicket": {
         "type": "object", "required": ["url", "expiresAt"],
         "properties": {
