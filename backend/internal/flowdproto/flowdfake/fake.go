@@ -109,6 +109,10 @@ type Fake struct {
 	secrets     map[string][]byte
 	secretPuts  int
 	secretDrops int
+	// previewLogs holds PutPreviewLog's last log by session id; previewLogPuts and previewLogDrops count calls.
+	previewLogs     map[string]flowdproto.PreviewLog
+	previewLogPuts  int
+	previewLogDrops int
 	// files holds SetFiles' contents by session id, then path.
 	files map[string]map[string]string
 	// cleanupFails holds the sessions whose archive fails with ErrCleanupIncomplete (SetCleanupFails).
@@ -392,6 +396,10 @@ func (f *Fake) StopSession(_ context.Context, id string, remove bool) error {
 	}
 	h.state.Unit = flowdproto.UnitInactive
 	f.dropSecrets(id)
+	if remove {
+		// flowd drops it before the leftovers' cleanup, so a failing one has dropped it too.
+		delete(f.previewLogs, id)
+	}
 	if remove && f.cleanupFails[id] {
 		f.notify()
 		return fmt.Errorf("%w: session %s", flowdproto.ErrCleanupIncomplete, id)

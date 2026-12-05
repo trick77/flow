@@ -987,6 +987,10 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 	if err := s.stopHost(ctx, id, reason); err != nil {
 		return err
 	}
+	if remove {
+		// Before the spec: an archive whose spec cannot be read still drops the log, as dropSession does.
+		s.dropPreviewLog(id)
+	}
 	sp, err := s.readSpec(id)
 	if !remove {
 		if errors.Is(err, flowdproto.ErrNotFound) {

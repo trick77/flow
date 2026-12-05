@@ -152,11 +152,17 @@ const (
 	// own in dev mode, 0 otherwise), written beside ProjectsFile (root 0644) and absent while previews are off. The
 	// flow tool server's preview tool reads it on every call to turn a port or file into the owner's address.
 	PreviewFile = Run + "/preview.json"
+	// PreviewLogDir (root 0711) holds each session's preview request log (PreviewLogFile).
+	PreviewLogDir = Run + "/preview-log"
 	// SecretsDir (root 0711) holds the sessions' secrets (SecretFile): values the owner typed, which flowd stages
 	// here (SecretPendingFile) and removes when the session stops. Every session of the sandbox runs as the same
 	// user, so this keeps a value off disk and out of logs; it does not separate sessions from each other.
 	SecretsDir = Run + "/secrets"
 )
+
+// PreviewLogFile is a session's preview request log, JSON (flowdproto.PreviewLog) Flow pushes and flowd writes
+// atomically, root 0644 in PreviewLogDir: the flow tool server reads it. It goes when the session is dropped.
+func PreviewLogFile(sessionID string) string { return path.Join(PreviewLogDir, sessionID+".json") }
 
 // SecretFile is one secret of a session: one file per name, agent-owned 0600 in the session's agent-owned 0700
 // directory below SecretsDir. The session's host moves it there from SecretPendingFile when it accepts the owner's
