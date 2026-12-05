@@ -56,6 +56,11 @@ export interface Turn {
   // provider: Claude Code began this turn itself: no user message went out,
   // so no uuid is echoed.
   provider?: boolean;
+  // unsent: the turn's message waits for its attachments' files and has
+  // not gone out yet, so no result answers it: one that comes now is
+  // another turn's (the provider turn it merged into), and ending on it
+  // would leave the message with no turn.
+  unsent?: boolean;
 }
 
 export interface TranslatorConfig {
@@ -118,6 +123,49 @@ export function passthrough(
   };
   if (c.truncated) data.rawTruncated = true;
   return draft(PASSTHROUGH, data, parentTool);
+}
+
+// IMAGE_DATA_OMITTED stands in for an image's bytes in a passed-through
+// message.
+export const IMAGE_DATA_OMITTED = "[image data omitted]";
+
+// withoutImageData copies a message with every image block's data replaced
+// by a placeholder and its byte length, wherever it sits (tool_result
+// content included): image bytes never go into the event log.
+export function withoutImageData<T>(m: T): T {
+  return stripImages(m) as T;
+}
+
+function stripImages(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(stripImages);
+  if (v === null || typeof v !== "object") return v;
+  const o = v as Record<string, unknown>;
+  const src = o.source as Record<string, unknown> | null | undefined;
+  if (
+    o.type === "image" &&
+    src !== null &&
+    typeof src === "object" &&
+    typeof src.data === "string"
+  ) {
+    return {
+      ...o,
+      source: {
+        ...src,
+        data: IMAGE_DATA_OMITTED,
+        bytes: base64Bytes(src.data),
+      },
+    };
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(o)) out[k] = stripImages(x);
+  return out;
+}
+
+// base64Bytes is the length of the bytes a base64 string decodes to.
+function base64Bytes(s: string): number {
+  const c = s.replace(/\s/g, "");
+  const pad = c.endsWith("==") ? 2 : c.endsWith("=") ? 1 : 0;
+  return Math.max(0, Math.floor((c.length * 3) / 4) - pad);
 }
 
 export function notice(
@@ -712,7 +760,7 @@ export class Translator {
       // The owner's own prompt echoed back is already logged as message.user.
       if ("isReplay" in m && m.isReplay === true && m.uuid === turn?.uuid)
         return [];
-      return [passthrough("user", m, m.parent_tool_use_id)];
+      return [passthrough("user", withoutImageData(m), m.parent_tool_use_id)];
     }
     const out: EventDraft[] = [];
     // tool_use_result is the structured output of the message's tool call;
@@ -735,7 +783,7 @@ export class Translator {
       out.push(
         passthrough(
           "user",
-          { ...m, message: { ...m.message, content: rest } },
+          withoutImageData({ ...m, message: { ...m.message, content: rest } }),
           m.parent_tool_use_id,
         ),
       );
@@ -854,6 +902,7 @@ export class Translator {
   // CLI has never stamped a frame. A turn Claude Code began itself has no
   // uuid to echo: the unstamped result is its own, a stamped one is not.
   private belongs(m: SDKResultMessage, turn: Turn): boolean {
+    if (turn.unsent === true) return false;
     const uuids =
       m.user_message_uuids ??
       (m.user_message_uuid ? [m.user_message_uuid] : []);

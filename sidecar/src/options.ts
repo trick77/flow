@@ -79,6 +79,9 @@ export interface StartSpec {
   // priorCostUsd: on a resume, the cost of the session's earlier turns (the
   // SDK's total continues from it). Absent: the first turn reports no cost.
   priorCostUsd?: number;
+  // attachmentsDir: absolute directory of the session's attachment files,
+  // one per attachment, named by its id, no extension.
+  attachmentsDir?: string;
 }
 
 // StartAgent is one subagent definition; effort is never default (the SDK

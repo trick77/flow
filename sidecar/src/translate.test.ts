@@ -33,7 +33,12 @@ import {
 } from "./requests.js";
 import { draftErrors, fixtureLines } from "./testing/schema.js";
 import { displayPath, toolKind } from "./tools.js";
-import { Translator, type Turn } from "./translate.js";
+import {
+  IMAGE_DATA_OMITTED,
+  Translator,
+  withoutImageData,
+  type Turn,
+} from "./translate.js";
 
 const CWD = "/home/flow/work/.sessions/flaky";
 const SID = "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d";
@@ -2556,5 +2561,64 @@ describe("turns Claude Code begins itself", () => {
       kind: "provider.passthrough",
       data: { name: "result" },
     });
+  });
+});
+
+describe("user messages passed through", () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7]);
+  const data = png.toString("base64");
+  const image = {
+    type: "image",
+    source: { type: "base64", media_type: "image/png", data },
+  };
+
+  it("carry no image bytes: a replay with an image after its turn ended", () => {
+    const tr = translator();
+    const replay = {
+      type: "user",
+      uuid: U,
+      session_id: SID,
+      parent_tool_use_id: null,
+      isReplay: true,
+      message: {
+        role: "user",
+        content: [image, { type: "text", text: "look" }],
+      },
+    } as unknown as SDKMessage;
+    const drafts = valid(tr.translate(replay, undefined).drafts);
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0].kind).toBe("provider.passthrough");
+    const line = JSON.stringify(drafts[0]);
+    expect(line).not.toContain(data);
+    const raw = (drafts[0].data as { raw: SDKUserMessage }).raw;
+    expect(raw.message.content).toEqual([
+      {
+        type: "image",
+        source: {
+          type: "base64",
+          media_type: "image/png",
+          data: IMAGE_DATA_OMITTED,
+          bytes: png.length,
+        },
+      },
+      { type: "text", text: "look" },
+    ]);
+  });
+
+  it("strip images nested in tool_result content too", () => {
+    const m = {
+      type: "user",
+      uuid: U,
+      session_id: SID,
+      parent_tool_use_id: null,
+      message: {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: "t", content: [image] }],
+      },
+    } as unknown as SDKUserMessage;
+    const out = withoutImageData(m);
+    expect(JSON.stringify(out)).not.toContain(data);
+    expect(JSON.stringify(m)).toContain(data);
+    expect(JSON.stringify(out)).toContain(`"bytes":${png.length}`);
   });
 });

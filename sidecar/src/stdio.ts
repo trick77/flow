@@ -6,6 +6,7 @@ import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 
+import { ATTACHMENT_ID, MAX_ATTACHMENTS } from "./attachments.js";
 import type { EventDraft, TypedCommand } from "./contract/events.gen.js";
 import { decodeCommand, VERSION } from "./events.js";
 import { fitDraft } from "./limits.js";
@@ -106,6 +107,23 @@ function has(
     : typeof o[k] === "string";
 }
 
+// validAttachments: at most MAX_ATTACHMENTS objects, each id a bare file
+// name (it names the file read).
+function validAttachments(v: unknown): boolean {
+  return (
+    Array.isArray(v) &&
+    v.length <= MAX_ATTACHMENTS &&
+    v.every(
+      (a: unknown) =>
+        a !== null &&
+        typeof a === "object" &&
+        !Array.isArray(a) &&
+        typeof (a as Record<string, unknown>).id === "string" &&
+        ATTACHMENT_ID.test((a as Record<string, string>).id),
+    )
+  );
+}
+
 // payloadError checks the fields the sidecar relies on; the host sends
 // contract types, so this guards against a broken line, not a hostile one.
 function payloadError(c: TypedCommand): string | undefined {
@@ -115,6 +133,8 @@ function payloadError(c: TypedCommand): string | undefined {
     case "message.send":
       if (!has(d, "messageId", "string")) return "messageId";
       if (!has(d, "text", "string")) return "text";
+      if (d.attachments !== undefined && !validAttachments(d.attachments))
+        return "attachments";
       break;
     case "permission.reply":
     case "question.reply":
