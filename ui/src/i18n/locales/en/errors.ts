@@ -33,6 +33,4 @@ export const errors: Record<ErrorCode, string> = {
     "A setup script of this project failed. Its setup log is on the project's card under Projects; fix the script or retry setup there.",
   work_would_be_lost:
     "Archiving would delete unsaved work. Confirm to archive anyway.",
-  sandbox_migration_blocked:
-    "Archive every session to switch to the one sandbox. Flow moves archived sessions over by itself.",
 };

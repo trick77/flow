@@ -42,11 +42,7 @@ func TestUnsupportedAndErrors(t *testing.T) {
 	defer old.Close()
 	e := flowdproto.Endpoint{Address: strings.TrimPrefix(old.URL, "http://"), Token: "t"}
 	if _, err := NewDialer().Dial(e).Hello(ctx); !errors.Is(err, flowdproto.ErrProtocol) {
-		t.Errorf("protocol-1 flowd on a current endpoint: %v", err)
-	}
-	e.MinProtocol = flowdproto.LegacyProtocol
-	if h, err := NewDialer().Dial(e).Hello(ctx); err != nil || h.Protocol != 1 {
-		t.Errorf("protocol-1 flowd on a legacy endpoint: %+v, %v", h, err)
+		t.Errorf("protocol-1 flowd: %v", err)
 	}
 	if _, err := c.Command(ctx, flowdEventCommand("busy")); !errors.Is(err, flowdproto.ErrUnavailable) {
 		t.Errorf("busy: %v", err)

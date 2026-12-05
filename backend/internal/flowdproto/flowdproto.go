@@ -34,12 +34,6 @@ const (
 	MinProtocol = 2
 )
 
-// LegacyProtocol is the oldest protocol Flow speaks with an old per-project sandbox's flowd (Endpoint.MinProtocol),
-// which is never redeployed: the migration's and a legacy archive's calls (Hello, Session, Events, StopSession,
-// ArchiveCheck, CloseTerminal) are unchanged on the wire since 1, and such a flowd accepts this build's requests
-// (it refuses only a version below its own minimum). Nothing else goes to one: 2 changed setup jobs and repos.
-const LegacyProtocol = 1
-
 // Port is flowd's listen port on the sandbox's bridge address.
 const Port = 7433
 
@@ -737,9 +731,6 @@ type Endpoint struct {
 	// Address is host:port on the bridge.
 	Address string
 	Token   string
-	// MinProtocol is the oldest protocol Hello accepts from this flowd; 0: MinProtocol. LegacyProtocol only for an
-	// old per-project sandbox.
-	MinProtocol int
 }
 
 // Dialer gives Flow an API for a sandbox. Implementations are cheap to call; connections are pooled inside.
@@ -749,13 +740,5 @@ type Dialer interface {
 
 // Compatible reports whether a flowd's Hello falls in this build's protocol range.
 func Compatible(h Hello) bool {
-	return CompatibleFrom(h, MinProtocol)
-}
-
-// CompatibleFrom reports whether a flowd's Hello falls in min..Protocol (min 0: MinProtocol).
-func CompatibleFrom(h Hello, min int) bool {
-	if min <= 0 {
-		min = MinProtocol
-	}
-	return h.Protocol >= min && h.MinProtocol <= Protocol
+	return h.MinProtocol <= Protocol && h.Protocol >= MinProtocol
 }

@@ -75,10 +75,6 @@ type Service struct {
 	// CloseTerminals closes a session's terminals in its sandbox (the terminals area's ids) when the session is
 	// stopped or archived: a shell left running would keep the session's credential. nil closes none.
 	CloseTerminals func(ctx context.Context, api flowdproto.API, sessionID string) error
-	// Legacy is the flowd of a project's old per-project sandbox while the switch to one sandbox is pending
-	// (sandboxes.Manager.LegacyAPI): the hosts of its sessions run there until then, so an archive and its check go
-	// through it. nil API and nil error: none, the one sandbox is the session's. Its errors are Warm's. nil: never.
-	Legacy func(ctx context.Context, projectID string) (flowdproto.API, error)
 	// Titles, when set, names a session created with a first message and no title of the owner's after that
 	// message, in the background (internal/helper); nil keeps the title derived from the message.
 	Titles Titler
@@ -1388,7 +1384,7 @@ func (s *Service) archive(ctx context.Context, id string, drop bool) error {
 	if err != nil || se.ArchivedAt != nil {
 		return err
 	}
-	api, err := s.archiveAPI(ctx, se.ProjectID)
+	api, err := s.Sandboxes.Warm(ctx)
 	// Only these prove nothing runs; any other failure (sandboxes.ErrMayRun among them: not warm, the instance not
 	// proven stopped) may leave a host with the session's credential running.
 	pending := errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound)
@@ -1445,7 +1441,7 @@ func (s *Service) CheckArchive(ctx context.Context, id string) (apitypes.Archive
 	if se.ArchivedAt != nil {
 		return apitypes.ArchiveCheck{}, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
 	}
-	api, err := s.archiveAPI(ctx, se.ProjectID)
+	api, err := s.Sandboxes.Warm(ctx)
 	if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound) {
 		return unchecked(), nil
 	}
@@ -1460,18 +1456,6 @@ func (s *Service) CheckArchive(ctx context.Context, id string) (apitypes.Archive
 		return apitypes.ArchiveCheck{}, apitypes.OrSandboxUnavailable(err)
 	}
 	return archiveCheck(l), nil
-}
-
-// archiveAPI is the flowd an archive and its check go through, never starting a sandbox: the project's old sandbox
-// while the switch to one sandbox is pending and the project has one (Legacy), else the one sandbox (Warm).
-func (s *Service) archiveAPI(ctx context.Context, projectID string) (flowdproto.API, error) {
-	if s.Legacy != nil {
-		api, err := s.Legacy(ctx, projectID)
-		if err != nil || api != nil {
-			return api, err
-		}
-	}
-	return s.Sandboxes.Warm(ctx)
 }
 
 // unchecked is the check of a sandbox that does not run: nothing could be looked at.

@@ -208,12 +208,8 @@ func TestSQL_DeleteWithSessions(t *testing.T) {
 	}
 	addSession(t, s, "s1", "p1", "r1", true)
 	addSession(t, s, "s2", "p2", "r2", false)
-	// The one sandbox is no project's: it stays. A legacy per-project row goes with its project.
+	// The one sandbox is no project's: it stays.
 	if _, err := s.DB.ExecContext(ctx, `INSERT INTO sandboxes (id, instance) VALUES ('sb', 'flow-sandbox')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO legacy_sandboxes (id, project_id, instance)
-		VALUES ('sb1', 'p1', 'flow-1')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Delete(ctx, "p1"); err != nil {
@@ -225,7 +221,6 @@ func TestSQL_DeleteWithSessions(t *testing.T) {
 		`SELECT count(*) FROM session_worktrees`: 1,
 		`SELECT count(*) FROM project_repos`:     1,
 		`SELECT count(*) FROM sandboxes`:         1,
-		`SELECT count(*) FROM legacy_sandboxes`:  0,
 	} {
 		if err := s.DB.QueryRowContext(ctx, q).Scan(&n); err != nil || n != want {
 			t.Errorf("%s = %d, %v; want %d", q, n, err, want)

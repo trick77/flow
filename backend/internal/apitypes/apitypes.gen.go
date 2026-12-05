@@ -13,34 +13,33 @@ type ErrorCode string
 
 // ErrorCode values.
 const (
-	ErrorCodeNotImplemented          ErrorCode = "not_implemented"
-	ErrorCodeUnauthenticated         ErrorCode = "unauthenticated"
-	ErrorCodeForbidden               ErrorCode = "forbidden"
-	ErrorCodePreviewOrigin           ErrorCode = "preview_origin"
-	ErrorCodeNotFound                ErrorCode = "not_found"
-	ErrorCodeInvalidRequest          ErrorCode = "invalid_request"
-	ErrorCodeConflict                ErrorCode = "conflict"
-	ErrorCodeInternal                ErrorCode = "internal"
-	ErrorCodeUpstream                ErrorCode = "upstream"
-	ErrorCodeGithubNotConnected      ErrorCode = "github_not_connected"
-	ErrorCodeSandboxUnavailable      ErrorCode = "sandbox_unavailable"
-	ErrorCodeSandboxBusy             ErrorCode = "sandbox_busy"
-	ErrorCodeSessionArchived         ErrorCode = "session_archived"
-	ErrorCodeRequestNotPending       ErrorCode = "request_not_pending"
-	ErrorCodeModeAboveCap            ErrorCode = "mode_above_cap"
-	ErrorCodeProviderUnavailable     ErrorCode = "provider_unavailable"
-	ErrorCodeRepoInUse               ErrorCode = "repo_in_use"
-	ErrorCodeTooManySessions         ErrorCode = "too_many_sessions"
-	ErrorCodeSandboxNetworkMissing   ErrorCode = "sandbox_network_missing"
-	ErrorCodeProjectHasSessions      ErrorCode = "project_has_sessions"
-	ErrorCodeSandboxSetupFailed      ErrorCode = "sandbox_setup_failed"
-	ErrorCodeProjectSetupFailed      ErrorCode = "project_setup_failed"
-	ErrorCodeWorkWouldBeLost         ErrorCode = "work_would_be_lost"
-	ErrorCodeSandboxMigrationBlocked ErrorCode = "sandbox_migration_blocked"
+	ErrorCodeNotImplemented        ErrorCode = "not_implemented"
+	ErrorCodeUnauthenticated       ErrorCode = "unauthenticated"
+	ErrorCodeForbidden             ErrorCode = "forbidden"
+	ErrorCodePreviewOrigin         ErrorCode = "preview_origin"
+	ErrorCodeNotFound              ErrorCode = "not_found"
+	ErrorCodeInvalidRequest        ErrorCode = "invalid_request"
+	ErrorCodeConflict              ErrorCode = "conflict"
+	ErrorCodeInternal              ErrorCode = "internal"
+	ErrorCodeUpstream              ErrorCode = "upstream"
+	ErrorCodeGithubNotConnected    ErrorCode = "github_not_connected"
+	ErrorCodeSandboxUnavailable    ErrorCode = "sandbox_unavailable"
+	ErrorCodeSandboxBusy           ErrorCode = "sandbox_busy"
+	ErrorCodeSessionArchived       ErrorCode = "session_archived"
+	ErrorCodeRequestNotPending     ErrorCode = "request_not_pending"
+	ErrorCodeModeAboveCap          ErrorCode = "mode_above_cap"
+	ErrorCodeProviderUnavailable   ErrorCode = "provider_unavailable"
+	ErrorCodeRepoInUse             ErrorCode = "repo_in_use"
+	ErrorCodeTooManySessions       ErrorCode = "too_many_sessions"
+	ErrorCodeSandboxNetworkMissing ErrorCode = "sandbox_network_missing"
+	ErrorCodeProjectHasSessions    ErrorCode = "project_has_sessions"
+	ErrorCodeSandboxSetupFailed    ErrorCode = "sandbox_setup_failed"
+	ErrorCodeProjectSetupFailed    ErrorCode = "project_setup_failed"
+	ErrorCodeWorkWouldBeLost       ErrorCode = "work_would_be_lost"
 )
 
 // ErrorCodeValues lists every ErrorCode.
-var ErrorCodeValues = []ErrorCode{ErrorCodeNotImplemented, ErrorCodeUnauthenticated, ErrorCodeForbidden, ErrorCodePreviewOrigin, ErrorCodeNotFound, ErrorCodeInvalidRequest, ErrorCodeConflict, ErrorCodeInternal, ErrorCodeUpstream, ErrorCodeGithubNotConnected, ErrorCodeSandboxUnavailable, ErrorCodeSandboxBusy, ErrorCodeSessionArchived, ErrorCodeRequestNotPending, ErrorCodeModeAboveCap, ErrorCodeProviderUnavailable, ErrorCodeRepoInUse, ErrorCodeTooManySessions, ErrorCodeSandboxNetworkMissing, ErrorCodeProjectHasSessions, ErrorCodeSandboxSetupFailed, ErrorCodeProjectSetupFailed, ErrorCodeWorkWouldBeLost, ErrorCodeSandboxMigrationBlocked}
+var ErrorCodeValues = []ErrorCode{ErrorCodeNotImplemented, ErrorCodeUnauthenticated, ErrorCodeForbidden, ErrorCodePreviewOrigin, ErrorCodeNotFound, ErrorCodeInvalidRequest, ErrorCodeConflict, ErrorCodeInternal, ErrorCodeUpstream, ErrorCodeGithubNotConnected, ErrorCodeSandboxUnavailable, ErrorCodeSandboxBusy, ErrorCodeSessionArchived, ErrorCodeRequestNotPending, ErrorCodeModeAboveCap, ErrorCodeProviderUnavailable, ErrorCodeRepoInUse, ErrorCodeTooManySessions, ErrorCodeSandboxNetworkMissing, ErrorCodeProjectHasSessions, ErrorCodeSandboxSetupFailed, ErrorCodeProjectSetupFailed, ErrorCodeWorkWouldBeLost}
 
 // Error is part of the contract.
 type Error struct {

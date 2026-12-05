@@ -14,48 +14,7 @@ import (
 // SQL is the Store on Flow's database.
 type SQL struct{ DB *sql.DB }
 
-var (
-	_ Store       = SQL{}
-	_ LegacyStore = SQL{}
-)
-
-// LegacyList implements LegacyStore.
-func (s SQL) LegacyList(ctx context.Context) ([]LegacySandbox, error) {
-	var n int
-	if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table'
-		AND name = 'legacy_sandboxes'`).Scan(&n); err != nil || n == 0 {
-		return nil, err
-	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, project_id, instance, flowd_token, ipv4 FROM legacy_sandboxes
-		ORDER BY created_at, id`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []LegacySandbox
-	for rows.Next() {
-		var l LegacySandbox
-		var ipv4 sql.NullString
-		if err := rows.Scan(&l.ID, &l.ProjectID, &l.Instance, &l.FlowdToken, &ipv4); err != nil {
-			return nil, err
-		}
-		l.IPv4 = ipv4.String
-		out = append(out, l)
-	}
-	return out, rows.Err()
-}
-
-// LegacyDelete implements LegacyStore.
-func (s SQL) LegacyDelete(ctx context.Context, id string) error {
-	_, err := s.DB.ExecContext(ctx, `DELETE FROM legacy_sandboxes WHERE id = ?`, id)
-	return err
-}
-
-// LegacyDrop implements LegacyStore.
-func (s SQL) LegacyDrop(ctx context.Context) error {
-	_, err := s.DB.ExecContext(ctx, `DROP TABLE IF EXISTS legacy_sandboxes`)
-	return err
-}
+var _ Store = SQL{}
 
 // cols are every column; the sandbox's address is no column, it is Manager.Address.
 const cols = `id, instance, state, error_code, flowd_version, harnesses, flowd_token, last_used_at, created_at,

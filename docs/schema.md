@@ -2,7 +2,7 @@
 
 # Database schema
 
-27 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+26 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -51,44 +51,6 @@ Indexes:
 Checks:
 
 - `CHECK (kind IN ('github', 'claude_token', 'anthropic', 'opencode_provider'))`
-
-## legacy_sandboxes
-
-Go types:
-
-- `sandboxes.LegacySandbox` (internal/sandboxes): LegacySandbox is one per-project sandbox from before the one sandbox (store migration 0021): its instance still holds the archived sessions' logs and specs until the migration copied them (Manager.Migrate).
-
-| Column | Type | Null | Default | PK |
-| --- | --- | --- | --- | --- |
-| `id` | TEXT | no |  | 1 |
-| `project_id` | TEXT | no |  |  |
-| `instance` | TEXT | no |  |  |
-| `state` | TEXT | no | `'none'` |  |
-| `progress_code` | TEXT | no | `''` |  |
-| `error_code` | TEXT | no | `''` |  |
-| `arch` | TEXT | no | `''` |  |
-| `flowd_version` | TEXT | no | `''` |  |
-| `flowd_token` | BLOB | yes |  |  |
-| `setup_hash` | TEXT | no | `''` |  |
-| `last_used_at` | TEXT | yes |  |  |
-| `started_at` | TEXT | yes |  |  |
-| `created_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
-| `updated_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
-| `ipv4` | TEXT | yes |  |  |
-| `harnesses` | TEXT | no | `''` |  |
-
-Foreign keys:
-
-- `project_id` → `projects` (`id`), on delete CASCADE
-
-Indexes:
-
-- `sqlite_autoindex_legacy_sandboxes_2` (`project_id`) unique
-- `sqlite_autoindex_legacy_sandboxes_3` (`instance`) unique
-
-Checks:
-
-- `CHECK (state IN ('none', 'setup', 'warm', 'stopping', 'stopped', 'failed', 'deleting'))`
 
 ## log_records
 
@@ -808,24 +770,6 @@ erDiagram
         TEXT created_at
         TEXT updated_at
     }
-    legacy_sandboxes {
-        TEXT id PK
-        TEXT project_id FK
-        TEXT instance
-        TEXT state
-        TEXT progress_code
-        TEXT error_code
-        TEXT arch
-        TEXT flowd_version
-        BLOB flowd_token
-        TEXT setup_hash
-        TEXT last_used_at
-        TEXT started_at
-        TEXT created_at
-        TEXT updated_at
-        TEXT ipv4
-        TEXT harnesses
-    }
     log_records {
         INTEGER id PK
         TEXT at
@@ -1172,7 +1116,6 @@ erDiagram
         TEXT settled_at
         TEXT unsettled_at
     }
-    legacy_sandboxes |o--|| projects : "project_id"
     project_repos }o--|| projects : "project_id"
     session_worktrees }o--|| project_repos : "repo_id"
     session_worktrees }o--|| sessions : "session_id"
