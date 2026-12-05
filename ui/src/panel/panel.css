@@ -44,26 +44,12 @@
   padding: 0 10px 0 12px;
   border-bottom: 1px solid var(--color-border);
 }
-.rp-tabs {
-  display: flex;
-  gap: 2px;
-}
-.rp-tab {
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 6px;
-  color: var(--color-muted);
+.rp-title {
+  margin: 0;
+  padding: 0 4px;
+  color: var(--color-ink-bright);
   font-size: 0.8125rem;
-  transition:
-    background-color 0.12s,
-    color 0.12s;
-}
-.rp-tab:hover {
-  color: var(--color-ink-bright);
-}
-.rp-tab[aria-selected="true"] {
-  background: var(--color-active);
-  color: var(--color-ink-bright);
+  font-weight: 500;
 }
 .rp-h svg.i.turning {
   animation: turn 0.9s linear infinite;
@@ -247,140 +233,6 @@
   margin-top: 8px !important;
   color: var(--color-danger);
   font-size: 0.75rem;
-}
-/* Preview tab (mock: .urlbar): the port list scrolls, a frame fills the
-   body. */
-.pv-body {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.pv-body[hidden] {
-  display: none;
-}
-.pv-scroll {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-}
-.pv-list {
-  margin: 0;
-  padding: 6px;
-  list-style: none;
-  border-bottom: 1px solid var(--color-border);
-}
-.pv-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 5px 4px 5px 8px;
-  border-radius: 6px;
-  font-size: 0.75rem;
-}
-.pv-row:hover {
-  background: var(--color-raised);
-}
-.pv-port {
-  flex: 0 0 auto;
-  color: var(--color-ink-bright);
-  font-size: 0.75rem;
-}
-.pv-proc {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-ink-warm);
-  font-size: 0.6875rem;
-}
-.pv-silent {
-  flex: 0 0 auto;
-  color: var(--color-faint);
-  font-size: 0.6875rem;
-}
-.pv-row .icon-btn {
-  width: 26px;
-  height: 26px;
-}
-.pv-row .icon-btn svg.i,
-.urlbar .icon-btn svg.i {
-  width: 14px;
-  height: 14px;
-  color: var(--color-ink-icon);
-}
-.pv-add {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 14px;
-}
-.pv-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 26px;
-  padding: 0 8px;
-  border: 1px solid var(--color-border);
-  border-radius: 6px;
-  background: var(--color-bg);
-  color: var(--color-ink-bright);
-  font-size: 0.75rem;
-}
-.pv-input::placeholder {
-  color: var(--color-faint);
-}
-.pv-input:focus {
-  outline: none;
-  border-color: var(--color-accent-strong);
-}
-.pv-input[aria-invalid="true"] {
-  border-color: var(--color-danger);
-}
-.pv-msg {
-  margin: 0 14px 10px !important;
-}
-.urlbar {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  height: 32px;
-  margin: 10px 14px;
-  padding: 0 4px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-bg);
-}
-.urlbar > svg.i {
-  flex: 0 0 auto;
-  width: 13px;
-  height: 13px;
-  color: var(--color-success);
-}
-.urlbar .u {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-ink-warm);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-}
-.urlbar .icon-btn {
-  flex: 0 0 auto;
-  width: 24px;
-  height: 24px;
-}
-.pv-frame {
-  display: block;
-  flex: 1 1 auto;
-  width: 100%;
-  min-height: 0;
-  border: 0;
-  border-top: 1px solid var(--color-border);
-  background: var(--color-ink);
 }
 .repo-seg {
   grid-template-columns: repeat(var(--n, 2), minmax(0, 1fr));

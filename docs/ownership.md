@@ -51,7 +51,8 @@ is added before code imports it.
 | UI shell and sidebar | `ui/src/shell`, `ui/src/sidebar`, `locales/en/shell.ts`, `sidebar.ts` | layout, header, sidebar sections, rail | API client |
 | UI timeline | `ui/src/timeline`, `locales/en/timeline.ts` | folds events into the timeline | `ui/src/contract` |
 | UI composer | `ui/src/composer`, `locales/en/composer.ts` | input, pickers, queue | API client |
-| UI right panel | `ui/src/panel`, `locales/en/panel.ts` | diff with repo picker, preview | API client |
+| UI right panel | `ui/src/panel`, `locales/en/panel.ts` | diff with repo picker | API client |
+| UI preview | `ui/src/preview`, `locales/en/preview.ts` | header's Preview button and list; opens previews in a new tab | API client |
 | UI terminal | `ui/src/terminal`, `locales/en/terminal.ts` | drawer over the WebSocket | API client |
 | UI pages | `ui/src/pages`, `locales/en/projects.ts`, `settings.ts` | Projects and Settings | API client |
 | UI API client | `ui/src/api` (not `*.gen.ts`), `locales/en/errors.ts` | typed fetch, error codes, EventSource by seq | `ui/src/api/types.gen.ts` |

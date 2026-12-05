@@ -1,0 +1,396 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+
+import type { Preview } from "../api/types.gen";
+import { resources } from "../i18n/resources";
+import { PreviewButton } from "./PreviewButton";
+import { POLL_MS } from "./usePreviews";
+
+const en = resources.en.preview;
+
+const LIST = "/api/sessions/s1/previews";
+const ticketURL = (port: number) => `/api/sessions/s1/previews/${port}/ticket`;
+
+const vite: Preview = {
+  port: 5173,
+  url: "https://flow-s1-5173.example.com/",
+  listening: true,
+  process: "node",
+};
+const api: Preview = {
+  port: 8081,
+  url: "https://flow-s1-8081.example.com/",
+  listening: true,
+  shared: true,
+  process: "api",
+};
+const silent: Preview = {
+  port: 3000,
+  url: "https://flow-s1-3000.example.com/",
+  listening: false,
+};
+
+type Answer = { status: number; body: unknown };
+type Handler = (
+  method: string,
+  url: string,
+  body?: unknown,
+) => Answer | Promise<Answer>;
+
+function serve(handler: Handler) {
+  const calls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      const url = String(input);
+      calls.push(`${method} ${url}`);
+      const body =
+        typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      const a = await handler(method, url, body);
+      return new Response(JSON.stringify(a.body), { status: a.status });
+    }),
+  );
+  return calls;
+}
+
+const list =
+  (items: Preview[], more?: Handler): Handler =>
+  (method, url, body) => {
+    if (method === "GET" && url === LIST) {
+      return { status: 200, body: { items } };
+    }
+    if (more) return more(method, url, body);
+    throw new Error(`no answer for ${method} ${url}`);
+  };
+
+const ticket = (url: string): Answer => ({
+  status: 200,
+  body: { url, expiresAt: "2026-12-05T10:00:00Z" },
+});
+
+function fakeWindow() {
+  return { opener: {} as unknown, location: { href: "" }, close: vi.fn() };
+}
+
+type Props = Parameters<typeof PreviewButton>[0];
+function renderButton(over: Partial<Props> = {}) {
+  const props: Props = { sessionId: "s1", sandboxWarm: true, ...over };
+  return { ...render(<PreviewButton {...props} />), props };
+}
+
+const flush = () =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+const tick = (ms: number) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+
+let hidden = false;
+beforeAll(() => {
+  Object.defineProperty(document, "hidden", {
+    configurable: true,
+    get: () => hidden,
+  });
+});
+beforeEach(() => {
+  vi.useFakeTimers();
+  hidden = false;
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const gets = (calls: string[]) => calls.filter((c) => c === `GET ${LIST}`);
+const previewButton = () =>
+  screen.getByRole("button", { name: new RegExp(`^${en.button}`) });
+
+describe("PreviewButton", () => {
+  it("shows the one listening port by number", async () => {
+    serve(list([vite, silent]));
+    renderButton();
+    await flush();
+    const b = previewButton();
+    expect(b).toHaveTextContent(`${en.button}:5173`);
+    expect(b).toHaveAttribute("aria-haspopup", "menu");
+    expect(b).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("shows the count with several ports, files counted like ports", async () => {
+    serve(list([vite, api]));
+    const { rerender, props } = renderButton();
+    await flush();
+    expect(previewButton()).toHaveTextContent(`${en.button}2`);
+    rerender(
+      <PreviewButton
+        {...props}
+        files={[{ label: "Report", path: "/out/report.html" }]}
+      />,
+    );
+    expect(previewButton()).toHaveTextContent(`${en.button}3`);
+  });
+
+  it("renders nothing with nothing listening, previews off or a cold sandbox", async () => {
+    serve(list([silent]));
+    const a = renderButton();
+    await flush();
+    expect(a.container).toBeEmptyDOMElement();
+    a.unmount();
+
+    const calls = serve(() => ({
+      status: 501,
+      body: { code: "not_implemented" },
+    }));
+    const b = renderButton({
+      files: [{ label: "Report", path: "/out/report.html" }],
+    });
+    await flush();
+    expect(b.container).toBeEmptyDOMElement();
+    await tick(POLL_MS * 3);
+    expect(gets(calls)).toHaveLength(1);
+    b.unmount();
+
+    const none = serve(list([vite]));
+    const c = renderButton({ sandboxWarm: false });
+    await tick(POLL_MS * 2);
+    expect(c.container).toBeEmptyDOMElement();
+    expect(none).toEqual([]);
+  });
+
+  it("polls every 3 s while shown and warm and the page visible", async () => {
+    const calls = serve(list([vite]));
+    const { rerender, props } = renderButton();
+    await flush();
+    expect(gets(calls)).toHaveLength(1);
+    await tick(POLL_MS - 1);
+    expect(gets(calls)).toHaveLength(1);
+    await tick(1);
+    expect(gets(calls)).toHaveLength(2);
+
+    hidden = true;
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await tick(POLL_MS * 3);
+    expect(gets(calls)).toHaveLength(2);
+    hidden = false;
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await flush();
+    expect(gets(calls)).toHaveLength(3);
+
+    rerender(<PreviewButton {...props} shown={false} />);
+    await tick(POLL_MS * 3);
+    expect(gets(calls)).toHaveLength(3);
+    expect(screen.queryByRole("button")).toBeNull();
+    rerender(<PreviewButton {...props} shown />);
+    await flush();
+    expect(gets(calls)).toHaveLength(4);
+  });
+
+  it("reads again after an error, nothing shown meanwhile", async () => {
+    let answer: Answer = { status: 503, body: { code: "sandbox_unavailable" } };
+    const calls = serve(() => answer);
+    const { container } = renderButton();
+    await flush();
+    expect(container).toBeEmptyDOMElement();
+    answer = { status: 200, body: { items: [vite] } };
+    await tick(POLL_MS);
+    expect(gets(calls)).toHaveLength(2);
+    expect(previewButton()).toHaveTextContent(":5173");
+  });
+
+  it("lists files and listening ports, opens one in a new tab and closes", async () => {
+    let release: (a: Answer) => void = () => {};
+    const calls = serve(
+      list([vite, api, silent], (method, url) => {
+        if (method === "POST" && url === ticketURL(8081)) {
+          return new Promise<Answer>((r) => {
+            release = r;
+          });
+        }
+        throw new Error(`no answer for ${method} ${url}`);
+      }),
+    );
+    const win = fakeWindow();
+    const open = vi
+      .spyOn(window, "open")
+      .mockReturnValue(win as unknown as Window);
+    renderButton({ files: [{ label: "Report", path: "/out/report.html" }] });
+    await flush();
+    fireEvent.click(previewButton());
+    expect(previewButton()).toHaveAttribute("aria-expanded", "true");
+    const menu = screen.getByRole("menu", { name: en.listLabel });
+    const rows = within(menu).getAllByRole("menuitem");
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveFocus();
+    expect(rows[0]).toHaveTextContent("Report");
+    expect(rows[0]).toHaveTextContent("/out/report.html");
+    // A port is an identifier: never 8'081.
+    expect(rows[1]).toHaveTextContent(":5173");
+    expect(rows[1]).toHaveTextContent("node");
+    expect(within(rows[1]).queryByText(en.shared)).toBeNull();
+    expect(rows[2]).toHaveTextContent(":8081");
+    expect(within(rows[2]).getByText(en.shared)).toHaveAttribute(
+      "title",
+      en.sharedHint,
+    );
+    for (const r of rows) expect(r).toHaveTextContent(en.open);
+
+    fireEvent.keyDown(rows[0], { key: "ArrowDown" });
+    expect(rows[1]).toHaveFocus();
+    fireEvent.keyDown(rows[1], { key: "ArrowUp" });
+    fireEvent.keyDown(rows[0], { key: "ArrowUp" });
+    expect(rows[2]).toHaveFocus();
+
+    fireEvent.click(rows[2]);
+    expect(open).toHaveBeenCalledWith("", "_blank");
+    expect(win.opener).toBeNull();
+    await act(async () => {
+      release(ticket("https://t.example/8081"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(win.location.href).toBe("https://t.example/8081");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(previewButton()).toHaveFocus();
+    expect(calls).toContain(`POST ${ticketURL(8081)}`);
+  });
+
+  it("opens a file through port 0 with its path", async () => {
+    const calls = serve(
+      list([vite], (method, url) => {
+        if (method === "POST" && url.startsWith(ticketURL(0))) {
+          return ticket("https://t.example/f");
+        }
+        throw new Error(`no answer for ${method} ${url}`);
+      }),
+    );
+    vi.spyOn(window, "open").mockReturnValue(fakeWindow() as unknown as Window);
+    renderButton({ files: [{ label: "Report", path: "/out/r.html" }] });
+    await flush();
+    fireEvent.click(previewButton());
+    fireEvent.click(screen.getByRole("menuitem", { name: /Report/ }));
+    await flush();
+    expect(calls).toContain(`POST ${ticketURL(0)}?to=%2Fout%2Fr.html`);
+  });
+
+  it("says a blocked tab or a refused ticket in the list", async () => {
+    serve(
+      list([vite, api], (method, url) => {
+        if (method === "POST" && url === ticketURL(8081)) {
+          return { status: 409, body: { code: "session_archived" } };
+        }
+        throw new Error(`no answer for ${method} ${url}`);
+      }),
+    );
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    renderButton();
+    await flush();
+    fireEvent.click(previewButton());
+    fireEvent.click(screen.getByRole("menuitem", { name: /:5173/ }));
+    await flush();
+    expect(screen.getByRole("alert")).toHaveTextContent(en.popupBlocked);
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+
+    const win = fakeWindow();
+    open.mockReturnValue(win as unknown as Window);
+    fireEvent.click(screen.getByRole("menuitem", { name: /:8081/ }));
+    await flush();
+    expect(win.close).toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(en.openFailed);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      resources.en.errors.session_archived,
+    );
+  });
+
+  it("checks the typed port, adds it, opens it inside the submit", async () => {
+    const posted: unknown[] = [];
+    let release: (a: Answer) => void = () => {};
+    const calls = serve(
+      list([vite], (method, url, body) => {
+        if (method === "POST" && url === LIST) {
+          posted.push(body);
+          return {
+            status: 201,
+            body: { port: 8080, url: "https://flow-s1-8080.example.com/" },
+          };
+        }
+        if (method === "POST" && url === ticketURL(8080)) {
+          return new Promise<Answer>((r) => {
+            release = r;
+          });
+        }
+        throw new Error(`no answer for ${method} ${url}`);
+      }),
+    );
+    const win = fakeWindow();
+    const open = vi
+      .spyOn(window, "open")
+      .mockReturnValue(win as unknown as Window);
+    renderButton();
+    await flush();
+    fireEvent.click(previewButton());
+    const field = screen.getByRole("textbox", { name: en.portField });
+    expect(field).toHaveAttribute("placeholder", en.portPlaceholder);
+    const submit = screen.getByRole("button", { name: en.openPort });
+    for (const bad of ["0", "65536", "abc", ""]) {
+      fireEvent.change(field, { target: { value: bad } });
+      fireEvent.click(submit);
+      expect(screen.getByRole("alert")).toHaveTextContent(en.portInvalid);
+      expect(field).toHaveAttribute("aria-invalid", "true");
+    }
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: "8080" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    // Arrows in the field stay in the field.
+    act(() => field.focus());
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    expect(field).toHaveFocus();
+    fireEvent.click(submit);
+    expect(open).toHaveBeenCalledTimes(1);
+    await flush();
+    expect(posted).toEqual([{ port: 8080 }]);
+    await act(async () => {
+      release(ticket("https://t.example/8080"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(win.location.href).toBe("https://t.example/8080");
+    expect(gets(calls)).toHaveLength(2);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("closes on Escape and on a click outside, focus back on the button", async () => {
+    serve(list([vite]));
+    render(
+      <>
+        <PreviewButton sessionId="s1" sandboxWarm />
+        <p>outside</p>
+      </>,
+    );
+    await flush();
+    fireEvent.click(previewButton());
+    const row = screen.getByRole("menuitem");
+    expect(row).toHaveFocus();
+    fireEvent.keyDown(row, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(previewButton()).toHaveFocus();
+
+    fireEvent.click(previewButton());
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    act(() => (document.activeElement as HTMLElement).blur());
+    fireEvent.mouseDown(screen.getByText("outside"));
+    expect(screen.queryByRole("menu")).toBeNull();
+    await tick(0);
+    expect(previewButton()).toHaveFocus();
+
+    // The button toggles it.
+    fireEvent.click(previewButton());
+    fireEvent.mouseDown(previewButton());
+    fireEvent.click(previewButton());
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+});

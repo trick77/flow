@@ -1,0 +1,91 @@
+/* The header's Preview button (a chip button with a dot) and its list, a
+   .pop under it. */
+.pv-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+.pv-btn {
+  color: var(--color-ink-warm);
+}
+.pv-btn .pv-dot {
+  background: var(--color-success);
+}
+.pop.pv-pop {
+  width: 320px;
+}
+.pop.down.pv-pop {
+  left: auto;
+  right: 0;
+}
+/* Phones (the More menu's list): the screen's width under the header. */
+.pop.down.pv-pop.pv-compact {
+  position: fixed;
+  top: 48px;
+  left: 8px;
+  right: 8px;
+  width: auto;
+  max-width: none;
+}
+.pv-opt {
+  align-items: center;
+  font-size: 0.75rem;
+}
+.pv-port {
+  flex: 0 0 auto;
+  color: var(--color-ink-bright);
+  font-size: 0.75rem;
+}
+.pv-proc,
+.pv-name,
+.pv-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pv-proc {
+  color: var(--color-ink-warm);
+  font-size: 0.6875rem;
+}
+.pv-act {
+  flex: 0 0 auto;
+  color: var(--color-muted);
+  font-size: 0.6875rem;
+}
+.pv-opt:hover .pv-act,
+.pv-opt:focus-visible .pv-act {
+  color: var(--color-ink-bright);
+}
+.pv-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px 8px;
+}
+.pv-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-bg);
+  color: var(--color-ink-bright);
+  font-size: 0.75rem;
+}
+.pv-input::placeholder {
+  color: var(--color-muted);
+}
+.pv-input:focus {
+  outline: none;
+  border-color: var(--color-accent-strong);
+}
+.pv-input[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+.pv-err {
+  margin: 0 14px 8px;
+  color: var(--color-danger);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}

@@ -4,6 +4,7 @@ import { errors } from "./locales/en/errors";
 import { logs } from "./locales/en/logs";
 import { notifications } from "./locales/en/notifications";
 import { panel } from "./locales/en/panel";
+import { preview } from "./locales/en/preview";
 import { projects } from "./locales/en/projects";
 import { settings } from "./locales/en/settings";
 import { shell } from "./locales/en/shell";
@@ -22,6 +23,7 @@ export const resources = {
     logs,
     notifications,
     panel,
+    preview,
     projects,
     settings,
     shell,
@@ -38,6 +40,7 @@ export const namespaces = [
   "logs",
   "notifications",
   "panel",
+  "preview",
   "projects",
   "settings",
   "shell",

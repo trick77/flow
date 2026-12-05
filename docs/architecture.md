@@ -1196,13 +1196,13 @@ once a minute).
   `Cache-Control: no-store`; a failed redemption is a 403 page with `no-referrer` and logged, never the token (the
   access log never logs a query).
 - Cookie: `__Host-flow-preview` (Secure, HttpOnly, Path=/, no Domain, SameSite=None, Partitioned), value
-  `<expiry unix>.<HMAC-SHA256(key, host|expiry)>`, 12 h, so it holds for its host only. SameSite=None and CHIPS
-  because Flow's panel frames the preview: on a preview domain of its own the frame is cross-site to Flow, and a Lax
-  cookie set in it would be refused and the frame stay signed out. Partitioned, the frame keeps a cookie keyed by Flow's site and
-  a new tab one of its own, each set by its own ticket. Other sites are kept out by the site rule below, not by
-  SameSite. Dev mode (http) sets `flow-preview`, not Secure, SameSite=Lax: SameSite=None needs Secure, which browsers
-  do not reliably accept on `http://*.localhost`; `localhost` and `flow-….localhost` are different sites, so in dev
-  mode the panel's frame may stay signed out: open the preview in a new tab. The key is HKDF-SHA256 of
+  `<expiry unix>.<HMAC-SHA256(key, host|expiry)>`, 12 h, so it holds for its host only. Flow no longer frames
+  previews (owner decision): the UI opens every one in a new tab (the header's Preview button) and points it at the
+  ticket, a top-level navigation that needs neither attribute. SameSite=None and CHIPS remain from the framed design
+  (a frame on a preview domain of its own is cross-site to Flow, a Lax cookie set in it refused); the server still
+  sets them. Other sites are kept out by the site rule below, not by SameSite. Dev mode (http) sets `flow-preview`,
+  not Secure, SameSite=Lax: SameSite=None needs Secure, which browsers do not reliably accept on
+  `http://*.localhost`. The key is HKDF-SHA256 of
   `BACKEND_SESSION_SECRET` (info "flow preview cookie"), random per process in dev mode: a restart there signs
   previews out. Every request but the ticket needs it, else a 403 page.
 - Cookies to the app: the browser's cookies as it sent them (a dev app's login works), but for Flow's preview cookie
@@ -1216,7 +1216,7 @@ once a minute).
   `localhost`, `127.0.0.1` or `[::1]`, whatever its port, so the UI on Vite's dev server counts) or a preview host
   of the same session; else 403. That refuses a no-cors GET from another
   session's preview page (no Origin, `referrerPolicy: 'no-referrer'`, the cookie riding along) and any other site.
-  Navigations Flow starts (the panel's frame, the new tab it points at the ticket) carry Flow's origin as Referer.
+  Navigations Flow starts (the new tab it points at the ticket) carry Flow's origin as Referer.
   `same-origin`, `none` or no fetch metadata: refused only when `Origin`, or a `Referer` without `Sec-Fetch-Site`,
   names another session's preview host. Previews of one session share its trust.
 - Listing: `listPreviews` reads flowd's port scan (`Ports`): the session's own listeners, unattributed ones

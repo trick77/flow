@@ -33,6 +33,12 @@ import type {
 import { Composer } from "../composer";
 import { PANEL_ID, ReviewPanel } from "../panel";
 import { formatNumber } from "../i18n/format";
+import {
+  PreviewButton,
+  PreviewPopup,
+  usePreviewTargets,
+  type PreviewTargets,
+} from "../preview";
 import type { SessionPatch } from "../sidebar";
 import { needsConfirm, wouldLose } from "../sidebar/useSessionActions";
 import {
@@ -208,23 +214,29 @@ export function ArchiveConfirm({
   );
 }
 
-// MoreMenu holds the diff panel toggle and Archive on phones (COMPACT), so
-// the session title keeps its room in the header. Choosing an item closes
-// the menu and puts the focus back on its button; Up and Down move, Escape
-// closes.
+// MoreMenu holds the diff panel toggle, the Preview list (while there is
+// something to open: previews) and Archive on phones (COMPACT), so the
+// session title keeps its room in the header. Choosing an item closes the
+// menu and puts the focus back on its button; Up and Down move, Escape
+// closes. Preview opens its list under the same button.
 function MoreMenu({
   buttonRef,
   panelOpen,
   onTogglePanel,
   onArchive,
+  sessionId,
+  previews,
 }: {
   buttonRef: RefObject<HTMLButtonElement | null>;
   panelOpen: boolean;
   onTogglePanel: () => void;
   onArchive: () => void;
+  sessionId: string;
+  previews: PreviewTargets | null;
 }) {
   const { t } = useTranslation("shell");
   const { open, setOpen, wrap, menu, onKeyDown } = useMenu({ buttonRef });
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   const choose = (action: () => void) => {
     setOpen(false);
@@ -242,10 +254,22 @@ function MoreMenu({
         title={t("more")}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          setPreviewOpen(false);
+          setOpen((o) => !o);
+        }}
       >
         <Icon name="more" />
       </button>
+      {previewOpen && previews && (
+        <PreviewPopup
+          sessionId={sessionId}
+          targets={previews}
+          anchor={buttonRef}
+          className="pv-compact"
+          onClose={() => setPreviewOpen(false)}
+        />
+      )}
       {open && (
         <div
           className="pop down more-pop"
@@ -264,6 +288,21 @@ function MoreMenu({
             <Icon name="panelRight" />
             <span className="grow">{t("panelItem")}</span>
           </button>
+          {previews && (
+            <button
+              type="button"
+              className="opt"
+              role="menuitem"
+              aria-haspopup="menu"
+              onClick={() => {
+                setOpen(false);
+                setPreviewOpen(true);
+              }}
+            >
+              <Icon name="external" />
+              <span className="grow">{t("menuItem", { ns: "preview" })}</span>
+            </button>
+          )}
           <button
             type="button"
             className="opt"
@@ -499,6 +538,12 @@ export function SessionView({
   const overlay = useMediaQuery(OVERLAY);
   const narrow = useMediaQuery(NARROW);
   const compact = useMediaQuery(COMPACT);
+  // Phones list the previews in the More menu; wider screens' PreviewButton
+  // reads them itself.
+  const compactPreviews = usePreviewTargets(
+    session.id,
+    compact && warm && !hidden,
+  );
   // The panel's toggle, or on phones the menu holding it: the focus goes back
   // there when the panel closes.
   const panelToggle = useRef<HTMLButtonElement>(null);
@@ -555,9 +600,16 @@ export function SessionView({
                   panelOpen={panelOpen}
                   onTogglePanel={togglePanel}
                   onArchive={toggleAsking}
+                  sessionId={session.id}
+                  previews={compactPreviews}
                 />
               ) : (
                 <>
+                  <PreviewButton
+                    sessionId={session.id}
+                    sandboxWarm={warm}
+                    shown={!hidden}
+                  />
                   <button
                     ref={panelToggle}
                     type="button"
