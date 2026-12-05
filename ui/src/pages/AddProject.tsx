@@ -17,7 +17,7 @@ import { useDeviceFlow } from "./useDeviceFlow";
 // GitHubSource is what the form can offer for choosing repositories.
 // offer: GitHub can be connected here (expired: it was, and ran out).
 // unknown: the connections could not be read; adding by name still works.
-type GitHubSource =
+export type GitHubSource =
   | { kind: "loading" }
   | { kind: "connected" }
   | { kind: "offer"; expired: boolean }
@@ -48,8 +48,9 @@ function fieldError(err: unknown): Failure {
   return { code: errorCode(err) };
 }
 
-// useGitHubSource reads the GitHub connection once the form opens.
-function useGitHubSource() {
+// useGitHubSource reads the GitHub connection once the form (or a card's
+// repository editor) opens.
+export function useGitHubSource() {
   const [source, setSource] = useState<GitHubSource>({ kind: "loading" });
   useEffect(() => {
     let live = true;

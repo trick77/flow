@@ -2,12 +2,13 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { sandboxDot, sandboxStale } from "../api";
-import type { SandboxState } from "../api/types.gen";
+import type { SandboxState, SandboxStep } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
 import { projectBadge } from "./badge";
 import { shortBranch } from "./branch";
 import { MenuButton } from "./drawer";
 import { Icon } from "./Icon";
+import { useSandboxStep } from "./sandboxStep";
 import { useMenu } from "./useMenu";
 
 // Title is the session's title; with onRename a click turns it into a field:
@@ -102,31 +103,38 @@ export function sandboxLabelKey(state: SandboxState, busy: boolean) {
 // SandboxChip is the one sandbox's state, in a session's header and on the
 // Projects and Settings pages; the text hides on tight headers (CSS), the
 // dot and the label stay. On a page header (onPage) the dot stays on phones
-// too; a session header gives that room to the title.
+// too; a session header gives that room to the title. While a step runs
+// (step, stepRepo) its title and its spoken text name it after the label.
 export function SandboxChip({
   state,
   busy = false,
   onPage = false,
+  step,
+  stepRepo,
 }: {
   state: SandboxState;
   busy?: boolean;
   onPage?: boolean;
+  step?: SandboxStep;
+  stepRepo?: string;
 }) {
   const { t } = useTranslation("shell");
+  const stepText = useSandboxStep()({ step, stepRepo });
   const label = t(sandboxLabelKey(state, busy));
+  const full = stepText ? `${label}: ${stepText}` : label;
   return (
     <span
       className={
         `chip sbx-chip tone-${sandboxDot({ state, busy })}` +
         (onPage ? " pg-chip" : "")
       }
-      title={label}
+      title={full}
     >
       <span className="chip-dot" aria-hidden="true" />
       <span className="txt" aria-hidden="true">
         {label}
       </span>
-      <span className="sr">{label}</span>
+      <span className="sr">{full}</span>
     </span>
   );
 }
@@ -243,6 +251,8 @@ export function Header({
   onRename,
   sandbox,
   sandboxBusy,
+  sandboxStep,
+  sandboxStepRepo,
   repos,
   onOpenRepo,
 }: {
@@ -254,6 +264,9 @@ export function Header({
   sandbox?: SandboxState;
   // sandboxBusy: an operation runs on the sandbox now (Sandbox.busy).
   sandboxBusy?: boolean;
+  // sandboxStep, sandboxStepRepo: the step it runs now (Sandbox.step).
+  sandboxStep?: SandboxStep;
+  sandboxStepRepo?: string;
   // repos: the session's repositories; the menu shows for more than one.
   repos?: RepoEntry[];
   onOpenRepo?: (repoId: string) => void;
@@ -283,7 +296,14 @@ export function Header({
       {repos && repos.length > 1 && (
         <ReposMenu branch={branch} repos={repos} onOpen={onOpenRepo} />
       )}
-      {sandbox && <SandboxChip state={sandbox} busy={sandboxBusy} />}
+      {sandbox && (
+        <SandboxChip
+          state={sandbox}
+          busy={sandboxBusy}
+          step={sandboxStep}
+          stepRepo={sandboxStepRepo}
+        />
+      )}
       {actions}
     </header>
   );

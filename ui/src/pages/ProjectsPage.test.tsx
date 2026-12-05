@@ -139,7 +139,7 @@ describe("ProjectsPage", () => {
       within(apps)
         .getAllByRole("button")
         .map((b) => b.textContent || b.getAttribute("aria-label")),
-    ).toEqual(["Rename apps", en.delete]);
+    ).toEqual(["Rename apps", "Edit the repositories of apps", en.delete]);
     // The one sandbox's state is the page header's chip.
     expect(screen.getByTitle(resources.en.shell.sandboxChipWarm)).toHaveClass(
       "sbx-chip",
@@ -191,7 +191,13 @@ describe("ProjectsPage", () => {
       within(card)
         .getAllByRole("button")
         .map((b) => b.textContent || b.getAttribute("aria-label")),
-    ).toEqual(["Rename apps", en.retrySetup, en.setupLog, en.delete]);
+    ).toEqual([
+      "Rename apps",
+      "Edit the repositories of apps",
+      en.retrySetup,
+      en.setupLog,
+      en.delete,
+    ]);
     const retry = within(card).getByRole("button", { name: en.retrySetup });
     await act(async () => {
       fireEvent.click(retry);
@@ -293,6 +299,210 @@ describe("ProjectsPage", () => {
       url: "/api/projects/p1",
     });
     expect(events).toEqual([{ kind: "project.removed", projectId: "p1" }]);
+  });
+
+  describe("repositories", () => {
+    // GitHub cannot be connected: the editor adds by name only.
+    const noGitHub = () =>
+      json(200, {
+        github: { state: "disconnected", available: false },
+        claude: { signedIn: false },
+        apiKeys: [],
+      });
+    const editor = () =>
+      screen.getByRole("group", { name: "Repositories in apps" });
+    const openEditor = async () => {
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Edit the repositories of apps" }),
+        );
+      });
+      return editor();
+    };
+    const addByName = async (name: string) => {
+      fireEvent.change(within(editor()).getByLabelText(en.byName), {
+        target: { value: name },
+      });
+      await act(async () => {
+        fireEvent.click(
+          within(editor()).getByRole("button", { name: en.byNameAdd }),
+        );
+      });
+    };
+
+    it("adds one by name and takes the answer's repositories", async () => {
+      const added = project({
+        repos: [
+          ...project().repos,
+          { id: "r3", fullName: "cli/cli", defaultBranch: "trunk" },
+        ],
+      });
+      const calls = serve([noGitHub(), json(200, added)]);
+      const { events } = renderPage([project()]);
+      const ed = await openEditor();
+      // Both can go; no picker without GitHub.
+      expect(
+        within(ed).getAllByRole("button", { name: /^Remove / }),
+      ).toHaveLength(2);
+      await addByName("cli/cli");
+      expect(calls.map((c) => [c.method, c.url])).toEqual([
+        ["GET", "/api/connections"],
+        ["POST", "/api/projects/p1/repos"],
+      ]);
+      expect(calls[1].body).toEqual({ fullName: "cli/cli" });
+      expect(events).toEqual([
+        {
+          kind: "project.updated",
+          project: added,
+          projectId: "p1",
+          set: ["repos"],
+          was: { repos: project().repos },
+        },
+      ]);
+      fireEvent.click(within(ed).getByRole("button", { name: en.reposDone }));
+      expect(
+        screen.getByRole("list", { name: "Repositories in apps" }),
+      ).toBeInTheDocument();
+    });
+
+    it("says why an add was refused", async () => {
+      serve([
+        noGitHub(),
+        json(409, { code: "conflict", field: "fullName" }),
+        json(400, { code: "invalid_request", field: "fullName" }),
+        json(409, { code: "sandbox_busy" }),
+      ]);
+      const { events } = renderPage([project()]);
+      await openEditor();
+      await addByName("cli/cli");
+      expect(screen.getByRole("alert")).toHaveTextContent(en.repoStillRemoving);
+      await addByName("cli/cli");
+      expect(screen.getByRole("alert")).toHaveTextContent(en.invalidRepos);
+      await addByName("cli/cli");
+      expect(screen.getByRole("alert")).toHaveTextContent(errors.sandbox_busy);
+      expect(events).toEqual([]);
+    });
+
+    it("removes one after confirmation, naming the archived sessions it deletes", async () => {
+      const repos = [
+        {
+          id: "r1",
+          fullName: "trick77/toolkit",
+          defaultBranch: "master",
+          archivedSessions: 1234,
+        },
+        { id: "r2", fullName: "trick77/ship", defaultBranch: "master" },
+      ];
+      const calls = serve([noGitHub(), json(204)]);
+      const { events } = renderPage([project({ repos })]);
+      const ed = await openEditor();
+      fireEvent.click(
+        within(ed).getByRole("button", { name: "Remove trick77/toolkit" }),
+      );
+      const ask = screen.getByRole("alertdialog", { name: "trick77/toolkit" });
+      expect(ask).toHaveTextContent("Remove trick77/toolkit from apps?");
+      expect(ask).toHaveTextContent(
+        "1'234 archived sessions that used it are deleted.",
+      );
+      // Cancel leaves it; a repository without archived sessions names none.
+      fireEvent.click(within(ask).getByRole("button", { name: en.cancel }));
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      fireEvent.click(
+        within(ed).getByRole("button", { name: "Remove trick77/ship" }),
+      );
+      expect(screen.getByRole("alertdialog")).not.toHaveTextContent("archived");
+      fireEvent.click(
+        within(ed).getByRole("button", { name: "Remove trick77/toolkit" }),
+      );
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: en.repoRemoveAction }),
+        );
+      });
+      expect(calls[1]).toMatchObject({
+        method: "DELETE",
+        url: "/api/projects/p1/repos/r1",
+      });
+      expect(events).toEqual([
+        {
+          kind: "project.updated",
+          project: project({ repos: [repos[1]] }),
+          projectId: "p1",
+          set: ["repos"],
+          was: { repos },
+        },
+      ]);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+
+    it("says why a removal was refused", async () => {
+      serve([
+        noGitHub(),
+        json(409, { code: "repo_in_use" }),
+        json(400, { code: "invalid_request", field: "repoId" }),
+      ]);
+      const { events } = renderPage([project()]);
+      const ed = await openEditor();
+      for (const text of [errors.repo_in_use, en.repoLast]) {
+        fireEvent.click(
+          within(ed).getByRole("button", { name: "Remove trick77/ship" }),
+        );
+        await act(async () => {
+          fireEvent.click(
+            screen.getByRole("button", { name: en.repoRemoveAction }),
+          );
+        });
+        expect(screen.getByRole("alert")).toHaveTextContent(text);
+      }
+      expect(events).toEqual([]);
+    });
+
+    it("offers no removal of the last repository", async () => {
+      serve([noGitHub()]);
+      renderPage([project({ repos: [project().repos[0]] })]);
+      const ed = await openEditor();
+      expect(within(ed).getByText("trick77/toolkit")).toBeInTheDocument();
+      expect(within(ed).queryByRole("button", { name: /^Remove / })).toBeNull();
+    });
+  });
+
+  it("names the step the sandbox runs on one of the project's repositories", () => {
+    const running = project(
+      {},
+      { state: "running", repos: [{ repo: "trick77/ship", state: "running" }] },
+    );
+    const { view } = renderPage([running], {
+      sandbox: {
+        state: "setup",
+        busy: true,
+        step: "setup_script",
+        stepRepo: "trick77/ship",
+      },
+    });
+    const card = () => screen.getByRole("article", { name: "apps" });
+    expect(
+      within(card()).getByText("Running the setup script of trick77/ship…"),
+    ).toHaveClass("pcard-busy");
+    expect(within(card()).queryByText(en.setupRunningNote)).toBeNull();
+    // Another project's repository: the card says its own setup runs.
+    view.rerender(
+      <ProjectsPage
+        projects={[running]}
+        loaded
+        error={null}
+        onEvent={() => {}}
+        sandbox={{
+          state: "setup",
+          busy: true,
+          step: "checkout",
+          stepRepo: "other/repo",
+        }}
+        nav={null}
+      />,
+    );
+    expect(within(card()).getByText(en.setupRunningNote)).toHaveClass(
+      "pcard-busy",
+    );
   });
 
   it("creates a project and hands it on, the form closed", async () => {

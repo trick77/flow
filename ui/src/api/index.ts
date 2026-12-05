@@ -2,6 +2,7 @@
 // namespace, EventSource streams by seq. Owner: API client area
 // (docs/ownership.md).
 export {
+  addProjectRepo,
   answerLost,
   ApiError,
   archiveSession,
@@ -44,6 +45,7 @@ export {
   postPresence,
   provideSecret,
   putPushSubscription,
+  removeProjectRepo,
   removeQueued,
   replyPermission,
   replyPlan,

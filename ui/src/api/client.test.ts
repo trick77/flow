@@ -1,6 +1,8 @@
 import {
+  addProjectRepo,
   answerLost,
   ApiError,
+  removeProjectRepo,
   markSessionSeen,
   removeQueued,
   replyPlan,
@@ -323,6 +325,29 @@ describe("API client", () => {
       ["/api/sandbox/setup-log", "GET"],
       ["/api/sandbox/setup-log?after=5", "GET"],
       ["/api/sandbox/setup-log?tail=1000", "GET"],
+    ]);
+  });
+
+  it("adds and removes a project's repositories", async () => {
+    fetchMock.mockResolvedValueOnce(respond(200, { id: "p 1" }));
+    fetchMock.mockResolvedValueOnce(respond(204));
+    await expect(addProjectRepo("p 1", { fullName: "a/b" })).resolves.toEqual({
+      id: "p 1",
+    });
+    await expect(removeProjectRepo("p 1", "r/2")).resolves.toBeUndefined();
+    expect(
+      fetchMock.mock.calls.map(([url, init]) => [
+        url,
+        init?.method,
+        init?.body,
+      ]),
+    ).toEqual([
+      [
+        "/api/projects/p%201/repos",
+        "POST",
+        JSON.stringify({ fullName: "a/b" }),
+      ],
+      ["/api/projects/p%201/repos/r%2F2", "DELETE", undefined],
     ]);
   });
 

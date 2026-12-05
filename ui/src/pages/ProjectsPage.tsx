@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type FormEvent,
@@ -9,9 +10,11 @@ import {
 import { useTranslation } from "react-i18next";
 
 import {
+  addProjectRepo,
   ApiError,
   deleteProject,
   errorCode,
+  removeProjectRepo,
   retrySetup,
   updateProject,
 } from "../api";
@@ -19,14 +22,23 @@ import type {
   ErrorCode,
   Project,
   ProjectColor,
+  ProjectRepo,
   Sandbox,
 } from "../api/types.gen";
 import { formatDate, formatNumber } from "../i18n/format";
 import { BADGE_COLORS, badgeColor, Icon, projectBadge } from "../shell";
+import { useSandboxStep } from "../shell/sandboxStep";
 import type { Answer } from "../sidebar/useSessions";
-import { AddProject } from "./AddProject";
+import { AddProject, useGitHubSource } from "./AddProject";
 import { DefaultModelSelect } from "./DefaultModelField";
+import { repoKey } from "./github";
 import { Page } from "./Page";
+import {
+  RepoByName,
+  RepoChips,
+  RepoPicker,
+  type ChosenRepo,
+} from "./RepoPicker";
 import { SetupLog } from "./SetupLog";
 
 // ProjectsPage lists the projects with their setup state and creates,
@@ -104,6 +116,7 @@ export function ProjectsPage({
               project={p}
               open={openSessions[p.id] ?? 0}
               onEvent={onEvent}
+              sandbox={sandbox}
             />
           ))}
         </div>
@@ -188,19 +201,23 @@ function ColorPicker({
 
 // ProjectCard is one project: its repositories, its setup state and what can
 // be done with it now. Delete asks first. The name is renamed in place, the
-// default model and the badge colour picked in the facts. A failed setup
-// shows which repositories failed, their setup log and a retry; a running
-// one its setup log as it grows.
+// repositories edited in place, the default model and the badge colour
+// picked in the facts. A failed setup shows which repositories failed, their
+// setup log and a retry; a running one its setup log as it grows and, while
+// the sandbox works on one of its repositories, the step it runs.
 function ProjectCard({
   project,
   open,
   onEvent,
+  sandbox,
 }: {
   project: Project;
   open: number;
   onEvent: (e: Answer) => void;
+  sandbox?: Sandbox;
 }) {
   const { t } = useTranslation("projects");
+  const stepOf = useSandboxStep();
   // sending: this card's own request is under way.
   const [sending, setSending] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -227,6 +244,15 @@ function ProjectCard({
   const setupRunning = setup === "running";
   if (showLog && !setupFailed && !setupRunning) setShowLog(false);
   const [renaming, setRenaming] = useState(false);
+  const [editingRepos, setEditingRepos] = useState(false);
+  // The step the sandbox runs, when it works on one of these repositories.
+  const stepRepo = sandbox?.stepRepo;
+  const stepText =
+    setupRunning &&
+    stepRepo !== undefined &&
+    project.repos.some((r) => repoKey(r.fullName) === repoKey(stepRepo))
+      ? stepOf(sandbox)
+      : null;
 
   const run = (call: () => Promise<void>) => {
     setSending(true);
@@ -416,14 +442,36 @@ function ProjectCard({
           }}
         />
       )}
-      <ul className="prepos" aria-label={t("reposIn", { name: project.name })}>
-        {project.repos.map((r) => (
-          <li key={r.id} className="chip">
-            <Icon name="repo" />
-            <span className="mono">{r.fullName}</span>
-          </li>
-        ))}
-      </ul>
+      {editingRepos ? (
+        <RepoEditor
+          project={project}
+          onEvent={onEvent}
+          onDone={() => setEditingRepos(false)}
+        />
+      ) : (
+        <div className="prepos-row">
+          <ul
+            className="prepos"
+            aria-label={t("reposIn", { name: project.name })}
+          >
+            {project.repos.map((r) => (
+              <li key={r.id} className="chip">
+                <Icon name="repo" />
+                <span className="mono">{r.fullName}</span>
+              </li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            className="btn sm ghost"
+            aria-label={t("reposEdit", { name: project.name })}
+            title={t("reposEdit", { name: project.name })}
+            onClick={() => setEditingRepos(true)}
+          >
+            <Icon name="edit" />
+          </button>
+        </div>
+      )}
       <dl>
         <dt>{t("created")}</dt>
         <dd>{formatDate(new Date(project.createdAt))}</dd>
@@ -466,7 +514,7 @@ function ProjectCard({
         </p>
       )}
       {setup === "running" && (
-        <p className="pcard-busy">{t("setupRunningNote")}</p>
+        <p className="pcard-busy">{stepText ?? t("setupRunningNote")}</p>
       )}
       {confirm && (
         <div className="confirm" role="alertdialog" aria-label={project.name}>
@@ -521,6 +569,215 @@ function ProjectCard({
         </div>
       )}
     </article>
+  );
+}
+
+type RepoFailure =
+  | "invalidRepos"
+  | "repoStillRemoving"
+  | "notFoundPublic"
+  | "repoLast"
+  | { code: ErrorCode };
+
+// repoFailure is the sentence for a refused add or removal: the field's own
+// where the API names one, else the code's. github_not_connected on an add
+// means it was not found as a public one.
+function repoFailure(err: unknown): RepoFailure {
+  if (err instanceof ApiError) {
+    if (err.field === "fullName") {
+      if (err.code === "invalid_request") return "invalidRepos";
+      if (err.code === "conflict") return "repoStillRemoving";
+    }
+    if (err.code === "github_not_connected") return "notFoundPublic";
+    if (err.field === "repoId" && err.code === "invalid_request") {
+      return "repoLast";
+    }
+  }
+  return { code: errorCode(err) };
+}
+
+// RepoEditor edits a project's repositories in its card: the chips with a
+// remove button (none for the last one; a removal asks first and names the
+// archived sessions it deletes) and a way to add one: the GitHub picker
+// while GitHub is connected, else by name. A pick is sent at once; its
+// answer sets the card's repositories. One request at a time.
+function RepoEditor({
+  project,
+  onEvent,
+  onDone,
+}: {
+  project: Project;
+  onEvent: (e: Answer) => void;
+  onDone: () => void;
+}) {
+  const { t } = useTranslation("projects");
+  const uid = useId();
+  const [source, setSource] = useGitHubSource();
+  const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState<RepoFailure | null>(null);
+  // removing: the id of the repository whose removal is asked about.
+  const [removing, setRemoving] = useState<string | null>(null);
+  // listFailed: the picker's list failed (not a lost connection); adding by
+  // name is offered beside it.
+  const [listFailed, setListFailed] = useState(false);
+  const chosen: ChosenRepo[] = project.repos.map((r) => ({
+    fullName: r.fullName,
+    locked: false,
+  }));
+  const removable = project.repos.length > 1;
+  const asked = removable
+    ? project.repos.find((r) => r.id === removing)
+    : undefined;
+  const connected = source.kind === "connected";
+
+  const add = (r: ChosenRepo) => {
+    if (sending) return;
+    setSending(true);
+    setFailed(null);
+    setRemoving(null);
+    const was = project.repos;
+    addProjectRepo(project.id, { fullName: r.fullName }).then(
+      (p) => {
+        setSending(false);
+        onEvent({
+          kind: "project.updated",
+          project: p,
+          projectId: p.id,
+          set: ["repos"],
+          was: { repos: was },
+        });
+      },
+      (err: unknown) => {
+        setSending(false);
+        const f = repoFailure(err);
+        setFailed(f);
+        // The server found no connection after all: adding by name it is.
+        if (f === "notFoundPublic" && connected) {
+          setListFailed(false);
+          setSource({ kind: "offer", expired: true });
+        }
+      },
+    );
+  };
+  const ask = (fullName: string) => {
+    const r = project.repos.find(
+      (x) => repoKey(x.fullName) === repoKey(fullName),
+    );
+    if (r) {
+      setFailed(null);
+      setRemoving(r.id);
+    }
+  };
+  const remove = (repo: ProjectRepo) => {
+    setSending(true);
+    setFailed(null);
+    setRemoving(null);
+    const was = project.repos;
+    removeProjectRepo(project.id, repo.id).then(
+      () => {
+        setSending(false);
+        onEvent({
+          kind: "project.updated",
+          project: { ...project, repos: was.filter((x) => x.id !== repo.id) },
+          projectId: project.id,
+          set: ["repos"],
+          was: { repos: was },
+        });
+      },
+      (err: unknown) => {
+        setSending(false);
+        setFailed(repoFailure(err));
+      },
+    );
+  };
+
+  const archived = asked?.archivedSessions ?? 0;
+  const labelId = `${uid}-label`;
+  return (
+    <div
+      className="pcard-repos"
+      role="group"
+      aria-label={t("reposIn", { name: project.name })}
+    >
+      <fieldset className="pcard-repos-ed" disabled={sending}>
+        <span className="sr" id={labelId}>
+          {t("reposIn", { name: project.name })}
+        </span>
+        {connected ? (
+          <RepoPicker
+            chosen={chosen}
+            onAdd={add}
+            onRemove={removable ? ask : undefined}
+            onDisconnected={() => {
+              setListFailed(false);
+              setSource({ kind: "offer", expired: true });
+            }}
+            onFailed={setListFailed}
+            labelId={labelId}
+          />
+        ) : (
+          <RepoChips chosen={chosen} onRemove={removable ? ask : undefined} />
+        )}
+        {(connected ? listFailed : source.kind !== "loading") && (
+          <RepoByName
+            chosen={chosen}
+            onAdd={add}
+            label={connected ? t("byNameOr") : t("byName")}
+          />
+        )}
+      </fieldset>
+      {asked && (
+        <div className="confirm" role="alertdialog" aria-label={asked.fullName}>
+          {t("repoRemoveConfirm", {
+            repo: asked.fullName,
+            project: project.name,
+          })}
+          {archived > 0 && (
+            <>
+              {" "}
+              {t("repoRemoveArchived", {
+                count: archived,
+                n: formatNumber(archived),
+              })}
+            </>
+          )}
+          <div className="row-inline">
+            <button
+              type="button"
+              className="btn sm danger"
+              disabled={sending}
+              onClick={() => remove(asked)}
+            >
+              {t("repoRemoveAction")}
+            </button>
+            <button
+              type="button"
+              className="btn sm ghost"
+              onClick={() => setRemoving(null)}
+            >
+              {t("cancel")}
+            </button>
+          </div>
+        </div>
+      )}
+      {failed && (
+        <p className="pcard-err" role="alert">
+          {typeof failed === "string"
+            ? t(failed)
+            : t(failed.code, { ns: "errors" })}
+        </p>
+      )}
+      <div className="row-inline pcard-repos-foot">
+        <button
+          type="button"
+          className="btn sm"
+          disabled={sending}
+          onClick={onDone}
+        >
+          {t("reposDone")}
+        </button>
+      </div>
+    </div>
   );
 }
 

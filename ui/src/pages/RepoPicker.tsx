@@ -50,13 +50,14 @@ export function LockMark() {
   );
 }
 
-// RepoChips are the chosen repositories, each removable.
+// RepoChips are the chosen repositories, each removable while onRemove is
+// given.
 export function RepoChips({
   chosen,
   onRemove,
 }: {
   chosen: ChosenRepo[];
-  onRemove: (fullName: string) => void;
+  onRemove?: (fullName: string) => void;
 }) {
   const { t } = useTranslation("projects");
   if (chosen.length === 0) return null;
@@ -69,14 +70,16 @@ export function RepoChips({
             {r.fullName}
           </span>
           {r.locked && <LockMark />}
-          <button
-            type="button"
-            className="rpk-x"
-            aria-label={t("repoRemove", { name: r.fullName })}
-            onClick={() => onRemove(r.fullName)}
-          >
-            <Icon name="x" />
-          </button>
+          {onRemove && (
+            <button
+              type="button"
+              className="rpk-x"
+              aria-label={t("repoRemove", { name: r.fullName })}
+              onClick={() => onRemove(r.fullName)}
+            >
+              <Icon name="x" />
+            </button>
+          )}
         </li>
       ))}
     </ul>
@@ -119,7 +122,8 @@ type Option =
 // cannot be added; a search that reads as owner/name and is not listed
 // offers to add it by name. Keyboard: arrows move, Enter picks, Escape
 // clears the search, then closes; Backspace in an empty search removes the
-// last chip (not while held). onDisconnected: the API answered
+// last chip (not while held). Without onRemove the chosen ones stay chosen.
+// onDisconnected: the API answered
 // github_not_connected; onFailed: whether the list failed otherwise (the
 // form then offers adding by name).
 export function RepoPicker({
@@ -133,7 +137,7 @@ export function RepoPicker({
 }: {
   chosen: ChosenRepo[];
   onAdd: (r: ChosenRepo) => void;
-  onRemove: (fullName: string) => void;
+  onRemove?: (fullName: string) => void;
   onDisconnected: () => void;
   onFailed?: (failed: boolean) => void;
   labelId: string;
@@ -318,7 +322,7 @@ export function RepoPicker({
       setQuery("");
       return;
     }
-    if (chosenKeys.has(repoKey(o.repo.fullName))) onRemove(o.repo.fullName);
+    if (chosenKeys.has(repoKey(o.repo.fullName))) onRemove?.(o.repo.fullName);
     else if (!o.clash) {
       onAdd({ fullName: o.repo.fullName, locked: isLocked(o.repo) });
     }
@@ -326,7 +330,7 @@ export function RepoPicker({
 
   const removeLast = () => {
     const last = chosen[chosen.length - 1];
-    if (last) onRemove(last.fullName);
+    if (last) onRemove?.(last.fullName);
   };
 
   const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {

@@ -25,8 +25,18 @@ export type SessionPatch = Partial<
   >
 >;
 
-// The fields of a project the owner's own request sets (updateProject).
-export type ProjectField = "name" | "defaultModel" | "color";
+// The fields of a project the owner's own request sets (updateProject,
+// addProjectRepo, removeProjectRepo).
+export type ProjectField = "name" | "defaultModel" | "color" | "repos";
+
+// sameField: a project field holds the same value in both; repositories are
+// the same when their ids are, in the same order.
+function sameField(f: ProjectField, a: unknown, b: unknown): boolean {
+  if (f !== "repos") return a === b;
+  const ids = (v: unknown) =>
+    (v as Project["repos"] | undefined)?.map((r) => r.id).join("\n");
+  return ids(a) === ids(b);
+}
 
 // Answer is the answer to the owner's own request as an event. set names the
 // project fields that request set; an answer applies only those. was holds
@@ -102,7 +112,8 @@ export function applyAnswer(lists: Lists, e: Answer): Lists {
       const taken = (p: Project) =>
         set.filter(
           (f) =>
-            p[f] !== answer[f] && (was[f] === undefined || p[f] === was[f]),
+            !sameField(f, p[f], answer[f]) &&
+            (was[f] === undefined || sameField(f, p[f], was[f])),
         );
       const known = lists.projects.find((p) => p.id === e.projectId);
       if (!known || taken(known).length === 0) return lists;

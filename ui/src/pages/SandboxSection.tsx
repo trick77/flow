@@ -14,6 +14,7 @@ import {
 import type { ErrorCode, Sandbox, SandboxState } from "../api/types.gen";
 import { formatDateTime } from "../i18n/format";
 import { Icon } from "../shell";
+import { useSandboxStep } from "../shell/sandboxStep";
 import { SetupLog } from "./SetupLog";
 
 const stateKeys = {
@@ -134,6 +135,7 @@ export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
   // sandbox turns busy is dropped (the owner asked about a sandbox that has
   // changed since).
   const busy = sandboxBusy(sb);
+  const stepText = useSandboxStep()(sb);
   const [wasBusy, setWasBusy] = useState(busy);
   if (busy !== wasBusy) {
     setWasBusy(busy);
@@ -283,6 +285,7 @@ export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
         {sb.outdated && (
           <p className="conn-note ds">{t("sandboxOutdatedHint")}</p>
         )}
+        {busy && stepText && <p className="conn-note ds">{stepText}</p>}
         {busy && <p className="conn-note ds">{t("sandboxBusyNote")}</p>}
         {confirm && !busy && (
           <div className="confirm" role="alertdialog" aria-label={t("sandbox")}>

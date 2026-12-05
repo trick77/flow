@@ -44,6 +44,8 @@ export function Page({
           <SandboxChip
             state={sandbox.state}
             busy={sandboxBusy(sandbox)}
+            step={sandbox.step}
+            stepRepo={sandbox.stepRepo}
             onPage
           />
         )}
