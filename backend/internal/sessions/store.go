@@ -1,6 +1,6 @@
-// Package sessions is Flow's side of sessions: creation with worktrees, the child-session rules, following every
-// session's event log through flowd and mirroring its status into the database (owner: sessions area,
-// docs/ownership.md).
+// Package sessions is Flow's side of sessions: creation with worktrees, following every session's event log through
+// flowd and mirroring its status into the database (owner: sessions area, docs/ownership.md). The child-session
+// rules are designed, not built: of them only a stored mode_cap is enforced (mode_above_cap).
 package sessions
 
 import (

@@ -1,7 +1,9 @@
 // Package flowdproto is the Flow↔flowd protocol: HTTP/1.1 with JSON bodies and server-sent events, Flow always the
 // client, over the Incus bridge to the sandbox's flowd on Port. API is the one interface both ends implement: the
-// HTTP client in Flow (flowd runtime area), flowd's core behind its HTTP server, and flowdfake for Flow's tests and
-// the UI demo. docs/architecture.md explains the rules; this file holds the wire names.
+// HTTP client in Flow (flowd runtime area), flowd's core behind its HTTP server, and flowdfake for Flow's tests.
+// docs/architecture.md explains the rules; this file holds the wire names. The control stream (RouteControl,
+// ControlRequest and its data types) is designed, not built: flowdclient answers ErrUnsupported, flowd serves no
+// control route, only flowdfake implements it.
 //
 // Authentication: every request carries "Authorization: Bearer <token>", the sandbox's token Flow generated and
 // pushed to /etc/flow/flowd.json through the Incus file API; it authenticates Flow to flowd, since anything on the
@@ -315,9 +317,9 @@ type SessionSpec struct {
 	// as a standard one.
 	Role   string      `json:"role,omitempty"`
 	Agents []AgentSpec `json:"agents,omitempty"`
-	// Replay plays the recorded demo turn for every message instead of starting the provider's agent: tests and the
-	// demo mode, whichever provider the session names. Provider decides the adapter otherwise: the Claude sidecar, or
-	// the OpenCode adapter over the sandbox's opencode serve.
+	// Replay plays the recorded demo turn for every message instead of starting the provider's agent: tests and
+	// demos (BACKEND_SESSION_REPLAY), whichever provider the session names. Provider decides the adapter otherwise:
+	// the Claude sidecar, or the OpenCode adapter over the sandbox's opencode serve.
 	Replay bool `json:"replay,omitempty"`
 	// Record has the Claude sidecar append every raw SDK message beside the session's log (layout.SDKRecording),
 	// for contract fixtures from real runs. Off by default; read at each host start.
@@ -409,7 +411,8 @@ type CommandResult struct {
 	Queued bool `json:"queued,omitempty"`
 }
 
-// ControlKind is a request flowd raises for Flow to decide: the child-session tools and the gate queue.
+// ControlKind is a request flowd raises for Flow to decide: the child-session tools and the gate queue. Designed, not
+// built: nothing raises or decides one yet.
 type ControlKind string
 
 // ControlKind values.
@@ -423,8 +426,8 @@ const (
 	ControlGateRelease ControlKind = "gate.release"
 )
 
-// ControlRequest is one item of the control stream. flowd keeps unanswered requests and sends them again to every
-// new control stream until replied to; Flow treats ID as an idempotency key.
+// ControlRequest is one item of the control stream (designed, not built). flowd keeps unanswered requests and sends
+// them again to every new control stream until replied to; Flow treats ID as an idempotency key.
 type ControlRequest struct {
 	ID string `json:"id"`
 	// Session is the calling session as flowd identified it (MCP token, gate shim's session directory). Flow checks
@@ -481,8 +484,8 @@ type ChildInfo struct {
 	LastText string               `json:"lastText,omitempty"`
 }
 
-// GateAcquire is the data of gate.acquire, raised by the make shim; Flow replies once the run may start, and sends
-// gate.update commands to the session while it waits.
+// GateAcquire is the data of gate.acquire, to be raised by the make shim (designed, not built); Flow replies once
+// the run may start, and sends gate.update commands to the session while it waits.
 type GateAcquire struct {
 	Repo string `json:"repo"`
 	Dir  string `json:"dir"`
