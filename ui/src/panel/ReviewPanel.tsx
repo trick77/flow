@@ -18,6 +18,7 @@ import type {
   Worktree,
 } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
+import { openPreview, usePreviewSession } from "../preview";
 import { ErrorBoundary } from "../shell/ErrorBoundary";
 import { Icon } from "../shell/Icon";
 import { readStored, STORAGE_KEYS, writeStored } from "../shell/storage";
@@ -60,7 +61,68 @@ const changeKeys = {
   renamed: "changeRenamed",
 } as const;
 
-function FileDiff({ file, id }: { file: DiffFile; id: string }) {
+// worktreeDir is the directory a repository's worktree has in the session
+// (layout.Worktree: the base name of its path), the first segment of a files
+// preview's path; without the path, the repository's name after the slash.
+export function worktreeDir(w: Pick<Worktree, "path" | "repo">): string {
+  const base = w.path.split("/").filter((p) => p !== "");
+  if (base.length > 0) return base[base.length - 1];
+  const name = w.repo.split("/");
+  return name[name.length - 1];
+}
+
+// pagePath is a worktree file's path in the session's files preview.
+export function pagePath(dir: string, path: string): string {
+  return "/" + [dir, ...path.split("/")].map(encodeURIComponent).join("/");
+}
+
+// htmlPage: a changed file a browser shows as a page, still there.
+function htmlPage(file: DiffFile): boolean {
+  return file.change !== "deleted" && /\.html?$/i.test(file.path);
+}
+
+// OpenPage opens a changed HTML file in a new tab through the session's
+// files preview (port 0), signed in.
+function OpenPage({ sessionId, to }: { sessionId: string; to: string }) {
+  const { t } = useTranslation("panel");
+  const [failed, setFailed] = useState<string | null>(null);
+  const open = () => {
+    setFailed(null);
+    void openPreview(sessionId, 0, to).then((r) => {
+      if (r === "opened") return;
+      setFailed(
+        r === "blocked"
+          ? t("popupBlocked", { ns: "preview" })
+          : `${t("openFailed", { ns: "preview" })} ${t(r, { ns: "errors" })}`,
+      );
+    });
+  };
+  return (
+    <>
+      <button type="button" className="btn sm dfile-open" onClick={open}>
+        {t("openPage")}
+      </button>
+      {failed && (
+        <span className="dfile-err" role="alert">
+          {failed}
+        </span>
+      )}
+    </>
+  );
+}
+
+function FileDiff({
+  file,
+  id,
+  sessionId,
+  dir,
+}: {
+  file: DiffFile;
+  id: string;
+  sessionId: string;
+  // dir: the worktree's directory, while previews are on; else no action.
+  dir?: string;
+}) {
   const { t } = useTranslation("panel");
   const change =
     file.change in changeKeys
@@ -84,6 +146,9 @@ function FileDiff({ file, id }: { file: DiffFile; id: string }) {
           </span>
         )}
         <Counts added={file.added} removed={file.removed} />
+        {dir !== undefined && htmlPage(file) && (
+          <OpenPage sessionId={sessionId} to={pagePath(dir, file.path)} />
+        )}
       </h3>
       {file.binary ? (
         <p className="dnote">{t("binary")}</p>
@@ -137,7 +202,17 @@ function HunkRows({
 // Line numbers without grouping: a gutter reads 1234, not 1'234.
 const formatLine = (n: number) => formatNumber(n, { useGrouping: false });
 
-function DiffBody({ diff, branch }: { diff: Diff; branch: string }) {
+function DiffBody({
+  diff,
+  branch,
+  sessionId,
+  dir,
+}: {
+  diff: Diff;
+  branch: string;
+  sessionId: string;
+  dir?: string;
+}) {
   const { t } = useTranslation("panel");
   const totals = diffTotals(diff.files);
   const jump = (id: string) => {
@@ -176,7 +251,13 @@ function DiffBody({ diff, branch }: { diff: Diff; branch: string }) {
             ))}
           </ul>
           {diff.files.map((f, i) => (
-            <FileDiff key={f.path} file={f} id={fileId(i)} />
+            <FileDiff
+              key={f.path}
+              file={f}
+              id={fileId(i)}
+              sessionId={sessionId}
+              dir={dir}
+            />
           ))}
         </>
       )}
@@ -354,6 +435,11 @@ export function ReviewPanel({
   const closeBtn = useRef<HTMLButtonElement>(null);
   const picked = worktrees?.find((w) => w.repoId === repoId) ?? worktrees?.[0];
   const state = useDiff(sessionId, picked?.repoId, rev);
+  // HTML files open in a tab while previews are on: the session's shared
+  // poll has read the ports (off: not set up on this server).
+  const previews = usePreviewSession();
+  const pagesOn =
+    previews?.sessionId === sessionId && previews.state.kind === "ready";
 
   // The centre's width bounds the panel's.
   const [room, setRoom] = useState(() => window.innerWidth);
@@ -405,7 +491,16 @@ export function ReviewPanel({
     if (worktrees !== undefined && worktrees.length === 0) {
       return <p className="rp-empty">{t("noWorktree")}</p>;
     }
-    if (state.diff) return <DiffBody diff={state.diff} branch={branch} />;
+    if (state.diff) {
+      return (
+        <DiffBody
+          diff={state.diff}
+          branch={branch}
+          sessionId={sessionId}
+          dir={pagesOn && picked ? worktreeDir(picked) : undefined}
+        />
+      );
+    }
     return (
       <p className="rp-empty" role="status">
         {t("loading")}

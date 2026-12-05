@@ -13,6 +13,7 @@ import {
   usePushSync,
 } from "./notifications";
 import { ArchivedPage, ProjectsPage, SettingsPage } from "./pages";
+import { parseLabel, shortId } from "./preview";
 import {
   DrawerContext,
   MenuButton,
@@ -218,6 +219,28 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     onView: onTargetView,
     reload,
   });
+  // ?preview=<host label>&to=<path>: a signed-out preview page sent the
+  // owner here. Its session opens with the header's preview list open, to
+  // open the preview again signed in. Read once, at mount; the address loses
+  // it right away. An unknown label is ignored.
+  const [previewQuery] = useState(() => previewQueryShort(location.search));
+  useEffect(() => {
+    if (previewQuery !== undefined) stripPreviewQuery();
+  }, [previewQuery]);
+  // pendingShort: the query's session, until the list is loaded. Resolved
+  // during render, not in an effect: the session opens in this very frame.
+  const [pendingShort, setPendingShort] = useState(previewQuery);
+  const [previewAsk, setPreviewAsk] = useState<string>();
+  if (pendingShort !== undefined && loaded) {
+    setPendingShort(undefined);
+    const id = sessionIds.find((s) => shortId(s) === pendingShort);
+    if (id !== undefined) {
+      setEchoFor((e) => (e?.sessionId === id ? e : undefined));
+      setPicked(id);
+      setView("session");
+      setPreviewAsk(id);
+    }
+  }
   // A session just started is listed at once, before the stream announces
   // it, and opens if New session is still on screen; started from a hidden
   // New session it stays in the list and the view stays as it is.
@@ -434,6 +457,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 echo={
                   echoFor?.sessionId === selected.id ? echoFor.echo : undefined
                 }
+                previewAsk={previewAsk === selected.id ? 1 : undefined}
               />
             </ViewBoundary>
           ) : view !== "session" ? null : (
@@ -462,4 +486,21 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
       </div>
     </DrawerContext.Provider>
   );
+}
+
+// previewQueryShort is the session short id in a ?preview=<host label>
+// query (flow-<short>-<port>), undefined without one; "" for a label that is
+// none.
+function previewQueryShort(search: string): string | undefined {
+  const label = new URLSearchParams(search).get("preview");
+  if (label === null) return undefined;
+  return parseLabel(label)?.short ?? "";
+}
+
+// stripPreviewQuery drops ?preview and its to from the address.
+function stripPreviewQuery() {
+  const url = new URL(window.location.href);
+  url.searchParams.delete("preview");
+  url.searchParams.delete("to");
+  window.history.replaceState(window.history.state, "", url.toString());
 }

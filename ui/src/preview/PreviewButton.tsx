@@ -17,6 +17,7 @@ import {
   parsePort,
   type OpenResult,
 } from "./openPreview";
+import { usePreviewSession } from "./PreviewContext";
 import { POLL_MS, usePreviews } from "./usePreviews";
 import "./preview.css";
 
@@ -46,7 +47,11 @@ export function usePreviewTargets(
   enabled: boolean,
   files: PreviewFile[] = NO_FILES,
 ): PreviewTargets | null {
-  const { state, refresh } = usePreviews(sessionId, enabled);
+  // Under a PreviewProvider of this session the shared poll answers.
+  const shared = usePreviewSession();
+  const ctx = shared?.sessionId === sessionId ? shared : null;
+  const own = usePreviews(sessionId, enabled && !ctx);
+  const { state, refresh } = ctx ?? own;
   const failed = state.kind === "error";
   useEffect(() => {
     if (!enabled || !failed) return;
@@ -71,12 +76,15 @@ export function PreviewPopup({
   anchor,
   onClose,
   className = "",
+  note = false,
 }: {
   sessionId: string;
   targets: PreviewTargets;
   anchor: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
   className?: string;
+  // note: the list opened by itself, from a signed-out preview page.
+  note?: boolean;
 }) {
   const { t } = useTranslation("preview");
   const root = useRef<HTMLDivElement>(null);
@@ -176,6 +184,7 @@ export function PreviewPopup({
       <div className="pop-h" aria-hidden="true">
         {t("listLabel")}
       </div>
+      {note && <p className="pv-note">{t("fromPreview")}</p>}
       <div role="menu" aria-label={t("listLabel")}>
         {targets.files.map((f) => (
           <button
@@ -277,7 +286,15 @@ function PreviewMenuButton({
 }) {
   const { t } = useTranslation("preview");
   const button = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
+  // Under the session's provider the list's state is shared: a card's
+  // "+n more" and a signed-out preview page open it.
+  const shared = usePreviewSession();
+  const ctx = shared?.sessionId === sessionId ? shared : null;
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = ctx ? ctx.list.open : ownOpen;
+  const note = ctx?.list.note ?? false;
+  const setOpen = (o: boolean) =>
+    ctx ? ctx.setList({ open: o, note: false }) : setOwnOpen(o);
   const one =
     targets.ports.length === 1 && targets.files.length === 0
       ? t("port", { port: String(targets.ports[0].port) })
@@ -291,7 +308,7 @@ function PreviewMenuButton({
         title={t("buttonHint")}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => setOpen(!open)}
       >
         <span className="chip-dot pv-dot" aria-hidden="true" />
         <span className="pv-btn-t">{t("button")}</span>
@@ -302,6 +319,7 @@ function PreviewMenuButton({
           sessionId={sessionId}
           targets={targets}
           anchor={button}
+          note={note}
           onClose={() => setOpen(false)}
         />
       )}

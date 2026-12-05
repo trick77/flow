@@ -35,6 +35,7 @@ import {
 import type { Folded, Thinking, TimelineItem } from "./fold";
 import { PermissionCard } from "./PermissionCard";
 import { PlanCard } from "./PlanCard";
+import { PreviewCard } from "./PreviewCard";
 import { QuestionCard } from "./QuestionCard";
 import { SecretCard } from "./SecretCard";
 
@@ -121,6 +122,8 @@ const Item = memo(function Item({
       return <ResumedDivider item={item} />;
     case "notice":
       return <NoticeRow item={item} />;
+    case "preview":
+      return <PreviewCard item={item} sessionId={sessionId} />;
   }
 });
 

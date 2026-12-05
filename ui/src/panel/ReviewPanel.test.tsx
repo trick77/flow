@@ -10,7 +10,8 @@ import {
 import type { Diff, Worktree } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import { STORAGE_KEYS } from "../shell/storage";
-import { ReviewPanel } from "./ReviewPanel";
+import { PreviewProvider } from "../preview";
+import { ReviewPanel, worktreeDir } from "./ReviewPanel";
 
 const en = resources.en.panel;
 
@@ -422,5 +423,102 @@ describe("ReviewPanel", () => {
     expect(props.onClose).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: en.close }));
     await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("ReviewPanel: a changed HTML page", () => {
+  const ID = "0190a1b2-c3d4-7e5f-8a9b-0123456789ab";
+  const PAGES = `/api/sessions/${ID}/repos/r1/diff`;
+  const LIST = `/api/sessions/${ID}/previews`;
+  const html: Diff = {
+    ...diff,
+    truncated: false,
+    files: [
+      {
+        path: "web/my page.html",
+        change: "added",
+        added: 3,
+        removed: 0,
+        hunks: [],
+      },
+      { path: "old.htm", change: "deleted", added: 0, removed: 2, hunks: [] },
+      { path: "src/a.ts", change: "modified", added: 1, removed: 0, hunks: [] },
+    ],
+  };
+  const panel = (
+    <ReviewPanel
+      sessionId={ID}
+      branch="feat/x"
+      worktrees={[{ ...wt("r1", "org/app"), path: "/w/.sessions/s/app-dir" }]}
+      rev={0}
+      onRepo={vi.fn()}
+      onRefresh={vi.fn()}
+      onClose={vi.fn()}
+    />
+  );
+
+  it("opens a page that is still there in a new tab, signed in", async () => {
+    const calls = serve({
+      [PAGES]: [{ status: 200, body: html }],
+      [LIST]: [{ status: 200, body: { items: [] } }],
+      [`/api/sessions/${ID}/previews/0/ticket?to=%2Fapp-dir%2Fweb%2Fmy%2520page.html`]:
+        [{ status: 201, body: { url: "https://t.example/" } }],
+    });
+    const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+    const open = vi.fn(() => tab);
+    vi.stubGlobal("open", open);
+    render(
+      <PreviewProvider sessionId={ID} enabled>
+        {panel}
+      </PreviewProvider>,
+    );
+    const page = await screen.findByRole("region", {
+      name: "web/my page.html",
+    });
+    await waitFor(() =>
+      expect(
+        within(page).getByRole("button", { name: en.openPage }),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      within(screen.getByRole("region", { name: "old.htm" })).queryByRole(
+        "button",
+      ),
+    ).toBeNull();
+    expect(
+      within(screen.getByRole("region", { name: "src/a.ts" })).queryByRole(
+        "button",
+      ),
+    ).toBeNull();
+    fireEvent.click(within(page).getByRole("button", { name: en.openPage }));
+    expect(open).toHaveBeenCalledWith("", "_blank");
+    await waitFor(() => expect(tab.location.href).toBe("https://t.example/"));
+    expect(calls).toContain(
+      `POST /api/sessions/${ID}/previews/0/ticket?to=%2Fapp-dir%2Fweb%2Fmy%2520page.html`,
+    );
+  });
+
+  it("offers nothing while previews are off", async () => {
+    serve({
+      [PAGES]: [{ status: 200, body: html }],
+      [LIST]: [{ status: 501, body: { code: "not_implemented" } }],
+    });
+    render(
+      <PreviewProvider sessionId={ID} enabled>
+        {panel}
+      </PreviewProvider>,
+    );
+    const page = await screen.findByRole("region", {
+      name: "web/my page.html",
+    });
+    await act(async () => {});
+    expect(within(page).queryByRole("button")).toBeNull();
+  });
+
+  it("names the worktree's directory by its path, else the repo's name", () => {
+    expect(
+      worktreeDir({ path: "/w/.sessions/s/app-dir", repo: "org/app" }),
+    ).toBe("app-dir");
+    expect(worktreeDir({ path: "", repo: "org/app" })).toBe("app");
   });
 });
