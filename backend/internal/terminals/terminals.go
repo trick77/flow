@@ -31,9 +31,9 @@ type ProjectStore interface {
 	Get(ctx context.Context, id string) (projects.Project, error)
 }
 
-// API implements httpapi.Terminals. A terminal's id names its session (or, for one in a project's home, its
-// project) and a slot, so the id alone leads back to the sandbox after a Flow restart: Flow keeps no terminal
-// state. One slot per session for now; the id format leaves room for more.
+// API implements httpapi.Terminals. A terminal's id names its session and a slot, so the id alone leads back to the
+// sandbox after a Flow restart: Flow keeps no terminal state. One slot per session for now; the id format leaves
+// room for more.
 type API struct {
 	Sessions  SessionStore
 	Projects  ProjectStore
@@ -71,69 +71,45 @@ func (t *touching) Write(p []byte) (int, error) {
 
 var _ httpapi.Terminals = (*API)(nil)
 
-// Id prefixes: a session's terminal, a project home's.
-const (
-	sessionPrefix = "s-"
-	projectPrefix = "p-"
-)
+// sessionPrefix starts every terminal id.
+const sessionPrefix = "s-"
 
 // SessionTerminalID is the id of a session's terminal in slot (from 1).
 func SessionTerminalID(sessionID string, slot int) string {
 	return sessionPrefix + sessionID + "-" + strconv.Itoa(slot)
 }
 
-// ProjectTerminalID is the id of a terminal in a project's sandbox home.
-func ProjectTerminalID(projectID string, slot int) string {
-	return projectPrefix + projectID + "-" + strconv.Itoa(slot)
-}
-
-// target is what a terminal id names.
-type target struct {
-	sessionID, projectID string
-}
-
-// parseID splits an id; ok is false for one this package never made (and for one flowd would refuse as a name).
-func parseID(id string) (target, bool) {
+// parseID returns the session a terminal id names; ok is false for an id this package never made (and for one
+// flowd would refuse as a name).
+func parseID(id string) (sessionID string, ok bool) {
 	if !layout.ValidName(id) {
-		return target{}, false
+		return "", false
 	}
 	i := strings.LastIndexByte(id, '-')
 	if i < 0 {
-		return target{}, false
+		return "", false
 	}
 	if n, err := strconv.Atoi(id[i+1:]); err != nil || n < 1 || strconv.Itoa(n) != id[i+1:] {
-		return target{}, false
+		return "", false
 	}
-	switch rest := id[:i]; {
-	case strings.HasPrefix(rest, sessionPrefix) && len(rest) > len(sessionPrefix):
-		return target{sessionID: rest[len(sessionPrefix):]}, true
-	case strings.HasPrefix(rest, projectPrefix) && len(rest) > len(projectPrefix):
-		return target{projectID: rest[len(projectPrefix):]}, true
+	if rest := id[:i]; strings.HasPrefix(rest, sessionPrefix) && len(rest) > len(sessionPrefix) {
+		return rest[len(sessionPrefix):], true
 	}
-	return target{}, false
+	return "", false
 }
 
-// project checks that the session or project a terminal belongs to exists; not_found for an id that names nothing.
+// project checks that the session a terminal belongs to exists; not_found for an id that names nothing.
 // archived: the terminal belongs to an archived session.
 func (a *API) project(ctx context.Context, id string) (archived bool, err error) {
-	t, ok := parseID(id)
+	sessionID, ok := parseID(id)
 	if !ok {
 		return false, apitypes.Fail(apitypes.ErrorCodeNotFound, "")
 	}
-	if t.sessionID != "" {
-		se, err := a.Sessions.Get(ctx, t.sessionID)
-		if errors.Is(err, sessions.ErrNotFound) {
-			return false, apitypes.Fail(apitypes.ErrorCodeNotFound, "")
-		}
-		return se.ArchivedAt != nil, err
+	se, err := a.Sessions.Get(ctx, sessionID)
+	if errors.Is(err, sessions.ErrNotFound) {
+		return false, apitypes.Fail(apitypes.ErrorCodeNotFound, "")
 	}
-	if _, err := a.Projects.Get(ctx, t.projectID); err != nil {
-		if errors.Is(err, projects.ErrNotFound) {
-			return false, apitypes.Fail(apitypes.ErrorCodeNotFound, "")
-		}
-		return false, err
-	}
-	return false, nil
+	return se.ArchivedAt != nil, err
 }
 
 // stopped reports whether a no-start lookup failed because the sandbox does not run (or does not exist), the only
@@ -168,52 +144,41 @@ func (a *API) CreateTerminal(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	out := apitypes.Terminal{ProjectID: in.ProjectID}
 	spec := flowdproto.TerminalSpec{Cols: in.Cols, Rows: in.Rows}
-	if in.SessionID != "" {
-		// The session must exist before its lock is taken (a lock per made-up id would stay); the archived check is
-		// read again under the lock.
-		se, err := a.Sessions.Get(ctx, in.SessionID)
-		if err == nil && a.Lock != nil {
-			defer a.Lock(in.SessionID)()
-			se, err = a.Sessions.Get(ctx, in.SessionID)
-		}
-		if errors.Is(err, sessions.ErrNotFound) || err == nil && se.ProjectID != in.ProjectID {
-			httpapi.WriteError(w, apitypes.Invalid("sessionId"))
-			return
-		}
-		if err != nil {
-			httpapi.WriteError(w, err)
-			return
-		}
-		if se.ArchivedAt != nil {
-			httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSessionArchived, ""))
-			return
-		}
-		p, err := a.Projects.Get(ctx, se.ProjectID)
-		if err != nil {
-			httpapi.WriteError(w, err)
-			return
-		}
-		spec.ID, spec.Session, spec.Dir = SessionTerminalID(se.ID, 1), se.ID, layout.SessionDir(p.Dir, se.Name)
-		if se.Provider == string(event.ProviderClaude) {
-			spec.ClaudeAuth = event.ClaudeAuth(se.ClaudeAuth) // the shell gets what the session's agent gets
-		}
-		out.SessionID = se.ID
-	} else {
-		if _, err := a.Projects.Get(ctx, in.ProjectID); err != nil {
-			if errors.Is(err, projects.ErrNotFound) {
-				err = apitypes.Invalid("projectId")
-			}
-			httpapi.WriteError(w, err)
-			return
-		}
-		spec.ID, spec.Dir = ProjectTerminalID(in.ProjectID, 1), layout.Home
+	if in.SessionID == "" {
+		httpapi.WriteError(w, apitypes.Invalid("sessionId"))
+		return
 	}
+	// The session must exist before its lock is taken (a lock per made-up id would stay); the archived check is
+	// read again under the lock.
+	se, err := a.Sessions.Get(ctx, in.SessionID)
+	if err == nil && a.Lock != nil {
+		defer a.Lock(in.SessionID)()
+		se, err = a.Sessions.Get(ctx, in.SessionID)
+	}
+	if errors.Is(err, sessions.ErrNotFound) || err == nil && se.ProjectID != in.ProjectID {
+		httpapi.WriteError(w, apitypes.Invalid("sessionId"))
+		return
+	}
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	if se.ArchivedAt != nil {
+		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSessionArchived, ""))
+		return
+	}
+	p, err := a.Projects.Get(ctx, se.ProjectID)
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	spec.ID, spec.Session, spec.Dir = SessionTerminalID(se.ID, 1), se.ID, layout.SessionDir(p.Dir, se.Name)
+	if se.Provider == string(event.ProviderClaude) {
+		spec.ClaudeAuth = event.ClaudeAuth(se.ClaudeAuth) // the shell gets what the session's agent gets
+	}
+	out.SessionID = se.ID
 	if !layout.ValidName(spec.ID) {
-		field := "projectId"
-		if spec.Session != "" {
-			field = "sessionId"
-		}
-		httpapi.WriteError(w, apitypes.Invalid(field))
+		httpapi.WriteError(w, apitypes.Invalid("sessionId"))
 		return
 	}
 	for attempt := 0; ; attempt++ {
@@ -309,13 +274,13 @@ func (a *API) AttachTerminal(w http.ResponseWriter, r *http.Request) {
 		_ = tc.Close()
 		return
 	}
-	if t, _ := parseID(id); t.sessionID != "" && a.Touch != nil {
+	if sessionID, ok := parseID(id); ok && a.Touch != nil {
 		now := a.now
 		if now == nil {
 			now = time.Now
 		}
-		a.Touch(t.sessionID)
-		tc = &touching{TerminalConn: tc, touch: func() { a.Touch(t.sessionID) }, now: now, last: now()}
+		a.Touch(sessionID)
+		tc = &touching{TerminalConn: tc, touch: func() { a.Touch(sessionID) }, now: now, last: now()}
 	}
 	wsterm.Serve(r.Context(), c, tc)
 }

@@ -559,8 +559,8 @@ type LogLine struct {
 }
 
 // TerminalSpec asks for a terminal unit (layout.TerminalUnit, running `flowd term`); idempotent by ID: a running
-// terminal is reported as it is, an ended one is started again. Dir is the shell's directory: a session directory
-// or layout.Home. Zero Limits take flowd's defaults.
+// terminal is reported as it is, an ended one is started again. Session is the session the terminal belongs to.
+// Dir is the shell's directory: a session directory. Zero Limits take flowd's defaults.
 type TerminalSpec struct {
 	ID      string `json:"id"`
 	Session string `json:"session,omitempty"`
@@ -569,7 +569,7 @@ type TerminalSpec struct {
 	Rows    int    `json:"rows"`
 	Limits  Limits `json:"limits,omitzero"`
 	// ClaudeAuth is the session's Claude mode for a Claude session's terminal: the shell gets that mode's one
-	// credential, as the session's agent does. Empty (another provider, or no session): no provider credential.
+	// credential, as the session's agent does. Empty (another provider): no provider credential.
 	ClaudeAuth event.ClaudeAuth `json:"claudeAuth,omitempty"`
 }
 

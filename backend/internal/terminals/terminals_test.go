@@ -135,9 +135,10 @@ func newRig(t *testing.T) *rig {
 	sb := &fakeSandboxes{api: fake}
 	a := &API{
 		Sessions: sessionStore{sid: {ID: sid, ProjectID: pid, Name: "flaky-test", Provider: "claude", ClaudeAuth: "api_key"},
-			"oc":       {ID: "oc", ProjectID: pid, Name: "oc", Provider: "opencode", ClaudeAuth: "api_key"},
-			"archived": {ID: "archived", ProjectID: pid, Name: "old", ArchivedAt: &time.Time{}}},
-		Projects:  projectStore{pid: {ID: pid, Dir: "demo-p1"}, "other": {ID: "other", Dir: "other-p2"}, "Bad.Project": {ID: "Bad.Project"}},
+			"oc":          {ID: "oc", ProjectID: pid, Name: "oc", Provider: "opencode", ClaudeAuth: "api_key"},
+			"archived":    {ID: "archived", ProjectID: pid, Name: "old", ArchivedAt: &time.Time{}},
+			"Bad.Session": {ID: "Bad.Session", ProjectID: pid, Name: "bad"}},
+		Projects:  projectStore{pid: {ID: pid, Dir: "demo-p1"}, "other": {ID: "other", Dir: "other-p2"}},
 		Sandboxes: sb,
 	}
 	// The real handler with the dev-mode guard: the same-origin rule the browser meets.
@@ -245,18 +246,15 @@ func TestCreate(t *testing.T) {
 		out["id"] != "s-"+sid+"-1" {
 		t.Fatalf("create again = %d %v", resp.StatusCode, out)
 	}
-	resp, out = r.post(`{"projectId":"` + pid + `","cols":80,"rows":24}`)
-	if resp.StatusCode != http.StatusCreated || out["id"] != "p-"+pid+"-1" || out["cwd"] != layout.Home {
-		t.Fatalf("home terminal = %d %v", resp.StatusCode, out)
-	}
 	for body, want := range map[string]string{
-		`{"projectId":"` + pid + `","cols":0,"rows":24}`:                         "invalid_request",
-		`{"projectId":"` + pid + `","cols":80,"rows":201}`:                       "invalid_request",
-		`{"projectId":"` + pid + `","sessionId":"nope","cols":80,"rows":24}`:     "invalid_request",
-		`{"projectId":"other","sessionId":"` + sid + `","cols":80,"rows":24}`:    "invalid_request",
-		`{"projectId":"` + pid + `","sessionId":"archived","cols":80,"rows":24}`: "session_archived",
-		`{"projectId":"nope","cols":80,"rows":24}`:                               "invalid_request",
-		`{"projectId":"` + pid + `","cols":80,"rows":24,"extra":1}`:              "invalid_request",
+		`{"projectId":"` + pid + `","sessionId":"` + sid + `","cols":0,"rows":24}`:            "invalid_request",
+		`{"projectId":"` + pid + `","sessionId":"` + sid + `","cols":80,"rows":201}`:          "invalid_request",
+		`{"projectId":"` + pid + `","sessionId":"nope","cols":80,"rows":24}`:                  "invalid_request",
+		`{"projectId":"other","sessionId":"` + sid + `","cols":80,"rows":24}`:                 "invalid_request",
+		`{"projectId":"` + pid + `","sessionId":"archived","cols":80,"rows":24}`:              "session_archived",
+		`{"projectId":"nope","sessionId":"` + sid + `","cols":80,"rows":24}`:                  "invalid_request",
+		`{"projectId":"` + pid + `","sessionId":"` + sid + `","cols":80,"rows":24,"extra":1}`: "invalid_request",
+		`{"projectId":"` + pid + `","cols":80,"rows":24}`:                                     "invalid_request",
 	} {
 		if resp, out := r.post(body); out["code"] != want {
 			t.Errorf("%s: %d %v, want %s", body, resp.StatusCode, out, want)
@@ -302,23 +300,24 @@ func TestCreate_underTheSessionLock(t *testing.T) {
 
 func TestCreateFailures(t *testing.T) {
 	r := newRig(t)
+	body := `{"projectId":"` + pid + `","sessionId":"` + sid + `","cols":80,"rows":24}`
 	r.sb.ensureErr = apitypes.Fail(apitypes.ErrorCodeSandboxNetworkMissing, "")
-	if _, out := r.post(`{"projectId":"` + pid + `","cols":80,"rows":24}`); out["code"] != "sandbox_network_missing" {
+	if _, out := r.post(body); out["code"] != "sandbox_network_missing" {
 		t.Fatalf("ensure failure = %v", out)
 	}
 	r.sb.ensureErr = errors.New("boom")
-	if _, out := r.post(`{"projectId":"` + pid + `","cols":80,"rows":24}`); out["code"] != "sandbox_unavailable" {
+	if _, out := r.post(body); out["code"] != "sandbox_unavailable" {
 		t.Fatalf("plain failure = %v", out)
 	}
 	r.sb.ensureErr = nil
 	// A stale connection: forgotten and dialled again once.
 	r.sb.api = &flaky{Fake: r.fake}
-	if resp, out := r.post(`{"projectId":"` + pid + `","cols":80,"rows":24}`); resp.StatusCode != 201 || r.sb.forgot != 1 {
+	if resp, out := r.post(body); resp.StatusCode != 201 || r.sb.forgot != 1 {
 		t.Fatalf("retry = %d %v forgot %d", resp.StatusCode, out, r.sb.forgot)
 	}
 	// The session directory is gone (the fake has no directories: a missing one is flowd's not_found).
 	r.sb.api = notFound{r.fake}
-	if _, out := r.post(`{"projectId":"` + pid + `","sessionId":"` + sid + `","cols":80,"rows":24}`); out["code"] != "conflict" {
+	if _, out := r.post(body); out["code"] != "conflict" {
 		t.Fatalf("missing directory = %v", out)
 	}
 }
@@ -435,7 +434,7 @@ func TestAttach(t *testing.T) {
 const wsGone = websocket.StatusCode(4404)
 
 // Attaching a session's terminal touches the session, and so does input, at most once a minute; output and resizes
-// do not. A project home's terminal touches nothing.
+// do not.
 func TestAttach_touchesTheSession(t *testing.T) {
 	r := newRig(t)
 	var mu sync.Mutex
@@ -476,21 +475,6 @@ func TestAttach_touchesTheSession(t *testing.T) {
 		t.Fatalf("after a minute's input: %v", got)
 	}
 	_ = c.CloseNow()
-
-	if resp, _ := r.post(`{"projectId":"` + pid + `","cols":80,"rows":24}`); resp.StatusCode != 201 {
-		t.Fatal(resp.Status)
-	}
-	p, _, err := r.dial("p-"+pid+"-1", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := p.Write(ctx, websocket.MessageBinary, []byte("echo home\r")); err != nil {
-		t.Fatal(err)
-	}
-	readUntil(t, p, "home")
-	if got := touches(); len(got) != 2 {
-		t.Errorf("project terminal touched: %v", got)
-	}
 }
 
 func TestAttachRefusals(t *testing.T) {
@@ -624,10 +608,11 @@ func TestWarmFailuresAreNotStopped(t *testing.T) {
 func TestFieldNames(t *testing.T) {
 	r := newRig(t)
 	for body, field := range map[string]string{
-		`{"projectId":"` + pid + `","cols":0,"rows":24}`:   "cols",
-		`{"projectId":"` + pid + `","cols":80,"rows":0}`:   "rows",
-		`{"projectId":"` + pid + `","cols":80,"rows":999}`: "rows",
-		`{"projectId":"Bad.Project","cols":80,"rows":24}`:  "projectId",
+		`{"projectId":"` + pid + `","sessionId":"` + sid + `","cols":0,"rows":24}`:   "cols",
+		`{"projectId":"` + pid + `","sessionId":"` + sid + `","cols":80,"rows":0}`:   "rows",
+		`{"projectId":"` + pid + `","sessionId":"` + sid + `","cols":80,"rows":999}`: "rows",
+		`{"projectId":"` + pid + `","sessionId":"Bad.Session","cols":80,"rows":24}`:  "sessionId",
+		`{"projectId":"` + pid + `","cols":80,"rows":24}`:                            "sessionId",
 	} {
 		if _, out := r.post(body); out["code"] != "invalid_request" || out["field"] != field {
 			t.Errorf("%s: %v, want field %s", body, out, field)
@@ -636,13 +621,13 @@ func TestFieldNames(t *testing.T) {
 }
 
 func TestIDs(t *testing.T) {
-	if SessionTerminalID(sid, 2) != "s-"+sid+"-2" || ProjectTerminalID(pid, 1) != "p-"+pid+"-1" {
+	if SessionTerminalID(sid, 2) != "s-"+sid+"-2" {
 		t.Fatal("ids")
 	}
 	if !layout.ValidName(SessionTerminalID(sid, 1)) {
 		t.Fatal("a session terminal id is no flowd name")
 	}
-	if tg, ok := parseID("p-" + pid + "-3"); !ok || tg.projectID != pid {
-		t.Fatalf("parse = %+v %v", tg, ok)
+	if got, ok := parseID("s-" + sid + "-3"); !ok || got != sid {
+		t.Fatalf("parse = %q %v", got, ok)
 	}
 }

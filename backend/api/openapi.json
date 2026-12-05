@@ -439,7 +439,7 @@
     "/api/terminals": {
       "post": {
         "tags": ["terminals"], "operationId": "createTerminal", "x-flow-area": "terminals",
-        "summary": "Open a terminal", "description": "In a session's directory, or in the sandbox's home without a session (Claude sign-in). Create or attach: one terminal per session (or project home), its id derived from the session's; a running terminal is returned as it is, an ended one is started again (the restart). Starts a stopped sandbox, as sending a message does; never starts the session's agent.",
+        "summary": "Open a terminal", "description": "In a session's directory. Create or attach: one terminal per session, its id derived from the session's; a running terminal is returned as it is, an ended one is started again (the restart). Starts a stopped sandbox, as sending a message does; never starts the session's agent.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TerminalCreate" } } } },
         "responses": { "201": { "description": "Opened.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Terminal" } } } }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -1308,16 +1308,16 @@
       },
       "PullRequestSet": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/PullRequestEntry" } } } },
       "TerminalCreate": {
-        "type": "object", "required": ["projectId", "cols", "rows"],
+        "type": "object", "required": ["projectId", "sessionId", "cols", "rows"],
         "properties": {
           "projectId": { "type": "string" },
-          "sessionId": { "type": "string", "description": "Start in this session's directory; else in the home directory." },
+          "sessionId": { "type": "string", "description": "The session whose directory the terminal opens in." },
           "cols": { "type": "integer", "description": "1 to 500." },
           "rows": { "type": "integer", "description": "1 to 200." }
         }
       },
       "Terminal": {
-        "type": "object", "required": ["id", "projectId", "cwd"],
+        "type": "object", "required": ["id", "projectId", "sessionId", "cwd"],
         "properties": {
           "id": { "type": "string" },
           "projectId": { "type": "string" },

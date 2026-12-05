@@ -265,19 +265,19 @@ func TestTerminalLifecycle(t *testing.T) {
 		!strings.Contains(argv, "--cols 80 --rows 24") || !strings.Contains(argv, "--claude-auth subscription_token") {
 		t.Errorf("argv = %s", argv)
 	}
-	// The project's home terminal (no session, no Claude mode): no credential at all.
-	home := flowdproto.TerminalSpec{ID: "p-x-1", Dir: layout.Home, Cols: 80, Rows: 24}
-	if _, err := r.api.EnsureTerminal(ctx, home); err != nil {
+	// A session of another provider (no Claude mode): no credential at all.
+	other := flowdproto.TerminalSpec{ID: "s-oc-1", Session: "oc", Dir: layout.SessionDir(testPD, "demo"), Cols: 80, Rows: 24}
+	if _, err := r.api.EnsureTerminal(ctx, other); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(r.root, layout.SessionEnvFile("p-x-1"))); strings.Contains(string(b), "secret") ||
-		!strings.Contains(strings.Join(r.units.argv[layout.TerminalUnit("p-x-1")], " "), "--claude-auth subscription_login") {
-		t.Errorf("home terminal env = %q", b)
+	if b, _ := os.ReadFile(filepath.Join(r.root, layout.SessionEnvFile("s-oc-1"))); strings.Contains(string(b), "secret") ||
+		!strings.Contains(strings.Join(r.units.argv[layout.TerminalUnit("s-oc-1")], " "), "--claude-auth subscription_login") {
+		t.Errorf("other provider's terminal env = %q", b)
 	}
-	if err := r.api.CloseTerminal(ctx, "p-x-1"); err != nil {
+	if err := r.api.CloseTerminal(ctx, "s-oc-1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(r.root, layout.SessionEnvFile("p-x-1"))); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(r.root, layout.SessionEnvFile("s-oc-1"))); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("env file kept after close: %v", err)
 	}
 	bad := spec
@@ -396,7 +396,7 @@ func TestEnsureRestartsAnEndingTerminal(t *testing.T) {
 	r.units.linger = 3 * time.Second
 	r.units.mu.Unlock()
 	ctx := context.Background()
-	spec := flowdproto.TerminalSpec{ID: "t3", Dir: layout.Home, Cols: 80, Rows: 24}
+	spec := flowdproto.TerminalSpec{ID: "t3", Session: "s3", Dir: layout.SessionDir(testPD, "demo"), Cols: 80, Rows: 24}
 	if _, err := r.api.EnsureTerminal(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
@@ -455,14 +455,17 @@ func TestSessionTerminal_startsInTheAgentsDir(t *testing.T) {
 func TestTerminalRefusals(t *testing.T) {
 	r := newTermRig(t)
 	ctx := context.Background()
-	ok := flowdproto.TerminalSpec{ID: "t2", Dir: layout.Home, Cols: 80, Rows: 24}
+	dir := layout.SessionDir(testPD, "demo")
+	ok := flowdproto.TerminalSpec{ID: "t2", Session: "s2", Dir: dir, Cols: 80, Rows: 24}
 	for name, spec := range map[string]flowdproto.TerminalSpec{
-		"id":       {ID: "../x", Dir: layout.Home, Cols: 80, Rows: 24},
-		"session":  {ID: "t2", Session: "A/B", Dir: layout.Home, Cols: 80, Rows: 24},
-		"dir":      {ID: "t2", Dir: "/etc", Cols: 80, Rows: 24},
-		"dir dots": {ID: "t2", Dir: layout.SessionsRoot(testPD) + "/../..", Cols: 80, Rows: 24},
-		"cols":     {ID: "t2", Dir: layout.Home, Cols: 0, Rows: 24},
-		"rows":     {ID: "t2", Dir: layout.Home, Cols: 80, Rows: flowdproto.TerminalMaxRows + 1},
+		"id":         {ID: "../x", Session: "s2", Dir: dir, Cols: 80, Rows: 24},
+		"session":    {ID: "t2", Session: "A/B", Dir: dir, Cols: 80, Rows: 24},
+		"no session": {ID: "t2", Dir: dir, Cols: 80, Rows: 24},
+		"dir":        {ID: "t2", Session: "s2", Dir: "/etc", Cols: 80, Rows: 24},
+		"dir dots":   {ID: "t2", Session: "s2", Dir: layout.SessionsRoot(testPD) + "/../..", Cols: 80, Rows: 24},
+		"home":       {ID: "t2", Session: "s2", Dir: layout.Home, Cols: 80, Rows: 24},
+		"cols":       {ID: "t2", Session: "s2", Dir: dir, Cols: 0, Rows: 24},
+		"rows":       {ID: "t2", Session: "s2", Dir: dir, Cols: 80, Rows: flowdproto.TerminalMaxRows + 1},
 	} {
 		if _, err := r.api.EnsureTerminal(ctx, spec); !errors.Is(err, flowdproto.ErrInvalid) {
 			t.Errorf("%s: %v", name, err)
@@ -516,7 +519,7 @@ func TestTerminalRefusals(t *testing.T) {
 }
 
 func TestTermDirAndUnrooted(t *testing.T) {
-	for dir, want := range map[string]bool{layout.Home: true, layout.SessionDir(testPD, "a-b"): true, "/etc": false,
+	for dir, want := range map[string]bool{layout.Home: false, layout.SessionDir(testPD, "a-b"): true, "/etc": false,
 		layout.SessionDir(testPD, ".x"): false, layout.SessionDir(testPD, "a") + "/b": false,
 		layout.Work: false, layout.ProjectWork(testPD): false, layout.SessionsRoot(testPD): false,
 		layout.Checkout(testPD, "toolkit"): false, layout.SessionDir("..", "a"): false,
