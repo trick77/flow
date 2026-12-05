@@ -194,6 +194,10 @@ export function listProjects(): Promise<ProjectList> {
   return request<ProjectList>("GET", "/api/projects");
 }
 
+export function getProject(projectId: string): Promise<Project> {
+  return request<Project>("GET", `/api/projects/${seg(projectId)}`);
+}
+
 export function listSessions(): Promise<SessionList> {
   return request<SessionList>("GET", "/api/sessions");
 }

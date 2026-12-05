@@ -375,7 +375,7 @@ describe("ProjectsPage", () => {
       const { events } = renderPage([project()]);
       await openEditor();
       await addByName("cli/cli");
-      expect(screen.getByRole("alert")).toHaveTextContent(en.repoStillRemoving);
+      expect(screen.getByRole("alert")).toHaveTextContent(errors.conflict);
       await addByName("cli/cli");
       expect(screen.getByRole("alert")).toHaveTextContent(en.invalidRepos);
       await addByName("cli/cli");
@@ -383,70 +383,125 @@ describe("ProjectsPage", () => {
       expect(events).toEqual([]);
     });
 
-    it("removes one after confirmation, naming the archived sessions it deletes", async () => {
-      const repos = [
-        {
-          id: "r1",
-          fullName: "trick77/toolkit",
-          defaultBranch: "master",
-          archivedSessions: 1234,
-        },
-        { id: "r2", fullName: "trick77/ship", defaultBranch: "master" },
-      ];
-      const calls = serve([noGitHub(), json(204)]);
-      const { events } = renderPage([project({ repos })]);
-      const ed = await openEditor();
-      fireEvent.click(
-        within(ed).getByRole("button", { name: "Remove trick77/toolkit" }),
-      );
-      const ask = screen.getByRole("alertdialog", { name: "trick77/toolkit" });
+    // askRemove opens the removal question; it reads the project again.
+    const askRemove = async (name: string) => {
+      await act(async () => {
+        fireEvent.click(
+          within(editor()).getByRole("button", { name: `Remove ${name}` }),
+        );
+      });
+      return screen.getByRole("alertdialog", { name });
+    };
+
+    it("removes one after confirmation, naming the archived sessions the read counts", async () => {
+      // The list counts none; the project read when asking counts 3.
+      const listed = project().repos;
+      const read = project({
+        repos: [{ ...listed[0], archivedSessions: 3 }, listed[1]],
+      });
+      const calls = serve([
+        noGitHub(),
+        json(200, read),
+        json(200, project()),
+        json(200, read),
+        json(204),
+      ]);
+      const { events } = renderPage([project()]);
+      await openEditor();
+      let ask = await askRemove("trick77/toolkit");
       expect(ask).toHaveTextContent("Remove trick77/toolkit from apps?");
       expect(ask).toHaveTextContent(
-        "1'234 archived sessions that used it are deleted.",
+        "3 archived sessions that used it are deleted.",
       );
+      expect(
+        within(ask).getByRole("button", { name: en.repoRemoveAction }),
+      ).toBeEnabled();
       // Cancel leaves it; a repository without archived sessions names none.
       fireEvent.click(within(ask).getByRole("button", { name: en.cancel }));
       expect(screen.queryByRole("alertdialog")).toBeNull();
-      fireEvent.click(
-        within(ed).getByRole("button", { name: "Remove trick77/ship" }),
-      );
-      expect(screen.getByRole("alertdialog")).not.toHaveTextContent("archived");
-      fireEvent.click(
-        within(ed).getByRole("button", { name: "Remove trick77/toolkit" }),
-      );
+      ask = await askRemove("trick77/ship");
+      expect(ask).not.toHaveTextContent("archived");
+      fireEvent.click(within(ask).getByRole("button", { name: en.cancel }));
+      ask = await askRemove("trick77/toolkit");
       await act(async () => {
         fireEvent.click(
-          screen.getByRole("button", { name: en.repoRemoveAction }),
+          within(ask).getByRole("button", { name: en.repoRemoveAction }),
         );
       });
-      expect(calls[1]).toMatchObject({
-        method: "DELETE",
-        url: "/api/projects/p1/repos/r1",
+      expect(calls.map((c) => [c.method, c.url])).toEqual([
+        ["GET", "/api/connections"],
+        ["GET", "/api/projects/p1"],
+        ["GET", "/api/projects/p1"],
+        ["GET", "/api/projects/p1"],
+        ["DELETE", "/api/projects/p1/repos/r1"],
+      ]);
+      // Each read goes on as an answer setting the repositories; then the
+      // removal (the list is the test's, unchanged).
+      const readAnswer = (p: Project) => ({
+        kind: "project.updated",
+        project: p,
+        projectId: "p1",
+        set: ["repos"],
+        was: { repos: listed },
       });
       expect(events).toEqual([
+        readAnswer(read),
+        readAnswer(project()),
+        readAnswer(read),
         {
           kind: "project.updated",
-          project: project({ repos: [repos[1]] }),
+          project: project({ repos: [listed[1]] }),
           projectId: "p1",
           set: ["repos"],
-          was: { repos },
+          was: { repos: listed },
         },
       ]);
       expect(screen.queryByRole("alertdialog")).toBeNull();
     });
 
+    it("offers no removal until the count is read, and none when the read fails", async () => {
+      let answer: (r: Response) => void = () => {};
+      const pending = new Promise<Response>((r) => (answer = r));
+      const calls: string[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url === "/api/agents") return json(200, catalog);
+          calls.push(`${init?.method ?? "GET"} ${url}`);
+          if (url === "/api/connections") return noGitHub();
+          return pending;
+        }),
+      );
+      const { events } = renderPage([project()]);
+      await openEditor();
+      const ask = await askRemove("trick77/toolkit");
+      const action = within(ask).getByRole("button", {
+        name: en.repoRemoveAction,
+      });
+      expect(action).toBeDisabled();
+      await act(async () => answer(json(503, { code: "sandbox_unavailable" })));
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        errors.sandbox_unavailable,
+      );
+      expect(screen.getByRole("alert")).toHaveClass("pcard-err");
+      expect(action).toBeDisabled();
+      expect(events).toEqual([]);
+      expect(calls).toEqual(["GET /api/connections", "GET /api/projects/p1"]);
+    });
+
     it("says why a removal was refused", async () => {
       serve([
         noGitHub(),
+        json(200, project()),
         json(409, { code: "repo_in_use" }),
+        json(200, project()),
         json(400, { code: "invalid_request", field: "repoId" }),
       ]);
       const { events } = renderPage([project()]);
-      const ed = await openEditor();
+      await openEditor();
       for (const text of [errors.repo_in_use, en.repoLast]) {
-        fireEvent.click(
-          within(ed).getByRole("button", { name: "Remove trick77/ship" }),
-        );
+        await askRemove("trick77/ship");
         await act(async () => {
           fireEvent.click(
             screen.getByRole("button", { name: en.repoRemoveAction }),
@@ -454,7 +509,8 @@ describe("ProjectsPage", () => {
         });
         expect(screen.getByRole("alert")).toHaveTextContent(text);
       }
-      expect(events).toEqual([]);
+      // Only the two reads went on; no removal.
+      expect(events.map((e) => e.project)).toEqual([project(), project()]);
     });
 
     it("offers no removal of the last repository", async () => {
@@ -503,6 +559,22 @@ describe("ProjectsPage", () => {
     expect(within(card()).getByText(en.setupRunningNote)).toHaveClass(
       "pcard-busy",
     );
+  });
+
+  it("names a checkout of one of its repositories whatever its setup state", () => {
+    renderPage([project()], {
+      sandbox: {
+        state: "warm",
+        busy: true,
+        step: "checkout",
+        stepRepo: "trick77/ship",
+      },
+    });
+    const card = screen.getByRole("article", { name: "apps" });
+    expect(within(card).getByText("Fetching trick77/ship…")).toHaveClass(
+      "pcard-busy",
+    );
+    expect(within(card).queryByText(en.setupRunningNote)).toBeNull();
   });
 
   it("creates a project and hands it on, the form closed", async () => {

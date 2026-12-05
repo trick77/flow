@@ -14,6 +14,7 @@ import {
   ApiError,
   deleteProject,
   errorCode,
+  getProject,
   removeProjectRepo,
   retrySetup,
   updateProject,
@@ -245,10 +246,12 @@ function ProjectCard({
   if (showLog && !setupFailed && !setupRunning) setShowLog(false);
   const [renaming, setRenaming] = useState(false);
   const [editingRepos, setEditingRepos] = useState(false);
-  // The step the sandbox runs, when it works on one of these repositories.
+  // The step the sandbox runs, when it works on one of these repositories:
+  // a checkout runs while no repository's setup is running yet, so the
+  // setup state does not gate it.
   const stepRepo = sandbox?.stepRepo;
   const stepText =
-    setupRunning &&
+    (sandbox?.step === "checkout" || sandbox?.step === "setup_script") &&
     stepRepo !== undefined &&
     project.repos.some((r) => repoKey(r.fullName) === repoKey(stepRepo))
       ? stepOf(sandbox)
@@ -513,8 +516,10 @@ function ProjectCard({
             : t(failed, { ns: "errors" })}
         </p>
       )}
-      {setup === "running" && (
-        <p className="pcard-busy">{stepText ?? t("setupRunningNote")}</p>
+      {stepText ? (
+        <p className="pcard-busy">{stepText}</p>
+      ) : (
+        setupRunning && <p className="pcard-busy">{t("setupRunningNote")}</p>
       )}
       {confirm && (
         <div className="confirm" role="alertdialog" aria-label={project.name}>
@@ -573,20 +578,15 @@ function ProjectCard({
 }
 
 type RepoFailure =
-  | "invalidRepos"
-  | "repoStillRemoving"
-  | "notFoundPublic"
-  | "repoLast"
-  | { code: ErrorCode };
+  "invalidRepos" | "notFoundPublic" | "repoLast" | { code: ErrorCode };
 
 // repoFailure is the sentence for a refused add or removal: the field's own
 // where the API names one, else the code's. github_not_connected on an add
 // means it was not found as a public one.
 function repoFailure(err: unknown): RepoFailure {
   if (err instanceof ApiError) {
-    if (err.field === "fullName") {
-      if (err.code === "invalid_request") return "invalidRepos";
-      if (err.code === "conflict") return "repoStillRemoving";
+    if (err.field === "fullName" && err.code === "invalid_request") {
+      return "invalidRepos";
     }
     if (err.code === "github_not_connected") return "notFoundPublic";
     if (err.field === "repoId" && err.code === "invalid_request") {
@@ -659,16 +659,52 @@ function RepoEditor({
       },
     );
   };
+  // A removal deletes the archived sessions that used the repository, and
+  // archiving a session changes no project on the stream: the count is read
+  // again when the question opens, and the removal waits for it. asking
+  // counts the questions; an answer to an older one is dropped.
+  const asking = useRef(0);
+  const [fresh, setFresh] = useState<
+    | { state: "loading" }
+    | { state: "read"; archived: number }
+    | { state: "failed" }
+  >({ state: "loading" });
   const ask = (fullName: string) => {
     const r = project.repos.find(
       (x) => repoKey(x.fullName) === repoKey(fullName),
     );
-    if (r) {
-      setFailed(null);
-      setRemoving(r.id);
-    }
+    if (!r) return;
+    const n = ++asking.current;
+    setFailed(null);
+    setRemoving(r.id);
+    setFresh({ state: "loading" });
+    const was = project.repos;
+    getProject(project.id).then(
+      (p) => {
+        if (n !== asking.current) return;
+        const now = p.repos.find((x) => x.id === r.id);
+        setFresh({ state: "read", archived: now?.archivedSessions ?? 0 });
+        onEvent({
+          kind: "project.updated",
+          project: p,
+          projectId: p.id,
+          set: ["repos"],
+          was: { repos: was },
+        });
+      },
+      (err: unknown) => {
+        if (n !== asking.current) return;
+        setFresh({ state: "failed" });
+        setFailed(repoFailure(err));
+      },
+    );
+  };
+  const cancel = () => {
+    asking.current++;
+    setRemoving(null);
   };
   const remove = (repo: ProjectRepo) => {
+    asking.current++;
     setSending(true);
     setFailed(null);
     setRemoving(null);
@@ -691,7 +727,7 @@ function RepoEditor({
     );
   };
 
-  const archived = asked?.archivedSessions ?? 0;
+  const archived = fresh.state === "read" ? fresh.archived : 0;
   const labelId = `${uid}-label`;
   return (
     <div
@@ -745,16 +781,12 @@ function RepoEditor({
             <button
               type="button"
               className="btn sm danger"
-              disabled={sending}
+              disabled={sending || fresh.state !== "read"}
               onClick={() => remove(asked)}
             >
               {t("repoRemoveAction")}
             </button>
-            <button
-              type="button"
-              className="btn sm ghost"
-              onClick={() => setRemoving(null)}
-            >
+            <button type="button" className="btn sm ghost" onClick={cancel}>
               {t("cancel")}
             </button>
           </div>

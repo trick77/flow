@@ -20,6 +20,7 @@ export {
   getAuthSession,
   getConnections,
   getProfile,
+  getProject,
   getPushConfig,
   getSandbox,
   getSession,
