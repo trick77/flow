@@ -18,7 +18,7 @@ function serve(items: Preview[]) {
       const method = init?.method ?? "GET";
       const url = String(input);
       calls.push(`${method} ${url}`);
-      if (url.endsWith("/ticket")) {
+      if (url.includes("/ticket")) {
         return new Response(JSON.stringify({ url: "https://t.example/x" }), {
           status: 201,
         });
@@ -39,7 +39,7 @@ function stubOpen() {
 const port: PreviewItem = {
   type: "preview",
   key: "preview:text:b0",
-  ports: [{ port: 5173, url: `${host(5173)}/` }],
+  ports: [{ port: 5173, to: "/", url: `${host(5173)}/` }],
   files: [],
 };
 
@@ -56,7 +56,7 @@ const files = (n: number): PreviewItem => ({
 
 function ListState() {
   const s = usePreviewSession();
-  return <span data-testid="list">{String(s?.list.open)}</span>;
+  return <span data-testid="list">{String(s?.listOpen)}</span>;
 }
 
 function inSession(item: PreviewItem) {
@@ -84,8 +84,43 @@ describe("PreviewCard", () => {
     fireEvent.click(screen.getByRole("button", { name: en.previewOpen }));
     expect(open).toHaveBeenCalledWith("", "_blank");
     await act(async () => {});
-    expect(calls).toContain(`POST /api/sessions/${ID}/previews/5173/ticket`);
+    expect(calls).toContain(
+      `POST /api/sessions/${ID}/previews/5173/ticket?to=%2F`,
+    );
     expect(tab.location.href).toBe("https://t.example/x");
+  });
+
+  it("gives each address of a port its row, opened where it leads", async () => {
+    const calls = serve([
+      { port: 5173, url: "", listening: true, process: "node" },
+    ]);
+    stubOpen();
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    inSession({
+      ...port,
+      ports: [
+        { port: 5173, to: "/", url: `${host(5173)}/` },
+        {
+          port: 5173,
+          to: "/#/settings",
+          url: `${host(5173)}/#/settings`,
+        },
+      ],
+    });
+    // One port, one title.
+    expect(screen.getByText("Dev server on port 5173")).toBeInTheDocument();
+    const opens = screen.getAllByRole("button", { name: en.previewOpen });
+    expect(opens).toHaveLength(2);
+    await act(async () => {});
+    fireEvent.click(opens[1]);
+    await act(async () => {});
+    expect(calls).toContain(
+      `POST /api/sessions/${ID}/previews/5173/ticket?to=%2F%23%2Fsettings`,
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: en.previewCopy })[1]);
+    await act(async () => {});
+    expect(writeText).toHaveBeenCalledWith(`${host(5173)}/#/settings`);
   });
 
   it("says a port that stopped listening and opens it no more", async () => {

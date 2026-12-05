@@ -40,6 +40,7 @@ import {
   shortId,
   usePreviewSession,
   usePreviewTargets,
+  type PreviewAsk,
   type PreviewFile,
 } from "../preview";
 import type { SessionPatch } from "../sidebar";
@@ -250,8 +251,11 @@ function MoreMenu({
   const previews = usePreviewTargets(sessionId, previewsOn, files);
   // The list's state is the session's: a card's "+n more" opens it too.
   const pv = usePreviewSession();
-  const previewOpen = pv?.list.open ?? false;
-  const setPreviewOpen = (o: boolean) => pv?.setList({ open: o, note: false });
+  const previewOpen = pv?.listOpen ?? false;
+  const setPreviewOpen = (o: boolean) => {
+    if (o) pv?.openList();
+    else if (pv?.listOpen) pv.closeList();
+  };
 
   const choose = (action: () => void) => {
     setOpen(false);
@@ -282,7 +286,7 @@ function MoreMenu({
           targets={previews}
           anchor={buttonRef}
           className="pv-compact"
-          note={pv?.list.note}
+          ask={pv?.ask}
           onClose={() => setPreviewOpen(false)}
         />
       )}
@@ -360,6 +364,7 @@ export function SessionView({
   catalog,
   echo,
   previewAsk,
+  onPreviewAskDone,
 }: {
   // archiveAsk is an archive from the sidebar that waits for the owner's
   // confirm here (what it would lose, null: not checked); undefined: none.
@@ -392,9 +397,11 @@ export function SessionView({
   // hidden keeps the view mounted while a page shows: the composer's draft,
   // the terminal and the stream stay as they are.
   hidden?: boolean;
-  // previewAsk: each new value opens the header's preview list with a note
-  // (a signed-out preview page sent the owner here).
-  previewAsk?: number;
+  // previewAsk: a signed-out preview page sent the owner here for this
+  // target; the header's preview list opens with it first. onPreviewAskDone
+  // is told once the list closed with it.
+  previewAsk?: PreviewAsk;
+  onPreviewAskDone?: () => void;
 }) {
   const { t } = useTranslation("shell");
   // A sandbox that does not run ends its turns without a turn.ended in the
@@ -597,6 +604,7 @@ export function SessionView({
       sessionId={session.id}
       enabled={previewsOn}
       ask={previewAsk}
+      onAskDone={onPreviewAskDone}
     >
       <section
         className={

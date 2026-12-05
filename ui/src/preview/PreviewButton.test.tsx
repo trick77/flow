@@ -133,13 +133,32 @@ describe("PreviewButton", () => {
     expect(previewButton()).toHaveTextContent(`${en.button}3`);
   });
 
-  it("renders nothing with nothing listening, previews off or a cold sandbox", async () => {
+  it("is muted with nothing listening, listing a port that waits", async () => {
     serve(list([silent]));
-    const a = renderButton();
+    renderButton();
     await flush();
-    expect(a.container).toBeEmptyDOMElement();
-    a.unmount();
+    const b = previewButton();
+    expect(b).toHaveClass("pv-btn-idle");
+    expect(b.textContent).toBe(en.button);
+    expect(b.querySelector(".pv-dot")).toBeNull();
+    fireEvent.click(b);
+    const rows = within(screen.getByRole("menu")).getAllByRole("menuitem");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent(":3000");
+    expect(rows[0]).toHaveTextContent(en.notListening);
+    expect(screen.queryByText(en.nothingRunning)).toBeNull();
+  });
 
+  it("says nothing runs when there is nothing at all", async () => {
+    serve(list([]));
+    renderButton();
+    await flush();
+    fireEvent.click(previewButton());
+    expect(screen.getByText(en.nothingRunning)).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: en.portField })).toBeVisible();
+  });
+
+  it("renders nothing with previews off or a cold sandbox", async () => {
     const calls = serve(() => ({
       status: 501,
       body: { code: "not_implemented" },
@@ -192,16 +211,21 @@ describe("PreviewButton", () => {
     expect(gets(calls)).toHaveLength(4);
   });
 
-  it("reads again after an error, nothing shown meanwhile", async () => {
+  it("says a read error in its list and reads again on Try again", async () => {
     let answer: Answer = { status: 503, body: { code: "sandbox_unavailable" } };
     const calls = serve(() => answer);
-    const { container } = renderButton();
+    renderButton();
     await flush();
-    expect(container).toBeEmptyDOMElement();
+    fireEvent.click(previewButton());
+    expect(screen.getByRole("alert")).toHaveTextContent(en.readFailed);
+    await tick(POLL_MS * 3);
+    expect(gets(calls)).toHaveLength(1);
     answer = { status: 200, body: { items: [vite] } };
-    await tick(POLL_MS);
+    fireEvent.click(screen.getByRole("button", { name: en.retry }));
+    await flush();
     expect(gets(calls)).toHaveLength(2);
     expect(previewButton()).toHaveTextContent(":5173");
+    expect(screen.queryByText(en.readFailed)).toBeNull();
   });
 
   it("lists files and listening ports, opens one in a new tab and closes", async () => {
@@ -226,8 +250,12 @@ describe("PreviewButton", () => {
     expect(previewButton()).toHaveAttribute("aria-expanded", "true");
     const menu = screen.getByRole("menu", { name: en.listLabel });
     const rows = within(menu).getAllByRole("menuitem");
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(4);
     expect(rows[0]).toHaveFocus();
+    // A port that does not listen yet stays listed, marked.
+    expect(rows[3]).toHaveTextContent(":3000");
+    expect(rows[3]).toHaveTextContent(en.notListening);
+    expect(rows[2]).not.toHaveTextContent(en.notListening);
     expect(rows[0]).toHaveTextContent("Report");
     expect(rows[0]).toHaveTextContent("/out/report.html");
     // A port is an identifier: never 8'081.
@@ -245,7 +273,7 @@ describe("PreviewButton", () => {
     expect(rows[1]).toHaveFocus();
     fireEvent.keyDown(rows[1], { key: "ArrowUp" });
     fireEvent.keyDown(rows[0], { key: "ArrowUp" });
-    expect(rows[2]).toHaveFocus();
+    expect(rows[3]).toHaveFocus();
 
     fireEvent.click(rows[2]);
     expect(open).toHaveBeenCalledWith("", "_blank");

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ErrorCode } from "../api/types.gen";
@@ -11,9 +11,38 @@ export const MAX_FILES = 6;
 
 type Failure = ErrorCode | "popupBlocked";
 
-// PreviewCard is a preview the agent handed the owner: a button per dev
-// server port and per file, each opening it signed in, in a new tab. A port
-// the session's poll no longer finds listening says so and opens no more.
+// useWatchPorts tells the session's poll that a card with a port is on
+// screen (in view where the browser can tell, mounted where it cannot): the
+// ports are read often then, to show a stopped one soon.
+function useWatchPorts(on: boolean) {
+  const session = usePreviewSession();
+  const watch = session?.watchPorts;
+  const el = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!on || !watch) return;
+    const node = el.current;
+    if (!node || typeof IntersectionObserver === "undefined") return watch();
+    let stop: (() => void) | undefined;
+    const io = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) stop ??= watch();
+      else {
+        stop?.();
+        stop = undefined;
+      }
+    });
+    io.observe(node);
+    return () => {
+      io.disconnect();
+      stop?.();
+    };
+  }, [on, watch]);
+  return el;
+}
+
+// PreviewCard is a preview the agent handed the owner: a row per dev server
+// address and a button per file, each opening it signed in, in a new tab,
+// where the address leads. A port the session's poll no longer finds
+// listening says so and opens no more.
 export function PreviewCard({
   item,
   sessionId,
@@ -24,7 +53,8 @@ export function PreviewCard({
   const { t } = useTranslation("timeline");
   const session = usePreviewSession();
   const [failed, setFailed] = useState<Failure | null>(null);
-  const [copied, setCopied] = useState<number | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+  const root = useWatchPorts(item.ports.length > 0);
 
   // Inside the click: openPreview opens the tab before its await.
   const open = (port: number, to?: string) => {
@@ -34,9 +64,9 @@ export function PreviewCard({
       setFailed(r === "blocked" ? "popupBlocked" : r);
     });
   };
-  const copy = (port: number, url: string) => {
+  const copy = (url: string) => {
     void navigator.clipboard?.writeText(url).then(
-      () => setCopied(port),
+      () => setCopied(url),
       () => undefined,
     );
   };
@@ -44,15 +74,16 @@ export function PreviewCard({
   const shown = item.files.slice(0, MAX_FILES);
   const more = item.files.length - shown.length;
   const count = item.files.length;
+  const ports = [...new Set(item.ports.map((p) => p.port))];
   const titles = [
-    ...item.ports.map((p) => t("previewPort", { port: String(p.port) })),
+    ...ports.map((port) => t("previewPort", { port: String(port) })),
     ...(count > 0
       ? [t("previewFiles", { count, n: formatNumber(count) })]
       : []),
   ];
 
   return (
-    <div className="card pv-card">
+    <div className="card pv-card" ref={root}>
       <div className="card-h">
         <span className="card-title grow">{titles.join(t("separator"))}</span>
       </div>
@@ -60,7 +91,7 @@ export function PreviewCard({
         {item.ports.map((p) => {
           const stopped = portListening(session, p.port) === false;
           return (
-            <div className="pv-card-row" key={`p:${p.port}`}>
+            <div className="pv-card-row" key={`p:${p.port}:${p.to}`}>
               <span className="mono card-sub pv-card-url">{p.url}</span>
               {stopped && (
                 <span className="pv-card-stopped">{t("previewStopped")}</span>
@@ -70,16 +101,16 @@ export function PreviewCard({
                   type="button"
                   className="btn sm"
                   disabled={stopped}
-                  onClick={() => open(p.port)}
+                  onClick={() => open(p.port, p.to)}
                 >
                   {t("previewOpen")}
                 </button>
                 <button
                   type="button"
                   className="btn sm ghost"
-                  onClick={() => copy(p.port, p.url)}
+                  onClick={() => copy(p.url)}
                 >
-                  {copied === p.port ? t("previewCopied") : t("previewCopy")}
+                  {copied === p.url ? t("previewCopied") : t("previewCopy")}
                 </button>
               </span>
             </div>
@@ -103,7 +134,7 @@ export function PreviewCard({
                 type="button"
                 className="btn sm ghost"
                 disabled={!session}
-                onClick={() => session?.setList({ open: true, note: false })}
+                onClick={() => session?.openList()}
               >
                 {t("previewMore", { n: formatNumber(more) })}
               </button>

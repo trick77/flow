@@ -3,8 +3,11 @@ import { useCallback, useEffect, useState } from "react";
 import { errorCode, listPreviews } from "../api";
 import type { ErrorCode, Preview } from "../api/types.gen";
 
-// POLL_MS: a dev server started in the session shows up within this.
+// POLL_MS: while someone looks at the ports (the header's list open, a card
+// with a port on screen), a dev server started or stopped shows within this.
 export const POLL_MS = 3000;
+// IDLE_POLL_MS: otherwise; enough for the header's button to appear.
+export const IDLE_POLL_MS = 15000;
 
 export type PreviewsState =
   | { kind: "loading" }
@@ -14,11 +17,13 @@ export type PreviewsState =
   | { kind: "off" };
 
 // usePreviews lists the session's preview ports and reads them again every
-// POLL_MS while enabled and the page is visible. An error stops the polling
-// until refresh; off stops it for good. refresh reads at once.
+// POLL_MS (fast) or IDLE_POLL_MS while enabled and the page is visible. An
+// error stops the polling until refresh; off stops it for good. refresh
+// reads at once; so does a change to fast.
 export function usePreviews(
   sessionId: string,
   enabled: boolean,
+  fast = true,
 ): { state: PreviewsState; refresh: () => void } {
   const [state, setState] = useState<PreviewsState>({ kind: "loading" });
   const [hidden, setHidden] = useState(() => document.hidden);
@@ -40,7 +45,7 @@ export function usePreviews(
         (list) => {
           if (!live) return;
           setState({ kind: "ready", items: list.items });
-          timer = setTimeout(poll, POLL_MS);
+          timer = setTimeout(poll, fast ? POLL_MS : IDLE_POLL_MS);
         },
         (err: unknown) => {
           if (!live) return;
@@ -58,7 +63,7 @@ export function usePreviews(
       live = false;
       clearTimeout(timer);
     };
-  }, [sessionId, enabled, hidden, off, tick]);
+  }, [sessionId, enabled, hidden, off, tick, fast]);
 
   const refresh = useCallback(() => {
     setState((s) => (s.kind === "error" ? { kind: "loading" } : s));

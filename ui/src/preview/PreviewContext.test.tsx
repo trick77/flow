@@ -1,0 +1,110 @@
+import { act, render } from "@testing-library/react";
+import { useEffect } from "react";
+
+import {
+  PreviewProvider,
+  usePreviewSession,
+  type PreviewSession,
+} from "./PreviewContext";
+import { IDLE_POLL_MS, POLL_MS } from "./usePreviews";
+
+const LIST = "/api/sessions/s1/previews";
+
+function serve() {
+  const calls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    }),
+  );
+  return () => calls.filter((c) => c === LIST).length;
+}
+
+let session: PreviewSession | null = null;
+function Probe() {
+  const s = usePreviewSession();
+  useEffect(() => {
+    session = s;
+  });
+  return null;
+}
+
+const tick = (ms: number) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  session = null;
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("PreviewProvider", () => {
+  it("reads seldom unless the list is open or a card watches the ports", async () => {
+    const gets = serve();
+    render(
+      <PreviewProvider sessionId="s1" enabled>
+        <Probe />
+      </PreviewProvider>,
+    );
+    await tick(0);
+    expect(gets()).toBe(1);
+    await tick(POLL_MS * 2);
+    expect(gets()).toBe(1);
+    await tick(IDLE_POLL_MS - POLL_MS * 2);
+    expect(gets()).toBe(2);
+
+    // The list opens: read at once, then often.
+    act(() => session?.openList());
+    await tick(0);
+    expect(gets()).toBe(3);
+    await tick(POLL_MS);
+    expect(gets()).toBe(4);
+    act(() => session?.closeList());
+    await tick(0);
+    const closed = gets();
+    await tick(POLL_MS * 2);
+    expect(gets()).toBe(closed);
+
+    // A card with a port on screen.
+    let stop: () => void = () => {};
+    act(() => {
+      stop = session?.watchPorts() ?? stop;
+    });
+    await tick(0);
+    const watched = gets();
+    await tick(POLL_MS);
+    expect(gets()).toBe(watched + 1);
+    act(() => stop());
+    await tick(0);
+    const after = gets();
+    await tick(POLL_MS * 2);
+    expect(gets()).toBe(after);
+  });
+
+  it("shows an ask once: closing the list ends it", async () => {
+    serve();
+    const done = vi.fn();
+    const ask = { port: 0, to: "/web/a.html" };
+    render(
+      <PreviewProvider sessionId="s1" enabled ask={ask} onAskDone={done}>
+        <Probe />
+      </PreviewProvider>,
+    );
+    await tick(0);
+    expect(session?.listOpen).toBe(true);
+    expect(session?.ask).toBe(ask);
+    act(() => session?.closeList());
+    expect(session?.listOpen).toBe(false);
+    expect(session?.ask).toBeNull();
+    expect(done).toHaveBeenCalledTimes(1);
+    act(() => session?.openList());
+    expect(session?.ask).toBeNull();
+  });
+});

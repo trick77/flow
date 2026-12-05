@@ -319,11 +319,12 @@ export interface NoticeItem {
 
 // A preview the agent handed the owner: the addresses of this session's
 // preview hosts in its text, below that text (withPreviews). ports: dev
-// servers; files: port 0, the session's worktree files (to: path + query).
+// servers, one entry per distinct address (port and to); files: port 0, the
+// session's worktree files (to: path, query and fragment).
 export interface PreviewItem {
   type: "preview";
   key: string;
-  ports: { port: number; url: string }[];
+  ports: { port: number; to: string; url: string }[];
   files: { label: string; to: string; url: string }[];
 }
 
@@ -1752,8 +1753,8 @@ export function previewOf(text: TextItem, short: string): PreviewItem | null {
     if (link.port === 0) {
       if (files.some((f) => f.to === link.to)) continue;
       files.push({ label: fileLabel(link.to), to: link.to, url });
-    } else if (!ports.some((p) => p.port === link.port)) {
-      ports.push({ port: link.port, url });
+    } else if (!ports.some((p) => p.port === link.port && p.to === link.to)) {
+      ports.push({ port: link.port, to: link.to, url });
     }
   }
   if (ports.length === 0 && files.length === 0) return null;

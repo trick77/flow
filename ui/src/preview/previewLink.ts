@@ -25,7 +25,7 @@ export function parseLabel(
 }
 
 // PreviewLink is a preview address of one session: the port it serves (0:
-// files) and the path it lands on (to: pathname + search).
+// files) and the path it lands on (to: pathname + search + fragment).
 export interface PreviewLink {
   port: number;
   to: string;
@@ -48,7 +48,7 @@ export function parsePreviewLink(
   if (u.protocol !== "http:" && u.protocol !== "https:") return null;
   const label = parseLabel(u.hostname.split(".")[0] ?? "");
   if (!label || label.short !== short) return null;
-  return { port: label.port, to: u.pathname + u.search, url };
+  return { port: label.port, to: u.pathname + u.search + u.hash, url };
 }
 
 // Characters a bare address does not end in: the sentence's punctuation or

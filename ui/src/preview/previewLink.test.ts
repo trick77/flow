@@ -48,6 +48,21 @@ describe("parsePreviewLink", () => {
       url: `https://flow-${SHORT}-5173.dev.example.com:8443/app?x=1`,
     });
   });
+  it("keeps the fragment", () => {
+    expect(
+      parsePreviewLink(
+        `https://flow-${SHORT}-5173.example.com/#/settings`,
+        SHORT,
+      )?.to,
+    ).toBe("/#/settings");
+    expect(
+      parsePreviewLink(
+        `https://flow-${SHORT}-0.example.com/web/docs.html#install`,
+        SHORT,
+      )?.to,
+    ).toBe("/web/docs.html#install");
+  });
+
   it("refuses another session's host and other addresses", () => {
     expect(
       parsePreviewLink("https://flow-ffffffffffff-5173.example.com/", SHORT),
