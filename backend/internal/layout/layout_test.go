@@ -29,6 +29,8 @@ func TestPaths(t *testing.T) {
 		HostUnitSession(HostUnit(id)):            id,
 		HostUnits:                                "flow-session-*",
 		TerminalUnit("t1"):                       "flow-term-t1.service",
+		TerminalUnitID(TerminalUnit("t1")):       "t1",
+		TerminalUnits:                            "flow-term-*",
 		JobUnit("j1"):                            "flow-job-j1.service",
 		JobLog("j1"):                             "/var/lib/flow/jobs/j1.log",
 		JobResult("setup-ship"):                  "/var/lib/flow/jobs/setup-ship.json",

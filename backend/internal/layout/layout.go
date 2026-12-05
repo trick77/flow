@@ -255,7 +255,7 @@ func ValidProjectDir(s string) bool { return ValidName(s) && !strings.Contains(s
 func ProjectWork(projectDir string) string { return path.Join(Work, projectDir) }
 
 // SessionsRoot holds a project's session directories: SessionsRoot/<name>/<repo>.
-func SessionsRoot(projectDir string) string { return path.Join(Work, projectDir, ".sessions") }
+func SessionsRoot(projectDir string) string { return path.Join(ProjectWork(projectDir), ".sessions") }
 
 // SessionDir holds one sibling worktree per repository; it is the agent's working directory when there are several
 // (host.Spec.Cwd says which).
@@ -267,14 +267,16 @@ func Worktree(projectDir, session, repo string) string {
 }
 
 // Checkout is a repository's main checkout, the source of its worktrees.
-func Checkout(projectDir, repo string) string { return path.Join(Work, projectDir, repo) }
+func Checkout(projectDir, repo string) string { return path.Join(ProjectWork(projectDir), repo) }
 
 // EventLog is a session's append-only log.
-func EventLog(sessionID string) string { return path.Join(Logs, sessionID, "events.jsonl") }
+func EventLog(sessionID string) string { return path.Join(SessionLogDir(sessionID), "events.jsonl") }
 
 // SessionSpecFile is the session's spec as flowd last started its host with (host.Spec, JSON), beside the log: the
 // host reads it on every start, and flowd serves the log from disk with no host running.
-func SessionSpecFile(sessionID string) string { return path.Join(Logs, sessionID, "spec.json") }
+func SessionSpecFile(sessionID string) string {
+	return path.Join(SessionLogDir(sessionID), "spec.json")
+}
 
 // SDKRecording is the file name, beside a session's log, a recording sidecar (SessionSpec.Record) appends the raw
 // SDK messages to, for contract fixtures.
@@ -359,7 +361,7 @@ const SetupScript = ".flow/setup.sh"
 // SetupWorktree is the temporary detached worktree a repository's setup script runs in, at the default branch's
 // commit: the main checkout is never moved for it.
 func SetupWorktree(projectDir, repo string) string {
-	return path.Join(Work, projectDir, ".setup", repo)
+	return path.Join(ProjectWork(projectDir), ".setup", repo)
 }
 
 // SetupJobPrefix starts every setup job's id.
@@ -438,7 +440,17 @@ func ParseCleanupJobID(id string) (projectDir string, n int, ok bool) {
 }
 
 // TerminalUnit is a terminal's unit.
-func TerminalUnit(id string) string { return "flow-term-" + id + ".service" }
+func TerminalUnit(id string) string { return terminalUnitPrefix + id + ".service" }
+
+// TerminalUnits is the unit pattern that lists every TerminalUnit.
+const TerminalUnits = terminalUnitPrefix + "*"
+
+// TerminalUnitID is the terminal id of a TerminalUnit name.
+func TerminalUnitID(unit string) string {
+	return strings.TrimSuffix(strings.TrimPrefix(unit, terminalUnitPrefix), ".service")
+}
+
+const terminalUnitPrefix = "flow-term-"
 
 // AgentFileUID is the uid the agent's files carry: AgentUID when the process runs as root (flowd chowns what it
 // creates for the agent to it), else the process's own uid, as nothing is chowned then (a dev run as a user).

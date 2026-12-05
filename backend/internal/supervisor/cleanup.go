@@ -2,10 +2,8 @@ package supervisor
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -64,14 +62,9 @@ func (s *Supervisor) startCleanup(ctx context.Context, j flowdproto.JobSpec) (fl
 func (s *Supervisor) dropSession(ctx context.Context, id string) error {
 	unit := layout.HostUnit(id)
 	defer s.lock(unit)()
-	s.shutdownHost(ctx, id, event.ShutdownReasonArchive)
-	if err := s.o.Units.Stop(ctx, unit); err != nil {
+	if err := s.stopHost(ctx, id, event.ShutdownReasonArchive); err != nil {
 		return err
 	}
-	if err := os.Remove(s.p(layout.SessionEnvFile(id))); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	s.dropSecrets(id)
 	s.forgetLog(id)
 	s.forgetNotices(id)
 	s.dropClaudeState(id)

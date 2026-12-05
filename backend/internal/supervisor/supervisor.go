@@ -843,18 +843,13 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 		return flowdproto.SessionState{}, err
 	}
 	// systemd-run returns before the host listens.
-	deadline := time.Now().Add(s.o.HostWait)
-	for {
-		if _, err := s.hostHello(ctx, sp.ID); err == nil {
-			break
-		} else if time.Now().After(deadline) {
-			return flowdproto.SessionState{}, fmt.Errorf("host of %s did not come up: %w", sp.ID, err)
-		}
-		select {
-		case <-ctx.Done():
-			return flowdproto.SessionState{}, ctx.Err()
-		case <-time.After(50 * time.Millisecond):
-		}
+	if err := s.waitUp(ctx, func() error {
+		_, err := s.hostHello(ctx, sp.ID)
+		return err
+	}, func(err error) error {
+		return fmt.Errorf("host of %s did not come up: %w", sp.ID, err)
+	}); err != nil {
+		return flowdproto.SessionState{}, err
 	}
 	s.o.Log.Info("host started", "session", sp.ID, "unit", unit)
 	if resumed {
@@ -980,14 +975,9 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 	if remove {
 		reason = event.ShutdownReasonArchive
 	}
-	s.shutdownHost(ctx, id, reason)
-	if err := s.o.Units.Stop(ctx, unit); err != nil {
+	if err := s.stopHost(ctx, id, reason); err != nil {
 		return err
 	}
-	if err := os.Remove(s.p(layout.SessionEnvFile(id))); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	s.dropSecrets(id)
 	sp, err := s.readSpec(id)
 	if !remove {
 		if errors.Is(err, flowdproto.ErrNotFound) {
@@ -1127,6 +1117,38 @@ func (s *Supervisor) dropClaudeState(id string) {
 // shutdownWait bounds the host.shutdown StopSession sends before it stops the unit: a host that does not answer is
 // stopped all the same.
 const shutdownWait = 5 * time.Second
+
+// stopHost is what StopSession and dropSession do first, under the unit's lock: ask the host to stop, stop its unit,
+// remove its environment file (a missing one is fine) and its secrets.
+func (s *Supervisor) stopHost(ctx context.Context, id string, reason event.ShutdownReason) error {
+	s.shutdownHost(ctx, id, reason)
+	if err := s.o.Units.Stop(ctx, layout.HostUnit(id)); err != nil {
+		return err
+	}
+	if err := os.Remove(s.p(layout.SessionEnvFile(id))); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	s.dropSecrets(id)
+	return nil
+}
+
+// waitUp polls probe every 50 ms until it succeeds or HostWait passes: systemd-run returns before a unit listens. It
+// returns ctx.Err() when ctx ends first and timeout(the last probe error) when the wait runs out.
+func (s *Supervisor) waitUp(ctx context.Context, probe func() error, timeout func(error) error) error {
+	deadline := time.Now().Add(s.o.HostWait)
+	for {
+		if err := probe(); err == nil {
+			return nil
+		} else if time.Now().After(deadline) {
+			return timeout(err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
 
 // shutdownHost asks a running host to stop now. Best effort: a host that is not running, refuses or does not answer
 // in time is simply stopped by its unit.
