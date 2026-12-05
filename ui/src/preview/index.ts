@@ -13,7 +13,7 @@ export {
   PreviewProvider,
   portListening,
   usePreviewSession,
-  type PreviewList,
+  type PreviewAsk,
   type PreviewSession,
 } from "./PreviewContext";
 export {

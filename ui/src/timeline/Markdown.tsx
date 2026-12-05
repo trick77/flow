@@ -1,5 +1,7 @@
-import type { MouseEvent, ReactNode } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 
+import type { ErrorCode } from "../api/types.gen";
 import { openPreview } from "../preview/openPreview";
 import { usePreviewSession } from "../preview/PreviewContext";
 import { parsePreviewLink, trimUrl } from "../preview/previewLink";
@@ -169,28 +171,50 @@ const INLINE =
 // Link opens an address in a new tab. One of the session's preview hosts
 // opens through openPreview instead: signed in, landing on its path. Outside
 // a session (no PreviewProvider) every link is a plain one.
+// A failed open says why next to the link; href stays for a middle click or
+// a copy.
 function Link({ href, children }: { href: string; children: ReactNode }) {
+  const { t } = useTranslation("preview");
   const session = usePreviewSession();
   const link = session ? parsePreviewLink(href, session.short) : null;
+  const [failed, setFailed] = useState<ErrorCode | "blocked" | null>(null);
   const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
     if (!session || !link) return;
     e.preventDefault();
-    void openPreview(session.sessionId, link.port, link.to);
+    setFailed(null);
+    void openPreview(session.sessionId, link.port, link.to).then((r) => {
+      if (r !== "opened") setFailed(r);
+    });
   };
   return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      onClick={link ? onClick : undefined}
-    >
-      {children}
-    </a>
+    <>
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={link ? onClick : undefined}
+      >
+        {children}
+      </a>
+      {failed && (
+        <span className="pv-link-err" role="alert">
+          {failed === "blocked"
+            ? t("popupBlocked")
+            : `${t("openFailed")} ${t(failed, { ns: "errors" })}`}
+        </span>
+      )}
+    </>
   );
 }
 
 // renderInline turns one line of text into nodes; keys are prefixed with key.
-export function renderInline(text: string, key = "i"): ReactNode[] {
+// links: bare addresses become links; off inside a link's own text, which
+// must not hold a second link.
+export function renderInline(
+  text: string,
+  key = "i",
+  links = true,
+): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
   let n = 0;
@@ -205,9 +229,12 @@ export function renderInline(text: string, key = "i"): ReactNode[] {
         </code>,
       );
     } else if (m[3] !== undefined || m[4] !== undefined) {
-      out.push(<strong key={k}>{renderInline(m[3] ?? m[4], k)}</strong>);
+      out.push(<strong key={k}>{renderInline(m[3] ?? m[4], k, links)}</strong>);
     } else if (m[5] !== undefined || m[6] !== undefined) {
-      out.push(<em key={k}>{renderInline(m[5] ?? m[6], k)}</em>);
+      out.push(<em key={k}>{renderInline(m[5] ?? m[6], k, links)}</em>);
+    } else if (!links) {
+      // Inside a link's text: an address or a link is text.
+      out.push(m[0]);
     } else if (m[9] !== undefined) {
       // A bare address: the sentence's punctuation after it stays text.
       const url = trimUrl(m[9]);
@@ -220,7 +247,7 @@ export function renderInline(text: string, key = "i"): ReactNode[] {
     } else {
       out.push(
         <Link key={k} href={m[8]}>
-          {renderInline(m[7], k)}
+          {renderInline(m[7], k, false)}
         </Link>,
       );
     }

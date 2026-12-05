@@ -13,7 +13,7 @@ import {
   usePushSync,
 } from "./notifications";
 import { ArchivedPage, ProjectsPage, SettingsPage } from "./pages";
-import { parseLabel, shortId } from "./preview";
+import { parseLabel, shortId, type PreviewAsk } from "./preview";
 import {
   DrawerContext,
   MenuButton,
@@ -221,26 +221,43 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   });
   // ?preview=<host label>&to=<path>: a signed-out preview page sent the
   // owner here. Its session opens with the header's preview list open, to
-  // open the preview again signed in. Read once, at mount; the address loses
-  // it right away. An unknown label is ignored.
-  const [previewQuery] = useState(() => previewQueryShort(location.search));
+  // open the asked target again signed in. Read once, at mount; the address
+  // loses it right away. An unknown label is ignored. The ask is shown once:
+  // the list closing or a switch to another session ends it.
+  const [previewQuery] = useState(() => readPreviewQuery(location.search));
   useEffect(() => {
     if (previewQuery !== undefined) stripPreviewQuery();
   }, [previewQuery]);
-  // pendingShort: the query's session, until the list is loaded. Resolved
-  // during render, not in an effect: the session opens in this very frame.
-  const [pendingShort, setPendingShort] = useState(previewQuery);
-  const [previewAsk, setPreviewAsk] = useState<string>();
-  if (pendingShort !== undefined && loaded) {
-    setPendingShort(undefined);
-    const id = sessionIds.find((s) => shortId(s) === pendingShort);
-    if (id !== undefined) {
+  // pending: the query, until the list is loaded. Resolved during render,
+  // not in an effect: the session opens in this very frame.
+  const [pending, setPending] = useState(previewQuery);
+  const [previewAsk, setPreviewAsk] = useState<{
+    sessionId: string;
+    ask: PreviewAsk;
+  }>();
+  if (pending !== undefined && loaded) {
+    setPending(undefined);
+    const id = pending
+      ? sessionIds.find((s) => shortId(s) === pending.short)
+      : undefined;
+    if (pending && id !== undefined) {
       setEchoFor((e) => (e?.sessionId === id ? e : undefined));
       setPicked(id);
       setView("session");
-      setPreviewAsk(id);
+      setPreviewAsk({
+        sessionId: id,
+        ask: { port: pending.port, to: pending.to },
+      });
     }
   }
+  const [askSeenAt, setAskSeenAt] = useState(selectedId);
+  if (askSeenAt !== selectedId) {
+    setAskSeenAt(selectedId);
+    if (previewAsk && previewAsk.sessionId !== selectedId) {
+      setPreviewAsk(undefined);
+    }
+  }
+  const onPreviewAskDone = useCallback(() => setPreviewAsk(undefined), []);
   // A session just started is listed at once, before the stream announces
   // it, and opens if New session is still on screen; started from a hidden
   // New session it stays in the list and the view stays as it is.
@@ -457,7 +474,12 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 echo={
                   echoFor?.sessionId === selected.id ? echoFor.echo : undefined
                 }
-                previewAsk={previewAsk === selected.id ? 1 : undefined}
+                previewAsk={
+                  previewAsk?.sessionId === selected.id
+                    ? previewAsk.ask
+                    : undefined
+                }
+                onPreviewAskDone={onPreviewAskDone}
               />
             </ViewBoundary>
           ) : view !== "session" ? null : (
@@ -488,13 +510,20 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   );
 }
 
-// previewQueryShort is the session short id in a ?preview=<host label>
-// query (flow-<short>-<port>), undefined without one; "" for a label that is
+// readPreviewQuery reads ?preview=<host label>&to=<path>: the session's
+// short id and the port of the label (flow-<short>-<port>), the path the
+// page was on. undefined without the parameter; null for a label that is
 // none.
-function previewQueryShort(search: string): string | undefined {
-  const label = new URLSearchParams(search).get("preview");
+function readPreviewQuery(
+  search: string,
+): { short: string; port: number; to?: string } | null | undefined {
+  const q = new URLSearchParams(search);
+  const label = q.get("preview");
   if (label === null) return undefined;
-  return parseLabel(label)?.short ?? "";
+  const parsed = parseLabel(label);
+  if (!parsed) return null;
+  const to = q.get("to");
+  return to?.startsWith("/") ? { ...parsed, to } : parsed;
 }
 
 // stripPreviewQuery drops ?preview and its to from the address.

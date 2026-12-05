@@ -2796,7 +2796,7 @@ describe("preview cards from the agent's text", () => {
   it("puts a card below a text holding the session's addresses", () => {
     const folded = withPreviews(
       fold(
-        `Running at ${host(5173)}/. Files:\n\n\`\`\`\n${host(0)}/web/docs/a.html\n${host(0)}/web/b%20c.html?x=1\n${host(0)}/web/docs/a.html\n\`\`\`\nAgain ${host(5173)}/x`,
+        `Running at ${host(5173)}/. Files:\n\n\`\`\`\n${host(0)}/web/docs/a.html\n${host(0)}/web/b%20c.html?x=1\n${host(0)}/web/docs/a.html\n\`\`\`\nAgain ${host(5173)}/x and ${host(5173)}/x`,
         "Nothing here: https://flow-ffffffffffff-3000.example.com/",
       ),
       S,
@@ -2809,7 +2809,11 @@ describe("preview cards from the agent's text", () => {
     expect(folded.items[1]).toEqual({
       type: "preview",
       key: "preview:text:b0",
-      ports: [{ port: 5173, url: `${host(5173)}/` }],
+      // One entry per distinct address of a port, in order.
+      ports: [
+        { port: 5173, to: "/", url: `${host(5173)}/` },
+        { port: 5173, to: "/x", url: `${host(5173)}/x` },
+      ],
       files: [
         {
           label: "docs/a.html",

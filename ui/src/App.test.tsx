@@ -1073,6 +1073,13 @@ describe("App", () => {
       projects: [project],
       checks: { "s-done": { reachable: true, repos: [], strayFiles: 2 } },
       calls: [],
+      // Previews off: the menu holds just the panel and Archive.
+      extra: (url) =>
+        url.endsWith("/previews")
+          ? new Response(JSON.stringify({ code: "not_implemented" }), {
+              status: 501,
+            })
+          : undefined,
     };
     serve(server);
     render(<App EventSource={FakeEventSource} />);
@@ -1215,6 +1222,73 @@ describe("App", () => {
     fireEvent.keyDown(within(list).getByRole("menuitem"), { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
     expect(more).toHaveFocus();
+  });
+
+  it("opens the session a signed-out preview page asked for, with its target, once", async () => {
+    const id = "0190a1b2-c3d4-7e5f-8a9b-0123456789ab";
+    serve({
+      sessions: [
+        summary({ id: "s2", title: "Second one" }),
+        summary({ id, title: "Preview one" }),
+      ],
+      projects: [project],
+      calls: [],
+      extra: (url) =>
+        url.endsWith("/previews")
+          ? new Response(JSON.stringify({ items: [] }))
+          : undefined,
+    });
+    window.history.replaceState(
+      null,
+      "",
+      "/?x=1&preview=flow-0123456789ab-0&to=%2Fweb%2Fa.html",
+    );
+    try {
+      render(<App EventSource={FakeEventSource} />);
+      expect(
+        await screen.findByRole("heading", { level: 2, name: "Preview one" }),
+      ).toBeInTheDocument();
+      expect(window.location.search).toBe("?x=1");
+      const list = await screen.findByRole("menu", {
+        name: en.preview.listLabel,
+      });
+      expect(screen.getByText(en.preview.fromPreview)).toBeInTheDocument();
+      const rows = within(list).getAllByRole("menuitem");
+      expect(rows[0]).toHaveTextContent(
+        en.preview.asked.replace("{{target}}", "/web/a.html"),
+      );
+
+      // Away and back: the ask was shown once.
+      const sidebar = screen.getByRole("region", {
+        name: en.sidebar.sectionIdle,
+      });
+      fireEvent.click(within(sidebar).getByText("Second one"));
+      await screen.findByRole("heading", { level: 2, name: "Second one" });
+      fireEvent.click(within(sidebar).getByText("Preview one"));
+      await screen.findByRole("heading", { level: 2, name: "Preview one" });
+      await act(async () => {});
+      expect(
+        screen.queryByRole("menu", { name: en.preview.listLabel }),
+      ).toBeNull();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  it("ignores a preview parameter naming no session", async () => {
+    serve({ sessions: [summary({})], projects: [project], calls: [] });
+    window.history.replaceState(null, "", "/?preview=flow-ffffffffffff-5173");
+    try {
+      render(<App EventSource={FakeEventSource} />);
+      await screen.findByRole("heading", {
+        level: 2,
+        name: "Persist the sidebar width",
+      });
+      expect(window.location.search).toBe("");
+      expect(screen.queryByRole("menu")).toBeNull();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
   });
 
   it("goes back to the session from a page, and to a session picked in the sidebar", async () => {

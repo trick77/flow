@@ -17,6 +17,13 @@ export const preview = {
   openFailed: "The preview could not be opened.",
   popupBlocked: "The browser blocked the new tab. Allow pop-ups for Flow.",
   menuItem: "Preview",
-  // Above the list when a signed-out preview page sent the owner here.
+  // Above the list when a signed-out preview page sent the owner here; its
+  // first row is what that page asked for (a path or a port).
   fromPreview: "Open the preview from here.",
+  asked: "Asked for: {{target}}",
+  // A port opened by hand that has no listener yet.
+  notListening: "not listening",
+  nothingRunning: "No dev server running. Ask the agent to start one.",
+  readFailed: "The previews could not be read.",
+  retry: "Try again",
 };

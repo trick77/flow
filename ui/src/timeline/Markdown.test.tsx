@@ -1,5 +1,6 @@
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 
+import { resources } from "../i18n/resources";
 import { PreviewProvider } from "../preview";
 
 import { Markdown, parseBlocks } from "./Markdown";
@@ -207,5 +208,79 @@ describe("Markdown addresses", () => {
       new MouseEvent("click", { bubbles: true, cancelable: true }),
     );
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it("renders [url](url) as one link, opening one tab", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Promise.resolve(
+          new Response(JSON.stringify({ url: "https://t.example/" }), {
+            status: 201,
+          }),
+        ),
+      ),
+    );
+    const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+    const open = vi.fn(() => tab);
+    vi.stubGlobal("open", open);
+    const url = `${host(5173)}/`;
+    const { container } = render(
+      <PreviewProvider sessionId={ID} enabled={false}>
+        <Markdown text={`See [${url}](${url}).`} />
+      </PreviewProvider>,
+    );
+    const links = container.querySelectorAll("a");
+    expect(links).toHaveLength(1);
+    expect(links[0].textContent).toBe(url);
+    fireEvent.click(links[0]);
+    await act(async () => {});
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why a preview address did not open, keeping its href", async () => {
+    vi.stubGlobal(
+      "open",
+      vi.fn(() => null),
+    );
+    const url = `${host(5173)}/app`;
+    const { container } = render(
+      <PreviewProvider sessionId={ID} enabled={false}>
+        <Markdown text={`Open ${url}`} />
+      </PreviewProvider>,
+    );
+    const link = container.querySelector("a");
+    fireEvent.click(link!);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      resources.en.preview.popupBlocked,
+    );
+    expect(link?.getAttribute("href")).toBe(url);
+  });
+
+  it("says an error code of a refused ticket", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Promise.resolve(
+          new Response(JSON.stringify({ code: "not_found" }), { status: 404 }),
+        ),
+      ),
+    );
+    const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+    vi.stubGlobal(
+      "open",
+      vi.fn(() => tab),
+    );
+    const { container } = render(
+      <PreviewProvider sessionId={ID} enabled={false}>
+        <Markdown text={`Open ${host(5173)}/`} />
+      </PreviewProvider>,
+    );
+    fireEvent.click(container.querySelector("a")!);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      `${resources.en.preview.openFailed} ${resources.en.errors.not_found}`,
+    );
+    expect(tab.close).toHaveBeenCalled();
   });
 });

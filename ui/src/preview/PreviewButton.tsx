@@ -17,8 +17,8 @@ import {
   parsePort,
   type OpenResult,
 } from "./openPreview";
-import { usePreviewSession } from "./PreviewContext";
-import { POLL_MS, usePreviews } from "./usePreviews";
+import { usePreviewSession, type PreviewAsk } from "./PreviewContext";
+import { usePreviews } from "./usePreviews";
 import "./preview.css";
 
 // PreviewFile is a file of the session a preview can land on (to).
@@ -27,11 +27,14 @@ export interface PreviewFile {
   path: string;
 }
 
-// PreviewTargets is what can be opened: the listening ports and the files.
+// PreviewTargets is what can be opened: the session's ports (a port opened
+// by hand that does not listen yet too) and the files; count: the listening
+// ports and the files. error: the ports could not be read.
 export interface PreviewTargets {
   ports: Preview[];
   files: PreviewFile[];
   count: number;
+  error?: ErrorCode;
   // refresh reads the ports again at once.
   refresh: () => void;
 }
@@ -39,9 +42,8 @@ export interface PreviewTargets {
 const NO_FILES: PreviewFile[] = [];
 
 // usePreviewTargets reads the session's ports while enabled (usePreviews);
-// null while there is nothing to open: previews off, not read yet, no port
-// listening and no file. Nothing on screen offers a retry, so an error is
-// read again after POLL_MS.
+// null while previews are off or not read yet. With nothing to open it
+// still answers: the button hints that previews exist.
 export function usePreviewTargets(
   sessionId: string,
   enabled: boolean,
@@ -52,16 +54,20 @@ export function usePreviewTargets(
   const ctx = shared?.sessionId === sessionId ? shared : null;
   const own = usePreviews(sessionId, enabled && !ctx);
   const { state, refresh } = ctx ?? own;
-  const failed = state.kind === "error";
-  useEffect(() => {
-    if (!enabled || !failed) return;
-    const timer = setTimeout(refresh, POLL_MS);
-    return () => clearTimeout(timer);
-  }, [enabled, failed, refresh]);
-  if (!enabled || state.kind !== "ready") return null;
-  const ports = state.items.filter((p) => p.listening);
-  const count = ports.length + files.length;
-  return count === 0 ? null : { ports, files, count, refresh };
+  if (!enabled) return null;
+  if (state.kind === "error") {
+    return {
+      ports: [],
+      files,
+      count: files.length,
+      error: state.code,
+      refresh,
+    };
+  }
+  if (state.kind !== "ready") return null;
+  const ports = state.items;
+  const count = ports.filter((p) => p.listening).length + files.length;
+  return { ports, files, count, refresh };
 }
 
 type Failure = ErrorCode | "popupBlocked" | "portInvalid";
@@ -76,15 +82,15 @@ export function PreviewPopup({
   anchor,
   onClose,
   className = "",
-  note = false,
+  ask = null,
 }: {
   sessionId: string;
   targets: PreviewTargets;
   anchor: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
   className?: string;
-  // note: the list opened by itself, from a signed-out preview page.
-  note?: boolean;
+  // ask: the target a signed-out preview page asked for, the first row.
+  ask?: PreviewAsk | null;
 }) {
   const { t } = useTranslation("preview");
   const root = useRef<HTMLDivElement>(null);
@@ -184,8 +190,23 @@ export function PreviewPopup({
       <div className="pop-h" aria-hidden="true">
         {t("listLabel")}
       </div>
-      {note && <p className="pv-note">{t("fromPreview")}</p>}
+      {ask && <p className="pv-note">{t("fromPreview")}</p>}
       <div role="menu" aria-label={t("listLabel")}>
+        {ask && (
+          <button
+            type="button"
+            className="opt pv-opt"
+            role="menuitem"
+            onClick={() => open(ask.port, ask.to)}
+          >
+            <span className="grow t pv-name">
+              {t("asked", {
+                target: ask.to ?? t("port", { port: String(ask.port) }),
+              })}
+            </span>
+            <span className="pv-act">{t("open")}</span>
+          </button>
+        )}
         {targets.files.map((f) => (
           <button
             key={`f:${f.path}`}
@@ -213,6 +234,9 @@ export function PreviewPopup({
               {t("port", { port: String(p.port) })}
             </span>
             <span className="grow pv-proc mono">{p.process}</span>
+            {!p.listening && (
+              <span className="pv-idle">{t("notListening")}</span>
+            )}
             {p.shared && (
               <span className="label-pill pill-cold" title={t("sharedHint")}>
                 {t("shared")}
@@ -222,6 +246,23 @@ export function PreviewPopup({
           </button>
         ))}
       </div>
+      {targets.error ? (
+        <div className="pv-empty" role="alert">
+          <span>{t("readFailed")}</span>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => targets.refresh()}
+          >
+            {t("retry")}
+          </button>
+        </div>
+      ) : (
+        targets.ports.length === 0 &&
+        targets.files.length === 0 && (
+          <p className="pv-empty">{t("nothingRunning")}</p>
+        )
+      )}
       <div className="pop-sep" role="separator" />
       <form className="pv-add" onSubmit={openByNumber} noValidate>
         <input
@@ -256,10 +297,10 @@ export function PreviewPopup({
   );
 }
 
-// PreviewButton is the session header's Preview: shown while something can
-// be opened, polling while the session is shown (shown) and its sandbox
-// runs. Its list opens each target in a new tab: Flow never frames a
-// preview.
+// PreviewButton is the session header's Preview: shown while previews are on
+// and read (muted with nothing to open), polling while the session is shown
+// (shown) and its sandbox runs. Its list opens each target in a new tab: Flow
+// never frames a preview.
 export function PreviewButton({
   sessionId,
   sandboxWarm,
@@ -291,35 +332,42 @@ function PreviewMenuButton({
   const shared = usePreviewSession();
   const ctx = shared?.sessionId === sessionId ? shared : null;
   const [ownOpen, setOwnOpen] = useState(false);
-  const open = ctx ? ctx.list.open : ownOpen;
-  const note = ctx?.list.note ?? false;
-  const setOpen = (o: boolean) =>
-    ctx ? ctx.setList({ open: o, note: false }) : setOwnOpen(o);
+  const open = ctx ? ctx.listOpen : ownOpen;
+  const setOpen = (o: boolean) => {
+    if (!ctx) setOwnOpen(o);
+    else if (o) ctx.openList();
+    else ctx.closeList();
+  };
+  const listening = targets.ports.filter((p) => p.listening);
+  // Nothing to open: a muted button, just its name.
+  const idle = targets.count === 0;
   const one =
-    targets.ports.length === 1 && targets.files.length === 0
-      ? t("port", { port: String(targets.ports[0].port) })
+    listening.length === 1 && targets.files.length === 0
+      ? t("port", { port: String(listening[0].port) })
       : formatNumber(targets.count);
   return (
     <div className="pv-wrap">
       <button
         ref={button}
         type="button"
-        className="chip chip-btn pv-btn"
+        className={
+          idle ? "chip chip-btn pv-btn pv-btn-idle" : "chip chip-btn pv-btn"
+        }
         title={t("buttonHint")}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <span className="chip-dot pv-dot" aria-hidden="true" />
+        {!idle && <span className="chip-dot pv-dot" aria-hidden="true" />}
         <span className="pv-btn-t">{t("button")}</span>
-        <span className="mono">{one}</span>
+        {!idle && <span className="mono">{one}</span>}
       </button>
       {open && (
         <PreviewPopup
           sessionId={sessionId}
           targets={targets}
           anchor={button}
-          note={note}
+          ask={ctx?.ask}
           onClose={() => setOpen(false)}
         />
       )}
