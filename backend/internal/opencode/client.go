@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -550,6 +551,159 @@ func (c *Client) CancelJob(ctx context.Context, id string) error {
 		return nil
 	}
 	return err
+}
+
+// ModelLimits returns the context limit of every model the server offers, by "<providerID>/<modelID>" (the form a
+// step's model takes in the translator): the model's input limit when it has one, else its context window, which is
+// where the server compacts. A model with neither, or without a provider, is left out.
+//
+// The limits come from GET /api/model ("List models", the server's current snapshot of chat models); /api/provider
+// carries no models on 2.4.4. Observed on 2.4.4: { "data": [model…], "location": … }, a model holding id, modelID,
+// providerID, name and limit { context, input?, output } among other fields. The envelope is read loosely (modelLists).
+// A list that yields no limit (empty, or models without limit data) is an empty map; a body with no model list at all
+// is an error that names the body's keys, never its values.
+//
+// The list is the directory's: a project's own provider config adds models, and a call without a location answers for
+// the server's default directory. directory scopes it as the location query does elsewhere (mcpPath); "" sends none.
+func (c *Client) ModelLimits(ctx context.Context, directory string) (map[string]int64, error) {
+	path := "/api/model"
+	if directory != "" {
+		path += "?" + url.Values{"location[directory]": {directory}}.Encode()
+	}
+	var body any
+	if err := c.call(ctx, http.MethodGet, path, nil, &body); err != nil {
+		return nil, err
+	}
+	// The first place that yields a limit is the list: an empty list in one place does not hide a full one in another.
+	lists := modelLists(body)
+	if len(lists) == 0 {
+		return nil, fmt.Errorf("opencode: model list not understood: %s", bodyShape(body))
+	}
+	for _, list := range lists {
+		limits := map[string]int64{}
+		for _, e := range list {
+			m, ok := e.(map[string]any)
+			if !ok {
+				continue
+			}
+			if key, limit := modelKey(m), modelLimit(m); key != "" && limit > 0 {
+				limits[key] = limit
+			}
+		}
+		if len(limits) > 0 {
+			return limits, nil
+		}
+	}
+	return map[string]int64{}, nil
+}
+
+// listKeys are the keys a model list may sit under, at the top level and once more inside an object data.
+var listKeys = []string{"data", "items", "all", "models"}
+
+// modelLists are the arrays the body may hold its models in, in the order they are tried: the body itself when it is
+// an array; under data, items, all or models; and when data is an object, under the same keys inside it.
+func modelLists(body any) [][]any {
+	if arr, ok := body.([]any); ok {
+		return [][]any{arr}
+	}
+	top, ok := body.(map[string]any)
+	if !ok {
+		return nil
+	}
+	var out [][]any
+	for _, k := range listKeys {
+		if arr, ok := top[k].([]any); ok {
+			out = append(out, arr)
+		}
+	}
+	if data, ok := top["data"].(map[string]any); ok {
+		for _, k := range listKeys {
+			if arr, ok := data[k].([]any); ok {
+				out = append(out, arr)
+			}
+		}
+	}
+	return out
+}
+
+// modelKey is a model's "<providerID>/<modelID>", the string a step's model is built as (translate): with a modelID
+// always the two joined, whatever the modelID starts with. Without one, the id under its providerID, or the id as it
+// is when it already starts with the provider. Empty without a provider or a model id.
+func modelKey(m map[string]any) string {
+	provider, _ := m["providerID"].(string)
+	if provider == "" {
+		return ""
+	}
+	if id, _ := m["modelID"].(string); id != "" {
+		return provider + "/" + id
+	}
+	id, _ := m["id"].(string)
+	if id == "" {
+		return ""
+	}
+	if strings.HasPrefix(id, provider+"/") {
+		return id
+	}
+	return provider + "/" + id
+}
+
+// modelLimit is a model's limit: limit.input when positive, else limit.context; a model without a limit object may
+// carry a flat contextLimit or context number instead. 0 when it has none.
+func modelLimit(m map[string]any) int64 {
+	if limit, ok := m["limit"].(map[string]any); ok {
+		if n := number(limit["input"]); n > 0 {
+			return n
+		}
+		return max(number(limit["context"]), 0)
+	}
+	if n := number(m["contextLimit"]); n > 0 {
+		return n
+	}
+	return max(number(m["context"]), 0)
+}
+
+// number is a JSON number as an int64, 0 for anything else.
+func number(v any) int64 {
+	f, _ := v.(float64)
+	return int64(f)
+}
+
+// maxShapeKeys caps the key names bodyShape lists per object.
+const maxShapeKeys = 20
+
+// bodyShape describes a body ModelLimits found no model list in by its key names alone, never a value: the top level,
+// and data when it is there.
+func bodyShape(body any) string {
+	parts := []string{"top " + shapeOf(body)}
+	if top, ok := body.(map[string]any); ok {
+		if data, ok := top["data"]; ok {
+			parts = append(parts, "data "+shapeOf(data))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// shapeOf is a value's shape: an object's sorted key names (at most maxShapeKeys, then "…"), or the type's name.
+func shapeOf(v any) string {
+	switch x := v.(type) {
+	case map[string]any:
+		keys := slices.Sorted(maps.Keys(x))
+		if len(keys) > maxShapeKeys {
+			keys = append(keys[:maxShapeKeys], "…")
+		}
+		return "{" + strings.Join(keys, ", ") + "}"
+	case []any:
+		return "array"
+	case string:
+		return "string"
+	case float64:
+		return "number"
+	case bool:
+		return "bool"
+	case nil:
+		return "null"
+	}
+	return "unknown"
 }
 
 // PendingPermissions returns the session's permission requests nobody answered yet, each as the data of a

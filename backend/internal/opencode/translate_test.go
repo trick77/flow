@@ -152,9 +152,14 @@ func TestTurn_recordedTextTurn(t *testing.T) {
 	if !ended {
 		t.Fatal("the recorded turn never ended")
 	}
-	if len(drafts) != 3 {
-		t.Fatalf("%d drafts, want 3: %v", len(drafts), drafts)
+	if len(drafts) != 4 {
+		t.Fatalf("%d drafts, want 4: %v", len(drafts), drafts)
 	}
+	// The step's end reports the context window: input plus cache read, no limit known to a bare turn.
+	if c := contextOf(t, drafts[2]); c != (event.ContextUsage{Tokens: 8849 + 5120}) {
+		t.Errorf("context.updated %+v", c)
+	}
+	drafts = slices.Delete(drafts, 2, 3)
 	if drafts[0].Kind != event.KindAssistantTextDelta {
 		t.Errorf("draft 0 = %s", drafts[0].Kind)
 	} else {
@@ -191,6 +196,9 @@ func TestTurn_recordedTextTurn(t *testing.T) {
 	if te.CostUSD == nil || *te.CostUSD != 0.0013445099999999997 {
 		t.Errorf("cost = %v", te.CostUSD)
 	}
+	if te.Context == nil || *te.Context != (event.ContextUsage{Tokens: 8849 + 5120}) {
+		t.Errorf("context = %+v", te.Context)
+	}
 }
 
 // The recorded tool turn's first turn: a shell command behind a permission prompt and a file read become tool rows,
@@ -201,6 +209,7 @@ func TestTurn_recordedToolTurn(t *testing.T) {
 	var drafts []event.EventDraft
 	var wantUsage event.Usage
 	var wantCost float64
+	var wantContexts []event.ContextUsage
 	ended := false
 	for _, f := range frames {
 		if f.SessionID != toolSession {
@@ -216,6 +225,8 @@ func TestTurn_recordedToolTurn(t *testing.T) {
 			if err := json.Unmarshal(f.Data, &d); err != nil {
 				t.Fatal(err)
 			}
+			wantContexts = append(wantContexts,
+				event.ContextUsage{Tokens: d.Tokens.Input + d.Tokens.Cache.Read + d.Tokens.Cache.Write})
 			wantUsage.InputTokens += d.Tokens.Input
 			wantUsage.OutputTokens += d.Tokens.Output + d.Tokens.Reasoning
 			wantUsage.CacheReadTokens += d.Tokens.Cache.Read
@@ -231,9 +242,9 @@ func TestTurn_recordedToolTurn(t *testing.T) {
 		t.Fatal("the recorded turn never ended")
 	}
 	wantKinds := []event.EventKind{
-		event.KindToolStarted, event.KindToolProgress, event.KindToolFinished,
-		event.KindToolStarted, event.KindToolFinished,
-		event.KindAssistantTextDelta, event.KindAssistantText, event.KindTurnEnded,
+		event.KindToolStarted, event.KindToolProgress, event.KindToolFinished, event.KindContextUpdated,
+		event.KindToolStarted, event.KindToolFinished, event.KindContextUpdated,
+		event.KindAssistantTextDelta, event.KindAssistantText, event.KindContextUpdated, event.KindTurnEnded,
 	}
 	var gotKinds []event.EventKind
 	for _, d := range drafts {
@@ -242,6 +253,20 @@ func TestTurn_recordedToolTurn(t *testing.T) {
 	if !slices.Equal(gotKinds, wantKinds) {
 		t.Fatalf("drafts %v\nwant %v", gotKinds, wantKinds)
 	}
+	// Each step reports its own input side; the rows below are read without them.
+	var gotContexts []event.ContextUsage
+	rows := drafts[:0:0]
+	for _, d := range drafts {
+		if d.Kind == event.KindContextUpdated {
+			gotContexts = append(gotContexts, contextOf(t, d))
+			continue
+		}
+		rows = append(rows, d)
+	}
+	if !slices.Equal(gotContexts, wantContexts) {
+		t.Errorf("context.updated %+v, want %+v", gotContexts, wantContexts)
+	}
+	drafts = rows
 
 	var shell event.ToolStarted
 	_ = json.Unmarshal(drafts[0].Data, &shell)
@@ -288,6 +313,9 @@ func TestTurn_recordedToolTurn(t *testing.T) {
 	if te.Outcome != event.TurnOutcomeCompleted || te.Model != "deepseek/deepseek-flash" ||
 		te.Usage == nil || *te.Usage != wantUsage || te.CostUSD == nil || *te.CostUSD != wantCost {
 		t.Errorf("turn.ended %+v, want usage %+v cost %v", te, wantUsage, wantCost)
+	}
+	if te.Context == nil || *te.Context != wantContexts[len(wantContexts)-1] {
+		t.Errorf("turn.ended context %+v, want the last step's", te.Context)
 	}
 }
 
@@ -499,11 +527,16 @@ func TestTurn_twoSteps(t *testing.T) {
 			`"cache":{"read":0,"write":0}},"cost":0.2}`),
 		envOf(t, "session.execution.succeeded", `{"sessionID":"ses_1"}`),
 	)
-	if !ended || len(drafts) != 1 {
+	if !ended || !slices.Equal(kinds(drafts), []event.EventKind{event.KindContextUpdated, event.KindContextUpdated,
+		event.KindTurnEnded}) {
 		t.Fatalf("drafts %v ended %v", drafts, ended)
 	}
+	// Each step's own input side (input + cache read + cache write), not a sum: the second step's is smaller.
+	if a, b := contextOf(t, drafts[0]), contextOf(t, drafts[1]); a.Tokens != 19 || b.Tokens != 1 {
+		t.Errorf("context.updated %+v %+v, want 19 then 1", a, b)
+	}
 	var te event.TurnEnded
-	if err := json.Unmarshal(drafts[0].Data, &te); err != nil {
+	if err := json.Unmarshal(drafts[2].Data, &te); err != nil {
 		t.Fatal(err)
 	}
 	want := event.Usage{InputTokens: 11, OutputTokens: 6, CacheReadTokens: 4, CacheWriteTokens: 5}
@@ -808,8 +841,12 @@ func TestTurn_stepFailedBilled(t *testing.T) {
 		envOf(t, "session.step.started", `{"assistantMessageID":"msg_2","model":{"id":"other","providerID":"prov"}}`),
 		envOf(t, "session.step.failed", billedFailure),
 	)
-	if len(drafts) != 0 || ended {
+	// Only the two steps' context window values; the aborted step drafts no notice.
+	if !slices.Equal(kinds(drafts), []event.EventKind{event.KindContextUpdated, event.KindContextUpdated}) || ended {
 		t.Fatalf("drafts %v ended %v before the execution's end", kinds(drafts), ended)
+	}
+	if c := contextOf(t, drafts[1]); c.Tokens != 231+5376 {
+		t.Errorf("the billed failed step's context %+v", c)
 	}
 	if tr.steps != 2 {
 		t.Errorf("%d steps, want the failed one counted", tr.steps)
@@ -858,7 +895,8 @@ func TestTurn_stepFailedTwice(t *testing.T) {
 	failure := `{"assistantMessageID":"msg_3","error":{"type":"rate_limit","message":"slow down"},` +
 		`"tokens":{"input":1,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0.125}`
 	drafts, _ := through(t, &tr, envOf(t, "session.step.failed", failure), envOf(t, "session.step.failed", failure))
-	if len(drafts) != 2 || drafts[0].Kind != event.KindNotice || drafts[1].Kind != event.KindNotice {
+	// The step's context window once, with its first frame; the error with each.
+	if !slices.Equal(kinds(drafts), []event.EventKind{event.KindContextUpdated, event.KindNotice, event.KindNotice}) {
 		t.Errorf("drafts %v, want the error reported by each frame", kinds(drafts))
 	}
 	if tr.steps != 2 || tr.cost != 0.625 {
@@ -1321,5 +1359,77 @@ func TestUserShellsClosedForgotten(t *testing.T) {
 	}
 	if n := len(out); n != 2*(maxClosedRuns+8) {
 		t.Errorf("%d drafts, want a start and an error end per command", n)
+	}
+}
+
+// A step of the main session reports the context window: the input side of that one call against the limit of the
+// model the step started on. A step whose value did not change reports nothing, and turn.ended carries the last value
+// with the limit looked up again, so a limit that arrived after the last step is in it.
+func TestTurn_contextWindow(t *testing.T) {
+	limits := map[string]int64{"deepseek/deepseek-flash": 1000}
+	tr := turn{limitOf: func(m string) int64 { return limits[m] }}
+	step := func(id string, input, read, write int64) []Envelope {
+		return []Envelope{
+			envOf(t, "session.step.started",
+				`{"assistantMessageID":"`+id+`","model":{"id":"deepseek-flash","providerID":"deepseek"}}`),
+			envOf(t, "session.step.ended", `{"assistantMessageID":"`+id+`","tokens":{"input":`+
+				strconv.FormatInt(input, 10)+`,"output":9,"reasoning":4,"cache":{"read":`+strconv.FormatInt(read, 10)+
+				`,"write":`+strconv.FormatInt(write, 10)+`}},"cost":0.1}`),
+		}
+	}
+	drafts, _ := through(t, &tr, step("msg_1", 10, 20, 30)...)
+	if len(drafts) != 1 || contextOf(t, drafts[0]) != (event.ContextUsage{Tokens: 60, Limit: 1000}) {
+		t.Fatalf("first step: %v", drafts)
+	}
+	if drafts, _ := through(t, &tr, step("msg_2", 0, 60, 0)...); len(drafts) != 0 {
+		t.Errorf("an unchanged value: %v", kinds(drafts))
+	}
+	limits["deepseek/deepseek-flash"] = 2000
+	drafts, _ = through(t, &tr, envOf(t, "session.execution.succeeded", `{"sessionID":"ses_1"}`))
+	te := endedOf(t, drafts)
+	if te.Context == nil || *te.Context != (event.ContextUsage{Tokens: 60, Limit: 2000}) {
+		t.Errorf("turn.ended context %+v, want the last value with the limit looked up again", te.Context)
+	}
+	if te.Usage == nil || te.Usage.InputTokens != 10 || te.Usage.CacheReadTokens != 80 {
+		t.Errorf("usage %+v, want the turn's sums untouched", te.Usage)
+	}
+}
+
+// A model the limits do not hold reports the window without a limit; a step without any input side reports nothing.
+func TestTurn_contextWindowWithoutLimit(t *testing.T) {
+	tr := turn{limitOf: func(string) int64 { return 0 }}
+	drafts, _ := through(t, &tr,
+		envOf(t, "session.step.started", `{"assistantMessageID":"msg_1","model":{"id":"x","providerID":"p"}}`),
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_1","tokens":{"input":5,"output":1,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":0.1}`),
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_2","tokens":{"input":0,"output":1,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":0.1}`),
+	)
+	if len(drafts) != 1 || contextOf(t, drafts[0]) != (event.ContextUsage{Tokens: 5}) {
+		t.Fatalf("drafts %v", drafts)
+	}
+	if !strings.Contains(string(drafts[0].Data), `"tokens":5`) || strings.Contains(string(drafts[0].Data), "limit") {
+		t.Errorf("payload %s, want no limit", drafts[0].Data)
+	}
+}
+
+// A subagent's translator reports no context window, neither from its frames nor from its record, and a turn that
+// never had one ends without it.
+func TestTurn_noContext(t *testing.T) {
+	tr := turn{noContext: true, limitOf: func(string) int64 { return 1000 }}
+	drafts, _ := through(t, &tr,
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_1","tokens":{"input":5,"output":1,"reasoning":0,`+
+			`"cache":{"read":0,"write":0}},"cost":0.1}`))
+	if len(drafts) != 0 {
+		t.Errorf("a child's step: %v", kinds(drafts))
+	}
+	drafts, _, _ = tr.resyncChild([]Message{{ID: "msg_2", Type: "assistant", Done: true,
+		Model: Model{ID: "x", ProviderID: "p"}, Tokens: &Tokens{Input: 7}}})
+	if len(drafts) != 0 || tr.context != nil {
+		t.Errorf("a child's record: %v, context %+v", kinds(drafts), tr.context)
+	}
+	te := endedOf(t, []event.EventDraft{tr.endedDraft(event.TurnOutcomeCompleted, "")})
+	if te.Context != nil {
+		t.Errorf("turn.ended context %+v, want none", te.Context)
 	}
 }

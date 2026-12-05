@@ -71,6 +71,18 @@ type turn struct {
 	// that step's end frame, repeated or arriving after the list, must not count the same tokens again.
 	counted map[string]bool
 	cwd     string
+
+	// limitOf is the context limit of a "<providerID>/<modelID>" model, 0 when unknown; nil knows none.
+	limitOf func(model string) int64
+	// context is the last context window value the session reported, nil before the first; contextModel is the
+	// model of the step it came from, whose limit turn.ended looks up again (it may have arrived since).
+	context      *event.ContextUsage
+	contextModel string
+	// contextStep is the assistant message of the step the value was last taken from: a record whose last finished
+	// step is older must not move the value back (recordSteps).
+	contextStep string
+	// noContext: a subagent's translator. A child's own context window is never reported.
+	noContext bool
 }
 
 // crossing is a message posted into a run the server started: prompt is the inbox id the server answered the post
@@ -242,8 +254,10 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		if json.Unmarshal(e.Data, &d) != nil {
 			return nil, false
 		}
-		t.countStep(d.AssistantMessageID, d.Tokens, d.Cost)
-		return nil, false
+		if !t.countStep(d.AssistantMessageID, d.Tokens, d.Cost) {
+			return nil, false
+		}
+		return t.noteContext(d.AssistantMessageID, t.stepModel(d.AssistantMessageID), d.Tokens), false
 	case "session.step.failed":
 		var d struct {
 			AssistantMessageID string     `json:"assistantMessageID"`
@@ -256,18 +270,21 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		if json.Unmarshal(e.Data, &d) != nil {
 			return nil, false
 		}
+		var drafts []event.EventDraft
 		if d.Tokens != nil || d.Cost != nil {
 			var tokens Tokens
 			if d.Tokens != nil {
 				tokens = *d.Tokens
 			}
-			t.countStep(d.AssistantMessageID, tokens, d.Cost)
+			if t.countStep(d.AssistantMessageID, tokens, d.Cost) {
+				drafts = t.noteContext(d.AssistantMessageID, t.stepModel(d.AssistantMessageID), tokens)
+			}
 		}
 		if d.Error.Type == "aborted" {
 			// The interrupt's own step: the execution frame that follows says the turn ended.
-			return nil, false
+			return drafts, false
 		}
-		return []event.EventDraft{adapterkit.Draft(event.KindNotice, providerError(d.Error))}, false
+		return append(drafts, adapterkit.Draft(event.KindNotice, providerError(d.Error))), false
 	case "session.tool.input.started":
 		var d struct {
 			ID   string `json:"id"`
@@ -675,13 +692,44 @@ func (t *turn) stepModel(messageID string) string {
 
 // countStep adds the step a step frame reports to the sums, once: a step the list or an earlier frame already summed
 // adds nothing, as a frame the new stream buffered while the list was read, or the same frame twice, would count its
-// step twice, in the sums and in its model's entry alike. The step is then marked counted.
-func (t *turn) countStep(messageID string, tokens Tokens, cost *float64) {
+// step twice, in the sums and in its model's entry alike. The step is then marked counted. False when the step was
+// counted before: a repeated frame of an older step must not move the context window back either.
+func (t *turn) countStep(messageID string, tokens Tokens, cost *float64) bool {
 	if t.counted[messageID] {
-		return
+		return false
 	}
 	t.addStep(t.stepModel(messageID), tokens, cost)
 	t.markCounted(messageID)
+	return true
+}
+
+// limit is the context limit of the model, 0 when unknown.
+func (t *turn) limit(model string) int64 {
+	if t.limitOf == nil || model == "" {
+		return 0
+	}
+	return max(t.limitOf(model), 0)
+}
+
+// noteContext takes a step of the main session as the context window's new value: what the model was sent (input,
+// cache read and cache write), against the limit of the model the step ran on. It returns the context.updated draft
+// when that changed the value, nothing otherwise, and nothing at all for a subagent's translator or a step that
+// reports no input. step is the step's assistant message, which the value is from from here on.
+func (t *turn) noteContext(step, model string, tokens Tokens) []event.EventDraft {
+	if t.noContext {
+		return nil
+	}
+	n := tokens.Input + tokens.Cache.Read + tokens.Cache.Write
+	if n <= 0 {
+		return nil
+	}
+	c := event.ContextUsage{Tokens: n, Limit: t.limit(model)}
+	t.contextModel, t.contextStep = model, step
+	if t.context != nil && *t.context == c {
+		return nil
+	}
+	t.context = &c
+	return []event.EventDraft{adapterkit.Draft(event.KindContextUpdated, c)}
 }
 
 // addStep adds one step's tokens and cost to the turn's sums and to the entry of the model that ran it, opening that
@@ -781,6 +829,14 @@ func (t *turn) endedDraft(outcome event.TurnOutcome, code string) event.EventDra
 		usage, cost := t.usage, t.cost
 		te.Usage, te.CostUSD = &usage, &cost
 		te.Models = t.modelUsage()
+	}
+	if t.context != nil {
+		c := *t.context
+		if l := t.limit(t.contextModel); l > 0 {
+			// The limits may have arrived after the last context.updated went out.
+			c.Limit = l
+		}
+		te.Context = &c
 	}
 	return adapterkit.Draft(event.KindTurnEnded, te)
 }

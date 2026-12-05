@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -266,7 +267,72 @@ type fakeServe struct {
 	// eventHold, when set, holds every /api/event request before its headers until the caller gives up: a connect
 	// that hangs.
 	eventHold chan struct{}
+	// modelList is what GET /api/model answers under data, by default one model none of the recorded turns runs on, so
+	// the list reads fine and the steps' model stays without a limit; modelListStatus refuses that call, and
+	// modelListCalls counts the calls. modelListFor and modelListStatusFor, when set, answer and refuse the n-th call
+	// from zero; modelListURIs are the request URIs, in order.
+	modelList          []map[string]any
+	modelListStatus    int
+	modelListCalls     int
+	modelListFor       func(n int) []map[string]any
+	modelListStatusFor func(n int) int
+	modelListURIs      []string
+	// modelListHold, when set, holds the answer of every call after the run's first until it is closed.
+	modelListHold chan struct{}
 }
+
+// defaultModelList is the model list a fake answers unless the test sets its own.
+var defaultModelList = []map[string]any{{"id": "fake/fake-model", "modelID": "fake-model", "providerID": "fake",
+	"name": "Fake", "limit": map[string]any{"context": 1000, "output": 100}}}
+
+// modelListAnswer answers GET /api/model in the shape 2.4.4 serves it.
+func (f *fakeServe) modelListAnswer(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	n := f.modelListCalls
+	f.modelListCalls++
+	f.modelListURIs = append(f.modelListURIs, r.URL.RequestURI())
+	status, list := f.modelListStatus, f.modelList
+	if f.modelListStatusFor != nil {
+		status = f.modelListStatusFor(n)
+	}
+	if f.modelListFor != nil {
+		list = f.modelListFor(n)
+	}
+	hold := f.modelListHold
+	f.mu.Unlock()
+	if hold != nil && n >= 1 {
+		select {
+		case <-hold:
+		case <-r.Context().Done():
+			return
+		}
+	}
+	if status != 0 {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, `{"_tag":"ModelError","message":"no list"}`)
+		return
+	}
+	if list == nil {
+		list = defaultModelList
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": list, "location": map[string]any{"directory": "/home/flow"}})
+}
+
+func (f *fakeServe) modelListCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.modelListCalls
+}
+
+func (f *fakeServe) modelListRequests() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.modelListURIs)
+}
+
+// deepseekModels is a model list that holds the recorded turns' model.
+var deepseekModels = []map[string]any{{"id": "deepseek/deepseek-flash", "modelID": "deepseek-flash",
+	"providerID": "deepseek", "limit": map[string]any{"context": 1048576, "output": 8000}}}
 
 // shell answers POST /api/session/{id}/shell: it lasts as long as the command, which the test's hold stands for.
 func (f *fakeServe) shell(w http.ResponseWriter, r *http.Request) {
@@ -454,6 +520,8 @@ func (f *fakeServe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/experimental/job/") &&
 		strings.HasSuffix(r.URL.Path, "/cancel"):
 		f.jobCancel(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/api/model":
+		f.modelListAnswer(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/session/active":
 		f.activeList(w)
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/permission"):
@@ -1730,7 +1798,7 @@ func TestTextTurn(t *testing.T) {
 		}
 	}
 	want := []event.EventKind{event.KindMessageUser, event.KindTurnStarted, event.KindNotice,
-		event.KindAssistantText, event.KindTurnEnded}
+		event.KindAssistantText, event.KindContextUpdated, event.KindTurnEnded}
 	if !slices.Equal(got, want) {
 		t.Errorf("turn events %v\nwant %v", got, want)
 	}
@@ -1792,6 +1860,321 @@ func TestSecondTurn(t *testing.T) {
 	if len(texts) != 2 || texts[0].BlockID == texts[1].BlockID ||
 		texts[0].BlockID != fixtureMessage+":0" || texts[1].BlockID != "msg_second:0" {
 		t.Errorf("blocks %+v", texts)
+	}
+}
+
+// contextEvents are the context.updated payloads in the log, in order.
+func contextEvents(t *testing.T, evs []event.Event) []event.ContextUsage {
+	t.Helper()
+	var out []event.ContextUsage
+	for _, e := range evs {
+		if e.Kind != event.KindContextUpdated {
+			continue
+		}
+		var c event.ContextUsage
+		if err := json.Unmarshal(e.Data, &c); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// The recorded turn reports its context window with the limit the server's model list gives its model: the input
+// limit over the context window. The list is read once, in the background.
+func TestContextWindowWithLimit(t *testing.T) {
+	f := newFake(t)
+	f.modelList = []map[string]any{
+		{"id": "deepseek/deepseek-flash", "modelID": "deepseek-flash", "providerID": "deepseek",
+			"limit": map[string]any{"context": 128000, "input": 100000, "output": 8000}},
+		{"id": "deepseek/deepseek-other", "modelID": "deepseek-other", "providerID": "deepseek",
+			"limit": map[string]any{"context": 64000}},
+	}
+	r := newRig(t, opts{serve: f})
+	waitFor(t, "the model list read", func() bool { return f.modelListCount() >= 1 })
+	r.send("m1", "hello")
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	want := event.ContextUsage{Tokens: 8849 + 5120, Limit: 100000}
+	if got := contextEvents(t, evs); len(got) != 1 || got[0] != want {
+		t.Errorf("context.updated %+v, want %+v", got, want)
+	}
+	te := lastTurnEnded(t, evs)
+	if te.Context == nil || *te.Context != want {
+		t.Errorf("turn.ended context %+v, want %+v", te.Context, want)
+	}
+	if n := f.modelListCount(); n != 1 {
+		t.Errorf("%d model list reads, want one: the step's model is in it", n)
+	}
+	// The list is the session directory's: a project's own provider config adds models.
+	wantURI := "/api/model?" + url.Values{"location[directory]": {filepath.Dir(r.logPath)}}.Encode()
+	if got := f.modelListRequests(); len(got) != 1 || got[0] != wantURI {
+		t.Errorf("model list requests %v, want %s", got, wantURI)
+	}
+	if strings.Contains(r.journal.String(), "opencode model limits not read") {
+		t.Errorf("a warning for a list that was read: %s", r.journal.String())
+	}
+}
+
+// A model list the server refuses leaves the limit unknown: the turn runs as before, its context window carries no
+// limit, and the failure is logged once. A failed ask leaves the model to its next step: at most one ask per step, never
+// a loop.
+func TestContextWindowLimitsRefused(t *testing.T) {
+	f := newFake(t)
+	f.modelListStatus = http.StatusInternalServerError
+	f.assistantID = func(n int) string { return fmt.Sprintf("msg_turn%d", n) }
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	r.send("m2", "two")
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	te := lastTurnEnded(t, evs)
+	want := event.ContextUsage{Tokens: 8849 + 5120}
+	if te.Outcome != event.TurnOutcomeCompleted || te.Usage == nil || te.Context == nil || *te.Context != want {
+		t.Errorf("turn.ended %+v context %+v, want %+v", te, te.Context, want)
+	}
+	// The second turn's step brings the same value: nothing changed, so only the first turn reports it.
+	if got := contextEvents(t, evs); len(got) != 1 || got[0] != want {
+		t.Errorf("context.updated %+v, want one without a limit", got)
+	}
+	// The first read, then one per step that found no call in flight: two steps, so two or three reads.
+	if n := f.modelListCount(); n < 2 || n > 3 {
+		t.Errorf("%d model list reads, want the first and at most one per step", n)
+	}
+	if n := strings.Count(r.journal.String(), "opencode model limits not read"); n != 1 {
+		t.Errorf("%d warnings for the refused list, want one: %s", n, r.journal.String())
+	}
+	if findNotice(t, evs, "provider_error") != nil {
+		t.Error("a refused model list became a notice")
+	}
+}
+
+// A failed ask does not use up the model's one retry: the next step on the model asks again and gets the limit, and
+// the failure is logged once.
+func TestContextWindowLimitAskedAgainAfterFailure(t *testing.T) {
+	f := newFake(t)
+	// The run's first read lacks the model, the first step's ask fails, the next step's holds it.
+	f.modelListStatusFor = func(n int) int {
+		if n == 1 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	f.modelListFor = func(n int) []map[string]any {
+		if n >= 2 {
+			return deepseekModels
+		}
+		return nil
+	}
+	f.assistantID = func(n int) string { return fmt.Sprintf("msg_turn%d", n) }
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	waitFor(t, "the failed ask logged", func() bool {
+		return strings.Contains(r.journal.String(), "opencode model limits not read")
+	})
+	r.send("m2", "two")
+	r.waitKind(event.KindTurnEnded, 2)
+	waitFor(t, "the step's ask again", func() bool { return f.modelListCount() == 3 })
+	// A third turn on the same model finds the limit and asks for nothing more.
+	r.send("m3", "three")
+	evs := r.waitKind(event.KindTurnEnded, 3)
+	want := event.ContextUsage{Tokens: 8849 + 5120, Limit: 1048576}
+	if te := lastTurnEnded(t, evs); te.Context == nil || *te.Context != want {
+		t.Errorf("turn.ended context %+v, want %+v", te.Context, want)
+	}
+	if got := contextEvents(t, evs); len(got) == 0 || got[len(got)-1] != want {
+		t.Errorf("context.updated %+v, want the last with the limit", got)
+	}
+	if n := f.modelListCount(); n != 3 {
+		t.Errorf("%d model list reads, want three", n)
+	}
+	if n := strings.Count(r.journal.String(), "opencode model limits not read"); n != 1 {
+		t.Errorf("%d warnings, want one", n)
+	}
+}
+
+// A model the turn learns only from the record (the break took the step's start frame) is asked for too.
+func TestContextWindowModelFromRecord(t *testing.T) {
+	f := newFake(t)
+	frames := readFrames(t, toolTurn)
+	f.messageList = turnRecord(withPrompt(readMessageList(t)))
+	f.onPrompt = func(int, string) {}
+	f.modelListFor = func(n int) []map[string]any {
+		if n >= 1 {
+			return deepseekModels
+		}
+		return nil
+	}
+	s := &script{t: t, f: f, frames: frames, inbox: "msg_m1", session: toolTurnSID}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	waitFor(t, "the run's first read", func() bool { return f.modelListCount() == 1 })
+	// The break comes before the first step's start: only the record names the model.
+	s.upTo("session.inbox.delivered")
+	f.closeStreams()
+	r.waitKind(event.KindTurnEnded, 1)
+	waitFor(t, "the record's model asked for", func() bool { return f.modelListCount() == 2 })
+	// The limit follows the record's value as its own context.updated once it lands.
+	var got []event.ContextUsage
+	waitFor(t, "the limit announced", func() bool {
+		got = contextEvents(t, r.events())
+		return len(got) > 0 && got[len(got)-1].Limit == 1048576
+	})
+	if len(got) != 2 || got[0].Limit != 0 || got[0].Tokens != got[1].Tokens {
+		t.Errorf("context.updated %+v, want the record's value, then the same with the limit", got)
+	}
+}
+
+// contextKinds are the turns' events of the context window and the turn ends, in order: what a late limit test reads.
+func contextKinds(evs []event.Event) []event.EventKind {
+	var out []event.EventKind
+	for _, e := range evs {
+		if e.Kind == event.KindContextUpdated || e.Kind == event.KindTurnEnded {
+			out = append(out, e.Kind)
+		}
+	}
+	return out
+}
+
+// A limit that lands after the step's value went out without it is announced at once inside the turn, and the turn's
+// end carries it.
+func TestContextWindowLateLimitInTurn(t *testing.T) {
+	f := newFake(t)
+	f.modelListFor = func(n int) []map[string]any {
+		if n >= 1 {
+			return deepseekModels
+		}
+		return nil
+	}
+	f.modelListHold = make(chan struct{})
+	f.onPrompt = func(_ int, prompt string) { f.sendFixture(fixtureMessage, prompt, "", "session.execution.succeeded") }
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "hello")
+	r.waitKind(event.KindContextUpdated, 1)
+	waitFor(t, "the step's model asked for", func() bool { return f.modelListCount() == 2 })
+	close(f.modelListHold)
+	r.waitKind(event.KindContextUpdated, 2)
+	f.sendFixture(fixtureMessage, "msg_m1", "session.execution.succeeded", "")
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	want := event.ContextUsage{Tokens: 8849 + 5120, Limit: 1048576}
+	got := contextEvents(t, evs)
+	if len(got) != 2 || got[0] != (event.ContextUsage{Tokens: want.Tokens}) || got[1] != want {
+		t.Errorf("context.updated %+v, want the value, then the same with the limit", got)
+	}
+	for _, e := range evs {
+		if e.Kind == event.KindContextUpdated && e.Turn != "t-1" {
+			t.Errorf("context.updated in turn %q, want t-1", e.Turn)
+		}
+	}
+	if te := lastTurnEnded(t, evs); te.Context == nil || *te.Context != want {
+		t.Errorf("turn.ended context %+v, want %+v", te.Context, want)
+	}
+}
+
+// A limit that lands after the turn ended is announced between turns; the ended turn keeps what it was written with,
+// and the next turn carries the limit without asking again.
+func TestContextWindowLateLimitBetweenTurns(t *testing.T) {
+	f := newFake(t)
+	f.modelListFor = func(n int) []map[string]any {
+		if n >= 1 {
+			return deepseekModels
+		}
+		return nil
+	}
+	f.modelListHold = make(chan struct{})
+	f.assistantID = func(n int) string { return fmt.Sprintf("msg_turn%d", n) }
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	waitFor(t, "the step's model asked for", func() bool { return f.modelListCount() == 2 })
+	close(f.modelListHold)
+	r.waitKind(event.KindContextUpdated, 2)
+	r.send("m2", "two")
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	wantKinds := []event.EventKind{event.KindContextUpdated, event.KindTurnEnded, event.KindContextUpdated,
+		event.KindTurnEnded}
+	if got := contextKinds(evs); !slices.Equal(got, wantKinds) {
+		t.Errorf("events %v, want %v: the second turn's step changes nothing", got, wantKinds)
+	}
+	want := event.ContextUsage{Tokens: 8849 + 5120, Limit: 1048576}
+	if got := contextEvents(t, evs); len(got) != 2 || got[1] != want {
+		t.Errorf("context.updated %+v, want the late one %+v", got, want)
+	}
+	var ends []event.TurnEnded
+	for _, e := range evs {
+		if e.Kind == event.KindTurnEnded {
+			var te event.TurnEnded
+			_ = json.Unmarshal(e.Data, &te)
+			ends = append(ends, te)
+		}
+	}
+	if ends[0].Context == nil || ends[0].Context.Limit != 0 {
+		t.Errorf("first turn.ended context %+v, want it as written, without the limit", ends[0].Context)
+	}
+	if ends[1].Context == nil || *ends[1].Context != want {
+		t.Errorf("second turn.ended context %+v, want %+v", ends[1].Context, want)
+	}
+	if n := f.modelListCount(); n != 2 {
+		t.Errorf("%d model list reads, want two: the second turn's model is known", n)
+	}
+}
+
+// A list that keeps failing is asked once per turn for the model, not once per step: the recorded tool turn has three
+// steps and makes one request, the next turn one more.
+func TestContextWindowAskOncePerTurn(t *testing.T) {
+	f := newFake(t)
+	f.modelListStatus = http.StatusInternalServerError
+	frames := readFrames(t, toolTurn)
+	f.onPrompt = func(n int, prompt string) {
+		if n == 0 {
+			f.replay(frames, toolTurnSID, toolTurnInbox, prompt, "session.execution.succeeded")
+			return
+		}
+		f.sendFixture("msg_second", prompt, "", "")
+	}
+	r := newRig(t, opts{serve: f})
+	waitFor(t, "the run's first read failed", func() bool {
+		return strings.Contains(r.journal.String(), "opencode model limits not read")
+	})
+	r.send("m1", "probe")
+	r.waitKind(event.KindTurnEnded, 1)
+	if n := f.modelListCount(); n != 2 {
+		t.Errorf("%d model list reads after a three-step turn, want the first and one for the turn", n)
+	}
+	r.send("m2", "two")
+	r.waitKind(event.KindTurnEnded, 2)
+	waitFor(t, "the next turn's ask", func() bool { return f.modelListCount() == 3 })
+	if n := strings.Count(r.journal.String(), "opencode model limits not read"); n != 1 {
+		t.Errorf("%d warnings, want one", n)
+	}
+}
+
+// The default model list reads fine but lacks the recorded turn's model, and an empty list reads fine too: the context
+// window carries no limit, the step's model is asked for once more, and nothing is logged.
+func TestContextWindowModelNotListed(t *testing.T) {
+	t.Run("empty list", func(t *testing.T) {
+		f := newFake(t)
+		f.modelList = []map[string]any{}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "hello")
+		r.waitKind(event.KindTurnEnded, 1)
+		waitFor(t, "the step's model asked for", func() bool { return f.modelListCount() == 2 })
+		if strings.Contains(r.journal.String(), "opencode model limits not read") {
+			t.Errorf("a warning for an empty list: %s", r.journal.String())
+		}
+	})
+	f := newFake(t)
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "hello")
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	want := event.ContextUsage{Tokens: 8849 + 5120}
+	if te := lastTurnEnded(t, evs); te.Context == nil || *te.Context != want {
+		t.Errorf("turn.ended context %+v, want %+v", te.Context, want)
+	}
+	waitFor(t, "the step's model asked for", func() bool { return f.modelListCount() == 2 })
+	if strings.Contains(r.journal.String(), "opencode model limits not read") {
+		t.Errorf("a warning for a list that was read: %s", r.journal.String())
 	}
 }
 

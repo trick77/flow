@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -50,6 +51,19 @@ func turnEntries(t *testing.T) [][]Message {
 	return turns
 }
 
+// contextOf is a context.updated draft's payload.
+func contextOf(t *testing.T, d event.EventDraft) event.ContextUsage {
+	t.Helper()
+	if d.Kind != event.KindContextUpdated {
+		t.Fatalf("%s, want context.updated", d.Kind)
+	}
+	var c event.ContextUsage
+	if err := json.Unmarshal(d.Data, &c); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
 // kinds is the drafts' kinds in order, which is what most of these tests compare.
 func kinds(drafts []event.EventDraft) []event.EventKind {
 	k := make([]event.EventKind, 0, len(drafts))
@@ -72,9 +86,20 @@ func TestResync_firstTurnFromScratch(t *testing.T) {
 		t.Fatal("the recorded turn's idle entry ends it")
 	}
 	want := []event.EventKind{event.KindToolStarted, event.KindToolFinished, event.KindToolStarted,
-		event.KindToolFinished, event.KindAssistantText, event.KindTurnEnded}
+		event.KindToolFinished, event.KindAssistantText, event.KindContextUpdated, event.KindTurnEnded}
 	if got := kinds(drafts); !slices.Equal(got, want) {
 		t.Fatalf("drafts %v\nwant %v", got, want)
+	}
+	// The context window is the last step's input side, not a sum over the turn.
+	var last *Tokens
+	for _, m := range turns[0] {
+		if m.Type == "assistant" && m.Done && m.Tokens != nil {
+			last = m.Tokens
+		}
+	}
+	wantContext := event.ContextUsage{Tokens: last.Input + last.Cache.Read + last.Cache.Write}
+	if c := contextOf(t, drafts[5]); c != wantContext {
+		t.Errorf("context.updated %+v, want %+v", c, wantContext)
 	}
 
 	var shell event.ToolStarted
@@ -110,10 +135,10 @@ func TestResync_firstTurnFromScratch(t *testing.T) {
 		t.Errorf("text %+v", text)
 	}
 	var te event.TurnEnded
-	_ = json.Unmarshal(drafts[5].Data, &te)
+	_ = json.Unmarshal(drafts[6].Data, &te)
 	wantUsage := event.Usage{InputTokens: 5214, OutputTokens: 100, CacheReadTokens: 36992}
 	if te.Outcome != event.TurnOutcomeCompleted || te.Model != "deepseek/deepseek-flash" ||
-		te.Usage == nil || *te.Usage != wantUsage {
+		te.Usage == nil || *te.Usage != wantUsage || te.Context == nil || *te.Context != wantContext {
 		t.Errorf("turn.ended %+v, want usage %+v", te, wantUsage)
 	}
 	if te.CostUSD == nil || math.Abs(*te.CostUSD-0.000953076) > 1e-12 {
@@ -160,7 +185,7 @@ func TestResync_afterTheFirstToolEnd(t *testing.T) {
 		t.Fatal("the recorded turn's idle entry ends it")
 	}
 	want := []event.EventKind{event.KindToolStarted, event.KindToolFinished, event.KindAssistantText,
-		event.KindTurnEnded}
+		event.KindContextUpdated, event.KindTurnEnded}
 	if got := kinds(drafts); !slices.Equal(got, want) {
 		t.Fatalf("resync %v\nwant the rest only: %v", got, want)
 	}
@@ -226,7 +251,7 @@ func TestResync_withoutAnIdleEntry(t *testing.T) {
 		t.Fatal("a list without an idle entry ended the turn")
 	}
 	want := []event.EventKind{event.KindToolStarted, event.KindToolFinished, event.KindToolStarted,
-		event.KindToolFinished, event.KindAssistantText}
+		event.KindToolFinished, event.KindAssistantText, event.KindContextUpdated}
 	if got := kinds(drafts); !slices.Equal(got, want) {
 		t.Fatalf("drafts %v\nwant %v", got, want)
 	}
@@ -425,11 +450,17 @@ func TestResync_usageReplaced(t *testing.T) {
 	}
 	msgs = append(msgs, Message{ID: "msg_idle", Type: "idle", Outcome: "succeeded"})
 	drafts, ended := tr.resync(msgs)
-	if !ended || !slices.Equal(kinds(drafts), []event.EventKind{event.KindTurnEnded}) {
+	if !ended || !slices.Equal(kinds(drafts), []event.EventKind{event.KindContextUpdated, event.KindTurnEnded}) {
 		t.Fatalf("drafts %v, ended %v", kinds(drafts), ended)
 	}
+	if c := contextOf(t, drafts[0]); c != (event.ContextUsage{Tokens: 30}) {
+		t.Errorf("context.updated %+v, want the last entry's 30", c)
+	}
 	var te event.TurnEnded
-	_ = json.Unmarshal(drafts[0].Data, &te)
+	_ = json.Unmarshal(drafts[1].Data, &te)
+	if te.Context == nil || *te.Context != (event.ContextUsage{Tokens: 30}) {
+		t.Errorf("turn.ended context %+v", te.Context)
+	}
 	want := event.Usage{InputTokens: 60, OutputTokens: 3}
 	if te.Usage == nil || *te.Usage != want || te.Model != "deepseek/deepseek-flash" {
 		t.Errorf("turn.ended %+v, want the three entries' sums %+v", te, want)
@@ -752,7 +783,7 @@ func TestResync_stepNotCountedTwice(t *testing.T) {
 		{ID: "msg_1", Type: "assistant", Done: true,
 			Model: Model{ID: "deepseek-flash", ProviderID: "deepseek"}, Tokens: &Tokens{Input: 10, Output: 2}},
 		{ID: "msg_2", Type: "assistant", Done: true},
-	}); ended || len(drafts) != 0 {
+	}); ended || len(drafts) != 1 || contextOf(t, drafts[0]) != (event.ContextUsage{Tokens: 10}) {
 		t.Fatalf("the record's steps: %v, ended %v", kinds(drafts), ended)
 	}
 	drafts, _ := through(t, &tr, envOf(t, "session.step.ended",
@@ -767,7 +798,7 @@ func TestResync_stepNotCountedTwice(t *testing.T) {
 	drafts, _ = through(t, &tr, envOf(t, "session.step.ended",
 		`{"assistantMessageID":"msg_2","tokens":{"input":4,"output":1,"reasoning":0,`+
 			`"cache":{"read":0,"write":0}},"cost":0.25}`))
-	if len(drafts) != 0 {
+	if len(drafts) != 1 || contextOf(t, drafts[0]) != (event.ContextUsage{Tokens: 4}) {
 		t.Errorf("a step frame: %v", kinds(drafts))
 	}
 	if tr.steps != 2 || tr.usage.InputTokens != 14 || tr.usage.OutputTokens != 3 || tr.cost != 0.25 {
@@ -790,7 +821,8 @@ func TestResync_unfinishedStep(t *testing.T) {
 	}
 	if drafts, _ := through(t, &tr, envOf(t, "session.step.ended",
 		`{"assistantMessageID":"msg_streaming","tokens":{"input":10,"output":2,"reasoning":0,`+
-			`"cache":{"read":0,"write":0}},"cost":0.5}`)); len(drafts) != 0 {
+			`"cache":{"read":0,"write":0}},"cost":0.5}`)); len(drafts) != 1 ||
+		contextOf(t, drafts[0]) != (event.ContextUsage{Tokens: 10}) {
 		t.Errorf("the step's frame: %v", kinds(drafts))
 	}
 	if tr.steps != 1 || tr.usage.InputTokens != 10 || tr.usage.OutputTokens != 2 || tr.cost != 0.5 {
@@ -812,5 +844,41 @@ func TestResync_unfinishedStep(t *testing.T) {
 	}
 	if done.steps != 1 || done.usage.InputTokens != 10 || done.cost != 0 {
 		t.Errorf("sums after the frame %d %+v %v", done.steps, done.usage, done.cost)
+	}
+}
+
+// The record never moves the context window back: a record whose last finished step is older than the step the value
+// came from (that one still streams in the record, its end frame already counted) leaves the value alone, whether the
+// older step was counted before or is new to the turn. A newer finished step moves it on.
+func TestResync_contextNotBackwards(t *testing.T) {
+	step := func(id string, input int64) Envelope {
+		return envOf(t, "session.step.ended", `{"assistantMessageID":"`+id+`","tokens":{"input":`+
+			strconv.FormatInt(input, 10)+`,"output":1,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0.1}`)
+	}
+	entry := func(id string, input int64, done bool) Message {
+		return Message{ID: id, Type: "assistant", Done: done, Model: Model{ID: "m", ProviderID: "p"},
+			Tokens: &Tokens{Input: input, Output: 1}}
+	}
+	for name, frames := range map[string][]Envelope{
+		"older step counted": {step("msg_a", 10), step("msg_b", 20)},
+		"older step unknown": {step("msg_b", 20)},
+	} {
+		var tr turn
+		through(t, &tr, frames...)
+		if tr.context == nil || tr.context.Tokens != 20 {
+			t.Fatalf("%s: frames set %+v", name, tr.context)
+		}
+		drafts, _ := tr.resync([]Message{entry("msg_a", 10, true), entry("msg_b", 20, false)})
+		if len(drafts) != 0 || tr.context.Tokens != 20 {
+			t.Errorf("%s: drafts %v, context %+v; want the value left at the newer step", name, kinds(drafts), tr.context)
+		}
+		te := endedOf(t, []event.EventDraft{tr.endedDraft(event.TurnOutcomeCompleted, "")})
+		if te.Context == nil || te.Context.Tokens != 20 {
+			t.Errorf("%s: turn.ended context %+v", name, te.Context)
+		}
+		drafts, _ = tr.resync([]Message{entry("msg_a", 10, true), entry("msg_b", 20, true), entry("msg_c", 30, true)})
+		if len(drafts) != 1 || contextOf(t, drafts[0]).Tokens != 30 {
+			t.Errorf("%s: a newer step: %v", name, kinds(drafts))
+		}
 	}
 }
