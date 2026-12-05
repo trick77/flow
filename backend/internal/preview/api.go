@@ -103,7 +103,16 @@ type Service struct {
 	portsList []flowdproto.Listener
 	portsAPI  flowdproto.API
 	portsAt   time.Time
-	now       func() time.Time
+	// dirty and drops are the sessions whose log RunPush copies into the sandbox, or removes there, next; kick wakes
+	// it (cap 1). pushWarnAt and pushHeld bound its WARN; pushUnsupported is a flowd without the route, skipped
+	// until the next bring-up.
+	dirty, drops    map[string]bool
+	kick            chan struct{}
+	pushDelay       time.Duration
+	pushWarnAt      time.Time
+	pushHeld        int
+	pushUnsupported flowdproto.API
+	now             func() time.Time
 }
 
 // lookup is a preview host's session as GetByShortID found it.
@@ -135,7 +144,8 @@ func New(o Options) (*Service, error) {
 		trustLoopback: o.TrustLoopback, dropCookies: drop, sessions: o.Sessions,
 		sandbox: o.Sandbox, activity: o.Activity, log: log, tickets: NewTickets(), cookies: cookies,
 		opened: map[string]map[int]bool{}, touched: map[string]time.Time{}, shorts: map[string]lookup{},
-		forgotten: map[string]uint64{}, reqs: map[string]*requestLog{}, now: time.Now}, nil
+		forgotten: map[string]uint64{}, reqs: map[string]*requestLog{}, dirty: map[string]bool{},
+		drops: map[string]bool{}, kick: make(chan struct{}, 1), pushDelay: pushDelay, now: time.Now}, nil
 }
 
 // reqIdle is how long a request log goes unwritten before it is dropped: the backstop for a session forgotten
@@ -151,7 +161,7 @@ func (s *Service) forget(id string) {
 	defer s.mu.Unlock()
 	delete(s.opened, id)
 	delete(s.touched, id)
-	delete(s.reqs, id)
+	s.dropLogLocked(id)
 }
 
 // logFor is the session's request log, made when it has none; nil when Forget named the session since begin
@@ -183,9 +193,16 @@ func (s *Service) record(id string, l *requestLog, e previewRequest) {
 	s.mu.Lock()
 	live, now := s.reqs[id] == l, s.now()
 	s.mu.Unlock()
-	if live {
-		l.add(e, now)
+	if !live {
+		return
 	}
+	l.add(e, now)
+	s.mu.Lock()
+	if s.reqs[id] == l {
+		s.dirty[id] = true
+	}
+	s.mu.Unlock()
+	s.kickPush()
 }
 
 // requests reads the session's log (requestLog.read) and names it (requestLog.id); none and "" for a session
@@ -209,7 +226,7 @@ func (s *Service) sweep(now time.Time) {
 	s.sweptAt = now
 	for id, l := range s.reqs {
 		if l.idleSince(now.Add(-reqIdle)) {
-			delete(s.reqs, id)
+			s.dropLogLocked(id)
 		}
 	}
 }
@@ -224,7 +241,7 @@ func (s *Service) Forget(id string) {
 	defer s.mu.Unlock()
 	delete(s.opened, id)
 	delete(s.touched, id)
-	delete(s.reqs, id)
+	s.dropLogLocked(id)
 	s.gen++
 	if s.reading > 0 {
 		s.forgotten[id] = s.gen
