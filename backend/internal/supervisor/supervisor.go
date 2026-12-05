@@ -158,6 +158,15 @@ func New(o Options) *Supervisor {
 
 func (s *Supervisor) p(rel string) string { return filepath.Join(s.o.Root, rel) }
 
+// agentUID owns what the agent writes: layout.AgentUID when flowd is root (it chowns to it), else flowd's own uid,
+// as nothing is chowned then.
+func agentUID() int {
+	if uid := os.Geteuid(); uid != 0 {
+		return uid
+	}
+	return layout.AgentUID
+}
+
 // sessionIDs names the sessions that have a host unit (layout.HostUnit), running or not.
 func (s *Supervisor) sessionIDs(ctx context.Context) ([]string, error) {
 	units, err := s.o.Units.List(ctx, layout.HostUnits)

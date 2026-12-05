@@ -155,13 +155,17 @@ var _ httpapi.Previews = (*API)(nil)
 // hand, by port.
 func (a *API) ListPreviews(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("sessionId")
-	api, err := a.s.ready(r.Context(), id)
+	// The list is polled: its flowd comes from the warmTTL cache the proxy uses, dropped when flowd cannot be reached.
+	api, err := a.s.ready(r.Context(), id, a.s.warm)
 	if err != nil {
 		httpapi.WriteError(w, err)
 		return
 	}
 	items, err := a.s.list(r.Context(), api, id)
 	if err != nil {
+		if ae := (*apitypes.Error)(nil); errors.As(err, &ae) && ae.Code == apitypes.ErrorCodeSandboxUnavailable {
+			a.s.dropWarm(api)
+		}
 		httpapi.WriteError(w, err)
 		return
 	}
@@ -180,7 +184,8 @@ func (a *API) OpenPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("sessionId")
-	api, err := a.s.ready(r.Context(), id)
+	// Opening is a click, not a poll: it asks Warm uncached, so a sandbox that just stopped answers at once.
+	api, err := a.s.ready(r.Context(), id, a.s.sandbox.Warm)
 	if err != nil {
 		httpapi.WriteError(w, err)
 		return
@@ -221,7 +226,8 @@ func (a *API) CreatePreviewTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("sessionId")
-	api, err := a.s.ready(r.Context(), id)
+	// A click too, uncached as OpenPreview.
+	api, err := a.s.ready(r.Context(), id, a.s.sandbox.Warm)
 	if err != nil {
 		httpapi.WriteError(w, err)
 		return
@@ -241,9 +247,9 @@ func (a *API) CreatePreviewTicket(w http.ResponseWriter, r *http.Request) {
 		URL: URL(h, a.s.domain, a.s.scheme, a.s.port) + ticketPath + "?t=" + token, ExpiresAt: exp})
 }
 
-// ready checks the session (not_found, session_archived) and returns the warm sandbox's flowd
+// ready checks the session (not_found, session_archived) and returns the warm sandbox's flowd from warm
 // (sandbox_unavailable otherwise; never started for it).
-func (s *Service) ready(ctx context.Context, id string) (flowdproto.API, error) {
+func (s *Service) ready(ctx context.Context, id string, warm func(context.Context) (flowdproto.API, error)) (flowdproto.API, error) {
 	se, err := s.sessions.Get(ctx, id)
 	if errors.Is(err, sessions.ErrNotFound) {
 		s.forget(id)
@@ -256,7 +262,7 @@ func (s *Service) ready(ctx context.Context, id string) (flowdproto.API, error) 
 		s.forget(id)
 		return nil, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
 	}
-	api, err := s.sandbox.Warm(ctx)
+	api, err := warm(ctx)
 	if err != nil {
 		return nil, apitypes.OrSandboxUnavailable(err)
 	}

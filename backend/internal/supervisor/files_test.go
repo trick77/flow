@@ -2,7 +2,9 @@ package supervisor
 
 import (
 	"context"
+	"encoding/json"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/host"
 	"github.com/trick77/flow/internal/layout"
 )
 
@@ -39,6 +42,7 @@ func TestFiles(t *testing.T) {
 	write("site/page/index.html", "page")
 	write("empty/keep.txt", "x")
 	write("sub/.git/config", "secret")
+	write("report:2026/index.html", "report")
 	outside := filepath.Join(t.TempDir(), "outside.txt")
 	if err := os.WriteFile(outside, []byte("outside"), 0o644); err != nil {
 		t.Fatal(err)
@@ -106,13 +110,17 @@ func TestFiles(t *testing.T) {
 		}
 	}
 
-	// A directory without its slash is sent to it, relative to wherever the route is mounted.
-	if resp, _ := do(http.MethodGet, "/toolkit/site/page?x=1"); resp.StatusCode != http.StatusFound ||
-		resp.Header.Get("Location") != "page/?x=1" {
-		t.Errorf("directory redirect: %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	// A directory without its slash is sent to it, relative to wherever the route is mounted; "./" keeps a colon in
+	// the name from reading as a scheme.
+	for p, want := range map[string]string{
+		"/toolkit/site/page?x=1": "./page/?x=1", "/toolkit": "./toolkit/", "/toolkit/report:2026": "./report:2026/",
+	} {
+		if resp, _ := do(http.MethodGet, p); resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != want {
+			t.Errorf("%s: redirect %d %q, want %q", p, resp.StatusCode, resp.Header.Get("Location"), want)
+		}
 	}
-	if resp, _ := do(http.MethodGet, "/toolkit"); resp.Header.Get("Location") != "toolkit/" {
-		t.Errorf("worktree redirect: %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	if resp, body := do(http.MethodGet, "/toolkit/report:2026/"); resp.StatusCode != http.StatusOK || body != "report" {
+		t.Errorf("colon directory: %d %q", resp.StatusCode, body)
 	}
 
 	if resp, body := do(http.MethodGet, "/toolkit/index.html", "Range", "bytes=3-6"); resp.StatusCode != http.StatusPartialContent ||
@@ -149,11 +157,90 @@ func TestFiles(t *testing.T) {
 		t.Errorf("diff of unknown session: %v", err)
 	}
 
+	// The spec is the agent's to rewrite: a worktree path it forges is never opened, the layout's path is.
+	forged := filepath.Join(t.TempDir(), "elsewhere")
+	for _, d := range []string{"toolkit", "evil"} {
+		if err := os.MkdirAll(filepath.Join(forged, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(forged, d, "secret.txt"), []byte("outside"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	specPath := filepath.Join(r.root, layout.SessionSpecFile("s1"))
+	orig, err := os.ReadFile(specPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sp host.Spec
+	if err := json.Unmarshal(orig, &sp); err != nil {
+		t.Fatal(err)
+	}
+	sp.Worktrees[0].Path = filepath.Join(forged, "toolkit")
+	sp.Worktrees = append(sp.Worktrees, flowdproto.WorktreeState{Repo: "x/evil", Path: filepath.Join(forged, "evil")})
+	b, err = json.Marshal(sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(specPath, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"/toolkit/secret.txt", "/evil/secret.txt"} {
+		if resp, body := do(http.MethodGet, p); resp.StatusCode != http.StatusNotFound || body == "outside" {
+			t.Errorf("forged spec %s: %d %q", p, resp.StatusCode, body)
+		}
+	}
+	if resp, body := do(http.MethodGet, "/toolkit/index.html"); resp.StatusCode != http.StatusOK || body != "<p>mock</p>" {
+		t.Errorf("forged spec, layout's worktree: %d %q", resp.StatusCode, body)
+	}
+	if err := os.WriteFile(specPath, orig, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// A link in place of the worktree directory is not followed, even to a directory the agent owns.
+	if err := os.Rename(wt, wt+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(wt+".bak", wt); err != nil {
+		t.Fatal(err)
+	}
+	if resp, _ := do(http.MethodGet, "/toolkit/index.html"); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("linked worktree: %d", resp.StatusCode)
+	}
+
 	// A worktree the spec names but that is gone serves nothing.
-	if err := os.RemoveAll(wt); err != nil {
+	if err := os.Remove(wt); err != nil {
 		t.Fatal(err)
 	}
 	if resp, _ := do(http.MethodGet, "/toolkit/index.html"); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("removed worktree: %d", resp.StatusCode)
 	}
 }
+
+// statOf is a FileInfo whose Sys is a Stat_t with uid, as a file another user owns looks to a test that cannot chown.
+type statOf struct {
+	fs.FileInfo
+	uid uint32
+}
+
+func (s statOf) Sys() any { return &syscall.Stat_t{Uid: s.uid} }
+
+// Only what the agent owns is served or opened as a worktree; a file without owner information is not.
+func TestOwnedBy(t *testing.T) {
+	if !ownedBy(statOf{uid: 65532}, layout.AgentUID) {
+		t.Error("the agent's file refused")
+	}
+	if ownedBy(statOf{uid: 0}, layout.AgentUID) {
+		t.Error("root's file accepted")
+	}
+	if ownedBy(noStat{}, layout.AgentUID) {
+		t.Error("file without owner accepted")
+	}
+	if want := os.Geteuid(); os.Geteuid() != 0 && agentUID() != want {
+		t.Errorf("agentUID = %d, want flowd's own %d when not root", agentUID(), want)
+	}
+}
+
+type noStat struct{ fs.FileInfo }
+
+func (noStat) Sys() any { return nil }
