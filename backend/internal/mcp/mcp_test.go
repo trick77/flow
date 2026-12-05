@@ -139,7 +139,7 @@ func TestToolsList(t *testing.T) {
 	if err := json.Unmarshal(r.Result, &res); err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Tools) != 2 {
+	if len(res.Tools) != 3 {
 		t.Fatalf("tools %s", r.Result)
 	}
 	tl := res.Tools[0]

@@ -31,7 +31,9 @@ const sid = "0193a8f2-9000-7000-8000-0000000000c1"
 // mcpNote is the note every session with the flow MCP server gets.
 const mcpNote = "The `flow` MCP server holds tools for this Flow installation. `list_projects` lists every project " +
 	"with its GitHub repositories; use it when a task spans more repositories than this session's. Never ask the " +
-	"owner to type a password, token or other secret into the chat: call `request_secret` and use the file it returns."
+	"owner to type a password, token or other secret into the chat: call `request_secret` and use the file it returns. " +
+	"The owner cannot reach localhost or 127.0.0.1 of this sandbox: to show them a dev server or an HTML file, call " +
+	"`preview` and give them the address it returns."
 
 // syncBuffer is the journal: what the adapter logs.
 type syncBuffer struct {
