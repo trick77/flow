@@ -95,7 +95,7 @@ func TestSandboxNetwork_faults(t *testing.T) {
 		"gateway in range":       {map[string]string{"BACKEND_SANDBOX_GATEWAY": "172.30.200.1"}, "lies in BACKEND_SANDBOX_RANGE"},
 		"gateway garbage":        {map[string]string{"BACKEND_SANDBOX_GATEWAY": "gw"}, "not an IPv4 address"},
 		"resolver is the host":   {map[string]string{"BACKEND_SANDBOX_RESOLVERS": "172.30.0.1"}, "is the host"},
-		"resolver in range":      {map[string]string{"BACKEND_SANDBOX_RESOLVERS": "172.30.128.53"}, "among the sandboxes"},
+		"resolver in range":      {map[string]string{"BACKEND_SANDBOX_RESOLVERS": "172.30.128.53"}, "holds the sandbox and the image builder"},
 		"resolver ipv6":          {map[string]string{"BACKEND_SANDBOX_RESOLVERS": "2606:4700::1111"}, "BACKEND_SANDBOX_RESOLVERS"},
 		"resolver on the LAN":    {map[string]string{"BACKEND_SANDBOX_RESOLVERS": "192.168.1.1"}, "flow-sb-lan"},
 		"resolver link-local":    {map[string]string{"BACKEND_SANDBOX_RESOLVERS": "169.254.169.253"}, "flow-sb-lan"},

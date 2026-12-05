@@ -25,8 +25,7 @@ import (
 
 // Config is /etc/flow/flowd.json (layout.Config), pushed by Flow through the Incus file API, root 0600.
 type Config struct {
-	Token   string `json:"token"`
-	Sandbox string `json:"sandbox"`
+	Token string `json:"token"`
 	// Listen is flowd's address, ":7433" (flowdproto.Port) by default: the bridge address, reachable from Flow and
 	// every other container on the sandbox network, so every request needs Token.
 	Listen    string `json:"listen,omitempty"`
@@ -334,7 +333,7 @@ func run(ctx context.Context, log *slog.Logger, version, configPath string, o *O
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
-	log.InfoContext(ctx, "flowd listening", "addr", l.Addr().String(), "sandbox", cfg.Sandbox)
+	log.InfoContext(ctx, "flowd listening", "addr", l.Addr().String())
 	if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

@@ -20,25 +20,22 @@ For a host that runs Flow and nothing else, e.g. 4 cores / 8 threads, 32 GB RAM,
 The host scripts never format, wipe or mount a disk: the layout is the installer's and the owner's.
 
 **One root filesystem (the usual layout).** Installer partitioning: `/` ext4 on a software RAID 1 (md) across both
-drives, about 418 GB, nothing else to spare. The sandbox's storage pool is then Incus' default, a btrfs pool in a
-loop file under `/var/lib/incus/disks/` on `/`, sized with `POOL_SIZE`. Why btrfs: it is Incus' default pool driver
-and gives the mirror with checksums on the server (RAID 1, "A partition of its own" below). Since the one-sandbox change nothing at runtime depends
-on a btrfs feature (no clone, snapshot or quota), so a `dir` pool works where loop devices are refused.
+drives, about 418 GB, nothing else to spare. The sandbox's storage pool is then a `dir` pool: a directory under
+Incus' storage directory (`/var/lib/incus/storage-pools/`) on `/`. There is no size to pick: the sandbox shares the
+free space of `/`, and the md RAID below mirrors it like everything else on `/`. No btrfs checksums there.
 
 ```sh
-POOL_SIZE=300GiB sh deploy/host-setup.sh --dry-run
-POOL_SIZE=300GiB sh deploy/host-setup.sh
+sh deploy/host-setup.sh --dry-run
+sh deploy/host-setup.sh
 ```
 
-300 GiB (about 322 GB) on a 418 GB root leaves room for the system, Docker's images and Flow's data. The file is
-sparse: it takes space only as the sandbox writes, and the md RAID below mirrors it like everything else on `/`. The
-setup refuses, also in the dry run, a `POOL_SIZE` larger than the free space where the file goes (a pool allowed
-to outgrow its filesystem would fill `/`). The size is fixed at creation; a later run with another `POOL_SIZE`
-changes nothing.
+A pool made earlier, a btrfs loop file included, keeps working: the setup does not touch an existing pool.
+`POOL_SIZE` and `POOL_DRIVER` are gone; a run that still sets either refuses before any change.
 
 **A partition of its own (the alternative).** On a host with spare partitions the pool can live on a btrfs
 filesystem the owner makes and mounts himself, named with `POOL_PATH` (its mount point, or an empty directory on
-it). For a mirror across two partitions, e.g.:
+it). Why btrfs: it gives the mirror with checksums on the server (RAID 1 below); nothing at runtime depends on a
+btrfs feature (no clone, snapshot or quota). For a mirror across two partitions, e.g.:
 
 ```sh
 mkfs.btrfs -L flow-pool -d raid1 -m raid1 /dev/nvme0n1p3 /dev/nvme1n1p3
@@ -103,7 +100,7 @@ the preflight lists those with IPv6. A host set up before that (its `flow-sb-hos
 `rule family="ipv6" source address="::/0" reject`): run the setup again; it loads the table and the sysctl first,
 then removes that rule. Settings changed here
 (`BACKEND_SANDBOX_*`, `BACKEND_INCUS_POOL`, `BACKEND_INCUS_PROJECT`, `INCUS_LISTEN`, `CONTAINER_ADDRESS`,
-`CERT_DIR`, `DOCKER_NETWORK`) must reach `.env` too (step 3). The pool's size and place: `POOL_SIZE`, `POOL_PATH`
+`CERT_DIR`, `DOCKER_NETWORK`) must reach `.env` too (step 3). The pool's place: `POOL_PATH`
 ("Sizing a dedicated host"). A host set up before the listen address moved to the gateway: run it again, then `.env`'s `BACKEND_INCUS_URL` is `https://<INCUS_LISTEN>`, and `docker compose up -d`
 makes a running Flow container again with its static address (until then the firewall refuses its Incus calls).
 

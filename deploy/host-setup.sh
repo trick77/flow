@@ -35,11 +35,12 @@
 #      on $INCUS_LISTEN (default: $BRIDGE's gateway, which Flow's container reaches and the sandbox does not). The
 #      project's default profile gets its root disk on that pool; a root disk on another pool is refused, never
 #      re-pointed.
-#      The pool is a loop file of $POOL_SIZE, or with POOL_PATH an existing btrfs filesystem the owner made and
+#      The pool is a dir pool under $INCUS_DIR, or with POOL_PATH an existing btrfs filesystem the owner made and
 #      mounted himself (docs/deploy.md, "Sizing a dedicated host"), handed to Incus by path (`source=<path>`, as
 #      Incus' storage pool how-to documents it). This setup never formats, wipes or mounts anything. Refused unless
 #      the path exists, is a directory on btrfs, is not on a non-btrfs root filesystem, and is empty (or holds what
-#      an earlier run with this manifest started); a pool made on another path is refused, never moved.
+#      an earlier run with this manifest started); a pool made on another path is refused, never moved. An existing
+#      pool of any driver (a loop file of earlier setups included) is left as it is.
 #   5. systemd drop-in: incus.service starts after Docker has made $BRIDGE (else autostart fails three times and
 #      leaves the sandbox stopped; measured), waiting at most 120 s. The unit flow-incus-listen.service (bound to
 #      docker.service like the rule's unit, after incus.service) makes Incus listen on $INCUS_LISTEN once the
@@ -58,8 +59,8 @@
 # Required, else it refuses before changing anything (preflight in host-lib.sh): firewalld on nftables with
 # Docker's zone `docker`, Docker on iptables-nft as docker.service, FORWARD's policy DROP with DOCKER-USER before
 # DOCKER-FORWARD, Incus (if installed) as incus.service without a managed network, a free $SUBNET; Incus installed
-# or installable with apt-get (a candidate for each package), openssl and sha256sum, btrfs tooling for a new btrfs
-# pool.
+# or installable with apt-get (a candidate for each package), openssl and sha256sum, btrfs tooling for a new pool
+# on POOL_PATH.
 # Asked, never guessed: a third party's chain kept first in FORWARD (a ban or intrusion-prevention tool's). While
 # FORWARD jumps to any chain that is not Docker's (first or further down, any matches) and nothing is recorded, the
 # setup refuses before any change, names them and asks: BAN_CHAIN=<name> (that chain must stay first) or BAN_CHAIN=
@@ -78,7 +79,7 @@
 # Settings (environment): BACKEND_SANDBOX_BRIDGE, _SUBNET, _RANGE, _GATEWAY, BACKEND_INCUS_POOL
 # and BACKEND_INCUS_PROJECT as Flow reads them (PROJECT overrides the latter); DOCKER_NETWORK, DOCKER_RANGE,
 # BAN_CHAIN (empty: none), BAN_REQUIRE, BAN_WAIT, INCUS_LISTEN, CONTAINER_ADDRESS, INCUS_DIR, CERT_DIR, CERT_OWNER,
-# POOL_DRIVER (btrfs, or dir where loop devices are refused), POOL_SIZE, POOL_PATH, STATE_DIR, OTHER_CHURN.
+# POOL_PATH (empty: a dir pool), STATE_DIR, OTHER_CHURN.
 # Defaults in host-lib.sh.
 set -eu
 
@@ -93,6 +94,9 @@ for arg in "$@"; do
 	esac
 done
 [ "$(id -u)" -eq 0 ] || die "run as root"
+# Settings of the loop-file pool that is gone: an old command line must not silently get another pool.
+[ -z "${POOL_SIZE+x}${POOL_DRIVER+x}" ] ||
+	die "POOL_SIZE and POOL_DRIVER are gone: set POOL_PATH to a btrfs filesystem for a btrfs pool, or leave it unset for a dir pool"
 
 check_settings
 manifest_settings
@@ -106,13 +110,9 @@ for n in $(docker network ls -q --filter driver=bridge); do
 		log "Docker network $(docker network inspect -f '{{.Name}}' "$n") has IPv6: left alone, IPv6 is dropped on $BRIDGE only"
 	fi
 done
-case "$POOL_DRIVER" in
-btrfs | dir) ;;
-*) die "POOL_DRIVER must be btrfs or dir" ;;
-esac
 # Incus, or what installs it, and the tools the later steps need: checked before anything changes.
 pkgs="incus-base incus-client openssl"
-[ "$POOL_DRIVER" = btrfs ] && pkgs="$pkgs btrfs-progs"
+[ -n "$POOL_PATH" ] && pkgs="$pkgs btrfs-progs"
 # apt_candidate PKG: apt's lists hold an installable version (apt-cache prints "Candidate: (none)" for a package it
 # knows without one, nothing for one it does not know).
 apt_candidate() {
@@ -125,8 +125,8 @@ if command -v incus >/dev/null 2>&1; then
 	done
 	if incus info </dev/null >/dev/null 2>&1; then
 		[ -f "$INCUS_DIR/server.crt" ] || die "no $INCUS_DIR/server.crt: set INCUS_DIR to Incus' directory"
-		if [ "$POOL_DRIVER" = btrfs ] && ! incus storage show "$POOL" </dev/null >/dev/null 2>&1; then
-			command -v btrfs >/dev/null 2>&1 || die "btrfs not found: install btrfs-progs for the pool $POOL, or POOL_DRIVER=dir"
+		if [ -n "$POOL_PATH" ] && ! incus storage show "$POOL" </dev/null >/dev/null 2>&1; then
+			command -v btrfs >/dev/null 2>&1 || die "btrfs not found: install btrfs-progs for the pool $POOL on POOL_PATH"
 		fi
 		# Flow creates the sandbox from the project's default profile: its root disk must be on the configured pool.
 		# Never re-pointed here: a sandbox made since keeps its disk on the old pool.
@@ -148,7 +148,6 @@ fi
 # The pool on the owner's btrfs filesystem (POOL_PATH), checked before anything changes, in a dry run too. Nothing
 # here or later formats, wipes or mounts: the filesystem and its mount are the owner's.
 pool_path_check() {
-	[ "$POOL_DRIVER" = btrfs ] || die "POOL_PATH needs POOL_DRIVER=btrfs"
 	command -v findmnt >/dev/null 2>&1 || die "findmnt not found (POOL_PATH needs it)"
 	# One spelling for the manifest and Incus' source.
 	[ "$POOL_PATH" = / ] || POOL_PATH="${POOL_PATH%/}"
@@ -182,39 +181,10 @@ pool_path_check() {
 	fi
 	log "pool $POOL: on the btrfs filesystem at $POOL_PATH (mounted at $fs_root); nothing is formatted or mounted"
 }
-# size_bytes SIZE prints an Incus size (40GiB, 300GB, 512MiB, a plain byte count) in bytes; status 1 for another
-# spelling.
-size_bytes() {
-	printf '%s\n' "$1" | awk '
-		match($0, /^[0-9]+(\.[0-9]+)?/) {
-			n = substr($0, 1, RLENGTH); u = substr($0, RLENGTH + 1)
-			m["B"] = 1; m[""] = 1
-			m["kB"] = 1e3; m["KB"] = 1e3; m["MB"] = 1e6; m["GB"] = 1e9; m["TB"] = 1e12
-			m["KiB"] = 2^10; m["MiB"] = 2^20; m["GiB"] = 2^30; m["TiB"] = 2^40
-			if (u in m) { printf "%.0f\n", n * m[u]; ok = 1 }
-		}
-		END { exit !ok }'
-}
-# loop_space_check: the loop file Incus makes for the pool ($INCUS_DIR/disks/<pool>.img) is sparse, so it takes
-# its space only as the sandbox writes; a POOL_SIZE larger than the free space of the filesystem it lands on would
-# let the pool outgrow it later (the sandbox failing on a full root filesystem, the host with it). Refused before
-# anything changes, in a dry run too.
-loop_space_check() {
-	want="$(size_bytes "$POOL_SIZE")" || die "POOL_SIZE $POOL_SIZE is not a size Incus reads (e.g. 300GiB)"
-	dir="$INCUS_DIR/disks"
-	while [ ! -d "$dir" ]; do dir="$(dirname "$dir")"; done
-	free="$(df -Pk "$dir" | awk 'NR == 2 { printf "%.0f\n", $4 * 1024 }')"
-	[ -n "$free" ] || die "cannot read the free space of $dir"
-	awk -v w="$want" -v f="$free" 'BEGIN { exit !(w <= f) }' ||
-		die "POOL_SIZE $POOL_SIZE is more than the $((free / 1073741824)) GiB free on the filesystem of $dir, where the pool's loop file goes: a smaller POOL_SIZE, or POOL_PATH (docs/deploy.md, 'Sizing a dedicated host')"
-	log "pool $POOL: a sparse loop file of $POOL_SIZE under $INCUS_DIR/disks ($((free / 1073741824)) GiB free there now)"
-}
 if [ -n "$POOL_PATH" ]; then
 	pool_path_check
 elif [ -n "$(pool_path_line "$POOL")" ]; then
 	die "the setup made pool $POOL on $(pool_path_line "$POOL") (manifest $MANIFEST): run with POOL_PATH=$(pool_path_line "$POOL")"
-elif [ "$POOL_DRIVER" = btrfs ] && ! { command -v incus >/dev/null 2>&1 && incus storage show "$POOL" </dev/null >/dev/null 2>&1; }; then
-	loop_space_check
 fi
 
 # The Docker network: either ours with exactly these settings, or absent with its subnet free.
@@ -405,7 +375,7 @@ fi
 # No ExecStop: stopping Docker must not take the rule away (Docker keeps DOCKER-USER, and starts containers before
 # its unit is active); host-teardown.sh deletes it. Before incus.service: the sandbox autostarted at boot finds it.
 unit_text="[Unit]
-Description=Flow: sandboxes may not reach other containers' published ports (DOCKER-USER)
+Description=Flow: the sandbox may not reach other containers' published ports (DOCKER-USER)
 After=docker.service
 PartOf=docker.service
 Before=incus.service
@@ -460,8 +430,6 @@ else
 			# create takes what Incus started there as its own; every later run needs the same path.
 			record "pool-path $POOL $POOL_PATH"
 			run incus storage create "$POOL" btrfs source="$POOL_PATH" </dev/null
-		elif [ "$POOL_DRIVER" = btrfs ]; then
-			run incus storage create "$POOL" btrfs size="$POOL_SIZE" </dev/null
 		else
 			run incus storage create "$POOL" dir </dev/null
 		fi
@@ -505,8 +473,12 @@ WantedBy=docker.service"
 		run incus project create "$PROJECT" -c features.images=false -c features.profiles=true \
 			-c features.storage.volumes=true -c features.networks=false -c restricted=true </dev/null
 	fi
-	run incus project set "$PROJECT" restricted.containers.nesting=allow restricted.snapshots=allow \
-		restricted.devices.nic=allow </dev/null
+	run incus project set "$PROJECT" restricted.containers.nesting=allow restricted.devices.nic=allow </dev/null
+	# Earlier setups allowed snapshots; nothing makes any.
+	if [ -n "$(incus project get "$PROJECT" restricted.snapshots </dev/null 2>/dev/null || true)" ]; then
+		log "unsetting restricted.snapshots on project $PROJECT"
+		run incus project unset "$PROJECT" restricted.snapshots </dev/null
+	fi
 	# A root device on another pool was refused above. Recorded also in a project this setup did not make: the
 	# teardown removes it, or the pool it made could not be deleted.
 	if ! incus profile device get default root pool --project "$PROJECT" </dev/null >/dev/null 2>&1; then

@@ -413,7 +413,7 @@ func TestAttachNotes(t *testing.T) {
 	svc.Notify("s2", sessions.NoteQuestion, sessions.NoteDetail{Excerpt: "Which port?"})
 	svc.Notify("s3", "working", sessions.NoteDetail{})
 	svc.Notify("missing", sessions.NoteDone, sessions.NoteDetail{})
-	m.Failed("sandbox_unavailable")
+	m.Failed()
 	m.StoppedUnexpectedly()
 	m.SetupFailed("p1", projects.Repo{FullName: "dev/alpha"})
 	n.wg.Wait() // its lookup runs in the background

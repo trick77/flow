@@ -29,8 +29,9 @@ git checkout -q -b master origin/master
 
 ## 2. Storage for the sandbox (optional)
 
-Without this step the sandbox lives in a file on the root filesystem, sized with `POOL_SIZE` (step 3). To give
-it partitions of its own, make and mount a btrfs filesystem yourself and name its mount point with `POOL_PATH`.
+Without this step the sandbox lives in a `dir` pool, a directory on the root filesystem: no size to pick, no btrfs
+checksums. A pool made earlier (a loop file included) keeps working: the setup does not touch it. To give it
+partitions of its own, make and mount a btrfs filesystem yourself and name its mount point with `POOL_PATH`.
 The setup never formats or mounts anything. A mirror across two partitions:
 
 ```sh
@@ -51,7 +52,7 @@ POOL_PATH=/srv/flow-pool sh deploy/host-setup.sh --dry-run
 POOL_PATH=/srv/flow-pool sh deploy/host-setup.sh
 ```
 
-Leave `POOL_PATH` out without step 2, and pass `POOL_SIZE=300GiB` (or what fits) instead. The dry run changes
+Leave `POOL_PATH` out without step 2. The dry run changes
 nothing and prints every command it would run; read it before the real run. The real run installs Incus, makes
 the sandbox network and the firewall rules, and ends with a list of what changed: `0 unexpected` is the line to
 look for. Running it again changes nothing.
