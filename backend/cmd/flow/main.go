@@ -471,7 +471,7 @@ func attachNotes(ctx context.Context, n notifier, svc *sessions.Service, m *sand
 		}
 		n.Notify(note)
 	}
-	m.Failed = func(string) { n.Notify(notify.SandboxFailedNote()) }
+	m.Failed = func() { n.Notify(notify.SandboxFailedNote()) }
 	m.StoppedUnexpectedly = func() { n.Notify(notify.SandboxStoppedNote()) }
 	m.SetupFailed = func(projectID string, repo projects.Repo) {
 		n.Go(func() { n.Notify(notify.SetupFailedNote(projectID, repo.FullName, project(projectID))) })
@@ -559,7 +559,7 @@ func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, ru
 		case err != nil:
 			return nil, fmt.Errorf("sidecar bundle %s: %w", cfg.SidecarDir, err)
 		case b == nil:
-			slog.Warn("no sidecar bundle: Claude sessions cannot start in sandboxes (replay sessions can)",
+			slog.Warn("no sidecar bundle: Claude sessions cannot start in the sandbox (replay sessions can)",
 				"dir", cfg.SidecarDir)
 		default:
 			slog.Info("sidecar bundle packed", "dir", cfg.SidecarDir, "bytes", len(b), "ms", time.Since(t0).Milliseconds())

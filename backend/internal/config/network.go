@@ -33,7 +33,7 @@ func loadSandboxNetwork(r *env.Reader) sandbox.Network {
 	n.Gateway = ipv4Addr(r, "BACKEND_SANDBOX_GATEWAY", gateway)
 	for _, s := range r.List("BACKEND_SANDBOX_RESOLVERS", strings.Split(DefaultSandboxResolvers, ",")) {
 		if a, err := netip.ParseAddr(s); err != nil || !a.Is4() {
-			r.Fail("BACKEND_SANDBOX_RESOLVERS: %q is not an IPv4 address (sandboxes have no IPv6)", s)
+			r.Fail("BACKEND_SANDBOX_RESOLVERS: %q is not an IPv4 address (the sandbox has no IPv6)", s)
 		} else {
 			n.Resolvers = append(n.Resolvers, a)
 		}
@@ -63,12 +63,13 @@ func loadSandboxNetwork(r *env.Reader) sandbox.Network {
 	for _, a := range n.Resolvers {
 		switch {
 		case a == n.Gateway:
-			r.Fail("BACKEND_SANDBOX_RESOLVERS: %s is the host, which sandboxes may not reach", a)
+			r.Fail("BACKEND_SANDBOX_RESOLVERS: %s is the host, which the sandbox may not reach", a)
 		case n.Range.Contains(a):
-			r.Fail("BACKEND_SANDBOX_RESOLVERS: %s lies in BACKEND_SANDBOX_RANGE %s, among the sandboxes", a, n.Range)
+			r.Fail("BACKEND_SANDBOX_RESOLVERS: %s lies in BACKEND_SANDBOX_RANGE %s, which holds the sandbox and the image "+
+				"builder", a, n.Range)
 		case behindHost(a) && !n.Subnet.Contains(a):
 			r.Fail("BACKEND_SANDBOX_RESOLVERS: %s is on a private, link-local or shared network, which host-setup's "+
-				"policy flow-sb-lan keeps sandboxes from (a public resolver, or one on BACKEND_SANDBOX_SUBNET)", a)
+				"policy flow-sb-lan keeps the sandbox from (a public resolver, or one on BACKEND_SANDBOX_SUBNET)", a)
 		}
 	}
 	return n
@@ -116,7 +117,7 @@ func checkAddrOffSandboxNetwork(r *env.Reader, addr string, n sandbox.Network) {
 		return // reported with BACKEND_ADDR itself
 	}
 	if a, err := netip.ParseAddr(host); err == nil && n.Subnet.IsValid() && n.Subnet.Contains(a.Unmap()) {
-		r.Fail("BACKEND_ADDR %q is on the sandbox network %s: sandboxes would reach the browser API", addr, n.Subnet)
+		r.Fail("BACKEND_ADDR %q is on the sandbox network %s: the sandbox would reach the browser API", addr, n.Subnet)
 	}
 }
 
@@ -124,7 +125,7 @@ func ipv4Prefix(r *env.Reader, name, def string) netip.Prefix {
 	v := r.String(name, def)
 	p, err := netip.ParsePrefix(v)
 	if err != nil || !p.Addr().Is4() || p != p.Masked() || p.Bits() > 30 {
-		r.Fail("%s: %q is not an IPv4 network such as %s (sandboxes have no IPv6)", name, v, def)
+		r.Fail("%s: %q is not an IPv4 network such as %s (the sandbox has no IPv6)", name, v, def)
 		return netip.Prefix{}
 	}
 	return p

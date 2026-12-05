@@ -44,11 +44,9 @@ INCUS_DIR="${INCUS_DIR:-/var/lib/incus}" # Incus' own variable: where its server
 CERT_DIR="${CERT_DIR:-/etc/flow-host/incus}"
 # Owner of CERT_DIR and its files: the uid:gid Flow's container runs as (compose.yaml `user`), never 1000.
 CERT_OWNER="${CERT_OWNER:-65532:65532}"
-POOL_DRIVER="${POOL_DRIVER:-btrfs}"
-POOL_SIZE="${POOL_SIZE:-40GiB}" # the loop file's size; unused with POOL_PATH
 # The pool on a btrfs filesystem the owner made and mounted himself (docs/deploy.md, "Sizing a dedicated host"):
 # its mount point or a directory on it, handed to Incus as `source=`. The scripts never format, wipe or mount
-# anything. Empty (the default): the loop file.
+# anything. Empty (the default): a dir pool under INCUS_DIR.
 POOL_PATH="${POOL_PATH:-}"
 STATE_DIR="${STATE_DIR:-/var/lib/flow-host/host-setup}"
 

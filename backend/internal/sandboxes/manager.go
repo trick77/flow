@@ -103,10 +103,10 @@ type Manager struct {
 	// start, the reconnect after a Flow restart or a dropped connection), with that flowd: the sessions area finishes
 	// archives made while the sandbox was stopped. nil: nobody.
 	Warmed func(api flowdproto.API)
-	// Failed is told, with the error code, when an operation's outcome turns the sandbox failed and it was not failed
+	// Failed is told when an operation's outcome turns the sandbox failed and it was not failed
 	// before the operation began (settle): a retry that fails again is not; Reconcile's repair at startup is not. SetupFailed is told when a repository's setup turns failed from
 	// another status (setRepo). Both run under the lock and must not block. nil: nobody.
-	Failed      func(errCode string)
+	Failed      func()
 	SetupFailed func(projectID string, repo projects.Repo)
 	// StoppedUnexpectedly is told when a reconnect that may not start (Warm, the environment push) finds the instance
 	// of a sandbox recorded warm not running and records it stopped: it stopped behind Flow's back, every running
@@ -487,7 +487,7 @@ func (m *Manager) settle(ctx context.Context, sb *Sandbox, state, errCode string
 	}
 	m.settled()
 	if state == StateFailed && !wasFailed && m.Failed != nil {
-		m.Failed(errCode)
+		m.Failed()
 	}
 }
 
@@ -1073,7 +1073,7 @@ func (m *Manager) deliver(ctx context.Context, instance, arch, token, rel string
 	if err != nil {
 		return err
 	}
-	cfg, _ := json.Marshal(map[string]string{"token": token, "sandbox": instance})
+	cfg, _ := json.Marshal(map[string]string{"token": token})
 	release := layout.Release(rel)
 	files := []sandbox.File{}
 	if bundle != nil {

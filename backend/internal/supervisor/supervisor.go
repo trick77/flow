@@ -547,9 +547,6 @@ func (s *Supervisor) addWorktree(ctx context.Context, projectDir, session string
 	return st, nil
 }
 
-// readSpec reads a session's spec. Every route that takes a session id comes through here (or dialHost), so this is
-// where an id that is no layout name (an encoded "../" arrives unescaped in the path value) is refused before it
-// becomes a file path.
 // newWorktree makes a worktree on a new branch from the freshly fetched base; callers hold the checkout's lock. A
 // branch of that name left by an earlier session is never taken over as it is: it would put the new session on a
 // stale commit while its recorded base says otherwise. One without commits of its own (all reachable from the base)
@@ -600,6 +597,9 @@ func (s *Supervisor) ownCommits(ctx context.Context, checkout, base, branch stri
 	return strconv.Atoi(out)
 }
 
+// readSpec reads a session's spec. Every route that takes a session id comes through here (or dialHost), so this is
+// where an id that is no layout name (an encoded "../" arrives unescaped in the path value) is refused before it
+// becomes a file path.
 func (s *Supervisor) readSpec(id string) (host.Spec, error) {
 	var sp host.Spec
 	if !layout.ValidName(id) {

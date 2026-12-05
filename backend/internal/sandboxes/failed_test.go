@@ -12,13 +12,13 @@ import (
 	"github.com/trick77/flow/internal/sandbox/sandboxfake"
 )
 
-// A bring-up that fails tells Failed once with its code; an outcome failed again on a failed sandbox does not, and
-// Reconcile's repair at startup stays silent.
+// A bring-up that fails tells Failed once; an outcome failed again on a failed sandbox does not, and Reconcile's
+// repair at startup stays silent.
 func TestFailed_toldOnEnteringFailed(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	var codes []string
-	r.m.Failed = func(code string) { codes = append(codes, code) }
+	told := 0
+	r.m.Failed = func() { told++ }
 	r.rt.ExecFunc = func(string, sandbox.Command) (sandbox.Result, error) {
 		return sandbox.Result{ExitCode: 1, Stderr: []byte("no systemd")}, nil
 	}
@@ -26,16 +26,16 @@ func TestFailed_toldOnEnteringFailed(t *testing.T) {
 	if _, err := r.m.Ensure(ctx); err == nil {
 		t.Fatal("Ensure: no error")
 	}
-	if len(codes) != 1 || codes[0] != "sandbox_unavailable" {
-		t.Fatalf("codes %v", codes)
+	if told != 1 {
+		t.Fatalf("told %d", told)
 	}
 	sb, err := r.m.Store.Get(ctx)
 	if err != nil || sb.State != StateFailed {
 		t.Fatalf("row %+v, %v", sb, err)
 	}
 	r.m.settle(ctx, &sb, StateFailed, "sandbox_unavailable")
-	if len(codes) != 1 {
-		t.Errorf("failed to failed told it again: %v", codes)
+	if told != 1 {
+		t.Errorf("failed to failed told it again: told %d", told)
 	}
 	if err := r.m.Store.SetState(ctx, sb.ID, StateSetup, ""); err != nil {
 		t.Fatal(err)
@@ -43,8 +43,8 @@ func TestFailed_toldOnEnteringFailed(t *testing.T) {
 	if err := r.m.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if sb, _ := r.m.Store.Get(ctx); sb.State != StateFailed || len(codes) != 1 {
-		t.Errorf("Reconcile: state %s, codes %v", sb.State, codes)
+	if sb, _ := r.m.Store.Get(ctx); sb.State != StateFailed || told != 1 {
+		t.Errorf("Reconcile: state %s, told %d", sb.State, told)
 	}
 }
 
@@ -61,8 +61,8 @@ func (failingStop) Stop(context.Context, string, time.Duration) error {
 func TestFailed_retriesOfAFailedSandboxAreSilent(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	var codes []string
-	r.m.Failed = func(code string) { codes = append(codes, code) }
+	told := 0
+	r.m.Failed = func() { told++ }
 	failing := func(string, sandbox.Command) (sandbox.Result, error) {
 		return sandbox.Result{ExitCode: 1, Stderr: []byte("no systemd")}, nil
 	}
@@ -71,16 +71,16 @@ func TestFailed_retriesOfAFailedSandboxAreSilent(t *testing.T) {
 	if _, err := r.m.Ensure(ctx); err == nil {
 		t.Fatal("Ensure: no error")
 	}
-	if _, err := r.m.Ensure(ctx); err == nil || len(codes) != 1 {
-		t.Fatalf("retry: %v, codes %v", err, codes)
+	if _, err := r.m.Ensure(ctx); err == nil || told != 1 {
+		t.Fatalf("retry: %v, told %d", err, told)
 	}
 	r.m.markSetup() // a start's setup mark over the failed row, then the bring-up
-	if _, err := r.m.Ensure(ctx); err == nil || len(codes) != 1 {
-		t.Fatalf("start after the mark: %v, codes %v", err, codes)
+	if _, err := r.m.Ensure(ctx); err == nil || told != 1 {
+		t.Fatalf("start after the mark: %v, told %d", err, told)
 	}
 	r.m.Runtime = failingStop{r.rt}
-	if err := r.m.Stop(ctx); err == nil || len(codes) != 1 {
-		t.Fatalf("stop: %v, codes %v", err, codes)
+	if err := r.m.Stop(ctx); err == nil || told != 1 {
+		t.Fatalf("stop: %v, told %d", err, told)
 	}
 	r.m.Runtime = r.rt
 
@@ -91,8 +91,8 @@ func TestFailed_retriesOfAFailedSandboxAreSilent(t *testing.T) {
 	r.m.Forget()
 	_ = r.rt.Stop(ctx, "flow-sandbox", time.Second) // behind Flow's back: the next start delivers again and fails
 	r.rt.ExecFunc, r.m.Version = failing, "other"
-	if _, err := r.m.Ensure(ctx); err == nil || len(codes) != 2 {
-		t.Errorf("failure after warm: %v, codes %v", err, codes)
+	if _, err := r.m.Ensure(ctx); err == nil || told != 2 {
+		t.Errorf("failure after warm: %v, told %d", err, told)
 	}
 }
 
