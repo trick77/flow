@@ -137,7 +137,7 @@ func New(sandbox string) *Fake {
 	return &Fake{
 		changed: make(chan struct{}),
 		hello: flowdproto.Hello{Protocol: flowdproto.Protocol, MinProtocol: flowdproto.MinProtocol,
-			Version: "fake", Sandbox: sandbox, Arch: "amd64", BootID: "boot-1"},
+			Version: "fake"},
 		repos: map[string]flowdproto.RepoState{}, sessions: map[string]*host{},
 		replies: map[string]flowdproto.ControlReply{}, terminals: map[string]*terminal{},
 		diffs: map[string]apitypes.Diff{}, losses: map[string]flowdproto.ArchiveLoss{}, jobs: map[string]*job{},
@@ -172,16 +172,18 @@ func (f *Fake) Hello(context.Context) (flowdproto.Hello, error) {
 	defer f.mu.Unlock()
 	h := f.hello
 	h.EnvRevision = f.env.Revision
-	h.Sessions = nil
-	for _, id := range f.sessionIDs() {
-		h.Sessions = append(h.Sessions, f.sessions[id].state)
-	}
-	h.Terminals = nil
-	for _, t := range f.terminals {
-		h.Terminals = append(h.Terminals, t.state)
-	}
-	slices.SortFunc(h.Terminals, func(a, b flowdproto.TerminalState) int { return strings.Compare(a.ID, b.ID) })
 	return h, nil
+}
+
+// SessionStates is every session host's state, sorted by ID.
+func (f *Fake) SessionStates() []flowdproto.SessionState {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]flowdproto.SessionState, 0, len(f.sessions))
+	for _, id := range f.sessionIDs() {
+		out = append(out, f.sessions[id].state)
+	}
+	return out
 }
 
 func (f *Fake) sessionIDs() []string {
@@ -335,7 +337,7 @@ func (f *Fake) EnsureSession(_ context.Context, s flowdproto.SessionSpec) (flowd
 		}
 		f.append(h, event.KindSessionResumed, "", event.SessionResumed{Reason: reason, ProviderSessionID: s.ID})
 	}
-	h.state.Unit, h.state.HostVersion, h.state.HostProtocol = flowdproto.UnitActive, "fake", flowdproto.Protocol
+	h.state.Unit = flowdproto.UnitActive
 	f.notify()
 	st := h.state
 	st.Started = started

@@ -243,8 +243,8 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
   most 45 s (`claude.StopLimit`), below systemd's 90 s stop timeout.
 - **Reattach.** On start flowd lists `flow-session-*`/`flow-term-*` units (`systemctl list-units`), connects to
   each socket, sends `hello` (`hostproto`). A host started from an older release keeps running it (versioned
-  release dirs, `layout.Release`); flowd speaks `hostproto` from `MinProtocol` and asks old hosts to
-  `host.shutdown {whenIdle}` for an upgrade; the next message restarts the host on the new release with resume.
+  release dirs, `layout.Release`); its `hello` reports its `hostproto` version, no range is checked; flowd asks old
+  hosts to `host.shutdown {whenIdle}` for an upgrade; the next message restarts the host on the new release with resume.
 - **Commands** travel Flow → flowd (`POST /v1/sessions/{id}/commands`) → host socket → (sidecar stdin). Each carries
   an id chosen by the sender (browser `clientId` for messages, deterministic ids for Flow's own: `gate-<req>-q`,
   `child-<sid>`). The host records the id in the `cmd` field of the events it writes and rebuilds its seen-set from
@@ -1283,7 +1283,7 @@ nothing (owner decision).
 | sidecar exit or broken pipe | during a turn: `notice {message_may_not_have_run}` (not for a turn the provider began), `turn.ended {error, adapter_exited}`, open request `expired`; between turns: nothing | the host lives on; the owner re-sends if needed; the next message starts a sidecar with `resume` |
 | opencode serve restart | the host's event stream breaks; the turn stays open | once the stream is back the adapter reads the message list from the turn's prompt on (OpenCode's `/api/event` has no replay, [openapi.json](https://github.com/anomalyco/opencode/blob/dev/packages/protocol/openapi.json)), emits what it missed, takes usage and cost from the list and ends the turn if the list shows its end; after two minutes without the list the turn ends with `message_may_not_have_run` and `adapter_exited` |
 | sandbox stop | all units end | Flow sets a cut-off turn's row `failed` and keeps it open (`turn_started_at`); on start, only the hosts of those sessions start at once (two at a time, after the sandbox is warm), log the turn `lost` and `session.resumed {sandbox_start}`, leave queued messages queued and are stopped again; every other host starts when needed, and a message's start drains the queue |
-| host (machine) reboot | Incus starts nothing by default; Flow reconciles | the sandbox starts on demand; `BootID` change tells Flow every unit is gone |
+| host (machine) reboot | Incus starts nothing by default; Flow reconciles | the sandbox starts on demand |
 | Incus restart | units survive (spike 11) | Flow holds no exec, so Incus restarts in about 2 s |
 | setup script fails or runs past its limit | that repository's project is marked failed, its sessions blocked, its log kept; the sandbox and other projects run on | the owner reads `getSetupLog`, fixes the script (the changed hash runs it again) or uses "retry setup"; no rebuild |
 | session idle stop with an open approval, question or plan | the session's host shuts down gracefully (`BACKEND_SESSION_IDLE_STOP`, the clock in Flow's memory, restarted with Flow); the request ends `expired`, the turn `interrupted`; a later answer is refused `request_not_pending` | the next message resumes the session |

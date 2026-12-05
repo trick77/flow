@@ -316,9 +316,9 @@ func TestTerminalLifecycle(t *testing.T) {
 	// (A hijacked connection outlives httptest's close; a real flowd's exit ends it. Flow detaches.)
 	_ = a.Close()
 	r.flowd()
-	h, err := r.api.Hello(ctx)
-	if err != nil || len(h.Terminals) != 1 || h.Terminals[0].ID != "t1" || h.Terminals[0].Session != "s1" {
-		t.Fatalf("hello terminals = %+v %v", h.Terminals, err)
+	ts, err := r.sv.Terminals(ctx)
+	if err != nil || len(ts) != 1 || ts[0].ID != "t1" || ts[0].Session != "s1" {
+		t.Fatalf("terminals after restart = %+v %v", ts, err)
 	}
 	c, err := r.api.AttachTerminal(ctx, "t1", flowdproto.TerminalSize{Cols: 90, Rows: 20})
 	if err != nil {
@@ -540,9 +540,9 @@ func TestTermDirAndUnrooted(t *testing.T) {
 	}
 }
 
-// A terminal that accepts on its socket but never answers (stopped, or throttled in its unit) costs Hello at most
-// its short budget, well inside Flow's 3 s, and is reported by its unit state: it must not make flowd unreachable.
-func TestHello_stalledTerminal(t *testing.T) {
+// A terminal that accepts on its socket but never answers (stopped, or throttled in its unit) costs Terminals no more
+// than its caller's deadline, and is reported by its unit state.
+func TestTerminals_stalledTerminal(t *testing.T) {
 	r := newTermRig(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	unit := layout.TerminalUnit("stall")
@@ -574,13 +574,13 @@ func TestHello_stalledTerminal(t *testing.T) {
 		}
 	}()
 	t0 := time.Now()
-	hctx, hcancel := context.WithTimeout(context.Background(), 3*time.Second) // Flow's hello timeout
-	defer hcancel()
-	h, err := r.api.Hello(hctx)
+	qctx, qcancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer qcancel()
+	ts, err := r.sv.Terminals(qctx)
 	if err != nil || time.Since(t0) > 2*time.Second {
-		t.Fatalf("hello with a stalled terminal: %v after %s", err, time.Since(t0))
+		t.Fatalf("terminals with a stalled terminal: %v after %s", err, time.Since(t0))
 	}
-	if len(h.Terminals) != 1 || h.Terminals[0].ID != "stall" || h.Terminals[0].Unit != flowdproto.UnitActive {
-		t.Errorf("stalled terminal reported as %+v", h.Terminals)
+	if len(ts) != 1 || ts[0].ID != "stall" || ts[0].Unit != flowdproto.UnitActive {
+		t.Errorf("stalled terminal reported as %+v", ts)
 	}
 }

@@ -223,9 +223,9 @@ func TestStopWithRemove_baseRefGone(t *testing.T) {
 	}
 }
 
-// A host that accepts on its socket but never answers costs Hello at most its short budget, well inside Flow's 3 s,
-// and is reported by its unit state alone.
-func TestHello_stalledHost(t *testing.T) {
+// A host that accepts on its socket but never answers costs Session no more than its caller's deadline, and is
+// reported by its unit state and its log.
+func TestSession_stalledHost(t *testing.T) {
 	r := newRig(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	const id = "stall"
@@ -258,16 +258,16 @@ func TestHello_stalledHost(t *testing.T) {
 			held = append(held, c)
 		}
 	}()
+	s := New(Options{Root: r.root, Units: r.units, Log: slog.New(slog.DiscardHandler)})
 	t0 := time.Now()
-	hctx, hcancel := context.WithTimeout(context.Background(), 3*time.Second) // Flow's hello timeout
-	defer hcancel()
-	h, err := r.api.Hello(hctx)
+	sctx, scancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer scancel()
+	st, err := s.Session(sctx, id)
 	if err != nil || time.Since(t0) > 2*time.Second {
-		t.Fatalf("hello with a stalled host: %v after %s", err, time.Since(t0))
+		t.Fatalf("session with a stalled host: %v after %s", err, time.Since(t0))
 	}
-	if len(h.Sessions) != 1 || h.Sessions[0].ID != id || h.Sessions[0].Unit != flowdproto.UnitActive ||
-		h.Sessions[0].Status != event.SessionStatusIdle {
-		t.Errorf("stalled host reported as %+v", h.Sessions)
+	if st.ID != id || st.Unit != flowdproto.UnitActive || st.Status != event.SessionStatusIdle {
+		t.Errorf("stalled host reported as %+v", st)
 	}
 }
 

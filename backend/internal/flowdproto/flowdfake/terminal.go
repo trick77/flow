@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/trick77/flow/internal/flowdproto"
@@ -104,6 +106,18 @@ func (f *Fake) TerminalSize(id string) flowdproto.TerminalSize {
 		return t.size
 	}
 	return flowdproto.TerminalSize{}
+}
+
+// TerminalStates is every terminal's state, exited ones included, sorted by ID.
+func (f *Fake) TerminalStates() []flowdproto.TerminalState {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]flowdproto.TerminalState, 0, len(f.terminals))
+	for _, t := range f.terminals {
+		out = append(out, t.state)
+	}
+	slices.SortFunc(out, func(a, b flowdproto.TerminalState) int { return strings.Compare(a.ID, b.ID) })
+	return out
 }
 
 type termConn struct {

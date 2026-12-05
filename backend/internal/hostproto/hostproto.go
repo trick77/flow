@@ -1,7 +1,7 @@
 // Package hostproto is the protocol between flowd and a session host (flowd host, one systemd unit per session):
 // JSON lines over the host's unix socket (layout.HostSocket). flowd and the host are both Go but not the same
 // binary version: a host keeps running the release it was started from while flowd is updated, so this protocol
-// is versioned on its own and flowd speaks every version from MinProtocol up.
+// is versioned on its own.
 //
 // One connection carries requests and their responses in order. After a subscribe request the connection carries
 // only Frames until either side closes it. The event log file stays the source of truth: a Frame announces new
@@ -10,11 +10,8 @@ package hostproto
 
 import "github.com/trick77/flow/internal/event"
 
-// Protocol versions this build speaks.
-const (
-	Protocol    = 1
-	MinProtocol = 1
-)
+// Protocol is the version this build speaks.
+const Protocol = 1
 
 // Op is a request's operation.
 type Op string
