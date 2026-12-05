@@ -81,11 +81,12 @@ func TestSQL(t *testing.T) {
 	if err := s.Update(ctx, "x", Patch{}); err != nil {
 		t.Errorf("an empty patch: %v", err)
 	}
-	if err := s.RemoveRepo(ctx, "r2"); err != nil {
-		t.Error(err)
+	if ids, err := s.RemoveRepo(ctx, "p1", "r2"); err != nil || len(ids) != 0 {
+		t.Errorf("RemoveRepo = %v, %v", ids, err)
 	}
+	_, removeErr := s.RemoveRepo(ctx, "p1", "x")
 	for _, err := range []error{s.Update(ctx, "x", Patch{Name: str("y")}), s.Update(ctx, "x", Patch{DefaultModel: str("m")}),
-		s.Delete(ctx, "x"), s.RemoveRepo(ctx, "x")} {
+		s.Delete(ctx, "x"), removeErr} {
 		if !errors.Is(err, ErrNotFound) {
 			t.Errorf("on a missing row: %v", err)
 		}
@@ -166,11 +167,18 @@ func TestAPI_CreateProject_lookupErrors(t *testing.T) {
 }
 
 type fakeSandboxes struct {
-	setups, deletes []string
-	deleteErr       error
+	setups, deletes, removes []string
+	deleteErr, removeErr     error
 }
 
 func (f *fakeSandboxes) SetupProject(id string) { f.setups = append(f.setups, id) }
+func (f *fakeSandboxes) RemoveRepo(ctx context.Context, id, repoID string, rows func(context.Context) error) error {
+	f.removes = append(f.removes, id+"/"+repoID)
+	if f.removeErr != nil {
+		return f.removeErr
+	}
+	return rows(ctx)
+}
 func (f *fakeSandboxes) Delete(ctx context.Context, id string, rows func(context.Context) error) error {
 	f.deletes = append(f.deletes, id)
 	if f.deleteErr != nil {
@@ -839,5 +847,235 @@ func TestAPI_updateAndDeleteInOrder(t *testing.T) {
 	}
 	if len(a.writing) != 0 {
 		t.Errorf("locks left: %v", a.writing)
+	}
+}
+
+// removeRepoAPI is an API on a fresh store holding project p1 (a/tool r1, b/other r2) and p2 (c/x r3).
+func removeRepoAPI(t *testing.T) (*API, SQL, *fakeSandboxes, *[]apitypes.AppEvent) {
+	t.Helper()
+	s := open(t)
+	if err := s.Create(t.Context(), Project{ID: "p1", Name: "demo", Dir: "demo-aaaaa1"},
+		[]Repo{{ID: "r1", FullName: "a/tool", DefaultBranch: "main"}, {ID: "r2", FullName: "b/other", DefaultBranch: "main"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Create(t.Context(), Project{ID: "p2", Name: "other", Dir: "other-bbbbb2"},
+		[]Repo{{ID: "r3", FullName: "c/x", DefaultBranch: "main"}}); err != nil {
+		t.Fatal(err)
+	}
+	sb := &fakeSandboxes{}
+	var events []apitypes.AppEvent
+	a := &API{Store: s, Sandboxes: sb,
+		DefaultBranch: func(context.Context, string) (string, error) { return "main", nil },
+		Publish:       func(e apitypes.AppEvent) { events = append(events, e) }}
+	return a, s, sb, &events
+}
+
+func removeRepo(t *testing.T, a *API, projectID, repoID string) *httptest.ResponseRecorder {
+	t.Helper()
+	return call(t, a.RemoveProjectRepo, "DELETE", "/", "", map[string]string{"projectId": projectID, "repoId": repoID})
+}
+
+func countRows(t *testing.T, s SQL, q string) int {
+	t.Helper()
+	var n int
+	if err := s.DB.QueryRowContext(t.Context(), q).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// A repository with no sessions goes: its row, a cleanup record for its checkout, the project's event.
+func TestAPI_RemoveProjectRepo(t *testing.T) {
+	a, s, sb, events := removeRepoAPI(t)
+	if w := removeRepo(t, a, "p1", "r2"); w.Code != http.StatusNoContent {
+		t.Fatalf("remove: %d %s", w.Code, w.Body)
+	}
+	if repos, err := s.Repos(t.Context(), "p1"); err != nil || len(repos) != 1 || repos[0].ID != "r1" {
+		t.Errorf("repos %+v, %v", repos, err)
+	}
+	list, err := s.RepoCleanups(t.Context())
+	if err != nil || len(list) != 1 || list[0].Dir != "demo-aaaaa1" || list[0].Repo != "b/other" ||
+		len(list[0].SessionIDs) != 0 || list[0].SessionIDs == nil || list[0].ID == "" || list[0].CreatedAt.IsZero() {
+		t.Errorf("RepoCleanups = %+v, %v", list, err)
+	}
+	if len(*events) != 1 || (*events)[0].Kind != apitypes.AppEventKindProjectUpdated || (*events)[0].Project == nil ||
+		len((*events)[0].Project.Repos) != 1 {
+		t.Errorf("events %+v", *events)
+	}
+	if strings.Join(sb.removes, ",") != "p1/r2" {
+		t.Errorf("removes %v", sb.removes)
+	}
+	for want := 1; want <= 2; want++ {
+		if n, err := s.RepoCleanupAttempt(t.Context(), list[0].ID); err != nil || n != want {
+			t.Errorf("attempt = %d, %v; want %d", n, err, want)
+		}
+	}
+	if _, err := s.RepoCleanupAttempt(t.Context(), "nope"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("attempt of a missing cleanup: %v", err)
+	}
+	for range 2 {
+		if err := s.RepoCleanupDone(t.Context(), list[0].ID); err != nil {
+			t.Error(err)
+		}
+	}
+	if list, err := s.RepoCleanups(t.Context()); err != nil || len(list) != 0 {
+		t.Errorf("after done: %+v, %v", list, err)
+	}
+}
+
+// Refusals change nothing: no row goes, no record, no event.
+func TestAPI_RemoveProjectRepo_refused(t *testing.T) {
+	for name, c := range map[string]struct {
+		project, repo string
+		active        bool
+		sbErr         error
+		code          int
+		want          string
+	}{
+		"active session":  {"p1", "r2", true, nil, http.StatusConflict, "repo_in_use"},
+		"last repo":       {"p2", "r3", false, nil, http.StatusBadRequest, `"repoId"`},
+		"other project":   {"p1", "r3", false, nil, http.StatusNotFound, "not_found"},
+		"missing repo":    {"p1", "nope", false, nil, http.StatusNotFound, "not_found"},
+		"missing project": {"nope", "r2", false, nil, http.StatusNotFound, "not_found"},
+		"busy": {"p1", "r2", false, apitypes.Fail(apitypes.ErrorCodeSandboxBusy, ""), http.StatusConflict,
+			"sandbox_busy"},
+	} {
+		a, s, sb, events := removeRepoAPI(t)
+		addSession(t, s, "s1", "p1", "r2", !c.active)
+		sb.removeErr = c.sbErr
+		w := removeRepo(t, a, c.project, c.repo)
+		if w.Code != c.code || !strings.Contains(w.Body.String(), c.want) {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+		if n := countRows(t, s, `SELECT count(*) FROM project_repos`); n != 3 {
+			t.Errorf("%s: %d repos", name, n)
+		}
+		if n := countRows(t, s, `SELECT count(*) FROM sessions`); n != 1 {
+			t.Errorf("%s: %d sessions", name, n)
+		}
+		if n := countRows(t, s, `SELECT count(*) FROM repo_cleanups`); n != 0 || len(*events) != 0 {
+			t.Errorf("%s: %d cleanups, events %+v", name, n, *events)
+		}
+	}
+}
+
+// Archived sessions with a worktree of the repository go with it, their ids in the record; the project's other
+// archived sessions stay. The answer counted them before.
+func TestAPI_RemoveProjectRepo_archivedSessions(t *testing.T) {
+	a, s, _, events := removeRepoAPI(t)
+	addSession(t, s, "s2", "p1", "r2", true)
+	addSession(t, s, "s1", "p1", "r2", true)
+	addSession(t, s, "s3", "p1", "r1", true)
+	// A session with worktrees in both counts once for each repository.
+	addSession(t, s, "s4", "p1", "r1", true)
+	if _, err := s.DB.ExecContext(t.Context(), `INSERT INTO session_worktrees (id, session_id, repo_id, branch, path,
+		base_ref) VALUES ('s4-wt2', 's4', 'r2', 'b', '/w2', 'origin/main')`); err != nil {
+		t.Fatal(err)
+	}
+	w := call(t, a.GetProject, "GET", "/", "", map[string]string{"projectId": "p1"})
+	var p apitypes.Project
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || len(p.Repos) != 2 || p.Repos[0].ArchivedSessions != 2 ||
+		p.Repos[1].ArchivedSessions != 3 {
+		t.Fatalf("project %s, %v", w.Body, err)
+	}
+	if w := removeRepo(t, a, "p1", "r2"); w.Code != http.StatusNoContent {
+		t.Fatalf("remove: %d %s", w.Code, w.Body)
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM sessions WHERE id = 's3'`); n != 1 {
+		t.Error("another repository's archived session went")
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM sessions`); n != 1 {
+		t.Errorf("%d sessions left", n)
+	}
+	list, err := s.RepoCleanups(t.Context())
+	if err != nil || len(list) != 1 || strings.Join(list[0].SessionIDs, ",") != "s1,s2,s4" {
+		t.Errorf("RepoCleanups = %+v, %v", list, err)
+	}
+	if len(*events) != 1 || (*events)[0].Project.Repos[0].ArchivedSessions != 1 {
+		t.Errorf("events %+v", *events)
+	}
+	// None archived: the field is absent.
+	w = call(t, a.GetProject, "GET", "/", "", map[string]string{"projectId": "p2"})
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "archivedSessions") {
+		t.Errorf("project without archived sessions: %d %s", w.Code, w.Body)
+	}
+}
+
+// A repository whose setup failed blocks the project; removing it unblocks it.
+func TestAPI_RemoveProjectRepo_failedSetup(t *testing.T) {
+	a, s, _, events := removeRepoAPI(t)
+	if err := s.SetRepoSetup(t.Context(), "r2", "", 0, SetupFailed); err != nil {
+		t.Fatal(err)
+	}
+	w := call(t, a.GetProject, "GET", "/", "", map[string]string{"projectId": "p1"})
+	if !strings.Contains(w.Body.String(), `"state":"failed"`) {
+		t.Fatalf("before: %s", w.Body)
+	}
+	if w := removeRepo(t, a, "p1", "r2"); w.Code != http.StatusNoContent {
+		t.Fatalf("remove: %d %s", w.Code, w.Body)
+	}
+	if len(*events) != 1 || (*events)[0].Project.Setup.State != apitypes.SetupStateNone {
+		t.Errorf("events %+v", *events)
+	}
+}
+
+// A repository with the same directory as one whose cleanup is pending is refused until the cleanup is done: the
+// cleanup would remove the new clone.
+func TestAPI_AddProjectRepo_cleanupPending(t *testing.T) {
+	a, s, sb, _ := removeRepoAPI(t)
+	if w := removeRepo(t, a, "p1", "r2"); w.Code != http.StatusNoContent {
+		t.Fatalf("remove: %d %s", w.Code, w.Body)
+	}
+	add := func(project, full string) *httptest.ResponseRecorder {
+		return call(t, a.AddProjectRepo, "POST", "/", `{"fullName":"`+full+`"}`, map[string]string{"projectId": project})
+	}
+	for _, full := range []string{"b/other", "B/Other"} {
+		if w := add("p1", full); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"fullName"`) ||
+			!strings.Contains(w.Body.String(), "conflict") {
+			t.Errorf("%s: %d %s", full, w.Code, w.Body)
+		}
+	}
+	// Another project, another directory: no clash.
+	if w := add("p2", "b/other"); w.Code != http.StatusOK {
+		t.Errorf("other project: %d %s", w.Code, w.Body)
+	}
+	if w := add("p1", "d/new"); w.Code != http.StatusOK {
+		t.Errorf("other repository: %d %s", w.Code, w.Body)
+	}
+	list, err := s.RepoCleanups(t.Context())
+	if err != nil || len(list) != 1 {
+		t.Fatalf("RepoCleanups = %+v, %v", list, err)
+	}
+	if err := s.RepoCleanupDone(t.Context(), list[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if w := add("p1", "b/other"); w.Code != http.StatusOK {
+		t.Errorf("after the cleanup: %d %s", w.Code, w.Body)
+	}
+	if len(sb.setups) != 3 {
+		t.Errorf("setups %v", sb.setups)
+	}
+}
+
+// A worktree made after the count (a session started meanwhile) fails the repository's foreign key: repo_in_use, and
+// the archived sessions and the record roll back with it.
+func TestSQL_RemoveRepo_sessionMadeMeanwhile(t *testing.T) {
+	_, s, _, _ := removeRepoAPI(t)
+	addSession(t, s, "s1", "p1", "r2", true)
+	// The trigger stands in for a session made between the count and the repository's delete.
+	if _, err := s.DB.ExecContext(t.Context(), `CREATE TRIGGER late BEFORE DELETE ON project_repos BEGIN
+		INSERT INTO sessions (id, project_id, name, provider, model, mode, branch) VALUES ('s9', 'p1', 's9', 'claude', 'm', 'ask', 'b');
+		INSERT INTO session_worktrees (id, session_id, repo_id, branch, path, base_ref) VALUES ('s9-wt', 's9', OLD.id, 'b', '/w', 'origin/main');
+		END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RemoveRepo(t.Context(), "p1", "r2"); !errors.Is(err, ErrRepoInUse) {
+		t.Fatalf("RemoveRepo: %v", err)
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM sessions`); n != 1 {
+		t.Errorf("%d sessions", n)
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM repo_cleanups`); n != 0 {
+		t.Errorf("%d cleanups", n)
 	}
 }

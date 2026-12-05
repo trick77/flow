@@ -44,8 +44,8 @@ GitHub tokens in every sandbox were valid across projects. Consequences, detaile
 - Sandbox state and controls are global (`GET /api/sandbox`); per-project setup status stays on `Project`.
 - Rebuild needs no archived sessions, only a confirmation (running turns end); the harness view shows one
   "sandbox outdated" state with the rebuild action.
-- Project delete commits the rows first, then its recorded cleanup job runs, again on each bring-up until it
-  reports done.
+- Project delete and repository removal commit the rows first, then their recorded cleanup job runs, again on each
+  bring-up until it reports done.
 
 **Why an Incus system container.** The sandbox must give three things at once: Docker inside (agents run test
 containers), root inside that is an unprivileged uid on the host (Incus containers are unprivileged by default;
@@ -1060,6 +1060,25 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   the other projects. Flow runs a recorded cleanup again on each bring-up until it reports done. `<project-dir>` is
   never reused, so a pending cleanup cannot hit another project. The home volume stays (every project shares it);
   metering rows stay (no foreign keys).
+- **Repository add** (`POST /api/projects/{id}/repos`). Refused (`invalid_request` on `fullName`) for a name that is
+  no repository or whose directory (`layout.RepoDir`) another repository of the project uses, and (`conflict` on
+  `fullName`) while a removed repository's cleanup for that directory is pending: it would delete the new clone. Then
+  the row, `project.updated`, and the project's setup in the background (the sandbox brought up when stopped).
+- **Repository remove** (`DELETE /api/projects/{id}/repos/{repoId}`). Refused with `invalid_request` on `repoId` for
+  the project's only repository, `repo_in_use` while a session that is not archived has a worktree of it, and
+  `sandbox_busy` while a bring-up or a setup of the project holds a lock. Then, in one transaction under both locks,
+  the archived sessions with a worktree of it (their worktree rows cascade), a `repo_cleanups` record (`<project-dir>`,
+  owner/name, those session ids) and the repository's row; a session made after the count fails the worktree's
+  `ON DELETE RESTRICT` and rolls all of it back as `repo_in_use`. A failed setup of the repository goes with it: the
+  project is no longer blocked. `project.updated` follows (it re-pushes the project list); the deleted sessions get no
+  event of their own, as for a project delete. `ProjectRepo.archivedSessions` shows beforehand how many go.
+- **Repository cleanup.** flowd's `repo_cleanup` job (`layout.RepoCleanupJobID`) works from that record: every named
+  session first loses what an archive removes, then their `/srv/flow-work/sessions/<id>/` and the checkout
+  `/srv/flow-work/work/<project-dir>/<repo-dir>/` go; a checkout that still has a worktree registered is kept and the
+  job fails. It runs at once when the sandbox is warm, else at the next bring-up, and on every janitor pass until it
+  reports done, in the same pass and with the same attempt rule as the project cleanups (after them). While the project
+  exists the job runs under its project lock, so no setup clones into the directory meanwhile; a record of a project
+  deleted since still runs (no checkout counts as removed) and clears its sessions.
 - **Project colour** (`PATCH /api/projects/{id}`, `color`). The badge colour, one of a fixed palette
   (`ProjectColor`); `auto`, the default, lets the UI derive one from the project id. An unknown value is
   `invalid_request`; a change publishes `project.updated`.

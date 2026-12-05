@@ -48,3 +48,17 @@ type Cleanup struct {
 	Attempt    int
 	CreatedAt  time.Time
 }
+
+// RepoCleanup is a removed repository's checkout still to remove from the sandbox: Dir is its project's ProjectDir,
+// Repo its owner/name, SessionIDs the archived sessions deleted with it. Attempt counts the jobs started for it
+// (layout.RepoCleanupJobID).
+//
+// Table: repo_cleanups
+type RepoCleanup struct {
+	ID         string
+	Dir        string
+	Repo       string
+	SessionIDs []string
+	Attempt    int
+	CreatedAt  time.Time
+}

@@ -1322,6 +1322,31 @@ func (m *Manager) Delete(ctx context.Context, projectID string, rows func(contex
 	return nil
 }
 
+// RemoveRepo removes a project's repository's rows (rows) under the sandbox's lock and the project's, refused with
+// sandbox_busy as Delete is, so no checkout or setup job of the repository runs during or after the removal (a setup
+// reads the project's repositories under the project's lock). The rows commit the repository's cleanup record; its job
+// runs in the background when the sandbox is warm, else at the next bring-up (Cleanup). The project stays.
+func (m *Manager) RemoveRepo(ctx context.Context, projectID, repoID string,
+	rows func(context.Context) error) error {
+	unlock, err := m.tryLock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	unlockProject, err := m.projectTryLock(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	defer unlockProject()
+	if err := rows(context.WithoutCancel(ctx)); err != nil {
+		return err
+	}
+	m.noteRepoErr(repoID, nil)
+	m.Log.Info("repository removed from the sandbox", "project", projectID, "repo", repoID)
+	m.cleanupIfWarm()
+	return nil
+}
+
 // Rebuild makes the sandbox again from the base image: the instance is deleted (the row keeps its address and flowd
 // token) and a bring-up in the background creates it, delivers flowd and runs every repository's setup again.
 // sandbox_busy while a bring-up holds the lock. Running turns end with the instance; the work stays on the work

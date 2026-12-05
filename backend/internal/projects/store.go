@@ -12,6 +12,12 @@ var ErrNotFound = errors.New("projects: not found")
 // ErrHasSessions means a project still has a session that is not archived: it is not deleted.
 var ErrHasSessions = errors.New("projects: a session is not archived")
 
+// ErrLastRepo means the repository is its project's only one: a project keeps at least one.
+var ErrLastRepo = errors.New("projects: the project's only repository")
+
+// ErrRepoInUse means a session that is not archived has a worktree of the repository: it is not removed.
+var ErrRepoInUse = errors.New("projects: a session not archived has a worktree of the repository")
+
 // Patch changes the fields of a project that are set: the name, the default model (empty clears it) and the badge
 // colour.
 type Patch struct {
@@ -40,8 +46,21 @@ type Store interface {
 	Repos(ctx context.Context, projectID string) ([]Repo, error)
 	Repo(ctx context.Context, id string) (Repo, error)
 	AddRepo(ctx context.Context, r Repo) error
-	// RemoveRepo fails while a session worktree refers to the repository (the foreign key restricts it).
-	RemoveRepo(ctx context.Context, id string) error
+	// RemoveRepo removes a project's repository with the archived sessions that have a worktree of it, and records its
+	// RepoCleanup, in one transaction; it returns those sessions' ids. ErrNotFound when the project has no such
+	// repository, ErrLastRepo when it is the project's only one, ErrRepoInUse while a session that is not archived
+	// has a worktree of it; nothing is removed or recorded then.
+	RemoveRepo(ctx context.Context, projectID, repoID string) (sessionIDs []string, err error)
+	// ArchivedSessions counts, per repository id of the project, the archived sessions with a worktree of it (what
+	// RemoveRepo would delete); repositories with none are absent.
+	ArchivedSessions(ctx context.Context, projectID string) (map[string]int, error)
+	// RepoCleanups are the pending repository cleanups, oldest first.
+	RepoCleanups(ctx context.Context) ([]RepoCleanup, error)
+	// RepoCleanupAttempt increments a repository cleanup's attempt and returns it; ErrNotFound when none is pending
+	// with id.
+	RepoCleanupAttempt(ctx context.Context, id string) (int, error)
+	// RepoCleanupDone drops a repository cleanup; one already gone is no error.
+	RepoCleanupDone(ctx context.Context, id string) error
 	// SetRepoSetup records a repository's setup script hash, attempt and status (Repo.Setup*); ErrNotFound for a
 	// missing repository.
 	SetRepoSetup(ctx context.Context, id, hash string, attempt int, status string) error

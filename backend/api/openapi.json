@@ -177,15 +177,15 @@
         "tags": ["projects"], "operationId": "addProjectRepo", "x-flow-area": "projects",
         "summary": "Add a repository", "description": "Clones it into the project's directory in the sandbox.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectRepoAdd" } } } },
-        "responses": { "200": { "$ref": "#/components/responses/Project" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+        "responses": { "200": { "$ref": "#/components/responses/Project" }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "502": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
     "/api/projects/{projectId}/repos/{repoId}": {
       "parameters": [{ "$ref": "#/components/parameters/ProjectID" }, { "$ref": "#/components/parameters/RepoID" }],
       "delete": {
         "tags": ["projects"], "operationId": "removeProjectRepo", "x-flow-area": "projects",
-        "summary": "Remove a repository", "description": "Refused while a session has a worktree of it.",
-        "responses": { "204": { "description": "Removed." }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+        "summary": "Remove a repository", "description": "Refused while a session that is not archived has a worktree of it; archived sessions that had one are deleted with it. The checkout is removed from the sandbox.",
+        "responses": { "204": { "description": "Removed." }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
     "/api/projects/{projectId}/setup/retry": {
@@ -952,7 +952,8 @@
         "properties": {
           "id": { "type": "string" },
           "fullName": { "type": "string" },
-          "defaultBranch": { "type": "string" }
+          "defaultBranch": { "type": "string" },
+          "archivedSessions": { "type": "integer", "description": "Archived sessions with a worktree of it: a removal deletes them. Absent when none." }
         }
       },
       "Project": {

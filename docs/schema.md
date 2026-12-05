@@ -2,7 +2,7 @@
 
 # Database schema
 
-26 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+27 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -614,6 +614,21 @@ Indexes:
 
 - `sqlite_autoindex_push_subscriptions_2` (`endpoint`) unique
 
+## repo_cleanups
+
+Go types:
+
+- `projects.RepoCleanup` (internal/projects): RepoCleanup is a removed repository's checkout still to remove from the sandbox: Dir is its project's ProjectDir, Repo its owner/name, SessionIDs the archived sessions deleted with it. Attempt counts the jobs started for it (layout.RepoCleanupJobID).
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | no |  | 1 |
+| `project_dir` | TEXT | no |  |  |
+| `repo` | TEXT | no |  |  |
+| `session_ids` | TEXT | no | `'[]'` |  |
+| `attempt` | INTEGER | no | `0` |  |
+| `created_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+
 ## sandboxes
 
 Go types:
@@ -1054,6 +1069,14 @@ erDiagram
         TEXT created_at
         TEXT updated_at
         TEXT last_success_at
+    }
+    repo_cleanups {
+        TEXT id PK
+        TEXT project_dir
+        TEXT repo
+        TEXT session_ids
+        INTEGER attempt
+        TEXT created_at
     }
     sandboxes {
         TEXT id PK
