@@ -64,6 +64,8 @@ func TestDelete(t *testing.T) {
 	}); err != nil || !ran {
 		t.Fatalf("Delete = %v, rows ran %v", err, ran)
 	}
+	// The delete's cleanup warms the sandbox under its lock: done before the next call takes it.
+	r.m.cleaning.Wait()
 	if in, ok := r.rt.Instance(instance); !ok || in.Status != sandbox.StatusRunning {
 		t.Errorf("instance after a project's delete %+v", in)
 	}
