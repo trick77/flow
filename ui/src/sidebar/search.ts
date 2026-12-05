@@ -1,4 +1,5 @@
 import type { SessionSummary } from "../api/types.gen";
+import { shortBranch } from "../shell/branch";
 import { byActivity } from "./group";
 
 // A part of a field: matched by a search term or not.
@@ -114,7 +115,9 @@ export function searchSessions(
     session: s,
     title: highlight(s.title, words),
     project: highlight(projectName(s.projectId), words),
-    branch: highlight(s.branch, words),
+    // Shown without Flow's prefix; the match below still runs on the full
+    // branch, so "flow/x" finds it.
+    branch: highlight(shortBranch(s.branch), words),
   });
   if (words.length === 0) {
     const items = [...sessions]

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { errorCode, listArchivedSessions } from "../api";
 import type { ErrorCode, Project, SessionSummary } from "../api/types.gen";
 import { formatDateTime } from "../i18n/format";
+import { shortBranch } from "../shell/branch";
 import { Icon } from "../shell/Icon";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { Page } from "./Page";
@@ -88,7 +89,9 @@ export function ArchivedPage({
                 <span className="arch-title">{s.title}</span>
                 <span className="arch-branch">
                   <Icon name="branch" />
-                  <span className="mono">{s.branch}</span>
+                  <span className="mono" title={s.branch}>
+                    {shortBranch(s.branch)}
+                  </span>
                 </span>
                 <span className="arch-at">
                   {s.archivedAt

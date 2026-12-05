@@ -113,6 +113,24 @@ describe("SearchPalette", () => {
     expect(within(worker).getByTitle("Claude Code")).toHaveClass("prov-cc");
   });
 
+  it("shows a session branch without Flow's prefix, finds it by the full name", () => {
+    palette();
+    const branches = () =>
+      Array.from(document.querySelectorAll(".pal-branch")).map(
+        (b) => b.textContent,
+      );
+    expect(branches()).toEqual(["b", "a", "fix/migration"]);
+    const titles = Array.from(document.querySelectorAll(".pal-branch")).map(
+      (b) => b.getAttribute("title"),
+    );
+    expect(titles).toEqual(["flow/b", "flow/a", "fix/migration"]);
+    fireEvent.change(input(), { target: { value: "flow/a" } });
+    const opts = options();
+    expect(opts).toHaveLength(1);
+    expect(opts[0]).toHaveTextContent("Fix flaky migration test");
+    expect(branches()).toEqual(["a"]);
+  });
+
   it("filters by every term, marks the matches and puts titles first", () => {
     palette();
     fireEvent.change(input(), { target: { value: "MIGRATION" } });
