@@ -157,6 +157,25 @@ func (m *Manager) projectTryLock(ctx context.Context, projectID string) (func(),
 // bringIn is syncProject under the project's lock. A project deleted while it waited for the lock is left alone:
 // its directory went with its cleanup and must not be cloned again.
 func (m *Manager) bringIn(ctx context.Context, api flowdproto.API, p projects.Project, recheck bool) error {
+	return m.bringInNaming(ctx, api, p, recheck, namesAll)
+}
+
+// stepNaming says which steps a sync names (Sandbox.step).
+type stepNaming int
+
+const (
+	// namesNone: no step at all (a no-start reconnect: no operation).
+	namesNone stepNaming = iota
+	// namesScripts: only a setup script that really runs (a session's start, ProjectReady: its fetch of a set-up
+	// project is no setup and tells nothing).
+	namesScripts
+	// namesAll: each checkout and each script that really runs (a setup: a bring-up, a new project, a retry).
+	namesAll
+)
+
+// bringInNaming is bringIn naming the steps naming says.
+func (m *Manager) bringInNaming(ctx context.Context, api flowdproto.API, p projects.Project, recheck bool,
+	naming stepNaming) error {
 	unlock, err := m.projectLock(ctx, p.ID)
 	if err != nil {
 		return err
@@ -168,7 +187,7 @@ func (m *Manager) bringIn(ctx context.Context, api flowdproto.API, p projects.Pr
 	} else if err != nil {
 		return err
 	}
-	return m.syncProject(ctx, api, p, recheck, true)
+	return m.syncProject(ctx, api, p, recheck, naming)
 }
 
 // syncProject makes sure the project's main checkouts exist (cloned, else fetched) and brings their setup scripts
@@ -182,11 +201,10 @@ func (m *Manager) bringIn(ctx context.Context, api flowdproto.API, p projects.Pr
 // results gone, so every job is asked for again and a gone one runs; a kept one only answers); running is waited for
 // on the same job. The answer: nil when every repository is done or has no script; ErrSetupFailed when one failed;
 // another error when one could not be settled (flowd away, a job cut off: it stays running for the next look).
-// The sync names its step (Sandbox.step) through an owner of its own: checkout per repository only with
-// nameCheckout (a setup: a bring-up, a new project, a retry), never before a session's start (ProjectReady), whose
-// fetch of a set-up project is no setup and tells nothing; setup_script whenever a job really starts.
-func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p projects.Project, recheck,
-	nameCheckout bool) error {
+// The sync names its step (Sandbox.step) through an owner of its own, as naming says: checkout per repository,
+// setup_script while a job really runs (not one that only answers its kept result).
+func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p projects.Project, recheck bool,
+	naming stepNaming) error {
 	repos, err := m.Projects.Repos(ctx, p.ID)
 	if err != nil {
 		return fmt.Errorf("repos of project %s: %w", p.ID, err)
@@ -195,13 +213,16 @@ func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p project
 	if err != nil {
 		return fmt.Errorf("repository cleanups of project %s: %w", p.ID, err)
 	}
-	steps := m.beginStep()
-	defer steps.end()
+	var steps *stepper // nil names nothing
+	if naming != namesNone {
+		steps = m.beginStep()
+		defer steps.end()
+	}
 	states := make([]flowdproto.RepoState, len(repos))
 	broken := make([]bool, len(repos))
 	var failed, unsettled []error
 	for i, r := range repos {
-		if nameCheckout {
+		if naming == namesAll {
 			steps.set(apitypes.SandboxStepCheckout, r.FullName)
 		}
 		if err := m.finishRemovals(ctx, api, r, removals); err != nil {
@@ -274,7 +295,8 @@ func (m *Manager) finishRemovals(ctx context.Context, api flowdproto.API, r proj
 }
 
 // syncRepo is syncProject's step for one repository whose checkout worked; blob is its script ("" none). steps is
-// the sync's step owner: setup_script while its job runs.
+// the sync's step owner (nil: none): setup_script once flowd reports its job running, so a recheck's job that only
+// answers its kept result names none.
 func (m *Manager) syncRepo(ctx context.Context, api flowdproto.API, p projects.Project, r *projects.Repo,
 	blob string, recheck bool, steps *stepper) error {
 	if blob == "" {
@@ -302,9 +324,8 @@ func (m *Manager) syncRepo(ctx context.Context, api flowdproto.API, p projects.P
 		Repo: r.FullName, ProjectDir: p.Dir, DefaultBranch: r.DefaultBranch,
 		Limits: m.setupLimits(), TimeoutSeconds: int(m.setupTimeout() / time.Second)}
 	t0 := time.Now()
-	steps.set(apitypes.SandboxStepSetupScript, r.FullName)
 	jctx, cancel := context.WithTimeout(ctx, m.setupTimeout()+setupGrace)
-	st, err := m.waitJob(jctx, api, spec)
+	st, err := m.waitJobRunning(jctx, api, spec, func() { steps.set(apitypes.SandboxStepSetupScript, r.FullName) })
 	cancel()
 	steps.set("", "")
 	if err != nil {
@@ -382,7 +403,7 @@ func (m *Manager) ProjectReady(ctx context.Context, api flowdproto.API, projectI
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx),
 		bringTimeout+time.Duration(len(repos))*(m.setupTimeout()+setupGrace))
 	defer cancel()
-	err = m.syncProject(wctx, api, p, false, false)
+	err = m.syncProject(wctx, api, p, false, namesScripts)
 	switch {
 	case err == nil:
 		return nil
@@ -437,6 +458,13 @@ func (m *Manager) RetrySetup(ctx context.Context, projectID string) error {
 // out: the start is asked again, which is idempotent, after the set is pushed again (a restarted flowd holds none
 // and starts no unit without it). A job that ended without a result is errJobCutOff: the next look starts it again.
 func (m *Manager) waitJob(ctx context.Context, api flowdproto.API, spec flowdproto.JobSpec) (flowdproto.JobState, error) {
+	return m.waitJobRunning(ctx, api, spec, nil)
+}
+
+// waitJobRunning is waitJob telling running (nil: nobody) once, when flowd first reports the job running: a job that
+// answers done at once (a kept result) never tells it.
+func (m *Manager) waitJobRunning(ctx context.Context, api flowdproto.API, spec flowdproto.JobSpec,
+	running func()) (flowdproto.JobState, error) {
 	st, err := api.StartJob(ctx, spec)
 	for {
 		switch {
@@ -446,6 +474,10 @@ func (m *Manager) waitJob(ctx context.Context, api flowdproto.API, spec flowdpro
 			return st, fmt.Errorf("%w: job %s (its unit was stopped)", errJobCutOff, spec.ID)
 		case err != nil && !errors.Is(err, flowdproto.ErrUnavailable):
 			return st, err
+		}
+		if err == nil && running != nil {
+			running()
+			running = nil
 		}
 		select {
 		case <-ctx.Done():
