@@ -3633,3 +3633,121 @@ describe("stopping one task", () => {
     expect(h.stderr()).toContain("stopping task gone failed: no task gone");
   });
 });
+
+describe("schedule triggers and held progress", () => {
+  it("a trigger whose turn never opened labels no later turn", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(init());
+        ctx.emit(requesting(u));
+        // A cron fired while the owner's turn ran; no turn of its own follows.
+        ctx.emit({
+          ...base,
+          type: "command_lifecycle",
+          command_uuid: "0193a8f2-0000-7000-8000-0000000000aa",
+          state: "started",
+          wakeup_source: "schedule_wakeup",
+        });
+        ctx.emit(result(u));
+        selfTurn(ctx, "a task ended");
+        ctx.emit(result(undefined));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
+    await h.kind("turn.ended");
+    expect((await h.kind("turn.started")).data).toEqual({ origin: "provider" });
+    await h.kind("turn.ended");
+    await h.close();
+  });
+
+  it("lets a held task_progress out on a timer once its interval is over", async () => {
+    let now = 0;
+    const timers: { fn: () => void; ms: number; cancelled: boolean }[] = [];
+    const progress = (tokens: number) => ({
+      ...base,
+      type: "system",
+      subtype: "task_progress",
+      task_id: "t1",
+      tool_use_id: "toolu_T",
+      description: "x",
+      usage: { total_tokens: tokens, tool_uses: 0, duration_ms: 0 },
+    });
+    let release: (() => void) | undefined;
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(init());
+        ctx.emit(requesting(u));
+        ctx.emit(progress(1));
+        await new Promise<void>((r) => (release = r));
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const drafts: EventDraft[] = [];
+    const s = new Session(
+      {
+        sessionId: SID,
+        resume: false,
+        cwd: CWD,
+        mode: "ask",
+        claudeExecutable: "/usr/local/bin/claude",
+        settingsPath: "/etc/flow/claude-settings.json",
+      },
+      {
+        query: sdk.query,
+        emit: async (d) => {
+          drafts.push(d);
+          return true;
+        },
+        log: () => {},
+        env: {},
+        stderr: () => {},
+        now: () => now,
+        setTimer: (fn, ms) => {
+          const t = { fn, ms, cancelled: false };
+          timers.push(t);
+          return () => (t.cancelled = true);
+        },
+      },
+    );
+    const sent = () =>
+      drafts
+        .filter(
+          (d) => (d.data as { name?: string }).name === "system/task_progress",
+        )
+        .map(
+          (d) =>
+            (d.data as { raw: { usage: { total_tokens: number } } }).raw.usage
+              .total_tokens,
+        );
+    s.handle({
+      v: 1,
+      id: "c1",
+      session: SID,
+      kind: "message.send",
+      data: { messageId: "m1", text: "go", origin: "user" },
+    } as TypedCommand);
+    await vi.waitFor(() => expect(sent()).toEqual([1]));
+    expect(timers).toEqual([]);
+    // The next one within 2 s is held: a timer for the rest of the interval.
+    now = 500;
+    sdk.calls[0].emit(progress(2));
+    await vi.waitFor(() => expect(timers).toHaveLength(1));
+    expect(timers[0].ms).toBe(1500);
+    expect(sent()).toEqual([1]);
+    now = 2000;
+    timers[0].fn();
+    await vi.waitFor(() => expect(sent()).toEqual([1, 2]));
+    expect(timers).toHaveLength(1);
+    release?.();
+    await vi.waitFor(() =>
+      expect(drafts.some((d) => d.kind === "turn.ended")).toBe(true),
+    );
+    await s.shutdown(false);
+  });
+});

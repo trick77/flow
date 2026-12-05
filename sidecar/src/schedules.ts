@@ -12,6 +12,29 @@ import type { ScheduleItem } from "./contract/events.gen.js";
 // The tools whose results change the list.
 const TOOLS = new Set(["CronCreate", "CronDelete", "ScheduleWakeup"]);
 
+// RECURRING_EXPIRY_MS: Claude Code drops a recurring session cron 30 days
+// after it was created, without a Stop hook to say so. Source: CronCreate's
+// result text ("Auto-expires after 30 days.", the claude-schedules
+// recordings).
+export const RECURRING_EXPIRY_MS = 30 * 24 * 60 * 60 * 1000;
+
+// ONE_SHOT_GRACE_MS: how long a one-shot may still be listed after its run
+// was due before it counts as gone: it fires when the session is idle, a
+// turn running then holds it up a little.
+export const ONE_SHOT_GRACE_MS = 5 * 60 * 1000;
+
+// CLIPPED: the marker the Stop hook's session_crons puts after a prompt it
+// cut ("… [+N chars]").
+const CLIPPED = /\s*…\s*\[\+\d+ chars\]$/;
+
+// samePrompt: listed, a prompt as session_crons lists it (maybe clipped), is
+// the prompt full.
+function samePrompt(listed: string, full: string): boolean {
+  if (listed === full) return true;
+  const prefix = listed.replace(CLIPPED, "");
+  return prefix !== listed && prefix !== "" && full.startsWith(prefix);
+}
+
 // Hint is a wake-up a ScheduleWakeup result announced before a Stop hook
 // listed its cron: the next Stop hook gives its next run to the one-shot it
 // matches.
@@ -60,6 +83,8 @@ export class Schedules {
   // calls: the open calls of the three tools, by tool use id; the result
   // alone does not name the prompt or the cron.
   private readonly calls = new Map<string, Call>();
+  // firstSeen: when each item was first listed or created, by id.
+  private readonly firstSeen = new Map<string, number>();
 
   constructor(now: () => number) {
     this.now = now;
@@ -132,24 +157,70 @@ export class Schedules {
       items.push({ id, schedule, prompt, recurring });
     }
     this.items = items;
+    // The list clips a long prompt: a wake-up's prompt matches by the part
+    // listed. No match leaves the hint unapplied: an arbitrary one-shot is
+    // not a wake-up.
     for (const h of this.hints) {
       const open = items.filter((i) => !i.recurring && !this.nextAt.has(i.id));
       const it =
-        open.find((i) => i.prompt === h.prompt && i.schedule === h.schedule) ??
-        open.find((i) => i.prompt === h.prompt) ??
-        open.at(-1);
+        open.find(
+          (i) => samePrompt(i.prompt, h.prompt) && i.schedule === h.schedule,
+        ) ?? open.find((i) => samePrompt(i.prompt, h.prompt));
       if (it === undefined) continue;
       this.nextAt.set(it.id, h.nextAt);
       this.wakeups.add(it.id);
     }
     this.hints = [];
     const ids = new Set(items.map((i) => i.id));
-    for (const m of [this.human, this.nextAt]) {
+    for (const m of [this.human, this.nextAt, this.firstSeen]) {
       for (const id of [...m.keys()]) if (!ids.has(id)) m.delete(id);
     }
     for (const id of [...this.wakeups]) {
       if (!ids.has(id)) this.wakeups.delete(id);
     }
+    const now = this.now();
+    for (const id of ids) {
+      if (!this.firstSeen.has(id)) this.firstSeen.set(id, now);
+    }
+    this.expire();
+  }
+
+  // expire drops what Claude Code dropped without saying so: a recurring
+  // cron RECURRING_EXPIRY_MS after it was first seen, a one-shot still
+  // listed ONE_SHOT_GRACE_MS after its run was due. True when it dropped
+  // one.
+  expire(): boolean {
+    const now = this.now();
+    const gone = this.items.filter((i) => {
+      if (i.recurring) {
+        const seen = this.firstSeen.get(i.id);
+        return seen !== undefined && now - seen >= RECURRING_EXPIRY_MS;
+      }
+      const next = this.nextAt.get(i.id);
+      return next !== undefined && now - Date.parse(next) > ONE_SHOT_GRACE_MS;
+    });
+    for (const i of gone) this.deleted({ id: i.id });
+    return gone.length > 0;
+  }
+
+  // nextExpiry is when expire drops the next item, or undefined when none
+  // is due to go.
+  nextExpiry(): number | undefined {
+    let at: number | undefined;
+    for (const i of this.items) {
+      let t: number | undefined;
+      if (i.recurring) {
+        const seen = this.firstSeen.get(i.id);
+        if (seen !== undefined) t = seen + RECURRING_EXPIRY_MS;
+      } else {
+        const next = this.nextAt.get(i.id);
+        if (next !== undefined) t = Date.parse(next) + ONE_SHOT_GRACE_MS + 1;
+      }
+      if (t !== undefined && !Number.isNaN(t) && (at === undefined || t < at)) {
+        at = t;
+      }
+    }
+    return at;
   }
 
   // take returns the list when it differs from the last one written, and
@@ -170,6 +241,7 @@ export class Schedules {
     this.wakeups.clear();
     this.hints = [];
     this.calls.clear();
+    this.firstSeen.clear();
   }
 
   // snapshot is the list with what the tool results added. The next run of
@@ -211,6 +283,7 @@ export class Schedules {
     const at = this.items.findIndex((i) => i.id === id);
     if (at >= 0) this.items[at] = item;
     else this.items.push(item);
+    if (!this.firstSeen.has(id)) this.firstSeen.set(id, this.now());
   }
 
   private deleted(out: Record<string, unknown>): void {
@@ -220,6 +293,7 @@ export class Schedules {
     this.human.delete(id);
     this.nextAt.delete(id);
     this.wakeups.delete(id);
+    this.firstSeen.delete(id);
   }
 
   // wakeup applies a ScheduleWakeup result. A wake-up set: the one-shot it
@@ -249,8 +323,12 @@ export class Schedules {
     const schedule = wakeupCron(out.scheduledFor);
     const oneShots = this.items.filter((i) => !i.recurring);
     const it =
-      oneShots.find((i) => i.prompt === prompt && i.schedule === schedule) ??
-      oneShots.find((i) => i.prompt === prompt && !this.nextAt.has(i.id));
+      oneShots.find(
+        (i) => samePrompt(i.prompt, prompt) && i.schedule === schedule,
+      ) ??
+      oneShots.find(
+        (i) => samePrompt(i.prompt, prompt) && !this.nextAt.has(i.id),
+      );
     if (it !== undefined) {
       this.nextAt.set(it.id, nextAt);
       this.wakeups.add(it.id);

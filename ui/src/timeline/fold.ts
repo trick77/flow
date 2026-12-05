@@ -1374,6 +1374,15 @@ function createFolder(): Folder {
         // Checked before a group is found: a hidden message makes no empty
         // fold.
         if (hiddenPassthrough(d.provider, d.name, d.raw)) break;
+        // A progress cut short cannot be read; the next one, or the task's
+        // end, says the same and more: no raw row for it.
+        if (
+          d.provider === "claude" &&
+          d.name === TASK_PROGRESS &&
+          d.rawTruncated === true
+        ) {
+          break;
+        }
         if (
           d.provider === "claude" &&
           TASK_MESSAGES.has(d.name) &&
@@ -1673,6 +1682,17 @@ function createFolder(): Folder {
   };
 
   return { apply, snapshot };
+}
+
+// shownSchedule is the snapshot the session view shows above the composer:
+// none while the session's row says nothing is scheduled (scheduled, the
+// sidebar's clock). A host that ended without a new one starting (a stop, a
+// crash) leaves its last snapshot in the log; the row knows it is gone.
+export function shownSchedule(
+  folded: Folded,
+  scheduled: boolean | undefined,
+): readonly ScheduleItem[] | undefined {
+  return scheduled === true ? folded.schedule : undefined;
 }
 
 // hostGone is the fold of a session whose agent process is gone without an

@@ -271,22 +271,21 @@ func TestIdleStop_scheduledWorkKeepsHost(t *testing.T) {
 		t.Errorf("emptied: stopped %d, unit %s", n, hostUnit(t, r, id))
 	}
 	// The stop ended the schedules with the host: nothing is held any more.
-	r.svc.mu.Lock()
-	pending := r.svc.scheduled[id]
-	r.svc.mu.Unlock()
-	if pending {
+	if r.svc.isScheduled(id) {
 		t.Error("a stopped host still counts as scheduled")
 	}
 }
 
-// After a Flow restart (nothing in memory) the last snapshot is read back from the log once; a host started after
-// it has nothing scheduled.
+// After a Flow restart (nothing in memory) the last snapshot is read back from the log once, beside the idle pass:
+// the pass that finds it unknown leaves the host alone and never reads under the session's lock. A host started
+// after the snapshot has nothing scheduled.
 func TestIdleStop_scheduleRecoveredFromLog(t *testing.T) {
 	r, now := idleRig(t)
 	kept, restarted := newSession(t, r), newSession(t, r)
 	idlePass(t, r) // first sight
-	r.svc.scheduled = nil
-	// A restart: nothing in memory.
+	r.svc.mu.Lock()
+	r.svc.scheduled = nil // a restart: nothing in memory
+	r.svc.mu.Unlock()
 	*now = now.Add(2 * time.Hour)
 	ctx := t.Context()
 	resumed, err := event.New(restarted, event.KindSessionResumed, *now,
@@ -298,15 +297,152 @@ func TestIdleStop_scheduleRecoveredFromLog(t *testing.T) {
 	keptAPI := readBack{API: r.sb.api, log: []event.Event{scheduleEvent(t, 5, 0), scheduleEvent(t, 9, 2)}, reads: &reads}
 	stopped, err := r.svc.idleStopOne(ctx, keptAPI, kept)
 	if err != nil || stopped || hostUnit(t, r, kept) != flowdproto.UnitActive {
+		t.Fatalf("unknown schedule: stopped %v, %v, unit %s", stopped, err, hostUnit(t, r, kept))
+	}
+	r.svc.recovering.Wait()
+	if reads != 1 {
+		t.Fatalf("log read %d times, want once", reads)
+	}
+	stopped, err = r.svc.idleStopOne(ctx, keptAPI, kept)
+	if err != nil || stopped || hostUnit(t, r, kept) != flowdproto.UnitActive {
 		t.Fatalf("recovered schedule: stopped %v, %v, unit %s", stopped, err, hostUnit(t, r, kept))
 	}
-	if _, err := r.svc.idleStopOne(ctx, keptAPI, kept); err != nil || reads != 1 {
-		t.Errorf("log read %d times, want once (%v)", reads, err)
+	r.svc.recovering.Wait()
+	if reads != 1 {
+		t.Errorf("log read %d times, want once", reads)
 	}
-	stopped, err = r.svc.idleStopOne(ctx, readBack{API: r.sb.api, log: []event.Event{scheduleEvent(t, 3, 1), resumed}},
-		restarted)
+	restartedAPI := readBack{API: r.sb.api, log: []event.Event{scheduleEvent(t, 3, 1), resumed}}
+	if stopped, err := r.svc.idleStopOne(ctx, restartedAPI, restarted); err != nil || stopped {
+		t.Fatalf("unknown schedule: stopped %v, %v", stopped, err)
+	}
+	r.svc.recovering.Wait()
+	stopped, err = r.svc.idleStopOne(ctx, restartedAPI, restarted)
 	if err != nil || !stopped {
 		t.Errorf("schedule before a host start: stopped %v, %v", stopped, err)
+	}
+}
+
+// failingLog fails every read of the log.
+type failingLog struct {
+	flowdproto.API
+	reads *int
+}
+
+func (f failingLog) Events(context.Context, string, int64) iter.Seq2[event.Event, error] {
+	return func(yield func(event.Event, error) bool) {
+		*f.reads++
+		yield(event.Event{}, fmt.Errorf("log unreadable"))
+	}
+}
+
+// A recovery read that fails keeps the host (its schedule stays unknown) and is tried again only after a backoff
+// that doubles up to its bound.
+func TestIdleStop_failedRecoveryBacksOff(t *testing.T) {
+	r, now := idleRig(t)
+	id := newSession(t, r)
+	r.svc.mu.Lock()
+	r.svc.scheduled = nil
+	r.svc.mu.Unlock()
+	*now = now.Add(2 * time.Hour)
+	reads := 0
+	api := failingLog{API: r.sb.api, reads: &reads}
+	pass := func() bool {
+		t.Helper()
+		stopped, err := r.svc.idleStopOne(t.Context(), api, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.svc.recovering.Wait()
+		return stopped
+	}
+	if pass() || reads != 1 {
+		t.Fatalf("first pass: reads %d", reads)
+	}
+	if pass() || reads != 1 {
+		t.Fatalf("within the backoff: reads %d, want 1", reads)
+	}
+	*now = now.Add(recoverRetryFirst)
+	if pass() || reads != 2 {
+		t.Fatalf("after the backoff: reads %d, want 2", reads)
+	}
+	*now = now.Add(recoverRetryFirst)
+	if pass() || reads != 2 {
+		t.Fatalf("the backoff doubled: reads %d, want 2", reads)
+	}
+	for range 10 {
+		*now = now.Add(recoverRetryMax)
+		pass()
+	}
+	r.svc.mu.Lock()
+	wait := r.svc.recoverRetry[id].wait
+	r.svc.mu.Unlock()
+	if wait != recoverRetryMax {
+		t.Errorf("backoff %v, want bounded at %v", wait, recoverRetryMax)
+	}
+	if hostUnit(t, r, id) != flowdproto.UnitActive {
+		t.Error("a host with an unknown schedule was stopped")
+	}
+}
+
+// A snapshot with items the mirror reads only after Flow stopped the host (it lags) is stale: the host and its
+// schedules are gone. A new host's snapshot counts again.
+func TestScheduled_staleSnapshotAfterStop(t *testing.T) {
+	r, now := idleRig(t)
+	id := newSession(t, r)
+	idlePass(t, r) // first sight
+	ctx := t.Context()
+	mirror := func(evs ...event.Event) {
+		t.Helper()
+		se, err := r.svc.Store.Get(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.svc.mirror(ctx, scripted{API: r.sb.api, evs: evs}, se, map[string]bool{}, map[string]toolInfo{})
+	}
+	st, err := r.sb.api.Session(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The host wrote a snapshot with items; Flow stops it before the mirror read it.
+	written := scheduleEvent(t, st.LastSeq, 1)
+	*now = now.Add(2 * time.Hour)
+	if n := idlePass(t, r); n != 1 {
+		t.Fatalf("stopped %d, want 1", n)
+	}
+	mirror(written)
+	if se, err := r.svc.Store.Get(ctx, id); err != nil || se.LastSeq != written.Seq || written.Seq == 0 {
+		t.Fatalf("the snapshot was not mirrored: row at %d, snapshot %d (%v)", se.LastSeq, written.Seq, err)
+	}
+	if r.svc.isScheduled(id) {
+		t.Fatal("a snapshot of the stopped host counts as scheduled")
+	}
+	// The next host's snapshot counts.
+	mirror(scheduleEvent(t, st.LastSeq+10, 1))
+	if !r.svc.isScheduled(id) {
+		t.Error("a new host's snapshot does not count")
+	}
+}
+
+// A snapshot with items older than Claude's 30-day expiry counts as empty for the idle stop.
+func TestIdleStop_expiredSnapshot(t *testing.T) {
+	r, now := idleRig(t)
+	id := newSession(t, r)
+	idlePass(t, r) // first sight
+	ctx := t.Context()
+	se, err := r.svc.Store.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := scheduleEvent(t, 1000, 1)
+	snap.TS = *now
+	r.svc.mirror(ctx, scripted{API: r.sb.api, evs: []event.Event{snap}}, se, map[string]bool{}, map[string]toolInfo{})
+	*now = now.Add(scheduleExpiry - time.Minute)
+	if n := idlePass(t, r); n != 0 {
+		t.Fatalf("a snapshot within the expiry: stopped %d", n)
+	}
+	*now = now.Add(time.Minute)
+	if n := idlePass(t, r); n != 1 {
+		t.Errorf("an expired snapshot: stopped %d, want 1", n)
 	}
 }
 
@@ -400,6 +536,9 @@ func TestScheduled_recoveredAtStart(t *testing.T) {
 	}
 	r.svc.Sandboxes = &fakeSandboxesAPI{api: readBack{API: r.sb.api,
 		log: []event.Event{scheduleEvent(t, 5, 0), scheduleEvent(t, 9, 2)}}}
+	r.svc.mu.Lock()
+	r.svc.scheduled = nil // a restart: nothing in memory
+	r.svc.mu.Unlock()
 	updates, unsub, _ := r.hub.Subscribe("")
 	defer unsub()
 	if err := r.svc.Start(ctx); err != nil {
@@ -411,9 +550,7 @@ func TestScheduled_recoveredAtStart(t *testing.T) {
 	// The stopped host's follower may reach the sandbox after the kept one's recovery ended.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		r.svc.mu.Lock()
-		_, known := r.svc.scheduled[stopped]
-		r.svc.mu.Unlock()
+		_, known := r.svc.schedule(stopped)
 		if known {
 			break
 		}

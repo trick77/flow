@@ -125,9 +125,16 @@ type Service struct {
 	locks   map[string]*sessionLock
 	// lastActive is each session's last activity (Touch), in memory only: a Flow restart restarts every clock.
 	lastActive map[string]time.Time
-	// scheduled is, per session, whether its host has work scheduled (the last schedule.updated was not empty), in
-	// memory only. A session missing has not been looked at since Flow started: scheduledWork reads its log.
-	scheduled map[string]bool
+	// scheduled is, per session, whether its host has work scheduled (the last schedule.updated was not empty) and
+	// when that snapshot was written, in memory only. A session missing has not been looked at since Flow started:
+	// recoverScheduled reads its log.
+	scheduled map[string]schedState
+	// stoppedSeq is, per session, the log's last seq when Flow last stopped its host: a snapshot at or before it came
+	// from a host that is gone, however late the mirror reads it.
+	stoppedSeq map[string]int64
+	// recoverRetry is, per session, the backoff of a recovery read that failed; recoverBusy the reads under way.
+	recoverRetry map[string]*recoverBackoff
+	recoverBusy  map[string]bool
 	// flushing: FlushTitles began, no title call starts any more (guarded by mu, as titling.Go is).
 	flushing bool
 }
@@ -392,6 +399,7 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 	if _, err := s.Host(ctx, se.ID); err != nil {
 		return undo(err)
 	}
+	s.knownNew(se.ID) // a new session's first host has nothing scheduled
 	if in.Message != nil {
 		if _, err := s.Command(ctx, se.ID, in.Message.ClientID, event.CmdMessageSend, event.MessageSend{
 			MessageID: in.Message.ClientID, Text: in.Message.Text, Origin: event.MessageOriginUser}); err != nil {
@@ -564,7 +572,7 @@ var noActivity = []event.EventKind{event.KindPermissionRequested, event.KindQues
 
 // IdleStop stops the host of every session without activity for IdleStopAfter (Touch, mirrored events); the
 // sandbox stays up and the next message resumes the session. A turn at work keeps its host (busy), and so does work
-// the agent scheduled (scheduledWork): a wake-up or cron dies with the host. A sandbox that does not run is never
+// the agent scheduled (schedule): a wake-up or cron dies with the host. A sandbox that does not run is never
 // started for it.
 // The count of hosts stopped; a session that failed is logged and tried again by the next pass. A no-op while
 // IdleStopAfter is 0.
@@ -622,7 +630,13 @@ func busy(se Session) bool {
 
 // idleStopOne stops one idle host under the session's lock, asking the row and the clock again: an archive or a
 // message may have come first. A host that does not run drops the clock, so its next start counts from first sight.
+// A host whose scheduled work is not known yet is left for this pass: its log is never read under the lock (a read
+// takes up to scheduleRecoverWait), recoverScheduled reads it beside the pass.
 func (s *Service) idleStopOne(ctx context.Context, api flowdproto.API, id string) (bool, error) {
+	if _, known := s.schedule(id); !known {
+		s.goRecover(ctx, api, id)
+		return false, nil
+	}
 	defer s.Lock(id)()
 	se, err := s.Store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
@@ -641,7 +655,7 @@ func (s *Service) idleStopOne(ctx context.Context, api flowdproto.API, id string
 	st, err := api.Session(ctx, id)
 	if errors.Is(err, flowdproto.ErrNotFound) {
 		s.dropClock(id)
-		s.setScheduled(ctx, id, false)
+		s.clearScheduled(ctx, id)
 		return false, nil
 	}
 	if err != nil {
@@ -649,14 +663,14 @@ func (s *Service) idleStopOne(ctx context.Context, api flowdproto.API, id string
 	}
 	if st.Unit != flowdproto.UnitActive {
 		s.dropClock(id)
-		s.setScheduled(ctx, id, false)
+		s.clearScheduled(ctx, id)
 		return false, nil
 	}
-	pending, err := s.scheduledWork(ctx, api, id)
-	if err != nil {
-		return false, err
+	sched, known := s.schedule(id)
+	if !known {
+		return false, nil // dropped meanwhile (the follower ended)
 	}
-	if pending {
+	if sched.pending && s.now().Sub(sched.at) < scheduleExpiry {
 		return false, nil
 	}
 	if err := s.stop(ctx, api, id, false); err != nil {
@@ -667,47 +681,146 @@ func (s *Service) idleStopOne(ctx context.Context, api flowdproto.API, id string
 	return true, nil
 }
 
-// scheduleRecoverWait bounds scheduledWork's read of a session's log.
+// scheduleRecoverWait bounds recoverScheduled's read of a session's log.
 const scheduleRecoverWait = 30 * time.Second
 
-// setScheduled records whether the session's host has work scheduled now: the mirror's latest schedule.updated, a
-// new host (none yet), a host that ended (none any more). A change the sidebar shows (its clock) is published.
-func (s *Service) setScheduled(ctx context.Context, id string, pending bool) {
+// recoverRetryFirst and recoverRetryMax bound the backoff after a failed recovery read: the idle pass tries again
+// once the wait is over, the wait doubling up to the max.
+const (
+	recoverRetryFirst = time.Minute
+	recoverRetryMax   = 30 * time.Minute
+)
+
+// scheduleExpiry: Claude Code drops a recurring session cron 30 days after it was created, without a Stop hook to say
+// so (CronCreate's result text: "Auto-expires after 30 days."; the sidecar's claude-schedules recordings). A snapshot
+// older than that counts as empty for the idle stop: every item in it is at least that old.
+const scheduleExpiry = 30 * 24 * time.Hour
+
+// schedState is a session's scheduled work as Flow knows it: pending, the last schedule.updated had items; at, when
+// that snapshot was written.
+type schedState struct {
+	pending bool
+	at      time.Time
+}
+
+// recoverBackoff is when a failed recovery read may be tried again, and the wait after the next failure.
+type recoverBackoff struct {
+	next time.Time
+	wait time.Duration
+}
+
+// schedule is the session's scheduled work; known false when it has not been looked at since Flow started.
+func (s *Service) schedule(id string) (schedState, bool) {
 	s.mu.Lock()
-	was := s.scheduled[id]
-	if s.scheduled == nil {
-		s.scheduled = map[string]bool{}
+	defer s.mu.Unlock()
+	st, ok := s.scheduled[id]
+	return st, ok
+}
+
+// clearScheduled records that the session's host has nothing scheduled now: a new host (none yet), a host that ended
+// (none any more). A change the sidebar shows (its clock) is published.
+func (s *Service) clearScheduled(ctx context.Context, id string) {
+	s.applySchedule(ctx, id, schedState{pending: false, at: s.now()}, 0)
+}
+
+// applySchedule records st; seq is the log event's that says so (0: not from the log). A snapshot with items that
+// lies at or before the log's end at the host's last stop is stale: that host and its schedules are gone, the
+// mirror only reads it late.
+func (s *Service) applySchedule(ctx context.Context, id string, st schedState, seq int64) {
+	s.mu.Lock()
+	if st.pending && seq > 0 && seq <= s.stoppedSeq[id] {
+		s.mu.Unlock()
+		return
 	}
-	s.scheduled[id] = pending
+	was := s.scheduled[id].pending
+	if s.scheduled == nil {
+		s.scheduled = map[string]schedState{}
+	}
+	s.scheduled[id] = st
 	s.mu.Unlock()
-	if was != pending {
+	if was != st.pending {
 		s.Publish(ctx, id)
 	}
+}
+
+// hostStopped records that Flow stopped the session's host: nothing is scheduled any more, and no snapshot the log
+// holds so far counts again. The log's end is asked after the stop, so it holds everything the host wrote.
+func (s *Service) hostStopped(ctx context.Context, api flowdproto.API, id string) {
+	if st, err := api.Session(ctx, id); err == nil {
+		s.mu.Lock()
+		if s.stoppedSeq == nil {
+			s.stoppedSeq = map[string]int64{}
+		}
+		s.stoppedSeq[id] = max(s.stoppedSeq[id], st.LastSeq)
+		s.mu.Unlock()
+	} else if !errors.Is(err, flowdproto.ErrNotFound) {
+		s.Log.Warn("reading the log's end after a host stop", "session", id, "err", err)
+	}
+	s.clearScheduled(ctx, id) // the schedules died with the agent process
+}
+
+// knownNew records that a host just started for a new session has nothing scheduled, unless the mirror said
+// otherwise already.
+func (s *Service) knownNew(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.scheduled[id]; ok {
+		return
+	}
+	if s.scheduled == nil {
+		s.scheduled = map[string]schedState{}
+	}
+	s.scheduled[id] = schedState{at: s.now()}
 }
 
 func (s *Service) dropScheduled(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.scheduled, id)
+	delete(s.stoppedSeq, id)
+	delete(s.recoverRetry, id)
 }
 
 // isScheduled is what the sidebar shows of the session's scheduled work: false for one not looked at yet.
 func (s *Service) isScheduled(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.scheduled[id]
+	return s.scheduled[id].pending
 }
 
-// recoverScheduled reads, after a Flow restart, the scheduled work of a session whose host runs back from its log
-// (scheduledWork), one session at a time; a host that does not run has none. A failed read is logged and left to
-// the lazy read before an idle stop. A session the mirror recorded meanwhile keeps the mirror's value.
+// goRecover starts recoverScheduled for a session whose scheduled work is unknown, beside the caller: not while one
+// runs for it, nor before the backoff of a failed one is over.
+func (s *Service) goRecover(ctx context.Context, api flowdproto.API, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.recoverBusy[id] {
+		return
+	}
+	if b := s.recoverRetry[id]; b != nil && s.now().Before(b.next) {
+		return
+	}
+	if s.recoverBusy == nil {
+		s.recoverBusy = map[string]bool{}
+	}
+	s.recoverBusy[id] = true
+	s.recovering.Go(func() {
+		defer func() {
+			s.mu.Lock()
+			delete(s.recoverBusy, id)
+			s.mu.Unlock()
+		}()
+		s.recoverScheduled(ctx, api, id)
+	})
+}
+
+// recoverScheduled reads the scheduled work of a session not looked at since Flow started (a restart) back from its
+// log, one session at a time; a host that does not run has none. A failed read backs off (recoverBackoff; the idle
+// pass tries again, goRecover) and is logged once until a read succeeds. A session the mirror recorded meanwhile
+// keeps the mirror's value.
 func (s *Service) recoverScheduled(ctx context.Context, api flowdproto.API, id string) {
 	s.recoverOne.Lock()
 	defer s.recoverOne.Unlock()
-	s.mu.Lock()
-	_, known := s.scheduled[id]
-	s.mu.Unlock()
-	if known || ctx.Err() != nil {
+	if _, known := s.schedule(id); known || ctx.Err() != nil {
 		return
 	}
 	st, err := api.Session(ctx, id)
@@ -716,65 +829,80 @@ func (s *Service) recoverScheduled(ctx context.Context, api flowdproto.API, id s
 		s.mu.Lock()
 		if _, ok := s.scheduled[id]; !ok {
 			if s.scheduled == nil {
-				s.scheduled = map[string]bool{}
+				s.scheduled = map[string]schedState{}
 			}
-			s.scheduled[id] = false
+			s.scheduled[id] = schedState{at: s.now()}
 		}
 		s.mu.Unlock()
-	case err != nil:
-		if ctx.Err() == nil {
-			s.Log.Warn("recovering scheduled work", "session", id, "err", err)
+	case err == nil:
+		err = s.readSchedule(ctx, api, id)
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	s.mu.Lock()
+	b := s.recoverRetry[id]
+	if err == nil {
+		delete(s.recoverRetry, id)
+		s.mu.Unlock()
+		if b != nil {
+			s.Log.Info("scheduled work recovered", "session", id)
 		}
-	default:
-		if _, err := s.scheduledWork(ctx, api, id); err != nil && ctx.Err() == nil {
-			s.Log.Warn("recovering scheduled work", "session", id, "err", err)
-		}
+		return
+	}
+	if s.recoverRetry == nil {
+		s.recoverRetry = map[string]*recoverBackoff{}
+	}
+	if b == nil {
+		b = &recoverBackoff{wait: recoverRetryFirst}
+		s.recoverRetry[id] = b
+	} else {
+		b.wait = min(b.wait*2, recoverRetryMax)
+	}
+	b.next = s.now().Add(b.wait)
+	first := b.wait == recoverRetryFirst
+	s.mu.Unlock()
+	if first {
+		s.Log.Warn("recovering scheduled work; retrying with backoff", "session", id, "err", err)
 	}
 }
 
-// scheduledWork reports whether the session's running host has work scheduled (a wake-up, a cron): an idle stop
-// would end it with the agent process, so such a host is kept (owner decision). A session not seen since Flow
-// started (a restart) is read from its log once, up to the read-back's end: its last schedule.updated, or none
-// when a host started after it (session.started, session.resumed: a new process has nothing scheduled). What the
-// mirror recorded meanwhile wins: it is newer than the read-back.
-func (s *Service) scheduledWork(ctx context.Context, api flowdproto.API, id string) (bool, error) {
-	s.mu.Lock()
-	pending, ok := s.scheduled[id]
-	s.mu.Unlock()
-	if ok {
-		return pending, nil
-	}
+// readSchedule reads whether the session's running host has work scheduled (a wake-up, a cron) from its log, up to
+// the read-back's end: its last schedule.updated, or none when a host started after it (session.started,
+// session.resumed: a new process has nothing scheduled). An idle stop would end such work with the agent process,
+// so the host is kept (owner decision). What the mirror recorded meanwhile wins: it is newer than the read-back.
+func (s *Service) readSchedule(ctx context.Context, api flowdproto.API, id string) error {
 	ctx, cancel := context.WithTimeout(ctx, scheduleRecoverWait)
 	defer cancel()
-	pending = false
+	st := schedState{at: s.now()}
 	for e, err := range api.Events(ctx, id, 0) {
 		if err != nil {
-			return false, fmt.Errorf("reading the schedule from the log: %w", err)
+			return fmt.Errorf("reading the schedule from the log: %w", err)
 		}
 		if e.Kind == event.KindStreamCaughtUp {
 			break
 		}
 		if p, ok := scheduleChange(e); ok {
-			pending = p
+			st = schedState{pending: p, at: e.TS}
 		}
 	}
 	if ctx.Err() != nil {
-		return false, fmt.Errorf("reading the schedule from the log: %w", ctx.Err())
+		return fmt.Errorf("reading the schedule from the log: %w", ctx.Err())
 	}
 	s.mu.Lock()
-	if p, ok := s.scheduled[id]; ok {
+	if _, ok := s.scheduled[id]; ok {
 		s.mu.Unlock()
-		return p, nil
+		return nil
 	}
 	if s.scheduled == nil {
-		s.scheduled = map[string]bool{}
+		s.scheduled = map[string]schedState{}
 	}
-	s.scheduled[id] = pending
+	s.scheduled[id] = st
 	s.mu.Unlock()
-	if pending { // the sidebar showed none while it was unknown
+	if st.pending { // the sidebar showed none while it was unknown
 		s.Publish(ctx, id)
 	}
-	return pending, nil
+	return nil
 }
 
 // scheduleChange is what an event says about the host's scheduled work: a schedule.updated its items, a host's
@@ -1207,6 +1335,8 @@ func (s *Service) CommandHeld(ctx context.Context, id, cmdID string, kind event.
 	if started && stopAfter {
 		if serr := api.StopSession(ctx, id, false); serr != nil && !errors.Is(serr, flowdproto.ErrNotFound) {
 			s.Log.Warn("stopping the host started for a command", "session", id, "err", serr)
+		} else {
+			s.hostStopped(ctx, api, id)
 		}
 	}
 	return res, true, commandError(err)
@@ -1226,7 +1356,7 @@ func (s *Service) stop(ctx context.Context, api flowdproto.API, id string, remov
 	if err := api.StopSession(ctx, id, remove); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
 		errs = append(errs, err)
 	} else {
-		s.setScheduled(ctx, id, false) // the schedules died with the agent process
+		s.hostStopped(ctx, api, id)
 	}
 	return errors.Join(errs...)
 }
@@ -1654,7 +1784,7 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 				}
 				s.mirrorPass(ctx, api, se, unknown, tools, notes)
 			case errors.Is(err, sandboxes.ErrNotWarm):
-				s.setScheduled(ctx, id, false) // a stopped sandbox ended the host and its schedules
+				s.clearScheduled(ctx, id) // a stopped sandbox ended the host and its schedules
 				s.turnCutOff(ctx, se)
 			}
 			if NotRunning(err) {
@@ -1799,7 +1929,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			s.Touch(se.ID)
 		}
 		if pending, ok := scheduleChange(e); ok {
-			s.setScheduled(ctx, se.ID, pending)
+			s.applySchedule(ctx, se.ID, schedState{pending: pending, at: e.TS}, e.Seq)
 		}
 		m := Mirror{LastSeq: e.Seq, At: e.TS}
 		publish := false

@@ -48,7 +48,7 @@ import {
   Timeline,
   useSessionStream,
 } from "../timeline";
-import type { UserItem } from "../timeline/fold";
+import { shownSchedule, type UserItem } from "../timeline/fold";
 import { Header, type RepoEntry } from "./Header";
 import { Icon } from "./Icon";
 import { useMarkSeen } from "./useMarkSeen";
@@ -314,6 +314,8 @@ export function SessionView({
     };
     return { ...base, ended: true, items: [item, ...base.items] };
   }, [down, folded, echo]);
+  // The bar follows the sidebar's clock: one truth for both.
+  const schedule = shownSchedule(shown, session.scheduled);
   const status = down ? session.status : (folded.status ?? session.status);
   useMarkSeen({
     sessionId: session.id,
@@ -613,9 +615,9 @@ export function SessionView({
             onAnswerInComposer={() => composerInput.current?.focus()}
             dock={
               <>
-                {shown.schedule && (
+                {schedule && (
                   <div className="dock-in">
-                    <ScheduleBar items={shown.schedule} />
+                    <ScheduleBar items={schedule} />
                   </div>
                 )}
                 <Composer

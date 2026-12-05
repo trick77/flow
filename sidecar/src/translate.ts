@@ -179,7 +179,88 @@ const COST_TOLERANCE = 1e-6;
 
 // TASK_PROGRESS_INTERVAL_MS is the least time between two task_progress
 // pass-throughs of one task.
-const TASK_PROGRESS_INTERVAL_MS = 2000;
+export const TASK_PROGRESS_INTERVAL_MS = 2000;
+
+// PROGRESS_TEXT_MAX bounds the free text a task_progress pass-through keeps
+// (summary, last_tool_name), in UTF-16 code units.
+const PROGRESS_TEXT_MAX = 500;
+
+// PROGRESS_FIELDS are the task_progress fields a pass-through keeps. The
+// rest is left out: workflow_progress is cumulative (every agent of the
+// workflow, about 450 bytes each with its prompt and result previews), so a
+// workflow of a few dozen agents passes the pass-through's size cap and the
+// UI could not read the message any more; the UI shows none of it.
+const PROGRESS_FIELDS = [
+  "type",
+  "subtype",
+  "task_id",
+  "run_id",
+  "tool_use_id",
+  "usage",
+  "uuid",
+  "session_id",
+] as const;
+
+function clip(s: string, max: number): string {
+  if (s.length <= max) return s;
+  let end = max;
+  const c = s.charCodeAt(end - 1);
+  if (c >= 0xd800 && c <= 0xdbff) end--;
+  return s.slice(0, end);
+}
+
+// compactProgress is what a task_progress pass-through carries.
+export function compactProgress(
+  m: Extract<SDKMessage, { subtype: "task_progress" }>,
+): Record<string, unknown> {
+  const src = m as unknown as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of PROGRESS_FIELDS) {
+    if (src[k] !== undefined) out[k] = src[k];
+  }
+  for (const k of ["summary", "last_tool_name"] as const) {
+    const v = src[k];
+    if (typeof v === "string") out[k] = clip(v, PROGRESS_TEXT_MAX);
+  }
+  return out;
+}
+
+// NOTIFICATION_FIELDS are the task_notification fields a pass-through keeps:
+// what the UI's fold and the task rules read (docs/events.md). The rest is
+// left out for the reason PROGRESS_FIELDS gives: a workflow's end carries
+// its whole workflow_progress, every agent of it, and its pass-through
+// would pass the size cap, so the UI could not read the task's end and its
+// row would never end.
+const NOTIFICATION_FIELDS = [
+  "type",
+  "subtype",
+  "task_id",
+  "run_id",
+  "tool_use_id",
+  "status",
+  "reason",
+  "summary",
+  "usage",
+  "duration_ms",
+  "output_file",
+  "skip_transcript",
+  "ambient",
+  "synthetic",
+  "uuid",
+  "session_id",
+] as const;
+
+// compactNotification is what a task_notification pass-through carries.
+export function compactNotification(
+  m: Extract<SDKMessage, { subtype: "task_notification" }>,
+): Record<string, unknown> {
+  const src = m as unknown as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of NOTIFICATION_FIELDS) {
+    if (src[k] !== undefined) out[k] = src[k];
+  }
+  return out;
+}
 
 export class Translator {
   private readonly cfg: TranslatorConfig;
@@ -232,11 +313,12 @@ export class Translator {
   // TASK_PROGRESS_INTERVAL_MS: a workflow reports every step of every agent,
   // and each pass-through is a line in the log. One within the interval is
   // held, replacing the one held before; the next one that passes makes it
-  // stale, else it goes out before the task's notification.
+  // stale, else it goes out once the interval is over (flushProgress) or
+  // before the task's notification.
   private progress(
     m: Extract<SDKMessage, { subtype: "task_progress" }>,
   ): EventDraft | undefined {
-    const d = passthrough(messageName(m), m, m.tool_use_id);
+    const d = passthrough(messageName(m), compactProgress(m), m.tool_use_id);
     const now = this.now();
     const last = this.taskProgress.get(m.task_id);
     if (last !== undefined && now - last.sentAt < TASK_PROGRESS_INTERVAL_MS) {
@@ -245,6 +327,39 @@ export class Translator {
     }
     this.taskProgress.set(m.task_id, { sentAt: now });
     return d;
+  }
+
+  // progressDue is when the earliest held task_progress may go out, or
+  // undefined when none is held.
+  progressDue(): number | undefined {
+    let due: number | undefined;
+    for (const p of this.taskProgress.values()) {
+      if (p.held === undefined) continue;
+      const at = p.sentAt + TASK_PROGRESS_INTERVAL_MS;
+      if (due === undefined || at < due) due = at;
+    }
+    return due;
+  }
+
+  // flushProgress returns the held task_progress pass-throughs whose
+  // interval is over, counting each sent now.
+  flushProgress(): EventDraft[] {
+    const now = this.now();
+    const out: EventDraft[] = [];
+    for (const p of this.taskProgress.values()) {
+      if (p.held === undefined) continue;
+      if (now - p.sentAt < TASK_PROGRESS_INTERVAL_MS) continue;
+      out.push(p.held);
+      p.sentAt = now;
+      p.held = undefined;
+    }
+    return out;
+  }
+
+  // endQuery forgets the tasks' progress: the tasks went with the query, and
+  // their ends (real or synthetic) say the rest.
+  endQuery(): void {
+    this.taskProgress.clear();
   }
 
   // selfStarted: m opens a turn Claude Code began by itself (a background
@@ -402,7 +517,7 @@ export class Translator {
           }
           case "task_progress": {
             // The call's row ticks with tool.progress; the task's row reads
-            // its counts (usage, workflow_progress) from the pass-through.
+            // its counts (usage) from the pass-through.
             const drafts: EventDraft[] = [];
             if (m.tool_use_id !== undefined) {
               drafts.push(
@@ -423,13 +538,23 @@ export class Translator {
             // (docs/events.md, pass-through exceptions). A progress held
             // back goes out before the task's end, so the last one is never
             // lost.
-            const drafts: EventDraft[] = [];
-            if (m.subtype === "task_notification") {
-              const held = this.taskProgress.get(m.task_id)?.held;
-              if (held !== undefined) drafts.push(held);
-              this.taskProgress.delete(m.task_id);
+            if (m.subtype === "task_started") {
+              return {
+                drafts: [passthrough(messageName(m), m, m.tool_use_id)],
+                endsTurn: false,
+              };
             }
-            drafts.push(passthrough(messageName(m), m, m.tool_use_id));
+            const drafts: EventDraft[] = [];
+            const held = this.taskProgress.get(m.task_id)?.held;
+            if (held !== undefined) drafts.push(held);
+            this.taskProgress.delete(m.task_id);
+            drafts.push(
+              passthrough(
+                messageName(m),
+                compactNotification(m),
+                m.tool_use_id,
+              ),
+            );
             return { drafts, endsTurn: false };
           }
         }
