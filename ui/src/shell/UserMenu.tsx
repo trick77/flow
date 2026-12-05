@@ -6,11 +6,13 @@ import { Icon } from "./Icon";
 import { useMenu } from "./useMenu";
 
 // initials are the avatar's letters: the first letter of the name's first two
-// words ("Jan Saner" → "JS"), one for a one-word name.
+// words ("Jan Saner" → "JS"), one for a one-word name. Words that do not start
+// with a letter or digit are skipped ("Jan (admin)" → "J", "Jan - Ops" →
+// "JO"), unless no word does: an emoji-only name still shows something.
 function initials(name: string): string {
-  return name
-    .trim()
-    .split(/\s+/)
+  const words = name.trim().split(/\s+/);
+  const named = words.filter((w) => /^[\p{L}\p{N}]/u.test(w));
+  return (named.length > 0 ? named : words)
     .slice(0, 2)
     .map((part) => [...part][0] ?? "")
     .join("")
