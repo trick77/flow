@@ -346,6 +346,15 @@ type ModelUsage struct {
 	CostUSD *float64 `json:"costUsd,omitempty"`
 }
 
+// ContextUsage: How full the session's context window is. tokens: what the latest model call of the main
+// conversation read (its input, cached or not), not the size after its answer: the answer's output joins with
+// the next call. limit: the size at which the provider compacts the conversation or, where it does not compact
+// on its own, the model's context window; absent when the provider does not report one.
+type ContextUsage struct {
+	Tokens int64 `json:"tokens"`
+	Limit  int64 `json:"limit,omitempty"`
+}
+
 // TurnEnded is part of the contract.
 type TurnEnded struct {
 	Outcome    TurnOutcome `json:"outcome"`
@@ -355,6 +364,8 @@ type TurnEnded struct {
 	// another model has several. Absent when the adapter has no breakdown. The entries need not add up to usage: a
 	// provider may count calls in one that it leaves out of the other.
 	Models []ModelUsage `json:"models,omitempty"`
+	// The context window as the turn ended; absent when the provider reported none.
+	Context *ContextUsage `json:"context,omitempty"`
 	// The turn's cost as the provider reports it; absent when it reports none (not the same as 0).
 	CostUSD *float64 `json:"costUsd,omitempty"`
 	// A code, never a sentence: max_turns, budget, provider_error, ...
@@ -1150,6 +1161,7 @@ const (
 	KindMessageDequeued     EventKind = "message.dequeued"
 	KindTurnStarted         EventKind = "turn.started"
 	KindTurnEnded           EventKind = "turn.ended"
+	KindContextUpdated      EventKind = "context.updated"
 	KindAssistantText       EventKind = "assistant.text"
 	KindAssistantTextDelta  EventKind = "assistant.text_delta"
 	KindAssistantThinking   EventKind = "assistant.thinking"
@@ -1202,6 +1214,7 @@ var EventKindInfos = []EventKindInfo{
 	{Kind: KindMessageDequeued, Ephemeral: false, Sidecar: false, New: func() any { return new(MessageDequeued) }},
 	{Kind: KindTurnStarted, Ephemeral: false, Sidecar: false, New: func() any { return new(TurnStarted) }},
 	{Kind: KindTurnEnded, Ephemeral: false, Sidecar: false, New: func() any { return new(TurnEnded) }},
+	{Kind: KindContextUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(ContextUsage) }},
 	{Kind: KindAssistantText, Ephemeral: false, Sidecar: false, New: func() any { return new(AssistantText) }},
 	{Kind: KindAssistantTextDelta, Ephemeral: true, Sidecar: false, New: func() any { return new(AssistantTextDelta) }},
 	{Kind: KindAssistantThinking, Ephemeral: false, Sidecar: false, New: func() any { return new(AssistantThinking) }},
