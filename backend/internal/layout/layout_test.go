@@ -1,8 +1,11 @@
 package layout
 
 import (
+	"io/fs"
+	"os"
 	"path"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -191,5 +194,44 @@ func TestSetupJobID(t *testing.T) {
 		if _, _, _, ok := ParseSetupJobID(bad); ok {
 			t.Errorf("%q parsed", bad)
 		}
+	}
+}
+
+// statOf is a FileInfo whose Sys is a Stat_t with uid, as a file another user owns looks to a test that cannot chown.
+type statOf struct {
+	fs.FileInfo
+	uid uint32
+}
+
+func (s statOf) Sys() any { return &syscall.Stat_t{Uid: s.uid} }
+
+type noStat struct{ fs.FileInfo }
+
+func (noStat) Sys() any { return nil }
+
+// Only what the agent owns is served or opened as a worktree; a file without owner information is not.
+func TestOwnedBy(t *testing.T) {
+	if !OwnedBy(statOf{uid: 65532}, AgentUID) {
+		t.Error("the agent's file refused")
+	}
+	if OwnedBy(statOf{uid: 0}, AgentUID) {
+		t.Error("root's file accepted")
+	}
+	if OwnedBy(noStat{}, AgentUID) {
+		t.Error("file without owner accepted")
+	}
+	if FileOwner(noStat{}) != -1 {
+		t.Error("owner of a file without owner information")
+	}
+}
+
+// The agent's files carry the process's own uid unless it is root, then AgentUID.
+func TestAgentFileUID(t *testing.T) {
+	want := os.Geteuid()
+	if want == 0 {
+		want = AgentUID
+	}
+	if got := AgentFileUID(); got != want {
+		t.Errorf("AgentFileUID = %d, want %d", got, want)
 	}
 }

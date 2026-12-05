@@ -3,7 +3,12 @@ import { useTranslation } from "react-i18next";
 
 import type { ErrorCode } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
-import { openPreview, portListening, usePreviewSession } from "../preview";
+import {
+  openPreview,
+  portStatus,
+  readsOf,
+  usePreviewSession,
+} from "../preview";
 import type { PreviewItem } from "./fold";
 
 // MAX_FILES: file buttons on a card; the rest are in the header's list.
@@ -41,8 +46,9 @@ function useWatchPorts(on: boolean) {
 
 // PreviewCard is a preview the agent handed the owner: a row per dev server
 // address and a button per file, each opening it signed in, in a new tab,
-// where the address leads. A port the session's poll no longer finds
-// listening says so and opens no more.
+// where the address leads. A port that a read taken after the card appeared
+// finds not listening says so and opens no more (the shared poll's last
+// read can predate a server just started); so does a stopped sandbox.
 export function PreviewCard({
   item,
   sessionId,
@@ -54,7 +60,14 @@ export function PreviewCard({
   const session = usePreviewSession();
   const [failed, setFailed] = useState<Failure | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
-  const root = useWatchPorts(item.ports.length > 0);
+  const hasPorts = item.ports.length > 0;
+  const root = useWatchPorts(hasPorts);
+  // The reads before the card appeared do not count; one is asked for now.
+  const [since] = useState(() => readsOf(session));
+  const refresh = session?.refresh;
+  useEffect(() => {
+    if (hasPorts) refresh?.();
+  }, [hasPorts, refresh]);
 
   // Inside the click: openPreview opens the tab before its await.
   const open = (port: number, to?: string) => {
@@ -89,12 +102,17 @@ export function PreviewCard({
       </div>
       <div className="pv-card-b">
         {item.ports.map((p) => {
-          const stopped = portListening(session, p.port) === false;
+          const status = portStatus(session, p.port, since);
+          const stopped = status === "stopped" || status === "down";
           return (
             <div className="pv-card-row" key={`p:${p.port}:${p.to}`}>
               <span className="mono card-sub pv-card-url">{p.url}</span>
               {stopped && (
-                <span className="pv-card-stopped">{t("previewStopped")}</span>
+                <span className="pv-card-stopped">
+                  {status === "down"
+                    ? t("sandboxDown", { ns: "preview" })
+                    : t("previewStopped")}
+                </span>
               )}
               <span className="pv-card-acts">
                 <button

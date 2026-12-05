@@ -318,6 +318,36 @@ export function PreviewButton({
   return <PreviewMenuButton sessionId={sessionId} targets={targets} />;
 }
 
+// PreviewAskNotice is the one line under the session header that stands in
+// for the header's list while it was asked for and the sandbox does not
+// run: which target, and why it does not open. Gone once the sandbox runs
+// (the list opens then) or on Dismiss. The session view renders it once,
+// on every width.
+export function PreviewAskNotice({ sessionId }: { sessionId: string }) {
+  const { t } = useTranslation("preview");
+  const shared = usePreviewSession();
+  const notice = shared?.sessionId === sessionId ? shared.notice : null;
+  if (!shared || !notice) return null;
+  const target =
+    notice.ask &&
+    (notice.ask.to ?? t("port", { port: String(notice.ask.port) }));
+  const text = target ? t("needsSandboxFor", { target }) : t("needsSandbox");
+  return (
+    <div className="confirm hdr-confirm pv-notice" role="status">
+      <span className="pv-notice-t" title={text}>
+        {text}
+      </span>
+      <button
+        type="button"
+        className="btn sm ghost"
+        onClick={() => shared.dismissNotice()}
+      >
+        {t("dismiss")}
+      </button>
+    </div>
+  );
+}
+
 function PreviewMenuButton({
   sessionId,
   targets,

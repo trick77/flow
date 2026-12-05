@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -119,6 +120,30 @@ func TestPreviewPaths(t *testing.T) {
 	}
 }
 
+// A directory with an index.html (the worktree itself too) is an address ending in a slash; a file, or a
+// directory's index.html, another user owns is refused: flowd would not serve it.
+func TestPreviewDirsAndOwner(t *testing.T) {
+	s, dir := previewServer(t, prodPreview)
+	writeFile(t, filepath.Join(dir, "web", "index.html"))
+	writeFile(t, filepath.Join(dir, "web", "docs", "index.html"))
+	res := callWith(t, s, previewCall(`{"paths":[".","docs"]}`))
+	want := ".: https://flow-6f1d2a3b4c5d-0.preview.example.com/web/\n" +
+		"docs: https://flow-6f1d2a3b4c5d-0.preview.example.com/web/docs/"
+	if res.IsError != nil || res.Content[0].Text != want {
+		t.Errorf("%+v", res)
+	}
+
+	defer func(f func() int) { agentUID = f }(agentUID)
+	agentUID = func() int { return os.Geteuid() + 1 }
+	for _, p := range []string{"index.html", "docs"} {
+		res := callWith(t, s, previewCall(`{"paths":["`+p+`"]}`))
+		if res.IsError == nil || !strings.Contains(res.Content[0].Text, "belongs to another user") ||
+			!strings.Contains(res.Content[0].Text, "owned by the agent") {
+			t.Errorf("%s: %+v", p, res)
+		}
+	}
+}
+
 func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
@@ -131,10 +156,23 @@ func TestPreviewErrors(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "secret.html"), filepath.Join(dir, "web", "link.html")); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(dir, "web", ".git"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "web", ".git", "config"))
+	if err := os.Symlink(filepath.Join(dir, "web", ".git"), filepath.Join(dir, "web", "gitlink")); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "web", "fifo"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for args, want := range map[string]string{
 		`{}`:                                "Give a `port`",
 		`{"paths":[]}`:                      "Give a `port`",
-		`{"port":"x"}`:                      "Give a `port`",
+		`{"port":"x"}`:                      "`port` is an integer, `paths` an array of strings",
+		`{"paths":"index.html"}`:            "`port` is an integer, `paths` an array of strings",
+		`{"paths":[".git/config"]}`:         "files under .git are not served",
+		`{"paths":["gitlink/config"]}`:      "files under .git are not served",
 		`{"port":0}`:                        "1 to 65535",
 		`{"port":70000}`:                    "1 to 65535",
 		`{"port":80.5}`:                     "1 to 65535",
@@ -142,9 +180,10 @@ func TestPreviewErrors(t *testing.T) {
 		`{"paths":["../web-other/x.html"]}`: "outside the session's worktrees",
 		`{"paths":["/etc/hosts"]}`:          "outside the session's worktrees",
 		`{"paths":["link.html"]}`:           "outside the session's worktrees",
-		`{"paths":["."]}`:                   "outside the session's worktrees",
+		`{"paths":["."]}`:                   "directory without an index.html",
 		`{"paths":["missing.html"]}`:        "is not a file",
-		`{"paths":["docs"]}`:                "is not a file",
+		`{"paths":["docs"]}`:                "directory without an index.html",
+		`{"paths":["fifo"]}`:                "is not a file",
 	} {
 		res := callWith(t, s, previewCall(args))
 		if res.IsError == nil || !strings.Contains(res.Content[0].Text, want) {

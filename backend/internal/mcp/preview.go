@@ -9,8 +9,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/trick77/flow/internal/layout"
 )
 
 const previewDescription = "The owner cannot open localhost or 127.0.0.1 of this sandbox. Call this to get the " +
@@ -23,6 +26,7 @@ const (
 	previewUnreadable = "The preview settings cannot be read."
 	previewNoSession  = "This session has no preview address."
 	previewNoArgs     = "Give a `port`, `paths`, or both."
+	previewBadArgs    = "The arguments do not fit: `port` is an integer, `paths` an array of strings."
 	previewBadPort    = "The port must be a whole number from 1 to 65535."
 )
 
@@ -93,7 +97,7 @@ func (s *server) previewTool() tool {
 			d := json.NewDecoder(strings.NewReader(string(args)))
 			d.UseNumber()
 			if len(args) > 0 && d.Decode(&a) != nil {
-				return previewNoArgs, true
+				return previewBadArgs, true
 			}
 			if a.Port == nil && len(a.Paths) == 0 {
 				return previewNoArgs, true
@@ -165,9 +169,15 @@ func (s *server) readSessionSpec() (sessionSpec, bool) {
 	return sp, true
 }
 
-// locate resolves p (relative to the agent's working directory) to the URL path of a regular file in one of the
-// session's worktrees: <worktree dir name>/<path in the worktree>, every segment escaped. msg is the error the call
-// answers, "" on success. The file is checked after symlinks are resolved, so a link out of the worktree is refused.
+// agentUID is the uid flowd serves files of, the same rule flowd's files route checks (layout.AgentFileUID). A
+// variable so tests can name another.
+var agentUID = layout.AgentFileUID
+
+// locate resolves p (relative to the agent's working directory) to the URL path of what flowd's files route serves
+// in one of the session's worktrees: <worktree dir name>/<path in the worktree>, every segment escaped; a directory
+// with an index.html ends in a slash. It refuses what flowd would answer 404 to: a .git segment, a file the agent
+// does not own, a directory without an index.html. msg is the error the call answers, "" on success. The file is
+// checked after symlinks are resolved, so a link out of the worktree is refused.
 func (sp sessionSpec) locate(p string) (rel, msg string) {
 	cwd := sp.Cwd
 	if cwd == "" {
@@ -186,23 +196,53 @@ func (sp sessionSpec) locate(p string) (rel, msg string) {
 		}
 		wt := filepath.Clean(w.Path)
 		inside, err := filepath.Rel(wt, p)
-		if err != nil || inside == "." || inside == ".." || strings.HasPrefix(inside, "../") {
+		if err != nil || inside == ".." || strings.HasPrefix(inside, "../") {
 			continue
 		}
+		if gitSegment(inside) {
+			return "", "`" + p + "`: files under .git are not served."
+		}
 		fi, err := os.Stat(p)
-		if err != nil || !fi.Mode().IsRegular() {
+		if err != nil || (!fi.Mode().IsRegular() && !fi.IsDir()) {
 			return "", "`" + p + "` is not a file."
 		}
 		real, err1 := filepath.EvalSymlinks(p)
 		realWt, err2 := filepath.EvalSymlinks(wt)
-		if err1 != nil || err2 != nil || !strings.HasPrefix(real, realWt+string(filepath.Separator)) {
+		realIn, err3 := filepath.Rel(realWt, real)
+		if err1 != nil || err2 != nil || err3 != nil || realIn == ".." || strings.HasPrefix(realIn, "../") {
 			return "", "`" + p + "` is outside the session's worktrees."
 		}
-		segs := strings.Split(filepath.ToSlash(inside), "/")
-		for i, seg := range segs {
-			segs[i] = url.PathEscape(seg)
+		if gitSegment(realIn) {
+			return "", "`" + p + "`: files under .git are not served."
 		}
-		return url.PathEscape(filepath.Base(wt)) + "/" + strings.Join(segs, "/"), ""
+		file := p
+		if fi.IsDir() {
+			file = filepath.Join(p, "index.html")
+			if fi, err = os.Stat(file); err != nil || !fi.Mode().IsRegular() {
+				return "", "`" + p + "` is a directory without an index.html; give the file to open."
+			}
+		}
+		if !layout.OwnedBy(fi, agentUID()) {
+			return "", "`" + file + "` belongs to another user (written by a container as root, say); it must be " +
+				"owned by the agent to be previewed: copy it, or change its owner."
+		}
+		addr := url.PathEscape(filepath.Base(wt)) + "/"
+		if inside != "." {
+			segs := strings.Split(filepath.ToSlash(inside), "/")
+			for i, seg := range segs {
+				segs[i] = url.PathEscape(seg)
+			}
+			addr += strings.Join(segs, "/")
+			if file != p {
+				addr += "/"
+			}
+		}
+		return addr, ""
 	}
 	return "", "`" + p + "` is outside the session's worktrees."
+}
+
+// gitSegment reports whether a relative path has a .git segment.
+func gitSegment(rel string) bool {
+	return slices.Contains(strings.Split(filepath.ToSlash(rel), "/"), ".git")
 }

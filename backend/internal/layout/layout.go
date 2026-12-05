@@ -12,10 +12,13 @@ package layout
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"io/fs"
+	"os"
 	"path"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // AgentUser is the unprivileged account agents, hosts and terminals run as. Not 1000: that uid belongs to the
@@ -436,3 +439,23 @@ func ParseCleanupJobID(id string) (projectDir string, n int, ok bool) {
 
 // TerminalUnit is a terminal's unit.
 func TerminalUnit(id string) string { return "flow-term-" + id + ".service" }
+
+// AgentFileUID is the uid the agent's files carry: AgentUID when the process runs as root (flowd chowns what it
+// creates for the agent to it), else the process's own uid, as nothing is chowned then (a dev run as a user).
+func AgentFileUID() int {
+	if uid := os.Geteuid(); uid != 0 {
+		return uid
+	}
+	return AgentUID
+}
+
+// FileOwner is fi's owning uid, -1 when the platform does not say.
+func FileOwner(fi fs.FileInfo) int {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		return int(st.Uid)
+	}
+	return -1
+}
+
+// OwnedBy reports whether fi's owner is uid; false when the platform does not say.
+func OwnedBy(fi fs.FileInfo, uid int) bool { return FileOwner(fi) == uid }

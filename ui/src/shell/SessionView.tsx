@@ -34,6 +34,7 @@ import { Composer } from "../composer";
 import { PANEL_ID, ReviewPanel } from "../panel";
 import { formatNumber } from "../i18n/format";
 import {
+  PreviewAskNotice,
   PreviewButton,
   PreviewPopup,
   PreviewProvider,
@@ -677,6 +678,7 @@ export function SessionView({
               </>
             }
           />
+          <PreviewAskNotice sessionId={session.id} />
           {renameError && (
             <div className="confirm hdr-confirm" role="alert">
               {t("renameFailed")} {t(renameError, { ns: "errors" })}

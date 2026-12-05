@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -85,9 +86,11 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// files serves a port 0 host: the session's worktree files through flowd, read-only. flowd's 404 (a missing file,
-// .git, anything outside the worktrees) and the root, which names no worktree, answer a page; everything else, a
-// directory's relative redirect included, passes as flowd sent it.
+// files serves a port 0 host: the session's worktree files through flowd, read-only. The path is cleaned first:
+// flowd's mux answers an unclean one (a double slash, a dot segment, encoded or not) with a redirect to its own
+// route's path, which means nothing on the preview host. flowd's 404 (a missing file, .git, anything outside the
+// worktrees), a redirect to an absolute path or URL, and the root, which names no worktree, answer a page;
+// everything else, a directory's relative redirect included, passes as flowd sent it. r is the caller's clone.
 func (s *Service) files(w http.ResponseWriter, r *http.Request, api flowdproto.API, id string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
@@ -95,12 +98,16 @@ func (s *Service) files(w http.ResponseWriter, r *http.Request, api flowdproto.A
 		return
 	}
 	s.touch(id)
-	if r.URL.Path == "/" {
+	p, ok := cleanFilesPath(r.URL.Path)
+	if !ok || p == "/" {
 		noFile(w)
 		return
 	}
-	rf := &refusalCatcher{ResponseWriter: w, refuse: func(code int, _ http.Header) bool {
-		return code == http.StatusNotFound
+	if p != r.URL.Path {
+		r.URL.Path, r.URL.RawPath = p, ""
+	}
+	rf := &refusalCatcher{ResponseWriter: w, refuse: func(code int, hd http.Header) bool {
+		return code == http.StatusNotFound || (code >= 300 && code < 400 && !relativeLocation(hd.Get("Location")))
 	}}
 	api.Files(id).ServeHTTP(rf, r)
 	if rf.refused {
@@ -113,18 +120,45 @@ func (s *Service) files(w http.ResponseWriter, r *http.Request, api flowdproto.A
 	}
 }
 
+// cleanFilesPath is the decoded request path p cleaned (no empty or dot segments), a trailing slash kept; false for
+// one that does not start with a slash.
+func cleanFilesPath(p string) (string, bool) {
+	if !strings.HasPrefix(p, "/") {
+		return "", false
+	}
+	c := path.Clean(p)
+	if strings.HasSuffix(p, "/") && c != "/" {
+		c += "/"
+	}
+	return c, true
+}
+
+// relativeLocation reports whether a redirect's Location stays below the requested path's directory: no scheme, no
+// host, not rooted (a slash or a backslash a browser reads as one). flowd's directory redirect (./name/) is one.
+func relativeLocation(loc string) bool {
+	if loc == "" || strings.HasPrefix(loc, "/") || strings.HasPrefix(loc, `\`) {
+		return false
+	}
+	u, err := url.Parse(loc)
+	return err == nil && !u.IsAbs() && u.Host == ""
+}
+
 // noFile is the page of a file flowd does not serve.
 func noFile(w http.ResponseWriter) {
 	page(w, http.StatusNotFound, "No such file", "This file is not in the session's worktrees.")
 }
 
 // signedOut answers a request without the host's cookie: a page linking to Flow, which opens the preview from its
-// session (preview: the host's label, to: the path asked for). Nothing about the session is looked up for it.
+// session (preview: the host's label, to: the path asked for, left out when a ticket would refuse it). Nothing about
+// the session is looked up for it.
 func (s *Service) signedOut(w http.ResponseWriter, r *http.Request, name string) {
 	link := ""
 	if len(s.flowOrigins) > 0 {
 		label, _, _ := strings.Cut(name, ".")
-		href := s.flowOrigins[0] + "/?preview=" + url.QueryEscape(label) + "&to=" + url.QueryEscape(r.URL.RequestURI())
+		href := s.flowOrigins[0] + "/?preview=" + url.QueryEscape(label)
+		if to := r.URL.RequestURI(); validTo(to) {
+			href += "&to=" + url.QueryEscape(to)
+		}
 		link = "<p><a href=\"" + html.EscapeString(href) + "\">Open Flow</a></p>\n"
 	}
 	pageHTML(w, http.StatusForbidden, "Open the preview from Flow", "Previews open from their session in Flow.", link)

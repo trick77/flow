@@ -17,20 +17,31 @@ export interface PreviewAsk {
   to?: string;
 }
 
+// PreviewNotice says the list was asked for while it cannot show (the
+// sandbox does not run): ask, the target asked for, if a preview page did.
+export interface PreviewNotice {
+  ask: PreviewAsk | null;
+}
+
 // PreviewSession is what the session's preview parts share: one poll of its
 // ports and the header list's state.
 export interface PreviewSession {
   sessionId: string;
   short: string;
+  // enabled: the ports are read (the sandbox runs, the session is shown).
   enabled: boolean;
   state: PreviewsState;
   refresh: () => void;
   // The header's list: open, and the asked target it shows first while open.
   listOpen: boolean;
   ask: PreviewAsk | null;
+  // openList opens the list, or while it cannot show puts up the notice.
   openList: () => void;
   // closeList closes the list; the ask goes with it, shown once.
   closeList: () => void;
+  // notice: the list waits for the sandbox; dismissNotice takes it down.
+  notice: PreviewNotice | null;
+  dismissNotice: () => void;
   // watchPorts: a card with a port is on screen, the ports are read often
   // until the returned function is called.
   watchPorts: () => () => void;
@@ -44,9 +55,30 @@ export function usePreviewSession(): PreviewSession | null {
   return useContext(Ctx);
 }
 
+// typing: the focus is in a field; a list opening by itself would take it.
+function typing(): boolean {
+  const el = document.activeElement;
+  return (
+    el instanceof HTMLElement &&
+    (el.isContentEditable || el.closest("input, textarea, select") !== null)
+  );
+}
+
+// Waiting is a list asked for that has not shown yet: noticed once the
+// notice stood on screen (the sandbox did not run), dismissed once the
+// owner took it down.
+interface Waiting {
+  ask: PreviewAsk | null;
+  noticed: boolean;
+  dismissed: boolean;
+}
+
 // PreviewProvider polls the session's ports once (while enabled) for every
 // preview part under it: often while the list is open or a card with a port
-// is on screen, seldom otherwise.
+// is on screen, seldom otherwise. A list asked for while it cannot show
+// waits: a notice says why while the ports are not read; once they are, the
+// list opens if the notice was still up and the owner is not typing (else
+// the asked row waits in the list for the button).
 export function PreviewProvider({
   sessionId,
   enabled,
@@ -63,33 +95,57 @@ export function PreviewProvider({
   onAskDone?: () => void;
   children: ReactNode;
 }) {
-  const [wantOpen, setWantOpen] = useState(ask !== undefined);
-  const [shownAsk, setShownAsk] = useState<PreviewAsk | null>(ask ?? null);
+  const [listOpen, setListOpen] = useState(false);
+  const [shownAsk, setShownAsk] = useState<PreviewAsk | null>(null);
+  const [waiting, setWaiting] = useState<Waiting | null>(null);
   const [watchers, setWatchers] = useState(0);
+  const { state, refresh } = usePreviews(
+    sessionId,
+    enabled,
+    listOpen || watchers > 0,
+  );
+  const readable = state.kind === "ready" || state.kind === "error";
+  const canShow = enabled && readable;
+
   // Set during render, not in an effect: the list opens in this very frame.
-  const [seenAsk, setSeenAsk] = useState(ask);
+  const [seenAsk, setSeenAsk] = useState<PreviewAsk | undefined>(undefined);
   if (ask !== seenAsk) {
     setSeenAsk(ask);
     if (ask !== undefined) {
       setShownAsk(ask);
-      setWantOpen(true);
+      setWaiting({ ask, noticed: false, dismissed: false });
     }
   }
-  // The poll's last state decides whether the list can show; the list's
-  // wish decides how often it reads.
-  const { state, refresh } = usePreviews(
-    sessionId,
-    enabled,
-    wantOpen || watchers > 0,
-  );
-  // Previews off: no list, nothing left open for later.
-  const listOpen = wantOpen && state.kind !== "off";
+  if (waiting !== null) {
+    if (state.kind === "off") {
+      // No previews here: nothing to wait for, nothing left open for later.
+      setWaiting(null);
+      setShownAsk(null);
+    } else if (canShow) {
+      setWaiting(null);
+      if (!waiting.noticed || (!waiting.dismissed && !typing())) {
+        setListOpen(true);
+      }
+    } else if (!enabled && !waiting.noticed) {
+      setWaiting({ ...waiting, noticed: true });
+    }
+  }
+  // The sandbox stopped under an open list: it closes, a reopen waits.
+  if (listOpen && !canShow && state.kind !== "loading") setListOpen(false);
+
   const closeList = useCallback(() => {
-    setWantOpen(false);
+    setListOpen(false);
     setShownAsk(null);
     if (shownAsk !== null) onAskDone?.();
   }, [shownAsk, onAskDone]);
-  const openList = useCallback(() => setWantOpen(true), []);
+  const openList = useCallback(() => {
+    if (canShow) setListOpen(true);
+    else setWaiting({ ask: null, noticed: false, dismissed: false });
+  }, [canShow]);
+  const dismissNotice = useCallback(
+    () => setWaiting((w) => (w ? { ...w, dismissed: true } : w)),
+    [],
+  );
   const watchPorts = useCallback(() => {
     setWatchers((n) => n + 1);
     let on = true;
@@ -110,6 +166,11 @@ export function PreviewProvider({
       ask: listOpen ? shownAsk : null,
       openList,
       closeList,
+      notice:
+        waiting !== null && waiting.noticed && !waiting.dismissed
+          ? { ask: waiting.ask }
+          : null,
+      dismissNotice,
       watchPorts,
     }),
     [
@@ -121,18 +182,50 @@ export function PreviewProvider({
       shownAsk,
       openList,
       closeList,
+      waiting,
+      dismissNotice,
       watchPorts,
     ],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-// portListening: whether the shared poll knows port to listen; undefined
-// while it does not know (no provider, not read yet, an error).
+// PortStatus is what a card knows of a port: listening, stopped (a read
+// taken after since says so), unknown (no such read yet, no provider), or
+// down: the sandbox does not run.
+export type PortStatus = "listening" | "stopped" | "unknown" | "down";
+
+// readsOf is the shared poll's count of successful reads so far.
+export function readsOf(session: PreviewSession | null): number {
+  return session?.state.kind === "ready" ? session.state.reads : 0;
+}
+
+// portStatus is port's status as of the reads after since (readsOf).
+export function portStatus(
+  session: PreviewSession | null,
+  port: number,
+  since = 0,
+): PortStatus {
+  if (!session) return "unknown";
+  if (!session.enabled) return "down";
+  const s = session.state;
+  if (s.kind !== "ready" || s.reads <= since) return "unknown";
+  return s.items.some((p) => p.port === port && p.listening)
+    ? "listening"
+    : "stopped";
+}
+
+// portListening: whether port listens; false while the sandbox does not run,
+// undefined while no read says (no provider, not read yet, an error).
 export function portListening(
   session: PreviewSession | null,
   port: number,
 ): boolean | undefined {
-  if (!session || session.state.kind !== "ready") return undefined;
-  return session.state.items.some((p) => p.port === port && p.listening);
+  const s = portStatus(session, port);
+  return s === "unknown" ? undefined : s === "listening";
+}
+
+// previewsOn: previews are set up and read now (the sandbox runs).
+export function previewsOn(session: PreviewSession | null): boolean {
+  return session !== null && session.enabled && session.state.kind === "ready";
 }

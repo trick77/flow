@@ -2,6 +2,7 @@
 // opens in a new browser tab through a one-use ticket. Strings: preview
 // namespace. Owner: preview area (docs/ownership.md).
 export {
+  PreviewAskNotice,
   PreviewButton,
   PreviewPopup,
   usePreviewTargets,
@@ -12,8 +13,13 @@ export { openPreview, parsePort, type OpenResult } from "./openPreview";
 export {
   PreviewProvider,
   portListening,
+  portStatus,
+  previewsOn,
+  readsOf,
   usePreviewSession,
+  type PortStatus,
   type PreviewAsk,
+  type PreviewNotice,
   type PreviewSession,
 } from "./PreviewContext";
 export {

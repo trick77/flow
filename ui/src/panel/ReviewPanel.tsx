@@ -18,7 +18,7 @@ import type {
   Worktree,
 } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
-import { openPreview, usePreviewSession } from "../preview";
+import { openPreview, previewsOn, usePreviewSession } from "../preview";
 import { ErrorBoundary } from "../shell/ErrorBoundary";
 import { Icon } from "../shell/Icon";
 import { readStored, STORAGE_KEYS, writeStored } from "../shell/storage";
@@ -436,10 +436,10 @@ export function ReviewPanel({
   const picked = worktrees?.find((w) => w.repoId === repoId) ?? worktrees?.[0];
   const state = useDiff(sessionId, picked?.repoId, rev);
   // HTML files open in a tab while previews are on: the session's shared
-  // poll has read the ports (off: not set up on this server).
+  // poll reads the ports (not while the sandbox is stopped; off: not set up
+  // on this server).
   const previews = usePreviewSession();
-  const pagesOn =
-    previews?.sessionId === sessionId && previews.state.kind === "ready";
+  const pagesOn = previews?.sessionId === sessionId && previewsOn(previews);
 
   // The centre's width bounds the panel's.
   const [room, setRoom] = useState(() => window.innerWidth);

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -216,31 +215,3 @@ func TestFiles(t *testing.T) {
 		t.Errorf("removed worktree: %d", resp.StatusCode)
 	}
 }
-
-// statOf is a FileInfo whose Sys is a Stat_t with uid, as a file another user owns looks to a test that cannot chown.
-type statOf struct {
-	fs.FileInfo
-	uid uint32
-}
-
-func (s statOf) Sys() any { return &syscall.Stat_t{Uid: s.uid} }
-
-// Only what the agent owns is served or opened as a worktree; a file without owner information is not.
-func TestOwnedBy(t *testing.T) {
-	if !ownedBy(statOf{uid: 65532}, layout.AgentUID) {
-		t.Error("the agent's file refused")
-	}
-	if ownedBy(statOf{uid: 0}, layout.AgentUID) {
-		t.Error("root's file accepted")
-	}
-	if ownedBy(noStat{}, layout.AgentUID) {
-		t.Error("file without owner accepted")
-	}
-	if want := os.Geteuid(); os.Geteuid() != 0 && agentUID() != want {
-		t.Errorf("agentUID = %d, want flowd's own %d when not root", agentUID(), want)
-	}
-}
-
-type noStat struct{ fs.FileInfo }
-
-func (noStat) Sys() any { return nil }
