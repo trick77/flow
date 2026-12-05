@@ -127,6 +127,9 @@ type Runtime interface {
 	// SetCPULimit sets only the CPU limit, leaving memory as it is; safe on a running instance. 0 means no count,
 	// the runtime's default (Incus: all of the host's threads but the reserved ones, or no limit without a reserve).
 	SetCPULimit(ctx context.Context, name string, cpus int) error
+	// SetProcessLimit sets only the process limit, leaving CPU and memory as they are; safe on a running instance
+	// (a lower limit refuses new processes above it, it kills none). 0: no limit.
+	SetProcessLimit(ctx context.Context, name string, n int) error
 	// EnsureVolume creates the volume when missing; an existing one is left as it is.
 	EnsureVolume(ctx context.Context, v Volume) error
 	// Attach mounts a volume into an instance; attaching the same volume at the same path again is a no-op.

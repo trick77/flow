@@ -68,6 +68,12 @@ func TestLifecycle(t *testing.T) {
 	if err := r.SetLimits(ctx, "p1", sandbox.Limits{CPUs: 6, MemoryBytes: 4 << 30}); err != nil {
 		t.Fatal(err)
 	}
+	if err := r.SetProcessLimit(ctx, "p1", 8192); err != nil {
+		t.Fatal(err)
+	}
+	if in, _ := r.Instance("p1"); in.Limits != (sandbox.Limits{CPUs: 6, MemoryBytes: 4 << 30, Processes: 8192}) {
+		t.Errorf("limits after SetProcessLimit = %+v", in.Limits)
+	}
 	if err := r.Push(ctx, "p1", sandbox.File{Path: "/opt/flow/bin/flowd", Content: []byte("elf"), Mode: 0o755}); err != nil {
 		t.Fatal(err)
 	}

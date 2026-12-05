@@ -161,8 +161,8 @@ func TestEnsure_memoryReserveTooBig(t *testing.T) {
 	}
 }
 
-// A running instance gets the settings' CPU limit live at its next bring-up, without a restart; its memory limit
-// waits for the next start (a lower one live would OOM-kill running work).
+// A running instance gets the settings' CPU and process limits live at its next bring-up, without a restart; its
+// memory limit waits for the next start (a lower one live would OOM-kill running work).
 func TestBring_setsLimitsLive(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
@@ -182,8 +182,8 @@ func TestBring_setsLimitsLive(t *testing.T) {
 	if in.Status != sandbox.StatusRunning || r.rt.Starts != starts {
 		t.Errorf("status %s, starts %d → %d: restarted", in.Status, starts, r.rt.Starts)
 	}
-	if in.Limits != (sandbox.Limits{MemoryBytes: mem, CPUs: 2, Processes: procs}) {
-		t.Errorf("limits %+v, want cpus 2 live, memory %d and processes %d kept", in.Limits, mem, procs)
+	if in.Limits != (sandbox.Limits{MemoryBytes: mem, CPUs: 2, Processes: procs + 4096}) {
+		t.Errorf("limits %+v, want cpus 2 and processes %d live, memory %d kept", in.Limits, procs+4096, mem)
 	}
 }
 

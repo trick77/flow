@@ -706,13 +706,17 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart bool, touched
 			st.Status = sandbox.StatusStopped
 		}
 	}
-	// A running instance gets the configured CPU limit live (Incus applies limits.cpu to a running container), so a
-	// changed setting reaches it without a restart. Memory and the process limit wait for the next start: a
-	// memory.max lowered below what the sandbox uses OOM-kills its running work, a pids.max below its count fails
-	// every fork. A refusal never stops a healthy sandbox.
+	// A running instance gets the configured CPU and process limits live (Incus applies limits.cpu and
+	// limits.processes to a running container), so a changed setting reaches it without a restart. A pids.max kills
+	// nothing, it only refuses forks above it, and config keeps it at least BACKEND_SESSION_TASKS_MAX + 1024, far
+	// above a sandbox's normal count. Memory waits for the next start: a memory.max lowered below what the sandbox
+	// uses OOM-kills its running work. A refusal never stops a healthy sandbox.
 	if st.Status == sandbox.StatusRunning {
 		if err := m.Runtime.SetCPULimit(ctx, sb.Instance, m.CPUs); err != nil {
 			m.Log.Warn("setting sandbox cpu limit", "sandbox", sb.Instance, "err", err)
+		}
+		if err := m.Runtime.SetProcessLimit(ctx, sb.Instance, m.Processes); err != nil {
+			m.Log.Warn("setting sandbox process limit", "sandbox", sb.Instance, "err", err)
 		}
 	}
 	started := false

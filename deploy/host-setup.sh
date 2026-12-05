@@ -40,7 +40,8 @@
 #      mounted himself (docs/deploy.md, "Sizing a dedicated host"), handed to Incus by path (`source=<path>`, as
 #      Incus' storage pool how-to documents it). This setup never formats, wipes or mounts anything. Refused unless
 #      the path exists, is a directory on btrfs, is not on a non-btrfs root filesystem, and is empty (or holds what
-#      an earlier run with this manifest started); a pool made on another path is refused, never moved. An existing
+#      an earlier run with this manifest started); a pool made on another path is refused, never moved. POOL_PATH is
+#      needed on the first run only: later runs read it from the manifest. An existing
 #      pool of any driver (a loop file of earlier setups included) is left as it is.
 #   5. systemd drop-in: incus.service starts after Docker has made $BRIDGE (else autostart fails three times and
 #      leaves the sandbox stopped; measured), waiting at most 120 s. The unit flow-incus-listen.service (bound to
@@ -101,6 +102,11 @@ done
 
 check_settings
 manifest_settings
+# A pool the setup made on a path: later runs take that path from the manifest, every check as if it were given.
+if [ -z "$POOL_PATH" ]; then
+	POOL_PATH="$(pool_path_line "$POOL")"
+	[ -z "$POOL_PATH" ] || log "pool $POOL: POOL_PATH from the manifest: $POOL_PATH"
+fi
 ban_from_manifest
 preflight
 # The bridge family with meta ibrname (Incus' own filters need the family too); -c changes nothing.
@@ -184,8 +190,6 @@ pool_path_check() {
 }
 if [ -n "$POOL_PATH" ]; then
 	pool_path_check
-elif [ -n "$(pool_path_line "$POOL")" ]; then
-	die "the setup made pool $POOL on $(pool_path_line "$POOL") (manifest $MANIFEST): run with POOL_PATH=$(pool_path_line "$POOL")"
 fi
 
 # The Docker network: either ours with exactly these settings, or absent with its subnet free.
