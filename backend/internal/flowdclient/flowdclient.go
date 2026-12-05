@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -57,6 +58,52 @@ type Client struct {
 	base  string
 	token string
 	http  *http.Client
+	// now is the proxy throttle's clock; nil is time.Now.
+	now      func() time.Time
+	proxyLog proxyThrottle
+}
+
+// proxyThrottleEvery is the least gap between two "flowd proxy" lines for one target: a dev server page's every
+// asset fails the same way while flowd is away.
+const proxyThrottleEvery = 30 * time.Second
+
+// proxyThrottle holds back "flowd proxy" lines per target.
+type proxyThrottle struct {
+	mu      sync.Mutex
+	targets map[string]*proxyThrottled
+}
+
+type proxyThrottled struct {
+	last time.Time
+	held int
+}
+
+// admit reports whether a line for target is written at now, and how many were held back before it.
+func (p *proxyThrottle) admit(target string, now time.Time) (bool, int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.targets == nil {
+		p.targets = map[string]*proxyThrottled{}
+	}
+	s := p.targets[target]
+	if s == nil {
+		p.targets[target] = &proxyThrottled{last: now}
+		return true, 0
+	}
+	if now.Sub(s.last) < proxyThrottleEvery {
+		s.held++
+		return false, 0
+	}
+	held := s.held
+	s.last, s.held = now, 0
+	return true, held
+}
+
+func (c *Client) clock() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
 }
 
 var _ flowdproto.API = (*Client)(nil)
@@ -440,7 +487,16 @@ func (c *Client) proxy(prefix, rawPrefix, target string) http.Handler {
 		},
 		ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelDebug),
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			slog.DebugContext(r.Context(), "flowd proxy", "target", target, "err", err)
+			// A browser that went away is not flowd's failure.
+			if r.Context().Err() != nil {
+				slog.DebugContext(r.Context(), "flowd proxy", "target", target, "err", err)
+			} else if ok, held := c.proxyLog.admit(target, c.clock()); ok {
+				attrs := []any{"target", target, "err", err}
+				if held > 0 {
+					attrs = append(attrs, "suppressed", held)
+				}
+				slog.WarnContext(r.Context(), "flowd proxy", attrs...)
+			}
 			http.Error(w, "flowd unreachable", http.StatusBadGateway)
 		},
 	}

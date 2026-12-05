@@ -936,7 +936,8 @@ caches, metering. At every start Flow also lists its Incus project and logs ever
 (`janitor: orphan instance`), whatever the interval; it never deletes one, since a dev and a production Flow may
 share the project. Everything is best effort and logged.
 
-**Server log.** Flow keeps its own log (`internal/logstore`). stderr stays byte for byte what it was; a tee on the
+**Server log.** Flow keeps its own log (`internal/logstore`). `http_request` lines are written for every host but
+preview hosts (see Previews). stderr stays byte for byte what it was; a tee on the
 slog handler queues every record from info up (`http_request` only from warn, or every request would push the rest
 out) for the `log_records` table, redacted (`internal/redact`: bearer tokens, URL userinfo, `ghp_`/`github_pat_`/
 `sk-ant-`… tokens, Flow API tokens only in their exact shape `flow_` + 52 base32 characters, so `__Host-flow_session`
@@ -1222,7 +1223,9 @@ WebSocket) to localhost:<port> inside the sandbox. A host whose short id matches
 archived one, is a 404 page; a sandbox that is not warm a 503 page: a preview never starts the sandbox. The cookie
 is checked before the session is looked up, so a request without one costs no database query; a lookup is reused for
 30 s (an archive takes effect within that). Each served request counts as activity of the session (`Touch`, at most
-once a minute).
+once a minute). Preview requests are not in the server log: an app's 502 or a dev server's every asset is its
+session's traffic. Flow's own failed hop to flowd is a WARN `flowd proxy` (`target`, `err`), at most one per target
+per 30 s, the next one with `suppressed=<n>`; a browser that went away mid-request stays debug.
 
 Previews open only in a browser tab of their own (the header's Preview button points it at a ticket); Flow frames
 nothing (owner decision).
