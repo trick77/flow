@@ -97,8 +97,13 @@ func (s scripted) Events(context.Context, string, int64) iter.Seq2[event.Event, 
 }
 
 // Waiting on the owner (requests, their resolutions, status changes) is no activity: a session whose host waits for
-// an approval is stopped. Any other event pushes the clock.
+// an approval is stopped. Neither is a schedule snapshot or a context window value. Any other event pushes the clock.
 func TestIdleStop_waitingIsNotActivity(t *testing.T) {
+	for _, k := range []event.EventKind{event.KindScheduleUpdated, event.KindContextUpdated} {
+		if !slices.Contains(noActivity, k) {
+			t.Errorf("%s counts as activity", k)
+		}
+	}
 	r, now := idleRig(t)
 	waiting, working := newSession(t, r), newSession(t, r)
 	idlePass(t, r) // first sight
