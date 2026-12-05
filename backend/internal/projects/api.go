@@ -34,7 +34,8 @@ type Sandboxes interface {
 	Delete(ctx context.Context, projectID string, rows func(context.Context) error) error
 }
 
-// API implements httpapi.Projects (list, create, get, rename, delete; the rest answer not_implemented).
+// API implements httpapi.Projects (list, create, get, rename, delete, add a repository; the rest answer
+// not_implemented).
 type API struct {
 	httpapi.NotImplemented
 	Store     Store
@@ -285,6 +286,30 @@ func validName(s string) (string, bool) {
 	return s, s != "" && utf8.RuneCountInString(s) <= 64
 }
 
+// checkRepo is raw as a repository of a project whose other repositories use the directories in dirs: its owner/name
+// and default branch; its directory joins dirs. Repositories become directories named after them (layout.RepoDir): a
+// name that is no directory name or a directory another repository uses (the same repository again included) is
+// refused here, before anything reaches a sandbox, as invalid_request on field with raw as detail. Setup job ids are
+// short whatever the names (layout.SetupJobID). The lookup's own *apitypes.Error comes back as it is, any other
+// lookup failure as upstream.
+func (a *API) checkRepo(ctx context.Context, raw, field string, dirs map[string]bool) (full, branch string, err error) {
+	full, ok := NormalizeRepo(raw)
+	dir, valid := layout.RepoDir(full)
+	if !ok || !valid || dirs[dir] {
+		return "", "", &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: field, Detail: raw}
+	}
+	dirs[dir] = true
+	branch, err = a.DefaultBranch(ctx, full)
+	var ae *apitypes.Error
+	if err != nil && !errors.As(err, &ae) {
+		err = apitypes.Fail(apitypes.ErrorCodeUpstream, err.Error())
+	}
+	if err != nil {
+		return "", "", err
+	}
+	return full, branch, nil
+}
+
 // CreateProject implements httpapi.Projects: the project, its repositories with their default branches, and the
 // start of its sandbox's setup.
 func (a *API) CreateProject(w http.ResponseWriter, r *http.Request) {
@@ -310,24 +335,10 @@ func (a *API) CreateProject(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apitypes.Invalid("name"))
 		return
 	}
-	// Repositories become directories named after them (layout.RepoDir): a name that is no directory name or two
-	// repositories that would share one are refused here, before anything reaches a sandbox. Setup job ids are short
-	// whatever the names (layout.SetupJobID).
 	dirs := map[string]bool{}
 	var repos []Repo
 	for _, raw := range in.Repos {
-		full, ok := NormalizeRepo(raw)
-		dir, valid := layout.RepoDir(full)
-		if !ok || !valid || dirs[dir] {
-			httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "repos", Detail: raw})
-			return
-		}
-		dirs[dir] = true
-		branch, err := a.DefaultBranch(r.Context(), full)
-		var ae *apitypes.Error
-		if err != nil && !errors.As(err, &ae) {
-			err = apitypes.Fail(apitypes.ErrorCodeUpstream, err.Error())
-		}
+		full, branch, err := a.checkRepo(r.Context(), raw, "repos", dirs)
 		if err != nil {
 			httpapi.WriteError(w, err)
 			return
@@ -357,6 +368,63 @@ func (a *API) CreateProject(w http.ResponseWriter, r *http.Request) {
 	a.publish(apitypes.AppEvent{Kind: apitypes.AppEventKindProjectUpdated, Project: &ap, ProjectID: ap.ID})
 	a.Sandboxes.SetupProject(p.ID)
 	httpapi.WriteJSON(w, http.StatusCreated, ap)
+}
+
+// AddProjectRepo implements httpapi.Projects: one more repository for an existing project, and the start of its setup in
+// the sandbox (the project's other repositories, set up already, are left as they are). In this order: not_found for a
+// missing project; invalid_request on fullName for a name that is no repository, one the project has or one whose
+// directory another of its repositories uses (checkRepo); the default branch's lookup errors as CreateProject
+// answers them; then the repository's row, the project's event and its setup. A stopped sandbox is brought up, as for
+// a new project.
+func (a *API) AddProjectRepo(w http.ResponseWriter, r *http.Request) {
+	var in apitypes.ProjectRepoAdd
+	if err := httpapi.Decode(r, &in); err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	id := r.PathValue("projectId")
+	defer a.lock(id)()
+	p, err := a.Store.Get(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			err = apitypes.Fail(apitypes.ErrorCodeNotFound, "")
+		}
+		httpapi.WriteError(w, err)
+		return
+	}
+	repos, err := a.Store.Repos(r.Context(), id)
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	dirs := map[string]bool{}
+	for _, repo := range repos {
+		if dir, ok := layout.RepoDir(repo.FullName); ok {
+			dirs[dir] = true
+		}
+	}
+	full, branch, err := a.checkRepo(r.Context(), in.FullName, "fullName", dirs)
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	if err := a.Store.AddRepo(r.Context(), Repo{ID: store.NewID(), ProjectID: id, FullName: full,
+		DefaultBranch: branch}); err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			err = &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "fullName", Detail: in.FullName}
+		}
+		httpapi.WriteError(w, err)
+		return
+	}
+	ap, err := a.project(r.Context(), p)
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	// The event goes out before the setup starts, as for a new project (CreateProject).
+	a.publish(apitypes.AppEvent{Kind: apitypes.AppEventKindProjectUpdated, Project: &ap, ProjectID: ap.ID})
+	a.Sandboxes.SetupProject(p.ID)
+	httpapi.WriteJSON(w, http.StatusOK, ap)
 }
 
 // UpdateProject implements httpapi.Projects: renames the project and sets or clears its default model. In this order:
