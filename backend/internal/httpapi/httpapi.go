@@ -28,7 +28,7 @@ type Options struct {
 }
 
 // New returns the server's root handler. The access log is outermost, so a panic's line and its 500 carry the
-// request id; the probes are not logged.
+// request id; the probes and preview hosts are not logged (a session's app traffic is not the server's).
 func New(o Options) http.Handler {
 	isPreview := o.IsPreviewHost
 	if isPreview == nil {
@@ -71,7 +71,8 @@ func New(o Options) http.Handler {
 		mux.ServeHTTP(w, r)
 	})
 	return httpx.Chain(root,
-		httpx.AccessLog(nil, httpx.AccessLogOptions{RoutineLevel: slog.LevelInfo}),
+		httpx.AccessLog(nil, httpx.AccessLogOptions{RoutineLevel: slog.LevelInfo,
+			Skip: func(r *http.Request, _ int) bool { return isPreview(hostname(r.Host)) }}),
 		httpx.Recover(nil),
 	)
 }
