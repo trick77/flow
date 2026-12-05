@@ -160,3 +160,40 @@ func TestFollow_logsASlowToolWithoutDuration(t *testing.T) {
 		}
 	}
 }
+
+// "session tools" is logged once per tool set (init comes with every turn), again when the set changes; a turn's
+// cache tokens go on its turn ended line.
+func TestLogEvent_toolsAndCacheTokens(t *testing.T) {
+	buf := &lockedBuffer{}
+	s := &Service{Log: slog.New(slog.NewTextHandler(buf, nil))}
+	se := Session{ID: "s1", ProjectID: "p1"}
+	ev := func(kind event.EventKind, v any) event.Event {
+		d, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return event.Event{V: 1, Session: se.ID, Kind: kind, Data: d}
+	}
+	started := func(tools ...string) event.Event {
+		return ev(event.KindSessionStarted, event.SessionStarted{Provider: event.ProviderClaude, Model: "m",
+			Mode: event.PermissionModeAsk, Cwd: "/w", Tools: tools, MCPServers: []string{"flow", "b"}})
+	}
+	tools := map[string]toolInfo{}
+	s.logEvent(se, started("Read", "Bash"), tools)
+	s.logEvent(se, started("Bash", "Read"), tools)
+	if n := strings.Count(buf.String(), `msg="session tools"`); n != 1 {
+		t.Fatalf("%d session tools lines, want 1:\n%s", n, buf)
+	}
+	if !strings.Contains(buf.String(), "tools=2 toolNames=Bash,Read mcpServers=b,flow") {
+		t.Errorf("session tools line:\n%s", buf)
+	}
+	s.logEvent(se, started("Bash"), tools)
+	if n := strings.Count(buf.String(), `msg="session tools"`); n != 2 {
+		t.Fatalf("%d session tools lines, want 2:\n%s", n, buf)
+	}
+	s.logEvent(se, ev(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted,
+		Usage: &event.Usage{InputTokens: 1, OutputTokens: 2, CacheReadTokens: 30, CacheWriteTokens: 40}}), tools)
+	if !strings.Contains(buf.String(), "cacheReadTokens=30 cacheWriteTokens=40") {
+		t.Errorf("no cache tokens on turn ended:\n%s", buf)
+	}
+}

@@ -140,6 +140,10 @@ type SessionStarted struct {
 	ModeCap           PermissionMode `json:"modeCap,omitempty"`
 	ProviderSessionID string         `json:"providerSessionId,omitempty"`
 	Cwd               string         `json:"cwd"`
+	// Tool names the agent was given, as the provider reports them; absent when the provider does not report them.
+	Tools []string `json:"tools,omitempty"`
+	// MCP server names the agent was given.
+	MCPServers []string `json:"mcpServers,omitempty"`
 }
 
 // ResumeReason is part of the contract.

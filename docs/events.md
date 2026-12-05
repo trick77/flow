@@ -121,7 +121,10 @@ per turn: the sidecar emits the difference to the previous `result`, and only a 
 `priorCostUsd` in the start spec (the sum of the reported `turn.ended.costUsd` after the `notice {provider_session}`
 marker), so the first turn after a resume reports its own cost, not the session's.
 Readers take `turn.ended.model`, else `turn.started.model`, else the last `session.settings` / `session.started`
-model. `usage`, `costUsd` and `durationMs` stay as they are; an absent `costUsd` means the provider reported none,
+model. `session.started.tools` and `mcpServers` name the tools and MCP servers the agent got (Claude only, from
+`system/init`, which comes with every turn; OpenCode leaves both out). The server logs them as `session tools` when
+the set changes, and a turn's cache tokens on its `turn ended` line: measurement only. `usage`, `costUsd` and
+`durationMs` stay as they are; an absent `costUsd` means the provider reported none,
 not a free turn (the generator binds optional numbers as Go pointers for this). An OpenCode turn with steps reports
 `costUsd: 0` when no step carried a cost, on purpose; its `models` entries then leave `costUsd` out.
 
@@ -267,7 +270,7 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 
 | SDK | Flow |
 |---|---|
-| `system`/`init` (`session_id`, `model`, `permissionMode`, `cwd`) | `session.started` (first start) |
+| `system`/`init` (`session_id`, `model`, `permissionMode`, `cwd`, `tools`, `mcp_servers[].name`) | `session.started` (first start; `tools`, `mcpServers` as reported) |
 | `stream_event` `content_block_delta` `text_delta` | `assistant.text_delta` (`blockId` = message id : block index) |
 | `assistant` content `text` | `assistant.text` |
 | `assistant` content `thinking` | `assistant.thinking` |
