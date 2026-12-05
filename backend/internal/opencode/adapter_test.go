@@ -8968,8 +8968,8 @@ func TestSubagentMutedRunSettledOpensCoverTurn(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFake(t)
 			f.childInterruptStatus = map[string]int{child: http.StatusInternalServerError}
-			// The owner's stop is taken; the stop of the wake-up answers as the case says.
-			f.interruptReplyFor = func(n int) bool { return n == 0 || (n == 1 && tc.stopped) }
+			// The stop the first send makes before it posts is taken.
+			f.interruptReplyFor = func(int) bool { return true }
 			f.onPrompt = func(_ int, prompt string) {
 				f.push(delivered(f, prompt))
 				launch(f, "call_sub", child)
@@ -8979,8 +8979,13 @@ func TestSubagentMutedRunSettledOpensCoverTurn(t *testing.T) {
 			waitFor(t, "the child's job row", func() bool {
 				return len(jobReports(t, r.events(), opencode.JobStartedName)) == 1
 			})
+			interrupts := f.interruptCount()
+			f.mu.Lock()
+			// The owner's stop is taken; the stop of the wake-up answers as the case says.
+			f.interruptReplyFor = func(i int) bool { return i <= interrupts || (i == interrupts+1 && tc.stopped) }
+			f.mu.Unlock()
 			r.plainStop("p1")
-			waitFor(t, "the parent's stop", func() bool { return f.interruptCount() == 1 })
+			waitFor(t, "the parent's stop", func() bool { return f.interruptCount() == interrupts+1 })
 			f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
 			r.waitKind(event.KindTurnEnded, 1)
 			f.mu.Lock()
@@ -8990,7 +8995,7 @@ func TestSubagentMutedRunSettledOpensCoverTurn(t *testing.T) {
 			waitFor(t, "the cancel", func() bool { return len(f.jobCancelIDs()) == 1 })
 			f.push(jobResult(f, "msg_wake", "sh_1", "cancelled"))
 			f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
-			waitFor(t, "the stop of the wake-up", func() bool { return f.interruptCount() == 2 })
+			waitFor(t, "the stop of the wake-up", func() bool { return f.interruptCount() == interrupts+2 })
 			if tc.stopped {
 				f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
 			}
