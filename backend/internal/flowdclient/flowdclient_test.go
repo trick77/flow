@@ -102,6 +102,46 @@ func TestUnsupportedAndErrors(t *testing.T) {
 	}
 }
 
+// A flowd of the same protocol that still sends the fields this build dropped (Hello's sandbox, arch, bootId,
+// sessions, terminals; a session's hostVersion and hostProtocol) is understood: the kept fields arrive.
+func TestDroppedFieldsDecode(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/hello":
+			_, _ = w.Write([]byte(`{"protocol":2,"minProtocol":2,"version":"0.9.0","release":"0.9.0-ab12",
+				"sandbox":"flow","arch":"amd64","bootId":"b-1","envRevision":4,"claudeSignedIn":true,
+				"harnesses":{"claude":"2.1.0"},
+				"sessions":[{"id":"s1","unit":"active","hostVersion":"0.9.0","hostProtocol":1,"lastSeq":3,
+				"status":"idle","dir":"/srv/s1","worktrees":[]}],
+				"terminals":[{"id":"t1","unit":"active"}]}`))
+		case "/v1/sessions/s1":
+			_, _ = w.Write([]byte(`{"id":"s1","unit":"active","hostVersion":"0.9.0","hostProtocol":1,"lastSeq":3,
+				"status":"idle","dir":"/srv/s1","worktrees":[{"repo":"dev/loom"}]}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	c := NewDialer().Dial(flowdproto.Endpoint{Address: strings.TrimPrefix(srv.URL, "http://"), Token: "t"})
+	h, err := c.Hello(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Protocol != 2 || h.MinProtocol != 2 || h.Version != "0.9.0" || h.Release != "0.9.0-ab12" ||
+		h.EnvRevision != 4 || !h.ClaudeSignedIn || h.Harnesses["claude"] != "2.1.0" {
+		t.Errorf("hello = %+v", h)
+	}
+	st, err := c.Session(ctx, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.ID != "s1" || st.Unit != "active" || st.LastSeq != 3 || st.Status != event.SessionStatusIdle ||
+		st.Dir != "/srv/s1" || len(st.Worktrees) != 1 || st.Worktrees[0].Repo != "dev/loom" {
+		t.Errorf("session = %+v", st)
+	}
+}
+
 // The calls that clone or fetch run under the bring-up's deadline, not the short one of every other call: a clone
 // longer than the short one would be cut off and start from zero on every try.
 func TestCloneCallsOutliveTheCallTimeout(t *testing.T) {

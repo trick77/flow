@@ -615,7 +615,7 @@ func TestDeliver_oldReleaseStillAnswers(t *testing.T) {
 func (r *rig) installedFlowd(t *testing.T, log *slog.Logger) *supervisor.Supervisor {
 	t.Helper()
 	root := t.TempDir()
-	return supervisor.New(supervisor.Options{Version: "test", Sandbox: "flow-sandbox", Root: root,
+	return supervisor.New(supervisor.Options{Version: "test", Root: root,
 		Exe: filepath.Join(root, layout.Release(r.release(t)), "flowd"), Units: fakeUnits{}, Run: supervisor.ExecRunner{},
 		Log: log})
 }

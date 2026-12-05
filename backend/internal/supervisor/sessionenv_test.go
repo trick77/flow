@@ -45,7 +45,7 @@ func TestSessionEnv_oneCredentialPerMode(t *testing.T) {
 	t.Cleanup(units.stopAll)
 	// Everything flowd logs meanwhile is scanned for the secrets at the end.
 	logged := &lockedBuffer{}
-	s := New(Options{Version: "test", Sandbox: "sb", Root: root, Units: units, Run: ExecRunner{}, Exe: "flowd",
+	s := New(Options{Version: "test", Root: root, Units: units, Run: ExecRunner{}, Exe: "flowd",
 		Log: slog.New(slog.NewTextHandler(logged, &slog.HandlerOptions{Level: slog.LevelDebug}))})
 	srv := httptest.NewServer(s.Handler("tok"))
 	t.Cleanup(srv.Close)

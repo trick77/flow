@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"testing"
 
@@ -55,6 +56,16 @@ func TestWriteProjects(t *testing.T) {
 	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 4})
 	if got := read(); got != newer {
 		t.Fatalf("a push without a list changed it: %s", got)
+	}
+
+	// The last project deleted: the push carries an empty list, as it arrives over the wire, and the file lists none.
+	var empty flowdproto.Env
+	if err := json.Unmarshal([]byte(`{"revision":5,"projects":[]}`), &empty); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.PutEnv(ctx, empty)
+	if got, want := read(), `{"projects":[]}`+"\n"; got != want {
+		t.Fatalf("after an empty list %s, want %s", got, want)
 	}
 }
 

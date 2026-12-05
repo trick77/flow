@@ -183,7 +183,7 @@ func (r *termRig) flowd() {
 		r.srv.CloseClientConnections()
 		r.srv.Close()
 	}
-	r.sv = New(Options{Version: "test", Sandbox: "sb", Root: r.root, Units: r.units, Run: ExecRunner{}, Exe: "flowd",
+	r.sv = New(Options{Version: "test", Root: r.root, Units: r.units, Run: ExecRunner{}, Exe: "flowd",
 		Log: slog.New(slog.DiscardHandler), HostWait: 5 * time.Second})
 	r.sv.ReattachTerminals(context.Background())
 	r.srv = httptest.NewServer(r.sv.Handler("tok"))

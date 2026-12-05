@@ -411,23 +411,6 @@ func TestControl(t *testing.T) {
 	}
 }
 
-// A Hello from a flowd that still sends the dropped fields decodes as before: the server runs against a flowd one
-// release older.
-func TestHelloDecodesDroppedFields(t *testing.T) {
-	body := `{"protocol":2,"minProtocol":2,"version":"0.9.0","release":"0.9.0-ab12","sandbox":"flow","arch":"amd64",
-		"bootId":"b-1","envRevision":4,"claudeSignedIn":true,"harnesses":{"claude":"2.1.0"},
-		"sessions":[{"id":"s1","unit":"active","hostVersion":"0.9.0","hostProtocol":1,"lastSeq":3,"status":"idle",
-		"dir":"/srv/s1","worktrees":[]}],"terminals":[{"id":"t1","unit":"active"}]}`
-	var h flowdproto.Hello
-	if err := json.NewDecoder(strings.NewReader(body)).Decode(&h); err != nil {
-		t.Fatal(err)
-	}
-	if h.Protocol != 2 || h.MinProtocol != 2 || h.Version != "0.9.0" || h.Release != "0.9.0-ab12" ||
-		h.EnvRevision != 4 || !h.ClaudeSignedIn || h.Harnesses["claude"] != "2.1.0" {
-		t.Errorf("hello = %+v", h)
-	}
-}
-
 func TestSandboxWideCalls(t *testing.T) {
 	ctx := context.Background()
 	f := newSession(t)

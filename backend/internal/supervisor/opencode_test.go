@@ -928,7 +928,7 @@ func TestEnsureSessionOpenCode(t *testing.T) {
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	units := newStartOnlyUnits()
 	t.Cleanup(units.stopAll)
-	s := New(Options{Version: "test", Sandbox: "sb", Root: root, Units: units, Run: ExecRunner{}, Exe: "flowd",
+	s := New(Options{Version: "test", Root: root, Units: units, Run: ExecRunner{}, Exe: "flowd",
 		HostWait: 20 * time.Millisecond, Log: slog.New(slog.DiscardHandler)})
 	s.ocNoWorker = true
 	s.ocStartWait = 50 * time.Millisecond
@@ -1009,7 +1009,7 @@ func TestEnsureSessionSandboxStart(t *testing.T) {
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	units := newStartOnlyUnits()
 	t.Cleanup(units.stopAll)
-	s := New(Options{Version: "test", Sandbox: "sb", Root: root, Units: units, Run: ExecRunner{}, Exe: "flowd",
+	s := New(Options{Version: "test", Root: root, Units: units, Run: ExecRunner{}, Exe: "flowd",
 		HostWait: 20 * time.Millisecond, Log: slog.New(slog.DiscardHandler)})
 	s.ocNoWorker = true
 	srv := httptest.NewServer(s.Handler("tok"))

@@ -2,6 +2,7 @@ package sandboxes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -150,6 +151,43 @@ func TestPushProjects(t *testing.T) {
 	step("new project", true)
 }
 
+// The last project deleted: the push carries an empty list, sent as [] so flowd empties its file; a set without a
+// list leaves the key out.
+func TestPushProjects_noProjectLeft(t *testing.T) {
+	r := envRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.m.PushProjects(ctx)
+	if err := r.ps.Delete(ctx, pid); err != nil {
+		t.Fatal(err)
+	}
+	pushes := r.d.fake.EnvPushes()
+	r.m.PushProjects(ctx)
+	if r.d.fake.EnvPushes() <= pushes {
+		t.Fatal("deleting the last project pushed nothing")
+	}
+	e := r.d.fake.Env()
+	if e.Projects == nil || len(e.Projects) != 0 {
+		t.Fatalf("pushed projects %#v, want an empty non-nil list", e.Projects)
+	}
+	b, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"projects":[]`) {
+		t.Errorf("empty list not on the wire: %s", b)
+	}
+	e.Projects = nil
+	if b, err = json.Marshal(e); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), `"projects"`) {
+		t.Errorf("a set without a list carries one: %s", b)
+	}
+}
+
 // Two changes in quick succession: the second call waits for the first's push and ends with its newer list
 // recorded, so a later identical call pushes nothing and the sandbox holds the newer list.
 func TestPushProjects_concurrent(t *testing.T) {
@@ -203,7 +241,7 @@ func TestPushProjects_concurrent(t *testing.T) {
 // Every set pushed carries the preview settings the manager holds, a copy of them; none while previews are off.
 func TestPushEnv_preview(t *testing.T) {
 	r := envRig(t)
-	f := flowdfake.New("sb")
+	f := flowdfake.New()
 	if err := r.m.pushEnv(t.Context(), f); err != nil {
 		t.Fatal(err)
 	}
