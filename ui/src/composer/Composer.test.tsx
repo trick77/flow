@@ -4,9 +4,18 @@ import { resources } from "../i18n/resources";
 import { mk } from "../test/flowEvents";
 import { foldEvents } from "../timeline/fold";
 import { emptyStream, reduceStream } from "../timeline/state";
-import { Composer } from "./Composer";
+import { Composer, type SendOutcome } from "./Composer";
 
 const en = resources.en;
+
+// An onSend whose parent shows an echo (shown) or not.
+const sending = (shown: boolean) =>
+  vi.fn(
+    (
+      _echo: { messageId: string; text: string; ts: string },
+      _outcome: Promise<SendOutcome>,
+    ) => shown,
+  );
 
 function reply(status: number, body?: unknown): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -27,13 +36,15 @@ describe("Composer", () => {
     vi.restoreAllMocks();
   });
 
-  it("sends on Enter with a fresh client id and clears the box", async () => {
+  it("sends on Enter with a fresh client id and clears the box at once", async () => {
     vi.spyOn(crypto, "randomUUID").mockReturnValue(
       "0193a8f2-0000-7000-8000-000000000001",
     );
     let answer: (r: Response) => void = () => {};
     fetchMock.mockReturnValueOnce(new Promise((r) => (answer = r)));
-    render(<Composer sessionId="s1" running={false} />);
+    // The parent shows its echo.
+    const onSend = sending(true);
+    render(<Composer sessionId="s1" running={false} onSend={onSend} />);
     const box = screen.getByLabelText(en.composer.placeholder);
     const send = screen.getByRole("button", { name: en.composer.send });
     expect(send).toBeDisabled();
@@ -50,14 +61,48 @@ describe("Composer", () => {
       clientId: "0193a8f2-0000-7000-8000-000000000001",
       text: "Fix it",
     });
-    // While it sends, a second Enter does nothing.
+    // Shown and out of the box before the server answers.
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend.mock.calls[0][0]).toEqual({
+      messageId: "0193a8f2-0000-7000-8000-000000000001",
+      text: "Fix it",
+      ts: expect.any(String),
+    });
+    expect(Number.isNaN(Date.parse(onSend.mock.calls[0][0].ts))).toBe(false);
+    expect(box).toHaveValue("");
+    // While it sends, the box is locked and a second Enter does nothing.
+    expect(box).toHaveAttribute("readonly");
     expect(send).toBeDisabled();
     fireEvent.keyDown(box, { key: "Enter" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     answer(reply(202, { messageId: "m", queued: false }));
-    await waitFor(() => expect(box).toHaveValue(""));
+    await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
+    expect(box).toHaveValue("");
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(onSend).toHaveBeenCalledTimes(1);
+    // The parent hears the POST's end through the promise it got.
+    await expect(
+      (onSend.mock.calls[0] as unknown[])[1] as Promise<unknown>,
+    ).resolves.toEqual({ ok: true });
+  });
+
+  it("keeps the text in the locked box when the parent shows no echo", async () => {
+    let answer: (r: Response) => void = () => {};
+    fetchMock.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    // A turn runs: the queue bar shows it once the server queued it.
+    const onSend = sending(false);
+    render(<Composer sessionId="s1" running onSend={onSend} />);
+    const box = screen.getByLabelText(en.composer.placeholder);
+    fireEvent.change(box, { target: { value: "Also this" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(box).toHaveValue("Also this");
+    expect(box).toHaveAttribute("readonly");
+
+    answer(reply(202, { messageId: "m", queued: true }));
+    await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
+    expect(box).toHaveValue("");
   });
 
   it("keeps one client id per draft, so a retry after a lost answer is a duplicate", async () => {
@@ -94,16 +139,169 @@ describe("Composer", () => {
     expect(ids()[2]).not.toBe(ids()[0]);
   });
 
-  it("shows an API error and keeps the text", async () => {
+  it("shows an API error, puts the text back and retries with the same id", async () => {
+    vi.spyOn(crypto, "randomUUID").mockReturnValue(
+      "0193a8f2-0000-7000-8000-000000000003",
+    );
     fetchMock.mockResolvedValueOnce(reply(409, { code: "session_archived" }));
-    render(<Composer sessionId="s1" running={false} />);
+    fetchMock.mockResolvedValueOnce(
+      reply(202, { messageId: "m", queued: false }),
+    );
+    const onSend = sending(true);
+    render(<Composer sessionId="s1" running={false} onSend={onSend} />);
     const box = screen.getByLabelText(en.composer.placeholder);
-    fireEvent.change(box, { target: { value: "hello" } });
+    fireEvent.change(box, { target: { value: " hello " } });
     fireEvent.click(screen.getByRole("button", { name: en.composer.send }));
+    expect(box).toHaveValue("");
     expect(await screen.findByRole("alert")).toHaveTextContent(
       en.errors.session_archived,
     );
-    expect(box).toHaveValue("hello");
+    expect(box).toHaveValue(" hello ");
+    // Back in its own box: the parent keeps nothing for it.
+    await expect(
+      (onSend.mock.calls[0] as unknown[])[1] as Promise<unknown>,
+    ).resolves.toEqual({
+      ok: false,
+      error: "session_archived",
+      returned: true,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: en.composer.send }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const ids = fetchMock.mock.calls.map(
+      ([, init]) => JSON.parse(String(init?.body)).clientId,
+    );
+    expect(ids).toEqual([
+      "0193a8f2-0000-7000-8000-000000000003",
+      "0193a8f2-0000-7000-8000-000000000003",
+    ]);
+    expect(onSend).toHaveBeenCalledTimes(2);
+    expect(onSend.mock.calls[1][0].messageId).toBe(
+      "0193a8f2-0000-7000-8000-000000000003",
+    );
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
+  it("says a failure found no box when the composer is gone", async () => {
+    let answer: (r: Response) => void = () => {};
+    fetchMock.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const onSend = sending(true);
+    const { unmount } = render(
+      <Composer sessionId="s1" running={false} onSend={onSend} />,
+    );
+    const box = screen.getByLabelText(en.composer.placeholder);
+    fireEvent.change(box, { target: { value: "hello" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    unmount();
+    answer(reply(409, { code: "session_archived" }));
+    await expect(
+      (onSend.mock.calls[0] as unknown[])[1] as Promise<unknown>,
+    ).resolves.toEqual({
+      ok: false,
+      error: "session_archived",
+      returned: false,
+    });
+  });
+
+  describe("a send that failed while its composer was gone", () => {
+    const failed = {
+      messageId: "0193a8f2-0000-7000-8000-00000000000a",
+      text: "hello",
+      error: "session_archived" as const,
+    };
+
+    it("is taken into an empty box once, with its error and its id", async () => {
+      fetchMock.mockResolvedValueOnce(
+        reply(202, { messageId: "m", queued: false }),
+      );
+      const onTaken = vi.fn();
+      const { rerender } = render(
+        <Composer
+          sessionId="s1"
+          running={false}
+          failedSend={failed}
+          onFailedTaken={onTaken}
+        />,
+      );
+      const box = screen.getByLabelText(en.composer.placeholder);
+      expect(box).toHaveValue("hello");
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        en.errors.session_archived,
+      );
+      expect(onTaken).toHaveBeenCalledTimes(1);
+      expect(onTaken).toHaveBeenCalledWith(failed.messageId);
+      // The parent still passing it until it dropped it takes nothing more.
+      rerender(
+        <Composer
+          sessionId="s1"
+          running={false}
+          failedSend={failed}
+          onFailedTaken={onTaken}
+        />,
+      );
+      expect(onTaken).toHaveBeenCalledTimes(1);
+      // Sent as it was: the same message, not a new one.
+      fireEvent.keyDown(box, { key: "Enter" });
+      expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+        clientId: failed.messageId,
+        text: "hello",
+      });
+      await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
+    });
+
+    it("waits while the box holds a draft and is taken once it empties", () => {
+      const onTaken = vi.fn();
+      const { rerender } = render(<Composer sessionId="s1" running={false} />);
+      const box = screen.getByLabelText(en.composer.placeholder);
+      fireEvent.change(box, { target: { value: "new draft" } });
+      const view = () => (
+        <Composer
+          sessionId="s1"
+          running={false}
+          failedSend={failed}
+          onFailedTaken={onTaken}
+        />
+      );
+      rerender(view());
+      expect(box).toHaveValue("new draft");
+      expect(onTaken).not.toHaveBeenCalled();
+      expect(screen.queryByRole("alert")).toBeNull();
+      fireEvent.change(box, { target: { value: "" } });
+      expect(box).toHaveValue("hello");
+      expect(onTaken).toHaveBeenCalledWith(failed.messageId);
+    });
+
+    it("is not taken while a question waits or in bash mode", () => {
+      const onTaken = vi.fn();
+      const { rerender } = render(
+        <Composer
+          sessionId="s1"
+          running
+          questionId="q1"
+          failedSend={failed}
+          onFailedTaken={onTaken}
+        />,
+      );
+      expect(screen.getByLabelText(en.composer.answerPlaceholder)).toHaveValue(
+        "",
+      );
+      rerender(<Composer sessionId="s1" running={false} />);
+      fireEvent.change(screen.getByLabelText(en.composer.placeholder), {
+        target: { value: "!" },
+      });
+      rerender(
+        <Composer
+          sessionId="s1"
+          running={false}
+          failedSend={failed}
+          onFailedTaken={onTaken}
+        />,
+      );
+      expect(
+        screen.getByLabelText(en.composer.bashPlaceholder.replace(/\s+/g, " ")),
+      ).toHaveValue("");
+      expect(onTaken).not.toHaveBeenCalled();
+    });
   });
 
   it("ignores an empty message", () => {
@@ -219,7 +417,10 @@ describe("Composer", () => {
       reply(409, { code: "request_not_pending" }),
     );
     fetchMock.mockResolvedValueOnce(reply(204));
-    render(<Composer sessionId="s1" running questionId="req 1" />);
+    const onSend = vi.fn();
+    render(
+      <Composer sessionId="s1" running questionId="req 1" onSend={onSend} />,
+    );
     const box = screen.getByLabelText(en.composer.answerPlaceholder);
     fireEvent.change(box, { target: { value: " Key on the tree " } });
     fireEvent.click(screen.getByRole("button", { name: en.composer.answer }));
@@ -237,6 +438,8 @@ describe("Composer", () => {
     expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
       text: "Key on the tree",
     });
+    // An answer is no message: nothing to echo.
+    expect(onSend).not.toHaveBeenCalled();
   });
 
   it("lists the queue above the box", () => {
@@ -386,18 +589,27 @@ describe("Composer bash mode", () => {
     vi.spyOn(crypto, "randomUUID").mockReturnValue(
       "0193a8f2-0000-7000-8000-000000000009",
     );
+    fetchMock.mockResolvedValueOnce(reply(409, { code: "session_archived" }));
     fetchMock.mockResolvedValueOnce(
       reply(202, { messageId: "m", queued: false }),
     );
-    render(<Composer sessionId="s1" running />);
+    const onSend = vi.fn();
+    render(<Composer sessionId="s1" running onSend={onSend} />);
     fireEvent.change(screen.getByLabelText(c.placeholder), {
       target: { value: "!ls -la" },
     });
     // No queue, no turn stop in bash mode.
     expect(screen.queryByRole("button", { name: c.queue })).toBeNull();
     expect(screen.queryByRole("button", { name: c.stop })).toBeNull();
+    // A refusal keeps the command in the box, as it was.
     fireEvent.keyDown(bashBox(), { key: "Enter" });
-    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+    expect(bashBox()).toHaveValue("ls -la");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      en.errors.session_archived,
+    );
+    expect(bashBox()).toHaveValue("ls -la");
+    fireEvent.keyDown(bashBox(), { key: "Enter" });
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
       clientId: "0193a8f2-0000-7000-8000-000000000009",
       text: "ls -la",
       shell: true,
@@ -406,6 +618,8 @@ describe("Composer bash mode", () => {
       expect(screen.getByLabelText(c.placeholder)).toHaveValue(""),
     );
     expect(screen.queryByLabelText(bashLabel)).toBeNull();
+    // A command is no message: nothing to echo.
+    expect(onSend).not.toHaveBeenCalled();
   });
 
   it("keeps a '!' as text while a question waits", async () => {
