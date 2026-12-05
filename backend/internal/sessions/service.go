@@ -3,6 +3,7 @@ package sessions
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -91,8 +92,8 @@ type Service struct {
 	// one of the Note* values; the hook reads the session as stored now (a title named after the follower began).
 	// Not for a done or failed older than noteMaxAge, nor for a turn a sandbox stop ended (one sandbox note covers
 	// them all); an old waiting status only once the follower caught up and the session still waits. Must not
-	// block. nil: nobody.
-	Notify func(sessionID, what string)
+	// block. d is what the follower saw of the event, as it was when the note was made. nil: nobody.
+	Notify func(sessionID, what string, d NoteDetail)
 	// noteQuiet and doneQuiet override the consts of the same names (tests); 0: the const.
 	noteQuiet, doneQuiet time.Duration
 	// Now is the idle rule's and Notify's clock; nil: time.Now.
@@ -145,6 +146,15 @@ const (
 	NoteDone     = "done"
 	NoteFailed   = "failed"
 )
+
+// NoteDetail is what Notify is told of a note's event besides its Note* value. Excerpt is agent text as written, not
+// cleaned or cut: the last reply of the turn (done, failed), "<tool>: <command or path>" (approval), a secret's name
+// (secret), the question (question), the plan's first line (plan). DurationMs and ErrorCode are the ended turn's.
+type NoteDetail struct {
+	DurationMs int64
+	ErrorCode  string
+	Excerpt    string
+}
 
 // NoteValues lists every Note* value.
 var NoteValues = []string{NoteApproval, NoteSecret, NoteQuestion, NotePlan, NoteDone, NoteFailed}
@@ -1926,15 +1936,37 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 		case event.KindTurnStarted:
 			m.TurnStarted, publish = true, true
 			ns.lost = false
+			ns.lastText, ns.durationMs, ns.errorCode = "", 0, ""
 			ns.dropDone() // the next queued turn: the session is not finished
 		case event.KindTurnEnded:
 			m.TurnEnded, m.Unseen, publish = true, true, true
 			if p, err := e.Payload(); err == nil {
-				ns.lost = p.(*event.TurnEnded).Outcome == event.TurnOutcomeLost
+				te := p.(*event.TurnEnded)
+				ns.lost = te.Outcome == event.TurnOutcomeLost
+				ns.durationMs, ns.errorCode = te.DurationMs, te.ErrorCode
+			}
+		case event.KindAssistantText:
+			if e.ParentTool == "" { // a subagent's text is not the session's reply
+				if p, err := e.Payload(); err == nil {
+					ns.lastText = p.(*event.AssistantText).Text
+				}
 			}
 		case event.KindPermissionRequested:
 			if p, err := e.Payload(); err == nil {
-				ns.secret = p.(*event.PermissionRequested).Kind == event.PermissionKindSecret
+				pr := p.(*event.PermissionRequested)
+				ns.secret = pr.Kind == event.PermissionKindSecret
+				ns.permission = permissionExcerpt(pr)
+			}
+		case event.KindQuestionAsked:
+			if p, err := e.Payload(); err == nil {
+				ns.question = ""
+				if qs := p.(*event.QuestionAsked).Questions; len(qs) > 0 {
+					ns.question = qs[0].Text
+				}
+			}
+		case event.KindPlanProposed:
+			if p, err := e.Payload(); err == nil {
+				ns.plan = firstLine(p.(*event.PlanProposed).Plan)
 			}
 		case event.KindSessionStarted:
 			if p, err := e.Payload(); err == nil {
@@ -1987,17 +2019,26 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 
 // noteState is what a follower keeps for its notes across stream passes. secret: the last permission.requested
 // asked for a secret; lost: the last turn.ended was lost (a sandbox stop: the sandbox's note covers every session).
-// A status event consumes both. They are the follower loop's alone; mu guards held and timer, which the quiet timer
-// reads too.
+// A status event consumes both. They are the follower loop's alone, as are the rest up to mu; mu guards held,
+// heldDetail and timer, which the quiet timer reads too.
 type noteState struct {
 	secret, lost bool
+	// lastText is the turn's last reply (assistant.text outside a subagent), durationMs and errorCode the ended
+	// turn's; turn.started clears them.
+	lastText   string
+	durationMs int64
+	errorCode  string
+	// permission, question and plan are the last permission.requested's, question.asked's and plan.proposed's
+	// excerpts (permissionExcerpt, the first question, the plan's first line).
+	permission, question, plan string
 
 	mu sync.Mutex
 	// held is a note not sent yet, heldStatus its status: a waiting note (approval, secret, question, plan) whose
 	// status event was older than noteMaxAge (the session may still wait, or the follower is catching up on
 	// history), or a fresh done (the host writes done at every turn's end, also right before it starts the next
-	// queued message, and around a gate run).
+	// queued message, and around a gate run). heldDetail is its detail as it was when held.
 	held, heldStatus string
+	heldDetail       NoteDetail
 	// fails counts the reads of the row that failed for held; at maxHeldFails it is dropped.
 	fails int
 	// timer sends held once the stream went quiet (noteQuiet, doneQuiet for a done); nil: none armed.
@@ -2019,15 +2060,75 @@ const (
 func (s *Service) note(id string, ns *noteState, status string, fresh bool) {
 	what := noteFor(status, ns.secret, ns.lost)
 	ns.secret, ns.lost = false, false
+	d := ns.detail(what)
+	if what == NoteDone || what == NoteFailed {
+		// The turn's end is told: a later done or failed without a turn (the host's after a gate run) has none.
+		ns.lastText, ns.durationMs, ns.errorCode = "", 0, ""
+	}
 	ns.mu.Lock()
-	ns.held, ns.heldStatus, ns.fails = "", "", 0
+	ns.clearHeldLocked()
 	if what == NoteDone && fresh || what != "" && !fresh && waiting(what) {
-		ns.held, ns.heldStatus = what, status
+		ns.held, ns.heldStatus, ns.heldDetail = what, status, d
 	}
 	ns.mu.Unlock()
 	if what != NoteDone && fresh {
-		s.tell(id, what)
+		s.tell(id, what, d)
 	}
+}
+
+// detail is the NoteDetail of a note about to be made or held, from what the follower saw so far.
+func (ns *noteState) detail(what string) NoteDetail {
+	switch what {
+	case NoteDone:
+		return NoteDetail{DurationMs: ns.durationMs, Excerpt: ns.lastText}
+	case NoteFailed:
+		return NoteDetail{DurationMs: ns.durationMs, ErrorCode: ns.errorCode, Excerpt: ns.lastText}
+	case NoteApproval, NoteSecret:
+		return NoteDetail{Excerpt: ns.permission}
+	case NoteQuestion:
+		return NoteDetail{Excerpt: ns.question}
+	case NotePlan:
+		return NoteDetail{Excerpt: ns.plan}
+	}
+	return NoteDetail{}
+}
+
+// permissionExcerpt is a permission request's excerpt: for a secret its name alone (never more of the input), else
+// "<tool>: <command>", "<tool>: <path>" or "<tool>".
+func permissionExcerpt(pr *event.PermissionRequested) string {
+	if pr.Kind == event.PermissionKindSecret {
+		var in struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(pr.Input, &in) != nil {
+			return ""
+		}
+		return in.Name
+	}
+	switch {
+	case pr.Command != "":
+		return pr.Tool + ": " + pr.Command
+	case pr.Path != "":
+		return pr.Tool + ": " + pr.Path
+	}
+	return pr.Tool
+}
+
+// firstLine is a plan's first line with words: not blank, not a code fence, not a rule or front matter mark.
+func firstLine(s string) string {
+	for line := range strings.Lines(s) {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "```") || strings.Trim(line, "-*_=") == "" {
+			continue
+		}
+		return line
+	}
+	return ""
+}
+
+// clearHeldLocked drops the held note and its detail. Under ns.mu.
+func (ns *noteState) clearHeldLocked() {
+	ns.held, ns.heldStatus, ns.heldDetail, ns.fails = "", "", NoteDetail{}, 0
 }
 
 // dropDone drops a held done: a turn started, the session works again.
@@ -2035,7 +2136,7 @@ func (ns *noteState) dropDone() {
 	ns.mu.Lock()
 	defer ns.mu.Unlock()
 	if ns.held == NoteDone {
-		ns.held, ns.heldStatus, ns.fails = "", "", 0
+		ns.clearHeldLocked()
 	}
 }
 
@@ -2043,18 +2144,18 @@ func (ns *noteState) dropDone() {
 // A held done waits for its quiet time.
 func (s *Service) caughtUp(ctx context.Context, id string, ns *noteState) {
 	ns.mu.Lock()
-	what := ""
+	what, d := "", NoteDetail{}
 	if ns.held != NoteDone {
-		what = s.heldDueLocked(ctx, id, ns)
+		what, d = s.heldDueLocked(ctx, id, ns)
 	}
 	ns.mu.Unlock()
-	s.tell(id, what)
+	s.tell(id, what, d)
 }
 
 // tell hands a note to Notify, never under ns.mu: the hook reads the database.
-func (s *Service) tell(id, what string) {
+func (s *Service) tell(id, what string, d NoteDetail) {
 	if what != "" && s.Notify != nil {
-		s.Notify(id, what)
+		s.Notify(id, what, d)
 	}
 }
 
@@ -2113,10 +2214,10 @@ func (s *Service) armHeldLocked(ctx context.Context, id string, ns *noteState) {
 			return // stopped or armed again after it fired: the pass ended or the stream spoke
 		}
 		ns.timer = nil
-		what := s.heldDueLocked(ctx, id, ns)
+		what, d := s.heldDueLocked(ctx, id, ns)
 		s.armHeldLocked(ctx, id, ns) // a note kept after a failed read is tried again after the quiet time
 		ns.mu.Unlock()
-		s.tell(id, what)
+		s.tell(id, what, d)
 	})
 	ns.timer = t
 }
@@ -2132,28 +2233,28 @@ func (ns *noteState) endPass() {
 	}
 }
 
-// heldDueLocked takes the held note and says it is due ("": nothing to tell) while the stored row still has its
-// status and is not archived. Under ns.mu. A row that cannot be read keeps the note for the next event or quiet
-// time, maxHeldFails times.
-func (s *Service) heldDueLocked(ctx context.Context, id string, ns *noteState) string {
-	what, status := ns.held, ns.heldStatus
+// heldDueLocked takes the held note and says it is due, with its detail as held ("": nothing to tell) while the
+// stored row still has its status and is not archived. Under ns.mu. A row that cannot be read keeps the note for
+// the next event or quiet time, maxHeldFails times.
+func (s *Service) heldDueLocked(ctx context.Context, id string, ns *noteState) (string, NoteDetail) {
+	what, status, d := ns.held, ns.heldStatus, ns.heldDetail
 	if what == "" {
-		return ""
+		return "", NoteDetail{}
 	}
 	se, err := s.Store.Get(ctx, id)
 	if err != nil {
 		if ns.fails++; ns.fails >= maxHeldFails {
 			s.Log.Warn("follow: a held note dropped, the session could not be read", "session", id, "note", what,
 				"err", err)
-			ns.held, ns.heldStatus, ns.fails = "", "", 0
+			ns.clearHeldLocked()
 		}
-		return ""
+		return "", NoteDetail{}
 	}
-	ns.held, ns.heldStatus, ns.fails = "", "", 0
+	ns.clearHeldLocked()
 	if se.ArchivedAt != nil || se.Status != status {
-		return ""
+		return "", NoteDetail{}
 	}
-	return what
+	return what, d
 }
 
 // toolInfo is what the follower keeps of a started tool until it finishes, for its finish line.

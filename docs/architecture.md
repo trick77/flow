@@ -1156,9 +1156,12 @@ than 2 minutes, or 2 s without an event) if the stored row still has that status
 `done` waits 3 s the same way: the host writes `done` at every turn's end, also right before it starts the next
 queued message and around a gate run, so a `turn.started` or any other status in that time drops it, and nothing
 is announced between queued turns. A row that cannot be read keeps a held note for the next try, 5 times. A repeated
-status, a refused mirror, `Reconcile`'s repair at startup and a failed state that stays failed send nothing. Texts
-are fixed sentences with the session's title as stored when the note is made and the project's name, never agent
-output: a note shows on a lock screen and passes the browser vendor's push service. One worker delivers the notes
+status, a refused mirror, `Reconcile`'s repair at startup and a failed state that stays failed send nothing. The
+title says the event and the agent ("Claude is done"); the body gives the session's title as stored when the note is
+made, the project's name, the turn's duration and error code (done, failed), and up to 120 characters of agent text
+(the last reply, the question, the plan's first line, the approval's command; a secret's name only). The owner
+chose this, knowing a note shows on a lock screen and passes the browser vendor's push service. A held note keeps
+the text it was held with. One worker delivers the notes
 in the order they were made (a newer note of the same tag must arrive last); with 64 waiting, the oldest waiting
 one is dropped.
 
