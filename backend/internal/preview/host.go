@@ -9,14 +9,19 @@ import (
 // shortLen is the length of a session's short id: the last group of its UUIDv7, all random bits.
 const shortLen = 12
 
-// Host is a preview host: the session's short id and the sandbox port it serves.
+// Host is a preview host: the session's short id and the sandbox port it serves; port 0 serves the session's
+// worktree files.
 type Host struct {
 	Short string
 	Port  int
 }
 
+// Files reports whether the host serves the session's worktree files rather than a dev server's port.
+func (h Host) Files() bool { return h.Port == 0 }
+
 // ParseHost reads a preview host name, flow-<short>-<port>.<domain>: exactly one label before the domain, short 12
-// lowercase hex digits, port canonical 1-65535. host is compared lower-cased and must carry no port.
+// lowercase hex digits, port canonical 0-65535 (0: the session's files). host is compared lower-cased and must
+// carry no port.
 func ParseHost(host, domain string) (Host, bool) {
 	host, domain = strings.ToLower(host), strings.ToLower(domain)
 	if domain == "" {
@@ -34,11 +39,19 @@ func ParseHost(host, domain string) (Host, bool) {
 	if !hex(short) {
 		return Host{}, false
 	}
-	n, ok := parsePort(port)
+	n, ok := parseHostPort(port)
 	if !ok {
 		return Host{}, false
 	}
 	return Host{Short: short, Port: n}, true
+}
+
+// parseHostPort reads a preview host's port: "0" (the session's files) or a canonical dev-server port.
+func parseHostPort(s string) (int, bool) {
+	if s == "0" {
+		return 0, true
+	}
+	return parsePort(s)
 }
 
 // parsePort reads a canonical port, 1-65535: decimal digits only, no sign, no leading zero.

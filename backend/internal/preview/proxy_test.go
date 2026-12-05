@@ -44,7 +44,7 @@ func TestProxy_signIn(t *testing.T) {
 		!strings.Contains(w.Body.String(), "Open the preview from Flow") {
 		t.Errorf("without a cookie: %d %s", w.Code, w.Body)
 	}
-	tok, _ := r.s.tickets.Issue(hostA)
+	tok, _ := r.s.tickets.Issue(hostA, "")
 	w := r.get(hostA, ticketPath+"?t="+tok, false, nil)
 	res := w.Result()
 	if w.Code != http.StatusSeeOther || res.Header.Get("Location") != "/" ||
@@ -77,7 +77,7 @@ func TestProxy_signIn(t *testing.T) {
 	if w := r.get(hostA, ticketPath+"?t="+tok, false, nil); w.Code != http.StatusForbidden {
 		t.Errorf("replayed ticket: %d", w.Code)
 	}
-	tok, _ = r.s.tickets.Issue(hostB)
+	tok, _ = r.s.tickets.Issue(hostB, "")
 	if w := r.get(hostA, ticketPath+"?t="+tok, false, nil); w.Code != http.StatusForbidden {
 		t.Errorf("ticket of another host: %d", w.Code)
 	}
@@ -237,7 +237,7 @@ func TestProxy_navigationsFromFlow(t *testing.T) {
 		"dev iframe, cross-site": {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate",
 			"Sec-Fetch-Dest": "iframe", "Referer": flowOrigin + "/s/0190a1b2"},
 	} {
-		tok, _ := r.s.tickets.Issue(hostA)
+		tok, _ := r.s.tickets.Issue(hostA, "")
 		w := r.get(hostA, ticketPath+"?t="+tok, false, hdr)
 		cks := w.Result().Cookies()
 		if w.Code != http.StatusSeeOther || len(cks) != 1 {
@@ -256,7 +256,7 @@ func TestProxy_navigationsFromFlow(t *testing.T) {
 		}
 	}
 	// The same navigation from another session's page is refused, ticket and all.
-	tok, _ := r.s.tickets.Issue(hostA)
+	tok, _ := r.s.tickets.Issue(hostA, "")
 	if w := r.get(hostA, ticketPath+"?t="+tok, false, map[string]string{"Sec-Fetch-Site": "same-site",
 		"Sec-Fetch-Mode": "navigate", "Referer": "https://" + hostB + "/"}); w.Code != http.StatusForbidden {
 		t.Errorf("ticket from another session's page: %d", w.Code)
@@ -633,5 +633,113 @@ func TestProxy_webSocket(t *testing.T) {
 	}
 	if n := r.touches.count(idA); n != 1 {
 		t.Errorf("touched %d times", n)
+	}
+}
+
+// filesHandler replaces a flowd's Files with h.
+type filesHandler struct {
+	flowdproto.API
+	h http.Handler
+}
+
+func (f filesHandler) Files(string) http.Handler { return f.h }
+
+// A port 0 host serves the session's worktree files through flowd: signed GET and HEAD only, flowd's 404 and the
+// root as a page, Flow's cookies and Authorization never forwarded, a directory's relative redirect as flowd sent it.
+func TestProxy_files(t *testing.T) {
+	r := newRig(t)
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	r.s.now = func() time.Time { return now }
+	const files = "flow-0123456789ab-0.example.com"
+	r.fake.SetFiles(idA, map[string]string{"repo/index.html": "<h1>hi</h1>"})
+	// Another session's listener on "port 0" does not matter: the files host is never checked against the scan.
+	r.fake.SetPorts([]flowdproto.Listener{{Port: 0, Session: idB}})
+
+	if w := r.get(files, "/repo/index.html", false, nil); w.Code != http.StatusForbidden {
+		t.Errorf("unsigned: %d", w.Code)
+	}
+	w := r.get(files, "/repo/index.html", true, nil)
+	if w.Code != http.StatusOK || w.Body.String() != "<h1>hi</h1>" ||
+		!strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
+		t.Errorf("signed: %d %v %s", w.Code, w.Header(), w.Body)
+	}
+	for _, p := range []string{"/repo/.git/config", "/repo/missing.html", "/"} {
+		w := r.get(files, p, true, nil)
+		if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "No such file") ||
+			!strings.Contains(w.Body.String(), "not in the session's worktrees") ||
+			!strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
+			t.Errorf("%s: %d %v %s", p, w.Code, w.Header(), w.Body)
+		}
+	}
+	ck := r.s.cookies.Issue(files)
+	for _, m := range []string{"HEAD", "POST", "PUT", "DELETE"} {
+		req := httptest.NewRequest(m, "https://"+files+"/repo/index.html", nil)
+		req.AddCookie(&http.Cookie{Name: ck.Name, Value: ck.Value})
+		w := httptest.NewRecorder()
+		r.s.Handler().ServeHTTP(w, req)
+		want := http.StatusMethodNotAllowed
+		if m == "HEAD" {
+			want = http.StatusOK
+		}
+		if w.Code != want || (want == http.StatusMethodNotAllowed && w.Header().Get("Allow") != "GET, HEAD") {
+			t.Errorf("%s: %d %v", m, w.Code, w.Header())
+		}
+	}
+	if n := r.touches.count(idA); n != 1 {
+		t.Errorf("touched %d times in a minute", n)
+	}
+	now = now.Add(touchEvery)
+	r.get(files, "/repo/index.html", true, nil)
+	if n := r.touches.count(idA); n != 2 {
+		t.Errorf("touched %d times after a minute", n)
+	}
+
+	var seen http.Header
+	r.sb.api = filesHandler{API: r.fake, h: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		seen = req.Header.Clone()
+		if req.URL.Path != "/repo/docs" || req.URL.RawQuery != "v=1" {
+			t.Errorf("flowd got %s?%s", req.URL.Path, req.URL.RawQuery)
+		}
+		w.Header().Set("Location", "docs/?v=1")
+		w.WriteHeader(http.StatusFound)
+	})}
+	r.s.dropWarm(r.fake)
+	w = r.get(files, "/repo/docs?v=1", false, map[string]string{"Authorization": "Bearer x",
+		"Cookie": ck.Name + "=" + ck.Value + "; authelia_session=s; app=1"})
+	if w.Code != http.StatusFound || w.Header().Get("Location") != "docs/?v=1" {
+		t.Errorf("directory redirect: %d %v", w.Code, w.Header())
+	}
+	if seen.Get("Authorization") != "" || seen.Get("Cookie") != "app=1" {
+		t.Errorf("flowd saw %v", seen)
+	}
+}
+
+// A ticket with a path lands there; the signed-out page links to Flow with the host's label and the path asked for,
+// without looking the session up.
+func TestProxy_ticketToAndSignedOut(t *testing.T) {
+	r := newRig(t)
+	const files = "flow-0123456789ab-0.example.com"
+	tok, _ := r.s.tickets.Issue(files, "/repo/a%20b.html?x=1")
+	w := r.get(files, ticketPath+"?t="+tok, false, nil)
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/repo/a%20b.html?x=1" {
+		t.Errorf("redeem with a path: %d %v", w.Code, w.Header())
+	}
+
+	*r.store.calls = 0
+	w = r.get(hostA, "/src/app.js?v=1&x=%3Cb%3E", false, nil)
+	body := w.Body.String()
+	want := `<a href="` + flowOrigin + `/?preview=flow-0123456789ab-3000&amp;to=%2Fsrc%2Fapp.js%3Fv%3D1%26x%3D%253Cb%253E">Open Flow</a>`
+	if w.Code != http.StatusForbidden || !strings.Contains(body, want) ||
+		!strings.Contains(body, "Previews open from their session in Flow.") {
+		t.Errorf("signed out: %d %s", w.Code, body)
+	}
+	if *r.store.calls != 0 {
+		t.Errorf("%d session lookups for the signed-out page", *r.store.calls)
+	}
+
+	// Without a Flow origin the page has no link.
+	r.s.flowOrigins = nil
+	if w := r.get(hostA, "/", false, nil); w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "<a ") {
+		t.Errorf("no origin: %d %s", w.Code, w.Body)
 	}
 }

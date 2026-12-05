@@ -206,11 +206,18 @@ func (a *API) OpenPreview(w http.ResponseWriter, r *http.Request) {
 	httpapi.WriteJSON(w, http.StatusCreated, a.s.item(id, in.Port))
 }
 
-// CreatePreviewTicket answers a one-use URL that signs the browser in to the port's preview host.
+// CreatePreviewTicket answers a one-use URL that signs the browser in to the port's preview host (port 0: the
+// session's files) and lands on the query's to, a path on that host, or its root.
 func (a *API) CreatePreviewTicket(w http.ResponseWriter, r *http.Request) {
-	port, ok := parsePort(r.PathValue("port"))
+	port, ok := parseHostPort(r.PathValue("port"))
 	if !ok {
 		httpapi.WriteError(w, apitypes.Invalid("port"))
+		return
+	}
+	q := r.URL.Query()
+	to := q.Get("to")
+	if q.Has("to") && !validTo(to) {
+		httpapi.WriteError(w, apitypes.Invalid("to"))
 		return
 	}
 	id := r.PathValue("sessionId")
@@ -219,7 +226,7 @@ func (a *API) CreatePreviewTicket(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	if a.s.otherSession(r.Context(), api, id, port) {
+	if port != 0 && a.s.otherSession(r.Context(), api, id, port) {
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeNotFound, "port belongs to another session"))
 		return
 	}
@@ -229,7 +236,7 @@ func (a *API) CreatePreviewTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h := Host{Short: short, Port: port}
-	token, exp := a.s.tickets.Issue(h.Name(a.s.domain))
+	token, exp := a.s.tickets.Issue(h.Name(a.s.domain), to)
 	httpapi.WriteJSON(w, http.StatusOK, apitypes.PreviewTicket{
 		URL: URL(h, a.s.domain, a.s.scheme, a.s.port) + ticketPath + "?t=" + token, ExpiresAt: exp})
 }

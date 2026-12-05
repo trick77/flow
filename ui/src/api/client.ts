@@ -238,14 +238,16 @@ export function openPreview(sessionId: string, port: number): Promise<Preview> {
 }
 
 // createPreviewTicket is a one-use URL that signs the browser in to the
-// port's preview origin and lands on it.
+// port's preview origin and lands on it; to: the path it lands on.
 export function createPreviewTicket(
   sessionId: string,
   port: number,
+  to?: string,
 ): Promise<PreviewTicket> {
+  const query = to === undefined ? "" : `?to=${encodeURIComponent(to)}`;
   return request<PreviewTicket>(
     "POST",
-    `/api/sessions/${seg(sessionId)}/previews/${port}/ticket`,
+    `/api/sessions/${seg(sessionId)}/previews/${port}/ticket${query}`,
   );
 }
 
