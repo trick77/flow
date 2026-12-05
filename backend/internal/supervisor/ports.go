@@ -462,11 +462,18 @@ func dockerClient(sock string, timeout time.Duration) *http.Client {
 	}}
 }
 
+// Read limits of a container listing: the running ones a port scan reads, and every one an archive reads, exited
+// included, which a sandbox may hold many of: cut short, the listing fails instead of missing the session's.
+const (
+	runningContainersMax = 8 << 20
+	allContainersMax     = 64 << 20
+)
+
 // listContainers is GET /containers/json: the running containers, every one with all.
 func listContainers(ctx context.Context, hc *http.Client, all bool) ([]container, error) {
-	u := "http://docker/containers/json"
+	u, limit := "http://docker/containers/json", int64(runningContainersMax)
 	if all {
-		u += "?all=1"
+		u, limit = u+"?all=1", allContainersMax
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -481,7 +488,7 @@ func listContainers(ctx context.Context, hc *http.Client, all bool) ([]container
 		return nil, fmt.Errorf("docker: GET /containers/json: %s", resp.Status)
 	}
 	var cs []container
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&cs); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, limit)).Decode(&cs); err != nil {
 		return nil, fmt.Errorf("docker: containers: %w", err)
 	}
 	return cs, nil

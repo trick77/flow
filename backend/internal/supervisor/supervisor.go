@@ -97,9 +97,9 @@ type Supervisor struct {
 	ocSyncTimeout time.Duration
 	ocHold        time.Duration
 	ocStartWait   time.Duration
-	// killProcs ends the processes an archived session left in a unit (killSessionProcs); procs is how the Linux
-	// version finds and signals them. Replaced by tests.
-	killProcs func(ctx context.Context, unit, sessionDir string) error
+	// killProcs ends the processes an archived OpenCode session left in serve's unit (killSessionProcs); procs is how
+	// the Linux version finds and signals them. Replaced by tests.
+	killProcs func(ctx context.Context, sessionDir string) error
 	procs     procKill
 	// locks serializes work on one repository's main checkout (git takes its own lock and fails instead of waiting).
 	locks sync.Map
@@ -956,13 +956,14 @@ func (s *Supervisor) Session(ctx context.Context, id string) (flowdproto.Session
 
 // StopSession implements flowdproto.API. The host is told to shut down first (host.shutdown, now), so a turn it runs
 // ends in the log as interrupted with its open request expired, instead of staying open until a next start calls it
-// lost; then the unit is stopped, its environment file and secrets removed and its terminals closed. Those need no
-// spec: one that is missing or unreadable (it lies in the agent's directory) must not keep a host with its credential
-// running. Only the remove step works from the spec: archive is the owner's drop. An OpenCode session goes from
-// opencode serve with the processes its agent left there, the session's containers go, every worktree goes, dirty or
-// not, with its branch, own commits or not; then the session directory, its claim, Claude's transcripts and
+// lost; then the unit is stopped, its environment file and secrets removed, and on remove its terminals closed. Those
+// need no spec: one that is missing or unreadable (it lies in the agent's directory) must not keep a host with its
+// credential running. Only the remove step works from the spec: archive is the owner's drop. An OpenCode session goes
+// from opencode serve with the processes its agent left there, the session's containers go, every worktree goes,
+// dirty or not, with its branch, own commits or not; then the session directory, its claim, Claude's transcripts and
 // session-env and the SDK recording. The log (events.jsonl) and spec.json stay. A directory another session claims
-// is left alone.
+// is left alone. A terminal that cannot be closed fails the archive before anything goes; a removal step that fails
+// after it does not stop the others, and the archive ends in ErrCleanupIncomplete.
 // Under the unit's lock, as EnsureSession.
 func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) error {
 	if !layout.ValidName(id) {
@@ -977,13 +978,13 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 	if err := s.stopHost(ctx, id, reason); err != nil {
 		return err
 	}
-	// Every terminal of the session goes with it, whatever slot Flow opened it in.
-	if err := s.closeSessionTerminals(ctx, id); err != nil {
-		s.o.Log.Warn("stop: session terminals not closed", "session", id, "err", err)
-		if remove {
-			return cleanupIncomplete(err)
+	// A plain stop leaves the terminals: the owner's open shell outlives a turn's end (Flow closes them itself when
+	// it means to). An archive closes every one, whatever slot Flow opened it in, before anything is removed: each
+	// holds its own environment file with the session's credential, so one left running fails the archive itself.
+	if remove {
+		if err := s.closeSessionTerminals(ctx, id); err != nil {
+			return err
 		}
-		return err
 	}
 	sp, err := s.readSpec(id)
 	if !remove {
@@ -1016,20 +1017,24 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 		return cleanupIncomplete(err)
 	}
 	// From here the host is stopped: a failure leaves only leftovers, and a retry finds them (ErrCleanupIncomplete).
+	// Every step runs whatever failed before it; the failures come back together at the end.
+	var errs []error
 	// An OpenCode session goes from opencode serve first, so no new turn starts there, then the processes its agent
-	// left in serve's unit end: found by their cwd, so the session directory must still exist.
+	// left in serve's unit end: found by their cwd, best while the session directory still exists (a retry finds
+	// them by the cwd " (deleted)" too).
 	if sp.Session.Provider == event.ProviderOpencode {
 		s.dropOpenCodeSession(ctx, id)
-		if err := s.killProcs(ctx, layout.OpenCodeUnit, sessionDir); err != nil {
-			return cleanupIncomplete(err)
+		if err := s.killProcs(ctx, sessionDir); err != nil {
+			errs = append(errs, fmt.Errorf("session processes: %w", err))
 		}
 	}
 	// Containers go next, while the worktrees they mount still exist: one left running would write into a
-	// directory removed under it, and a retry must still find them by their mounts.
+	// directory removed under it. A retry still finds them: Docker keeps their labels and mount paths.
 	if err := s.removeSessionContainers(ctx, sessionDir); err != nil {
-		return cleanupIncomplete(err)
+		errs = append(errs, fmt.Errorf("session containers: %w", err))
 	}
 	// Safe to run again after any partial run: a worktree or branch already gone counts as removed.
+	worktreesGone := true
 	for _, w := range sp.Worktrees {
 		dir, ok := repoDir(w.Repo)
 		if !ok || path.Dir(path.Clean(w.Path)) != sessionDir || !sessionBranch(w.Branch) {
@@ -1047,23 +1052,30 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 		err := s.removeWorktree(ctx, checkout, w, own)
 		unlock()
 		if err != nil {
-			return cleanupIncomplete(err)
+			worktreesGone = false
+			errs = append(errs, fmt.Errorf("worktree %s: %w", w.Path, err))
 		}
 	}
 	// Root removes in directories the agent owns: never through a link it planted on the way.
+	dirGone := true
 	if err := removeTreeNoFollow(s.o.Root, sp.Dir); err != nil {
-		return cleanupIncomplete(err)
+		dirGone = false
+		errs = append(errs, fmt.Errorf("session directory: %w", err))
 	}
-	// The directory is gone: its name may serve another session. The claim is absent or this session's (above).
-	if err := os.Remove(claim); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return cleanupIncomplete(err)
+	// The directory is gone: its name may serve another session. The claim is absent or this session's (above). A
+	// worktree git still knows, or its branch, would stand in the way of a new session of that name: the claim stays
+	// for the retry.
+	if dirGone && worktreesGone {
+		if err := os.Remove(claim); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("session claim: %w", err))
+		}
 	}
 	s.dropClaudeState(id)
 	// The log's directory is the agent's (the host writes there): the same guard.
 	if err := removeTreeNoFollow(s.o.Root, path.Join(path.Dir(layout.EventLog(id)), layout.SDKRecording)); err != nil {
 		s.o.Log.Warn("archive: SDK recording not removed", "session", id, "err", err)
 	}
-	return nil
+	return cleanupIncomplete(errs...)
 }
 
 // splitBelow splits rel (a slash path, layout's form) into the directory below root and the last name, for
@@ -1202,12 +1214,12 @@ func (s *Supervisor) removeWorktree(ctx context.Context, checkout string, w flow
 				}
 				s.o.Log.Warn("archive: worktree removed by flowd after git failed", "worktree", rel, "err", err)
 			}
-			if _, err := s.git(ctx, checkout, "worktree", "prune"); err != nil {
+			if err := s.pruneWorktree(ctx, checkout, dir); err != nil {
 				return err
 			}
 		}
 	} else if errors.Is(err, os.ErrNotExist) {
-		if _, err := s.git(ctx, checkout, "worktree", "prune"); err != nil {
+		if err := s.pruneWorktree(ctx, checkout, dir); err != nil {
 			return err
 		}
 	} else {
@@ -1220,6 +1232,15 @@ func (s *Supervisor) removeWorktree(ctx context.Context, checkout string, w flow
 		return nil //nolint:nilerr // no such branch (removed before): done
 	}
 	_, err := s.git(ctx, checkout, "branch", "-D", w.Branch)
+	return err
+}
+
+// pruneWorktree makes git forget the worktree at dir, whose directory is gone: prune skips a locked entry, and git
+// then keeps its branch checked out there (branch -D refuses), so the lock goes first. Unlocking one that is not
+// locked or not known fails, which is fine.
+func (s *Supervisor) pruneWorktree(ctx context.Context, checkout, dir string) error {
+	_, _ = s.git(ctx, checkout, "worktree", "unlock", dir)
+	_, err := s.git(ctx, checkout, "worktree", "prune")
 	return err
 }
 

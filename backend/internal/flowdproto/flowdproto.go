@@ -96,6 +96,23 @@ var (
 	ErrCleanupIncomplete = errors.New("flowd: host stopped, session cleanup incomplete")
 )
 
+// CleanupError is ErrCleanupIncomplete with its cause as one chain: errors.Is matches ErrCleanupIncomplete and
+// whatever Err matches. A single Unwrap, never Unwrap() []error: a multi-unwrap error reads as a join of independent
+// failures, and this is one (Err may itself join the steps that failed).
+type CleanupError struct{ Err error }
+
+func (e *CleanupError) Error() string {
+	if e.Err == nil {
+		return ErrCleanupIncomplete.Error()
+	}
+	return ErrCleanupIncomplete.Error() + ": " + e.Err.Error()
+}
+
+// Is reports ErrCleanupIncomplete; the cause is reached through Unwrap.
+func (e *CleanupError) Is(target error) bool { return target == ErrCleanupIncomplete }
+
+func (e *CleanupError) Unwrap() error { return e.Err }
+
 // ErrorBody is every non-2xx response body; Code is one of the Code* constants.
 type ErrorBody struct {
 	Code   string `json:"code"`

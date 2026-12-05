@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -35,7 +36,10 @@ func (s *Supervisor) startCleanup(ctx context.Context, j flowdproto.JobSpec) (fl
 	}
 	return s.startJobUnit(ctx, j, func() (jobArgv, []any, error) {
 		for _, id := range j.SessionIDs {
-			if err := s.dropSession(ctx, id); err != nil {
+			if err := s.dropSession(ctx, id); errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+				// The host is stopped: a container or process left behind does not hold the project's delete.
+				s.o.Log.Warn("project cleanup: session leftovers not all removed", "session", id, "err", err)
+			} else if err != nil {
 				return nil, nil, fmt.Errorf("session %s: %w", id, err)
 			}
 		}
@@ -58,7 +62,8 @@ func (s *Supervisor) startCleanup(ctx context.Context, j flowdproto.JobSpec) (fl
 
 // dropSession is StopSession(remove) without a spec, for a session whose project is gone: its host stops, flowd
 // forgets it, its env file, secrets and Claude state go, and an OpenCode session its spec names is dropped on
-// opencode serve. Its directories are the job's (runCleanup). Safe to run again.
+// opencode serve. Its directories are the job's (runCleanup). Safe to run again. Containers or processes left behind
+// come back as ErrCleanupIncomplete after every step ran.
 func (s *Supervisor) dropSession(ctx context.Context, id string) error {
 	unit := layout.HostUnit(id)
 	defer s.lock(unit)()
@@ -73,11 +78,12 @@ func (s *Supervisor) dropSession(ctx context.Context, id string) error {
 		return nil //nolint:nilerr // no spec: no directory to find containers by, nothing ran on opencode serve
 	}
 	// The job removes the session directory next: containers mounting it go first. Only a directory flowd made
-	// (specSessionDir); the cleanup job runs again after a failure.
+	// (specSessionDir). Best effort, as an archive's: a step that fails does not stop the next.
+	var errs []error
 	dir, ok := specSessionDir(sp)
 	if ok {
 		if err := s.removeSessionContainers(ctx, dir); err != nil {
-			return err
+			errs = append(errs, fmt.Errorf("session containers: %w", err))
 		}
 	}
 	// An archive keeps the spec, so an archived OpenCode session is found here too; the processes its agent left in
@@ -85,12 +91,12 @@ func (s *Supervisor) dropSession(ctx context.Context, id string) error {
 	if sp.Session.Provider == event.ProviderOpencode {
 		s.dropOpenCodeSession(ctx, id)
 		if ok {
-			if err := s.killProcs(ctx, layout.OpenCodeUnit, dir); err != nil {
-				return err
+			if err := s.killProcs(ctx, dir); err != nil {
+				errs = append(errs, fmt.Errorf("session processes: %w", err))
 			}
 		}
 	}
-	return nil
+	return cleanupIncomplete(errs...)
 }
 
 // closeProjectTerminals closes every terminal of one of the sessions or opened in the project's directory.
