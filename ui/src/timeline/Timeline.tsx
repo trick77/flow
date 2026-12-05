@@ -99,6 +99,7 @@ const Item = memo(function Item({
         <ActivityFold
           fold={item}
           sessionId={sessionId}
+          provider={provider}
           live={live}
           thinking={thinking}
         />

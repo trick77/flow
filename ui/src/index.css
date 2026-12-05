@@ -1663,6 +1663,140 @@ svg.i {
   margin-bottom: 8px;
 }
 
+/* A workflow's row: its name keeps room, its facts and stop go to a line
+   of their own, right-aligned, when the row is narrow. */
+.trow.wf {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.trow.wf > .ttext {
+  flex: 1 1 12rem;
+}
+.trow.wf > .tsrc {
+  margin-left: auto;
+}
+/* A background task's own stop, at the end of its row. */
+.trow .task-stop {
+  margin-top: 1px;
+}
+/* A schedule tool's details: labelled fields, the jobs a list found. */
+.sched-details {
+  margin: 4px 0 2px;
+  white-space: normal;
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+.sched-fields {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+  margin: 0;
+}
+.sched-fields > div {
+  display: contents;
+}
+.sched-fields dt {
+  color: var(--color-faint);
+}
+.sched-fields dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--color-trace-title);
+}
+.sched-jobs {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.sched-jobs li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.sched-jobs .sched-when {
+  color: var(--color-ink-warm);
+}
+
+/* What the session has scheduled, above the composer. */
+.sched-bar {
+  margin: 0 8px 8px;
+  padding: 7px 10px 7px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-ui);
+  background: var(--color-card);
+  font-size: 0.8125rem;
+}
+.sched-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+}
+.sched-h svg.i {
+  width: 12px;
+  height: 12px;
+}
+/* Three rows show; more scroll inside the bar, so many schedules do not eat
+   the timeline. */
+.sched-bar ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: calc(3 * 1.25rem + 2 * 4px);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+/* One line per row: the prompt gives way with an ellipsis. */
+.sched {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 1.25rem;
+  line-height: 1.25rem;
+}
+.sched.open {
+  height: auto;
+}
+.sched.open {
+  flex-wrap: wrap;
+}
+.sched > span {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.sched .sched-when {
+  color: var(--color-ink-warm);
+}
+.sched .sched-kind,
+.sched .sched-next {
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+}
+.sched-prompt {
+  flex: 1 1 0;
+  line-height: inherit;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink-dim);
+  text-align: left;
+}
+.sched.open .sched-prompt {
+  flex-basis: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* composer */
 /* Pinned to the bottom of the timeline's scroller, across its padding. */
 .dock {

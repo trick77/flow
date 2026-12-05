@@ -29,6 +29,7 @@ import type { Echo } from "./shell/SessionView";
 import {
   lastUse,
   orderSessions,
+  ScheduledContext,
   Sidebar,
   useGrouping,
   useSessionActions,
@@ -113,6 +114,24 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
       if (selectedId) setStatus(selectedId, status);
     },
     [selectedId, setStatus],
+  );
+  // Sessions whose last schedule snapshot was not empty, as their views saw
+  // it: the sidebar's clock.
+  const [scheduled, setScheduled] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const onScheduled = useCallback(
+    (on: boolean) => {
+      if (!selectedId) return;
+      setScheduled((prev) => {
+        if (prev.has(selectedId) === on) return prev;
+        const next = new Set(prev);
+        if (on) next.add(selectedId);
+        else next.delete(selectedId);
+        return next;
+      });
+    },
+    [selectedId],
   );
   const onSeen = useCallback(() => {
     if (selectedId) setSeen(selectedId);
@@ -270,42 +289,44 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   return (
     <DrawerContext.Provider value={drawer}>
       <div className={appClass}>
-        <Sidebar
-          sessions={sessions}
-          projects={projects}
-          selectedId={view === "session" ? selectedId : undefined}
-          onSelect={onSelect}
-          onNewSession={startNew}
-          newSessionOpen={view === "new"}
-          loaded={loaded}
-          error={error}
-          grouping={grouping}
-          onGrouping={setGrouping}
-          rail={rail}
-          onRail={setRail}
-          narrow={narrow}
-          drawerOpen={drawerOpen}
-          onCloseDrawer={closeDrawer}
-          onOpenSettings={() => setView("settings")}
-          onOpenProjects={() => setView("projects")}
-          onOpenArchived={() => {
-            // The page shows at once; an archive still waiting for its undo
-            // is sent now, and the page reads its list again once it is.
-            setView("archived");
-            void actions.flush().then((sent) => {
-              if (sent) setFlushedRev((r) => r + 1);
-            });
-          }}
-          onOpenLogs={() => setView("logs")}
-          logsOpen={view === "logs"}
-          logUnseen={logDot.unseen}
-          projectsError={projectsError ?? error}
-          onPin={actions.pin}
-          onSettle={actions.settle}
-          onArchive={actions.archive}
-          notice={actions.notice}
-          onDismissNotice={actions.dismiss}
-        />
+        <ScheduledContext.Provider value={scheduled}>
+          <Sidebar
+            sessions={sessions}
+            projects={projects}
+            selectedId={view === "session" ? selectedId : undefined}
+            onSelect={onSelect}
+            onNewSession={startNew}
+            newSessionOpen={view === "new"}
+            loaded={loaded}
+            error={error}
+            grouping={grouping}
+            onGrouping={setGrouping}
+            rail={rail}
+            onRail={setRail}
+            narrow={narrow}
+            drawerOpen={drawerOpen}
+            onCloseDrawer={closeDrawer}
+            onOpenSettings={() => setView("settings")}
+            onOpenProjects={() => setView("projects")}
+            onOpenArchived={() => {
+              // The page shows at once; an archive still waiting for its undo
+              // is sent now, and the page reads its list again once it is.
+              setView("archived");
+              void actions.flush().then((sent) => {
+                if (sent) setFlushedRev((r) => r + 1);
+              });
+            }}
+            onOpenLogs={() => setView("logs")}
+            logsOpen={view === "logs"}
+            logUnseen={logDot.unseen}
+            projectsError={projectsError ?? error}
+            onPin={actions.pin}
+            onSettle={actions.settle}
+            onArchive={actions.archive}
+            notice={actions.notice}
+            onDismissNotice={actions.dismiss}
+          />
+        </ScheduledContext.Provider>
         {narrow && drawerOpen && (
           <div className="scrim" aria-hidden="true" onClick={closeDrawer} />
         )}
@@ -378,6 +399,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
               catalog={catalog}
               EventSource={EventSource}
               onStatus={onStatus}
+              onScheduled={onScheduled}
               onSeen={onSeen}
               onUpdated={onUpdated}
               onArchived={onArchived}

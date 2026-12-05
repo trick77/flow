@@ -8,6 +8,12 @@ export const timeline = {
   // Above a turn the agent began by itself: a background task ended or a
   // wake-up fired, no message asked for it.
   selfStarted: "Continued on its own",
+  // Above a turn a schedule fired; the time it was due follows.
+  triggered: {
+    wakeup: "Woke up",
+    cron: "Scheduled run",
+  },
+  triggeredAt: "due {{time}}",
   // A group's size and its failed steps, on its folded line.
   steps_one: "{{n}} step",
   steps_other: "{{n}} steps",
@@ -34,6 +40,53 @@ export const timeline = {
     // A later turn runs it again, on a row further down.
     continued: "continued below",
   },
+  // A task without an end, on a workflow's row.
+  taskStatusRunning: "running",
+  // What a task used: tokens (compact, exact on hover) and tool calls.
+  taskTokens_one: "{{n}} token",
+  taskTokens_other: "{{n}} tokens",
+  taskTokensTitle_one: "{{n}} token",
+  taskTokensTitle_other: "{{n}} tokens",
+  taskToolUses_one: "{{n}} tool use",
+  taskToolUses_other: "{{n}} tool uses",
+  // Stops just this background task; the turn and other tasks go on.
+  taskStop: "Stop",
+  taskStopAria: "Stop {{name}}",
+  // A workflow script (Claude's Workflow tool).
+  workflowRunning: "Running workflow",
+  workflowRan: "Ran workflow",
+  workflowScript: "Script",
+  // Claude's schedule tools: a wake-up, a scheduled prompt, its cancel, the
+  // list.
+  scheduleTools: {
+    wakeup: "Scheduled a wake-up",
+    wakeupRunning: "Scheduling a wake-up",
+    cronCreate: "Scheduled",
+    cronCreateRunning: "Scheduling",
+    cronDelete: "Cancelled schedule",
+    cronDeleteRunning: "Cancelling schedule",
+    cronList: "Listed schedules",
+    cronListRunning: "Listing schedules",
+  },
+  // A wake-up's delay and the time it fires.
+  wakeupIn: "in {{duration}}",
+  wakeupWhen: "in {{duration}} → {{time}}",
+  scheduleRecurring: "recurring",
+  scheduleOnce: "once",
+  scheduleCount_one: "{{n}} scheduled",
+  scheduleCount_other: "{{n}} scheduled",
+  scheduleField: {
+    reason: "Reason",
+    prompt: "Prompt",
+    schedule: "Schedule",
+    next: "Next run",
+    id: "Id",
+  },
+  // The bar of what the session has scheduled, above the composer.
+  scheduleBar: "Scheduled",
+  scheduleNext: "next {{time}}",
+  // A one-shot in the bar: when it fires, in the owner's time.
+  scheduleOnceAt: "Once at {{time}}",
   outcome: {
     interrupted: "interrupted",
     error: "ended with an error",

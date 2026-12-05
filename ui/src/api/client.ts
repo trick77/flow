@@ -355,18 +355,23 @@ export function checkArchive(sessionId: string): Promise<ArchiveCheck> {
 // interruptTurn stops the running turn; background stops the provider's
 // background tasks instead, while no turn is open; shells stops only the
 // owner's bash mode commands, the turn and background tasks go on; with
-// runId only that command's run (or the processes it left running).
+// runId only that command's run (or the processes it left running); taskId
+// stops only that one background task of the provider (a workflow, a
+// subagent, a shell task), the turn and the other tasks go on.
 export function interruptTurn(
   sessionId: string,
-  { background = false, shells = false, runId }: InterruptRequest = {},
+  { background = false, shells = false, runId, taskId }: InterruptRequest = {},
 ): Promise<void> {
-  const body: InterruptRequest | undefined = shells
-    ? runId !== undefined
-      ? { shells: true, runId }
-      : { shells: true }
-    : background
-      ? { background: true }
-      : undefined;
+  const body: InterruptRequest | undefined =
+    taskId !== undefined
+      ? { taskId }
+      : shells
+        ? runId !== undefined
+          ? { shells: true, runId }
+          : { shells: true }
+        : background
+          ? { background: true }
+          : undefined;
   return request<void>(
     "POST",
     `/api/sessions/${seg(sessionId)}/interrupt`,

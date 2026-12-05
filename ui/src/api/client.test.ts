@@ -139,6 +139,15 @@ describe("API client", () => {
     expect(fetchMock.mock.calls[1][0]).toBe("/api/sessions/s1/interrupt");
   });
 
+  it("stops one background task by its id alone", async () => {
+    fetchMock.mockResolvedValueOnce(respond(204));
+    await interruptTurn("s1", { taskId: "w8xclgdg6", background: true });
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1/interrupt");
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      taskId: "w8xclgdg6",
+    });
+  });
+
   it("treats an empty 2xx body as undefined", async () => {
     fetchMock.mockResolvedValueOnce(respond(202));
     await expect(sendMessage("s", { clientId: "c", text: "t" })).resolves.toBe(
