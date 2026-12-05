@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -25,8 +26,8 @@ import (
 // and the row's attempt (layout.SetupJobID), so a changed script or a retry is a new job, and the same id is the same
 // job across Flow's and flowd's restarts. The project_repos row keeps hash, attempt and status (projects.Setup*).
 // Flow compares at every bring-up, when a project is added (SetupProject) and before a session's host starts
-// (ProjectReady); jobs of one project run one at a time in project order under the project's lock, never the
-// sandbox's, so other projects never wait for them. A failed or timed-out script marks its repository failed, which
+// (ProjectReady; for a resume at most once per HostFreshFor); jobs of one project run one at a time in project order
+// under the project's lock, never the sandbox's, so other projects never wait for them. A failed or timed-out script marks its repository failed, which
 // blocks its project's sessions until the hash changes or the owner retries (RetrySetup); the sandbox goes on.
 
 // ErrSetupFailed means a repository's setup script exited with a status other than 0 or ran past its time limit, or
@@ -43,6 +44,26 @@ const setupGrace = 2 * time.Minute
 
 // setupPoll is how often a running job is asked about. A var for tests.
 var setupPoll = 2 * time.Second
+
+// setupPollFast is how often a running job is asked about during its first setupPollFastFor: a job that ends fast
+// (a config sync on a session resume) must not cost a full setupPoll of waiting. Past that window the job is a long
+// setup script and setupPoll takes over. Vars for tests.
+var (
+	setupPollFast    = 100 * time.Millisecond
+	setupPollFastFor = 3 * time.Second
+)
+
+// jobPollAfter waits out one poll interval. A var for tests.
+var jobPollAfter = time.After
+
+// jobPollWait is the wait before the next look at a job: setupPollFast while the last answer was a running job and
+// waiting began less than setupPollFastFor ago, else setupPoll. flowd unavailable (err set) always waits setupPoll.
+func jobPollWait(err error, waited time.Duration) time.Duration {
+	if err == nil && waited < setupPollFastFor {
+		return setupPollFast
+	}
+	return setupPoll
+}
 
 // setupLogPage bounds the lines one setup-log answer carries.
 const setupLogPage = flowdproto.JobLogPage
@@ -229,7 +250,8 @@ func (m *Manager) bringInNaming(ctx context.Context, api flowdproto.API, p proje
 	} else if err != nil {
 		return err
 	}
-	return m.syncProject(ctx, api, p, recheck, naming)
+	_, err = m.syncProject(ctx, api, p, recheck, naming)
+	return err
 }
 
 // syncProject makes sure the project's main checkouts exist (cloned, else fetched) and brings their setup scripts
@@ -244,22 +266,24 @@ func (m *Manager) bringInNaming(ctx context.Context, api flowdproto.API, p proje
 // on the same job. The answer: nil when every repository is done or has no script; ErrSetupFailed when one failed;
 // another error when one could not be settled (flowd away, a job cut off: it stays running for the next look).
 // The sync names its step (Sandbox.step) through an owner of its own, as naming says: checkout per repository,
-// setup_script while a job really runs (not one that only answers its kept result).
+// setup_script while a job really runs (not one that only answers its kept result). fetched is false when a
+// checkout's fetch failed.
 func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p projects.Project, recheck bool,
-	naming stepNaming) error {
+	naming stepNaming) (fetched bool, err error) {
 	repos, err := m.Projects.Repos(ctx, p.ID)
 	if err != nil {
-		return fmt.Errorf("repos of project %s: %w", p.ID, err)
+		return false, fmt.Errorf("repos of project %s: %w", p.ID, err)
 	}
 	removals, err := m.pendingRepoCleanups(ctx, p.Dir)
 	if err != nil {
-		return fmt.Errorf("repository cleanups of project %s: %w", p.ID, err)
+		return false, fmt.Errorf("repository cleanups of project %s: %w", p.ID, err)
 	}
 	var steps *stepper // nil names nothing
 	if naming != namesNone {
 		steps = m.beginProjectStep(p.ID)
 		defer steps.end()
 	}
+	fetched = true
 	states := make([]flowdproto.RepoState, len(repos))
 	broken := make([]bool, len(repos))
 	var failed, unsettled []error
@@ -269,7 +293,7 @@ func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p project
 		}
 		if err := m.finishRemovals(ctx, api, r, removals); err != nil {
 			if errors.Is(err, flowdproto.ErrUnavailable) || ctx.Err() != nil {
-				return fmt.Errorf("repo %s: %w", r.FullName, err)
+				return false, fmt.Errorf("repo %s: %w", r.FullName, err)
 			}
 			err = fmt.Errorf("its earlier removal from the project has not finished: %w", err)
 			m.noteRepoErr(r.ID, err)
@@ -282,7 +306,7 @@ func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p project
 		rs, err := api.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: r.FullName, DefaultBranch: r.DefaultBranch,
 			ProjectDir: p.Dir})
 		if err != nil && (errors.Is(err, flowdproto.ErrUnavailable) || ctx.Err() != nil) {
-			return fmt.Errorf("repo %s: %w", r.FullName, err) // the sandbox's trouble, not the repository's
+			return false, fmt.Errorf("repo %s: %w", r.FullName, err) // the sandbox's trouble, not the repository's
 		}
 		m.noteRepoErr(r.ID, err)
 		if err != nil {
@@ -293,6 +317,7 @@ func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p project
 			continue
 		}
 		if rs.FetchError != "" {
+			fetched = false
 			m.Log.Warn("fetch failed: the checkout goes on as it was", "project", p.ID, "repo", r.FullName,
 				"err", rs.FetchError)
 		}
@@ -311,9 +336,9 @@ func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p project
 		}
 	}
 	if len(failed) > 0 {
-		return errors.Join(failed...)
+		return fetched, errors.Join(failed...)
 	}
-	return errors.Join(unsettled...)
+	return fetched, errors.Join(unsettled...)
 }
 
 // finishRemovals runs the pending repository cleanups (removals, the project's) of r's directory before r is cloned:
@@ -420,15 +445,15 @@ func (m *Manager) setRepo(ctx context.Context, projectID string, r *projects.Rep
 
 // ProjectReady brings a project's checkouts and setup scripts up to date before a session's host starts (a fetch,
 // so a script changed on the default branch runs now): one EnsureRepo per repository here rather than a blob in
-// flowd's session answer, since the check must come before the host starts. It waits for the project's lock (a
-// running job of the project, a bring-up taking it in) as long as ctx lasts, as Ensure waits for a bring-up; the
-// work itself runs to its end without the caller. project_setup_failed while one of the project's scripts failed,
-// sandbox_unavailable when one could not be settled.
-func (m *Manager) ProjectReady(ctx context.Context, api flowdproto.API, projectID string) error {
-	repos, err := m.Projects.Repos(ctx, projectID)
-	if err != nil {
-		return err
-	}
+// flowd's session answer, since the check must come before the host starts. A resume (the session's worktrees exist)
+// within HostFreshFor of the start of the project's last clean fetch (a sync in which every repository fetched and
+// every script ended done) over the same repositories, with every repository's setup still done or without a script, answers nil without asking
+// flowd: a script pushed within the window runs at the first start or resume after it. A first start always syncs:
+// flowd cuts its worktrees from a fresh fetch, so it must run that commit's scripts. It waits for the
+// project's lock (a running job of the project, a bring-up taking it in) as long as ctx lasts, as Ensure waits for
+// a bring-up; the work itself runs to its end without the caller. project_setup_failed while one of the project's
+// scripts failed, sandbox_unavailable when one could not be settled.
+func (m *Manager) ProjectReady(ctx context.Context, api flowdproto.API, projectID string, resume bool) error {
 	unlock, err := m.projectLock(ctx, projectID)
 	if err != nil {
 		return err
@@ -437,15 +462,27 @@ func (m *Manager) ProjectReady(ctx context.Context, api flowdproto.API, projectI
 	// Read under the lock: a delete holds it while the rows go.
 	p, err := m.Projects.Get(ctx, projectID)
 	if errors.Is(err, projects.ErrNotFound) {
+		m.forgetFresh(projectID)
 		return apitypes.Fail(apitypes.ErrorCodeNotFound, "the project was deleted")
 	}
 	if err != nil {
 		return err
 	}
+	repos, err := m.Projects.Repos(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	if resume && m.isFresh(projectID, repos) {
+		return nil
+	}
+	gen := m.freshGeneration()
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx),
 		bringTimeout+time.Duration(len(repos))*(m.setupTimeout()+setupGrace))
 	defer cancel()
-	err = m.syncProject(wctx, api, p, false, namesScripts)
+	// The mark dates from the fetch's start, not the sync's end: a long setup script does not stretch the window.
+	began := freshNow()
+	fetched, err := m.syncProject(wctx, api, p, false, namesScripts)
+	m.markFresh(projectID, repos, gen, began, fetched && err == nil)
 	switch {
 	case err == nil:
 		return nil
@@ -453,6 +490,83 @@ func (m *Manager) ProjectReady(ctx context.Context, api flowdproto.API, projectI
 		return apitypes.Fail(apitypes.ErrorCodeProjectSetupFailed, err.Error())
 	}
 	return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+}
+
+// freshMark is a ProjectReady whose sync ended clean: when its fetch began (the window counts from the fetch, not
+// from the scripts' end), and the repository rows (ids, sorted) it covered.
+type freshMark struct {
+	at    time.Time
+	repos []string
+}
+
+// freshNow is the clock of the fresh marks. A var for tests.
+var freshNow = time.Now
+
+func repoIDs(repos []projects.Repo) []string {
+	ids := make([]string, len(repos))
+	for i, r := range repos {
+		ids[i] = r.ID
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// isFresh reports whether ProjectReady may skip its sync: a mark younger than HostFreshFor over the same
+// repositories, each of them done or without a script now (a failed, running or retried one syncs).
+func (m *Manager) isFresh(projectID string, repos []projects.Repo) bool {
+	if m.HostFreshFor <= 0 {
+		return false
+	}
+	for _, r := range repos {
+		if r.SetupStatus != projects.SetupDone && r.SetupStatus != projects.SetupNone {
+			return false
+		}
+	}
+	m.mu.Lock()
+	mk, ok := m.fresh[projectID]
+	m.mu.Unlock()
+	return ok && freshNow().Sub(mk.at) < m.HostFreshFor && slices.Equal(mk.repos, repoIDs(repos))
+}
+
+// freshGeneration is the count of dropFresh calls: a sync that began before one leaves no mark.
+func (m *Manager) freshGeneration() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.freshGen
+}
+
+// markFresh records ProjectReady's sync of repos, begun at generation gen and time at (before its fetch): a mark
+// dated at when it ended clean and no dropFresh came meanwhile, else none (an earlier mark goes too).
+func (m *Manager) markFresh(projectID string, repos []projects.Repo, gen uint64, at time.Time, clean bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !clean || gen != m.freshGen || m.HostFreshFor <= 0 {
+		delete(m.fresh, projectID)
+		return
+	}
+	if m.fresh == nil {
+		m.fresh = map[string]freshMark{}
+	}
+	m.fresh[projectID] = freshMark{at: at, repos: repoIDs(repos)}
+}
+
+// forgetFresh drops a project's mark (deleted, its setup retried).
+func (m *Manager) forgetFresh(projectID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.fresh, projectID)
+}
+
+// dropFresh drops every project's mark and tells FreshDropped: the checkouts may be new or gone (a bring-up, a
+// rebuild, a dropped connection).
+func (m *Manager) dropFresh() {
+	m.mu.Lock()
+	m.fresh = nil
+	m.freshGen++
+	m.mu.Unlock()
+	if m.FreshDropped != nil {
+		m.FreshDropped()
+	}
 }
 
 // RetrySetup gives every failed repository of the project a new attempt (a new job id) and starts them in the
@@ -486,6 +600,10 @@ func (m *Manager) RetrySetup(ctx context.Context, projectID string) error {
 			return err
 		}
 	}
+	if n > 0 {
+		// The retried rows read none until their job runs: a session's start must wait for it, not pass on a mark.
+		m.forgetFresh(projectID)
+	}
 	unlock()
 	if n == 0 {
 		return apitypes.Fail(apitypes.ErrorCodeConflict, "no setup script of this project failed")
@@ -499,6 +617,8 @@ func (m *Manager) RetrySetup(ctx context.Context, projectID string) error {
 // waitJob starts the job (or finds it) and polls it until it ended. flowd away for a moment (its restart) is waited
 // out: the start is asked again, which is idempotent, after the set is pushed again (a restarted flowd holds none
 // and starts no unit without it). A job that ended without a result is errJobCutOff: the next look starts it again.
+// A running job is looked at every setupPollFast for the first setupPollFastFor, then every setupPoll; flowd away
+// is asked again every setupPoll (jobPollWait).
 func (m *Manager) waitJob(ctx context.Context, api flowdproto.API, spec flowdproto.JobSpec) (flowdproto.JobState, error) {
 	return m.waitJobRunning(ctx, api, spec, nil)
 }
@@ -507,6 +627,7 @@ func (m *Manager) waitJob(ctx context.Context, api flowdproto.API, spec flowdpro
 // answers done at once (a kept result) never tells it.
 func (m *Manager) waitJobRunning(ctx context.Context, api flowdproto.API, spec flowdproto.JobSpec,
 	running func()) (flowdproto.JobState, error) {
+	began := time.Now()
 	st, err := api.StartJob(ctx, spec)
 	for {
 		switch {
@@ -527,7 +648,7 @@ func (m *Manager) waitJobRunning(ctx context.Context, api flowdproto.API, spec f
 				err = ctx.Err()
 			}
 			return st, fmt.Errorf("waiting for job %s: %w", spec.ID, err)
-		case <-time.After(setupPoll):
+		case <-jobPollAfter(jobPollWait(err, time.Since(began))):
 		}
 		if err != nil {
 			if perr := m.pushEnv(ctx, api); perr != nil {

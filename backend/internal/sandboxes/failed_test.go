@@ -116,7 +116,7 @@ func TestSetupFailed_toldOnEnteringFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitIdle(t, r.m)
-	if err := r.m.ProjectReady(ctx, api, pidTwo); err == nil {
+	if err := r.m.ProjectReady(ctx, api, pidTwo, false); err == nil {
 		t.Fatal("blocked project: no error")
 	}
 	mu.Lock()

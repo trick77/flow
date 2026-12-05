@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -85,13 +86,16 @@ type Service struct {
 	Titles Titler
 	// BeforeHost runs, with the session's flowd and its provider, before a call starts a session's host that does not
 	// run yet (a create, the first message after a stop), never for a host already running. It bounds its own work and
-	// cannot fail the start: the config sync. nil: none.
+	// cannot fail the start: the config sync. It runs alongside ProjectReady, and the host starts only once both
+	// ended; a failed ProjectReady cancels its ctx and waits for it to return. nil: none.
 	BeforeHost func(ctx context.Context, api flowdproto.API, provider string)
 	// ProjectReady runs, with the session's flowd, before a call starts a session's host that does not run yet: it
 	// fetches the project's repositories and runs a setup script whose hash changed, waiting for one that runs, and
 	// fails the start with project_setup_failed while a script of the project failed (sandboxes.Manager.ProjectReady).
-	// nil: none.
-	ProjectReady func(ctx context.Context, api flowdproto.API, projectID string) error
+	// resume: the session's host ran before (its worktrees exist, cut at an earlier start), so a recent fetch may
+	// stand in for this one; a first start cuts its worktrees from a fresh fetch and must see that commit's scripts.
+	// It runs alongside BeforeHost. nil: none.
+	ProjectReady func(ctx context.Context, api flowdproto.API, projectID string, resume bool) error
 	// Notify is told, by the follower, when a session starts waiting for the owner or its turn ends or fails: what is
 	// one of the Note* values; the hook reads the session as stored now (a title named after the follower began).
 	// Not for a done or failed older than noteMaxAge, nor for a turn a sandbox stop ended (one sandbox note covers
@@ -140,6 +144,13 @@ type Service struct {
 	// recoverRetry is, per session, the backoff of a recovery read that failed; recoverBusy the reads under way.
 	recoverRetry map[string]*recoverBackoff
 	recoverBusy  map[string]bool
+	// worktreesUnsure holds the sessions a remove step ran for (an archive, a failed create's undo) whose row stayed
+	// unarchived or undeleted: their worktrees may be gone, and flowd cuts a missing one from a fresh fetch, so their
+	// next start is no resume (resumes). Dropped once an EnsureSession worked (a start, closeLostTurn), or the session
+	// is archived or its row deleted; a project's delete removes only archived sessions' rows, whose entries went at
+	// the archive. In memory only: after Flow's restart the project's freshness marks are gone too, so that start
+	// fetches anyway.
+	worktreesUnsure map[string]bool
 	// flushing: FlushTitles began, no title call starts any more (guarded by mu, as titling.Go is).
 	flushing bool
 
@@ -405,6 +416,8 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 	// stopped sandbox stays stopped, then the row. A retry then neither finds a half-made session nor its leftovers.
 	undo := func(err error) (apitypes.Session, error) {
 		ctx := context.WithoutCancel(ctx)
+		// A row the delete below leaves keeps its recorded bases while the remove took the worktrees: no resume.
+		s.setWorktreesUnsure(se.ID, true)
 		if api, werr := s.Sandboxes.Warm(ctx); werr == nil {
 			if serr := s.stop(ctx, api, se.ID, true); serr != nil {
 				s.Log.Warn("removing a failed session in its sandbox", "session", se.ID, "err", serr)
@@ -412,6 +425,8 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 		}
 		if derr := s.Store.Delete(ctx, se.ID); derr != nil {
 			s.Log.Error("removing a failed session", "session", se.ID, "err", derr)
+		} else {
+			s.setWorktreesUnsure(se.ID, false) // the row is gone
 		}
 		// Gone like an archived one: the previews area drops what a request in the meantime left of it.
 		if s.Archived != nil {
@@ -1280,7 +1295,14 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 	if se.ArchivedAt != nil {
 		return nil, false, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
 	}
+	// The steps' times go into the line a started host logs: a slow resume is read off it. project_ms and config_ms
+	// are the one attempt that ran the hooks: a retry on a fresh flowd after an unreachable EnsureSession runs them
+	// not again, while sandbox_ms and session_ms add up over the attempts.
+	t0 := time.Now()
+	var sandboxD, specD, projectD, configD, sessionD time.Duration
 	sandbox := func() (flowdproto.API, error) {
+		ts := time.Now()
+		defer func() { sandboxD += time.Since(ts) }()
 		if mayStart {
 			return s.Sandboxes.Ensure(ctx)
 		}
@@ -1300,7 +1322,9 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 			return nil, false, err
 		}
 	}
+	ts := time.Now()
 	spec, err := s.Spec(ctx, se)
+	specD = time.Since(ts)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1317,17 +1341,17 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 			// it on the fresh flowd.
 			if running, err := hostRunning(ctx, api, se.ID); !errors.Is(err, flowdproto.ErrUnavailable) {
 				before = true
-				if !running && s.ProjectReady != nil {
-					if err := s.ProjectReady(ctx, api, se.ProjectID); err != nil {
+				if !running {
+					var err error
+					if projectD, configD, err = s.beforeHost(ctx, api, se); err != nil {
 						return nil, false, err
 					}
 				}
-				if !running && s.BeforeHost != nil {
-					s.BeforeHost(ctx, api, se.Provider)
-				}
 			}
 		}
+		ts := time.Now()
 		st, err := api.EnsureSession(ctx, spec)
+		sessionD += time.Since(ts)
 		if errors.Is(err, flowdproto.ErrUnavailable) && attempt == 0 {
 			s.Sandboxes.Forget() // a sandbox that stopped or restarted behind Flow's back
 			api = nil
@@ -1347,8 +1371,92 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 			return nil, false, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 		}
 		s.recordWorktrees(ctx, se.ID, st.Worktrees)
+		s.setWorktreesUnsure(se.ID, false) // flowd made sure they exist
+		if st.Started {
+			s.Log.Info("host started", "session", se.ID, "reason", spec.ResumeReason,
+				"sandbox_ms", sandboxD.Milliseconds(), "spec_ms", specD.Milliseconds(),
+				"project_ms", projectD.Milliseconds(), "config_ms", configD.Milliseconds(),
+				"session_ms", sessionD.Milliseconds(), "total_ms", time.Since(t0).Milliseconds())
+		}
 		return api, st.Started, nil
 	}
+}
+
+// beforeHost runs ProjectReady and BeforeHost side by side for a host about to start and returns once both ended,
+// with how long each took and ProjectReady's error: they share no lock and no path (the project's checkouts on the
+// work volume, the config checkout and Claude's memory on the home volume). A failed ProjectReady cancels
+// BeforeHost's ctx, so the start fails without waiting out the config sync's bound (the sync itself goes on detached);
+// BeforeHost has returned before this does. Accepted: the config sync runs at the start of this step, not right
+// before the host, so behind a long setup script the host starts on a config synced that long ago; and a start that
+// fails on its project's setup has still launched a sync, which ends and records on its own.
+func (s *Service) beforeHost(ctx context.Context, api flowdproto.API, se Session) (project, config time.Duration, err error) {
+	bctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var wg sync.WaitGroup
+	if s.BeforeHost != nil {
+		wg.Go(func() {
+			t0 := time.Now()
+			// Off the request's goroutine, net/http's recover does not reach here: a panic is logged and counts as a
+			// config sync that did not run, the start goes on.
+			defer func() {
+				if p := recover(); p != nil {
+					s.Log.Error("before host panicked: host starts without it", "session", se.ID, "panic", p,
+						"stack", string(debug.Stack()))
+				}
+				config = time.Since(t0)
+			}()
+			s.BeforeHost(bctx, api, se.Provider)
+		})
+	}
+	if s.ProjectReady != nil {
+		t0 := time.Now()
+		err = s.ProjectReady(ctx, api, se.ProjectID, s.resumes(ctx, se.ID))
+		project = time.Since(t0)
+		if err != nil {
+			cancel()
+		}
+	}
+	wg.Wait()
+	return project, config, err
+}
+
+// resumes reports whether the session's host ran before: it has worktrees and each has the base its first start
+// recorded (recordWorktrees, after flowd cut it). A read that fails, a base never recorded, or worktrees an archive
+// may have removed (worktreesUnsure) count as a first start: that one fetches. The rows are what Flow knows, not the
+// disk: a worktree directory removed behind Flow's back (by hand in a terminal) is cut anew by flowd on a resume that
+// skipped the fetch; Flow's own removals (archive, a failed create's undo, a deleted project's cleanup) end the
+// session or mark it here, and a rebuild or bring-up drops every mark.
+func (s *Service) resumes(ctx context.Context, id string) bool {
+	s.mu.Lock()
+	unsure := s.worktreesUnsure[id]
+	s.mu.Unlock()
+	if unsure {
+		return false
+	}
+	wts, err := s.Store.Worktrees(ctx, id)
+	if err != nil || len(wts) == 0 {
+		return false
+	}
+	for _, w := range wts {
+		if w.BaseSHA == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// setWorktreesUnsure records (or drops) that the session's worktrees may be gone (worktreesUnsure).
+func (s *Service) setWorktreesUnsure(id string, unsure bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !unsure {
+		delete(s.worktreesUnsure, id)
+		return
+	}
+	if s.worktreesUnsure == nil {
+		s.worktreesUnsure = map[string]bool{}
+	}
+	s.worktreesUnsure[id] = true
 }
 
 // hostRunning reports whether flowd says the session's host runs, with flowd's error: one (none there yet) counts as
@@ -1503,7 +1611,9 @@ func (s *Service) archive(ctx context.Context, id string, drop bool) error {
 		if check := archiveCheck(l); losesWork(check) {
 			return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
 		}
-		// Terminals and host are stopped already: only the remove is left.
+		// Terminals and host are stopped already: only the remove is left. From here the worktrees may go while the
+		// session stays unarchived (a failure below): its next start is no resume.
+		s.setWorktreesUnsure(id, true)
 		if err := api.StopSession(ctx, id, true); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
 			if !cleanupIncomplete(err) {
 				return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
@@ -1513,6 +1623,7 @@ func (s *Service) archive(ctx context.Context, id string, drop bool) error {
 				"err", err)
 		}
 	} else if !pending {
+		s.setWorktreesUnsure(id, true) // as above
 		if err := s.stop(ctx, api, id, true); err != nil {
 			if !cleanupIncomplete(err) {
 				return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
@@ -1525,6 +1636,7 @@ func (s *Service) archive(ctx context.Context, id string, drop bool) error {
 	if err := s.Store.Archive(ctx, id, pending); err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
+	s.setWorktreesUnsure(id, false) // archived: never started again
 	s.unfollow(id)
 	s.Publish(ctx, id)
 	if s.Archived != nil {
@@ -1667,6 +1779,7 @@ func (s *Service) closeLostTurn(ctx context.Context, api flowdproto.API, id stri
 		return
 	}
 	s.recordWorktrees(ctx, id, st.Worktrees)
+	s.setWorktreesUnsure(id, false) // flowd made sure they exist, as a start does
 	if !st.Started {
 		return
 	}

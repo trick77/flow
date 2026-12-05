@@ -68,6 +68,12 @@ const pushWaitTimeout = 5 * time.Second
 // configSyncWait bounds how long a Claude session's start waits for the config sync.
 const configSyncWait = 30 * time.Second
 
+// hostFreshFor is how long a clean fetch of a project's checkouts spares a session's resume another one (a first
+// start always fetches: flowd cuts its worktrees from a fresh fetch), and a synced config spares a Claude host start
+// its sync: a resume asked GitHub twice on every host start (measured ~0.7 s, plus the config sync). The price: a
+// change pushed within the window reaches a resumed session's host up to this much later.
+const hostFreshFor = 5 * time.Minute
+
 // discoveryTimeout bounds reading the OIDC provider's discovery document at start.
 const discoveryTimeout = 15 * time.Second
 
@@ -361,16 +367,20 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	if err := cs.Recover(ctx); err != nil {
 		return nil, nil, nil, err
 	}
-	// A Claude host starts with the owner's config as fresh as it gets in a bounded wait; a sync that takes longer
-	// finishes on its own, a failed one leaves the last good checkout.
+	// A Claude host starts with the owner's config synced within hostFreshFor: older (or failed, or of another
+	// repository) it syncs first in a bounded wait; a sync that takes longer finishes on its own, a failed one leaves
+	// the last good checkout. Nothing syncs the config at a bring-up: the mark goes with the manager's, so a new
+	// instance's first host start syncs.
 	svc.BeforeHost = func(ctx context.Context, api flowdproto.API, provider string) {
 		if provider != string(event.ProviderClaude) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(ctx, configSyncWait)
 		defer cancel()
-		_, _ = cs.Sync(ctx, api)
+		_, _ = cs.SyncStale(ctx, api, hostFreshFor)
 	}
+	manager.HostFreshFor = hostFreshFor
+	manager.FreshDropped = cs.ForgetFresh
 	// Archives made while a sandbox was stopped are finished when it is up again, and turns its stop cut off are
 	// closed.
 	// The janitor starts before any bring-up can call its hook; its first pass waits minutes anyway.

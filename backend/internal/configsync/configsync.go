@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -54,7 +55,7 @@ type Service struct {
 	// Publish sends an app event (profile.updated); nil: none.
 	Publish func(apitypes.AppEvent)
 	Log     *slog.Logger
-	// Now is the clock of the job ids; nil: time.Now.
+	// Now is the clock of the job ids and of SyncStale's age; nil: time.Now.
 	Now func() time.Time
 
 	mu sync.Mutex
@@ -65,12 +66,21 @@ type Service struct {
 	followAPI flowdproto.API
 	// lastSeq is the last job id's number given out.
 	lastSeq int64
+	// okAt is when the last run that was recorded ended not failed, okRepo the repository it synced, okGen the gen
+	// its run began under (SyncStale); zero okAt: none, or the last recorded one failed. The mark counts only while
+	// okGen is gen.
+	okAt   time.Time
+	okRepo string
+	okGen  uint64
+	// gen counts ForgetFresh calls; atomic, outside mu: ForgetFresh never waits for a run's profile writes.
+	gen atomic.Uint64
 }
 
 // run is one sync of repo ("": the unlink). done is closed once it ended; result is its outcome, recorded only
-// when the profile's repository was still repo.
+// when the profile's repository was still repo. gen is the Service's gen at its launch.
 type run struct {
 	repo   string
+	gen    uint64
 	start  profile.ConfigSync
 	done   chan struct{}
 	result profile.ConfigSync
@@ -108,6 +118,29 @@ func (s *Service) Sync(ctx context.Context, api flowdproto.API) (profile.ConfigS
 			return r.start, ctx.Err()
 		}
 	}
+}
+
+// SyncStale is Sync unless the last recorded run ended synced (not failed) for the profile's current repository
+// less than maxAge ago: then it returns the profile's state without a run. A sync under way is joined as Sync joins
+// it. maxAge <= 0 is Sync.
+func (s *Service) SyncStale(ctx context.Context, api flowdproto.API, maxAge time.Duration) (profile.ConfigSync, error) {
+	if maxAge > 0 {
+		s.mu.Lock()
+		p, err := s.Profile.Get(ctx)
+		fresh := err == nil && s.running == nil && !s.okAt.IsZero() && s.okGen == s.gen.Load() &&
+			s.okRepo == p.ConfigRepo && s.now().Sub(s.okAt) < maxAge
+		s.mu.Unlock()
+		if fresh {
+			return profile.ConfigSync{State: p.ConfigSyncState, Commit: p.ConfigCommit, Files: p.ConfigFiles}, nil
+		}
+	}
+	return s.Sync(ctx, api)
+}
+
+// ForgetFresh drops SyncStale's mark, also the one a run under way would set: the next SyncStale syncs (a new sandbox
+// instance may hold no checkout). It takes no lock: it runs where waiting is not allowed (Manager.FreshDropped).
+func (s *Service) ForgetFresh() {
+	s.gen.Add(1)
 }
 
 // Recover ends a sync the last process left recorded as running: it can never finish, so it becomes failed
@@ -170,7 +203,7 @@ func (s *Service) begin(ctx context.Context, api flowdproto.API) (*run, error) {
 
 // launch records "syncing" and starts r for p's repository. The caller holds mu.
 func (s *Service) launch(ctx context.Context, r *run, api flowdproto.API, p profile.Profile) error {
-	r.repo, r.start = p.ConfigRepo, syncing(p)
+	r.repo, r.start, r.gen = p.ConfigRepo, syncing(p), s.gen.Load()
 	if err := s.Profile.SetConfigSync(ctx, r.start); err != nil {
 		return err
 	}
@@ -200,11 +233,20 @@ func (s *Service) run(ctx context.Context, r *run, api flowdproto.API, spec flow
 	rctx, rcancel := context.WithTimeout(ctx, recordTimeout)
 	defer rcancel()
 	s.mu.Lock()
+	// Every run's end clears the mark: launch recorded syncing, and an outcome not recorded below (the profile
+	// unreadable, the write failed) leaves the row there, which an earlier mark must not answer from.
+	s.okAt, s.okRepo, s.okGen = time.Time{}, "", 0
 	p, err := s.Profile.Get(rctx)
 	current := err == nil && p.ConfigRepo == r.repo
 	if current {
-		if err := s.Profile.SetConfigSync(rctx, res); err != nil {
-			s.log().Error("config sync not recorded", "job", spec.ID, "err", err)
+		werr := s.Profile.SetConfigSync(rctx, res)
+		if werr != nil {
+			s.log().Error("config sync not recorded", "job", spec.ID, "err", werr)
+		}
+		// Only a recorded outcome marks: SyncStale answers from the profile row, which must not still read syncing.
+		if werr == nil && res.State != stateFailed && r.gen == s.gen.Load() {
+			// Under r.gen: a ForgetFresh from here on still voids it.
+			s.okAt, s.okRepo, s.okGen = s.now(), r.repo, r.gen
 		}
 	}
 	r.result = res
