@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -368,6 +369,60 @@ func TestObserve_effortPerTurn(t *testing.T) {
 	var e string
 	if err := r.db.QueryRowContext(t.Context(), `SELECT effort FROM metering_turns`).Scan(&e); err != nil || e != "default" {
 		t.Errorf("mid-turn effort %q, %v", e, err)
+	}
+}
+
+// Each turn keeps the context window's fill and limit as turn.ended reported them: a limit-less report leaves the
+// limit NULL, a turn without a report leaves both NULL.
+func TestObserve_contextPerTurn(t *testing.T) {
+	r := newRig(t, demoSession, "claude", "subscription_token")
+	at := ts("2026-11-26T12:00:00Z")
+	seq := int64(0)
+	ev := func(kind event.EventKind, turn string, p any) event.Event {
+		seq++
+		e, err := event.New(demoSession, kind, at.Add(time.Duration(seq)*time.Second), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.Seq, e.Turn = seq, turn
+		return e
+	}
+	ended := func(c *event.ContextUsage) event.TurnEnded {
+		return event.TurnEnded{Outcome: event.TurnOutcomeCompleted, DurationMs: 500, Context: c}
+	}
+	r.feed(t, r.rec(), []event.Event{
+		ev(event.KindSessionStarted, "", event.SessionStarted{Provider: "claude", Model: "m", Mode: "ask", Cwd: "/"}),
+		ev(event.KindTurnStarted, "t-1", event.TurnStarted{MessageID: "a", Model: "m"}),
+		ev(event.KindTurnEnded, "t-1", ended(&event.ContextUsage{Tokens: 41000, Limit: 200000})),
+		ev(event.KindTurnStarted, "t-2", event.TurnStarted{MessageID: "b", Model: "m"}),
+		ev(event.KindTurnEnded, "t-2", ended(&event.ContextUsage{Tokens: 52000})),
+		ev(event.KindTurnStarted, "t-3", event.TurnStarted{MessageID: "c", Model: "m"}),
+		ev(event.KindTurnEnded, "t-3", ended(nil)),
+	})
+	rows, err := r.db.QueryContext(t.Context(), `SELECT context_tokens, context_limit FROM metering_turns ORDER BY seq`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var got []string
+	for rows.Next() {
+		var tokens, limit sql.NullInt64
+		if err := rows.Scan(&tokens, &limit); err != nil {
+			t.Fatal(err)
+		}
+		cell := func(v sql.NullInt64) string {
+			if !v.Valid {
+				return "NULL"
+			}
+			return strconv.FormatInt(v.Int64, 10)
+		}
+		got = append(got, cell(tokens)+"/"+cell(limit))
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"41000/200000", "52000/NULL", "NULL/NULL"}; !slices.Equal(got, want) {
+		t.Errorf("context %v, want %v", got, want)
 	}
 }
 

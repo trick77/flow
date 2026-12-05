@@ -99,11 +99,12 @@ func (s SQL) RecordTurn(ctx context.Context, t Turn) error {
 	}
 	return s.insert(ctx, `INSERT INTO metering_turns (id, session_id, project_id, parent_session_id, seq, turn, repos,
 		provider, model, effort, credential_mode, started_at, ended_at, duration_ms, outcome, error_code, input_tokens,
-		output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, api_equivalent_usd)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		output_tokens, cache_read_tokens, cache_write_tokens, context_tokens, context_limit, cost_usd, api_equivalent_usd)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ID, t.SessionID, t.ProjectID, t.ParentSessionID, t.Seq, t.Turn, string(repos), t.Provider, t.Model,
 		effortOr(t.Effort), t.CredentialMode, store.Format(t.StartedAt), store.Format(t.EndedAt), t.DurationMs, t.Outcome, t.ErrorCode,
-		t.InputTokens, t.OutputTokens, t.CacheReadTokens, t.CacheWriteTokens, t.CostUSD, t.APIEquivalentUSD)
+		t.InputTokens, t.OutputTokens, t.CacheReadTokens, t.CacheWriteTokens, t.ContextTokens, t.ContextLimit, t.CostUSD,
+		t.APIEquivalentUSD)
 }
 
 // RecordTurnModel implements Store.

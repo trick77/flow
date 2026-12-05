@@ -378,6 +378,13 @@ func (r *Recorder) turn(ctx context.Context, se Session, e event.Event, p *event
 		t.InputTokens, t.OutputTokens = p.Usage.InputTokens, p.Usage.OutputTokens
 		t.CacheReadTokens, t.CacheWriteTokens = p.Usage.CacheReadTokens, p.Usage.CacheWriteTokens
 	}
+	if p.Context != nil {
+		tokens := p.Context.Tokens
+		t.ContextTokens = &tokens
+		if limit := p.Context.Limit; limit > 0 {
+			t.ContextLimit = &limit
+		}
+	}
 	t.APIEquivalentUSD = apiEquivalent(t.Provider, t.CredentialMode, p.CostUSD)
 	if err := r.Store.RecordTurn(ctx, t); err != nil {
 		return err
