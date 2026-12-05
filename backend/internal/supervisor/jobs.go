@@ -28,7 +28,8 @@ import (
 
 // Jobs: a repository's .flow/setup.sh, run once per script blob and attempt (layout.SetupJobID) and again after a
 // rebuild, which loses the results on the root filesystem, the config sync
-// (configsync.go), a new job on every sync, and a deleted project's cleanup (cleanup.go). Each job is a root unit
+// (configsync.go), a new job on every sync, a deleted project's cleanup and the removal of one repository's checkout
+// (cleanup.go). Each job is a root unit
 // flow-job-<id> running `flowd job` (RunJob): the runner owns the job's log and result in layout.JobDir (root 0700,
 // files opened without following links) and runs the script as the agent user, with a session's limits and the
 // environment a terminal of the subscription_login mode gets (caches, gh; the git identity from /etc/gitconfig,
@@ -148,7 +149,7 @@ func (s *Supervisor) setupScript(ctx context.Context, checkout, branch string) (
 	return commit, f[2], nil
 }
 
-// StartJob implements flowdproto.API for setup, config sync and project cleanup jobs: a job that ended (its result) or runs is
+// StartJob implements flowdproto.API for setup, config sync, project and repository cleanup jobs: a job that ended (its result) or runs is
 // reported as it is; otherwise its unit is started. A setup job's id must be the repository's layout.SetupJobID.
 func (s *Supervisor) StartJob(ctx context.Context, j flowdproto.JobSpec) (flowdproto.JobState, error) {
 	switch j.Kind {
@@ -158,6 +159,8 @@ func (s *Supervisor) StartJob(ctx context.Context, j flowdproto.JobSpec) (flowdp
 		return s.startConfigSync(ctx, j)
 	case flowdproto.JobProjectCleanup:
 		return s.startCleanup(ctx, j)
+	case flowdproto.JobRepoCleanup:
+		return s.startRepoCleanup(ctx, j)
 	}
 	return flowdproto.JobState{}, &codeError{code: flowdproto.CodeNotImplemented,
 		err: fmt.Errorf("%w: job kind %q", flowdproto.ErrNotImplemented, j.Kind)}
@@ -201,7 +204,7 @@ func (s *Supervisor) startSetup(ctx context.Context, j flowdproto.JobSpec) (flow
 // jobArgv is a job unit's command line, given its environment file and time limit.
 type jobArgv func(envFile string, timeout time.Duration) []string
 
-// startJobUnit is the start all three job kinds share (setup, config sync, project cleanup), under the job unit's
+// startJobUnit is the start every job kind shares (setup, config sync, project and repository cleanup), under the job unit's
 // lock: a job that ended or runs is reported as it is; otherwise prepare (the kind's checks, done only when the job
 // is to start) names the runner's command line and what to log, and the unit is started with the job's limits and
 // an environment file.
@@ -276,6 +279,9 @@ func (s *Supervisor) job(ctx context.Context, id string) (flowdproto.JobState, e
 	}
 	if _, _, ok := layout.ParseCleanupJobID(id); ok {
 		st.Kind = flowdproto.JobProjectCleanup
+	}
+	if _, _, ok := layout.ParseRepoCleanupJobID(id); ok {
+		st.Kind = flowdproto.JobRepoCleanup
 	}
 	if r, err := s.readResult(id); err == nil {
 		st.Done, st.ExitCode, st.TimedOut, st.Lines, st.Commit, st.Script, st.Files = true, r.ExitCode, r.TimedOut,
@@ -398,7 +404,8 @@ type jobArgs struct {
 	worktree string
 	// cloneURL and memory are a config sync's: the repository's URL and Claude Code's user memory.
 	cloneURL, memory string
-	// projectDir, sessions and root are a project cleanup's: what goes, below root (/ in a sandbox).
+	// projectDir, sessions and root are a project or repository cleanup's: what goes, below root (/ in a sandbox); a
+	// repository cleanup names its repository in repo.
 	projectDir, root string
 	sessions         []string
 	timeout          time.Duration
@@ -450,6 +457,11 @@ func RunJob(ctx context.Context, args []string, log *slog.Logger) error {
 			return errors.New("job: --id, --project-dir, --root, --log and --result are required")
 		}
 		return runCleanup(ctx, a, log)
+	case flowdproto.JobRepoCleanup:
+		if a.id == "" || a.projectDir == "" || a.repo == "" || a.root == "" || a.log == "" || a.result == "" {
+			return errors.New("job: --id, --project-dir, --repo, --root, --log and --result are required")
+		}
+		return runRepoCleanup(ctx, a, log)
 	}
 	return fmt.Errorf("job: unknown --kind %q", kind)
 }
@@ -601,6 +613,21 @@ func agentGit(ctx context.Context, dir string, args ...string) error {
 		return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// agentGitOutput runs git as the agent user in dir and returns its standard output; its error output only goes into
+// the error.
+func agentGitOutput(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // fixed git subcommands on flowd's paths
+	cmd.Dir, cmd.Env = dir, append(jobEnv(os.Environ()), "GIT_TERMINAL_PROMPT=0")
+	asAgent(cmd)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return string(out), nil
 }
 
 // asAgent makes cmd run as the agent user, with its groups, when the runner is root.

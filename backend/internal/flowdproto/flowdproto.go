@@ -522,6 +522,13 @@ const (
 	// link, its log directory, the project's directory in layout.Work (checkouts, worktrees) and its claims go.
 	// Idempotent: what is gone already counts as removed. Exit 0: all of it is gone.
 	JobProjectCleanup JobKind = "project_cleanup"
+	// JobRepoCleanup removes one repository's main checkout (Repo) from a project that stays (ProjectDir,
+	// layout.RepoCleanupJobID): every SessionIDs session (archived ones) first loses what an archive removes, its
+	// worktrees in every repository among them, and flowd's state of it; terminals in the checkout are closed. Then, as
+	// root and never through a link, the sessions' log directories and the checkout go; the project's other checkouts,
+	// sessions and claims stay. A checkout that still has a worktree registered (a live session's) is kept and the job
+	// fails. Idempotent: a checkout that is gone counts as removed. Exit 0: all of it is gone.
+	JobRepoCleanup JobKind = "repo_cleanup"
 )
 
 // JobSpec starts a job; idempotent by ID (a running or finished job with the ID is reported, not started again).
@@ -529,12 +536,14 @@ const (
 type JobSpec struct {
 	ID   string  `json:"id"`
 	Kind JobKind `json:"kind"`
-	// Repo is owner/name for JobSetup, the config repository for JobConfigSync (empty for a config sync: unlink).
+	// Repo is owner/name for JobSetup and JobRepoCleanup, the config repository for JobConfigSync (empty for a config
+	// sync: unlink).
 	Repo string `json:"repo"`
-	// ProjectDir is the project directory of a JobSetup's repository or a JobProjectCleanup's project
-	// (layout.ProjectDir); unused by a config sync.
+	// ProjectDir is the project directory of a JobSetup's or JobRepoCleanup's repository or a JobProjectCleanup's
+	// project (layout.ProjectDir); unused by a config sync.
 	ProjectDir string `json:"projectDir,omitempty"`
-	// SessionIDs are a JobProjectCleanup's sessions, every one the project had.
+	// SessionIDs are a JobProjectCleanup's sessions, every one the project had, or a JobRepoCleanup's: the archived
+	// sessions whose leftovers go with the checkout (optional).
 	SessionIDs []string `json:"sessionIds,omitempty"`
 	// DefaultBranch is a JobSetup's branch, as in RepoSpec. flowd reads the script from origin/<DefaultBranch> and
 	// refuses the job when its blob is not the one the id names (layout.SetupJobID).

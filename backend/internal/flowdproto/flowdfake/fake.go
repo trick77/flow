@@ -821,7 +821,8 @@ func (f *Fake) ReplyControl(_ context.Context, r flowdproto.ControlReply) error 
 
 // StartJob implements flowdproto.API: the job finishes at once with JobScript's output and exit code (with
 // HoldJobs it runs until FinishJob). A job that ran or runs is reported, not started again. A project cleanup's id
-// must be its project dir's (layout.CleanupJobID); its spec is kept like every other (JobSpecs).
+// must be its project dir's (layout.CleanupJobID), a repository cleanup's its repository's (layout.RepoCleanupJobID);
+// their specs are kept like every other (JobSpecs), and nothing is removed.
 func (f *Fake) StartJob(_ context.Context, j flowdproto.JobSpec) (flowdproto.JobState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -839,6 +840,14 @@ func (f *Fake) StartJob(_ context.Context, j flowdproto.JobSpec) (flowdproto.Job
 		if pd, _, ok := layout.ParseCleanupJobID(j.ID); !ok || pd != j.ProjectDir {
 			return flowdproto.JobState{}, fmt.Errorf("%w: job %s is no cleanup of %s", flowdproto.ErrInvalid, j.ID,
 				j.ProjectDir)
+		}
+	}
+	if j.Kind == flowdproto.JobRepoCleanup {
+		dir, dirOK := layout.RepoDir(j.Repo)
+		key, _, ok := layout.ParseRepoCleanupJobID(j.ID)
+		if !ok || !dirOK || !layout.ValidProjectDir(j.ProjectDir) || key != layout.SetupKey(j.ProjectDir, dir) {
+			return flowdproto.JobState{}, fmt.Errorf("%w: job %s is no cleanup of %s in %s", flowdproto.ErrInvalid,
+				j.ID, j.Repo, j.ProjectDir)
 		}
 	}
 	f.jobSpecs = append(f.jobSpecs, j)
