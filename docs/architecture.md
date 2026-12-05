@@ -421,7 +421,7 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
 | root fs `/opt/flow/releases/<v>/`, `/etc/flow/` | flowd, sidecar, config, Claude settings layer | versioned, root-owned |
 | home volume `/srv/flow-home/` | `claude/` (`CLAUDE_CONFIG_DIR`), `config/` + `data/` (XDG for OpenCode), `agent-config/` (config sync), `cache/{go-mod,go-build,golangci-lint,npm}` | one volume, kept apart from the root filesystem so it outlives a rebuild; the build and lint caches live there so a gate in a rebuilt sandbox starts warm (measured: a per-container GOCACHE left every new sandbox compiling ship, the project and the lint analysis cold), both are safe for concurrent use and Go trims unused build-cache entries itself |
 | image `/opt/ms-playwright` | Playwright's browsers | the volume is not mounted when the image is built |
-| tmpfs `/run/flow/` | sockets, `credentials/` (gh hosts.yml, provider env), `session-env/<id>.env` (root 0700: each host unit's EnvironmentFile), `secrets/<id>/<name>` and `secrets/<id>/.pending/<key>` (agent 0600 in agent 0700 directories, root 0711 above: a session's secrets and the values staged for its open secret requests, see 5), `projects.json` (the project list for `list_projects`) | gone at reboot, never on disk |
+| tmpfs `/run/flow/` | sockets, `credentials/` (gh hosts.yml, provider env), `session-env/<id>.env` (root 0700: each host unit's EnvironmentFile), `secrets/<id>/<name>` and `secrets/<id>/.pending/<key>` (agent 0600 in agent 0700 directories, root 0711 above: a session's secrets and the values staged for its open secret requests, see 5), `projects.json` (the project list for `list_projects`), `preview.json` (root 0644: scheme, domain, port of preview addresses for `preview`; absent while previews are off, see 6) | gone at reboot, never on disk |
 
 - **Project namespace.** Every project's checkouts, worktrees and directory claims sit below its `<project-dir>`:
   session names are unique only per project, and the repository directory drops the owner (`owner1/foo` and
@@ -670,10 +670,25 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
   SDK warns there that `canUseTool` is not invoked for ordinary calls. OpenCode: a permission rule the adapter sets.
   A call without a valid name or with a purpose that is empty or over 1000 characters is refused at once. Both agents'
   notes tell the model never to ask for a secret in chat.
+- **`preview`** (`port` 1-65535 and/or `paths`, absolute or relative to the session's `cwd`, else `dir`): the owner
+  cannot reach the sandbox's loopback, so an agent that says "open localhost:5173" hands out a dead link. The tool
+  answers one line per item, `<port>: <origin>` and `<path>: <port-0 origin>/<worktree dir name>/<path in it>`
+  (segments escaped), the origin built as `preview.URL` builds it (`flow-<short>-<port>.<domain>`, `:<port>` in dev
+  mode). Read-only (`readOnlyHint`), no channel to Flow: it reads `/run/flow/preview.json` and
+  the session's spec (`layout.SessionSpecFile`, for `cwd`/`dir` and the worktrees) fresh on every call, and only
+  builds addresses; whether something listens is the proxy's business. Errors: neither argument, a port out of
+  range, no `preview.json` (previews off), one that does not parse, a session id without a short id or without a
+  readable spec, a path that is not a regular file, or outside every worktree after symlinks are resolved (a link
+  out is refused), a relative path without a working directory. `preview.json` (`{scheme, domain, port}`, root 0644)
+  is written by flowd from the environment push (`Env.Preview`, set by Flow from `BACKEND_PREVIEW_DOMAIN`: https
+  and port 0 behind the proxy, http and Flow's own port in dev mode); a push without it (previews off, or an older
+  Flow) removes the file, a failed write is retried at the next push. Both agents' notes carry the same sentence:
+  the owner cannot reach localhost or 127.0.0.1 of the sandbox, call `preview` and give them the address it returns.
 - **Claude**: the SDK's `mcpServers: {flow: {type: "stdio", command, args, env}}`
   ([typescript](https://code.claude.com/docs/en/agent-sdk/typescript)), set by the host's start spec. Claude Code
   defers MCP tools until the model searches for them, so the host also appends a short note naming the server,
-  `list_projects` and `request_secret` to the system prompt; it depends on nothing per session (only the server's `env` does).
+  `list_projects`, `request_secret` and `preview` to the system prompt; it depends on nothing per session (only the
+  server's `env` does): no preview domain, no short id, no address in it, the tool reads those at call time.
 - **OpenCode**: the session's adapter registers the server at runtime, `PUT
   /api/experimental/mcp/flow?location[directory]=<session dir>` with `{config: {type: "local", command:
   [<BinDir>/flowd, mcp], environment}}`, on every `server.connected`, off the frame path. Measured on opencode 2.4.2: a
@@ -686,7 +701,13 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
 - **Identical prefix.** A session started by another gets exactly what any session gets: the same system prompt
   preset, the same settings layer, the same MCP list and tools, the same MCP note; everything specific to it (the
   parent's instructions) is its first user message. So its prompt prefix matches the parent's and every other
-  session's and hits the cache.
+  session's and hits the cache. The `preview` sentence keeps it so: it names the tool, never an address.
+
+**Why the timeline card comes from the agent's text.** Under OpenCode a call of `preview` reaches the event log as an
+`execute` call without structured arguments, and tool results carry no text, so neither the call nor its result
+says which address was handed out. The UI therefore derives the preview card from preview addresses (hosts of the
+session on the preview domain) in the assistant's text, the same way under both agents; the agent's notes make it
+write the address there.
 
 **Child-session tools** (designed, not built: of what follows only the token's delivery exists, nothing reads it):
 
@@ -1181,7 +1202,7 @@ which serve code the agents wrote, every cookie set for the parent domain (`Doma
 provider's sign-in among them. The drop list (`BACKEND_PREVIEW_DROP_COOKIES`, default `authelia_session`) keeps
 those out of the apps; any other app's parent-domain cookie must be added to it. A preview domain of its own (another
 site) avoids the issue entirely: no cookie of Flow's site reaches it. `short` is the last 12 hex digits of the
-session id (a UUIDv7's random last group), the port is canonical 1-65535; exactly one label sits before the domain. Flow dispatches such hosts before anything else, so a
+session id (a UUIDv7's random last group), the port is canonical 0-65535; exactly one label sits before the domain. Flow dispatches such hosts before anything else, so a
 preview host never reaches `/api/*` or the UI; the request goes through flowd's `Port` reverse proxy (HTTP and
 WebSocket) to localhost:<port> inside the sandbox. A host whose short id matches no session, or more than one, or an
 archived one, is a 404 page; a sandbox that is not warm a 503 page: a preview never starts the sandbox. The cookie
@@ -1189,22 +1210,41 @@ is checked before the session is looked up, so a request without one costs no da
 30 s (an archive takes effect within that). Each served request counts as activity of the session (`Touch`, at most
 once a minute).
 
+Previews open only in a browser tab of their own (the header's Preview button points it at a ticket); Flow frames
+nothing (owner decision).
+
+- Port 0: the session's worktree files, for HTML an agent wrote without a dev server. Served through flowd's
+  `GET /v1/sessions/{id}/files/{path...}`; the host path is `/<worktree dir name>/<path in it>`, `/` itself names no
+  worktree and is a 404 page. Read-only: GET and HEAD (else a 405 page), no `.git` segment, no listing, a directory
+  redirects to its slash and serves its `index.html`, `Cache-Control: no-store`. flowd runs as root and the worktree
+  belongs to the agent, so every open goes through an `os.Root` of the worktree (no way out by `..` or a symlink),
+  non-blocking (a planted FIFO cannot hold the request), regular files only, and a hard link to a file the worktree's
+  owner does not own is refused (the shape of a root-only file linked in); every refusal is the same 404 page. Same
+  ticket, cookie and site rule as a port; the other-session port check does not apply, the host's short id already
+  names the session. What the signed-in owner can read there: every file in the session's worktrees, untracked and
+  ignored ones too, an `.env` among them. The agent reads them anyway; the cookie and the site rule keep everyone
+  else out.
 - Ticket: `createPreviewTicket` hands the UI `<preview origin>/__flow/ticket?t=<token>`: 32 random bytes, in memory,
-  valid 60 s, one use, bound to that host. Redeemed, it sets the host's cookie and redirects to `/` with
+  valid 60 s, one use, bound to that host. Optional `to`: the path (query allowed) the redeem lands on instead of `/`;
+  a single leading slash, no `//`, no backslash (a browser may read it as a slash), no control characters, at most
+  2048 bytes, else `invalid_request`. Redeemed, it sets the host's cookie and answers 303 with `to` as a relative
+  `Location` (never `http.Redirect`, which would clean it; relative, it cannot leave the preview origin) and
   `Referrer-Policy: strict-origin` (the redirected request keeps the navigation's Referer, Flow's origin, which the
   site rule below needs; the token is never in a Referer, the referrer is the page that navigated) and
   `Cache-Control: no-store`; a failed redemption is a 403 page with `no-referrer` and logged, never the token (the
   access log never logs a query).
+- Signed out (no valid cookie): a 403 page linking to Flow's origin with `?preview=<host label>&to=<path asked for>`,
+  so the UI can open that preview from its session and land on the same path. Built before any session lookup: the
+  label and path come from the request alone, a request without a cookie still costs no database query.
 - Cookie: `__Host-flow-preview` (Secure, HttpOnly, Path=/, no Domain, SameSite=None, Partitioned), value
-  `<expiry unix>.<HMAC-SHA256(key, host|expiry)>`, 12 h, so it holds for its host only. Flow no longer frames
-  previews (owner decision): the UI opens every one in a new tab (the header's Preview button) and points it at the
-  ticket, a top-level navigation that needs neither attribute. SameSite=None and CHIPS remain from the framed design
-  (a frame on a preview domain of its own is cross-site to Flow, a Lax cookie set in it refused); the server still
-  sets them. Other sites are kept out by the site rule below, not by SameSite. Dev mode (http) sets `flow-preview`,
-  not Secure, SameSite=Lax: SameSite=None needs Secure, which browsers do not reliably accept on
-  `http://*.localhost`. The key is HKDF-SHA256 of
-  `BACKEND_SESSION_SECRET` (info "flow preview cookie"), random per process in dev mode: a restart there signs
-  previews out. Every request but the ticket needs it, else a 403 page.
+  `<expiry unix>.<HMAC-SHA256(key, host|expiry)>`, 12 h, so it holds for its host only. `__Host-` and the HMAC bind
+  it to the exact host: one session's preview cannot read or reuse another's. The ticket is a top-level navigation,
+  which a Lax cookie serves as well; SameSite=None and CHIPS are left from the framed design (a frame on a preview
+  domain of its own is cross-site to Flow, a Lax cookie set in it refused) and the server still sets them. Other
+  sites are kept out by the site rule below, not by SameSite. Dev mode (http) sets `flow-preview`, not Secure,
+  SameSite=Lax: SameSite=None needs Secure, which browsers do not reliably accept on `http://*.localhost`. The key is
+  HKDF-SHA256 of `BACKEND_SESSION_SECRET` (info "flow preview cookie"), random per process in dev mode: a restart
+  there signs previews out. Every request but the ticket needs it, else the signed-out page.
 - Cookies to the app: the browser's cookies as it sent them (a dev app's login works), but for Flow's preview cookie
   and the drop list's names (exact, case-sensitive); `Authorization` never. A parent-domain cookie missing from the
   list reaches every preview app.
@@ -1222,7 +1262,7 @@ once a minute).
 - Listing: `listPreviews` reads flowd's port scan (`Ports`): the session's own listeners, unattributed ones
   (`shared`), and ports opened with `openPreview` (kept in Flow's memory, dropped once the session is found archived
   or gone; `listening: false` while nothing listens). flowd's own error answer to the scan is `upstream`; a flowd that
-  cannot be reached is `sandbox_unavailable`.
+  cannot be reached is `sandbox_unavailable`. The UI shows the list under the header's Preview button.
 - Residual risk: a preview page's script can still set a cookie with `Domain=<preview domain>` through
   `document.cookie`, which Flow cannot strip. It reaches every session's previews (one session's app could plant a
   cookie in another's). On a subdomain of Flow's domain a script can also set one for the parent domain, which Flow
