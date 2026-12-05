@@ -2,6 +2,7 @@ import {
   act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -9,6 +10,9 @@ import {
 import { createElement } from "react";
 
 import { App } from "./App";
+import { trackSend, useSends } from "./shell/SessionView";
+import { foldEvents } from "./timeline/fold";
+import { emptyStream } from "./timeline/state";
 import type {
   ArchiveCheck,
   Project,
@@ -1451,6 +1455,44 @@ describe("App", () => {
       });
     });
     await waitFor(() => expect(archivedGets).toBe(3));
+  });
+
+  it("frees a session's sends when its row archives it", async () => {
+    const server: Server = {
+      sessions: [
+        summary({}),
+        summary({
+          id: "s2",
+          title: "Second one",
+          lastActivityAt: "2026-11-26T10:00:00Z",
+        }),
+      ],
+      projects: [project],
+      calls: [],
+    };
+    serve(server);
+    // A send of s2 whose POST never answers: only the archive ends it.
+    trackSend(
+      "s2",
+      { messageId: "m9", text: "hello", ts: "2026-11-26T12:00:00Z" },
+      new Promise(() => undefined),
+      false,
+    );
+    const sends = () =>
+      renderHook(() => useSends("s2", foldEvents(emptyStream))).result.current;
+    expect(sends().list).toHaveLength(1);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Persist the sidebar width",
+    });
+    await rowAction("Second one", en.sidebar.archiveRow);
+    // Sent now, not after the undo window.
+    fireEvent.click(screen.getByRole("button", { name: en.sidebar.archived }));
+    await waitFor(() =>
+      expect(server.calls).toContain("DELETE /api/sessions/s2"),
+    );
+    await waitFor(() => expect(sends()).toEqual({ list: [] }));
   });
 
   it("opens the most recent set-aside session when no other is left", async () => {

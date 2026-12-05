@@ -28,7 +28,7 @@ import {
 } from "./shell";
 import { SIDEBAR_ID } from "./shell/drawer";
 import { ErrorBoundary, Fallback, ViewBoundary } from "./shell/ErrorBoundary";
-import { ArchiveConfirm, type Echo } from "./shell/SessionView";
+import { ArchiveConfirm, forgetSends, type Echo } from "./shell/SessionView";
 import {
   lastUse,
   orderSessions,
@@ -57,7 +57,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     setStatus,
     setSeen,
     patch,
-    apply,
+    apply: applyList,
     hide,
     unhide,
     hidden,
@@ -66,6 +66,15 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     logAlertId,
     reload,
   } = useSessions(EventSource);
+  // Every answer the lists take: an archived session's sends go with it,
+  // whether its own view or a row archived it.
+  const apply = useCallback(
+    (e: Parameters<typeof applyList>[0]) => {
+      if (e.kind === "session.removed" && e.sessionId) forgetSends(e.sessionId);
+      applyList(e);
+    },
+    [applyList],
+  );
   // The Log row's dot: a warning or error the owner has not seen.
   const logDot = useLogDot(logAlertId);
   // A row's pin, mark done and archive, each undoable from the notice.

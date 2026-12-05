@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -31,6 +32,7 @@ import type {
   Worktree,
 } from "../api/types.gen";
 import { Composer } from "../composer";
+import type { SendOutcome } from "../composer/Composer";
 import { PANEL_ID, ReviewPanel } from "../panel";
 import { formatNumber } from "../i18n/format";
 import {
@@ -65,6 +67,7 @@ import {
   previewFiles,
   shownSchedule,
   withPreviews,
+  type Folded,
   type UserItem,
 } from "../timeline/fold";
 import { Header, type RepoEntry } from "./Header";
@@ -362,10 +365,314 @@ function MoreMenu({
   );
 }
 
-// Echo is the first message of a session just started, as sent: shown at the
-// top until its message.user arrives (messageId is the start's client id,
-// which that event carries).
+// Echo is a message as the browser sent it, shown before the log has it:
+// messageId is the send's client id, which its message.user and
+// message.queued carry. The first message of a session just started stands
+// above all the log holds; one sent from the composer below it (Sent).
 export type Echo = { messageId: string; text: string; ts: string };
+
+// Sent is a message sent from the composer that the log does not hold yet.
+// Its echo shows at the end of the timeline, with the working row under it,
+// until the log has it.
+export type Sent = Echo & {
+  // The server took it: its POST answered.
+  answered?: boolean;
+  // Its POST failed while the composer that sent it was gone: no echo; the
+  // next composer of the session that can takes the text back (failedSend).
+  failed?: ErrorCode;
+};
+
+// Sends is what a session's view needs of its composer's sends across a
+// switch: the ones not in the log yet, in send order, and last, the one
+// sent last, for withSent's bridge.
+export type Sends = { list: readonly Sent[]; last?: Echo };
+
+// landedIn tells whether the log holds the message: a user item of its id,
+// or the queue.
+function landedIn(folded: Folded, id: string): boolean {
+  const prefix = `msg:${id}:`;
+  return (
+    folded.items.some((i) => i.type === "user" && i.key.startsWith(prefix)) ||
+    folded.queue.some((q) => q.messageId === id)
+  );
+}
+
+// The sends per session, outside the view: a send to a sandbox that starts
+// can take a minute, and a switch to another session and back must find it
+// (its stream state survives in useSessionStream's cache too). An entry
+// ends when the log holds the message (a mounted view sees that), when its
+// POST failed (the composer that sent it put the text back; if that one was
+// gone, it stays as failed until a composer of the session takes it), when
+// no view of the session was mounted for ANSWERED_MS after its answer, and
+// with the session's archive (forgetSends).
+const NO_SENDS: Sends = { list: [] };
+const sendStore = new Map<string, Sends>();
+const sendListeners = new Set<() => void>();
+// The views of each session mounted now, and the drop timer of a session
+// with none.
+const views = new Map<string, number>();
+const dropTimers = new Map<string, ReturnType<typeof setTimeout>>();
+// The message's event follows the answer within moments; a view that comes
+// back later reads the message from the log.
+export const ANSWERED_MS = 10_000;
+// turn.started and session.status follow message.user at once: a bridge
+// this long with no turn means none comes (an idle session's message).
+export const BRIDGE_MS = 2_000;
+
+function updateSends(sessionId: string, fn: (s: Sends) => Sends): void {
+  const prev = sendStore.get(sessionId) ?? NO_SENDS;
+  const next = fn(prev);
+  if (next === prev) return;
+  if (next.list.length > 0 || next.last !== undefined) {
+    sendStore.set(sessionId, next);
+  } else {
+    sendStore.delete(sessionId);
+    cancelDrop(sessionId);
+  }
+  for (const l of sendListeners) l();
+}
+
+function subscribeSends(l: () => void): () => void {
+  sendListeners.add(l);
+  return () => sendListeners.delete(l);
+}
+
+function cancelDrop(sessionId: string): void {
+  const t = dropTimers.get(sessionId);
+  if (t !== undefined) clearTimeout(t);
+  dropTimers.delete(sessionId);
+}
+
+// pending: the send's POST has not answered yet.
+const pending = (s: Sends, id: string) =>
+  s.list.some((x) => x.messageId === id && !x.answered && !x.failed);
+
+// scheduleDrop drops a session's answered sends and its bridge ANSWERED_MS
+// from now, unless a view of it mounts meanwhile.
+function scheduleDrop(sessionId: string): void {
+  cancelDrop(sessionId);
+  if ((views.get(sessionId) ?? 0) > 0) return;
+  const s = sendStore.get(sessionId);
+  if (!s || (s.last === undefined && !s.list.some((x) => x.answered))) return;
+  dropTimers.set(
+    sessionId,
+    setTimeout(() => {
+      dropTimers.delete(sessionId);
+      updateSends(sessionId, (s) => ({
+        list: s.list.filter((x) => !x.answered),
+        last: s.last && pending(s, s.last.messageId) ? s.last : undefined,
+      }));
+    }, ANSWERED_MS),
+  );
+}
+
+// trackSend remembers a send while its POST is open (outcome: how it ended)
+// and after, and tells whether its echo shows. While a turn runs (running,
+// per the events) a send queues: no echo, the queue bar shows it within
+// moments; the text stays in the box until the answer. Behind a message not
+// in the log yet it shows after that one's.
+export function trackSend(
+  sessionId: string,
+  e: Echo,
+  outcome: Promise<SendOutcome>,
+  running: boolean,
+): boolean {
+  const id = e.messageId;
+  if (!running) {
+    updateSends(sessionId, (s) => ({
+      list: [...s.list.filter((x) => x.messageId !== id), e],
+      last: e,
+    }));
+  }
+  void outcome.then((r) => {
+    if (r.ok) {
+      updateSends(sessionId, (s) =>
+        pending(s, id)
+          ? {
+              ...s,
+              list: s.list.map((x) =>
+                x.messageId === id ? { ...x, answered: true } : x,
+              ),
+            }
+          : s,
+      );
+      scheduleDrop(sessionId);
+      return;
+    }
+    updateSends(sessionId, (s) => ({
+      list: [
+        ...s.list.filter((x) => x.messageId !== id),
+        ...(r.returned ? [] : [{ ...e, failed: r.error }]),
+      ],
+      last: s.last?.messageId === id ? undefined : s.last,
+    }));
+  });
+  return !running;
+}
+
+// takeFailed ends a failed send whose text a composer took back.
+export function takeFailed(sessionId: string, id: string): void {
+  updateSends(sessionId, (s) =>
+    s.list.some((x) => x.messageId === id)
+      ? { ...s, list: s.list.filter((x) => x.messageId !== id) }
+      : s,
+  );
+}
+
+// forgetSends drops a session's sends (its archive).
+export function forgetSends(sessionId: string): void {
+  updateSends(sessionId, () => NO_SENDS);
+  cancelDrop(sessionId);
+}
+
+// clearSends forgets every send (tests).
+export function clearSends(): void {
+  for (const t of dropTimers.values()) clearTimeout(t);
+  dropTimers.clear();
+  sendStore.clear();
+}
+
+// useSends is the session's sends. The ones the log holds go: from there on
+// it shows them, a read-back after a reconnect included. While a view of
+// the session is mounted an answered send stays until then; the drop of
+// ANSWERED_MS runs only while none is. The bridge ends BRIDGE_MS after its
+// message landed.
+export function useSends(sessionId: string, folded: Folded): Sends {
+  const sends = useSyncExternalStore(
+    subscribeSends,
+    () => sendStore.get(sessionId) ?? NO_SENDS,
+  );
+  useEffect(() => {
+    views.set(sessionId, (views.get(sessionId) ?? 0) + 1);
+    cancelDrop(sessionId);
+    return () => {
+      const n = (views.get(sessionId) ?? 1) - 1;
+      if (n > 0) views.set(sessionId, n);
+      else views.delete(sessionId);
+      scheduleDrop(sessionId);
+    };
+  }, [sessionId]);
+  useEffect(() => {
+    updateSends(sessionId, (s) =>
+      s.list.some((x) => landedIn(folded, x.messageId))
+        ? { ...s, list: s.list.filter((x) => !landedIn(folded, x.messageId)) }
+        : s,
+    );
+  }, [sessionId, folded]);
+  const landed =
+    sends.last && landedIn(folded, sends.last.messageId)
+      ? sends.last.messageId
+      : undefined;
+  useEffect(() => {
+    if (landed === undefined) return;
+    const t = setTimeout(
+      () =>
+        updateSends(sessionId, (s) =>
+          s.last?.messageId === landed ? { ...s, last: undefined } : s,
+        ),
+      BRIDGE_MS,
+    );
+    return () => clearTimeout(t);
+  }, [sessionId, landed]);
+  return sends;
+}
+
+// withSent is the timeline as shown with the composer's sends: the echo of
+// each one the log does not hold yet at the end, in send order (a
+// session.resumed that came meanwhile stands above them, as in the log),
+// and working: the working row shows for them, its clock counting from the
+// first. Down, the stream delivers nothing: only a send whose POST is still
+// open (it starts the sandbox) shows. Once the log has the message the
+// events rule, but for one bridge: the message sent last is the last item
+// and nothing was read after it, or only its turn's start (turn.started
+// and session.status follow it at once). Never while down: the session's
+// row is the truth there.
+export function withSent(
+  base: Folded,
+  { list, last }: Sends,
+  down: boolean,
+): { folded: Folded; working: boolean } {
+  const echoes = list.filter(
+    (s) => !s.failed && !(down && s.answered) && !landedIn(base, s.messageId),
+  );
+  if (echoes.length > 0) {
+    const items: UserItem[] = echoes.map((s) => ({
+      type: "user",
+      key: `echo:${s.messageId}`,
+      text: s.text,
+      ts: s.ts,
+      origin: "user",
+    }));
+    return {
+      folded: {
+        ...base,
+        items: [...base.items, ...items],
+        turnStartedAt: echoes[0].ts,
+      },
+      working: true,
+    };
+  }
+  const tail = base.items[base.items.length - 1];
+  const prefix = `msg:${last?.messageId}:`;
+  const none = { folded: base, working: false };
+  if (
+    down ||
+    last === undefined ||
+    tail?.type !== "user" ||
+    !tail.key.startsWith(prefix)
+  ) {
+    return none;
+  }
+  const seq = Number(tail.key.slice(prefix.length));
+  if (!base.turnOpen && base.readSeq !== seq) return none;
+  // The row keeps the echo's clock while it bridges.
+  return { folded: { ...base, turnStartedAt: last.ts }, working: true };
+}
+
+// shownTimeline is the session's timeline as shown, and whether the working
+// row shows for a send (withSent). Down, the agent process went with the
+// sandbox: its tasks run no more (hostGone). The agent's preview addresses
+// get their card below its text: the session's short id names its preview
+// hosts, the log does not know it. The start's echo stands above the log
+// until its own message.user is folded.
+export function shownTimeline(
+  folded: Folded,
+  {
+    down,
+    short,
+    sends,
+    echo,
+  }: {
+    down: boolean;
+    short: string;
+    sends: Sends;
+    echo?: Echo;
+  },
+): { folded: Folded; working: boolean } {
+  const base = withPreviews(down ? hostGone(folded) : folded, short);
+  const view = withSent(base, sends, down);
+  const prefix = `msg:${echo?.messageId}:`;
+  if (
+    !echo ||
+    folded.items.some((i) => i.type === "user" && i.key.startsWith(prefix))
+  )
+    return view;
+  const item: UserItem = {
+    type: "user",
+    key: `echo:${echo.messageId}`,
+    text: echo.text,
+    ts: echo.ts,
+    origin: "user",
+  };
+  return {
+    ...view,
+    folded: {
+      ...view.folded,
+      ended: true,
+      items: [item, ...view.folded.items],
+    },
+  };
+}
 
 // SessionView is one session: header, timeline, composer, terminal drawer.
 // Mount it with key={session.id}: a switch starts a fresh stream.
@@ -396,8 +703,8 @@ export function SessionView({
   archiveAsk?: ArchiveCheck | null;
   onConfirmArchive?: () => void;
   onCancelArchive?: () => void;
-  // echo: the first message of a session just started, shown before its
-  // message.user arrives.
+  // echo: the first message of a session just started, shown above the log
+  // before its message.user arrives.
   echo?: Echo;
   // catalog names the session's model and offers the models and modes to
   // change to; without it the model id shows, read-only.
@@ -439,33 +746,37 @@ export function SessionView({
     sinceSeq: session.lastSeq,
   });
   const folded = useMemo(() => foldEvents(stream), [stream]);
-  // Down, the agent process went with the sandbox: its tasks run no more.
-  // An echo stands at the top until its own message.user is folded, one
-  // bubble at any time; while it does there is something to show, so the
-  // timeline appears at once (ended) rather than after the read-back.
-  // The agent's preview addresses get their card below its text: the
-  // session's short id names its preview hosts, the log does not know it.
+  // The composer's sends the log does not hold yet (withSent).
+  const sends = useSends(session.id, folded);
+  // The start's echo stands above the log until its own message.user is
+  // folded, the composer's at its end until theirs is (or their queue
+  // entry): one bubble at any time. With the start's echo there is
+  // something to show, so the timeline appears at once (ended) rather than
+  // after the read-back.
   const short = shortId(session.id);
-  const shown = useMemo(() => {
-    const base = withPreviews(down ? hostGone(folded) : folded, short);
-    if (!echo) return base;
-    const prefix = `msg:${echo.messageId}:`;
-    if (folded.items.some((i) => i.type === "user" && i.key.startsWith(prefix)))
-      return base;
-    const item: UserItem = {
-      type: "user",
-      key: `echo:${echo.messageId}`,
-      text: echo.text,
-      ts: echo.ts,
-      origin: "user",
-    };
-    return { ...base, ended: true, items: [item, ...base.items] };
-  }, [down, folded, echo, short]);
+  const sentView = useMemo(
+    () => shownTimeline(folded, { down, short, sends, echo }),
+    [down, folded, echo, short, sends],
+  );
+  const shown = sentView.folded;
   // The files of the session's preview cards, in the header's list.
   const files = useMemo(() => previewFiles(shown.items), [shown.items]);
   // The bar follows the sidebar's clock: one truth for both.
   const schedule = shownSchedule(shown, session.scheduled);
   const status = down ? session.status : (folded.status ?? session.status);
+  // A turn runs: a message sent now queues. Stop and queueing follow the
+  // events only, never an echo: no turn exists to stop before they say so.
+  const running = down
+    ? status === "working"
+    : folded.turnOpen || status === "working";
+  const send = (e: Echo, outcome: Promise<SendOutcome>) =>
+    trackSend(session.id, e, outcome, running);
+  // A send that failed while its composer was gone, for this one to take.
+  const failedSend = sends.list.find((s) => s.failed !== undefined);
+  const archived = () => {
+    forgetSends(session.id);
+    onArchived?.();
+  };
   useMarkSeen({
     sessionId: session.id,
     // With the sandbox down the stream delivers nothing: the row's mirrored
@@ -509,24 +820,21 @@ export function SessionView({
   const archive = (drop: boolean, check: ArchiveCheck | null) => {
     setArchiving(true);
     setFailed(null);
-    archiveSession(session.id, drop).then(
-      () => onArchived?.(),
-      (err: unknown) => {
-        const code = errorCode(err);
-        if (code === "not_found") {
-          onArchived?.();
-          return;
-        }
-        setArchiving(false);
-        const lose = wouldLose(err);
-        if (lose !== undefined) {
-          setAsk({ check: lose });
-          return;
-        }
-        setAsk({ check });
-        setFailed(code);
-      },
-    );
+    archiveSession(session.id, drop).then(archived, (err: unknown) => {
+      const code = errorCode(err);
+      if (code === "not_found") {
+        archived();
+        return;
+      }
+      setArchiving(false);
+      const lose = wouldLose(err);
+      if (lose !== undefined) {
+        setAsk({ check: lose });
+        return;
+      }
+      setAsk({ check });
+      setFailed(code);
+    });
   };
   const toggleAsking = () => {
     setFailed(null);
@@ -756,7 +1064,7 @@ export function SessionView({
             <Timeline
               sessionId={session.id}
               folded={shown}
-              working={status === "working"}
+              working={status === "working" || sentView.working}
               provider={session.provider}
               modes={catalog?.modes}
               modeCap={session.modeCap}
@@ -785,11 +1093,16 @@ export function SessionView({
                     questionId={folded.pendingQuestion?.request.requestId}
                     inputRef={composerInput}
                     onUpdated={onUpdated}
-                    running={
-                      down
-                        ? status === "working"
-                        : folded.turnOpen || status === "working"
+                    onSend={send}
+                    failedSend={
+                      failedSend?.failed && {
+                        messageId: failedSend.messageId,
+                        text: failedSend.text,
+                        error: failedSend.failed,
+                      }
                     }
+                    onFailedTaken={(id) => takeFailed(session.id, id)}
+                    running={running}
                     background={!down && folded.lateWork}
                     shellRunning={shown.shellRunning}
                   />

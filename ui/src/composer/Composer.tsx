@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useId,
   useRef,
   useState,
@@ -21,6 +22,11 @@ import { Icon } from "../shell/Icon";
 import "./composer.css";
 import { QueueBar, type Queued } from "./QueueBar";
 import { SessionPickers, type SettingsPatch } from "./SessionPickers";
+
+// SendOutcome is how a message's POST ended: returned, its text is back in
+// the box of the composer that sent it.
+export type SendOutcome =
+  { ok: true } | { ok: false; error: ErrorCode; returned: boolean };
 
 // Composer: the message box of a session. Enter sends, Shift+Enter breaks
 // the line. While a turn runs a message queues (the server decides) and a
@@ -48,6 +54,9 @@ export function Composer({
   shellRunning = false,
   inputRef,
   onUpdated,
+  onSend,
+  failedSend,
+  onFailedTaken,
 }: {
   sessionId: string;
   running: boolean;
@@ -75,6 +84,21 @@ export function Composer({
   inputRef?: Ref<HTMLTextAreaElement>;
   // A model, effort or mode change the server accepted.
   onUpdated?: (fields: SettingsPatch) => void;
+  // A plain message is sent: its client id (the id of its message.user or
+  // message.queued), its text, when it was sent, and how its POST ended.
+  // true: the parent shows it at once, so the box empties now; else the
+  // text stays in the locked box until the answer. Not for an answer to a
+  // question or a shell command.
+  onSend?: (
+    echo: { messageId: string; text: string; ts: string },
+    outcome: Promise<SendOutcome>,
+  ) => boolean;
+  // A message of this session whose send failed after the composer that
+  // sent it was gone. Taken (text into the box, its error shown, then
+  // onFailedTaken) only into an empty, idle box in plain mode; until then
+  // it waits.
+  failedSend?: { messageId: string; text: string; error: ErrorCode };
+  onFailedTaken?: (messageId: string) => void;
 }) {
   const { t } = useTranslation("composer");
   const inputId = useId();
@@ -95,6 +119,37 @@ export function Composer({
   // and after it the composer sends messages again.
   if (questionId && bashOn) setBashOn(false);
   const bash = bashOn && !questionId;
+  // The composer is mounted: a send's failure can put its text back here.
+  const alive = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  // A failed send taken into the box; the parent hears of it once.
+  const [taken, setTaken] = useState<{ messageId: string } | null>(null);
+  const told = useRef<object | null>(null);
+  if (
+    failedSend &&
+    failedSend.messageId !== taken?.messageId &&
+    text === "" &&
+    !sending &&
+    !bashOn &&
+    !questionId
+  ) {
+    setTaken({ messageId: failedSend.messageId });
+    setText(failedSend.text);
+    setError(failedSend.error);
+  }
+  useEffect(() => {
+    if (taken === null || told.current === taken) return;
+    told.current = taken;
+    // A retry of the same text is the same message.
+    draftId.current = taken.messageId;
+    draftShell.current = false;
+    onFailedTaken?.(taken.messageId);
+  });
   // Stop ends only the owner's commands in bash mode. Outside it stop goes
   // to the turn, else to background tasks, and to the commands only with
   // neither; a turn's or background stop leaves the commands running.
@@ -124,6 +179,40 @@ export function Composer({
     const shell = bash;
     if (draftShell.current !== shell) draftId.current = null;
     draftShell.current = shell;
+    // A plain message the parent shows at once (onSend) leaves the box before
+    // the server answers, which can take seconds while the session's host
+    // starts. The box stays locked until then: a second send would reuse the
+    // draft id, which the server drops as a duplicate. A failure puts the
+    // text back with the same id, so a retry is acknowledged as a duplicate;
+    // after a switch to another session there is no box: the parent keeps
+    // it for the session's next composer (returned: false).
+    if (!questionId && !shell) {
+      setTaken(null);
+      const messageId = (draftId.current ??= crypto.randomUUID());
+      const draft = text;
+      const outcome = sendMessage(sessionId, {
+        clientId: messageId,
+        text: body,
+      }).then(
+        (): SendOutcome => {
+          draftId.current = null;
+          setText("");
+          return { ok: true };
+        },
+        (err: unknown): SendOutcome => {
+          const error = errorCode(err);
+          if (alive.current) {
+            setText(draft);
+            setError(error);
+          }
+          return { ok: false, error, returned: alive.current };
+        },
+      );
+      const ts = new Date().toISOString();
+      if (onSend?.({ messageId, text: body, ts }, outcome)) setText("");
+      void outcome.finally(() => setSending(false));
+      return;
+    }
     // An answer to the waiting question goes to it, never as a message too.
     // On a refusal (already answered, expired) the draft stays for sending.
     const call = questionId
@@ -131,7 +220,7 @@ export function Composer({
       : sendMessage(sessionId, {
           clientId: (draftId.current ??= crypto.randomUUID()),
           text: body,
-          ...(shell ? { shell: true } : {}),
+          shell: true,
         });
     call
       .then(() => {
