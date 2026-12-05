@@ -84,9 +84,6 @@ export const projects = {
   repoRemoveArchived_one: "{{n}} archived session that used it is deleted.",
   repoRemoveArchived_other: "{{n}} archived sessions that used it are deleted.",
   repoRemoveAction: "Remove repository",
-  // conflict on an add: the same repository is still being removed.
-  repoStillRemoving:
-    "This repository is still being removed. Try again shortly.",
   // invalid_request on a removal: it is the project's last one.
   repoLast: "A project keeps at least one repository.",
   created: "Created",
