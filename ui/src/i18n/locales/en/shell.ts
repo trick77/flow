@@ -16,9 +16,7 @@ export const shell = {
   signInFailed: "Sign-in did not work. Try again.",
   signOut: "Sign out",
   account: "Account: {{name}}",
-  owner: "Owner",
-  // Under the owner's name in the sidebar foot: the host Flow runs on.
-  ownerAt: "Owner · {{host}}",
+  plan: "Unlimited Plan",
   // The account menu's item for the server's log page; the dot (on it and on
   // the avatar) marks warnings and errors the owner has not seen yet.
   log: "Log",
