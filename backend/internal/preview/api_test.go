@@ -355,10 +355,43 @@ func TestListPreviews_scanErrors(t *testing.T) {
 			apitypes.ErrorCodeSandboxUnavailable},
 		{"transport", fmt.Errorf("%w: dial tcp: refused", flowdproto.ErrUnavailable), apitypes.ErrorCodeSandboxUnavailable},
 	} {
+		r.s.dropWarm(r.sb.api) // a new flowd, not the one the list cached
 		r.sb.api = scanFails{r.fake, tc.err}
 		if w := r.call(api.ListPreviews, "GET", idA, "", ""); errCode(t, w) != tc.want {
 			t.Errorf("%s: %d %s, want %s", tc.name, w.Code, w.Body, tc.want)
 		}
+	}
+}
+
+// The polled list asks Warm once per warmTTL; a flowd it cannot reach is dropped, so the next list asks again.
+func TestListPreviews_warmCached(t *testing.T) {
+	r := newRig(t)
+	api := r.s.API()
+	for range 2 {
+		if w := r.call(api.ListPreviews, "GET", idA, "", ""); w.Code != http.StatusOK {
+			t.Fatalf("list: %d %s", w.Code, w.Body)
+		}
+	}
+	if n := r.sb.calls.Load(); n != 1 {
+		t.Errorf("two lists within warmTTL: %d Warm calls, want 1", n)
+	}
+	r.s.dropWarm(r.sb.api)
+	r.sb.api = scanFails{r.fake, fmt.Errorf("%w: dial tcp: refused", flowdproto.ErrUnavailable)}
+	for range 2 {
+		_ = r.call(api.ListPreviews, "GET", idA, "", "")
+	}
+	if n := r.sb.calls.Load(); n != 3 {
+		t.Errorf("unreachable flowd: %d Warm calls, want 3", n)
+	}
+	// Opening a port asks Warm uncached.
+	r.sb.api = r.fake
+	_ = r.call(api.ListPreviews, "GET", idA, "", "")
+	before := r.sb.calls.Load()
+	if w := r.call(api.OpenPreview, "POST", idA, "", `{"port":3000}`); w.Code != http.StatusCreated {
+		t.Fatalf("open: %d %s", w.Code, w.Body)
+	}
+	if n := r.sb.calls.Load(); n != before+1 {
+		t.Errorf("open: %d Warm calls, want %d", n, before+1)
 	}
 }
 

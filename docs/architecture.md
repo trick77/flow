@@ -1216,10 +1216,13 @@ nothing (owner decision).
 - Port 0: the session's worktree files, for HTML an agent wrote without a dev server. Served through flowd's
   `GET /v1/sessions/{id}/files/{path...}`; the host path is `/<worktree dir name>/<path in it>`, `/` itself names no
   worktree and is a 404 page. Read-only: GET and HEAD (else a 405 page), no `.git` segment, no listing, a directory
-  redirects to its slash and serves its `index.html`, `Cache-Control: no-store`. flowd runs as root and the worktree
-  belongs to the agent, so every open goes through an `os.Root` of the worktree (no way out by `..` or a symlink),
-  non-blocking (a planted FIFO cannot hold the request), regular files only, and a hard link to a file the worktree's
-  owner does not own is refused (the shape of a root-only file linked in); every refusal is the same 404 page. Same
+  redirects to its slash (a relative `./<name>/`) and serves its `index.html`, `Cache-Control: no-store`. flowd runs
+  as root, while the agent owns the session directory and can rewrite spec.json: the worktree root comes from the
+  layout (session's validated project dir and name + the first segment), never the spec's path; it must be a real
+  directory, not a symlink, owned by the agent uid (checked before and after opening); every open goes through an
+  `os.Root` of it (no way out by `..` or a symlink), non-blocking (a planted FIFO cannot hold the request), regular
+  files only, and the opened file's owner must be the agent uid, so a root-only file reachable by any trick (swapped
+  directory, hard link) is refused; every refusal is the same 404 page. Same
   ticket, cookie and site rule as a port; the other-session port check does not apply, the host's short id already
   names the session. What the signed-in owner can read there: every file in the session's worktrees, untracked and
   ignored ones too, an `.env` among them. The agent reads them anyway; the cookie and the site rule keep everyone
