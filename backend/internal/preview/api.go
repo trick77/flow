@@ -145,12 +145,13 @@ func (s *Service) forget(id string) {
 // Forget drops what the service keeps of a session the server just archived, its preview host's cached lookup
 // included: the next preview request asks the store again and answers as for an archived session, instead of
 // passing through for up to lookupTTL.
-// A lookup whose store read was in flight meanwhile may have read the session before the archive: it learns from
-// forgotten that the session is gone, and neither caches nor serves it.
+// A request in flight meanwhile (begin) may have read the session before the archive: it learns from forgotten that
+// the session is gone, and neither caches, serves, touches nor opens a port for it.
 func (s *Service) Forget(id string) {
-	s.forget(id)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	delete(s.opened, id)
+	delete(s.touched, id)
 	s.gen++
 	if s.reading > 0 {
 		s.forgotten[id] = s.gen
@@ -160,6 +161,33 @@ func (s *Service) Forget(id string) {
 			delete(s.shorts, short)
 		}
 	}
+}
+
+// begin marks a request that looks a session up and then records state for it: Forget calls from now on are kept
+// for it in forgotten until end, which may be called more than once. gen is what forgottenLocked compares to.
+func (s *Service) begin() (gen uint64, end func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reading++
+	ended := false
+	return s.gen, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if ended {
+			return
+		}
+		ended = true
+		s.reading--
+		if s.reading == 0 {
+			clear(s.forgotten)
+		}
+	}
+}
+
+// forgottenLocked reports whether Forget named id after begin returned gen. Under s.mu.
+func (s *Service) forgottenLocked(id string, gen uint64) bool {
+	f, ok := s.forgotten[id]
+	return ok && f > gen
 }
 
 // IsPreviewHost reports whether host (lower case, no port) is a preview host name (httpapi.Options.IsPreviewHost).
@@ -209,6 +237,8 @@ func (a *API) OpenPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("sessionId")
+	gen, end := a.s.begin()
+	defer end()
 	// Opening is a click, not a poll: it asks Warm uncached, so a sandbox that just stopped answers at once.
 	api, err := a.s.ready(r.Context(), id, a.s.sandbox.Warm)
 	if err != nil {
@@ -216,6 +246,11 @@ func (a *API) OpenPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.s.mu.Lock()
+	if a.s.forgottenLocked(id, gen) { // archived since ready read it
+		a.s.mu.Unlock()
+		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSessionArchived, ""))
+		return
+	}
 	if a.s.opened[id] == nil {
 		a.s.opened[id] = map[int]bool{}
 	}
@@ -374,12 +409,16 @@ func (s *Service) item(id string, port int) apitypes.Preview {
 	return apitypes.Preview{Port: port, URL: URL(Host{Short: ShortID(id), Port: port}, s.domain, s.scheme, s.port)}
 }
 
-// touch marks the session in use, at most once per touchEvery.
-func (s *Service) touch(id string) {
+// touch marks the session in use, at most once per touchEvery; not one Forget named since begin returned gen.
+func (s *Service) touch(id string, gen uint64) {
 	if s.activity == nil {
 		return
 	}
 	s.mu.Lock()
+	if s.forgottenLocked(id, gen) {
+		s.mu.Unlock()
+		return
+	}
 	now := s.now()
 	due := now.Sub(s.touched[id]) >= touchEvery
 	if due {

@@ -193,7 +193,7 @@ func TestIdleStop_skips(t *testing.T) {
 	}
 }
 
-// RunIdle returns at once while the rule is off, and on ctx's end otherwise; GoIdle is held for WaitIdle.
+// RunIdle ends with ctx, the rule on or off (off it still sweeps); GoIdle is held for WaitIdle.
 func TestRunIdle_endsWithCtx(t *testing.T) {
 	r, _ := idleRig(t)
 	r.svc.IdleTick = time.Millisecond
@@ -203,7 +203,7 @@ func TestRunIdle_endsWithCtx(t *testing.T) {
 	cancel()
 	r.svc.WaitIdle()
 	r.svc.IdleStopAfter = 0
-	r.svc.RunIdle(t.Context())
+	r.svc.RunIdle(ctx)
 }
 
 // scheduleEvent is a schedule.updated with n items.

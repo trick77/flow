@@ -46,7 +46,11 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 		s.signedOut(w, r, name)
 		return
 	}
-	id, ok := s.session(w, r, name, h)
+	// Held until the request touched the session, not for the proxied stream: Forget keeps only what a request in
+	// this window needs.
+	gen, end := s.begin()
+	defer end()
+	id, ok := s.session(w, r, name, h, gen)
 	if !ok {
 		return
 	}
@@ -65,10 +69,11 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	out.Header.Del("Authorization")
 	s.forwardCookies(out.Header)
 	if h.Files() {
-		s.files(w, out, api, id)
+		s.files(w, out, api, id, gen, end)
 		return
 	}
-	s.touch(id)
+	s.touch(id, gen)
+	end()
 	cf := &cookieFilter{ResponseWriter: w, keep: s.keepSetCookie}
 	rf := &refusalCatcher{ResponseWriter: cf, refuse: portRefused}
 	api.Port(h.Port).ServeHTTP(rf, out)
@@ -90,14 +95,17 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 // flowd's mux answers an unclean one (a double slash, a dot segment, encoded or not) with a redirect to its own
 // route's path, which means nothing on the preview host. flowd's 404 (a missing file, .git, anything outside the
 // worktrees), a redirect to an absolute path or URL, and the root, which names no worktree, answer a page;
-// everything else, a directory's relative redirect included, passes as flowd sent it. r is the caller's clone.
-func (s *Service) files(w http.ResponseWriter, r *http.Request, api flowdproto.API, id string) {
+// everything else, a directory's relative redirect included, passes as flowd sent it. r is the caller's clone; gen
+// and end are its begin, ended once the session is touched.
+func (s *Service) files(w http.ResponseWriter, r *http.Request, api flowdproto.API, id string, gen uint64,
+	end func()) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		page(w, http.StatusMethodNotAllowed, "Read-only", "A preview of the session's files only reads them.")
 		return
 	}
-	s.touch(id)
+	s.touch(id, gen)
+	end()
 	p, ok := cleanFilesPath(r.URL.Path)
 	if !ok || p == "/" {
 		noFile(w)
@@ -197,9 +205,9 @@ func (s *Service) dropWarm(api flowdproto.API) {
 }
 
 // session finds the preview host's session (reused for lookupTTL); a host whose short id matches no session, more
-// than one, or an archived one, is answered with a 404 page.
-func (s *Service) session(w http.ResponseWriter, r *http.Request, name string, h Host) (string, bool) {
-	l, err := s.lookup(r.Context(), h.Short)
+// than one, or an archived one, is answered with a 404 page. gen is the caller's begin.
+func (s *Service) session(w http.ResponseWriter, r *http.Request, name string, h Host, gen uint64) (string, bool) {
+	l, err := s.lookup(r.Context(), h.Short, gen)
 	if err != nil {
 		s.log.ErrorContext(r.Context(), "preview session lookup", "host", name, "err", err)
 		page(w, http.StatusInternalServerError, "Preview failed", "Flow could not look up this preview's session.")
@@ -213,9 +221,9 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request, name string, h
 }
 
 // lookup is GetByShortID behind a lookupTTL cache. Any count but one is no session (more than one is logged); an
-// archived session's kept state is dropped. A session Forget named while the read was in flight counts as archived
-// and is not cached: the read may predate the archive.
-func (s *Service) lookup(ctx context.Context, short string) (lookup, error) {
+// archived session's kept state is dropped. gen is the caller's begin: a session Forget named since then counts as
+// archived and is not cached, since the read may predate the archive.
+func (s *Service) lookup(ctx context.Context, short string, gen uint64) (lookup, error) {
 	s.mu.Lock()
 	now := s.now()
 	for k, l := range s.shorts {
@@ -224,25 +232,17 @@ func (s *Service) lookup(ctx context.Context, short string) (lookup, error) {
 		}
 	}
 	l, ok := s.shorts[short]
+	s.mu.Unlock()
 	if ok {
-		s.mu.Unlock()
 		return l, nil
 	}
-	gen := s.gen
-	s.reading++
-	s.mu.Unlock()
 	list, err := s.sessions.GetByShortID(ctx, short)
-	s.mu.Lock()
-	s.reading--
-	forgot, ok := uint64(0), false
+	stale := false
 	if len(list) == 1 {
-		forgot, ok = s.forgotten[list[0].ID]
+		s.mu.Lock()
+		stale = s.forgottenLocked(list[0].ID, gen)
+		s.mu.Unlock()
 	}
-	stale := ok && forgot > gen
-	if s.reading == 0 {
-		clear(s.forgotten)
-	}
-	s.mu.Unlock()
 	if err != nil {
 		return lookup{}, err
 	}
@@ -282,7 +282,10 @@ func (s *Service) redeem(w http.ResponseWriter, r *http.Request, name string, h 
 			"Flow again.")
 		return
 	}
-	if _, ok := s.session(w, r, name, h); !ok {
+	gen, end := s.begin()
+	_, ok = s.session(w, r, name, h, gen)
+	end()
+	if !ok {
 		return
 	}
 	w.Header().Set("Referrer-Policy", "strict-origin")

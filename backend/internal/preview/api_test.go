@@ -66,10 +66,16 @@ type fakeSandbox struct {
 	api   flowdproto.API
 	err   error
 	calls atomic.Int32
+	// onWarm, when set, runs once at the next Warm: after the request's session lookup, before it records anything.
+	onWarm func()
 }
 
 func (f *fakeSandbox) Warm(context.Context) (flowdproto.API, error) {
 	f.calls.Add(1)
+	if h := f.onWarm; h != nil {
+		f.onWarm = nil
+		h()
+	}
 	return f.api, f.err
 }
 
@@ -410,8 +416,8 @@ func TestService_prunes(t *testing.T) {
 	if w := r.call(api.OpenPreview, "POST", idA, "", `{"port":9000}`); w.Code != http.StatusCreated {
 		t.Fatal(w.Code)
 	}
-	r.s.touch(idA)
-	r.s.touch(idB)
+	r.s.touch(idA, 0)
+	r.s.touch(idB, 0)
 	archived := time.Now()
 	r.store.m[idA] = sessions.Session{ID: idA, ArchivedAt: &archived}
 	r.call(api.ListPreviews, "GET", idA, "", "")
@@ -436,7 +442,7 @@ func TestService_prunes(t *testing.T) {
 	}
 
 	now = now.Add(touchKeep)
-	r.s.touch("0190a1b2-c3d4-7e5f-8a9b-ffffffffffff")
+	r.s.touch("0190a1b2-c3d4-7e5f-8a9b-ffffffffffff", 0)
 	r.s.mu.Lock()
 	_, touched = r.s.touched[idB]
 	n := len(r.s.touched)
@@ -517,5 +523,42 @@ func TestService_ForgetDuringLookup(t *testing.T) {
 	r.s.mu.Unlock()
 	if left != 0 {
 		t.Errorf("%d forgotten entries without a read in flight", left)
+	}
+}
+
+// A request whose lookup passed before the archive's Forget records nothing for the session afterwards: no touch,
+// no opened port, and Forget leaves nothing behind once it ended.
+func TestService_ForgetBeforeTouchAndOpen(t *testing.T) {
+	r := newRig(t)
+	archive := func() {
+		archived := time.Now()
+		r.store.m[idA] = sessions.Session{ID: idA, ArchivedAt: &archived}
+		r.s.Forget(idA)
+	}
+	r.sb.onWarm = archive
+	r.get(hostA, "/", true, nil)
+	r.s.mu.Lock()
+	_, touched := r.s.touched[idA]
+	left := len(r.s.forgotten)
+	r.s.mu.Unlock()
+	if touched || r.touches.count(idA) != 0 {
+		t.Errorf("archived session touched: kept %v, activity %d", touched, r.touches.count(idA))
+	}
+	if left != 0 {
+		t.Errorf("%d forgotten entries left", left)
+	}
+
+	r = newRig(t)
+	r.sb.onWarm = archive
+	w := r.call(r.s.API().OpenPreview, "POST", idA, "", `{"port":9000}`)
+	if w.Code == http.StatusCreated || errCode(t, w) != apitypes.ErrorCodeSessionArchived {
+		t.Errorf("open racing the archive: %d %s", w.Code, w.Body)
+	}
+	r.s.mu.Lock()
+	_, opened := r.s.opened[idA]
+	left = len(r.s.forgotten)
+	r.s.mu.Unlock()
+	if opened || left != 0 {
+		t.Errorf("opened %v, %d forgotten entries left", opened, left)
 	}
 }

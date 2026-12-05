@@ -987,7 +987,8 @@ root-owned files (a container's bind mount wrote them) is removed by flowd as ro
 with no tie to the session directory (a `docker run` without a bind mount there, a process started elsewhere) is not
 found. An idle stop ends only the host unit and the terminals: containers and OpenCode processes stay, since the
 session may go on. A cleanup that fails after the host stopped leaves the session archived with its cleanup pending
-(a warning in the log); every sandbox start retries it (`Sweep`), one warning per session and failed try.
+(a warning in the log), retried at each sandbox start and every 10 minutes while it runs (`Sweep`, never starting
+a stopped sandbox for it), one warning per session and failed try.
 
 **Session flags.** The owner pins a session (`pinned`) or sets it aside (`settled_at`) through `PATCH
 /api/sessions/{id}`: both touch only the row, never start a sandbox or move `last_activity_at`, and exclude each

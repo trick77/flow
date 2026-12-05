@@ -512,3 +512,45 @@ func TestArchive_cleanupIncomplete(t *testing.T) {
 		t.Error("archived although its terminal was not closed")
 	}
 }
+
+// A cleanup that failed in a warm sandbox is retried every SweepEvery while it stays warm, never by starting a
+// stopped one, and not before SweepEvery passed.
+func TestSweepPending_whileWarm(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	now := time.Now()
+	r.svc.Now = func() time.Time { return now }
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`)
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	id := s.Summary.ID
+	r.sb.api.SetCleanupFails(id, true)
+	if err := r.svc.Archive(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	r.sb.api.SetCleanupFails(id, false)
+	pending := func() bool {
+		se, _ := r.svc.Store.Get(ctx, id)
+		return se.CleanupPending
+	}
+	r.svc.sweepPending(ctx) // starts the clock
+	now = now.Add(SweepEvery - time.Second)
+	r.svc.sweepPending(ctx)
+	if !pending() {
+		t.Fatal("swept before SweepEvery")
+	}
+	// Stopped meanwhile: nothing is started for it.
+	r.sb.warmErr = sandboxes.ErrNotWarm
+	ensures := r.sb.ensures.Load()
+	now = now.Add(time.Second)
+	r.svc.sweepPending(ctx)
+	if !pending() || r.sb.ensures.Load() != ensures {
+		t.Fatalf("swept a stopped sandbox: pending %v, %d ensures", pending(), r.sb.ensures.Load()-ensures)
+	}
+	r.sb.warmErr = nil
+	now = now.Add(SweepEvery)
+	r.svc.sweepPending(ctx)
+	if pending() {
+		t.Error("still pending after a warm sweep")
+	}
+}
