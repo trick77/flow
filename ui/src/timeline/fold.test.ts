@@ -527,6 +527,58 @@ describe("foldEvents: questions, plans, the queue", () => {
     ]);
     expect(delivered.queue).toEqual([]);
   });
+
+  it("carries a message's images on the queued and the user item", () => {
+    const att = [
+      { id: "a1", name: "one.png", mediaType: "image/png", size: 10 },
+      { id: "a2", name: "two.jpg", mediaType: "image/jpeg", size: 20 },
+    ];
+    const queued = foldRaw([
+      mk(
+        "message.queued",
+        { messageId: "m", text: "look", origin: "user", attachments: att },
+        { seq: 1 },
+      ),
+    ]);
+    expect(queued.queue).toEqual([
+      { messageId: "m", text: "look", origin: "user", attachments: att },
+    ]);
+
+    const delivered = foldRaw([
+      mk(
+        "message.queued",
+        { messageId: "m", text: "look", origin: "user", attachments: att },
+        { seq: 1 },
+      ),
+      mk(
+        "message.user",
+        { messageId: "m", text: "look", origin: "user", attachments: att },
+        { seq: 2 },
+      ),
+    ]);
+    expect(delivered.queue).toEqual([]);
+    const user = delivered.items.find((i) => i.type === "user");
+    expect(user).toMatchObject({ type: "user", text: "look" });
+    expect(user && user.type === "user" && user.attachments).toEqual(att);
+  });
+
+  it("leaves the field out for a message without images", () => {
+    const f = foldRaw([
+      mk(
+        "message.queued",
+        { messageId: "q", text: "later", origin: "user", attachments: [] },
+        { seq: 1 },
+      ),
+      mk(
+        "message.user",
+        { messageId: "m", text: "hi", origin: "user" },
+        { seq: 2 },
+      ),
+    ]);
+    expect(f.queue[0]).not.toHaveProperty("attachments");
+    const user = f.items.find((i) => i.type === "user");
+    expect(user).not.toHaveProperty("attachments");
+  });
 });
 
 describe("provider messages the timeline does not show", () => {

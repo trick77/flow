@@ -17,6 +17,7 @@ export {
   deletePushSubscription,
   disconnectGitHub,
   errorCode,
+  fetchAttachment,
   getAuthSession,
   getConnections,
   getProfile,
@@ -62,6 +63,7 @@ export {
   updateProfile,
   updateProject,
   updateSession,
+  uploadAttachment,
   type LogQuery,
   type SandboxAction,
 } from "./client";

@@ -22,6 +22,14 @@ const startQuestion = (project: string) => (_: string, el: Element | null) =>
 
 const en = resources.en;
 
+// pngBytes: size bytes that start as a PNG's do.
+function pngBytes(size: number): Uint8Array<ArrayBuffer> {
+  const b = new Uint8Array(Math.max(size, 8));
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return b;
+}
+const PNG_SIG = pngBytes(8);
+
 const projects: Project[] = [
   {
     id: "p1",
@@ -1528,5 +1536,188 @@ describe("NewSession", () => {
     expect(
       screen.getAllByRole("menuitemradio").map((o) => o.textContent?.slice(2)),
     ).toEqual(["proj0", "proj1", "proj2", "proj3", "proj4", "proj5", "proj6"]);
+  });
+
+  describe("images", () => {
+    const c = en.composer;
+    let revoke: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      vi.stubGlobal(
+        "createImageBitmap",
+        vi.fn(async () => ({ width: 100, height: 80, close: () => {} })),
+      );
+      let n = 0;
+      URL.createObjectURL = vi.fn(
+        () => `blob:${++n}`,
+      ) as unknown as typeof URL.createObjectURL;
+      revoke = vi.fn();
+      URL.revokeObjectURL = revoke as unknown as typeof URL.revokeObjectURL;
+      let id = 0;
+      vi.spyOn(crypto, "randomUUID").mockImplementation(
+        () =>
+          `0193a8f2-0000-7000-8000-${String(++id).padStart(12, "0")}` as `${string}-${string}-${string}-${string}-${string}`,
+      );
+    });
+
+    const png = (name: string, size = 3) =>
+      new File([pngBytes(size)], name, { type: "image/png" });
+    const pick = (files: File[]) =>
+      fireEvent.change(
+        document.querySelector<HTMLInputElement>('input[type="file"]')!,
+        { target: { files } },
+      );
+    const thumbs = () =>
+      Array.from(document.querySelectorAll(".att-strip img")).map((img) =>
+        img.getAttribute("alt"),
+      );
+    const files = (list: File[]) => ({
+      dataTransfer: { types: ["Files"], files: list, dropEffect: "none" },
+    });
+
+    it("takes picked, dropped and pasted images and still needs a text", async () => {
+      serve();
+      view();
+      const input = await box();
+      const form = screen.getByRole("form", { name: c.newTitle });
+      expect(
+        screen.getByRole("button", { name: c.attach }),
+      ).toBeInTheDocument();
+
+      pick([png("a.png")]);
+      await waitFor(() => expect(thumbs()).toEqual(["a.png"]));
+      fireEvent.dragEnter(form, files([png("b.png")]));
+      expect(screen.getByText(c.attachDrop)).toBeInTheDocument();
+      fireEvent.drop(form, files([png("b.png")]));
+      expect(screen.queryByText(c.attachDrop)).toBeNull();
+      await waitFor(() => expect(thumbs()).toEqual(["a.png", "b.png"]));
+      const pasted = fireEvent.paste(input, {
+        clipboardData: {
+          files: [new File([PNG_SIG], "", { type: "image/png" })],
+        },
+      });
+      expect(pasted).toBe(false);
+      await waitFor(() =>
+        expect(thumbs()).toEqual(["a.png", "b.png", "image.png"]),
+      );
+
+      // Images alone start nothing.
+      expect(startButton()).toBeDisabled();
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(posted()).toBeUndefined();
+
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: c.attachRemove.replace("{{name}}", "b.png"),
+        }),
+      );
+      expect(thumbs()).toEqual(["a.png", "image.png"]);
+    });
+
+    it("shows an attach error where the form shows its errors", async () => {
+      serve();
+      view();
+      await box();
+      pick(Array.from({ length: 11 }, (_, i) => png(`${i}.png`)));
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        c.attachTooMany,
+      );
+    });
+
+    it("starts with images: holds the message and hands over the draft", async () => {
+      const answer = holdCreate();
+      const props = view();
+      const input = await box();
+      const a = png("a.png", 10);
+      const b = png("b c.png", 12);
+      pick([a, b]);
+      await waitFor(() => expect(thumbs()).toHaveLength(2));
+      const [ia, ib] = [
+        "0193a8f2-0000-7000-8000-000000000001",
+        "0193a8f2-0000-7000-8000-000000000002",
+      ];
+      const clientId = "0193a8f2-0000-7000-8000-000000000003";
+      fireEvent.change(input, { target: { value: "  What is this?  " } });
+      fireEvent.keyDown(input, { key: "Enter" });
+
+      // The echo names the images; nothing to read them from yet.
+      const bubble = screen
+        .getByText("What is this?", { selector: ".bubble" })
+        .closest(".u-msg")!;
+      expect(
+        Array.from(bubble.querySelectorAll(".u-att-name")).map(
+          (n) => n.textContent,
+        ),
+      ).toEqual(["a.png", "b c.png"]);
+      expect(screen.getByRole("status")).toHaveTextContent(c.startingSession);
+      expect(screen.getByRole("button", { name: c.attach })).toBeDisabled();
+
+      await waitFor(() => expect(posted()).toBeDefined());
+      expect(posted()).toEqual({
+        projectId: "p1",
+        repoIds: ["r1", "r2"],
+        provider: "claude",
+        claudeAuth: "subscription_token",
+        model: "claude-opus-5-5",
+        mode: "plan",
+        message: { clientId, text: "What is this?" },
+        holdMessage: true,
+      });
+      // Only the create: the images wait for the session.
+      expect(
+        fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT"),
+      ).toEqual([]);
+
+      await answer(
+        json(201, {
+          summary: { id: "s-new", projectId: "p1" },
+          worktrees: [],
+          dir: "/w",
+          lastSeq: 0,
+        }),
+      );
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      const [session, echo, draft] = props.onCreated.mock.calls[0];
+      expect(session.summary.id).toBe("s-new");
+      expect(echo).toEqual({
+        messageId: clientId,
+        text: "What is this?",
+        ts: expect.any(String),
+        attachments: [
+          { id: ia, name: "a.png", mediaType: "image/png", size: 10 },
+          { id: ib, name: "b c.png", mediaType: "image/png", size: 12 },
+        ],
+      });
+      expect(draft).toEqual({
+        clientId,
+        text: "What is this?",
+        items: [
+          { id: ia, name: "a.png", blob: a },
+          { id: ib, name: "b c.png", blob: b },
+        ],
+      });
+      expect(revoke).not.toHaveBeenCalled();
+    });
+
+    it("keeps text and images after a failed create", async () => {
+      const answer = holdCreate();
+      const props = view();
+      const input = await box();
+      pick([png("a.png"), png("b.png")]);
+      await waitFor(() => expect(thumbs()).toHaveLength(2));
+      fireEvent.change(input, { target: { value: "Look" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(posted()).toBeDefined());
+
+      await answer(json(429, { code: "too_many_sessions" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        en.errors.too_many_sessions,
+      );
+      expect(input).toHaveValue("Look");
+      expect(thumbs()).toEqual(["a.png", "b.png"]);
+      expect(revoke).not.toHaveBeenCalled();
+      expect(props.onCreated).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: c.attach })).toBeEnabled();
+    });
   });
 });

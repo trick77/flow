@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { EventSourceCtor } from "./api";
+import { errorCode, sendMessage, type EventSourceCtor } from "./api";
 import type { Session, SessionStatus } from "./api/types.gen";
 import { NewSession, useKnownCatalog } from "./composer";
+import {
+  uploadAll,
+  type Draft,
+  type FailedDraft,
+} from "./composer/attachments";
 import { LogPage } from "./logs/LogPage";
 import { useLogDot } from "./logs/useLogDot";
 import {
@@ -94,10 +99,95 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const [newFor, setNewFor] = useState<{ projectId: string; seq: number }>();
   // The first message of the session started last, as sent.
   const [echoFor, setEchoFor] = useState<{ sessionId: string; echo: Echo }>();
+  // First messages with images whose upload or send failed, by session:
+  // the session's composer loads each into its box, whenever it shows.
+  const [drafts, setDrafts] = useState<Readonly<Record<string, FailedDraft>>>(
+    {},
+  );
+  const dropDraft = useCallback((id: string) => {
+    setDrafts((d) => {
+      if (!(id in d)) return d;
+      const next = { ...d };
+      delete next[id];
+      return next;
+    });
+  }, []);
+  // The client ids of first messages being sent or sent: a start retried
+  // under the same client id (its answer lost) never sends twice.
+  const firstSends = useRef(new Set<string>());
+  // sendFirst sends a session's first message with images, whatever shows
+  // meanwhile: the server made the session without it. The images first,
+  // in order, then the message. A failure drops the echo (nothing was sent)
+  // and hands the draft to the session's composer with the error.
+  // The sessions whose first message is being sent: their composer takes
+  // nothing meanwhile (a follow-up would start the first turn; a failed
+  // draft loads into an empty box), and leaving the page asks first.
+  const [firstPending, setFirstPending] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const sendFirst = useCallback((sessionId: string, draft: Draft) => {
+    const { clientId, text, items } = draft;
+    if (firstSends.current.has(clientId)) return;
+    firstSends.current.add(clientId);
+    setFirstPending((s) => new Set(s).add(sessionId));
+    uploadAll(sessionId, items)
+      .then((attachments) =>
+        sendMessage(sessionId, { clientId, text, attachments }),
+      )
+      .catch((err: unknown) => {
+        firstSends.current.delete(clientId);
+        setEchoFor((e) =>
+          e?.sessionId === sessionId && e.echo.messageId === clientId
+            ? undefined
+            : e,
+        );
+        setDrafts((d) => ({
+          ...d,
+          [sessionId]: { ...draft, error: errorCode(err) },
+        }));
+      })
+      .finally(() =>
+        setFirstPending((s) => {
+          const next = new Set(s);
+          next.delete(sessionId);
+          return next;
+        }),
+      );
+  }, []);
+  // A reload or close while a first message is sent loses its text and
+  // images, and the session stays without it: the browser asks first.
+  const anyFirstPending = firstPending.size > 0;
+  useEffect(() => {
+    if (!anyFirstPending) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      // Older browsers (Chrome before 119) ask only with returnValue set.
+      e.returnValue = true;
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [anyFirstPending]);
   const viewRef = useRef(view);
   useEffect(() => {
     viewRef.current = view;
   });
+  // Files dropped beside the composer: the browser would open them in place
+  // of the app. A drop target that takes them handles the event first.
+  useEffect(() => {
+    const guard = (e: DragEvent) => {
+      const dt = e.dataTransfer;
+      if (!dt || !Array.from(dt.types).includes("Files")) return;
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      if (e.type === "dragover") dt.dropEffect = "none";
+    };
+    window.addEventListener("dragover", guard);
+    window.addEventListener("drop", guard);
+    return () => {
+      window.removeEventListener("dragover", guard);
+      window.removeEventListener("drop", guard);
+    };
+  }, []);
   // The catalog names the models in the composers; one shared state, so a
   // load that succeeds anywhere (New session) names them here too.
   const catalog = useKnownCatalog();
@@ -271,7 +361,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // it, and opens if New session is still on screen; started from a hidden
   // New session it stays in the list and the view stays as it is.
   const onCreated = useCallback(
-    (s: Session, echo?: Echo) => {
+    (s: Session, echo?: Echo, draft?: Draft) => {
       apply({
         kind: "session.updated",
         session: s.summary,
@@ -280,17 +370,20 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
       // Its first message shows in the session at once, before the stream
       // brings it.
       if (echo) setEchoFor({ sessionId: s.summary.id, echo });
+      if (draft) sendFirst(s.summary.id, draft);
       if (viewRef.current === "new") onSelect(s.summary.id);
       // The next one begins empty, on its own default project.
       setNewFor(undefined);
       setNewKey((k) => k + 1);
     },
-    [apply, onSelect],
+    [apply, onSelect, sendFirst],
   );
 
   const onArchived = useCallback(() => {
-    if (selectedId) apply({ kind: "session.removed", sessionId: selectedId });
-  }, [selectedId, apply]);
+    if (!selectedId) return;
+    apply({ kind: "session.removed", sessionId: selectedId });
+    dropDraft(selectedId);
+  }, [selectedId, apply, dropDraft]);
 
   const nav = <Nav view={view} onNavigate={setView} />;
   const back = selected ? () => setView("session") : undefined;
@@ -483,6 +576,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 echo={
                   echoFor?.sessionId === selected.id ? echoFor.echo : undefined
                 }
+                draft={drafts[selected.id]}
+                onDraftTaken={() => dropDraft(selected.id)}
+                firstPending={firstPending.has(selected.id)}
                 previewAsk={
                   previewAsk?.sessionId === selected.id
                     ? previewAsk.ask

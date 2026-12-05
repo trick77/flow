@@ -23,6 +23,7 @@ import type {
   SessionStatus,
 } from "../contract/events.gen";
 import { ActivityFold } from "./Activity";
+import { SandboxWarm } from "./Attachments";
 import {
   AssistantText,
   FilesCard,
@@ -94,7 +95,7 @@ const Item = memo(function Item({
         />
       );
     case "user":
-      return <UserMessage item={item} />;
+      return <UserMessage item={item} sessionId={sessionId} />;
     case "fold":
       return (
         <ActivityFold
@@ -386,6 +387,7 @@ export function Timeline({
   folded,
   working,
   provider,
+  sandboxWarm = true,
   dock,
   ...ctx
 }: {
@@ -393,6 +395,9 @@ export function Timeline({
   folded: Folded;
   working: boolean;
   provider?: Provider;
+  // The session's sandbox runs: images it could not read are read again
+  // when it turns warm.
+  sandboxWarm?: boolean;
   // The composer, pinned to the scroller's bottom: the scrollbar runs the
   // full height behind it.
   dock?: ReactNode;
@@ -468,21 +473,23 @@ export function Timeline({
         aria-busy={shown ? undefined : true}
         ref={content}
       >
-        {folded.items.map((item) => (
-          <Item
-            key={item.key}
-            item={item}
-            sessionId={sessionId}
-            provider={provider ?? folded.provider}
-            live={item === tail}
-            thinking={item === tail ? folded.thinking : undefined}
-            modes={ctx.modes}
-            modeCap={ctx.modeCap}
-            mode={ctx.mode}
-            role={ctx.role}
-            onAnswerInComposer={onAnswerInComposer}
-          />
-        ))}
+        <SandboxWarm.Provider value={sandboxWarm}>
+          {folded.items.map((item) => (
+            <Item
+              key={item.key}
+              item={item}
+              sessionId={sessionId}
+              provider={provider ?? folded.provider}
+              live={item === tail}
+              thinking={item === tail ? folded.thinking : undefined}
+              modes={ctx.modes}
+              modeCap={ctx.modeCap}
+              mode={ctx.mode}
+              role={ctx.role}
+              onAnswerInComposer={onAnswerInComposer}
+            />
+          ))}
+        </SandboxWarm.Provider>
         {(working || late) && !tail && (
           <WorkingIndicator
             tool={folded.openTool}

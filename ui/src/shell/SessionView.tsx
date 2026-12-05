@@ -24,6 +24,7 @@ import { checkArchive } from "../api/client";
 import type {
   AgentCatalog,
   ArchiveCheck,
+  Attachment,
   ErrorCode,
   Sandbox,
   SandboxState,
@@ -32,6 +33,7 @@ import type {
   Worktree,
 } from "../api/types.gen";
 import { Composer } from "../composer";
+import type { FailedDraft } from "../composer/attachments";
 import type { SendOutcome } from "../composer/Composer";
 import { PANEL_ID, ReviewPanel } from "../panel";
 import { formatNumber } from "../i18n/format";
@@ -369,7 +371,14 @@ function MoreMenu({
 // messageId is the send's client id, which its message.user and
 // message.queued carry. The first message of a session just started stands
 // above all the log holds; one sent from the composer below it (Sent).
-export type Echo = { messageId: string; text: string; ts: string };
+// attachments: the images a first message goes with, uploaded by the app
+// after the start (the composer's own echoes carry none).
+export type Echo = {
+  messageId: string;
+  text: string;
+  ts: string;
+  attachments?: Attachment[];
+};
 
 // Sent is a message sent from the composer that the log does not hold yet.
 // Its echo shows at the end of the timeline, with the working row under it,
@@ -663,6 +672,7 @@ export function shownTimeline(
     text: echo.text,
     ts: echo.ts,
     origin: "user",
+    ...(echo.attachments ? { attachments: echo.attachments } : {}),
   };
   return {
     ...view,
@@ -694,6 +704,9 @@ export function SessionView({
   hidden,
   catalog,
   echo,
+  draft,
+  onDraftTaken,
+  firstPending = false,
   previewAsk,
   onPreviewAskDone,
 }: {
@@ -706,6 +719,14 @@ export function SessionView({
   // echo: the first message of a session just started, shown above the log
   // before its message.user arrives.
   echo?: Echo;
+  // draft: the first message of a session just started with images that
+  // could not be sent, for the composer to load; onDraftTaken is told once
+  // it is loaded.
+  draft?: FailedDraft;
+  onDraftTaken?: () => void;
+  // firstPending: the session's first message is still being sent; the
+  // composer takes nothing meanwhile.
+  firstPending?: boolean;
   // catalog names the session's model and offers the models and modes to
   // change to; without it the model id shows, read-only.
   catalog?: AgentCatalog;
@@ -1066,6 +1087,7 @@ export function SessionView({
               folded={shown}
               working={status === "working" || sentView.working}
               provider={session.provider}
+              sandboxWarm={warm}
               modes={catalog?.modes}
               modeCap={session.modeCap}
               mode={session.mode}
@@ -1101,6 +1123,9 @@ export function SessionView({
                         error: failedSend.failed,
                       }
                     }
+                    initialDraft={draft}
+                    onDraftTaken={onDraftTaken}
+                    firstPending={firstPending}
                     onFailedTaken={(id) => takeFailed(session.id, id)}
                     running={running}
                     background={!down && folded.lateWork}

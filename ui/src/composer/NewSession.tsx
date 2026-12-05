@@ -39,6 +39,9 @@ import {
   refreshCatalog,
   useCatalog,
 } from "./catalog";
+import { AttachButton, DropOverlay, useAttachDrop } from "./attachInput";
+import { AttachmentStrip } from "./AttachmentStrip";
+import { useAttachments, type Draft } from "./attachments";
 import "./composer.css";
 import { authKeys, effortKeys, modeHintKey, modeKeys } from "./modes";
 import { Picker, type PickerOption } from "./Picker";
@@ -97,7 +100,9 @@ export function NewSession({
   // identity notice, owner's default model) is read again on each.
   profileRev?: number;
   // echo is the first message as sent, for the session to show at once.
-  onCreated: (session: Session, echo: Echo) => void;
+  // draft: a first message with images, which the server holds back: the
+  // app uploads them and sends it.
+  onCreated: (session: Session, echo: Echo, draft?: Draft) => void;
   // A start whose answer was lost may have made the session: the app reloads
   // its session list, so the session shows before a retry is offered.
   onAnswerLost?: () => Promise<void>;
@@ -135,6 +140,19 @@ export function NewSession({
   const [error, setError] = useState<ErrorCode | null>(null);
   const [lost, setLost] = useState(false);
   const draftId = useRef<string | null>(null);
+  // Images go with the first message, uploaded once the session exists.
+  const attach = useAttachments();
+  // Another set of images is another draft.
+  const addFiles = (files: File[]) => {
+    if (busy || files.length === 0) return;
+    draftId.current = null;
+    void attach.add(files);
+  };
+  const removeFile = (id: string) => {
+    draftId.current = null;
+    attach.remove(id);
+  };
+  const drop = useAttachDrop(!busy, addFiles);
   // The project draftId was made for: the server knows a start by its
   // client id alone, so another project needs another id.
   const draftProject = useRef<string | null>(null);
@@ -253,7 +271,8 @@ export function NewSession({
     !!sentMode &&
     repoIds.length > 0 &&
     !busy &&
-    !checking;
+    !checking &&
+    !attach.busy;
 
   const start = () => {
     const body = text.trim();
@@ -266,11 +285,33 @@ export function NewSession({
     // start a second one. A new text is a new draft.
     if (draftProject.current !== project.id) draftId.current = null;
     draftProject.current = project.id;
-    draftId.current ??= crypto.randomUUID();
+    const clientId = (draftId.current ??= crypto.randomUUID());
+    // With images the server makes the session but holds the message: it
+    // takes no images, the app uploads them and sends
+    // the message under the same client id.
+    const items = attach.items;
+    const draft: Draft | undefined =
+      items.length > 0
+        ? {
+            clientId,
+            text: body,
+            items: items.map(({ id, name, blob }) => ({ id, name, blob })),
+          }
+        : undefined;
     const echo: Echo = {
-      messageId: draftId.current,
+      messageId: clientId,
       text: body,
       ts: new Date().toISOString(),
+      ...(draft
+        ? {
+            attachments: draft.items.map(({ id, name, blob }) => ({
+              id,
+              name,
+              mediaType: blob.type,
+              size: blob.size,
+            })),
+          }
+        : {}),
     };
     setPending(echo);
     // The draft's project stays as started, whatever is opened meanwhile.
@@ -283,7 +324,8 @@ export function NewSession({
       model: choice.model.id,
       effort: chosenEffort,
       mode: sentMode,
-      message: { clientId: draftId.current, text: body },
+      message: { clientId, text: body },
+      ...(draft ? { holdMessage: true } : {}),
     }).then(
       (session) => {
         const stored = loadPrefs();
@@ -302,7 +344,7 @@ export function NewSession({
               ? stored.effort
               : (chosenEffort ?? stored.effort),
         });
-        onCreated(session, echo);
+        onCreated(session, echo, draft);
       },
       (err: unknown) => {
         setError(errorCode(err));
@@ -452,6 +494,7 @@ export function NewSession({
           className="composer"
           onSubmit={onSubmit}
           aria-label={t("newTitle")}
+          {...drop.dropHandlers}
         >
           <label className="sr" htmlFor={inputId}>
             {t("startPlaceholder")}
@@ -473,7 +516,16 @@ export function NewSession({
               setText(e.target.value);
             }}
             onKeyDown={onKeyDown}
+            onPaste={drop.onPaste}
           />
+          {attach.items.length > 0 && (
+            <AttachmentStrip
+              items={attach.items}
+              disabled={busy}
+              onRemove={removeFile}
+            />
+          )}
+          {drop.dragging && <DropOverlay />}
           <div className="comp-bar">
             <Picker
               label={t("modelOf", {
@@ -558,6 +610,7 @@ export function NewSession({
                 <span>{t(authKeys[chosenAuth])}</span>
               </Picker>
             )}
+            <AttachButton disabled={busy} onFiles={addFiles} />
             <span className="grow" />
             <button
               className="send"
@@ -569,6 +622,11 @@ export function NewSession({
             </button>
           </div>
         </form>
+        {attach.error && (
+          <p className="comp-error" role="alert">
+            {t(attach.error)}
+          </p>
+        )}
         {error && (
           <p className="comp-error" role="alert">
             {t(error, { ns: "errors" })}
@@ -636,6 +694,9 @@ export function NewSession({
                     text: pending.text,
                     ts: pending.ts,
                     origin: "user",
+                    ...(pending.attachments
+                      ? { attachments: pending.attachments }
+                      : {}),
                   }}
                 />
                 <p className="start-pending" role="status" aria-live="polite">

@@ -1,4 +1,5 @@
 import type {
+  Attachment,
   FileChange,
   MessageOrigin,
   NoticeLevel,
@@ -199,6 +200,8 @@ export interface UserItem {
   text: string;
   ts: string;
   origin: MessageOrigin;
+  // The images sent along, absent when there are none.
+  attachments?: Attachment[];
 }
 
 // A group of a turn's activity: the tool, gate and task rows between two of
@@ -288,6 +291,7 @@ export interface QueuedMessage {
   messageId: string;
   text: string;
   origin: MessageOrigin;
+  attachments?: Attachment[];
 }
 
 export interface FilesItem {
@@ -1131,6 +1135,7 @@ function createFolder(): Folder {
           text: e.data.text,
           origin: e.data.origin,
         };
+        if (e.data.attachments?.length) m.attachments = e.data.attachments;
         const rest = queue.filter((q) => q.messageId !== m.messageId);
         queue = e.data.front ? [m, ...rest] : [...rest, m];
         break;
@@ -1149,6 +1154,9 @@ function createFolder(): Folder {
           text: e.data.text,
           ts: e.ts,
           origin: e.data.origin,
+          ...(e.data.attachments?.length
+            ? { attachments: e.data.attachments }
+            : {}),
         });
         break;
       case "turn.started": {

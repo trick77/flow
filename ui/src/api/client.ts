@@ -7,6 +7,7 @@ import {
   type ApiTokenCreate,
   type ApiTokenCreated,
   type ArchiveCheck,
+  type Attachment,
   type AuthSession,
   type ConfigSync,
   type Connections,
@@ -149,16 +150,26 @@ export async function request<T>(
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
   }
+  const res = await call(path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
+    ...(keepalive ? { keepalive: true } : {}),
+  });
+  if (res.status === 204) {
+    return undefined as T;
+  }
+  const text = await res.text();
+  return (text === "" ? undefined : JSON.parse(text)) as T;
+}
+
+// call is the fetch under request and the raw-body calls: same credentials,
+// a non-2xx answer thrown as ApiError, unauthenticated told to the shell.
+async function call(path: string, init: RequestInit): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(path, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-      credentials: "same-origin",
-      signal,
-      ...(keepalive ? { keepalive: true } : {}),
-    });
+    res = await fetch(path, { ...init, credentials: "same-origin" });
   } catch {
     throw new ApiError("internal", 0);
   }
@@ -169,11 +180,52 @@ export async function request<T>(
     }
     throw err;
   }
-  if (res.status === 204) {
-    return undefined as T;
+  return res;
+}
+
+// uploadAttachment stores an image's bytes under the session; the answer is
+// the reference a message carries. A repeat with the same id is harmless.
+export async function uploadAttachment(
+  sessionId: string,
+  attachmentId: string,
+  body: Blob,
+  name: string,
+  signal?: AbortSignal,
+): Promise<Attachment> {
+  const res = await call(
+    `/api/sessions/${seg(sessionId)}/attachments/${seg(attachmentId)}?name=${seg(name)}`,
+    {
+      method: "PUT",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/octet-stream",
+      },
+      body,
+      signal,
+    },
+  );
+  try {
+    return (await res.json()) as Attachment;
+  } catch {
+    throw new ApiError("internal", res.status);
   }
-  const text = await res.text();
-  return (text === "" ? undefined : JSON.parse(text)) as T;
+}
+
+// fetchAttachment reads an attachment's image bytes back.
+export async function fetchAttachment(
+  sessionId: string,
+  attachmentId: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const res = await call(
+    `/api/sessions/${seg(sessionId)}/attachments/${seg(attachmentId)}`,
+    { method: "GET", signal },
+  );
+  try {
+    return await res.blob();
+  } catch {
+    throw new ApiError("internal", 0);
+  }
 }
 
 const seg = encodeURIComponent;

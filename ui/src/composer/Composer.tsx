@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next";
 import { errorCode, interruptTurn, replyQuestion, sendMessage } from "../api";
 import type {
   AgentCatalog,
+  Attachment,
   Effort,
   ErrorCode,
   PermissionMode,
@@ -19,6 +20,9 @@ import type {
   SessionRole,
 } from "../api/types.gen";
 import { Icon } from "../shell/Icon";
+import { AttachButton, DropOverlay, useAttachDrop } from "./attachInput";
+import { AttachmentStrip } from "./AttachmentStrip";
+import { uploadAll, useAttachments, type FailedDraft } from "./attachments";
 import "./composer.css";
 import { QueueBar, type Queued } from "./QueueBar";
 import { SessionPickers, type SettingsPatch } from "./SessionPickers";
@@ -36,6 +40,10 @@ export type SendOutcome =
 // A "!" typed first switches to bash mode, as in the Claude Code CLI: the
 // text runs as a shell command in the sandbox instead of going to the agent;
 // Esc or Backspace on an empty box leaves it, and so does a sent command.
+// Images dropped, pasted or picked go with the next message (not with a
+// shell command or an answer): uploaded on send, then referenced by it.
+// initialDraft is the first message of a session just started with images
+// that the app could not send: it shows in the box with its error.
 export function Composer({
   sessionId,
   running,
@@ -57,6 +65,9 @@ export function Composer({
   onSend,
   failedSend,
   onFailedTaken,
+  initialDraft,
+  onDraftTaken,
+  firstPending = false,
 }: {
   sessionId: string;
   running: boolean;
@@ -88,7 +99,7 @@ export function Composer({
   // message.queued), its text, when it was sent, and how its POST ended.
   // true: the parent shows it at once, so the box empties now; else the
   // text stays in the locked box until the answer. Not for an answer to a
-  // question or a shell command.
+  // question, a shell command or a message with images.
   onSend?: (
     echo: { messageId: string; text: string; ts: string },
     outcome: Promise<SendOutcome>,
@@ -99,6 +110,13 @@ export function Composer({
   // it waits.
   failedSend?: { messageId: string; text: string; error: ErrorCode };
   onFailedTaken?: (messageId: string) => void;
+  // A first message whose upload or send failed, to load into the box;
+  // onDraftTaken is told once it is loaded, so it is loaded only once.
+  initialDraft?: FailedDraft;
+  onDraftTaken?: () => void;
+  // The first message is still being sent by the app: nothing is taken
+  // meanwhile, a follow-up would start the first turn before it.
+  firstPending?: boolean;
 }) {
   const { t } = useTranslation("composer");
   const inputId = useId();
@@ -127,7 +145,9 @@ export function Composer({
       alive.current = false;
     };
   }, []);
-  // A failed send taken into the box; the parent hears of it once.
+  // A failed send taken into the box; the parent hears of it once. A first
+  // message still being sent, or failed and not loaded yet, goes first: it
+  // takes the box, the failed send waits for it to be empty again.
   const [taken, setTaken] = useState<{ messageId: string } | null>(null);
   const told = useRef<object | null>(null);
   if (
@@ -135,6 +155,8 @@ export function Composer({
     failedSend.messageId !== taken?.messageId &&
     text === "" &&
     !sending &&
+    !firstPending &&
+    !initialDraft &&
     !bashOn &&
     !questionId
   ) {
@@ -155,13 +177,23 @@ export function Composer({
   // neither; a turn's or background stop leaves the commands running.
   const shellStop = shellRunning && (bash || (!running && !background));
 
-  const switchBash = (on: boolean) => {
+  // A changed draft is another message: a fresh client id, and fresh ids
+  // for its images, which a sent or queued message may already hold (its
+  // removal from the queue deletes its files by id). Ids never sent with
+  // a client id are left alone.
+  const renewDraft = () => {
+    if (draftId.current === null) return;
     draftId.current = null;
+    attach.renewIds();
+  };
+
+  const switchBash = (on: boolean) => {
+    renewDraft();
     setBashOn(on);
   };
 
   const edit = (value: string) => {
-    draftId.current = null;
+    renewDraft();
     // A "!" typed or pasted first into an empty box switches to bash mode
     // and is not kept.
     if (!bash && !questionId && text === "" && value.startsWith("!")) {
@@ -171,22 +203,44 @@ export function Composer({
     setText(value);
   };
 
+  // Images go only with a message: a shell command or an answer carries
+  // none. Images attached before a switch stay, but block the send.
+  const attach = useAttachments();
+  const attachOn = !bash && !questionId;
+  const stranded = attach.items.length > 0 && !attachOn;
+  // busy: a send runs, or the first message is still being sent.
+  const busy = sending || firstPending;
+  const canAttach = attachOn && !busy;
+
+  // Another set of images is another message.
+  const addFiles = (files: File[]) => {
+    if (!canAttach || files.length === 0) return;
+    renewDraft();
+    void attach.add(files);
+  };
+  const removeFile = (id: string) => {
+    renewDraft();
+    attach.remove(id);
+  };
+
   const send = () => {
     const body = text.trim();
-    if (body === "" || sending) return;
+    if (body === "" || busy || attach.busy || stranded) return;
     setSending(true);
     setError(null);
     const shell = bash;
     if (draftShell.current !== shell) draftId.current = null;
     draftShell.current = shell;
+    const items = attach.items;
     // A plain message the parent shows at once (onSend) leaves the box before
     // the server answers, which can take seconds while the session's host
     // starts. The box stays locked until then: a second send would reuse the
     // draft id, which the server drops as a duplicate. A failure puts the
     // text back with the same id, so a retry is acknowledged as a duplicate;
     // after a switch to another session there is no box: the parent keeps
-    // it for the session's next composer (returned: false).
-    if (!questionId && !shell) {
+    // it for the session's next composer (returned: false). A message with
+    // images stays in the locked box while they upload, as below.
+    if (!questionId && !shell && items.length === 0) {
       setTaken(null);
       const messageId = (draftId.current ??= crypto.randomUUID());
       const draft = text;
@@ -215,22 +269,54 @@ export function Composer({
     }
     // An answer to the waiting question goes to it, never as a message too.
     // On a refusal (already answered, expired) the draft stays for sending.
-    const call = questionId
-      ? replyQuestion(sessionId, questionId, { text: body })
-      : sendMessage(sessionId, {
-          clientId: (draftId.current ??= crypto.randomUUID()),
+    let call: Promise<unknown>;
+    if (questionId) {
+      call = replyQuestion(sessionId, questionId, { text: body });
+    } else {
+      const clientId = (draftId.current ??= crypto.randomUUID());
+      const post = (attachments?: Attachment[]) =>
+        sendMessage(sessionId, {
+          clientId,
           text: body,
-          shell: true,
+          ...(shell ? { shell: true } : {}),
+          ...(attachments ? { attachments } : {}),
         });
+      // The images first, one after another; a failure keeps them all for
+      // a retry, which stores them again under the same ids.
+      call =
+        items.length === 0 ? post() : uploadAll(sessionId, items).then(post);
+    }
     call
       .then(() => {
         edit("");
+        if (items.length > 0) attach.clear();
         // A command sent leaves bash mode, as in the CLI.
         if (shell) switchBash(false);
       })
       .catch((err: unknown) => setError(errorCode(err)))
       .finally(() => setSending(false));
   };
+
+  const drop = useAttachDrop(canAttach, addFiles);
+
+  // A first message that failed is loaded once per draft, at mount or when
+  // it arrives later, however often the effect runs (StrictMode): from then
+  // on it is an ordinary draft, sent by hand under its client id.
+  const loaded = useRef<FailedDraft | null>(null);
+  const load = (d: FailedDraft) => {
+    draftId.current = d.clientId;
+    draftShell.current = false;
+    setBashOn(false);
+    setText(d.text);
+    attach.reset(d.items);
+    setError(d.error);
+  };
+  useEffect(() => {
+    if (!initialDraft || loaded.current === initialDraft) return;
+    loaded.current = initialDraft;
+    load(initialDraft);
+    onDraftTaken?.();
+  });
 
   const stop = () => {
     setStopping(true);
@@ -289,7 +375,11 @@ export function Composer({
       {!bash && (
         <QueueBar sessionId={sessionId} queue={queue} toolSince={toolSince} />
       )}
-      <form className={bash ? "composer bash" : "composer"} onSubmit={onSubmit}>
+      <form
+        className={bash ? "composer bash" : "composer"}
+        onSubmit={onSubmit}
+        {...drop.dropHandlers}
+      >
         <label className="sr" htmlFor={inputId}>
           {placeholder}
         </label>
@@ -304,11 +394,20 @@ export function Composer({
           rows={2}
           placeholder={placeholder}
           value={text}
-          readOnly={sending}
-          aria-busy={sending}
+          readOnly={busy}
+          aria-busy={busy}
           onChange={(e) => edit(e.target.value)}
           onKeyDown={onKeyDown}
+          onPaste={drop.onPaste}
         />
+        {attach.items.length > 0 && (
+          <AttachmentStrip
+            items={attach.items}
+            disabled={busy}
+            onRemove={removeFile}
+          />
+        )}
+        {drop.dragging && <DropOverlay />}
         <div className="comp-bar">
           {provider && model && mode && (
             <SessionPickers
@@ -325,6 +424,7 @@ export function Composer({
               onError={setSettingsError}
             />
           )}
+          {attachOn && <AttachButton disabled={busy} onFiles={addFiles} />}
           <span className="grow" />
           {canStop && (
             <button
@@ -342,13 +442,24 @@ export function Composer({
             className={bash ? "send run" : "send"}
             type="submit"
             aria-label={sendName}
-            disabled={sending || text.trim() === ""}
+            disabled={busy || attach.busy || stranded || text.trim() === ""}
           >
             <Icon name={bash ? "run" : "arrowUp"} />
             {bash && <span>{t("runLabel")}</span>}
           </button>
         </div>
       </form>
+      {firstPending && (
+        <p className="comp-note" role="status">
+          {t("firstSending")}
+        </p>
+      )}
+      {stranded && <p className="comp-error">{t("attachStranded")}</p>}
+      {attach.error && (
+        <p className="comp-error" role="alert">
+          {t(attach.error)}
+        </p>
+      )}
       {error && (
         <p className="comp-error" role="alert">
           {t(error, { ns: "errors" })}

@@ -129,6 +129,29 @@ describe("QueueBar", () => {
     });
   });
 
+  it("counts a queued message's images", () => {
+    const img = (id: string) => ({
+      id,
+      name: `${id}.png`,
+      mediaType: "image/png",
+      size: 1,
+    });
+    render(
+      <QueueBar
+        sessionId="s1"
+        queue={[
+          { messageId: "m1", text: "one", attachments: [img("a")] },
+          { messageId: "m2", text: "two", attachments: [img("b"), img("c")] },
+          { messageId: "m3", text: "none", attachments: [] },
+          { messageId: "m4", text: "plain" },
+        ]}
+      />,
+    );
+    expect(screen.getByText("1 image")).toBeInTheDocument();
+    expect(screen.getByText("2 images")).toBeInTheDocument();
+    expect(screen.getAllByText(/\bimages?$/)).toHaveLength(2);
+  });
+
   it("says why an action failed and lets it be tried again", async () => {
     fetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify({ code: "not_implemented" }), {

@@ -81,6 +81,13 @@ const paths = {
     </>
   ),
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
+  image: (
+    <>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+      <circle cx="9" cy="9.5" r="1.6" />
+      <path d="M3.5 17l5-5 4 4 2.5-2.5 5.5 5.5" />
+    </>
+  ),
   x: <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />,
   terminal: (
     <>

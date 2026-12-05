@@ -1,0 +1,36 @@
+import { useTranslation } from "react-i18next";
+
+import { Icon } from "../shell/Icon";
+import type { AttachmentItem } from "./attachments";
+
+// AttachmentStrip: the images attached to the next message, each with its
+// remove button. disabled while the message (and so the images) is sent.
+export function AttachmentStrip({
+  items,
+  disabled,
+  onRemove,
+}: {
+  items: readonly AttachmentItem[];
+  disabled: boolean;
+  onRemove: (id: string) => void;
+}) {
+  const { t } = useTranslation("composer");
+  return (
+    <ul className="att-strip">
+      {items.map((it) => (
+        <li key={it.id} className="att" aria-busy={disabled}>
+          <img src={it.url} alt={it.name} />
+          <button
+            type="button"
+            className="att-x"
+            aria-label={t("attachRemove", { name: it.name })}
+            disabled={disabled}
+            onClick={() => onRemove(it.id)}
+          >
+            <Icon name="x" />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}

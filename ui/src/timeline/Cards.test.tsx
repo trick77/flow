@@ -2,8 +2,8 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { FileChange } from "../contract/events.gen";
 import { formatNumber } from "../i18n/format";
-import { FilesCard } from "./Cards";
-import type { FilesItem } from "./fold";
+import { FilesCard, UserMessage } from "./Cards";
+import type { FilesItem, UserItem } from "./fold";
 
 const file = (path: string): FileChange => ({
   path,
@@ -94,5 +94,72 @@ describe("FilesCard", () => {
     entries = within(open(head)).getAllByRole("listitem");
     expect(entries[0]).not.toHaveTextContent(/\+0|−0/);
     expect(entries[0].querySelector(".counts")).toBeNull();
+  });
+});
+
+describe("UserMessage", () => {
+  const user = (over: Partial<UserItem> = {}): UserItem => ({
+    type: "user",
+    key: "msg:m:1",
+    text: "Look at this",
+    ts: "2026-11-26T12:00:00Z",
+    origin: "user",
+    ...over,
+  });
+
+  const fetchMock = vi.fn<typeof fetch>();
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+    URL.createObjectURL = vi.fn(() => "blob:test/1");
+    URL.revokeObjectURL = vi.fn();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("renders a message without images as before", () => {
+    const { container } = render(<UserMessage item={user()} sessionId="s1" />);
+    expect(container.innerHTML).toBe(
+      '<div class="u-msg"><div class="bubble">Look at this</div>' +
+        '<div class="u-meta">13:00</div></div>',
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("shows the images between the bubble and the time", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(new Blob([new Uint8Array([1])]), { status: 200 }),
+    );
+    const { container } = render(
+      <UserMessage
+        item={user({
+          attachments: [
+            { id: "a", name: "a.png", mediaType: "image/png", size: 1 },
+          ],
+        })}
+        sessionId="s1"
+      />,
+    );
+    expect(await screen.findByRole("img", { name: "a.png" })).toHaveAttribute(
+      "src",
+      "blob:test/1",
+    );
+    const parts = Array.from(
+      container.querySelector(".u-msg")?.children ?? [],
+    ).map((el) => el.className);
+    expect(parts).toEqual(["bubble", "u-atts", "u-meta"]);
+  });
+
+  it("shows only the names without a session", () => {
+    render(
+      <UserMessage
+        item={user({
+          attachments: [
+            { id: "a", name: "a.png", mediaType: "image/png", size: 1 },
+          ],
+        })}
+      />,
+    );
+    expect(screen.getByText("a.png")).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

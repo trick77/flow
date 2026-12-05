@@ -10,6 +10,7 @@ import {
   ToolTarget,
   useToolVerb,
 } from "./Activity";
+import { AttachmentThumbs } from "./Attachments";
 import type {
   FilesItem,
   NoticeItem,
@@ -23,7 +24,14 @@ import type {
 import { Markdown } from "./Markdown";
 import { WorkingDots } from "./WorkingDots";
 
-export function UserMessage({ item }: { item: UserItem }) {
+export function UserMessage({
+  item,
+  sessionId,
+}: {
+  item: UserItem;
+  // Where the images are read from; absent for a session not yet created.
+  sessionId?: string;
+}) {
   const { t } = useTranslation("timeline");
   const from =
     item.origin === "parent_session"
@@ -35,6 +43,13 @@ export function UserMessage({ item }: { item: UserItem }) {
     <div className="u-msg">
       {from && <div className="u-from">{from}</div>}
       <div className="bubble">{item.text}</div>
+      {item.attachments && item.attachments.length > 0 && (
+        <AttachmentThumbs
+          // An echo's images are not uploaded yet: names only.
+          sessionId={item.key.startsWith("echo:") ? undefined : sessionId}
+          attachments={item.attachments}
+        />
+      )}
       <div className="u-meta">{formatTime(new Date(item.ts))}</div>
     </div>
   );
