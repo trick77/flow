@@ -103,10 +103,6 @@ type State struct {
 	// side while running, a port of the bridge unless the bridge was deleted and made again under it.
 	Address   netip.Addr
 	HostIface string
-	// MemoryBytes is the cgroup's memory usage, present while running.
-	MemoryBytes int64
-	CreatedAt   time.Time
-	LastUsedAt  time.Time
 }
 
 // Runtime is everything Flow does with Incus.
@@ -137,11 +133,6 @@ type Runtime interface {
 	Exec(ctx context.Context, name string, c Command) (Result, error)
 	State(ctx context.Context, name string) (State, error)
 	List(ctx context.Context) ([]State, error)
-	// MemoryInUse is each running instance's working set by name: its cgroup's memory less the inactive file cache,
-	// which the kernel reclaims before it would refuse anyone memory. State's MemoryBytes includes that cache (an
-	// idle sandbox just booted: about 270 MiB, 210 MiB of it inactive file cache; measured, Incus 6.0.4). An
-	// instance missing from the map was not measured.
-	MemoryInUse(ctx context.Context) (map[string]int64, error)
 	// HostMemory is the host's RAM in bytes.
 	HostMemory(ctx context.Context) (int64, error)
 }

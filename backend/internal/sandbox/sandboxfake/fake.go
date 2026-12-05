@@ -28,7 +28,6 @@ type Instance struct {
 	// HostIface is the host side of the NIC while running; Attached whether it is still a port of the bridge.
 	HostIface string
 	Attached  bool
-	Created   time.Time
 }
 
 // Runtime is the fake. The zero value is not usable; call New.
@@ -46,12 +45,6 @@ type Runtime struct {
 	Execs []sandbox.Command
 	// Starts counts Start calls that started an instance.
 	Starts int
-	// Now is the clock; time.Now by default.
-	Now func() time.Time
-	// InUse is the working set MemoryInUse reports for a running instance by name (70 MiB when not set; a negative
-	// value leaves the instance out, unmeasured); InUseErr fails MemoryInUse.
-	InUse    map[string]int64
-	InUseErr error
 	// HostRAM is what HostMemory reports, 16 GiB from New; HostRAMErr fails HostMemory.
 	HostRAM    int64
 	HostRAMErr error
@@ -62,7 +55,7 @@ var _ sandbox.Runtime = (*Runtime)(nil)
 // New returns an empty fake.
 func New() *Runtime {
 	return &Runtime{instances: map[string]*Instance{}, volumes: map[string]sandbox.Volume{}, missing: map[string]bool{},
-		Arch: "amd64", Now: time.Now, HostRAM: 16 << 30}
+		Arch: "amd64", HostRAM: 16 << 30}
 }
 
 // HostMemory implements sandbox.Runtime: HostRAM.
@@ -133,7 +126,7 @@ func (r *Runtime) Create(_ context.Context, s sandbox.Spec) error {
 		return fmt.Errorf("%w: %s", sandbox.ErrExists, s.Name)
 	}
 	r.instances[s.Name] = &Instance{Spec: s, Status: sandbox.StatusStopped, Limits: s.Limits, NIC: s.NIC,
-		Guest: guest(s.NIC), Files: map[string]sandbox.File{}, Created: r.Now()}
+		Guest: guest(s.NIC), Files: map[string]sandbox.File{}}
 	return nil
 }
 
@@ -326,35 +319,12 @@ func (r *Runtime) State(_ context.Context, name string) (sandbox.State, error) {
 }
 
 func (r *Runtime) state(in *Instance) sandbox.State {
-	s := sandbox.State{Name: in.Spec.Name, Status: in.Status, Arch: r.Arch, IPv4: in.IPv4, CreatedAt: in.Created,
+	s := sandbox.State{Name: in.Spec.Name, Status: in.Status, Arch: r.Arch, IPv4: in.IPv4,
 		Address: in.NIC.Address.Addr()}
 	if in.Status == sandbox.StatusRunning {
-		s.HostIface, s.MemoryBytes = in.HostIface, 114<<20
+		s.HostIface = in.HostIface
 	}
 	return s
-}
-
-// MemoryInUse implements sandbox.Runtime: InUse for each running instance.
-func (r *Runtime) MemoryInUse(_ context.Context) (map[string]int64, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.InUseErr != nil {
-		return nil, r.InUseErr
-	}
-	out := map[string]int64{}
-	for name, in := range r.instances {
-		if in.Status != sandbox.StatusRunning {
-			continue
-		}
-		v, ok := r.InUse[name]
-		if !ok {
-			v = 70 << 20
-		}
-		if v >= 0 {
-			out[name] = v
-		}
-	}
-	return out, nil
 }
 
 // List implements sandbox.Runtime, sorted by name.

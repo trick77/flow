@@ -22,14 +22,12 @@ const stateKeys = {
   stopping: "sandboxStopping",
   stopped: "sandboxStopped",
   failed: "sandboxFailed",
-  deleting: "sandboxDeleting",
 } as const satisfies Record<SandboxState, string>;
 
 type LabelKey =
   | (typeof stateKeys)[SandboxState]
   | "sandboxBusySetup"
   | "sandboxBusyStopping"
-  | "sandboxBusyDeleting"
   | "sandboxBusyWorking"
   | "sandboxStaleSetup"
   | "sandboxStaleStop";
@@ -41,8 +39,6 @@ function stateLabel(sb: Sandbox): LabelKey {
     switch (sb.state) {
       case "stopping":
         return "sandboxBusyStopping";
-      case "deleting":
-        return "sandboxBusyDeleting";
       case "warm":
         return "sandboxBusyWorking";
       default:
@@ -200,17 +196,15 @@ export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
                   {t("sandboxStop")}
                 </button>
               )}
-              {sb.state !== "deleting" && (
-                <button
-                  type="button"
-                  className="btn sm ghost"
-                  disabled={sending}
-                  onClick={() => setConfirm(true)}
-                >
-                  <Icon name="reload" />
-                  {t("sandboxRebuild")}
-                </button>
-              )}
+              <button
+                type="button"
+                className="btn sm ghost"
+                disabled={sending}
+                onClick={() => setConfirm(true)}
+              >
+                <Icon name="reload" />
+                {t("sandboxRebuild")}
+              </button>
             </div>
           )}
         </div>

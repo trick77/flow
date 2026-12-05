@@ -21,12 +21,12 @@ export function sandboxStale(sb?: SandboxLike): boolean {
 }
 
 // sandboxStartable: a start helps now: nothing runs and the sandbox is not
-// warm, nor being deleted. Without a sandbox known a start is offered.
+// warm. Without a sandbox known a start is offered.
 export function sandboxStartable(sb?: SandboxLike): boolean {
   if (sb === undefined) return true;
   if (sandboxBusy(sb)) return false;
   const s: SandboxState = sb.state;
-  return s !== "warm" && s !== "deleting";
+  return s !== "warm";
 }
 
 // The colour of a sandbox's dot: running, in progress, failed, or not
@@ -43,8 +43,6 @@ export function sandboxDot(sandbox: SandboxLike): SandboxDot {
   switch (sandbox.state) {
     case "warm":
       return "warm";
-    case "deleting":
-      return "busy";
     case "failed":
       return "failed";
     default:

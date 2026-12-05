@@ -34,7 +34,6 @@ describe("sandbox state for the controls", () => {
       expect(sandboxStartable({ state, busy: true })).toBe(false);
     }
     expect(sandboxStartable({ state: "warm" })).toBe(false);
-    expect(sandboxStartable({ state: "deleting" })).toBe(false);
   });
 });
 
@@ -52,7 +51,6 @@ describe("sandboxDot", () => {
       stopping: "failed",
       stopped: "down",
       failed: "failed",
-      deleting: "busy",
     });
   });
 

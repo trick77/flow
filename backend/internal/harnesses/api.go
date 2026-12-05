@@ -5,6 +5,7 @@ package harnesses
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,9 +19,9 @@ import (
 // names are the harnesses' display names.
 var names = map[string]string{harness.Claude: "Claude Code", harness.OpenCode: "OpenCode"}
 
-// Sandboxes lists the sandbox rows; sandboxes.SQL satisfies it.
+// Sandboxes reads the sandbox row, sandboxes.ErrNotFound when there is none; sandboxes.SQL satisfies it.
 type Sandboxes interface {
-	List(ctx context.Context) ([]sandboxes.Sandbox, error)
+	Get(ctx context.Context) (sandboxes.Sandbox, error)
 }
 
 // API implements httpapi.Harnesses.
@@ -34,7 +35,11 @@ var _ httpapi.Harnesses = (*API)(nil)
 
 // ListHarnesses implements httpapi.Harnesses, in harness.IDs order.
 func (a *API) ListHarnesses(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.Sandboxes.List(r.Context())
+	// No row: nothing reported, nothing outdated.
+	sb, err := a.Sandboxes.Get(r.Context())
+	if errors.Is(err, sandboxes.ErrNotFound) {
+		err = nil
+	}
 	if err != nil {
 		httpapi.WriteError(w, err)
 		return
@@ -46,13 +51,9 @@ func (a *API) ListHarnesses(w http.ResponseWriter, r *http.Request) {
 		if v, ok := latest[id]; ok {
 			h.Latest, h.CheckedAt, h.UpdateAvailable = v.Version, &v.CheckedAt, harness.Older(h.Pinned, v.Version)
 		}
-		for _, sb := range rows {
-			// A deleting row's instance is on its way out. A failed one stays in: its instance may still run, and
-			// a Rebuild is what brings it up to date.
-			if sb.State != sandboxes.StateDeleting && harness.Older(sb.Harnesses[id], h.Pinned) {
-				h.Outdated = true
-				break
-			}
+		// A failed sandbox counts too: its instance may still run, and a Rebuild is what brings it up to date.
+		if harness.Older(sb.Harnesses[id], h.Pinned) {
+			h.Outdated = true
 		}
 		if id == harness.Claude {
 			h.SdkVersion = a.SDKVersion

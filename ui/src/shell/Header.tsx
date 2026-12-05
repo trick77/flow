@@ -87,7 +87,6 @@ const sandboxKeys = {
   stopping: "sandboxChipStopping",
   stopped: "sandboxChipStopped",
   failed: "sandboxChipFailed",
-  deleting: "sandboxChipDeleting",
 } as const satisfies Record<SandboxState, string>;
 
 // sandboxLabelKey names the sandbox as the chip says it: setup and stopping

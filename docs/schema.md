@@ -693,26 +693,21 @@ Go types:
 | `id` | TEXT | no |  | 1 |
 | `instance` | TEXT | no |  |  |
 | `state` | TEXT | no | `'none'` |  |
-| `progress_code` | TEXT | no | `''` |  |
 | `error_code` | TEXT | no | `''` |  |
-| `arch` | TEXT | no | `''` |  |
 | `flowd_version` | TEXT | no | `''` |  |
 | `flowd_token` | BLOB | yes |  |  |
-| `ipv4` | TEXT | yes |  |  |
 | `harnesses` | TEXT | no | `''` |  |
 | `last_used_at` | TEXT | yes |  |  |
-| `started_at` | TEXT | yes |  |  |
 | `created_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
 | `updated_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
 
 Indexes:
 
-- `sandboxes_ipv4` (`ipv4`) unique
 - `sqlite_autoindex_sandboxes_2` (`instance`) unique
 
 Checks:
 
-- `CHECK (state IN ('none', 'setup', 'warm', 'stopping', 'stopped', 'failed', 'deleting'))`
+- `CHECK (state IN ('none', 'setup', 'warm', 'stopping', 'stopped', 'failed'))`
 
 ## session_worktrees
 
@@ -1169,15 +1164,11 @@ erDiagram
         TEXT id PK
         TEXT instance
         TEXT state
-        TEXT progress_code
         TEXT error_code
-        TEXT arch
         TEXT flowd_version
         BLOB flowd_token
-        TEXT ipv4
         TEXT harnesses
         TEXT last_used_at
-        TEXT started_at
         TEXT created_at
         TEXT updated_at
     }

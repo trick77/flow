@@ -337,13 +337,11 @@ export interface GitHubPermissionGap {
  * none: never created. setup: creating or running setup scripts. warm: running. stopped: filesystem
  * kept.
  */
-export type SandboxState = "none" | "setup" | "warm" | "stopping" | "stopped" | "failed" | "deleting";
-export const SANDBOX_STATE_VALUES: readonly SandboxState[] = ["none", "setup", "warm", "stopping", "stopped", "failed", "deleting"];
+export type SandboxState = "none" | "setup" | "warm" | "stopping" | "stopped" | "failed";
+export const SANDBOX_STATE_VALUES: readonly SandboxState[] = ["none", "setup", "warm", "stopping", "stopped", "failed"];
 
 export interface Sandbox {
   state: SandboxState;
-  /** i18n code of the setup step running now. */
-  progressCode?: string;
   /**
    * An operation on the sandbox runs now (a setup or start, a stop, a rebuild, a delete): another one
    * waits for it or is refused with sandbox_busy. A setup or stopping state without it was left by an

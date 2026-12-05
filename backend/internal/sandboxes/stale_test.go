@@ -73,8 +73,8 @@ func TestTryLock_waitsForShortHolders(t *testing.T) {
 	}
 }
 
-// At Flow's start a row left in setup, stopping or deleting turns failed, from which the sandbox starts again; other
-// states stay.
+// At Flow's start a row left in setup or stopping turns failed, from which the sandbox starts again; other states
+// stay.
 func TestReconcile(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
@@ -82,7 +82,7 @@ func TestReconcile(t *testing.T) {
 		t.Fatal(err)
 	}
 	sb, _ := r.m.Store.Get(ctx)
-	for _, state := range []string{StateSetup, StateStopping, StateDeleting, StateWarm, StateStopped} {
+	for _, state := range []string{StateSetup, StateStopping, StateWarm, StateStopped} {
 		if err := r.m.Store.SetState(ctx, sb.ID, state, ""); err != nil {
 			t.Fatal(err)
 		}
@@ -90,7 +90,7 @@ func TestReconcile(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := apitypes.SandboxState(state)
-		if state == StateSetup || state == StateStopping || state == StateDeleting {
+		if state == StateSetup || state == StateStopping {
 			want = apitypes.SandboxStateFailed
 		}
 		if d := r.m.Describe(ctx); d.State != want {

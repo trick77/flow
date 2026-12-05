@@ -563,17 +563,12 @@ type instance struct {
 	Name         string                       `json:"name"`
 	Status       string                       `json:"status"`
 	Architecture string                       `json:"architecture"`
-	CreatedAt    time.Time                    `json:"created_at"`
-	LastUsedAt   time.Time                    `json:"last_used_at"`
 	Devices      map[string]map[string]string `json:"devices"`
 	State        *instanceState               `json:"state"`
 }
 
 type instanceState struct {
-	Status string `json:"status"`
-	Memory struct {
-		Usage int64 `json:"usage"`
-	} `json:"memory"`
+	Status  string `json:"status"`
 	Network map[string]struct {
 		HostName  string `json:"host_name"`
 		Addresses []struct {
@@ -733,7 +728,7 @@ func (c *Client) State(ctx context.Context, name string) (sandbox.State, error) 
 }
 
 func toState(in instance) sandbox.State {
-	s := sandbox.State{Name: in.Name, CreatedAt: in.CreatedAt, LastUsedAt: in.LastUsedAt, Arch: goArch(in.Architecture)}
+	s := sandbox.State{Name: in.Name, Arch: goArch(in.Architecture)}
 	switch strings.ToLower(in.Status) {
 	case "running":
 		s.Status = sandbox.StatusRunning
@@ -746,7 +741,6 @@ func toState(in instance) sandbox.State {
 		s.Address = a
 	}
 	if st := in.State; st != nil {
-		s.MemoryBytes = st.Memory.Usage
 		if n, ok := st.Network["eth0"]; ok {
 			s.HostIface = n.HostName
 			for _, a := range n.Addresses {
@@ -789,66 +783,6 @@ func (c *Client) HostMemory(ctx context.Context) (int64, error) {
 		return 0, errors.New("incus: resources report no host memory")
 	}
 	return res.Memory.Total, nil
-}
-
-// MemoryInUse implements sandbox.Runtime from the project's metrics (/1.0/metrics, Prometheus text; the
-// project-restricted certificate may read it, measured): MemTotal less MemFree is the cgroup's memory.current,
-// Inactive_file its inactive file cache from memory.stat. The instance state carries memory.current only.
-func (c *Client) MemoryInUse(ctx context.Context) (map[string]int64, error) {
-	b, err := c.raw(ctx, "/1.0/metrics")
-	if err != nil {
-		return nil, fmt.Errorf("metrics: %w", err)
-	}
-	return parseMemoryMetrics(b), nil
-}
-
-// parseMemoryMetrics reads the memory metrics per instance; one lacking any of the three is left out.
-func parseMemoryMetrics(b []byte) map[string]int64 {
-	type mem struct{ total, free, inactive float64 }
-	seen := map[string]*mem{}
-	got := map[string]int{}
-	for line := range strings.Lines(string(b)) {
-		metric, rest, ok := strings.Cut(strings.TrimSpace(line), "{")
-		if !ok || !strings.HasPrefix(metric, "incus_memory_") {
-			continue
-		}
-		labels, value, ok := strings.Cut(rest, "} ")
-		if !ok {
-			continue
-		}
-		_, name, ok := strings.Cut(labels, `name="`)
-		if !ok {
-			continue
-		}
-		name, _, _ = strings.Cut(name, `"`)
-		v, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-		if err != nil {
-			continue
-		}
-		m := seen[name]
-		if m == nil {
-			m = &mem{}
-			seen[name] = m
-		}
-		switch metric {
-		case "incus_memory_MemTotal_bytes":
-			m.total = v
-		case "incus_memory_MemFree_bytes":
-			m.free = v
-		case "incus_memory_Inactive_file_bytes":
-			m.inactive = v
-		default:
-			continue
-		}
-		got[name]++
-	}
-	out := map[string]int64{}
-	for name, m := range seen {
-		if got[name] == 3 {
-			out[name] = max(int64(m.total-m.free-m.inactive), 0)
-		}
-	}
-	return out
 }
 
 // List implements sandbox.Runtime.

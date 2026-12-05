@@ -461,8 +461,7 @@ func (m *Manager) changed() {
 	}
 }
 
-// setState records a state on the way (setup, stopping, deleting; an outcome goes through settle) and tells it;
-// setup steps have no progress codes yet.
+// setState records a state on the way (setup, stopping; an outcome goes through settle) and tells it.
 func (m *Manager) setState(ctx context.Context, sb *Sandbox, state string) {
 	if !onTheWay(sb.State) {
 		// The first state on the way of an operation (or a chain: the setup mark, then the bring-up) replaces an
@@ -471,7 +470,7 @@ func (m *Manager) setState(ctx context.Context, sb *Sandbox, state string) {
 		m.failedBefore = sb.State == StateFailed
 		m.mu.Unlock()
 	}
-	sb.State, sb.ProgressCode, sb.ErrorCode = state, "", ""
+	sb.State, sb.ErrorCode = state, ""
 	if err := m.Store.SetState(ctx, sb.ID, state, ""); err != nil {
 		m.Log.Error("sandbox state", "sandbox", sb.Instance, "err", err)
 	}
@@ -489,7 +488,7 @@ func (m *Manager) settle(ctx context.Context, sb *Sandbox, state, errCode string
 		wasFailed = m.failedBefore
 		m.mu.Unlock()
 	}
-	sb.State, sb.ProgressCode, sb.ErrorCode = state, "", errCode
+	sb.State, sb.ErrorCode = state, errCode
 	if err := m.Store.SetState(ctx, sb.ID, state, errCode); err != nil {
 		m.Log.Error("sandbox state", "sandbox", sb.Instance, "err", err)
 	}
@@ -501,7 +500,7 @@ func (m *Manager) settle(ctx context.Context, sb *Sandbox, state, errCode string
 
 // onTheWay reports whether a state is one an operation records on its way, not an outcome.
 func onTheWay(state string) bool {
-	return state == StateSetup || state == StateStopping || state == StateDeleting
+	return state == StateSetup || state == StateStopping
 }
 
 func (m *Manager) stoppedUnexpectedly() {
@@ -814,9 +813,9 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 		}
 	}
 	now := time.Now()
-	sb.Arch, sb.FlowdVersion, sb.StartedAt, sb.LastUsedAt = st.Arch, cmp.Or(hello.Release, hello.Version), &now, &now
+	sb.FlowdVersion, sb.LastUsedAt = cmp.Or(hello.Release, hello.Version), &now
 	sb.Harnesses = hello.Harnesses
-	sb.State, sb.ProgressCode, sb.ErrorCode = StateWarm, "", ""
+	sb.State, sb.ErrorCode = StateWarm, ""
 	if err := m.Store.Put(ctx, *sb); err != nil {
 		return nil, err
 	}
@@ -1398,7 +1397,7 @@ func (m *Manager) Describe(ctx context.Context) apitypes.Sandbox {
 func (m *Manager) Lookup(ctx context.Context) (apitypes.Sandbox, error) {
 	d, err := m.lookup(ctx)
 	if err == nil && m.MigrationPending() {
-		d.State, d.ProgressCode, d.ErrorCode = apitypes.SandboxStateFailed, "", apitypes.ErrorCodeSandboxMigrationBlocked
+		d.State, d.ErrorCode = apitypes.SandboxStateFailed, apitypes.ErrorCodeSandboxMigrationBlocked
 	}
 	return d, err
 }
@@ -1412,7 +1411,7 @@ func (m *Manager) lookup(ctx context.Context) (apitypes.Sandbox, error) {
 	if err != nil {
 		return apitypes.Sandbox{State: apitypes.SandboxStateNone}, err
 	}
-	return apitypes.Sandbox{State: apitypes.SandboxState(sb.State), ProgressCode: sb.ProgressCode, Busy: m.Busy(),
+	return apitypes.Sandbox{State: apitypes.SandboxState(sb.State), Busy: m.Busy(),
 		ErrorCode: apitypes.ErrorCode(sb.ErrorCode), LastUsedAt: sb.LastUsedAt, FlowdVersion: sb.FlowdVersion,
 		Harnesses: harnessVersions(sb.Harnesses), Outdated: harness.Outdated(sb.Harnesses)}, nil
 }
@@ -1429,23 +1428,22 @@ func harnessVersions(reported map[string]string) []apitypes.HarnessVersion {
 }
 
 // Reconcile is called at Flow's start, before anything else touches a sandbox: no bring-up, stop or removal can run
-// then, so a row still in setup, stopping or deleting was left by one cut off (a restart mid-way, a store error after
-// the state was written) and would keep the sandbox in that state for good. Such a row turns failed: the state that
+// then, so a row still in setup or stopping was left by one cut off (a restart mid-way, a store error after the
+// state was written) and would keep the sandbox in that state for good. Such a row turns failed: the state that
 // says "not warm, the instance may still run", from which a start, a rebuild and a delete all work. Incus is not
-// asked for the rows: a start or a delete finds out what is left. Last, it reports the instances no row names
-// (Orphans), once per start whatever the janitor's interval; a failed listing is logged, never Reconcile's error.
+// asked for the row: a start or a delete finds out what is left. Last, it reports the instances the row does not
+// name (Orphans), once per start whatever the janitor's interval; a failed listing is logged, never Reconcile's
+// error.
 func (m *Manager) Reconcile(ctx context.Context) error {
-	rows, err := m.Store.List(ctx)
-	if err != nil {
+	sb, err := m.Store.Get(ctx)
+	switch {
+	case errors.Is(err, ErrNotFound):
+	case err != nil:
 		return err
-	}
-	for _, sb := range rows {
-		switch sb.State {
-		case StateSetup, StateStopping, StateDeleting:
-			m.Log.Warn("sandbox left mid-operation, recorded failed", "sandbox", sb.Instance, "state", sb.State)
-			if err := m.Store.SetState(ctx, sb.ID, StateFailed, string(apitypes.ErrorCodeSandboxUnavailable)); err != nil {
-				return err
-			}
+	case onTheWay(sb.State):
+		m.Log.Warn("sandbox left mid-operation, recorded failed", "sandbox", sb.Instance, "state", sb.State)
+		if err := m.Store.SetState(ctx, sb.ID, StateFailed, string(apitypes.ErrorCodeSandboxUnavailable)); err != nil {
+			return err
 		}
 	}
 	m.Orphans(ctx)

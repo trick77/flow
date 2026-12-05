@@ -173,7 +173,7 @@ func TestEnsure(t *testing.T) {
 		t.Error("second Ensure dialled again")
 	}
 	sb, _ := r.m.Store.Get(ctx)
-	if sb.State != StateWarm || sb.FlowdVersion != r.release(t) || len(sb.FlowdToken) == 0 || sb.Arch != "amd64" {
+	if sb.State != StateWarm || sb.FlowdVersion != r.release(t) || len(sb.FlowdToken) == 0 {
 		t.Errorf("row %+v", sb)
 	}
 	if d := r.m.Describe(ctx); d.State != "warm" || d.FlowdVersion != r.release(t) {
@@ -446,9 +446,8 @@ func TestSQLAndInstanceName(t *testing.T) {
 	if err := s.Put(ctx, Sandbox{ID: "s1", Instance: "i", State: StateSetup, LastUsedAt: &now}); err != nil {
 		t.Fatal(err)
 	}
-	list, err := s.List(ctx)
-	if err != nil || len(list) != 1 || list[0].LastUsedAt == nil || list[0].Harnesses != nil {
-		t.Errorf("List = %+v, %v", list, err)
+	if sb, err := s.Get(ctx); err != nil || sb.ID != "s1" || sb.LastUsedAt == nil || sb.Harnesses != nil {
+		t.Errorf("Get = %+v, %v", sb, err)
 	}
 	reported := map[string]string{harness.Claude: "2.1.332", harness.OpenCode: harness.Pins[harness.OpenCode]}
 	if err := s.Put(ctx, Sandbox{ID: "s1", Instance: "i", State: StateWarm, Harnesses: reported}); err != nil {
@@ -469,12 +468,12 @@ func TestSQLAndInstanceName(t *testing.T) {
 	if d, err := r.m.Lookup(ctx); err != nil || d.Harnesses != nil || d.Outdated {
 		t.Errorf("Lookup without harnesses = %+v, %v", d, err)
 	}
-	// A malformed value reads as none, and List still answers.
+	// A malformed value reads as none, and Get still answers.
 	if _, err := s.DB.ExecContext(ctx, `UPDATE sandboxes SET harnesses = '{"claude":' WHERE id = 's1'`); err != nil {
 		t.Fatal(err)
 	}
-	if list, err := s.List(ctx); err != nil || len(list) != 1 || list[0].Harnesses != nil {
-		t.Errorf("List with a malformed harnesses value = %+v, %v", list, err)
+	if sb, err := s.Get(ctx); err != nil || sb.ID != "s1" || sb.Harnesses != nil {
+		t.Errorf("Get with a malformed harnesses value = %+v, %v", sb, err)
 	}
 	if err := s.SetState(ctx, "nope", "warm", ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("SetState missing: %v", err)

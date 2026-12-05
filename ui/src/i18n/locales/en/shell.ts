@@ -32,7 +32,6 @@ export const shell = {
   sandboxChipStopping: "Sandbox stopping",
   sandboxChipStopped: "Sandbox stopped",
   sandboxChipFailed: "Sandbox failed",
-  sandboxChipDeleting: "Sandbox deleting",
   // setup or stopping with nothing running (Sandbox.busy false).
   sandboxChipSetupStale: "Sandbox setup did not finish",
   sandboxChipStopStale: "Sandbox stop did not finish",
@@ -86,7 +85,6 @@ export const shell = {
     "The sandbox did not finish setting up. Start it again to see this session's history and continue.",
   sandboxStopStale:
     "The sandbox did not finish stopping. Start it again to see this session's history and continue.",
-  sandboxDeleting: "The sandbox is being deleted.",
   sandboxStarting: "Starting the sandbox…",
   startSandbox: "Start sandbox",
   // In place of a part that failed to render; the button renders it again.

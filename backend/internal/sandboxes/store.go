@@ -19,16 +19,14 @@ const (
 	StateStopping = "stopping"
 	StateStopped  = "stopped"
 	StateFailed   = "failed"
-	StateDeleting = "deleting"
 )
 
 // Store keeps sandbox rows.
 type Store interface {
 	// Get returns the sandbox row, ErrNotFound when there is none.
 	Get(ctx context.Context) (Sandbox, error)
-	List(ctx context.Context) ([]Sandbox, error)
 	Put(ctx context.Context, s Sandbox) error
-	// SetState sets the state and error code and clears the progress code.
+	// SetState sets the state and error code.
 	SetState(ctx context.Context, id, state, errorCode string) error
 }
 
