@@ -1,5 +1,6 @@
 import type {
   Attachment,
+  ContextUsage,
   FileChange,
   MessageOrigin,
   NoticeLevel,
@@ -399,6 +400,8 @@ export interface Folded {
   // What the agent has scheduled in the session: the last schedule.updated
   // snapshot; empty or absent, nothing.
   schedule?: readonly ScheduleItem[];
+  // The main conversation's context window as last reported.
+  context?: ContextUsage;
 }
 
 // open: a request of this turn that has no resolution yet. A request whose
@@ -765,6 +768,8 @@ function createFolder(): Folder {
   let thinking: { turn?: string; tokens?: number } | undefined;
   // The last schedule.updated snapshot.
   let schedule: readonly ScheduleItem[] | undefined;
+  // The main conversation's context window: the last report wins.
+  let context: ContextUsage | undefined;
 
   // Items and rows changed since the last snapshot, and what each snapshot
   // handed out.
@@ -1228,6 +1233,7 @@ function createFolder(): Folder {
             }
           }
         }
+        if (e.data.context !== undefined) context = e.data.context;
         turnOpen = false;
         break;
       }
@@ -1565,6 +1571,10 @@ function createFolder(): Folder {
         // A full snapshot: it replaces the last one.
         schedule = e.data.items;
         break;
+      case "context.updated":
+        // A subagent's own window is not the session's.
+        if (e.parentTool === undefined) context = e.data;
+        break;
       case "notice":
         // provider_session is the host's marker that the provider has the
         // session (docs/architecture.md, "Claude sidecar"), nothing to read.
@@ -1634,6 +1644,7 @@ function createFolder(): Folder {
       ...read,
     };
     if (schedule !== undefined && schedule.length > 0) out.schedule = schedule;
+    if (context !== undefined) out.context = context;
     const nextLive = new Map<string, TextItem>();
     for (const b of live) {
       if (texts.has(b.blockId) || notes.has(b.blockId)) continue;

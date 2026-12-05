@@ -2910,3 +2910,50 @@ describe("preview cards from the agent's text", () => {
     ]);
   });
 });
+
+describe("foldEvents context window", () => {
+  it("takes the last context.updated of the main conversation", () => {
+    const f = foldGrown([
+      mk("context.updated", { tokens: 1000, limit: 200000 }, { seq: 1 }),
+      mk("context.updated", { tokens: 5000, limit: 200000 }, { seq: 2 }),
+    ]);
+    expect(f.context).toEqual({ tokens: 5000, limit: 200000 });
+    expect(f.items).toEqual([]);
+  });
+
+  it("ignores a subagent's context.updated", () => {
+    const f = foldGrown([
+      mk("context.updated", { tokens: 1000, limit: 200000 }, { seq: 1 }),
+      mk(
+        "context.updated",
+        { tokens: 9000, limit: 200000 },
+        { seq: 2, parentTool: "toolu_sub" },
+      ),
+    ]);
+    expect(f.context).toEqual({ tokens: 1000, limit: 200000 });
+  });
+
+  it("takes the context turn.ended reports", () => {
+    const f = foldGrown([
+      mk("context.updated", { tokens: 1000, limit: 200000 }, { seq: 1 }),
+      mk("turn.started", { messageId: "m" }, { seq: 2, turn: "t" }),
+      mk(
+        "turn.ended",
+        {
+          outcome: "completed",
+          durationMs: 10,
+          context: { tokens: 3000, limit: 200000 },
+        },
+        { seq: 3, turn: "t" },
+      ),
+      mk("turn.started", { messageId: "n" }, { seq: 4, turn: "u" }),
+      mk(
+        "turn.ended",
+        { outcome: "completed", durationMs: 10 },
+        { seq: 5, turn: "u" },
+      ),
+    ]);
+    expect(f.context).toEqual({ tokens: 3000, limit: 200000 });
+    expect(foldEvents(stateOf([])).context).toBeUndefined();
+  });
+});

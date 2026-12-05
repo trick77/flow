@@ -666,3 +666,57 @@ button.picker:disabled:hover {
   height: 18px;
   color: var(--color-accent);
 }
+
+/* The context window on the composer's bottom edge: a fill from the left over
+   a neutral track. The track covers the border there, so the focus colour
+   (accent, which reads like the red of a full window) stays off this edge. */
+.ctx-meter {
+  position: absolute;
+  inset: -1px;
+  border-radius: 20px;
+  pointer-events: none;
+  --ctx-tone: var(--color-muted);
+}
+.ctx-meter[data-tone="warn"] {
+  --ctx-tone: var(--color-sun);
+}
+.ctx-meter[data-tone="full"] {
+  --ctx-tone: var(--color-danger);
+}
+.ctx-meter::before,
+.ctx-meter::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1px solid transparent;
+}
+.ctx-meter::before {
+  border-bottom-color: var(--color-border-strong);
+}
+/* --ctx-fill (a percentage, unitless) maps onto the straight part of the
+   edge, between the 20px corners: the left arc is always filled, so a small
+   value shows. The soft end shrinks to nothing towards 100; a full window
+   drops the mask and fills the right arc too. */
+.ctx-meter::after {
+  --ctx-end: calc(20px + (100% - 40px) * var(--ctx-fill) / 100);
+  --ctx-soft: calc(10px * (100 - var(--ctx-fill)) / 100);
+  border-bottom: 2px solid var(--ctx-tone);
+  mask: linear-gradient(
+    to right,
+    #000 max(20px, calc(var(--ctx-end) - var(--ctx-soft))),
+    transparent var(--ctx-end)
+  );
+}
+.ctx-meter[data-full]::after {
+  mask: none;
+}
+/* The tooltip's target: the straight part of the edge, a few px tall. */
+.ctx-hit {
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  bottom: -5px;
+  height: 11px;
+  pointer-events: auto;
+}

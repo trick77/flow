@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
+import { formatCompact } from "../i18n/format";
 import { resources } from "../i18n/resources";
 import { mk } from "../test/flowEvents";
 import { foldEvents } from "../timeline/fold";
@@ -1388,5 +1389,73 @@ describe("Composer attachments", () => {
     fireEvent.click(screen.getByRole("button", { name: removeName("a.png") }));
     expect(screen.queryByText(c.attachStranded)).toBeNull();
     expect(screen.getByRole("button", { name: c.runShell })).toBeEnabled();
+  });
+});
+
+describe("Composer context meter", () => {
+  const c = en.composer;
+  const usage = (used: number, limit: number) =>
+    c.contextUsage
+      .replace("{{used}}", formatCompact(used))
+      .replace("{{limit}}", formatCompact(limit));
+
+  it("shows the context window as a meter with its figures as the title", () => {
+    const { container } = render(
+      <Composer
+        sessionId="s1"
+        running={false}
+        context={{ tokens: 340000, limit: 367000 }}
+      />,
+    );
+    const meter = screen.getByRole("meter", { name: c.contextLabel });
+    expect(meter).toHaveAttribute("aria-valuemin", "0");
+    expect(meter).toHaveAttribute("aria-valuemax", "367000");
+    expect(meter).toHaveAttribute("aria-valuenow", "340000");
+    expect(meter).toHaveAttribute("aria-valuetext", usage(340000, 367000));
+    expect(meter).toHaveAttribute("data-tone", "full");
+    expect(meter.style.getPropertyValue("--ctx-fill")).toBe("92.6");
+    expect(meter).not.toHaveAttribute("data-full");
+    expect(container.querySelector(".ctx-hit")).toHaveAttribute(
+      "title",
+      usage(340000, 367000),
+    );
+    expect(meter.parentElement).toHaveClass("composer");
+    expect(meter.parentElement?.lastElementChild).toBe(meter);
+  });
+
+  it("caps aria-valuenow at the limit and marks a full window", () => {
+    render(
+      <Composer
+        sessionId="s1"
+        running={false}
+        context={{ tokens: 400, limit: 300 }}
+      />,
+    );
+    const meter = screen.getByRole("meter");
+    expect(meter).toHaveAttribute("aria-valuenow", "300");
+    expect(meter).toHaveAttribute("data-full");
+    expect(meter.style.getPropertyValue("--ctx-fill")).toBe("100");
+  });
+
+  it("has no meter without a limit", () => {
+    render(
+      <Composer sessionId="s1" running={false} context={{ tokens: 5000 }} />,
+    );
+    expect(screen.queryByRole("meter")).toBeNull();
+  });
+
+  it("has no meter in bash mode", () => {
+    render(
+      <Composer
+        sessionId="s1"
+        running={false}
+        context={{ tokens: 340000, limit: 367000 }}
+      />,
+    );
+    expect(screen.getByRole("meter")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(c.placeholder), {
+      target: { value: "!" },
+    });
+    expect(screen.queryByRole("meter")).toBeNull();
   });
 });

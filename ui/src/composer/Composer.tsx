@@ -3,6 +3,7 @@ import {
   useId,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent,
   type KeyboardEvent,
   type Ref,
@@ -19,11 +20,14 @@ import type {
   Provider,
   SessionRole,
 } from "../api/types.gen";
+import type { ContextUsage } from "../contract/events.gen";
+import { formatCompact } from "../i18n/format";
 import { Icon } from "../shell/Icon";
 import { AttachButton, DropOverlay, useAttachDrop } from "./attachInput";
 import { AttachmentStrip } from "./AttachmentStrip";
 import { uploadAll, useAttachments, type FailedDraft } from "./attachments";
 import "./composer.css";
+import { contextMeter } from "./contextMeter";
 import { QueueBar, type Queued } from "./QueueBar";
 import { SessionPickers, type SettingsPatch } from "./SessionPickers";
 
@@ -60,6 +64,7 @@ export function Composer({
   toolSince,
   questionId,
   shellRunning = false,
+  context,
   inputRef,
   onUpdated,
   onSend,
@@ -92,6 +97,8 @@ export function Composer({
   questionId?: string;
   // A command the owner ran in bash mode still runs: stop kills it.
   shellRunning?: boolean;
+  // The session's context window, shown as the fill on the bottom edge.
+  context?: ContextUsage;
   inputRef?: Ref<HTMLTextAreaElement>;
   // A model, effort or mode change the server accepted.
   onUpdated?: (fields: SettingsPatch) => void;
@@ -370,6 +377,13 @@ export function Composer({
       : running
         ? t("queue")
         : t("send");
+  const meter = bash ? undefined : contextMeter(context);
+  const meterText = meter
+    ? t("contextUsage", {
+        used: formatCompact(meter.tokens),
+        limit: formatCompact(meter.limit),
+      })
+    : "";
   return (
     <div className="dock-in">
       {!bash && (
@@ -448,6 +462,22 @@ export function Composer({
             {bash && <span>{t("runLabel")}</span>}
           </button>
         </div>
+        {meter && (
+          <div
+            className="ctx-meter"
+            data-tone={meter.tone}
+            data-full={meter.percent >= 100 ? "" : undefined}
+            role="meter"
+            aria-label={t("contextLabel")}
+            aria-valuemin={0}
+            aria-valuemax={meter.limit}
+            aria-valuenow={Math.min(meter.tokens, meter.limit)}
+            aria-valuetext={meterText}
+            style={{ "--ctx-fill": meter.percent } as CSSProperties}
+          >
+            <span className="ctx-hit" title={meterText} />
+          </div>
+        )}
       </form>
       {firstPending && (
         <p className="comp-note" role="status">
