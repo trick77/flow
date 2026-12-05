@@ -172,6 +172,10 @@ const TOO_LARGE = "The request was too large to show to the user.";
 // could not be read.
 const ATTACHMENT_FAILED = "attachment_failed";
 
+// ContextAskReason is what made the session ask for the context limit: a
+// query's init, a compaction or a model change.
+type ContextAskReason = "init" | "compact" | "model";
+
 // Change is one settings.set value of a setting on its way to the SDK. before
 // is the value to put back if the SDK refuses it; next is a later change of
 // the same setting, which a refusal then leaves standing.
@@ -199,6 +203,19 @@ export class Session {
   private effort: Effort;
   private resumeNext: boolean;
   private q: Query | undefined;
+  // contextLimit: where the conversation compacts (or the model's window),
+  // as Claude Code last answered; a new query keeps it until its own answer.
+  private contextLimit: number | undefined;
+  // contextAsks numbers the getContextUsage asks. contextAnswered is the
+  // latest ask whose answer was taken: an earlier one that answers later is
+  // stale. contextModelAsk is the ask after the latest model change: those
+  // before it asked about the old model.
+  private contextAsks = 0;
+  private contextAnswered = 0;
+  private contextModelAsk = 0;
+  // contextFailed: the query whose ask failed and was logged; its further
+  // failures are not (init comes with every turn).
+  private contextFailed: Query | undefined;
   private input: Channel<SDKUserMessage> | undefined;
   private pump: Promise<void> | undefined;
   private turn: RunningTurn | undefined;
@@ -282,6 +299,7 @@ export class Session {
       modeCap: () => this.modeCap,
       resumed: spec.resume,
       mode: () => this.mode,
+      contextLimit: () => this.contextLimit,
       ...(spec.resume
         ? spec.priorCostUsd !== undefined && { priorCostUsd: spec.priorCostUsd }
         : { priorCostUsd: 0 }),
@@ -775,6 +793,13 @@ export class Session {
     if (changed) await this.publishSchedules();
     if (
       m.type === "system" &&
+      (m.subtype === "init" || m.subtype === "compact_boundary")
+    ) {
+      // Beside the pump: no event waits for the answer.
+      void this.refreshContextLimit(m.subtype === "init" ? "init" : "compact");
+    }
+    if (
+      m.type === "system" &&
       m.subtype === "init" &&
       this.spec.agents !== undefined &&
       !this.agentsChecked &&
@@ -785,6 +810,71 @@ export class Session {
       this.agentsChecking = true;
       // Beside the pump: the turn's events go on while the query answers.
       void this.checkAgents(this.spec.agents);
+    }
+  }
+
+  // refreshContextLimit asks Claude Code where the conversation compacts:
+  // the auto-compact threshold while auto-compact is on, else the model's
+  // window. Only answers order the asks: an answer is dropped when a later
+  // ask already answered, or the query is gone; a failed ask overtakes
+  // nothing. A model change makes every earlier ask stale, whatever its
+  // answer: that limit is the old model's. A failed ask (a malformed answer
+  // too) is logged once per query; after init or a compaction it keeps the
+  // old limit, after a model change it clears it, as no limit is better
+  // than the old model's. A limit that changes goes out at once with the
+  // size reported last, beside the pump as checkAgents' notice, turn or
+  // not.
+  private async refreshContextLimit(reason: ContextAskReason): Promise<void> {
+    const q = this.q;
+    if (q === undefined) return;
+    const ask = ++this.contextAsks;
+    if (reason === "model") this.contextModelAsk = ask;
+    let limit: number | undefined;
+    try {
+      const u = (await q.getContextUsage({ detail: "summary" })) as unknown;
+      if (u === null || typeof u !== "object")
+        throw new Error("no context usage in the answer");
+      const a = u as Record<string, unknown>;
+      const value =
+        a.isAutoCompactEnabled === true &&
+        typeof a.autoCompactThreshold === "number" &&
+        a.autoCompactThreshold > 0
+          ? a.autoCompactThreshold
+          : a.maxTokens;
+      if (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
+        throw new Error("no context limit in the answer");
+      limit = value;
+    } catch (err) {
+      if (this.contextFailed !== q) {
+        this.contextFailed = q;
+        this.deps.log(`context usage failed: ${errorText(err)}`);
+      }
+      // Only the latest model change's ask clears, and only while no later
+      // ask answered: that answer is the new model's already.
+      if (
+        reason !== "model" ||
+        this.q !== q ||
+        ask !== this.contextModelAsk ||
+        ask < this.contextAnswered
+      )
+        return;
+      limit = undefined;
+    }
+    if (
+      this.q !== q ||
+      ask < this.contextAnswered ||
+      ask < this.contextModelAsk
+    )
+      return;
+    this.contextAnswered = ask;
+    if (limit === this.contextLimit) return;
+    this.contextLimit = limit;
+    const d = this.translator.contextLimitChanged();
+    if (d === undefined) return;
+    try {
+      await this.emit(d);
+    } catch (err) {
+      this.deps.log(`context update failed: ${errorText(err)}`);
     }
   }
 
@@ -1093,6 +1183,8 @@ export class Session {
       if (live === undefined) return;
       try {
         await live.setModel(model);
+        // Another model compacts elsewhere.
+        void this.refreshContextLimit("model");
       } catch (err) {
         // As for the mode: the host logged the new model already.
         this.deps.log(`setModel failed: ${errorText(err)}`);

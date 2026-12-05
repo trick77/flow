@@ -16,6 +16,7 @@ import type {
 
 import type {
   ClaudeAuth,
+  ContextUsage,
   EventDraft,
   EventKind,
   EventPayloads,
@@ -39,7 +40,7 @@ import {
   toolFields,
   toolKind,
 } from "./tools.js";
-import { numOf } from "./util.js";
+import { numOf, obj } from "./util.js";
 
 // PASSTHROUGH is the contract's generic event for anything not mapped.
 const PASSTHROUGH = "provider.passthrough" satisfies EventKind;
@@ -77,6 +78,9 @@ export interface TranslatorConfig {
   // first start; on a resume the host's sum of earlier turns, or undefined
   // when unknown (the first turn after it then reports no cost).
   priorCostUsd?: number;
+  // contextLimit is the size at which the conversation compacts now, or the
+  // model's window; undefined while unknown.
+  contextLimit?: () => number | undefined;
   now?: () => number;
 }
 
@@ -337,6 +341,10 @@ export class Translator {
     string,
     { sentAt: number; held?: EventDraft }
   >();
+  // context is the last context.updated of the main conversation, its size
+  // with the limit it went out with. A new query resumes the same
+  // conversation, so endQuery keeps it.
+  private context: ContextUsage | undefined;
 
   constructor(cfg: TranslatorConfig) {
     this.cfg = cfg;
@@ -402,6 +410,52 @@ export class Translator {
       p.held = undefined;
     }
     return out;
+  }
+
+  // contextUsage is tokens with the limit the session knows now.
+  private contextUsage(tokens: number): ContextUsage {
+    const u: ContextUsage = { tokens };
+    const limit = this.cfg.contextLimit?.();
+    if (limit !== undefined && Number.isFinite(limit) && limit > 0) {
+      const l = Math.round(limit);
+      if (l > 0) u.limit = l;
+    }
+    return u;
+  }
+
+  // report records u as the last reported value and is its context.updated.
+  private report(u: ContextUsage): EventDraft {
+    this.context = u;
+    return draft("context.updated", { ...u });
+  }
+
+  // contextChanged is the context.updated for a context of tokens, or
+  // undefined when neither the size nor the limit differs from the last
+  // report, or there is no size.
+  private contextChanged(tokens: number): EventDraft | undefined {
+    const t = Math.round(tokens);
+    if (!(t > 0)) return undefined;
+    const u = this.contextUsage(t);
+    const last = this.context;
+    if (
+      last !== undefined &&
+      last.tokens === u.tokens &&
+      last.limit === u.limit
+    )
+      return undefined;
+    return this.report(u);
+  }
+
+  // contextLimitChanged is the context.updated for a limit that changed
+  // since the last report (it came after the answer, or the model changed),
+  // with the size reported last; undefined while no size is known or the
+  // limit is the same.
+  contextLimitChanged(): EventDraft | undefined {
+    const last = this.context;
+    if (last === undefined) return undefined;
+    const u = this.contextUsage(last.tokens);
+    if (u.limit === last.limit) return undefined;
+    return this.report(u);
   }
 
   // endQuery forgets the tasks' progress: the tasks went with the query, and
@@ -526,16 +580,18 @@ export class Translator {
             };
           case "compact_boundary": {
             const c = m.compact_metadata;
-            return {
-              drafts: [
-                notice("context_compacted", "info", {
-                  trigger: c.trigger,
-                  preTokens: c.pre_tokens,
-                  postTokens: c.post_tokens,
-                }),
-              ],
-              endsTurn: false,
-            };
+            const drafts = [
+              notice("context_compacted", "info", {
+                trigger: c.trigger,
+                preTokens: c.pre_tokens,
+                postTokens: c.post_tokens,
+              }),
+            ];
+            // The compaction set the context's size: reported even when it
+            // happens to match the last value.
+            const post = Math.round(numOf(c.post_tokens) ?? 0);
+            if (post > 0) drafts.push(this.report(this.contextUsage(post)));
+            return { drafts, endsTurn: false };
           }
           case "api_retry":
             return {
@@ -712,6 +768,19 @@ export class Translator {
     if (m.error !== undefined) {
       if (turn !== undefined) turn.lastError = m.error;
       out.push(assistantErrorNotice(m.error));
+    }
+    // The main conversation's size is what this answer read: its input,
+    // cached or not; the output joins it with the next request. A subagent
+    // has a context of its own and never reports. While a response streams
+    // every message of it carries the same usage, so only a change goes out.
+    const u = obj(msg.usage);
+    if (parent === null && u !== undefined) {
+      const ctx = this.contextChanged(
+        (numOf(u.input_tokens) ?? 0) +
+          (numOf(u.cache_creation_input_tokens) ?? 0) +
+          (numOf(u.cache_read_input_tokens) ?? 0),
+      );
+      if (ctx !== undefined) out.push(ctx);
     }
     return out;
   }
@@ -989,6 +1058,7 @@ export class Translator {
     if (usage !== undefined) t.usage = usage;
     if (cost !== undefined) t.costUsd = cost;
     if (models.length > 0) t.models = models;
+    if (this.context !== undefined) t.context = { ...this.context };
     if (model !== undefined) {
       t.provider = "claude";
       t.model = model;

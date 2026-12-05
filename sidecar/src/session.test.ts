@@ -19,6 +19,7 @@ import type {
   PermissionResult,
   PermissionUpdate,
   Query,
+  SDKControlGetContextUsageResponse,
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -128,6 +129,10 @@ interface Ctx {
   // counts the calls.
   supportedAgents: () => Promise<AgentInfo[]>;
   agentQueries: number;
+  // contextUsage answers the query's getContextUsage(); contextQueries
+  // counts the calls.
+  contextUsage: () => Promise<SDKControlGetContextUsageResponse>;
+  contextQueries: number;
   closed: boolean;
   // interrupts counts the query's interrupt() calls; stopped lists every
   // stopTask id in call order, failStop the ids whose stopTask rejects.
@@ -137,6 +142,27 @@ interface Ctx {
   // drained resolves once the sidecar has taken every message emitted so
   // far and handled it.
   drained(): Promise<void>;
+}
+
+// contextUsage is a getContextUsage summary: a 400k window that compacts at
+// 367k unless over says otherwise.
+function contextUsage(
+  over: Record<string, unknown> = {},
+): SDKControlGetContextUsageResponse {
+  return {
+    categories: [],
+    totalTokens: 0,
+    maxTokens: 400000,
+    rawMaxTokens: 400000,
+    percentage: 0,
+    gridRows: [],
+    model: "claude-opus-5-5",
+    memoryFiles: [],
+    mcpTools: [],
+    autoCompactThreshold: 367000,
+    isAutoCompactEnabled: true,
+    ...over,
+  } as unknown as SDKControlGetContextUsageResponse;
 }
 
 function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
@@ -153,6 +179,8 @@ function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
       efforts: [],
       supportedAgents: async () => [],
       agentQueries: 0,
+      contextUsage: async () => contextUsage(),
+      contextQueries: 0,
       closed: false,
       interrupts: 0,
       stopped: [],
@@ -210,6 +238,10 @@ function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
       supportedAgents: () => {
         ctx.agentQueries++;
         return ctx.supportedAgents();
+      },
+      getContextUsage: () => {
+        ctx.contextQueries++;
+        return ctx.contextUsage();
       },
       applyFlagSettings: async (s: { effortLevel?: string | null }) => {
         if ("effortLevel" in s) ctx.efforts.push(s.effortLevel ?? null);
@@ -4047,5 +4079,382 @@ describe("schedule triggers and held progress", () => {
       expect(drafts.some((d) => d.kind === "turn.ended")).toBe(true),
     );
     await s.shutdown(false);
+  });
+});
+
+describe("context window limit", () => {
+  // answered is a main-thread answer whose request read tokens.
+  function answered(id: string, tokens: number) {
+    const m = assistant(id, [{ type: "text", text: "Hi." }]);
+    return { ...m, message: { ...m.message, usage: { input_tokens: tokens } } };
+  }
+
+  // turnWith runs one turn: init, then (once the limit was asked for and
+  // answered, when wait says so) an answer of tokens and the result.
+  async function turnWith(ctx: Ctx, id: string, tokens: number, wait = true) {
+    const u = await ctx.next();
+    const asked = ctx.contextQueries;
+    ctx.emit(init());
+    if (wait) {
+      await waitFor(() => ctx.contextQueries > asked, "getContextUsage");
+      await settle(20);
+    }
+    ctx.emit(answered(id, tokens));
+    ctx.emit(result(u));
+  }
+
+  async function oneTurn(script: (ctx: Ctx) => Promise<void>) {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        await script(ctx);
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    const updated = await h.kind("context.updated");
+    const ended = await h.kind("turn.ended");
+    return { sdk, h, updated, ended };
+  }
+
+  it("an answer after init carries the auto-compact threshold", async () => {
+    const { h, updated, ended } = await oneTurn((ctx) =>
+      turnWith(ctx, "msg_1", 1234),
+    );
+    expect(updated.data).toEqual({ tokens: 1234, limit: 367000 });
+    expect((ended.data as { context?: unknown }).context).toEqual({
+      tokens: 1234,
+      limit: 367000,
+    });
+    await h.close();
+  });
+
+  it("without auto-compact the limit is the model's window", async () => {
+    const { h, updated } = await oneTurn((ctx) => {
+      ctx.contextUsage = async () =>
+        contextUsage({ isAutoCompactEnabled: false });
+      return turnWith(ctx, "msg_1", 1234);
+    });
+    expect(updated.data).toEqual({ tokens: 1234, limit: 400000 });
+    await h.close();
+  });
+
+  it("an ask that never answers holds no event back", async () => {
+    const { sdk, h, updated, ended } = await oneTurn((ctx) => {
+      ctx.contextUsage = () => new Promise(() => {});
+      return turnWith(ctx, "msg_1", 1234, false);
+    });
+    expect(updated.data).toEqual({ tokens: 1234 });
+    expect((ended.data as { context?: unknown }).context).toEqual({
+      tokens: 1234,
+    });
+    expect(sdk.calls[0].contextQueries).toBe(1);
+    await h.close();
+  });
+
+  it("a failed ask is logged, with no notice and no limit", async () => {
+    const { h, updated, ended } = await oneTurn((ctx) => {
+      ctx.contextUsage = () => Promise.reject(new Error("no usage"));
+      return turnWith(ctx, "msg_1", 1234);
+    });
+    expect(updated.data).toEqual({ tokens: 1234 });
+    expect((ended.data as { context?: unknown }).context).toEqual({
+      tokens: 1234,
+    });
+    expect(h.stderr()).toContain("context usage failed: no usage");
+    expect(h.drafts.some((d) => d.kind === "notice")).toBe(false);
+    await h.close();
+  });
+
+  it("a model change asks again", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        await turnWith(ctx, "msg_1", 1000);
+        const u = await ctx.next();
+        ctx.emit(answered("msg_2", 2000));
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m1", text: "hi", origin: "user" });
+    expect((await h.kind("context.updated")).data).toEqual({
+      tokens: 1000,
+      limit: 367000,
+    });
+    await h.kind("turn.ended");
+    const ctx = sdk.calls[0];
+    ctx.contextUsage = async () =>
+      contextUsage({ maxTokens: 1000000, autoCompactThreshold: 967000 });
+    h.send("settings.set", { model: "claude-sonnet-5" });
+    // While idle, the new limit goes out at once with the last size.
+    expect((await h.kind("context.updated")).data).toEqual({
+      tokens: 1000,
+      limit: 967000,
+    });
+    expect(ctx.contextQueries).toBe(2);
+    expect(ctx.models).toEqual(["claude-sonnet-5"]);
+    // The same limit again: nothing goes out.
+    h.send("settings.set", { model: "claude-sonnet-5-1" });
+    await waitFor(() => ctx.contextQueries === 3, "a third ask");
+    await settle(50);
+    expect(ctx.models).toEqual(["claude-sonnet-5", "claude-sonnet-5-1"]);
+    h.send("message.send", { messageId: "m2", text: "go", origin: "user" });
+    expect((await h.kind("context.updated")).data).toEqual({
+      tokens: 2000,
+      limit: 967000,
+    });
+    await h.kind("turn.ended");
+    await h.close();
+    expect(h.drafts.filter((d) => d.kind === "context.updated")).toHaveLength(
+      3,
+    );
+  });
+
+  it("a limit that comes after the answer goes out with the same size", async () => {
+    let release: (() => void) | undefined;
+    const sdk = fakeSDK([
+      async (ctx) => {
+        ctx.contextUsage = () =>
+          new Promise((r) => (release = () => r(contextUsage())));
+        const u = await ctx.next();
+        ctx.emit(init());
+        ctx.emit(answered("msg_1", 1234));
+        await ctx.drained();
+        await waitFor(() => release !== undefined, "the ask");
+        release?.();
+        await waitFor(
+          () =>
+            h.drafts.filter((d) => d.kind === "context.updated").length === 2,
+          "the late limit",
+        );
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    expect((await h.kind("context.updated")).data).toEqual({ tokens: 1234 });
+    expect((await h.kind("context.updated")).data).toEqual({
+      tokens: 1234,
+      limit: 367000,
+    });
+    const ended = await h.kind("turn.ended");
+    expect((ended.data as { context?: unknown }).context).toEqual({
+      tokens: 1234,
+      limit: 367000,
+    });
+    await h.close();
+    expect(h.drafts.filter((d) => d.kind === "context.updated")).toHaveLength(
+      2,
+    );
+  });
+
+  it("an answer that is no object is a failed ask, not a rejection", async () => {
+    const { h, updated } = await oneTurn((ctx) => {
+      ctx.contextUsage = () =>
+        Promise.resolve(
+          undefined as unknown as SDKControlGetContextUsageResponse,
+        );
+      return turnWith(ctx, "msg_1", 1234);
+    });
+    expect(updated.data).toEqual({ tokens: 1234 });
+    expect(h.stderr()).toContain("context usage failed");
+    await h.close();
+  });
+
+  it("of two overlapping asks the later one's limit stays", async () => {
+    const pending: ((limit: number) => void)[] = [];
+    const sdk = fakeSDK([
+      async (ctx) => {
+        ctx.contextUsage = () =>
+          new Promise((r) =>
+            pending.push((t) => r(contextUsage({ autoCompactThreshold: t }))),
+          );
+        await turnWith(ctx, "msg_1", 1000, false);
+        const u = await ctx.next();
+        ctx.emit(answered("msg_2", 2000));
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m1", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    h.send("settings.set", { model: "claude-sonnet-5" });
+    await waitFor(() => pending.length === 2, "two asks");
+    // The later ask answers first; the earlier one's answer is stale.
+    pending[1](500000);
+    expect((await h.kind("context.updated")).data).toEqual({
+      tokens: 1000,
+      limit: 500000,
+    });
+    pending[0](367000);
+    await settle(50);
+    h.send("message.send", { messageId: "m2", text: "go", origin: "user" });
+    expect((await h.kind("context.updated")).data).toEqual({
+      tokens: 2000,
+      limit: 500000,
+    });
+    await h.kind("turn.ended");
+    await h.close();
+    expect(
+      h.drafts.some(
+        (d) => (d.data as { limit?: unknown } | undefined)?.limit === 367000,
+      ),
+    ).toBe(false);
+  });
+
+  it("a failed ask after a model change drops the old model's limit", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        await turnWith(ctx, "msg_1", 1000);
+        const u = await ctx.next();
+        ctx.emit(answered("msg_2", 2000));
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m1", text: "hi", origin: "user" });
+    expect((await h.kind("context.updated")).data).toEqual({
+      tokens: 1000,
+      limit: 367000,
+    });
+    await h.kind("turn.ended");
+    const ctx = sdk.calls[0];
+    ctx.contextUsage = () => Promise.reject(new Error("no usage"));
+    h.send("settings.set", { model: "claude-sonnet-5" });
+    expect((await h.kind("context.updated")).data).toEqual({ tokens: 1000 });
+    h.send("message.send", { messageId: "m2", text: "go", origin: "user" });
+    expect((await h.kind("context.updated")).data).toEqual({ tokens: 2000 });
+    const ended = await h.kind("turn.ended");
+    expect((ended.data as { context?: unknown }).context).toEqual({
+      tokens: 2000,
+    });
+    await h.close();
+    expect(h.stderr()).toContain("context usage failed: no usage");
+  });
+
+  // compacted is a compaction down to post tokens.
+  function compacted(post: number) {
+    return {
+      ...base,
+      type: "system",
+      subtype: "compact_boundary",
+      compact_metadata: {
+        trigger: "auto",
+        pre_tokens: 360000,
+        post_tokens: post,
+      },
+    };
+  }
+
+  // overlapping runs a turn whose init asks (A) and whose compaction asks
+  // again (B); answer settles the two asks once both are out.
+  async function overlapping(
+    answer: (
+      a: (limit: number) => void,
+      b: { resolve: (limit: number) => void; reject: () => void },
+    ) => Promise<void>,
+  ) {
+    const asks: {
+      resolve: (limit: number) => void;
+      reject: () => void;
+    }[] = [];
+    const sdk = fakeSDK([
+      async (ctx) => {
+        ctx.contextUsage = () =>
+          new Promise((res, rej) =>
+            asks.push({
+              resolve: (t) => res(contextUsage({ autoCompactThreshold: t })),
+              reject: () => rej(new Error("no usage")),
+            }),
+          );
+        const u = await ctx.next();
+        ctx.emit(init());
+        ctx.emit(answered("msg_1", 1000));
+        ctx.emit(compacted(500));
+        await ctx.drained();
+        await waitFor(() => asks.length === 2, "two asks");
+        await answer(asks[0].resolve, asks[1]);
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    const ended = await h.kind("turn.ended");
+    await h.close();
+    return {
+      h,
+      ended,
+      updates: h.drafts
+        .filter((d) => d.kind === "context.updated")
+        .map((d) => d.data),
+    };
+  }
+
+  it("a failed ask leaves an earlier ask's answer standing", async () => {
+    const { h, ended, updates } = await overlapping(async (a, b) => {
+      b.reject();
+      await settle(20);
+      a(367000);
+      await settle(20);
+    });
+    expect(updates).toEqual([
+      { tokens: 1000 },
+      { tokens: 500 },
+      { tokens: 500, limit: 367000 },
+    ]);
+    expect((ended.data as { context?: unknown }).context).toEqual({
+      tokens: 500,
+      limit: 367000,
+    });
+    expect(h.stderr()).toContain("context usage failed: no usage");
+  });
+
+  it("of two asks answering in reverse order the later one's limit stays", async () => {
+    const { ended, updates } = await overlapping(async (a, b) => {
+      b.resolve(300000);
+      await settle(20);
+      a(367000);
+      await settle(20);
+    });
+    expect(updates).toEqual([
+      { tokens: 1000 },
+      { tokens: 500 },
+      { tokens: 500, limit: 300000 },
+    ]);
+    expect((ended.data as { context?: unknown }).context).toEqual({
+      tokens: 500,
+      limit: 300000,
+    });
+  });
+
+  it("a query whose asks keep failing logs it once", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        ctx.contextUsage = () => Promise.reject(new Error("no usage"));
+        await turnWith(ctx, "msg_1", 1000);
+        await turnWith(ctx, "msg_2", 2000);
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m1", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    h.send("message.send", { messageId: "m2", text: "go", origin: "user" });
+    await h.kind("turn.ended");
+    expect(sdk.calls[0].contextQueries).toBe(2);
+    await h.close();
+    expect(h.stderr().split("context usage failed").length - 1).toBe(1);
   });
 });
