@@ -9,6 +9,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { createPreviewTicket, openPreview as addPort } from "../api";
+import { readPreviewLog } from "../api/client";
 import type { ErrorCode, Preview } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
 import {
@@ -71,12 +72,46 @@ export function usePreviewTargets(
   return { ports, files, count, refresh };
 }
 
+// useColdRequests says whether the session's preview log holds a request,
+// read once while enabled (the sandbox does not run and the session is
+// shown) and again on another session or a new enable; no polling. The log
+// is Flow's: reading it never starts the sandbox. Any error (previews off
+// among them) answers false.
+export function useColdRequests(sessionId: string, enabled: boolean): boolean {
+  const [read, setRead] = useState<{ sessionId: string; any: boolean } | null>(
+    null,
+  );
+  // A new enable forgets the last answer: the read below gives the next.
+  const [wasEnabled, setWasEnabled] = useState(enabled);
+  if (enabled !== wasEnabled) {
+    setWasEnabled(enabled);
+    setRead(null);
+  }
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    readPreviewLog(sessionId, 0, 1, false).then(
+      (log) => {
+        if (live) setRead({ sessionId, any: log.items.length > 0 });
+      },
+      () => {
+        if (live) setRead({ sessionId, any: false });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [sessionId, enabled]);
+  return enabled && read?.sessionId === sessionId && read.any;
+}
+
 type Failure = ErrorCode | "popupBlocked" | "portInvalid";
 
 // PreviewPopup is the list of targets under its button (anchor): a row per
 // file and port opens it in a new tab, the port field opens a port by
 // number. Up and Down move between the rows; Escape, a click outside and an
-// opened tab close it, the focus goes back to the anchor.
+// opened tab close it, the focus goes back to the anchor. Without targets
+// (the sandbox does not run) it holds just the Requests row.
 export function PreviewPopup({
   sessionId,
   targets,
@@ -86,7 +121,7 @@ export function PreviewPopup({
   ask = null,
 }: {
   sessionId: string;
-  targets: PreviewTargets;
+  targets: PreviewTargets | null;
   anchor: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
   className?: string;
@@ -195,7 +230,7 @@ export function PreviewPopup({
       setBusy(false);
       if (r === "opened") {
         setPortText("");
-        targets.refresh();
+        targets?.refresh();
       }
       done(r);
     });
@@ -204,6 +239,31 @@ export function PreviewPopup({
   const invalid = failed === "portInvalid";
   if (requests) {
     return <PreviewRequests sessionId={sessionId} onClose={close} />;
+  }
+  const requestsMenu = (
+    <div role="menu" aria-label={t("requestsTitle")}>
+      <button
+        type="button"
+        className="opt pv-opt"
+        role="menuitem"
+        onClick={showRequests}
+      >
+        <span className="grow t pv-name">{t("requests")}</span>
+        <span className="pv-act">{t("requestsShow")}</span>
+      </button>
+    </div>
+  );
+  if (!targets) {
+    return (
+      <div
+        ref={root}
+        className={`pop down pv-pop ${className}`}
+        onKeyDown={onKeyDown}
+      >
+        <p className="pv-note">{t("sandboxDown")}</p>
+        {requestsMenu}
+      </div>
+    );
   }
   return (
     <div
@@ -290,17 +350,7 @@ export function PreviewPopup({
       <div className="pop-sep" role="separator" />
       {/* Not a target to open: its own group under the list. Up and Down
           still reach it, they walk every row of the popup. */}
-      <div role="menu" aria-label={t("requestsTitle")}>
-        <button
-          type="button"
-          className="opt pv-opt"
-          role="menuitem"
-          onClick={showRequests}
-        >
-          <span className="grow t pv-name">{t("requests")}</span>
-          <span className="pv-act">{t("requestsShow")}</span>
-        </button>
-      </div>
+      {requestsMenu}
       <div className="pop-sep" role="separator" />
       <form className="pv-add" onSubmit={openByNumber} noValidate>
         <input
@@ -338,7 +388,9 @@ export function PreviewPopup({
 // PreviewButton is the session header's Preview: shown while previews are on
 // and read (muted with nothing to open), polling while the session is shown
 // (shown) and its sandbox runs. Its list opens each target in a new tab: Flow
-// never frames a preview.
+// never frames a preview. While the sandbox does not run it stays, muted,
+// as long as the session's preview log holds requests: its list then holds
+// just Requests (the sandbox's 503 pages among them).
 export function PreviewButton({
   sessionId,
   sandboxWarm,
@@ -352,8 +404,14 @@ export function PreviewButton({
   files?: PreviewFile[];
 }) {
   const targets = usePreviewTargets(sessionId, sandboxWarm && shown, files);
-  if (!targets) return null;
-  return <PreviewMenuButton sessionId={sessionId} targets={targets} />;
+  const cold = useColdRequests(sessionId, !sandboxWarm && shown);
+  if (targets) {
+    return (
+      <PreviewMenuButton key="warm" sessionId={sessionId} targets={targets} />
+    );
+  }
+  if (!cold) return null;
+  return <PreviewMenuButton key="cold" sessionId={sessionId} targets={null} />;
 }
 
 // PreviewAskNotice is the one line under the session header that stands in
@@ -386,19 +444,22 @@ export function PreviewAskNotice({ sessionId }: { sessionId: string }) {
   );
 }
 
+// PreviewMenuButton is the Preview chip and its list; without targets (the
+// sandbox does not run) a muted chip whose list holds just Requests.
 function PreviewMenuButton({
   sessionId,
   targets,
 }: {
   sessionId: string;
-  targets: PreviewTargets;
+  targets: PreviewTargets | null;
 }) {
   const { t } = useTranslation("preview");
   const button = useRef<HTMLButtonElement>(null);
   // Under the session's provider the list's state is shared: a card's
-  // "+n more" and a signed-out preview page open it.
+  // "+n more" and a signed-out preview page open it. Not the Requests-only
+  // list: the provider's would wait for the sandbox.
   const shared = usePreviewSession();
-  const ctx = shared?.sessionId === sessionId ? shared : null;
+  const ctx = shared?.sessionId === sessionId && targets ? shared : null;
   const [ownOpen, setOwnOpen] = useState(false);
   const open = ctx ? ctx.listOpen : ownOpen;
   const setOpen = (o: boolean) => {
@@ -406,13 +467,14 @@ function PreviewMenuButton({
     else if (o) ctx.openList();
     else ctx.closeList();
   };
-  const listening = targets.ports.filter((p) => p.listening);
+  const listening = targets?.ports.filter((p) => p.listening) ?? [];
+  const count = targets?.count ?? 0;
   // Nothing to open: a muted button, just its name.
-  const idle = targets.count === 0;
+  const idle = count === 0;
   const one =
-    listening.length === 1 && targets.files.length === 0
+    listening.length === 1 && targets?.files.length === 0
       ? t("port", { port: String(listening[0].port) })
-      : formatNumber(targets.count);
+      : formatNumber(count);
   return (
     <div className="pv-wrap">
       <button
@@ -421,7 +483,7 @@ function PreviewMenuButton({
         className={
           idle ? "chip chip-btn pv-btn pv-btn-idle" : "chip chip-btn pv-btn"
         }
-        title={t("buttonHint")}
+        title={targets ? t("buttonHint") : t("sandboxDown")}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen(!open)}

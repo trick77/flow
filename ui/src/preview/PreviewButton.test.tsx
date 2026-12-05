@@ -4,6 +4,7 @@ import type { Preview } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import { PreviewAskNotice, PreviewButton } from "./PreviewButton";
 import { PreviewProvider } from "./PreviewContext";
+import { PreviewRequestsDialog } from "./PreviewRequests";
 import { POLL_MS, RETRY_MAX_MS, RETRY_MS, retryDelay } from "./usePreviews";
 
 const en = resources.en.preview;
@@ -179,7 +180,7 @@ describe("PreviewButton", () => {
     const c = renderButton({ sandboxWarm: false });
     await tick(POLL_MS * 2);
     expect(c.container).toBeEmptyDOMElement();
-    expect(none).toEqual([]);
+    expect(gets(none)).toEqual([]);
   });
 
   it("polls every 3 s while shown and warm and the page visible", async () => {
@@ -484,6 +485,130 @@ describe("PreviewButton", () => {
     fireEvent.mouseDown(previewButton());
     fireEvent.click(previewButton());
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+});
+
+describe("PreviewButton while the sandbox does not run", () => {
+  const LOG = "/api/sessions/s1/preview-log?tail=1";
+  const TAIL = "/api/sessions/s1/preview-log?tail=200";
+  const req = {
+    seq: 3,
+    at: "2026-12-05T09:00:00Z",
+    method: "GET",
+    path: "/",
+    port: 5173,
+    status: 503,
+    durationMs: 2,
+  };
+  const logOf = (items: unknown[]): Answer => ({
+    status: 200,
+    body: { log: items.length ? "l1" : "", items },
+  });
+  const logs = (calls: string[]) =>
+    calls.filter((c) => c.includes("/preview-log"));
+
+  it("shows a muted chip whose list opens the Requests dialog", async () => {
+    const calls = serve((method, url) => {
+      if (method === "GET" && url.startsWith("/api/sessions/s1/preview-log")) {
+        return logOf([req]);
+      }
+      throw new Error(`no answer for ${method} ${url}`);
+    });
+    render(
+      <PreviewProvider sessionId="s1" enabled={false}>
+        <PreviewButton sessionId="s1" sandboxWarm={false} />
+        <PreviewRequestsDialog sessionId="s1" />
+      </PreviewProvider>,
+    );
+    await flush();
+    expect(logs(calls)).toEqual([`GET ${LOG}`]);
+    expect(gets(calls)).toEqual([]);
+    const b = previewButton();
+    expect(b).toHaveClass("pv-btn-idle");
+    expect(b.textContent).toBe(en.button);
+    expect(b).toHaveAttribute("title", en.sandboxDown);
+    fireEvent.click(b);
+    expect(b).toHaveAttribute("aria-expanded", "true");
+    // No port list, no port field: just Requests.
+    expect(screen.queryByRole("menu", { name: en.listLabel })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+    const rows = within(
+      screen.getByRole("menu", { name: en.requestsTitle }),
+    ).getAllByRole("menuitem");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent(en.requests);
+    expect(rows[0]).toHaveFocus();
+    fireEvent.click(rows[0]);
+    await flush();
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(
+      screen.getByRole("dialog", { name: en.requestsTitle }),
+    ).toBeInTheDocument();
+    expect(calls).toContain(`GET ${TAIL}`);
+  });
+
+  it("opens the dialog in place without a provider", async () => {
+    serve((method, url) => {
+      if (method === "GET" && url.startsWith("/api/sessions/s1/preview-log")) {
+        return logOf([req]);
+      }
+      throw new Error(`no answer for ${method} ${url}`);
+    });
+    renderButton({ sandboxWarm: false });
+    await flush();
+    fireEvent.click(previewButton());
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Requests/ }));
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: en.requestsTitle }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders nothing with an empty log or previews off, reading once", async () => {
+    const empty = serve(() => logOf([]));
+    const a = renderButton({ sandboxWarm: false });
+    await tick(POLL_MS * 3);
+    expect(a.container).toBeEmptyDOMElement();
+    expect(logs(empty)).toEqual([`GET ${LOG}`]);
+    a.unmount();
+
+    const off = serve(() => ({
+      status: 501,
+      body: { code: "not_implemented" },
+    }));
+    const b = renderButton({ sandboxWarm: false });
+    await tick(POLL_MS * 3);
+    expect(b.container).toBeEmptyDOMElement();
+    expect(logs(off)).toEqual([`GET ${LOG}`]);
+  });
+
+  it("reads again when shown again, and gives way to the warm button", async () => {
+    let warm = false;
+    const calls = serve((method, url) => {
+      if (method === "GET" && url === LOG) return logOf([req]);
+      if (method === "GET" && url === LIST && warm) {
+        return { status: 200, body: { items: [vite] } };
+      }
+      throw new Error(`no answer for ${method} ${url}`);
+    });
+    const { rerender, props } = renderButton({ sandboxWarm: false });
+    await flush();
+    expect(previewButton()).toHaveClass("pv-btn-idle");
+    rerender(<PreviewButton {...props} shown={false} />);
+    expect(screen.queryByRole("button")).toBeNull();
+    rerender(<PreviewButton {...props} shown />);
+    await flush();
+    expect(logs(calls)).toHaveLength(2);
+    expect(previewButton()).toHaveClass("pv-btn-idle");
+
+    warm = true;
+    rerender(<PreviewButton {...props} sandboxWarm />);
+    await flush();
+    expect(previewButton()).toHaveTextContent(`${en.button}:5173`);
+    expect(previewButton()).not.toHaveClass("pv-btn-idle");
+    await tick(POLL_MS * 2);
+    expect(logs(calls)).toHaveLength(2);
   });
 });
 

@@ -229,10 +229,13 @@ describe("PreviewRequests", () => {
   });
 
   it("stays open under the provider when the button goes (sandbox stops)", async () => {
+    // The button's cold read (tail=1) finds nothing: no chip stands in.
     serve((_, url) =>
       url === "/api/sessions/s1/previews"
         ? { status: 200, body: { items: [] } }
-        : { status: 200, body: { log: "aaaa", items: [req(1, "/")] } },
+        : url === `${LOG}?tail=1`
+          ? { status: 200, body: { log: "", items: [] } }
+          : { status: 200, body: { log: "aaaa", items: [req(1, "/")] } },
     );
     const view = (warm: boolean) => (
       <PreviewProvider sessionId="s1" enabled={warm}>
