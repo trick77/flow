@@ -81,7 +81,6 @@ describe("Header", () => {
     expect(sandboxDot({ state: "warm" })).toBe("warm");
     expect(sandboxDot({ state: "setup", busy: true })).toBe("busy");
     expect(sandboxDot({ state: "warm", busy: true })).toBe("busy");
-    expect(sandboxDot({ state: "deleting" })).toBe("busy");
     expect(sandboxDot({ state: "stopped" })).toBe("down");
     // A setup with nothing running was left behind: it did not finish.
     expect(sandboxDot({ state: "setup" })).toBe("failed");

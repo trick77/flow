@@ -299,10 +299,8 @@ function PanelError({
       : { state: sandboxState, busy: sandboxBusy };
   const busy = starting || sandboxBusy;
   const startable = sandboxStartable(sb);
-  // Starting only for a start or setup; a busy stop or delete is down.
-  const comingUp =
-    starting ||
-    (sandboxBusy && sandboxState !== "stopping" && sandboxState !== "deleting");
+  // Starting only for a start or setup; a busy stop is down.
+  const comingUp = starting || (sandboxBusy && sandboxState !== "stopping");
   return (
     <div className="rp-empty" role="status">
       <p>{comingUp ? t("sandboxStarting") : t("sandboxDown")}</p>

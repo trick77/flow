@@ -436,17 +436,14 @@ const (
 	SandboxStateStopping SandboxState = "stopping"
 	SandboxStateStopped  SandboxState = "stopped"
 	SandboxStateFailed   SandboxState = "failed"
-	SandboxStateDeleting SandboxState = "deleting"
 )
 
 // SandboxStateValues lists every SandboxState.
-var SandboxStateValues = []SandboxState{SandboxStateNone, SandboxStateSetup, SandboxStateWarm, SandboxStateStopping, SandboxStateStopped, SandboxStateFailed, SandboxStateDeleting}
+var SandboxStateValues = []SandboxState{SandboxStateNone, SandboxStateSetup, SandboxStateWarm, SandboxStateStopping, SandboxStateStopped, SandboxStateFailed}
 
 // Sandbox is part of the contract.
 type Sandbox struct {
 	State SandboxState `json:"state"`
-	// i18n code of the setup step running now.
-	ProgressCode string `json:"progressCode,omitempty"`
 	// An operation on the sandbox runs now (a setup or start, a stop, a rebuild, a delete): another one waits for it
 	// or is refused with sandbox_busy. A setup or stopping state without it was left by an operation that did not
 	// finish (Flow restarted mid-way).

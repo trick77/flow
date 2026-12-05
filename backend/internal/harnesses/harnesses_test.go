@@ -212,13 +212,21 @@ func equal(a, b map[string]Version) bool {
 	return true
 }
 
+// rows holds the sandbox row, none when empty.
 type rows []sandboxes.Sandbox
 
-func (r rows) List(context.Context) ([]sandboxes.Sandbox, error) { return r, nil }
+func (r rows) Get(context.Context) (sandboxes.Sandbox, error) {
+	if len(r) == 0 {
+		return sandboxes.Sandbox{}, sandboxes.ErrNotFound
+	}
+	return r[0], nil
+}
 
 type failing struct{}
 
-func (failing) List(context.Context) ([]sandboxes.Sandbox, error) { return nil, errors.New("db down") }
+func (failing) Get(context.Context) (sandboxes.Sandbox, error) {
+	return sandboxes.Sandbox{}, errors.New("db down")
+}
 
 func TestListHarnesses(t *testing.T) {
 	f := newFake(t)
@@ -245,17 +253,12 @@ func TestListHarnesses(t *testing.T) {
 		t.Errorf("opencode = %+v", oc)
 	}
 
-	// A deleting row and one that never reported make nothing outdated.
-	for _, sb := range []sandboxes.Sandbox{
-		{State: sandboxes.StateDeleting, Harnesses: map[string]string{harness.Claude: "2.1.4"}},
-		{State: sandboxes.StateWarm},
-	} {
-		a.Sandboxes = rows{sb}
-		rec = httptest.NewRecorder()
-		a.ListHarnesses(rec, httptest.NewRequest("GET", "/api/harnesses", nil))
-		if body := rec.Body.String(); !noneOutdated(body) {
-			t.Errorf("%s sandbox: %s", sb.State, body)
-		}
+	// A sandbox that never reported makes nothing outdated.
+	a.Sandboxes = rows{{State: sandboxes.StateWarm}}
+	rec = httptest.NewRecorder()
+	a.ListHarnesses(rec, httptest.NewRequest("GET", "/api/harnesses", nil))
+	if body := rec.Body.String(); !noneOutdated(body) {
+		t.Errorf("warm sandbox: %s", body)
 	}
 
 	// No sandbox row yet: nothing outdated, and the field is sent as false.

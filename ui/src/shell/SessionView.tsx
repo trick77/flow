@@ -93,13 +93,11 @@ function SandboxNotice({
       : t("sandboxStopStale")
     : state === "stopping"
       ? t("sandboxStopping")
-      : state === "deleting"
-        ? t("sandboxDeleting")
-        : starting || busy
-          ? t("sandboxStarting")
-          : state === "failed"
-            ? t("sandboxFailed")
-            : t("sandboxStopped");
+      : starting || busy
+        ? t("sandboxStarting")
+        : state === "failed"
+          ? t("sandboxFailed")
+          : t("sandboxStopped");
   const startable = !starting && sandboxStartable(sb);
   return (
     <div className="confirm sandbox-notice" role="status">

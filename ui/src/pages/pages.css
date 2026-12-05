@@ -156,8 +156,7 @@
 .sbx.warm {
   color: var(--color-success);
 }
-.sbx.busy,
-.sbx.deleting {
+.sbx.busy {
   color: var(--color-sun);
 }
 /* Something runs on the sandbox now: the dot breathes. */

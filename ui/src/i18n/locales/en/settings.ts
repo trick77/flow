@@ -114,11 +114,9 @@ export const settings = {
   sandboxStopping: "Stopping",
   sandboxStopped: "Stopped",
   sandboxFailed: "Failed",
-  sandboxDeleting: "Deleting",
   // An operation runs on the sandbox now (busy).
   sandboxBusySetup: "Setting up…",
   sandboxBusyStopping: "Stopping…",
-  sandboxBusyDeleting: "Deleting…",
   sandboxBusyWorking: "Working…",
   sandboxBusyNote: "Start, stop and rebuild return once this is done.",
   // setup or stopping with nothing running: the operation did not finish.

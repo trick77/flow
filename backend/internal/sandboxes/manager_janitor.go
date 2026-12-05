@@ -172,15 +172,15 @@ func (m *Manager) Orphans(ctx context.Context) {
 		}
 		return
 	}
-	rows, err := m.Store.List(ctx)
-	if err != nil {
+	known := map[string]bool{}
+	switch sb, err := m.Store.Get(ctx); {
+	case errors.Is(err, ErrNotFound):
+	case err != nil:
 		if ctx.Err() == nil {
-			m.janitorLog().Warn("janitor: listing sandboxes", "err", err)
+			m.janitorLog().Warn("janitor: reading the sandbox", "err", err)
 		}
 		return
-	}
-	known := make(map[string]bool, len(rows))
-	for _, sb := range rows {
+	default:
 		known[sb.Instance] = true
 	}
 	if m.Legacy != nil {
