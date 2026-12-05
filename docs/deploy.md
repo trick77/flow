@@ -115,7 +115,9 @@ sh deploy/sandbox-image.sh
 
 Builds the base image and publishes it as `flow-base` (`BACKEND_SANDBOX_IMAGE`). Takes a while; repeat it to
 update the tools, then the running sandbox gets the new image through Rebuild (Settings, or
-`POST /api/sandbox/rebuild`), which keeps the home and work volumes and loses the Docker data inside.
+`POST /api/sandbox/rebuild`), which keeps the home and work volumes and loses the Docker data inside. After a new
+image is published the sandbox card shows the sandbox outdated, at the latest after the janitor interval
+(`BACKEND_JANITOR_HOURS`; with the janitor off at the next bring-up); only Rebuild applies the image.
 
 ## 3. Settings
 

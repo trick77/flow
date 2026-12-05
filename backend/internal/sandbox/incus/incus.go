@@ -562,10 +562,47 @@ func (c *Client) EnsureVolume(ctx context.Context, v sandbox.Volume) error {
 	return err
 }
 
+// ImageStale implements sandbox.Runtime: the instance's volatile.base_image (the fingerprint it was created from)
+// against the target of the alias image (measured, Incus 6.0.4; the project-restricted certificate may read both).
+// Publishing a new base image deletes the one it replaces, so only the two strings are compared. An instance without
+// volatile.base_image, or an image that is no alias (a fingerprint configured, or the alias gone), compares nothing.
+func (c *Client) ImageStale(ctx context.Context, name, image string) (bool, error) {
+	r, err := c.do(ctx, http.MethodGet, inst(name), nil, nil, nil)
+	if err != nil {
+		return false, err
+	}
+	var in instance
+	if err := json.Unmarshal(r.Metadata, &in); err != nil {
+		return false, err
+	}
+	base := in.Config["volatile.base_image"]
+	if base == "" {
+		return false, nil
+	}
+	r, err = c.do(ctx, http.MethodGet, "/1.0/images/aliases/"+url.PathEscape(image), nil, nil, nil)
+	if errors.Is(err, sandbox.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var alias struct {
+		Target string `json:"target"`
+	}
+	if err := json.Unmarshal(r.Metadata, &alias); err != nil {
+		return false, err
+	}
+	if alias.Target == "" {
+		return false, nil
+	}
+	return alias.Target != base, nil
+}
+
 type instance struct {
 	Name         string                       `json:"name"`
 	Status       string                       `json:"status"`
 	Architecture string                       `json:"architecture"`
+	Config       map[string]string            `json:"config"`
 	Devices      map[string]map[string]string `json:"devices"`
 	State        *instanceState               `json:"state"`
 }

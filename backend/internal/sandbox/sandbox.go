@@ -137,6 +137,10 @@ type Runtime interface {
 	Exec(ctx context.Context, name string, c Command) (Result, error)
 	State(ctx context.Context, name string) (State, error)
 	List(ctx context.Context) ([]State, error)
+	// ImageStale reports whether an instance was created from another base image than the one the alias image names
+	// now. An instance that records no base image, or an image that is no alias (a fingerprint, or the alias is gone),
+	// compares nothing: false. ErrNotFound for a missing instance.
+	ImageStale(ctx context.Context, name, image string) (bool, error)
 	// HostMemory is the host's RAM in bytes.
 	HostMemory(ctx context.Context) (int64, error)
 }

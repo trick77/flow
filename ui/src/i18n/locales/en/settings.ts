@@ -129,7 +129,7 @@ export const settings = {
   sandboxSetupFailed:
     "A setup script failed. Its setup log says why; fix the script, then retry setup on the project's card.",
   sandboxOutdatedHint:
-    "The sandbox runs older agent CLIs than this Flow release pins. Rebuild it to bring them up to date.",
+    "The sandbox was built from an older base image, or runs older agent CLIs than this Flow release pins. Rebuild it to bring it up to date.",
   sandboxStart: "Start",
   sandboxStop: "Stop",
   sandboxRebuild: "Rebuild",

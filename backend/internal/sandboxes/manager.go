@@ -155,6 +155,9 @@ type Manager struct {
 	workReady bool
 	// claudeSignedIn is the last ClaudeSignedIn a flowd reported (guarded by mu).
 	claudeSignedIn bool
+	// imageStale: the instance was created from another base image than Image names now, as last read (refreshImage;
+	// guarded by mu). In memory: false after Flow's start until the first bring-up or janitor pass reads it.
+	imageStale bool
 	// projectLocks holds each project's lock (projectLock), repoErrs each repository's last checkout error for the
 	// setup log (guarded by mu).
 	projectLocks map[string]chan struct{}
@@ -612,6 +615,7 @@ func (m *Manager) ensure(ctx context.Context, mayStart, wait bool) (flowdproto.A
 		return nil, apitypes.Fail(failCode(err), err.Error())
 	}
 	m.remember(c)
+	m.refreshImage(ctx, sb.Instance, m.Log)
 	if m.Warmed != nil {
 		go m.Warmed(c.api)
 	}
@@ -656,6 +660,7 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart bool, touched
 			return cachedAPI{}, fmt.Errorf("create: %w", err)
 		}
 		m.Log.Info("sandbox created", "sandbox", sb.Instance, "address", addr, "ms", time.Since(t0).Milliseconds())
+		m.setImageStale(false) // made from the image the alias names now
 		// A new instance has no flowd, whatever the row says about one deleted before: deliver, do not wait. Kept in
 		// the row at once, so a bring-up that fails later does not make the next one wait either.
 		sb.FlowdVersion, sb.Harnesses = "", nil
@@ -1233,7 +1238,40 @@ func (m *Manager) dropInstance(ctx context.Context) error {
 		return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 	}
 	m.Log.Info("sandbox instance deleted for a rebuild", "sandbox", sb.Instance)
+	m.setImageStale(false) // the bring-up makes it from the image the alias names now
 	return nil
+}
+
+// refreshImage reads whether the instance was created from an older base image than Image names now
+// (Runtime.ImageStale) and keeps the answer for Lookup. A read that fails leaves the last answer, logged at Warn
+// unless ctx ended; a missing instance compares nothing and is not logged.
+func (m *Manager) refreshImage(ctx context.Context, instance string, log *slog.Logger) {
+	stale, err := m.Runtime.ImageStale(ctx, instance, m.Image)
+	if err != nil {
+		if ctx.Err() == nil && !errors.Is(err, sandbox.ErrNotFound) {
+			log.Warn("sandbox base image not compared", "sandbox", instance, "image", m.Image, "err", err)
+		}
+		return
+	}
+	m.setImageStale(stale)
+}
+
+// setImageStale records the base image comparison and tells Changed when it changed.
+func (m *Manager) setImageStale(stale bool) {
+	m.mu.Lock()
+	changed := m.imageStale != stale
+	m.imageStale = stale
+	m.mu.Unlock()
+	if changed {
+		m.changed()
+	}
+}
+
+// isImageStale is the last base image comparison (refreshImage).
+func (m *Manager) isImageStale() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.imageStale
 }
 
 // Setup brings the sandbox up in the background. One that is not up shows setup at once, so the answer to the request
@@ -1338,7 +1376,7 @@ func (m *Manager) Lookup(ctx context.Context) (apitypes.Sandbox, error) {
 	}
 	return apitypes.Sandbox{State: apitypes.SandboxState(sb.State), Busy: m.Busy(),
 		ErrorCode: apitypes.ErrorCode(sb.ErrorCode), LastUsedAt: sb.LastUsedAt, FlowdVersion: sb.FlowdVersion,
-		Harnesses: harnessVersions(sb.Harnesses), Outdated: harness.Outdated(sb.Harnesses)}, nil
+		Harnesses: harnessVersions(sb.Harnesses), Outdated: harness.Outdated(sb.Harnesses) || m.isImageStale()}, nil
 }
 
 // harnessVersions is the API's list of the reported versions, in harness.IDs order.

@@ -48,6 +48,26 @@ type Runtime struct {
 	// HostRAM is what HostMemory reports, 16 GiB from New; HostRAMErr fails HostMemory.
 	HostRAM    int64
 	HostRAMErr error
+	// stale and staleErr are ImageStale's answer for an existing instance (SetImageStale); false, nil by default.
+	stale    bool
+	staleErr error
+}
+
+// SetImageStale sets what ImageStale answers for an existing instance.
+func (r *Runtime) SetImageStale(stale bool, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stale, r.staleErr = stale, err
+}
+
+// ImageStale implements sandbox.Runtime: the answer SetImageStale set, ErrNotFound for a missing instance.
+func (r *Runtime) ImageStale(_ context.Context, name, _ string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, err := r.get(name); err != nil {
+		return false, err
+	}
+	return r.stale, r.staleErr
 }
 
 var _ sandbox.Runtime = (*Runtime)(nil)

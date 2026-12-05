@@ -354,8 +354,9 @@ export interface Sandbox {
   /** The agent CLIs' versions in the sandbox's image, as its flowd last reported them. */
   harnesses?: HarnessVersion[];
   /**
-   * A reported version is older than the one this Flow release pins: a rebuild from the current base
-   * image brings it up to date.
+   * A reported agent CLI version is older than this Flow release pins, or the sandbox was created from
+   * an older base image than the alias names now: a rebuild from the current base image brings it up to
+   * date.
    */
   outdated?: boolean;
 }

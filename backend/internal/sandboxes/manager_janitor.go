@@ -101,8 +101,10 @@ func (m *Manager) WaitJanitor() { m.janitoring.Wait() }
 // JanitorPass runs flowd's janitor on the sandbox when it is warm and running; a stopped one is never started for
 // it. Two calls: the releases and OpenCode retries under the lock (fast; skipped while a bring-up holds the lock),
 // then Docker without it, since a prune may take minutes and must not hold up a session's start. One log record
-// (logJanitor). Then the pending project cleanups (Cleanup).
+// (logJanitor). Then the pending project cleanups (Cleanup). Last, whatever the rest did, the base image comparison
+// (refreshImage), stopped sandbox included: a base image published since the last bring-up shows outdated here.
 func (m *Manager) JanitorPass(ctx context.Context) {
+	defer m.refreshImage(ctx, InstanceName, m.janitorLog())
 	run := janitorRun()
 	api, err := m.Warm(ctx)
 	if err != nil {
