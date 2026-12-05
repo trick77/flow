@@ -30,10 +30,12 @@ const (
 	flowOrigin = "https://flow.example.com"
 )
 
-// fakeStore holds sessions; calls counts GetByShortID (nil: not counted).
+// fakeStore holds sessions; calls counts GetByShortID (nil: not counted); afterRead, when it holds a func, runs
+// between GetByShortID's read and its answer.
 type fakeStore struct {
-	m     map[string]sessions.Session
-	calls *int
+	m         map[string]sessions.Session
+	calls     *int
+	afterRead *func()
 }
 
 func (f fakeStore) Get(_ context.Context, id string) (sessions.Session, error) {
@@ -53,6 +55,9 @@ func (f fakeStore) GetByShortID(_ context.Context, short string) ([]sessions.Ses
 		if strings.HasSuffix(id, "-"+short) {
 			out = append(out, se)
 		}
+	}
+	if f.afterRead != nil && *f.afterRead != nil {
+		(*f.afterRead)()
 	}
 	return out, nil
 }
@@ -104,7 +109,7 @@ func newRig(t *testing.T) *rig {
 	fake := flowdfake.New()
 	sb := &fakeSandbox{api: fake}
 	tc := &touches{n: map[string]int{}}
-	store.calls = new(int)
+	store.calls, store.afterRead = new(int), new(func())
 	s, err := New(Options{Domain: domain, Scheme: "https", FlowOrigins: []string{flowOrigin},
 		DropCookies: []string{"authelia_session"},
 		Secret:      strings.Repeat("s", 32), Sessions: store, Sandbox: sb, Activity: tc,
@@ -480,5 +485,37 @@ func TestService_Forget(t *testing.T) {
 	}
 	if w := r.get(hostA, "/", true, nil); w.Code != http.StatusNotFound {
 		t.Errorf("after Forget: %d", w.Code)
+	}
+}
+
+// A lookup whose store read predates the archive, with Forget landing before it caches, neither caches the stale
+// live entry nor serves it: the archive wins.
+func TestService_ForgetDuringLookup(t *testing.T) {
+	r := newRig(t)
+	archived := time.Now()
+	*r.store.afterRead = func() {
+		*r.store.afterRead = nil
+		r.store.m[idA] = sessions.Session{ID: idA, ArchivedAt: &archived}
+		r.s.Forget(idA)
+	}
+	if w := r.get(hostA, "/", true, nil); w.Code != http.StatusNotFound {
+		t.Errorf("request racing the archive: %d", w.Code)
+	}
+	r.s.mu.Lock()
+	cached, left := len(r.s.shorts), len(r.s.forgotten)
+	r.s.mu.Unlock()
+	if cached != 0 || left != 0 {
+		t.Errorf("cached %d lookups, %d forgotten entries left", cached, left)
+	}
+	if w := r.get(hostA, "/", true, nil); w.Code != http.StatusNotFound {
+		t.Errorf("next request: %d", w.Code)
+	}
+	// A Forget with no read in flight records nothing.
+	r.s.Forget(idB)
+	r.s.mu.Lock()
+	left = len(r.s.forgotten)
+	r.s.mu.Unlock()
+	if left != 0 {
+		t.Errorf("%d forgotten entries without a read in flight", left)
 	}
 }

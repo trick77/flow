@@ -213,7 +213,8 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request, name string, h
 }
 
 // lookup is GetByShortID behind a lookupTTL cache. Any count but one is no session (more than one is logged); an
-// archived session's kept state is dropped.
+// archived session's kept state is dropped. A session Forget named while the read was in flight counts as archived
+// and is not cached: the read may predate the archive.
 func (s *Service) lookup(ctx context.Context, short string) (lookup, error) {
 	s.mu.Lock()
 	now := s.now()
@@ -223,11 +224,25 @@ func (s *Service) lookup(ctx context.Context, short string) (lookup, error) {
 		}
 	}
 	l, ok := s.shorts[short]
-	s.mu.Unlock()
 	if ok {
+		s.mu.Unlock()
 		return l, nil
 	}
+	gen := s.gen
+	s.reading++
+	s.mu.Unlock()
 	list, err := s.sessions.GetByShortID(ctx, short)
+	s.mu.Lock()
+	s.reading--
+	forgot, ok := uint64(0), false
+	if len(list) == 1 {
+		forgot, ok = s.forgotten[list[0].ID]
+	}
+	stale := ok && forgot > gen
+	if s.reading == 0 {
+		clear(s.forgotten)
+	}
+	s.mu.Unlock()
 	if err != nil {
 		return lookup{}, err
 	}
@@ -236,10 +251,13 @@ func (s *Service) lookup(ctx context.Context, short string) (lookup, error) {
 	}
 	l = lookup{at: now}
 	if len(list) == 1 {
-		l.id, l.archived = list[0].ID, list[0].ArchivedAt != nil
+		l.id, l.archived = list[0].ID, list[0].ArchivedAt != nil || stale
 	}
 	if l.archived {
 		s.forget(l.id)
+	}
+	if stale {
+		return l, nil
 	}
 	s.mu.Lock()
 	s.shorts[short] = l
