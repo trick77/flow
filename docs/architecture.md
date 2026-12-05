@@ -285,7 +285,7 @@ against targeted escapes.
   "Subagents in the foreground"). Never `--bare`.
 - **SDK reporting.** `result.total_cost_usd` and `modelUsage` are cumulative over the SDK process; the sidecar
   emits per-turn differences (after a resume from the session's earlier cost, which the host passes as
-  `priorCostUsd`), so `turn.ended.costUsd` is one turn's (`docs/events.md`, "Model per turn"). Bash tool results carry no exit code.
+  `priorCostUsd`), so `turn.ended.costUsd` is one turn's (`docs/events.md`, "Model per turn"). A Bash tool error carries an exit code only through its first line, `Exit code N`.
 - **Mode mapping.** The catalog offers `plan` and `auto` only; ask, accept_edits and full_access stay in the enum and
   are mapped as below, nothing offers them. plan→`plan`, ask→`default`, accept_edits→`acceptEdits`, auto→`auto`,
   full_access→`bypassPermissions` ([permissions](https://code.claude.com/docs/en/agent-sdk/permissions)); the SDK

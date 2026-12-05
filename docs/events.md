@@ -272,7 +272,7 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 | `assistant` content `text` | `assistant.text` |
 | `assistant` content `thinking` | `assistant.thinking` |
 | `assistant` content `tool_use` | `tool.started` (`kind` from the tool name: Read→read, Edit/MultiEdit→edit, Write→write, Grep/Glob→search, Bash→bash, WebFetch/WebSearch→web, TodoWrite/Task*→todo, Agent/Task→subagent, AskUserQuestion→question, ExitPlanMode→plan, `mcp__*`→mcp) |
-| `user` content `tool_result` (`is_error`) | `tool.finished` (`ok`/`error`; `result` from the tool's structured output where present; a Bash result carries no exit code, so `result.exitCode` stays unset) |
+| `user` content `tool_result` (`is_error`) | `tool.finished` (`ok`/`error`; `result` from the tool's structured output where present; a Bash error whose text starts with `Exit code N` gets `result.exitCode` N (Claude Code reports a non-zero exit only that way); any other Bash error carries none) |
 | any message with `parent_tool_use_id` | same mapping, `parentTool` set |
 | `tool_progress` | `tool.progress` |
 | `TodoWrite` input `todos[{content,status,activeForm}]`; `TaskCreate`/`TaskUpdate` | `todo.updated` (the sidecar keeps the list) |
