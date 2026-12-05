@@ -18,9 +18,9 @@ import (
 // sendHeld is the quiet time passing for the held note of s1: told while the stored row still has its status.
 func (s *Service) sendHeld(ctx context.Context, ns *noteState) {
 	ns.mu.Lock()
-	what := s.heldDueLocked(ctx, "s1", ns)
+	what, d := s.heldDueLocked(ctx, "s1", ns)
 	ns.mu.Unlock()
-	s.tell("s1", what)
+	s.tell("s1", what, d)
 }
 
 // failingMirror refuses every ApplyMirror.
@@ -49,14 +49,22 @@ var noteNow = time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 
 // noted records the Notify calls, from the follower and its quiet timer alike.
 type noted struct {
-	mu  sync.Mutex
-	got []string
+	mu      sync.Mutex
+	got     []string
+	details []NoteDetail
 }
 
 func (n *noted) list() []string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return slices.Clone(n.got)
+}
+
+// detailList is the NoteDetail of each recorded call.
+func (n *noted) detailList() []NoteDetail {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.details)
 }
 
 // noteRig is a rig with one session (status idle) whose Notify calls are recorded.
@@ -73,10 +81,11 @@ func noteRig(t *testing.T) (*rig, Session, *noted) {
 		t.Fatal(err)
 	}
 	n := &noted{}
-	r.svc.Notify = func(id, what string) {
+	r.svc.Notify = func(id, what string, d NoteDetail) {
 		n.mu.Lock()
 		defer n.mu.Unlock()
 		n.got = append(n.got, id+" "+what)
+		n.details = append(n.details, d)
 	}
 	return r, se, n
 }
@@ -211,6 +220,113 @@ func TestMirror_notifies(t *testing.T) {
 				t.Errorf("notified %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func text(t *testing.T, seq int64, s string) event.Event {
+	t.Helper()
+	return ev(t, seq, 0, event.KindAssistantText, event.AssistantText{BlockID: "b", Text: s})
+}
+
+// A note's detail is what the follower saw of its event: the turn's last reply (not a subagent's) with its duration
+// and error code, the approval's command, a secret's name alone, the question, the plan's first line; a held note
+// keeps the detail it was held with.
+func TestMirror_noteDetail(t *testing.T) {
+	subagent := text(t, 3, "a subagent's report")
+	subagent.ParentTool = "tool-1"
+	for _, tc := range []struct {
+		name   string
+		events func(t *testing.T) []event.Event
+		what   string
+		want   NoteDetail
+	}{
+		{"done", func(t *testing.T) []event.Event {
+			return []event.Event{turnStarted(t, 1), text(t, 2, "All 42 tests pass."),
+				ev(t, 3, 0, event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted, DurationMs: 240000}),
+				status(t, 4, event.SessionStatusDone)}
+		}, NoteDone, NoteDetail{DurationMs: 240000, Excerpt: "All 42 tests pass."}},
+		{"a new turn resets the text", func(t *testing.T) []event.Event {
+			return []event.Event{text(t, 1, "the last turn's"), turnStarted(t, 2),
+				ev(t, 3, 0, event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted, DurationMs: 5000}),
+				status(t, 4, event.SessionStatusDone)}
+		}, NoteDone, NoteDetail{DurationMs: 5000}},
+		{"a subagent's text is skipped", func(t *testing.T) []event.Event {
+			return []event.Event{turnStarted(t, 1), text(t, 2, "the reply"), subagent,
+				ev(t, 4, 0, event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted, DurationMs: 1000}),
+				status(t, 5, event.SessionStatusDone)}
+		}, NoteDone, NoteDetail{DurationMs: 1000, Excerpt: "the reply"}},
+		{"failed", func(t *testing.T) []event.Event {
+			return []event.Event{turnStarted(t, 1), text(t, 2, "giving up"),
+				ev(t, 3, 0, event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeError, DurationMs: 720000,
+					ErrorCode: "max_turns"}),
+				status(t, 4, event.SessionStatusFailed)}
+		}, NoteFailed, NoteDetail{DurationMs: 720000, ErrorCode: "max_turns", Excerpt: "giving up"}},
+		{"approval", func(t *testing.T) []event.Event {
+			return []event.Event{text(t, 1, "let me build"), ev(t, 2, 0, event.KindPermissionRequested,
+				event.PermissionRequested{RequestID: "q", Tool: "Bash", Kind: event.PermissionKindCommand,
+					Command: "npm run build", Path: "/w", Mode: event.PermissionModeAsk}),
+				status(t, 3, event.SessionStatusApproval)}
+		}, NoteApproval, NoteDetail{Excerpt: "Bash: npm run build"}},
+		{"approval of a path", func(t *testing.T) []event.Event {
+			return []event.Event{ev(t, 1, 0, event.KindPermissionRequested, event.PermissionRequested{RequestID: "q",
+				Tool: "Edit", Kind: event.PermissionKindEdit, Path: "src/a.go", Mode: event.PermissionModeAsk}),
+				status(t, 2, event.SessionStatusApproval)}
+		}, NoteApproval, NoteDetail{Excerpt: "Edit: src/a.go"}},
+		{"secret", func(t *testing.T) []event.Event {
+			return []event.Event{ev(t, 1, 0, event.KindPermissionRequested, event.PermissionRequested{RequestID: "q",
+				Tool: "secret", Kind: event.PermissionKindSecret, Command: "never this",
+				Input: []byte(`{"name":"NPM_TOKEN","purpose":"never this either"}`), Mode: event.PermissionModeAsk}),
+				status(t, 2, event.SessionStatusApproval)}
+		}, NoteSecret, NoteDetail{Excerpt: "NPM_TOKEN"}},
+		{"question", func(t *testing.T) []event.Event {
+			return []event.Event{ev(t, 1, 0, event.KindQuestionAsked, event.QuestionAsked{RequestID: "q",
+				Questions: []event.Question{{ID: "1", Text: "Which port?"}, {ID: "2", Text: "Which host?"}}}),
+				status(t, 2, event.SessionStatusQuestion)}
+		}, NoteQuestion, NoteDetail{Excerpt: "Which port?"}},
+		{"plan", func(t *testing.T) []event.Event {
+			return []event.Event{ev(t, 1, 0, event.KindPlanProposed, event.PlanProposed{RequestID: "q",
+				Plan: "\n  \n# Move the API\n\n1. step"}), status(t, 2, event.SessionStatusPlan)}
+		}, NotePlan, NoteDetail{Excerpt: "# Move the API"}},
+		{"a plan in a code fence", func(t *testing.T) []event.Event {
+			return []event.Event{ev(t, 1, 0, event.KindPlanProposed, event.PlanProposed{RequestID: "q",
+				Plan: "```markdown\n# Move the API\n```"}), status(t, 2, event.SessionStatusPlan)}
+		}, NotePlan, NoteDetail{Excerpt: "# Move the API"}},
+		{"a plan after front matter", func(t *testing.T) []event.Event {
+			return []event.Event{ev(t, 1, 0, event.KindPlanProposed, event.PlanProposed{RequestID: "q",
+				Plan: "---\n\n***\n___\n===\nTitle line\n---"}), status(t, 2, event.SessionStatusPlan)}
+		}, NotePlan, NoteDetail{Excerpt: "Title line"}},
+		{"a held done keeps its detail", func(t *testing.T) []event.Event {
+			return []event.Event{turnStarted(t, 1), text(t, 2, "held with this"),
+				ev(t, 3, 0, event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted, DurationMs: 3000}),
+				status(t, 4, event.SessionStatusDone), text(t, 5, "said later")}
+		}, NoteDone, NoteDetail{DurationMs: 3000, Excerpt: "held with this"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, se, n := noteRig(t)
+			ns := &noteState{}
+			r.svc.mirrorPass(t.Context(), scripted{evs: tc.events(t)}, se, map[string]bool{}, map[string]toolInfo{}, ns)
+			r.svc.sendHeld(t.Context(), ns) // the stream stayed quiet
+			if got, d := n.list(), n.detailList(); !slices.Equal(got, want(tc.what)) || d[0] != tc.want {
+				t.Errorf("notified %q %+v, want %q %+v", got, d, tc.what, tc.want)
+			}
+		})
+	}
+}
+
+// A done or failed without a turn (the host's after a gate run) does not reuse the told turn's reply, duration or
+// error code.
+func TestMirror_noteDetailOncePerTurn(t *testing.T) {
+	r, se, n := noteRig(t)
+	evs := []event.Event{turnStarted(t, 1), text(t, 2, "giving up"),
+		ev(t, 3, 0, event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeError, DurationMs: 720000,
+			ErrorCode: "max_turns"}),
+		status(t, 4, event.SessionStatusFailed), status(t, 5, event.SessionStatusWorking),
+		status(t, 6, event.SessionStatusFailed)}
+	r.svc.mirrorPass(t.Context(), scripted{evs: evs}, se, map[string]bool{}, map[string]toolInfo{}, &noteState{})
+	got, d := n.list(), n.detailList()
+	if !slices.Equal(got, want(NoteFailed, NoteFailed)) ||
+		d[0] != (NoteDetail{DurationMs: 720000, ErrorCode: "max_turns", Excerpt: "giving up"}) || d[1] != (NoteDetail{}) {
+		t.Errorf("notified %q %+v", got, d)
 	}
 }
 

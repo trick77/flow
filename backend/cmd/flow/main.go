@@ -450,14 +450,16 @@ func attachNotes(ctx context.Context, n notifier, svc *sessions.Service, m *sand
 		}
 		return p.Name
 	}
-	svc.Notify = func(id, what string) {
+	svc.Notify = func(id, what string, d sessions.NoteDetail) {
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeLookupTimeout)
 		se, err := svc.Store.Get(sctx, id)
 		cancel()
 		if err != nil {
 			return
 		}
-		note, ok := notify.SessionNote(what, se.ID, se.Title, project(se.ProjectID))
+		note, ok := notify.SessionNote(what, notify.SessionDetail{ID: se.ID, Title: se.Title,
+			Project: project(se.ProjectID), Provider: se.Provider, DurationMs: d.DurationMs, ErrorCode: d.ErrorCode,
+			Excerpt: d.Excerpt})
 		if !ok {
 			return
 		}

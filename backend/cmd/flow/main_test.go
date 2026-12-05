@@ -378,8 +378,8 @@ func (r rows) Get(_ context.Context, id string) (sessions.Session, error) {
 }
 
 // Every hook hands its note on, the session and setup notes with the project's name, without it when the project
-// cannot be read; a session note carries the title stored when it is made, and a session that cannot be read sends
-// none. A waiting note's Still holds while the session has the status it announced; other notes have none. Every
+// cannot be read; a session note carries the title and provider stored when it is made and the detail the follower
+// told, and a session that cannot be read sends none. A waiting note's Still holds while the session has the status it announced; other notes have none. Every
 // value the sessions package tells has a note.
 func TestAttachNotes(t *testing.T) {
 	db := testDB(t)
@@ -388,39 +388,43 @@ func TestAttachNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &notes{}
-	st := rows{m: map[string]sessions.Session{"s1": {ID: "s1", Title: "Fix it", ProjectID: "p1", Status: "approval"},
-		"s2": {ID: "s2", ProjectID: "gone", Status: "question"}, "s3": {ID: "s3", ProjectID: "p1"}}}
+	st := rows{m: map[string]sessions.Session{
+		"s1": {ID: "s1", Title: "Fix it", ProjectID: "p1", Provider: "claude", Status: "approval"},
+		"s2": {ID: "s2", ProjectID: "gone", Provider: "opencode", Status: "question"},
+		"s3": {ID: "s3", ProjectID: "p1"}}}
 	svc, m, gh := &sessions.Service{Store: st}, &sandboxes.Manager{}, &github.Service{}
 	attachNotes(t.Context(), n, svc, m, gh, ps)
 	for _, what := range sessions.NoteValues {
-		if _, ok := notify.SessionNote(what, "s1", "t", "p"); !ok {
+		if _, ok := notify.SessionNote(what, notify.SessionDetail{ID: "s1", Title: "t", Project: "p"}); !ok {
 			t.Errorf("no note for %q", what)
 		}
 	}
-	svc.Notify("s1", sessions.NoteApproval)
+	svc.Notify("s1", sessions.NoteApproval, sessions.NoteDetail{Excerpt: "Bash: npm run build"})
 	if still := n.list()[0].Still; still == nil || !still(t.Context()) {
 		t.Error("an approval still open: Still not true")
 	}
-	st.m["s1"] = sessions.Session{ID: "s1", Title: "Fix the build", ProjectID: "p1", Status: "done"} // named meanwhile
+	st.m["s1"] = sessions.Session{ID: "s1", Title: "Fix the build", ProjectID: "p1", Provider: "claude",
+		Status: "done"} // named meanwhile
 	if n.list()[0].Still(t.Context()) {
 		t.Error("an approval answered: Still true")
 	}
-	svc.Notify("s1", sessions.NoteDone)
-	svc.Notify("s2", sessions.NoteQuestion)
-	svc.Notify("s3", "working")
-	svc.Notify("missing", sessions.NoteDone)
+	svc.Notify("s1", sessions.NoteDone, sessions.NoteDetail{DurationMs: 240000, ErrorCode: "ignored",
+		Excerpt: "All **42** tests pass."})
+	svc.Notify("s2", sessions.NoteQuestion, sessions.NoteDetail{Excerpt: "Which port?"})
+	svc.Notify("s3", "working", sessions.NoteDetail{})
+	svc.Notify("missing", sessions.NoteDone, sessions.NoteDetail{})
 	m.Failed("sandbox_unavailable")
 	m.StoppedUnexpectedly()
 	m.SetupFailed("p1", projects.Repo{FullName: "dev/alpha"})
 	n.wg.Wait() // its lookup runs in the background
 	gh.Lost()
 	want := []notify.Note{
-		{Kind: notify.KindNeedsYou, Title: "Fix it", Body: "Needs your approval in demo", URL: "/?session=s1",
-			Tag: "session-s1", Urgent: true},
-		{Kind: notify.KindTurnDone, Title: "Fix the build", Body: "Finished in demo", URL: "/?session=s1",
-			Tag: "session-s1"},
-		{Kind: notify.KindNeedsYou, Title: "Untitled session", Body: "Has a question", URL: "/?session=s2",
-			Tag: "session-s2", Urgent: true},
+		{Kind: notify.KindNeedsYou, Title: "Claude needs your approval",
+			Body: "\"Fix it\" · demo\nBash: npm run build", URL: "/?session=s1", Tag: "session-s1", Urgent: true},
+		{Kind: notify.KindTurnDone, Title: "Claude is done", Body: "\"Fix the build\" · demo · 4 min\nAll 42 tests pass.",
+			URL: "/?session=s1", Tag: "session-s1"},
+		{Kind: notify.KindNeedsYou, Title: "OpenCode has a question", Body: "Untitled session\nWhich port?",
+			URL: "/?session=s2", Tag: "session-s2", Urgent: true},
 		notify.SandboxFailedNote(),
 		notify.SandboxStoppedNote(),
 		notify.SetupFailedNote("p1", "dev/alpha", "demo"),

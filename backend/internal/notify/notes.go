@@ -1,36 +1,163 @@
 package notify
 
-import "net/url"
+import (
+	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
 
-// The texts of every note Flow sends. None carries agent output: a notification shows on a lock screen and travels
-// through the browser vendor's push service. Only names the owner gave (a session's title, a project's name, a
-// repository's) and fixed sentences.
+	"github.com/trick77/flow/internal/harness"
+)
 
-// sessionNotes maps what a session needs or did (the sessions package's Note* values) to its kind and sentence.
+// The texts of every note Flow sends: fixed sentences, names the owner gave (a session's title, a project's name, a
+// repository's), and up to 120 characters of agent text (the last reply, a question, a plan's first line, an
+// approval's command). The owner chose this; a note shows on a lock screen and passes the browser vendor's push
+// service.
+
+// sessionNotes maps what a session needs or did (the sessions package's Note* values) to its kind and the title's
+// sentence after the agent's name.
 var sessionNotes = map[string]struct {
-	kind Kind
-	body string
+	kind  Kind
+	title string
 }{
-	"approval": {KindNeedsYou, "Needs your approval"},
-	"secret":   {KindNeedsYou, "Asks for a secret"},
-	"question": {KindNeedsYou, "Has a question"},
-	"plan":     {KindNeedsYou, "Has a plan to review"},
-	"done":     {KindTurnDone, "Finished"},
-	"failed":   {KindTurnFailed, "Failed"},
+	"approval": {KindNeedsYou, "needs your approval"},
+	"secret":   {KindNeedsYou, "asks for a secret"},
+	"question": {KindNeedsYou, "has a question"},
+	"plan":     {KindNeedsYou, "has a plan to review"},
+	"done":     {KindTurnDone, "is done"},
+	"failed":   {KindTurnFailed, "failed"},
 }
 
-// SessionNote is the note for a session: what is one of the sessions package's Note* values (false for another),
-// title the session's title, project its project's name ("" leaves it out).
-func SessionNote(what, sessionID, title, project string) (Note, bool) {
+// agentNames are the agents' names in a note's title, by provider id.
+var agentNames = map[string]string{harness.Claude: "Claude", harness.OpenCode: "OpenCode"}
+
+const (
+	// excerptRunes caps the agent text in a note.
+	excerptRunes = 120
+	// titleRunes caps the session's title in a note's body, so the parts after it survive the body's cut.
+	titleRunes = 60
+)
+
+// SessionDetail is what a session note says about its session. Excerpt is the agent's text as written: Markdown,
+// which the note cleans, except an approval's or a secret's (a command, a path, a name), which it only collapses;
+// either is cut.
+type SessionDetail struct {
+	ID, Title, Project, Provider string
+	// DurationMs and ErrorCode are the ended turn's, shown on a done or failed note only (ErrorCode on failed).
+	DurationMs int64
+	ErrorCode  string
+	Excerpt    string
+}
+
+// SessionNote is the note for a session: what is one of the sessions package's Note* values (false for another).
+// The title names the agent and the event; the body's first line the session's title, project, the turn's duration
+// and error code, its second line the excerpt. Empty parts drop out.
+func SessionNote(what string, d SessionDetail) (Note, bool) {
 	n, ok := sessionNotes[what]
 	if !ok {
 		return Note{}, false
 	}
-	if title == "" {
-		title = "Untitled session"
+	agent, ok := agentNames[d.Provider]
+	if !ok {
+		agent = "Session"
 	}
-	return Note{Kind: n.kind, Title: title, Body: in(n.body, project), URL: "/?session=" + url.QueryEscape(sessionID),
-		Tag: "session-" + sessionID, Urgent: n.kind == KindNeedsYou}, true
+	title := "Untitled session"
+	if d.Title != "" {
+		title = `"` + shorten(d.Title, titleRunes) + `"`
+	}
+	parts := []string{title}
+	if d.Project != "" {
+		parts = append(parts, d.Project)
+	}
+	ended := what == "done" || what == "failed"
+	if ended && d.DurationMs > 0 {
+		parts = append(parts, duration(d.DurationMs))
+	}
+	if what == "failed" && d.ErrorCode != "" {
+		parts = append(parts, d.ErrorCode)
+	}
+	body := strings.Join(parts, " · ")
+	if e := excerpt(d.Excerpt, what == "approval" || what == "secret"); e != "" {
+		body += "\n" + e
+	}
+	return Note{Kind: n.kind, Title: agent + " " + n.title, Body: body, URL: "/?session=" + url.QueryEscape(d.ID),
+		Tag: "session-" + d.ID, Urgent: n.kind == KindNeedsYou}, true
+}
+
+// duration reads a turn's length: "45 s" under a minute (at least 1 s), "4 min" under an hour (rounded down), else
+// "1 h 12 min" or "2 h".
+func duration(ms int64) string {
+	secs := ms / 1000
+	if secs < 60 {
+		return fmt.Sprintf("%d s", max(secs, 1))
+	}
+	mins := secs / 60
+	if mins < 60 {
+		return fmt.Sprintf("%d min", mins)
+	}
+	if mins%60 == 0 {
+		return fmt.Sprintf("%d h", mins/60)
+	}
+	return fmt.Sprintf("%d h %d min", mins/60, mins%60)
+}
+
+// link is a Markdown link or image: its text (an image's alt) is group 1.
+var link = regexp.MustCompile(`!?\[([^\]\n]*)\]\([^)\s]*\)`)
+
+// excerpt is agent text for a note: code fence lines dropped, Markdown's line marks (headings, quotes, list
+// markers), links (their text kept) and inline code and bold marks removed, whitespace collapsed, cut to
+// excerptRunes with a trailing "…". A literal excerpt (a command, a path, a secret's name) is only collapsed and
+// cut: its marks are its content.
+func excerpt(s string, literal bool) string {
+	if !literal {
+		var lines []string
+		for _, line := range strings.Split(s, "\n") {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "```") {
+				continue
+			}
+			lines = append(lines, stripMarks(line))
+		}
+		s = link.ReplaceAllString(strings.Join(lines, " "), "$1")
+		s = strings.NewReplacer("`", "", "**", "", "__", "").Replace(s)
+	}
+	return shorten(strings.Join(strings.Fields(s), " "), excerptRunes)
+}
+
+// shorten cuts s to n runes, the last one "…" (no space before it) when it was cut.
+func shorten(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return strings.TrimRight(string(r[:n-1]), " ") + "…"
+	}
+	return s
+}
+
+// stripMarks drops a trimmed line's leading Markdown marks, nested ones too: a heading's 1-6 "#", a quote's ">",
+// a list marker ("- ", "* ", "+ ", or 1-3 digits and ". "). A mark needs a space or the line's end after it:
+// "#42" and "2026. Release" stay.
+func stripMarks(line string) string {
+	for {
+		before := line
+		if i := strings.IndexFunc(line, func(r rune) bool { return r != '#' }); i < 0 && len(line) <= 6 {
+			line = "" // only a heading's marks
+		} else if i >= 1 && i <= 6 && line[i] == ' ' {
+			line = line[i:]
+		}
+		if line == ">" || strings.HasPrefix(line, "> ") {
+			line = line[1:]
+		}
+		for _, m := range []string{"- ", "* ", "+ "} {
+			line = strings.TrimPrefix(line, m)
+		}
+		if i := strings.IndexFunc(line, func(r rune) bool { return r < '0' || r > '9' }); i >= 1 && i <= 3 &&
+			strings.HasPrefix(line[i:], ". ") {
+			line = line[i+2:]
+		}
+		line = strings.TrimSpace(line)
+		if line == before {
+			return line
+		}
+	}
 }
 
 // SandboxFailedNote is the note for a sandbox that turned failed.

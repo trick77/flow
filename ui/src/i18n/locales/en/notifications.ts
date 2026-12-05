@@ -31,5 +31,5 @@ export const notifications = {
   system: "Something outside a session broke",
   systemHint:
     "The sandbox or a repo's setup failed, or the GitHub connection was lost.",
-  note: "Nothing is sent while Flow is in front and you are using it. A notification shows the session's title and project, never what the agent wrote.",
+  note: "Nothing is sent while Flow is in front and you are using it. A notification shows what happened, the session's title and project, and the start of what the agent wrote.",
 };
