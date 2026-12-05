@@ -382,9 +382,9 @@ func (a *API) CreateProject(w http.ResponseWriter, r *http.Request) {
 // the sandbox (the project's other repositories, set up already, are left as they are). In this order: not_found for a
 // missing project; invalid_request on fullName for a name that is no repository, one the project has or one whose
 // directory another of its repositories uses (checkRepo); the default branch's lookup errors as CreateProject
-// answers them; conflict on fullName while a removed repository's cleanup with the same directory is pending (it
-// would delete the new clone); then the repository's row, the project's event and its setup. A stopped sandbox is
-// brought up, as for a new project.
+// answers them; then the repository's row, the project's event and its setup. A stopped sandbox is brought up, as for
+// a new project. A repository removed before is added again at once: its setup finishes the earlier removal's cleanup
+// before it clones (sandboxes.Manager.syncProject).
 func (a *API) AddProjectRepo(w http.ResponseWriter, r *http.Request) {
 	var in apitypes.ProjectRepoAdd
 	if err := httpapi.Decode(r, &in); err != nil {
@@ -417,13 +417,6 @@ func (a *API) AddProjectRepo(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	if pending, err := a.cleanupPending(r.Context(), p.Dir, full); err != nil || pending {
-		if err == nil {
-			err = &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "fullName", Detail: "its removal still runs"}
-		}
-		httpapi.WriteError(w, err)
-		return
-	}
 	if err := a.Store.AddRepo(r.Context(), Repo{ID: store.NewID(), ProjectID: id, FullName: full,
 		DefaultBranch: branch}); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
@@ -432,8 +425,12 @@ func (a *API) AddProjectRepo(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	ap, err := a.project(r.Context(), p)
+	// The row is written: its event and setup follow even when the client went away meanwhile.
+	ctx, cancel := afterWrite(r)
+	defer cancel()
+	ap, err := a.project(ctx, p)
 	if err != nil {
+		a.Sandboxes.SetupProject(p.ID)
 		httpapi.WriteError(w, err)
 		return
 	}
@@ -441,6 +438,15 @@ func (a *API) AddProjectRepo(w http.ResponseWriter, r *http.Request) {
 	a.publish(apitypes.AppEvent{Kind: apitypes.AppEventKindProjectUpdated, Project: &ap, ProjectID: ap.ID})
 	a.Sandboxes.SetupProject(p.ID)
 	httpapi.WriteJSON(w, http.StatusOK, ap)
+}
+
+// afterWriteWait bounds the reads for a write's event once the write committed.
+const afterWriteWait = 5 * time.Second
+
+// afterWrite is the context for what follows a committed write (its event): the request's values without its
+// cancellation, so a client that disconnects does not lose the event, bounded by afterWriteWait.
+func afterWrite(r *http.Request) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(r.Context()), afterWriteWait)
 }
 
 // UpdateProject implements httpapi.Projects: renames the project and sets or clears its default model. In this order:
@@ -548,34 +554,21 @@ func (a *API) DeleteProject(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// cleanupPending reports whether a removed repository's cleanup in the project directory dir is pending for the
-// directory full would be cloned into (layout.RepoDir).
-func (a *API) cleanupPending(ctx context.Context, dir, full string) (bool, error) {
-	want, ok := layout.RepoDir(full)
-	if !ok {
-		return false, nil
-	}
-	list, err := a.Store.RepoCleanups(ctx)
-	if err != nil {
-		return false, err
-	}
-	for _, c := range list {
-		if d, ok := layout.RepoDir(c.Repo); ok && c.Dir == dir && d == want {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // RemoveProjectRepo implements httpapi.Projects: refused while a session that is not archived has a worktree of the
 // repository (the owner archives first, as for a project's delete); then the repository's row goes with the archived
 // sessions that had a worktree of it, while no bring-up or setup of the project runs, and its checkout is removed in
-// the background (sandboxes.Manager.RemoveRepo). In this order: not_found for a project without such a repository;
-// invalid_request on repoId for its only one; repo_in_use; sandbox_busy. The deleted sessions get no event of their
-// own, as a project's delete sends none for its archived ones.
+// the background (sandboxes.Manager.RemoveRepo). In this order: not_found for a project without such a repository and
+// invalid_request on repoId for its only one, both read before the sandbox is asked (no lock is taken for them);
+// then sandbox_busy while a bring-up or a setup of the project holds a lock; then repo_in_use, decided in the
+// removal's transaction, which checks the first two again (a race). The deleted sessions get no event of their own,
+// as a project's delete sends none for its archived ones.
 func (a *API) RemoveProjectRepo(w http.ResponseWriter, r *http.Request) {
 	id, repoID := r.PathValue("projectId"), r.PathValue("repoId")
 	defer a.lock(id)()
+	if err := a.checkRemoval(r.Context(), id, repoID); err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
 	rows := func(ctx context.Context) error {
 		_, err := a.Store.RemoveRepo(ctx, id, repoID)
 		return err
@@ -593,6 +586,36 @@ func (a *API) RemoveProjectRepo(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	a.PublishProject(r.Context(), id)
+	// The rows are gone: the event follows even when the client went away meanwhile.
+	ctx, cancel := afterWrite(r)
+	defer cancel()
+	a.PublishProject(ctx, id)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// checkRemoval is RemoveProjectRepo's refusals that need no lock: not_found for a missing project or a repository it
+// does not have, invalid_request on repoId for its only one.
+func (a *API) checkRemoval(ctx context.Context, projectID, repoID string) error {
+	if _, err := a.Store.Get(ctx, projectID); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			err = apitypes.Fail(apitypes.ErrorCodeNotFound, "")
+		}
+		return err
+	}
+	repo, err := a.Store.Repo(ctx, repoID)
+	if errors.Is(err, ErrNotFound) || (err == nil && repo.ProjectID != projectID) {
+		return apitypes.Fail(apitypes.ErrorCodeNotFound, "")
+	}
+	if err != nil {
+		return err
+	}
+	repos, err := a.Store.Repos(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	if len(repos) <= 1 {
+		return &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "repoId",
+			Detail: "a project keeps at least one repository"}
+	}
+	return nil
 }

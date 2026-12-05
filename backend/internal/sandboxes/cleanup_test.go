@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -234,9 +235,17 @@ func (r *rig) removeRepoRows(ctx context.Context) error {
 	return err
 }
 
-func repoCleanupID(projectDir, repo string, n int) string {
+// repoCleanupID is attempt n of the cleanup record recordID of repo in projectDir.
+func repoCleanupID(projectDir, repo, recordID string, n int) string {
 	dir, _ := layout.RepoDir(repo)
-	return layout.RepoCleanupJobID(projectDir, dir, n)
+	return layout.RepoCleanupJobID(projectDir, dir, layout.CleanupRecord(recordID), n)
+}
+
+// isRepoCleanup reports whether job is the first attempt of a cleanup of repo in projectDir, of any record.
+func isRepoCleanup(j flowdproto.JobSpec, projectDir, repo string) bool {
+	dir, _ := layout.RepoDir(repo)
+	key, _, n, ok := layout.ParseRepoCleanupJobID(j.ID)
+	return ok && n == 1 && key == layout.SetupKey(projectDir, dir) && j.ProjectDir == projectDir && j.Repo == repo
 }
 
 // A removal in a warm sandbox runs the repository's cleanup in the background and drops the record once the job is
@@ -252,8 +261,7 @@ func TestRepoCleanup_afterRemoveInWarmSandbox(t *testing.T) {
 	}
 	r.m.cleaning.Wait()
 	jobs := r.repoCleanupJobs()
-	if len(jobs) != 1 || jobs[0].ID != repoCleanupID("demo-b3324e", "trick77/ship", 1) ||
-		jobs[0].ProjectDir != "demo-b3324e" || jobs[0].Repo != "trick77/ship" {
+	if len(jobs) != 1 || !isRepoCleanup(jobs[0], "demo-b3324e", "trick77/ship") {
 		t.Fatalf("repo cleanup jobs %+v", jobs)
 	}
 	if list, err := r.ps.RepoCleanups(ctx); err != nil || len(list) != 0 {
@@ -362,7 +370,8 @@ func TestRepoCleanup_pendingRunsAtBringUp(t *testing.T) {
 		}
 		ids = append(ids, j.ID)
 	}
-	want := []string{repoCleanupID("demo-b3324e", "trick77/ship", 3), repoCleanupID("demo-b3324e", "trick77/ship", 4)}
+	want := []string{repoCleanupID("demo-b3324e", "trick77/ship", "c1", 3),
+		repoCleanupID("demo-b3324e", "trick77/ship", "c1", 4)}
 	if !slices.Equal(ids, want) {
 		t.Errorf("jobs %v, want %v", ids, want)
 	}
@@ -393,7 +402,7 @@ func TestRepoCleanup_janitorPassRetries(t *testing.T) {
 	for _, j := range r.repoCleanupJobs() {
 		ids = append(ids, j.ID)
 	}
-	if want := []string{repoCleanupID("gone-abc123", "a/b", 1), repoCleanupID("gone-abc123", "a/b", 2)}; !slices.Equal(ids, want) {
+	if want := []string{repoCleanupID("gone-abc123", "a/b", "c1", 1), repoCleanupID("gone-abc123", "a/b", "c1", 2)}; !slices.Equal(ids, want) {
 		t.Errorf("jobs %v, want %v", ids, want)
 	}
 	if list, err := r.ps.RepoCleanups(ctx); err != nil || len(list) != 0 {
@@ -401,15 +410,18 @@ func TestRepoCleanup_janitorPassRetries(t *testing.T) {
 	}
 }
 
-// The job waits for the project's lock: a setup of the project must not clone into the directory it removes.
-func TestRepoCleanup_waitsForTheProjectLock(t *testing.T) {
+// The job runs only under the project's lock (a setup of the project must not clone into the directory it removes),
+// and a held lock never stalls the pass: the record waits for the next one, the other records run now.
+func TestRepoCleanup_busyProjectSkipped(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
+	r.m.LockWait = 20 * time.Millisecond
 	api, err := r.m.Ensure(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.db.ExecContext(ctx, `INSERT INTO repo_cleanups (id, project_dir, repo) VALUES ('c1', 'demo-b3324e', 'trick77/ship')`); err != nil {
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO repo_cleanups (id, project_dir, repo) VALUES
+		('c1', 'demo-b3324e', 'trick77/ship'), ('c2', 'gone-abc123', 'a/b')`); err != nil {
 		t.Fatal(err)
 	}
 	unlock, err := r.m.projectLock(ctx, pid)
@@ -421,17 +433,205 @@ func TestRepoCleanup_waitsForTheProjectLock(t *testing.T) {
 		r.m.Cleanup(context.Background(), api)
 		close(done)
 	}()
-	time.Sleep(30 * time.Millisecond)
-	if jobs := r.repoCleanupJobs(); len(jobs) != 0 {
-		t.Errorf("a job while the project's lock is held: %+v", jobs)
-	}
-	unlock()
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("Cleanup did not end")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the pass waited for the project's lock")
 	}
-	if jobs := r.repoCleanupJobs(); len(jobs) != 1 {
+	jobs := r.repoCleanupJobs()
+	if len(jobs) != 1 || !isRepoCleanup(jobs[0], "gone-abc123", "a/b") {
+		t.Errorf("jobs while the project's lock is held: %+v", jobs)
+	}
+	if list, err := r.ps.RepoCleanups(ctx); err != nil || len(list) != 1 || list[0].ID != "c1" || list[0].Attempt != 0 {
+		t.Errorf("records %+v, %v", list, err)
+	}
+	unlock()
+	r.m.Cleanup(ctx, api)
+	if jobs := r.repoCleanupJobs(); len(jobs) != 2 || !isRepoCleanup(jobs[1], "demo-b3324e", "trick77/ship") {
 		t.Errorf("jobs %+v", jobs)
+	}
+	if list, err := r.ps.RepoCleanups(ctx); err != nil || len(list) != 0 {
+		t.Errorf("records %+v, %v", list, err)
+	}
+}
+
+// Every removal has a job of its own: a second removal of the same repository never meets the first one's kept
+// result (the record would go with the checkout still there).
+func TestRepoCleanup_secondRemovalNewJob(t *testing.T) {
+	r := newRepoRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.RemoveRepo(ctx, pid, "r2", r.removeRepoRows); err != nil {
+		t.Fatal(err)
+	}
+	r.m.cleaning.Wait()
+	if err := r.ps.AddRepo(ctx, projects.Repo{ID: "r3", ProjectID: pid, FullName: "trick77/ship",
+		DefaultBranch: "master"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.RemoveRepo(ctx, pid, "r3", func(ctx context.Context) error {
+		_, err := r.ps.RemoveRepo(ctx, pid, "r3")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.m.cleaning.Wait()
+	jobs := r.repoCleanupJobs()
+	if len(jobs) != 2 || jobs[0].ID == jobs[1].ID || !isRepoCleanup(jobs[0], "demo-b3324e", "trick77/ship") ||
+		!isRepoCleanup(jobs[1], "demo-b3324e", "trick77/ship") {
+		t.Fatalf("jobs %+v", jobs)
+	}
+	if list, err := r.ps.RepoCleanups(ctx); err != nil || len(list) != 0 {
+		t.Errorf("records %+v, %v", list, err)
+	}
+}
+
+// orderedAPI logs the checkouts and the repository cleanup jobs in the order the manager asks for them.
+type orderedAPI struct {
+	flowdproto.API
+	mu  *sync.Mutex
+	log *[]string
+}
+
+func (o orderedAPI) EnsureRepo(ctx context.Context, r flowdproto.RepoSpec) (flowdproto.RepoState, error) {
+	o.mu.Lock()
+	*o.log = append(*o.log, "clone "+r.Repo)
+	o.mu.Unlock()
+	return o.API.EnsureRepo(ctx, r)
+}
+
+func (o orderedAPI) StartJob(ctx context.Context, j flowdproto.JobSpec) (flowdproto.JobState, error) {
+	if j.Kind == flowdproto.JobRepoCleanup {
+		o.mu.Lock()
+		*o.log = append(*o.log, "cleanup "+j.Repo)
+		o.mu.Unlock()
+	}
+	return o.API.StartJob(ctx, j)
+}
+
+type orderedDialer struct {
+	inner flowdproto.Dialer
+	mu    sync.Mutex
+	log   []string
+}
+
+func (d *orderedDialer) Dial(e flowdproto.Endpoint) flowdproto.API {
+	return orderedAPI{API: d.inner.Dial(e), mu: &d.mu, log: &d.log}
+}
+
+func (d *orderedDialer) entries() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.log)
+}
+
+// A repository removed while the sandbox is stopped can be added again at once: the bring-up for its setup runs the
+// pending cleanup first and clones after it. A cleanup that fails holds the repository back as failed, not cloned,
+// with the reason in its setup log; a retry once the cleanup works clones it.
+func TestRepoCleanup_reAddWhileStopped(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRepoRig(t)
+	ctx := t.Context()
+	od := &orderedDialer{inner: r.d}
+	r.m.Dialer = od
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.RemoveRepo(ctx, pid, "r2", r.removeRepoRows); err != nil {
+		t.Fatal(err)
+	}
+	r.m.cleaning.Wait()
+	if jobs := r.repoCleanupJobs(); len(jobs) != 0 {
+		t.Fatalf("a job in a stopped sandbox: %+v", jobs)
+	}
+	code := 1
+	r.d.fake.JobScript = func(j flowdproto.JobSpec) ([]string, int) {
+		if j.Kind == flowdproto.JobRepoCleanup {
+			return nil, code
+		}
+		return nil, 0
+	}
+	if err := r.ps.AddRepo(ctx, projects.Repo{ID: "r3", ProjectID: pid, FullName: "trick77/ship",
+		DefaultBranch: "master"}); err != nil {
+		t.Fatal(err)
+	}
+	before := len(od.entries())
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.m.cleaning.Wait()
+	if got := od.entries()[before:]; slices.Contains(got, "clone trick77/ship") ||
+		!slices.Contains(got, "cleanup trick77/ship") {
+		t.Errorf("with a failing cleanup: %v", got)
+	}
+	repo, err := r.ps.Repo(ctx, "r3")
+	if err != nil || repo.SetupStatus != projects.SetupFailed {
+		t.Errorf("repo %+v, %v", repo, err)
+	}
+	if e := r.m.repoErr("r3"); !strings.Contains(e, "earlier removal") {
+		t.Errorf("setup log text %q", e)
+	}
+	if list, err := r.ps.RepoCleanups(ctx); err != nil || len(list) != 1 || list[0].Attempt != 1 {
+		t.Errorf("records %+v, %v", list, err)
+	}
+	code = 0
+	before = len(od.entries())
+	if err := r.m.RetrySetup(ctx, pid); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, r.m)
+	if repo, err := r.ps.Repo(ctx, "r3"); err != nil || repo.SetupStatus == projects.SetupFailed {
+		t.Errorf("repo after the retry %+v, %v", repo, err)
+	}
+	got := od.entries()[before:]
+	if i, j := slices.Index(got, "cleanup trick77/ship"), slices.Index(got, "clone trick77/ship"); i < 0 || j < i {
+		t.Errorf("after the retry: %v", got)
+	}
+	if list, err := r.ps.RepoCleanups(ctx); err != nil || len(list) != 0 {
+		t.Errorf("records after the retry %+v, %v", list, err)
+	}
+	if e := r.m.repoErr("r3"); e != "" {
+		t.Errorf("setup log text after the retry %q", e)
+	}
+}
+
+// The bring-up for a re-added repository runs the pending cleanup of its earlier removal first, then clones it.
+func TestRepoCleanup_reAddWhileStoppedClonesAfterCleanup(t *testing.T) {
+	r := newRepoRig(t)
+	ctx := t.Context()
+	od := &orderedDialer{inner: r.d}
+	r.m.Dialer = od
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.RemoveRepo(ctx, pid, "r2", r.removeRepoRows); err != nil {
+		t.Fatal(err)
+	}
+	r.m.cleaning.Wait()
+	if err := r.ps.AddRepo(ctx, projects.Repo{ID: "r3", ProjectID: pid, FullName: "trick77/ship",
+		DefaultBranch: "master"}); err != nil {
+		t.Fatal(err)
+	}
+	before := len(od.entries())
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := od.entries()[before:]
+	if i, j := slices.Index(got, "cleanup trick77/ship"), slices.Index(got, "clone trick77/ship"); i < 0 || j < i {
+		t.Errorf("order %v", got)
+	}
+	if list, err := r.ps.RepoCleanups(ctx); err != nil || len(list) != 0 {
+		t.Errorf("records %+v, %v", list, err)
+	}
+	if repo, err := r.ps.Repo(ctx, "r3"); err != nil || repo.SetupStatus == projects.SetupFailed {
+		t.Errorf("repo %+v, %v", repo, err)
 	}
 }

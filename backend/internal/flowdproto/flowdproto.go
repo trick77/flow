@@ -523,11 +523,13 @@ const (
 	// Idempotent: what is gone already counts as removed. Exit 0: all of it is gone.
 	JobProjectCleanup JobKind = "project_cleanup"
 	// JobRepoCleanup removes one repository's main checkout (Repo) from a project that stays (ProjectDir,
-	// layout.RepoCleanupJobID): every SessionIDs session (archived ones) first loses what an archive removes, its
-	// worktrees in every repository among them, and flowd's state of it; terminals in the checkout are closed. Then, as
-	// root and never through a link, the sessions' log directories and the checkout go; the project's other checkouts,
-	// sessions and claims stay. A checkout that still has a worktree registered (a live session's) is kept and the job
-	// fails. Idempotent: a checkout that is gone counts as removed. Exit 0: all of it is gone.
+	// layout.RepoCleanupJobID: one id per removal and attempt): every SessionIDs session (archived ones) first loses
+	// what an archive removes, its worktrees in every repository among them, and flowd's state of it; of one whose
+	// directory another session holds now, only what its id names. Terminals in the checkout are closed. Then, as root
+	// and never through a link, the sessions' log directories, the repository's setup worktree and the checkout go; the
+	// project's other checkouts, sessions and claims stay. A checkout a live session still has a worktree of (registered
+	// in git, or, when git cannot read the checkout, a session directory holding one) is kept and the job fails.
+	// Idempotent: a checkout that is gone counts as removed. Exit 0: all of it is gone.
 	JobRepoCleanup JobKind = "repo_cleanup"
 )
 

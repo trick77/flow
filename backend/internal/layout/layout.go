@@ -449,26 +449,35 @@ func ParseCleanupJobID(id string) (projectDir string, n int, ok bool) {
 // RepoCleanupJobID with CleanupJobPrefix.
 const RepoCleanupJobPrefix = "repo-cleanup-"
 
-// RepoCleanupJobID is attempt n of removing one repository's main checkout (RepoDir name) from a project that stays:
-// a job with a result never runs again, so every run is a new attempt. The repository is named by its SetupKey, as in
-// a SetupJobID: at most 45 characters for any n below 10^19, whatever the names.
-func RepoCleanupJobID(projectDir, repoDir string, n int) string {
-	return RepoCleanupJobPrefix + SetupKey(projectDir, repoDir) + "-" + strconv.Itoa(n)
+// CleanupRecord names one removal of a repository in its RepoCleanupJobID: 12 lower-case hex of sha256(recordID),
+// recordID being whatever Flow keeps that removal under. A later removal of the same repository is another record, so
+// it never meets the kept result of an earlier one.
+func CleanupRecord(recordID string) string {
+	sum := sha256.Sum256([]byte(recordID))
+	return hex.EncodeToString(sum[:])[:12]
 }
 
-// ParseRepoCleanupJobID splits a RepoCleanupJobID into the repository's SetupKey and the attempt; ok is false for
-// anything RepoCleanupJobID never makes.
-func ParseRepoCleanupJobID(id string) (key string, n int, ok bool) {
+// RepoCleanupJobID is attempt n of one removal (record, a CleanupRecord) of a repository's main checkout (RepoDir
+// name) from a project that stays: a job with a result never runs again, so every run is a new attempt. The
+// repository is named by its SetupKey, as in a SetupJobID: at most 58 characters for any n below 10^19, whatever the
+// names.
+func RepoCleanupJobID(projectDir, repoDir, record string, n int) string {
+	return RepoCleanupJobPrefix + SetupKey(projectDir, repoDir) + "-" + record + "-" + strconv.Itoa(n)
+}
+
+// ParseRepoCleanupJobID splits a RepoCleanupJobID into the repository's SetupKey, the record and the attempt; ok is
+// false for anything RepoCleanupJobID never makes of a CleanupRecord.
+func ParseRepoCleanupJobID(id string) (key, record string, n int, ok bool) {
 	rest, found := strings.CutPrefix(id, RepoCleanupJobPrefix)
-	key, num, cut := strings.Cut(rest, "-")
-	if !found || !cut || !hex12(key) {
-		return "", 0, false
+	parts := strings.Split(rest, "-")
+	if !found || len(parts) != 3 || !hex12(parts[0]) || !hex12(parts[1]) {
+		return "", "", 0, false
 	}
-	n, err := strconv.Atoi(num)
-	if err != nil || n < 0 || strconv.Itoa(n) != num {
-		return "", 0, false
+	n, err := strconv.Atoi(parts[2])
+	if err != nil || n < 0 || strconv.Itoa(n) != parts[2] {
+		return "", "", 0, false
 	}
-	return key, n, true
+	return parts[0], parts[1], n, true
 }
 
 // TerminalUnit is a terminal's unit.

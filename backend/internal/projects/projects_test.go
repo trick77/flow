@@ -1019,41 +1019,101 @@ func TestAPI_RemoveProjectRepo_failedSetup(t *testing.T) {
 	}
 }
 
-// A repository with the same directory as one whose cleanup is pending is refused until the cleanup is done: the
-// cleanup would remove the new clone.
+// A removed repository is added again at once, its cleanup still pending: the setup finishes the cleanup before it
+// clones (the sandboxes area).
 func TestAPI_AddProjectRepo_cleanupPending(t *testing.T) {
 	a, s, sb, _ := removeRepoAPI(t)
 	if w := removeRepo(t, a, "p1", "r2"); w.Code != http.StatusNoContent {
 		t.Fatalf("remove: %d %s", w.Code, w.Body)
 	}
-	add := func(project, full string) *httptest.ResponseRecorder {
-		return call(t, a.AddProjectRepo, "POST", "/", `{"fullName":"`+full+`"}`, map[string]string{"projectId": project})
+	w := call(t, a.AddProjectRepo, "POST", "/", `{"fullName":"b/other"}`, map[string]string{"projectId": "p1"})
+	if w.Code != http.StatusOK {
+		t.Errorf("add again: %d %s", w.Code, w.Body)
 	}
-	for _, full := range []string{"b/other", "B/Other"} {
-		if w := add("p1", full); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"fullName"`) ||
-			!strings.Contains(w.Body.String(), "conflict") {
-			t.Errorf("%s: %d %s", full, w.Code, w.Body)
+	if list, err := s.RepoCleanups(t.Context()); err != nil || len(list) != 1 {
+		t.Errorf("RepoCleanups = %+v, %v", list, err)
+	}
+	if strings.Join(sb.setups, ",") != "p1" {
+		t.Errorf("setups %v", sb.setups)
+	}
+}
+
+// A removal's own checks come before the sandbox is asked: a held project lock (the sandbox answering sandbox_busy)
+// does not hide not_found or invalid_request, and an unknown project id never reaches the sandbox (whose lock table
+// would get an entry for it).
+func TestAPI_RemoveProjectRepo_checksBeforeLock(t *testing.T) {
+	a, _, sb, _ := removeRepoAPI(t)
+	sb.removeErr = apitypes.Fail(apitypes.ErrorCodeSandboxBusy, "")
+	for name, c := range map[string]struct {
+		project, repo string
+		code          int
+		want          string
+	}{
+		"missing repo":    {"p1", "nope", http.StatusNotFound, "not_found"},
+		"other project":   {"p1", "r3", http.StatusNotFound, "not_found"},
+		"missing project": {"nope", "r2", http.StatusNotFound, "not_found"},
+		"last repo":       {"p2", "r3", http.StatusBadRequest, `"repoId"`},
+		"busy":            {"p1", "r2", http.StatusConflict, "sandbox_busy"},
+	} {
+		w := removeRepo(t, a, c.project, c.repo)
+		if w.Code != c.code || !strings.Contains(w.Body.String(), c.want) {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
 		}
 	}
-	// Another project, another directory: no clash.
-	if w := add("p2", "b/other"); w.Code != http.StatusOK {
-		t.Errorf("other project: %d %s", w.Code, w.Body)
+	if strings.Join(sb.removes, ",") != "p1/r2" {
+		t.Errorf("sandbox asked for %v", sb.removes)
 	}
-	if w := add("p1", "d/new"); w.Code != http.StatusOK {
-		t.Errorf("other repository: %d %s", w.Code, w.Body)
+}
+
+// cancelOnRows cancels the request's context once the rows ran: the client went away during the removal.
+type cancelOnRows struct {
+	fakeSandboxes
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnRows) RemoveRepo(ctx context.Context, id, repoID string, rows func(context.Context) error) error {
+	err := rows(context.WithoutCancel(ctx))
+	c.cancel()
+	return err
+}
+
+// cancelOnAdd is the SQL store that cancels the request's context once the repository's row is written.
+type cancelOnAdd struct {
+	SQL
+	cancel context.CancelFunc
+}
+
+func (c cancelOnAdd) AddRepo(ctx context.Context, r Repo) error {
+	err := c.SQL.AddRepo(ctx, r)
+	c.cancel()
+	return err
+}
+
+// The event of a committed write goes out even when the client disconnected right after it.
+func TestAPI_repoEventsAfterDisconnect(t *testing.T) {
+	a, s, sb, events := removeRepoAPI(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	a.Sandboxes = &cancelOnRows{cancel: cancel}
+	req := httptest.NewRequestWithContext(ctx, "DELETE", "/", nil)
+	req.SetPathValue("projectId", "p1")
+	req.SetPathValue("repoId", "r2")
+	w := httptest.NewRecorder()
+	a.RemoveProjectRepo(w, req)
+	if w.Code != http.StatusNoContent || len(*events) != 1 || len((*events)[0].Project.Repos) != 1 {
+		t.Errorf("remove: %d %s, events %+v", w.Code, w.Body, *events)
 	}
-	list, err := s.RepoCleanups(t.Context())
-	if err != nil || len(list) != 1 {
-		t.Fatalf("RepoCleanups = %+v, %v", list, err)
-	}
-	if err := s.RepoCleanupDone(t.Context(), list[0].ID); err != nil {
-		t.Fatal(err)
-	}
-	if w := add("p1", "b/other"); w.Code != http.StatusOK {
-		t.Errorf("after the cleanup: %d %s", w.Code, w.Body)
-	}
-	if len(sb.setups) != 3 {
-		t.Errorf("setups %v", sb.setups)
+
+	a.Sandboxes = sb
+	ctx, cancel = context.WithCancel(t.Context())
+	a.Store = cancelOnAdd{SQL: s, cancel: cancel}
+	req = httptest.NewRequestWithContext(ctx, "POST", "/", strings.NewReader(`{"fullName":"d/new"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.SetPathValue("projectId", "p1")
+	w = httptest.NewRecorder()
+	a.AddProjectRepo(w, req)
+	if w.Code != http.StatusOK || len(*events) != 2 || len((*events)[1].Project.Repos) != 2 ||
+		strings.Join(sb.setups, ",") != "p1" {
+		t.Errorf("add: %d %s, events %+v, setups %v", w.Code, w.Body, *events, sb.setups)
 	}
 }
 
