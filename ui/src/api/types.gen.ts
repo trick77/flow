@@ -606,6 +606,8 @@ export interface SessionSummary {
   pinned?: boolean;
   /** Set aside by the owner or by the idle rule: out of the sidebar's main list, not archived. */
   settled?: boolean;
+  /** The session's host has prompts scheduled to run later: its last schedule.updated had items. */
+  scheduled?: boolean;
   /** Only on an archived session. */
   archivedAt?: string;
 }

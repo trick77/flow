@@ -78,6 +78,35 @@ describe("useSessions hidden sessions", () => {
     expect(ids()).toEqual(["a", "b"]);
   });
 
+  it("takes scheduled from the list and each session.updated", async () => {
+    routeFetch({
+      "GET /api/sessions": json(200, {
+        items: [{ ...s("a"), scheduled: true }, s("b")],
+      }),
+      "GET /api/projects": json(200, { items: [] }),
+    });
+    const { result } = renderHook(() => useSessions(FakeEventSource));
+    await waitFor(() => expect(result.current.sessions).toHaveLength(2));
+    const scheduled = () =>
+      result.current.sessions.filter((x) => x.scheduled).map((x) => x.id);
+    expect(scheduled()).toEqual(["a"]);
+    act(() => {
+      const es = FakeEventSource.forUrl("/api/events")[0];
+      es.emit("app", {
+        kind: "session.updated",
+        sessionId: "b",
+        session: { ...s("b"), scheduled: true },
+      });
+      // The server leaves the field out once nothing is scheduled.
+      es.emit("app", {
+        kind: "session.updated",
+        sessionId: "a",
+        session: s("a"),
+      });
+    });
+    expect(scheduled()).toEqual(["b"]);
+  });
+
   it("patches pinned and settled", async () => {
     routeFetch({
       "GET /api/sessions": json(200, { items: [s("a")] }),

@@ -10,7 +10,6 @@ import { useState } from "react";
 import type { Project, SessionSummary } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import { AccountContext } from "../shell/AuthGate";
-import { ScheduledContext } from "./scheduled";
 import { Sidebar } from "./Sidebar";
 import type { Notice } from "./useSessionActions";
 
@@ -121,25 +120,16 @@ describe("Sidebar", () => {
     ).toHaveTextContent(en.statusQuestion);
   });
 
-  it("shows a clock on sessions with something scheduled", () => {
-    render(
-      <ScheduledContext.Provider value={new Set(["b1"])}>
-        <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
-          <Sidebar
-            sessions={sessions}
-            projects={projects}
-            onSelect={vi.fn()}
-            onNewSession={vi.fn()}
-            loaded
-            error={null}
-            onGrouping={vi.fn()}
-            onRail={vi.fn()}
-            onCloseDrawer={vi.fn()}
-            onOpenSettings={vi.fn()}
-          />
-        </AccountContext.Provider>
-      </ScheduledContext.Provider>,
-    );
+  it("shows a clock on sessions the list marks scheduled", () => {
+    renderSidebar({
+      sessions: sessions.map((x) =>
+        x.id === "b1"
+          ? { ...x, scheduled: true }
+          : x.id === "seen"
+            ? { ...x, scheduled: false }
+            : x,
+      ),
+    });
     const clocks = screen.getAllByRole("img", { name: en.scheduled });
     expect(clocks).toHaveLength(1);
     expect(clocks[0].closest("[data-session]")).toHaveAttribute(

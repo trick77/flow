@@ -784,6 +784,8 @@ type SessionSummary struct {
 	Pinned         bool      `json:"pinned,omitempty"`
 	// Set aside by the owner or by the idle rule: out of the sidebar's main list, not archived.
 	Settled bool `json:"settled,omitempty"`
+	// The session's host has prompts scheduled to run later: its last schedule.updated had items.
+	Scheduled bool `json:"scheduled,omitempty"`
 	// Only on an archived session.
 	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
 }
