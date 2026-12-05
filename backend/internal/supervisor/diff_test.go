@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -28,6 +29,14 @@ func TestDiff(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(wt, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// A clean worktree has no files: an empty array, never null (the contract's files is a required array).
+	clean, err := r.api.Diff(ctx, "s1", "trick77/toolkit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := json.Marshal(clean); !strings.Contains(string(b), `"files":[]`) {
+		t.Errorf("clean worktree: %s", b)
 	}
 	write("committed.txt", "one\ntwo\n")
 	gitRun(t, wt, "add", "committed.txt")

@@ -82,7 +82,7 @@ func (s *Supervisor) Diff(ctx context.Context, id, repo string) (apitypes.Diff, 
 	}
 	rawCut := len(raw) > limit
 	names, counts, patch, listCut := gitdiff.SplitDiff(raw[:min(len(raw), limit)])
-	out := apitypes.Diff{Repo: w.Repo, BaseRef: w.BaseRef, BaseSHA: base, Files: []apitypes.DiffFile{}}
+	out := apitypes.Diff{Repo: w.Repo, BaseRef: w.BaseRef, BaseSHA: base}
 	files, sections, cut := gitdiff.ParseNameStatus(names)
 	out.Truncated = cut || listCut || len(files) > gitdiff.MaxFiles
 	if len(files) > gitdiff.MaxFiles {

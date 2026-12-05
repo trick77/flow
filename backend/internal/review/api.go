@@ -55,5 +55,8 @@ func (a *API) GetSessionDiff(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apitypes.OrSandboxUnavailable(err))
 		return
 	}
+	if d.Files == nil { // a sandbox on an older flowd answers null for a clean worktree; the contract has an array
+		d.Files = []apitypes.DiffFile{}
+	}
 	httpapi.WriteJSON(w, http.StatusOK, d)
 }

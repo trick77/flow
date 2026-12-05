@@ -1,6 +1,7 @@
 package gitdiff
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -61,5 +62,26 @@ func TestNumstat(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("entries %+v, want %+v", got, want)
+	}
+}
+
+// An empty list is an empty slice, not nil, and so is a cut one; a file without hunks (binary, rename or mode only)
+// marshals its hunks as an array: the contract has both as required arrays.
+func TestParseNameStatus_neverNull(t *testing.T) {
+	for _, in := range []string{"", "M\x00", "R100\x00old\x00"} {
+		if files, _, _ := ParseNameStatus([]byte(in)); files == nil {
+			t.Errorf("%q: nil files", in)
+		}
+	}
+	files, sections, _ := ParseNameStatus([]byte("R100\x00old\x00new\x00M\x00bin\x00"))
+	ApplyNumstat(files, []byte("0\t0\t\x00old\x00new\x00-\t-\tbin\x00"))
+	ApplyPatch(files, sections, []byte("diff --git a/old b/new\nsimilarity index 100%\ndiff --git a/bin b/bin\n"+
+		"Binary files a/bin and b/bin differ\n"), false)
+	b, err := json.Marshal(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(b), `"hunks":[]`) != 2 || strings.Contains(string(b), "null") {
+		t.Errorf("files %s", b)
 	}
 }

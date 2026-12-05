@@ -6,6 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { createElement } from "react";
 
 import { App } from "./App";
 import type {
@@ -22,6 +23,20 @@ import { fixtureLines, mk } from "./test/flowEvents";
 import { clearSessionStreamCache } from "./timeline/useSessionStream";
 
 const en = resources.en;
+
+// boom.title makes the session view of the session with that title throw
+// in render (the view boundary's tests); empty: every view renders.
+const boom = vi.hoisted(() => ({ title: "" }));
+vi.mock("./shell/SessionView", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("./shell/SessionView")>();
+  return {
+    ...orig,
+    SessionView: (props: Parameters<typeof orig.SessionView>[0]) => {
+      if (props.session.title === boom.title) throw new Error("boom");
+      return createElement(orig.SessionView, props);
+    },
+  };
+});
 
 function summary(over: Partial<SessionSummary>): SessionSummary {
   return {
@@ -232,6 +247,7 @@ describe("App", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    boom.title = "";
   });
 
   it("shows the wordmark and the empty state from the resources", async () => {
@@ -1424,6 +1440,77 @@ describe("App", () => {
     ).toBeNull();
     expect(screen.getByRole("button", { name: en.sidebar.undo })).toBeVisible();
     // Sent with drop once it is flushed (the archived page sends it at once).
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: en.sidebar.archived }),
+      );
+    });
+    expect(server.calls).toContain("DELETE /api/sessions/s2?drop=true");
+  });
+
+  it("keeps the menu button and the nav when the session view cannot render", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: ["(max-width: 900px)", "(max-width: 1180px)"].includes(q),
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    boom.title = "Persist the sidebar width";
+    serve({ sessions: [summary({})], projects: [project], calls: [] });
+    render(<App EventSource={FakeEventSource} />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(en.shell.viewBroken);
+    const view = screen.getByRole("region", { name: en.shell.session });
+    expect(
+      within(view).getByRole("button", { name: en.shell.openSidebar }),
+    ).toBeInTheDocument();
+    expect(
+      within(view).getByRole("button", { name: en.shell.settings }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("navigation", { name: en.sidebar.listLabel }),
+    ).toBeInTheDocument();
+  });
+
+  it("asks before an archive in a session view that cannot render", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    boom.title = "Second one";
+    const server: Server = {
+      sessions: [
+        summary({}),
+        summary({
+          id: "s2",
+          title: "Second one",
+          lastActivityAt: "2026-11-26T10:00:00Z",
+        }),
+      ],
+      projects: [project],
+      checks: {
+        s2: {
+          reachable: true,
+          repos: [{ repo: "dev/flow", changedFiles: 1, unpushedCommits: 0 }],
+          strayFiles: 0,
+        },
+      },
+      calls: [],
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Persist the sidebar width",
+    });
+    await rowAction("Second one", en.sidebar.archiveRow);
+    expect(screen.getByRole("alert")).toHaveTextContent(en.shell.viewBroken);
+    const ask = screen.getByRole("alertdialog", { name: en.shell.archive });
+    expect(ask).toHaveTextContent("flow: 1 changed file");
+    fireEvent.click(
+      within(ask).getByRole("button", { name: en.shell.confirmArchiveAction }),
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(
+      within(sessionList()).queryByRole("button", { name: /Second one/ }),
+    ).toBeNull();
     await act(async () => {
       fireEvent.click(
         screen.getByRole("button", { name: en.sidebar.archived }),

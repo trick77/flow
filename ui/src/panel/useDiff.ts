@@ -40,7 +40,13 @@ export function useDiff(
     let live = true;
     getSessionDiff(sessionId, repoId).then(
       (diff) => {
-        if (live) setState({ key: `${repoId}\n${rev}`, diff, loading: false });
+        if (live) {
+          setState({
+            key: `${repoId}\n${rev}`,
+            diff: normalize(diff),
+            loading: false,
+          });
+        }
       },
       (err: unknown) => {
         if (live) {
@@ -58,4 +64,18 @@ export function useDiff(
   }, [sessionId, repoId, rev]);
 
   return { diff: state.diff, error: state.error, loading: state.loading };
+}
+
+// normalize turns null arrays into the contract's empty ones: files, which
+// an older server answers for a clean worktree, and, defensively, hunks
+// (no server sent null there).
+function normalize(diff: Diff): Diff {
+  const files = (diff.files as Diff["files"] | null) ?? [];
+  return {
+    ...diff,
+    files: files.map((f) => ({
+      ...f,
+      hunks: (f.hunks as typeof f.hunks | null) ?? [],
+    })),
+  };
 }

@@ -154,6 +154,60 @@ function ArchiveLoss({ check }: { check: ArchiveCheck | null }) {
   );
 }
 
+// ArchiveConfirm asks before an archive that would lose work: what it
+// would lose (check), a failure of the last try, Archive and Cancel. A
+// session view that cannot render shows it too, so the session can still go.
+export function ArchiveConfirm({
+  title,
+  check,
+  failed = null,
+  archiving = false,
+  onConfirm,
+  onCancel,
+}: {
+  title: string;
+  check: ArchiveCheck | null;
+  failed?: ErrorCode | null;
+  archiving?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const { t } = useTranslation("shell");
+  return (
+    <div
+      className="confirm hdr-confirm"
+      role="alertdialog"
+      aria-label={t("archive")}
+    >
+      {t("confirmArchive", { title })}
+      <ArchiveLoss check={check} />
+      {failed && (
+        <p className="hdr-confirm-err" role="alert">
+          {t(failed, { ns: "errors" })}
+        </p>
+      )}
+      <div className="row-inline">
+        <button
+          type="button"
+          className="btn sm danger"
+          disabled={archiving}
+          onClick={onConfirm}
+        >
+          {archiving ? t("archiving") : t("confirmArchiveAction")}
+        </button>
+        <button
+          type="button"
+          className="btn sm ghost"
+          disabled={archiving}
+          onClick={onCancel}
+        >
+          {t("cancel")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // MoreMenu holds the diff panel toggle and Archive on phones (COMPACT), so
 // the session title keeps its room in the header. Choosing an item closes
 // the menu and puts the focus back on its button; Up and Down move, Escape
@@ -563,37 +617,14 @@ export function SessionView({
           </div>
         )}
         {asking && (
-          <div
-            className="confirm hdr-confirm"
-            role="alertdialog"
-            aria-label={t("archive")}
-          >
-            {t("confirmArchive", { title: session.title })}
-            <ArchiveLoss check={shownCheck} />
-            {failed && (
-              <p className="hdr-confirm-err" role="alert">
-                {t(failed, { ns: "errors" })}
-              </p>
-            )}
-            <div className="row-inline">
-              <button
-                type="button"
-                className="btn sm danger"
-                disabled={archiving}
-                onClick={confirmArchive}
-              >
-                {archiving ? t("archiving") : t("confirmArchiveAction")}
-              </button>
-              <button
-                type="button"
-                className="btn sm ghost"
-                disabled={archiving}
-                onClick={cancelArchive}
-              >
-                {t("cancel")}
-              </button>
-            </div>
-          </div>
+          <ArchiveConfirm
+            title={session.title}
+            check={shownCheck}
+            failed={failed}
+            archiving={archiving}
+            onConfirm={confirmArchive}
+            onCancel={cancelArchive}
+          />
         )}
         <div className="center-body">
           {downState && (
