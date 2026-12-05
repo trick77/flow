@@ -408,7 +408,8 @@ export interface SetupLog {
   lines: SetupLine[];
   /**
    * Names the setup runs the log is read from: changes when any repository's setup runs again (a retry,
-   * a changed script); re-read the end.
+   * a changed script); re-read the end. Empty (with no lines) while flowd does not answer during setup:
+   * no run, keep the lines read.
    */
   run: string;
 }
@@ -916,7 +917,7 @@ export interface Preview {
   /** https://flow-<session short id>-<port>.<preview domain> */
   url: string;
   /** Something listens on the port right now. */
-  listening?: boolean;
+  listening: boolean;
   /** The listener belongs to no session (started outside one); every session's previews list it. */
   shared?: boolean;
   /** The listening process's name, when known. */

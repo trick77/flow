@@ -279,6 +279,21 @@ describe("PreviewPane", () => {
     );
   });
 
+  it("says a blocked new tab and does not open it again later", async () => {
+    const calls = serve(listOK);
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    renderPane();
+    await flush();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open port 5173 in a new tab" }),
+    );
+    await flush();
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert")).toHaveTextContent(en.openFailed);
+    expect(screen.getByRole("alert")).toHaveTextContent(en.popupBlocked);
+    expect(calls).not.toContain(`POST ${ticketURL(5173)}`);
+  });
+
   it("checks the typed port, opens it and reads the list again", async () => {
     const posted: unknown[] = [];
     const calls = serve((method, url, body) => {

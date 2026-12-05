@@ -69,6 +69,7 @@ func TestPortProxyRequest(t *testing.T) {
 		got <- seen{r.Method, r.RequestURI, r.Host, r.Header.Get("Authorization"), r.Header.Get(flowdproto.HeaderProtocol),
 			r.Header.Get("X-Forwarded-Host"), r.Header.Get("X-Forwarded-Proto"), string(b)}
 		w.Header().Set("X-App", "yes")
+		w.Header().Set(headerPortRefused, "1") // an app cannot pass for flowd's refusal
 		w.WriteHeader(http.StatusTeapot)
 		_, _ = io.WriteString(w, "app")
 	}))
@@ -89,7 +90,8 @@ func TestPortProxyRequest(t *testing.T) {
 	}
 	b, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusTeapot || string(b) != "app" || resp.Header.Get("X-App") != "yes" {
+	if resp.StatusCode != http.StatusTeapot || string(b) != "app" || resp.Header.Get("X-App") != "yes" ||
+		resp.Header.Get(headerPortRefused) != "" {
 		t.Errorf("answer %d %q %v", resp.StatusCode, b, resp.Header)
 	}
 	s := <-got
@@ -173,6 +175,10 @@ func TestPortProxyRefusals(t *testing.T) {
 		resp, err := http.Get(srv.URL + c.path)
 		if err != nil {
 			t.Fatal(err)
+		}
+		// Only the unlisted port's refusal is marked as flowd's own.
+		if refused := resp.Header.Get(headerPortRefused) == "1"; refused != (c.status == http.StatusNotFound) {
+			t.Errorf("%s: %s %q", c.path, headerPortRefused, resp.Header.Get(headerPortRefused))
 		}
 		if resp.StatusCode != c.status {
 			t.Errorf("%s: %d, want %d", c.path, resp.StatusCode, c.status)

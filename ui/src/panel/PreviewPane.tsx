@@ -55,7 +55,8 @@ export function PreviewPane({
     sessionId,
     active && !sandboxDown && frame === null,
   );
-  const [failed, setFailed] = useState<ErrorCode | null>(null);
+  // popupBlocked: the browser refused the new tab.
+  const [failed, setFailed] = useState<ErrorCode | "popupBlocked" | null>(null);
   const [portText, setPortText] = useState("");
   const [portInvalid, setPortInvalid] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -81,14 +82,19 @@ export function PreviewPane({
   const openTab = (port: number) => {
     setFailed(null);
     const w = window.open("", "_blank");
-    if (w) w.opener = null;
+    // A blocked tab is not retried after the await: the blocker refuses that
+    // one too, outside the click.
+    if (!w) {
+      setFailed("popupBlocked");
+      return;
+    }
+    w.opener = null;
     createPreviewTicket(sessionId, port).then(
       (tk) => {
-        if (w) w.location.href = tk.url;
-        else window.open(tk.url, "_blank", "noopener");
+        w.location.href = tk.url;
       },
       (err: unknown) => {
-        w?.close();
+        w.close();
         setFailed(errorCode(err));
       },
     );
@@ -119,7 +125,10 @@ export function PreviewPane({
 
   const failure = failed && (
     <p className="rp-err pv-msg" role="alert">
-      {t("openFailed")} {t(failed, { ns: "errors" })}
+      {t("openFailed")}{" "}
+      {failed === "popupBlocked"
+        ? t("popupBlocked")
+        : t(failed, { ns: "errors" })}
     </p>
   );
 

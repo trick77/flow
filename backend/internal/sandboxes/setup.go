@@ -487,7 +487,9 @@ func (m *Manager) setupLog(ctx context.Context, after, tail int) (apitypes.Setup
 	}
 	unreachable := func(err error) (apitypes.SetupLog, error) {
 		if sb.State == StateSetup {
-			return out, nil // flowd not up yet, or restarting: nothing to show yet
+			// flowd not up yet, or restarting: nothing to show, and no run, so a reader holding lines keeps them
+			// rather than taking this for a new run's empty log.
+			return apitypes.SetupLog{State: out.State, Lines: []apitypes.SetupLine{}}, nil
 		}
 		return apitypes.SetupLog{}, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 	}

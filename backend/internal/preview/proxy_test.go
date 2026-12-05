@@ -18,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/sandboxes"
 )
@@ -310,6 +311,58 @@ func TestProxy_states(t *testing.T) {
 	}
 	if n := r.touches.count(idA); n != 0 {
 		t.Errorf("refused requests touched the session %d times", n)
+	}
+}
+
+// A preview host whose port another session's listener holds answers a page instead of the app; a shared port and
+// one nobody listens on pass to flowd.
+func TestProxy_otherSession(t *testing.T) {
+	r := newRig(t)
+	r.fake.SetPorts([]flowdproto.Listener{{Port: 3000, Session: idB}, {Port: 5432}})
+	w := r.get(hostA, "/", true, nil)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Header().Get("Content-Type"), "text/html") ||
+		!strings.Contains(w.Body.String(), "belongs to another session") {
+		t.Errorf("another session's port: %d %s", w.Code, w.Body)
+	}
+	if n := r.touches.count(idA); n != 0 {
+		t.Errorf("refused request touched the session %d times", n)
+	}
+	if w := r.get(hostB, "/", true, nil); w.Code != http.StatusOK || w.Body.String() != "preview of port 3000" {
+		t.Errorf("own port: %d %s", w.Code, w.Body)
+	}
+	for _, host := range []string{"flow-0123456789ab-5432.example.com", "flow-0123456789ab-9000.example.com"} {
+		if w := r.get(host, "/", true, nil); w.Code != http.StatusOK {
+			t.Errorf("%s: %d %s", host, w.Code, w.Body)
+		}
+	}
+}
+
+// flowd's own refusal of a port nothing listens on becomes a page; an app's own 404 passes as it is, and the marker
+// header never reaches the browser.
+func TestProxy_nothingListening(t *testing.T) {
+	r := newRig(t)
+	r.fake.SetPortHandler(3000, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(headerPortRefused, "1")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"code":"not_found","detail":"port 3000 is not reachable"}`)
+	}))
+	w := r.get(hostA, "/", true, nil)
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Header().Get("Content-Type"), "text/html") ||
+		!strings.Contains(w.Body.String(), "Nothing listens on this port yet") || strings.Contains(w.Body.String(), "not_found") ||
+		w.Header().Get(headerPortRefused) != "" {
+		t.Errorf("flowd's refusal: %d %v %s", w.Code, w.Header(), w.Body)
+	}
+
+	r.fake.SetPortHandler(3000, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"code":"not_found"}`)
+	}))
+	w = r.get(hostA, "/missing", true, nil)
+	if w.Code != http.StatusNotFound || w.Header().Get("Content-Type") != "application/json" ||
+		w.Body.String() != `{"code":"not_found"}` {
+		t.Errorf("app's 404: %d %v %s", w.Code, w.Header(), w.Body)
 	}
 }
 

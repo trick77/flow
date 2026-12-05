@@ -224,6 +224,34 @@ func TestOpenPreview_port(t *testing.T) {
 	if w.Code != http.StatusCreated || p.Port != 65535 || p.Listening || p.URL != "https://flow-0123456789ab-65535.example.com" {
 		t.Errorf("open: %d %+v", w.Code, p)
 	}
+	// Nothing listens on it: the answer says so, not by leaving the field out.
+	if !strings.Contains(w.Body.String(), `"listening":false`) {
+		t.Errorf("open, not listening: %s", w.Body)
+	}
+}
+
+// A ticket for a port another session's listener holds is refused like an unknown preview; this session's, a shared
+// one and one nobody listens on are not.
+func TestCreatePreviewTicket_otherSession(t *testing.T) {
+	r := newRig(t)
+	api := r.s.API()
+	r.fake.SetPorts([]flowdproto.Listener{
+		{Port: 3000, Session: idA},
+		{Port: 4000, Session: idB},
+		{Port: 5432},
+	})
+	if w := r.call(api.CreatePreviewTicket, "POST", idA, "4000", ""); w.Code != http.StatusNotFound ||
+		errCode(t, w) != apitypes.ErrorCodeNotFound {
+		t.Errorf("another session's port: %d %s", w.Code, w.Body)
+	}
+	for _, port := range []string{"3000", "5432", "9000"} {
+		if w := r.call(api.CreatePreviewTicket, "POST", idA, port, ""); w.Code != http.StatusOK {
+			t.Errorf("port %s: %d %s", port, w.Code, w.Body)
+		}
+	}
+	if w := r.call(api.CreatePreviewTicket, "POST", idB, "4000", ""); w.Code != http.StatusOK {
+		t.Errorf("own port of session B: %d %s", w.Code, w.Body)
+	}
 }
 
 func TestCreatePreviewTicket(t *testing.T) {

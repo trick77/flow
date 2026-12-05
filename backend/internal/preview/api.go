@@ -90,7 +90,11 @@ type Service struct {
 	shorts  map[string]lookup       // short id: the session it found, for lookupTTL
 	warmAPI flowdproto.API          // what Warm returned at warmAt, for warmTTL (nil: ask again)
 	warmAt  time.Time
-	now     func() time.Time
+	// portsList is what portsAPI's Ports answered at portsAt, for portsTTL (otherSession).
+	portsList []flowdproto.Listener
+	portsAPI  flowdproto.API
+	portsAt   time.Time
+	now       func() time.Time
 }
 
 // lookup is a preview host's session as GetByShortID found it.
@@ -210,8 +214,13 @@ func (a *API) CreatePreviewTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("sessionId")
-	if _, err := a.s.ready(r.Context(), id); err != nil {
+	api, err := a.s.ready(r.Context(), id)
+	if err != nil {
 		httpapi.WriteError(w, err)
+		return
+	}
+	if a.s.otherSession(r.Context(), api, id, port) {
+		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeNotFound, "port belongs to another session"))
 		return
 	}
 	short := ShortID(id)
@@ -282,6 +291,34 @@ func (s *Service) list(ctx context.Context, api flowdproto.API, id string) ([]ap
 		items = []apitypes.Preview{}
 	}
 	return items, nil
+}
+
+// portsTTL is how long the preview hosts reuse a port scan for otherSession: flowd caches its scan for as long,
+// and a page's hundreds of module requests must not each ask it.
+const portsTTL = time.Second
+
+// otherSession reports whether port's current listener belongs to a session other than id. A shared listener, none
+// at all (a port opened by hand before its server runs) and a scan that failed are not: flowd's proxy still
+// reaches only the ports its scan lists.
+func (s *Service) otherSession(ctx context.Context, api flowdproto.API, id string, port int) bool {
+	s.mu.Lock()
+	ls, fresh := s.portsList, s.portsAPI == api && s.now().Sub(s.portsAt) < portsTTL
+	s.mu.Unlock()
+	if !fresh {
+		var err error
+		if ls, err = api.Ports(ctx); err != nil {
+			return false
+		}
+		s.mu.Lock()
+		s.portsList, s.portsAPI, s.portsAt = ls, api, s.now()
+		s.mu.Unlock()
+	}
+	for _, l := range ls {
+		if l.Port == port {
+			return l.Session != "" && l.Session != id
+		}
+	}
+	return false
 }
 
 // scanError maps a failed port scan: flowd's own error answer is upstream (the sandbox runs, starting it would not
