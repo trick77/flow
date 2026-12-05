@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 
 import { answerLost, createSession, errorCode } from "../api";
 import type {
@@ -646,7 +646,14 @@ export function NewSession({
               project && (
                 <div className="empty-start">
                   <p className="big">
-                    {t("startQuestion", { project: project.name })}
+                    <Trans
+                      t={t}
+                      i18nKey="startQuestion"
+                      values={{ project: project.name }}
+                      components={{
+                        name: <span className="empty-start__name" />,
+                      }}
+                    />
                   </p>
                   <p>{t("startHint")}</p>
                   <RepoChoice

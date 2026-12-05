@@ -15,6 +15,11 @@ import { resetStartProfile } from "./identity";
 import { NewSession } from "./NewSession";
 import { PREFS_KEY } from "./prefs";
 
+// The start question splits around the project name's span; match the whole line.
+const startQuestion = (project: string) => (_: string, el: Element | null) =>
+  el?.tagName === "P" &&
+  el.textContent === `What should we work on in ${project}?`;
+
 const en = resources.en;
 
 const projects: Project[] = [
@@ -181,9 +186,10 @@ describe("NewSession", () => {
     expect(
       screen.getByRole("heading", { level: 2, name: en.composer.newTitle }),
     ).toBeInTheDocument();
+    expect(screen.getByText(startQuestion("riptide"))).toBeInTheDocument();
     expect(
-      screen.getByText("What should we work on in riptide?"),
-    ).toBeInTheDocument();
+      screen.getByText(startQuestion("riptide")).querySelector("span"),
+    ).toHaveClass("empty-start__name");
     const repos = within(
       screen.getByRole("group", { name: en.composer.repos }),
     ).getAllByRole("checkbox");
@@ -225,9 +231,7 @@ describe("NewSession", () => {
     const props = view({ currentProjectId: "p2" });
     await box();
     // The session on screen gives the project when nothing is remembered.
-    expect(
-      screen.getByText("What should we work on in harbor?"),
-    ).toBeInTheDocument();
+    expect(screen.getByText(startQuestion("harbor"))).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Project: harbor" }));
     const projectMenu = screen.getByRole("menu", { name: "Project: harbor" });
@@ -940,7 +944,7 @@ describe("NewSession", () => {
     expect(screen.getByRole("status")).toHaveTextContent(
       en.composer.startingSession,
     );
-    expect(screen.queryByText("What should we work on in riptide?")).toBeNull();
+    expect(screen.queryByText(startQuestion("riptide"))).toBeNull();
     expect(await box()).toHaveAttribute("readonly");
     await waitFor(() => expect(posted()).toBeDefined());
     expect(props.onCreated).not.toHaveBeenCalled();
@@ -980,9 +984,7 @@ describe("NewSession", () => {
     );
     expect(screen.queryByText("Go on", { selector: ".bubble" })).toBeNull();
     expect(screen.queryByText(en.composer.startingSession)).toBeNull();
-    expect(
-      screen.getByText("What should we work on in riptide?"),
-    ).toBeInTheDocument();
+    expect(screen.getByText(startQuestion("riptide"))).toBeInTheDocument();
     expect(await box()).toHaveValue("Go on");
     expect(await box()).not.toHaveAttribute("readonly");
     expect(props.onCreated).not.toHaveBeenCalled();
@@ -1365,16 +1367,12 @@ describe("NewSession", () => {
     });
     // A first open lands on the asked project.
     await box();
-    expect(
-      screen.getByText("What should we work on in harbor?"),
-    ).toBeInTheDocument();
+    expect(screen.getByText(startQuestion("harbor"))).toBeInTheDocument();
     fireEvent.change(await box(), { target: { value: "Draft" } });
     // The same ask again changes nothing; a new one switches.
     rerender({ ...props, pick: { projectId: "p2", seq: 1 } });
     rerender({ ...props, pick: { projectId: "p1", seq: 2 } });
-    expect(
-      screen.getByText("What should we work on in riptide?"),
-    ).toBeInTheDocument();
+    expect(screen.getByText(startQuestion("riptide"))).toBeInTheDocument();
     expect(await box()).toHaveValue("Draft");
   });
 
@@ -1398,14 +1396,10 @@ describe("NewSession", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       en.errors.conflict,
     );
-    expect(
-      screen.getByText("What should we work on in riptide?"),
-    ).toBeInTheDocument();
+    expect(screen.getByText(startQuestion("riptide"))).toBeInTheDocument();
     // A later "+" applies.
     rerender({ ...props, pick: { projectId: "p2", seq: 2 } });
-    expect(
-      screen.getByText("What should we work on in harbor?"),
-    ).toBeInTheDocument();
+    expect(screen.getByText(startQuestion("harbor"))).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
