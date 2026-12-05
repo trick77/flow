@@ -99,6 +99,30 @@ func TestArchive_closesTheTerminal(t *testing.T) {
 	}
 }
 
+// A create whose host fails removes the row and tells Archived too, so the previews area drops what a request in the
+// meantime left of the session; a create that succeeds tells nobody.
+func TestCreate_failedTellsArchived(t *testing.T) {
+	r := newRig(t)
+	var told []string
+	r.svc.Archived = func(id string) { told = append(told, id) }
+	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`); w.Code != 201 {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	if len(told) != 0 {
+		t.Fatalf("a created session told Archived: %v", told)
+	}
+	f := &failingEnsure{failingCommand: failingCommand{Fake: r.sb.api}}
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: f}
+	if w := create(t, r, `{"projectId":"p1","repoIds":["r2"],"provider":"claude","model":"m","mode":"ask"}`); w.Code != 503 {
+		t.Fatalf("failing host: %d %s", w.Code, w.Body)
+	}
+	if len(told) != 1 || told[0] == "" {
+		t.Errorf("told %v", told)
+	} else if _, err := r.svc.Store.Get(t.Context(), told[0]); !errors.Is(err, ErrNotFound) {
+		t.Errorf("told %s, row still there: %v", told[0], err)
+	}
+}
+
 // meterLog is a Meter that records whose follow ended.
 type meterLog struct{ forgot chan string }
 

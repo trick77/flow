@@ -25,6 +25,7 @@ import {
   type Preview,
   type PreviewCreate,
   type PreviewList,
+  type PreviewLog,
   type PreviewTicket,
   type Profile,
   type ProfileUpdate,
@@ -224,6 +225,27 @@ export function listPreviews(sessionId: string): Promise<PreviewList> {
   return request<PreviewList>(
     "GET",
     `/api/sessions/${seg(sessionId)}/previews`,
+  );
+}
+
+// readPreviewLog is the requests through the session's preview hosts after
+// seq `after` (at most 1000 per answer), or with `tail` its last that many;
+// errors reads the errors ring alone (status 400 and up). Kept in Flow's
+// memory, the sandbox is never asked.
+export function readPreviewLog(
+  sessionId: string,
+  after = 0,
+  tail = 0,
+  errors = false,
+): Promise<PreviewLog> {
+  const q = new URLSearchParams();
+  if (tail > 0) q.set("tail", String(tail));
+  else if (after > 0) q.set("after", String(after));
+  if (errors) q.set("errors", "true");
+  const qs = q.toString();
+  return request<PreviewLog>(
+    "GET",
+    `/api/sessions/${seg(sessionId)}/preview-log${qs ? `?${qs}` : ""}`,
   );
 }
 

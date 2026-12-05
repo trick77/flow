@@ -1187,6 +1187,29 @@ type PreviewCreate struct {
 	Port int `json:"port"`
 }
 
+// PreviewLog is part of the contract.
+type PreviewLog struct {
+	// Names this log, random per log: another value (a restart, a log made again) starts seq over, so a reader drops
+	// what it holds and reads the tail again. Empty while the session has none.
+	Log   string           `json:"log"`
+	Items []PreviewRequest `json:"items"`
+}
+
+// PreviewRequest is part of the contract.
+type PreviewRequest struct {
+	// Ascending per session, from 1.
+	Seq    int       `json:"seq"`
+	At     time.Time `json:"at"`
+	Method string    `json:"method"`
+	// Without the query; an opaque segment (32 or more of A-Z a-z 0-9 _ -, a letter and a digit among them: a token)
+	// reads …, and a path over 2048 bytes is cut and ends in ….
+	Path string `json:"path"`
+	// 0: the session's files.
+	Port       int     `json:"port"`
+	Status     int     `json:"status"`
+	DurationMs float64 `json:"durationMs"`
+}
+
 // PreviewTicket is part of the contract.
 type PreviewTicket struct {
 	URL       string    `json:"url"`

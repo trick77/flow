@@ -45,6 +45,11 @@ export interface PreviewSession {
   // watchPorts: a card with a port is on screen, the ports are read often
   // until the returned function is called.
   watchPorts: () => () => void;
+  // The Requests dialog: held here, not by the list or its button, so it
+  // stays open whatever they do (the sandbox stops, the button goes).
+  requestsOpen: boolean;
+  openRequests: () => void;
+  closeRequests: () => void;
 }
 
 const Ctx = createContext<PreviewSession | null>(null);
@@ -99,6 +104,15 @@ export function PreviewProvider({
   const [shownAsk, setShownAsk] = useState<PreviewAsk | null>(null);
   const [waiting, setWaiting] = useState<Waiting | null>(null);
   const [watchers, setWatchers] = useState(0);
+  // The session the Requests dialog was opened for: another session's view
+  // does not show it.
+  const [requestsFor, setRequestsFor] = useState<string | null>(null);
+  const requestsOpen = requestsFor === sessionId;
+  const openRequests = useCallback(
+    () => setRequestsFor(sessionId),
+    [sessionId],
+  );
+  const closeRequests = useCallback(() => setRequestsFor(null), []);
   const { state, refresh } = usePreviews(
     sessionId,
     enabled,
@@ -172,8 +186,14 @@ export function PreviewProvider({
           : null,
       dismissNotice,
       watchPorts,
+      requestsOpen,
+      openRequests,
+      closeRequests,
     }),
     [
+      requestsOpen,
+      openRequests,
+      closeRequests,
       sessionId,
       enabled,
       state,

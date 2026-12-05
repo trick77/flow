@@ -44,6 +44,7 @@ import {
   type PreviewAsk,
   type PreviewFile,
 } from "../preview";
+import { PreviewRequestsDialog } from "../preview/PreviewRequests";
 import type { SessionPatch } from "../sidebar";
 import { needsConfirm, wouldLose } from "../sidebar/useSessionActions";
 import {
@@ -677,6 +678,7 @@ export function SessionView({
             }
           />
           <PreviewAskNotice sessionId={session.id} />
+          <PreviewRequestsDialog sessionId={session.id} />
           {renameError && (
             <div className="confirm hdr-confirm" role="alert">
               {t("renameFailed")} {t(renameError, { ns: "errors" })}

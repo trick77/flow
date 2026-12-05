@@ -562,3 +562,176 @@ func TestService_ForgetBeforeTouchAndOpen(t *testing.T) {
 		t.Errorf("opened %v, %d forgotten entries left", opened, left)
 	}
 }
+
+// rec records a request for id as serve does: the log taken inside a begin window, the request added after it.
+func (r *rig) rec(id string, e previewRequest) {
+	gen, end := r.s.begin()
+	l := r.s.logFor(id, gen)
+	end()
+	r.s.record(id, l, e)
+}
+
+// readLog calls ReadPreviewLog with a query.
+func (r *rig) readLog(id, query string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("GET", "/api/sessions/"+id+"/preview-log?"+query, nil)
+	req.SetPathValue("sessionId", id)
+	w := httptest.NewRecorder()
+	r.s.API().ReadPreviewLog(w, req)
+	return w
+}
+
+// The log is read from Flow's memory without asking the sandbox; after and tail are checked like the setup log's;
+// a gone or archived session's log is dropped.
+func TestReadPreviewLog(t *testing.T) {
+	r := newRig(t)
+	at := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	for i := range 300 {
+		r.rec(idA, previewRequest{at: at, method: "GET", path: fmt.Sprintf("/m%d.js", i), port: 5173,
+			status: 200, dur: 1500 * time.Microsecond})
+	}
+	for _, q := range []string{"after=x", "after=-1", "tail=0", "tail=1001", "tail=x", "after=1&tail=5", "errors=maybe"} {
+		if w := r.readLog(idA, q); w.Code != http.StatusBadRequest || errCode(t, w) != apitypes.ErrorCodeInvalidRequest {
+			t.Errorf("%s: %d %s", q, w.Code, w.Body)
+		}
+	}
+	read := func(q string) apitypes.PreviewLog {
+		t.Helper()
+		w := r.readLog(idA, q)
+		var l apitypes.PreviewLog
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &l) != nil {
+			t.Fatalf("%s: %d %s", q, w.Code, w.Body)
+		}
+		return l
+	}
+	if l := read(""); len(l.Items) != 200 || l.Items[0].Seq != 101 {
+		t.Errorf("default: %d items, first %+v", len(l.Items), l.Items[0])
+	}
+	l := read("tail=1")
+	if want := (apitypes.PreviewRequest{Seq: 300, At: at, Method: "GET", Path: "/m299.js", Port: 5173, Status: 200,
+		DurationMs: 1.5}); len(l.Items) != 1 || l.Items[0] != want {
+		t.Errorf("tail=1: %+v", l.Items)
+	}
+	if l := read("after=298"); len(l.Items) != 2 || l.Items[0].Seq != 299 {
+		t.Errorf("after=298: %+v", l.Items)
+	}
+	if l := read("after=300"); l.Items == nil || len(l.Items) != 0 {
+		t.Errorf("after the last: %+v", l.Items)
+	}
+	// An empty or zero after is none: tail goes with it.
+	for _, q := range []string{"after=&tail=5", "after=0&tail=5"} {
+		if l := read(q); len(l.Items) != 5 || l.Items[0].Seq != 296 {
+			t.Errorf("%s: %+v", q, l.Items)
+		}
+	}
+	// The log is named, the same name on every read.
+	if a, b := read("tail=1").Log, read("").Log; len(a) != 16 || a != b {
+		t.Errorf("log %q then %q", a, b)
+	}
+
+	// errors=true reads the errors ring alone, after and tail on it; seq is shared.
+	r.rec(idA, previewRequest{at: at, method: "POST", path: "/api/" + strings.Repeat("x", maxPath), port: 5173,
+		status: 502})
+	r.rec(idA, previewRequest{at: at, method: "GET", path: "/ok", port: 5173, status: 200})
+	r.rec(idA, previewRequest{at: at, method: "GET", path: "/gone", port: 0, status: 404})
+	if l := read("errors=true"); len(l.Items) != 2 || l.Items[0].Seq != 301 || l.Items[1].Seq != 303 {
+		t.Errorf("errors: %+v", l.Items)
+	} else if p := l.Items[0].Path; len(p) != maxPath+len("…") || !strings.HasSuffix(p, "…") {
+		t.Errorf("long path stored as %d bytes", len(p))
+	}
+	if l := read("errors=true&tail=1"); len(l.Items) != 1 || l.Items[0].Seq != 303 {
+		t.Errorf("errors tail=1: %+v", l.Items)
+	}
+	if l := read("errors=true&after=301"); len(l.Items) != 1 || l.Items[0].Path != "/gone" {
+		t.Errorf("errors after=301: %+v", l.Items)
+	}
+	if l := read("errors=false&tail=1"); len(l.Items) != 1 || l.Items[0].Seq != 303 || l.Items[0].Path != "/gone" {
+		t.Errorf("errors=false: %+v", l.Items)
+	}
+	if n := r.sb.calls.Load(); n != 0 {
+		t.Errorf("Warm asked %d times", n)
+	}
+
+	if w := r.readLog("0190a1b2-c3d4-7e5f-8a9b-eeeeeeeeeeee", ""); w.Code != http.StatusNotFound {
+		t.Errorf("unknown session: %d", w.Code)
+	}
+	archived := time.Now()
+	r.store.m[idA] = sessions.Session{ID: idA, ArchivedAt: &archived}
+	if w := r.readLog(idA, ""); w.Code != http.StatusOK ||
+		strings.TrimSpace(w.Body.String()) != `{"log":"","items":[]}` {
+		t.Errorf("archived: %d %s", w.Code, w.Body)
+	}
+	r.s.mu.Lock()
+	_, kept := r.s.reqs[idA]
+	r.s.mu.Unlock()
+	if kept {
+		t.Error("archived session's log kept")
+	}
+}
+
+// Forget (the sessions area's Archived) drops a session's log. A request that began before it never makes the log
+// again: one whose begin window saw the Forget gets no log, one that took the log before adds nothing once the
+// session lost it. A request that begins after the Forget (the session is back, a later lookup passed) starts a new
+// log under another name.
+func TestForget_requestLog(t *testing.T) {
+	r := newRig(t)
+	r.rec(idB, previewRequest{status: 200})
+	first, _ := r.s.requests(idB, 0, 0, false)
+
+	gen, end := r.s.begin() // a request in flight: its lookup passed before the archive
+	took := r.s.logFor(idB, gen)
+	gen2, end2 := r.s.begin() // another, whose log is taken only after the archive
+	r.s.Forget(idB)
+	if logID, es := r.s.requests(idB, 0, 0, false); logID != "" || len(es) != 0 {
+		t.Fatalf("Forget kept %q %d", logID, len(es))
+	}
+	if l := r.s.logFor(idB, gen2); l != nil {
+		t.Error("a log made for a session forgotten since begin")
+	}
+	end2()
+	end()
+	r.s.record(idB, took, previewRequest{status: 200}) // the first request ends after the archive
+	if logID, _ := r.s.requests(idB, 0, 0, false); logID != "" {
+		t.Error("a request that outlived the archive made the log again")
+	}
+
+	r.rec(idB, previewRequest{status: 200})
+	again, es := r.s.requests(idB, 0, 0, false)
+	if again == "" || again == first || len(es) != 1 || es[0].seq != 1 {
+		t.Errorf("a later request: log %q (was %q), %d entries", again, first, len(es))
+	}
+	// The lookups' archived path (forget) drops it too.
+	r.s.forget(idB)
+	if logID, _ := r.s.requests(idB, 0, 0, false); logID != "" {
+		t.Error("forget kept the log")
+	}
+}
+
+// A log unwritten for reqIdle goes on the next sweep, at most once per sweepEvery, from a record or a read.
+func TestRequestLog_idleSweep(t *testing.T) {
+	r := newRig(t)
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	r.s.now = func() time.Time { return now }
+	r.rec(idA, previewRequest{status: 200})
+	r.rec(idB, previewRequest{status: 200})
+	now = now.Add(reqIdle - time.Minute)
+	r.rec(idB, previewRequest{status: 200}) // B written since
+	now = now.Add(time.Minute + time.Second)
+	if logID, _ := r.s.requests(idB, 0, 0, false); logID == "" {
+		t.Error("a log written within reqIdle dropped")
+	}
+	if logID, _ := r.s.requests(idA, 0, 0, false); logID != "" {
+		t.Error("an idle log kept")
+	}
+	// Within sweepEvery of the last sweep nothing is looked at.
+	now = now.Add(reqIdle + time.Hour)
+	r.s.mu.Lock()
+	r.s.sweptAt = now.Add(-sweepEvery + time.Second)
+	r.s.mu.Unlock()
+	if logID, _ := r.s.requests(idB, 0, 0, false); logID == "" {
+		t.Error("swept within sweepEvery")
+	}
+	now = now.Add(time.Second)
+	if logID, _ := r.s.requests(idB, 0, 0, false); logID != "" {
+		t.Error("an idle log kept after sweepEvery")
+	}
+}

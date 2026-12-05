@@ -143,7 +143,9 @@ describe("PreviewButton", () => {
     expect(b.textContent).toBe(en.button);
     expect(b.querySelector(".pv-dot")).toBeNull();
     fireEvent.click(b);
-    const rows = within(screen.getByRole("menu")).getAllByRole("menuitem");
+    const rows = within(
+      screen.getByRole("menu", { name: en.listLabel }),
+    ).getAllByRole("menuitem");
     expect(rows).toHaveLength(1);
     expect(rows[0]).toHaveTextContent(":3000");
     expect(rows[0]).toHaveTextContent(en.notListening);
@@ -323,7 +325,14 @@ describe("PreviewButton", () => {
     fireEvent.keyDown(rows[0], { key: "ArrowDown" });
     expect(rows[1]).toHaveFocus();
     fireEvent.keyDown(rows[1], { key: "ArrowUp" });
+    // Up from the first row wraps to the popup's last row, Requests, under
+    // the list.
     fireEvent.keyDown(rows[0], { key: "ArrowUp" });
+    const requests = screen.getByRole("menuitem", {
+      name: new RegExp(`^${en.requests}`),
+    });
+    expect(requests).toHaveFocus();
+    fireEvent.keyDown(requests, { key: "ArrowUp" });
     expect(rows[3]).toHaveFocus();
 
     fireEvent.click(rows[2]);
@@ -373,7 +382,9 @@ describe("PreviewButton", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: /:5173/ }));
     await flush();
     expect(screen.getByRole("alert")).toHaveTextContent(en.popupBlocked);
-    expect(screen.getByRole("menu")).toBeInTheDocument();
+    expect(
+      screen.getByRole("menu", { name: en.listLabel }),
+    ).toBeInTheDocument();
 
     const win = fakeWindow();
     open.mockReturnValue(win as unknown as Window);
@@ -452,14 +463,16 @@ describe("PreviewButton", () => {
     );
     await flush();
     fireEvent.click(previewButton());
-    const row = screen.getByRole("menuitem");
+    const row = screen.getByRole("menuitem", { name: /:5173/ });
     expect(row).toHaveFocus();
     fireEvent.keyDown(row, { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
     expect(previewButton()).toHaveFocus();
 
     fireEvent.click(previewButton());
-    expect(screen.getByRole("menu")).toBeInTheDocument();
+    expect(
+      screen.getByRole("menu", { name: en.listLabel }),
+    ).toBeInTheDocument();
     act(() => (document.activeElement as HTMLElement).blur());
     fireEvent.mouseDown(screen.getByText("outside"));
     expect(screen.queryByRole("menu")).toBeNull();

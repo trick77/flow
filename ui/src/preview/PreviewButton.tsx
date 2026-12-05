@@ -18,6 +18,7 @@ import {
   type OpenResult,
 } from "./openPreview";
 import { usePreviewSession, type PreviewAsk } from "./PreviewContext";
+import { PreviewRequests } from "./PreviewRequests";
 import { usePreviews } from "./usePreviews";
 import "./preview.css";
 
@@ -97,10 +98,29 @@ export function PreviewPopup({
   const [failed, setFailed] = useState<Failure | null>(null);
   const [portText, setPortText] = useState("");
   const [busy, setBusy] = useState(false);
+  // The Requests dialog: under the session's provider it is the provider's
+  // (it outlives this list and its button) and the list just closes.
+  // Without one (a lone button) it stands in for the list, which its owner
+  // keeps mounted while it is open; closing it closes the list.
+  const shared = usePreviewSession();
+  const ctx = shared?.sessionId === sessionId ? shared : null;
+  const [requests, setRequests] = useState(false);
+  const requestsRef = useRef(false);
+  useEffect(() => {
+    requestsRef.current = requests;
+  });
 
   const close = () => {
     onClose();
     anchor.current?.focus();
+  };
+  const showRequests = () => {
+    if (!ctx) {
+      setRequests(true);
+      return;
+    }
+    ctx.openRequests();
+    close();
   };
   const onCloseRef = useRef(onClose);
   useEffect(() => {
@@ -113,6 +133,7 @@ export function PreviewPopup({
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
+      if (requestsRef.current) return;
       const n = e.target as Node;
       if (root.current?.contains(n) || anchor.current?.contains(n)) return;
       onCloseRef.current();
@@ -181,6 +202,9 @@ export function PreviewPopup({
   };
 
   const invalid = failed === "portInvalid";
+  if (requests) {
+    return <PreviewRequests sessionId={sessionId} onClose={close} />;
+  }
   return (
     <div
       ref={root}
@@ -263,6 +287,20 @@ export function PreviewPopup({
           <p className="pv-empty">{t("nothingRunning")}</p>
         )
       )}
+      <div className="pop-sep" role="separator" />
+      {/* Not a target to open: its own group under the list. Up and Down
+          still reach it, they walk every row of the popup. */}
+      <div role="menu" aria-label={t("requestsTitle")}>
+        <button
+          type="button"
+          className="opt pv-opt"
+          role="menuitem"
+          onClick={showRequests}
+        >
+          <span className="grow t pv-name">{t("requests")}</span>
+          <span className="pv-act">{t("requestsShow")}</span>
+        </button>
+      </div>
       <div className="pop-sep" role="separator" />
       <form className="pv-add" onSubmit={openByNumber} noValidate>
         <input

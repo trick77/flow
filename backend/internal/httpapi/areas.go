@@ -103,6 +103,7 @@ type Previews interface {
 	ListPreviews(w http.ResponseWriter, r *http.Request)
 	OpenPreview(w http.ResponseWriter, r *http.Request)
 	CreatePreviewTicket(w http.ResponseWriter, r *http.Request)
+	ReadPreviewLog(w http.ResponseWriter, r *http.Request)
 }
 
 // Harnesses is the harnesses area: the agent CLIs' pinned and upstream versions.
@@ -341,6 +342,9 @@ func (n NotImplemented) OpenPreview(w http.ResponseWriter, _ *http.Request) { n.
 
 // CreatePreviewTicket answers not_implemented.
 func (n NotImplemented) CreatePreviewTicket(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ReadPreviewLog answers not_implemented.
+func (n NotImplemented) ReadPreviewLog(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // ListHarnesses answers not_implemented.
 func (n NotImplemented) ListHarnesses(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

@@ -77,7 +77,8 @@ type Service struct {
 	// stopped or archived: a shell left running would keep the session's credential. nil closes none.
 	CloseTerminals func(ctx context.Context, api flowdproto.API, sessionID string) error
 	// Archived is told, after each archive that marked the session archived (its cleanup pending or not), the
-	// session's id: the previews area drops what it keeps of it at once. Must not block. nil: nobody.
+	// session's id: the previews area drops what it keeps of it at once. Also told after a failed create removed the
+	// session's row. Must not block. nil: nobody.
 	Archived func(sessionID string)
 	// Titles, when set, names a session created with a first message and no title of the owner's after that
 	// message, in the background (internal/helper); nil keeps the title derived from the message.
@@ -411,6 +412,10 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 		}
 		if derr := s.Store.Delete(ctx, se.ID); derr != nil {
 			s.Log.Error("removing a failed session", "session", se.ID, "err", derr)
+		}
+		// Gone like an archived one: the previews area drops what a request in the meantime left of it.
+		if s.Archived != nil {
+			s.Archived(se.ID)
 		}
 		return apitypes.Session{}, err
 	}

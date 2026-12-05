@@ -84,6 +84,7 @@ var Routes = []Route{
 
 	{"GET", "/api/sessions/{sessionId}/previews", "listPreviews", "previews", false, false, func(a *Areas) http.HandlerFunc { return a.Previews.ListPreviews }},
 	{"POST", "/api/sessions/{sessionId}/previews", "openPreview", "previews", false, false, func(a *Areas) http.HandlerFunc { return a.Previews.OpenPreview }},
+	{"GET", "/api/sessions/{sessionId}/preview-log", "readPreviewLog", "previews", false, true, func(a *Areas) http.HandlerFunc { return a.Previews.ReadPreviewLog }},
 	{"POST", "/api/sessions/{sessionId}/previews/{port}/ticket", "createPreviewTicket", "previews", false, false, func(a *Areas) http.HandlerFunc { return a.Previews.CreatePreviewTicket }},
 
 	{"GET", "/api/harnesses", "listHarnesses", "harnesses", false, true, func(a *Areas) http.HandlerFunc { return a.Harnesses.ListHarnesses }},

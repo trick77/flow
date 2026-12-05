@@ -929,6 +929,31 @@ export interface PreviewCreate {
   port: number;
 }
 
+export interface PreviewLog {
+  /**
+   * Names this log, random per log: another value (a restart, a log made again) starts seq over, so a
+   * reader drops what it holds and reads the tail again. Empty while the session has none.
+   */
+  log: string;
+  items: PreviewRequest[];
+}
+
+export interface PreviewRequest {
+  /** Ascending per session, from 1. */
+  seq: number;
+  at: string;
+  method: string;
+  /**
+   * Without the query; an opaque segment (32 or more of A-Z a-z 0-9 _ -, a letter and a digit among
+   * them: a token) reads …, and a path over 2048 bytes is cut and ends in ….
+   */
+  path: string;
+  /** 0: the session's files. */
+  port: number;
+  status: number;
+  durationMs: number;
+}
+
 export interface PreviewTicket {
   url: string;
   expiresAt: string;
