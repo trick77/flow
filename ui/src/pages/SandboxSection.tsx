@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
   errorCode,
+  getSetupLog,
   sandboxAction,
   sandboxBusy,
   sandboxDot,
@@ -51,6 +52,66 @@ function stateLabel(sb: Sandbox): LabelKey {
   return stateKeys[sb.state];
 }
 
+// While a setup runs, whether its log has lines yet is asked this often (ms).
+const POLL = 2000;
+
+// useSetupLogHasLines says whether the setup log has lines: a setup without
+// .flow/setup.sh writes none, its empty log is not worth offering. While live
+// (a setup runs) it asks every POLL the page is visible, also after lines
+// came: a new run's empty log takes the offer back. Enabled but not live (a
+// setup left behind runs nothing) it asks once. The answer belongs to the run
+// whose lines were seen; another run without lines, or enabled turning
+// either way, forgets it. A failed read counts as no lines; an answer naming
+// no run (flowd does not answer) changes nothing.
+function useSetupLogHasLines(enabled: boolean, live: boolean): boolean {
+  const [run, setRun] = useState<string | null>(null);
+  const [wasEnabled, setWasEnabled] = useState(enabled);
+  if (enabled !== wasEnabled) {
+    setWasEnabled(enabled);
+    setRun(null);
+  }
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    let asking = false;
+    const ask = () => {
+      if (asking) return;
+      asking = true;
+      getSetupLog(0, 1)
+        .then(
+          (got) => {
+            if (!alive) return;
+            if (got.lines.length > 0) setRun(got.run);
+            else if (got.run !== "") {
+              setRun((r) => (r === got.run ? r : null));
+            }
+          },
+          () => {},
+        )
+        .finally(() => {
+          asking = false;
+        });
+    };
+    ask();
+    if (!live) {
+      return () => {
+        alive = false;
+      };
+    }
+    const tick = () => {
+      if (!document.hidden) ask();
+    };
+    const timer = setInterval(tick, POLL);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [enabled, live]);
+  return enabled && run !== null;
+}
+
 const pillTone = {
   warm: "pill-ok",
   busy: "pill-sun",
@@ -80,8 +141,16 @@ export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
   }
   const setupFailed =
     sb?.state === "failed" && sb.errorCode === "sandbox_setup_failed";
-  // While a setup runs its log is offered as it grows.
+  // While a setup runs its log is offered as it grows, once it has lines.
   const settingUp = sb?.state === "setup";
+  const setupLogHasLines = useSetupLogHasLines(settingUp, settingUp && busy);
+  // A setup that starts (a rebuild after a failed setup among them) opens
+  // with its log closed: it opens on the owner's ask alone.
+  const [wasSettingUp, setWasSettingUp] = useState(settingUp);
+  if (settingUp !== wasSettingUp) {
+    setWasSettingUp(settingUp);
+    if (settingUp) setShowLog(false);
+  }
   if (showLog && !setupFailed && !settingUp) setShowLog(false);
 
   if (!sb) {
@@ -204,7 +273,7 @@ export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
             {showLog && <SetupLog />}
           </div>
         )}
-        {settingUp && (
+        {settingUp && setupLogHasLines && (
           <div className="conn-note">
             {logToggle}
             {/* A setup left behind runs nothing: its log is not followed. */}
