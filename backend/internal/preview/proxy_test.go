@@ -893,3 +893,29 @@ func TestProxy_refusedLogged(t *testing.T) {
 		t.Error("the query reached the log")
 	}
 }
+
+// A cross-site refusal logs at warn (a page on another site reached for the owner's preview); a host that is no
+// preview stays at info.
+func TestProxy_refusedLevel(t *testing.T) {
+	r := newRig(t)
+	for _, tc := range []struct {
+		name, host, reason, level string
+		hdr                       map[string]string
+	}{
+		{"another site", hostA, "another site", "WARN",
+			map[string]string{"Origin": "https://evil.example.net", "Sec-Fetch-Site": "cross-site"}},
+		{"not a preview host", "wiki.example.com", "not a preview host", "INFO", nil},
+	} {
+		var buf bytes.Buffer
+		r.s.log = slog.New(slog.NewJSONHandler(&buf, nil))
+		r.get(tc.host, "/", true, tc.hdr)
+		var line map[string]any
+		if err := json.Unmarshal(buf.Bytes(), &line); err != nil {
+			t.Fatalf("%s: log %q: %v", tc.name, buf.String(), err)
+		}
+		if line["msg"] != "preview refused" || line["reason"] != tc.reason || line["level"] != tc.level {
+			t.Errorf("%s: msg %v, reason %v, level %v; want preview refused, %s, %s", tc.name, line["msg"],
+				line["reason"], line["level"], tc.reason, tc.level)
+		}
+	}
+}
