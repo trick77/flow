@@ -388,6 +388,68 @@ describe("tools", () => {
     ).toMatchObject({ status: "interrupted" });
   });
 
+  it("[docs only] a Bash error starting with Exit code N carries that exit code", () => {
+    const tr = translator();
+    tr.translate(
+      assistant("msg_E", [
+        {
+          type: "tool_use",
+          id: "toolu_E1",
+          name: "Bash",
+          input: { command: "grep -n scripts package.json" },
+        },
+        {
+          type: "tool_use",
+          id: "toolu_E2",
+          name: "Bash",
+          input: { command: "sleep 1" },
+        },
+        {
+          type: "tool_use",
+          id: "toolu_E3",
+          name: "Bash",
+          input: { command: "sleep 999" },
+        },
+        {
+          type: "tool_use",
+          id: "toolu_E4",
+          name: "Read",
+          input: { file_path: "/x" },
+        },
+        {
+          type: "tool_use",
+          id: "toolu_E5",
+          name: "Bash",
+          input: { command: "rm -rf /" },
+        },
+      ]),
+    );
+    const err = (id: string, text: string, t = turn()) =>
+      valid(tr.translate(toolResult(id, text, { isError: true }), t).drafts)[0]
+        .data as Record<string, unknown>;
+    expect(err("toolu_E1", 'Exit code 2\n6:  "scripts": {')).toMatchObject({
+      status: "error",
+      result: { exitCode: 2 },
+    });
+    expect(err("toolu_E2", "Exit code 144")).toMatchObject({
+      status: "error",
+      result: { exitCode: 144 },
+    });
+    const timedOut = err("toolu_E3", "Command timed out");
+    expect(timedOut.status).toBe("error");
+    expect(timedOut).not.toHaveProperty("result");
+    const read = err("toolu_E4", "Exit code 1\nno such file");
+    expect(read.status).toBe("error");
+    expect(read).not.toHaveProperty("result.exitCode");
+    const denied = err(
+      "toolu_E5",
+      "Exit code 1\n",
+      turn({ denied: new Set(["toolu_E5"]) }),
+    );
+    expect(denied.status).toBe("denied");
+    expect(denied).not.toHaveProperty("result");
+  });
+
   it("[docs only] a shell that ran gh pr create names the pull request it opened", () => {
     let now = 1000;
     const tr = translator({ now: () => now });
@@ -430,6 +492,31 @@ describe("tools", () => {
       status: "error",
       output: pr,
       durationMs: 2000,
+    });
+    // The same with an exit code: the error carries only that.
+    tr.translate(
+      assistant("msg_PY", [
+        {
+          type: "tool_use",
+          id: "toolu_PY",
+          name: "Bash",
+          input: { command: "gh pr create --fill" },
+        },
+      ]),
+    );
+    now = 3500;
+    const exited = valid(
+      tr.translate(
+        toolResult("toolu_PY", "Exit code 1\n" + pr, { isError: true }),
+        turn(),
+      ).drafts,
+    );
+    expect(exited[0].data).toEqual({
+      toolId: "toolu_PY",
+      status: "error",
+      output: "Exit code 1\n" + pr,
+      result: { exitCode: 1 },
+      durationMs: 500,
     });
   });
 

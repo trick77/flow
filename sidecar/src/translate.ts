@@ -775,6 +775,17 @@ export class Translator {
     }
     if (
       open !== undefined &&
+      status === "error" &&
+      toolKind(open.name) === "bash"
+    ) {
+      // Claude Code reports a command's non-zero exit only as is_error plus
+      // this first line; a timeout or a command that never ran has no such
+      // line and stays a plain error.
+      const m = /^Exit code (\d+)(?:\n|$)/.exec(text);
+      if (m !== null) data.result = { exitCode: Number(m[1]) };
+    }
+    if (
+      open !== undefined &&
       status === "ok" &&
       toolKind(open.name) === "bash"
     ) {
