@@ -899,8 +899,15 @@
           "lastUsedAt": { "type": "string", "format": "date-time" },
           "flowdVersion": { "type": "string" },
           "harnesses": { "type": "array", "items": { "$ref": "#/components/schemas/HarnessVersion" }, "description": "The agent CLIs' versions in the sandbox's image, as its flowd last reported them." },
-          "outdated": { "type": "boolean", "description": "A reported agent CLI version is older than this Flow release pins, or the sandbox was created from an older base image than the alias names now: a rebuild from the current base image brings it up to date." }
+          "outdated": { "type": "boolean", "description": "A reported agent CLI version is older than this Flow release pins, or the sandbox was created from an older base image than the alias names now: a rebuild from the current base image brings it up to date." },
+          "step": { "$ref": "#/components/schemas/SandboxStep" },
+          "stepRepo": { "type": "string", "description": "The repository (owner/name) the step works on; only with checkout and setup_script." }
         }
+      },
+      "SandboxStep": {
+        "type": "string",
+        "description": "The step a bring-up or a project's setup runs now; absent when none runs. create: the instance is made. start: it starts. connect: waiting for its address and flowd. flowd: flowd is delivered. env: the environment is pushed. checkout: a repository is cloned or fetched. setup_script: a repository's setup script runs.",
+        "enum": ["create", "start", "connect", "flowd", "env", "checkout", "setup_script"]
       },
       "Harness": {
         "type": "object", "required": ["id", "name", "pinned", "updateAvailable", "outdated"],

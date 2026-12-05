@@ -454,8 +454,31 @@ type Sandbox struct {
 	Harnesses []HarnessVersion `json:"harnesses,omitempty"`
 	// A reported agent CLI version is older than this Flow release pins, or the sandbox was created from an older
 	// base image than the alias names now: a rebuild from the current base image brings it up to date.
-	Outdated bool `json:"outdated,omitempty"`
+	Outdated bool        `json:"outdated,omitempty"`
+	Step     SandboxStep `json:"step,omitempty"`
+	// The repository (owner/name) the step works on; only with checkout and setup_script.
+	StepRepo string `json:"stepRepo,omitempty"`
 }
+
+// SandboxStep: The step a bring-up or a project's setup runs now; absent when none runs. create: the instance is
+// made. start: it starts. connect: waiting for its address and flowd. flowd: flowd is delivered. env: the
+// environment is pushed. checkout: a repository is cloned or fetched. setup_script: a repository's setup script
+// runs.
+type SandboxStep string
+
+// SandboxStep values.
+const (
+	SandboxStepCreate      SandboxStep = "create"
+	SandboxStepStart       SandboxStep = "start"
+	SandboxStepConnect     SandboxStep = "connect"
+	SandboxStepFlowd       SandboxStep = "flowd"
+	SandboxStepEnv         SandboxStep = "env"
+	SandboxStepCheckout    SandboxStep = "checkout"
+	SandboxStepSetupScript SandboxStep = "setup_script"
+)
+
+// SandboxStepValues lists every SandboxStep.
+var SandboxStepValues = []SandboxStep{SandboxStepCreate, SandboxStepStart, SandboxStepConnect, SandboxStepFlowd, SandboxStepEnv, SandboxStepCheckout, SandboxStepSetupScript}
 
 // Harness is part of the contract.
 type Harness struct {
