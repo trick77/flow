@@ -64,6 +64,8 @@ type fakeInst struct {
 	devices map[string]map[string]string
 	files   map[string]string // path -> content; "" + dir marker for directories
 	dirs    map[string]bool
+	// processes is the count the state reports; 0 reports 14.
+	processes int
 }
 
 func newFake() *fake {
@@ -226,7 +228,11 @@ func (f *fake) describe(name string, in *fakeInst, state bool) map[string]any {
 }
 
 func (f *fake) state(in *fakeInst) map[string]any {
-	st := map[string]any{"status": in.status, "processes": 14, "memory": map[string]any{"usage": 1000},
+	procs := 14
+	if in.processes != 0 {
+		procs = in.processes
+	}
+	st := map[string]any{"status": in.status, "processes": procs, "memory": map[string]any{"usage": 1000},
 		"disk": map[string]any{"root": map[string]any{"usage": 5}}}
 	if in.status == "Running" {
 		st["network"] = map[string]any{"eth0": map[string]any{"hwaddr": "00:16:3e:00:00:01", "host_name": "veth0",
@@ -413,9 +419,16 @@ func TestLifecycle(t *testing.T) {
 	}
 	st, err := c.State(ctx, "sb1")
 	if err != nil || st.Status != sandbox.StatusRunning || st.IPv4 != "172.30.128.1" || st.Arch != "arm64" ||
-		st.Address.String() != "172.30.128.1" || st.HostIface != "veth0" {
+		st.Address.String() != "172.30.128.1" || st.HostIface != "veth0" || st.Processes != 14 ||
+		st.ProcessLimit != 32768 {
 		t.Fatalf("State = %+v, %v", st, err)
 	}
+	// Incus reports -1 processes when it does not know the count: unknown, 0.
+	f.instances["sb1"].processes = -1
+	if st, err := c.State(ctx, "sb1"); err != nil || st.Processes != 0 {
+		t.Errorf("State with processes -1 = %+v, %v", st, err)
+	}
+	f.instances["sb1"].processes = 0
 	if err := c.SetNIC(ctx, "sb1", testNIC("172.30.128.2")); !errors.Is(err, sandbox.ErrState) {
 		t.Errorf("SetNIC on a running instance: %v", err)
 	}
@@ -476,35 +489,32 @@ func TestLifecycle(t *testing.T) {
 		got["limits.processes"] != "" {
 		t.Errorf("limits after SetLimits{}: %v", got)
 	}
-	// SetCPULimit touches limits.cpu alone: a memory limit set before stays.
-	if err := c.SetLimits(ctx, "sb1", sandbox.Limits{MemoryBytes: 1 << 30}); err != nil {
+	// SetLiveLimits touches limits.cpu and, when asked, limits.processes, in one PATCH: memory set before stays.
+	if err := c.SetLimits(ctx, "sb1", sandbox.Limits{MemoryBytes: 1 << 30, Processes: 4096}); err != nil {
 		t.Error(err)
 	}
-	if err := c.SetCPULimit(ctx, "sb1", 2); err != nil {
+	patches := f.patches
+	if err := c.SetLiveLimits(ctx, "sb1", sandbox.LiveLimits{CPUs: 2, Processes: 8192, SetProcesses: true}); err != nil {
 		t.Error(err)
 	}
-	if got := f.instances["sb1"].config; got["limits.cpu"] != "2" || got["limits.memory"] != "1073741824" {
-		t.Errorf("limits after SetCPULimit(2): %v", got)
+	if got := f.instances["sb1"].config; got["limits.cpu"] != "2" || got["limits.processes"] != "8192" ||
+		got["limits.memory"] != "1073741824" || f.patches != patches+1 {
+		t.Errorf("limits after SetLiveLimits{2, 8192}: %v, %d PATCHes", got, f.patches-patches)
 	}
-	if err := c.SetCPULimit(ctx, "sb1", 0); err != nil {
+	// Without SetProcesses the process limit stays as it is.
+	if err := c.SetLiveLimits(ctx, "sb1", sandbox.LiveLimits{Processes: 100}); err != nil {
 		t.Error(err)
 	}
-	if got := f.instances["sb1"].config; got["limits.cpu"] != "" || got["limits.memory"] != "1073741824" {
-		t.Errorf("limits after SetCPULimit(0): %v", got)
+	if got := f.instances["sb1"].config; got["limits.cpu"] != "" || got["limits.processes"] != "8192" ||
+		got["limits.memory"] != "1073741824" {
+		t.Errorf("limits after SetLiveLimits{0}: %v", got)
 	}
-	// SetProcessLimit touches limits.processes alone; 0 sends it empty, which unsets it.
-	if err := c.SetProcessLimit(ctx, "sb1", 8192); err != nil {
+	// Processes 0 is sent empty: the key goes only then, 8192 before proves it was sent.
+	if err := c.SetLiveLimits(ctx, "sb1", sandbox.LiveLimits{SetProcesses: true}); err != nil {
 		t.Error(err)
 	}
-	if got := f.instances["sb1"].config; got["limits.processes"] != "8192" || got["limits.memory"] != "1073741824" {
-		t.Errorf("limits after SetProcessLimit(8192): %v", got)
-	}
-	if err := c.SetProcessLimit(ctx, "sb1", 0); err != nil {
-		t.Error(err)
-	}
-	// The key goes only when the PATCH carries it empty: 8192 before proves it was sent.
 	if got := f.instances["sb1"].config; got["limits.processes"] != "" || got["limits.memory"] != "1073741824" {
-		t.Errorf("limits after SetProcessLimit(0): %v", got)
+		t.Errorf("limits after SetLiveLimits{processes 0}: %v", got)
 	}
 	if err := c.SetLimits(ctx, "sb1", sandbox.Limits{}); err != nil {
 		t.Error(err)
@@ -747,7 +757,7 @@ func TestCPUReserve(t *testing.T) {
 			if got := f.instances["sb"].config["limits.cpu"]; got != tc.want {
 				t.Errorf("create: limits.cpu %q, want %q", got, tc.want)
 			}
-			if err := c.SetCPULimit(ctx, "sb", 2); err != nil {
+			if err := c.SetLiveLimits(ctx, "sb", sandbox.LiveLimits{CPUs: 2}); err != nil {
 				t.Fatal(err)
 			}
 			if err := c.SetLimits(ctx, "sb", sandbox.Limits{CPUs: tc.cpus}); err != nil {
@@ -756,14 +766,14 @@ func TestCPUReserve(t *testing.T) {
 			if got := f.instances["sb"].config["limits.cpu"]; got != tc.want {
 				t.Errorf("SetLimits: limits.cpu %q, want %q", got, tc.want)
 			}
-			if err := c.SetCPULimit(ctx, "sb", 2); err != nil {
+			if err := c.SetLiveLimits(ctx, "sb", sandbox.LiveLimits{CPUs: 2}); err != nil {
 				t.Fatal(err)
 			}
-			if err := c.SetCPULimit(ctx, "sb", tc.cpus); err != nil {
+			if err := c.SetLiveLimits(ctx, "sb", sandbox.LiveLimits{CPUs: tc.cpus}); err != nil {
 				t.Fatal(err)
 			}
 			if got := f.instances["sb"].config["limits.cpu"]; got != tc.want {
-				t.Errorf("SetCPULimit(%d): limits.cpu %q, want %q", tc.cpus, got, tc.want)
+				t.Errorf("SetLiveLimits(%d): limits.cpu %q, want %q", tc.cpus, got, tc.want)
 			}
 			wantGets := 1
 			if tc.reserved == 0 || tc.cpus > 0 {
@@ -803,7 +813,7 @@ func reserveClient(t *testing.T, f *fake) (*Client, *time.Time) {
 	return c, &now
 }
 
-// Host threads that cannot be read lift no pin: SetCPULimit(0) sends nothing, SetLimits leaves limits.cpu out and
+// Host threads that cannot be read lift no pin: SetLiveLimits with CPUs 0 sends nothing, SetLimits leaves limits.cpu out and
 // still writes memory, a new sandbox starts without a limit. A transient failure is asked again after a minute.
 func TestCPUReserve_unknownKeepsThePin(t *testing.T) {
 	ctx := context.Background()
@@ -819,18 +829,25 @@ func TestCPUReserve_unknownKeepsThePin(t *testing.T) {
 	f.instances["sb"].status = "Running"
 	// The cached set expires only by a failed PATCH: refuse one, then let /1.0/resources fail.
 	f.patchConfigFails = true
-	if err := c.SetCPULimit(ctx, "sb", 0); err == nil {
+	if err := c.SetLiveLimits(ctx, "sb", sandbox.LiveLimits{}); err == nil {
 		t.Fatal("refused PATCH: no error")
 	}
 	f.patchConfigFails = false
 	f.resourcesDown = true
 	patches := f.patches
-	if err := c.SetCPULimit(ctx, "sb", 0); err != nil {
+	if err := c.SetLiveLimits(ctx, "sb", sandbox.LiveLimits{}); err != nil {
 		t.Fatal(err)
 	}
 	if f.patches != patches || f.instances["sb"].config["limits.cpu"] != "1-7" {
-		t.Errorf("SetCPULimit(0) with threads unknown: %d PATCHes, limits.cpu %q", f.patches-patches,
+		t.Errorf("SetLiveLimits(0) with threads unknown: %d PATCHes, limits.cpu %q", f.patches-patches,
 			f.instances["sb"].config["limits.cpu"])
+	}
+	// The process limit still goes out, without limits.cpu.
+	if err := c.SetLiveLimits(ctx, "sb", sandbox.LiveLimits{Processes: 8192, SetProcesses: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.instances["sb"].config; got["limits.cpu"] != "1-7" || got["limits.processes"] != "8192" {
+		t.Errorf("SetLiveLimits(processes) with threads unknown: %v", got)
 	}
 	if err := c.SetLimits(ctx, "sb", sandbox.Limits{MemoryBytes: 1 << 30}); err != nil {
 		t.Fatal(err)
@@ -849,7 +866,7 @@ func TestCPUReserve_unknownKeepsThePin(t *testing.T) {
 	}
 	f.resourcesDown = false
 	*now = now.Add(cpuRetry)
-	if err := c.SetCPULimit(ctx, "sb2", 0); err != nil {
+	if err := c.SetLiveLimits(ctx, "sb2", sandbox.LiveLimits{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.instances["sb2"].config["limits.cpu"]; got != "1-7" || f.resourceGets != 3 {
@@ -872,7 +889,7 @@ func TestCPUReserve_forbidden(t *testing.T) {
 	if err := c.SetLimits(ctx, "sb", sandbox.Limits{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.SetCPULimit(ctx, "sb", 0); err != nil {
+	if err := c.SetLiveLimits(ctx, "sb", sandbox.LiveLimits{}); err != nil {
 		t.Fatal(err)
 	}
 	if f.resourceGets != 1 {

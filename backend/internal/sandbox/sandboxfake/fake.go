@@ -28,6 +28,8 @@ type Instance struct {
 	// HostIface is the host side of the NIC while running; Attached whether it is still a port of the bridge.
 	HostIface string
 	Attached  bool
+	// Processes is the process count State reports while running (SetProcessCount; 0: unknown).
+	Processes int
 }
 
 // Runtime is the fake. The zero value is not usable; call New.
@@ -249,27 +251,30 @@ func (r *Runtime) SetLimits(_ context.Context, name string, l sandbox.Limits) er
 	return nil
 }
 
-// SetCPULimit implements sandbox.Runtime.
-func (r *Runtime) SetCPULimit(_ context.Context, name string, cpus int) error {
+// SetLiveLimits implements sandbox.Runtime.
+func (r *Runtime) SetLiveLimits(_ context.Context, name string, l sandbox.LiveLimits) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	in, err := r.get(name)
 	if err != nil {
 		return err
 	}
-	in.Limits.CPUs = cpus
+	in.Limits.CPUs = l.CPUs
+	if l.SetProcesses {
+		in.Limits.Processes = l.Processes
+	}
 	return nil
 }
 
-// SetProcessLimit implements sandbox.Runtime.
-func (r *Runtime) SetProcessLimit(_ context.Context, name string, n int) error {
+// SetProcessCount sets the process count State reports for a running instance (0: unknown).
+func (r *Runtime) SetProcessCount(name string, n int) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	in, err := r.get(name)
 	if err != nil {
 		return err
 	}
-	in.Limits.Processes = n
+	in.Processes = n
 	return nil
 }
 
@@ -352,9 +357,10 @@ func (r *Runtime) State(_ context.Context, name string) (sandbox.State, error) {
 
 func (r *Runtime) state(in *Instance) sandbox.State {
 	s := sandbox.State{Name: in.Spec.Name, Status: in.Status, Arch: r.Arch, IPv4: in.IPv4,
-		Address: in.NIC.Address.Addr()}
+		Address: in.NIC.Address.Addr(), ProcessLimit: in.Limits.Processes}
 	if in.Status == sandbox.StatusRunning {
 		s.HostIface = in.HostIface
+		s.Processes = in.Processes
 	}
 	return s
 }

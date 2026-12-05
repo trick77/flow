@@ -65,7 +65,8 @@ type Manager struct {
 	// MemoryReserveMiB is the host RAM the sandbox leaves to Flow, Traefik and the host: its memory limit is the
 	// host's RAM (Runtime.HostMemory) less this, config.SandboxMemoryFromHost. CPUs is its CPU count (0: unset),
 	// Processes its process limit, inner containers included (0: none). All are set at create and again before every
-	// start, so a changed setting reaches a stopped sandbox.
+	// start, so a changed setting reaches a stopped sandbox. CPUs and Processes also reach a running instance at
+	// each bring-up (Processes only when above its process count); memory only at a start.
 	MemoryReserveMiB int64
 	CPUs             int
 	Processes        int
@@ -708,15 +709,19 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart bool, touched
 	}
 	// A running instance gets the configured CPU and process limits live (Incus applies limits.cpu and
 	// limits.processes to a running container), so a changed setting reaches it without a restart. A pids.max kills
-	// nothing, it only refuses forks above it, and config keeps it at least BACKEND_SESSION_TASKS_MAX + 1024, far
-	// above a sandbox's normal count. Memory waits for the next start: a memory.max lowered below what the sandbox
-	// uses OOM-kills its running work. A refusal never stops a healthy sandbox.
+	// nothing, but one below the instance's process count fails every fork (flowd's units, the inner dockerd): such
+	// a limit waits for the next start (liveProcessLimit). Memory waits for the next start too: a memory.max lowered
+	// below what the sandbox uses OOM-kills its running work. A refusal never stops a healthy sandbox.
 	if st.Status == sandbox.StatusRunning {
-		if err := m.Runtime.SetCPULimit(ctx, sb.Instance, m.CPUs); err != nil {
-			m.Log.Warn("setting sandbox cpu limit", "sandbox", sb.Instance, "err", err)
+		live := sandbox.LiveLimits{CPUs: m.CPUs}
+		if liveProcessLimit(m.Processes, st) {
+			live.Processes, live.SetProcesses = m.Processes, true
+		} else {
+			m.Log.Info("process limit waits for the next start", "sandbox", sb.Instance, "limit", m.Processes,
+				"processes", st.Processes)
 		}
-		if err := m.Runtime.SetProcessLimit(ctx, sb.Instance, m.Processes); err != nil {
-			m.Log.Warn("setting sandbox process limit", "sandbox", sb.Instance, "err", err)
+		if err := m.Runtime.SetLiveLimits(ctx, sb.Instance, live); err != nil {
+			m.Log.Warn("setting sandbox live limits", "sandbox", sb.Instance, "err", err)
 		}
 	}
 	started := false
@@ -906,6 +911,20 @@ func (m *Manager) limits(ctx context.Context) (sandbox.Limits, error) {
 	}
 	m.deriveSession(mem)
 	return sandbox.Limits{MemoryBytes: mem, CPUs: m.CPUs, Processes: m.Processes}, nil
+}
+
+// liveProcessLimit reports whether process limit n may be set on the running instance st: unset (0) always, else only
+// above its process count. With the count unknown, only a limit not below the one it has now; with no limit now
+// (none known), never.
+func liveProcessLimit(n int, st sandbox.State) bool {
+	switch {
+	case n <= 0:
+		return true
+	case st.Processes > 0:
+		return n > st.Processes
+	default:
+		return st.ProcessLimit > 0 && n >= st.ProcessLimit
+	}
 }
 
 // homeVolume makes the home volume once per Flow process and attaches it to the instance (a no-op when attached).
