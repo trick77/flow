@@ -468,6 +468,10 @@ export class Translator {
                   }),
                   providerSessionId: m.session_id,
                   cwd: m.cwd,
+                  ...((m.tools?.length ?? 0) > 0 && { tools: m.tools }),
+                  ...((m.mcp_servers?.length ?? 0) > 0 && {
+                    mcpServers: m.mcp_servers.map((s) => s.name),
+                  }),
                 }),
               ],
               endsTurn: false,

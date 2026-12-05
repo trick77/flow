@@ -1775,6 +1775,31 @@ describe("turn results", () => {
 describe("system messages and signals", () => {
   const base = { uuid: U, session_id: SID };
 
+  it("init names the tools and MCP servers only when it lists them", () => {
+    const init = (over: Record<string, unknown>) =>
+      valid(
+        translator().translate({
+          ...base,
+          type: "system",
+          subtype: "init",
+          model: "claude-opus-5-5",
+          permissionMode: "default",
+          cwd: "/w",
+          ...over,
+        } as unknown as SDKMessage).drafts,
+      )[0]?.data as Record<string, unknown>;
+    const listed = init({
+      tools: ["Read", "mcp__flow__preview"],
+      mcp_servers: [{ name: "flow", status: "connected" }],
+    });
+    expect(listed.tools).toEqual(["Read", "mcp__flow__preview"]);
+    expect(listed.mcpServers).toEqual(["flow"]);
+    for (const bare of [init({}), init({ tools: [], mcp_servers: [] })]) {
+      expect(bare).not.toHaveProperty("tools");
+      expect(bare).not.toHaveProperty("mcpServers");
+    }
+  });
+
   it("[docs only] api_retry, rate limits and auth errors are notices", () => {
     const tr = translator();
     const out = valid([

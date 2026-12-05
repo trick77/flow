@@ -144,7 +144,17 @@
         "mode": { "$ref": "#/$defs/PermissionMode" },
         "modeCap": { "$ref": "#/$defs/PermissionMode" },
         "providerSessionId": { "type": "string" },
-        "cwd": { "type": "string" }
+        "cwd": { "type": "string" },
+        "tools": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Tool names the agent was given, as the provider reports them; absent when the provider does not report them."
+        },
+        "mcpServers": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "MCP server names the agent was given."
+        }
       }
     },
     "ResumeReason": { "type": "string", "enum": ["message", "sandbox_start", "host_restart", "upgrade", "command"] },

@@ -141,6 +141,11 @@ type Service struct {
 	recoverBusy  map[string]bool
 	// flushing: FlushTitles began, no title call starts any more (guarded by mu, as titling.Go is).
 	flushing bool
+
+	// toolSets is, per session, the tool set "session tools" last logged: init comes with every turn, the line only
+	// on a change. Dropped when the session's follower ends.
+	toolSetsMu sync.Mutex
+	toolSets   map[string]string
 }
 
 // What Notify is told: the session waits for an approval, a secret, an answer or a plan decision, or its turn ended
@@ -1833,6 +1838,9 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 		}
 		s.mu.Unlock()
 		s.dropScheduled(id) // archived or gone; read from the log again should it come back
+		s.toolSetsMu.Lock()
+		delete(s.toolSets, id)
+		s.toolSetsMu.Unlock()
 	}()
 	maxRetry := s.MaxRetry
 	if maxRetry == 0 {
@@ -2388,10 +2396,40 @@ func (s *Service) logEvent(se Session, e event.Event, tools map[string]toolInfo)
 			}
 			if te.Usage != nil {
 				attrs = append(attrs, "inputTokens", te.Usage.InputTokens, "outputTokens", te.Usage.OutputTokens)
+				if te.Usage.CacheReadTokens != 0 {
+					attrs = append(attrs, "cacheReadTokens", te.Usage.CacheReadTokens)
+				}
+				if te.Usage.CacheWriteTokens != 0 {
+					attrs = append(attrs, "cacheWriteTokens", te.Usage.CacheWriteTokens)
+				}
 			}
 			s.Log.Info("turn ended", attrs...)
 		}
 		clear(tools)
+	case event.KindSessionStarted:
+		if p, err := e.Payload(); err == nil {
+			ss := p.(*event.SessionStarted)
+			if len(ss.Tools) == 0 {
+				break
+			}
+			names := slices.Sorted(slices.Values(ss.Tools))
+			servers := slices.Sorted(slices.Values(ss.MCPServers))
+			toolNames, serverNames := strings.Join(names, ","), strings.Join(servers, ",")
+			key := toolNames + "|" + serverNames
+			s.toolSetsMu.Lock()
+			same := s.toolSets[se.ID] == key
+			if !same {
+				if s.toolSets == nil {
+					s.toolSets = map[string]string{}
+				}
+				s.toolSets[se.ID] = key
+			}
+			s.toolSetsMu.Unlock()
+			if !same {
+				s.Log.Info("session tools", append(attrs, "provider", ss.Provider, "tools", len(names),
+					"toolNames", toolNames, "mcpServers", serverNames)...)
+			}
+		}
 	case event.KindToolStarted:
 		if p, err := e.Payload(); err == nil {
 			ts := p.(*event.ToolStarted)

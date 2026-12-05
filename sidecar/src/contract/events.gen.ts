@@ -85,6 +85,13 @@ export interface SessionStarted {
   modeCap?: PermissionMode;
   providerSessionId?: string;
   cwd: string;
+  /**
+   * Tool names the agent was given, as the provider reports them; absent when the provider does not
+   * report them.
+   */
+  tools?: string[];
+  /** MCP server names the agent was given. */
+  mcpServers?: string[];
 }
 
 export type ResumeReason = "message" | "sandbox_start" | "host_restart" | "upgrade" | "command";
