@@ -266,16 +266,6 @@ func (s SQL) RecordCommits(ctx context.Context, c Commits) error {
 		c.ParentSessionID, c.Seq, c.Turn, c.Repo, c.Commits, c.Ahead, store.Format(c.At))
 }
 
-// RecordSandboxSample implements Store.
-func (s SQL) RecordSandboxSample(ctx context.Context, x SandboxSample) error {
-	return s.insert(ctx, `INSERT INTO metering_sandbox_samples (id, sandbox_id, project_id, session_id, at, state,
-		memory_bytes, swap_bytes, disk_bytes, cpu_usec, psi_cpu_some_us, psi_mem_some_us, psi_mem_full_us,
-		psi_io_some_us, psi_io_full_us, oom_kills) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		x.ID, x.SandboxID, x.ProjectID, x.SessionID, store.Format(x.At), x.State, x.MemoryBytes, x.SwapBytes,
-		x.DiskBytes, x.CPUUsec, x.PSICPUSomeUs, x.PSIMemSomeUs, x.PSIMemFullUs, x.PSIIOSomeUs, x.PSIIOFullUs,
-		x.OOMKills)
-}
-
 // RecordCounter implements Store.
 func (s SQL) RecordCounter(ctx context.Context, c Counter) error {
 	return s.insert(ctx, `INSERT INTO metering_counters (id, counter, class, session_id, project_id, seq, at, count)

@@ -11,7 +11,7 @@ import {
   type SandboxAction,
 } from "../api";
 import type { ErrorCode, Sandbox, SandboxState } from "../api/types.gen";
-import { formatDateTime, formatNumber } from "../i18n/format";
+import { formatDateTime } from "../i18n/format";
 import { Icon } from "../shell";
 import { SetupLog } from "./SetupLog";
 
@@ -58,11 +58,8 @@ const pillTone = {
   down: "pill-mute",
 } as const;
 
-const GiB = 1024 ** 3;
-const MiB = 1024 ** 2;
-
 // SandboxSection is the one sandbox every project runs in: its state, when it
-// was last used, its flowd, memory and disk, why it failed, and Start, Stop
+// was last used, its flowd, why it failed, and Start, Stop
 // and Rebuild (which asks first). The state comes from the app stream alone:
 // an action's answer may be older than an event the stream has shown.
 export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
@@ -110,12 +107,6 @@ export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
     );
   };
 
-  const size = (bytes: number) =>
-    bytes >= GiB
-      ? t("sandboxGiB", {
-          n: formatNumber(bytes / GiB, { maximumFractionDigits: 1 }),
-        })
-      : t("sandboxMiB", { n: formatNumber(Math.round(bytes / MiB)) });
   const facts = [
     sb.lastUsedAt
       ? t("sandboxLastUsed", {
@@ -125,12 +116,6 @@ export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
   ];
   if (sb.flowdVersion) {
     facts.push(t("sandboxFlowd", { version: sb.flowdVersion }));
-  }
-  if (sb.memoryBytes !== undefined) {
-    facts.push(t("sandboxMemory", { size: size(sb.memoryBytes) }));
-  }
-  if (sb.diskBytes !== undefined) {
-    facts.push(t("sandboxDisk", { size: size(sb.diskBytes) }));
   }
   const startable = sandboxStartable(sb);
   const label = t(stateLabel(sb));

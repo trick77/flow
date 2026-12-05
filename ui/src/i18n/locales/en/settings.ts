@@ -125,10 +125,6 @@ export const settings = {
   sandboxLastUsed: "Last used {{time}}",
   sandboxNeverUsed: "Never used",
   sandboxFlowd: "flowd {{version}}",
-  sandboxMemory: "Memory {{size}}",
-  sandboxDisk: "Disk {{size}}",
-  sandboxGiB: "{{n}} GiB",
-  sandboxMiB: "{{n}} MiB",
   // sandbox_setup_failed here: the log is right below.
   sandboxSetupFailed:
     "A setup script failed. Its setup log says why; fix the script, then retry setup on the project's card.",

@@ -294,30 +294,6 @@ type Commits struct {
 	RecordedAt time.Time
 }
 
-// SandboxSample is a coarse sample of a sandbox, or of one session's unit in it. The counters (CPU, pressure-stall
-// totals, OOM kills) are cumulative since the unit started, as the kernel reports them.
-//
-// Table: metering_sandbox_samples
-type SandboxSample struct {
-	ID           string
-	SandboxID    string
-	ProjectID    string
-	SessionID    *string
-	At           time.Time
-	State        string
-	MemoryBytes  int64
-	SwapBytes    int64
-	DiskBytes    int64
-	CPUUsec      int64
-	PSICPUSomeUs int64
-	PSIMemSomeUs int64
-	PSIMemFullUs int64
-	PSIIOSomeUs  int64
-	PSIIOFullUs  int64
-	OOMKills     int64
-	RecordedAt   time.Time
-}
-
 // Counter is one occurrence of a reliability event (Count > 1 only for a batch).
 //
 // Table: metering_counters

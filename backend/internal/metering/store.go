@@ -34,6 +34,5 @@ type Store interface {
 	SubagentStart(ctx context.Context, sessionID, toolID, turn string, beforeSeq int64) (s SubagentStart, ok bool, err error)
 	RecordSubagent(ctx context.Context, s Subagent) error
 	RecordCommits(ctx context.Context, c Commits) error
-	RecordSandboxSample(ctx context.Context, s SandboxSample) error
 	RecordCounter(ctx context.Context, c Counter) error
 }

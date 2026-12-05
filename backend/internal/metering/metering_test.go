@@ -102,7 +102,7 @@ func (r *rig) count(t *testing.T, table string) int {
 var ledgerTables = []string{"metering_turn_starts", "metering_turns", "metering_turn_models", "metering_status_changes",
 	"metering_waits", "metering_check_runs", "metering_helper_calls", "metering_permission_requests",
 	"metering_permission_decisions", "metering_pull_requests", "metering_file_changes", "metering_subagent_starts",
-	"metering_subagents", "metering_commits", "metering_sandbox_samples", "metering_counters"}
+	"metering_subagents", "metering_commits", "metering_counters"}
 
 func (r *rig) counts(t *testing.T) map[string]int {
 	t.Helper()
@@ -1136,10 +1136,6 @@ func TestRecordAPI(t *testing.T) {
 				Number: 212, Action: PullRequestOpened}) // again by id: a no-op
 		},
 		func() error {
-			return rec.RecordSandboxSample(ctx, SandboxSample{SandboxID: "sb1", ProjectID: "p1", State: "warm",
-				MemoryBytes: 1 << 30, CPUUsec: 5e6, PSIMemSomeUs: 1200, OOMKills: 1})
-		},
-		func() error {
 			return rec.RecordCounter(ctx, Counter{Counter: CounterFlowdRestart, Class: strings.Repeat("é", 40),
 				ProjectID: "p1"})
 		},
@@ -1162,7 +1158,6 @@ func TestRecordAPI(t *testing.T) {
 		func() error { return rec.RecordHelperCall(ctx, HelperCall{Outcome: HelperOK}) },
 		func() error { return rec.RecordPullRequest(ctx, PullRequest{Action: "reopened"}) },
 		func() error { return rec.RecordPullRequest(ctx, PullRequest{Action: PullRequestMerged}) },
-		func() error { return rec.RecordSandboxSample(ctx, SandboxSample{}) },
 		func() error { return rec.RecordCounter(ctx, Counter{Counter: "vibes"}) },
 	}
 	for i, f := range bad {
@@ -1171,7 +1166,7 @@ func TestRecordAPI(t *testing.T) {
 		}
 	}
 	want := map[string]int{"metering_waits": 2, "metering_check_runs": 1, "metering_helper_calls": 1,
-		"metering_pull_requests": 1, "metering_sandbox_samples": 1, "metering_counters": 2}
+		"metering_pull_requests": 1, "metering_counters": 2}
 	for tb, n := range want {
 		if got := r.count(t, tb); got != n {
 			t.Errorf("%s: %d rows, want %d", tb, got, n)

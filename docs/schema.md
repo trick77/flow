@@ -2,7 +2,7 @@
 
 # Database schema
 
-28 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+27 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -318,36 +318,6 @@ Indexes:
 Checks:
 
 - `CHECK (action IN ('opened', 'reopened', 'merged', 'closed'))`
-
-## metering_sandbox_samples
-
-Go types:
-
-- `metering.SandboxSample` (internal/metering): SandboxSample is a coarse sample of a sandbox, or of one session's unit in it. The counters (CPU, pressure-stall totals, OOM kills) are cumulative since the unit started, as the kernel reports them.
-
-| Column | Type | Null | Default | PK |
-| --- | --- | --- | --- | --- |
-| `id` | TEXT | no |  | 1 |
-| `sandbox_id` | TEXT | no |  |  |
-| `project_id` | TEXT | no |  |  |
-| `session_id` | TEXT | yes |  |  |
-| `at` | TEXT | no |  |  |
-| `state` | TEXT | no |  |  |
-| `memory_bytes` | INTEGER | no | `0` |  |
-| `swap_bytes` | INTEGER | no | `0` |  |
-| `disk_bytes` | INTEGER | no | `0` |  |
-| `cpu_usec` | INTEGER | no | `0` |  |
-| `psi_cpu_some_us` | INTEGER | no | `0` |  |
-| `psi_mem_some_us` | INTEGER | no | `0` |  |
-| `psi_mem_full_us` | INTEGER | no | `0` |  |
-| `psi_io_some_us` | INTEGER | no | `0` |  |
-| `psi_io_full_us` | INTEGER | no | `0` |  |
-| `oom_kills` | INTEGER | no | `0` |  |
-| `recorded_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
-
-Indexes:
-
-- `metering_sandbox_samples_time` (`sandbox_id`, `at`)
 
 ## metering_status_changes
 
@@ -968,25 +938,6 @@ erDiagram
         TEXT action
         INTEGER seq
         TEXT at
-        TEXT recorded_at
-    }
-    metering_sandbox_samples {
-        TEXT id PK
-        TEXT sandbox_id
-        TEXT project_id
-        TEXT session_id
-        TEXT at
-        TEXT state
-        INTEGER memory_bytes
-        INTEGER swap_bytes
-        INTEGER disk_bytes
-        INTEGER cpu_usec
-        INTEGER psi_cpu_some_us
-        INTEGER psi_mem_some_us
-        INTEGER psi_mem_full_us
-        INTEGER psi_io_some_us
-        INTEGER psi_io_full_us
-        INTEGER oom_kills
         TEXT recorded_at
     }
     metering_status_changes {

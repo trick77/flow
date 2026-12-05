@@ -450,8 +450,6 @@ type Sandbox struct {
 	Busy         bool       `json:"busy,omitempty"`
 	ErrorCode    ErrorCode  `json:"errorCode,omitempty"`
 	LastUsedAt   *time.Time `json:"lastUsedAt,omitempty"`
-	DiskBytes    int64      `json:"diskBytes,omitempty"`
-	MemoryBytes  int64      `json:"memoryBytes,omitempty"`
 	FlowdVersion string     `json:"flowdVersion,omitempty"`
 	// The agent CLIs' versions in the sandbox's image, as its flowd last reported them.
 	Harnesses []HarnessVersion `json:"harnesses,omitempty"`
