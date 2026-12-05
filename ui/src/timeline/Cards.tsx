@@ -121,7 +121,9 @@ export function FilesCard({ item }: { item: FilesItem }) {
         <ul className="flist">
           {item.files.map((f) => (
             <li key={f.path}>
-              <span className="path">{f.path}</span>
+              <span className="path">
+                <bdi>{f.path}</bdi>
+              </span>
               {f.change !== "modified" && (
                 <span className="tag">
                   {f.change === "added"
