@@ -330,6 +330,27 @@ type run struct {
 	// closedRuns are the runIds of the last commands whose row ended before their start frame was seen, oldest first,
 	// at most maxClosedRuns: a start frame that still comes for one is killed, not shown (closeShell).
 	closedRuns []string
+	// limits is the context limit of each model the server lists (ModelLimits), by "<providerID>/<modelID>"; nil until
+	// the first answer. limitsC brings each call's answer back into the loop, limitsBusy is a call in flight, and
+	// limitsAsked are the models a step of the open turn named that the map lacked, asked for once each per turn
+	// (newTurn clears them). limitsLogged: a failed call was logged; the limit just stays unknown.
+	limits       map[string]int64
+	limitsC      chan limitsAnswer
+	limitsBusy   bool
+	limitsAsked  map[string]bool
+	limitsLogged bool
+	// window, windowModel and windowStep are the context window the last turn ended with, the model and the step it
+	// came from: the next turn starts from them, so its turn.ended carries the value even when none of its steps
+	// changed it.
+	window                  *event.ContextUsage
+	windowModel, windowStep string
+}
+
+// limitsAnswer is how a ModelLimits call returned; model is the model the call was asked for, "" for the run's first.
+type limitsAnswer struct {
+	model  string
+	limits map[string]int64
+	err    error
 }
 
 // maxClosedRuns bounds closedRuns: a start frame comes within the call that started it, so only the last few matter.
@@ -415,7 +436,7 @@ func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 	}
 	r := &run{a: a, ctx: ctx, out: out, sid: sessionID(a.cfg.Session), delay: a.cfg.Reconnect,
 		mode: mode, cap: modeCap, model: model, effort: effort, shellAnswers: make(chan shellAnswer, 16),
-		shellGrace: make(chan *userShell)}
+		shellGrace: make(chan *userShell), limitsC: make(chan limitsAnswer, 1)}
 	// The requests read the mode and cap at each prompt, since a settings.set changes them while the run lives, and
 	// the tool lookup from the open turn: without one no call is known.
 	r.requests = &requests{r: a.cfg.Client, sid: r.sid, cwd: a.cfg.Dir,
@@ -433,6 +454,7 @@ func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 }
 
 func (r *run) loop() {
+	r.askLimits("")
 	r.open()
 	for {
 		for _, c := range r.a.q.Take() {
@@ -451,6 +473,8 @@ func (r *run) loop() {
 			r.shellAnswered(a)
 		case sh := <-r.shellGrace:
 			r.shellGraceOver(sh)
+		case a := <-r.limitsC:
+			r.limitsAnswered(a)
 		case <-r.probeC:
 			r.probeDetached()
 		case <-r.a.q.Wake():
@@ -500,6 +524,93 @@ func (r *run) loop() {
 			r.reportDue()
 		}
 	}
+}
+
+// askLimits reads the session directory's model limits in the background, for model ("" for the run's first read):
+// the answer comes back into the loop (limitsAnswered), which never waits for it.
+func (r *run) askLimits(model string) {
+	r.limitsBusy = true
+	dir := r.a.cfg.Dir
+	go func() {
+		limits, err := r.a.cfg.Client.ModelLimits(r.ctx, dir)
+		select {
+		case r.limitsC <- limitsAnswer{model: model, limits: limits, err: err}:
+		case <-r.ctx.Done(): // the host stops: the loop reads no more
+		}
+	}()
+}
+
+// limitsAnswered takes a ModelLimits answer into the map. A failure is logged once a run and leaves the limits unknown:
+// the context window is then reported without one. A limit that arrives after the current value went out without it
+// (or with another) is announced at once (lateLimit).
+func (r *run) limitsAnswered(a limitsAnswer) {
+	r.limitsBusy = false
+	if a.err != nil {
+		if !r.limitsLogged && r.ctx.Err() == nil {
+			r.a.cfg.Log.Warn("opencode model limits not read", "err", a.err)
+			r.limitsLogged = true
+		}
+		return
+	}
+	if r.limits == nil {
+		r.limits = map[string]int64{}
+	}
+	maps.Copy(r.limits, a.limits)
+	r.lateLimit()
+}
+
+// lateLimit announces the limit of the current context value's model when the value went out without it or with
+// another: one context.updated with the limit, which the value keeps from here, so turn.ended and the next turn carry
+// it. The current value is the open turn's, else the one the last turn ended with: between turns the draft goes out
+// with no turn open. A turn that already ended keeps the turn.ended it was written with.
+func (r *run) lateLimit() {
+	value, model := r.window, r.windowModel
+	if r.turn != nil {
+		value, model = r.turn.context, r.turn.contextModel
+	}
+	limit := r.limits[model]
+	if value == nil || limit <= 0 || value.Limit == limit {
+		return
+	}
+	c := *value
+	c.Limit = limit
+	if r.turn != nil {
+		r.turn.context = &c
+	} else {
+		r.window = &c
+	}
+	r.emit(adapterkit.Draft(event.KindContextUpdated, c))
+}
+
+// wantLimit asks for the limits again when a step (a frame or the record) runs on a model the map lacks (the server may
+// have learned it since): at most once per model and turn, whatever the answer (newTurn clears the asks), and not while
+// a call is in flight, whose answer may hold it.
+func (r *run) wantLimit(model string) {
+	if model == "" || r.limitsBusy || r.limitsAsked[model] {
+		return
+	}
+	if _, ok := r.limits[model]; ok {
+		return
+	}
+	if r.limitsAsked == nil {
+		r.limitsAsked = map[string]bool{}
+	}
+	r.limitsAsked[model] = true
+	r.askLimits(model)
+}
+
+// limitOf is a main turn's view of the limits: 0 for a model they do not hold.
+func (r *run) limitOf(model string) int64 { return r.limits[model] }
+
+// newTurn readies a turn of this session: its working directory, the limits its context window is read against, and
+// the window the last turn ended with. A model that was missing from the limits, or whose ask failed, is asked for once
+// more in the new turn.
+func (r *run) newTurn(t *turn) *turn {
+	t.cwd = r.a.cfg.Dir
+	t.limitOf = r.limitOf
+	t.context, t.contextModel, t.contextStep = r.window, r.windowModel, r.windowStep
+	r.limitsAsked = nil
+	return t
 }
 
 // open opens the event stream and starts its reader; a failure is logged once per run of failures and retried
@@ -802,6 +913,7 @@ func (r *run) coverReport(rest []Message) {
 	t.rebase(t.anchor)
 	jobs := r.recordJobs(rest)
 	drafts, _ := t.resync(rest)
+	r.wantLimit(t.model)
 	t.rebase(t.anchor)
 	r.emitAll(append(jobs, drafts...))
 }
@@ -920,6 +1032,8 @@ func (r *run) applyRecord(msgs []Message) bool {
 	}
 	hand := ended && r.settle()
 	drafts, _ := t.resync(msgs)
+	// The record may name a model no step frame showed (the break took its start).
+	r.wantLimit(t.model)
 	drafts = append(jobs, drafts...)
 	if len(calls) > 0 {
 		// A subagent call whose frames the break took: the child it started is mapped here, and its rows go in after
@@ -1673,6 +1787,9 @@ func (r *run) frame(env Envelope) {
 		r.subagentCall(env)
 	}
 	drafts, ended := r.turn.translate(env)
+	if env.Type == "session.step.started" {
+		r.wantLimit(r.turn.model)
+	}
 	if len(drafts) == 0 && !ended {
 		// A frame that decoded into nothing useful (a shape this build does not read, or not one at all) is
 		// diagnosed by its type: the body may be large or carry the prompt, and neither belongs in the journal.
@@ -1758,7 +1875,7 @@ func (r *run) workingChildren() []string {
 // turn with its own id, model and effort for it. No prompt was posted, so there is no delivery to wait for: the turn
 // is live at once, and its end is marked as one the adapter announced (endedDraft).
 func (r *run) startProviderTurn() {
-	r.turn = &turn{provider: true, live: true, cwd: r.a.cfg.Dir}
+	r.turn = r.newTurn(&turn{provider: true, live: true})
 	r.cover = nil
 	r.takeCarry()
 	r.deliverFails = 0
@@ -1946,7 +2063,7 @@ func (r *run) mapChild(child, call string, input json.RawMessage) {
 	title := callDescription(input)
 	switch s := r.subs[child]; {
 	case s == nil:
-		r.subs[child] = &subagent{call: call, tr: &turn{cwd: r.a.cfg.Dir}, title: title}
+		r.subs[child] = &subagent{call: call, tr: &turn{cwd: r.a.cfg.Dir, noContext: true}, title: title}
 	case s.call == call:
 		return // the call's second frame naming the same child
 	default:
@@ -2906,6 +3023,9 @@ func (r *run) endTurnNow() {
 	if r.turn != nil && r.turn.anchor != "" {
 		r.lastAnchor = r.turn.anchor
 	}
+	if r.turn != nil {
+		r.window, r.windowModel, r.windowStep = r.turn.context, r.turn.contextModel, r.turn.contextStep
+	}
 	r.turn, r.cover = nil, nil
 	// The host expires the request the turn showed when its end reaches it; nothing is left for this code to answer.
 	r.requests.clear()
@@ -3215,7 +3335,7 @@ func (r *run) send(c event.Command) {
 		r.turn.crossed = crossing{prompt: id, message: m.MessageID}
 		return
 	}
-	r.turn = &turn{prompt: id, anchor: id, message: m.MessageID, cwd: r.a.cfg.Dir}
+	r.turn = r.newTurn(&turn{prompt: id, anchor: id, message: m.MessageID})
 	r.takeCarry()
 	r.deliverFails = 0
 	r.stopAcked = false

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1070,5 +1071,165 @@ func TestCallTimeout(t *testing.T) {
 	}
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("call: %v", err)
+	}
+}
+
+// The model list as 2.4.4 serves it, a data array of flat models: their limits by "<providerID>/<modelID>", the input
+// limit over the context window, the modelID joined to the provider even when it starts with the provider's name, the
+// id when there is no modelID (taken as it is when it already carries the provider), and the entries without a
+// provider or a positive limit left out. The request is scoped to the session's directory.
+func TestModelLimits(t *testing.T) {
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		got.URI = r.URL.RequestURI()
+		_, _ = io.WriteString(w, `{"data":[`+
+			`{"id":"deepseek/deepseek-flash","modelID":"deepseek-flash","providerID":"deepseek","name":"Flash",`+
+			`"limit":{"context":128000,"input":100000,"output":8000},"cost":{"input":0.1}},`+
+			`{"id":"openrouter/openrouter/auto","modelID":"openrouter/auto","providerID":"openrouter",`+
+			`"limit":{"context":4000}},`+
+			`{"id":"deepseek-pro","providerID":"deepseek","limit":{"context":64000,"output":8000}},`+
+			`{"id":"other/m","providerID":"other","limit":{"context":2000}},`+
+			`{"id":"no-provider","modelID":"x","limit":{"context":1000}},`+
+			`{"modelID":"no-limit","providerID":"p","name":"none"},`+
+			`{"modelID":"zero","providerID":"p","limit":{"context":0}},`+
+			`"not an object"],"location":{"directory":"/home/flow"}}`)
+	})
+	limits, err := c.ModelLimits(t.Context(), "/home/flow/work/a b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodGet || got.URI != "/api/model?location%5Bdirectory%5D=%2Fhome%2Fflow%2Fwork%2Fa+b" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	if got.User != "opencode" || got.Password != "s3cret" {
+		t.Errorf("auth %q/%q", got.User, got.Password)
+	}
+	want := map[string]int64{"deepseek/deepseek-flash": 100000, "openrouter/openrouter/auto": 4000,
+		"deepseek/deepseek-pro": 64000, "other/m": 2000}
+	if !reflect.DeepEqual(limits, want) {
+		t.Errorf("limits %v, want %v", limits, want)
+	}
+}
+
+// Without a directory the request carries no location.
+func TestModelLimits_noDirectory(t *testing.T) {
+	var uri string
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		uri = r.URL.RequestURI()
+		_, _ = io.WriteString(w, `{"data":[]}`)
+	})
+	if _, err := c.ModelLimits(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if uri != "/api/model" {
+		t.Errorf("request %s", uri)
+	}
+}
+
+// A list that is there and readable but yields no limit is no models with a limit, not an error.
+func TestModelLimits_noLimits(t *testing.T) {
+	for name, body := range map[string]string{
+		"empty data":           `{"data":[],"location":{}}`,
+		"empty page":           `{"data":{"items":[],"cursor":"c"}}`,
+		"models without limit": `{"data":[{"id":"m","modelID":"m","providerID":"p","limits":{"context":7777}}]}`,
+		"the provider list":    `{"data":[{"activation":"a","id":"p","integrationID":"x","name":"P","package":"p"}]}`,
+	} {
+		limits, err := modelLimitsOf(t, body)
+		if err != nil || limits == nil || len(limits) != 0 {
+			t.Errorf("%s: limits %v, %v; want an empty map", name, limits, err)
+		}
+	}
+}
+
+// A body that holds no list is not a list of no models, and a refused call is an error too.
+func TestModelLimits_unknownBody(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"data":{"providers":[]}}`)
+	})
+	if limits, err := c.ModelLimits(t.Context(), ""); err == nil {
+		t.Errorf("an unknown body read as %v", limits)
+	}
+	refused := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	if _, err := refused.ModelLimits(t.Context(), ""); err == nil {
+		t.Error("a refused list read as no limits")
+	}
+}
+
+// modelLimitsOf runs ModelLimits against a server that answers body.
+func modelLimitsOf(t *testing.T, body string) (map[string]int64, error) {
+	t.Helper()
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, body)
+	})
+	return c.ModelLimits(t.Context(), "")
+}
+
+// Every place the model list may sit, and every form a model's limit may take.
+func TestModelLimits_shapes(t *testing.T) {
+	const arr = `[{"modelID":"m","providerID":"p","limit":{"context":1000}}]`
+	want := map[string]int64{"p/m": 1000}
+	for name, body := range map[string]string{
+		"top array":            arr,
+		"data array":           `{"data":` + arr + `,"location":{}}`,
+		"items":                `{"items":` + arr + `}`,
+		"all":                  `{"all":` + arr + `}`,
+		"models":               `{"models":` + arr + `}`,
+		"data.items":           `{"data":{"items":` + arr + `,"cursor":{"next":""}}}`,
+		"data.all":             `{"data":{"all":` + arr + `}}`,
+		"data.models":          `{"data":{"models":` + arr + `}}`,
+		"empty all, full data": `{"all":[],"data":` + arr + `}`,
+		"flat contextLimit":    `[{"modelID":"m","providerID":"p","contextLimit":1000,"context":5}]`,
+		"flat context":         `[{"modelID":"m","providerID":"p","context":1000}]`,
+		"input over context":   `[{"modelID":"m","providerID":"p","limit":{"context":5000,"input":1000}}]`,
+		"zero input":           `[{"modelID":"m","providerID":"p","limit":{"context":1000,"input":0}}]`,
+	} {
+		limits, err := modelLimitsOf(t, body)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if !reflect.DeepEqual(limits, want) {
+			t.Errorf("%s: limits %v, want %v", name, limits, want)
+		}
+	}
+}
+
+// A body with no model list is an error naming its key names, sorted and capped, and none of its values.
+func TestModelLimits_diagnostic(t *testing.T) {
+	for _, c := range []struct {
+		name, body, want string
+	}{
+		{"wrapped object without a list", `{"data":{"cursor":"secret-cursor","providers":[]},"location":"/secret"}`,
+			"opencode: model list not understood: top {data, location}, data {cursor, providers}"},
+		{"no data", `{"result":{"secret-model":{"context":7777}}}`,
+			"opencode: model list not understood: top {result}"},
+		{"scalar", `"secret-string"`, "opencode: model list not understood: top string"},
+		{"null", `null`, "opencode: model list not understood: top null"},
+	} {
+		_, err := modelLimitsOf(t, c.body)
+		if err == nil {
+			t.Errorf("%s: no error", c.name)
+			continue
+		}
+		if err.Error() != c.want {
+			t.Errorf("%s: %q\nwant %q", c.name, err, c.want)
+		}
+		for _, secret := range []string{"secret", "Secret", "7777"} {
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("%s: the error carries a value: %q", c.name, err)
+			}
+		}
+	}
+	// More than 20 keys: the first 20 sorted names, then the mark.
+	var keys []string
+	for i := range 25 {
+		keys = append(keys, fmt.Sprintf(`"k%02d":1`, i))
+	}
+	_, err := modelLimitsOf(t, "{"+strings.Join(keys, ",")+"}")
+	if err == nil || !strings.Contains(err.Error(), "k19, …}") || strings.Contains(err.Error(), "k20") {
+		t.Errorf("capped keys: %v", err)
 	}
 }
