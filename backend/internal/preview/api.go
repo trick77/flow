@@ -88,8 +88,13 @@ type Service struct {
 	opened  map[string]map[int]bool // session id: ports opened through OpenPreview
 	touched map[string]time.Time    // session id: last Touch
 	shorts  map[string]lookup       // short id: the session it found, for lookupTTL
-	warmAPI flowdproto.API          // what Warm returned at warmAt, for warmTTL (nil: ask again)
-	warmAt  time.Time
+	// gen counts Forget calls; reading counts lookups whose store read is in flight, and forgotten holds, only
+	// while one is, the gen of each session's Forget meanwhile (emptied when the last read ends).
+	gen       uint64
+	reading   int
+	forgotten map[string]uint64
+	warmAPI   flowdproto.API // what Warm returned at warmAt, for warmTTL (nil: ask again)
+	warmAt    time.Time
 	// portsList is what portsAPI's Ports answered at portsAt, for portsTTL (otherSession).
 	portsList []flowdproto.Listener
 	portsAPI  flowdproto.API
@@ -126,7 +131,7 @@ func New(o Options) (*Service, error) {
 		trustLoopback: o.TrustLoopback, dropCookies: drop, sessions: o.Sessions,
 		sandbox: o.Sandbox, activity: o.Activity, log: log, tickets: NewTickets(), cookies: cookies,
 		opened: map[string]map[int]bool{}, touched: map[string]time.Time{}, shorts: map[string]lookup{},
-		now: time.Now}, nil
+		forgotten: map[string]uint64{}, now: time.Now}, nil
 }
 
 // forget drops what the service keeps of a session that is gone or archived.
@@ -140,10 +145,16 @@ func (s *Service) forget(id string) {
 // Forget drops what the service keeps of a session the server just archived, its preview host's cached lookup
 // included: the next preview request asks the store again and answers as for an archived session, instead of
 // passing through for up to lookupTTL.
+// A lookup whose store read was in flight meanwhile may have read the session before the archive: it learns from
+// forgotten that the session is gone, and neither caches nor serves it.
 func (s *Service) Forget(id string) {
 	s.forget(id)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.gen++
+	if s.reading > 0 {
+		s.forgotten[id] = s.gen
+	}
 	for short, l := range s.shorts {
 		if l.id == id {
 			delete(s.shorts, short)
