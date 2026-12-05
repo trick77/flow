@@ -49,6 +49,10 @@ type Turn struct {
 	OutputTokens     int64
 	CacheReadTokens  int64
 	CacheWriteTokens int64
+	// ContextTokens is the context window's fill as the turn ended, nil when the provider reported none.
+	ContextTokens *int64
+	// ContextLimit is the limit ContextTokens was measured against, nil when the provider reported none.
+	ContextLimit *int64
 	// CostUSD is the cost as the provider reported it, nil when it reported none.
 	CostUSD *float64
 	// APIEquivalentUSD is the turn at API prices, for subscription turns whose provider reports one.

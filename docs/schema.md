@@ -441,6 +441,8 @@ Go types:
 | `api_equivalent_usd` | REAL | yes |  |  |
 | `recorded_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
 | `effort` | TEXT | no | `'default'` |  |
+| `context_tokens` | INTEGER | yes |  |  |
+| `context_limit` | INTEGER | yes |  |  |
 
 Indexes:
 
@@ -993,6 +995,8 @@ erDiagram
         REAL api_equivalent_usd
         TEXT recorded_at
         TEXT effort
+        INTEGER context_tokens
+        INTEGER context_limit
     }
     metering_waits {
         TEXT id PK
