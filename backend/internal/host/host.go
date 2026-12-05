@@ -600,6 +600,15 @@ func (h *Host) apply(c event.Command, p any) error {
 		// Each stop does what it was meant for and nothing else: a turn's stop that arrives after the turn ended
 		// must not end background work, and a stop of background work must not interrupt a turn that began since.
 		switch {
+		case p.TaskID != "" && (p.Shells || p.Background):
+			return &CommandError{Code: hostproto.CodeInvalid, Detail: "taskId together with background or shells"}
+		case p.TaskID != "":
+			// The stop of one background task of the provider, whether a turn is open or not: the turn and the other
+			// tasks go on. Only the adapter knows its tasks; one not running is its no-op. Nothing is logged: the
+			// task reports its own end.
+			if !h.stopped {
+				h.send(c)
+			}
 		case p.Shells:
 			// The stop of the user's bash-mode commands and their leftover processes only: the turn and the
 			// background tasks go on. With a run id only that run's.
@@ -993,6 +1002,17 @@ func (h *Host) startTurn(cmd string, m event.MessageSend) error {
 	return nil
 }
 
+// providerTrigger is what fired a turn the adapter announced, from its turn.started draft: trigger and scheduledFor,
+// both empty for a draft that does not read, a trigger the contract does not list, or none (a background task
+// ended). scheduledFor never comes without a trigger.
+func providerTrigger(d event.EventDraft) event.TurnStarted {
+	var p event.TurnStarted
+	if json.Unmarshal(d.Data, &p) != nil || !slices.Contains(event.TurnTriggerValues, p.Trigger) {
+		return event.TurnStarted{}
+	}
+	return event.TurnStarted{Trigger: p.Trigger, ScheduledFor: p.ScheduledFor}
+}
+
 // startProviderTurn opens a turn the provider started by itself, announced by the adapter; callers hold mu. No user
 // message and no command: the adapter already runs it. A turn.started that cannot be written opens no turn, so
 // nothing is logged into a turn the log never started.
@@ -1001,13 +1021,15 @@ func (h *Host) startTurn(cmd string, m event.MessageSend) error {
 // something ran on between the turns, and that change belongs to this turn. A worktree without one gets its snapshot
 // as a step on the forwarder, off the lock and in order with the other turns' snapshots (two Takes of one worktree
 // must not overlap); whatever the agent does before it is taken is missed, as there is no message to hold back.
-func (h *Host) startProviderTurn() {
+// fired is what the adapter's draft said fired the turn (providerTrigger): its trigger and scheduledFor.
+func (h *Host) startProviderTurn(fired event.TurnStarted) {
 	turn := "t-" + strconv.Itoa(h.turns+1)
 	h.turns++
 	h.turn, h.gateFailed = turn, false
 	h.turnStart = h.cfg.Now()
 	if err := h.tryAppend(event.KindTurnStarted, "", turn, event.TurnStarted{Origin: event.TurnOriginProvider,
-		Provider: h.cfg.Spec.Session.Provider, Model: h.model, Effort: h.effort}); err != nil {
+		Provider: h.cfg.Spec.Session.Provider, Model: h.model, Effort: h.effort, Trigger: fired.Trigger,
+		ScheduledFor: fired.ScheduledFor}); err != nil {
 		h.cfg.Log.Error("provider turn not logged", "turn", turn, "err", err)
 		h.turns--
 		h.turn = ""
@@ -1178,11 +1200,12 @@ func (h *Host) draft(d event.EventDraft) {
 		return
 	case event.KindTurnStarted:
 		// The provider went on by itself. While a turn is open the work is that turn's; a stopping host starts none.
-		// The adapter's draft is never written: the host writes the turn's start with its own facts.
+		// The adapter's draft is never written: the host writes the turn's start with its own facts, taking only what
+		// fired it from the draft.
 		if h.turn != "" || h.stopped || h.shutdownIdle {
 			return
 		}
-		h.startProviderTurn()
+		h.startProviderTurn(providerTrigger(d))
 		return
 	case event.KindAssistantText:
 		var p event.AssistantText

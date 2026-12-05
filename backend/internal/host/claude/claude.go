@@ -309,8 +309,9 @@ func (r *run) command(c event.Command) {
 			}
 			return
 		}
-		// A stop of the background work interrupts no turn: the sidecar ignores it while one is open.
-		if r.turn && (bad || !p.Background) {
+		// A stop of the background work interrupts no turn: the sidecar ignores it while one is open. Nor does the
+		// stop of one task (taskId): the sidecar stops that task alone.
+		if r.turn && (bad || !p.Background && p.TaskID == "") {
 			r.interrupted = true
 		}
 	case event.CmdHostShutdown:

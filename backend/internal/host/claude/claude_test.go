@@ -420,6 +420,21 @@ func TestTurn_interrupt(t *testing.T) {
 	}
 }
 
+// The stop of one task reaches the sidecar with its task id, during a turn.
+func TestTurn_taskStopPassesTaskID(t *testing.T) {
+	r := newRig(t, opts{})
+	r.send("m1", "wait")
+	r.waitCmds("message.send", 1)
+	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{TaskID: "task-1"})); err != nil {
+		t.Fatal(err)
+	}
+	c := r.waitCmds("turn.interrupt", 1)
+	var p event.TurnInterrupt
+	if c[0].ID != "i1" || json.Unmarshal(c[0].Data, &p) != nil || p.TaskID != "task-1" || p.Background || p.Shells {
+		t.Errorf("the sidecar got %s %s", c[0].ID, c[0].Data)
+	}
+}
+
 // The sidecar dies mid-turn: the turn fails as adapter_exited, its open request expires, and the next message
 // starts a new sidecar that resumes.
 func TestCrash_midTurn(t *testing.T) {

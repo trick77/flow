@@ -421,6 +421,32 @@ func TestInterruptTurn_backgroundIntent(t *testing.T) {
 	}
 }
 
+// A task id goes through to the host as the stop of that one task; together with background or shells it is
+// refused with the field named.
+func TestInterruptTurn_taskID(t *testing.T) {
+	r := newRig(t)
+	if c := r.post(t, "/s/"+r.id+"/interrupt", `{"taskId":"task-7"}`); c != http.StatusNoContent {
+		t.Fatalf("task stop: %d", c)
+	}
+	var p event.TurnInterrupt
+	if c := r.fake.last(); c.Kind != event.CmdTurnInterrupt || json.Unmarshal(c.Data, &p) != nil ||
+		p.TaskID != "task-7" || p.Background || p.Shells {
+		t.Errorf("task stop sent %s %s", c.Kind, c.Data)
+	}
+	for _, body := range []string{`{"taskId":"task-7","background":true}`, `{"taskId":"task-7","shells":true}`} {
+		resp, err := http.Post(r.srv.URL+"/s/"+r.id+"/interrupt", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var e apitypes.Error
+		_ = json.NewDecoder(resp.Body).Decode(&e)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest || e.Code != apitypes.ErrorCodeInvalidRequest || e.Field != "taskId" {
+			t.Errorf("interrupt %s: %d %+v, want invalid_request on taskId", body, resp.StatusCode, e)
+		}
+	}
+}
+
 // A stream of a session whose sandbox is stopped asks for the sandbox ever more rarely (each look takes the
 // project's lock and asks Incus), and at once when the sandbox changes (the owner started it).
 func TestStream_stoppedSandboxBacksOffAndWakesOnAChange(t *testing.T) {

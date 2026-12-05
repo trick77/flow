@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -266,6 +267,69 @@ func TestInterrupt_noTurnReachesTheAdapter(t *testing.T) {
 	}
 	if hello := r.h.Hello(0); hello.Status != status || hello.Busy {
 		t.Errorf("hello %+v after the interrupt, want status %s", hello, status)
+	}
+}
+
+// The stop of one task reaches the adapter with its task id, while a turn runs too, and interrupts no turn; with
+// background or shells it is refused.
+func TestInterrupt_taskStop(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	if _, err := r.h.Command(send(t, "m1", "run the workflow")); err != nil {
+		t.Fatal(err)
+	}
+	<-f.got
+	if _, err := r.h.Command(cmd(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{TaskID: "task-1"})); err != nil {
+		t.Fatal(err)
+	}
+	c := adapterGot(t, f)
+	var p event.TurnInterrupt
+	if c.Kind != event.CmdTurnInterrupt || c.ID != "i1" || json.Unmarshal(c.Data, &p) != nil || p.TaskID != "task-1" {
+		t.Fatalf("adapter got %+v, want the task stop i1", c)
+	}
+	r.h.mu.Lock()
+	interrupting := r.h.interruptCmd
+	r.h.mu.Unlock()
+	if interrupting != "" {
+		t.Errorf("the task stop interrupts the turn (%s)", interrupting)
+	}
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	r.waitKind(event.KindTurnEnded, 1)
+	// No turn open: it still reaches the adapter.
+	if _, err := r.h.Command(cmd(t, "i2", event.CmdTurnInterrupt, event.TurnInterrupt{TaskID: "task-2"})); err != nil {
+		t.Fatal(err)
+	}
+	c = adapterGot(t, f)
+	p = event.TurnInterrupt{}
+	if c.ID != "i2" || json.Unmarshal(c.Data, &p) != nil || p.TaskID != "task-2" {
+		t.Fatalf("adapter got %+v, want the task stop i2", c)
+	}
+	for i, bad := range []event.TurnInterrupt{{TaskID: "task-3", Background: true}, {TaskID: "task-3", Shells: true}} {
+		if _, err := r.h.Command(cmd(t, "bad"+strconv.Itoa(i), event.CmdTurnInterrupt, bad)); err == nil {
+			t.Errorf("%+v accepted", bad)
+		}
+	}
+}
+
+// A provider turn a schedule fired carries the draft's trigger and scheduledFor on the turn.started the host writes;
+// a trigger the contract does not list is dropped with its time.
+func TestProviderTurn_trigger(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	due := time.Date(2026, 12, 5, 9, 30, 0, 0, time.UTC)
+	f.out <- draft(event.KindTurnStarted, event.TurnStarted{Origin: event.TurnOriginProvider,
+		Trigger: event.TurnTriggerWakeup, ScheduledFor: &due, Model: "not-the-hosts"})
+	p, _ := turnStartedOf(t, r.waitKind(event.KindTurnStarted, 1), 1)
+	if p.Trigger != event.TurnTriggerWakeup || p.ScheduledFor == nil || !p.ScheduledFor.Equal(due) ||
+		p.Model != "claude-opus-5-5" || p.Origin != event.TurnOriginProvider {
+		t.Errorf("turn.started %+v", p)
+	}
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	r.waitKind(event.KindTurnEnded, 1)
+	f.out <- draft(event.KindTurnStarted, event.TurnStarted{Trigger: "alarm", ScheduledFor: &due})
+	p, _ = turnStartedOf(t, r.waitKind(event.KindTurnStarted, 2), 2)
+	if p.Trigger != "" || p.ScheduledFor != nil {
+		t.Errorf("unknown trigger kept: %+v", p)
 	}
 }
 

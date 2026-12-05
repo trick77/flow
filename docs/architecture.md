@@ -263,7 +263,11 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
   `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`, `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0` and
   `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1`: Flow is the only channel to a session, and messages,
   sessions, remote control or plugins arriving outside it are invisible to the owner. Workflows, `/loop`,
-  `ScheduleWakeup` and cron stay on deliberately: they run inside the session, and the timeline will show them.
+  `ScheduleWakeup` and cron stay on deliberately: they run inside the session, and Flow shows them: the sidecar
+  turns them into `schedule.updated` snapshots and marks the turn a schedule fired (`turn.started.trigger`), and a
+  task row's stop stops that one task (`turn.interrupt {taskId}`). The SDK runs with `perTaskStopAffordance`, so a
+  turn's stop spares running workflows. Scheduled prompts are session-only (a durable cron is downgraded): they die
+  with the host, which is why scheduled work keeps a host from its idle stop ("Session idle").
   `env` replaces the CLI's environment instead of adding to it, so the sidecar passes its own environment plus
   Flow's variables. `agents` = the role's subagent definitions (description, prompt, model, effort, tools or
   disallowed tools), only for a session with a role; no `maxTurns`: it is a soft stop the main model continues past
@@ -459,7 +463,7 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
   ([settings](https://code.claude.com/docs/en/settings)). The env adds `DISABLE_AUTOUPDATER=1`,
   `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`, `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0`,
   `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1` (no background sessions, agent teams or plugins outside
-  Flow's view; workflows, `/loop`, `ScheduleWakeup` and cron stay on, to be shown in the timeline later) and
+  Flow's view; workflows, `/loop`, `ScheduleWakeup` and cron stay on, shown in the timeline) and
   `CLAUDE_AGENT_SDK_CLIENT_APP=flow/<version>` and `CLAUDE_CODE_ENTRYPOINT=flow` (owner's decision; the variable is
   not documented in [env-vars](https://code.claude.com/docs/en/env-vars), and `flow` is not one of the entrypoint
   names the CLI knows, so what the CLI does with it is **provisional**).
@@ -851,6 +855,12 @@ without activity: a command (message, reply, interrupt, settings), a log event, 
 attaching the session's terminal or typing in it (output alone does not count). An open turn at work keeps the host
 however long it logs nothing (a long tool call). Waiting for an approval, a question or a plan does not count, nor do
 those requests' resolutions or status changes: a turn waiting on the owner is stopped.
+Work the agent scheduled keeps the host too, however long nothing happens (owner decision): while the session's last
+`schedule.updated` is not empty (a pending `ScheduleWakeup`, a `/loop` or session cron), the idle stop leaves the host
+running, since the schedules live in the agent process and a stop would silently drop them. The snapshot itself is no
+activity, so an emptied schedule lets the usual clock stop the host. Flow keeps that state in memory from the mirrored
+log; after a Flow restart it reads a candidate's log once (its last snapshot, none after a later host start) before
+deciding. A host that ends (stopped, lost, the sandbox stopped) has nothing scheduled any more.
 The sandbox stays up; a sandbox that does not run is never started for the rule. The stop is the host's graceful
 shutdown: an open request ends `expired`, a running turn `interrupted`; a later answer is refused
 `request_not_pending`. The clock lives in Flow's memory: a Flow restart restarts every clock, so a running host gets
