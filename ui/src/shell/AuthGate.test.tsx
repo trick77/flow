@@ -6,6 +6,7 @@ import { resources } from "../i18n/resources";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { installPush } from "../test/fakePush";
 import { AccountContext, AuthGate, SignIn } from "./AuthGate";
+import { UserMenu } from "./UserMenu";
 
 const en = resources.en;
 
@@ -226,6 +227,21 @@ describe("AuthGate", () => {
     await act(async () => {});
     expect(screen.getByText(en.shell.empty)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: en.shell.signIn })).toBeNull();
+  });
+
+  it.each([
+    ["Jan (admin)", "J"],
+    ["Jan - Ops", "JO"],
+    ["Jan Saner", "JS"],
+  ])("shows %s as %s in the avatar", (name, letters) => {
+    const { container } = render(
+      <AccountContext.Provider value={{ name, signOut: vi.fn() }}>
+        <UserMenu />
+      </AccountContext.Provider>,
+    );
+    expect(container.querySelector(".avatar")).toHaveTextContent(
+      new RegExp(`^${letters}$`),
+    );
   });
 
   describe("with push on", () => {
