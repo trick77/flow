@@ -118,6 +118,10 @@ type Service struct {
 	// one read a log at a time.
 	recovering sync.WaitGroup
 	recoverOne sync.Mutex
+	// sweeping lets one Sweep run at a time (a bring-up's and RunIdle's); sweptAt is RunIdle's last look for pending
+	// cleanups (zero: none yet), owned by RunIdle's goroutine.
+	sweeping sync.Mutex
+	sweptAt  time.Time
 
 	mu      sync.Mutex
 	base    context.Context
@@ -930,24 +934,58 @@ func scheduleChange(e event.Event) (pending, ok bool) {
 	return false, false
 }
 
-// RunIdle applies the idle stop at once and then every IdleTick until ctx ends; at once returns while IdleStopAfter
-// is 0.
+// SweepEvery is how often RunIdle retries the pending cleanups of archived sessions while the sandbox is warm: a
+// container an archive could not remove would otherwise run until the next bring-up.
+const SweepEvery = 10 * time.Minute
+
+// RunIdle applies the idle stop (a no-op while IdleStopAfter is 0) at once and then every IdleTick until ctx ends,
+// and retries pending cleanups at most every SweepEvery (sweepPending).
 func (s *Service) RunIdle(ctx context.Context) {
-	if s.IdleStopAfter <= 0 {
-		return
-	}
 	t := time.NewTicker(cmp.Or(s.IdleTick, DefaultIdleTick))
 	defer t.Stop()
 	for {
 		if _, err := s.IdleStop(ctx); err != nil && ctx.Err() == nil {
 			s.Log.Warn("stop idle session hosts", "err", err)
 		}
+		s.sweepPending(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
 	}
+}
+
+// sweepPending runs Sweep when SweepEvery passed since its last look, an archived session's cleanup is pending and
+// the sandbox is warm; it never starts the sandbox. The first call only starts the clock: the bring-up swept.
+func (s *Service) sweepPending(ctx context.Context) {
+	now := s.now()
+	if s.sweptAt.IsZero() {
+		s.sweptAt = now
+		return
+	}
+	if now.Sub(s.sweptAt) < SweepEvery || ctx.Err() != nil {
+		return
+	}
+	s.sweptAt = now
+	list, err := s.Store.List(ctx, ListFilter{Archived: true, CleanupPending: true})
+	if err != nil {
+		s.Log.Warn("archived sessions to clean up", "err", err)
+		return
+	}
+	if len(list) == 0 {
+		return
+	}
+	api, err := s.Sandboxes.Warm(ctx)
+	if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound) ||
+		errors.Is(err, sandboxes.ErrMayRun) {
+		return // the next bring-up sweeps
+	}
+	if err != nil {
+		s.Log.Warn("archived sessions to clean up", "err", err)
+		return
+	}
+	s.Sweep(ctx, api)
 }
 
 // GoIdle runs RunIdle in the background, held for WaitIdle.
@@ -1539,8 +1577,11 @@ func losesWork(c apitypes.ArchiveCheck) bool {
 }
 
 // Sweep finishes the archives of every project made while the sandbox was stopped (terminals, host, worktrees), now
-// that api reaches its flowd: called after every bring-up. A failure is logged and stays pending for the next one.
+// that api reaches its flowd, and those whose cleanup failed: called after every bring-up and by RunIdle every
+// SweepEvery while the sandbox is warm. A failure is logged once per session and try, and stays pending.
 func (s *Service) Sweep(ctx context.Context, api flowdproto.API) {
+	s.sweeping.Lock()
+	defer s.sweeping.Unlock()
 	list, err := s.Store.List(ctx, ListFilter{Archived: true, CleanupPending: true})
 	if err != nil {
 		s.Log.Warn("archived sessions to clean up", "err", err)
