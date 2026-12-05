@@ -66,6 +66,8 @@ var Routes = []Route{
 	{"GET", "/api/sessions/{sessionId}/events", "streamSessionEvents", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.StreamSessionEvents }},
 	{"GET", "/api/sessions/{sessionId}/log", "readSessionLog", "timeline", false, true, func(a *Areas) http.HandlerFunc { return a.Timeline.ReadSessionLog }},
 	{"POST", "/api/sessions/{sessionId}/messages", "sendMessage", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.SendMessage }},
+	{"PUT", "/api/sessions/{sessionId}/attachments/{attachmentId}", "uploadAttachment", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.UploadAttachment }},
+	{"GET", "/api/sessions/{sessionId}/attachments/{attachmentId}", "readAttachment", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.ReadAttachment }},
 	{"POST", "/api/sessions/{sessionId}/queue/{messageId}/send-now", "sendQueuedNow", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.SendQueuedNow }},
 	{"DELETE", "/api/sessions/{sessionId}/queue/{messageId}", "removeQueued", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.RemoveQueued }},
 	{"POST", "/api/sessions/{sessionId}/interrupt", "interruptTurn", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.InterruptTurn }},

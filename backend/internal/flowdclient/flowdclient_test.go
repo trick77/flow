@@ -261,3 +261,64 @@ func TestPreviewLog(t *testing.T) {
 		t.Errorf("put for an unknown session: %v", err)
 	}
 }
+
+// An attachment goes as the raw body to its route and comes back as the raw response body, not JSON. A 404 without
+// flowd's not_found (a flowd predating the routes) is ErrUnsupported; not_found stays ErrNotFound.
+func TestAttachment(t *testing.T) {
+	png := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{0}, 32)...)
+	var gotMethod, gotPath, gotType string
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath, gotType = r.Method, r.URL.EscapedPath(), r.Header.Get("Content-Type")
+		gotBody, _ = io.ReadAll(r.Body)
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/v1/sessions/old/"):
+			http.NotFound(w, r)
+		case strings.HasPrefix(r.URL.Path, "/v1/sessions/gone/"):
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":"not_found"}`))
+		case strings.HasPrefix(r.URL.Path, "/v1/sessions/huge/"):
+			_, _ = w.Write(bytes.Repeat([]byte{1}, flowdproto.MaxAttachment+1))
+		case r.Method == http.MethodGet:
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(png)
+		default:
+			_, _ = w.Write([]byte(`{"mediaType":"image/png","size":40}`))
+		}
+	}))
+	defer srv.Close()
+	ctx := t.Context()
+	c := NewDialer().Dial(flowdproto.Endpoint{Address: strings.TrimPrefix(srv.URL, "http://"), Token: "t"})
+	info, err := c.PutAttachment(ctx, "s1", "a/1", png)
+	if err != nil || info != (flowdproto.AttachmentInfo{MediaType: "image/png", Size: 40}) {
+		t.Fatalf("put: %+v, %v", info, err)
+	}
+	if gotMethod != http.MethodPut || gotPath != "/v1/sessions/s1/attachments/a%2F1" ||
+		gotType != "application/octet-stream" || !bytes.Equal(gotBody, png) {
+		t.Errorf("put: %s %s (%s), %d body bytes", gotMethod, gotPath, gotType, len(gotBody))
+	}
+	b, err := c.Attachment(ctx, "s1", "a1")
+	if err != nil || !bytes.Equal(b, png) {
+		t.Fatalf("get: %d bytes, %v", len(b), err)
+	}
+	if gotMethod != http.MethodGet || gotPath != "/v1/sessions/s1/attachments/a1" {
+		t.Errorf("get: %s %s", gotMethod, gotPath)
+	}
+	if _, err := c.Attachment(ctx, "huge", "a1"); err == nil {
+		t.Error("a body beyond MaxAttachment was taken")
+	}
+	if _, err := c.PutAttachment(ctx, "old", "a1", png); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("put to a flowd without the route: %v", err)
+	}
+	if _, err := c.Attachment(ctx, "old", "a1"); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("get from a flowd without the route: %v", err)
+	}
+	if _, err := c.PutAttachment(ctx, "gone", "a1", png); !errors.Is(err, flowdproto.ErrNotFound) ||
+		errors.Is(err, ErrUnsupported) {
+		t.Errorf("put for an unknown session: %v", err)
+	}
+	if _, err := c.Attachment(ctx, "gone", "a1"); !errors.Is(err, flowdproto.ErrNotFound) ||
+		errors.Is(err, ErrUnsupported) {
+		t.Errorf("get of an unknown attachment: %v", err)
+	}
+}

@@ -885,6 +885,9 @@ type SessionCreate struct {
 	// Else derived from the first message.
 	Title   string         `json:"title,omitempty"`
 	Message *MessageCreate `json:"message,omitempty"`
+	// Make the session from `message` (title, clientId idempotency) but do not send it: the browser sends it with
+	// sendMessage under the same clientId once its images are uploaded. Only with `message`.
+	HoldMessage bool `json:"holdMessage,omitempty"`
 }
 
 // SessionUpdate is part of the contract.
@@ -999,6 +1002,20 @@ type MessageCreate struct {
 	Interrupt bool `json:"interrupt,omitempty"`
 	// Run `text` as a shell command in the session (bash mode) instead of sending it to the agent.
 	Shell bool `json:"shell,omitempty"`
+	// Images uploaded before with uploadAttachment, at most 10 and 20 MiB together. Not with shell.
+	Attachments []Attachment `json:"attachments,omitempty"`
+}
+
+// Attachment: A reference to an image stored with the session; the bytes never travel in a command or an event.
+type Attachment struct {
+	// UUID the browser picks; names the stored file.
+	ID string `json:"id"`
+	// Original file name, display only.
+	Name string `json:"name"`
+	// One of image/png, image/jpeg, image/gif, image/webp; display only, readers detect the type from the bytes.
+	MediaType string `json:"mediaType"`
+	// Bytes.
+	Size int64 `json:"size"`
 }
 
 // InterruptRequest is part of the contract.

@@ -212,13 +212,26 @@ const (
 // MessageOriginValues lists every MessageOrigin.
 var MessageOriginValues = []MessageOrigin{MessageOriginUser, MessageOriginParentSession, MessageOriginChildReport}
 
+// Attachment: A reference to an image stored with the session; the bytes never travel in a command or an event.
+type Attachment struct {
+	// UUID the browser picks; names the stored file.
+	ID string `json:"id"`
+	// Original file name, display only.
+	Name string `json:"name"`
+	// One of image/png, image/jpeg, image/gif, image/webp; display only, readers detect the type from the bytes.
+	MediaType string `json:"mediaType"`
+	// Bytes.
+	Size int64 `json:"size"`
+}
+
 // UserMessage is part of the contract.
 type UserMessage struct {
 	MessageID string        `json:"messageId"`
 	Text      string        `json:"text"`
 	Origin    MessageOrigin `json:"origin"`
 	// The sending session for origin parent_session and child_report.
-	FromSession string `json:"fromSession,omitempty"`
+	FromSession string       `json:"fromSession,omitempty"`
+	Attachments []Attachment `json:"attachments,omitempty"`
 }
 
 // MessageQueued is part of the contract.
@@ -229,7 +242,8 @@ type MessageQueued struct {
 	FromSession string        `json:"fromSession,omitempty"`
 	// Queued at the head, not the tail: a message that interrupts the turn, or a queued one sent now (logged again
 	// under its id, which moves it to the head).
-	Front bool `json:"front,omitempty"`
+	Front       bool         `json:"front,omitempty"`
+	Attachments []Attachment `json:"attachments,omitempty"`
 }
 
 // DequeueReason is part of the contract.
@@ -895,6 +909,7 @@ type MessageSend struct {
 	Origin      MessageOrigin `json:"origin"`
 	FromSession string        `json:"fromSession,omitempty"`
 	WhenBusy    WhenBusy      `json:"whenBusy,omitempty"`
+	Attachments []Attachment  `json:"attachments,omitempty"`
 }
 
 // MessageSendNow is part of the contract.

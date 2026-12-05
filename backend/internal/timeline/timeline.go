@@ -373,6 +373,10 @@ func (a *API) SendMessage(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apitypes.Invalid(field))
 		return
 	}
+	if !sessions.ValidAttachments(in.Attachments) || in.Shell && len(in.Attachments) > 0 {
+		httpapi.WriteError(w, apitypes.Invalid("attachments"))
+		return
+	}
 	if in.Shell {
 		// Bash mode: the host runs it outside any turn, never queues it; interrupt means nothing here.
 		if _, err := a.Sessions.Command(r.Context(), se.ID, in.ClientID, event.CmdShellRun,
@@ -387,8 +391,11 @@ func (a *API) SendMessage(w http.ResponseWriter, r *http.Request) {
 	if in.Interrupt {
 		whenBusy = event.WhenBusyInterrupt
 	}
+	// flowd commits the uploaded attachments the command names before the host sees it, and refuses one never
+	// uploaded (invalid_request).
 	res, err := a.Sessions.Command(r.Context(), se.ID, in.ClientID, event.CmdMessageSend, event.MessageSend{
-		MessageID: in.ClientID, Text: in.Text, Origin: event.MessageOriginUser, WhenBusy: whenBusy})
+		MessageID: in.ClientID, Text: in.Text, Origin: event.MessageOriginUser, WhenBusy: whenBusy,
+		Attachments: eventAttachments(in.Attachments)})
 	if err != nil {
 		httpapi.WriteError(w, err)
 		return

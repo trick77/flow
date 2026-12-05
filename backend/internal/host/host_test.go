@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/hostproto"
+	"github.com/trick77/flow/internal/layout"
 )
 
 const sid = "0193a8f2-9000-7000-8000-0000000000d1"
@@ -903,5 +905,153 @@ func TestPaceAndRecordingErrors(t *testing.T) {
 	}
 	if got := idTail("0193a8f2-9100-7000-8000-00000000b001"); got != "0000b001" {
 		t.Errorf("idTail = %q", got)
+	}
+}
+
+// The attachments directory lies beside the log: layout's for the default log, the test root's for a test's.
+func TestAttachmentsDir(t *testing.T) {
+	if got := attachmentsDir(layout.EventLog(sid)); got != layout.AttachmentsDir(sid) {
+		t.Errorf("default root %q, want %q", got, layout.AttachmentsDir(sid))
+	}
+	if got := attachmentsDir("/tmp/x/events.jsonl"); got != "/tmp/x/attachments" {
+		t.Errorf("test root %q", got)
+	}
+}
+
+// attachments are two images of a message, as flowd committed them.
+var attachments = []event.Attachment{{ID: "a1", Name: "one.png", MediaType: "image/png", Size: 3},
+	{ID: "a2", Name: "two.jpg", MediaType: "image/jpeg", Size: 4}}
+
+func sendWith(t *testing.T, id, text string, as []event.Attachment) event.Command {
+	return cmd(t, id, event.CmdMessageSend, event.MessageSend{MessageID: id, Text: text,
+		Origin: event.MessageOriginUser, Attachments: as})
+}
+
+// nextSend is the next message.send the adapter gets, other commands skipped.
+func nextSend(t *testing.T, f *fakeAdapter) event.MessageSend {
+	t.Helper()
+	for {
+		select {
+		case c := <-f.got:
+			if c.Kind != event.CmdMessageSend {
+				continue
+			}
+			var m event.MessageSend
+			if err := json.Unmarshal(c.Data, &m); err != nil {
+				t.Fatal(err)
+			}
+			return m
+		case <-time.After(3 * time.Second):
+			t.Fatal("the adapter got no message.send")
+			return event.MessageSend{}
+		}
+	}
+}
+
+func endTurn(f *fakeAdapter, outcome event.TurnOutcome) {
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: outcome, DurationMs: 1})
+}
+
+// A message's attachments go into message.user and to the adapter, sent idle or after waiting in the queue.
+func TestAttachments_idleAndQueued(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	if _, err := r.h.Command(sendWith(t, "m1", "idle", attachments)); err != nil {
+		t.Fatal(err)
+	}
+	if m := nextSend(t, f); m.MessageID != "m1" || !slices.Equal(m.Attachments, attachments) {
+		t.Errorf("adapter got %+v", m)
+	}
+	if _, err := r.h.Command(sendWith(t, "m2", "queued", attachments[1:])); err != nil {
+		t.Fatal(err)
+	}
+	evs := r.waitKind(event.KindMessageQueued, 1)
+	if q := payloads[event.MessageQueued](t, evs, event.KindMessageQueued); !slices.Equal(q[0].Attachments, attachments[1:]) {
+		t.Errorf("message.queued %+v", q[0])
+	}
+	endTurn(f, event.TurnOutcomeCompleted)
+	if m := nextSend(t, f); m.MessageID != "m2" || !slices.Equal(m.Attachments, attachments[1:]) {
+		t.Errorf("adapter got %+v after the turn", m)
+	}
+	u := payloads[event.UserMessage](t, r.waitKind(event.KindMessageUser, 2), event.KindMessageUser)
+	if !slices.Equal(u[0].Attachments, attachments) || !slices.Equal(u[1].Attachments, attachments[1:]) {
+		t.Errorf("message.user %+v, %+v", u[0], u[1])
+	}
+}
+
+// A queue recovered from the log keeps the attachments of its messages.
+func TestAttachments_restart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	f := newFake()
+	r := start(t, path, f)
+	_, _ = r.h.Command(send(t, "m1", "first"))
+	_, _ = r.h.Command(sendWith(t, "m2", "queued before the crash", attachments))
+	nextSend(t, f)
+	r.stop()
+
+	f = newFake()
+	r = start(t, path, f)
+	if m := nextSend(t, f); m.MessageID != "m2" || !slices.Equal(m.Attachments, attachments) {
+		t.Errorf("adapter got %+v after the restart", m)
+	}
+	u := payloads[event.UserMessage](t, r.waitKind(event.KindMessageUser, 2), event.KindMessageUser)
+	if !slices.Equal(u[1].Attachments, attachments) {
+		t.Errorf("message.user %+v", u[1])
+	}
+}
+
+// A queued message sent now is logged again with its attachments and reaches the adapter with them.
+func TestAttachments_sendNow(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	_, _ = r.h.Command(send(t, "m1", "first"))
+	nextSend(t, f)
+	_, _ = r.h.Command(send(t, "m2", "plain"))
+	_, _ = r.h.Command(sendWith(t, "m3", "with images", attachments))
+	if _, err := r.h.Command(cmd(t, "n1", event.CmdMessageSendNow, event.MessageSendNow{MessageID: "m3"})); err != nil {
+		t.Fatal(err)
+	}
+	q := payloads[event.MessageQueued](t, r.waitKind(event.KindMessageQueued, 3), event.KindMessageQueued)
+	if last := q[2]; last.MessageID != "m3" || !last.Front || !slices.Equal(last.Attachments, attachments) {
+		t.Errorf("message.queued %+v", last)
+	}
+	endTurn(f, event.TurnOutcomeInterrupted)
+	if m := nextSend(t, f); m.MessageID != "m3" || !slices.Equal(m.Attachments, attachments) {
+		t.Errorf("adapter got %+v", m)
+	}
+}
+
+// Removing a queued message deletes its attachment files, and only those.
+func TestAttachments_removeDeletesTheFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "events.jsonl")
+	att := filepath.Join(dir, "attachments")
+	if err := os.MkdirAll(att, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"a1", "a2", "keep"} {
+		if err := os.WriteFile(filepath.Join(att, id), []byte("img"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := newFake()
+	r := start(t, path, f)
+	_, _ = r.h.Command(send(t, "m1", "first"))
+	nextSend(t, f)
+	_, _ = r.h.Command(sendWith(t, "m2", "queued", append(slices.Clone(attachments),
+		event.Attachment{ID: "../events.jsonl", Name: "x"})))
+	if _, err := r.h.Command(cmd(t, "x1", event.CmdMessageRemove, event.MessageRemove{MessageID: "m2"})); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"a1", "a2"} {
+		if _, err := os.Stat(filepath.Join(att, id)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: %v, want it removed", id, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(att, "keep")); err != nil {
+		t.Errorf("another message's file: %v", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("an id outside the directory reached the log: %v", err)
 	}
 }

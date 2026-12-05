@@ -113,6 +113,10 @@ type Fake struct {
 	previewLogs     map[string]flowdproto.PreviewLog
 	previewLogPuts  int
 	previewLogDrops int
+	// attachments holds PutAttachment's images by session id and attachment id (attachmentKey); attachmentPuts
+	// counts calls.
+	attachments    map[string]*attachment
+	attachmentPuts int
 	// files holds SetFiles' contents by session id, then path.
 	files map[string]map[string]string
 	// cleanupFails holds the sessions whose archive fails with ErrCleanupIncomplete (SetCleanupFails).
@@ -396,9 +400,11 @@ func (f *Fake) StopSession(_ context.Context, id string, remove bool) error {
 	}
 	h.state.Unit = flowdproto.UnitInactive
 	f.dropSecrets(id)
+	f.pruneAttachments(id)
 	if remove {
 		// flowd drops it before the leftovers' cleanup, so a failing one has dropped it too.
 		delete(f.previewLogs, id)
+		f.dropPending(id)
 	}
 	if remove && f.cleanupFails[id] {
 		f.notify()
@@ -486,6 +492,25 @@ func (f *Fake) Command(_ context.Context, c event.Command) (flowdproto.CommandRe
 	if !ok {
 		return flowdproto.CommandResult{}, fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, c.Session)
 	}
+	// flowd commits a message's attachments before the command reaches the host, duplicates included, and moves the
+	// ones it committed back to pending when the host does not take the command.
+	if m := (event.MessageSend{}); c.Kind == event.CmdMessageSend && json.Unmarshal(c.Data, &m) == nil &&
+		len(m.Attachments) > 0 {
+		moved, err := f.commitAttachments(c.Session, m.Attachments)
+		if err != nil {
+			return flowdproto.CommandResult{}, err
+		}
+		res, err := f.hostCommand(h, c)
+		if err != nil {
+			f.uncommitAttachments(c.Session, moved)
+		}
+		return res, err
+	}
+	return f.hostCommand(h, c)
+}
+
+// hostCommand is the host's part of Command; callers hold mu.
+func (f *Fake) hostCommand(h *host, c event.Command) (flowdproto.CommandResult, error) {
 	if h.cmds[c.ID] {
 		return flowdproto.CommandResult{ID: c.ID, Duplicate: true, Queued: queued(h, c)}, nil
 	}
@@ -530,7 +555,7 @@ func (f *Fake) apply(h *host, cmd string, p any) {
 		if h.turn != "" && p.WhenBusy != event.WhenBusyInterrupt {
 			h.queue = append(h.queue, *p)
 			f.append(h, event.KindMessageQueued, cmd, event.MessageQueued{MessageID: p.MessageID, Text: p.Text,
-				Origin: p.Origin, FromSession: p.FromSession})
+				Origin: p.Origin, FromSession: p.FromSession, Attachments: p.Attachments})
 			return
 		}
 		if h.turn != "" {
@@ -631,7 +656,7 @@ func (f *Fake) startTurn(h *host, cmd string, m event.MessageSend) {
 	h.turn = "t-" + strconv.Itoa(h.turns)
 	h.started = f.Now()
 	f.append(h, event.KindMessageUser, cmd, event.UserMessage{MessageID: m.MessageID, Text: m.Text,
-		Origin: m.Origin, FromSession: m.FromSession})
+		Origin: m.Origin, FromSession: m.FromSession, Attachments: m.Attachments})
 	f.append(h, event.KindTurnStarted, cmd, event.TurnStarted{MessageID: m.MessageID, Provider: h.spec.Provider,
 		Model: h.spec.Model, Effort: h.spec.Effort})
 	f.setStatus(h, event.SessionStatusWorking)

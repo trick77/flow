@@ -430,12 +430,28 @@ against targeted escapes.
 | work volume `/srv/flow-work/work/<project-dir>/.sessions/<name>/<repo>` | worktrees; agent cwd = the one worktree, or the session dir with several | spec; "Agent working directory"; unpushed work survives a rebuild |
 | work volume `/srv/flow-work/sessions/<id>/events.jsonl` | logs | outside work trees: no git noise, survives worktree removal and a rebuild |
 | work volume `/srv/flow-work/sessions/<id>/spec.json`, `/srv/flow-work/session-dirs/<project-dir>/<name>` | host spec; which session id owns a session directory | the log is served with no host running; no session adopts another's worktrees; a session resumes after a rebuild |
+| work volume `/srv/flow-work/sessions/<id>/attachments/<att>`, `attachments/.pending/<att>` | a session's image attachments (agent 0640 in agent 0750) | beside the log they belong to; kept on archive like it |
 | root fs `/var/lib/flow/jobs/<id>.{log,json}` (root 0700) | setup scripts' logs and results | the result is the marker that a script ran; root's, so no planted link is followed |
 | root fs `/opt/flow/releases/<v>/`, `/etc/flow/` | flowd, sidecar, config, Claude settings layer | versioned, root-owned |
 | home volume `/srv/flow-home/` | `claude/` (`CLAUDE_CONFIG_DIR`), `config/` + `data/` (XDG for OpenCode), `agent-config/` (config sync), `cache/{go-mod,go-build,golangci-lint,npm}` | one volume, kept apart from the root filesystem so it outlives a rebuild; the build and lint caches live there so a gate in a rebuilt sandbox starts warm (measured: a per-container GOCACHE left every new sandbox compiling ship, the project and the lint analysis cold), both are safe for concurrent use and Go trims unused build-cache entries itself |
 | image `/opt/ms-playwright` | Playwright's browsers | the volume is not mounted when the image is built |
 | tmpfs `/run/flow/` | sockets, `credentials/` (gh hosts.yml, provider env), `session-env/<id>.env` (root 0700: each host unit's EnvironmentFile), `secrets/<id>/<name>` and `secrets/<id>/.pending/<key>` (agent 0600 in agent 0700 directories, root 0711 above: a session's secrets and the values staged for its open secret requests, see 5), `projects.json` (the project list for `list_projects`), `preview.json` (root 0644: scheme, domain, port of preview addresses for `preview`; absent while previews are off, see 6), `preview-log/<id>.json` (root 0644 in root 0711: a session's preview request log for `preview`'s `requests`, see 6) | gone at reboot, never on disk |
 
+- **Attachments.** `PUT /v1/sessions/{id}/attachments/{att}` stores an image (PNG, JPEG, GIF or WebP by its bytes,
+  `flowdproto.AttachmentType`; at most 3.7 MB, which base64 keeps under the model API's 5 MB per image) as
+  pending; a `message.send` naming its id commits it (rename to
+  `attachments/<att>`) before the command reaches the host, and one naming an id never uploaded is refused, so the
+  host and the log only ever see committed ones. A committed image is never replaced: a later put of its id keeps the
+  bytes. A message takes at most 10, 20 MiB together (the files' real sizes, checked before anything moves). Pending
+  ones older than 24 h go on the next put and on every stop; an archive drops `.pending` whole, and a session holds at
+  most 40 pending ones (a re-put of one is fine). Events carry only references (id, name,
+  type, size); `GET .../attachments/{att}` serves the committed bytes with no host running, an archived session's
+  too, since an archive keeps `attachments/` with `events.jsonl` and `spec.json`. flowd writes there through an
+  `os.Root` and never follows a link the agent planted. The server's `uploadAttachment` checks the bytes itself
+  (too large, empty or no image: `invalid_request`) and starts a stopped sandbox, as a message does;
+  `readAttachment` reads like the log (never starts one: `sandbox_unavailable`), detects the type again (bytes from
+  the sandbox are untrusted: no image is `not_found`) and serves them `nosniff`, sandboxed by CSP, cached immutable.
+  A first message at session create takes no attachments: the UI uploads and sends them after the create.
 - **Project namespace.** Every project's checkouts, worktrees and directory claims sit below its `<project-dir>`:
   session names are unique only per project, and the repository directory drops the owner (`owner1/foo` and
   `owner2/foo` are both `foo`). Within one project a second repository of the same name is refused when it is
@@ -991,7 +1007,8 @@ the agent's state, best effort (a failure is logged, never the archive's): Claud
 `projects/<cwd>/<id>/` and `session-env/<id>` (an emptied `projects/<cwd>` too; links on the way are not
 followed), the SDK recording (`sdk.jsonl`), and an OpenCode session's `ses_<id>` on opencode serve (`DELETE
 /api/session/{id}`; serve down or refusing leaves a marker in `/var/lib/flow/opencode-drop/` for a later retry,
-serve is never started for it). Only `events.jsonl` and `spec.json` stay: the log stays readable. A session
+serve is never started for it). Only `events.jsonl`, `spec.json` and the committed attachments stay: the log stays
+readable. A session
 directory whose claim names another session id is left untouched. The confirm comes from a check: flowd's
 `GET /v1/sessions/{id}/archive-check` counts per worktree the changed files and the commits no remote holds that
 `git cherry` finds no equivalent of in the base (a branch rebase-merged upstream counts none), plus the other entries

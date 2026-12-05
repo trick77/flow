@@ -448,13 +448,60 @@ func previewLogPath(sessionID string) string {
 }
 
 // previewLogErr maps a 404 without flowd's not_found code (the mux's own: no such route) to ErrUnsupported; a
-// not_found is a session flowd does not know and stays ErrNotFound.
+// not_found is a session (or attachment) flowd does not know and stays ErrNotFound. Every route newer than some
+// flowd in the field goes through it.
 func previewLogErr(err error, route string) error {
 	if fe := (*Error)(nil); errors.As(err, &fe) && fe.Status == http.StatusNotFound &&
 		fe.Body.Code != flowdproto.CodeNotFound {
 		return fmt.Errorf("%w: flowd has no %s", ErrUnsupported, route)
 	}
 	return err
+}
+
+// PutAttachment implements flowdproto.API: the image is the raw body (rawBody); a flowd that predates the route
+// (404) is ErrUnsupported.
+func (c *Client) PutAttachment(ctx context.Context, sessionID, attachmentID string,
+	data []byte) (flowdproto.AttachmentInfo, error) {
+	var info flowdproto.AttachmentInfo
+	err := c.call(ctx, http.MethodPut, attachmentPath(sessionID, attachmentID), rawBody(data), &info)
+	return info, previewLogErr(err, flowdproto.RouteAttachmentPut)
+}
+
+// Attachment implements flowdproto.API: the raw response body; a flowd that predates the route (404) is
+// ErrUnsupported.
+func (c *Client) Attachment(ctx context.Context, sessionID, attachmentID string) ([]byte, error) {
+	b, err := c.raw(ctx, http.MethodGet, attachmentPath(sessionID, attachmentID), flowdproto.MaxAttachment)
+	return b, previewLogErr(err, flowdproto.RouteAttachmentGet)
+}
+
+func attachmentPath(sessionID, attachmentID string) string {
+	return "/v1/sessions/" + url.PathEscape(sessionID) + "/attachments/" + url.PathEscape(attachmentID)
+}
+
+// raw is call for a response that is not JSON: its body as it is, refused beyond limit bytes.
+func (c *Client) raw(ctx context.Context, method, path string, limit int64) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	req, err := c.request(ctx, method, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", flowdproto.ErrUnavailable, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		return nil, decodeError(resp)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", flowdproto.ErrUnavailable, err)
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("flowd answered more than %d bytes", limit)
+	}
+	return b, nil
 }
 
 // EnsureTerminal implements flowdproto.API.

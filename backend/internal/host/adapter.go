@@ -31,7 +31,7 @@ func newAdapter(spec Spec, pace Pace, paths Paths, logPath, version string, envi
 	case event.ProviderClaude:
 		return newClaudeAdapter(spec, paths, logPath, version, environ, state, log)
 	case event.ProviderOpencode:
-		return newOpenCodeAdapter(spec, environ, state, log)
+		return newOpenCodeAdapter(spec, logPath, environ, state, log)
 	default:
 		return nil, fmt.Errorf("host: unknown provider %q", s.Provider)
 	}
@@ -63,7 +63,8 @@ func newClaudeAdapter(spec Spec, paths Paths, logPath, version string, environ [
 		Env:  env,
 		Session: claude.Session{ID: s.ID, Cwd: spec.AgentDir(), ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: paths.Claude,
 			SettingsPath: paths.Settings, Version: version, MCPCommand: exe, MCPToken: lookup(environ, claude.MCPTokenVar),
-			ProjectID: s.ProjectID, Attribution: prefs.Attribution, OwnerPrompt: OwnerPrompt(prefs), Role: s.Role, Agents: s.Agents},
+			ProjectID: s.ProjectID, Attribution: prefs.Attribution, OwnerPrompt: OwnerPrompt(prefs), Role: s.Role, Agents: s.Agents,
+			AttachmentsDir: attachmentsDir(logPath)},
 		State: state,
 		Log:   log,
 	}
@@ -76,7 +77,8 @@ func newClaudeAdapter(spec Spec, paths Paths, logPath, version string, environ [
 // newOpenCodeAdapter builds the adapter driving the sandbox's opencode serve. The password comes from flowd, which
 // writes it into the host unit's EnvironmentFile: without it every call would be refused, so a host that starts
 // without one fails here and says why instead of failing turn by turn.
-func newOpenCodeAdapter(spec Spec, environ []string, state func() AgentState, log *slog.Logger) (Adapter, error) {
+func newOpenCodeAdapter(spec Spec, logPath string, environ []string, state func() AgentState,
+	log *slog.Logger) (Adapter, error) {
 	s := spec.Session
 	password := lookup(environ, opencode.PasswordVar)
 	if password == "" {
@@ -96,12 +98,20 @@ func newOpenCodeAdapter(spec Spec, environ []string, state func() AgentState, lo
 		// BinDir's symlink, not this host's resolved binary: serve outlives the host, and old releases are pruned.
 		MCPCommand: []string{layout.BinDir + "/flowd", "mcp"},
 		MCPEnv:     mcpEnv(s.ID, s.ProjectID),
+		// The host runs inside the sandbox beside opencode serve: both see the same files.
+		AttachmentsDir: attachmentsDir(logPath),
 		State: func() opencode.State {
 			a := state()
 			return opencode.State{Model: a.Model, Effort: a.Effort, Mode: a.Mode, ModeCap: a.ModeCap}
 		},
 		Log: log,
 	}), nil
+}
+
+// attachmentsDir is the session's attachments directory beside its event log (layout.AttachmentsDir for the default
+// root), derived from the log so a host on another root finds its own.
+func attachmentsDir(logPath string) string {
+	return filepath.Join(filepath.Dir(logPath), filepath.Base(layout.AttachmentsDir("")))
 }
 
 // mcpEnv names the session and, when it has one, its project to the flow tool server (mcp.SessionIDVar,

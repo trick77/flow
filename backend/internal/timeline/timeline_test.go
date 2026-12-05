@@ -2,14 +2,18 @@ package timeline
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"iter"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -33,12 +37,23 @@ import (
 // request "gone" is refused as not pending.
 type flaky struct {
 	*flowdfake.Fake
-	mu     sync.Mutex
-	broken bool
-	dials  []int64
-	sent   []event.Command
-	putErr error // PutSecret's answer when set
-	cmdErr error // Command's answer when set
+	mu      sync.Mutex
+	broken  bool
+	dials   []int64
+	sent    []event.Command
+	putErr  error  // PutSecret's answer when set
+	cmdErr  error  // Command's answer when set
+	attData []byte // Attachment's bytes when set: a sandbox that hands back something else
+}
+
+func (f *flaky) Attachment(ctx context.Context, sessionID, attachmentID string) ([]byte, error) {
+	f.mu.Lock()
+	data := f.attData
+	f.mu.Unlock()
+	if data != nil {
+		return data, nil
+	}
+	return f.Fake.Attachment(ctx, sessionID, attachmentID)
 }
 
 func (f *flaky) PutSecret(ctx context.Context, sessionID, key string, value []byte) error {
@@ -210,6 +225,8 @@ func newRig(t *testing.T) *rig {
 	mux.HandleFunc("POST /s/{sessionId}/queue/{messageId}/send-now", a.SendQueuedNow)
 	mux.HandleFunc("DELETE /s/{sessionId}/queue/{messageId}", a.RemoveQueued)
 	mux.HandleFunc("GET /s/{sessionId}/log", a.ReadSessionLog)
+	mux.HandleFunc("PUT /s/{sessionId}/attachments/{attachmentId}", a.UploadAttachment)
+	mux.HandleFunc("GET /s/{sessionId}/attachments/{attachmentId}", a.ReadAttachment)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return &rig{api: a, fake: fake, sb: sb, srv: srv, id: s.Summary.ID, hub: hub}
@@ -682,5 +699,311 @@ func TestSendMessage_shell(t *testing.T) {
 	}
 	if c := r.post(t, "/s/"+r.id+"/messages", `{"clientId":"sh2","text":" ","shell":true}`); c != http.StatusBadRequest {
 		t.Errorf("blank shell command: %d", c)
+	}
+}
+
+var testPNG = append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 24)...)
+
+// put uploads body as attachment id with the query name; it returns the status and the answer's body.
+func (r *rig) put(t *testing.T, id, name string, body []byte) (int, []byte) {
+	t.Helper()
+	u := r.srv.URL + "/s/" + r.id + "/attachments/" + id
+	if name != "" {
+		u += "?name=" + url.QueryEscape(name)
+	}
+	req, _ := http.NewRequestWithContext(t.Context(), "PUT", u, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, b
+}
+
+// get reads attachment id back.
+func (r *rig) get(t *testing.T, id string) (*http.Response, []byte) {
+	t.Helper()
+	resp, err := http.Get(r.srv.URL + "/s/" + r.id + "/attachments/" + id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, _ := io.ReadAll(resp.Body)
+	return resp, b
+}
+
+// attachedBody is a message with the attachments ids, as the browser sends it.
+func attachedBody(t *testing.T, clientID string, shell bool, ids ...string) string {
+	t.Helper()
+	in := apitypes.MessageCreate{ClientID: clientID, Text: "look", Shell: shell}
+	for _, id := range ids {
+		in.Attachments = append(in.Attachments, apitypes.Attachment{ID: id, Name: "shot.png", MediaType: "image/png",
+			Size: int64(len(testPNG))})
+	}
+	b, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// An upload is stored pending in the sandbox and answered with the type and size detected from its bytes and the
+// name as given.
+func TestUploadAttachment(t *testing.T) {
+	r := newRig(t)
+	code, b := r.put(t, "a1", "shot ü.png", testPNG)
+	var got apitypes.Attachment
+	if code != http.StatusOK || json.Unmarshal(b, &got) != nil {
+		t.Fatalf("upload: %d %s", code, b)
+	}
+	want := apitypes.Attachment{ID: "a1", Name: "shot ü.png", MediaType: "image/png", Size: int64(len(testPNG))}
+	if got != want {
+		t.Errorf("answer %+v, want %+v", got, want)
+	}
+	if data, ok := r.fake.PendingAttachment(r.id, "a1"); !ok || !bytes.Equal(data, testPNG) {
+		t.Errorf("not stored pending: %v", ok)
+	}
+	if code, _ := r.put(t, "a2", "", testPNG); code != http.StatusOK {
+		t.Errorf("upload without a name: %d", code)
+	}
+}
+
+func TestUploadAttachment_refused(t *testing.T) {
+	r := newRig(t)
+	big := append(append([]byte{}, testPNG...), make([]byte, flowdproto.MaxAttachment)...)
+	for name, c := range map[string]struct {
+		id, name string
+		body     []byte
+		field    string
+	}{
+		"too large":    {"a1", "", big, "body"},
+		"empty":        {"a1", "", nil, "body"},
+		"html":         {"a1", "", []byte("<!DOCTYPE html><script>alert(1)</script>"), "body"},
+		"svg":          {"a1", "", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`), "body"},
+		"bad id":       {"Shot", "", testPNG, "attachmentId"},
+		"dot id":       {".pending", "", testPNG, "attachmentId"},
+		"control name": {"a1", "a\nb.png", testPNG, "name"},
+		"long name":    {"a1", strings.Repeat("a", 256), testPNG, "name"},
+	} {
+		code, b := r.put(t, c.id, c.name, c.body)
+		var e apitypes.Error
+		_ = json.Unmarshal(b, &e)
+		if code != http.StatusBadRequest || e.Code != apitypes.ErrorCodeInvalidRequest || e.Field != c.field {
+			t.Errorf("%s: %d %s", name, code, b)
+		}
+	}
+	if n := r.fake.AttachmentPuts(); n != 0 {
+		t.Errorf("%d puts reached the sandbox", n)
+	}
+}
+
+func TestUploadAttachment_archived(t *testing.T) {
+	r := newRig(t)
+	if err := r.api.Sessions.Archive(t.Context(), r.id); err != nil {
+		t.Fatal(err)
+	}
+	code, b := r.put(t, "a1", "", testPNG)
+	if code != http.StatusConflict || !strings.Contains(string(b), string(apitypes.ErrorCodeSessionArchived)) {
+		t.Errorf("upload to an archived session: %d %s", code, b)
+	}
+	if n := r.fake.AttachmentPuts(); n != 0 {
+		t.Errorf("%d puts reached the sandbox", n)
+	}
+}
+
+// Like a message, an upload starts a stopped sandbox.
+func TestUploadAttachment_startsStoppedSandbox(t *testing.T) {
+	r := newRig(t)
+	if err := r.fake.StopSession(t.Context(), r.id, false); err != nil {
+		t.Fatal(err)
+	}
+	ensures, _ := r.sb.set(true)
+	if code, b := r.put(t, "a1", "", testPNG); code != http.StatusOK {
+		t.Fatalf("upload: %d %s", code, b)
+	}
+	if n, _ := r.sb.counts(); n <= ensures {
+		t.Error("the sandbox was not started")
+	}
+	if _, ok := r.fake.PendingAttachment(r.id, "a1"); !ok {
+		t.Error("not stored")
+	}
+}
+
+// A message names its uploads: flowd commits them and the logged message carries the references, queued or not.
+func TestSendMessage_attachments(t *testing.T) {
+	r := newRig(t)
+	for _, id := range []string{"a1", "a2", "a3"} {
+		if code, b := r.put(t, id, "", testPNG); code != http.StatusOK {
+			t.Fatalf("upload %s: %d %s", id, code, b)
+		}
+	}
+	if c := r.post(t, "/s/"+r.id+"/messages", attachedBody(t, "m1", false, "a1", "a2")); c != http.StatusAccepted {
+		t.Fatalf("message: %d", c)
+	}
+	// The first turn now waits for its permission reply: this one queues.
+	if c := r.post(t, "/s/"+r.id+"/messages", attachedBody(t, "m2", false, "a3")); c != http.StatusAccepted {
+		t.Fatalf("queued message: %d", c)
+	}
+	for _, id := range []string{"a1", "a2", "a3"} {
+		if _, ok := r.fake.CommittedAttachment(r.id, id); !ok {
+			t.Errorf("%s not committed", id)
+		}
+	}
+	want := map[string][]string{"m1": {"a1", "a2"}, "m2": {"a3"}}
+	got := map[string][]string{}
+	st, err := r.fake.Session(t.Context(), r.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for e, err := range r.fake.Fake.Events(t.Context(), r.id, 0) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		var atts []event.Attachment
+		var msg string
+		switch e.Kind {
+		case event.KindMessageUser:
+			var p event.UserMessage
+			_ = json.Unmarshal(e.Data, &p)
+			msg, atts = p.MessageID, p.Attachments
+		case event.KindMessageQueued:
+			var p event.MessageQueued
+			_ = json.Unmarshal(e.Data, &p)
+			msg, atts = p.MessageID, p.Attachments
+		}
+		if _, ok := got[msg]; msg != "" && !ok {
+			for _, a := range atts {
+				got[msg] = append(got[msg], a.ID)
+				if a.Name != "shot.png" || a.MediaType != "image/png" || a.Size != int64(len(testPNG)) {
+					t.Errorf("%s: attachment %+v", msg, a)
+				}
+			}
+		}
+		if e.Seq >= st.LastSeq {
+			break
+		}
+	}
+	for msg, ids := range want {
+		if strings.Join(got[msg], ",") != strings.Join(ids, ",") {
+			t.Errorf("%s carries %v, want %v", msg, got[msg], ids)
+		}
+	}
+	// No attachments: the command has no attachments key, as before.
+	if c := r.post(t, "/s/"+r.id+"/messages", `{"clientId":"m3","text":"plain"}`); c != http.StatusAccepted {
+		t.Fatalf("plain message: %d", c)
+	}
+	if c := r.fake.last(); strings.Contains(string(c.Data), "attachments") {
+		t.Errorf("plain message sent %s", c.Data)
+	}
+}
+
+func TestSendMessage_attachmentsRefused(t *testing.T) {
+	r := newRig(t)
+	if code, b := r.put(t, "a1", "", testPNG); code != http.StatusOK {
+		t.Fatalf("upload: %d %s", code, b)
+	}
+	eleven := make([]string, flowdproto.MaxAttachments+1)
+	for i := range eleven {
+		eleven[i] = "a" + strconv.Itoa(i)
+	}
+	badType := apitypes.MessageCreate{ClientID: "m5", Text: "look", Attachments: []apitypes.Attachment{
+		{ID: "a1", Name: "x.svg", MediaType: "image/svg+xml", Size: 10}}}
+	bt, _ := json.Marshal(badType)
+	// Six at the per-image limit exceed MaxAttachmentsTotal.
+	heavy := apitypes.MessageCreate{ClientID: "m7", Text: "look"}
+	for i := range 6 {
+		heavy.Attachments = append(heavy.Attachments, apitypes.Attachment{ID: "h" + strconv.Itoa(i), Name: "x.png",
+			MediaType: "image/png", Size: flowdproto.MaxAttachment})
+	}
+	hv, _ := json.Marshal(heavy)
+	sent := len(r.fake.sent)
+	for name, body := range map[string]string{
+		"shell":     attachedBody(t, "m1", true, "a1"),
+		"eleven":    attachedBody(t, "m2", false, eleven...),
+		"duplicate": attachedBody(t, "m3", false, "a1", "a1"),
+		"bad id":    attachedBody(t, "m4", false, "../a1"),
+		"bad type":  string(bt),
+		"too heavy": string(hv),
+	} {
+		code, b := r.do(t, "POST", "/s/"+r.id+"/messages", body)
+		var e apitypes.Error
+		_ = json.Unmarshal(b, &e)
+		if code != http.StatusBadRequest || e.Code != apitypes.ErrorCodeInvalidRequest || e.Field != "attachments" {
+			t.Errorf("%s: %d %s", name, code, b)
+		}
+	}
+	if n := len(r.fake.sent) - sent; n != 0 {
+		t.Errorf("%d refused messages reached the host", n)
+	}
+	// An id never uploaded: flowd refuses the command.
+	code, b := r.do(t, "POST", "/s/"+r.id+"/messages", attachedBody(t, "m6", false, "nope"))
+	if code != http.StatusBadRequest || !strings.Contains(string(b), string(apitypes.ErrorCodeInvalidRequest)) {
+		t.Errorf("unknown id: %d %s", code, b)
+	}
+}
+
+// A committed attachment comes back with its detected type and headers that keep a browser from reading it as
+// anything else; a pending one is not readable.
+func TestReadAttachment(t *testing.T) {
+	r := newRig(t)
+	if code, b := r.put(t, "a1", "", testPNG); code != http.StatusOK {
+		t.Fatalf("upload: %d %s", code, b)
+	}
+	if resp, b := r.get(t, "a1"); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("pending attachment: %d %s", resp.StatusCode, b)
+	}
+	if c := r.post(t, "/s/"+r.id+"/messages", attachedBody(t, "m1", false, "a1")); c != http.StatusAccepted {
+		t.Fatalf("message: %d", c)
+	}
+	resp, b := r.get(t, "a1")
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(b, testPNG) {
+		t.Fatalf("read: %d %q", resp.StatusCode, b)
+	}
+	for h, want := range map[string]string{
+		"Content-Type":            "image/png",
+		"Content-Length":          strconv.Itoa(len(testPNG)),
+		"X-Content-Type-Options":  "nosniff",
+		"Content-Security-Policy": "default-src 'none'; sandbox",
+		"Content-Disposition":     "inline",
+		"Cache-Control":           "private, max-age=31536000, immutable",
+	} {
+		if got := resp.Header.Get(h); got != want {
+			t.Errorf("%s: %q, want %q", h, got, want)
+		}
+	}
+	if resp, b := r.get(t, "nope"); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown attachment: %d %s", resp.StatusCode, b)
+	}
+	if resp, b := r.get(t, ".pending"); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("bad id: %d %s", resp.StatusCode, b)
+	}
+	// The sandbox is not trusted: bytes that are no image are not served.
+	r.fake.mu.Lock()
+	r.fake.attData = []byte("<!DOCTYPE html><script>alert(1)</script>")
+	r.fake.mu.Unlock()
+	if resp, b := r.get(t, "a1"); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("non-image bytes: %d %s", resp.StatusCode, b)
+	}
+}
+
+// Read like the log: a sandbox that is not running is never started for it.
+func TestReadAttachment_stoppedSandbox(t *testing.T) {
+	r := newRig(t)
+	if code, b := r.put(t, "a1", "", testPNG); code != http.StatusOK {
+		t.Fatalf("upload: %d %s", code, b)
+	}
+	if c := r.post(t, "/s/"+r.id+"/messages", attachedBody(t, "m1", false, "a1")); c != http.StatusAccepted {
+		t.Fatalf("message: %d", c)
+	}
+	ensures, _ := r.sb.set(true)
+	resp, b := r.get(t, "a1")
+	if resp.StatusCode != http.StatusServiceUnavailable ||
+		!strings.Contains(string(b), string(apitypes.ErrorCodeSandboxUnavailable)) {
+		t.Errorf("stopped sandbox: %d %s", resp.StatusCode, b)
+	}
+	if n, _ := r.sb.counts(); n != ensures {
+		t.Error("the sandbox was started for a read")
 	}
 }

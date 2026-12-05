@@ -472,6 +472,9 @@ func TestCreate_refusals(t *testing.T) {
 		`{"projectId":"p1","repoIds":[],"provider":"claude","model":"m","mode":"ask"}`:                               400,
 		`{"projectId":"p1","repoIds":["r1","r1"],"provider":"claude","model":"m","mode":"ask"}`:                      400,
 		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","message":{"clientId":""}}`: 400,
+		// Images go with a later message, after their upload.
+		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","message":{"clientId":"a","text":"x",
+			"attachments":[{"id":"a1","name":"x.png","mediaType":"image/png","size":10}]}}`: 400,
 		`nope`: 400,
 	} {
 		if w := create(t, r, body); w.Code != code {
@@ -566,6 +569,104 @@ func TestCommand_hostRefusalIsInvalid(t *testing.T) {
 	}
 }
 
+func TestValidAttachments(t *testing.T) {
+	ok := apitypes.Attachment{ID: "a1", Name: "shot ü.png", MediaType: "image/png", Size: 10}
+	with := func(f func(*apitypes.Attachment)) []apitypes.Attachment {
+		a := ok
+		f(&a)
+		return []apitypes.Attachment{a}
+	}
+	many := func(n int) []apitypes.Attachment {
+		out := make([]apitypes.Attachment, n)
+		for i := range out {
+			out[i] = ok
+			out[i].ID = "a" + strconv.Itoa(i)
+		}
+		return out
+	}
+	// 5 at the limit fit MaxAttachmentsTotal, 6 do not.
+	sized := func(atts []apitypes.Attachment, size int64) []apitypes.Attachment {
+		for i := range atts {
+			atts[i].Size = size
+		}
+		return atts
+	}
+	for name, c := range map[string]struct {
+		atts []apitypes.Attachment
+		want bool
+	}{
+		"none":         {nil, true},
+		"one":          {[]apitypes.Attachment{ok}, true},
+		"no name":      {with(func(a *apitypes.Attachment) { a.Name = "" }), true},
+		"ten":          {many(flowdproto.MaxAttachments), true},
+		"eleven":       {many(flowdproto.MaxAttachments + 1), false},
+		"duplicate":    {[]apitypes.Attachment{ok, ok}, false},
+		"bad id":       {with(func(a *apitypes.Attachment) { a.ID = "../x" }), false},
+		"empty id":     {with(func(a *apitypes.Attachment) { a.ID = "" }), false},
+		"long name":    {with(func(a *apitypes.Attachment) { a.Name = strings.Repeat("a", 256) }), false},
+		"bad utf-8":    {with(func(a *apitypes.Attachment) { a.Name = "\xff.png" }), false},
+		"control":      {with(func(a *apitypes.Attachment) { a.Name = "a\x00.png" }), false},
+		"svg":          {with(func(a *apitypes.Attachment) { a.MediaType = "image/svg+xml" }), false},
+		"empty":        {with(func(a *apitypes.Attachment) { a.Size = 0 }), false},
+		"too large":    {with(func(a *apitypes.Attachment) { a.Size = flowdproto.MaxAttachment + 1 }), false},
+		"largest":      {with(func(a *apitypes.Attachment) { a.Size = flowdproto.MaxAttachment }), true},
+		"webp":         {with(func(a *apitypes.Attachment) { a.MediaType = "image/webp" }), true},
+		"type casing":  {with(func(a *apitypes.Attachment) { a.MediaType = "image/PNG" }), false},
+		"name 255 max": {with(func(a *apitypes.Attachment) { a.Name = strings.Repeat("a", 255) }), true},
+		"total max":    {sized(many(5), flowdproto.MaxAttachment), true},
+		"total over":   {sized(many(6), flowdproto.MaxAttachment), false},
+	} {
+		if got := ValidAttachments(c.atts); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+// An upload goes to the session's host like a command: once more when flowd was unavailable, flowd's refusal as
+// invalid_request.
+func TestPutAttachment(t *testing.T) {
+	r := newRig(t)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	png := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 24)...)
+	flaky := &unavailablePut{Fake: r.sb.api, fails: 1}
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: flaky}
+	info, err := r.svc.PutAttachment(t.Context(), s.Summary.ID, "a1", png)
+	if err != nil || info.MediaType != "image/png" || info.Size != int64(len(png)) {
+		t.Fatalf("put: %+v %v", info, err)
+	}
+	if flaky.calls != 2 {
+		t.Errorf("%d puts, want a retry after unavailable", flaky.calls)
+	}
+	_, err = r.svc.PutAttachment(t.Context(), s.Summary.ID, "a2", []byte("<svg/>"))
+	var ae *apitypes.Error
+	if !errors.As(err, &ae) || ae.Code != apitypes.ErrorCodeInvalidRequest {
+		t.Errorf("refused put: %v", err)
+	}
+	flaky.fails = 3
+	_, err = r.svc.PutAttachment(t.Context(), s.Summary.ID, "a3", png)
+	if !errors.As(err, &ae) || ae.Code != apitypes.ErrorCodeSandboxUnavailable {
+		t.Errorf("unavailable twice: %v", err)
+	}
+}
+
+// unavailablePut answers its first fails PutAttachment calls as a restarting flowd does.
+type unavailablePut struct {
+	*flowdfake.Fake
+	fails, calls int
+}
+
+func (u *unavailablePut) PutAttachment(ctx context.Context, sessionID, attachmentID string,
+	data []byte) (flowdproto.AttachmentInfo, error) {
+	u.calls++
+	if u.fails > 0 {
+		u.fails--
+		return flowdproto.AttachmentInfo{}, flowdproto.ErrUnavailable
+	}
+	return u.Fake.PutAttachment(ctx, sessionID, attachmentID, data)
+}
+
 type refusing struct{ *flowdfake.Fake }
 
 func (refusing) Command(context.Context, event.Command) (flowdproto.CommandResult, error) {
@@ -601,6 +702,66 @@ func (f *unavailableEnsure) EnsureSession(ctx context.Context, s flowdproto.Sess
 func (f *unavailableEnsure) StopSession(ctx context.Context, id string, remove bool) error {
 	f.removed = remove
 	return f.failingCommand.StopSession(ctx, id, remove)
+}
+
+// countingCommand counts the message.send commands that reach the host.
+type countingCommand struct {
+	*flowdfake.Fake
+	sends atomic.Int32
+}
+
+func (f *countingCommand) Command(ctx context.Context, c event.Command) (flowdproto.CommandResult, error) {
+	if c.Kind == event.CmdMessageSend {
+		f.sends.Add(1)
+	}
+	return f.Fake.Command(ctx, c)
+}
+
+// A held first message makes the session from it (title, clientId) but leaves the send to the browser.
+func TestCreate_holdMessage(t *testing.T) {
+	r := newRig(t)
+	f := &countingCommand{Fake: r.sb.api}
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: f}
+	held := `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","holdMessage":true,
+		"message":{"clientId":"h1","text":"Look at this screenshot\nplease"}}`
+	w := create(t, r, held)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("held create: %d %s", w.Code, w.Body)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	if s.Summary.Title != "Look at this screenshot" || s.Summary.Branch != "flow/look-at-this-screenshot" {
+		t.Errorf("held session %+v", s.Summary)
+	}
+	if n := f.sends.Load(); n != 0 {
+		t.Errorf("held create sent %d messages", n)
+	}
+	// A repeat with the same clientId answers the same session, still without a send.
+	w = create(t, r, held)
+	var again apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &again)
+	if w.Code != http.StatusCreated || again.Summary.ID != s.Summary.ID {
+		t.Errorf("repeat: %d %s, want %s", w.Code, again.Summary.ID, s.Summary.ID)
+	}
+	if n := f.sends.Load(); n != 0 {
+		t.Errorf("repeated held create sent %d messages", n)
+	}
+	// holdMessage names a message to hold: without one it is refused.
+	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t",
+		"holdMessage":true}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "holdMessage") {
+		t.Errorf("holdMessage without message: %d %s", w.Code, w.Body)
+	}
+	// Without the flag the first message is sent as before.
+	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask",
+		"message":{"clientId":"s1","text":"Send this"}}`); w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	if n := f.sends.Load(); n != 1 {
+		t.Errorf("create without holdMessage sent %d messages, want 1", n)
+	}
+	if list, _ := r.svc.Store.List(t.Context(), ListFilter{}); len(list) != 2 {
+		t.Errorf("%d sessions, want 2", len(list))
+	}
 }
 
 type failingCommand struct {

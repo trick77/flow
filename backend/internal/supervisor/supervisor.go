@@ -987,9 +987,13 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 	if err := s.stopHost(ctx, id, reason); err != nil {
 		return err
 	}
+	// Committed attachments stay with the log, an archive's too; a stop prunes stale pending ones, an archive drops
+	// every pending one.
+	s.pruneAttachments(id)
 	if remove {
 		// Before the spec: an archive whose spec cannot be read still drops the log, as dropSession does.
 		s.dropPreviewLog(id)
+		s.dropPendingAttachments(id)
 	}
 	sp, err := s.readSpec(id)
 	if !remove {
@@ -1266,11 +1270,43 @@ func (s *Supervisor) claim(projectDir, name, id string) error {
 	return os.WriteFile(path, []byte(id+"\n"), 0o600) //nolint:gosec // layout path of a checked name
 }
 
-// Command implements flowdproto.API: relayed to the session's host.
+// Command implements flowdproto.API: relayed to the session's host. A message.send commits the attachments it
+// references first (commitAttachments): the host and the log only ever see committed ones. The commit comes before
+// the host sees the command, since the turn reads the committed files as soon as it starts; a command the host does
+// not take moves the ones it committed back to pending.
 func (s *Supervisor) Command(ctx context.Context, c event.Command) (flowdproto.CommandResult, error) {
+	if c.Kind != event.CmdMessageSend {
+		res, _, err := s.relayCommand(ctx, c)
+		return res, err
+	}
+	// One that does not decode carries no attachment to commit: the host refuses it as before.
+	var m event.MessageSend
+	if json.Unmarshal(c.Data, &m) != nil || len(m.Attachments) == 0 {
+		res, _, err := s.relayCommand(ctx, c)
+		return res, err
+	}
+	moved, err := s.commitAttachments(c.Session, m.Attachments)
+	if err != nil {
+		s.uncommitAttachments(c.Session, moved)
+		return flowdproto.CommandResult{}, err
+	}
+	// Only a command the host certainly did not take gives its attachments back: after a lost reply the host may run
+	// the turn, which fails on a missing file, while a committed file left over is harmless.
+	res, notTaken, err := s.relayCommand(ctx, c)
+	if err != nil && notTaken {
+		s.uncommitAttachments(c.Session, moved)
+	}
+	return res, err
+}
+
+// relayCommand hands a command to the session's host. notTaken is true only when the host certainly did not take it:
+// it was not reached (nothing written), or it answered with a refusal. An error after the request went out and
+// before a reply came back is ambiguous: notTaken is false.
+func (s *Supervisor) relayCommand(ctx context.Context, c event.Command) (res flowdproto.CommandResult,
+	notTaken bool, err error) {
 	conn, err := s.dialHost(ctx, c.Session)
 	if err != nil {
-		return flowdproto.CommandResult{}, err
+		return flowdproto.CommandResult{}, true, err
 	}
 	defer func() { _ = conn.Close() }()
 	// A host that stops answering (stuck holding its lock) must not hold this handler and its connection forever:
@@ -1279,20 +1315,21 @@ func (s *Supervisor) Command(ctx context.Context, c event.Command) (flowdproto.C
 	defer stop()
 	resp, err := roundTrip(conn, hostproto.Request{ID: "c", Op: hostproto.OpCommand, Command: &c})
 	if err != nil {
+		// A failed write may still have delivered the whole request: ambiguous like a lost reply.
 		if ctx.Err() != nil {
-			return flowdproto.CommandResult{}, ctx.Err()
+			return flowdproto.CommandResult{}, false, ctx.Err()
 		}
-		return flowdproto.CommandResult{}, err
+		return flowdproto.CommandResult{}, false, err
 	}
 	switch resp.Error {
 	case "":
-		return flowdproto.CommandResult{ID: c.ID, Duplicate: resp.Duplicate, Queued: resp.Queued}, nil
+		return flowdproto.CommandResult{ID: c.ID, Duplicate: resp.Duplicate, Queued: resp.Queued}, false, nil
 	case hostproto.CodeNotPending:
-		return flowdproto.CommandResult{}, fmt.Errorf("%w: %s", flowdproto.ErrNotPending, c.ID)
+		return flowdproto.CommandResult{}, true, fmt.Errorf("%w: %s", flowdproto.ErrNotPending, c.ID)
 	case hostproto.CodeShutdown:
-		return flowdproto.CommandResult{}, fmt.Errorf("%w: host shutting down", errHostDown)
+		return flowdproto.CommandResult{}, true, fmt.Errorf("%w: host shutting down", errHostDown)
 	}
-	return flowdproto.CommandResult{}, invalid("host refused %s: %s", c.Kind, resp.Error)
+	return flowdproto.CommandResult{}, true, invalid("host refused %s: %s", c.Kind, resp.Error)
 }
 
 // errRepoBroken is flowdproto.ErrRepoBroken.

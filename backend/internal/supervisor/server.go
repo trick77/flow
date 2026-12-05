@@ -104,6 +104,8 @@ func (s *Supervisor) Handler(token string) http.Handler {
 	mux.HandleFunc(flowdproto.RouteSecretDelete, func(w http.ResponseWriter, r *http.Request) {
 		reply(w, struct{}{}, s.DropSecret(r.Context(), r.PathValue("id"), r.PathValue("key")))
 	})
+	mux.HandleFunc(flowdproto.RouteAttachmentPut, s.putAttachmentRoute)
+	mux.HandleFunc(flowdproto.RouteAttachmentGet, s.getAttachmentRoute)
 	mux.HandleFunc(flowdproto.RoutePreviewLogPut, s.putPreviewLogRoute)
 	mux.HandleFunc(flowdproto.RoutePreviewLogDrop, func(w http.ResponseWriter, r *http.Request) {
 		reply(w, struct{}{}, s.DropPreviewLog(r.Context(), r.PathValue("id")))
@@ -236,6 +238,38 @@ func (s *Supervisor) putSecretRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, struct{}{}, s.PutSecret(r.Context(), r.PathValue("id"), r.PathValue("key"), value))
+}
+
+// putAttachmentRoute takes the image as the raw body, bounded by flowdproto.MaxAttachment.
+func (s *Supervisor) putAttachmentRoute(w http.ResponseWriter, r *http.Request) {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, flowdproto.MaxAttachment+1))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeErr(w, http.StatusRequestEntityTooLarge, flowdproto.CodeInvalid, "attachment too large")
+			return
+		}
+		writeErr(w, http.StatusBadRequest, flowdproto.CodeInvalid, "attachment body unreadable")
+		return
+	}
+	info, err := s.PutAttachment(r.Context(), r.PathValue("id"), r.PathValue("attachment"), data)
+	reply(w, info, err)
+}
+
+// getAttachmentRoute serves a committed attachment's bytes with the type detected from them, never sniffed again by
+// the reader and never cached.
+func (s *Supervisor) getAttachmentRoute(w http.ResponseWriter, r *http.Request) {
+	b, err := s.Attachment(r.Context(), r.PathValue("id"), r.PathValue("attachment"))
+	if err != nil {
+		reply(w, nil, err)
+		return
+	}
+	mediaType, _ := flowdproto.AttachmentType(b)
+	w.Header().Set("Content-Type", mediaType)
+	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(b) //nolint:gosec // G705: raw image bytes to the server over the unix socket, nosniff, never a page
 }
 
 // putPreviewLogRoute takes a flowdproto.PreviewLog as JSON, bounded by flowdproto.MaxPreviewLog.

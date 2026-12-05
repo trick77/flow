@@ -284,6 +284,22 @@ func SessionSpecFile(sessionID string) string {
 	return path.Join(SessionLogDir(sessionID), "spec.json")
 }
 
+// AttachmentsDir holds a session's image attachments beside its log (agent-owned 0750): committed ones by id
+// (AttachmentFile), uploaded ones not yet sent below .pending (AttachmentPendingFile). They stay on archive with the
+// log and the spec; events only reference them by id.
+func AttachmentsDir(sessionID string) string {
+	return path.Join(SessionLogDir(sessionID), "attachments")
+}
+
+// AttachmentFile is a committed attachment: one a message.send referenced, never replaced.
+func AttachmentFile(sessionID, id string) string { return path.Join(AttachmentsDir(sessionID), id) }
+
+// AttachmentPendingFile is an uploaded attachment no message referenced yet. Its directory cannot collide with an
+// attachment's name: ValidName wants a leading letter or digit.
+func AttachmentPendingFile(sessionID, id string) string {
+	return path.Join(AttachmentsDir(sessionID), ".pending", id)
+}
+
 // SDKRecording is the file name, beside a session's log, a recording sidecar (SessionSpec.Record) appends the raw
 // SDK messages to, for contract fixtures.
 const SDKRecording = "sdk.jsonl"

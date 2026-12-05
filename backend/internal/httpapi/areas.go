@@ -75,6 +75,8 @@ type Timeline interface {
 	StreamSessionEvents(w http.ResponseWriter, r *http.Request)
 	ReadSessionLog(w http.ResponseWriter, r *http.Request)
 	SendMessage(w http.ResponseWriter, r *http.Request)
+	UploadAttachment(w http.ResponseWriter, r *http.Request)
+	ReadAttachment(w http.ResponseWriter, r *http.Request)
 	SendQueuedNow(w http.ResponseWriter, r *http.Request)
 	RemoveQueued(w http.ResponseWriter, r *http.Request)
 	InterruptTurn(w http.ResponseWriter, r *http.Request)
@@ -294,6 +296,12 @@ func (n NotImplemented) ReadSessionLog(w http.ResponseWriter, _ *http.Request) {
 
 // SendMessage answers not_implemented.
 func (n NotImplemented) SendMessage(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// UploadAttachment answers not_implemented.
+func (n NotImplemented) UploadAttachment(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ReadAttachment answers not_implemented.
+func (n NotImplemented) ReadAttachment(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // SendQueuedNow answers not_implemented.
 func (n NotImplemented) SendQueuedNow(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
