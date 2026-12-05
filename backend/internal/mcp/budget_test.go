@@ -2,7 +2,7 @@ package mcp
 
 import "testing"
 
-const toolTextBudget = 2100 // chars: tool descriptions + schema descriptions, every session pays them; raise only on the owner's word (1710 at 2026-12-05)
+const toolTextBudget = 2100 // chars: tool descriptions + schema descriptions, every session pays them; raise only on the owner's word (1907 at 2026-12-05)
 const toolCountBudget = 3
 
 // Every session's prompt carries the tool definitions: their text stays under a fixed budget.

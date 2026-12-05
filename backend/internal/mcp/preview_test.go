@@ -7,6 +7,9 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
+
+	"github.com/trick77/flow/internal/flowdproto"
 )
 
 const previewSession = "0193a8f2-5d1e-7c3a-9b2e-6F1D2A3B4C5D"
@@ -80,7 +83,9 @@ func TestPreviewListed(t *testing.T) {
 	}
 	tl := res.Tools[2]
 	if tl.Name != "preview" || !tl.Annotations.ReadOnlyHint || tl.InputSchema.Type != "object" ||
-		tl.InputSchema.Properties["port"]["type"] != "integer" || tl.InputSchema.Properties["paths"]["type"] != "array" {
+		tl.InputSchema.Properties["port"]["type"] != "integer" || tl.InputSchema.Properties["paths"]["type"] != "array" ||
+		tl.InputSchema.Properties["requests"]["type"] != "integer" ||
+		tl.InputSchema.Properties["errors"]["type"] != "boolean" {
 		t.Errorf("tool %s", r.Result)
 	}
 	if !strings.Contains(tl.Description, "cannot open localhost or 127.0.0.1") {
@@ -250,6 +255,138 @@ func TestShortID(t *testing.T) {
 	for in, want := range map[string]string{previewSession: "6f1d2a3b4c5d", "abc": "", "xyz-6f1d2a3b4c5g": ""} {
 		if got := shortID(in); got != want {
 			t.Errorf("shortID(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// previewLogAt points the preview request log at a temporary file holding body ("" for none) for the test's span.
+func previewLogAt(t *testing.T, body string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "log.json")
+	if body != "" {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := previewLogFile
+	t.Cleanup(func() { previewLogFile = old })
+	previewLogFile = func(id string) string {
+		if id != previewSession {
+			t.Errorf("log of %q", id)
+		}
+		return path
+	}
+}
+
+func previewLogBody(t *testing.T) string {
+	t.Helper()
+	at := func(s int) time.Time { return time.Date(2026, 12, 5, 14, 5, s, 0, time.Local) }
+	item := func(s int, method, path string, port, status int, ms float64) flowdproto.PreviewLogItem {
+		return flowdproto.PreviewLogItem{Seq: int64(s), At: at(s), Method: method, Path: path, Port: port,
+			Status: status, Ms: ms}
+	}
+	b, err := json.Marshal(flowdproto.PreviewLog{Log: "L1", AsOf: at(30),
+		Items: []flowdproto.PreviewLogItem{item(1, "GET", "/", 5173, 200, 12.4), item(2, "GET", "/app.js", 0, 404, 3.2),
+			item(3, "POST", "/api", 5173, 500, 0.4)},
+		Errors: []flowdproto.PreviewLogItem{item(2, "GET", "/app.js", 0, 404, 3.2),
+			item(3, "POST", "/api", 5173, 500, 0.4)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// nowAt sets the clock the log's age is measured with to at for the test's span.
+func nowAt(t *testing.T, at time.Time) {
+	t.Helper()
+	old := now
+	t.Cleanup(func() { now = old })
+	now = func() time.Time { return at }
+}
+
+func TestAge(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		-5 * time.Second: "0 s", 0: "0 s", 1400 * time.Millisecond: "1 s", 59 * time.Second: "59 s",
+		59600 * time.Millisecond: "1 min", 90 * time.Second: "2 min", 59 * time.Minute: "59 min",
+		59*time.Minute + 40*time.Second: "1 h", 150 * time.Minute: "3 h", 30 * time.Hour: "30 h",
+	} {
+		if got := age(d); got != want {
+			t.Errorf("age(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+func TestPreviewRequests(t *testing.T) {
+	s, _ := previewServer(t, "") // the log needs no preview settings
+	previewLogAt(t, previewLogBody(t))
+	nowAt(t, time.Date(2026, 12, 5, 14, 5, 34, 0, time.Local))
+	header := "Requests as of 14:05:30, 4 s ago (log L1):\n"
+	for args, want := range map[string]string{
+		`{"requests":200}`: header + "14:05:01 GET / → 200 · port 5173 · 12 ms\n" +
+			"14:05:02 GET /app.js → 404 · files · 3 ms\n14:05:03 POST /api → 500 · port 5173 · <1 ms",
+		`{"requests":2}`: header + "14:05:02 GET /app.js → 404 · files · 3 ms\n" +
+			"14:05:03 POST /api → 500 · port 5173 · <1 ms",
+		`{"requests":1,"errors":true}`:  header + "14:05:03 POST /api → 500 · port 5173 · <1 ms",
+		`{"requests":1,"errors":false}`: header + "14:05:03 POST /api → 500 · port 5173 · <1 ms",
+	} {
+		res := callWith(t, s, previewCall(args))
+		if res.IsError != nil || res.Content[0].Text != want {
+			t.Errorf("%s: %+v, want %q", args, res, want)
+		}
+	}
+
+	s, _ = previewServer(t, prodPreview)
+	res := callWith(t, s, previewCall(`{"port":5173,"requests":1,"errors":true}`))
+	want := "5173: https://flow-6f1d2a3b4c5d-5173.preview.example.com\n\n" + header +
+		"14:05:03 POST /api → 500 · port 5173 · <1 ms"
+	if res.IsError != nil || res.Content[0].Text != want {
+		t.Errorf("port and requests: %+v", res)
+	}
+}
+
+func TestPreviewRequestsLog(t *testing.T) {
+	s, _ := previewServer(t, "")
+	previewLogAt(t, "")
+	if res := callWith(t, s, previewCall(`{"requests":5}`)); res.IsError != nil ||
+		res.Content[0].Text != previewNoLog {
+		t.Errorf("no log: %+v", res)
+	}
+	previewLogAt(t, `{"log":"L2","asOf":"2026-12-05T14:05:30Z","items":[{"status":200}]}`)
+	nowAt(t, time.Date(2026, 12, 5, 15, 5, 30, 0, time.UTC)) // Flow stopped replacing it an hour ago
+	want := "Requests as of " + time.Date(2026, 12, 5, 14, 5, 30, 0, time.UTC).Local().Format(time.TimeOnly) +
+		", 1 h ago (log L2):\nnone"
+	if res := callWith(t, s, previewCall(`{"requests":5,"errors":true}`)); res.IsError != nil ||
+		res.Content[0].Text != want {
+		t.Errorf("no errors: %+v", res)
+	}
+	previewLogAt(t, `{`)
+	if res := callWith(t, s, previewCall(`{"requests":5}`)); res.IsError == nil ||
+		res.Content[0].Text != previewLogBad {
+		t.Errorf("bad log: %+v", res)
+	}
+	s.sessionID = "not-a-uuid"
+	if res := callWith(t, s, previewCall(`{"requests":5}`)); res.IsError == nil ||
+		res.Content[0].Text != previewNoSession {
+		t.Errorf("bad session id: %+v", res)
+	}
+}
+
+func TestPreviewRequestsArgs(t *testing.T) {
+	s, _ := previewServer(t, prodPreview)
+	previewLogAt(t, "")
+	for args, want := range map[string]string{
+		`{"requests":0}`:                previewBadRequests,
+		`{"requests":201}`:              previewBadRequests,
+		`{"requests":1.5}`:              previewBadRequests,
+		`{"requests":"x"}`:              previewBadArgs,
+		`{"requests":1,"errors":"yes"}`: previewBadArgs,
+		`{"errors":true}`:               previewErrorsAlone,
+		`{"port":5173,"errors":true}`:   previewErrorsAlone,
+		`{"paths":[],"errors":false}`:   previewErrorsAlone,
+	} {
+		res := callWith(t, s, previewCall(args))
+		if res.IsError == nil || res.Content[0].Text != want {
+			t.Errorf("%s: %+v, want %q", args, res, want)
 		}
 	}
 }
