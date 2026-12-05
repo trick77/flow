@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"html"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -29,12 +30,12 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	name := hostname(r.Host)
 	h, ok := ParseHost(name, s.domain)
 	if !ok {
-		s.refused(r, name, http.StatusNotFound, "not a preview host")
+		s.refused(r, slog.LevelInfo, name, http.StatusNotFound, "not a preview host")
 		page(w, http.StatusNotFound, "No such preview", "This address is not a Flow preview.")
 		return
 	}
 	if s.crossSession(r, h) {
-		s.refused(r, name, http.StatusForbidden, "another site", "fetch_site", r.Header.Get("Sec-Fetch-Site"))
+		s.refused(r, slog.LevelWarn, name, http.StatusForbidden, "another site", "fetch_site", r.Header.Get("Sec-Fetch-Site"))
 		page(w, http.StatusForbidden, "Refused", "Only Flow and this session's own previews can reach this preview.")
 		return
 	}
@@ -43,7 +44,7 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.cookies.Valid(r, name) {
-		s.refused(r, name, http.StatusForbidden, "signed out")
+		s.refused(r, slog.LevelInfo, name, http.StatusForbidden, "signed out")
 		s.signedOut(w, r, name)
 		return
 	}
@@ -244,7 +245,7 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request, name string, h
 		return "", false
 	}
 	if l.id == "" || l.archived {
-		s.refused(r, name, http.StatusNotFound, "no such session")
+		s.refused(r, slog.LevelInfo, name, http.StatusNotFound, "no such session")
 		page(w, http.StatusNotFound, "No such preview", "This preview's session does not exist or is archived.")
 		return "", false
 	}
@@ -253,9 +254,10 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request, name string, h
 
 // refused logs a request a preview host turned away before its session was known: no session's request log has
 // it, and the access log leaves preview hosts out. reason is a short fixed string; the path goes without its query
-// (a ticket or a token can sit there).
-func (s *Service) refused(r *http.Request, host string, status int, reason string, attrs ...any) {
-	s.log.InfoContext(r.Context(), "preview refused", append([]any{"host", host, "status", status,
+// (a ticket or a token can sit there). A cross-site refusal is WARN (a page on another site reached for the owner's
+// preview), the rest INFO.
+func (s *Service) refused(r *http.Request, level slog.Level, host string, status int, reason string, attrs ...any) {
+	s.log.Log(r.Context(), level, "preview refused", append([]any{"host", host, "status", status,
 		"reason", reason, "method", r.Method, "path", storedPath(r.URL.Path)}, attrs...)...)
 }
 
