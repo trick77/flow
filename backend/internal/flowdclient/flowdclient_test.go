@@ -3,6 +3,7 @@ package flowdclient
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -204,5 +205,59 @@ func TestSecrets(t *testing.T) {
 	}
 	if gotMethod != http.MethodDelete || gotPath != "/v1/sessions/s1/secrets/a%2Fb" || len(gotBody) != 0 {
 		t.Errorf("drop: %s %s, %d body bytes", gotMethod, gotPath, len(gotBody))
+	}
+}
+
+// A preview log goes as JSON to its route, the session id path-escaped; the drop is a DELETE without a body. A 404
+// without flowd's not_found (a flowd predating the route) is ErrUnsupported; not_found stays ErrNotFound.
+func TestPreviewLog(t *testing.T) {
+	var gotMethod, gotPath, gotType string
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath, gotType = r.Method, r.URL.EscapedPath(), r.Header.Get("Content-Type")
+		gotBody, _ = io.ReadAll(r.Body)
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/v1/sessions/old/"):
+			http.NotFound(w, r)
+		case strings.HasPrefix(r.URL.Path, "/v1/sessions/gone/"):
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":"not_found"}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	defer srv.Close()
+	ctx := t.Context()
+	c := NewDialer().Dial(flowdproto.Endpoint{Address: strings.TrimPrefix(srv.URL, "http://"), Token: "t"})
+	at := time.Date(2026, 12, 5, 14, 5, 0, 0, time.UTC)
+	item := flowdproto.PreviewLogItem{Seq: 3, At: at, Method: "GET", Path: "/x", Port: 5173, Status: 404, Ms: 2.5}
+	log := flowdproto.PreviewLog{Log: "l1", AsOf: at, Items: []flowdproto.PreviewLogItem{item},
+		Errors: []flowdproto.PreviewLogItem{item}}
+	if err := c.PutPreviewLog(ctx, "s/1", log); err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != http.MethodPut || gotPath != "/v1/sessions/s%2F1/preview-log" ||
+		!strings.HasPrefix(gotType, "application/json") {
+		t.Errorf("put: %s %s (%s)", gotMethod, gotPath, gotType)
+	}
+	var sent flowdproto.PreviewLog
+	if err := json.Unmarshal(gotBody, &sent); err != nil || sent.Log != "l1" || !sent.AsOf.Equal(at) ||
+		len(sent.Items) != 1 || sent.Items[0] != item || len(sent.Errors) != 1 {
+		t.Errorf("put body %s: %v", gotBody, err)
+	}
+	if err := c.DropPreviewLog(ctx, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != http.MethodDelete || gotPath != "/v1/sessions/s1/preview-log" || len(gotBody) != 0 {
+		t.Errorf("drop: %s %s, %d body bytes", gotMethod, gotPath, len(gotBody))
+	}
+	if err := c.PutPreviewLog(ctx, "old", log); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("put to a flowd without the route: %v", err)
+	}
+	if err := c.DropPreviewLog(ctx, "old"); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("drop to a flowd without the route: %v", err)
+	}
+	if err := c.PutPreviewLog(ctx, "gone", log); !errors.Is(err, flowdproto.ErrNotFound) || errors.Is(err, ErrUnsupported) {
+		t.Errorf("put for an unknown session: %v", err)
 	}
 }

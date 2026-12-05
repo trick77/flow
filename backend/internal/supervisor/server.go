@@ -104,6 +104,10 @@ func (s *Supervisor) Handler(token string) http.Handler {
 	mux.HandleFunc(flowdproto.RouteSecretDelete, func(w http.ResponseWriter, r *http.Request) {
 		reply(w, struct{}{}, s.DropSecret(r.Context(), r.PathValue("id"), r.PathValue("key")))
 	})
+	mux.HandleFunc(flowdproto.RoutePreviewLogPut, s.putPreviewLogRoute)
+	mux.HandleFunc(flowdproto.RoutePreviewLogDrop, func(w http.ResponseWriter, r *http.Request) {
+		reply(w, struct{}{}, s.DropPreviewLog(r.Context(), r.PathValue("id")))
+	})
 	mux.HandleFunc(flowdproto.RouteJournal, s.journalRoute)
 	ports := &portCache{scan: s.Ports, now: time.Now, log: s.o.Log}
 	mux.HandleFunc(flowdproto.RoutePorts, ports.route)
@@ -232,6 +236,21 @@ func (s *Supervisor) putSecretRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, struct{}{}, s.PutSecret(r.Context(), r.PathValue("id"), r.PathValue("key"), value))
+}
+
+// putPreviewLogRoute takes a flowdproto.PreviewLog as JSON, bounded by flowdproto.MaxPreviewLog.
+func (s *Supervisor) putPreviewLogRoute(w http.ResponseWriter, r *http.Request) {
+	var l flowdproto.PreviewLog
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, flowdproto.MaxPreviewLog)).Decode(&l); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeErr(w, http.StatusRequestEntityTooLarge, flowdproto.CodeInvalid, "preview log too large")
+			return
+		}
+		writeErr(w, http.StatusBadRequest, flowdproto.CodeInvalid, err.Error())
+		return
+	}
+	reply(w, struct{}{}, s.PutPreviewLog(r.Context(), r.PathValue("id"), l))
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {

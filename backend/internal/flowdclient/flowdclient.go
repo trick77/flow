@@ -431,6 +431,32 @@ func secretPath(sessionID, key string) string {
 	return "/v1/sessions/" + url.PathEscape(sessionID) + "/secrets/" + url.PathEscape(key)
 }
 
+// PutPreviewLog implements flowdproto.API; a flowd that predates the route (404) is ErrUnsupported.
+func (c *Client) PutPreviewLog(ctx context.Context, sessionID string, log flowdproto.PreviewLog) error {
+	return previewLogErr(c.call(ctx, http.MethodPut, previewLogPath(sessionID), log, nil),
+		flowdproto.RoutePreviewLogPut)
+}
+
+// DropPreviewLog implements flowdproto.API; a flowd that predates the route (404) is ErrUnsupported.
+func (c *Client) DropPreviewLog(ctx context.Context, sessionID string) error {
+	return previewLogErr(c.call(ctx, http.MethodDelete, previewLogPath(sessionID), nil, nil),
+		flowdproto.RoutePreviewLogDrop)
+}
+
+func previewLogPath(sessionID string) string {
+	return "/v1/sessions/" + url.PathEscape(sessionID) + "/preview-log"
+}
+
+// previewLogErr maps a 404 without flowd's not_found code (the mux's own: no such route) to ErrUnsupported; a
+// not_found is a session flowd does not know and stays ErrNotFound.
+func previewLogErr(err error, route string) error {
+	if fe := (*Error)(nil); errors.As(err, &fe) && fe.Status == http.StatusNotFound &&
+		fe.Body.Code != flowdproto.CodeNotFound {
+		return fmt.Errorf("%w: flowd has no %s", ErrUnsupported, route)
+	}
+	return err
+}
+
 // EnsureTerminal implements flowdproto.API.
 func (c *Client) EnsureTerminal(ctx context.Context, t flowdproto.TerminalSpec) (flowdproto.TerminalState, error) {
 	var st flowdproto.TerminalState

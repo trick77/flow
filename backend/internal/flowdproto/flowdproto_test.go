@@ -23,7 +23,8 @@ func TestRoutesAreServeMuxPatterns(t *testing.T) {
 	for _, r := range []string{RouteHello, RouteEnv, RouteRepos, RouteSessionPut, RouteSessionGet,
 		RouteSessionDelete, RouteCommands, RouteEvents, RouteDiff, RouteControl, RouteControlReply,
 		RouteTerminalPut, RouteTerminalAttach, RouteTerminalDelete, RoutePort, RoutePorts, RouteJobPut, RouteJobGet,
-		RouteJobLog, RouteJournal, RouteSecretPut, RouteSecretDelete} {
+		RouteJobLog, RouteJournal, RouteSecretPut, RouteSecretDelete,
+		RoutePreviewLogPut, RoutePreviewLogDrop} {
 		if !strings.Contains(r, "/v1/") {
 			t.Errorf("%q is outside /v1", r)
 		}

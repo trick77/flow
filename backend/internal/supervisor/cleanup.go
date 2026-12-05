@@ -61,7 +61,7 @@ func (s *Supervisor) startCleanup(ctx context.Context, j flowdproto.JobSpec) (fl
 }
 
 // dropSession is StopSession(remove) without a spec, for a session whose project is gone: its host stops, flowd
-// forgets it, its env file, secrets and Claude state go, and an OpenCode session its spec names is dropped on
+// forgets it, its env file, secrets, preview log and Claude state go, and an OpenCode session its spec names is dropped on
 // opencode serve. Its directories are the job's (runCleanup). Safe to run again. Containers or processes left behind
 // come back as ErrCleanupIncomplete after every step ran.
 func (s *Supervisor) dropSession(ctx context.Context, id string) error {
@@ -73,6 +73,7 @@ func (s *Supervisor) dropSession(ctx context.Context, id string) error {
 	s.forgetLog(id)
 	s.forgetNotices(id)
 	s.dropClaudeState(id)
+	s.dropPreviewLog(id)
 	sp, err := s.readSpec(id)
 	if err != nil {
 		return nil //nolint:nilerr // no spec: no directory to find containers by, nothing ran on opencode serve

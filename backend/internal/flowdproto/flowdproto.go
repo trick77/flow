@@ -71,6 +71,8 @@ const (
 	RouteJournal        = "GET /v1/journal"
 	RouteSecretPut      = "PUT /v1/sessions/{id}/secrets/{key}"
 	RouteSecretDelete   = "DELETE /v1/sessions/{id}/secrets/{key}" //nolint:gosec // a route, not a credential
+	RoutePreviewLogPut  = "PUT /v1/sessions/{id}/preview-log"
+	RoutePreviewLogDrop = "DELETE /v1/sessions/{id}/preview-log"
 )
 
 // Errors, as the HTTP client maps flowd's error codes; test with errors.Is.
@@ -693,6 +695,30 @@ const JournalMaxLines = 2000
 // MaxSecret bounds one secret's value (PutSecret).
 const MaxSecret = 64 << 10
 
+// MaxPreviewLog bounds one preview log's JSON body (PutPreviewLog).
+const MaxPreviewLog = 256 << 10
+
+// PreviewLog is a session's preview request log as Flow pushes it into the
+// sandbox: the newest Items and, apart, the newest Errors (status >= 400).
+// Log is the log's id: a new one means Flow restarted or forgot the log.
+type PreviewLog struct {
+	Log    string           `json:"log"`
+	AsOf   time.Time        `json:"asOf"`
+	Items  []PreviewLogItem `json:"items"`
+	Errors []PreviewLogItem `json:"errors"`
+}
+
+// PreviewLogItem is one request; Port 0 is the session's files.
+type PreviewLogItem struct {
+	Seq    int64     `json:"seq"`
+	At     time.Time `json:"at"`
+	Method string    `json:"method"`
+	Path   string    `json:"path"`
+	Port   int       `json:"port"`
+	Status int       `json:"status"`
+	Ms     float64   `json:"ms"`
+}
+
 // API is the protocol, one method per route.
 type API interface {
 	Hello(ctx context.Context) (Hello, error)
@@ -750,6 +776,10 @@ type API interface {
 	PutSecret(ctx context.Context, sessionID, key string, value []byte) error
 	// DropSecret removes the staged value; one that is not there is no error.
 	DropSecret(ctx context.Context, sessionID, key string) error
+	// PutPreviewLog replaces the session's preview request log file.
+	PutPreviewLog(ctx context.Context, sessionID string, log PreviewLog) error
+	// DropPreviewLog removes it; a missing one is no error.
+	DropPreviewLog(ctx context.Context, sessionID string) error
 }
 
 // Endpoint is where and how Flow reaches the sandbox's flowd.
