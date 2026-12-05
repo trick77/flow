@@ -36,6 +36,7 @@ func TestPaths(t *testing.T) {
 		OpenCodeRestart:                          "/run/flow/credentials/opencode.restart",
 		OpenCodeCLI:                              "/usr/local/bin/opencode",
 		ProjectsFile:                             "/run/flow/projects.json",
+		PreviewFile:                              "/run/flow/preview.json",
 		SecretsDir:                               "/run/flow/secrets",
 		SecretFile(id, "db-password"):            "/run/flow/secrets/" + id + "/db-password",
 		SecretPendingDir(id):                     "/run/flow/secrets/" + id + "/.pending",

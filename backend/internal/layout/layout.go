@@ -145,6 +145,10 @@ const (
 	// ProjectsFile is the project list flowd rewrites atomically on every environment push carrying one (root 0644),
 	// read by the flow tool server (flowd mcp) on every list_projects call.
 	ProjectsFile = Run + "/projects.json"
+	// PreviewFile is where previews of this installation are reached, JSON {"scheme","domain","port"} (port Flow's
+	// own in dev mode, 0 otherwise), written beside ProjectsFile (root 0644) and absent while previews are off. The
+	// flow tool server's preview tool reads it on every call to turn a port or file into the owner's address.
+	PreviewFile = Run + "/preview.json"
 	// SecretsDir (root 0711) holds the sessions' secrets (SecretFile): values the owner typed, which flowd stages
 	// here (SecretPendingFile) and removes when the session stops. Every session of the sandbox runs as the same
 	// user, so this keeps a value off disk and out of logs; it does not separate sessions from each other.

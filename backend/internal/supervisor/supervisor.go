@@ -73,6 +73,10 @@ type Supervisor struct {
 	// the next push retries it, newer or not.
 	projMu       sync.Mutex
 	projectsOwed bool
+	// previewMu serializes writing the preview settings (writePreview); previewOwed says the last write failed (mu),
+	// so the next push retries it, newer or not.
+	previewMu   sync.Mutex
+	previewOwed bool
 	// ocMu serializes the work on the sandbox's opencode serve unit; ocSkipped is the provider key names last left out
 	// of providers.env (guarded by ocMu). ocWorker starts the worker goroutine once, without ocMu, so a kick never waits
 	// for a running sync. ocNoWorker keeps the worker from running, so the tests drive the sync themselves. The restart
@@ -277,7 +281,8 @@ func (s *Supervisor) envReady() error {
 // gh's hosts.yml is rewritten (writeGitHub). So does the git identity: the system config's user.name/user.email
 // are rewritten (writeGitIdentity), which every git of every running session reads; one that failed is retried at
 // the next push, newer or not. The project list is written when a newer push carries one (writeProjects); a push
-// without a list keeps the one held, and a failed write is retried at the next push, newer or not. The OpenCode
+// without a list keeps the one held, and a failed write is retried at the next push, newer or not. Every newer push
+// writes the preview settings or, carrying none, removes them (writePreview), retried the same way. The OpenCode
 // provider keys take effect right after the push as well: the sandbox's opencode serve unit is started, stopped or
 // restarted in line with them once the push has returned (kickOpenCode).
 // Every push also makes the home and work volumes' directories: Flow pushes at every bring-up, so a volume attached
@@ -299,10 +304,16 @@ func (s *Supervisor) PutEnv(ctx context.Context, e flowdproto.Env) error {
 	}
 	owed := s.gitIdentityOwed
 	projectsOwed := s.projectsOwed
+	previewOwed := s.previewOwed
 	s.mu.Unlock()
 	if newer {
 		if err := s.writeGitHub(); err != nil {
 			s.o.Log.Error("writing gh's hosts.yml", "err", err)
+		}
+	}
+	if newer || previewOwed {
+		if err := s.writePreview(); err != nil {
+			s.o.Log.Error("writing the preview settings", "err", err)
 		}
 	}
 	if listed || projectsOwed {

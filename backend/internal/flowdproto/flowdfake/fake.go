@@ -11,7 +11,10 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"maps"
+	"mime"
 	"net/http"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -106,6 +109,8 @@ type Fake struct {
 	secrets     map[string][]byte
 	secretPuts  int
 	secretDrops int
+	// files holds SetFiles' contents by session id, then path.
+	files map[string]map[string]string
 }
 
 var _ flowdproto.API = (*Fake)(nil)
@@ -981,5 +986,41 @@ func (f *Fake) Port(port int) http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = io.WriteString(w, page)
+	})
+}
+
+// SetFiles sets what Files serves for session id: path below the files route (worktree directory name first, no
+// leading slash) to body. nil forgets them.
+func (f *Fake) SetFiles(id string, files map[string]string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.files == nil {
+		f.files = map[string]map[string]string{}
+	}
+	if files == nil {
+		delete(f.files, id)
+		return
+	}
+	f.files[id] = maps.Clone(files)
+}
+
+// Files implements flowdproto.API: the body SetFiles set for the request's path, its type by extension; 404 for any
+// other path. Looked up per request, so a later SetFiles reaches handlers Files returned before.
+func (f *Fake) Files(id string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := strings.TrimPrefix(r.URL.Path, "/")
+		f.mu.Lock()
+		body, ok := f.files[id][p]
+		f.mu.Unlock()
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		ct := mime.TypeByExtension(path.Ext(p))
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		w.Header().Set("Content-Type", ct)
+		_, _ = io.WriteString(w, body)
 	})
 }

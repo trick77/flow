@@ -89,6 +89,7 @@ func (s *Supervisor) Handler(token string) http.Handler {
 		d, err := s.Diff(r.Context(), r.PathValue("id"), r.URL.Query().Get("repo"))
 		reply(w, d, err)
 	})
+	mux.HandleFunc(flowdproto.RouteFiles, s.filesRoute)
 	mux.HandleFunc(flowdproto.RouteArchiveCheck, func(w http.ResponseWriter, r *http.Request) {
 		l, err := s.ArchiveCheck(r.Context(), r.PathValue("id"))
 		reply(w, l, err)

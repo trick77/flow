@@ -80,6 +80,9 @@ type Manager struct {
 	// Env returns the sandbox-wide set (credentials, git identity), its Revision above every earlier one; the manager
 	// adds the project list (Projects) and pushes it to flowd at every bring-up and by PushEnv. nil pushes nothing.
 	Env func(ctx context.Context) (flowdproto.Env, error)
+	// Preview is where the owner reaches previews, added to every push for the flow tool server's preview tool;
+	// nil while previews are off, which makes flowd remove its file.
+	Preview *flowdproto.Preview
 	// Flowd returns the flowd binary for a Go architecture.
 	Flowd func(arch string) ([]byte, error)
 	// Version is this build's; the release flowd must report (Release) carries it.
@@ -999,6 +1002,10 @@ func (m *Manager) pushEnv(ctx context.Context, api flowdproto.API) error {
 		m.Log.Warn("environment push without the project list", "err", err)
 	} else {
 		e.Projects = refs
+	}
+	if m.Preview != nil {
+		p := *m.Preview
+		e.Preview = &p
 	}
 	return api.PutEnv(ctx, e)
 }

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -301,6 +302,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		Profile: profile.SQL{DB: db}}
 	manager := sandboxManager(cfg, db, projectStore, runtime, sealer, hub)
 	manager.Env = creds.Env
+	manager.Preview = previewEnv(cfg)
 	// A changed credential reaches running sandboxes at once, new session hosts get it at their start.
 	creds.Changed = func() { go manager.PushEnv(context.WithoutCancel(ctx)) }
 	gh := githubService(cfg, creds, hub)
@@ -540,6 +542,23 @@ func wirePreviews(cfg config.Config, store preview.SessionStore, sandbox preview
 	opts.IsPreviewHost, opts.Preview, opts.Areas.Previews = p.IsPreviewHost, p.Handler(), p.API()
 	slog.Info("previews on", "domain", cfg.PreviewDomain, "drop_cookies", cfg.PreviewDropCookies)
 	return nil
+}
+
+// previewEnv is where the owner reaches previews, for the sandbox's preview tool: the scheme, domain and port
+// wirePreviews serves them with (https behind the proxy's default port; dev mode http on Flow's own port). nil while
+// previews are off.
+func previewEnv(cfg config.Config) *flowdproto.Preview {
+	if cfg.PreviewDomain == "" {
+		return nil
+	}
+	p := &flowdproto.Preview{Scheme: "https", Domain: cfg.PreviewDomain}
+	if cfg.AuthMode == config.AuthDev {
+		p.Scheme = "http"
+		if _, port, err := net.SplitHostPort(cfg.Addr); err == nil {
+			p.Port, _ = strconv.Atoi(port)
+		}
+	}
+	return p
 }
 
 // handler is the server's whole handler: the browser API and the UI, never served to a request that arrives over
