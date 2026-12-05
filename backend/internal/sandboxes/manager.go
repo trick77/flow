@@ -514,7 +514,8 @@ type stepState struct {
 
 // stepper owns one piece of work's step (a bring-up, one project's sync): a bring-up and the syncs of several projects
 // run at once (the syncs under their project's lock only), and one ending must not clear another's step. The API
-// reports the step of the latest one that began and names one.
+// reports the step of the latest one that began and names one. A nil stepper names nothing: work that is no operation
+// (a no-start reconnect, Warm) never shows a step nor tells one.
 type stepper struct {
 	m     *Manager
 	cur   stepState
@@ -532,6 +533,9 @@ func (m *Manager) beginStep() *stepper {
 
 // set names the step the owner runs now ("" none) and tells Changed when the reported one changed.
 func (s *stepper) set(step apitypes.SandboxStep, repo string) {
+	if s == nil {
+		return
+	}
 	m := s.m
 	m.mu.Lock()
 	if s.ended {
@@ -549,6 +553,9 @@ func (s *stepper) set(step apitypes.SandboxStep, repo string) {
 
 // end drops the owner (once; later calls and sets do nothing) and tells Changed when the reported step changed.
 func (s *stepper) end() {
+	if s == nil {
+		return
+	}
 	m := s.m
 	m.mu.Lock()
 	if s.ended {
@@ -720,8 +727,13 @@ func (m *Manager) ensure(ctx context.Context, mayStart, wait bool) (flowdproto.A
 // stopped or misplaced: this call creates, starts or moves it.
 func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart bool, touched *bool) (cachedAPI, error) {
 	t0 := time.Now()
-	steps := m.beginStep()
-	defer steps.end() // every early return: before the caller records the outcome
+	// Steps are named only by a bring-up that may start the sandbox, the one counted busy (ensure): a no-start
+	// reconnect (Warm, after a Flow restart) runs at every read and must not flash a step.
+	var steps *stepper
+	if mayStart {
+		steps = m.beginStep()
+		defer steps.end() // every early return: before the caller records the outcome
+	}
 	if !m.Network.Configured() {
 		return cachedAPI{}, errors.New("sandbox network not configured")
 	}
@@ -896,7 +908,11 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 	}
 	for _, p := range ps {
 		// Every job is asked for again: a new instance holds no results and runs them; a kept one only answers.
-		err := m.bringIn(ctx, api, p, true)
+		naming := namesAll
+		if steps == nil {
+			naming = namesNone // a no-start reconnect
+		}
+		err := m.bringInNaming(ctx, api, p, true, naming)
 		switch {
 		case err == nil:
 		case errors.Is(err, flowdproto.ErrUnavailable):

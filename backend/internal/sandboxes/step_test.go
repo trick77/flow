@@ -79,8 +79,13 @@ func TestStep_bringUpInOrder(t *testing.T) {
 	r := newRig(t)
 	r.twoRepoProject(t)
 	r.d.fake.SetRelease("old") // a delivery
+	r.d.fake.HoldJobs = true   // the scripts run until finished, as real ones do
 	steps := recordSteps(r)
-	if _, err := r.m.Ensure(t.Context()); err != nil {
+	done := make(chan error, 1)
+	go func() { _, err := r.m.Ensure(t.Context()); done <- err }()
+	finishWhenStarted(t, r, setupID("two-000002", "dev/alpha", 0))
+	finishWhenStarted(t, r, setupID("two-000002", "dev/beta", 0))
+	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 	got := steps()
@@ -179,9 +184,12 @@ func TestStep_clearedAfterFailures(t *testing.T) {
 	r.d.fake.SetRepoErr("dev/alpha", nil)
 	r.d.fake.SetRepoErr("dev/beta", nil)
 	r.d.fake.JobScript = func(flowdproto.JobSpec) ([]string, int) { return []string{"npm ERR!"}, 1 }
+	r.d.fake.HoldJobs = true // the scripts run until finished, as real ones do
 	if err := r.m.RetrySetup(ctx, pidTwo); err != nil {
 		t.Fatal(err)
 	}
+	finishWhenStarted(t, r, setupID("two-000002", "dev/alpha", 1))
+	finishWhenStarted(t, r, setupID("two-000002", "dev/beta", 1))
 	waitIdle(t, r.m)
 	if row := repoRow(t, r, pidTwo, "dev/alpha"); row.SetupStatus != projects.SetupFailed || row.SetupHash == "" {
 		t.Fatalf("alpha %+v", row)
@@ -266,4 +274,98 @@ func TestStep_concurrentProjectsKeepEachOthersStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	noStep(t, r.m, "after both")
+}
+
+// silentFlowd is a flowd that answers no Hello, as one away after Flow's restart.
+type silentFlowd struct{ flowdproto.API }
+
+func (silentFlowd) Hello(context.Context) (flowdproto.Hello, error) {
+	return flowdproto.Hello{}, flowdproto.ErrUnavailable
+}
+
+type silentDialer struct{ d flowdproto.Dialer }
+
+func (d silentDialer) Dial(e flowdproto.Endpoint) flowdproto.API {
+	return silentFlowd{API: d.d.Dial(e)}
+}
+
+// countChanges counts the change events from now on; the returned func reads the count.
+func countChanges(r *rig) func() int {
+	var mu sync.Mutex
+	n := 0
+	r.m.Changed = func() { mu.Lock(); n++; mu.Unlock() }
+	return func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return n
+	}
+}
+
+// A reconnect through Warm (every read after Flow's restart) is no operation: whether flowd answers or not, it
+// names no step and tells nothing, so a warm, idle sandbox never flashes one.
+func TestStep_warmReconnectNamesNone(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	r.twoRepoProject(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.m.Wait = 20 * time.Millisecond
+	changes := countChanges(r)
+	r.m.Dialer = silentDialer{d: r.d}
+	r.m.Forget() // as after Flow's restart
+	if _, err := r.m.Warm(ctx); err == nil {
+		t.Fatal("Warm with flowd away: no error")
+	}
+	if n := changes(); n != 0 {
+		t.Errorf("%d change events for a failed reconnect", n)
+	}
+	noStep(t, r.m, "after a failed reconnect")
+
+	// One that succeeds names none either; its only event is the warm row's own (greet's settled, its new
+	// lastUsedAt), as before steps existed.
+	r.m.Dialer = r.d
+	r.m.Forget()
+	steps := recordSteps(r)
+	if _, err := r.m.Warm(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := steps(); !slices.Equal(got, []stepState{{}}) {
+		t.Errorf("steps of a reconnect %+v", got)
+	}
+	noStep(t, r.m, "after a reconnect")
+}
+
+// A bring-up's recheck asks for every job again; one that only answers its kept result runs no script and names no
+// setup_script.
+func TestStep_recheckOfDoneJobsNamesNoScript(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	r.twoRepoProject(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	jobs := len(r.d.fake.JobSpecs())
+	steps := recordSteps(r)
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(r.d.fake.JobSpecs()); n != jobs {
+		t.Errorf("%d jobs started, before %d", n, jobs)
+	}
+	got := steps()
+	for _, s := range got {
+		if s.step == apitypes.SandboxStepSetupScript {
+			t.Errorf("a kept job named %+v (all %+v)", s, got)
+		}
+	}
+	if !slices.Contains(got, stepState{apitypes.SandboxStepCheckout, "dev/alpha"}) {
+		t.Errorf("steps %+v", got)
+	}
+	noStep(t, r.m, "warm")
 }
