@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
@@ -113,14 +114,13 @@ func (m *Manager) cleanup(ctx context.Context, api flowdproto.API, c projects.Cl
 	return nil
 }
 
-// repoCleanup runs a removed repository's job (JobRepoCleanup) under its project's lock while the project exists: a
-// setup of the project could otherwise clone into the directory the job removes. A project gone (its own cleanup
-// removes the directory) needs no lock; the job finds no checkout and still clears the sessions.
+// repoCleanup is the pass's run of a removed repository's job under its project's lock while the project exists: a
+// setup of the project could otherwise clone into the directory the job removes. The lock is only tried (LockWait):
+// a setup that holds it runs the record itself before it clones that directory (syncProject), and any other record
+// waits for the next pass, so one busy project never stalls the pass. The record is read again under the lock, since
+// that setup may have finished it meanwhile. A project gone (its own cleanup removes the directory) needs no lock;
+// the job finds no checkout and still clears the sessions.
 func (m *Manager) repoCleanup(ctx context.Context, api flowdproto.API, c projects.RepoCleanup) error {
-	repoDir, ok := layout.RepoDir(c.Repo)
-	if !ok {
-		return fmt.Errorf("repository %q names no directory", c.Repo)
-	}
 	list, err := m.Projects.List(ctx)
 	if err != nil {
 		return err
@@ -129,19 +129,51 @@ func (m *Manager) repoCleanup(ctx context.Context, api flowdproto.API, c project
 		if p.Dir != c.Dir {
 			continue
 		}
-		lctx, cancel := context.WithTimeout(ctx, cleanupWait)
-		unlock, err := m.projectLock(lctx, p.ID)
-		cancel()
+		unlock, err := m.projectTryLock(ctx, p.ID)
 		if err != nil {
-			return fmt.Errorf("project %s's lock: %w", p.ID, err)
+			if ctx.Err() != nil {
+				return err
+			}
+			m.Log.Debug("repository cleanup waits: a setup of the project runs", "projectDir", c.Dir, "repo", c.Repo)
+			return nil
 		}
 		defer unlock()
+		pending, err := m.pendingRepoCleanups(ctx, c.Dir)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(pending, func(r projects.RepoCleanup) bool { return r.ID == c.ID })
+		if i < 0 {
+			return nil
+		}
+		c = pending[i]
 		break
 	}
+	return m.runRepoCleanup(ctx, api, c)
+}
+
+// pendingRepoCleanups are the pending repository cleanups in the project directory dir, oldest first.
+func (m *Manager) pendingRepoCleanups(ctx context.Context, dir string) ([]projects.RepoCleanup, error) {
+	list, err := m.Projects.RepoCleanups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(list, func(c projects.RepoCleanup) bool { return c.Dir != dir }), nil
+}
+
+// runRepoCleanup runs one repository cleanup's job (JobRepoCleanup) and drops its record once the job is done; the
+// caller holds the project's lock when the project exists. Every record has jobs of its own (layout.CleanupRecord of
+// its id): a later removal of the same repository never meets the kept result of an earlier one.
+func (m *Manager) runRepoCleanup(ctx context.Context, api flowdproto.API, c projects.RepoCleanup) error {
+	repoDir, ok := layout.RepoDir(c.Repo)
+	if !ok {
+		return fmt.Errorf("repository %q names no directory", c.Repo)
+	}
+	record := layout.CleanupRecord(c.ID)
 	id, err := cleanupJob{
 		spec: func(n int) flowdproto.JobSpec {
-			return flowdproto.JobSpec{ID: layout.RepoCleanupJobID(c.Dir, repoDir, n), Kind: flowdproto.JobRepoCleanup,
-				ProjectDir: c.Dir, Repo: c.Repo, SessionIDs: c.SessionIDs}
+			return flowdproto.JobSpec{ID: layout.RepoCleanupJobID(c.Dir, repoDir, record, n),
+				Kind: flowdproto.JobRepoCleanup, ProjectDir: c.Dir, Repo: c.Repo, SessionIDs: c.SessionIDs}
 		},
 		attempt: c.Attempt,
 		next:    func(ctx context.Context) (int, error) { return m.Projects.RepoCleanupAttempt(ctx, c.ID) },

@@ -1061,24 +1061,34 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   never reused, so a pending cleanup cannot hit another project. The home volume stays (every project shares it);
   metering rows stay (no foreign keys).
 - **Repository add** (`POST /api/projects/{id}/repos`). Refused (`invalid_request` on `fullName`) for a name that is
-  no repository or whose directory (`layout.RepoDir`) another repository of the project uses, and (`conflict` on
-  `fullName`) while a removed repository's cleanup for that directory is pending: it would delete the new clone. Then
-  the row, `project.updated`, and the project's setup in the background (the sandbox brought up when stopped).
-- **Repository remove** (`DELETE /api/projects/{id}/repos/{repoId}`). Refused with `invalid_request` on `repoId` for
-  the project's only repository, `repo_in_use` while a session that is not archived has a worktree of it, and
-  `sandbox_busy` while a bring-up or a setup of the project holds a lock. Then, in one transaction under both locks,
+  no repository or whose directory (`layout.RepoDir`) another repository of the project uses. Then the row,
+  `project.updated` (sent even when the client disconnected after the write), and the project's setup in the
+  background (the sandbox brought up when stopped). A repository removed before is not refused while its cleanup is
+  pending: the setup finishes that cleanup before it clones (below).
+- **Repository remove** (`DELETE /api/projects/{id}/repos/{repoId}`). In this order: `not_found` for a project
+  without that repository and `invalid_request` on `repoId` for the project's only one, both read before any lock is
+  asked for; `sandbox_busy` while a bring-up or a setup of the project holds a lock; `repo_in_use` while a session
+  that is not archived has a worktree of it (decided in the transaction, which checks the first two again). Then, in
+  one transaction under both locks,
   the archived sessions with a worktree of it (their worktree rows cascade), a `repo_cleanups` record (`<project-dir>`,
   owner/name, those session ids) and the repository's row; a session made after the count fails the worktree's
   `ON DELETE RESTRICT` and rolls all of it back as `repo_in_use`. A failed setup of the repository goes with it: the
-  project is no longer blocked. `project.updated` follows (it re-pushes the project list); the deleted sessions get no
-  event of their own, as for a project delete. `ProjectRepo.archivedSessions` shows beforehand how many go.
-- **Repository cleanup.** flowd's `repo_cleanup` job (`layout.RepoCleanupJobID`) works from that record: every named
-  session first loses what an archive removes, then their `/srv/flow-work/sessions/<id>/` and the checkout
+  project is no longer blocked. `project.updated` follows (it re-pushes the project list), also when the client
+  disconnected after the commit; the deleted sessions get no event of their own, as for a project delete.
+  `ProjectRepo.archivedSessions` shows beforehand how many go.
+- **Repository cleanup.** flowd's `repo_cleanup` job works from that record: every named session first loses what an
+  archive removes, then their `/srv/flow-work/sessions/<id>/` and the checkout
   `/srv/flow-work/work/<project-dir>/<repo-dir>/` go; a checkout that still has a worktree registered is kept and the
-  job fails. It runs at once when the sandbox is warm, else at the next bring-up, and on every janitor pass until it
-  reports done, in the same pass and with the same attempt rule as the project cleanups (after them). While the project
-  exists the job runs under its project lock, so no setup clones into the directory meanwhile; a record of a project
-  deleted since still runs (no checkout counts as removed) and clears its sessions.
+  job fails. Every record has jobs of its own (`layout.RepoCleanupJobID` carries `layout.CleanupRecord` of its id):
+  a second removal of the same repository never meets the first one's kept result. It runs at once when the sandbox
+  is warm, else at the next bring-up, and on every janitor pass until it reports done, in the same pass and with the
+  same attempt rule as the project cleanups (after them). While the project exists the job runs under its project
+  lock, only tried briefly: a setup holding it leaves the record for the next pass, so one busy project never stalls
+  the pass. A record of a project deleted since runs without it (no checkout counts as removed) and clears its
+  sessions. Invariant: no repository is cloned while a record for the same project and directory is pending. Every
+  checkout under the project lock (a bring-up, a new repository's setup, a retry, a session's start) first runs such
+  a record's job; one that does not finish holds that repository back as setup failed, uncloned, with the reason in
+  its setup log, the others go on, and a retry tries again.
 - **Project colour** (`PATCH /api/projects/{id}`, `color`). The badge colour, one of a fixed palette
   (`ProjectColor`); `auto`, the default, lets the UI derive one from the project id. An unknown value is
   `invalid_request`; a change publishes `project.updated`.

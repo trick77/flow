@@ -331,21 +331,22 @@ func TestJobs(t *testing.T) {
 	if last := specs[len(specs)-1]; last.ID != cleanup.ID || strings.Join(last.SessionIDs, ",") != "s1,s2" {
 		t.Errorf("recorded spec %+v", last)
 	}
+	rec := layout.CleanupRecord("removal-1")
 	for _, bad := range []flowdproto.JobSpec{
-		{ID: layout.RepoCleanupJobID("demo-abc123", "toolkit", 1), Kind: flowdproto.JobRepoCleanup,
+		{ID: layout.RepoCleanupJobID("demo-abc123", "toolkit", rec, 1), Kind: flowdproto.JobRepoCleanup,
 			ProjectDir: "demo-abc123", Repo: "dev/ship"},
-		{ID: layout.RepoCleanupJobID("demo-abc123", "ship", 1), Kind: flowdproto.JobRepoCleanup,
+		{ID: layout.RepoCleanupJobID("demo-abc123", "ship", rec, 1), Kind: flowdproto.JobRepoCleanup,
 			ProjectDir: "other-abc123", Repo: "dev/ship"},
 		{ID: layout.CleanupJobID("demo-abc123", 2), Kind: flowdproto.JobRepoCleanup, ProjectDir: "demo-abc123",
 			Repo: "dev/ship"},
-		{ID: layout.RepoCleanupJobID("demo-abc123", "ship", 1), Kind: flowdproto.JobRepoCleanup,
+		{ID: layout.RepoCleanupJobID("demo-abc123", "ship", rec, 1), Kind: flowdproto.JobRepoCleanup,
 			ProjectDir: "demo-abc123", Repo: "ship"},
 	} {
 		if _, err := f.StartJob(ctx, bad); !errors.Is(err, flowdproto.ErrInvalid) {
 			t.Errorf("repository cleanup %+v: %v", bad, err)
 		}
 	}
-	repoCleanup := flowdproto.JobSpec{ID: layout.RepoCleanupJobID("demo-abc123", "ship", 1),
+	repoCleanup := flowdproto.JobSpec{ID: layout.RepoCleanupJobID("demo-abc123", "ship", rec, 1),
 		Kind: flowdproto.JobRepoCleanup, ProjectDir: "demo-abc123", Repo: "dev/Ship", SessionIDs: []string{"s3"}}
 	if st, err := f.StartJob(ctx, repoCleanup); err != nil || !st.Done || st.ExitCode != 0 ||
 		st.Kind != flowdproto.JobRepoCleanup {
@@ -355,6 +356,15 @@ func TestJobs(t *testing.T) {
 	if last := specs[len(specs)-1]; last.ID != repoCleanup.ID || last.Repo != "dev/Ship" ||
 		strings.Join(last.SessionIDs, ",") != "s3" {
 		t.Errorf("recorded spec %+v", last)
+	}
+	// A later removal of the same repository is a job of its own, not the earlier one reported.
+	later := repoCleanup
+	later.ID = layout.RepoCleanupJobID("demo-abc123", "ship", layout.CleanupRecord("removal-2"), 1)
+	if _, err := f.StartJob(ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	if specs = f.JobSpecs(); specs[len(specs)-1].ID != later.ID {
+		t.Errorf("a later removal was not started: %+v", specs[len(specs)-1])
 	}
 }
 

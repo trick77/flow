@@ -172,7 +172,9 @@ func (m *Manager) bringIn(ctx context.Context, api flowdproto.API, p projects.Pr
 }
 
 // syncProject makes sure the project's main checkouts exist (cloned, else fetched) and brings their setup scripts
-// up to date, in project order. A checkout that fails (a clone, or one that is broken) marks its repository failed
+// up to date, in project order. A pending cleanup of an earlier removal of a repository's directory runs first
+// (finishRemovals); one that does not finish holds that repository back as failed, uncloned, until a retry. A checkout
+// that fails (a clone, or one that is broken) marks its repository failed
 // (hash cleared, so the first checkout that works again runs its script) and the others go on. A failed fetch of a
 // working checkout (GitHub away, DNS, an expired token) is only logged: the checkout goes on as it was, its script
 // read from its last fetch, so the stored hash and status hold. Per repository with a script: a new hash is a new
@@ -189,6 +191,10 @@ func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p project
 	if err != nil {
 		return fmt.Errorf("repos of project %s: %w", p.ID, err)
 	}
+	removals, err := m.pendingRepoCleanups(ctx, p.Dir)
+	if err != nil {
+		return fmt.Errorf("repository cleanups of project %s: %w", p.ID, err)
+	}
 	steps := m.beginStep()
 	defer steps.end()
 	states := make([]flowdproto.RepoState, len(repos))
@@ -197,6 +203,18 @@ func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p project
 	for i, r := range repos {
 		if nameCheckout {
 			steps.set(apitypes.SandboxStepCheckout, r.FullName)
+		}
+		if err := m.finishRemovals(ctx, api, r, removals); err != nil {
+			if errors.Is(err, flowdproto.ErrUnavailable) || ctx.Err() != nil {
+				return fmt.Errorf("repo %s: %w", r.FullName, err)
+			}
+			err = fmt.Errorf("its earlier removal from the project has not finished: %w", err)
+			m.noteRepoErr(r.ID, err)
+			m.Log.Warn("checkout held back: project blocked", "project", p.ID, "repo", r.FullName, "err", err)
+			m.setRepo(ctx, p.ID, &repos[i], "", r.SetupAttempt, projects.SetupFailed)
+			failed = append(failed, fmt.Errorf("%w: checkout of %s: %w", ErrSetupFailed, r.FullName, err))
+			broken[i] = true
+			continue
 		}
 		rs, err := api.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: r.FullName, DefaultBranch: r.DefaultBranch,
 			ProjectDir: p.Dir})
@@ -233,6 +251,26 @@ func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p project
 		return errors.Join(failed...)
 	}
 	return errors.Join(unsettled...)
+}
+
+// finishRemovals runs the pending repository cleanups (removals, the project's) of r's directory before r is cloned:
+// a cleanup still pending would remove the new checkout. The caller holds the project's lock. nil when none is pending
+// or every one is done now.
+func (m *Manager) finishRemovals(ctx context.Context, api flowdproto.API, r projects.Repo,
+	removals []projects.RepoCleanup) error {
+	dir, ok := layout.RepoDir(r.FullName)
+	if !ok {
+		return nil
+	}
+	for _, c := range removals {
+		if d, ok := layout.RepoDir(c.Repo); !ok || d != dir {
+			continue
+		}
+		if err := m.runRepoCleanup(ctx, api, c); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // syncRepo is syncProject's step for one repository whose checkout worked; blob is its script ("" none). steps is

@@ -336,13 +336,13 @@ func (s SQL) RemoveRepo(ctx context.Context, projectID, repoID string) ([]string
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM project_repos WHERE id = ?`, repoID); err != nil {
 		if strings.Contains(err.Error(), "FOREIGN KEY") {
-			return nil, fmt.Errorf("%w: repo %s: %v", ErrRepoInUse, repoID, err)
+			return nil, fmt.Errorf("%w: repo %s: %w", ErrRepoInUse, repoID, err)
 		}
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		if strings.Contains(err.Error(), "FOREIGN KEY") {
-			return nil, fmt.Errorf("%w: repo %s: %v", ErrRepoInUse, repoID, err)
+			return nil, fmt.Errorf("%w: repo %s: %w", ErrRepoInUse, repoID, err)
 		}
 		return nil, err
 	}

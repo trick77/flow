@@ -844,7 +844,7 @@ func (f *Fake) StartJob(_ context.Context, j flowdproto.JobSpec) (flowdproto.Job
 	}
 	if j.Kind == flowdproto.JobRepoCleanup {
 		dir, dirOK := layout.RepoDir(j.Repo)
-		key, _, ok := layout.ParseRepoCleanupJobID(j.ID)
+		key, _, _, ok := layout.ParseRepoCleanupJobID(j.ID)
 		if !ok || !dirOK || !layout.ValidProjectDir(j.ProjectDir) || key != layout.SetupKey(j.ProjectDir, dir) {
 			return flowdproto.JobState{}, fmt.Errorf("%w: job %s is no cleanup of %s in %s", flowdproto.ErrInvalid,
 				j.ID, j.Repo, j.ProjectDir)

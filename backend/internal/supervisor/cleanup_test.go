@@ -160,9 +160,12 @@ func TestProjectCleanup_refusals(t *testing.T) {
 	}
 }
 
+// testRecord is the removal the repository cleanup tests run (layout.CleanupRecord).
+var testRecord = layout.CleanupRecord("removal-1")
+
 func repoCleanupSpec(repo string, n int, sessions ...string) flowdproto.JobSpec {
 	dir, _ := layout.RepoDir(repo)
-	return flowdproto.JobSpec{ID: layout.RepoCleanupJobID(testPD, dir, n), Kind: flowdproto.JobRepoCleanup,
+	return flowdproto.JobSpec{ID: layout.RepoCleanupJobID(testPD, dir, testRecord, n), Kind: flowdproto.JobRepoCleanup,
 		ProjectDir: testPD, Repo: repo, SessionIDs: sessions}
 }
 
@@ -245,6 +248,24 @@ func TestRepoCleanup_removesOnlyTheOneCheckout(t *testing.T) {
 	if st := r.waitJob(next.ID); st.ExitCode != 0 {
 		t.Errorf("second run %+v, log %q", st, r.jobLog(next.ID))
 	}
+
+	// The repository added again and removed again: another removal's job (its own record, attempt 1 once more) runs
+	// and removes the new checkout, never answered with the first removal's result.
+	if _, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit"}); err != nil {
+		t.Fatal(err)
+	}
+	again := spec
+	again.SessionIDs = nil
+	again.ID = layout.RepoCleanupJobID(testPD, "toolkit", layout.CleanupRecord("removal-2"), 1)
+	if _, err := r.api.StartJob(ctx, again); err != nil {
+		t.Fatal(err)
+	}
+	if st := r.waitJob(again.ID); st.ExitCode != 0 {
+		t.Errorf("a later removal %+v, log %q", st, r.jobLog(again.ID))
+	}
+	if _, err := os.Lstat(at(layout.Checkout(testPD, "toolkit"))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the checkout added again stayed: %v", err)
+	}
 }
 
 // A checkout a live session still has a worktree of is kept, the job failed with a line that says why; once that
@@ -306,8 +327,13 @@ func TestRepoCleanup_refusals(t *testing.T) {
 		with(func(s *flowdproto.JobSpec) { s.Repo = "" }),
 		with(func(s *flowdproto.JobSpec) { s.Repo = "a.b/toolkit" }),
 		with(func(s *flowdproto.JobSpec) { s.ProjectDir = "other-def456" }),
-		with(func(s *flowdproto.JobSpec) { s.ProjectDir = ".."; s.ID = layout.RepoCleanupJobID("..", "toolkit", 1) }),
-		with(func(s *flowdproto.JobSpec) { s.ProjectDir = "a.b"; s.ID = layout.RepoCleanupJobID("a.b", "toolkit", 1) }),
+		with(func(s *flowdproto.JobSpec) {
+			s.ProjectDir, s.ID = "..", layout.RepoCleanupJobID("..", "toolkit", testRecord, 1)
+		}),
+		with(func(s *flowdproto.JobSpec) {
+			s.ProjectDir, s.ID = "a.b", layout.RepoCleanupJobID("a.b", "toolkit", testRecord, 1)
+		}),
+		with(func(s *flowdproto.JobSpec) { s.ID = layout.RepoCleanupJobID(testPD, "toolkit", "0123456789AB", 1) }),
 		with(func(s *flowdproto.JobSpec) { s.ID = layout.CleanupJobID(testPD, 1) }),
 		with(func(s *flowdproto.JobSpec) { s.ID = layout.SetupJobID(testPD, "toolkit", "0123456789ab", 1) }),
 		with(func(s *flowdproto.JobSpec) { s.SessionIDs = []string{"../etc"} }),
@@ -340,5 +366,140 @@ func TestRepoCleanup_refusals(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))); err == nil {
 		t.Error("a refused cleanup touched the work volume")
+	}
+}
+
+// runRepoCleanup starts spec and waits for its end.
+func (r *rig) runRepoCleanup(spec flowdproto.JobSpec) flowdproto.JobState {
+	r.t.Helper()
+	if _, err := r.api.StartJob(context.Background(), spec); err != nil {
+		r.t.Fatal(err)
+	}
+	return r.waitJob(spec.ID)
+}
+
+// A named archived session whose name a live session took since (its directory claimed by that session, or with no
+// claim its host working there) loses only what its id names: the live session's worktree, branch, claim, containers
+// and host stay, the archived one's log goes.
+func TestRepoCleanup_nameTakenByALiveSession(t *testing.T) {
+	for _, claimed := range []bool{true, false} {
+		t.Run(map[bool]string{true: "claimed", false: "unclaimed"}[claimed], func(t *testing.T) {
+			r := newRig(t)
+			ctx := context.Background()
+			if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit", "trick77/ship")); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.api.StopSession(ctx, "s1", true); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.api.EnsureSession(ctx, sessionSpec("s2", "demo", "trick77/ship")); err != nil {
+				t.Fatal(err)
+			}
+			claim := filepath.Join(r.root, layout.SessionClaim(testPD, "demo"))
+			if !claimed {
+				if err := os.Remove(claim); err != nil {
+					t.Fatal(err)
+				}
+			}
+			live := layout.Worktree(testPD, "demo", "ship")
+			d := newFakeDocker(t, composeContainer("compose", live), mountContainer("bind", "bind", live))
+			r.flowdWith(ExecRunner{}, d.sock)
+			if err := r.api.PutEnv(ctx, flowdproto.Env{Revision: 1}); err != nil {
+				t.Fatal(err)
+			}
+
+			st := r.runRepoCleanup(repoCleanupSpec("trick77/toolkit", 1, "s1"))
+			if st.ExitCode != 0 {
+				t.Fatalf("cleanup %+v, log %q", st, r.jobLog(st.ID))
+			}
+			if got := d.removed(); len(got) != 0 {
+				t.Errorf("the live session's containers removed: %v", got)
+			}
+			if _, err := os.Stat(filepath.Join(r.root, live, "README")); err != nil {
+				t.Errorf("the live session's worktree went: %v", err)
+			}
+			if got := gitOut(t, filepath.Join(r.root, layout.Checkout(testPD, "ship")), "branch", "--list",
+				"flow/demo"); got == "" {
+				t.Error("the live session's branch went")
+			}
+			if b, err := os.ReadFile(claim); claimed && (err != nil || strings.TrimSpace(string(b)) != "s2") {
+				t.Errorf("the live session's claim: %q, %v", b, err)
+			}
+			if st, _ := r.units.State(ctx, layout.HostUnit("s2")); st != flowdproto.UnitActive {
+				t.Errorf("the live session's host unit: %s", st)
+			}
+			for _, p := range []string{layout.SessionLogDir("s1"), layout.Checkout(testPD, "toolkit")} {
+				if _, err := os.Lstat(filepath.Join(r.root, p)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s stayed: %v", p, err)
+				}
+			}
+		})
+	}
+}
+
+// A setup worktree a setup job left, and a locked worktree whose directory is gone, keep nothing: the job removes the
+// one, unlocks the other for the prune, and removes the checkout.
+func TestRepoCleanup_dropsLeftoverWorktrees(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit"}); err != nil {
+		t.Fatal(err)
+	}
+	checkout := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
+	setup := filepath.Join(r.root, layout.SetupWorktree(testPD, "toolkit"))
+	gitRun(t, checkout, "worktree", "add", "--quiet", "--detach", setup)
+	locked := filepath.Join(t.TempDir(), "locked")
+	gitRun(t, checkout, "worktree", "add", "--quiet", "--lock", "--detach", locked)
+	if err := os.RemoveAll(locked); err != nil {
+		t.Fatal(err)
+	}
+	st := r.runRepoCleanup(repoCleanupSpec("trick77/toolkit", 1))
+	if st.ExitCode != 0 {
+		t.Fatalf("cleanup %+v, log %q", st, r.jobLog(st.ID))
+	}
+	for _, p := range []string{checkout, setup} {
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s stayed: %v", p, err)
+		}
+	}
+}
+
+// A checkout git cannot read is judged by the session directories: kept (exit 1) while one holds a worktree of the
+// repository, removed once none does.
+func TestRepoCleanup_brokenCheckout(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit"}); err != nil {
+		t.Fatal(err)
+	}
+	checkout := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
+	if err := os.Remove(filepath.Join(checkout, ".git", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(r.root, layout.Worktree(testPD, "other", "toolkit"))
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	st := r.runRepoCleanup(repoCleanupSpec("trick77/toolkit", 1))
+	lines := r.jobLog(st.ID)
+	if st.ExitCode != 1 || !slices.ContainsFunc(lines, func(l string) bool {
+		return strings.Contains(l, "judged by the session directories")
+	}) || !slices.ContainsFunc(lines, func(l string) bool {
+		return strings.Contains(l, "still in use: "+layout.Worktree(testPD, "other", "toolkit"))
+	}) {
+		t.Errorf("with a session worktree: %+v, log %q", st, lines)
+	}
+	if _, err := os.Stat(filepath.Join(checkout, "README")); err != nil {
+		t.Errorf("checkout went: %v", err)
+	}
+
+	if err := os.RemoveAll(filepath.Dir(wt)); err != nil {
+		t.Fatal(err)
+	}
+	if st := r.runRepoCleanup(repoCleanupSpec("trick77/toolkit", 2)); st.ExitCode != 0 {
+		t.Errorf("without a session worktree: %+v, log %q", st, r.jobLog(st.ID))
+	}
+	if _, err := os.Lstat(checkout); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("checkout stayed: %v", err)
 	}
 }

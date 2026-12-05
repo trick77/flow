@@ -6,13 +6,17 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/host"
 	"github.com/trick77/flow/internal/layout"
 )
 
@@ -69,7 +73,7 @@ func (s *Supervisor) startCleanup(ctx context.Context, j flowdproto.JobSpec) (fl
 // the sessions' log directories and the checkout.
 func (s *Supervisor) startRepoCleanup(ctx context.Context, j flowdproto.JobSpec) (flowdproto.JobState, error) {
 	dir, dirOK := repoDir(j.Repo)
-	key, _, ok := layout.ParseRepoCleanupJobID(j.ID)
+	key, _, _, ok := layout.ParseRepoCleanupJobID(j.ID)
 	if !ok || !dirOK || !layout.ValidProjectDir(j.ProjectDir) || key != layout.SetupKey(j.ProjectDir, dir) ||
 		!validLimits(j) {
 		return flowdproto.JobState{}, invalid("job %q of repo %q in project dir %q", j.ID, j.Repo, j.ProjectDir)
@@ -82,18 +86,7 @@ func (s *Supervisor) startRepoCleanup(ctx context.Context, j flowdproto.JobSpec)
 	pd := j.ProjectDir
 	return s.startJobUnit(ctx, j, func() (jobArgv, []any, error) {
 		for _, id := range j.SessionIDs {
-			// StopSession takes the checkouts' locks itself, one worktree at a time.
-			switch err := s.StopSession(ctx, id, true); {
-			case err == nil, errors.Is(err, flowdproto.ErrNotFound):
-			case errors.Is(err, flowdproto.ErrCleanupIncomplete):
-				// A worktree of this checkout left behind keeps the checkout: the job refuses then.
-				s.o.Log.Warn("repo cleanup: session leftovers not all removed", "session", id, "err", err)
-			default:
-				return nil, nil, fmt.Errorf("session %s: %w", id, err)
-			}
-			if err := s.dropSession(ctx, id); errors.Is(err, flowdproto.ErrCleanupIncomplete) {
-				s.o.Log.Warn("repo cleanup: session leftovers not all removed", "session", id, "err", err)
-			} else if err != nil {
+			if err := s.dropArchivedSession(ctx, id); err != nil {
 				return nil, nil, fmt.Errorf("session %s: %w", id, err)
 			}
 		}
@@ -112,6 +105,100 @@ func (s *Supervisor) startRepoCleanup(ctx context.Context, j flowdproto.JobSpec)
 		}
 		return argv, []any{"projectDir", pd, "sessions", len(j.SessionIDs)}, nil
 	})
+}
+
+// dropArchivedSession removes what an archived session left in the sandbox before a repository cleanup removes a
+// checkout: as an archive does (StopSession with remove, its worktrees in every repository while their checkouts still
+// exist), then flowd forgets it (dropSession). Flow deletes the session before the cleanup, which frees its name: when
+// its directory now belongs to another session (inUseByAnother), or its spec is missing or unreadable, only what is
+// keyed by the session id goes (dropSessionByID), nothing by the directory. Leftovers are logged, not returned: a
+// worktree of the checkout left behind makes the job keep the checkout.
+func (s *Supervisor) dropArchivedSession(ctx context.Context, id string) error {
+	sp, err := s.readSpec(id)
+	if err != nil {
+		if !errors.Is(err, flowdproto.ErrNotFound) {
+			s.o.Log.Warn("repo cleanup: session spec unreadable: only what its id names goes", "session", id,
+				"err", err)
+		}
+		return s.dropSessionByID(ctx, id, false)
+	}
+	if s.inUseByAnother(ctx, id, sp) {
+		s.o.Log.Warn("repo cleanup: session directory belongs to another session: only what its id names goes",
+			"session", id, "dir", sp.Dir)
+		return s.dropSessionByID(ctx, id, sp.Session.Provider == event.ProviderOpencode)
+	}
+	// StopSession takes the checkouts' locks itself, one worktree at a time.
+	switch err := s.StopSession(ctx, id, true); {
+	case err == nil, errors.Is(err, flowdproto.ErrNotFound):
+	case errors.Is(err, flowdproto.ErrCleanupIncomplete):
+		s.o.Log.Warn("repo cleanup: session leftovers not all removed", "session", id, "err", err)
+	default:
+		return err
+	}
+	if err := s.dropSession(ctx, id); errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+		s.o.Log.Warn("repo cleanup: session leftovers not all removed", "session", id, "err", err)
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
+
+// inUseByAnother reports whether the session directory sp names is not the session id's to remove: its claim names
+// another session, or with no claim a host of another session works there. A directory flowd did not make, a claim
+// that cannot be read or hosts that cannot be listed count as another's: nothing is removed by a guess.
+func (s *Supervisor) inUseByAnother(ctx context.Context, id string, sp host.Spec) bool {
+	dir, ok := specSessionDir(sp)
+	if !ok {
+		return true
+	}
+	b, err := os.ReadFile(s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name))) //nolint:gosec // layout path
+	if err == nil {
+		return strings.TrimSpace(string(b)) != id
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	ids, err := s.sessionIDs(ctx)
+	if err != nil {
+		return true
+	}
+	for _, other := range ids {
+		if other == id || !layout.ValidName(other) {
+			continue
+		}
+		st, err := s.o.Units.State(ctx, layout.HostUnit(other))
+		if err != nil {
+			return true
+		}
+		if st != flowdproto.UnitActive && st != flowdproto.UnitActivating {
+			continue
+		}
+		if osp, err := s.readSpec(other); err == nil && path.Clean(osp.Dir) == dir {
+			return true
+		}
+	}
+	return false
+}
+
+// dropSessionByID is what goes of a session by its id alone: its terminals, its host unit with its env file and
+// secrets, flowd's log and notices of it, its preview log and Claude state, and on opencode serve the OpenCode session
+// of that id. Nothing found by its directory: containers, processes, worktrees, the directory and its claim stay.
+func (s *Supervisor) dropSessionByID(ctx context.Context, id string, opencode bool) error {
+	defer s.lock(layout.HostUnit(id))()
+	if err := s.closeSessionTerminals(ctx, id); err != nil {
+		return err
+	}
+	if err := s.stopHost(ctx, id, event.ShutdownReasonArchive); err != nil {
+		return err
+	}
+	s.forgetLog(id)
+	s.forgetNotices(id)
+	s.dropClaudeState(id)
+	s.dropPreviewLog(id)
+	if opencode {
+		s.dropOpenCodeSession(ctx, id)
+	}
+	return nil
 }
 
 // closeTerminalsIn closes every terminal opened in dir or below it.
@@ -254,9 +341,11 @@ func runCleanup(ctx context.Context, a jobArgs, log *slog.Logger) error {
 }
 
 // runRepoCleanup is `flowd job --kind repo_cleanup` (root): the named sessions' log directories go, then the
-// repository's main checkout below --root, never through a link (removeTreeNoFollow), unless git still has a worktree
-// of it registered after a prune: a live session works there, and the job fails with the checkout kept. A path that is
-// gone counts as removed; one that cannot be removed fails the job (exit 1) after the others were tried.
+// repository's setup worktree, then its main checkout below --root, never through a link (removeTreeNoFollow), unless
+// a worktree of it is still in use: git still has one registered after a prune (registeredWorktrees), or, when git
+// cannot read the checkout, a session directory still holds the repository's worktree (sessionWorktreeDirs). The job
+// fails with the checkout kept then. A path that is gone counts as removed; one that cannot be removed fails the job
+// (exit 1) after the others were tried.
 func runRepoCleanup(ctx context.Context, a jobArgs, log *slog.Logger) error {
 	dir, ok := repoDir(a.repo)
 	if !ok {
@@ -292,7 +381,15 @@ func runRepoCleanup(ctx context.Context, a jobArgs, log *slog.Logger) error {
 			if err := ctx.Err(); err != nil {
 				return 0, false, err
 			}
-			busy, err := registeredWorktrees(ctx, filepath.Join(a.root, checkout))
+			full := filepath.Join(a.root, checkout)
+			if dropRepoSetupWorktree(ctx, full, filepath.Join(a.root, layout.SetupWorktree(a.projectDir, dir))) {
+				w.note("[flow] " + layout.SetupWorktree(a.projectDir, dir) + " gone")
+			}
+			busy, err := registeredWorktrees(ctx, full)
+			if err != nil && ctx.Err() == nil {
+				w.note(fmt.Sprintf("[flow] git cannot read %s (%v): judged by the session directories", checkout, err))
+				busy, err = sessionWorktreeDirs(a.root, a.projectDir, dir)
+			}
 			switch {
 			case ctx.Err() != nil:
 				return 0, false, ctx.Err()
@@ -330,35 +427,118 @@ func runRepoCleanup(ctx context.Context, a jobArgs, log *slog.Logger) error {
 		})
 }
 
-// registeredWorktrees are the worktrees git still has registered in the main checkout at dir after a prune (which
-// drops those whose directory is gone), the checkout itself not among them. A missing checkout, or one without a
-// .git directory, has none. Git runs as the agent: the checkout is the agent's.
+// dropRepoSetupWorktree removes the repository's setup worktree (setup, below its main checkout at dir): git's record
+// of it and its directory. Nothing else removes one a setup job left once the repository is gone, and it would keep
+// the checkout. As the agent, as dropSetupWorktree: the directory is below the agent's tree. Reports whether the
+// directory was there.
+func dropRepoSetupWorktree(ctx context.Context, dir, setup string) bool {
+	if _, err := os.Lstat(dir); err == nil {
+		_, _ = checkoutGit(ctx, dir, "worktree", "remove", "--force", "--force", setup)
+	}
+	if _, err := os.Lstat(setup); err != nil {
+		return false
+	}
+	rm := exec.CommandContext(ctx, "rm", "-rf", "--", setup) //nolint:gosec // flowd's own path, as the agent
+	asAgent(rm)
+	_ = rm.Run()
+	return true
+}
+
+// registeredWorktrees are the worktrees git still has registered in the main checkout at dir after a prune, the
+// checkout itself not among them. An entry whose directory is gone is unlocked first, so the prune drops it whatever
+// locked it. A missing checkout, or a link or file at its name, has none. An error: git cannot read the checkout.
 func registeredWorktrees(ctx context.Context, dir string) ([]string, error) {
-	fi, err := os.Lstat(filepath.Join(dir, ".git"))
+	if fi, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) || err == nil && !fi.IsDir() {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	list, err := worktreeList(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, wt := range list[1:] {
+		if _, err := os.Lstat(wt.path); wt.locked && errors.Is(err, os.ErrNotExist) {
+			if _, err := checkoutGit(ctx, dir, "worktree", "unlock", wt.path); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if _, err := checkoutGit(ctx, dir, "worktree", "prune"); err != nil {
+		return nil, err
+	}
+	if list, err = worktreeList(ctx, dir); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, wt := range list[1:] { // the first is the main checkout
+		out = append(out, wt.path)
+	}
+	return out, nil
+}
+
+// registered is one entry of `git worktree list --porcelain`.
+type registered struct {
+	path   string
+	locked bool
+}
+
+// worktreeList is git's list of the checkout at dir's worktrees, the main checkout first.
+func worktreeList(ctx context.Context, dir string) ([]registered, error) {
+	out, err := checkoutGit(ctx, dir, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil, err
+	}
+	var list []registered
+	for line := range strings.Lines(out) {
+		line = strings.TrimRight(line, "\n")
+		if p, ok := strings.CutPrefix(line, "worktree "); ok {
+			list = append(list, registered{path: p})
+		} else if len(list) > 0 && (line == "locked" || strings.HasPrefix(line, "locked ")) {
+			list[len(list)-1].locked = true
+		}
+	}
+	if len(list) == 0 {
+		return nil, fmt.Errorf("git lists no worktree in %s", dir)
+	}
+	return list, nil
+}
+
+// checkoutGit runs git as the agent user in the main checkout at dir and returns its standard output (its error
+// output only goes into the error). Git never looks above dir for a repository: a checkout whose .git is broken fails
+// here instead of being taken for one the agent made higher up.
+func checkoutGit(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // fixed git subcommands on flowd's paths
+	cmd.Dir = dir
+	cmd.Env = append(jobEnv(os.Environ()), "GIT_TERMINAL_PROMPT=0", "GIT_CEILING_DIRECTORIES="+filepath.Dir(dir))
+	asAgent(cmd)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return string(out), nil
+}
+
+// sessionWorktreeDirs are the project's session directories below root that still hold a worktree of the repository
+// (layout.Worktree, never followed): what keeps a checkout git cannot read.
+func sessionWorktreeDirs(root, projectDir, repoDir string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(root, layout.SessionsRoot(projectDir)))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if !fi.IsDir() {
-		return nil, fmt.Errorf("%s/.git is no directory", dir)
-	}
-	if err := agentGit(ctx, dir, "worktree", "prune"); err != nil {
-		return nil, err
-	}
-	out, err := agentGitOutput(ctx, dir, "worktree", "list", "--porcelain")
-	if err != nil {
-		return nil, err
-	}
-	var list []string
-	for line := range strings.Lines(out) {
-		if p, ok := strings.CutPrefix(strings.TrimRight(line, "\n"), "worktree "); ok {
-			list = append(list, p)
+	var out []string
+	for _, e := range entries {
+		p := layout.Worktree(projectDir, e.Name(), repoDir)
+		if _, err := os.Lstat(filepath.Join(root, p)); err == nil {
+			out = append(out, p)
+		} else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return nil, err
 		}
 	}
-	if len(list) == 0 {
-		return nil, fmt.Errorf("git lists no worktree in %s", dir)
-	}
-	return list[1:], nil // the first is the main checkout
+	return out, nil
 }

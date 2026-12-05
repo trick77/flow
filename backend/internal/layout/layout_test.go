@@ -201,38 +201,50 @@ func TestSetupJobID(t *testing.T) {
 }
 
 // A repository cleanup's id is short whatever the names (a unit-name part), parses back, refuses what it never makes,
-// and is never taken for a project cleanup's id, nor one of those for it.
+// differs per removal and attempt, and is never taken for a project cleanup's id, nor one of those for it.
 func TestRepoCleanupJobID(t *testing.T) {
 	pd := ProjectDir(strings.Repeat("w", 40), "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d")
 	long := strings.Repeat("r", 63)
-	id := RepoCleanupJobID(pd, long, math.MaxInt)
-	if !ValidName(id) || len(id) > 45 {
+	rec := CleanupRecord("0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d")
+	if !hex12(rec) || rec != CleanupRecord("0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d") {
+		t.Errorf("record %q", rec)
+	}
+	id := RepoCleanupJobID(pd, long, rec, math.MaxInt)
+	if !ValidName(id) || len(id) > 58 {
 		t.Errorf("id %q (%d)", id, len(id))
 	}
-	if key, n, ok := ParseRepoCleanupJobID(id); !ok || key != SetupKey(pd, long) || n != math.MaxInt {
-		t.Errorf("parse %q: %s %d %v", id, key, n, ok)
+	if key, r, n, ok := ParseRepoCleanupJobID(id); !ok || key != SetupKey(pd, long) || r != rec || n != math.MaxInt {
+		t.Errorf("parse %q: %s %s %d %v", id, key, r, n, ok)
 	}
-	if key, n, ok := ParseRepoCleanupJobID(RepoCleanupJobID("web-4c5d", "ship", 0)); !ok ||
-		key != SetupKey("web-4c5d", "ship") || n != 0 {
-		t.Errorf("parse: %s %d %v", key, n, ok)
+	if key, r, n, ok := ParseRepoCleanupJobID(RepoCleanupJobID("web-4c5d", "ship", rec, 0)); !ok ||
+		key != SetupKey("web-4c5d", "ship") || r != rec || n != 0 {
+		t.Errorf("parse: %s %s %d %v", key, r, n, ok)
 	}
-	if RepoCleanupJobID(pd, "ship", 1) == RepoCleanupJobID(pd, "ship", 2) ||
-		RepoCleanupJobID(pd, "ship", 1) == RepoCleanupJobID(pd, "toolkit", 1) {
-		t.Error("two attempts or two repositories share an id")
+	other := CleanupRecord("another removal")
+	a := RepoCleanupJobID(pd, "ship", rec, 1)
+	for _, b := range []string{RepoCleanupJobID(pd, "ship", rec, 2), RepoCleanupJobID(pd, "toolkit", rec, 1),
+		RepoCleanupJobID(pd, "ship", other, 1)} {
+		if a == b {
+			t.Errorf("two attempts, repositories or removals share id %q", a)
+		}
 	}
-	for _, bad := range []string{"repo-cleanup-", "repo-cleanup-0123456789ab", "repo-cleanup-0123456789ab-",
-		"repo-cleanup-0123456789AB-1", "repo-cleanup-0123456789a-1", "repo-cleanup-0123456789ab-01",
-		"repo-cleanup-0123456789ab--1", "repo-cleanup-0123456789ab-1-2", "repo-cleanup-0123456789ab-+1",
-		"setup-0123456789ab-0123456789ab-1", "cleanup-0123456789ab-1"} {
-		if _, _, ok := ParseRepoCleanupJobID(bad); ok {
+	const k = "0123456789ab"
+	for _, bad := range []string{"repo-cleanup-", "repo-cleanup-" + k, "repo-cleanup-" + k + "-1",
+		"repo-cleanup-" + k + "-" + k, "repo-cleanup-" + k + "-" + k + "-",
+		"repo-cleanup-0123456789AB-" + k + "-1", "repo-cleanup-" + k + "-0123456789AB-1",
+		"repo-cleanup-0123456789a-" + k + "-1", "repo-cleanup-" + k + "-0123456789a-1",
+		"repo-cleanup-" + k + "-" + k + "-01", "repo-cleanup-" + k + "-" + k + "--1",
+		"repo-cleanup-" + k + "-" + k + "-1-2", "repo-cleanup-" + k + "-" + k + "-+1",
+		"setup-" + k + "-" + k + "-1", "cleanup-" + k + "-" + k + "-1"} {
+		if _, _, _, ok := ParseRepoCleanupJobID(bad); ok {
 			t.Errorf("%q parsed", bad)
 		}
 	}
 	for _, p := range []string{pd, "repo-abc123", "repo-cleanup-abc123", "web-4c5d"} {
-		if _, _, ok := ParseCleanupJobID(RepoCleanupJobID(p, "ship", 1)); ok {
-			t.Errorf("repository cleanup id %q parses as a project cleanup's", RepoCleanupJobID(p, "ship", 1))
+		if _, _, ok := ParseCleanupJobID(RepoCleanupJobID(p, "ship", rec, 1)); ok {
+			t.Errorf("repository cleanup id %q parses as a project cleanup's", RepoCleanupJobID(p, "ship", rec, 1))
 		}
-		if _, _, ok := ParseRepoCleanupJobID(CleanupJobID(p, 1)); ok {
+		if _, _, _, ok := ParseRepoCleanupJobID(CleanupJobID(p, 1)); ok {
 			t.Errorf("project cleanup id %q parses as a repository cleanup's", CleanupJobID(p, 1))
 		}
 	}

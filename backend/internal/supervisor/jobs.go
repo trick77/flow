@@ -280,7 +280,7 @@ func (s *Supervisor) job(ctx context.Context, id string) (flowdproto.JobState, e
 	if _, _, ok := layout.ParseCleanupJobID(id); ok {
 		st.Kind = flowdproto.JobProjectCleanup
 	}
-	if _, _, ok := layout.ParseRepoCleanupJobID(id); ok {
+	if _, _, _, ok := layout.ParseRepoCleanupJobID(id); ok {
 		st.Kind = flowdproto.JobRepoCleanup
 	}
 	if r, err := s.readResult(id); err == nil {
@@ -613,21 +613,6 @@ func agentGit(ctx context.Context, dir string, args ...string) error {
 		return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return nil
-}
-
-// agentGitOutput runs git as the agent user in dir and returns its standard output; its error output only goes into
-// the error.
-func agentGitOutput(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // fixed git subcommands on flowd's paths
-	cmd.Dir, cmd.Env = dir, append(jobEnv(os.Environ()), "GIT_TERMINAL_PROMPT=0")
-	asAgent(cmd)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
-	}
-	return string(out), nil
 }
 
 // asAgent makes cmd run as the agent user, with its groups, when the runner is root.
