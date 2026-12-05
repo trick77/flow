@@ -3822,7 +3822,12 @@ const toolsInstructionKey = "flow-tools"
 const toolsInstruction = "The `flow` MCP server holds tools for this Flow installation. `list_projects` lists every " +
 	"project with its GitHub repositories; use it when a task spans more repositories than this session's. Never ask " +
 	"the owner to type a password, token or other secret into the chat: call `request_secret` and use the file it " +
-	"returns."
+	"returns. " + previewSentence
+
+// previewSentence is the same in the Claude adapter's note (claude.mcpNote): the owner opens nothing on the
+// sandbox's loopback, so a dev server or a written file reaches them only through the address preview returns.
+const previewSentence = "The owner cannot reach localhost or 127.0.0.1 of this sandbox: to show them a dev server " +
+	"or an HTML file, call `preview` and give them the address it returns."
 
 // ownerInstruction is the owner's preferences as the text of the session's instruction entry. The sentence in front
 // says who the owner is: measured against deepseek-flash, "Talk to the owner in German …" changed nothing until the text

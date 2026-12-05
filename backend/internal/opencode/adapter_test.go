@@ -2215,7 +2215,9 @@ func TestMCPInstruction(t *testing.T) {
 		t.Fatalf("instruction sets %+v, want flow-tools once", got)
 	}
 	if !strings.Contains(got[0].value, "`flow` MCP server") || !strings.Contains(got[0].value, "`list_projects`") ||
-		!strings.HasSuffix(got[0].value, "call `request_secret` and use the file it returns.") {
+		!strings.Contains(got[0].value, "call `request_secret` and use the file it returns.") ||
+		!strings.HasSuffix(got[0].value, "The owner cannot reach localhost or 127.0.0.1 of this sandbox: to show "+
+			"them a dev server or an HTML file, call `preview` and give them the address it returns.") {
 		t.Errorf("instruction %q", got[0].value)
 	}
 	if keys := f.instructionDeleteKeys(); slices.Contains(keys, "flow-tools") {
