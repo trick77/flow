@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -12,23 +13,33 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
 )
 
 const previewDescription = "The owner cannot open localhost or 127.0.0.1 of this sandbox. Call this to get the " +
 	"address under which they can open a dev server you started (`port`) or HTML files you wrote (`paths`, " +
 	"absolute or relative to the working directory, inside one of the session's worktrees). Give the owner the " +
-	"returned address, never a localhost one."
+	"returned address, never a localhost one. `requests` shows what the owner's browser fetched (status, path, time)."
 
 const (
 	previewOff        = "Previews are not set up on this Flow installation; the owner cannot open it from here."
 	previewUnreadable = "The preview settings cannot be read."
 	previewNoSession  = "This session has no preview address."
-	previewNoArgs     = "Give a `port`, `paths`, or both."
-	previewBadArgs    = "The arguments do not fit: `port` is an integer, `paths` an array of strings."
-	previewBadPort    = "The port must be a whole number from 1 to 65535."
+	previewNoArgs     = "Give a `port`, `paths`, or `requests`."
+	previewBadArgs    = "The arguments do not fit: `port` is an integer, `paths` an array of strings, " +
+		"`requests` an integer, `errors` a boolean."
+	previewBadPort     = "The port must be a whole number from 1 to 65535."
+	previewBadRequests = "`requests` must be a whole number from 1 to 200."
+	previewErrorsAlone = "`errors` only filters `requests`: give `requests` too."
+	previewNoLog       = "No preview requests recorded for this session."
+	previewLogBad      = "The request log could not be read."
 )
+
+// maxPreviewRequests bounds the `requests` argument.
+const maxPreviewRequests = 200
 
 // previewConfig is the content of layout.PreviewFile: the scheme, domain and dev-mode port of every preview address.
 type previewConfig struct {
@@ -71,8 +82,8 @@ type sessionSpec struct {
 
 // previewTool turns a port the agent's dev server listens on, or files it wrote into a worktree, into the addresses
 // the owner opens. It reaches nothing: Flow's UI builds its card from the call, and the preview proxy serves the
-// address. Read fresh on every call: layout.PreviewFile (absent while previews are off) and the session's spec, for
-// its working directory and worktrees.
+// address. Read fresh on every call: layout.PreviewFile (absent while previews are off), the session's spec, for
+// its working directory and worktrees, and, for `requests`, the session's preview request log.
 func (s *server) previewTool() tool {
 	return tool{
 		name:        "preview",
@@ -85,22 +96,34 @@ func (s *server) previewTool() tool {
 				"paths": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
 					"description": "HTML files (or other files) to open, absolute or relative to the working " +
 						"directory, inside one of the session's worktrees."},
+				"requests": map[string]any{"type": "integer", "minimum": 1, "maximum": maxPreviewRequests,
+					"description": "List the last n requests the owner's browser made to this session's previews."},
+				"errors": map[string]any{"type": "boolean",
+					"description": "With requests: only those answered 400 or above."},
 			},
 			// At least one of them, checked by the handler: the Anthropic API refuses anyOf at the schema's top.
 		},
 		annotations: map[string]any{"readOnlyHint": true},
 		call: func(_ context.Context, args, _ json.RawMessage) (string, bool) {
 			var a struct {
-				Port  *json.Number `json:"port"`
-				Paths []string     `json:"paths"`
+				Port     *json.Number `json:"port"`
+				Paths    []string     `json:"paths"`
+				Requests *json.Number `json:"requests"`
+				Errors   *bool        `json:"errors"`
 			}
 			d := json.NewDecoder(strings.NewReader(string(args)))
 			d.UseNumber()
 			if len(args) > 0 && d.Decode(&a) != nil {
 				return previewBadArgs, true
 			}
-			if a.Port == nil && len(a.Paths) == 0 {
+			if a.Port == nil && len(a.Paths) == 0 && a.Requests == nil {
+				if a.Errors != nil {
+					return previewErrorsAlone, true
+				}
 				return previewNoArgs, true
+			}
+			if a.Errors != nil && a.Requests == nil {
+				return previewErrorsAlone, true
 			}
 			port := 0
 			if a.Port != nil {
@@ -110,34 +133,132 @@ func (s *server) previewTool() tool {
 				}
 				port = n
 			}
-			cfg, msg := s.readPreviewConfig()
-			if msg != "" {
-				return msg, true
-			}
-			short := shortID(s.sessionID)
-			if short == "" {
-				return previewNoSession, true
+			requests := 0
+			if a.Requests != nil {
+				n, err := strconv.Atoi(a.Requests.String())
+				if err != nil || n < 1 || n > maxPreviewRequests {
+					return previewBadRequests, true
+				}
+				requests = n
 			}
 			var lines []string
-			if port != 0 {
-				lines = append(lines, strconv.Itoa(port)+": "+cfg.origin(short, port))
+			if port != 0 || len(a.Paths) > 0 {
+				var msg string
+				if lines, msg = s.previewAddresses(port, a.Paths); msg != "" {
+					return msg, true
+				}
 			}
-			if len(a.Paths) > 0 {
-				spec, ok := s.readSessionSpec()
-				if !ok {
-					return previewNoSession, true
+			if requests > 0 {
+				section, msg := s.previewRequests(requests, a.Errors != nil && *a.Errors)
+				if msg != "" {
+					return msg, true
 				}
-				for _, p := range a.Paths {
-					rel, msg := spec.locate(p)
-					if msg != "" {
-						return msg, true
-					}
-					lines = append(lines, p+": "+cfg.origin(short, 0)+"/"+rel)
+				if len(lines) > 0 {
+					lines = append(lines, "")
 				}
+				lines = append(lines, section)
 			}
 			return strings.Join(lines, "\n"), false
 		},
 	}
+}
+
+// previewAddresses is one "<port or path>: <address>" line for the port (0 for none) and each path; msg is the
+// error the call answers, "" on success.
+func (s *server) previewAddresses(port int, paths []string) (lines []string, msg string) {
+	cfg, msg := s.readPreviewConfig()
+	if msg != "" {
+		return nil, msg
+	}
+	short := shortID(s.sessionID)
+	if short == "" {
+		return nil, previewNoSession
+	}
+	if port != 0 {
+		lines = append(lines, strconv.Itoa(port)+": "+cfg.origin(short, port))
+	}
+	if len(paths) > 0 {
+		spec, ok := s.readSessionSpec()
+		if !ok {
+			return nil, previewNoSession
+		}
+		for _, p := range paths {
+			rel, msg := spec.locate(p)
+			if msg != "" {
+				return nil, msg
+			}
+			lines = append(lines, p+": "+cfg.origin(short, 0)+"/"+rel)
+		}
+	}
+	return lines, ""
+}
+
+// previewLogFile is where the session's preview request log lies (layout.PreviewLogFile). A variable so tests can
+// name another.
+var previewLogFile = layout.PreviewLogFile
+
+// now is the clock the log's age is measured with. A variable so tests can set it.
+var now = time.Now
+
+// age is d rounded to seconds under a minute, minutes under an hour, else hours; a negative d (clock skew) is
+// "0 s".
+func age(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	if s := int(math.Round(d.Seconds())); s < 60 {
+		return strconv.Itoa(s) + " s"
+	}
+	if m := int(math.Round(d.Minutes())); m < 60 {
+		return strconv.Itoa(m) + " min"
+	}
+	return strconv.Itoa(int(math.Round(d.Hours()))) + " h"
+}
+
+// previewRequests is the log section: a header, then the last n requests (only those answered 400 or above with
+// onlyErrors), newest last. The log is read fresh; the header gives its age, as a file Flow stopped replacing (a
+// restart, an unreachable sandbox) stays behind. msg is the error the call answers, "" on success; a missing log is
+// no error.
+func (s *server) previewRequests(n int, onlyErrors bool) (section, msg string) {
+	if shortID(s.sessionID) == "" {
+		return "", previewNoSession
+	}
+	data, err := os.ReadFile(previewLogFile(s.sessionID))
+	if errors.Is(err, fs.ErrNotExist) {
+		return previewNoLog, ""
+	}
+	if err != nil {
+		return "", previewLogBad
+	}
+	var log flowdproto.PreviewLog
+	if json.Unmarshal(data, &log) != nil {
+		return "", previewLogBad
+	}
+	items := log.Items
+	if onlyErrors {
+		items = log.Errors
+	}
+	if len(items) > n {
+		items = items[len(items)-n:]
+	}
+	lines := []string{"Requests as of " + log.AsOf.Local().Format(time.TimeOnly) + ", " + age(now().Sub(log.AsOf)) +
+		" ago (log " + log.Log + "):"}
+	if len(items) == 0 {
+		lines = append(lines, "none")
+	}
+	for _, it := range items {
+		where := "files"
+		if it.Port != 0 {
+			where = "port " + strconv.Itoa(it.Port)
+		}
+		ms := "<1 ms"
+		if it.Ms >= 0.5 {
+			ms = strconv.FormatFloat(math.Round(it.Ms), 'f', 0, 64) + " ms"
+		}
+		lines = append(lines, it.At.Local().Format(time.TimeOnly)+" "+it.Method+" "+it.Path+" → "+
+			strconv.Itoa(it.Status)+" · "+where+" · "+ms)
+	}
+	return strings.Join(lines, "\n"), ""
 }
 
 // readPreviewConfig reads layout.PreviewFile; msg is the error the call answers, "" on success.

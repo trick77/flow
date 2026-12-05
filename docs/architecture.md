@@ -434,7 +434,7 @@ against targeted escapes.
 | root fs `/opt/flow/releases/<v>/`, `/etc/flow/` | flowd, sidecar, config, Claude settings layer | versioned, root-owned |
 | home volume `/srv/flow-home/` | `claude/` (`CLAUDE_CONFIG_DIR`), `config/` + `data/` (XDG for OpenCode), `agent-config/` (config sync), `cache/{go-mod,go-build,golangci-lint,npm}` | one volume, kept apart from the root filesystem so it outlives a rebuild; the build and lint caches live there so a gate in a rebuilt sandbox starts warm (measured: a per-container GOCACHE left every new sandbox compiling ship, the project and the lint analysis cold), both are safe for concurrent use and Go trims unused build-cache entries itself |
 | image `/opt/ms-playwright` | Playwright's browsers | the volume is not mounted when the image is built |
-| tmpfs `/run/flow/` | sockets, `credentials/` (gh hosts.yml, provider env), `session-env/<id>.env` (root 0700: each host unit's EnvironmentFile), `secrets/<id>/<name>` and `secrets/<id>/.pending/<key>` (agent 0600 in agent 0700 directories, root 0711 above: a session's secrets and the values staged for its open secret requests, see 5), `projects.json` (the project list for `list_projects`), `preview.json` (root 0644: scheme, domain, port of preview addresses for `preview`; absent while previews are off, see 6) | gone at reboot, never on disk |
+| tmpfs `/run/flow/` | sockets, `credentials/` (gh hosts.yml, provider env), `session-env/<id>.env` (root 0700: each host unit's EnvironmentFile), `secrets/<id>/<name>` and `secrets/<id>/.pending/<key>` (agent 0600 in agent 0700 directories, root 0711 above: a session's secrets and the values staged for its open secret requests, see 5), `projects.json` (the project list for `list_projects`), `preview.json` (root 0644: scheme, domain, port of preview addresses for `preview`; absent while previews are off, see 6), `preview-log/<id>.json` (root 0644 in root 0711: a session's preview request log for `preview`'s `requests`, see 6) | gone at reboot, never on disk |
 
 - **Project namespace.** Every project's checkouts, worktrees and directory claims sit below its `<project-dir>`:
   session names are unique only per project, and the repository directory drops the owner (`owner1/foo` and
@@ -687,14 +687,23 @@ against targeted escapes.
   (segments escaped), the origin built as `preview.URL` builds it (`flow-<short>-<port>.<domain>`, `:<port>` in dev
   mode). Read-only (`readOnlyHint`), no channel to Flow: it reads `/run/flow/preview.json` and
   the session's spec (`layout.SessionSpecFile`, for `cwd`/`dir` and the worktrees) fresh on every call, and only
-  builds addresses; whether something listens is the proxy's business. Errors: neither argument, a port out of
-  range, no `preview.json` (previews off), one that does not parse, a session id without a short id or without a
+  builds addresses; whether something listens is the proxy's business. Errors: none of `port`, `paths`, `requests`,
+  `errors` without `requests`, a port out of range, no `preview.json` (previews off), one that does not parse, a session id without a short id or without a
   readable spec, a path that is not a regular file, or outside every worktree after symlinks are resolved (a link
   out is refused), a relative path without a working directory. `preview.json` (`{scheme, domain, port}`, root 0644)
   is written by flowd from the environment push (`Env.Preview`, set by Flow from `BACKEND_PREVIEW_DOMAIN`: https
   and port 0 behind the proxy, http and Flow's own port in dev mode); a push without it (previews off, or an older
   Flow) removes the file, a failed write is retried at the next push. Both agents' notes carry the same sentence:
   the owner cannot reach localhost or 127.0.0.1 of the sandbox, call `preview` and give them the address it returns.
+  `requests` (1-200, with `errors` only those answered 400 and up) lists what the owner's browser fetched from the
+  session's previews, after the address lines if any: a header `Requests as of <asOf>, <age> ago (log <log>):`, then one line
+  per request, newest last, `<time> <method> <path> → <status> · files|port <n> · <ms> ms` (sandbox local time,
+  `<1 ms` below 0.5). It reads `/run/flow/preview-log/<id>.json` (`layout.PreviewLogFile`, `flowdproto.PreviewLog`:
+  `log`, `asOf`, `items`, `errors`, the tails of the rings in Previews) fresh on every call and needs no
+  `preview.json`; no file answers that none are recorded, one that does not parse is an error. Flow puts it with
+  `PUT /v1/sessions/{id}/preview-log` (JSON, at most `flowdproto.MaxPreviewLog`, 256 KiB), flowd writes it
+  atomically, root 0644 in the root 0711 `preview-log/`; `DELETE` on the same route removes it (a missing one is no
+  error), and it goes when the session is dropped.
 - **Claude**: the SDK's `mcpServers: {flow: {type: "stdio", command, args, env}}`
   ([typescript](https://code.claude.com/docs/en/agent-sdk/typescript)), set by the host's start spec. Claude Code
   defers MCP tools until the model searches for them, so the host also appends a short note naming the server,
