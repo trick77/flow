@@ -36,6 +36,8 @@ var ErrUnsupported = errors.New("flowdclient: not supported yet")
 // Dialer implements flowdproto.Dialer over one pooled HTTP client.
 type Dialer struct {
 	HTTP *http.Client
+	// proxyLog outlives a Client: a bring-up dials a new one.
+	proxyLog proxyThrottle
 }
 
 // NewDialer returns a Dialer with a transport for many long-lived streams.
@@ -50,60 +52,103 @@ func NewDialer() *Dialer {
 
 // Dial implements flowdproto.Dialer.
 func (d *Dialer) Dial(e flowdproto.Endpoint) flowdproto.API {
-	return &Client{base: "http://" + e.Address, token: e.Token, http: d.HTTP}
+	return &Client{base: "http://" + e.Address, token: e.Token, http: d.HTTP, proxyLog: &d.proxyLog}
 }
 
 // Client is one sandbox's flowd.
 type Client struct {
-	base  string
-	token string
-	http  *http.Client
-	// now is the proxy throttle's clock; nil is time.Now.
-	now      func() time.Time
-	proxyLog proxyThrottle
+	base     string
+	token    string
+	http     *http.Client
+	proxyLog *proxyThrottle
 }
 
 // proxyThrottleEvery is the least gap between two "flowd proxy" lines for one target: a dev server page's every
 // asset fails the same way while flowd is away.
 const proxyThrottleEvery = 30 * time.Second
 
-// proxyThrottle holds back "flowd proxy" lines per target.
+// proxyThrottle writes "flowd proxy" lines, at most one per target per proxyThrottleEvery. Lines held back are
+// counted; the next line carries the count, or a timer writes it when the window closes. Zero value ready.
 type proxyThrottle struct {
 	mu      sync.Mutex
 	targets map[string]*proxyThrottled
+	// now and afterFunc are for tests; nil is time.Now and time.AfterFunc.
+	now       func() time.Time
+	afterFunc func(time.Duration, func()) *time.Timer
 }
 
 type proxyThrottled struct {
-	last time.Time
-	held int
+	last  time.Time
+	held  int
+	err   error // the last held one's
+	timer *time.Timer
+	gen   int // bumped per window, so a stale timer writes nothing
 }
 
-// admit reports whether a line for target is written at now, and how many were held back before it.
-func (p *proxyThrottle) admit(target string, now time.Time) (bool, int) {
+func (p *proxyThrottle) clock() time.Time {
+	if p.now != nil {
+		return p.now()
+	}
+	return time.Now()
+}
+
+// failed records one failed hop to flowd for target and writes its line unless the window holds it back.
+func (p *proxyThrottle) failed(ctx context.Context, target string, err error) {
+	now := p.clock()
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.targets == nil {
 		p.targets = map[string]*proxyThrottled{}
 	}
 	s := p.targets[target]
 	if s == nil {
-		p.targets[target] = &proxyThrottled{last: now}
-		return true, 0
-	}
-	if now.Sub(s.last) < proxyThrottleEvery {
+		s = &proxyThrottled{}
+		p.targets[target] = s
+	} else if now.Sub(s.last) < proxyThrottleEvery {
 		s.held++
-		return false, 0
+		s.err = err
+		if s.timer == nil {
+			gen := s.gen
+			after := p.afterFunc
+			if after == nil {
+				after = time.AfterFunc
+			}
+			s.timer = after(s.last.Add(proxyThrottleEvery).Sub(now), func() { p.flush(target, gen) })
+		}
+		p.mu.Unlock()
+		return
 	}
 	held := s.held
-	s.last, s.held = now, 0
-	return true, held
+	p.reset(s, now)
+	p.mu.Unlock()
+	attrs := []any{"target", target, "err", err}
+	if held > 0 {
+		attrs = append(attrs, "suppressed", held)
+	}
+	slog.WarnContext(ctx, "flowd proxy", attrs...)
 }
 
-func (c *Client) clock() time.Time {
-	if c.now != nil {
-		return c.now()
+// flush writes the lines held back in window gen when no later failure has reported them.
+func (p *proxyThrottle) flush(target string, gen int) {
+	now := p.clock()
+	p.mu.Lock()
+	s := p.targets[target]
+	if s == nil || s.gen != gen || s.held == 0 {
+		p.mu.Unlock()
+		return
 	}
-	return time.Now()
+	held, err := s.held, s.err
+	p.reset(s, now)
+	p.mu.Unlock()
+	slog.Warn("flowd proxy", "target", target, "err", err, "suppressed", held)
+}
+
+// reset opens a new window at now. Caller holds p.mu.
+func (p *proxyThrottle) reset(s *proxyThrottled, now time.Time) {
+	if s.timer != nil {
+		s.timer.Stop()
+	}
+	s.last, s.held, s.err, s.timer = now, 0, nil, nil
+	s.gen++
 }
 
 var _ flowdproto.API = (*Client)(nil)
@@ -490,12 +535,8 @@ func (c *Client) proxy(prefix, rawPrefix, target string) http.Handler {
 			// A browser that went away is not flowd's failure.
 			if r.Context().Err() != nil {
 				slog.DebugContext(r.Context(), "flowd proxy", "target", target, "err", err)
-			} else if ok, held := c.proxyLog.admit(target, c.clock()); ok {
-				attrs := []any{"target", target, "err", err}
-				if held > 0 {
-					attrs = append(attrs, "suppressed", held)
-				}
-				slog.WarnContext(r.Context(), "flowd proxy", attrs...)
+			} else {
+				c.proxyLog.failed(r.Context(), target, err)
 			}
 			http.Error(w, "flowd unreachable", http.StatusBadGateway)
 		},
