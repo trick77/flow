@@ -712,6 +712,7 @@ describe("subagents", () => {
       ["provider.passthrough", "toolu_A"],
       ["tool.started", "toolu_A"],
       ["tool.progress", undefined],
+      ["provider.passthrough", "toolu_A"],
       ["tool.progress", "toolu_A"],
     ]);
     expect(out[0].data).toMatchObject({
@@ -719,7 +720,78 @@ describe("subagents", () => {
       description: "Find the schema",
     });
     expect(out[3].data).toEqual({ toolId: "toolu_A", elapsedMs: 1200 });
-    expect(out[4].data).toEqual({ toolId: "toolu_N", elapsedMs: 500 });
+    expect(out[4].data).toMatchObject({
+      name: "system/task_progress",
+      raw: { usage: { total_tokens: 1, tool_uses: 1, duration_ms: 1200 } },
+    });
+    expect(out[5].data).toEqual({ toolId: "toolu_N", elapsedMs: 500 });
+  });
+
+  // progressOf replays a recording's task messages at their recorded times
+  // and returns the task_progress pass-throughs, each with its time.
+  function progressOf(name: string) {
+    const recs = fixtureLines<{ t?: number; msg?: SDKMessage }>(
+      `mapping/claude-schedules/${name}`,
+    );
+    let now = 0;
+    const tr = translator({ now: () => now });
+    const out: { t: number; d: EventDraft; before?: string }[] = [];
+    for (const r of recs) {
+      const m = r.msg;
+      if (r.t === undefined || m?.type !== "system") continue;
+      if (!String(m.subtype).startsWith("task_")) continue;
+      now = r.t;
+      const drafts = valid(tr.translate(m).drafts);
+      drafts.forEach((d, i) => {
+        const data = d.data as { name?: string };
+        if (data.name !== "system/task_progress") return;
+        const next = drafts[i + 1]?.data as { name?: string } | undefined;
+        out.push({ t: r.t as number, d, before: next?.name });
+      });
+    }
+    return { recs, out };
+  }
+
+  it("passes a workflow's task_progress through with its usage, under its call", () => {
+    const { out } = progressOf("workflow.jsonl");
+    expect(out.length).toBeGreaterThan(0);
+    for (const { d } of out) {
+      expect(d.parentTool).toBe("toolu_01X1tS7JG4Zffrced9XedSa1");
+      const raw = (d.data as { raw: Record<string, unknown> }).raw;
+      expect(raw.usage).toMatchObject({
+        total_tokens: expect.any(Number) as number,
+        tool_uses: expect.any(Number) as number,
+        duration_ms: expect.any(Number) as number,
+      });
+      expect(raw.workflow_progress).toBeInstanceOf(Array);
+    }
+  });
+
+  it("throttles task_progress pass-throughs per task and always sends the last", () => {
+    const { recs, out } = progressOf("workflow-interrupt-affordance.jsonl");
+    const task = "wn76cqjme";
+    const progress = recs.filter(
+      (r) =>
+        r.msg?.type === "system" &&
+        r.msg.subtype === "task_progress" &&
+        r.msg.task_id === task,
+    );
+    const sent = out.filter(
+      ({ d }) => (d.data as { raw: { task_id: string } }).raw.task_id === task,
+    );
+    expect(progress).toHaveLength(17);
+    expect(sent.length).toBeLessThan(progress.length);
+    // Each sent on its own message at least 2 s after the one before; the
+    // held one goes out right before the task's notification.
+    const own = sent.filter((s) => s.before !== "system/task_notification");
+    for (let i = 1; i < own.length; i++) {
+      expect(own[i].t - own[i - 1].t).toBeGreaterThanOrEqual(2000);
+    }
+    const last = sent[sent.length - 1];
+    expect(last.before).toBe("system/task_notification");
+    expect((last.d.data as { raw: { uuid: string } }).raw.uuid).toBe(
+      (progress[progress.length - 1].msg as { uuid: string }).uuid,
+    );
   });
 
   it("names the type a subagent call asked for and never reports it in the background", () => {
