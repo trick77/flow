@@ -32,13 +32,19 @@ func repo(t *testing.T) string {
 	return dir
 }
 
-// git runs git in dir and fails the test on a non-zero exit.
-func git(t *testing.T, dir string, args ...string) string {
-	t.Helper()
+// gitCmd builds a git command in dir that carries the test identity, so no call depends on one git could derive from
+// the host.
+func gitCmd(dir string, args ...string) *exec.Cmd {
 	cmd := exec.Command("git", append([]string{"-c", "user.name=flow test", "-c", "user.email=flow@test.invalid"}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = os.Environ()
-	out, err := cmd.CombinedOutput()
+	return cmd
+}
+
+// git runs git in dir and fails the test on a non-zero exit.
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := gitCmd(dir, args...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, out)
 	}
@@ -49,10 +55,7 @@ func git(t *testing.T, dir string, args ...string) string {
 // the setup.
 func gitFails(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	cmd.Env = os.Environ()
-	out, err := cmd.CombinedOutput()
+	out, err := gitCmd(dir, args...).CombinedOutput()
 	if err == nil {
 		t.Fatalf("git %s succeeded: %s", strings.Join(args, " "), out)
 	}
@@ -697,6 +700,9 @@ func TestTake_conflictedIndex(t *testing.T) {
 	write(t, dir, "shared.txt", []byte("main\n"))
 	commit(t, dir, "main")
 	gitFails(t, dir, "merge", "other")
+	if out := git(t, dir, "ls-files", "-u"); out == "" {
+		t.Fatal("the merge left no conflict")
+	}
 
 	s := take(t, dir)
 	if s.Tree == "" || s.Branch != "main" {
