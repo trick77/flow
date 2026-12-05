@@ -763,8 +763,168 @@ describe("subagents", () => {
         tool_uses: expect.any(Number) as number,
         duration_ms: expect.any(Number) as number,
       });
-      expect(raw.workflow_progress).toBeInstanceOf(Array);
+      expect(raw).not.toHaveProperty("workflow_progress");
+      expect(raw.task_id).toBe("w8xclgdg6");
     }
+  });
+
+  it("keeps a big workflow's task_progress whole: the agents' list is left out", () => {
+    const tr = translator();
+    const agents = Array.from({ length: 48 }, (_, i) => ({
+      type: "workflow_agent",
+      index: i + 1,
+      label: `Agent ${i + 1}: ${"look at the thing ".repeat(4)}`,
+      agentId: `a${i}`,
+      model: "claude-haiku-5-5",
+      state: i % 3 === 0 ? "done" : "start",
+      startedAt: 1796426414782,
+      queuedAt: 1796426414779,
+      attempt: 1,
+      promptPreview: "p".repeat(150),
+      resultPreview: "r".repeat(150),
+      promptFramed: true,
+      lastProgressAt: 1796426414782,
+    }));
+    const m = {
+      type: "system",
+      subtype: "task_progress",
+      task_id: "w1",
+      run_id: "r1",
+      tool_use_id: "toolu_W",
+      description: "d".repeat(2000),
+      usage: { total_tokens: 10, tool_uses: 48, duration_ms: 9000 },
+      last_tool_name: "Agent 48",
+      summary: "s".repeat(800),
+      workflow_progress: agents,
+      uuid: U,
+      session_id: SID,
+    } as unknown as SDKMessage;
+    // The message as it came would pass the cap.
+    expect(JSON.stringify(m).length).toBeGreaterThan(16 * 1024);
+    const ds = valid(tr.translate(m).drafts);
+    const p = ds.find(
+      (d) => (d.data as { name?: string }).name === "system/task_progress",
+    );
+    expect(p?.parentTool).toBe("toolu_W");
+    const data = p?.data as {
+      raw: Record<string, unknown>;
+      rawTruncated?: boolean;
+    };
+    expect(data.rawTruncated).toBeUndefined();
+    expect(data.raw).toEqual({
+      type: "system",
+      subtype: "task_progress",
+      task_id: "w1",
+      run_id: "r1",
+      tool_use_id: "toolu_W",
+      usage: { total_tokens: 10, tool_uses: 48, duration_ms: 9000 },
+      uuid: U,
+      session_id: SID,
+      summary: "s".repeat(500),
+      last_tool_name: "Agent 48",
+    });
+  });
+
+  it("passes a workflow's end through without its per-agent progress", () => {
+    const tr = translator();
+    const agents = Array.from({ length: 60 }, (_, i) => ({
+      type: "workflow_agent",
+      index: i + 1,
+      label: `Agent ${String(i + 1)}`,
+      agentId: `a${String(i).padStart(16, "0")}`,
+      model: "claude-haiku-5-5",
+      state: "done",
+      startedAt: 1796426414782,
+      queuedAt: 1796426414779,
+      attempt: 1,
+      promptPreview: "p".repeat(150),
+      resultPreview: "r".repeat(150),
+      promptFramed: true,
+      lastProgressAt: 1796426415868,
+      tokens: 21780,
+      toolCalls: 0,
+      durationMs: 1086,
+    }));
+    const m = {
+      type: "system",
+      subtype: "task_notification",
+      task_id: "w1",
+      run_id: "r1",
+      tool_use_id: "toolu_W",
+      status: "completed",
+      output_file: "/tmp/w1.output",
+      summary: 'Dynamic workflow "sixty" completed',
+      usage: { total_tokens: 1306800, tool_uses: 0, duration_ms: 65000 },
+      ambient: false,
+      workflow_progress: agents,
+      uuid: U,
+      session_id: SID,
+    } as unknown as SDKMessage;
+    // The message as it came would pass the cap.
+    expect(JSON.stringify(m).length).toBeGreaterThan(CAP);
+    const ds = valid(tr.translate(m).drafts);
+    expect(ds).toHaveLength(1);
+    expect(ds[0].kind).toBe("provider.passthrough");
+    expect(ds[0].parentTool).toBe("toolu_W");
+    const data = ds[0].data as {
+      name: string;
+      raw: Record<string, unknown>;
+      rawTruncated?: boolean;
+    };
+    expect(data.name).toBe("system/task_notification");
+    expect(data.rawTruncated).toBeUndefined();
+    expect(byteLength(JSON.stringify(data.raw))).toBeLessThan(CAP);
+    expect(data.raw).toEqual({
+      type: "system",
+      subtype: "task_notification",
+      task_id: "w1",
+      run_id: "r1",
+      tool_use_id: "toolu_W",
+      status: "completed",
+      summary: 'Dynamic workflow "sixty" completed',
+      usage: { total_tokens: 1306800, tool_uses: 0, duration_ms: 65000 },
+      output_file: "/tmp/w1.output",
+      ambient: false,
+      uuid: U,
+      session_id: SID,
+    });
+  });
+
+  it("lets a held task_progress out once its interval is over", () => {
+    let now = 0;
+    const tr = translator({ now: () => now });
+    const progress = (tokens: number) =>
+      tr.translate({
+        type: "system",
+        subtype: "task_progress",
+        task_id: "t1",
+        description: "x",
+        usage: { total_tokens: tokens, tool_uses: 0, duration_ms: 0 },
+        uuid: U,
+        session_id: SID,
+      }).drafts;
+    expect(progress(1)).toHaveLength(1);
+    expect(tr.progressDue()).toBeUndefined();
+    now = 500;
+    expect(progress(2)).toHaveLength(0);
+    now = 900;
+    expect(progress(3)).toHaveLength(0);
+    expect(tr.progressDue()).toBe(2000);
+    now = 1999;
+    expect(tr.flushProgress()).toEqual([]);
+    now = 2000;
+    const out = tr.flushProgress();
+    expect(out).toHaveLength(1);
+    expect(
+      (out[0].data as { raw: { usage: { total_tokens: number } } }).raw.usage
+        .total_tokens,
+    ).toBe(3);
+    expect(tr.progressDue()).toBeUndefined();
+    // The flush counts as sent: the next one within 2 s is held again.
+    now = 2500;
+    expect(progress(4)).toHaveLength(0);
+    tr.endQuery();
+    expect(tr.progressDue()).toBeUndefined();
   });
 
   it("throttles task_progress pass-throughs per task and always sends the last", () => {

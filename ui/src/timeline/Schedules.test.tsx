@@ -13,6 +13,7 @@ import {
   foldEvents,
   type FoldItem,
   hostGone,
+  shownSchedule,
   type TaskRow,
   taskRuns,
   type ToolRow,
@@ -230,6 +231,33 @@ describe("workflow rows in the fold", () => {
     const odd = fold([turnStarted, progress(2, "r1", 5)]);
     expect(rowsOf(odd)[0].type).toBe("raw");
   });
+
+  it("drops a progress cut short: no raw row, the last usage stays", () => {
+    const cut = (seq: number) =>
+      mk(
+        "provider.passthrough",
+        {
+          provider: "claude",
+          name: "system/task_progress",
+          raw: '{"type":"system","subtype":"task_progress","task_id":"w8x',
+          rawTruncated: true,
+        },
+        { seq, turn: t, parentTool: "toolu_01X1tS7JG4Zffrced9XedSa1" },
+      );
+    const f = fold([
+      turnStarted,
+      ...workflowRunning,
+      ...Array.from({ length: 40 }, (_, i) => cut(500 + i)),
+      turnEnded,
+    ]);
+    const rows = rowsOf(f);
+    expect(rows.map((r) => r.type)).toEqual(["tool"]);
+    expect((rows[0] as ToolRow).task?.usage).toEqual({
+      tokens: 43559,
+      toolUses: 0,
+      durationMs: 2685,
+    });
+  });
 });
 
 describe("turns a schedule fired", () => {
@@ -306,6 +334,16 @@ describe("the schedule snapshot", () => {
     expect(live.schedule).toHaveLength(1);
     expect(hostGone(live).schedule).toBeUndefined();
   });
+
+  it("shows only while the session's row says something is scheduled", () => {
+    // The host ended without a new one starting: its last snapshot stays in
+    // the log, the row knows better.
+    const live = fold([snap(1, [item("a")])]);
+    expect(shownSchedule(live, true)?.map((i) => i.id)).toEqual(["a"]);
+    expect(shownSchedule(live, false)).toBeUndefined();
+    expect(shownSchedule(live, undefined)).toBeUndefined();
+    expect(shownSchedule(fold([]), true)).toBeUndefined();
+  });
 });
 
 function show(events: TypedEvent[], provider: Provider = "claude") {
@@ -341,19 +379,27 @@ describe("workflow rows", () => {
     expect(row.querySelector("pre")?.textContent).toContain(
       "export const meta",
     );
-    fireEvent.click(within(row).getByRole("button", { name: "Stop twowords" }));
+    const stop = within(row).getByRole("button", { name: "Stop twowords" });
+    fireEvent.click(stop);
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].body).toEqual({ taskId: "w8xclgdg6" });
+    // Taken: it stays pending until the task reports its end.
+    await new Promise((r) => setTimeout(r, 0));
+    expect(stop).toBeDisabled();
+    expect(stop).toHaveTextContent(en.taskStopping);
   });
 
-  it("says when a stop failed", async () => {
+  it("says when a stop failed, and it can be tried again", async () => {
     routeFetch({
       "POST /api/sessions/s1/interrupt": json(409, { code: "not_running" }),
     });
     show([turnStarted, ...workflowRunning, turnEnded]);
     const row = screen.getByTestId(rowId);
-    fireEvent.click(within(row).getByRole("button", { name: "Stop twowords" }));
+    const stop = within(row).getByRole("button", { name: "Stop twowords" });
+    fireEvent.click(stop);
     expect(await within(row).findByRole("alert")).toBeInTheDocument();
+    await vi.waitFor(() => expect(stop).toBeEnabled());
+    expect(stop).toHaveTextContent(en.taskStop);
   });
 
   it("shows a finished one without a stop", () => {

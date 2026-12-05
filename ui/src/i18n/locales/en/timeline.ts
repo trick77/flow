@@ -52,6 +52,8 @@ export const timeline = {
   // Stops just this background task; the turn and other tasks go on.
   taskStop: "Stop",
   taskStopAria: "Stop {{name}}",
+  // The stop was taken; the task has not reported its end yet.
+  taskStopping: "Stopping…",
   // A workflow script (Claude's Workflow tool).
   workflowRunning: "Running workflow",
   workflowRan: "Ran workflow",

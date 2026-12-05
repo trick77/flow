@@ -66,6 +66,18 @@ export interface SessionDeps {
   // interruptGraceMs: how long a turn may take to end after interrupt()
   // before the sidecar ends it itself and closes the query.
   interruptGraceMs?: number;
+  // setTimer runs fn after ms and returns its cancel; setTimeout by default
+  // (tests fire it by hand).
+  setTimer?: (fn: () => void, ms: number) => () => void;
+}
+
+// EXPIRY_CHECK_MS: the longest wait of the schedule expiry timer; it looks
+// again then (setTimeout cannot wait the 30 days a cron lives).
+const EXPIRY_CHECK_MS = 60 * 60 * 1000;
+
+function setTimer(fn: () => void, ms: number): () => void {
+  const t = setTimeout(fn, ms);
+  return () => clearTimeout(t);
 }
 
 // Channel is the SDK's prompt stream: user messages pushed as turns start.
@@ -239,6 +251,11 @@ export class Session {
   // trigger: the schedule command_lifecycle said fired a command, until the
   // turn Claude Code begins for it takes it or the command completes.
   private trigger: Trigger | undefined;
+  // progressCancel: the timer that lets a held task_progress out once its
+  // interval is over.
+  private progressCancel: (() => void) | undefined;
+  // expiryCancel: the timer for the next schedule to expire.
+  private expiryCancel: (() => void) | undefined;
 
   constructor(spec: StartSpec, deps: SessionDeps) {
     this.spec = spec;
@@ -357,6 +374,8 @@ export class Session {
       interrupted: false,
       denied: new Set(),
     };
+    // A schedule's command no turn took yet is not this turn's cause.
+    this.trigger = undefined;
     this.ensureQuery();
     this.input?.push({
       type: "user",
@@ -432,6 +451,9 @@ export class Session {
       // Schedules live in the process: they went with it.
       this.schedules.clear();
       this.trigger = undefined;
+      this.translator.endQuery();
+      this.progressCancel?.();
+      this.progressCancel = undefined;
     }
     // None of them reports its own end now: each gets one here, or the UI
     // would show it running (and a stop for it) with nothing behind it. They
@@ -475,6 +497,7 @@ export class Session {
   // last one written.
   private async publishSchedules(): Promise<void> {
     const items = this.schedules.take();
+    if (!this.stopping) this.armExpiry();
     if (items === undefined) return;
     try {
       await this.emit({ kind: "schedule.updated", data: { items } });
@@ -483,11 +506,61 @@ export class Session {
     }
   }
 
+  // armExpiry sets the timer for the next schedule Claude Code drops
+  // without saying so (Schedules.expire); at most EXPIRY_CHECK_MS ahead, as a
+  // timer cannot wait 30 days.
+  private armExpiry(): void {
+    this.expiryCancel?.();
+    this.expiryCancel = undefined;
+    const at = this.schedules.nextExpiry();
+    if (at === undefined) return;
+    const ms = Math.min(Math.max(0, at - this.now()), EXPIRY_CHECK_MS);
+    this.expiryCancel = (this.deps.setTimer ?? setTimer)(() => {
+      this.expiryCancel = undefined;
+      this.schedules.expire();
+      void this.publishSchedules();
+    }, ms);
+  }
+
+  // armProgress sets the timer for the earliest held task_progress, unless
+  // one is set already (it sets the next when it fires).
+  private armProgress(): void {
+    if (this.progressCancel !== undefined) return;
+    const due = this.translator.progressDue();
+    if (due === undefined) return;
+    this.progressCancel = (this.deps.setTimer ?? setTimer)(
+      () => {
+        this.progressCancel = undefined;
+        void this.flushProgress();
+      },
+      Math.max(0, due - this.now()),
+    );
+  }
+
+  // flushProgress writes the held task_progress pass-throughs whose interval
+  // is over.
+  private async flushProgress(): Promise<void> {
+    for (const d of this.translator.flushProgress()) {
+      try {
+        await this.emit(d);
+      } catch (err) {
+        this.deps.log(`task progress not written: ${errorText(err)}`);
+      }
+    }
+    if (!this.stopping) this.armProgress();
+  }
+
   // lifecycle follows command_lifecycle, which Claude Code sends around a
   // command it runs. A started one a schedule fired names the schedule
-  // (wakeup_source) before the turn begins; the turn takes it.
+  // (wakeup_source) before the turn begins; the turn takes it. The turn's
+  // own messages do not name the command, so a trigger no turn took is
+  // dropped once a result passes: it would label an unrelated later turn.
   private lifecycle(m: SDKMessage): void {
     const raw = m as Record<string, unknown>;
+    if (raw.type === "result") {
+      this.trigger = undefined;
+      return;
+    }
     if (raw.type !== "command_lifecycle") return;
     if (raw.state === "completed") {
       if (this.trigger?.command === raw.command_uuid) this.trigger = undefined;
@@ -576,6 +649,7 @@ export class Session {
       if (d.kind === "tool.started")
         this.toolStarted((d.data as { toolId: string }).toolId);
     }
+    if (!this.stopping) this.armProgress();
     // A schedule tool's result changes the list at once, right after its
     // own drafts.
     let changed = false;
@@ -1173,6 +1247,10 @@ export class Session {
       this.q?.close();
       await this.pump;
       if (this.interruptTimer !== undefined) clearTimeout(this.interruptTimer);
+      this.progressCancel?.();
+      this.progressCancel = undefined;
+      this.expiryCancel?.();
+      this.expiryCancel = undefined;
     })();
     return this.closing;
   }

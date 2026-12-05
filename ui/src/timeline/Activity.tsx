@@ -381,6 +381,9 @@ function ToolElapsed({ startedAt }: { startedAt: string }) {
 
 // TaskStop stops just this background task through the provider (a
 // workflow, a subagent, a shell task): the turn and the other tasks go on.
+// A stop the server took stays pending until the task reports its end (the
+// row then drops the button) or the row goes; a failed one can be tried
+// again.
 function TaskStop({
   taskId,
   name,
@@ -397,9 +400,10 @@ function TaskStop({
   const stop = () => {
     setStopping(true);
     onError(null);
-    interruptTurn(sessionId, { taskId })
-      .catch((err: unknown) => onError(errorCode(err)))
-      .finally(() => setStopping(false));
+    interruptTurn(sessionId, { taskId }).catch((err: unknown) => {
+      onError(errorCode(err));
+      setStopping(false);
+    });
   };
   return (
     <button
@@ -410,7 +414,7 @@ function TaskStop({
       onClick={stop}
     >
       <Icon name="stop" />
-      {t("taskStop")}
+      {stopping ? t("taskStopping") : t("taskStop")}
     </button>
   );
 }
