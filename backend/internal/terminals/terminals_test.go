@@ -381,14 +381,22 @@ func TestAttach(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A second tab gets the scrollback first.
+	// One goroutine handles a's messages in order: the echo of later input proves the three above were handled.
+	if err := a.Write(ctx, websocket.MessageBinary, []byte("echo resized\r")); err != nil {
+		t.Fatal(err)
+	}
+	readUntil(t, a, "resized")
+	if got := r.fake.TerminalSize(id); got != (flowdproto.TerminalSize{Cols: 120, Rows: 40}) {
+		t.Fatalf("size after resizes = %+v", got)
+	}
+	// A second tab gets the scrollback first; attaching without a size leaves the size alone.
 	b, _, err := r.dial(id, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	readUntil(t, b, "marker")
 	if got := r.fake.TerminalSize(id); got != (flowdproto.TerminalSize{Cols: 120, Rows: 40}) {
-		t.Fatalf("size after resizes = %+v", got)
+		t.Fatalf("size after a second tab attached = %+v", got)
 	}
 	// flowd restarts: the browser's socket closes with a code that is no exit, and attaching again replays.
 	r.fake.DropTerminalConns(id)
