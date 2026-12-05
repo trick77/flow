@@ -47,6 +47,23 @@ vi.mock("./shell/SessionView", async (importOriginal) => {
   };
 });
 
+// newSession.props: the props New session was rendered with last, for a
+// test to call onCreated as a start would.
+const newSession = vi.hoisted(() => ({
+  props: undefined as
+    Parameters<typeof import("./composer").NewSession>[0] | undefined,
+}));
+vi.mock("./composer", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("./composer")>();
+  return {
+    ...orig,
+    NewSession: (props: Parameters<typeof orig.NewSession>[0]) => {
+      newSession.props = props;
+      return createElement(orig.NewSession, props);
+    },
+  };
+});
+
 function summary(over: Partial<SessionSummary>): SessionSummary {
   return {
     id: "s-done",
@@ -2339,5 +2356,338 @@ describe("App notifications", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: en.projects.title }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("App: a first message with images", () => {
+  const PNG_SIG = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  ]);
+  const png = (name: string) =>
+    new File([PNG_SIG], name, { type: "image/png" });
+  const clientId = "0193a8f2-0000-7000-8000-000000000003";
+  const [ia, ib] = [
+    "0193a8f2-0000-7000-8000-000000000001",
+    "0193a8f2-0000-7000-8000-000000000002",
+  ];
+
+  beforeEach(() => {
+    FakeEventSource.reset();
+    clearSessionStreamCache();
+    window.localStorage.clear();
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async () => ({ width: 100, height: 80, close: () => {} })),
+    );
+    let n = 0;
+    URL.createObjectURL = vi.fn(
+      () => `blob:${++n}`,
+    ) as unknown as typeof URL.createObjectURL;
+    URL.revokeObjectURL = vi.fn() as unknown as typeof URL.revokeObjectURL;
+    let id = 0;
+    vi.spyOn(crypto, "randomUUID").mockImplementation(
+      () =>
+        `0193a8f2-0000-7000-8000-${String(++id).padStart(12, "0")}` as `${string}-${string}-${string}-${string}-${string}`,
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  // net: the uploads and sends, in order. upload answers each PUT (by
+  // default the attachment as stored).
+  function images(opts: {
+    createGate?: Promise<void>;
+    upload?: (id: string) => Response | Promise<Response>;
+  }) {
+    const net: string[] = [];
+    const sent: unknown[] = [];
+    const server: Server = {
+      sessions: [summary({})],
+      projects: [
+        {
+          ...project,
+          repos: [
+            { id: "r1", fullName: "dev/scener", defaultBranch: "master" },
+          ],
+        },
+      ],
+      created: summary({
+        id: "s-new",
+        title: "Image probe",
+        status: "idle",
+        lastSeq: 0,
+      }),
+      createGate: opts.createGate,
+      calls: [],
+      extra: (url, init) => {
+        const put =
+          /^\/api\/sessions\/s-new\/attachments\/([^?]+)\?name=(.*)$/.exec(url);
+        if (put && init?.method === "PUT") {
+          net.push(`PUT ${put[1]}`);
+          const id = decodeURIComponent(put[1]);
+          return (
+            opts.upload?.(id) ??
+            new Response(
+              JSON.stringify({
+                id,
+                name: decodeURIComponent(put[2]),
+                mediaType: "image/png",
+                size: 8,
+              }),
+            )
+          );
+        }
+        if (url === "/api/sessions/s-new/messages") {
+          net.push("POST messages");
+          sent.push(JSON.parse(String(init?.body)));
+          return new Response(
+            JSON.stringify({ messageId: clientId, queued: false }),
+            { status: 202 },
+          );
+        }
+        if (url === "/api/sessions" && init?.method === "POST") {
+          net.push("POST /api/sessions");
+        }
+        return undefined;
+      },
+    };
+    serve(server);
+    return { server, net, sent };
+  }
+
+  async function start(strict = false) {
+    render(<App EventSource={FakeEventSource} />, { reactStrictMode: strict });
+    await screen.findByRole("heading", { level: 2, name: summary({}).title });
+    fireEvent.click(
+      screen.getByRole("button", { name: en.sidebar.newSession }),
+    );
+    const box = await screen.findByLabelText(en.composer.startPlaceholder);
+    const input = document.querySelector<HTMLInputElement>(
+      '.view:not([hidden]) form input[type="file"]',
+    )!;
+    fireEvent.change(input, {
+      target: { files: [png("a.png"), png("b.png")] },
+    });
+    await waitFor(() =>
+      expect(document.querySelectorAll(".att-strip img")).toHaveLength(2),
+    );
+    fireEvent.change(box, { target: { value: "What is this?" } });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: en.composer.start }),
+      ).toBeEnabled(),
+    );
+    fireEvent.keyDown(box, { key: "Enter" });
+  }
+
+  const composerBox = () =>
+    document.querySelector<HTMLTextAreaElement>(
+      ".view:not([hidden]) .dock form textarea",
+    );
+  const stripNames = () =>
+    Array.from(
+      document.querySelectorAll(".view:not([hidden]) .att-strip img"),
+    ).map((i) => i.getAttribute("alt"));
+  const bubbles = () =>
+    screen.queryAllByText("What is this?", { selector: ".bubble" });
+  // unloadAsked: whether leaving the page now would ask first.
+  const unloadAsked = () => {
+    const e = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+
+  it("uploads and sends after the create even when another view shows", async () => {
+    let open!: () => void;
+    const { server, net, sent } = images({
+      createGate: new Promise<void>((r) => (open = r)),
+    });
+    await start();
+    await waitFor(() => expect(server.calls).toContain("POST /api/sessions"));
+    // Away to another session before the server answers.
+    fireEvent.click(
+      within(
+        screen.getByRole("navigation", { name: en.sidebar.listLabel }),
+      ).getByRole("button", { name: /Persist the sidebar width/ }),
+    );
+    expect(unloadAsked()).toBe(false);
+    await act(async () => open());
+    await waitFor(() => expect(net).toContain("POST messages"));
+    await waitFor(() => expect(unloadAsked()).toBe(false));
+    expect(net).toEqual([
+      "POST /api/sessions",
+      `PUT ${ia}`,
+      `PUT ${ib}`,
+      "POST messages",
+    ]);
+    expect(sent).toEqual([
+      {
+        clientId,
+        text: "What is this?",
+        attachments: [
+          { id: ia, name: "a.png", mediaType: "image/png", size: 8 },
+          { id: ib, name: "b.png", mediaType: "image/png", size: 8 },
+        ],
+      },
+    ]);
+    expect(
+      screen.getByRole("heading", {
+        level: 2,
+        name: "Persist the sidebar width",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("hands a failed upload to the open session's composer, sent by hand once", async () => {
+    let fail!: () => void;
+    let failing = true;
+    const held = new Promise<void>((r) => (fail = r));
+    const { net, sent } = images({
+      upload: (id) =>
+        failing
+          ? held.then(
+              () =>
+                new Response(JSON.stringify({ code: "sandbox_unavailable" }), {
+                  status: 503,
+                }),
+            )
+          : new Response(
+              JSON.stringify({
+                id,
+                name: "a.png",
+                mediaType: "image/png",
+                size: 8,
+              }),
+            ),
+    });
+    await start();
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Image probe" }),
+    ).toBeInTheDocument();
+    // The session shows the echo while the upload runs; its composer is
+    // mounted when the failure arrives.
+    expect(bubbles()).toHaveLength(1);
+    await waitFor(() => expect(net).toContain(`PUT ${ia}`));
+    expect(composerBox()).toHaveValue("");
+    // Busy meanwhile: nothing typed overtakes or is overwritten, and
+    // leaving the page asks first.
+    expect(composerBox()).toHaveAttribute("readonly");
+    expect(screen.getByText(en.composer.firstSending)).toBeInTheDocument();
+    expect(unloadAsked()).toBe(true);
+    failing = false;
+    await act(async () => fail());
+
+    await waitFor(() => expect(composerBox()).toHaveValue("What is this?"));
+    expect(composerBox()).not.toHaveAttribute("readonly");
+    expect(screen.queryByText(en.composer.firstSending)).toBeNull();
+    expect(unloadAsked()).toBe(false);
+    expect(stripNames()).toEqual(["a.png", "b.png"]);
+    expect(
+      screen.getByText(en.errors.sandbox_unavailable, { selector: "p" }),
+    ).toBeInTheDocument();
+    // Nothing was sent: no echo.
+    expect(bubbles()).toHaveLength(0);
+    expect(net).not.toContain("POST messages");
+
+    fireEvent.keyDown(composerBox()!, { key: "Enter" });
+    await waitFor(() => expect(composerBox()).toHaveValue(""));
+    expect(sent).toHaveLength(1);
+    expect((sent[0] as { clientId: string }).clientId).toBe(clientId);
+    const es = FakeEventSource.forUrl("/api/sessions/s-new/events")[0];
+    act(() => {
+      es.open();
+      es.emit(
+        "flow",
+        mk(
+          "message.user",
+          {
+            messageId: clientId,
+            text: "What is this?",
+            origin: "user",
+          },
+          { seq: 1 },
+        ),
+      );
+    });
+    await batchWindow();
+    expect(bubbles()).toHaveLength(1);
+  });
+
+  it("loads a failure that came while elsewhere once the session opens", async () => {
+    let open!: () => void;
+    const { server } = images({
+      createGate: new Promise<void>((r) => (open = r)),
+      upload: () =>
+        new Response(JSON.stringify({ code: "sandbox_unavailable" }), {
+          status: 503,
+        }),
+    });
+    await start();
+    await waitFor(() => expect(server.calls).toContain("POST /api/sessions"));
+    const list = () =>
+      within(screen.getByRole("navigation", { name: en.sidebar.listLabel }));
+    fireEvent.click(
+      list().getByRole("button", { name: /Persist the sidebar width/ }),
+    );
+    await act(async () => open());
+    await waitFor(() =>
+      expect(
+        server.calls.filter((c) => c.includes("/attachments/")),
+      ).toHaveLength(1),
+    );
+    fireEvent.click(await list().findByRole("button", { name: /Image probe/ }));
+    await waitFor(() => expect(composerBox()).toHaveValue("What is this?"));
+    expect(stripNames()).toEqual(["a.png", "b.png"]);
+    expect(bubbles()).toHaveLength(0);
+
+    // Loaded once: back and forth shows an empty box.
+    fireEvent.click(
+      list().getByRole("button", { name: /Persist the sidebar width/ }),
+    );
+    fireEvent.click(list().getByRole("button", { name: /Image probe/ }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { level: 2, name: "Image probe" }),
+      ).toBeInTheDocument(),
+    );
+    expect(composerBox()).toHaveValue("");
+    expect(stripNames()).toEqual([]);
+  });
+
+  it("sends once under StrictMode and for a repeated create of the same client id", async () => {
+    const { net } = images({});
+    await start(true);
+    await waitFor(() => expect(net).toContain("POST messages"));
+    const created = newSession.props;
+    // The same start answered again (a retry after a lost answer).
+    const draft = {
+      clientId,
+      text: "What is this?",
+      items: [
+        { id: ia, name: "a.png", blob: png("a.png") },
+        { id: ib, name: "b.png", blob: png("b.png") },
+      ],
+    };
+    const session = {
+      summary: summary({ id: "s-new", title: "Image probe" }),
+      worktrees: [],
+      dir: "/w",
+      lastSeq: 0,
+    };
+    const echo = { messageId: clientId, text: "What is this?", ts: "" };
+    act(() => {
+      created!.onCreated(session, echo, draft);
+      created!.onCreated(session, echo, draft);
+    });
+    await batchWindow();
+    expect(net).toEqual([
+      "POST /api/sessions",
+      `PUT ${ia}`,
+      `PUT ${ib}`,
+      "POST messages",
+    ]);
   });
 });

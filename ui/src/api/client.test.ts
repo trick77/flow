@@ -39,6 +39,8 @@ import {
   onUnauthenticated,
   replyPermission,
   sendMessage,
+  fetchAttachment,
+  uploadAttachment,
 } from ".";
 
 function respond(status: number, body?: unknown, raw?: string): Response {
@@ -364,6 +366,58 @@ describe("API client", () => {
     off();
     await listSessions().catch(() => {});
     expect(heard).toHaveBeenCalledTimes(1);
+  });
+
+  it("uploads and reads attachments as raw bytes", async () => {
+    const heard = vi.fn();
+    const off = onUnauthenticated(heard);
+    const stored = {
+      id: "a/1",
+      name: "x y.png",
+      mediaType: "image/png",
+      size: 3,
+    };
+    fetchMock.mockResolvedValueOnce(respond(200, stored));
+    const bytes = new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" });
+    await expect(
+      uploadAttachment("s/1", "a/1", bytes, "x y.png"),
+    ).resolves.toEqual(stored);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/sessions/s%2F1/attachments/a%2F1?name=x%20y.png");
+    expect(init?.method).toBe("PUT");
+    expect(init?.body).toBe(bytes);
+    expect(init?.credentials).toBe("same-origin");
+    expect(new Headers(init?.headers).get("Content-Type")).toBe(
+      "application/octet-stream",
+    );
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(new Uint8Array([7, 8]), { status: 200 }),
+    );
+    const got = await fetchAttachment("s/1", "a/1");
+    expect(fetchMock.mock.calls[1][0]).toBe(
+      "/api/sessions/s%2F1/attachments/a%2F1",
+    );
+    expect(fetchMock.mock.calls[1][1]?.method).toBe("GET");
+    expect(new Uint8Array(await got.arrayBuffer())).toEqual(
+      new Uint8Array([7, 8]),
+    );
+
+    fetchMock.mockResolvedValueOnce(respond(413, { code: "too_large" }));
+    fetchMock.mockResolvedValueOnce(respond(401, { code: "unauthenticated" }));
+    fetchMock.mockRejectedValueOnce(new TypeError("network"));
+    await expect(
+      uploadAttachment("s", "a", bytes, "a.png"),
+    ).rejects.toBeInstanceOf(ApiError);
+    await expect(fetchAttachment("s", "a")).rejects.toMatchObject({
+      code: "unauthenticated",
+    });
+    expect(heard).toHaveBeenCalledTimes(1);
+    await expect(fetchAttachment("s", "a")).rejects.toMatchObject({
+      code: "internal",
+      status: 0,
+    });
+    off();
   });
 
   it("calls the conversation-loop operations", async () => {

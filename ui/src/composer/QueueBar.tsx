@@ -3,12 +3,15 @@ import { useTranslation } from "react-i18next";
 
 import { errorCode, removeQueued, sendQueuedNow } from "../api";
 import type { ErrorCode } from "../api/types.gen";
+import type { Attachment } from "../contract/events.gen";
+import { formatNumber } from "../i18n/format";
 import { useFormatDuration } from "../timeline/time";
 
 // What the bar shows of a queued message (the timeline's QueuedMessage).
 export interface Queued {
   messageId: string;
   text: string;
+  attachments?: Attachment[];
 }
 
 // LONG_TOOL_MS: from this age on, a running foreground tool is asked about
@@ -90,6 +93,14 @@ export function QueueBar({
         <Fragment key={q.messageId}>
           <div className="queued">
             <span className="lbl">{t("queued")}</span>
+            {q.attachments && q.attachments.length > 0 && (
+              <span className="lbl">
+                {t("queuedImages", {
+                  count: q.attachments.length,
+                  n: formatNumber(q.attachments.length),
+                })}
+              </span>
+            )}
             <span className="txt" title={q.text}>
               {q.text}
             </span>

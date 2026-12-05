@@ -4,6 +4,7 @@ import { resources } from "../i18n/resources";
 import { mk } from "../test/flowEvents";
 import { foldEvents } from "../timeline/fold";
 import { emptyStream, reduceStream } from "../timeline/state";
+import type { FailedDraft } from "./attachments";
 import { Composer, type SendOutcome } from "./Composer";
 
 const en = resources.en;
@@ -16,6 +17,11 @@ const sending = (shown: boolean) =>
       _outcome: Promise<SendOutcome>,
     ) => shown,
   );
+
+// The leading bytes of a PNG: an image file by its bytes.
+const PNG_SIG = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+]);
 
 function reply(status: number, body?: unknown): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -798,5 +804,589 @@ describe("Composer bash mode", () => {
     rerender(<Composer sessionId="s1" running />);
     expect(screen.getByLabelText(c.placeholder)).toBeInTheDocument();
     expect(screen.queryByLabelText(bashLabel)).toBeNull();
+  });
+});
+
+describe("Composer attachments", () => {
+  const c = en.composer;
+  const fetchMock = vi.fn<typeof fetch>();
+  let urls: ReturnType<typeof vi.fn>;
+  let revoke: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async (f: File) => {
+        if (!f.type.startsWith("image/")) throw new Error("no image");
+        return { width: 100, height: 80, close: () => {} };
+      }),
+    );
+    let n = 0;
+    urls = vi.fn(() => `blob:${++n}`);
+    revoke = vi.fn();
+    URL.createObjectURL = urls as unknown as typeof URL.createObjectURL;
+    URL.revokeObjectURL = revoke as unknown as typeof URL.revokeObjectURL;
+    let id = 0;
+    vi.spyOn(crypto, "randomUUID").mockImplementation(
+      () =>
+        `0193a8f2-0000-7000-8000-${String(++id).padStart(12, "0")}` as `${string}-${string}-${string}-${string}-${string}`,
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const png = (name: string) =>
+    new File([PNG_SIG], name, { type: "image/png" });
+  const picker = (container: HTMLElement) =>
+    container.querySelector<HTMLInputElement>('input[type="file"]');
+  const pick = (container: HTMLElement, files: File[]) =>
+    fireEvent.change(picker(container)!, { target: { files } });
+  const thumbs = () =>
+    screen.queryAllByRole("img").map((img) => img.getAttribute("alt"));
+  const removeName = (name: string) => c.attachRemove.replace("{{name}}", name);
+  const files = (list: File[], types = ["Files"]) => ({
+    dataTransfer: { types, files: list, dropEffect: "none" },
+  });
+
+  it("adds picked, dropped and pasted images as thumbnails", async () => {
+    const { container } = render(<Composer sessionId="s1" running={false} />);
+    const button = screen.getByRole("button", { name: c.attach });
+    expect(button).toHaveAttribute("type", "button");
+    expect(picker(container)).toHaveAttribute(
+      "accept",
+      "image/png,image/jpeg,image/gif,image/webp",
+    );
+
+    pick(container, [png("a.png"), png("b.png")]);
+    await waitFor(() => expect(thumbs()).toEqual(["a.png", "b.png"]));
+    expect(picker(container)).toHaveValue("");
+
+    const form = container.querySelector("form")!;
+    fireEvent.dragEnter(form, files([png("c.png")]));
+    expect(screen.getByText(c.attachDrop)).toBeInTheDocument();
+    // A child's enter and leave keep the overlay.
+    const box = screen.getByLabelText(c.placeholder);
+    fireEvent.dragEnter(box, files([png("c.png")]));
+    fireEvent.dragLeave(box, files([png("c.png")]));
+    expect(screen.getByText(c.attachDrop)).toBeInTheDocument();
+    fireEvent.drop(form, files([png("c.png")]));
+    expect(screen.queryByText(c.attachDrop)).toBeNull();
+    await waitFor(() => expect(thumbs()).toEqual(["a.png", "b.png", "c.png"]));
+
+    const pasted = fireEvent.paste(box, {
+      clipboardData: {
+        files: [new File([PNG_SIG], "", { type: "image/png" })],
+      },
+    });
+    expect(pasted).toBe(false);
+    await waitFor(() => expect(thumbs()).toHaveLength(4));
+    expect(thumbs()[3]).toBe("image.png");
+  });
+
+  it("leaves a text paste and a drag without files alone", () => {
+    const { container } = render(<Composer sessionId="s1" running={false} />);
+    const box = screen.getByLabelText(c.placeholder);
+    expect(
+      fireEvent.paste(box, {
+        clipboardData: { files: [], getData: () => "hi" },
+      }),
+    ).toBe(true);
+    const form = container.querySelector("form")!;
+    fireEvent.dragEnter(form, files([], ["text/plain"]));
+    expect(screen.queryByText(c.attachDrop)).toBeNull();
+  });
+
+  it("refuses the 11th image", async () => {
+    const { container } = render(<Composer sessionId="s1" running={false} />);
+    pick(
+      container,
+      Array.from({ length: 11 }, (_, i) => png(`${i}.png`)),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(c.attachTooMany);
+    expect(thumbs()).toHaveLength(10);
+    // The next remove clears the error.
+    fireEvent.click(screen.getByRole("button", { name: removeName("0.png") }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps a message with an image out of onSend: locked box, upload first", async () => {
+    const onSend = sending(true);
+    const { container } = render(
+      <Composer sessionId="s1" running={false} onSend={onSend} />,
+    );
+    pick(container, [png("a.png")]);
+    await waitFor(() => expect(thumbs()).toEqual(["a.png"]));
+    const id = "0193a8f2-0000-7000-8000-000000000001";
+    let stored: (r: Response) => void = () => {};
+    fetchMock.mockReturnValueOnce(new Promise((r) => (stored = r)));
+    fetchMock.mockResolvedValueOnce(
+      reply(202, { messageId: "m", queued: false }),
+    );
+    const box = screen.getByLabelText(c.placeholder);
+    fireEvent.change(box, { target: { value: "Look" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+
+    // Not shown at once: the text and image stay in the locked box while
+    // the upload runs, and nothing is posted before it.
+    expect(onSend).not.toHaveBeenCalled();
+    expect(box).toHaveValue("Look");
+    expect(box).toHaveAttribute("readonly");
+    expect(thumbs()).toEqual(["a.png"]);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      `/api/sessions/s1/attachments/${id}?name=a.png`,
+    ]);
+
+    stored(reply(200, { id, name: "a.png", mediaType: "image/png", size: 8 }));
+    await waitFor(() => expect(box).toHaveValue(""));
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      `/api/sessions/s1/attachments/${id}?name=a.png`,
+      "/api/sessions/s1/messages",
+    ]);
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
+      clientId: "0193a8f2-0000-7000-8000-000000000002",
+      text: "Look",
+      attachments: [{ id, name: "a.png", mediaType: "image/png", size: 8 }],
+    });
+    expect(thumbs()).toEqual([]);
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("loads a failed first draft over a returned text, which waits", async () => {
+    const returned = {
+      messageId: "0193a8f2-0000-7000-8000-0000000000f1",
+      text: "returned text",
+      error: "sandbox_unavailable" as const,
+    };
+    const onFailedTaken = vi.fn();
+    const onDraftTaken = vi.fn();
+    const props = {
+      sessionId: "s1",
+      running: false,
+      failedSend: returned,
+      onFailedTaken,
+      onDraftTaken,
+    };
+    const { rerender } = render(<Composer {...props} firstPending />);
+    const box = screen.getByLabelText(c.placeholder);
+    // The first message is still being sent: the box stays empty.
+    expect(box).toHaveValue("");
+    expect(onFailedTaken).not.toHaveBeenCalled();
+
+    const draft: FailedDraft = {
+      clientId: "0193a8f2-0000-7000-8000-0000000000c1",
+      text: "first message",
+      items: [
+        {
+          id: "0193a8f2-0000-7000-8000-0000000000a1",
+          name: "a.png",
+          blob: png("a.png"),
+        },
+      ],
+      error: "sandbox_unavailable",
+    };
+    rerender(<Composer {...props} initialDraft={draft} />);
+    await waitFor(() => expect(box).toHaveValue("first message"));
+    expect(thumbs()).toEqual(["a.png"]);
+    expect(onDraftTaken).toHaveBeenCalledTimes(1);
+    // The app clears the draft once taken; the returned text still waits:
+    // the box is not empty.
+    rerender(<Composer {...props} />);
+    expect(box).toHaveValue("first message");
+    expect(onFailedTaken).not.toHaveBeenCalled();
+  });
+
+  it("sends a plain message the early way with the attach button there", async () => {
+    let answer: (r: Response) => void = () => {};
+    fetchMock.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const onSend = sending(true);
+    render(<Composer sessionId="s1" running={false} onSend={onSend} />);
+    expect(screen.getByRole("button", { name: c.attach })).toBeEnabled();
+    const box = screen.getByLabelText(c.placeholder);
+    fireEvent.change(box, { target: { value: "Fix it" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(box).toHaveValue("");
+    expect(box).toHaveAttribute("readonly");
+    expect(screen.getByRole("button", { name: c.attach })).toBeDisabled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      clientId: "0193a8f2-0000-7000-8000-000000000001",
+      text: "Fix it",
+    });
+    answer(reply(202, { messageId: "m", queued: false }));
+    await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
+    expect(screen.getByRole("button", { name: c.attach })).toBeEnabled();
+  });
+
+  it("uploads the images in order, then sends the message referencing them", async () => {
+    const a = png("a.png");
+    const b = png("b c.png");
+    const stored = (id: string, name: string) => ({
+      id,
+      name,
+      mediaType: "image/png",
+      size: 3,
+    });
+    const { container } = render(<Composer sessionId="s1" running={false} />);
+    pick(container, [a, b]);
+    await waitFor(() => expect(thumbs()).toHaveLength(2));
+    const [idA, idB] = [
+      "0193a8f2-0000-7000-8000-000000000001",
+      "0193a8f2-0000-7000-8000-000000000002",
+    ];
+    fetchMock.mockResolvedValueOnce(reply(200, stored(idA, "a.png")));
+    fetchMock.mockResolvedValueOnce(reply(200, stored(idB, "b c.png")));
+    fetchMock.mockResolvedValueOnce(
+      reply(202, { messageId: "m", queued: false }),
+    );
+    const box = screen.getByLabelText(c.placeholder);
+    fireEvent.change(box, { target: { value: "What is this?" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(screen.getByRole("button", { name: c.send })).toBeDisabled();
+
+    await waitFor(() => expect(box).toHaveValue(""));
+    const calls = fetchMock.mock.calls;
+    expect(calls).toHaveLength(3);
+    expect(calls[0][0]).toBe(`/api/sessions/s1/attachments/${idA}?name=a.png`);
+    expect(calls[0][1]?.method).toBe("PUT");
+    expect(calls[0][1]?.body).toBe(a);
+    expect(new Headers(calls[0][1]?.headers).get("Content-Type")).toBe(
+      "application/octet-stream",
+    );
+    expect(calls[1][0]).toBe(
+      `/api/sessions/s1/attachments/${idB}?name=b%20c.png`,
+    );
+    expect(calls[1][1]?.body).toBe(b);
+    expect(calls[2][0]).toBe("/api/sessions/s1/messages");
+    expect(JSON.parse(String(calls[2][1]?.body))).toEqual({
+      clientId: "0193a8f2-0000-7000-8000-000000000003",
+      text: "What is this?",
+      attachments: [stored(idA, "a.png"), stored(idB, "b c.png")],
+    });
+    expect(thumbs()).toEqual([]);
+  });
+
+  it("keeps text and images after a failed upload, and sends no message", async () => {
+    const { container } = render(<Composer sessionId="s1" running={false} />);
+    pick(container, [png("a.png"), png("b.png")]);
+    await waitFor(() => expect(thumbs()).toHaveLength(2));
+    fetchMock.mockResolvedValueOnce(reply(413, { code: "too_large" }));
+    const box = screen.getByLabelText(c.placeholder);
+    fireEvent.change(box, { target: { value: "Look" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await screen.findByRole("alert");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(box).toHaveValue("Look");
+    expect(thumbs()).toEqual(["a.png", "b.png"]);
+  });
+
+  it("retries a failed send with the same attachment and client ids", async () => {
+    const { container } = render(<Composer sessionId="s1" running={false} />);
+    pick(container, [png("a.png")]);
+    await waitFor(() => expect(thumbs()).toHaveLength(1));
+    const id = "0193a8f2-0000-7000-8000-000000000001";
+    const stored = { id, name: "a.png", mediaType: "image/png", size: 3 };
+    fetchMock.mockResolvedValueOnce(reply(200, stored));
+    fetchMock.mockResolvedValueOnce(reply(502));
+    fetchMock.mockResolvedValueOnce(reply(200, stored));
+    fetchMock.mockResolvedValueOnce(
+      reply(202, { messageId: "m", queued: false }),
+    );
+    const box = screen.getByLabelText(c.placeholder);
+    fireEvent.change(box, { target: { value: "Look" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await screen.findByRole("alert");
+    expect(box).toHaveValue("Look");
+    expect(thumbs()).toEqual(["a.png"]);
+
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(box).toHaveValue(""));
+    const calls = fetchMock.mock.calls;
+    expect(calls.map(([url]) => url)).toEqual([
+      `/api/sessions/s1/attachments/${id}?name=a.png`,
+      "/api/sessions/s1/messages",
+      `/api/sessions/s1/attachments/${id}?name=a.png`,
+      "/api/sessions/s1/messages",
+    ]);
+    const clientIds = [calls[1], calls[3]].map(
+      ([, init]) => JSON.parse(String(init?.body)).clientId,
+    );
+    expect(clientIds[0]).toBe(clientIds[1]);
+    expect(thumbs()).toEqual([]);
+  });
+
+  it("revokes a removed image's URL and all on unmount", async () => {
+    const { container, unmount } = render(
+      <Composer sessionId="s1" running={false} />,
+    );
+    pick(container, [png("a.png"), png("b.png")]);
+    await waitFor(() => expect(thumbs()).toHaveLength(2));
+    fireEvent.click(screen.getByRole("button", { name: removeName("a.png") }));
+    expect(revoke).toHaveBeenCalledWith("blob:1");
+    expect(thumbs()).toEqual(["b.png"]);
+    unmount();
+    expect(revoke).toHaveBeenCalledWith("blob:2");
+  });
+
+  it("takes no images in bash mode or for a question", () => {
+    const { container, rerender } = render(
+      <Composer sessionId="s1" running={false} questionId="q1" />,
+    );
+    expect(screen.queryByRole("button", { name: c.attach })).toBeNull();
+    const form = container.querySelector("form")!;
+    fireEvent.dragEnter(form, files([png("a.png")]));
+    expect(screen.queryByText(c.attachDrop)).toBeNull();
+    expect(
+      fireEvent.paste(screen.getByLabelText(c.answerPlaceholder), {
+        clipboardData: { files: [png("a.png")] },
+      }),
+    ).toBe(true);
+
+    rerender(<Composer sessionId="s1" running={false} />);
+    fireEvent.change(screen.getByLabelText(c.placeholder), {
+      target: { value: "!" },
+    });
+    expect(screen.queryByRole("button", { name: c.attach })).toBeNull();
+    fireEvent.drop(form, files([png("a.png")]));
+    expect(thumbs()).toEqual([]);
+    expect(urls).not.toHaveBeenCalled();
+  });
+
+  const failed = (): FailedDraft => ({
+    clientId: "0193a8f2-0000-7000-8000-0000000000c1",
+    text: "What is this?",
+    items: [
+      {
+        id: "0193a8f2-0000-7000-8000-0000000000a1",
+        name: "a.png",
+        blob: png("a.png"),
+      },
+      {
+        id: "0193a8f2-0000-7000-8000-0000000000a2",
+        name: "b.png",
+        blob: png("b.png"),
+      },
+    ],
+    error: "sandbox_unavailable",
+  });
+
+  it("loads a failed first message once and sends it by hand under its ids", async () => {
+    const draft = failed();
+    const [ia, ib] = draft.items;
+    const taken = vi.fn();
+    render(
+      <Composer
+        sessionId="s1"
+        running={false}
+        initialDraft={draft}
+        onDraftTaken={taken}
+      />,
+      { reactStrictMode: true },
+    );
+    const box = screen.getByLabelText(c.placeholder);
+    await waitFor(() => expect(box).toHaveValue("What is this?"));
+    expect(thumbs()).toEqual(["a.png", "b.png"]);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      en.errors.sandbox_unavailable,
+    );
+    expect(taken).toHaveBeenCalledTimes(1);
+    // Nothing is sent by itself.
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const stored = (id: string, name: string) => ({
+      id,
+      name,
+      mediaType: "image/png",
+      size: 8,
+    });
+    fetchMock.mockResolvedValueOnce(reply(200, stored(ia.id, "a.png")));
+    fetchMock.mockResolvedValueOnce(reply(200, stored(ib.id, "b.png")));
+    fetchMock.mockResolvedValueOnce(
+      reply(202, { messageId: "m", queued: false }),
+    );
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(box).toHaveValue(""));
+    const calls = fetchMock.mock.calls;
+    expect(calls.map(([url]) => url)).toEqual([
+      `/api/sessions/s1/attachments/${ia.id}?name=a.png`,
+      `/api/sessions/s1/attachments/${ib.id}?name=b.png`,
+      "/api/sessions/s1/messages",
+    ]);
+    expect(calls[0][1]?.body).toBe(ia.blob);
+    expect(JSON.parse(String(calls[2][1]?.body))).toEqual({
+      clientId: draft.clientId,
+      text: "What is this?",
+      attachments: [stored(ia.id, "a.png"), stored(ib.id, "b.png")],
+    });
+    expect(thumbs()).toEqual([]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(taken).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads a failed first message that arrives while it shows", async () => {
+    const taken = vi.fn();
+    const { rerender } = render(
+      <Composer sessionId="s1" running={false} onDraftTaken={taken} />,
+    );
+    const box = screen.getByLabelText(c.placeholder);
+    fireEvent.change(box, { target: { value: "typed meanwhile" } });
+    const draft = failed();
+    rerender(
+      <Composer
+        sessionId="s1"
+        running={false}
+        initialDraft={draft}
+        onDraftTaken={taken}
+      />,
+    );
+    await waitFor(() => expect(box).toHaveValue("What is this?"));
+    expect(thumbs()).toEqual(["a.png", "b.png"]);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      en.errors.sandbox_unavailable,
+    );
+    // The same draft again (the app not yet cleared) loads nothing anew.
+    rerender(
+      <Composer
+        sessionId="s1"
+        running={false}
+        initialDraft={draft}
+        onDraftTaken={taken}
+      />,
+    );
+    expect(taken).toHaveBeenCalledTimes(1);
+    expect(thumbs()).toEqual(["a.png", "b.png"]);
+  });
+
+  it("gives the images fresh ids once a failed draft is edited", async () => {
+    const { container } = render(<Composer sessionId="s1" running={false} />);
+    pick(container, [png("a.png")]);
+    await waitFor(() => expect(thumbs()).toHaveLength(1));
+    const first = "0193a8f2-0000-7000-8000-000000000001";
+    const stored = (id: string) => ({
+      id,
+      name: "a.png",
+      mediaType: "image/png",
+      size: 8,
+    });
+    fetchMock.mockResolvedValueOnce(reply(200, stored(first)));
+    fetchMock.mockResolvedValueOnce(reply(502));
+    const box = screen.getByLabelText(c.placeholder);
+    fireEvent.change(box, { target: { value: "Look" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await screen.findByRole("alert");
+
+    // Edited: another message, with ids of its own.
+    fireEvent.change(box, { target: { value: "Look here" } });
+    fetchMock.mockImplementation(async (input) =>
+      String(input).includes("/attachments/")
+        ? reply(200, stored(String(input).split("/")[5].split("?")[0]))
+        : reply(202, { messageId: "m", queued: false }),
+    );
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(box).toHaveValue(""));
+    const calls = fetchMock.mock.calls;
+    const puts = calls.filter(([, init]) => init?.method === "PUT");
+    expect(puts).toHaveLength(2);
+    expect(puts[0][0]).toBe(`/api/sessions/s1/attachments/${first}?name=a.png`);
+    expect(puts[1][0]).not.toContain(first);
+    const posts = calls.filter(([url]) => url === "/api/sessions/s1/messages");
+    const [one, two] = posts.map(([, init]) => JSON.parse(String(init?.body)));
+    expect(one.clientId).not.toBe(two.clientId);
+    expect(two.attachments[0].id).not.toBe(first);
+  });
+
+  it("takes nothing while the first message is still being sent", () => {
+    const { container, rerender } = render(
+      <Composer sessionId="s1" running={false} firstPending />,
+    );
+    const box = screen.getByLabelText(c.placeholder);
+    expect(box).toHaveAttribute("readonly");
+    expect(screen.getByRole("status")).toHaveTextContent(c.firstSending);
+    expect(screen.getByRole("button", { name: c.attach })).toBeDisabled();
+    expect(screen.getByRole("button", { name: c.send })).toBeDisabled();
+    const form = container.querySelector("form")!;
+    fireEvent.dragEnter(form, files([png("a.png")]));
+    expect(screen.queryByText(c.attachDrop)).toBeNull();
+    fireEvent.drop(form, files([png("a.png")]));
+    expect(
+      fireEvent.paste(box, { clipboardData: { files: [png("b.png")] } }),
+    ).toBe(true);
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(urls).not.toHaveBeenCalled();
+
+    rerender(<Composer sessionId="s1" running={false} />);
+    expect(box).not.toHaveAttribute("readonly");
+    expect(screen.queryByText(c.firstSending)).toBeNull();
+  });
+
+  it("attaches a file copied in a file manager, its name as the only text", async () => {
+    render(<Composer sessionId="s1" running={false} />);
+    const box = screen.getByLabelText(c.placeholder);
+    const pasted = fireEvent.paste(box, {
+      clipboardData: {
+        types: ["text/plain", "Files"],
+        files: [png("shot.png")],
+        getData: () => "shot.png",
+      },
+    });
+    expect(pasted).toBe(false);
+    await waitFor(() => expect(thumbs()).toEqual(["shot.png"]));
+    expect(box).toHaveValue("");
+  });
+
+  it("pastes text when the clipboard carries text and HTML next to a picture", () => {
+    render(<Composer sessionId="s1" running={false} />);
+    const box = screen.getByLabelText(c.placeholder);
+    const pasted = fireEvent.paste(box, {
+      clipboardData: {
+        types: ["text/plain", "text/html", "Files"],
+        files: [png("")],
+        getData: () => "A1\tB1",
+      },
+    });
+    expect(pasted).toBe(true);
+    expect(urls).not.toHaveBeenCalled();
+    expect(thumbs()).toEqual([]);
+  });
+
+  it("attaches a copied image that comes with HTML but no text", async () => {
+    render(<Composer sessionId="s1" running={false} />);
+    const box = screen.getByLabelText(c.placeholder);
+    const pasted = fireEvent.paste(box, {
+      clipboardData: {
+        types: ["text/html", "Files"],
+        files: [png("")],
+      },
+    });
+    expect(pasted).toBe(false);
+    await waitFor(() => expect(thumbs()).toEqual(["image.png"]));
+  });
+
+  it("blocks the send while images wait and bash mode is on", async () => {
+    const { container } = render(<Composer sessionId="s1" running={false} />);
+    pick(container, [png("a.png")]);
+    await waitFor(() => expect(thumbs()).toHaveLength(1));
+    const box = screen.getByLabelText(c.placeholder);
+    fireEvent.change(box, { target: { value: "!" } });
+    const bashBox = screen.getByLabelText(
+      c.bashPlaceholder.replace(/\s+/g, " "),
+    );
+    fireEvent.change(bashBox, { target: { value: "ls" } });
+    expect(screen.getByText(c.attachStranded)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: c.runShell })).toBeDisabled();
+    fireEvent.keyDown(bashBox, { key: "Enter" });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Removing them lets the command run.
+    fireEvent.click(screen.getByRole("button", { name: removeName("a.png") }));
+    expect(screen.queryByText(c.attachStranded)).toBeNull();
+    expect(screen.getByRole("button", { name: c.runShell })).toBeEnabled();
   });
 });

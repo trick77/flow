@@ -9,6 +9,9 @@ export const composer = {
   stopBackground: "Stop background work",
   queued: "Queued",
   queueLabel: "Queued messages",
+  // How many images a queued message carries.
+  queuedImages_one: "{{n}} image",
+  queuedImages_other: "{{n}} images",
   sendNow: "Interrupt & send",
   remove: "Remove",
   // Send now while a foreground command has run for a while: asked first.
@@ -25,6 +28,18 @@ export const composer = {
   runShell: "Run shell command",
   runLabel: "Run",
   stopShell: "Stop the shell command",
+  // Images attached to the next message.
+  attach: "Attach images",
+  attachDrop: "Drop images to attach",
+  attachRemove: "Remove {{name}}",
+  attachStranded:
+    "Images can't be sent with a shell command or an answer. Remove them first.",
+  attachTooMany: "At most 10 images per message.",
+  attachNotImage: "That file is not an image this browser can read.",
+  attachTooLarge: "That image stays above 3.7 MB even when scaled down.",
+  attachTotalTooLarge: "Images of one message may total 20 MB at most.",
+  // The session's first message and its images are still being sent.
+  firstSending: "Sending the first message…",
   modePlan: "Plan",
   modeAsk: "Ask",
   modeAcceptEdits: "Accept edits",
