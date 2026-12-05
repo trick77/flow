@@ -105,9 +105,10 @@ func (s *fakeStream) close() {
 	}
 }
 
-// promptPost is one prompt request the fake accepted: the id it was posted under and its text.
+// promptPost is one prompt request the fake accepted: the id it was posted under, its text and its files.
 type promptPost struct {
 	id, text string
+	files    []opencode.PromptFile
 }
 
 // instructionPost is one instruction entry the fake took: its key and the value it carries.
@@ -842,8 +843,9 @@ func (f *fakeServe) events(w http.ResponseWriter, r *http.Request) {
 
 func (f *fakeServe) prompt(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ID   string `json:"id"`
-		Text string `json:"text"`
+		ID    string                `json:"id"`
+		Text  string                `json:"text"`
+		Files []opencode.PromptFile `json:"files"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	f.mu.Lock()
@@ -862,7 +864,7 @@ func (f *fakeServe) prompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n := len(f.prompts)
-	f.prompts = append(f.prompts, promptPost{id: body.ID, text: body.Text})
+	f.prompts = append(f.prompts, promptPost{id: body.ID, text: body.Text, files: body.Files})
 	if f.connected == 0 {
 		f.promptBeforeConnected = true
 	}
@@ -1269,6 +1271,17 @@ func (f *fakeServe) promptCount() int {
 	return len(f.prompts)
 }
 
+// promptFiles are the files of the accepted prompts, one list per prompt.
+func (f *fakeServe) promptFiles() [][]opencode.PromptFile {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([][]opencode.PromptFile, len(f.prompts))
+	for i, p := range f.prompts {
+		out[i] = p.files
+	}
+	return out
+}
+
 // promptIDs are the ids the accepted prompts were posted under.
 func (f *fakeServe) promptIDs() []string {
 	f.mu.Lock()
@@ -1425,6 +1438,8 @@ type opts struct {
 	mcpEnv map[string]string
 	// reportTimeout is the adapter's wait for a subagent's report run; zero is its default.
 	reportTimeout time.Duration
+	// attachmentsDir is the attachments directory the adapter gets; "" for none.
+	attachmentsDir string
 }
 
 type rig struct {
@@ -1475,6 +1490,7 @@ func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
 		Session: sid, Dir: dir, Model: m, Title: "flow probe", Reconnect: o.reconnect, Log: log,
 		Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort, State: o.state,
 		OwnerPrompt: o.ownerPrompt, MCPCommand: o.mcpCommand, MCPEnv: o.mcpEnv, ReportTimeout: o.reportTimeout,
+		AttachmentsDir: o.attachmentsDir,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "probe", Provider: event.ProviderOpencode,
 		Model: m, Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort}, Dir: dir}
@@ -2569,6 +2585,59 @@ func TestStartFailures(t *testing.T) {
 			t.Errorf("turn.ended %+v", te)
 		}
 	})
+}
+
+// sendAttachments sends a message with attachments, as flowd hands it on after committing their files.
+func (r *rig) sendAttachments(id, text string, as []event.Attachment) {
+	r.t.Helper()
+	if _, err := r.h.Command(command(r.t, id, event.CmdMessageSend, event.MessageSend{MessageID: id, Text: text,
+		Origin: event.MessageOriginUser, Attachments: as})); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// A message's attachments go with its prompt as file: URLs into the attachments directory, under their names.
+func TestPromptCarriesAttachments(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "attachments")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"a1", "a2"} {
+		if err := os.WriteFile(filepath.Join(dir, id), []byte("png"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := newFake(t)
+	r := newRig(t, opts{serve: f, attachmentsDir: dir})
+	r.sendAttachments("m1", "look", []event.Attachment{{ID: "a1", Name: "shot.png", MediaType: "image/png", Size: 3},
+		{ID: "a2", Name: "two.png", MediaType: "image/png", Size: 3}})
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v", te)
+	}
+	want := []opencode.PromptFile{{URI: "file://" + filepath.Join(dir, "a1"), Name: "shot.png"},
+		{URI: "file://" + filepath.Join(dir, "a2"), Name: "two.png"}}
+	if got := f.promptFiles(); len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+		t.Errorf("prompt files %+v, want %+v", got, want)
+	}
+}
+
+// An attachment the adapter cannot send fails the turn: no prompt goes out with the images left out.
+func TestPromptAttachmentMissingFailsTheTurn(t *testing.T) {
+	as := []event.Attachment{{ID: "a1", Name: "shot.png", MediaType: "image/png", Size: 3}}
+	for name, dir := range map[string]string{"missing file": t.TempDir(), "no directory": ""} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			r := newRig(t, opts{serve: f, attachmentsDir: dir})
+			r.sendAttachments("m1", "look", as)
+			te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1))
+			if te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeStart {
+				t.Errorf("turn.ended %+v", te)
+			}
+			if n := f.promptCount(); n != 0 {
+				t.Errorf("%d prompts", n)
+			}
+		})
+	}
 }
 
 // A prompt the server answers as not found (its session is gone) creates the session again, so the next turn works,

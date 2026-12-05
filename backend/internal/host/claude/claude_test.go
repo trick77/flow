@@ -959,6 +959,26 @@ func TestStartSpec_mcpNote(t *testing.T) {
 	}
 }
 
+// The start line names the attachments directory the sidecar reads a message's images from; none, no key.
+func TestStartLine_attachmentsDir(t *testing.T) {
+	const dir = "/srv/flow-work/sessions/" + sid + "/attachments"
+	line, err := claude.StartLine("s1", claude.NewStartSpec(claude.Session{ID: sid, Cwd: "/w", AttachmentsDir: dir},
+		adapterkit.AgentState{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(line, []byte(`"attachmentsDir":"`+dir+`"`)) {
+		t.Errorf("start line %s", line)
+	}
+	line, err = claude.StartLine("s1", claude.NewStartSpec(claude.Session{ID: sid, Cwd: "/w"}, adapterkit.AgentState{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(line, []byte("attachmentsDir")) {
+		t.Errorf("start line without a directory %s", line)
+	}
+}
+
 // The flow MCP server's environment names the session and its project; a session without a project gets the
 // session's only. Tool list and note are the same either way.
 func TestStartSpec_mcpEnv(t *testing.T) {

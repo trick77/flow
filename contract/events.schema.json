@@ -192,6 +192,17 @@
       }
     },
     "MessageOrigin": { "type": "string", "enum": ["user", "parent_session", "child_report"] },
+    "Attachment": {
+      "type": "object",
+      "description": "A reference to an image stored with the session; the bytes never travel in a command or an event.",
+      "required": ["id", "name", "mediaType", "size"],
+      "properties": {
+        "id": { "type": "string", "description": "UUID the browser picks; names the stored file." },
+        "name": { "type": "string", "description": "Original file name, display only." },
+        "mediaType": { "type": "string", "description": "One of image/png, image/jpeg, image/gif, image/webp; display only, readers detect the type from the bytes." },
+        "size": { "type": "integer", "format": "int64", "description": "Bytes." }
+      }
+    },
     "UserMessage": {
       "type": "object",
       "required": ["messageId", "text", "origin"],
@@ -199,7 +210,8 @@
         "messageId": { "type": "string" },
         "text": { "type": "string" },
         "origin": { "$ref": "#/$defs/MessageOrigin" },
-        "fromSession": { "type": "string", "description": "The sending session for origin parent_session and child_report." }
+        "fromSession": { "type": "string", "description": "The sending session for origin parent_session and child_report." },
+        "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } }
       }
     },
     "MessageQueued": {
@@ -210,7 +222,8 @@
         "text": { "type": "string" },
         "origin": { "$ref": "#/$defs/MessageOrigin" },
         "fromSession": { "type": "string" },
-        "front": { "type": "boolean", "description": "Queued at the head, not the tail: a message that interrupts the turn, or a queued one sent now (logged again under its id, which moves it to the head)." }
+        "front": { "type": "boolean", "description": "Queued at the head, not the tail: a message that interrupts the turn, or a queued one sent now (logged again under its id, which moves it to the head)." },
+        "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } }
       }
     },
     "DequeueReason": { "type": "string", "enum": ["sent", "removed"] },
@@ -680,7 +693,8 @@
         "text": { "type": "string" },
         "origin": { "$ref": "#/$defs/MessageOrigin" },
         "fromSession": { "type": "string" },
-        "whenBusy": { "$ref": "#/$defs/WhenBusy" }
+        "whenBusy": { "$ref": "#/$defs/WhenBusy" },
+        "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } }
       }
     },
     "MessageSendNow": {

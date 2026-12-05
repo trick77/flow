@@ -351,6 +351,21 @@
         "responses": { "202": { "description": "Accepted.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MessageAccepted" } } } }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/sessions/{sessionId}/attachments/{attachmentId}": {
+      "parameters": [{ "$ref": "#/components/parameters/SessionID" }, { "$ref": "#/components/parameters/AttachmentID" }],
+      "put": {
+        "tags": ["timeline"], "operationId": "uploadAttachment", "x-flow-area": "timeline",
+        "summary": "Upload an image attachment", "description": "Stores the raw image bytes (PNG, JPEG, GIF or WebP, at most 3.7 MB) with the session under the id, for a later message to reference. A session holds at most 40 uploads no message used yet; one more is invalid_request, and archiving the session drops them. A repeat with the same id is harmless. Like sending a message it starts a stopped sandbox. A body too large, empty or not one of these images is invalid_request.",
+        "parameters": [{ "name": "name", "in": "query", "required": false, "description": "Original file name.", "schema": { "type": "string" } }],
+        "requestBody": { "required": true, "description": "The raw image bytes.", "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } } },
+        "responses": { "200": { "description": "Stored.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Attachment" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      },
+      "get": {
+        "tags": ["timeline"], "operationId": "readAttachment", "x-flow-area": "timeline",
+        "summary": "Read an image attachment", "description": "The stored image bytes. Never starts a stopped sandbox: there the answer is sandbox_unavailable.",
+        "responses": { "200": { "description": "The image.", "content": { "image/png": { "schema": { "type": "string", "format": "binary" } }, "image/jpeg": { "schema": { "type": "string", "format": "binary" } }, "image/gif": { "schema": { "type": "string", "format": "binary" } }, "image/webp": { "schema": { "type": "string", "format": "binary" } } } }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/sessions/{sessionId}/queue/{messageId}/send-now": {
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }, { "$ref": "#/components/parameters/MessageID" }],
       "post": {
@@ -603,6 +618,7 @@
       "RepoID": { "name": "repoId", "in": "path", "required": true, "description": "Project repository id.", "schema": { "type": "string" } },
       "SessionID": { "name": "sessionId", "in": "path", "required": true, "description": "Session id.", "schema": { "type": "string" } },
       "MessageID": { "name": "messageId", "in": "path", "required": true, "description": "Message id.", "schema": { "type": "string" } },
+      "AttachmentID": { "name": "attachmentId", "in": "path", "required": true, "description": "Attachment id.", "schema": { "type": "string" } },
       "RequestID": { "name": "requestId", "in": "path", "required": true, "description": "Permission, question or plan request id.", "schema": { "type": "string" } },
       "TerminalID": { "name": "terminalId", "in": "path", "required": true, "description": "Terminal id.", "schema": { "type": "string" } },
       "KeyID": { "name": "keyId", "in": "path", "required": true, "description": "API key id.", "schema": { "type": "string" } },
@@ -1151,7 +1167,8 @@
           "effort": { "$ref": "#/components/schemas/Effort", "description": "Absent: default." },
           "mode": { "$ref": "#/components/schemas/PermissionMode", "description": "Validated as given; a composition's session (model orchestrated) starts in plan whatever mode says." },
           "title": { "type": "string", "description": "Else derived from the first message." },
-          "message": { "$ref": "#/components/schemas/MessageCreate" }
+          "message": { "$ref": "#/components/schemas/MessageCreate" },
+          "holdMessage": { "type": "boolean", "description": "Make the session from `message` (title, clientId idempotency) but do not send it: the browser sends it with sendMessage under the same clientId once its images are uploaded. Only with `message`." }
         }
       },
       "SessionUpdate": {
@@ -1224,7 +1241,17 @@
           "clientId": { "type": "string", "description": "UUID the browser picks; becomes the message id and the command id." },
           "text": { "type": "string" },
           "interrupt": { "type": "boolean", "description": "Interrupt a running turn instead of queueing." },
-          "shell": { "type": "boolean", "description": "Run `text` as a shell command in the session (bash mode) instead of sending it to the agent." }
+          "shell": { "type": "boolean", "description": "Run `text` as a shell command in the session (bash mode) instead of sending it to the agent." },
+          "attachments": { "type": "array", "items": { "$ref": "#/components/schemas/Attachment" }, "description": "Images uploaded before with uploadAttachment, at most 10 and 20 MiB together. Not with shell." }
+        }
+      },
+      "Attachment": {
+        "type": "object", "required": ["id", "name", "mediaType", "size"], "description": "A reference to an image stored with the session; the bytes never travel in a command or an event.",
+        "properties": {
+          "id": { "type": "string", "description": "UUID the browser picks; names the stored file." },
+          "name": { "type": "string", "description": "Original file name, display only." },
+          "mediaType": { "type": "string", "description": "One of image/png, image/jpeg, image/gif, image/webp; display only, readers detect the type from the bytes." },
+          "size": { "type": "integer", "format": "int64", "description": "Bytes." }
         }
       },
       "InterruptRequest": {

@@ -133,6 +133,29 @@ func TestShell_runsWithoutSidecarAndHandsItsOutputOn(t *testing.T) {
 	}
 }
 
+// The user commands' context goes before the text of a message with attachments, and the attachments stay with it.
+func TestShell_contextKeepsAttachments(t *testing.T) {
+	r := shellRig(t, 0)
+	r.shell("sh1", "echo out")
+	r.waitKind(event.KindToolFinished, 1)
+	as := []event.Attachment{{ID: "a1", Name: "one.png", MediaType: "image/png", Size: 3}}
+	if _, err := r.h.Command(command(t, "m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "look",
+		Origin: event.MessageOriginUser, Attachments: as})); err != nil {
+		t.Fatal(err)
+	}
+	sent := r.waitCmds("message.send", 1)
+	var m event.MessageSend
+	if err := json.Unmarshal(sent[0].Data, &m); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(m.Text, "<bash-input>echo out</bash-input>") || !strings.HasSuffix(m.Text, "\n\nlook") {
+		t.Errorf("message to Claude Code %q", m.Text)
+	}
+	if len(m.Attachments) != 1 || m.Attachments[0] != as[0] {
+		t.Errorf("attachments %+v", m.Attachments)
+	}
+}
+
 // While a turn runs a user command still runs outside it; an interrupt ends both, and Claude Code hears that the
 // command was killed with the next message, only once.
 func TestShell_plainInterruptLeavesItShellsStopKills(t *testing.T) {

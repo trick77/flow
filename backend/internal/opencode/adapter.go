@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +19,7 @@ import (
 
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/layout"
 )
 
 // Reconnect bounds: the first retry waits this long, and each later one doubles, up to the maximum. A healthy
@@ -105,6 +109,10 @@ type Config struct {
 	// MCPEnv is the environment of the flow tool server's process (the session and its project), sent with every
 	// registration; nil sends none.
 	MCPEnv map[string]string
+	// AttachmentsDir holds the session's image attachments by id (layout.AttachmentsDir), on the file system serve
+	// shares; a message's attachments go with its prompt as file: URLs into it. Empty: a message with attachments
+	// fails its turn.
+	AttachmentsDir string
 	// State, when set, is the session's settings in force: Run calls it once, at its start, and takes model, effort,
 	// mode and cap from it, with Model, Effort, Mode and ModeCap above as the fallback without it. The host has
 	// replayed its log by the time Run starts, so a restarted host continues with the settings the session had, not
@@ -3164,8 +3172,15 @@ func (r *run) send(c event.Command) {
 		return
 	}
 	r.takeBackAllUnsure()
+	files, err := r.a.promptFiles(m.Attachments)
+	if err != nil {
+		// Never a prompt with the images silently dropped: the turn fails before anything is posted.
+		r.a.cfg.Log.Error("opencode prompt failed", "message", m.MessageID, "err", err)
+		r.sendFailed()
+		return
+	}
 	posted := promptID(m.MessageID)
-	id, err := r.a.cfg.Client.Prompt(r.ctx, r.sid, posted, m.Text)
+	id, err := r.a.cfg.Client.Prompt(r.ctx, r.sid, posted, m.Text, files)
 	if err != nil {
 		if IsNotFound(err) {
 			// The server no longer knows the session (it restarted): create it again, so the next turn finds it. The
@@ -3205,6 +3220,29 @@ func (r *run) send(c event.Command) {
 	r.deliverFails = 0
 	r.stopAcked = false
 	r.armDelivery()
+}
+
+// promptFiles are a message's attachments as the prompt's files: nil for none, an error when the directory is not
+// configured or an attachment's file is not there, so a turn never runs with its images silently left out.
+func (a *Adapter) promptFiles(as []event.Attachment) ([]PromptFile, error) {
+	if len(as) == 0 {
+		return nil, nil
+	}
+	if a.cfg.AttachmentsDir == "" {
+		return nil, errors.New("attachments without an attachments directory")
+	}
+	files := make([]PromptFile, 0, len(as))
+	for _, at := range as {
+		if !layout.ValidName(at.ID) {
+			return nil, fmt.Errorf("attachment id %q", at.ID)
+		}
+		p := filepath.Join(a.cfg.AttachmentsDir, at.ID)
+		if _, err := os.Stat(p); err != nil {
+			return nil, fmt.Errorf("attachment %s: %w", at.ID, err)
+		}
+		files = append(files, PromptFile{URI: (&url.URL{Scheme: "file", Path: p}).String(), Name: at.Name})
+	}
+	return files, nil
 }
 
 // sessionStarted emits the session.started draft once a life; false when the host stopped taking drafts.

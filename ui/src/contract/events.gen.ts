@@ -126,12 +126,28 @@ export interface SessionReported {
 export type MessageOrigin = "user" | "parent_session" | "child_report";
 export const MESSAGE_ORIGIN_VALUES: readonly MessageOrigin[] = ["user", "parent_session", "child_report"];
 
+/** A reference to an image stored with the session; the bytes never travel in a command or an event. */
+export interface Attachment {
+  /** UUID the browser picks; names the stored file. */
+  id: string;
+  /** Original file name, display only. */
+  name: string;
+  /**
+   * One of image/png, image/jpeg, image/gif, image/webp; display only, readers detect the type from the
+   * bytes.
+   */
+  mediaType: string;
+  /** Bytes. */
+  size: number;
+}
+
 export interface UserMessage {
   messageId: string;
   text: string;
   origin: MessageOrigin;
   /** The sending session for origin parent_session and child_report. */
   fromSession?: string;
+  attachments?: Attachment[];
 }
 
 export interface MessageQueued {
@@ -144,6 +160,7 @@ export interface MessageQueued {
    * (logged again under its id, which moves it to the head).
    */
   front?: boolean;
+  attachments?: Attachment[];
 }
 
 export type DequeueReason = "sent" | "removed";
@@ -673,6 +690,7 @@ export interface MessageSend {
   origin: MessageOrigin;
   fromSession?: string;
   whenBusy?: WhenBusy;
+  attachments?: Attachment[];
 }
 
 export interface MessageSendNow {

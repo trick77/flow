@@ -429,12 +429,21 @@ func (c *Client) WithdrawForm(ctx context.Context, sessionID, formID string) err
 	return err
 }
 
-// Prompt enqueues a user message and returns its inbox id, which the session's inbox events carry.
-func (c *Client) Prompt(ctx context.Context, sessionID, messageID, text string) (string, error) {
+// PromptFile is a file sent with a prompt: uri is a file: URL on the server's file system, from whose bytes the server
+// detects the type. The server refuses any other key on a file.
+type PromptFile struct {
+	URI  string `json:"uri"`
+	Name string `json:"name,omitempty"`
+}
+
+// Prompt enqueues a user message with its files (none: nil) and returns its inbox id, which the session's inbox
+// events carry.
+func (c *Client) Prompt(ctx context.Context, sessionID, messageID, text string, files []PromptFile) (string, error) {
 	body := struct {
-		ID   string `json:"id,omitempty"`
-		Text string `json:"text"`
-	}{ID: messageID, Text: text}
+		ID    string       `json:"id,omitempty"`
+		Text  string       `json:"text"`
+		Files []PromptFile `json:"files,omitempty"`
+	}{ID: messageID, Text: text, Files: files}
 	var out struct {
 		Data struct {
 			ID string `json:"id"`

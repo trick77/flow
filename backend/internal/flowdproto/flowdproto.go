@@ -73,6 +73,8 @@ const (
 	RouteSecretDelete   = "DELETE /v1/sessions/{id}/secrets/{key}" //nolint:gosec // a route, not a credential
 	RoutePreviewLogPut  = "PUT /v1/sessions/{id}/preview-log"
 	RoutePreviewLogDrop = "DELETE /v1/sessions/{id}/preview-log"
+	RouteAttachmentPut  = "PUT /v1/sessions/{id}/attachments/{attachment}"
+	RouteAttachmentGet  = "GET /v1/sessions/{id}/attachments/{attachment}"
 )
 
 // Errors, as the HTTP client maps flowd's error codes; test with errors.Is.
@@ -706,6 +708,36 @@ const JournalMaxLines = 2000
 // MaxSecret bounds one secret's value (PutSecret).
 const MaxSecret = 64 << 10
 
+// Attachment limits. MaxAttachment bounds one image (PutAttachment): 3.7 MB stays under the model API's 5 MB per
+// image once base64-encoded; the UI and the sidecar use the same number. MaxAttachments bounds the attachments of
+// one message, MaxAttachmentsTotal their sizes' sum. MaxPendingAttachments bounds a session's uploads no message
+// committed yet.
+const (
+	MaxAttachment         = 3_700_000
+	MaxAttachments        = 10
+	MaxAttachmentsTotal   = 20 << 20
+	MaxPendingAttachments = 4 * MaxAttachments
+)
+
+// AttachmentPendingAge is how long an uploaded attachment no message referenced is kept.
+const AttachmentPendingAge = 24 * time.Hour
+
+// AttachmentInfo describes a stored attachment: its type as AttachmentType detects it and its size in bytes.
+type AttachmentInfo struct {
+	MediaType string `json:"mediaType"`
+	Size      int64  `json:"size"`
+}
+
+// AttachmentType is an attachment's media type, detected from its bytes; ok only for PNG, JPEG, GIF and WebP. The
+// one place that decides it: a type a client claims is never trusted.
+func AttachmentType(data []byte) (mediaType string, ok bool) {
+	switch t := http.DetectContentType(data); t {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return t, true
+	}
+	return "", false
+}
+
 // MaxPreviewLog bounds one preview log's JSON body (PutPreviewLog).
 const MaxPreviewLog = 256 << 10
 
@@ -739,7 +771,7 @@ type API interface {
 	Session(ctx context.Context, id string) (SessionState, error)
 	// StopSession stops the host unit; remove (archive, the owner's drop) also deletes every worktree, dirty or not,
 	// its branch, own commits or not, the session directory, its claim (layout.SessionClaim) and the agent's session
-	// state; events.jsonl and spec.json stay. A directory another session claims is left alone. On the wire:
+	// state; events.jsonl, spec.json and the committed attachments stay. A directory another session claims is left alone. On the wire:
 	// DELETE ...?remove=true.
 	StopSession(ctx context.Context, id string, remove bool) error
 	// ArchiveCheck reports what StopSession's remove would lose now; a session without a spec loses nothing.
@@ -791,6 +823,16 @@ type API interface {
 	PutPreviewLog(ctx context.Context, sessionID string, log PreviewLog) error
 	// DropPreviewLog removes it; a missing one is no error.
 	DropPreviewLog(ctx context.Context, sessionID string) error
+	// PutAttachment stores an image (AttachmentType decides; at most MaxAttachment bytes) for a session flowd knows,
+	// pending until a message.send references its id: that command commits it (layout.AttachmentFile) before it
+	// reaches the host, and refuses an id never uploaded. A repeat replaces a pending one; a committed one is never
+	// replaced, its info is returned. Pending ones older than AttachmentPendingAge go; a new one beyond
+	// MaxPendingAttachments is refused, and an archive drops them all. The bytes are the request body as they are,
+	// never JSON.
+	PutAttachment(ctx context.Context, sessionID, attachmentID string, data []byte) (AttachmentInfo, error)
+	// Attachment returns a committed attachment's bytes, with no host running (an archived session's too);
+	// ErrNotFound for anything else, a pending one included.
+	Attachment(ctx context.Context, sessionID, attachmentID string) ([]byte, error)
 }
 
 // Endpoint is where and how Flow reaches the sandbox's flowd.

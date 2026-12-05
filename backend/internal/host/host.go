@@ -299,7 +299,8 @@ func (h *Host) recover(events []event.Event) {
 		case *event.MessageQueued:
 			// A message queued again (sent now) moves: its id is in the queue once, where the last entry put it.
 			h.queue = slices.DeleteFunc(h.queue, func(m event.MessageSend) bool { return m.MessageID == p.MessageID })
-			m := event.MessageSend{MessageID: p.MessageID, Text: p.Text, Origin: p.Origin, FromSession: p.FromSession}
+			m := event.MessageSend{MessageID: p.MessageID, Text: p.Text, Origin: p.Origin, FromSession: p.FromSession,
+				Attachments: p.Attachments}
 			if p.Front {
 				h.queue = slices.Insert(h.queue, 0, m)
 			} else {
@@ -593,9 +594,11 @@ func (h *Host) apply(c event.Command, p any) error {
 		if i < 0 {
 			return &CommandError{Code: hostproto.CodeNotPending, Detail: "message not queued"}
 		}
+		removed := h.queue[i]
 		h.queue = slices.Delete(h.queue, i, i+1)
 		h.append(event.KindMessageDequeued, cmd, event.MessageDequeued{MessageID: p.MessageID,
 			Reason: event.DequeueReasonRemoved})
+		h.removeAttachments(removed.Attachments)
 	case *event.TurnInterrupt:
 		// Each stop does what it was meant for and nothing else: a turn's stop that arrives after the turn ended
 		// must not end background work, and a stop of background work must not interrupt a turn that began since.
@@ -870,6 +873,20 @@ func (h *Host) dropStaged(r *event.PermissionRequested) {
 	}
 }
 
+// removeAttachments deletes the files of a message that left the queue unsent, best effort: no turn will read them.
+// The host runs as the agent user, whose directory it is; an id that is not a layout.ValidName names no file.
+func (h *Host) removeAttachments(as []event.Attachment) {
+	dir := attachmentsDir(h.cfg.LogPath)
+	for _, a := range as {
+		if !layout.ValidName(a.ID) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, a.ID)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			h.cfg.Log.Warn("attachment not removed", "attachment", a.ID, "err", err)
+		}
+	}
+}
+
 // path is a layout path below Config.Root.
 func (h *Host) path(p string) string { return filepath.Join(h.cfg.Root, p) }
 
@@ -971,7 +988,7 @@ func (h *Host) interrupt(cmd string) {
 func (h *Host) startTurn(cmd string, m event.MessageSend) error {
 	turn := "t-" + strconv.Itoa(h.turns+1)
 	if err := h.tryAppend(event.KindMessageUser, cmd, turn, event.UserMessage{MessageID: m.MessageID, Text: m.Text,
-		Origin: m.Origin, FromSession: m.FromSession}); err != nil {
+		Origin: m.Origin, FromSession: m.FromSession, Attachments: m.Attachments}); err != nil {
 		return &CommandError{Code: hostproto.CodeInvalid, Detail: err.Error()}
 	}
 	h.turns++
@@ -1070,7 +1087,7 @@ func (h *Host) enqueue(cmd string, m event.MessageSend, front bool) error {
 
 func queued(m event.MessageSend, front bool) event.MessageQueued {
 	return event.MessageQueued{MessageID: m.MessageID, Text: m.Text, Origin: m.Origin, FromSession: m.FromSession,
-		Front: front}
+		Front: front, Attachments: m.Attachments}
 }
 
 // drain starts the next queued message when no turn runs.

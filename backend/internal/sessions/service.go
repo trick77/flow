@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/trick77/ship/kit/sse"
 
@@ -267,6 +269,40 @@ func ValidMessage(clientID, text string) (field string, ok bool) {
 	return "", true
 }
 
+// ValidAttachments checks the attachments of a message the owner sends: at most flowdproto.MaxAttachments, each id
+// a layout.ValidName used once, a name ValidAttachmentName takes, one of the four image types and a size of 1 to
+// flowdproto.MaxAttachment bytes, at most flowdproto.MaxAttachmentsTotal together. flowd checks that each id was
+// uploaded and sums the real sizes again; type and size here are display only.
+func ValidAttachments(atts []apitypes.Attachment) bool {
+	if len(atts) > flowdproto.MaxAttachments {
+		return false
+	}
+	var total int64
+	seen := make(map[string]bool, len(atts))
+	for _, a := range atts {
+		if !layout.ValidName(a.ID) || seen[a.ID] || !ValidAttachmentName(a.Name) {
+			return false
+		}
+		seen[a.ID] = true
+		switch a.MediaType {
+		case "image/png", "image/jpeg", "image/gif", "image/webp":
+		default:
+			return false
+		}
+		if a.Size < 1 || a.Size > flowdproto.MaxAttachment {
+			return false
+		}
+		total += a.Size // each bounded above, so no overflow
+	}
+	return total <= flowdproto.MaxAttachmentsTotal
+}
+
+// ValidAttachmentName checks an attachment's file name, shown as text only: at most 255 bytes of valid UTF-8 with no
+// control characters. Empty is fine.
+func ValidAttachmentName(name string) bool {
+	return len(name) <= 255 && utf8.ValidString(name) && !strings.ContainsFunc(name, unicode.IsControl)
+}
+
 // Create makes a session: its row and worktrees, the host in the sandbox, and its first turn when a message is
 // given.
 func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apitypes.Session, error) {
@@ -318,8 +354,13 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 			return apitypes.Session{}, apitypes.Invalid("title")
 		}
 	}
+	if in.HoldMessage && in.Message == nil {
+		return apitypes.Session{}, apitypes.Invalid("holdMessage")
+	}
 	if in.Message != nil {
-		if _, ok := ValidMessage(in.Message.ClientID, in.Message.Text); !ok {
+		// Images go with a later sendMessage, after their upload: a session has no sandbox to upload into before it is
+		// made.
+		if _, ok := ValidMessage(in.Message.ClientID, in.Message.Text); !ok || len(in.Message.Attachments) > 0 {
 			return apitypes.Session{}, apitypes.Invalid("message")
 		}
 	}
@@ -438,7 +479,8 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 		return undo(err)
 	}
 	s.knownNew(se.ID) // a new session's first host has nothing scheduled
-	if in.Message != nil {
+	// A held message is the browser's to send, once its images are in the new session's sandbox.
+	if in.Message != nil && !in.HoldMessage {
 		if _, err := s.Command(ctx, se.ID, in.Message.ClientID, event.CmdMessageSend, event.MessageSend{
 			MessageID: in.Message.ClientID, Text: in.Message.Text, Origin: event.MessageOriginUser}); err != nil {
 			return undo(err)
@@ -1827,6 +1869,29 @@ func (s *Service) Command(ctx context.Context, id, cmdID string, kind event.Comm
 		s.Log.Info("session command", "session", id, "kind", kind, "cmd", cmdID)
 	}
 	return res, commandError(err)
+}
+
+// PutAttachment stores an image in the session's sandbox, pending until a message references it. Like a message, it
+// starts a stopped sandbox and a host that is not running.
+func (s *Service) PutAttachment(ctx context.Context, id, attachmentID string, data []byte) (flowdproto.AttachmentInfo, error) {
+	s.Touch(id) // before Host's lock, as Command does
+	api, err := s.Host(ctx, id)
+	if err != nil {
+		return flowdproto.AttachmentInfo{}, err
+	}
+	info, err := api.PutAttachment(ctx, id, attachmentID, data)
+	if errors.Is(err, flowdproto.ErrUnavailable) {
+		if api, err = s.Host(ctx, id); err == nil {
+			info, err = api.PutAttachment(ctx, id, attachmentID, data)
+		}
+	}
+	if err != nil {
+		if errors.Is(err, flowdproto.ErrInvalid) {
+			return flowdproto.AttachmentInfo{}, apitypes.Fail(apitypes.ErrorCodeInvalidRequest, err.Error())
+		}
+		return flowdproto.AttachmentInfo{}, apitypes.OrSandboxUnavailable(err)
+	}
+	return info, nil
 }
 
 // commandError maps flowd's answer to a command onto the API's codes.

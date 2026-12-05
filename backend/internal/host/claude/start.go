@@ -60,6 +60,8 @@ type StartSpec struct {
 	Version string `json:"version,omitempty"`
 	// PriorCostUSD is sent on a resume only: the SDK's cumulative total continues from the session's earlier cost.
 	PriorCostUSD *float64 `json:"priorCostUsd,omitempty"`
+	// AttachmentsDir is where a message's attachments are, one file per attachment id (Session.AttachmentsDir).
+	AttachmentsDir string `json:"attachmentsDir,omitempty"`
 }
 
 // MCPServer is one stdio MCP server (the SDK's McpStdioServerConfig).
@@ -92,6 +94,9 @@ type Session struct {
 	// Role is the session's role (empty: standard) and Agents the subagents it defines, as the spec sends them.
 	Role   string
 	Agents []flowdproto.AgentSpec
+	// AttachmentsDir holds the session's image attachments by id (layout.AttachmentsDir); the sidecar reads a
+	// message's attachments from there.
+	AttachmentsDir string
 }
 
 // BaseSettings is the part of the Flow settings layer every session shares, also written to layout.Settings by flowd:
@@ -165,7 +170,7 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 	}
 	spec := StartSpec{SessionID: s.ID, Resume: st.Resume, Cwd: s.Cwd, Mode: mode, ModeCap: st.ModeCap, Model: st.Model,
 		Effort: st.Effort, ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: s.ClaudeExecutable, SettingsPath: s.SettingsPath,
-		Settings: SettingsLayer(s), OwnerPrompt: s.OwnerPrompt, Version: s.Version}
+		Settings: SettingsLayer(s), OwnerPrompt: s.OwnerPrompt, Version: s.Version, AttachmentsDir: s.AttachmentsDir}
 	spec.AdditionalDirectories, spec.AppendSystemPrompt = worktreeLayout(s.Cwd, st.Worktrees)
 	spec.RolePrompt, spec.Agents, spec.SubagentPolicy = Role(s.Role, s.Agents)
 	if s.MCPCommand != "" {

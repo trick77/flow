@@ -381,7 +381,7 @@ func TestPrompt(t *testing.T) {
 		_, _ = io.WriteString(w, `{"data":{"id":"msg_9","sessionID":"ses_1","type":"user",`+
 			`"payload":{"text":"hi"},"delivery":"steer"}}`)
 	})
-	id, err := c.Prompt(t.Context(), "ses_1", "msg_9", "hi")
+	id, err := c.Prompt(t.Context(), "ses_1", "msg_9", "hi", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,13 +397,28 @@ func TestPrompt(t *testing.T) {
 	wantBody(t, got.Body, `{"id":"msg_9","text":"hi"}`)
 }
 
+// Files go as uri and name only: the server refuses any other key on a file.
+func TestPrompt_withFiles(t *testing.T) {
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		_, _ = io.WriteString(w, `{"data":{"id":"msg_9"}}`)
+	})
+	files := []PromptFile{{URI: "file:///srv/a/att1", Name: "shot.png"}, {URI: "file:///srv/a/att2"}}
+	if _, err := c.Prompt(t.Context(), "ses_1", "msg_9", "look", files); err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, got.Body, `{"id":"msg_9","text":"look","files":[{"uri":"file:///srv/a/att1","name":"shot.png"},`+
+		`{"uri":"file:///srv/a/att2"}]}`)
+}
+
 func TestPrompt_withoutMessageID(t *testing.T) {
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
 		_, _ = io.WriteString(w, `{"data":{"id":"msg_9"}}`)
 	})
-	if _, err := c.Prompt(t.Context(), "ses_1", "", "hi"); err != nil {
+	if _, err := c.Prompt(t.Context(), "ses_1", "", "hi", nil); err != nil {
 		t.Fatal(err)
 	}
 	wantBody(t, got.Body, `{"text":"hi"}`)
@@ -970,7 +985,7 @@ func TestAPIError(t *testing.T) {
 		}
 	})
 	ctx := t.Context()
-	_, err := c.Prompt(ctx, "ses_1", "", "hi")
+	_, err := c.Prompt(ctx, "ses_1", "", "hi", nil)
 	var e *APIError
 	if !errors.As(err, &e) || e.Status != http.StatusNotFound || e.Tag != "SessionNotFoundError" ||
 		e.Message != "no such session" {
