@@ -110,3 +110,11 @@ func TestOutputText(t *testing.T) {
 		}
 	}
 }
+
+// toolsInstruction goes into every session's instructions; raise the budget only on the owner's word.
+func TestToolsInstructionBudget(t *testing.T) {
+	const budget = 600 // chars (478 at 2026-12-05)
+	if len(toolsInstruction) > budget {
+		t.Errorf("toolsInstruction %d chars, budget %d", len(toolsInstruction), budget)
+	}
+}
