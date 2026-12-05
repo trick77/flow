@@ -32,6 +32,12 @@ sh deploy/host-setup.sh
 A pool made earlier, a btrfs loop file included, keeps working: the setup does not touch an existing pool.
 `POOL_SIZE` and `POOL_DRIVER` are gone; a run that still sets either refuses before any change.
 
+Known gap: a dir pool has no size limit. The sandbox's Docker images, build caches and worktrees can grow until `/`
+is full, and then the host's Docker, Flow's database and journald fail with it. The janitor prunes old flowd
+releases and Docker's unused images and build cache every `BACKEND_JANITOR_HOURS`: that slows the growth, it caps
+nothing. Where that matters, give the pool a partition of its own with `POOL_PATH` (below), which caps it at the
+partition's size. Watch `/` with the host's usual disk monitoring.
+
 **A partition of its own (the alternative).** On a host with spare partitions the pool can live on a btrfs
 filesystem the owner makes and mounts himself, named with `POOL_PATH` (its mount point, or an empty directory on
 it). Why btrfs: it gives the mirror with checksums on the server (RAID 1 below); nothing at runtime depends on a
