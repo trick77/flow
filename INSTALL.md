@@ -30,7 +30,8 @@ git checkout -q -b master origin/master
 ## 2. Storage for the sandbox (optional)
 
 Without this step the sandbox lives in a `dir` pool, a directory on the root filesystem: no size to pick, no btrfs
-checksums. A pool made earlier (a loop file included) keeps working: the setup does not touch it. To give it
+checksums. It has no size limit either: the sandbox's images, build caches and worktrees can fill `/`, and the host
+with it; a partition of its own via `POOL_PATH` caps it. A pool made earlier (a loop file included) keeps working: the setup does not touch it. To give it
 partitions of its own, make and mount a btrfs filesystem yourself and name its mount point with `POOL_PATH`.
 The setup never formats or mounts anything. A mirror across two partitions:
 

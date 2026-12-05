@@ -35,7 +35,8 @@
 #      on $INCUS_LISTEN (default: $BRIDGE's gateway, which Flow's container reaches and the sandbox does not). The
 #      project's default profile gets its root disk on that pool; a root disk on another pool is refused, never
 #      re-pointed.
-#      The pool is a dir pool under $INCUS_DIR, or with POOL_PATH an existing btrfs filesystem the owner made and
+#      The pool is a dir pool under $INCUS_DIR (no size limit: it can fill the filesystem it lies on;
+#      docs/deploy.md), or with POOL_PATH an existing btrfs filesystem the owner made and
 #      mounted himself (docs/deploy.md, "Sizing a dedicated host"), handed to Incus by path (`source=<path>`, as
 #      Incus' storage pool how-to documents it). This setup never formats, wipes or mounts anything. Refused unless
 #      the path exists, is a directory on btrfs, is not on a non-btrfs root filesystem, and is empty (or holds what
