@@ -177,6 +177,10 @@ function round(n: number): number {
 // 1e-9, so a millionth of a dollar is well above their noise).
 const COST_TOLERANCE = 1e-6;
 
+// TASK_PROGRESS_INTERVAL_MS is the least time between two task_progress
+// pass-throughs of one task.
+const TASK_PROGRESS_INTERVAL_MS = 2000;
+
 export class Translator {
   private readonly cfg: TranslatorConfig;
   private readonly now: () => number;
@@ -198,6 +202,12 @@ export class Translator {
   // one right before the request status of every turn it begins by itself;
   // a status without it opens no turn (selfStarted).
   private initSeen = false;
+  // taskProgress per task id: when its last task_progress pass-through went
+  // out and the newest one held back since (progress).
+  private readonly taskProgress = new Map<
+    string,
+    { sentAt: number; held?: EventDraft }
+  >();
 
   constructor(cfg: TranslatorConfig) {
     this.cfg = cfg;
@@ -216,6 +226,25 @@ export class Translator {
   // (tests that start mid-stream).
   seedStreamMessage(id: string, parentTool = ""): void {
     this.streamMessages.set(parentTool, id);
+  }
+
+  // progress is a task_progress's pass-through, at most one per task per
+  // TASK_PROGRESS_INTERVAL_MS: a workflow reports every step of every agent,
+  // and each pass-through is a line in the log. One within the interval is
+  // held, replacing the one held before; the next one that passes makes it
+  // stale, else it goes out before the task's notification.
+  private progress(
+    m: Extract<SDKMessage, { subtype: "task_progress" }>,
+  ): EventDraft | undefined {
+    const d = passthrough(messageName(m), m, m.tool_use_id);
+    const now = this.now();
+    const last = this.taskProgress.get(m.task_id);
+    if (last !== undefined && now - last.sentAt < TASK_PROGRESS_INTERVAL_MS) {
+      last.held = d;
+      return undefined;
+    }
+    this.taskProgress.set(m.task_id, { sentAt: now });
+    return d;
   }
 
   // selfStarted: m opens a turn Claude Code began by itself (a background
@@ -371,28 +400,38 @@ export class Translator {
             // activity indicator: Flow shows the turn as working already.
             return { drafts, endsTurn: false };
           }
-          case "task_progress":
+          case "task_progress": {
+            // The call's row ticks with tool.progress; the task's row reads
+            // its counts (usage, workflow_progress) from the pass-through.
+            const drafts: EventDraft[] = [];
             if (m.tool_use_id !== undefined) {
-              return {
-                drafts: [
-                  draft("tool.progress", {
-                    toolId: m.tool_use_id,
-                    elapsedMs: m.usage.duration_ms,
-                  }),
-                ],
-                endsTurn: false,
-              };
+              drafts.push(
+                draft("tool.progress", {
+                  toolId: m.tool_use_id,
+                  elapsedMs: m.usage.duration_ms,
+                }),
+              );
             }
-            break;
+            const p = this.progress(m);
+            if (p !== undefined) drafts.push(p);
+            return { drafts, endsTurn: false };
+          }
           case "task_started":
-          case "task_notification":
+          case "task_notification": {
             // Subagent and background task bookends, under the call that
             // started the task: the UI's fold shows them on that call's row
-            // (docs/events.md, pass-through exceptions).
-            return {
-              drafts: [passthrough(messageName(m), m, m.tool_use_id)],
-              endsTurn: false,
-            };
+            // (docs/events.md, pass-through exceptions). A progress held
+            // back goes out before the task's end, so the last one is never
+            // lost.
+            const drafts: EventDraft[] = [];
+            if (m.subtype === "task_notification") {
+              const held = this.taskProgress.get(m.task_id)?.held;
+              if (held !== undefined) drafts.push(held);
+              this.taskProgress.delete(m.task_id);
+            }
+            drafts.push(passthrough(messageName(m), m, m.tool_use_id));
+            return { drafts, endsTurn: false };
+          }
         }
         break;
     }
