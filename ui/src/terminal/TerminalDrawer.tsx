@@ -15,7 +15,7 @@ import "./terminal.css";
 export interface TerminalTab {
   key: string;
   projectId: string;
-  sessionId?: string;
+  sessionId: string;
 }
 
 // fontsReady resolves once the web fonts are loaded: xterm measures its cell

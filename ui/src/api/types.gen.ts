@@ -871,8 +871,8 @@ export interface PullRequestSet {
 
 export interface TerminalCreate {
   projectId: string;
-  /** Start in this session's directory; else in the home directory. */
-  sessionId?: string;
+  /** The session whose directory the terminal opens in. */
+  sessionId: string;
   /** 1 to 500. */
   cols: number;
   /** 1 to 200. */
@@ -882,7 +882,7 @@ export interface TerminalCreate {
 export interface Terminal {
   id: string;
   projectId: string;
-  sessionId?: string;
+  sessionId: string;
   cwd: string;
 }
 

@@ -177,13 +177,13 @@ describe("TerminalSession", () => {
     size = null;
     fetchMock.mockResolvedValueOnce(reply(201, terminal));
     const ts = make({
-      sessionId: undefined,
       location: { protocol: "http:", host: "127.0.0.1:8080" },
     });
     await ts.open();
     const [, init] = fetchMock.mock.calls[0];
     expect(JSON.parse(init?.body as string)).toEqual({
       projectId: "p1",
+      sessionId: "s1",
       cols: 80,
       rows: 24,
     });

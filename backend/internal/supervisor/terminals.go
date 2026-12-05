@@ -34,9 +34,9 @@ const (
 // A terminal's environment is the session's, built by the same code: the unit gets an EnvironmentFile from
 // writeSessionEnv (the one credential of the session's Claude mode, root 0600 on tmpfs, never on the command line;
 // the git identity is in /etc/gitconfig, writeGitIdentity), and `flowd term` hands its shell what claude.Env passes a session's agent (the allow-list, the
-// home-volume locations, that credential; never the MCP token). A terminal without a Claude mode (another
-// provider, or the project's home terminal for signing in) is built as subscription_login: no credential at all,
-// so a login made there lands on the home volume, where sessions find it.
+// home-volume locations, that credential; never the MCP token). A terminal without a Claude mode (a session of
+// another provider) is built as subscription_login: no credential at all, so a login made there lands on the home
+// volume, where sessions find it.
 
 // termAuth is the Claude mode a terminal's environment is built for.
 func termAuth(t flowdproto.TerminalSpec) event.ClaudeAuth {
@@ -46,12 +46,9 @@ func termAuth(t flowdproto.TerminalSpec) event.ClaudeAuth {
 	return t.ClaudeAuth
 }
 
-// validTermDir: a terminal is asked for in the agent's home or in a session directory, nowhere else (flowd moves a
-// session's terminal into the agent's working directory).
+// validTermDir: a terminal is asked for in a session directory, nowhere else (flowd moves it into the agent's working
+// directory).
 func validTermDir(dir string) bool {
-	if dir == layout.Home {
-		return true
-	}
 	name := path.Base(dir)
 	pd := path.Base(path.Dir(path.Dir(dir)))
 	return layout.ValidName(name) && layout.ValidProjectDir(pd) && dir == layout.SessionDir(pd, name)
@@ -63,7 +60,7 @@ func (s *Supervisor) termExit(id string) string   { return s.p(layout.TerminalEx
 // EnsureTerminal implements flowdproto.API: a running terminal is reported as it is; otherwise one is started (also
 // after its shell exited: that is the restart).
 func (s *Supervisor) EnsureTerminal(ctx context.Context, t flowdproto.TerminalSpec) (flowdproto.TerminalState, error) {
-	if !layout.ValidName(t.ID) || t.Session != "" && !layout.ValidName(t.Session) {
+	if !layout.ValidName(t.ID) || !layout.ValidName(t.Session) {
 		return flowdproto.TerminalState{}, invalid("terminal id %q or session %q", t.ID, t.Session)
 	}
 	if !validTermDir(t.Dir) || !flowdproto.ValidTerminalSize(t.Cols, t.Rows) {
@@ -72,12 +69,10 @@ func (s *Supervisor) EnsureTerminal(ctx context.Context, t flowdproto.TerminalSp
 	if t.ClaudeAuth != "" && !slices.Contains(event.ClaudeAuthValues, t.ClaudeAuth) {
 		return flowdproto.TerminalState{}, invalid("terminal claudeAuth %q", t.ClaudeAuth)
 	}
-	if t.Session != "" {
-		// A session's terminal opens where its agent works: the session's one worktree, or the session directory.
-		// Flow knows only the session directory; the spec holds the choice.
-		if sp, err := s.readSpec(t.Session); err == nil && t.Dir == sp.Dir {
-			t.Dir = sp.AgentDir()
-		}
+	// A session's terminal opens where its agent works: the session's one worktree, or the session directory. Flow
+	// knows only the session directory; the spec holds the choice.
+	if sp, err := s.readSpec(t.Session); err == nil && t.Dir == sp.Dir {
+		t.Dir = sp.AgentDir()
 	}
 	unit := layout.TerminalUnit(t.ID)
 	defer s.lock(unit)()
@@ -126,10 +121,8 @@ func (s *Supervisor) EnsureTerminal(ctx context.Context, t flowdproto.TerminalSp
 		return flowdproto.TerminalState{}, err
 	}
 	argv := []string{s.o.Exe, "term", "--id", t.ID, "--dir", s.p(t.Dir), "--socket", sock, "--exit-file", exitFile,
-		"--cols", strconv.Itoa(t.Cols), "--rows", strconv.Itoa(t.Rows), "--claude-auth", string(auth)}
-	if t.Session != "" {
-		argv = append(argv, "--session", t.Session)
-	}
+		"--cols", strconv.Itoa(t.Cols), "--rows", strconv.Itoa(t.Rows), "--claude-auth", string(auth),
+		"--session", t.Session}
 	if err := s.o.Units.Start(ctx, unit, argv, append(termProps(t.Limits), "EnvironmentFile="+envFile)); err != nil {
 		return flowdproto.TerminalState{}, err
 	}

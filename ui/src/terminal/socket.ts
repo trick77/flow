@@ -44,7 +44,7 @@ export type TerminalStatus =
 
 export interface TerminalSessionOptions {
   projectId: string;
-  sessionId?: string;
+  sessionId: string;
   // The emulator's size now; null while it cannot be measured (hidden).
   size: () => { cols: number; rows: number } | null;
   // Bytes for the emulator; reset clears it before a scrollback replay.
@@ -104,10 +104,10 @@ export class TerminalSession {
     const size = this.o.size() ?? FALLBACK;
     const body: TerminalCreate = {
       projectId: this.o.projectId,
+      sessionId: this.o.sessionId,
       cols: size.cols,
       rows: size.rows,
     };
-    if (this.o.sessionId) body.sessionId = this.o.sessionId;
     let t: Terminal;
     try {
       t = await request<Terminal>("POST", "/api/terminals", body);

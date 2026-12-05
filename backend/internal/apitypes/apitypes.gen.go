@@ -1124,8 +1124,8 @@ type PullRequestSet struct {
 // TerminalCreate is part of the contract.
 type TerminalCreate struct {
 	ProjectID string `json:"projectId"`
-	// Start in this session's directory; else in the home directory.
-	SessionID string `json:"sessionId,omitempty"`
+	// The session whose directory the terminal opens in.
+	SessionID string `json:"sessionId"`
 	// 1 to 500.
 	Cols int `json:"cols"`
 	// 1 to 200.
@@ -1136,7 +1136,7 @@ type TerminalCreate struct {
 type Terminal struct {
 	ID        string `json:"id"`
 	ProjectID string `json:"projectId"`
-	SessionID string `json:"sessionId,omitempty"`
+	SessionID string `json:"sessionId"`
 	Cwd       string `json:"cwd"`
 }
 
