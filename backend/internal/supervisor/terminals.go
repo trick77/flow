@@ -235,6 +235,26 @@ func (s *Supervisor) terminals(ctx, qctx context.Context) ([]flowdproto.Terminal
 	return out, nil
 }
 
+// closeSessionTerminals closes every terminal of session id. A terminal that does not answer within cleanupWait says
+// nothing of its session and is kept (closeProjectTerminals).
+func (s *Supervisor) closeSessionTerminals(ctx context.Context, id string) error {
+	qctx, cancel := context.WithTimeout(ctx, cleanupWait)
+	defer cancel()
+	list, err := s.terminals(ctx, qctx)
+	if err != nil {
+		return err
+	}
+	for _, t := range list {
+		if t.Session != id {
+			continue
+		}
+		if err := s.CloseTerminal(ctx, t.ID); err != nil {
+			return fmt.Errorf("terminal %s: %w", t.ID, err)
+		}
+	}
+	return nil
+}
+
 // ReattachTerminals finds the terminals that survived flowd's restart; nothing needs re-establishing, since every
 // attach dials the terminal's socket afresh.
 func (s *Supervisor) ReattachTerminals(ctx context.Context) []flowdproto.TerminalState {
