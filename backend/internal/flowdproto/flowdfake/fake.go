@@ -158,14 +158,6 @@ func (f *Fake) notify() {
 	f.changed = make(chan struct{})
 }
 
-// SetProtocol makes the fake speak min..max, as an older flowd does (an old per-project sandbox's speaks
-// flowdproto.LegacyProtocol only). The fake answers every call all the same: the range check is the client's.
-func (f *Fake) SetProtocol(min, max int) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.hello.MinProtocol, f.hello.Protocol = min, max
-}
-
 // Hello implements flowdproto.API.
 func (f *Fake) Hello(context.Context) (flowdproto.Hello, error) {
 	f.mu.Lock()

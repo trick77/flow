@@ -46,8 +46,6 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
   "sandbox outdated" state with the rebuild action.
 - Project delete commits the rows first, then its recorded cleanup job runs, again on each bring-up until it
   reports done.
-- Migration refuses while any non-archived session exists ("Owner operations"): the old per-project containers
-  keep their worktrees on their root filesystems. Archived sessions' logs are copied over and stay readable.
 
 ## The six open points
 
@@ -1024,34 +1022,6 @@ server waits up to 5 s for it before the database closes, and it stores neither 
 - **Sandbox API.** Sandbox state is global: `GET /api/sandbox` plus start, stop, rebuild, setup-log and journal
   below it, no longer `Project.sandbox`; per-project setup status stays on `Project`. The UI's sandbox controls sit
   in the header chip and Settings, not on the project card.
-- **Migration to one sandbox** (`sandboxes.Manager.Migrate`, in the background from Flow's start, then every minute
-  and after every archive until done, so no Flow restart is needed; a pass with the bring-up takes minutes and Flow
-  serves meanwhile). Until it is done only the migration makes the one sandbox: a start answers
-  `sandbox_migration_blocked`, `GET /api/sandbox` reports `failed` with it (the UI says why); Warm still answers, an
-  archive needs it. Each step is safe to run again after a Flow restart:
-  (a) **copies**, refused while any non-archived session exists: worktrees live on each old container's root
-  filesystem, not on a work volume, so the refusal keeps unpushed work from being lost. Flow copies every archived
-  session, one old instance at a time: a
-  stopped one is started on its old address with its old flowd (no delivery, the logs are read as that flowd wrote
-  them) and stopped again after, dialled with its own sealed token (one this seal key cannot open fails before any
-  instance is touched). The log comes through flowd's events stream up to the `lastSeq` flowd reports and must be
-  seq 1..n without gaps (eventlog.Open checks it); `spec.json` is read from `/var/lib/flow/sessions/<id>/` and its
-  paths moved from `/home/flow/work` to the work volume (dir, cwd, worktree paths; a spec from before project
-  directories gets its project's dir and its `.sessions/<name>` moved under it). Each copy lands in Flow's data dir
-  as `data/migration/<session id>/` by a rename, so it is complete or absent and a rerun skips it; a session the old
-  flowd does not know, or whose instance is gone, is an empty directory. OpenCode drop markers are not copied (an
-  undeleted OpenCode session stays on the home volume). A failed copy stops the migration with everything intact.
-  Only after every copy of every row is confirmed: (b) each old instance is stopped and deleted (its NIC and address
-  with it), then its row; `data/migration/` exists from here on and, with no row left, says the switch is under way.
-  (c) `flow-<hex>` instances no row names (a project deleted before the migration cascaded its row) are logged as
-  orphans, never deleted. (d) `flow-sandbox` comes up through the normal bring-up (work volume, configured address,
-  repository setup). (e) Each copy is pushed to a root staging directory under `/run` and installed into
-  `/srv/flow-work/sessions/<id>/` with flowd's owners (directory and log the agent's, 0750 and 0644; spec the
-  agent's 0600; staged because the file API would make every missing parent root's 0755, the work volume's root and
-  sessions directory included), then read back through flowd's `Session` (its `lastSeq` must match). (f) The copied
-  sessions' `cleanup_pending` is cleared: their host and worktrees went with the old instances. (g) `data/migration/`
-  goes, then `legacy_sandboxes`; the block lifts. A failure from (b) on keeps `data/migration/`, and the next pass
-  resumes at the first unfinished step. Archived timelines stay readable.
 - **Agent CLI versions** (`internal/harness`, `internal/harnesses`). The image pins Claude Code and OpenCode
   (`deploy/image/versions.sh`), auto-update off. Each flowd reports the image's versions from its inventory in Hello,
   stored on the sandbox row; one older than this release's pins is `outdated`, and Rebuild brings it up. With one

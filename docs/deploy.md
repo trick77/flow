@@ -257,6 +257,8 @@ those nothing runs from after each bring-up and, with Docker's old images and bu
 `BACKEND_JANITOR_HOURS` (default 24, 0 off) in each running sandbox (docs/architecture.md, "Janitor"). Flow's own
 container logs through Docker's `local` driver (compose.yaml), which rotates them. After a change to `deploy/`, run
 `deploy/host-setup.sh` again (it completes what is missing) and `deploy/sandbox-image.sh` for new base images.
+An installation older than 0.1.26 updates to 0.1.28 first (that release moves the per-project sandboxes into the one
+sandbox), then further.
 
 ## Tear down
 

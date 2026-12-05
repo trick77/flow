@@ -49,7 +49,7 @@ func NewDialer() *Dialer {
 
 // Dial implements flowdproto.Dialer.
 func (d *Dialer) Dial(e flowdproto.Endpoint) flowdproto.API {
-	return &Client{base: "http://" + e.Address, token: e.Token, http: d.HTTP, minProtocol: e.MinProtocol}
+	return &Client{base: "http://" + e.Address, token: e.Token, http: d.HTTP}
 }
 
 // Client is one sandbox's flowd.
@@ -57,8 +57,6 @@ type Client struct {
 	base  string
 	token string
 	http  *http.Client
-	// minProtocol is the oldest protocol Hello accepts (Endpoint.MinProtocol).
-	minProtocol int
 }
 
 var _ flowdproto.API = (*Client)(nil)
@@ -169,14 +167,13 @@ func decodeError(resp *http.Response) error {
 	return e
 }
 
-// Hello implements flowdproto.API; a flowd outside this build's protocol range (from the endpoint's MinProtocol) is
-// ErrProtocol.
+// Hello implements flowdproto.API; a flowd outside this build's protocol range is ErrProtocol.
 func (c *Client) Hello(ctx context.Context) (flowdproto.Hello, error) {
 	var h flowdproto.Hello
 	if err := c.call(ctx, http.MethodGet, "/v1/hello", nil, &h); err != nil {
 		return h, err
 	}
-	if !flowdproto.CompatibleFrom(h, c.minProtocol) {
+	if !flowdproto.Compatible(h) {
 		return h, fmt.Errorf("%w: flowd speaks %d..%d", flowdproto.ErrProtocol, h.MinProtocol, h.Protocol)
 	}
 	return h, nil

@@ -29,8 +29,7 @@ type Sandboxes interface {
 	// bringing the sandbox up when it is not.
 	SetupProject(projectID string)
 	// Delete runs rows (the project's removal) with no bring-up or setup of the project in between; an
-	// *apitypes.Error (sandbox_busy) when one holds the sandbox or the project. While the switch to one sandbox is
-	// pending the project's old sandbox is removed first (sandbox_unavailable, nothing removed, when it cannot be).
+	// *apitypes.Error (sandbox_busy) when one holds the sandbox or the project.
 	// rows' error is returned as is. The sandbox stays: the other projects live in it.
 	Delete(ctx context.Context, projectID string, rows func(context.Context) error) error
 }
