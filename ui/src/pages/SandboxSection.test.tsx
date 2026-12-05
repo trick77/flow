@@ -103,6 +103,30 @@ describe("SandboxSection", () => {
     }
   });
 
+  it("names the step that runs, above the busy note", async () => {
+    routeFetch({ "GET /api/sandbox/setup-log": withLines() });
+    const { rerender } = await act(async () =>
+      render(
+        <SandboxSection
+          sandbox={{
+            state: "setup",
+            busy: true,
+            step: "checkout",
+            stepRepo: "a/b",
+          }}
+        />,
+      ),
+    );
+    const step = screen.getByText("Fetching a/b…");
+    expect(step).toHaveClass("conn-note", "ds");
+    expect(step.nextElementSibling).toHaveTextContent(en.sandboxBusyNote);
+    await act(async () =>
+      rerender(<SandboxSection sandbox={{ state: "setup", busy: true }} />),
+    );
+    expect(screen.queryByText("Fetching a/b…")).toBeNull();
+    expect(screen.getByText(en.sandboxBusyNote)).toBeInTheDocument();
+  });
+
   it("starts and stops it and leaves its state to the stream", async () => {
     const calls = routeFetch({
       "POST /api/sandbox/start": json(202, { state: "warm" }),

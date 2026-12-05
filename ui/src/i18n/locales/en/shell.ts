@@ -33,6 +33,15 @@ export const shell = {
   // setup or stopping with nothing running (Sandbox.busy false).
   sandboxChipSetupStale: "Sandbox setup did not finish",
   sandboxChipStopStale: "Sandbox stop did not finish",
+  // The step a bring-up or a project's setup runs now (Sandbox.step), with
+  // the repository it works on (Sandbox.stepRepo).
+  sandboxStepCreate: "Creating the sandbox…",
+  sandboxStepStart: "Starting the sandbox…",
+  sandboxStepConnect: "Waiting for the sandbox…",
+  sandboxStepFlowd: "Updating the sandbox's supervisor…",
+  sandboxStepEnv: "Preparing the environment…",
+  sandboxStepCheckout: "Fetching {{repo}}…",
+  sandboxStepSetupScript: "Running the setup script of {{repo}}…",
   // The header's repositories menu of a session in several repositories.
   repoCount_one: "{{n}} repo",
   repoCount_other: "{{n}} repos",

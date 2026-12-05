@@ -32,6 +32,7 @@ import {
   type Project,
   type ProjectCreate,
   type ProjectList,
+  type ProjectRepoAdd,
   type ProjectUpdate,
   type Presence,
   type PushConfig,
@@ -592,6 +593,31 @@ export function updateProject(
 
 export function deleteProject(projectId: string): Promise<void> {
   return request<void>("DELETE", `/api/projects/${seg(projectId)}`);
+}
+
+// addProjectRepo adds a repository to a project; the answer is the project
+// with it.
+export function addProjectRepo(
+  projectId: string,
+  repo: ProjectRepoAdd,
+): Promise<Project> {
+  return request<Project>(
+    "POST",
+    `/api/projects/${seg(projectId)}/repos`,
+    repo,
+  );
+}
+
+// removeProjectRepo removes a repository from a project, and with it the
+// archived sessions that used it; repo_in_use while an open session does.
+export function removeProjectRepo(
+  projectId: string,
+  repoId: string,
+): Promise<void> {
+  return request<void>(
+    "DELETE",
+    `/api/projects/${seg(projectId)}/repos/${seg(repoId)}`,
+  );
 }
 
 // retrySetup runs a project's failed setup scripts again in the background;

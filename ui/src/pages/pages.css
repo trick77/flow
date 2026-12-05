@@ -189,6 +189,45 @@
   max-width: 100%;
   overflow: hidden;
 }
+/* The repositories with their edit button at the right. */
+.prepos-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 12px;
+  min-width: 0;
+}
+.prepos-row .prepos {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.prepos-row > .btn {
+  flex: 0 0 auto;
+}
+/* A card's repository editor, in place of the list. */
+.pcard-repos {
+  margin-top: 12px;
+  min-width: 0;
+}
+.pcard-repos-ed {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.pcard-repos-ed .rpk-byname .row-inline {
+  flex-wrap: nowrap;
+}
+.pcard-repos-ed .rpk-byname .input {
+  min-width: 0;
+}
+.pcard-repos-foot {
+  margin-top: 10px;
+}
 .pcard dl {
   display: grid;
   grid-template-columns: auto 1fr;

@@ -125,6 +125,27 @@ describe("Header", () => {
     expect(screen.queryByTitle(en.shell.sandboxChipFailed)).toBeNull();
   });
 
+  it("names the running step in the chip's title and spoken text", () => {
+    render(
+      <Header
+        title="T"
+        branch="b"
+        sandbox="setup"
+        sandboxBusy
+        sandboxStep="setup_script"
+        sandboxStepRepo="a/b"
+      />,
+    );
+    const full = `${en.shell.sandboxChipSetup}: Running the setup script of a/b…`;
+    const chip = screen.getByTitle(full);
+    expect(chip).toHaveClass("tone-busy");
+    // The visible label stays short.
+    expect(chip.querySelector(".txt")).toHaveTextContent(
+      en.shell.sandboxChipSetup,
+    );
+    expect(chip.querySelector(".sr")).toHaveTextContent(full);
+  });
+
   it("lists a multi-repository session's repositories and opens one's diff", () => {
     const onOpen = vi.fn();
     const repos = [

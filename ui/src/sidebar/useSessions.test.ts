@@ -1,9 +1,9 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 
-import type { SessionSummary } from "../api/types.gen";
+import type { Project, SessionSummary } from "../api/types.gen";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { json, routeFetch } from "../test/routeFetch";
-import { LOG_COMMIT_MS, useSessions } from "./useSessions";
+import { applyAnswer, LOG_COMMIT_MS, useSessions } from "./useSessions";
 
 const s = (id: string): SessionSummary => ({
   id,
@@ -242,5 +242,58 @@ describe("useSessions sandbox", () => {
     // A reload that cannot read the sandbox keeps the one known.
     await act(() => result.current.reload());
     expect(result.current.sandbox?.state).toBe("warm");
+  });
+});
+
+describe("applyAnswer repos", () => {
+  const repo = (id: string) => ({
+    id,
+    fullName: `o/${id}`,
+    defaultBranch: "main",
+  });
+  const p = (ids: string[], name = "apps"): Project => ({
+    id: "p1",
+    name,
+    repos: ids.map(repo),
+    setup: { state: "running", repos: [] },
+    createdAt: "2026-11-26T10:00:00Z",
+    defaultModel: "",
+  });
+
+  it("takes the repositories by their ids, not by the array", () => {
+    const lists = { sessions: [], projects: [p(["a", "b"])] };
+    // An answer with the same repositories (a new array) changes nothing.
+    expect(
+      applyAnswer(lists, {
+        kind: "project.updated",
+        projectId: "p1",
+        project: p(["a", "b"], "other"),
+        set: ["repos"],
+        was: { repos: p(["a", "b"]).repos },
+      }),
+    ).toBe(lists);
+    // A removal's answer takes the list without it, and only the list.
+    const removed = applyAnswer(lists, {
+      kind: "project.updated",
+      projectId: "p1",
+      project: p(["a"], "other"),
+      set: ["repos"],
+      was: { repos: p(["a", "b"]).repos },
+    });
+    expect(removed.projects).toEqual([p(["a"])]);
+  });
+
+  it("keeps the stream's repositories when they changed meanwhile", () => {
+    // The stream showed c added after the request was sent.
+    const lists = { sessions: [], projects: [p(["a", "b", "c"])] };
+    expect(
+      applyAnswer(lists, {
+        kind: "project.updated",
+        projectId: "p1",
+        project: p(["a"]),
+        set: ["repos"],
+        was: { repos: p(["a", "b"]).repos },
+      }),
+    ).toBe(lists);
   });
 });

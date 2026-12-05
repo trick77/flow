@@ -72,21 +72,26 @@ import { Icon } from "./Icon";
 import { useMarkSeen } from "./useMarkSeen";
 import { useMenu } from "./useMenu";
 import { NARROW, useMediaQuery } from "./useMediaQuery";
+import { useSandboxStep } from "./sandboxStep";
 import { useSandboxStart } from "./useSandboxStart";
 
 // SandboxNotice stands in for a session's history while its sandbox does not
 // run: the log lives in the sandbox, so the timeline stays empty until it
 // starts. Start is the Settings page's start; the state that follows comes
 // from the app stream. Mount it with key={state}: a new state ends "starting".
+// While starting, the step that runs (step) is named when one is known.
 function SandboxNotice({
   state,
   busy,
+  step,
 }: {
   state: SandboxState;
   // busy: an operation runs on the sandbox now; no start is offered then.
   busy: boolean;
+  step?: Pick<Sandbox, "step" | "stepRepo">;
 }) {
   const { t } = useTranslation("shell");
+  const stepText = useSandboxStep()(step);
   const { starting, failed, start } = useSandboxStart();
   const sb = { state, busy };
   const text = sandboxStale(sb)
@@ -96,7 +101,7 @@ function SandboxNotice({
     : state === "stopping"
       ? t("sandboxStopping")
       : starting || busy
-        ? t("sandboxStarting")
+        ? (stepText ?? t("sandboxStarting"))
         : state === "failed"
           ? t("sandboxFailed")
           : t("sandboxStopped");
@@ -640,6 +645,8 @@ export function SessionView({
             branch={session.branch}
             sandbox={sandbox?.state}
             sandboxBusy={sandboxBusy(sandbox)}
+            sandboxStep={sandbox?.step}
+            sandboxStepRepo={sandbox?.stepRepo}
             repos={repos}
             onOpenRepo={openRepo}
             actions={
@@ -743,6 +750,7 @@ export function SessionView({
                 key={`${downState}:${sandboxBusy(sandbox)}`}
                 state={downState}
                 busy={sandboxBusy(sandbox)}
+                step={sandbox}
               />
             )}
             <Timeline
