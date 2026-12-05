@@ -111,7 +111,7 @@ func (r *rig) profile(t *testing.T) profile.Profile {
 	return p
 }
 
-// A sync records synced with the job's commit and files and the time; the job runs on any warm sandbox with the
+// A sync records synced with the job's commit and files and the time; the job runs on the warm sandbox with the
 // repository, a new id each time, and both changes are published.
 func TestSync_synced(t *testing.T) {
 	r := newRig(t, "dev/agent-config")
@@ -378,7 +378,7 @@ func TestRecover(t *testing.T) {
 	}
 }
 
-// A warm sandbox that went away under the job is replaced once by another; a flowd the caller gave is not.
+// A warm sandbox's flowd that went away under the job is asked for once more; a flowd the caller gave is not.
 func TestSync_anotherWarmSandbox(t *testing.T) {
 	r := newRig(t, "dev/a")
 	r.jobs.answer = func(n int, _ flowdproto.JobSpec) (flowdproto.JobState, error) {

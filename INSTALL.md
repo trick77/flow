@@ -27,10 +27,10 @@ git fetch -q --filter=blob:none origin master
 git checkout -q -b master origin/master
 ```
 
-## 2. Storage for the sandboxes (optional)
+## 2. Storage for the sandbox (optional)
 
-Without this step the sandboxes live in a file on the root filesystem, sized with `POOL_SIZE` (step 3). To give
-them partitions of their own, make and mount a btrfs filesystem yourself and name its mount point with `POOL_PATH`.
+Without this step the sandbox lives in a file on the root filesystem, sized with `POOL_SIZE` (step 3). To give
+it partitions of its own, make and mount a btrfs filesystem yourself and name its mount point with `POOL_PATH`.
 The setup never formats or mounts anything. A mirror across two partitions:
 
 ```sh
@@ -67,7 +67,8 @@ To undo everything it made: `sh deploy/host-teardown.sh` (after `docker compose 
 sh deploy/sandbox-image.sh
 ```
 
-A few minutes. It ends with `done ... flow-base`. Run it again later to refresh the tools in new sandboxes.
+A few minutes. It ends with `done ... flow-base`. Run it again later to refresh the tools; the running sandbox gets the new
+image through Rebuild (Settings), which keeps the home and work volumes and loses the Docker data inside.
 
 ## 5. Register Flow at the OIDC provider
 
@@ -104,7 +105,7 @@ BACKEND_INCUS_URL=https://172.30.0.1:8443
   seal key.
 - Make `BACKEND_SEAL_KEY` once and keep a copy. A new key makes every stored credential unreadable.
 - `data` must belong to 65532 before the first start, or Docker makes it as root and Flow cannot open its database.
-- Memory and CPU limits for the sandboxes have defaults; "Sizing a dedicated host" gives values for a larger host.
+- Memory and CPU limits for the sandbox have defaults; "Sizing a dedicated host" gives values for a larger host.
 
 ## 7. Start
 
@@ -121,8 +122,8 @@ provider's discovery document cannot be read.
 
 1. Open `https://<your host name>/` and sign in.
 2. Settings: store the Claude credential.
-3. Create a project with a public repository and start a session. The first start builds the project's sandbox and
-   takes longer than later ones.
+3. Create a project with a public repository and start a session. The first start builds the sandbox (one for all
+   projects) and takes longer than later ones.
 
 Private repositories, pushes and `gh` need a GitHub App that you register once: "GitHub App" in `docs/deploy.md`.
 
@@ -133,7 +134,7 @@ git pull --ff-only
 docker compose pull && docker compose up -d
 ```
 
-Sandboxes keep running across the restart. After a change under `deploy/`, run `deploy/host-setup.sh` again (it
+The sandbox keeps running across the restart. After a change under `deploy/`, run `deploy/host-setup.sh` again (it
 completes what is missing) and `deploy/sandbox-image.sh` for new base images.
 
 ## When something does not work

@@ -14,8 +14,8 @@ const (
 	// race-enabled Go test run held exactly the 3-core session quota for about 10 min). The memory and tasks bounds
 	// stay.
 	DefaultSandboxCPUs = 0
-	// DefaultSandboxReservedCPUs: with no CPU count, every sandbox is pinned off the host's lowest thread, so the
-	// server, incusd and sshd keep one however many sandboxes build.
+	// DefaultSandboxReservedCPUs: with no CPU count, the sandbox is pinned off the host's lowest thread, so the
+	// server, incusd and sshd keep one however much the sandbox builds.
 	DefaultSandboxReservedCPUs = 1
 	// DefaultSessionTasks bounds the threads and processes of one session (agent, its builds, test binaries,
 	// browsers): far above a race-enabled Go build or a Playwright run, low enough to stop a fork bomb before the

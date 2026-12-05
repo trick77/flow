@@ -27,8 +27,8 @@ import (
 type Config struct {
 	Token   string `json:"token"`
 	Sandbox string `json:"sandbox"`
-	// Listen is flowd's address, ":7433" (flowdproto.Port) by default: the bridge address, reachable from the host
-	// only (the network ACL blocks other sandboxes).
+	// Listen is flowd's address, ":7433" (flowdproto.Port) by default: the bridge address, reachable from Flow and
+	// every other container on the sandbox network, so every request needs Token.
 	Listen    string `json:"listen,omitempty"`
 	CloneBase string `json:"cloneBase,omitempty"`
 }

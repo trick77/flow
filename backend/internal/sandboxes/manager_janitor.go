@@ -20,7 +20,7 @@ func (m *Manager) janitorLog() *slog.Logger {
 	return m.Log
 }
 
-// janitorRun is a pass's short id, so a log viewer can group its per-sandbox records.
+// janitorRun is a pass's short id, so a log viewer can group its records.
 func janitorRun() string {
 	var b [4]byte
 	_, _ = rand.Read(b[:])
@@ -31,7 +31,7 @@ func janitorRun() string {
 // start sets off.
 const DefaultJanitorDelay = 5 * time.Minute
 
-// RunJanitor runs a janitor pass on every running sandbox (JanitorPass) JanitorDelay after its call and then every
+// RunJanitor runs a janitor pass on the sandbox while it runs (JanitorPass) JanitorDelay after its call and then every
 // JanitorEvery until ctx ends; at once returns while JanitorEvery is 0.
 func (m *Manager) RunJanitor(ctx context.Context) {
 	if m.JanitorEvery <= 0 {

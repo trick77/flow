@@ -29,15 +29,15 @@ const flowUnits = "flow-*"
 // dockerAge is how old an unused Docker image or build cache entry must be before the janitor prunes it.
 const dockerAge = "until=168h"
 
-// releasesMu and dockerMu keep two Janitor calls from doing the same step at once (one flowd per sandbox, so one per
-// process). Two locks, not one: a releases call, made under Flow's per-sandbox lock, must never wait behind a Docker
+// releasesMu and dockerMu keep two Janitor calls from doing the same step at once (one flowd in the sandbox, so one
+// per process). Two locks, not one: a releases call, made under Flow's sandbox lock, must never wait behind a Docker
 // prune of minutes.
 var releasesMu, dockerMu sync.Mutex
 
 // Janitor implements flowdproto.API: the releases nothing runs from and the OpenCode session deletes archives left
 // marked (unless o.SkipReleases), Docker's old images, build cache and anonymous volumes (unless o.SkipDocker). Every
 // step is best effort: one that fails is logged and the others run. Flow delivers releases from outside under its
-// per-sandbox lock and makes the releases call under the same lock, so no release is pushed while the pass decides
+// sandbox lock and makes the releases call under the same lock, so no release is pushed while the pass decides
 // what to keep; the Docker call it makes without.
 func (s *Supervisor) Janitor(ctx context.Context, o flowdproto.JanitorOptions) (flowdproto.JanitorReport, error) {
 	r := flowdproto.JanitorReport{ReleasesRemoved: []string{}}

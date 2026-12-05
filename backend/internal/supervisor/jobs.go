@@ -26,7 +26,8 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
-// Jobs: a repository's .flow/setup.sh, run once per instance when Flow builds the sandbox, the config sync
+// Jobs: a repository's .flow/setup.sh, run once per script blob and attempt (layout.SetupJobID) and again after a
+// rebuild, which loses the results on the root filesystem, the config sync
 // (configsync.go), a new job on every sync, and a deleted project's cleanup (cleanup.go). Each job is a root unit
 // flow-job-<id> running `flowd job` (RunJob): the runner owns the job's log and result in layout.JobDir (root 0700,
 // files opened without following links) and runs the script as the agent user, with a session's limits and the
@@ -200,9 +201,10 @@ func (s *Supervisor) startSetup(ctx context.Context, j flowdproto.JobSpec) (flow
 // jobArgv is a job unit's command line, given its environment file and time limit.
 type jobArgv func(envFile string, timeout time.Duration) []string
 
-// startJobUnit is the start both job kinds share, under the job unit's lock: a job that ended or runs is reported as
-// it is; otherwise prepare (the kind's checks, done only when the job is to start) names the runner's command line
-// and what to log, and the unit is started with the job's limits and an environment file.
+// startJobUnit is the start all three job kinds share (setup, config sync, project cleanup), under the job unit's
+// lock: a job that ended or runs is reported as it is; otherwise prepare (the kind's checks, done only when the job
+// is to start) names the runner's command line and what to log, and the unit is started with the job's limits and
+// an environment file.
 func (s *Supervisor) startJobUnit(ctx context.Context, j flowdproto.JobSpec,
 	prepare func() (jobArgv, []any, error)) (flowdproto.JobState, error) {
 	unit := layout.JobUnit(j.ID)

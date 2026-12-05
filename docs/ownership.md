@@ -35,7 +35,7 @@ is added before code imports it.
 | profile and settings (backend) | `internal/profile` | `httpapi.Profile`, `profile.Store` | flowdproto (config sync) |
 | GitHub App and credentials | `internal/github`, `internal/credentials` | `httpapi.Connections`, `credentials.Store`, `Sealer`, `GitHub` (github implements it) | profile |
 | projects | `internal/projects` | `httpapi.Projects`, `projects.Store` | sandboxes |
-| sandboxes and Incus | `internal/sandboxes`, `internal/sandbox/incus`, `deploy/` (host setup and teardown, base image, dev run), the sandbox network (`config/network.go`) | `httpapi.Sandboxes` (global with the one-sandbox change), `sandboxes.Store`, `sandboxes.Addresses` (goes with the one-sandbox change), `sandbox.Runtime` | flowdproto, credentials.Sealer |
+| sandboxes and Incus | `internal/sandboxes`, `internal/sandbox/incus`, `deploy/` (host setup and teardown, base image, dev run), the sandbox network (`config/network.go`) | `httpapi.Sandboxes` (global: the one sandbox), `sandboxes.Store`, `sandboxes.Manager.Address` (the sandbox's fixed address), `sandbox.Runtime` | flowdproto, credentials.Sealer |
 | sessions | `internal/sessions`, `internal/gate` | `httpapi.Sessions`, `sessions.Store`, control requests (child tools, gate) | flowdproto, projects, sandboxes, helper |
 | timeline API | `internal/timeline` | `httpapi.Timeline` (SSE by seq, log pages, commands) | flowdproto, sessions.Store |
 | review | `internal/review` | `httpapi.Review` | flowdproto, github |

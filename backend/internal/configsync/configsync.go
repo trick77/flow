@@ -1,5 +1,5 @@
 // Package configsync runs the owner's agent config sync: flowd's config_sync job (flowdproto.JobConfigSync) on the
-// home volume every sandbox mounts, its outcome recorded in the profile (owner: profile and settings area,
+// home volume the sandbox mounts, its outcome recorded in the profile (owner: profile and settings area,
 // docs/ownership.md).
 package configsync
 
@@ -21,7 +21,7 @@ import (
 type Jobs interface {
 	// RunJob starts the job on api and waits until it ended or ctx did.
 	RunJob(ctx context.Context, api flowdproto.API, spec flowdproto.JobSpec) (flowdproto.JobState, error)
-	// AnyWarm returns the flowd of any warm sandbox, never starting one; an error when none is warm.
+	// AnyWarm returns the sandbox's flowd when it is warm, never starting it; an error when it is not.
 	AnyWarm(ctx context.Context) (flowdproto.API, error)
 }
 
@@ -59,7 +59,7 @@ type Service struct {
 
 	mu sync.Mutex
 	// running is the sync under way, nil when none. follow is the run marked to start when it ends, because the
-	// profile's repository changed under it (followAPI the flowd last offered for it, nil: any warm sandbox).
+	// profile's repository changed under it (followAPI the flowd last offered for it, nil: the warm sandbox's).
 	running   *run
 	follow    *run
 	followAPI flowdproto.API
@@ -254,7 +254,7 @@ func (s *Service) startFollow(ctx context.Context, f *run) {
 	}
 }
 
-// job runs the sync on api (nil: any warm sandbox, asked once more when the one it gave is gone) and is its
+// job runs the sync on api (nil: the warm sandbox's flowd, asked once more when the one it gave is gone) and is its
 // outcome. A failure keeps prev's commit and files: the last good checkout stays in use. A finished unlink (no
 // repository) is the state never.
 func (s *Service) job(ctx context.Context, api flowdproto.API, spec flowdproto.JobSpec, prev profile.ConfigSync) profile.ConfigSync {

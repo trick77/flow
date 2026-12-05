@@ -13,7 +13,7 @@
 # (uid and gid 65532, never 1000: layout.AgentUID) in the docker group, Flow's directories, and one environment
 # for units, PAM sessions and shells (/etc/environment, DefaultEnvironment, profile.d). Inside the image,
 # /usr/local/share/flow/ keeps versions.sh, check.sh and the inventory (tool, pinned, reported version).
-# Not in it: flowd and the sidecar, which Flow pushes into each sandbox. No network configuration of its own: Flow
+# Not in it: flowd and the sidecar, which Flow pushes into the sandbox. No network configuration of its own: Flow
 # writes eth0's before each start (layout.NetworkConfig), and the image's DHCP unit is removed (Docker bridges have
 # no DHCP).
 #
@@ -112,7 +112,7 @@ rm -f "$empty"
 if [ -n "$machine_id" ]; then
 	incus file delete -f "$BUILDER/var/log/journal/$machine_id" </dev/null 2>/dev/null || true
 fi
-# Other per-machine secrets systemd makes at boot, so no two sandboxes share them.
+# Other per-machine secrets systemd makes at boot, so neither the builder nor an earlier instance shares them with the sandbox.
 for f in /var/lib/systemd/random-seed /var/lib/systemd/credential.secret; do
 	incus file delete "$BUILDER$f" </dev/null 2>/dev/null || true
 done

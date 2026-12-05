@@ -21,20 +21,20 @@ sandbox (Incus system container `flow-sandbox`, one for all projects)
 
 | Process | Owns | Survives |
 |---|---|---|
-| Flow | DB, credentials (sealed), gate queue, child-session rules, browser streams | nothing in sandboxes depends on it staying up |
+| Flow | DB, credentials (sealed), gate queue, child-session rules, browser streams | nothing in the sandbox depends on it staying up |
 | flowd | unit management, credential delivery, control requests, diffs, repo/worktree git | restart and update: no unit is its child |
 | session host | the session's event log (single writer), command socket, message queue, status | flowd restarts and updates |
 | sidecar | Claude Agent SDK translation only (no product logic) | — it is the host's child |
-| opencode serve | all OpenCode sessions of the sandbox, every project's (one instance per project if OpenCode does not separate projects by cwd; to be verified) | flowd and host restarts |
+| opencode serve | all OpenCode sessions of the sandbox, every project's (one instance, `flow-opencode.service`) | flowd and host restarts |
 | terminal | PTY, scrollback ring | flowd restarts |
 
 **Decision (2026-12-04): one sandbox for all projects.** Why: Flow has a single owner on a dedicated host.
 What must hold is that host and Flow stay isolated from the agent and Flow's own secrets never enter the sandbox;
 all of that is the sandbox↔host/Flow boundary, which does not change. Isolation between projects is not a goal and
 was already void: the shared home volume holds logins, transcripts and hooks of every project, and the Claude and
-GitHub tokens in every sandbox are valid across projects. Consequences, detailed in the sections below:
-- One `sandboxes` row, no `project_id`, fixed instance name `flow-sandbox`; the row keeps flowd token, state,
-  `setup_hash` and harnesses.
+GitHub tokens in every sandbox were valid across projects. Consequences, detailed in the sections below:
+- One `sandboxes` row, no `project_id`, fixed instance name `flow-sandbox`; the row keeps flowd token, state and
+  harnesses; `setup_hash` is on `project_repos`.
 - The filesystem carries a project namespace (`<project-dir>`, "Sandbox layout").
 - A work volume `flow-work` holds checkouts, worktrees, session logs and claims, so a rebuild (every harness bump
   needs one) is a restart, not the archive of every session of every project.
@@ -46,6 +46,17 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
   "sandbox outdated" state with the rebuild action.
 - Project delete commits the rows first, then its recorded cleanup job runs, again on each bring-up until it
   reports done.
+
+**Why an Incus system container.** The sandbox must give three things at once: Docker inside (agents run test
+containers), root inside that is an unprivileged uid on the host (Incus containers are unprivileged by default;
+measured: a privileged container started inside stays bounded by the outer user namespace), and systemd inside
+(flowd runs every session as a unit with memory and task limits). A plain Docker container gives them only with
+`--privileged` or the host's Docker socket, both root on the host. And Flow drives Incus with a TLS certificate
+restricted to one Incus project (measured: host paths and disks, privileged containers refused; NICs
+allowed, see "Sandbox network") instead of a Docker
+socket. Cost: the host setup's start order, listener unit, storage pool and certificate exist because Incus runs
+next to Docker. A VM (own kernel) would be the stronger boundary; not built: the threat model does not defend
+against targeted escapes.
 
 ## The six open points
 
@@ -325,7 +336,7 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
 
 - **Decision.** HTTP/1.1 with JSON bodies, server-sent events for streams (`GET /v1/sessions/{id}/events`,
   `GET /v1/control`), WebSocket only for terminal bytes, a reverse proxy for preview ports. Flow always dials and
-  listens for nothing from sandboxes (see "Sandbox network": they can reach Flow's container). Wire names:
+  listens for nothing from the sandbox (see "Sandbox network": it can reach Flow's container). Wire names:
   `flowdproto`. Why: SSE gives ordered resumable streams with
   `Last-Event-ID` on the standard library; the same shape as the browser leg. Rejected: gRPC (dependency, codegen,
   no gain at this scale), one WebSocket for everything (reinvents resumption and backpressure).
@@ -504,13 +515,11 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
     that carries an identity also removes `user.name`/`user.email` (only those keys, as the agent user) from the
     agent's global files `/home/flow/.gitconfig` and `$XDG_CONFIG_HOME/git/config`, which would outrank it; a push
     without one leaves them alone. A repository's own `user.*` (`.git/config`) still wins over it, git's precedence.
-  - project list (no credential, same set): `Env.Projects`, every project with its repositories, the sandbox's own
-    marked `current` (with one sandbox: no `current` in the file; `flowd mcp` marks the caller's project from the
-    project id in the session's environment); flowd rewrites `/run/flow/projects.json` (root 0644, temp file + rename) on every push that
-    carries a list. A push without one (the projects table unreadable, logged; or a re-push to a flowd whose project
-    is unknown) leaves the file as it is: the list never fails a push, credentials and bring-ups do not depend on
-    it. A sandbox belongs to a project, so a real list is never empty. A failed write is retried at the next push,
-    same revision or not. A project created, changed or deleted pushes the set to warm sandboxes only when the list
+  - project list (no credential, same set): `Env.Projects`, every project with its repositories, none marked
+    `current` (`flowd mcp` marks the caller's project from the project id in the session's environment); flowd rewrites `/run/flow/projects.json` (root 0644, temp file + rename) on every push that
+    carries a list. A push without one (the projects table unreadable, logged; or no project at all: an empty list is
+    dropped by `omitempty`) leaves the file as it is: the list never fails a push, credentials and bring-ups do not
+    depend on it. A failed write is retried at the next push, same revision or not. A project created, changed or deleted pushes the set to the warm sandbox only when the list
     (names, repositories) changed: a colour or default model pushes nothing. Read by `list_projects` (see 6).
 - **Claude, per session** (owner decision): `claudeAuth` on the session (DB, API, `SessionSpec`, `session.started`),
   default `subscription_token`. flowd sets exactly one: `CLAUDE_CODE_OAUTH_TOKEN` (the one-year token from
@@ -650,8 +659,8 @@ GitHub tokens in every sandbox are valid across projects. Consequences, detailed
   every call, with `current` set on exactly the project `BACKEND_PROJECT_ID` names (none without it), whatever the
   file marks; no socket, no token, no decision by Flow. Before the first push it answers an error saying the list
   is not delivered yet; a file that does not parse is an error too. Every session sees the names and repositories of all projects (owner decision). Work in another project's
-  repositories goes through `gh`/`git` with the session's own credentials; other sandboxes and sessions are not
-  reachable from it.
+  repositories goes through `gh`/`git` with the session's own credentials; the tool reaches no other
+  session.
 - **`request_secret`** (`name`, a `layout.ValidName`; `purpose`, one sentence for the owner): the tool asks nobody.
   The agent's permission step asks the owner (kind `secret`). Flow has flowd stage the typed value for the request
   (white space around it dropped, a multi-line value ending in one newline),
@@ -740,7 +749,7 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   Incus nor a bridged NIC adds a firewall rule. The sandbox has one `bridged` NIC on it with
   `security.port_isolation` (no L2 traffic between sandboxes; moot with one sandbox, kept), `security.mac_filtering` and
   `security.ipv4_filtering` with a static `ipv4.address` (no spoofing; Incus adds its `table bridge incus`
-  chains, which do not depend on `br_netfilter`). No IPv6 in sandboxes: host-setup's nftables table
+  chains, which do not depend on `br_netfilter`). No IPv6 in the sandbox: host-setup's nftables table
   `bridge flow_sandbox` drops every IPv6 frame entering `flowbr0`, and every VLAN-tagged one (nft sees a tag's
   ether type as `8021q`, also for a priority tag that Linux takes as untagged; measured) (`meta ibrname`, so a re-created bridge is
   covered; bridge-family hooks need no `br_netfilter`), and the bridge's host side has `disable_ipv6=1`. Other
@@ -767,7 +776,7 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   the setup refuses and asks for `BAN_CHAIN=<name>` (kept first before and after) or `BAN_CHAIN=` (none), and
   records the answer; a recorded name must exist and be first, `BAN_REQUIRE=1` refuses without a name) and reversed by `deploy/host-teardown.sh`: firewalld policies `flow-sb-host` (range → host rejected),
   `flow-sb-docker` (range → other Docker bridges, also the routed hairpin back
-  to another sandbox) and `flow-sb-lan` (range → 10/8, 172.16/12, 192.168/16, 169.254/16 with cloud metadata,
+  onto `flowbr0`: other containers on the bridge, the image builder) and `flow-sb-lan` (range → 10/8, 172.16/12, 192.168/16, 169.254/16 with cloud metadata,
   100.64/10 behind the host, which it forwards otherwise: measured; so resolvers must be public or on the sandbox
   subnet, the config refuses others); one `DOCKER-USER` rule against published ports of other containers (firewalld accepts
   DNAT'd traffic before any policy), kept by the unit `flow-sandbox-published.service` (inserts it after Docker,
@@ -777,7 +786,7 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   `flow-sandbox-ipv6.service` (bound to Docker like the rule's unit, before Incus; measured across a Docker
   restart, a firewalld reload and `docker network rm`/`create`, after which the sysctl is back at 0 until the unit
   runs again and the table holds alone); Incus ordered after Docker; Incus' API on the sandbox network's
-  gateway (`INCUS_LISTEN`, `172.30.0.1:8443`): Flow's container cannot reach the host's loopback, sandboxes are
+  gateway (`INCUS_LISTEN`, `172.30.0.1:8443`): Flow's container cannot reach the host's loopback, the sandbox is
   refused there by `flow-sb-host`, and every other container (all Docker bridges are in zone `docker`) by
   `flow-sb-incus`, which lets only Flow's static address (`CONTAINER_ADDRESS`, `172.30.1.2`, outside Docker's and
   the sandboxes' ranges) through, and for a wildcard `INCUS_LISTEN` refuses IPv6 to the port from every container
@@ -798,9 +807,10 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   the range (never `.0`/`.255`, the gateway, a resolver or the image builder's, `sandbox.Network.BuilderAddress`),
   set on the NIC before every start. The address pool is gone: with one sandbox there is nothing to assign; the
   `sandboxes.ipv4` column is no longer written.
-- **What sandboxes reach** (measured from Flow's own sandboxes): internet and public DNS; nothing on the host (any
+- **What the sandbox reaches** (measured from Flow's own sandboxes): internet and public DNS; nothing on the host (any
   address, loopback-bound services, IPv6); no container of another Docker network, published ports included; no
-  private, link-local or shared network behind the host; no other sandbox, also not through the gateway; with a
+  private, link-local or shared network behind the host; nothing on `flowbr0` through the gateway (other containers on the
+  bridge, the image builder); with a
   foreign source address or MAC nothing at all. Flow (and a
   container on `flow`) reach flowd in the sandbox. In production the sandbox also reaches every container on
   `flow` at L2: the host has no `br_netfilter`, so bridged frames meet no firewall (the lab blocks them only
@@ -843,7 +853,7 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   from Incus `GET /1.0/resources` at every create and start (the restricted certificate may read it, measured).
   Host RAM less the reserve below 2048 MiB, or host RAM unreadable: the bring-up fails (`sandbox_unavailable`), never
   a limit of 0, which would mean none. `BACKEND_SANDBOX_MEMORY_MIB` is retired, refused at start. (One project's full check peaks at about 4 GiB, page cache
-  included; 4 GiB was the floor per project sandbox.) `BACKEND_SANDBOX_CPUS` 0 (no cap; a 4-CPU cap held a
+  included, so a sandbox limit below 4 GiB fits no full check.) `BACKEND_SANDBOX_CPUS` 0 (no cap; a 4-CPU cap held a
   race-enabled gate at its quota for about 10 min). With CPUS 0 the sandbox is pinned (an Incus CPU set, cpuset) to
   all host threads but the lowest `BACKEND_SANDBOX_RESERVED_CPUS` (default 1), so the host keeps a thread however
   much builds; an explicit count is a plain number, which Incus load-balances over every thread as before. Reading
@@ -874,7 +884,7 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
 
 ## Lifecycles
 
-**Sandbox.** One instance, `flow-sandbox`. none → `setup` (Incus create from the base image or clone, limits, home
+**Sandbox.** One instance, `flow-sandbox`. none → `setup` (Incus create from the base image, limits, home
 and work volume, NIC on `flowbr0` with its configured address, start,
 push flowd, `Hello`, `PUT /v1/env`, clone every project's repos not yet on the work volume, run each `.flow/setup.sh` as a flowd job, see
 "Setup scripts") → `warm` → `stopping` → `stopped` (filesystem kept) → `setup` again on demand (no re-clone, an
@@ -897,7 +907,7 @@ shutdown: an open request ends `expired`, a running turn `interrupted`; a later 
 `request_not_pending`. The clock lives in Flow's memory: a Flow restart restarts every clock, so a running host gets
 a full period from the first look after the start. The session resumes on the next message.
 
-**Janitor.** Sandboxes are long-lived and fill their disk unseen (measured: 6.0 GB in 51 flowd releases of ~480 MB
+**Janitor.** The sandbox is long-lived and fills its disk unseen (measured: 6.0 GB in 51 flowd releases of ~480 MB
 in one dev sandbox). flowd's `POST /v1/janitor` removes every release under `/opt/flow/releases/` that nothing
 holds: not the `/opt/flow/bin` target, not flowd's own, none a live process runs from or names on its command line
 (`/proc/*/exe`, `/proc/*/cmdline`), none a loaded `flow-*` unit's `ExecStart` names, none younger than 15 minutes;
@@ -1286,7 +1296,7 @@ nothing (owner decision).
   ("Previews").
 - Everything the sandbox sends (events, control requests, diffs) is untrusted input; a request's project is the
   calling session's (`sessions.project_id`), never an id the sandbox names.
-- Nothing on the sandbox network answers without authentication: sandboxes reach Flow's container there at L2.
+- Nothing on the sandbox network answers without authentication: the sandbox reaches Flow's container there at L2.
   Flow's browser API refuses every request whose local or remote address is on the sandbox subnet.
 - Exec through Incus only for bounded bootstrap commands; never a long-lived exec.
 
