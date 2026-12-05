@@ -13,7 +13,7 @@ import (
 const listProjectsDescription = "List every project of this Flow installation with its GitHub repositories " +
 	"(`owner/name`, default branch). The project marked `current` is the one this session works in. Use it when a " +
 	"task spans the repositories Flow knows, not just this session's. The session's GitHub credentials reach these " +
-	"repositories through `gh` and `git`; other projects' sandboxes and sessions are not reachable."
+	"repositories through `gh` and `git`; the tool reaches no other session."
 
 const projectsNotDelivered = "The project list has not been delivered yet. Try again in a moment."
 

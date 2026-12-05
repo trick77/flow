@@ -101,7 +101,7 @@ func newRig(t *testing.T) *rig {
 		idB:        {ID: idB},
 		idArchived: {ID: idArchived, ArchivedAt: &archived},
 	}}
-	fake := flowdfake.New("sb")
+	fake := flowdfake.New()
 	sb := &fakeSandbox{api: fake}
 	tc := &touches{n: map[string]int{}}
 	store.calls = new(int)

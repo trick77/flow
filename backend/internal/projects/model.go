@@ -2,7 +2,7 @@ package projects
 
 import "time"
 
-// Project is a named group of GitHub repositories with one sandbox.
+// Project is a named group of GitHub repositories.
 //
 // Table: projects
 type Project struct {

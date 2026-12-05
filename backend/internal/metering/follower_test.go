@@ -46,7 +46,7 @@ func newWorld(t *testing.T) *world {
 		{ID: "r1", FullName: "dev/scener", DefaultBranch: "master"}}); err != nil {
 		t.Fatal(err)
 	}
-	return &world{db: db, ss: sessions.SQL{DB: db}, fake: flowdfake.New("sb")}
+	return &world{db: db, ss: sessions.SQL{DB: db}, fake: flowdfake.New()}
 }
 
 // start runs a sessions service with meter and creates a session with a first message.

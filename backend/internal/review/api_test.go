@@ -48,7 +48,7 @@ func TestGetSessionDiff(t *testing.T) {
 	ps := projects.SQL{DB: db}
 	_ = ps.Create(t.Context(), projects.Project{ID: "p1", Name: "demo"}, []projects.Repo{
 		{ID: "r1", FullName: "a/b", DefaultBranch: "main"}, {ID: "r2", FullName: "a/c", DefaultBranch: "main"}})
-	fake := flowdfake.New("sb")
+	fake := flowdfake.New()
 	sb := &sbs{api: fake}
 	svc := &sessions.Service{Store: sessions.SQL{DB: db}, Projects: ps, Sandboxes: sb, Log: slog.New(slog.DiscardHandler)}
 	s, err := svc.Create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", RepoIds: []string{"r1"}, Provider: "claude",

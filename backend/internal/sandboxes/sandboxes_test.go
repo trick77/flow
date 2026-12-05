@@ -86,7 +86,7 @@ func newRig(t *testing.T) *rig {
 	}
 	sealer, _ := credentials.NewAESSealer(bytes.Repeat([]byte{1}, 32))
 	r := &rig{rt: sandboxfake.New(), ps: ps, db: db}
-	r.d = &dialer{fake: flowdfake.New("sb"), rt: r.rt}
+	r.d = &dialer{fake: flowdfake.New(), rt: r.rt}
 	r.m = &Manager{Store: SQL{DB: db}, Projects: ps, Runtime: r.rt, Dialer: r.d, Sealer: sealer, Image: "flow-base",
 		Network: labNetwork(), Address: netip.MustParseAddr("172.30.128.1"), MemoryReserveMiB: 14 << 10, Version: "fake", Log: slog.New(slog.DiscardHandler), Wait: time.Second,
 		Poll: time.Millisecond, Flowd: func(arch string) ([]byte, error) { return []byte("bin-" + arch), nil },

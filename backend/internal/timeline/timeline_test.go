@@ -185,7 +185,7 @@ func newRig(t *testing.T) *rig {
 	t.Cleanup(func() { _ = db.Close() })
 	ps := projects.SQL{DB: db}
 	_ = ps.Create(t.Context(), projects.Project{ID: "p1", Name: "demo"}, []projects.Repo{{ID: "r1", FullName: "a/b", DefaultBranch: "main"}})
-	fake := &flaky{Fake: flowdfake.New("sb")}
+	fake := &flaky{Fake: flowdfake.New()}
 	fake.Script = flowdfake.Replay(demo(t))
 	hub := sse.NewHub[apitypes.AppEvent](sse.HubOptions{})
 	t.Cleanup(hub.Close)

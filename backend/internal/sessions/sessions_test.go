@@ -82,7 +82,7 @@ func newRig(t *testing.T) *rig {
 	}
 	hub := sse.NewHub[apitypes.AppEvent](sse.HubOptions{})
 	t.Cleanup(hub.Close)
-	sb := &fakeSandboxes{api: flowdfake.New("sb")}
+	sb := &fakeSandboxes{api: flowdfake.New()}
 	return &rig{svc: &Service{Store: SQL{DB: db}, Projects: ps, Sandboxes: sb, Hub: hub, Log: slog.New(slog.DiscardHandler),
 		Retry: 10 * time.Millisecond}, sb: sb, hub: hub}
 }

@@ -570,7 +570,7 @@ Checks:
 
 Go types:
 
-- `projects.Project` (internal/projects): Project is a named group of GitHub repositories with one sandbox.
+- `projects.Project` (internal/projects): Project is a named group of GitHub repositories.
 
 | Column | Type | Null | Default | PK |
 | --- | --- | --- | --- | --- |

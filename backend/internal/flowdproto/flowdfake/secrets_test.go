@@ -14,7 +14,7 @@ import (
 
 func TestSecrets(t *testing.T) {
 	ctx := context.Background()
-	f := New("sb")
+	f := New()
 	if err := f.PutSecret(ctx, "s1", "token", []byte("v")); !errors.Is(err, flowdproto.ErrNotFound) {
 		t.Errorf("unknown session: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestSecrets(t *testing.T) {
 // a deny drops the staged value.
 func TestSecretReply(t *testing.T) {
 	ctx := context.Background()
-	f := New("sb")
+	f := New()
 	f.Script = func(string) []event.EventDraft {
 		b, _ := json.Marshal(event.PermissionRequested{RequestID: "per_X", Kind: event.PermissionKindSecret,
 			Tool: "mcp__flow__request_secret", Input: json.RawMessage(`{"name":"db","purpose":"p"}`)})

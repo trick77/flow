@@ -73,7 +73,7 @@ func kinds(t *testing.T, f *Fake) []string {
 
 func newSession(t *testing.T) *Fake {
 	t.Helper()
-	f := New("sb1")
+	f := New()
 	f.Now = func() time.Time { return time.Date(2026, 11, 26, 14, 0, 0, 0, time.UTC) }
 	st, err := f.EnsureSession(context.Background(), flowdproto.SessionSpec{ID: sid, Name: "flaky", Provider: event.ProviderClaude,
 		Model: "m", Mode: event.PermissionModeAsk, Worktrees: []flowdproto.WorktreeSpec{{Repo: "dev/riptide",
@@ -263,7 +263,7 @@ func TestReplayAndEcho(t *testing.T) {
 
 func TestJobs(t *testing.T) {
 	ctx := context.Background()
-	f := New("sb1")
+	f := New()
 	st, err := f.StartJob(ctx, flowdproto.JobSpec{ID: "j1", Kind: flowdproto.JobConfigSync, Repo: "dev/agent-config"})
 	if err != nil || !st.Done || st.Commit == "" || st.Lines != 1 {
 		t.Errorf("config sync = %+v, %v", st, err)
@@ -296,7 +296,7 @@ func TestJobs(t *testing.T) {
 	if _, err := f.JobLog(ctx, "x", 0); !errors.Is(err, flowdproto.ErrNotFound) {
 		t.Errorf("missing job log: %v", err)
 	}
-	f.JobScript = New("sb2").JobScript
+	f.JobScript = New().JobScript
 	if _, err := f.StartJob(ctx, flowdproto.JobSpec{ID: layout.CleanupJobID("demo-abc123", 1),
 		Kind: flowdproto.JobProjectCleanup, ProjectDir: "other-abc123"}); !errors.Is(err, flowdproto.ErrInvalid) {
 		t.Errorf("a cleanup of another project dir: %v", err)
@@ -314,7 +314,7 @@ func TestJobs(t *testing.T) {
 }
 
 func TestJournal(t *testing.T) {
-	f := New("sb")
+	f := New()
 	ctx := context.Background()
 	f.SetJournal("session:s1", []string{"a", "b", "c"})
 	got, err := f.Journal(ctx, flowdproto.JournalQuery{Unit: "session:s1"})
@@ -377,7 +377,7 @@ func TestEventsFollowsAndStops(t *testing.T) {
 }
 
 func TestControl(t *testing.T) {
-	f := New("sb1")
+	f := New()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	reply := make(chan flowdproto.ControlReply, 1)

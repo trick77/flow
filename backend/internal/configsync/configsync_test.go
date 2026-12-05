@@ -70,7 +70,7 @@ func (f *fakeJobs) AnyWarm(context.Context) (flowdproto.API, error) {
 	if f.warmErr != nil {
 		return nil, f.warmErr
 	}
-	return flowdfake.New("sb"), nil
+	return flowdfake.New(), nil
 }
 
 type rig struct {
@@ -130,7 +130,7 @@ func TestSync_synced(t *testing.T) {
 	if n := r.events.Load(); n != 2 {
 		t.Errorf("%d profile.updated events, want 2 (syncing, synced)", n)
 	}
-	if _, err := r.svc.Sync(t.Context(), flowdfake.New("sb")); err != nil {
+	if _, err := r.svc.Sync(t.Context(), flowdfake.New()); err != nil {
 		t.Fatal(err)
 	}
 	specs := r.jobs.specs
@@ -391,7 +391,7 @@ func TestSync_anotherWarmSandbox(t *testing.T) {
 		t.Fatalf("sync %+v, %v, %d AnyWarm calls", res, err, r.jobs.warms.Load())
 	}
 	r.jobs.runs.Store(0)
-	if res, err := r.svc.Sync(t.Context(), flowdfake.New("sb")); err != nil || res.State != "failed" ||
+	if res, err := r.svc.Sync(t.Context(), flowdfake.New()); err != nil || res.State != "failed" ||
 		res.ErrorCode != "sandbox_unavailable" || r.jobs.warms.Load() != 2 {
 		t.Fatalf("sync on a given flowd %+v, %v", res, err)
 	}
