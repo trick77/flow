@@ -867,6 +867,12 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   sandbox), `BACKEND_SESSION_CPU_PERCENT` (default none; all but one of the
   sandbox's CPUs × 100 when the sandbox has a limit), `BACKEND_SESSION_TASKS_MAX` 4096, `MemorySwapMax=0`; never
   above the sandbox's. Session units already running keep the quota they started with until their host restarts.
+  Processes: sessions, terminals and setup jobs are capped per unit by `TasksMax`, but a `docker run` from a session
+  lands in the inner `docker.service`, which has none; the instance as a whole, inner Docker included, is capped by
+  Incus `limits.processes` (`BACKEND_SANDBOX_PROCESSES`, default 32768: eight sessions at 4096; 0: none; below
+  `BACKEND_SESSION_TASKS_MAX` refuses the start), set at create and before every start, never live. Measured on
+  Incus 6.0.4: without it the instance's `pids.max` is `max` and a loop in an inner container reached 10'678
+  processes in 12 s, still growing; set through Flow's restricted certificate it took effect at once.
   The per-session cap does not protect the sandbox: with sessions of every project in one sandbox, several together
   can reach the sandbox limit. So `flowd.service` gets `OOMScoreAdjust=-900` (session and terminal units keep the
   default; sessions run as their own units, so nothing inherits it): the kernel's OOM killer takes a session's

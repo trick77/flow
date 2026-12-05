@@ -569,7 +569,7 @@ func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, ru
 	m := &sandboxes.Manager{Store: sandboxes.SQL{DB: db}, Projects: projectStore, Runtime: runtime,
 		Dialer: flowdclient.NewDialer(), Sealer: sealer, Image: cfg.SandboxImage, Network: cfg.SandboxNetwork,
 		Address: cfg.SandboxAddress, MemoryReserveMiB: cfg.SandboxMemoryReserveMiB, CPUs: cfg.SandboxCPUs,
-		HomeVolume: cfg.HomeVolume, WorkVolume: cfg.WorkVolume, Sidecar: bundle,
+		Processes: cfg.SandboxProcesses, HomeVolume: cfg.HomeVolume, WorkVolume: cfg.WorkVolume, Sidecar: bundle,
 		Version: version.String(), Log: areaLog("sandboxes"), JanitorLog: areaLog("janitor"),
 		Wait: time.Minute, Poll: 200 * time.Millisecond,
 		LockWait: 2 * time.Second, JanitorEvery: time.Duration(cfg.JanitorHours) * time.Hour,

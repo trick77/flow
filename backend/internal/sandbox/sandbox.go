@@ -36,12 +36,16 @@ const (
 	StatusOther   Status = "other" // starting, stopping, frozen, error: wait and look again
 )
 
-// Limits are the instance's resource bounds (limits.cpu, limits.memory). Setting a memory limit also keeps the
-// instance's cgroup from swapping (spike finding 7). Zero memory leaves the bound unset; zero CPUs means no count,
-// the runtime's default (Incus: all of the host's threads but the reserved ones, or no limit without a reserve).
+// Limits are the instance's resource bounds (limits.cpu, limits.memory, limits.processes). Setting a memory limit
+// also keeps the instance's cgroup from swapping (spike finding 7). Zero memory leaves the bound unset; zero CPUs
+// means no count, the runtime's default (Incus: all of the host's threads but the reserved ones, or no limit without
+// a reserve).
 type Limits struct {
 	CPUs        int
 	MemoryBytes int64
+	// Processes caps the instance's process count, every unit and inner container included (the inner Docker's
+	// containers run in no unit with a TasksMax). 0: no limit.
+	Processes int
 }
 
 // Spec describes an instance to create from the base image.

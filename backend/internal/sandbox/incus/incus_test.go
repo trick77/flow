@@ -375,14 +375,15 @@ func TestLifecycle(t *testing.T) {
 	_, c := serve(t, f)
 	ctx := context.Background()
 	spec := sandbox.Spec{Name: "sb1", Image: "flow-base", NIC: testNIC("172.30.128.1"), Nesting: true,
-		Limits: sandbox.Limits{CPUs: 2, MemoryBytes: 1 << 30}}
+		Limits: sandbox.Limits{CPUs: 2, MemoryBytes: 1 << 30, Processes: 32768}}
 	if err := c.Create(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Create(ctx, spec); !errors.Is(err, sandbox.ErrExists) {
 		t.Errorf("second create: %v", err)
 	}
-	if got := f.instances["sb1"].config; got["security.nesting"] != "true" || got["limits.memory"] != "1073741824" {
+	if got := f.instances["sb1"].config; got["security.nesting"] != "true" || got["limits.memory"] != "1073741824" ||
+		got["limits.processes"] != "32768" {
 		t.Errorf("config %v", got)
 	}
 	want := map[string]string{"type": "nic", "nictype": "bridged", "parent": "flowbr0", "name": "eth0",
@@ -448,14 +449,22 @@ func TestLifecycle(t *testing.T) {
 	if err := c.SetLimits(ctx, "sb1", sandbox.Limits{CPUs: 4}); err != nil {
 		t.Error(err)
 	}
-	// A limit set back to 0 is lifted, not kept from before: memory was set at create, CPUs just now.
-	if got := f.instances["sb1"].config; got["limits.cpu"] != "4" || got["limits.memory"] != "" {
+	// A limit set back to 0 is lifted, not kept from before: memory and processes were set at create, CPUs just now.
+	if got := f.instances["sb1"].config; got["limits.cpu"] != "4" || got["limits.memory"] != "" ||
+		got["limits.processes"] != "" {
 		t.Errorf("limits after SetLimits{CPUs: 4}: %v", got)
+	}
+	if err := c.SetLimits(ctx, "sb1", sandbox.Limits{Processes: 4096}); err != nil {
+		t.Error(err)
+	}
+	if got := f.instances["sb1"].config["limits.processes"]; got != "4096" {
+		t.Errorf("limits.processes after SetLimits{Processes: 4096}: %q", got)
 	}
 	if err := c.SetLimits(ctx, "sb1", sandbox.Limits{}); err != nil {
 		t.Error(err)
 	}
-	if got := f.instances["sb1"].config; got["limits.cpu"] != "" || got["limits.memory"] != "" {
+	if got := f.instances["sb1"].config; got["limits.cpu"] != "" || got["limits.memory"] != "" ||
+		got["limits.processes"] != "" {
 		t.Errorf("limits after SetLimits{}: %v", got)
 	}
 	// SetCPULimit touches limits.cpu alone: a memory limit set before stays.

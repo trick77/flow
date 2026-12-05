@@ -315,9 +315,9 @@ func (c *Client) BridgePorts(ctx context.Context, bridge string) ([]string, erro
 	return st.Bridge.UpperDevices, nil
 }
 
-// limits sets limits.cpu and limits.memory in config; a limit with nothing to set leaves its key as it is, and
-// with the host's threads unknown limits.cpu is taken out, so the instance keeps the one it has. It returns the
-// reserve's CPU set it wrote, "" if none.
+// limits sets limits.cpu, limits.memory and limits.processes in config; a limit with nothing to set leaves its key
+// as it is, and with the host's threads unknown limits.cpu is taken out, so the instance keeps the one it has. It
+// returns the reserve's CPU set it wrote, "" if none.
 func (c *Client) limits(ctx context.Context, config map[string]string, l sandbox.Limits) (pinned string) {
 	cpu, known := c.cpuLimit(ctx, l.CPUs)
 	switch {
@@ -331,6 +331,9 @@ func (c *Client) limits(ctx context.Context, config map[string]string, l sandbox
 	}
 	if l.MemoryBytes > 0 {
 		config["limits.memory"] = strconv.FormatInt(l.MemoryBytes, 10)
+	}
+	if l.Processes > 0 {
+		config["limits.processes"] = strconv.Itoa(l.Processes)
 	}
 	return pinned
 }
@@ -516,10 +519,10 @@ func (c *Client) Delete(ctx context.Context, name string) error {
 	return err
 }
 
-// SetLimits implements sandbox.Runtime. A zero CPU or memory limit is sent empty, which Incus takes as unset: a
-// limit taken back in the settings is then lifted on the instance too, not kept from an earlier start.
+// SetLimits implements sandbox.Runtime. A zero CPU, memory or process limit is sent empty, which Incus takes as
+// unset: a limit taken back in the settings is then lifted on the instance too, not kept from an earlier start.
 func (c *Client) SetLimits(ctx context.Context, name string, l sandbox.Limits) error {
-	config := map[string]string{"limits.cpu": "", "limits.memory": ""}
+	config := map[string]string{"limits.cpu": "", "limits.memory": "", "limits.processes": ""}
 	pinned := c.limits(ctx, config, l)
 	err := c.sync(ctx, http.MethodPatch, inst(name), map[string]any{"config": config})
 	if err != nil && pinned != "" {

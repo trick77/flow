@@ -21,6 +21,11 @@ const (
 	// browsers): far above a race-enabled Go build or a Playwright run, low enough to stop a fork bomb before the
 	// sandbox's own units (flowd, terminals, other sessions) starve.
 	DefaultSessionTasks = 4096
+	// DefaultSandboxProcesses bounds the one sandbox's processes as a whole: units have their TasksMax, but a
+	// `docker run` from a session lands in the inner docker.service, which has none. Without it a loop in an inner
+	// container reached 10'678 processes in 12 s, still growing (measured on Incus 6.0.4); this ends it at room for
+	// eight sessions at DefaultSessionTasks.
+	DefaultSandboxProcesses = 8 * DefaultSessionTasks
 	// DefaultSandboxMemoryReserveMiB is the host RAM kept out of the one sandbox: Flow, Traefik and the host.
 	DefaultSandboxMemoryReserveMiB = 4 << 10
 	// MinSandboxMemoryMiB is the least the one sandbox may get: a guard against a reserve that leaves the sandbox
@@ -68,6 +73,20 @@ func SandboxMemoryFromHost(hostBytes, reserveMiB int64) (int64, error) {
 			"sandbox, want at least %d MiB", hostBytes>>20, reserveMiB, limit>>20, MinSandboxMemoryMiB)
 	}
 	return limit, nil
+}
+
+// loadSandboxProcesses reads BACKEND_SANDBOX_PROCESSES, the sandbox's limits.processes (0: no limit). A limit below
+// the session's TasksMax is refused: one session could then take every process the sandbox has and starve flowd.
+func loadSandboxProcesses(r *env.Reader, sessionTasks int) int {
+	n := r.Int("BACKEND_SANDBOX_PROCESSES", DefaultSandboxProcesses)
+	switch {
+	case n < 0:
+		r.Fail("BACKEND_SANDBOX_PROCESSES: %d, want 0 (no limit) or more", n)
+	case n > 0 && sessionTasks > 0 && n < sessionTasks:
+		r.Fail("BACKEND_SANDBOX_PROCESSES: %d, below BACKEND_SESSION_TASKS_MAX %d: one session could starve flowd",
+			n, sessionTasks)
+	}
+	return n
 }
 
 // SessionLimits bound one session host unit and everything its agent runs. Zero leaves a bound unset.

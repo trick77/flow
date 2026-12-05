@@ -66,6 +66,16 @@ func TestLoad_limits(t *testing.T) {
 	if cfg.SandboxReservedCPUs != 1 {
 		t.Errorf("reserved cpus %d, want 1", cfg.SandboxReservedCPUs)
 	}
+	if cfg.SandboxProcesses != 32768 {
+		t.Errorf("sandbox processes %d, want 32768", cfg.SandboxProcesses)
+	}
+	cfg, err = Load(lookup(oidcVars(map[string]string{"BACKEND_SANDBOX_PROCESSES": "0"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SandboxProcesses != 0 {
+		t.Errorf("sandbox processes %d, want 0", cfg.SandboxProcesses)
+	}
 	cfg, err = Load(lookup(oidcVars(map[string]string{"BACKEND_SANDBOX_RESERVED_CPUS": "0"})))
 	if err != nil {
 		t.Fatal(err)
@@ -100,6 +110,8 @@ func TestLoad_limits(t *testing.T) {
 		"negative tasks":          {"BACKEND_SESSION_TASKS_MAX": "-1"},
 		"negative cpus":           {"BACKEND_SANDBOX_CPUS": "-1"},
 		"negative reserved cpus":  {"BACKEND_SANDBOX_RESERVED_CPUS": "-1"},
+		"negative processes":      {"BACKEND_SANDBOX_PROCESSES": "-1"},
+		"processes below tasks":   {"BACKEND_SANDBOX_PROCESSES": "1000", "BACKEND_SESSION_TASKS_MAX": "2000"},
 		"bad replay":              {"BACKEND_SESSION_REPLAY": "maybe"},
 	} {
 		if _, err := Load(lookup(oidcVars(extra))); err == nil {

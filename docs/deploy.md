@@ -78,6 +78,7 @@ Settings in `.env` for this host:
 | `BACKEND_SANDBOX_MEMORY_RESERVE_MIB` | default `4096` (the sandbox gets the host's RAM less 4 GiB for the host, Docker and Flow) |
 | `BACKEND_SANDBOX_CPUS` | `0` (all of the host's threads but the reserved ones) |
 | `BACKEND_SANDBOX_RESERVED_CPUS` | `1` (the host's lowest thread stays the host's; 0: no reserve) |
+| `BACKEND_SANDBOX_PROCESSES` | default `32768` (the sandbox's process limit, inner Docker containers included; 0: off; at least `BACKEND_SESSION_TASKS_MAX`) |
 
 Measured: an idle session uses about 0.25 GiB and a full project check peaks near 4 GiB, so the sandbox's limit
 holds many idle sessions and several builds; builds are not CPU-capped, parallel builds share the host's threads.

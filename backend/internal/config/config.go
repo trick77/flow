@@ -55,6 +55,9 @@ type Config struct {
 	// SandboxReservedCPUs is how many of the host's lowest threads the sandbox is kept off when SandboxCPUs is 0, so
 	// the host keeps them however much the sandbox builds (0: no reserve).
 	SandboxReservedCPUs int
+	// SandboxProcesses is the sandbox's limits.processes, its process count with every unit and inner container
+	// included (0: no limit).
+	SandboxProcesses int
 	// Session bounds each session host unit and everything its agent runs (systemd MemoryMax, CPUQuota, TasksMax;
 	// MemorySwapMax=0 always).
 	Session SessionLimits
@@ -202,6 +205,7 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg.SandboxMemoryReserveMiB = loadSandboxMemoryReserve(r)
 	refuseRetiredMemory(r)
 	cfg.Session = loadSessionLimits(r, cfg.SandboxCPUs)
+	cfg.SandboxProcesses = loadSandboxProcesses(r, cfg.Session.Tasks)
 	if cfg.SandboxReservedCPUs < 0 {
 		r.Fail("BACKEND_SANDBOX_RESERVED_CPUS: want 0 (no reserve) or more")
 	}
