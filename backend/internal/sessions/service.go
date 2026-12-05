@@ -76,6 +76,9 @@ type Service struct {
 	// CloseTerminals closes a session's terminals in its sandbox (the terminals area's ids) when the session is
 	// stopped or archived: a shell left running would keep the session's credential. nil closes none.
 	CloseTerminals func(ctx context.Context, api flowdproto.API, sessionID string) error
+	// Archived is told, after each archive that marked the session archived (its cleanup pending or not), the
+	// session's id: the previews area drops what it keeps of it at once. Must not block. nil: nobody.
+	Archived func(sessionID string)
 	// Titles, when set, names a session created with a first message and no title of the owner's after that
 	// message, in the background (internal/helper); nil keeps the title derived from the message.
 	Titles Titler
@@ -1351,7 +1354,8 @@ func (s *Service) CommandHeld(ctx context.Context, id, cmdID string, kind event.
 // stop closes the session's terminals and stops its host (remove: also drops its worktrees, branches, directory,
 // claim and agent state; the log and spec stay). A
 // session flowd does not know has nothing to stop. The host is stopped even when closing a terminal failed: both
-// failures are returned.
+// failures are returned. A remove whose host stopped but whose leftovers stayed (flowdproto.ErrCleanupIncomplete)
+// counts as a stopped host.
 func (s *Service) stop(ctx context.Context, api flowdproto.API, id string, remove bool) error {
 	var errs []error
 	if s.CloseTerminals != nil {
@@ -1361,17 +1365,48 @@ func (s *Service) stop(ctx context.Context, api flowdproto.API, id string, remov
 	}
 	if err := api.StopSession(ctx, id, remove); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
 		errs = append(errs, err)
+		if errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+			s.hostStopped(ctx, api, id)
+		}
 	} else {
 		s.hostStopped(ctx, api, id)
 	}
 	return errors.Join(errs...)
 }
 
+// cleanupIncomplete reports whether err is flowdproto.ErrCleanupIncomplete in every error it joins: the host
+// stopped, only leftovers stayed, which the sandbox's next bring-up removes (Sweep). One joined error of any other
+// kind (a terminal left open, a failing flowd) is no such failure.
+func cleanupIncomplete(err error) bool {
+	if err == nil || !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+		return false
+	}
+	if err == flowdproto.ErrCleanupIncomplete { //nolint:errorlint // the sentinel itself ends the walk
+		return true
+	}
+	switch u := err.(type) { //nolint:errorlint // walks the tree by hand: errors.Is answers for any one branch
+	case interface{ Unwrap() []error }:
+		for _, e := range u.Unwrap() {
+			if !cleanupIncomplete(e) {
+				return false
+			}
+		}
+		return true
+	case interface{ Unwrap() error }:
+		if inner := u.Unwrap(); errors.Is(inner, flowdproto.ErrCleanupIncomplete) {
+			return cleanupIncomplete(inner)
+		}
+	}
+	return true // matched by its own Is (flowdclient's error across the HTTP hop)
+}
+
 // Archive closes a session's terminals, stops its host and drops its work (the owner's drop: worktrees dirty or not,
 // branches with commits of their own or not, the agent's session state), then marks it archived and ends its
 // follower; its log stays readable. A stopped sandbox is not started for it: nothing of the session runs there, so
 // the session is marked archived with its cleanup pending, which the sandbox's next bring-up does (Sweep). One that
-// is not warm while its instance may run fails the archive. Archiving an archived session again changes nothing.
+// is not warm while its instance may run fails the archive. A remove that stopped the host but left leftovers
+// (flowdproto.ErrCleanupIncomplete, and no other failure) archives the session with its cleanup pending too.
+// Archiving an archived session again changes nothing.
 func (s *Service) Archive(ctx context.Context, id string) error {
 	return s.archive(ctx, id, true)
 }
@@ -1422,11 +1457,21 @@ func (s *Service) archive(ctx context.Context, id string, drop bool) error {
 		}
 		// Terminals and host are stopped already: only the remove is left.
 		if err := api.StopSession(ctx, id, true); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
-			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+			if !cleanupIncomplete(err) {
+				return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+			}
+			pending = true
+			s.Log.Warn("archived session's cleanup incomplete, retried at the next sandbox start", "session", id,
+				"err", err)
 		}
 	} else if !pending {
 		if err := s.stop(ctx, api, id, true); err != nil {
-			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+			if !cleanupIncomplete(err) {
+				return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+			}
+			pending = true
+			s.Log.Warn("archived session's cleanup incomplete, retried at the next sandbox start", "session", id,
+				"err", err)
 		}
 	}
 	if err := s.Store.Archive(ctx, id, pending); err != nil && !errors.Is(err, ErrNotFound) {
@@ -1434,6 +1479,9 @@ func (s *Service) archive(ctx context.Context, id string, drop bool) error {
 	}
 	s.unfollow(id)
 	s.Publish(ctx, id)
+	if s.Archived != nil {
+		s.Archived(id)
+	}
 	return nil
 }
 
