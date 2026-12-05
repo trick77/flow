@@ -359,7 +359,19 @@ export interface Sandbox {
    * date.
    */
   outdated?: boolean;
+  step?: SandboxStep;
+  /** The repository (owner/name) the step works on; only with checkout and setup_script. */
+  stepRepo?: string;
 }
+
+/**
+ * The step a bring-up or a project's setup runs now; absent when none runs. create: the instance is
+ * made. start: it starts. connect: waiting for its address and flowd. flowd: flowd is delivered. env:
+ * the environment is pushed. checkout: a repository is cloned or fetched. setup_script: a repository's
+ * setup script runs.
+ */
+export type SandboxStep = "create" | "start" | "connect" | "flowd" | "env" | "checkout" | "setup_script";
+export const SANDBOX_STEP_VALUES: readonly SandboxStep[] = ["create", "start", "connect", "flowd", "env", "checkout", "setup_script"];
 
 export interface Harness {
   /** "claude" or "opencode". */

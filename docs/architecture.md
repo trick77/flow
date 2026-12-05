@@ -914,6 +914,12 @@ push flowd, `Hello`, `PUT /v1/env`, clone every project's repos not yet on the w
 "Setup scripts") → `warm` → `stopping` → `stopped` (filesystem kept) → `setup` again on demand (no re-clone, an
 unchanged setup script not run again). The sandbox stays up: it stops only by hand or for a rebuild; there is no stop of the
 whole sandbox for memory (the earlier least-recently-used stop is gone).
+While a bring-up or a project's setup works, the API's `Sandbox.step` names the phase (`create`, `start`,
+`connect`, `flowd`, `env`, `checkout`, `setup_script`), `stepRepo` the repository of the last two; absent when
+none runs. In memory only (no column): each piece of work (the bring-up, each project's sync, which run at once
+under their project's lock) owns its step and drops it when it ends, failed or not; the latest one that names a
+step is reported. A session's start (`ProjectReady`) names no checkout: its fetch of a set-up project is no setup
+and publishes nothing; a script it really starts is named.
 
 **Session idle.** Per session: a session's host stops after `BACKEND_SESSION_IDLE_STOP` (default 60 min, 0 off)
 without activity: a command (message, reply, interrupt, settings), a log event, a `Touch` (a preview request),
@@ -1156,6 +1162,8 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   bring-up holds the lock). `sandbox.updated` carries the sandbox, so the header chip and Settings follow setup →
   warm from the app stream alone; the browser never applies an answer's sandbox, which may be older than an event
   already shown. A sandbox row that cannot be read publishes no `sandbox.updated` (never a made-up `none`).
+  A change of the reported `step`/`stepRepo` publishes `sandbox.updated` too, only when it changed; a reload of
+  the sandbox (`Lookup`) carries it, so a reconnecting browser gets the running step.
 - At Flow's start, before any follower runs, a row still `setup` or `stopping` was left by an operation cut off (a
   restart mid bring-up, a store error after the state was written) and turns `failed` (`Manager.Reconcile`): start
   and rebuild work from there. Incus is not asked at that point. Pending project cleanups run at the next bring-up

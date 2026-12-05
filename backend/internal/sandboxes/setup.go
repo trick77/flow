@@ -168,7 +168,7 @@ func (m *Manager) bringIn(ctx context.Context, api flowdproto.API, p projects.Pr
 	} else if err != nil {
 		return err
 	}
-	return m.syncProject(ctx, api, p, recheck)
+	return m.syncProject(ctx, api, p, recheck, true)
 }
 
 // syncProject makes sure the project's main checkouts exist (cloned, else fetched) and brings their setup scripts
@@ -180,15 +180,24 @@ func (m *Manager) bringIn(ctx context.Context, api flowdproto.API, p projects.Pr
 // results gone, so every job is asked for again and a gone one runs; a kept one only answers); running is waited for
 // on the same job. The answer: nil when every repository is done or has no script; ErrSetupFailed when one failed;
 // another error when one could not be settled (flowd away, a job cut off: it stays running for the next look).
-func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p projects.Project, recheck bool) error {
+// The sync names its step (Sandbox.step) through an owner of its own: checkout per repository only with
+// nameCheckout (a setup: a bring-up, a new project, a retry), never before a session's start (ProjectReady), whose
+// fetch of a set-up project is no setup and tells nothing; setup_script whenever a job really starts.
+func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p projects.Project, recheck,
+	nameCheckout bool) error {
 	repos, err := m.Projects.Repos(ctx, p.ID)
 	if err != nil {
 		return fmt.Errorf("repos of project %s: %w", p.ID, err)
 	}
+	steps := m.beginStep()
+	defer steps.end()
 	states := make([]flowdproto.RepoState, len(repos))
 	broken := make([]bool, len(repos))
 	var failed, unsettled []error
 	for i, r := range repos {
+		if nameCheckout {
+			steps.set(apitypes.SandboxStepCheckout, r.FullName)
+		}
 		rs, err := api.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: r.FullName, DefaultBranch: r.DefaultBranch,
 			ProjectDir: p.Dir})
 		if err != nil && (errors.Is(err, flowdproto.ErrUnavailable) || ctx.Err() != nil) {
@@ -208,12 +217,13 @@ func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p project
 		}
 		states[i] = rs
 	}
+	steps.set("", "") // the checkouts are made; a script that really runs names its step
 	for i := range repos {
 		r := &repos[i]
 		if broken[i] {
 			continue
 		}
-		if err := m.syncRepo(ctx, api, p, r, states[i].SetupBlob, recheck); errors.Is(err, ErrSetupFailed) {
+		if err := m.syncRepo(ctx, api, p, r, states[i].SetupBlob, recheck, steps); errors.Is(err, ErrSetupFailed) {
 			failed = append(failed, err)
 		} else if err != nil {
 			unsettled = append(unsettled, err)
@@ -225,9 +235,10 @@ func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p project
 	return errors.Join(unsettled...)
 }
 
-// syncRepo is syncProject's step for one repository whose checkout worked; blob is its script ("" none).
+// syncRepo is syncProject's step for one repository whose checkout worked; blob is its script ("" none). steps is
+// the sync's step owner: setup_script while its job runs.
 func (m *Manager) syncRepo(ctx context.Context, api flowdproto.API, p projects.Project, r *projects.Repo,
-	blob string, recheck bool) error {
+	blob string, recheck bool, steps *stepper) error {
 	if blob == "" {
 		if r.SetupHash != "" || r.SetupStatus != projects.SetupNone {
 			m.setRepo(ctx, p.ID, r, "", r.SetupAttempt, projects.SetupNone)
@@ -253,9 +264,11 @@ func (m *Manager) syncRepo(ctx context.Context, api flowdproto.API, p projects.P
 		Repo: r.FullName, ProjectDir: p.Dir, DefaultBranch: r.DefaultBranch,
 		Limits: m.setupLimits(), TimeoutSeconds: int(m.setupTimeout() / time.Second)}
 	t0 := time.Now()
+	steps.set(apitypes.SandboxStepSetupScript, r.FullName)
 	jctx, cancel := context.WithTimeout(ctx, m.setupTimeout()+setupGrace)
 	st, err := m.waitJob(jctx, api, spec)
 	cancel()
+	steps.set("", "")
 	if err != nil {
 		// Not the script's result: the repository runs on (or again) at the next look.
 		if r.SetupStatus != projects.SetupRunning {
@@ -331,7 +344,7 @@ func (m *Manager) ProjectReady(ctx context.Context, api flowdproto.API, projectI
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx),
 		bringTimeout+time.Duration(len(repos))*(m.setupTimeout()+setupGrace))
 	defer cancel()
-	err = m.syncProject(wctx, api, p, false)
+	err = m.syncProject(wctx, api, p, false, false)
 	switch {
 	case err == nil:
 		return nil

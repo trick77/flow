@@ -163,6 +163,8 @@ type Manager struct {
 	// setup log (guarded by mu).
 	projectLocks map[string]chan struct{}
 	repoErrs     map[string]string
+	// steppers are the steps' owners still running, in the order they began (beginStep; guarded by mu).
+	steppers []*stepper
 	// cleanupMu serializes Cleanup's passes; cleaning holds the passes a delete started (cleanupIfWarm).
 	cleanupMu sync.Mutex
 	cleaning  sync.WaitGroup
@@ -486,6 +488,7 @@ func (m *Manager) settle(ctx context.Context, sb *Sandbox, state, errCode string
 	if err := m.Store.SetState(ctx, sb.ID, state, errCode); err != nil {
 		m.Log.Error("sandbox state", "sandbox", sb.Instance, "err", err)
 	}
+	m.clearSteps()
 	m.settled()
 	if state == StateFailed && !wasFailed && m.Failed != nil {
 		m.Failed()
@@ -500,6 +503,93 @@ func onTheWay(state string) bool {
 func (m *Manager) stoppedUnexpectedly() {
 	if m.StoppedUnexpectedly != nil {
 		m.StoppedUnexpectedly()
+	}
+}
+
+// stepState is a step with the repository it works on, the API's Sandbox.step and stepRepo.
+type stepState struct {
+	step apitypes.SandboxStep
+	repo string
+}
+
+// stepper owns one piece of work's step (a bring-up, one project's sync): a bring-up and the syncs of several projects
+// run at once (the syncs under their project's lock only), and one ending must not clear another's step. The API
+// reports the step of the latest one that began and names one.
+type stepper struct {
+	m     *Manager
+	cur   stepState
+	ended bool
+}
+
+// beginStep begins an owner with no step; its end drops it. Nothing is told until it names one.
+func (m *Manager) beginStep() *stepper {
+	s := &stepper{m: m}
+	m.mu.Lock()
+	m.steppers = append(m.steppers, s)
+	m.mu.Unlock()
+	return s
+}
+
+// set names the step the owner runs now ("" none) and tells Changed when the reported one changed.
+func (s *stepper) set(step apitypes.SandboxStep, repo string) {
+	m := s.m
+	m.mu.Lock()
+	if s.ended {
+		m.mu.Unlock()
+		return
+	}
+	before := m.stepLocked()
+	s.cur = stepState{step: step, repo: repo}
+	changed := m.stepLocked() != before
+	m.mu.Unlock()
+	if changed {
+		m.changed()
+	}
+}
+
+// end drops the owner (once; later calls and sets do nothing) and tells Changed when the reported step changed.
+func (s *stepper) end() {
+	m := s.m
+	m.mu.Lock()
+	if s.ended {
+		m.mu.Unlock()
+		return
+	}
+	s.ended = true
+	before := m.stepLocked()
+	m.steppers = slices.DeleteFunc(m.steppers, func(o *stepper) bool { return o == s })
+	changed := m.stepLocked() != before
+	m.mu.Unlock()
+	if changed {
+		m.changed()
+	}
+}
+
+// stepLocked is the step reported now: the latest owner's that names one. Called with mu held.
+func (m *Manager) stepLocked() stepState {
+	for i := len(m.steppers) - 1; i >= 0; i-- {
+		if m.steppers[i].cur.step != "" {
+			return m.steppers[i].cur
+		}
+	}
+	return stepState{}
+}
+
+// currentStep is the step reported now (stepLocked).
+func (m *Manager) currentStep() stepState {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.stepLocked()
+}
+
+// clearSteps blanks every owner's step without telling: an outcome that leaves the sandbox not running (settle) or a
+// dropped instance ends what they work on; the caller's own event carries it. An owner still running names its next
+// step again.
+func (m *Manager) clearSteps() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.steppers {
+		s.cur = stepState{}
 	}
 }
 
@@ -630,6 +720,8 @@ func (m *Manager) ensure(ctx context.Context, mayStart, wait bool) (flowdproto.A
 // stopped or misplaced: this call creates, starts or moves it.
 func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart bool, touched *bool) (cachedAPI, error) {
 	t0 := time.Now()
+	steps := m.beginStep()
+	defer steps.end() // every early return: before the caller records the outcome
 	if !m.Network.Configured() {
 		return cachedAPI{}, errors.New("sandbox network not configured")
 	}
@@ -655,6 +747,7 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart bool, touched
 		if lerr != nil {
 			return cachedAPI{}, lerr
 		}
+		steps.set(apitypes.SandboxStepCreate, "")
 		err = m.Runtime.Create(ctx, sandbox.Spec{Name: sb.Instance, Image: m.Image, NIC: nic, Nesting: true,
 			Limits: limits})
 		if err != nil {
@@ -730,18 +823,22 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart bool, touched
 			return cachedAPI{}, ErrNotWarm
 		}
 		started, *touched = true, true
+		steps.set(apitypes.SandboxStepStart, "")
 		if err := m.start(ctx, st, nic); err != nil {
 			return cachedAPI{}, err
 		}
 	}
-	api, err := m.greet(ctx, sb, addr, started, t0)
+	api, err := m.greet(ctx, sb, addr, started, t0, steps)
 	return cachedAPI{api: api, addr: addr}, err
 }
 
 // greet waits for the guest to have its address, then for flowd (delivering it when its version differs), brings
 // every project in (checkouts and setup scripts, setup.go), and records the sandbox warm. A project whose checkout
-// or script fails is blocked on its own; the others and the sandbox go on.
-func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, started bool, t0 time.Time) (flowdproto.API, error) {
+// or script fails is blocked on its own; the others and the sandbox go on. steps is the bring-up's step owner; each
+// project's sync names its own steps.
+func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, started bool, t0 time.Time,
+	steps *stepper) (flowdproto.API, error) {
+	steps.set(apitypes.SandboxStepConnect, "")
 	st, err := m.poll(ctx, func() (sandbox.State, bool, error) {
 		st, err := m.Runtime.State(ctx, sb.Instance)
 		return st, st.IPv4 == addr.String(), err
@@ -765,6 +862,7 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 	hello, err := m.hello(ctx, api, started && sb.FlowdVersion != "", true)
 	if err != nil || hello.Release != rel {
 		t2 := time.Now()
+		steps.set(apitypes.SandboxStepFlowd, "")
 		if err := m.deliver(ctx, sb.Instance, st.Arch, token, rel); err != nil {
 			return nil, fmt.Errorf("deliver flowd: %w", err)
 		}
@@ -778,9 +876,11 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 			"ms", time.Since(t2).Milliseconds())
 	}
 	// After any delivery's restart: a restarted flowd holds no set.
+	steps.set(apitypes.SandboxStepEnv, "")
 	if err := m.pushEnv(ctx, api); err != nil {
 		return nil, fmt.Errorf("environment: %w", err)
 	}
+	steps.set("", "") // the projects' syncs below name their own
 	// A reconnect to a running instance (Flow restarted) read no host RAM: the setup scripts below and the sessions
 	// need the session limits. Unreadable now, the next bring-up reads it again; the sandbox's own limit holds.
 	if !m.sessionDerived() {
@@ -812,6 +912,7 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 	if err := m.Store.Put(ctx, *sb); err != nil {
 		return nil, err
 	}
+	steps.end() // the warm event carries no step
 	m.settled()
 	m.Log.Info("sandbox warm", "sandbox", sb.Instance, "address", st.IPv4, "flowd", hello.Version,
 		"ms", time.Since(t0).Milliseconds())
@@ -1254,6 +1355,7 @@ func (m *Manager) dropInstance(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	m.clearSteps() // the instance goes: no step of it runs on (setState tells)
 	m.setState(ctx, &sb, StateSetup)
 	if err := m.removeInstance(ctx, sb.Instance); err != nil {
 		// ctx may be what ran out: the failure is recorded all the same.
@@ -1401,9 +1503,11 @@ func (m *Manager) Lookup(ctx context.Context) (apitypes.Sandbox, error) {
 	if err != nil {
 		return apitypes.Sandbox{State: apitypes.SandboxStateNone}, err
 	}
+	step := m.currentStep()
 	return apitypes.Sandbox{State: apitypes.SandboxState(sb.State), Busy: m.Busy(),
 		ErrorCode: apitypes.ErrorCode(sb.ErrorCode), LastUsedAt: sb.LastUsedAt, FlowdVersion: sb.FlowdVersion,
-		Harnesses: harnessVersions(sb.Harnesses), Outdated: harness.Outdated(sb.Harnesses) || m.isImageStale()}, nil
+		Harnesses: harnessVersions(sb.Harnesses), Outdated: harness.Outdated(sb.Harnesses) || m.isImageStale(),
+		Step: step.step, StepRepo: step.repo}, nil
 }
 
 // harnessVersions is the API's list of the reported versions, in harness.IDs order.
