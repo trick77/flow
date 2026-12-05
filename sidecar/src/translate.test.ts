@@ -51,6 +51,7 @@ function translator(
     mode?: PermissionMode;
     prior?: number;
     resumed?: boolean;
+    contextLimit?: () => number | undefined;
   } = {},
 ) {
   return new Translator({
@@ -59,6 +60,7 @@ function translator(
     mode: () => opts.mode ?? "ask",
     priorCostUsd: opts.prior ?? 0,
     resumed: opts.resumed,
+    contextLimit: opts.contextLimit,
     now: opts.now ?? (() => 0),
   });
 }
@@ -2620,5 +2622,170 @@ describe("user messages passed through", () => {
     expect(JSON.stringify(out)).not.toContain(data);
     expect(JSON.stringify(m)).toContain(data);
     expect(JSON.stringify(out)).toContain(`"bytes":${png.length}`);
+  });
+});
+
+describe("context window", () => {
+  const base = { uuid: U, session_id: SID };
+
+  function answer(
+    id: string,
+    usage: Record<string, number>,
+    parent: string | null = null,
+  ): SDKAssistantMessage {
+    const m = assistant(id, [{ type: "text", text: "Hi." }], parent);
+    (m.message as unknown as { usage: unknown }).usage = usage;
+    return m;
+  }
+
+  function compacted(post: number): SDKMessage {
+    return {
+      ...base,
+      type: "system",
+      subtype: "compact_boundary",
+      compact_metadata: {
+        trigger: "auto",
+        pre_tokens: 360000,
+        post_tokens: post,
+      },
+    } as unknown as SDKMessage;
+  }
+
+  it("a main-thread answer reports its input as the last draft", () => {
+    const tr = translator();
+    const out = valid(
+      tr.translate(
+        answer("msg_1", {
+          input_tokens: 10,
+          cache_creation_input_tokens: 200,
+          cache_read_input_tokens: 3000,
+          output_tokens: 50,
+        }),
+        turn(),
+      ).drafts,
+    );
+    expect(out).toEqual([
+      { kind: "assistant.text", data: { blockId: "msg_1:0", text: "Hi." } },
+      { kind: "context.updated", data: { tokens: 3210 } },
+    ]);
+  });
+
+  it("only a changed value goes out", () => {
+    const tr = translator();
+    const usage = { input_tokens: 10, cache_read_input_tokens: 90 };
+    tr.translate(answer("msg_1", usage), turn());
+    const same = valid(tr.translate(answer("msg_1", usage), turn()).drafts);
+    expect(same.map((d) => d.kind)).toEqual(["assistant.text"]);
+    const changed = valid(
+      tr.translate(
+        answer("msg_2", { input_tokens: 20, cache_read_input_tokens: 90 }),
+        turn(),
+      ).drafts,
+    );
+    expect(changed.at(-1)).toEqual({
+      kind: "context.updated",
+      data: { tokens: 110 },
+    });
+    expect(changed.filter((d) => d.kind === "context.updated")).toHaveLength(1);
+  });
+
+  it("a subagent's answer and an answer without usage never report", () => {
+    const tr = translator();
+    const sub = valid(
+      tr.translate(answer("msg_s", { input_tokens: 500 }, "toolu_1"), turn())
+        .drafts,
+    );
+    expect(sub.some((d) => d.kind === "context.updated")).toBe(false);
+    const bare = valid(
+      tr.translate(assistant("msg_b", [{ type: "text", text: "x" }]), turn())
+        .drafts,
+    );
+    expect(bare.some((d) => d.kind === "context.updated")).toBe(false);
+    const zero = valid(
+      tr.translate(answer("msg_z", { input_tokens: 0 }), turn()).drafts,
+    );
+    expect(zero.some((d) => d.kind === "context.updated")).toBe(false);
+  });
+
+  it("carries the limit only while the closure knows one", () => {
+    let limit: number | undefined = 367000.4;
+    const tr = translator({ contextLimit: () => limit });
+    const known = valid(
+      tr.translate(answer("msg_1", { input_tokens: 100 }), turn()).drafts,
+    );
+    expect(known.at(-1)).toEqual({
+      kind: "context.updated",
+      data: { tokens: 100, limit: 367000 },
+    });
+    limit = undefined;
+    const unknown = valid(
+      tr.translate(answer("msg_2", { input_tokens: 200 }), turn()).drafts,
+    );
+    expect(unknown.at(-1)).toEqual({
+      kind: "context.updated",
+      data: { tokens: 200 },
+    });
+    expect(unknown.at(-1)?.data).not.toHaveProperty("limit");
+  });
+
+  it("a compaction reports the size after it", () => {
+    const tr = translator({ contextLimit: () => 367000 });
+    const out = valid(tr.translate(compacted(42000)).drafts);
+    expect(out.map((d) => d.kind)).toEqual(["notice", "context.updated"]);
+    expect(out[1]).toEqual({
+      kind: "context.updated",
+      data: { tokens: 42000, limit: 367000 },
+    });
+    const none = valid(tr.translate(compacted(0)).drafts);
+    expect(none.map((d) => d.kind)).toEqual(["notice"]);
+  });
+
+  it("a changed limit reports the last size again, an unchanged one nothing", () => {
+    let limit: number | undefined;
+    const tr = translator({ contextLimit: () => limit });
+    // No size known yet: a limit alone says nothing.
+    limit = 367000;
+    expect(tr.contextLimitChanged()).toBeUndefined();
+    limit = undefined;
+    tr.translate(answer("msg_1", { input_tokens: 100 }), turn());
+    expect(tr.contextLimitChanged()).toBeUndefined();
+    limit = 367000;
+    expect(valid([tr.contextLimitChanged()!])).toEqual([
+      { kind: "context.updated", data: { tokens: 100, limit: 367000 } },
+    ]);
+    expect(tr.contextLimitChanged()).toBeUndefined();
+    // The same size under another limit is a change for an answer too.
+    limit = 967000;
+    const out = valid(
+      tr.translate(answer("msg_2", { input_tokens: 100 }), turn()).drafts,
+    );
+    expect(out.at(-1)).toEqual({
+      kind: "context.updated",
+      data: { tokens: 100, limit: 967000 },
+    });
+    expect(tr.contextLimitChanged()).toBeUndefined();
+    const ended = valid(tr.translate(result(), turn()).drafts).at(-1);
+    expect((ended?.data as { context?: unknown }).context).toEqual({
+      tokens: 100,
+      limit: 967000,
+    });
+  });
+
+  it("turn.ended carries the last value, none when nothing was reported", () => {
+    const quiet = translator();
+    const bare = valid(quiet.translate(result(), turn()).drafts).at(-1);
+    expect(bare?.kind).toBe("turn.ended");
+    expect(bare?.data).not.toHaveProperty("context");
+
+    const tr = translator({ contextLimit: () => 400000 });
+    tr.translate(answer("msg_1", { input_tokens: 100 }), turn());
+    tr.translate(compacted(50), turn());
+    tr.endQuery();
+    const ended = valid(tr.translate(result(), turn()).drafts).at(-1);
+    expect(ended?.kind).toBe("turn.ended");
+    expect((ended?.data as { context?: unknown }).context).toEqual({
+      tokens: 50,
+      limit: 400000,
+    });
   });
 });
