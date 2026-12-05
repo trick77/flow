@@ -17,6 +17,7 @@ import type {
 } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
 import { AgentPill } from "../shell/AgentPill";
+import { shortBranch } from "../shell/branch";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { SIDEBAR_ID } from "../shell/drawer";
 import { Icon, type IconName } from "../shell/Icon";
@@ -213,7 +214,7 @@ function SessionRow({
         )}
         <span className="s-branch">
           <Icon name="branch" />
-          <span>{session.branch}</span>
+          <span title={session.branch}>{shortBranch(session.branch)}</span>
           {session.repos.length > 1 && (
             <span className="s-repos">
               {t("repoCount", {

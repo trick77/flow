@@ -19,6 +19,7 @@ import type {
 } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
 import { openPreview, previewsOn, usePreviewSession } from "../preview";
+import { shortBranch } from "../shell/branch";
 import { ErrorBoundary } from "../shell/ErrorBoundary";
 import { Icon } from "../shell/Icon";
 import { readStored, STORAGE_KEYS, writeStored } from "../shell/storage";
@@ -229,7 +230,9 @@ function DiffBody({
       <div className="rp-meta">
         <Icon name="repo" />
         <span className="mono rp-repo">{diff.repo}</span>
-        <span>{t("versus", { branch, base: diff.baseRef })}</span>
+        <span title={branch}>
+          {t("versus", { branch: shortBranch(branch), base: diff.baseRef })}
+        </span>
         <span className="hdr-spacer" />
         <Counts added={totals.added} removed={totals.removed} />
       </div>

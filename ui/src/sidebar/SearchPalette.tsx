@@ -267,7 +267,7 @@ export function SearchPalette({
                         <Marked parts={r.project} />
                       </span>
                       <Icon name="branch" />
-                      <span className="pal-branch">
+                      <span className="pal-branch" title={r.session.branch}>
                         <Marked parts={r.branch} />
                       </span>
                     </span>

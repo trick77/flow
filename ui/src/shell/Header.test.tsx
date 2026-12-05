@@ -47,7 +47,20 @@ describe("Header", () => {
     fireEvent.change(field(), { target: { value: " Fix the flaky test " } });
     fireEvent.keyDown(field(), { key: "Enter" });
     expect(onRename).toHaveBeenCalledWith("Fix the flaky test");
-    expect(screen.getByText("flow/fix")).toBeInTheDocument();
+    // The branch chip drops Flow's prefix; the full name is its tooltip.
+    // Screen readers read the hidden word first: "Branch fix".
+    const chip = screen.getByText("fix").closest(".branch-chip");
+    expect(chip).toHaveAttribute("title", "flow/fix");
+    expect(chip).toHaveTextContent(`${en.shell.branch} fix`);
+    expect(screen.getByText(en.shell.branch)).toHaveClass("sr-only");
+    expect(chip).not.toHaveAttribute("aria-label");
+    expect(screen.queryByText("flow/fix")).toBeNull();
+  });
+
+  it("shows a branch without Flow's prefix unchanged", () => {
+    render(<Header title="T" branch="feature/x" />);
+    const chip = screen.getByText("feature/x");
+    expect(chip.closest(".branch-chip")).toHaveAttribute("title", "feature/x");
   });
 
   // A blur that arrives after Escape or Enter but before the re-render runs

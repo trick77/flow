@@ -5,6 +5,7 @@ import { sandboxDot, sandboxStale } from "../api";
 import type { SandboxState } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
 import { projectBadge } from "./badge";
+import { shortBranch } from "./branch";
 import { MenuButton } from "./drawer";
 import { Icon } from "./Icon";
 import { useMenu } from "./useMenu";
@@ -181,7 +182,10 @@ export function ReposMenu({
           ref={menu}
         >
           <div className="pop-h">
-            {t("reposOnBranch")} <span className="mono">{branch}</span>
+            {t("reposOnBranch")}{" "}
+            <span className="mono" title={branch}>
+              {shortBranch(branch)}
+            </span>
           </div>
           {repos.map((r) => {
             const id = r.repoId;
@@ -270,9 +274,10 @@ export function Header({
         <Title title={title} onRename={onRename} />
       </div>
       {branch !== "" && (
-        <span className="chip branch-chip" title={t("branch")}>
+        <span className="chip branch-chip" title={branch}>
           <Icon name="branch" />
-          <span className="mono">{branch}</span>
+          <span className="sr-only">{t("branch")} </span>
+          <span className="mono">{shortBranch(branch)}</span>
         </span>
       )}
       {repos && repos.length > 1 && (

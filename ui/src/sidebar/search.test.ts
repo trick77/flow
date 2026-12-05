@@ -132,6 +132,23 @@ describe("searchSessions", () => {
     ]);
   });
 
+  it("shows a branch without Flow's prefix and still matches the full name", () => {
+    const list2 = [
+      s("one", "x", "2026-11-27T00:00:00Z", { branch: "flow/baue-shipo" }),
+      s("two", "y", "2026-11-26T00:00:00Z", { branch: "main" }),
+    ];
+    const [one] = searchSessions(list2, projectName, "flow/baue").items;
+    expect(one.session.id).toBe("one");
+    expect(one.branch).toEqual([{ text: "baue-shipo", hit: false }]);
+    const [hit] = searchSessions(list2, projectName, "shipo").items;
+    expect(hit.branch).toEqual([
+      { text: "baue-", hit: false },
+      { text: "shipo", hit: true },
+    ]);
+    const [plain] = searchSessions(list2, projectName, "main").items;
+    expect(plain.branch).toEqual([{ text: "main", hit: true }]);
+  });
+
   it("ranks more terms in the title higher", () => {
     expect(
       ids("fix login", [
