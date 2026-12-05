@@ -16,6 +16,19 @@ const buttons = () =>
     .queryAllByRole("button")
     .map((b) => b.textContent);
 
+// A setup log with a line, and one without (no repository has a setup script).
+const withLines = () =>
+  json(200, {
+    state: "setup",
+    lines: [
+      { n: 1, text: "== dev/a (web): .flow/setup.sh ==", header: true },
+      { n: 2, text: "installing" },
+    ],
+    run: "r1",
+  });
+const empty = () =>
+  json(200, { state: "setup", lines: [], run: "e3b0c44298fc1c14" });
+
 afterEach(() => vi.unstubAllGlobals());
 
 describe("SandboxSection", () => {
@@ -47,15 +60,18 @@ describe("SandboxSection", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("says a setup or stop left behind and offers start and rebuild", () => {
+  it("says a setup or stop left behind and offers start and rebuild", async () => {
+    routeFetch({ "GET /api/sandbox/setup-log": withLines() });
     for (const [state, text] of [
       ["setup", en.sandboxStaleSetup],
       ["stopping", en.sandboxStaleStop],
     ] as const) {
-      const { unmount } = render(<SandboxSection sandbox={{ state }} />);
+      const { unmount } = await act(async () =>
+        render(<SandboxSection sandbox={{ state }} />),
+      );
       expect(within(row()).getByRole("status")).toHaveTextContent(text);
       expect(within(row()).getByRole("status")).toHaveClass("pill-err");
-      // A setup's log is offered in state setup.
+      // A setup's log is offered in state setup, once it has lines.
       expect(buttons()).toEqual(
         state === "setup"
           ? [en.sandboxStart, en.sandboxRebuild, resources.en.projects.setupLog]
@@ -65,15 +81,16 @@ describe("SandboxSection", () => {
     }
   });
 
-  it("shows what runs while busy and offers nothing that would wait", () => {
+  it("shows what runs while busy and offers nothing that would wait", async () => {
+    routeFetch({ "GET /api/sandbox/setup-log": withLines() });
     for (const [state, text] of [
       ["setup", en.sandboxBusySetup],
       ["none", en.sandboxBusySetup],
       ["stopping", en.sandboxBusyStopping],
       ["warm", en.sandboxBusyWorking],
     ] as const) {
-      const { unmount } = render(
-        <SandboxSection sandbox={{ state, busy: true }} />,
+      const { unmount } = await act(async () =>
+        render(<SandboxSection sandbox={{ state, busy: true }} />),
       );
       expect(within(row()).getByRole("status")).toHaveTextContent(text);
       expect(within(row()).getByRole("status")).toHaveClass("pill-sun");
@@ -115,6 +132,7 @@ describe("SandboxSection", () => {
   it("asks before a rebuild and drops the question once busy", async () => {
     const calls = routeFetch({
       "POST /api/sandbox/rebuild": json(202, { state: "setup", busy: true }),
+      "GET /api/sandbox/setup-log": empty(),
     });
     const { rerender } = render(
       <SandboxSection sandbox={{ state: "warm", outdated: true }} />,
@@ -139,8 +157,8 @@ describe("SandboxSection", () => {
         screen.getByRole("button", { name: en.confirmRebuildAction }),
       );
     });
-    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
-      "POST /api/sandbox/rebuild",
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.url)).toEqual([
+      "/api/sandbox/rebuild",
     ]);
   });
 
@@ -182,18 +200,148 @@ describe("SandboxSection", () => {
     ).toBe("== dev/a (web): .flow/setup.sh ==\nexit 1");
   });
 
-  it("offers the setup log while a setup runs and closes it once warm", async () => {
-    const calls = routeFetch({
-      "GET /api/sandbox/setup-log": json(200, {
-        state: "setup",
-        lines: [
-          { n: 1, text: "== dev/a (web): .flow/setup.sh ==", header: true },
-          { n: 2, text: "installing" },
+  it("offers no setup log while a setup's log is empty, until it has lines", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const calls = routeFetch({
+        "GET /api/sandbox/setup-log": [
+          empty(),
+          json(503, { code: "sandbox_unavailable" }),
+          withLines(),
         ],
-      }),
-    });
+      });
+      await act(async () => {
+        render(<SandboxSection sandbox={{ state: "setup", busy: true }} />);
+      });
+      expect(buttons()).toEqual([]);
+      // A failed read counts as no lines; asking goes on.
+      await act(async () => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(buttons()).toEqual([]);
+      await act(async () => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(buttons()).toEqual([resources.en.projects.setupLog]);
+      expect(calls.map((c) => c.url)).toEqual([
+        "/api/sandbox/setup-log?tail=1",
+        "/api/sandbox/setup-log?tail=1",
+        "/api/sandbox/setup-log?tail=1",
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks a setup left behind once and does not follow it", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const calls = routeFetch({ "GET /api/sandbox/setup-log": empty() });
+      await act(async () => {
+        render(<SandboxSection sandbox={{ state: "setup" }} />);
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(10000);
+      });
+      expect(buttons()).toEqual([en.sandboxStart, en.sandboxRebuild]);
+      expect(calls.map((c) => c.url)).toEqual([
+        "/api/sandbox/setup-log?tail=1",
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("takes the offer back when a new run's log is empty", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      routeFetch({
+        "GET /api/sandbox/setup-log": [
+          withLines(),
+          withLines(),
+          // flowd does not answer: no run, the offer stays.
+          json(200, { state: "setup", lines: [], run: "" }),
+          empty(),
+        ],
+      });
+      // A setup to warm and into a new setup, batched: this component sees
+      // the state setup throughout.
+      const { rerender } = await act(async () =>
+        render(<SandboxSection sandbox={{ state: "setup", busy: true }} />),
+      );
+      expect(buttons()).toEqual([resources.en.projects.setupLog]);
+      rerender(
+        <SandboxSection
+          sandbox={{
+            state: "setup",
+            busy: true,
+            lastUsedAt: "2026-12-05T13:00:00Z",
+          }}
+        />,
+      );
+      for (let i = 0; i < 2; i++) {
+        await act(async () => {
+          vi.advanceTimersByTime(2000);
+        });
+        expect(buttons()).toEqual([resources.en.projects.setupLog]);
+      }
+      await act(async () => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(buttons()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens a rebuild after a failed setup with its log closed", async () => {
+    routeFetch({ "GET /api/sandbox/setup-log": withLines() });
     const { rerender } = render(
-      <SandboxSection sandbox={{ state: "setup", busy: true }} />,
+      <SandboxSection
+        sandbox={{ state: "failed", errorCode: "sandbox_setup_failed" }}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: resources.en.projects.setupLog }),
+      );
+    });
+    expect(
+      screen.getByLabelText(resources.en.projects.setupLog),
+    ).toBeInTheDocument();
+    await act(async () => {
+      rerender(<SandboxSection sandbox={{ state: "setup", busy: true }} />);
+    });
+    const toggle = screen.getByRole("button", {
+      name: resources.en.projects.setupLog,
+    });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByLabelText(resources.en.projects.setupLog)).toBeNull();
+  });
+
+  it("asks again for a setup started after one that had lines", async () => {
+    const calls = routeFetch({
+      "GET /api/sandbox/setup-log": [withLines(), empty()],
+    });
+    const { rerender } = await act(async () =>
+      render(<SandboxSection sandbox={{ state: "setup", busy: true }} />),
+    );
+    expect(buttons()).toEqual([resources.en.projects.setupLog]);
+    rerender(<SandboxSection sandbox={{ state: "warm" }} />);
+    await act(async () => {
+      rerender(<SandboxSection sandbox={{ state: "setup", busy: true }} />);
+    });
+    expect(buttons()).toEqual([]);
+    expect(calls.map((c) => c.url)).toEqual([
+      "/api/sandbox/setup-log?tail=1",
+      "/api/sandbox/setup-log?tail=1",
+    ]);
+  });
+
+  it("offers the setup log while a setup runs and closes it once warm", async () => {
+    const calls = routeFetch({ "GET /api/sandbox/setup-log": withLines() });
+    const { rerender } = await act(async () =>
+      render(<SandboxSection sandbox={{ state: "setup", busy: true }} />),
     );
     await act(async () => {
       fireEvent.click(
@@ -204,6 +352,7 @@ describe("SandboxSection", () => {
       screen.getByLabelText(resources.en.projects.setupLog).textContent,
     ).toBe("== dev/a (web): .flow/setup.sh ==\ninstalling");
     expect(calls.map((c) => c.url)).toEqual([
+      "/api/sandbox/setup-log?tail=1",
       "/api/sandbox/setup-log?tail=1000",
     ]);
     rerender(<SandboxSection sandbox={{ state: "warm" }} />);
@@ -216,16 +365,10 @@ describe("SandboxSection", () => {
   it("shows a setup left behind its log without following it", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
-      const calls = routeFetch({
-        "GET /api/sandbox/setup-log": json(200, {
-          state: "setup",
-          lines: [
-            { n: 1, text: "== dev/a (web): .flow/setup.sh ==", header: true },
-            { n: 2, text: "installing" },
-          ],
-        }),
+      const calls = routeFetch({ "GET /api/sandbox/setup-log": withLines() });
+      await act(async () => {
+        render(<SandboxSection sandbox={{ state: "setup" }} />);
       });
-      render(<SandboxSection sandbox={{ state: "setup" }} />);
       await act(async () => {
         fireEvent.click(
           screen.getByRole("button", { name: resources.en.projects.setupLog }),
@@ -238,6 +381,7 @@ describe("SandboxSection", () => {
         vi.advanceTimersByTime(6000);
       });
       expect(calls.map((c) => c.url)).toEqual([
+        "/api/sandbox/setup-log?tail=1",
         "/api/sandbox/setup-log?tail=1000",
       ]);
     } finally {
