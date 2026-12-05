@@ -1130,6 +1130,7 @@ export function SessionView({
                     running={running}
                     background={!down && folded.lateWork}
                     shellRunning={shown.shellRunning}
+                    context={folded.context}
                   />
                 </>
               }
