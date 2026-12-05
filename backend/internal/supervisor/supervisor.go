@@ -97,6 +97,10 @@ type Supervisor struct {
 	ocSyncTimeout time.Duration
 	ocHold        time.Duration
 	ocStartWait   time.Duration
+	// killProcs ends the processes an archived session left in a unit (killSessionProcs); procs is how the Linux
+	// version finds and signals them. Replaced by tests.
+	killProcs func(ctx context.Context, unit, sessionDir string) error
+	procs     procKill
 	// locks serializes work on one repository's main checkout (git takes its own lock and fails instead of waiting).
 	locks sync.Map
 	// logs holds one reader per session whose log was read (guarded by mu), so its seq index and the status read
@@ -154,6 +158,7 @@ func New(o Options) *Supervisor {
 	s.ocHold = 10 * time.Minute
 	s.ocStartWait = 15 * time.Second
 	s.dockerSock = s.p(dockerSocket)
+	s.killProcs, s.procs = s.killSessionProcs, defaultProcKill()
 	return s
 }
 
@@ -951,11 +956,12 @@ func (s *Supervisor) Session(ctx context.Context, id string) (flowdproto.Session
 
 // StopSession implements flowdproto.API. The host is told to shut down first (host.shutdown, now), so a turn it runs
 // ends in the log as interrupted with its open request expired, instead of staying open until a next start calls it
-// lost; then the unit is stopped and its environment file and secrets removed. Those need no spec: one that is
-// missing or unreadable (it lies in the agent's directory) must not keep a host with its credential running. Only
-// the remove step works from the spec: archive is the owner's drop. Every worktree goes, dirty or not, with its
-// branch, own commits or not; then the session directory, its claim, Claude's transcripts and session-env, the SDK
-// recording and the OpenCode session. The log (events.jsonl) and spec.json stay. A directory another session claims
+// lost; then the unit is stopped, its environment file and secrets removed and its terminals closed. Those need no
+// spec: one that is missing or unreadable (it lies in the agent's directory) must not keep a host with its credential
+// running. Only the remove step works from the spec: archive is the owner's drop. An OpenCode session goes from
+// opencode serve with the processes its agent left there, the session's containers go, every worktree goes, dirty or
+// not, with its branch, own commits or not; then the session directory, its claim, Claude's transcripts and
+// session-env and the SDK recording. The log (events.jsonl) and spec.json stay. A directory another session claims
 // is left alone.
 // Under the unit's lock, as EnsureSession.
 func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) error {
@@ -969,6 +975,14 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 		reason = event.ShutdownReasonArchive
 	}
 	if err := s.stopHost(ctx, id, reason); err != nil {
+		return err
+	}
+	// Every terminal of the session goes with it, whatever slot Flow opened it in.
+	if err := s.closeSessionTerminals(ctx, id); err != nil {
+		s.o.Log.Warn("stop: session terminals not closed", "session", id, "err", err)
+		if remove {
+			return cleanupIncomplete(err)
+		}
 		return err
 	}
 	sp, err := s.readSpec(id)
@@ -1002,7 +1016,15 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 		return cleanupIncomplete(err)
 	}
 	// From here the host is stopped: a failure leaves only leftovers, and a retry finds them (ErrCleanupIncomplete).
-	// Containers go first, while the worktrees they mount still exist: one left running would write into a
+	// An OpenCode session goes from opencode serve first, so no new turn starts there, then the processes its agent
+	// left in serve's unit end: found by their cwd, so the session directory must still exist.
+	if sp.Session.Provider == event.ProviderOpencode {
+		s.dropOpenCodeSession(ctx, id)
+		if err := s.killProcs(ctx, layout.OpenCodeUnit, sessionDir); err != nil {
+			return cleanupIncomplete(err)
+		}
+	}
+	// Containers go next, while the worktrees they mount still exist: one left running would write into a
 	// directory removed under it, and a retry must still find them by their mounts.
 	if err := s.removeSessionContainers(ctx, sessionDir); err != nil {
 		return cleanupIncomplete(err)
@@ -1040,9 +1062,6 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 	// The log's directory is the agent's (the host writes there): the same guard.
 	if err := removeTreeNoFollow(s.o.Root, path.Join(path.Dir(layout.EventLog(id)), layout.SDKRecording)); err != nil {
 		s.o.Log.Warn("archive: SDK recording not removed", "session", id, "err", err)
-	}
-	if sp.Session.Provider == event.ProviderOpencode {
-		s.dropOpenCodeSession(ctx, id)
 	}
 	return nil
 }

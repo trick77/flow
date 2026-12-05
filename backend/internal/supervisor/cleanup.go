@@ -74,14 +74,21 @@ func (s *Supervisor) dropSession(ctx context.Context, id string) error {
 	}
 	// The job removes the session directory next: containers mounting it go first. Only a directory flowd made
 	// (specSessionDir); the cleanup job runs again after a failure.
-	if dir, ok := specSessionDir(sp); ok {
+	dir, ok := specSessionDir(sp)
+	if ok {
 		if err := s.removeSessionContainers(ctx, dir); err != nil {
 			return err
 		}
 	}
-	// An archive keeps the spec, so an archived OpenCode session is found here too.
+	// An archive keeps the spec, so an archived OpenCode session is found here too; the processes its agent left in
+	// opencode serve's unit end once serve dropped it.
 	if sp.Session.Provider == event.ProviderOpencode {
 		s.dropOpenCodeSession(ctx, id)
+		if ok {
+			if err := s.killProcs(ctx, layout.OpenCodeUnit, dir); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
