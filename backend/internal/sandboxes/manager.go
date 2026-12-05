@@ -63,10 +63,12 @@ type Manager struct {
 	Network sandbox.Network
 	Address netip.Addr
 	// MemoryReserveMiB is the host RAM the sandbox leaves to Flow, Traefik and the host: its memory limit is the
-	// host's RAM (Runtime.HostMemory) less this, config.SandboxMemoryFromHost. CPUs is its CPU count (0: unset).
-	// Both are set at create and again before every start, so a changed setting reaches a stopped sandbox.
+	// host's RAM (Runtime.HostMemory) less this, config.SandboxMemoryFromHost. CPUs is its CPU count (0: unset),
+	// Processes its process limit, inner containers included (0: none). All are set at create and again before every
+	// start, so a changed setting reaches a stopped sandbox.
 	MemoryReserveMiB int64
 	CPUs             int
+	Processes        int
 	// HomeVolume is the one custom volume mounted at layout.HomeVolume in the sandbox, created when missing and
 	// attached at every bring-up (an instance made before it gets it then); "" mounts none.
 	HomeVolume string
@@ -700,8 +702,9 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart bool, touched
 		}
 	}
 	// A running instance gets the configured CPU limit live (Incus applies limits.cpu to a running container), so a
-	// changed setting reaches it without a restart. Memory waits for the next start: a memory.max lowered below what
-	// the sandbox uses OOM-kills its running work. A refusal never stops a healthy sandbox.
+	// changed setting reaches it without a restart. Memory and the process limit wait for the next start: a
+	// memory.max lowered below what the sandbox uses OOM-kills its running work, a pids.max below its count fails
+	// every fork. A refusal never stops a healthy sandbox.
 	if st.Status == sandbox.StatusRunning {
 		if err := m.Runtime.SetCPULimit(ctx, sb.Instance, m.CPUs); err != nil {
 			m.Log.Warn("setting sandbox cpu limit", "sandbox", sb.Instance, "err", err)
@@ -886,14 +889,14 @@ func (m *Manager) token(ctx context.Context, sb *Sandbox) (string, error) {
 	return token, m.Store.Put(ctx, *sb)
 }
 
-// limits are the instance limits: memory from the host's RAM (SandboxMemory), CPUs from the settings.
+// limits are the instance limits: memory from the host's RAM (SandboxMemory), CPUs and processes from the settings.
 func (m *Manager) limits(ctx context.Context) (sandbox.Limits, error) {
 	mem, err := m.SandboxMemory(ctx)
 	if err != nil {
 		return sandbox.Limits{}, err
 	}
 	m.deriveSession(mem)
-	return sandbox.Limits{MemoryBytes: mem, CPUs: m.CPUs}, nil
+	return sandbox.Limits{MemoryBytes: mem, CPUs: m.CPUs, Processes: m.Processes}, nil
 }
 
 // homeVolume makes the home volume once per Flow process and attaches it to the instance (a no-op when attached).

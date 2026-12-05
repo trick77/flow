@@ -82,7 +82,7 @@ if [ ! -f "$ENV_FILE" ]; then
 		echo "BACKEND_FLOWD_DIR=$DEST/flowd"
 		echo "BACKEND_LOG_LEVEL=info"
 		# The sandbox network as host-setup.sh made it; Flow's defaults are the same, so only overrides.
-		for v in IMAGE BRIDGE SUBNET RANGE GATEWAY RESOLVERS ADDRESS CPUS RESERVED_CPUS MEMORY_RESERVE_MIB; do
+		for v in IMAGE BRIDGE SUBNET RANGE GATEWAY RESOLVERS ADDRESS CPUS RESERVED_CPUS MEMORY_RESERVE_MIB PROCESSES; do
 			eval "val=\${BACKEND_SANDBOX_$v:-}"
 			if [ -n "$val" ]; then
 				echo "BACKEND_SANDBOX_$v=$val"

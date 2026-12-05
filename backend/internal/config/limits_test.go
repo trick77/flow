@@ -29,6 +29,39 @@ func TestSandboxMemoryReserve(t *testing.T) {
 	}
 }
 
+func TestSandboxProcesses(t *testing.T) {
+	for name, c := range map[string]struct {
+		vars  map[string]string
+		tasks int
+		want  int
+	}{
+		"default":          {nil, DefaultSessionTasks, 32768},
+		"set":              {map[string]string{"BACKEND_SANDBOX_PROCESSES": "8192"}, DefaultSessionTasks, 8192},
+		"none":             {map[string]string{"BACKEND_SANDBOX_PROCESSES": "0"}, DefaultSessionTasks, 0},
+		"equal to session": {map[string]string{"BACKEND_SANDBOX_PROCESSES": "4096"}, 4096, 4096},
+		"no session bound": {map[string]string{"BACKEND_SANDBOX_PROCESSES": "100"}, 0, 100},
+	} {
+		r := env.New(lookup(c.vars))
+		if got := loadSandboxProcesses(r, c.tasks); got != c.want || r.Err() != nil {
+			t.Errorf("%s: processes %d, want %d, %v", name, got, c.want, r.Err())
+		}
+	}
+	for name, c := range map[string]struct {
+		v     string
+		tasks int
+	}{
+		"negative":              {"-1", DefaultSessionTasks},
+		"not a number":          {"lots", DefaultSessionTasks},
+		"below session's tasks": {"4095", 4096},
+	} {
+		r := env.New(lookup(map[string]string{"BACKEND_SANDBOX_PROCESSES": c.v}))
+		loadSandboxProcesses(r, c.tasks)
+		if r.Err() == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
 func TestSandboxMemoryFromHost(t *testing.T) {
 	const flowDev = 16816517120 // flow-dev's memory.total
 	for name, c := range map[string]struct {

@@ -108,23 +108,27 @@ func TestEnsure_workVolume(t *testing.T) {
 	}
 }
 
-// Limits are set before every start: memory the host's RAM less the reserve, so a changed reserve or host reaches a
-// stopped sandbox.
+// Limits are set at create and before every start: memory the host's RAM less the reserve, so a changed reserve or
+// host reaches a stopped sandbox; the process limit from the settings likewise.
 func TestStart_setsLimits(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
+	r.m.Processes = 32768
 	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if in, _ := r.rt.Instance("flow-sandbox"); in.Spec.Limits.Processes != 32768 {
+		t.Errorf("create: processes %d, want 32768", in.Spec.Limits.Processes)
 	}
 	if err := r.m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
 	r.rt.HostRAM = 16816517120 // flow-dev
-	r.m.MemoryReserveMiB, r.m.CPUs = 4096, 4
+	r.m.MemoryReserveMiB, r.m.CPUs, r.m.Processes = 4096, 4, 8192
 	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	want := sandbox.Limits{MemoryBytes: 16816517120 - 4<<30, CPUs: 4}
+	want := sandbox.Limits{MemoryBytes: 16816517120 - 4<<30, CPUs: 4, Processes: 8192}
 	if in, _ := r.rt.Instance("flow-sandbox"); in.Limits != want {
 		t.Errorf("limits %+v, want %+v", in.Limits, want)
 	}
@@ -169,7 +173,8 @@ func TestBring_setsLimitsLive(t *testing.T) {
 	starts := r.rt.Starts
 	in, _ := r.rt.Instance("flow-sandbox")
 	mem := in.Limits.MemoryBytes
-	r.m.MemoryReserveMiB, r.m.CPUs = 13<<10, 2
+	procs := in.Limits.Processes
+	r.m.MemoryReserveMiB, r.m.CPUs, r.m.Processes = 13<<10, 2, procs+4096
 	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -177,8 +182,8 @@ func TestBring_setsLimitsLive(t *testing.T) {
 	if in.Status != sandbox.StatusRunning || r.rt.Starts != starts {
 		t.Errorf("status %s, starts %d → %d: restarted", in.Status, starts, r.rt.Starts)
 	}
-	if in.Limits != (sandbox.Limits{MemoryBytes: mem, CPUs: 2}) {
-		t.Errorf("limits %+v, want cpus 2 live, memory %d kept", in.Limits, mem)
+	if in.Limits != (sandbox.Limits{MemoryBytes: mem, CPUs: 2, Processes: procs}) {
+		t.Errorf("limits %+v, want cpus 2 live, memory %d and processes %d kept", in.Limits, mem, procs)
 	}
 }
 
