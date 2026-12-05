@@ -35,11 +35,11 @@ func TestSandboxProcesses(t *testing.T) {
 		tasks int
 		want  int
 	}{
-		"default":          {nil, DefaultSessionTasks, 32768},
-		"set":              {map[string]string{"BACKEND_SANDBOX_PROCESSES": "8192"}, DefaultSessionTasks, 8192},
-		"none":             {map[string]string{"BACKEND_SANDBOX_PROCESSES": "0"}, DefaultSessionTasks, 0},
-		"equal to session": {map[string]string{"BACKEND_SANDBOX_PROCESSES": "4096"}, 4096, 4096},
-		"no session bound": {map[string]string{"BACKEND_SANDBOX_PROCESSES": "100"}, 0, 100},
+		"default":                {nil, DefaultSessionTasks, 32768},
+		"set":                    {map[string]string{"BACKEND_SANDBOX_PROCESSES": "8192"}, DefaultSessionTasks, 8192},
+		"none":                   {map[string]string{"BACKEND_SANDBOX_PROCESSES": "0"}, DefaultSessionTasks, 0},
+		"none, no session bound": {map[string]string{"BACKEND_SANDBOX_PROCESSES": "0"}, 0, 0},
+		"session plus headroom":  {map[string]string{"BACKEND_SANDBOX_PROCESSES": "5120"}, 4096, 5120},
 	} {
 		r := env.New(lookup(c.vars))
 		if got := loadSandboxProcesses(r, c.tasks); got != c.want || r.Err() != nil {
@@ -53,6 +53,9 @@ func TestSandboxProcesses(t *testing.T) {
 		"negative":              {"-1", DefaultSessionTasks},
 		"not a number":          {"lots", DefaultSessionTasks},
 		"below session's tasks": {"4095", 4096},
+		"equal to session":      {"4096", 4096},
+		"below headroom":        {"5119", 4096},
+		"no session bound":      {"100000", 0},
 	} {
 		r := env.New(lookup(map[string]string{"BACKEND_SANDBOX_PROCESSES": c.v}))
 		loadSandboxProcesses(r, c.tasks)

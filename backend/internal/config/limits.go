@@ -75,16 +75,24 @@ func SandboxMemoryFromHost(hostBytes, reserveMiB int64) (int64, error) {
 	return limit, nil
 }
 
-// loadSandboxProcesses reads BACKEND_SANDBOX_PROCESSES, the sandbox's limits.processes (0: no limit). A limit below
-// the session's TasksMax is refused: one session could then take every process the sandbox has and starve flowd.
+// sandboxProcessHeadroom is the room a sandbox process limit keeps above one session's TasksMax: flowd, systemd,
+// dockerd, terminals and the other units keep room to run when one session hits its own cap.
+const sandboxProcessHeadroom = 1024
+
+// loadSandboxProcesses reads BACKEND_SANDBOX_PROCESSES, the sandbox's limits.processes (0: no limit). A limit is
+// refused when one session could take every process the sandbox has and starve flowd: with sessions unbounded, or
+// below the session's TasksMax plus sandboxProcessHeadroom.
 func loadSandboxProcesses(r *env.Reader, sessionTasks int) int {
 	n := r.Int("BACKEND_SANDBOX_PROCESSES", DefaultSandboxProcesses)
 	switch {
 	case n < 0:
 		r.Fail("BACKEND_SANDBOX_PROCESSES: %d, want 0 (no limit) or more", n)
-	case n > 0 && sessionTasks > 0 && n < sessionTasks:
-		r.Fail("BACKEND_SANDBOX_PROCESSES: %d, below BACKEND_SESSION_TASKS_MAX %d: one session could starve flowd",
-			n, sessionTasks)
+	case n == 0:
+	case sessionTasks == 0:
+		r.Fail("BACKEND_SANDBOX_PROCESSES needs BACKEND_SESSION_TASKS_MAX > 0: one unbounded session could starve flowd")
+	case n < sessionTasks+sandboxProcessHeadroom:
+		r.Fail("BACKEND_SANDBOX_PROCESSES: %d, below BACKEND_SESSION_TASKS_MAX %d plus %d headroom: one session could "+
+			"starve flowd", n, sessionTasks, sandboxProcessHeadroom)
 	}
 	return n
 }

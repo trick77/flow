@@ -1244,11 +1244,15 @@ func (m *Manager) dropInstance(ctx context.Context) error {
 
 // refreshImage reads whether the instance was created from an older base image than Image names now
 // (Runtime.ImageStale) and keeps the answer for Lookup. A read that fails leaves the last answer, logged at Warn
-// unless ctx ended; a missing instance compares nothing and is not logged.
+// unless ctx ended; a missing instance is not outdated (nothing to compare) and is not logged.
 func (m *Manager) refreshImage(ctx context.Context, instance string, log *slog.Logger) {
 	stale, err := m.Runtime.ImageStale(ctx, instance, m.Image)
+	if errors.Is(err, sandbox.ErrNotFound) {
+		m.setImageStale(false)
+		return
+	}
 	if err != nil {
-		if ctx.Err() == nil && !errors.Is(err, sandbox.ErrNotFound) {
+		if ctx.Err() == nil {
 			log.Warn("sandbox base image not compared", "sandbox", instance, "image", m.Image, "err", err)
 		}
 		return
