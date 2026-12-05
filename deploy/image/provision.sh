@@ -144,6 +144,16 @@ tar -C /usr/local --strip-components=1 --no-same-owner -xJf "$DL/node.tar.xz" \
 # Flow's units and the sidecar find Node at /usr/bin/node (layout).
 ln -sf /usr/local/bin/node /usr/bin/node
 
+step "npm $NPM_VERSION"
+bundled="$(npm --version)"
+[ "$(printf '%s\n%s\n' "$bundled" "$NPM_VERSION" | sort -V | tail -n 1)" = "$NPM_VERSION" ] || {
+	echo "provision: Node bundles npm $bundled, newer than the pin $NPM_VERSION: bump NPM_VERSION" >&2
+	exit 1
+}
+fetch "https://registry.npmjs.org/npm/-/npm-$NPM_VERSION.tgz" "$NPM_SHA256" npm.tgz
+# The bundled npm installs its successor into the same prefix, /usr/local.
+npm_config_cache="$DL/npm" npm install -g --no-fund --no-audit --no-update-notifier --loglevel=error "$DL/npm.tgz"
+
 step "Claude Code $CLAUDE_VERSION"
 fetch "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/$CLAUDE_VERSION/$CLAUDE_ARCH/claude" \
 	"$(pinned CLAUDE)" claude
