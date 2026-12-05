@@ -53,7 +53,8 @@ POOL_PATH=/srv/flow-pool sh deploy/host-setup.sh --dry-run
 POOL_PATH=/srv/flow-pool sh deploy/host-setup.sh
 ```
 
-Leave `POOL_PATH` out without step 2. The dry run changes
+Leave `POOL_PATH` out without step 2. It is needed on the first run only: later runs read it from the setup's
+manifest. The dry run changes
 nothing and prints every command it would run; read it before the real run. The real run installs Incus, makes
 the sandbox network and the firewall rules, and ends with a list of what changed: `0 unexpected` is the line to
 look for. Running it again changes nothing.

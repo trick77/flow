@@ -547,6 +547,16 @@ func (c *Client) SetCPULimit(ctx context.Context, name string, cpus int) error {
 	return err
 }
 
+// SetProcessLimit implements sandbox.Runtime. The PATCH carries limits.processes alone; 0 is sent empty, which Incus
+// takes as unset. Incus applies it to a running container's pids.max at once (measured, Incus 6.0.4).
+func (c *Client) SetProcessLimit(ctx context.Context, name string, n int) error {
+	v := ""
+	if n > 0 {
+		v = strconv.Itoa(n)
+	}
+	return c.sync(ctx, http.MethodPatch, inst(name), map[string]any{"config": map[string]string{"limits.processes": v}})
+}
+
 // EnsureVolume implements sandbox.Runtime.
 func (c *Client) EnsureVolume(ctx context.Context, v sandbox.Volume) error {
 	vols := "/1.0/storage-pools/" + url.PathEscape(c.pool) + "/volumes"

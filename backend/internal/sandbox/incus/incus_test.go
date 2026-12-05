@@ -492,6 +492,20 @@ func TestLifecycle(t *testing.T) {
 	if got := f.instances["sb1"].config; got["limits.cpu"] != "" || got["limits.memory"] != "1073741824" {
 		t.Errorf("limits after SetCPULimit(0): %v", got)
 	}
+	// SetProcessLimit touches limits.processes alone; 0 sends it empty, which unsets it.
+	if err := c.SetProcessLimit(ctx, "sb1", 8192); err != nil {
+		t.Error(err)
+	}
+	if got := f.instances["sb1"].config; got["limits.processes"] != "8192" || got["limits.memory"] != "1073741824" {
+		t.Errorf("limits after SetProcessLimit(8192): %v", got)
+	}
+	if err := c.SetProcessLimit(ctx, "sb1", 0); err != nil {
+		t.Error(err)
+	}
+	// The key goes only when the PATCH carries it empty: 8192 before proves it was sent.
+	if got := f.instances["sb1"].config; got["limits.processes"] != "" || got["limits.memory"] != "1073741824" {
+		t.Errorf("limits after SetProcessLimit(0): %v", got)
+	}
 	if err := c.SetLimits(ctx, "sb1", sandbox.Limits{}); err != nil {
 		t.Error(err)
 	}
