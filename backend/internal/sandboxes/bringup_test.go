@@ -161,29 +161,49 @@ func TestEnsure_memoryReserveTooBig(t *testing.T) {
 	}
 }
 
-// A running instance gets the settings' CPU and process limits live at its next bring-up, without a restart; its
-// memory limit waits for the next start (a lower one live would OOM-kill running work).
+// A running instance gets the settings' CPU limit live at its next bring-up, without a restart, and the process
+// limit when it is unset or above the instance's process count; its memory limit waits for the next start (a lower
+// one live would OOM-kill running work), as does a process limit not above the count.
 func TestBring_setsLimitsLive(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	r.m.Forget()
-	starts := r.rt.Starts
-	in, _ := r.rt.Instance("flow-sandbox")
-	mem := in.Limits.MemoryBytes
-	procs := in.Limits.Processes
-	r.m.MemoryReserveMiB, r.m.CPUs, r.m.Processes = 13<<10, 2, procs+4096
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	in, _ = r.rt.Instance("flow-sandbox")
-	if in.Status != sandbox.StatusRunning || r.rt.Starts != starts {
-		t.Errorf("status %s, starts %d → %d: restarted", in.Status, starts, r.rt.Starts)
-	}
-	if in.Limits != (sandbox.Limits{MemoryBytes: mem, CPUs: 2, Processes: procs + 4096}) {
-		t.Errorf("limits %+v, want cpus 2 and processes %d live, memory %d kept", in.Limits, procs+4096, mem)
+	for _, tc := range []struct {
+		name          string
+		count, limit  int
+		wantProcesses int
+	}{
+		{"raise", 300, 12288, 12288},
+		{"lower, above the count", 300, 5120, 5120},
+		{"lower, below the count", 6000, 5120, 8192},
+		{"unset", 6000, 0, 0},
+		{"count unknown, raise", 0, 12288, 12288},
+		{"count unknown, lower", 0, 5120, 8192},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			ctx := t.Context()
+			r.m.Processes = 8192
+			if _, err := r.m.Ensure(ctx); err != nil {
+				t.Fatal(err)
+			}
+			r.m.Forget()
+			if err := r.rt.SetProcessCount("flow-sandbox", tc.count); err != nil {
+				t.Fatal(err)
+			}
+			starts := r.rt.Starts
+			in, _ := r.rt.Instance("flow-sandbox")
+			mem := in.Limits.MemoryBytes
+			r.m.MemoryReserveMiB, r.m.CPUs, r.m.Processes = 13<<10, 2, tc.limit
+			if _, err := r.m.Ensure(ctx); err != nil {
+				t.Fatal(err)
+			}
+			in, _ = r.rt.Instance("flow-sandbox")
+			if in.Status != sandbox.StatusRunning || r.rt.Starts != starts {
+				t.Errorf("status %s, starts %d → %d: restarted", in.Status, starts, r.rt.Starts)
+			}
+			if in.Limits != (sandbox.Limits{MemoryBytes: mem, CPUs: 2, Processes: tc.wantProcesses}) {
+				t.Errorf("limits %+v, want cpus 2 live, processes %d, memory %d kept", in.Limits, tc.wantProcesses,
+					mem)
+			}
+		})
 	}
 }
 

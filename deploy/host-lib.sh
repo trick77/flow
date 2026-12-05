@@ -46,7 +46,8 @@ CERT_DIR="${CERT_DIR:-/etc/flow-host/incus}"
 CERT_OWNER="${CERT_OWNER:-65532:65532}"
 # The pool on a btrfs filesystem the owner made and mounted himself (docs/deploy.md, "Sizing a dedicated host"):
 # its mount point or a directory on it, handed to Incus as `source=`. The scripts never format, wipe or mount
-# anything. Empty (the default): a dir pool under INCUS_DIR.
+# anything. Empty (the default): the path an earlier setup recorded in the manifest (`pool-path`), else a dir pool
+# under INCUS_DIR.
 POOL_PATH="${POOL_PATH:-}"
 STATE_DIR="${STATE_DIR:-/var/lib/flow-host/host-setup}"
 

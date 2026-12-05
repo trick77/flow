@@ -81,7 +81,7 @@
 # Settings (environment): BACKEND_SANDBOX_BRIDGE, _SUBNET, _RANGE, _GATEWAY, BACKEND_INCUS_POOL
 # and BACKEND_INCUS_PROJECT as Flow reads them (PROJECT overrides the latter); DOCKER_NETWORK, DOCKER_RANGE,
 # BAN_CHAIN (empty: none), BAN_REQUIRE, BAN_WAIT, INCUS_LISTEN, CONTAINER_ADDRESS, INCUS_DIR, CERT_DIR, CERT_OWNER,
-# POOL_PATH (empty: a dir pool), STATE_DIR, OTHER_CHURN.
+# POOL_PATH (empty: the path an earlier run recorded in the manifest, else a dir pool), STATE_DIR, OTHER_CHURN.
 # Defaults in host-lib.sh.
 set -eu
 

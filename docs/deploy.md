@@ -58,7 +58,9 @@ nothing, so the fstab line has to carry it. Then `mount /srv/flow-pool` and
 source=/srv/flow-pool` (the existing-filesystem example of Incus' storage pool how-to). It refuses, before any
 change, a path that does not exist, is no directory, is not on btrfs, lies on a root filesystem that is not btrfs,
 or is not empty; a re-run with the same path changes nothing, another path is refused. `POOL_PATH` is needed on
-the first run only: later runs read it from the setup's manifest. The teardown deletes only
+the first run only: later runs read it from the setup's manifest. To give up a recorded path (the first run
+failed before the pool existed, say), delete the `pool-path` line from the manifest
+(`/var/lib/flow-host/host-setup/manifest`, under `STATE_DIR`) before running it again. The teardown deletes only
 the pool (refused while the sandbox or its volumes use it); the filesystem, its mount and the fstab line stay.
 
 A drive missing at boot: btrfs RAID 1 does not mount degraded unless told, so the mount fails; `nofail` lets the boot
@@ -82,7 +84,7 @@ Settings in `.env` for this host:
 | `BACKEND_SANDBOX_MEMORY_RESERVE_MIB` | default `4096` (the sandbox gets the host's RAM less 4 GiB for the host, Docker and Flow) |
 | `BACKEND_SANDBOX_CPUS` | `0` (all of the host's threads but the reserved ones) |
 | `BACKEND_SANDBOX_RESERVED_CPUS` | `1` (the host's lowest thread stays the host's; 0: no reserve) |
-| `BACKEND_SANDBOX_PROCESSES` | default `32768` (the sandbox's process limit, inner Docker containers included; 0: off; at least `BACKEND_SESSION_TASKS_MAX` plus 1024; needs a session bound; takes effect at once on a running sandbox, no restart) |
+| `BACKEND_SANDBOX_PROCESSES` | default `32768` (the sandbox's process limit, inner Docker containers included; 0: off; at least `BACKEND_SESSION_TASKS_MAX` plus 1024; needs a session bound; reaches a running sandbox at Flow's next bring-up of it (a Flow restart does one), without a sandbox restart; a value below the sandbox's current process count waits for its next start) |
 
 Measured: an idle session uses about 0.25 GiB and a full project check peaks near 4 GiB, so the sandbox's limit
 holds many idle sessions and several builds; builds are not CPU-capped, parallel builds share the host's threads.

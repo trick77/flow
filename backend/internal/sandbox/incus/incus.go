@@ -531,30 +531,33 @@ func (c *Client) SetLimits(ctx context.Context, name string, l sandbox.Limits) e
 	return err
 }
 
-// SetCPULimit implements sandbox.Runtime. The PATCH carries limits.cpu alone, so limits.memory stays as it is; 0
-// is the reserve's CPU set, or sent empty without one, which Incus takes as unset. With the host's threads unknown
-// there is no PATCH: the instance keeps the limit it has.
-func (c *Client) SetCPULimit(ctx context.Context, name string, cpus int) error {
-	v, known := c.cpuLimit(ctx, cpus)
-	if !known {
+// SetLiveLimits implements sandbox.Runtime with one PATCH carrying limits.cpu and, with SetProcesses,
+// limits.processes, so limits.memory stays as it is. CPUs 0 is the reserve's CPU set, or sent empty without one,
+// which Incus takes as unset; with the host's threads unknown limits.cpu is left out and the instance keeps the one
+// it has. Processes 0 is sent empty (unset). Incus applies both to a running container at once (limits.processes
+// to its pids.max: measured, Incus 6.0.4). Nothing to send, no PATCH.
+func (c *Client) SetLiveLimits(ctx context.Context, name string, l sandbox.LiveLimits) error {
+	config := map[string]string{}
+	v, known := c.cpuLimit(ctx, l.CPUs)
+	if known {
+		config["limits.cpu"] = v
+	} else {
 		slog.Default().Debug("incus: host threads unknown, CPU limit left as it is", "instance", name)
+	}
+	if l.SetProcesses {
+		config["limits.processes"] = ""
+		if l.Processes > 0 {
+			config["limits.processes"] = strconv.Itoa(l.Processes)
+		}
+	}
+	if len(config) == 0 {
 		return nil
 	}
-	err := c.sync(ctx, http.MethodPatch, inst(name), map[string]any{"config": map[string]string{"limits.cpu": v}})
-	if err != nil && cpus <= 0 && v != "" {
+	err := c.sync(ctx, http.MethodPatch, inst(name), map[string]any{"config": config})
+	if err != nil && known && l.CPUs <= 0 && v != "" {
 		c.forgetCPUSet(v)
 	}
 	return err
-}
-
-// SetProcessLimit implements sandbox.Runtime. The PATCH carries limits.processes alone; 0 is sent empty, which Incus
-// takes as unset. Incus applies it to a running container's pids.max at once (measured, Incus 6.0.4).
-func (c *Client) SetProcessLimit(ctx context.Context, name string, n int) error {
-	v := ""
-	if n > 0 {
-		v = strconv.Itoa(n)
-	}
-	return c.sync(ctx, http.MethodPatch, inst(name), map[string]any{"config": map[string]string{"limits.processes": v}})
 }
 
 // EnsureVolume implements sandbox.Runtime.
@@ -618,8 +621,10 @@ type instance struct {
 }
 
 type instanceState struct {
-	Status  string `json:"status"`
-	Network map[string]struct {
+	Status string `json:"status"`
+	// Processes is the instance's process count; Incus reports -1 when it does not know it.
+	Processes int `json:"processes"`
+	Network   map[string]struct {
 		HostName  string `json:"host_name"`
 		Addresses []struct {
 			Family  string `json:"family"`
@@ -790,7 +795,11 @@ func toState(in instance) sandbox.State {
 	if a, err := netip.ParseAddr(in.Devices["eth0"]["ipv4.address"]); err == nil {
 		s.Address = a
 	}
+	if n, err := strconv.Atoi(in.Config["limits.processes"]); err == nil && n > 0 {
+		s.ProcessLimit = n
+	}
 	if st := in.State; st != nil {
+		s.Processes = max(st.Processes, 0)
 		if n, ok := st.Network["eth0"]; ok {
 			s.HostIface = n.HostName
 			for _, a := range n.Addresses {

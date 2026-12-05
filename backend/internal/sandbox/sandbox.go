@@ -48,6 +48,15 @@ type Limits struct {
 	Processes int
 }
 
+// LiveLimits are the limits a running instance takes without a restart. CPUs as in Limits: 0 means no count, the
+// runtime's default. Processes is applied only with SetProcesses (0: no limit): a pids.max below the instance's
+// process count fails every fork, so the caller sets it only when it is safe.
+type LiveLimits struct {
+	CPUs         int
+	Processes    int
+	SetProcesses bool
+}
+
 // Spec describes an instance to create from the base image.
 type Spec struct {
 	// Name is the Incus instance name, unique in Flow's project.
@@ -107,6 +116,10 @@ type State struct {
 	// side while running, a port of the bridge unless the bridge was deleted and made again under it.
 	Address   netip.Addr
 	HostIface string
+	// Processes is the number of processes in the instance, 0 when unknown (stopped, or not reported).
+	// ProcessLimit is its configured process limit, 0 when none.
+	Processes    int
+	ProcessLimit int
 }
 
 // Runtime is everything Flow does with Incus.
@@ -124,12 +137,8 @@ type Runtime interface {
 	Stop(ctx context.Context, name string, timeout time.Duration) error
 	Delete(ctx context.Context, name string) error
 	SetLimits(ctx context.Context, name string, l Limits) error
-	// SetCPULimit sets only the CPU limit, leaving memory as it is; safe on a running instance. 0 means no count,
-	// the runtime's default (Incus: all of the host's threads but the reserved ones, or no limit without a reserve).
-	SetCPULimit(ctx context.Context, name string, cpus int) error
-	// SetProcessLimit sets only the process limit, leaving CPU and memory as they are; safe on a running instance
-	// (a lower limit refuses new processes above it, it kills none). 0: no limit.
-	SetProcessLimit(ctx context.Context, name string, n int) error
+	// SetLiveLimits sets the limits a running instance takes live, leaving memory as it is.
+	SetLiveLimits(ctx context.Context, name string, l LiveLimits) error
 	// EnsureVolume creates the volume when missing; an existing one is left as it is.
 	EnsureVolume(ctx context.Context, v Volume) error
 	// Attach mounts a volume into an instance; attaching the same volume at the same path again is a no-op.

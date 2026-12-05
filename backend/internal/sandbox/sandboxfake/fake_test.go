@@ -68,11 +68,20 @@ func TestLifecycle(t *testing.T) {
 	if err := r.SetLimits(ctx, "p1", sandbox.Limits{CPUs: 6, MemoryBytes: 4 << 30}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.SetProcessLimit(ctx, "p1", 8192); err != nil {
+	if err := r.SetLiveLimits(ctx, "p1", sandbox.LiveLimits{CPUs: 6, Processes: 8192, SetProcesses: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetLiveLimits(ctx, "p1", sandbox.LiveLimits{CPUs: 6, Processes: 100}); err != nil {
 		t.Fatal(err)
 	}
 	if in, _ := r.Instance("p1"); in.Limits != (sandbox.Limits{CPUs: 6, MemoryBytes: 4 << 30, Processes: 8192}) {
-		t.Errorf("limits after SetProcessLimit = %+v", in.Limits)
+		t.Errorf("limits after SetLiveLimits = %+v", in.Limits)
+	}
+	if err := r.SetProcessCount("p1", 300); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := r.State(ctx, "p1"); err != nil || st.Processes != 300 || st.ProcessLimit != 8192 {
+		t.Errorf("State after SetProcessCount = %+v, %v", st, err)
 	}
 	if err := r.Push(ctx, "p1", sandbox.File{Path: "/opt/flow/bin/flowd", Content: []byte("elf"), Mode: 0o755}); err != nil {
 		t.Fatal(err)

@@ -865,7 +865,7 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   much builds; an explicit count is a plain number, which Incus load-balances over every thread as before. Reading
   the host's threads needs /1.0/resources; without it, no reserve (no limit). Both limits are set at create and
   again before every start, so a changed setting reaches a stopped sandbox (a CPU count of 0 moves it to the
-  reserve's set); the CPU and process limits also live at every bring-up of a running instance, memory not (a lower
+  reserve's set); the CPU and process limits (below) also live at every bring-up of a running instance, memory not (a lower
   memory limit live would OOM-kill running work). Per session unit (the host and everything its agent runs):
   `BACKEND_SESSION_MEMORY_MIB` (default the sandbox's host-derived limit less 1 GiB, `config/limits.go`, resolved
   at each bring-up from the host RAM it reads, so a host with other RAM counts from the next bring-up without a
@@ -875,10 +875,11 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   above the sandbox's. Session units already running keep the quota they started with until their host restarts.
   Processes: sessions, terminals and setup jobs are capped per unit by `TasksMax`, but a `docker run` from a session
   lands in the inner `docker.service`, which has none; the instance as a whole, inner Docker included, is capped by
-  Incus `limits.processes` (`BACKEND_SANDBOX_PROCESSES`, default 32768: eight sessions at 4096; 0: none; below
-  `BACKEND_SESSION_TASKS_MAX` refuses the start), set at create, before every start and live at every bring-up of a
-  running instance, so a change takes effect without a restart (a `pids.max` kills nothing, it only refuses forks
-  above it). Measured on
+  Incus `limits.processes` (`BACKEND_SANDBOX_PROCESSES`, default 32768: eight sessions at 4096; 0: none; a value
+  below `BACKEND_SESSION_TASKS_MAX` plus 1024, or any value with sessions unbounded, refuses Flow's start), set at
+  create and before every start. It also reaches a running sandbox at Flow's next bring-up of it (a Flow restart
+  does one), without a sandbox restart; a value not above the sandbox's current process count waits for the next
+  start (a `pids.max` kills nothing, but one below the count fails every fork). Measured on
   Incus 6.0.4: without it the instance's `pids.max` is `max` and a loop in an inner container reached 10'678
   processes in 12 s, still growing; set through Flow's restricted certificate it took effect at once.
   The per-session cap does not protect the sandbox: with sessions of every project in one sandbox, several together
