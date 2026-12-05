@@ -132,8 +132,8 @@ type host struct {
 	started    time.Time
 }
 
-// New returns a fake flowd for sandbox.
-func New(sandbox string) *Fake {
+// New returns a fake flowd.
+func New() *Fake {
 	return &Fake{
 		changed: make(chan struct{}),
 		hello: flowdproto.Hello{Protocol: flowdproto.Protocol, MinProtocol: flowdproto.MinProtocol,

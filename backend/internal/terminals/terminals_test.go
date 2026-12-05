@@ -131,7 +131,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	fake := flowdfake.New("sb")
+	fake := flowdfake.New()
 	sb := &fakeSandboxes{api: fake}
 	a := &API{
 		Sessions: sessionStore{sid: {ID: sid, ProjectID: pid, Name: "flaky-test", Provider: "claude", ClaudeAuth: "api_key"},
@@ -265,7 +265,7 @@ func TestCreate(t *testing.T) {
 // The archived check runs under the session's lock: an archive that held it while this request came in (here:
 // one that completes as the lock is handed over) is seen, and no shell starts for the archived session.
 func TestCreate_underTheSessionLock(t *testing.T) {
-	fake := flowdfake.New("sb")
+	fake := flowdfake.New()
 	store := sessionStore{sid: {ID: sid, ProjectID: pid, Name: "flaky-test", Provider: "claude"}}
 	locked := 0
 	a := &API{Sessions: store, Projects: projectStore{pid: {ID: pid, Dir: "demo-p1"}}, Sandboxes: &fakeSandboxes{api: fake},

@@ -11,7 +11,7 @@ import (
 
 func TestFakeTerminal(t *testing.T) {
 	ctx := context.Background()
-	f := New("sb")
+	f := New()
 	spec := flowdproto.TerminalSpec{ID: "t1", Session: "s1", Dir: "/home/flow", Cols: 80, Rows: 24}
 	if _, err := f.EnsureTerminal(ctx, spec); err != nil {
 		t.Fatal(err)

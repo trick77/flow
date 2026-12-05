@@ -94,7 +94,7 @@ func envRig(t *testing.T) *rig {
 func TestPushEnv_projectsUnreadable(t *testing.T) {
 	r := envRig(t)
 	r.m.Projects = failingList{r.ps}
-	f := flowdfake.New("sb")
+	f := flowdfake.New()
 	if err := r.m.pushEnv(t.Context(), f); err != nil {
 		t.Fatal(err)
 	}

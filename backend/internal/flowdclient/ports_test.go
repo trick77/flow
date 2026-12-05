@@ -45,7 +45,7 @@ func TestPorts(t *testing.T) {
 }
 
 func TestFakePorts(t *testing.T) {
-	f := flowdfake.New("sb")
+	f := flowdfake.New()
 	if got, err := f.Ports(context.Background()); err != nil || got == nil || len(got) != 0 {
 		t.Errorf("unset: %#v, %v", got, err)
 	}

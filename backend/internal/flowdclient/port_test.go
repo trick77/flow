@@ -87,7 +87,7 @@ func TestPort(t *testing.T) {
 }
 
 func TestFakePort(t *testing.T) {
-	f := flowdfake.New("sb")
+	f := flowdfake.New()
 	h := f.Port(3000)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
