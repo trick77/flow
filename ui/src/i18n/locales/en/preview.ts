@@ -17,4 +17,6 @@ export const preview = {
   openFailed: "The preview could not be opened.",
   popupBlocked: "The browser blocked the new tab. Allow pop-ups for Flow.",
   menuItem: "Preview",
+  // Above the list when a signed-out preview page sent the owner here.
+  fromPreview: "Open the preview from here.",
 };

@@ -1,4 +1,6 @@
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
+
+import { PreviewProvider } from "../preview";
 
 import { Markdown, parseBlocks } from "./Markdown";
 
@@ -140,5 +142,70 @@ describe("Markdown", () => {
     expect(parseBlocks("```\n~~~\nx\n```")).toEqual([
       { type: "code", lang: "", code: "~~~\nx" },
     ]);
+  });
+});
+
+describe("Markdown addresses", () => {
+  const ID = "0190a1b2-c3d4-7e5f-8a9b-0123456789ab";
+  const host = (port: number) =>
+    `https://flow-0123456789ab-${port}.example.com`;
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("links a bare address, its punctuation left out", () => {
+    const el = html("See https://example.com/a?b=1. Then (http://x.example).");
+    const links = [...el.querySelectorAll("a")];
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([
+      "https://example.com/a?b=1",
+      "http://x.example",
+    ]);
+    expect(el.textContent).toBe(
+      "See https://example.com/a?b=1. Then (http://x.example).",
+    );
+  });
+
+  it("links no address in code", () => {
+    const el = html("`https://example.com/`\n\n```\nhttps://example.com/\n```");
+    expect(el.querySelectorAll("a")).toHaveLength(0);
+  });
+
+  it("opens the session's preview address signed in", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).endsWith("/ticket")
+          ? new Response(JSON.stringify({ url: "https://t.example/" }), {
+              status: 201,
+            })
+          : new Response(JSON.stringify({ items: [] }), { status: 200 }),
+      ),
+    );
+    const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+    const open = vi.fn(() => tab);
+    vi.stubGlobal("open", open);
+    const { container } = render(
+      <PreviewProvider sessionId={ID} enabled={false}>
+        <Markdown text={`Open ${host(0)}/web/a.html or https://example.com/`} />
+      </PreviewProvider>,
+    );
+    const [preview, other] = [...container.querySelectorAll("a")];
+    const ev = new MouseEvent("click", { bubbles: true, cancelable: true });
+    preview.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(open).toHaveBeenCalledWith("", "_blank");
+    await act(async () => {});
+    const fetchMock = vi.mocked(fetch);
+    expect(String(fetchMock.mock.calls[0][0])).toBe(
+      `/api/sessions/${ID}/previews/0/ticket?to=%2Fweb%2Fa.html`,
+    );
+    // Any other address stays a plain link: no ticket, no tab of ours.
+    open.mockClear();
+    other.addEventListener("click", (e) => e.preventDefault());
+    other.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(open).not.toHaveBeenCalled();
   });
 });

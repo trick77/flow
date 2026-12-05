@@ -21,6 +21,7 @@ import type {
   TurnTrigger,
   TypedEvent,
 } from "../contract/events.gen";
+import { fileLabel, findUrls, parsePreviewLink } from "../preview/previewLink";
 import { sameLine, type StreamState } from "./state";
 
 // One tool call: tool.started and, once there, its tool.finished.
@@ -316,7 +317,18 @@ export interface NoticeItem {
   params?: Record<string, string>;
 }
 
+// A preview the agent handed the owner: the addresses of this session's
+// preview hosts in its text, below that text (withPreviews). ports: dev
+// servers; files: port 0, the session's worktree files (to: path + query).
+export interface PreviewItem {
+  type: "preview";
+  key: string;
+  ports: { port: number; url: string }[];
+  files: { label: string; to: string; url: string }[];
+}
+
 export type TimelineItem =
+  | PreviewItem
   | UserItem
   | FoldItem
   | TextItem
@@ -1725,6 +1737,85 @@ export function hostGone(folded: Folded): Folded {
   // Claude's schedules are session-only: they went with the process.
   const { schedule: _, ...rest } = folded;
   return { ...rest, items, lateWork: false, shellRunning: false };
+}
+
+// previewOf is the preview card for an agent's text: its addresses of the
+// session's preview hosts (short: the session's short id), each once, in
+// the order they appear; null without one. Fenced code counts: agents put
+// addresses there too.
+export function previewOf(text: TextItem, short: string): PreviewItem | null {
+  const ports: PreviewItem["ports"] = [];
+  const files: PreviewItem["files"] = [];
+  for (const url of findUrls(text.text)) {
+    const link = parsePreviewLink(url, short);
+    if (!link) continue;
+    if (link.port === 0) {
+      if (files.some((f) => f.to === link.to)) continue;
+      files.push({ label: fileLabel(link.to), to: link.to, url });
+    } else if (!ports.some((p) => p.port === link.port)) {
+      ports.push({ port: link.port, url });
+    }
+  }
+  if (ports.length === 0 && files.length === 0) return null;
+  return { type: "preview", key: `preview:${text.key}`, ports, files };
+}
+
+// The preview card of each text seen, per short id: an unchanged text keeps
+// its card object, so the card does not re-render.
+const previewCache = new WeakMap<TextItem, Map<string, PreviewItem | null>>();
+
+function cachedPreview(text: TextItem, short: string): PreviewItem | null {
+  let m = previewCache.get(text);
+  if (m === undefined) {
+    m = new Map();
+    previewCache.set(text, m);
+  }
+  let p = m.get(short);
+  if (p === undefined) {
+    p = previewOf(text, short);
+    m.set(short, p);
+  }
+  return p;
+}
+
+// withPreviews puts a preview card below each of the agent's finished texts
+// that hands the owner an address of the session's preview hosts (short:
+// the session's short id, which the log does not know). Not part of the
+// fold: the agent's preview tool leaves no event of its own a card could
+// come from (OpenCode's arrives as code, without its input), its address in
+// the text does under both agents. folded itself when there is none.
+export function withPreviews(folded: Folded, short: string): Folded {
+  if (short === "") return folded;
+  let items: TimelineItem[] | undefined;
+  folded.items.forEach((item, i) => {
+    const card =
+      item.type === "text" && !item.live ? cachedPreview(item, short) : null;
+    if (card === null) {
+      items?.push(item);
+      return;
+    }
+    items ??= folded.items.slice(0, i);
+    items.push(item, card);
+  });
+  return items ? { ...folded, items } : folded;
+}
+
+// previewFiles lists the files of a timeline's preview cards, newest first,
+// each path once.
+export function previewFiles(
+  items: readonly TimelineItem[],
+): { label: string; path: string }[] {
+  const out: { label: string; path: string }[] = [];
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (item.type !== "preview") continue;
+    for (const f of item.files) {
+      if (!out.some((o) => o.path === f.to)) {
+        out.push({ label: f.label, path: f.to });
+      }
+    }
+  }
+  return out;
 }
 
 // The folder of each log seen, by its first event: a stream's next state

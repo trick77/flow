@@ -24,6 +24,8 @@ export const panel = {
   changeRenamed: "renamed",
   renamedFrom: "{{from}} → {{to}}",
   binary: "Binary file, not shown.",
+  // A changed HTML file's header: the page, signed in, in a new tab.
+  openPage: "Open in new tab",
   fileTruncated:
     "This file's diff is cut off past the size limit; its counts are complete.",
   diffTruncated:

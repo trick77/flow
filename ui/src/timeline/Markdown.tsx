@@ -1,8 +1,12 @@
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
+
+import { openPreview } from "../preview/openPreview";
+import { usePreviewSession } from "../preview/PreviewContext";
+import { parsePreviewLink, trimUrl } from "../preview/previewLink";
 
 // A small Markdown renderer for assistant text: paragraphs, headings, fenced
-// code, pipe tables, bullet and numbered lists; inline code, bold, italics and
-// http(s) links. It builds React nodes, never HTML strings, and copes with
+// code, pipe tables, bullet and numbered lists; inline code, bold, italics,
+// http(s) links and bare http(s) addresses. It builds React nodes, never HTML strings, and copes with
 // half-written text (an open fence, a table without its separator yet).
 
 type Align = "left" | "right" | "center" | undefined;
@@ -160,7 +164,30 @@ export function parseBlocks(src: string): Block[] {
 }
 
 const INLINE =
-  /(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)|\*\*(.+?)\*\*|__(.+?)__|\*(\S(?:.*?\S)?)\*|\b_(\S(?:.*?\S)?)_\b|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+  /(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)|\*\*(.+?)\*\*|__(.+?)__|\*(\S(?:.*?\S)?)\*|\b_(\S(?:.*?\S)?)_\b|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`]+)/g;
+
+// Link opens an address in a new tab. One of the session's preview hosts
+// opens through openPreview instead: signed in, landing on its path. Outside
+// a session (no PreviewProvider) every link is a plain one.
+function Link({ href, children }: { href: string; children: ReactNode }) {
+  const session = usePreviewSession();
+  const link = session ? parsePreviewLink(href, session.short) : null;
+  const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (!session || !link) return;
+    e.preventDefault();
+    void openPreview(session.sessionId, link.port, link.to);
+  };
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={link ? onClick : undefined}
+    >
+      {children}
+    </a>
+  );
+}
 
 // renderInline turns one line of text into nodes; keys are prefixed with key.
 export function renderInline(text: string, key = "i"): ReactNode[] {
@@ -181,11 +208,20 @@ export function renderInline(text: string, key = "i"): ReactNode[] {
       out.push(<strong key={k}>{renderInline(m[3] ?? m[4], k)}</strong>);
     } else if (m[5] !== undefined || m[6] !== undefined) {
       out.push(<em key={k}>{renderInline(m[5] ?? m[6], k)}</em>);
+    } else if (m[9] !== undefined) {
+      // A bare address: the sentence's punctuation after it stays text.
+      const url = trimUrl(m[9]);
+      out.push(
+        <Link key={k} href={url}>
+          {url}
+        </Link>,
+      );
+      if (url.length < m[9].length) out.push(m[9].slice(url.length));
     } else {
       out.push(
-        <a key={k} href={m[8]} target="_blank" rel="noopener noreferrer">
+        <Link key={k} href={m[8]}>
           {renderInline(m[7], k)}
-        </a>,
+        </Link>,
       );
     }
     last = at + m[0].length;

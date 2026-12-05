@@ -247,6 +247,17 @@ export const timeline = {
   planRejected: "Kept planning",
   planExpired: "Plan expired",
   // Files card.
+  // The preview card below an agent's text holding a preview address. A
+  // port is an identifier: passed raw, never grouped.
+  previewPort: "Dev server on port {{port}}",
+  previewFiles_one: "{{n}} file to look at",
+  previewFiles_other: "{{n}} files to look at",
+  previewOpen: "Open in new tab",
+  previewOpenFile: "Open {{label}}",
+  previewMore: "+{{n}} more",
+  previewCopy: "Copy address",
+  previewCopied: "Copied",
+  previewStopped: "Not running any more.",
   filesChanged_one: "{{n}} file changed",
   filesChanged_other: "{{n}} files changed",
   filesMore_one: "and {{n}} more file",

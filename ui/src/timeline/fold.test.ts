@@ -10,6 +10,7 @@ import {
   JOB_STARTED,
   type PermissionItem,
   type PlanItem,
+  previewFiles,
   type QuestionItem,
   TASK_NOTIFICATION,
   TASK_STARTED,
@@ -17,6 +18,7 @@ import {
   type TaskRow,
   THINKING_TOKENS as THINKING,
   type ToolRow,
+  withPreviews,
 } from "./fold";
 import { emptyStream, reduceStream, type StreamState } from "./state";
 
@@ -2778,5 +2780,77 @@ describe("foldEvents with the owner's shell commands", () => {
     expect(
       ((gone.items[0] as FoldItem).rows[0] as ToolRow).finished?.status,
     ).toBe("interrupted");
+  });
+});
+
+describe("preview cards from the agent's text", () => {
+  const S = "0123456789ab";
+  const host = (port: number) => `https://flow-${S}-${port}.example.com`;
+  const fold = (...texts: string[]) =>
+    foldRaw(
+      texts.map((text, i) =>
+        mk("assistant.text", { blockId: `b${i}`, text }, { seq: i + 1 }),
+      ),
+    );
+
+  it("puts a card below a text holding the session's addresses", () => {
+    const folded = withPreviews(
+      fold(
+        `Running at ${host(5173)}/. Files:\n\n\`\`\`\n${host(0)}/web/docs/a.html\n${host(0)}/web/b%20c.html?x=1\n${host(0)}/web/docs/a.html\n\`\`\`\nAgain ${host(5173)}/x`,
+        "Nothing here: https://flow-ffffffffffff-3000.example.com/",
+      ),
+      S,
+    );
+    expect(folded.items.map((i) => i.type)).toEqual([
+      "text",
+      "preview",
+      "text",
+    ]);
+    expect(folded.items[1]).toEqual({
+      type: "preview",
+      key: "preview:text:b0",
+      ports: [{ port: 5173, url: `${host(5173)}/` }],
+      files: [
+        {
+          label: "docs/a.html",
+          to: "/web/docs/a.html",
+          url: `${host(0)}/web/docs/a.html`,
+        },
+        {
+          label: "web/b c.html",
+          to: "/web/b%20c.html?x=1",
+          url: `${host(0)}/web/b%20c.html?x=1`,
+        },
+      ],
+    });
+  });
+
+  it("leaves a fold without addresses or short id as it is", () => {
+    const folded = fold("plain text");
+    expect(withPreviews(folded, S)).toBe(folded);
+    const withUrl = fold(`${host(5173)}/`);
+    expect(withPreviews(withUrl, "")).toBe(withUrl);
+  });
+
+  it("keeps a card's object while its text is unchanged", () => {
+    const folded = fold(`${host(5173)}/`);
+    expect(withPreviews(folded, S).items[1]).toBe(
+      withPreviews(folded, S).items[1],
+    );
+  });
+
+  it("lists the cards' files newest first, each once", () => {
+    const folded = withPreviews(
+      fold(
+        `${host(0)}/r/a.html ${host(0)}/r/b.html`,
+        `${host(0)}/r/c.html ${host(0)}/r/a.html`,
+      ),
+      S,
+    );
+    expect(previewFiles(folded.items).map((f) => f.path)).toEqual([
+      "/r/c.html",
+      "/r/a.html",
+      "/r/b.html",
+    ]);
   });
 });

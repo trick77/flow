@@ -4,7 +4,7 @@ import type { TypedEvent } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { fixtureEvents, fixtureLines, mk } from "../test/flowEvents";
-import { foldEvents, type Folded } from "./fold";
+import { foldEvents, type Folded, withPreviews } from "./fold";
 import { emptyStream, reduceStream, type StreamState } from "./state";
 import { Timeline } from "./Timeline";
 import { clearSessionStreamCache, useSessionStream } from "./useSessionStream";
@@ -34,6 +34,31 @@ function row(key: string): HTMLElement {
 
 describe("Timeline", () => {
   const demo = fixtureEvents("demo.jsonl");
+
+  it("shows a preview card below the agent's text holding the address", () => {
+    const folded = withPreviews(
+      foldEvents(
+        stateOf([
+          mk(
+            "assistant.text",
+            {
+              blockId: "b1",
+              text: "Dev server: https://flow-0123456789ab-5173.example.com/",
+            },
+            { seq: 1 },
+          ),
+        ]),
+      ),
+      "0123456789ab",
+    );
+    const { container } = show(folded);
+    const answer = container.querySelector(".answer");
+    const card = container.querySelector(".pv-card");
+    expect(answer?.nextElementSibling).toBe(card);
+    expect(card?.textContent).toContain(
+      en.timeline.previewPort.replace("{{port}}", "5173"),
+    );
+  });
 
   it("shows an open question and plan with the session's context", () => {
     const onAnswerInComposer = vi.fn();

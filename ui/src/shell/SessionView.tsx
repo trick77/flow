@@ -36,8 +36,11 @@ import { formatNumber } from "../i18n/format";
 import {
   PreviewButton,
   PreviewPopup,
+  PreviewProvider,
+  shortId,
+  usePreviewSession,
   usePreviewTargets,
-  type PreviewTargets,
+  type PreviewFile,
 } from "../preview";
 import type { SessionPatch } from "../sidebar";
 import { needsConfirm, wouldLose } from "../sidebar/useSessionActions";
@@ -54,7 +57,12 @@ import {
   Timeline,
   useSessionStream,
 } from "../timeline";
-import { shownSchedule, type UserItem } from "../timeline/fold";
+import {
+  previewFiles,
+  shownSchedule,
+  withPreviews,
+  type UserItem,
+} from "../timeline/fold";
 import { Header, type RepoEntry } from "./Header";
 import { Icon } from "./Icon";
 import { useMarkSeen } from "./useMarkSeen";
@@ -225,18 +233,25 @@ function MoreMenu({
   onTogglePanel,
   onArchive,
   sessionId,
-  previews,
+  previewsOn,
+  files,
 }: {
   buttonRef: RefObject<HTMLButtonElement | null>;
   panelOpen: boolean;
   onTogglePanel: () => void;
   onArchive: () => void;
   sessionId: string;
-  previews: PreviewTargets | null;
+  // previewsOn: the session's ports are read (shared poll).
+  previewsOn: boolean;
+  files: PreviewFile[];
 }) {
   const { t } = useTranslation("shell");
   const { open, setOpen, wrap, menu, onKeyDown } = useMenu({ buttonRef });
-  const [previewOpen, setPreviewOpen] = useState(false);
+  const previews = usePreviewTargets(sessionId, previewsOn, files);
+  // The list's state is the session's: a card's "+n more" opens it too.
+  const pv = usePreviewSession();
+  const previewOpen = pv?.list.open ?? false;
+  const setPreviewOpen = (o: boolean) => pv?.setList({ open: o, note: false });
 
   const choose = (action: () => void) => {
     setOpen(false);
@@ -267,6 +282,7 @@ function MoreMenu({
           targets={previews}
           anchor={buttonRef}
           className="pv-compact"
+          note={pv?.list.note}
           onClose={() => setPreviewOpen(false)}
         />
       )}
@@ -343,6 +359,7 @@ export function SessionView({
   hidden,
   catalog,
   echo,
+  previewAsk,
 }: {
   // archiveAsk is an archive from the sidebar that waits for the owner's
   // confirm here (what it would lose, null: not checked); undefined: none.
@@ -375,6 +392,9 @@ export function SessionView({
   // hidden keeps the view mounted while a page shows: the composer's draft,
   // the terminal and the stream stay as they are.
   hidden?: boolean;
+  // previewAsk: each new value opens the header's preview list with a note
+  // (a signed-out preview page sent the owner here).
+  previewAsk?: number;
 }) {
   const { t } = useTranslation("shell");
   // A sandbox that does not run ends its turns without a turn.ended in the
@@ -392,8 +412,11 @@ export function SessionView({
   // An echo stands at the top until its own message.user is folded, one
   // bubble at any time; while it does there is something to show, so the
   // timeline appears at once (ended) rather than after the read-back.
+  // The agent's preview addresses get their card below its text: the
+  // session's short id names its preview hosts, the log does not know it.
+  const short = shortId(session.id);
   const shown = useMemo(() => {
-    const base = down ? hostGone(folded) : folded;
+    const base = withPreviews(down ? hostGone(folded) : folded, short);
     if (!echo) return base;
     const prefix = `msg:${echo.messageId}:`;
     if (folded.items.some((i) => i.type === "user" && i.key.startsWith(prefix)))
@@ -406,7 +429,9 @@ export function SessionView({
       origin: "user",
     };
     return { ...base, ended: true, items: [item, ...base.items] };
-  }, [down, folded, echo]);
+  }, [down, folded, echo, short]);
+  // The files of the session's preview cards, in the header's list.
+  const files = useMemo(() => previewFiles(shown.items), [shown.items]);
   // The bar follows the sidebar's clock: one truth for both.
   const schedule = shownSchedule(shown, session.scheduled);
   const status = down ? session.status : (folded.status ?? session.status);
@@ -538,12 +563,9 @@ export function SessionView({
   const overlay = useMediaQuery(OVERLAY);
   const narrow = useMediaQuery(NARROW);
   const compact = useMediaQuery(COMPACT);
-  // Phones list the previews in the More menu; wider screens' PreviewButton
-  // reads them itself.
-  const compactPreviews = usePreviewTargets(
-    session.id,
-    compact && warm && !hidden,
-  );
+  // One poll of the session's ports for the header, the cards and the
+  // links (PreviewProvider); phones list them in the More menu.
+  const previewsOn = warm && !hidden;
   // The panel's toggle, or on phones the menu holding it: the focus goes back
   // there when the panel closes.
   const panelToggle = useRef<HTMLButtonElement>(null);
@@ -571,191 +593,199 @@ export function SessionView({
     : session.repos.map((name) => ({ name }));
 
   return (
-    <section
-      className={
-        panelOpen ? "view session-view panel-open" : "view session-view"
-      }
-      aria-label={t("session")}
-      hidden={hidden}
+    <PreviewProvider
+      sessionId={session.id}
+      enabled={previewsOn}
+      ask={previewAsk}
     >
-      <div className="view-col">
-        <Header
-          project={projectName}
-          title={renaming ?? session.title}
-          onRename={renaming === null ? rename : undefined}
-          branch={session.branch}
-          sandbox={sandbox?.state}
-          sandboxBusy={sandboxBusy(sandbox)}
-          repos={repos}
-          onOpenRepo={openRepo}
-          actions={
-            <>
-              <TerminalToggle
-                pressed={terminalOpen}
-                onToggle={() => setTerminalOpen((o) => !o)}
-              />
-              {compact ? (
-                <MoreMenu
-                  buttonRef={panelToggle}
-                  panelOpen={panelOpen}
-                  onTogglePanel={togglePanel}
-                  onArchive={toggleAsking}
-                  sessionId={session.id}
-                  previews={compactPreviews}
-                />
-              ) : (
-                <>
-                  <PreviewButton
-                    sessionId={session.id}
-                    sandboxWarm={warm}
-                    shown={!hidden}
-                  />
-                  <button
-                    ref={panelToggle}
-                    type="button"
-                    className="icon-btn"
-                    aria-label={t("togglePanel")}
-                    title={t("togglePanel")}
-                    aria-pressed={panelOpen}
-                    aria-controls={panelOpen ? PANEL_ID : undefined}
-                    onClick={togglePanel}
-                  >
-                    <Icon name="panelRight" />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label={t("archive")}
-                    title={t("archive")}
-                    aria-expanded={asking}
-                    aria-busy={checking || undefined}
-                    disabled={checking}
-                    onClick={toggleAsking}
-                  >
-                    <Icon name="archive" />
-                  </button>
-                </>
-              )}
-              {nav}
-            </>
-          }
-        />
-        {renameError && (
-          <div className="confirm hdr-confirm" role="alert">
-            {t("renameFailed")} {t(renameError, { ns: "errors" })}
-            <div className="row-inline">
-              <button
-                type="button"
-                className="btn sm ghost"
-                onClick={() => setRenameError(null)}
-              >
-                {t("dismiss")}
-              </button>
-            </div>
-          </div>
-        )}
-        {failed && !asking && (
-          <div className="confirm hdr-confirm" role="alert">
-            {t("archiveCheckFailed")} {t(failed, { ns: "errors" })}
-            <div className="row-inline">
-              <button
-                type="button"
-                className="btn sm ghost"
-                onClick={() => setFailed(null)}
-              >
-                {t("dismiss")}
-              </button>
-            </div>
-          </div>
-        )}
-        {asking && (
-          <ArchiveConfirm
-            title={session.title}
-            check={shownCheck}
-            failed={failed}
-            archiving={archiving}
-            onConfirm={confirmArchive}
-            onCancel={cancelArchive}
-          />
-        )}
-        <div className="center-body">
-          {downState && (
-            <SandboxNotice
-              key={`${downState}:${sandboxBusy(sandbox)}`}
-              state={downState}
-              busy={sandboxBusy(sandbox)}
-            />
-          )}
-          <Timeline
-            sessionId={session.id}
-            folded={shown}
-            working={status === "working"}
-            provider={session.provider}
-            modes={catalog?.modes}
-            modeCap={session.modeCap}
-            mode={session.mode}
-            role={session.role}
-            onAnswerInComposer={() => composerInput.current?.focus()}
-            dock={
+      <section
+        className={
+          panelOpen ? "view session-view panel-open" : "view session-view"
+        }
+        aria-label={t("session")}
+        hidden={hidden}
+      >
+        <div className="view-col">
+          <Header
+            project={projectName}
+            title={renaming ?? session.title}
+            onRename={renaming === null ? rename : undefined}
+            branch={session.branch}
+            sandbox={sandbox?.state}
+            sandboxBusy={sandboxBusy(sandbox)}
+            repos={repos}
+            onOpenRepo={openRepo}
+            actions={
               <>
-                {schedule && (
-                  <div className="dock-in">
-                    <ScheduleBar items={schedule} />
-                  </div>
-                )}
-                <Composer
-                  sessionId={session.id}
-                  provider={session.provider}
-                  role={session.role}
-                  model={session.model}
-                  effort={session.effort}
-                  mode={session.mode}
-                  modeCap={session.modeCap}
-                  catalog={catalog}
-                  projectName={projectName}
-                  queue={folded.queue}
-                  toolSince={oldestCommandStart(folded.runningTools)}
-                  questionId={folded.pendingQuestion?.request.requestId}
-                  inputRef={composerInput}
-                  onUpdated={onUpdated}
-                  running={
-                    down
-                      ? status === "working"
-                      : folded.turnOpen || status === "working"
-                  }
-                  background={!down && folded.lateWork}
-                  shellRunning={shown.shellRunning}
+                <TerminalToggle
+                  pressed={terminalOpen}
+                  onToggle={() => setTerminalOpen((o) => !o)}
                 />
+                {compact ? (
+                  <MoreMenu
+                    buttonRef={panelToggle}
+                    panelOpen={panelOpen}
+                    onTogglePanel={togglePanel}
+                    onArchive={toggleAsking}
+                    sessionId={session.id}
+                    previewsOn={previewsOn}
+                    files={files}
+                  />
+                ) : (
+                  <>
+                    <PreviewButton
+                      sessionId={session.id}
+                      sandboxWarm={warm}
+                      shown={!hidden}
+                      files={files}
+                    />
+                    <button
+                      ref={panelToggle}
+                      type="button"
+                      className="icon-btn"
+                      aria-label={t("togglePanel")}
+                      title={t("togglePanel")}
+                      aria-pressed={panelOpen}
+                      aria-controls={panelOpen ? PANEL_ID : undefined}
+                      onClick={togglePanel}
+                    >
+                      <Icon name="panelRight" />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={t("archive")}
+                      title={t("archive")}
+                      aria-expanded={asking}
+                      aria-busy={checking || undefined}
+                      disabled={checking}
+                      onClick={toggleAsking}
+                    >
+                      <Icon name="archive" />
+                    </button>
+                  </>
+                )}
+                {nav}
               </>
             }
           />
-          <TerminalDrawer
-            tab={tab}
-            open={terminalOpen}
-            onClose={() => setTerminalOpen(false)}
-            WebSocket={WebSocket}
-            createEmulator={createEmulator}
-          />
+          {renameError && (
+            <div className="confirm hdr-confirm" role="alert">
+              {t("renameFailed")} {t(renameError, { ns: "errors" })}
+              <div className="row-inline">
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  onClick={() => setRenameError(null)}
+                >
+                  {t("dismiss")}
+                </button>
+              </div>
+            </div>
+          )}
+          {failed && !asking && (
+            <div className="confirm hdr-confirm" role="alert">
+              {t("archiveCheckFailed")} {t(failed, { ns: "errors" })}
+              <div className="row-inline">
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  onClick={() => setFailed(null)}
+                >
+                  {t("dismiss")}
+                </button>
+              </div>
+            </div>
+          )}
+          {asking && (
+            <ArchiveConfirm
+              title={session.title}
+              check={shownCheck}
+              failed={failed}
+              archiving={archiving}
+              onConfirm={confirmArchive}
+              onCancel={cancelArchive}
+            />
+          )}
+          <div className="center-body">
+            {downState && (
+              <SandboxNotice
+                key={`${downState}:${sandboxBusy(sandbox)}`}
+                state={downState}
+                busy={sandboxBusy(sandbox)}
+              />
+            )}
+            <Timeline
+              sessionId={session.id}
+              folded={shown}
+              working={status === "working"}
+              provider={session.provider}
+              modes={catalog?.modes}
+              modeCap={session.modeCap}
+              mode={session.mode}
+              role={session.role}
+              onAnswerInComposer={() => composerInput.current?.focus()}
+              dock={
+                <>
+                  {schedule && (
+                    <div className="dock-in">
+                      <ScheduleBar items={schedule} />
+                    </div>
+                  )}
+                  <Composer
+                    sessionId={session.id}
+                    provider={session.provider}
+                    role={session.role}
+                    model={session.model}
+                    effort={session.effort}
+                    mode={session.mode}
+                    modeCap={session.modeCap}
+                    catalog={catalog}
+                    projectName={projectName}
+                    queue={folded.queue}
+                    toolSince={oldestCommandStart(folded.runningTools)}
+                    questionId={folded.pendingQuestion?.request.requestId}
+                    inputRef={composerInput}
+                    onUpdated={onUpdated}
+                    running={
+                      down
+                        ? status === "working"
+                        : folded.turnOpen || status === "working"
+                    }
+                    background={!down && folded.lateWork}
+                    shellRunning={shown.shellRunning}
+                  />
+                </>
+              }
+            />
+            <TerminalDrawer
+              tab={tab}
+              open={terminalOpen}
+              onClose={() => setTerminalOpen(false)}
+              WebSocket={WebSocket}
+              createEmulator={createEmulator}
+            />
+          </div>
         </div>
-      </div>
-      {panelOpen && (
-        <ReviewPanel
-          sessionId={session.id}
-          branch={session.branch}
-          worktrees={detail.worktrees}
-          worktreesError={detail.worktrees ? undefined : detail.error}
-          repoId={diffRepo}
-          onRepo={setDiffRepo}
-          rev={rev}
-          onRefresh={refresh}
-          onClose={closePanel}
-          sandboxState={sandbox?.state}
-          sandboxBusy={sandboxBusy(sandbox)}
-          overlay={overlay}
-          narrow={narrow}
-        />
-      )}
-    </section>
+        {panelOpen && (
+          <ReviewPanel
+            sessionId={session.id}
+            branch={session.branch}
+            worktrees={detail.worktrees}
+            worktreesError={detail.worktrees ? undefined : detail.error}
+            repoId={diffRepo}
+            onRepo={setDiffRepo}
+            rev={rev}
+            onRefresh={refresh}
+            onClose={closePanel}
+            sandboxState={sandbox?.state}
+            sandboxBusy={sandboxBusy(sandbox)}
+            overlay={overlay}
+            narrow={narrow}
+          />
+        )}
+      </section>
+    </PreviewProvider>
   );
 }
 
