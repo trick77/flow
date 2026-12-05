@@ -2,8 +2,9 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { Preview } from "../api/types.gen";
 import { resources } from "../i18n/resources";
-import { PreviewButton } from "./PreviewButton";
-import { POLL_MS } from "./usePreviews";
+import { PreviewAskNotice, PreviewButton } from "./PreviewButton";
+import { PreviewProvider } from "./PreviewContext";
+import { POLL_MS, RETRY_MAX_MS, RETRY_MS, retryDelay } from "./usePreviews";
 
 const en = resources.en.preview;
 
@@ -214,18 +215,68 @@ describe("PreviewButton", () => {
   it("says a read error in its list and reads again on Try again", async () => {
     let answer: Answer = { status: 503, body: { code: "sandbox_unavailable" } };
     const calls = serve(() => answer);
-    renderButton();
+    const { container } = renderButton();
     await flush();
+    // One failure is a blip: nothing shown yet; the second says so.
+    expect(container).toBeEmptyDOMElement();
+    await tick(RETRY_MS);
+    expect(gets(calls)).toHaveLength(2);
     fireEvent.click(previewButton());
     expect(screen.getByRole("alert")).toHaveTextContent(en.readFailed);
-    await tick(POLL_MS * 3);
-    expect(gets(calls)).toHaveLength(1);
     answer = { status: 200, body: { items: [vite] } };
     fireEvent.click(screen.getByRole("button", { name: en.retry }));
     await flush();
-    expect(gets(calls)).toHaveLength(2);
+    expect(gets(calls)).toHaveLength(3);
     expect(previewButton()).toHaveTextContent(":5173");
     expect(screen.queryByText(en.readFailed)).toBeNull();
+  });
+
+  it("keeps reading after failures, backing off up to 30 s", async () => {
+    let answer: Answer = { status: 503, body: { code: "sandbox_unavailable" } };
+    const calls = serve(() => answer);
+    renderButton();
+    await flush();
+    expect(gets(calls)).toHaveLength(1);
+    // 3 s, 6 s, 12 s, 24 s, then 30 s.
+    for (const [wait, n] of [
+      [3000, 2],
+      [6000, 3],
+      [12000, 4],
+      [24000, 5],
+      [30000, 6],
+      [30000, 7],
+    ] as const) {
+      await tick(wait - 1);
+      expect(gets(calls)).toHaveLength(n - 1);
+      await tick(1);
+      expect(gets(calls)).toHaveLength(n);
+    }
+    expect(retryDelay(10)).toBe(30000);
+    // A success resets it: the next read comes after the normal poll.
+    answer = { status: 200, body: { items: [vite] } };
+    await tick(30000);
+    expect(previewButton()).toHaveTextContent(":5173");
+    const after = gets(calls).length;
+    answer = { status: 503, body: { code: "sandbox_unavailable" } };
+    await tick(POLL_MS);
+    expect(gets(calls)).toHaveLength(after + 1);
+    // One failure after a success keeps the button as it was.
+    expect(previewButton()).toHaveTextContent(":5173");
+    await tick(RETRY_MS);
+    expect(gets(calls)).toHaveLength(after + 2);
+    expect(previewButton()).not.toHaveTextContent(":5173");
+  });
+
+  it("stops reading for good when previews are off", async () => {
+    const calls = serve(() => ({
+      status: 501,
+      body: { code: "not_implemented" },
+    }));
+    const { container } = renderButton();
+    await flush();
+    await tick(RETRY_MAX_MS * 2);
+    expect(gets(calls)).toHaveLength(1);
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("lists files and listening ports, opens one in a new tab and closes", async () => {
@@ -420,5 +471,32 @@ describe("PreviewButton", () => {
     fireEvent.mouseDown(previewButton());
     fireEvent.click(previewButton());
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+});
+
+describe("PreviewAskNotice", () => {
+  it("says once, outside the button, that the ask waits for the sandbox", async () => {
+    serve(list([]));
+    render(
+      <PreviewProvider
+        sessionId="s1"
+        enabled={false}
+        ask={{ port: 0, to: "/web/a.html" }}
+      >
+        <PreviewButton sessionId="s1" sandboxWarm={false} />
+        <PreviewAskNotice sessionId="s1" />
+      </PreviewProvider>,
+    );
+    await flush();
+    const notices = screen.getAllByRole("status");
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toHaveClass("confirm", "hdr-confirm", "pv-notice");
+    expect(notices[0]).toHaveTextContent(
+      en.needsSandboxFor.replace("{{target}}", "/web/a.html"),
+    );
+    fireEvent.click(
+      within(notices[0]).getByRole("button", { name: en.dismiss }),
+    );
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });

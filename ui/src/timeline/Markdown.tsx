@@ -169,16 +169,20 @@ const INLINE =
   /(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)|\*\*(.+?)\*\*|__(.+?)__|\*(\S(?:.*?\S)?)\*|\b_(\S(?:.*?\S)?)_\b|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`]+)/g;
 
 // Link opens an address in a new tab. One of the session's preview hosts
-// opens through openPreview instead: signed in, landing on its path. Outside
+// opens through openPreview instead, on a click and a middle click: signed
+// in, landing on its path. A failed open says why next to the link. Outside
 // a session (no PreviewProvider) every link is a plain one.
-// A failed open says why next to the link; href stays for a middle click or
-// a copy.
+// A preview link sends a referrer (rel without noreferrer): a navigation the
+// browser makes itself (the context menu's "Open in new tab", a copied
+// address) then carries Flow's origin as Referer, which the preview host's
+// site rule admits; with neither Origin nor Referer it refuses a cross-site
+// navigation before looking at the cookie.
 function Link({ href, children }: { href: string; children: ReactNode }) {
   const { t } = useTranslation("preview");
   const session = usePreviewSession();
   const link = session ? parsePreviewLink(href, session.short) : null;
   const [failed, setFailed] = useState<ErrorCode | "blocked" | null>(null);
-  const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
+  const open = (e: MouseEvent<HTMLAnchorElement>) => {
     if (!session || !link) return;
     e.preventDefault();
     setFailed(null);
@@ -186,13 +190,18 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
       if (r !== "opened") setFailed(r);
     });
   };
+  // The middle button: auxclick, not click.
+  const onAuxClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (e.button === 1) open(e);
+  };
   return (
     <>
       <a
         href={href}
         target="_blank"
-        rel="noopener noreferrer"
-        onClick={link ? onClick : undefined}
+        rel={link ? "noopener" : "noopener noreferrer"}
+        onClick={link ? open : undefined}
+        onAuxClick={link ? onAuxClick : undefined}
       >
         {children}
       </a>

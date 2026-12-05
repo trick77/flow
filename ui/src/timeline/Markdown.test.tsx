@@ -239,6 +239,51 @@ describe("Markdown addresses", () => {
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
   });
 
+  it("opens a preview address signed in on a middle click, sending a referrer", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Promise.resolve(
+          new Response(JSON.stringify({ url: "https://t.example/" }), {
+            status: 201,
+          }),
+        ),
+      ),
+    );
+    const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+    const open = vi.fn(() => tab);
+    vi.stubGlobal("open", open);
+    const { container } = render(
+      <PreviewProvider sessionId={ID} enabled={false}>
+        <Markdown text={`Open ${host(5173)}/ or https://example.com/`} />
+      </PreviewProvider>,
+    );
+    const [preview, other] = [...container.querySelectorAll("a")];
+    // The browser's own navigation (context menu) keeps Flow's origin as
+    // Referer: no noreferrer on a preview link, on every other one.
+    expect(preview.getAttribute("rel")).toBe("noopener");
+    expect(other.getAttribute("rel")).toBe("noopener noreferrer");
+    const ev = new MouseEvent("auxclick", {
+      bubbles: true,
+      cancelable: true,
+      button: 1,
+    });
+    preview.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(open).toHaveBeenCalledTimes(1);
+    await act(async () => {});
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+    // A right button's auxclick is the browser's.
+    const right = new MouseEvent("auxclick", {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+    });
+    preview.dispatchEvent(right);
+    expect(right.defaultPrevented).toBe(false);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
   it("says why a preview address did not open, keeping its href", async () => {
     vi.stubGlobal(
       "open",

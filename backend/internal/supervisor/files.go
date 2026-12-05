@@ -19,9 +19,10 @@ import (
 // static pages. The first segment of the path names the worktree by its directory name, the rest is the file in it.
 // flowd runs as root while the agent owns the session directory and can rewrite the spec, so nothing here trusts
 // either: the worktree is the layout's path for the session's (validated) project and name, never the spec's path;
-// it must be a real directory, no link, and the agent's (agentUID); every open goes through an os.Root of it (no way
-// out by .. or a link); and a file is served only when the agent owns it, checked on the opened file. Whatever else
-// is reachable, a root-only file included, answers 404, as do a .git segment, a FIFO or device. Nothing is created.
+// it must be a real directory, no link, and the agent's (layout.AgentFileUID); every open goes through an os.Root
+// of it (no way out by .. or a link); and a file is served only when the agent owns it, checked on the opened file.
+// Whatever else is reachable, a root-only file included, answers 404, as do a .git segment, a FIFO or device.
+// Nothing is created.
 func (s *Supervisor) filesRoute(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	sp, err := s.readSpec(id)
@@ -36,7 +37,7 @@ func (s *Supervisor) filesRoute(w http.ResponseWriter, r *http.Request) {
 		notFound()
 		return
 	}
-	uid := agentUID()
+	uid := layout.AgentFileUID()
 	root, err := openWorktree(s.p(layout.Worktree(sp.Session.ProjectDir, sp.Session.Name, segs[0])), uid)
 	if err != nil {
 		notFound()
@@ -81,14 +82,14 @@ func openWorktree(dir string, uid int) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !fi.IsDir() || !ownedBy(fi, uid) {
+	if !fi.IsDir() || !layout.OwnedBy(fi, uid) {
 		return nil, fmt.Errorf("%s: not a directory of uid %d", dir, uid)
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
-	if fi, err = root.Stat("."); err != nil || !fi.IsDir() || !ownedBy(fi, uid) {
+	if fi, err = root.Stat("."); err != nil || !fi.IsDir() || !layout.OwnedBy(fi, uid) {
 		_ = root.Close()
 		return nil, fmt.Errorf("%s: changed while opened", dir)
 	}
@@ -111,7 +112,7 @@ func openServable(root *os.Root, name string, uid int) (*os.File, fs.FileInfo, e
 		err = errIsDir
 	case !fi.Mode().IsRegular():
 		err = fmt.Errorf("%s: not a regular file", name)
-	case !ownedBy(fi, uid):
+	case !layout.OwnedBy(fi, uid):
 		err = fmt.Errorf("%s: not owned by uid %d", name, uid)
 	default:
 		return f, fi, nil
@@ -119,6 +120,3 @@ func openServable(root *os.Root, name string, uid int) (*os.File, fs.FileInfo, e
 	_ = f.Close()
 	return nil, nil, err
 }
-
-// ownedBy: fi's owner is uid; false when the platform does not say.
-func ownedBy(fi fs.FileInfo, uid int) bool { return owner(fi) == uid }

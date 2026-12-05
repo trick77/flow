@@ -515,6 +515,32 @@ describe("ReviewPanel: a changed HTML page", () => {
     expect(within(page).queryByRole("button")).toBeNull();
   });
 
+  it("hides the action once the sandbox stopped", async () => {
+    serve({
+      [PAGES]: [{ status: 200, body: html }],
+      [LIST]: [{ status: 200, body: { items: [] } }],
+    });
+    const { rerender } = render(
+      <PreviewProvider sessionId={ID} enabled>
+        {panel}
+      </PreviewProvider>,
+    );
+    const page = await screen.findByRole("region", {
+      name: "web/my page.html",
+    });
+    await waitFor(() =>
+      expect(
+        within(page).getByRole("button", { name: en.openPage }),
+      ).toBeInTheDocument(),
+    );
+    rerender(
+      <PreviewProvider sessionId={ID} enabled={false}>
+        {panel}
+      </PreviewProvider>,
+    );
+    expect(within(page).queryByRole("button")).toBeNull();
+  });
+
   it("names the worktree's directory by its path, else the repo's name", () => {
     expect(
       worktreeDir({ path: "/w/.sessions/s/app-dir", repo: "org/app" }),

@@ -168,3 +168,21 @@
   font-size: 0.75rem;
   line-height: 1rem;
 }
+/* The list was asked for while the sandbox does not run: one line under
+   the session header (a .confirm.hdr-confirm), a long target cut short. */
+.confirm.pv-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.pv-notice-t {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pv-notice .btn {
+  flex: 0 0 auto;
+}

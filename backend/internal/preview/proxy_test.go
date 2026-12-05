@@ -700,17 +700,72 @@ func TestProxy_files(t *testing.T) {
 		if req.URL.Path != "/repo/docs" || req.URL.RawQuery != "v=1" {
 			t.Errorf("flowd got %s?%s", req.URL.Path, req.URL.RawQuery)
 		}
-		w.Header().Set("Location", "docs/?v=1")
+		w.Header().Set("Location", "./docs/?v=1")
 		w.WriteHeader(http.StatusFound)
 	})}
 	r.s.dropWarm(r.fake)
 	w = r.get(files, "/repo/docs?v=1", false, map[string]string{"Authorization": "Bearer x",
 		"Cookie": ck.Name + "=" + ck.Value + "; authelia_session=s; app=1"})
-	if w.Code != http.StatusFound || w.Header().Get("Location") != "docs/?v=1" {
+	if w.Code != http.StatusFound || w.Header().Get("Location") != "./docs/?v=1" {
 		t.Errorf("directory redirect: %d %v", w.Code, w.Header())
 	}
 	if seen.Get("Authorization") != "" || seen.Get("Cookie") != "app=1" {
 		t.Errorf("flowd saw %v", seen)
+	}
+}
+
+// An unclean files path reaches flowd cleaned (its mux would redirect to its own route's path); a redirect flowd
+// answers to an absolute path or URL becomes the "No such file" page, a relative one passes.
+func TestProxy_filesCleanPath(t *testing.T) {
+	r := newRig(t)
+	const files = "flow-0123456789ab-0.example.com"
+	var got string
+	loc := ""
+	r.sb.api = filesHandler{API: r.fake, h: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		got = req.URL.EscapedPath()
+		if loc != "" {
+			w.Header().Set("Location", loc)
+			w.WriteHeader(http.StatusMovedPermanently)
+			return
+		}
+		_, _ = io.WriteString(w, "ok")
+	})}
+	for in, want := range map[string]string{
+		"/repo//index.html":         "/repo/index.html",
+		"/repo/js//app.js":          "/repo/js/app.js",
+		"/repo/./index.html":        "/repo/index.html",
+		"/repo/%2e/index.html":      "/repo/index.html",
+		"/repo/a/%2E%2E/index.html": "/repo/index.html",
+		"/repo/docs//":              "/repo/docs/",
+		"/repo/a%20b.html":          "/repo/a%20b.html",
+	} {
+		got = ""
+		if w := r.get(files, in, true, nil); w.Code != http.StatusOK || got != want {
+			t.Errorf("%s: %d, flowd got %q, want %q", in, w.Code, got, want)
+		}
+	}
+	for _, in := range []string{"//", "/repo/..", "/%2e%2e/"} {
+		got = ""
+		if w := r.get(files, in, true, nil); w.Code != http.StatusNotFound || got != "" {
+			t.Errorf("%s: %d, flowd got %q", in, w.Code, got)
+		}
+	}
+	for _, l := range []string{"/v1/sessions/" + idA + "/files/repo/index.html", "https://evil.example/",
+		"//evil.example/", `\evil.example`, "http:x", "%zz"} {
+		loc = l
+		w := r.get(files, "/repo/x", true, nil)
+		if w.Code != http.StatusNotFound || w.Header().Get("Location") != "" ||
+			!strings.Contains(w.Body.String(), "No such file") {
+			t.Errorf("Location %q: %d %v", l, w.Code, w.Header())
+		}
+	}
+	if _, ok := cleanFilesPath("repo/index.html"); ok {
+		t.Error("a path without a leading slash was cleaned")
+	}
+	loc = "./name/?a=1"
+	if w := r.get(files, "/repo/name?a=1", true, nil); w.Code != http.StatusMovedPermanently ||
+		w.Header().Get("Location") != "./name/?a=1" {
+		t.Errorf("relative redirect: %d %v", w.Code, w.Header())
 	}
 }
 
@@ -735,6 +790,13 @@ func TestProxy_ticketToAndSignedOut(t *testing.T) {
 	}
 	if *r.store.calls != 0 {
 		t.Errorf("%d session lookups for the signed-out page", *r.store.calls)
+	}
+
+	// A path a ticket would refuse (over maxTo) is left out; the label stays.
+	w = r.get(files, "/repo/index.html?q="+strings.Repeat("a", maxTo), false, nil)
+	want = `<a href="` + flowOrigin + `/?preview=flow-0123456789ab-0">Open Flow</a>`
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), want) {
+		t.Errorf("long path: %d %s", w.Code, w.Body)
 	}
 
 	// Without a Flow origin the page has no link.

@@ -107,4 +107,75 @@ describe("PreviewProvider", () => {
     act(() => session?.openList());
     expect(session?.ask).toBeNull();
   });
+
+  describe("an ask while the sandbox does not run", () => {
+    const ask = { port: 0, to: "/web/a.html" };
+    const tree = (enabled: boolean) => (
+      <PreviewProvider sessionId="s1" enabled={enabled} ask={ask}>
+        <Probe />
+      </PreviewProvider>
+    );
+
+    it("waits as a notice and opens the list once the sandbox runs", async () => {
+      serve();
+      const { rerender } = render(tree(false));
+      await tick(0);
+      expect(session?.listOpen).toBe(false);
+      expect(session?.notice).toEqual({ ask });
+      rerender(tree(true));
+      await tick(0);
+      expect(session?.notice).toBeNull();
+      expect(session?.listOpen).toBe(true);
+      expect(session?.ask).toBe(ask);
+    });
+
+    it("does not take the focus from a field: the asked row waits", async () => {
+      serve();
+      const field = document.createElement("textarea");
+      document.body.append(field);
+      field.focus();
+      try {
+        const { rerender } = render(tree(false));
+        await tick(0);
+        rerender(tree(true));
+        await tick(0);
+        expect(session?.notice).toBeNull();
+        expect(session?.listOpen).toBe(false);
+        act(() => session?.openList());
+        expect(session?.ask).toBe(ask);
+      } finally {
+        field.remove();
+      }
+    });
+
+    it("stays closed once the notice was dismissed", async () => {
+      serve();
+      const { rerender } = render(tree(false));
+      await tick(0);
+      act(() => session?.dismissNotice());
+      expect(session?.notice).toBeNull();
+      rerender(tree(true));
+      await tick(0);
+      expect(session?.listOpen).toBe(false);
+    });
+
+    it("treats a card's +n more the same", async () => {
+      serve();
+      const { rerender } = render(
+        <PreviewProvider sessionId="s1" enabled={false}>
+          <Probe />
+        </PreviewProvider>,
+      );
+      act(() => session?.openList());
+      expect(session?.listOpen).toBe(false);
+      expect(session?.notice).toEqual({ ask: null });
+      rerender(
+        <PreviewProvider sessionId="s1" enabled>
+          <Probe />
+        </PreviewProvider>,
+      );
+      await tick(0);
+      expect(session?.listOpen).toBe(true);
+    });
+  });
 });

@@ -131,6 +131,54 @@ describe("PreviewCard", () => {
     expect(screen.getByRole("button", { name: en.previewOpen })).toBeDisabled();
   });
 
+  it("trusts only a read taken after it appeared", async () => {
+    let listening = false;
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        calls.push(String(input));
+        return new Response(
+          JSON.stringify({ items: [{ port: 5173, url: "", listening }] }),
+          { status: 200 },
+        );
+      }),
+    );
+    const card = (on: boolean) => (
+      <PreviewProvider sessionId={ID} enabled>
+        {on && <PreviewCard item={port} sessionId={ID} />}
+      </PreviewProvider>
+    );
+    const { rerender } = render(card(false));
+    // The shared poll read before the server started: not listening.
+    await act(async () => {});
+    expect(calls).toHaveLength(1);
+    listening = true;
+    rerender(card(true));
+    // That old read does not count: the button stays open.
+    expect(screen.queryByText(en.previewStopped)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: en.previewOpen }),
+    ).not.toBeDisabled();
+    await act(async () => {});
+    // The card asked for a read of its own.
+    expect(calls).toHaveLength(2);
+    expect(screen.queryByText(en.previewStopped)).toBeNull();
+  });
+
+  it("says the sandbox is not running and opens nothing then", () => {
+    serve([]);
+    render(
+      <PreviewProvider sessionId={ID} enabled={false}>
+        <PreviewCard item={port} sessionId={ID} />
+      </PreviewProvider>,
+    );
+    expect(
+      screen.getByText(resources.en.preview.sandboxDown),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: en.previewOpen })).toBeDisabled();
+  });
+
   it("offers six files and opens the header's list for the rest", async () => {
     serve([]);
     stubOpen();
@@ -139,6 +187,7 @@ describe("PreviewCard", () => {
     expect(
       screen.getAllByRole("button", { name: /^Open docs\// }),
     ).toHaveLength(6);
+    await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: "+2 more" }));
     expect(screen.getByTestId("list").textContent).toBe("true");
   });

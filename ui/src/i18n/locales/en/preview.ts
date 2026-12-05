@@ -25,5 +25,12 @@ export const preview = {
   notListening: "not listening",
   nothingRunning: "No dev server running. Ask the agent to start one.",
   readFailed: "The previews could not be read.",
+  // A preview card's port while the sandbox is stopped.
+  sandboxDown: "The sandbox is not running.",
+  // The list was asked for (a preview page, a card's "+n more") while the
+  // sandbox does not run; with the asked target when there is one.
+  needsSandbox: "This preview needs the sandbox running.",
+  needsSandboxFor: "{{target}}: this preview needs the sandbox running.",
+  dismiss: "Dismiss",
   retry: "Try again",
 };
