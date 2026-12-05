@@ -55,8 +55,8 @@ func TestFakeTerminal(t *testing.T) {
 	if _, err := f.AttachTerminal(ctx, "t1", flowdproto.TerminalSize{}); !errors.As(err, &exit) {
 		t.Fatalf("attach after exit = %v", err)
 	}
-	if h, _ := f.Hello(ctx); len(h.Terminals) != 1 || !h.Terminals[0].Exited || h.Terminals[0].ExitCode != 2 {
-		t.Fatalf("hello terminals = %+v", h.Terminals)
+	if ts := f.TerminalStates(); len(ts) != 1 || !ts[0].Exited || ts[0].ExitCode != 2 {
+		t.Fatalf("terminals = %+v", ts)
 	}
 	// Ensure again restarts it with an empty scrollback.
 	if st, _ := f.EnsureTerminal(ctx, spec); st.Exited {

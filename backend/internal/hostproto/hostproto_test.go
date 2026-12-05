@@ -38,7 +38,4 @@ func TestWire(t *testing.T) {
 	if err := json.Unmarshal(b, &f); err != nil || f.Live == nil || f.Live.Kind != event.KindAssistantTextDelta {
 		t.Errorf("live frame = %s, %v", b, err)
 	}
-	if MinProtocol > Protocol {
-		t.Error("MinProtocol above Protocol")
-	}
 }

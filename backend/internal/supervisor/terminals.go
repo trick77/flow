@@ -216,7 +216,7 @@ func (s *Supervisor) unrooted(p string) string {
 	return p
 }
 
-// Terminal is one terminal's state (GET has no route: Flow reads it from EnsureTerminal and Hello).
+// Terminal is one terminal's state (GET has no route: Flow reads it from EnsureTerminal).
 func (s *Supervisor) Terminal(ctx context.Context, id string) (flowdproto.TerminalState, error) {
 	if !layout.ValidName(id) {
 		return flowdproto.TerminalState{}, invalid("terminal id %q", id)

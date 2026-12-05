@@ -359,9 +359,8 @@ func TestSessionLifecycle(t *testing.T) {
 
 	// flowd restarts while the turn waits; the host keeps it.
 	r.flowd()
-	hello, err := r.api.Hello(ctx)
-	if err != nil || len(hello.Sessions) != 1 || hello.Sessions[0].Status != event.SessionStatusApproval {
-		t.Fatalf("Hello after restart = %+v, %v", hello, err)
+	if st, err := r.api.Session(ctx, "s1"); err != nil || st.ID != "s1" || st.Status != event.SessionStatusApproval {
+		t.Fatalf("Session after restart = %+v, %v", st, err)
 	}
 	if res, _ := r.api.Command(ctx, command(t, "m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1",
 		Text: "go", Origin: event.MessageOriginUser})); !res.Duplicate {

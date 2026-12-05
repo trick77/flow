@@ -15,7 +15,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -188,47 +187,19 @@ func (s *Supervisor) Reattach(ctx context.Context) {
 }
 
 // Hello implements flowdproto.API.
-func (s *Supervisor) Hello(ctx context.Context) (flowdproto.Hello, error) {
-	boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
+func (s *Supervisor) Hello(context.Context) (flowdproto.Hello, error) {
 	s.mu.Lock()
 	rev := s.env
 	s.mu.Unlock()
 	h := flowdproto.Hello{Protocol: flowdproto.Protocol, MinProtocol: flowdproto.MinProtocol, Version: s.o.Version,
-		Release: s.release(), Sandbox: s.o.Sandbox, Arch: runtime.GOARCH, BootID: strings.TrimSpace(string(boot)),
-		EnvRevision: rev, Sessions: []flowdproto.SessionState{}, Terminals: []flowdproto.TerminalState{}}
+		Release: s.release(), EnvRevision: rev}
 	// Presence only: flowd never reads the login.
 	if _, err := os.Stat(s.p(layout.ClaudeConfig + "/.credentials.json")); err == nil {
 		h.ClaudeSignedIn = true
 	}
 	h.Harnesses = harnesses(s.p(layout.Inventory))
-	ids, err := s.sessionIDs(ctx)
-	if err != nil {
-		return h, err
-	}
-	// One short budget for all host sockets, one for all terminal sockets: Flow gives the whole Hello 3 s, and a
-	// stalled host or terminal must not cost the sandbox its flowd. One that does not answer in time is reported by
-	// its unit state alone (no log read either: after a flowd restart a long log would take the time again).
-	sctx, scancel := context.WithTimeout(ctx, helloSessionBudget)
-	for _, id := range ids {
-		if st, err := s.session(ctx, sctx, id, false); err == nil {
-			h.Sessions = append(h.Sessions, st)
-		}
-	}
-	scancel()
-	qctx, cancel := context.WithTimeout(ctx, helloTerminalBudget)
-	defer cancel()
-	if h.Terminals, err = s.terminals(ctx, qctx); err != nil {
-		return h, err
-	}
 	return h, nil
 }
-
-// helloSessionBudget and helloTerminalBudget bound Hello's questions to the host sockets together and to the
-// terminal sockets together.
-const (
-	helloSessionBudget  = 500 * time.Millisecond
-	helloTerminalBudget = 500 * time.Millisecond
-)
 
 // harnesses reads the agent CLIs' pinned versions from the image's inventory (layout.Inventory): check.sh fails the
 // image build when a tool reports another version than its pin. nil without a readable inventory: Hello never fails
@@ -966,7 +937,7 @@ func (s *Supervisor) session(ctx, qctx context.Context, id string, fromLog bool)
 		st.Worktrees = []flowdproto.WorktreeState{}
 	}
 	if h, err := s.hostHello(qctx, id); err == nil {
-		st.HostVersion, st.HostProtocol, st.LastSeq, st.Status = h.Version, h.Protocol, h.LastSeq, h.Status
+		st.LastSeq, st.Status = h.LastSeq, h.Status
 		return st, nil
 	}
 	if !fromLog {

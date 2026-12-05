@@ -233,12 +233,12 @@ func TestCreate(t *testing.T) {
 	if r.sb.ensured != 3 {
 		t.Fatalf("sandbox ensured %d times, want 1 (a stopped sandbox starts as for a message)", r.sb.ensured)
 	}
-	h, _ := r.fake.Hello(context.Background())
-	if len(h.Terminals) != 2 || h.Terminals[0].Dir != layout.SessionDir("demo-p1", "flaky-test") || h.Terminals[0].Session != sid {
-		t.Fatalf("flowd terminals = %+v", h.Terminals)
+	ts := r.fake.TerminalStates()
+	if len(ts) != 2 || ts[0].Dir != layout.SessionDir("demo-p1", "flaky-test") || ts[0].Session != sid {
+		t.Fatalf("flowd terminals = %+v", ts)
 	}
-	if len(h.Sessions) != 0 {
-		t.Fatalf("the session's agent was started: %+v", h.Sessions)
+	if ss := r.fake.SessionStates(); len(ss) != 0 {
+		t.Fatalf("the session's agent was started: %+v", ss)
 	}
 	// Create again: the same terminal (attach), not a second one.
 	if resp, out := r.post(`{"projectId":"` + pid + `","sessionId":"` + sid + `","cols":80,"rows":24}`); resp.StatusCode != 201 ||
@@ -286,8 +286,8 @@ func TestCreate_underTheSessionLock(t *testing.T) {
 	if locked != 1 || !strings.Contains(w.Body.String(), "session_archived") {
 		t.Fatalf("create while archived: %d %s (locked %d)", w.Code, w.Body, locked)
 	}
-	if h, _ := fake.Hello(context.Background()); len(h.Terminals) != 0 {
-		t.Errorf("a shell started for an archived session: %+v", h.Terminals)
+	if ts := fake.TerminalStates(); len(ts) != 0 {
+		t.Errorf("a shell started for an archived session: %+v", ts)
 	}
 	// A session id that names nothing takes no lock (each would stay in the lock map).
 	req = httptest.NewRequest(http.MethodPost, "/api/terminals",

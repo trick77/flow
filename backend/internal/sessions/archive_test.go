@@ -67,9 +67,8 @@ func TestArchive_closesTheTerminal(t *testing.T) {
 	if c := archive(id); c != http.StatusNoContent {
 		t.Fatalf("archive: %d", c)
 	}
-	h, _ := r.sb.api.Hello(ctx)
-	if len(h.Terminals) != 0 || len(closed) != 1 {
-		t.Errorf("terminal left: %+v (closed %v)", h.Terminals, closed)
+	if ts := r.sb.api.TerminalStates(); len(ts) != 0 || len(closed) != 1 {
+		t.Errorf("terminal left: %+v (closed %v)", ts, closed)
 	}
 	st, _ := r.sb.api.Session(ctx, id)
 	if st.Unit != flowdproto.UnitInactive || len(st.Worktrees) != 0 {

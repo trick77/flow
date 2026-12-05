@@ -143,10 +143,6 @@ type Hello struct {
 	// flowd and sidecar bundle, so it names one build even when two builds report the same Version. Flow delivers
 	// again when it differs from the release it would deliver; empty from a flowd older than the field.
 	Release string `json:"release,omitempty"`
-	Sandbox string `json:"sandbox"`
-	Arch    string `json:"arch"`
-	// BootID changes on every sandbox boot: a change tells Flow that every unit is gone.
-	BootID string `json:"bootId"`
 	// EnvRevision is the last Env applied, 0 after a flowd restart: flowd then answers a unit start busy until Flow
 	// pushes again (its bring-up after the busy answer does).
 	EnvRevision int64 `json:"envRevision"`
@@ -155,8 +151,6 @@ type Hello struct {
 	// Harnesses: the agent CLIs' versions the sandbox's image pins (its inventory), by harness id; empty from a flowd
 	// older than the field or an image without an inventory.
 	Harnesses map[string]string `json:"harnesses,omitempty"`
-	Sessions  []SessionState    `json:"sessions"`
-	Terminals []TerminalState   `json:"terminals"`
 }
 
 // Env is everything sandbox-wide that flowd delivers to git, gh and the agents: the one place credentials enter a
@@ -350,14 +344,12 @@ const (
 
 // SessionState is a session's host as flowd sees it.
 type SessionState struct {
-	ID           string              `json:"id"`
-	Unit         UnitState           `json:"unit"`
-	HostVersion  string              `json:"hostVersion,omitempty"`
-	HostProtocol int                 `json:"hostProtocol,omitempty"`
-	LastSeq      int64               `json:"lastSeq"`
-	Status       event.SessionStatus `json:"status"`
-	Dir          string              `json:"dir"`
-	Worktrees    []WorktreeState     `json:"worktrees"`
+	ID        string              `json:"id"`
+	Unit      UnitState           `json:"unit"`
+	LastSeq   int64               `json:"lastSeq"`
+	Status    event.SessionStatus `json:"status"`
+	Dir       string              `json:"dir"`
+	Worktrees []WorktreeState     `json:"worktrees"`
 	// Started: this EnsureSession started the host (it did not run before). Set only in EnsureSession's answer.
 	Started bool `json:"started,omitempty"`
 }
