@@ -22,6 +22,11 @@ import { installPush, workerMessage } from "./test/fakePush";
 import { fixtureLines, mk } from "./test/flowEvents";
 import { clearSessionStreamCache } from "./timeline/useSessionStream";
 
+// The start question splits around the project name's span; match the whole line.
+const startQuestion = (project: string) => (_: string, el: Element | null) =>
+  el?.tagName === "P" &&
+  el.textContent === `What should we work on in ${project}?`;
+
 const en = resources.en;
 
 // boom.title makes the session view of the session with that title throw
@@ -291,18 +296,14 @@ describe("App", () => {
       screen.getByRole("button", { name: "New session in ovh-restock" }),
     );
     const box = await screen.findByLabelText(en.composer.startPlaceholder);
-    expect(
-      screen.getByText("What should we work on in ovh-restock?"),
-    ).toBeInTheDocument();
+    expect(screen.getByText(startQuestion("ovh-restock"))).toBeInTheDocument();
     expect(screen.getByText("Working in dev/ovh-restock")).toBeInTheDocument();
     // Another +, with a draft typed: the draft moves along.
     fireEvent.change(box, { target: { value: "Go" } });
     fireEvent.click(
       screen.getByRole("button", { name: "New session in scener" }),
     );
-    expect(
-      screen.getByText("What should we work on in scener?"),
-    ).toBeInTheDocument();
+    expect(screen.getByText(startQuestion("scener"))).toBeInTheDocument();
     expect(box).toHaveValue("Go");
     fireEvent.click(
       screen.getByRole("button", { name: "New session in ovh-restock" }),
@@ -386,9 +387,7 @@ describe("App", () => {
     fireEvent.click(newButton);
     expect(newButton).toHaveAttribute("aria-current", "page");
     const box = await screen.findByLabelText(en.composer.startPlaceholder);
-    expect(
-      screen.getByText("What should we work on in scener?"),
-    ).toBeInTheDocument();
+    expect(screen.getByText(startQuestion("scener"))).toBeInTheDocument();
     fireEvent.change(box, { target: { value: "Clamp the width" } });
     // A start waits for the profile read of this showing.
     await waitFor(() =>

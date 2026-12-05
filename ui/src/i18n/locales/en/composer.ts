@@ -59,7 +59,7 @@ export const composer = {
   newTitle: "New session",
   project: "Project",
   projectOf: "Project: {{name}}",
-  startQuestion: "What should we work on in {{project}}?",
+  startQuestion: "What should we work on in <name>{{project}}</name>?",
   startHint:
     "Each repository gets a worktree from its default branch, on one new branch, when you start.",
   repos: "Repositories in this session",
