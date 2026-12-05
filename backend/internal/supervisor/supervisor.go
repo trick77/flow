@@ -99,7 +99,7 @@ type Supervisor struct {
 	ocStartWait   time.Duration
 	// killProcs ends the processes an archived OpenCode session left in serve's unit (killSessionProcs); procs is how
 	// the Linux version finds and signals them. Replaced by tests.
-	killProcs func(ctx context.Context, sessionDir string) error
+	killProcs func(ctx context.Context, sessionDirs []string) error
 	procs     procKill
 	// locks serializes work on one repository's main checkout (git takes its own lock and fails instead of waiting).
 	locks sync.Map
@@ -956,8 +956,8 @@ func (s *Supervisor) Session(ctx context.Context, id string) (flowdproto.Session
 
 // StopSession implements flowdproto.API. The host is told to shut down first (host.shutdown, now), so a turn it runs
 // ends in the log as interrupted with its open request expired, instead of staying open until a next start calls it
-// lost; then the unit is stopped, its environment file and secrets removed, and on remove its terminals closed. Those
-// need no spec: one that is missing or unreadable (it lies in the agent's directory) must not keep a host with its
+// lost; then the unit is stopped and its environment file and secrets removed; an archive closes the session's
+// terminals before all of that. Those need no spec: one that is missing or unreadable (it lies in the agent's directory) must not keep a host with its
 // credential running. Only the remove step works from the spec: archive is the owner's drop. An OpenCode session goes
 // from opencode serve with the processes its agent left there, the session's containers go, every worktree goes,
 // dirty or not, with its branch, own commits or not; then the session directory, its claim, Claude's transcripts and
@@ -975,16 +975,17 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 	if remove {
 		reason = event.ShutdownReasonArchive
 	}
-	if err := s.stopHost(ctx, id, reason); err != nil {
-		return err
-	}
 	// A plain stop leaves the terminals: the owner's open shell outlives a turn's end (Flow closes them itself when
-	// it means to). An archive closes every one, whatever slot Flow opened it in, before anything is removed: each
-	// holds its own environment file with the session's credential, so one left running fails the archive itself.
+	// it means to). An archive closes every one, whatever slot Flow opened it in, before anything else: each holds its
+	// own environment file with the session's credential, so one left running fails the archive itself, with the host
+	// untouched (the plain error says so; after the host stopped it would not).
 	if remove {
 		if err := s.closeSessionTerminals(ctx, id); err != nil {
 			return err
 		}
+	}
+	if err := s.stopHost(ctx, id, reason); err != nil {
+		return err
 	}
 	sp, err := s.readSpec(id)
 	if !remove {
@@ -1019,22 +1020,23 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 	// From here the host is stopped: a failure leaves only leftovers, and a retry finds them (ErrCleanupIncomplete).
 	// Every step runs whatever failed before it; the failures come back together at the end.
 	var errs []error
+	// Processes and containers report the directory resolved: its forms are taken while it still exists.
+	dirs := s.sessionDirs(sessionDir)
 	// An OpenCode session goes from opencode serve first, so no new turn starts there, then the processes its agent
 	// left in serve's unit end: found by their cwd, best while the session directory still exists (a retry finds
 	// them by the cwd " (deleted)" too).
 	if sp.Session.Provider == event.ProviderOpencode {
 		s.dropOpenCodeSession(ctx, id)
-		if err := s.killProcs(ctx, sessionDir); err != nil {
+		if err := s.killProcs(ctx, dirs); err != nil {
 			errs = append(errs, fmt.Errorf("session processes: %w", err))
 		}
 	}
 	// Containers go next, while the worktrees they mount still exist: one left running would write into a
 	// directory removed under it. A retry still finds them: Docker keeps their labels and mount paths.
-	if err := s.removeSessionContainers(ctx, sessionDir); err != nil {
+	if err := s.removeSessionContainers(ctx, dirs); err != nil {
 		errs = append(errs, fmt.Errorf("session containers: %w", err))
 	}
 	// Safe to run again after any partial run: a worktree or branch already gone counts as removed.
-	worktreesGone := true
 	for _, w := range sp.Worktrees {
 		dir, ok := repoDir(w.Repo)
 		if !ok || path.Dir(path.Clean(w.Path)) != sessionDir || !sessionBranch(w.Branch) {
@@ -1052,20 +1054,18 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 		err := s.removeWorktree(ctx, checkout, w, own)
 		unlock()
 		if err != nil {
-			worktreesGone = false
 			errs = append(errs, fmt.Errorf("worktree %s: %w", w.Path, err))
 		}
 	}
 	// Root removes in directories the agent owns: never through a link it planted on the way.
-	dirGone := true
 	if err := removeTreeNoFollow(s.o.Root, sp.Dir); err != nil {
-		dirGone = false
 		errs = append(errs, fmt.Errorf("session directory: %w", err))
 	}
-	// The directory is gone: its name may serve another session. The claim is absent or this session's (above). A
-	// worktree git still knows, or its branch, would stand in the way of a new session of that name: the claim stays
-	// for the retry.
-	if dirGone && worktreesGone {
+	// The directory is gone: its name may serve another session. The claim is absent or this session's (above). Any
+	// leftover keeps it for the retry: a process or container still on the path would run into the new session's
+	// directory, a worktree git still knows or its branch would stand in its way, and a retry that finds a foreign
+	// claim removes nothing.
+	if len(errs) == 0 {
 		if err := os.Remove(claim); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, fmt.Errorf("session claim: %w", err))
 		}

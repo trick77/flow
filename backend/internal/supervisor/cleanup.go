@@ -81,8 +81,10 @@ func (s *Supervisor) dropSession(ctx context.Context, id string) error {
 	// (specSessionDir). Best effort, as an archive's: a step that fails does not stop the next.
 	var errs []error
 	dir, ok := specSessionDir(sp)
+	var dirs []string
 	if ok {
-		if err := s.removeSessionContainers(ctx, dir); err != nil {
+		dirs = s.sessionDirs(dir)
+		if err := s.removeSessionContainers(ctx, dirs); err != nil {
 			errs = append(errs, fmt.Errorf("session containers: %w", err))
 		}
 	}
@@ -91,7 +93,7 @@ func (s *Supervisor) dropSession(ctx context.Context, id string) error {
 	if sp.Session.Provider == event.ProviderOpencode {
 		s.dropOpenCodeSession(ctx, id)
 		if ok {
-			if err := s.killProcs(ctx, dir); err != nil {
+			if err := s.killProcs(ctx, dirs); err != nil {
 				errs = append(errs, fmt.Errorf("session processes: %w", err))
 			}
 		}

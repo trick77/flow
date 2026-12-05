@@ -5,4 +5,4 @@ package supervisor
 import "context"
 
 // killSessionProcs ends nothing off Linux (flowd runs only there; cgroups and /proc are Linux's).
-func (s *Supervisor) killSessionProcs(context.Context, string) error { return nil }
+func (s *Supervisor) killSessionProcs(context.Context, []string) error { return nil }

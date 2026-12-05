@@ -166,7 +166,8 @@ func TestStopWithRemove_removesSessionContainers(t *testing.T) {
 }
 
 // A container that cannot be removed fails the archive as ErrCleanupIncomplete, across the HTTP hop, after the rest
-// went: worktree, branch, session directory and claim. A retry still finds the container by its mount and removes it.
+// went: worktree, branch, session directory. The claim stays (the container still runs on the path), so the retry is
+// not refused as another session's: it still finds the container by its mount, removes it and releases the claim.
 func TestStopWithRemove_containerRemovalFails(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
@@ -180,10 +181,12 @@ func TestStopWithRemove_containerRemovalFails(t *testing.T) {
 	if !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
 		t.Fatalf("archive = %v, want ErrCleanupIncomplete", err)
 	}
-	for _, p := range []string{layout.SessionDir(testPD, "demo"), layout.SessionClaim(testPD, "demo")} {
-		if _, err := os.Stat(filepath.Join(r.root, p)); err == nil {
-			t.Errorf("%s kept after the failed container removal", p)
-		}
+	claim := filepath.Join(r.root, layout.SessionClaim(testPD, "demo"))
+	if _, err := os.Stat(filepath.Join(r.root, layout.SessionDir(testPD, "demo"))); err == nil {
+		t.Error("session directory kept after the failed container removal")
+	}
+	if _, err := os.Stat(claim); err != nil {
+		t.Errorf("claim released after the failed container removal: %v", err)
 	}
 	if got := gitOut(t, filepath.Join(r.root, layout.Checkout(testPD, "toolkit")), "branch", "--list", "flow/demo"); got != "" {
 		t.Errorf("branch kept after the failed container removal: %q", got)
@@ -196,6 +199,51 @@ func TestStopWithRemove_containerRemovalFails(t *testing.T) {
 	}
 	if got := d.removed(); !slices.Equal(got, []string{"bind"}) {
 		t.Errorf("removed %v on retry", got)
+	}
+	if _, err := os.Stat(claim); err == nil {
+		t.Error("claim kept after the retry")
+	}
+}
+
+// Docker reports a bind mount's Source resolved: with the work volume behind a link, a container mounting the
+// resolved session directory is the session's all the same; one of a sibling directory is not.
+func TestRemoveSessionContainers_symlinkedWorkRoot(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := layout.SessionDir(testPD, "demo")
+	volume := "/data/flow-work"
+	if err := os.MkdirAll(filepath.Join(root, volume, strings.TrimPrefix(dir, layout.WorkVolume)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, filepath.Dir(layout.WorkVolume)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, volume), filepath.Join(root, layout.WorkVolume)); err != nil {
+		t.Fatal(err)
+	}
+	resolved := volume + strings.TrimPrefix(dir, layout.WorkVolume)
+	s := New(Options{Root: root, Log: slog.New(slog.DiscardHandler)})
+	dirs := s.sessionDirs(dir)
+	if !slices.Equal(dirs, []string{dir, resolved}) {
+		t.Fatalf("session dirs %v, want [%s %s]", dirs, dir, resolved)
+	}
+	d := newFakeDocker(t, mountContainer("resolved", "bind", resolved+"/toolkit"),
+		mountContainer("sibling", "bind", resolved+"x/toolkit"))
+	s.dockerSock = d.sock
+	if err := s.removeSessionContainers(context.Background(), dirs); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.removed(); !slices.Equal(got, []string{"resolved"}) {
+		t.Errorf("removed %v, want [resolved]", got)
+	}
+	// Gone already (a retry): the layout path alone.
+	if err := os.RemoveAll(filepath.Join(root, resolved)); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.sessionDirs(dir); !slices.Equal(got, []string{dir}) {
+		t.Errorf("session dirs of a removed directory %v", got)
 	}
 }
 
@@ -278,7 +326,7 @@ func TestStopWithRemove_lockedWorktreeAlreadyGone(t *testing.T) {
 // No Docker socket (no Docker in the sandbox) is nothing to remove.
 func TestRemoveSessionContainers_noSocket(t *testing.T) {
 	s := New(Options{Root: t.TempDir(), Log: slog.New(slog.DiscardHandler)})
-	if err := s.removeSessionContainers(context.Background(), layout.SessionDir(testPD, "demo")); err != nil {
+	if err := s.removeSessionContainers(context.Background(), []string{layout.SessionDir(testPD, "demo")}); err != nil {
 		t.Error(err)
 	}
 }

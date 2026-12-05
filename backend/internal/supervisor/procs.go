@@ -23,32 +23,42 @@ import (
 // processes end with the session's host unit.
 
 // procKill is how killOpenCodeProcs finds and signals processes: the cgroup v2 mount, the /proc mount, the signal
-// and how long a process has to go after SIGTERM (poll: how often that is checked). Replaced by tests.
+// and how long a process has to go after SIGTERM (poll: how often that is checked); readFile reads a cgroup.procs
+// (nil: os.ReadFile). Replaced by tests.
 type procKill struct {
 	cgroupRoot string
 	procRoot   string
 	signal     func(pid int, sig syscall.Signal) error
+	readFile   func(name string) ([]byte, error)
 	grace      time.Duration
 	poll       time.Duration
 }
 
 func defaultProcKill() procKill {
-	return procKill{cgroupRoot: "/sys/fs/cgroup", procRoot: "/proc", signal: syscall.Kill, grace: 2 * time.Second,
-		poll: 50 * time.Millisecond}
+	return procKill{cgroupRoot: "/sys/fs/cgroup", procRoot: "/proc", signal: syscall.Kill, readFile: os.ReadFile,
+		grace: 2 * time.Second, poll: 50 * time.Millisecond}
 }
 
-// killOpenCodeProcs ends every process of opencode serve's cgroup tree (layout.OpenCodeUnit) whose cwd is sessionDir
-// (a layout path) or lies below it, never serve's main process: SIGTERM, up to procKill.grace to go, then SIGKILL for
-// what is left. Only processes still in that cgroup tree are ever signalled. Serve without a cgroup has nothing to
-// end; a process gone meanwhile counts as ended.
-func (s *Supervisor) killOpenCodeProcs(ctx context.Context, sessionDir string) error {
-	dir := path.Clean(s.p(sessionDir))
-	if !path.IsAbs(dir) || dir == "/" {
-		return fmt.Errorf("refusing to end processes below %q", sessionDir)
+// killOpenCodeProcs ends every process of opencode serve's cgroup tree (layout.OpenCodeUnit) whose cwd is one of
+// sessionDirs (sandbox-absolute forms of the session directory, sessionDirs) or lies below one, never serve's main
+// process: SIGTERM, up to procKill.grace to go, then SIGKILL for what is left. Only processes still in that cgroup tree
+// are ever signalled. Serve without a cgroup has nothing to end; a process gone meanwhile counts as ended. A signal
+// that fails does not spare the others: the failures come back joined after the SIGKILL pass.
+func (s *Supervisor) killOpenCodeProcs(ctx context.Context, sessionDirs []string) error {
+	if len(sessionDirs) == 0 {
+		return errors.New("refusing to end processes: no session directory")
+	}
+	dirs := make([]string, 0, len(sessionDirs))
+	for _, d := range sessionDirs {
+		dir := path.Clean(s.p(d))
+		if !path.IsAbs(dir) || dir == "/" {
+			return fmt.Errorf("refusing to end processes below %q", d)
+		}
+		dirs = append(dirs, dir)
 	}
 	unit := layout.OpenCodeUnit
 	cg := filepath.Join(s.procs.cgroupRoot, "system.slice", unit)
-	pids, err := s.sessionProcs(cg, dir, 0)
+	pids, err := s.sessionProcs(cg, dirs, 0)
 	if err != nil || len(pids) == 0 {
 		return err
 	}
@@ -57,42 +67,43 @@ func (s *Supervisor) killOpenCodeProcs(ctx context.Context, sessionDir string) e
 	if err != nil {
 		return err
 	}
-	if pids, err = s.sessionProcs(cg, dir, main); err != nil || len(pids) == 0 {
+	if pids, err = s.sessionProcs(cg, dirs, main); err != nil || len(pids) == 0 {
 		return err
 	}
+	var errs []error
 	for _, pid := range pids {
 		if err := s.signalProc(pid, syscall.SIGTERM); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 	}
-	s.o.Log.Info("archive: ending the session's processes", "unit", unit, "dir", sessionDir, "pids", pids)
+	s.o.Log.Info("archive: ending the session's processes", "unit", unit, "dir", sessionDirs[0], "pids", pids)
 	deadline := time.Now().Add(s.procs.grace)
 	for {
-		left, err := s.sessionProcs(cg, dir, main)
+		left, err := s.sessionProcs(cg, dirs, main)
 		if err != nil {
-			return err
+			return errors.Join(append(errs, err)...)
 		}
 		pids = slices.DeleteFunc(pids, func(p int) bool { return !slices.Contains(left, p) })
 		if len(pids) == 0 {
-			return nil
+			return errors.Join(errs...)
 		}
 		if !time.Now().Before(deadline) {
 			break
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return errors.Join(append(errs, ctx.Err())...)
 		case <-time.After(s.procs.poll):
 		}
 	}
 	for _, pid := range pids {
 		if err := s.signalProc(pid, syscall.SIGKILL); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 	}
-	s.o.Log.Warn("archive: killed the session's processes that ignored SIGTERM", "unit", unit, "dir", sessionDir,
+	s.o.Log.Warn("archive: killed the session's processes that ignored SIGTERM", "unit", unit, "dir", sessionDirs[0],
 		"pids", pids)
-	return nil
+	return errors.Join(errs...)
 }
 
 // signalProc sends sig to pid; a process already gone is no error.
@@ -103,9 +114,10 @@ func (s *Supervisor) signalProc(pid int, sig syscall.Signal) error {
 	return nil
 }
 
-// sessionProcs lists the processes of the cgroup tree cg whose cwd is dir or lies below it, main left out (0: none).
-func (s *Supervisor) sessionProcs(cg, dir string, main int) ([]int, error) {
-	pids, err := cgroupPids(cg)
+// sessionProcs lists the processes of the cgroup tree cg whose cwd is one of dirs or lies below one, main left out
+// (0: none).
+func (s *Supervisor) sessionProcs(cg string, dirs []string, main int) ([]int, error) {
+	pids, err := s.cgroupPids(cg)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +134,8 @@ func (s *Supervisor) sessionProcs(cg, dir string, main int) ([]int, error) {
 			return nil, err
 		}
 		// A cwd removed under the process reads as "<path> (deleted)".
-		if pathAtOrBelow(strings.TrimSuffix(cwd, " (deleted)"), dir) && !slices.Contains(out, pid) {
+		cwd = strings.TrimSuffix(cwd, " (deleted)")
+		if slices.ContainsFunc(dirs, func(d string) bool { return pathAtOrBelow(cwd, d) }) && !slices.Contains(out, pid) {
 			out = append(out, pid)
 		}
 	}
@@ -130,8 +143,13 @@ func (s *Supervisor) sessionProcs(cg, dir string, main int) ([]int, error) {
 }
 
 // cgroupPids reads the cgroup.procs of cg and of every cgroup below it; a cgroup that does not exist (the unit is not
-// running) or goes meanwhile has none.
-func cgroupPids(cg string) ([]int, error) {
+// running) or goes meanwhile has none. A threaded sub-cgroup refuses cgroup.procs (EOPNOTSUPP; EINVAL on some
+// kernels): its processes are listed by the domain cgroup above it, so it is skipped. cg's own file stays strict.
+func (s *Supervisor) cgroupPids(cg string) ([]int, error) {
+	read := s.procs.readFile
+	if read == nil {
+		read = os.ReadFile
+	}
 	var pids []int
 	err := filepath.WalkDir(cg, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -143,8 +161,12 @@ func cgroupPids(cg string) ([]int, error) {
 		if !d.IsDir() {
 			return nil
 		}
-		b, err := os.ReadFile(filepath.Join(p, "cgroup.procs")) //nolint:gosec // below the fixed cgroup mount
+		b, err := read(filepath.Join(p, "cgroup.procs"))
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENODEV) {
+			return nil
+		}
+		if p != cg && (errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.EINVAL)) {
+			s.o.Log.Debug("cgroup.procs not readable: skipped", "cgroup", p, "err", err)
 			return nil
 		}
 		if err != nil {

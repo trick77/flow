@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -54,31 +55,58 @@ func pathAtOrBelow(p, dir string) bool {
 	return p == dir || strings.HasPrefix(p, dir+"/")
 }
 
-// sessionContainer reports whether c belongs to the session at sessionDir: its Compose project directory is the
-// session directory or lies below it, or it bind-mounts something there. Never by Compose project name: two sessions
-// of one repository share it.
-func sessionContainer(c container, sessionDir string) bool {
-	if pathAtOrBelow(c.Labels[composeWorkingDir], sessionDir) {
-		return true
+// sessionDirs are the forms of the session directory at dir (a sandbox-absolute layout path) that paths others report
+// can take: dir itself and, when a link on the way leads elsewhere, the resolved path. Docker (a mount's Source, a
+// Compose working_dir) and /proc (a cwd) report resolved paths. To be called before anything is removed: a directory
+// already gone (a retry) leaves dir alone.
+func (s *Supervisor) sessionDirs(dir string) []string {
+	dir = path.Clean(dir)
+	target, err := filepath.EvalSymlinks(s.p(dir))
+	if err != nil {
+		return []string{dir}
 	}
-	for _, m := range c.Mounts {
-		if m.Type == "bind" && pathAtOrBelow(m.Source, sessionDir) {
+	root := "/"
+	if s.o.Root != "" {
+		if root, err = filepath.EvalSymlinks(s.o.Root); err != nil {
+			return []string{dir}
+		}
+	}
+	rel, err := filepath.Rel(root, target)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		return []string{dir}
+	}
+	if resolved := path.Clean("/" + filepath.ToSlash(rel)); resolved != dir && resolved != "/" {
+		return []string{dir, resolved}
+	}
+	return []string{dir}
+}
+
+// sessionContainer reports whether c belongs to the session at dirs (sessionDirs): its Compose project directory is
+// one of them or lies below one, or it bind-mounts something there. Never by Compose project name: two sessions of
+// one repository share it.
+func sessionContainer(c container, dirs ...string) bool {
+	for _, dir := range dirs {
+		if pathAtOrBelow(c.Labels[composeWorkingDir], dir) {
 			return true
+		}
+		for _, m := range c.Mounts {
+			if m.Type == "bind" && pathAtOrBelow(m.Source, dir) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-// removeSessionContainers stops and removes every Docker container of the session at sessionDir (sessionContainer),
-// running or not, by ID; volumes stay. sessionDir is the sandbox-absolute path, the one Docker sees. No Docker
-// socket (no Docker in the sandbox) is nothing to remove. One that cannot be removed does not keep the others: the
-// failures come back joined. Docker keeps a container's labels and mount paths after the directory is gone, so a
-// retry finds what is left.
-func (s *Supervisor) removeSessionContainers(ctx context.Context, sessionDir string) error {
-	if _, err := os.Stat(s.dockerSock); errors.Is(err, fs.ErrNotExist) {
+// removeSessionContainers stops and removes every Docker container of the session at dirs (sessionDirs,
+// sandbox-absolute: the paths Docker sees; sessionContainer), running or not, by ID; volumes stay. No Docker socket
+// (no Docker in the sandbox) is nothing to remove. One that cannot be removed does not keep the others: the failures
+// come back joined. Docker keeps a container's labels and mount paths after the directory is gone, so a retry finds
+// what is left.
+func (s *Supervisor) removeSessionContainers(ctx context.Context, dirs []string) error {
+	if _, err := os.Stat(s.dockerSock); errors.Is(err, fs.ErrNotExist) || len(dirs) == 0 {
 		return nil
 	}
-	sessionDir = path.Clean(sessionDir)
 	cs, err := listContainers(ctx, dockerClient(s.dockerSock, 5*time.Second), true)
 	if err != nil {
 		return err
@@ -86,14 +114,14 @@ func (s *Supervisor) removeSessionContainers(ctx context.Context, sessionDir str
 	hc := dockerClient(s.dockerSock, dockerDeleteWait)
 	var errs []error
 	for _, c := range cs {
-		if c.ID == "" || !sessionContainer(c, sessionDir) {
+		if c.ID == "" || !sessionContainer(c, dirs...) {
 			continue
 		}
 		if err := deleteContainer(ctx, hc, c.ID); err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		s.o.Log.Info("session container removed", "dir", sessionDir, "container", c.ID, "state", c.State)
+		s.o.Log.Info("session container removed", "dir", dirs[0], "container", c.ID, "state", c.State)
 	}
 	return errors.Join(errs...)
 }
