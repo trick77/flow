@@ -220,10 +220,10 @@ func TestStep_noOpSyncTellsNothing(t *testing.T) {
 	var n int
 	var mu sync.Mutex
 	r.m.Changed = func() { mu.Lock(); n++; mu.Unlock() }
-	if err := r.m.ProjectReady(ctx, api, pidTwo); err != nil {
+	if err := r.m.ProjectReady(ctx, api, pidTwo, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.m.ProjectReady(ctx, api, pid); err != nil {
+	if err := r.m.ProjectReady(ctx, api, pid, false); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()

@@ -756,6 +756,220 @@ func TestBeforeHost_onlyForAHostNotRunning(t *testing.T) {
 	}
 }
 
+// ensureWatch is the fake flowd telling ensured on every EnsureSession.
+type ensureWatch struct {
+	*flowdfake.Fake
+	ensured func()
+}
+
+func (e ensureWatch) EnsureSession(ctx context.Context, spec flowdproto.SessionSpec) (flowdproto.SessionState, error) {
+	e.ensured()
+	return e.Fake.EnsureSession(ctx, spec)
+}
+
+// overlapHooks sets ProjectReady and BeforeHost so each waits until the other started (the test fails when one waits
+// a second): they only both get past that when they run side by side. ProjectReady answers projectErr; BeforeHost
+// lingers a moment after that, so a caller not waiting for it returns first. done counts the hooks that ended.
+func overlapHooks(t *testing.T, svc *Service, projectErr error) (calls, done *atomic.Int32) {
+	t.Helper()
+	calls, done = &atomic.Int32{}, &atomic.Int32{}
+	project, config := make(chan struct{}), make(chan struct{})
+	wait := func(other chan struct{}, who string) {
+		select {
+		case <-other:
+		case <-time.After(time.Second):
+			t.Errorf("%s: the other hook did not start alongside", who)
+		}
+	}
+	svc.ProjectReady = func(_ context.Context, api flowdproto.API, projectID string, _ bool) error {
+		defer done.Add(1)
+		calls.Add(1)
+		if api == nil || projectID != "p1" {
+			t.Errorf("ProjectReady(%v, %q)", api, projectID)
+		}
+		close(project)
+		wait(config, "ProjectReady")
+		return projectErr
+	}
+	svc.BeforeHost = func(_ context.Context, api flowdproto.API, provider string) {
+		defer done.Add(1)
+		calls.Add(1)
+		if api == nil || provider != "claude" {
+			t.Errorf("BeforeHost(%v, %q)", api, provider)
+		}
+		close(config)
+		wait(project, "BeforeHost")
+		time.Sleep(50 * time.Millisecond)
+	}
+	return calls, done
+}
+
+// A host about to start gets ProjectReady and BeforeHost side by side, both ended before EnsureSession; a message to
+// the running host runs neither.
+func TestBeforeHost_besideProjectReady(t *testing.T) {
+	r := newRig(t)
+	var ensures, early atomic.Int32
+	calls, done := overlapHooks(t, r.svc, nil)
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: ensureWatch{Fake: r.sb.api, ensured: func() {
+		ensures.Add(1)
+		if done.Load() != 2 {
+			early.Add(1)
+		}
+	}}}
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	if calls.Load() != 2 || done.Load() != 2 {
+		t.Fatalf("after create: %d hooks called, %d ended", calls.Load(), done.Load())
+	}
+	if ensures.Load() == 0 || early.Load() != 0 {
+		t.Errorf("EnsureSession %d times, %d of them before both hooks ended", ensures.Load(), early.Load())
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	if _, err := r.svc.Command(t.Context(), s.Summary.ID, "m1", event.CmdMessageSend,
+		event.MessageSend{MessageID: "m1", Text: "again", Origin: event.MessageOriginUser}); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 {
+		t.Errorf("a message to the running host ran the hooks again: %d calls", calls.Load())
+	}
+}
+
+// A start logs one line with each step's time; a message to the running host logs none.
+func TestEnsureHost_logsAStartsSteps(t *testing.T) {
+	r := newRig(t)
+	buf := &lockedBuffer{}
+	r.svc.Log = slog.New(slog.NewTextHandler(buf, nil))
+	overlapHooks(t, r.svc, nil)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	var lines []string
+	for l := range strings.Lines(buf.String()) {
+		if strings.Contains(l, `msg="host started"`) {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) != 1 {
+		t.Fatalf("%d host started lines after create:\n%s", len(lines), buf)
+	}
+	if !strings.Contains(lines[0], " session="+s.Summary.ID+" ") || !strings.Contains(lines[0], " reason=") {
+		t.Errorf("line without session or reason: %s", lines[0])
+	}
+	for _, k := range []string{"sandbox_ms", "spec_ms", "project_ms", "config_ms", "session_ms", "total_ms"} {
+		v, ok := attr(lines[0], k)
+		if _, err := strconv.Atoi(v); !ok || err != nil {
+			t.Errorf("%s: %q in %s", k, v, lines[0])
+		}
+	}
+	if v, _ := attr(lines[0], "config_ms"); v == "0" {
+		t.Errorf("config_ms 0, BeforeHost lingers 50ms: %s", lines[0])
+	}
+	if _, err := r.svc.Command(t.Context(), s.Summary.ID, "m1", event.CmdMessageSend,
+		event.MessageSend{MessageID: "m1", Text: "again", Origin: event.MessageOriginUser}); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(buf.String(), `msg="host started"`); n != 1 {
+		t.Errorf("a message to the running host logged a start: %d lines", n)
+	}
+}
+
+// attr is the value of key in a text log line.
+func attr(line, key string) (string, bool) {
+	for f := range strings.FieldsSeq(line) {
+		if v, ok := strings.CutPrefix(f, key+"="); ok {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+// A failed ProjectReady fails the start with its error, after BeforeHost ended too, and EnsureSession never runs.
+func TestProjectReady_failureWaitsForBeforeHost(t *testing.T) {
+	r := newRig(t)
+	var ensures atomic.Int32
+	_, done := overlapHooks(t, r.svc, apitypes.Fail(apitypes.ErrorCodeProjectSetupFailed, "setup.sh exited 1"))
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: ensureWatch{Fake: r.sb.api, ensured: func() { ensures.Add(1) }}}
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	if w.Code == http.StatusCreated || !strings.Contains(w.Body.String(), string(apitypes.ErrorCodeProjectSetupFailed)) {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	if done.Load() != 2 {
+		t.Errorf("the start failed with %d of 2 hooks ended", done.Load())
+	}
+	if ensures.Load() != 0 {
+		t.Errorf("EnsureSession ran %d times after ProjectReady failed", ensures.Load())
+	}
+}
+
+// A failed ProjectReady cancels BeforeHost's context: the start fails without waiting out the config sync, and
+// BeforeHost has returned by then.
+func TestProjectReady_failureCancelsBeforeHost(t *testing.T) {
+	r := newRig(t)
+	var returned atomic.Bool
+	started := make(chan struct{})
+	r.svc.BeforeHost = func(ctx context.Context, _ flowdproto.API, _ string) {
+		defer returned.Store(true)
+		close(started)
+		select {
+		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+			t.Error("BeforeHost's context was not cancelled")
+		}
+	}
+	r.svc.ProjectReady = func(context.Context, flowdproto.API, string, bool) error {
+		<-started
+		return apitypes.Fail(apitypes.ErrorCodeProjectSetupFailed, "setup.sh exited 1")
+	}
+	t0 := time.Now()
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	if w.Code == http.StatusCreated || !strings.Contains(w.Body.String(), string(apitypes.ErrorCodeProjectSetupFailed)) {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	if d := time.Since(t0); d > 5*time.Second {
+		t.Errorf("the failed start took %s", d)
+	}
+	if !returned.Load() {
+		t.Error("the start failed before BeforeHost returned")
+	}
+}
+
+// ProjectReady hears a first start as none and a later start of the same session, once its worktrees exist, as a
+// resume.
+func TestProjectReady_resume(t *testing.T) {
+	r := newRig(t)
+	var mu sync.Mutex
+	var resumes []bool
+	r.svc.ProjectReady = func(_ context.Context, _ flowdproto.API, _ string, resume bool) error {
+		mu.Lock()
+		defer mu.Unlock()
+		resumes = append(resumes, resume)
+		return nil
+	}
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	if err := r.sb.api.StopSession(t.Context(), s.Summary.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.Host(t.Context(), s.Summary.ID); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(resumes, []bool{false, true}) {
+		t.Errorf("resume flags %v, want [false true]", resumes)
+	}
+}
+
 // unreachable is a flowd that stopped behind Flow's back.
 type unreachable struct{ *flowdfake.Fake }
 
@@ -914,5 +1128,51 @@ func TestSQL(t *testing.T) {
 	}
 	if list, _ := s.List(ctx, pending); len(list) != 0 {
 		t.Errorf("still pending after CleanedUp: %+v", list)
+	}
+}
+
+// An archive whose remove step failed leaves the session unarchived with its worktrees maybe gone: its next start is
+// no resume (flowd would cut a missing worktree from a fresh fetch). Once that start worked, later ones resume again.
+func TestProjectReady_noResumeAfterAFailedArchive(t *testing.T) {
+	r := newRig(t)
+	var mu sync.Mutex
+	var resumes []bool
+	r.svc.ProjectReady = func(_ context.Context, _ flowdproto.API, _ string, resume bool) error {
+		mu.Lock()
+		defer mu.Unlock()
+		resumes = append(resumes, resume)
+		return nil
+	}
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	id := s.Summary.ID
+	ctx := t.Context()
+	// The remove ran (the worktrees went), then the connection broke: the session stays unarchived.
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: removeFails{API: r.sb.api, err: errors.New("connection reset")}}
+	var ae *apitypes.Error
+	if err := r.svc.Archive(ctx, id); !errors.As(err, &ae) || ae.Code != apitypes.ErrorCodeSandboxUnavailable {
+		t.Fatalf("archive with a failing remove: %v", err)
+	}
+	if se, err := r.svc.Store.Get(ctx, id); err != nil || se.ArchivedAt != nil {
+		t.Fatalf("session after the failed archive %+v, %v", se, err)
+	}
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: r.sb.api}
+	if _, err := r.svc.Host(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.sb.api.StopSession(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.Host(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(resumes, []bool{false, false, true}) {
+		t.Errorf("resume flags %v, want [false false true]", resumes)
 	}
 }

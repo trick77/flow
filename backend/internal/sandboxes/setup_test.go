@@ -22,9 +22,28 @@ import (
 
 func fastSetupPoll(t *testing.T) {
 	t.Helper()
-	old := setupPoll
-	setupPoll = time.Millisecond
-	t.Cleanup(func() { setupPoll = old })
+	old, oldFast := setupPoll, setupPollFast
+	setupPoll, setupPollFast = time.Millisecond, time.Millisecond
+	t.Cleanup(func() { setupPoll, setupPollFast = old, oldFast })
+}
+
+// recordPolls replaces the poll wait with one that fires at once and records each interval asked for; after the
+// n-th it calls done.
+func recordPolls(t *testing.T, n int, done func()) *[]time.Duration {
+	t.Helper()
+	old := jobPollAfter
+	t.Cleanup(func() { jobPollAfter = old })
+	var waits []time.Duration
+	jobPollAfter = func(d time.Duration) <-chan time.Time {
+		waits = append(waits, d)
+		if len(waits) == n {
+			done()
+		}
+		c := make(chan time.Time, 1)
+		c <- time.Time{}
+		return c
+	}
+	return &waits
 }
 
 // setupID is the setup job of a repository's fake script (flowdfake.FakeBlob) at attempt n.
@@ -215,7 +234,7 @@ func TestSetup_failureThenStartRetryRebuild(t *testing.T) {
 		log.Lines[2].Text != "npm ERR! missing" {
 		t.Errorf("log %+v, %v", log, err)
 	}
-	if err := r.m.ProjectReady(ctx, api, pid); code(err) != apitypes.ErrorCodeProjectSetupFailed {
+	if err := r.m.ProjectReady(ctx, api, pid, false); code(err) != apitypes.ErrorCodeProjectSetupFailed {
 		t.Errorf("session start of the blocked project: %v", err)
 	}
 	r.m.Forget()
@@ -238,7 +257,7 @@ func TestSetup_failureThenStartRetryRebuild(t *testing.T) {
 	if specs := r.d.fake.JobSpecs(); len(specs) != 2 || specs[1].ID != setupID("demo-b3324e", "trick77/toolkit", 1) {
 		t.Errorf("jobs after the retry %+v", specs)
 	}
-	if err := r.m.ProjectReady(ctx, api, pid); err != nil {
+	if err := r.m.ProjectReady(ctx, api, pid, false); err != nil {
 		t.Errorf("session start after the retry: %v", err)
 	}
 	if err := r.m.RetrySetup(ctx, pid); code(err) != apitypes.ErrorCodeConflict {
@@ -309,16 +328,16 @@ func TestProjectReady_failedProjectOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.m.ProjectReady(ctx, api, pidTwo); code(err) != apitypes.ErrorCodeProjectSetupFailed {
+	if err := r.m.ProjectReady(ctx, api, pidTwo, false); code(err) != apitypes.ErrorCodeProjectSetupFailed {
 		t.Errorf("blocked project: %v", err)
 	}
-	if err := r.m.ProjectReady(ctx, api, pid); err != nil {
+	if err := r.m.ProjectReady(ctx, api, pid, false); err != nil {
 		t.Errorf("other project: %v", err)
 	}
 	// A changed script after the session's fetch runs before the session starts.
 	r.d.fake.SetSetupBlob("dev/beta", strings.Repeat("c", 40))
 	r.d.fake.JobScript = func(flowdproto.JobSpec) ([]string, int) { return nil, 0 }
-	if err := r.m.ProjectReady(ctx, api, pidTwo); err != nil {
+	if err := r.m.ProjectReady(ctx, api, pidTwo, false); err != nil {
 		t.Errorf("after the script changed: %v", err)
 	}
 }
@@ -345,14 +364,14 @@ func TestBringUp_brokenRepoBlocksItsProject(t *testing.T) {
 		!strings.Contains(log.Lines[0].Text, "repository not found") {
 		t.Errorf("log %+v, %v", log, err)
 	}
-	if err := r.m.ProjectReady(ctx, api, pidTwo); code(err) != apitypes.ErrorCodeProjectSetupFailed {
+	if err := r.m.ProjectReady(ctx, api, pidTwo, false); code(err) != apitypes.ErrorCodeProjectSetupFailed {
 		t.Errorf("blocked project: %v", err)
 	}
-	if err := r.m.ProjectReady(ctx, api, pid); err != nil {
+	if err := r.m.ProjectReady(ctx, api, pid, false); err != nil {
 		t.Errorf("other project: %v", err)
 	}
 	r.d.fake.SetRepoErr("dev/alpha", nil)
-	if err := r.m.ProjectReady(ctx, api, pidTwo); err != nil {
+	if err := r.m.ProjectReady(ctx, api, pidTwo, false); err != nil {
 		t.Errorf("after the checkout works again: %v", err)
 	}
 	if row := repoRow(t, r, pidTwo, "dev/alpha"); row.SetupStatus != projects.SetupDone {
@@ -534,6 +553,74 @@ func TestWaitJob_flowdAwayAndCutOff(t *testing.T) {
 	cut := &cutOff{API: r.d.fake}
 	if _, err := r.m.waitJob(t.Context(), cut, flowdproto.JobSpec{ID: "setup-x"}); !errors.Is(err, errJobCutOff) {
 		t.Errorf("cut-off job: %v", err)
+	}
+}
+
+// A job that ends right after it started is seen at the fast interval, not after a full setupPoll.
+func TestWaitJob_fastJobNoFullPoll(t *testing.T) {
+	r := newRig(t)
+	r.d.fake.HoldJobs = true
+	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
+	spec := flowdproto.JobSpec{ID: setupID("demo-b3324e", "trick77/toolkit", 0), Kind: flowdproto.JobSetup,
+		Repo: "trick77/toolkit"}
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		r.d.fake.FinishJob(spec.ID)
+	}()
+	t0 := time.Now()
+	st, err := r.m.waitJob(t.Context(), r.d.fake, spec)
+	if took := time.Since(t0); err != nil || !st.Done || took >= time.Second || took >= setupPoll {
+		t.Errorf("wait: %+v, %v, took %v", st, err, took)
+	}
+}
+
+// flowd away is asked again every setupPoll, never at the fast interval; the running job after it is.
+func TestWaitJob_unavailableWaitsSlowPoll(t *testing.T) {
+	r := newRig(t)
+	r.d.fake.HoldJobs = true
+	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
+	spec := flowdproto.JobSpec{ID: setupID("demo-b3324e", "trick77/toolkit", 0), Kind: flowdproto.JobSetup,
+		Repo: "trick77/toolkit"}
+	api := &flaky{API: r.d.fake, left: 3}
+	waits := recordPolls(t, 5, func() { r.d.fake.FinishJob(spec.ID) })
+	st, err := r.m.waitJob(t.Context(), api, spec)
+	want := []time.Duration{setupPoll, setupPoll, setupPoll, setupPollFast, setupPollFast}
+	if err != nil || !st.Done || !slices.Equal(*waits, want) {
+		t.Errorf("wait: %+v, %v, waits %v, want %v", st, err, *waits, want)
+	}
+}
+
+// Past the fast window a running job is asked about every setupPoll.
+func TestWaitJob_slowPollAfterFastWindow(t *testing.T) {
+	for _, c := range []struct {
+		err    error
+		waited time.Duration
+		want   time.Duration
+	}{
+		{nil, 0, setupPollFast},
+		{nil, setupPollFastFor - time.Millisecond, setupPollFast},
+		{nil, setupPollFastFor, setupPoll},
+		{nil, time.Hour, setupPoll},
+		{flowdproto.ErrUnavailable, 0, setupPoll},
+	} {
+		if got := jobPollWait(c.err, c.waited); got != c.want {
+			t.Errorf("jobPollWait(%v, %v) = %v, want %v", c.err, c.waited, got, c.want)
+		}
+	}
+
+	old := setupPollFastFor
+	setupPollFastFor = 0
+	t.Cleanup(func() { setupPollFastFor = old })
+	r := newRig(t)
+	r.d.fake.HoldJobs = true
+	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
+	spec := flowdproto.JobSpec{ID: setupID("demo-b3324e", "trick77/toolkit", 0), Kind: flowdproto.JobSetup,
+		Repo: "trick77/toolkit"}
+	waits := recordPolls(t, 3, func() { r.d.fake.FinishJob(spec.ID) })
+	st, err := r.m.waitJob(t.Context(), r.d.fake, spec)
+	want := []time.Duration{setupPoll, setupPoll, setupPoll}
+	if err != nil || !st.Done || !slices.Equal(*waits, want) {
+		t.Errorf("wait: %+v, %v, waits %v, want %v", st, err, *waits, want)
 	}
 }
 
@@ -849,7 +936,7 @@ func TestSyncProject_failedFetchKeepsTheCheckout(t *testing.T) {
 	}
 	jobs := len(r.d.fake.JobSpecs())
 	r.d.fake.SetFetchErr("dev/alpha", errors.New("could not resolve host: github.com"))
-	if err := r.m.ProjectReady(ctx, api, pidTwo); err != nil {
+	if err := r.m.ProjectReady(ctx, api, pidTwo, false); err != nil {
 		t.Errorf("start after a failed fetch: %v", err)
 	}
 	if row := repoRow(t, r, pidTwo, "dev/alpha"); row.SetupStatus != before.SetupStatus ||
@@ -870,7 +957,7 @@ func TestSyncProject_failedFetchKeepsTheCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.d.fake.SetFetchErr("dev/gamma", errors.New("could not resolve host: github.com"))
-	if err := r.m.ProjectReady(ctx, api, pidTwo); code(err) != apitypes.ErrorCodeProjectSetupFailed {
+	if err := r.m.ProjectReady(ctx, api, pidTwo, false); code(err) != apitypes.ErrorCodeProjectSetupFailed {
 		t.Errorf("start after a failed clone: %v", err)
 	}
 	if row := repoRow(t, r, pidTwo, "dev/gamma"); row.SetupStatus != projects.SetupFailed {
@@ -925,7 +1012,7 @@ func TestDelete_waitsForTheProjectsSetup(t *testing.T) {
 	}
 	r.m.SetupProject(pidTwo)
 	waitIdle(t, r.m)
-	if err := r.m.ProjectReady(ctx, api, pidTwo); code(err) != apitypes.ErrorCodeNotFound {
+	if err := r.m.ProjectReady(ctx, api, pidTwo, false); code(err) != apitypes.ErrorCodeNotFound {
 		t.Errorf("ProjectReady of a deleted project: %v", err)
 	}
 	if err := r.m.RetrySetup(ctx, pidTwo); code(err) != apitypes.ErrorCodeNotFound {

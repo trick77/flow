@@ -122,6 +122,12 @@ type Manager struct {
 	// session's (setup.go), asked at each job's start (nil: none).
 	SetupTimeout time.Duration
 	SetupLimits  func() flowdproto.Limits
+	// HostFreshFor is how long, counted from its fetch's start, a ProjectReady whose sync ended clean spares the
+	// project's resumes their fetch (setup.go); 0: every one fetches. FreshDropped is told when those marks go (a bring-up, a rebuild, Forget):
+	// other marks of what the sandbox holds go with them. Runs under the sandbox's lock (and from Forget, which must
+	// answer at once): must not block or wait for a lock. nil: nobody.
+	HostFreshFor time.Duration
+	FreshDropped func()
 	// Session is BACKEND_SESSION_*: SessionLimits resolves its memory against the sandbox's limit of the last
 	// bring-up.
 	Session config.SessionLimits
@@ -168,6 +174,10 @@ type Manager struct {
 	cleanupHeld map[string]bool
 	// steppers are the steps' owners still running, in the order they began (beginStep; guarded by mu).
 	steppers []*stepper
+	// fresh holds each project's last clean ProjectReady sync, freshGen counts dropFresh calls (setup.go; guarded by
+	// mu). In memory: after Flow's start every project fetches once.
+	fresh    map[string]freshMark
+	freshGen uint64
 	// cleanupMu serializes Cleanup's passes; cleaning holds the passes a delete started (cleanupIfWarm).
 	cleanupMu sync.Mutex
 	cleaning  sync.WaitGroup
@@ -449,9 +459,11 @@ func (m *Manager) remember(c cachedAPI) {
 
 // Forget drops the cached connection, so the next Ensure checks the instance and flowd again. It takes only the
 // manager's own mutex, never the sandbox's lock: a bring-up holds that for minutes, and the start endpoint calls
-// Forget and must answer at once. A bring-up running meanwhile stores its own fresh connection when it ends.
+// Forget and must answer at once. A bring-up running meanwhile stores its own fresh connection when it ends. The
+// fresh marks go too (dropFresh): what the sandbox holds is checked again.
 func (m *Manager) Forget() {
 	m.remember(cachedAPI{})
+	m.dropFresh()
 }
 
 func (m *Manager) changed() {
@@ -667,6 +679,9 @@ func (m *Manager) ensure(ctx context.Context, mayStart, wait bool) (flowdproto.A
 		}
 		m.remember(cachedAPI{})
 	}
+	// A bring-up (or a reconnect) may find a new instance, or checkouts gone: no session start passes on a mark of the
+	// one before.
+	m.dropFresh()
 	ctx, cancelSetup := context.WithDeadline(base, start.Add(bringTimeout+m.setupBudget(base)))
 	defer cancelSetup()
 	if !mayStart {
@@ -1351,6 +1366,7 @@ func (m *Manager) Delete(ctx context.Context, projectID string, rows func(contex
 		return err
 	}
 	m.Log.Info("project removed from the sandbox", "project", projectID)
+	m.forgetFresh(projectID)
 	m.cleanupIfWarm()
 	return nil
 }
@@ -1406,6 +1422,7 @@ func (m *Manager) dropInstance(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeTimeout)
 	defer cancel()
 	m.remember(cachedAPI{})
+	m.dropFresh()
 	sb, err := m.Store.Get(ctx)
 	if errors.Is(err, ErrNotFound) {
 		return nil // never brought up: the bring-up makes it

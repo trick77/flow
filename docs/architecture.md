@@ -1133,7 +1133,13 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   `project_repos` keeps `setup_hash` (the blob last taken up), `setup_attempt` and `setup_status`
   (`''`/`running`/`done`/`failed`), so the current job id comes from the row (the setup log reads it there). Flow
   compares the hash when a repository is added, at bring-up and when a session's host starts (one `EnsureRepo` per
-  repository before the host starts: the check must precede it), in a warm sandbox too: a new hash is a new job id
+  repository before the host starts: the check must precede it; for a resume, a session whose worktrees have their
+  recorded base, skipped within 5 min of the start of the project's last clean host-start fetch (every repository
+  fetched, every script done) over the same repositories while each is `done` or `''`, so a resume asks GitHub at
+  most once per window and a script pushed within it runs up to 5 min late there; a session's first start always
+  fetches, as flowd cuts its worktrees from a fresh fetch and its scripts must match, and so does the next start of
+  a session whose archive removed its worktrees but failed; the marks live in memory and go at every bring-up,
+  rebuild, dropped connection, retry and delete), in a warm sandbox too: a new hash is a new job id
   and a new run (attempt kept); the old result stays as history. A failed checkout (repository gone, access revoked)
   marks the repository failed with its hash cleared, so its first working checkout runs the script. "Retry setup"
   (`POST /api/projects/{projectId}/setup/retry`, conflict when nothing failed) increments the counter of the failed
@@ -1176,8 +1182,12 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   are wrong in a sandbox; `common.md` is the part that holds everywhere. The memory file is Flow's only while its
   first line is Flow's marker: written, rewritten, or removed when the repository has no `common.md`; a file without
   the marker is the owner's and never touched. Only the memory is linked; settings are not synced. Runs: before a
-  Claude session's host starts (not for a host already running, not for OpenCode), waited for at most 30 s and never
-  failing the start (a longer sync finishes on its own); on Sync now (`POST /api/profile/config-sync`); when the
+  Claude session's host starts (not for a host already running, not for OpenCode; skipped when the last sync of the
+  current repository ended synced, and was recorded, less than 5 min ago, a mark in memory that goes with the
+  checkouts' marks at a bring-up), waited for at most 30 s and never failing the start (a longer sync finishes on its
+  own). It runs at the start of the host start, beside the project's checkouts and setup scripts, not right before
+  the host: behind a long setup script the host starts on a config synced that long ago, and a start that fails on
+  its project's setup has still launched a sync (cancelled for the caller, finished and recorded on its own). Also on Sync now (`POST /api/profile/config-sync`); when the
   repository changes. One sync at a time, in the warm sandbox; each is a new flowd job, older results pruned. Never
   discards: local changes or commits in the checkout (agents may edit the config) refuse the fast-forward (exit 2 →
   `conflict`), and the last good commit stays in use, as on every failure. Other failures: `upstream` (git, auth:
