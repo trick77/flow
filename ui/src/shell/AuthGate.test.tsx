@@ -104,11 +104,12 @@ describe("AuthGate", () => {
     });
     renderApp();
     expect(await screen.findByText(en.shell.empty)).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", {
-        name: "Account: Owner Name",
-      }),
-    ).toHaveTextContent("Owner Name");
+    const account = screen.getByRole("button", {
+      name: "Account: Owner Name",
+    });
+    expect(account).toHaveTextContent("Owner Name");
+    expect(account).toHaveTextContent(en.shell.plan);
+    expect(account.querySelector(".avatar")).toHaveTextContent(/^ON$/);
 
     // The session runs out; the next reload of the lists answers 401.
     expired = true;

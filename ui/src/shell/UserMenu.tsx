@@ -5,13 +5,20 @@ import { AccountContext } from "./AuthGate";
 import { Icon } from "./Icon";
 import { useMenu } from "./useMenu";
 
-// Avatar is the owner's initial in a disc.
-function initial(name: string): string {
-  return [...name.trim()].slice(0, 1).join("").toLocaleUpperCase("en-CH");
+// initials are the avatar's letters: the first letter of the name's first two
+// words ("Jan Saner" → "JS"), one for a one-word name.
+function initials(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => [...part][0] ?? "")
+    .join("")
+    .toLocaleUpperCase("en-CH");
 }
 
-// UserMenu is the sidebar's foot: the owner's avatar, name, role and the
-// host Flow runs on, and a menu with Settings, the server's log page and
+// UserMenu is the sidebar's foot: the owner's avatar, name and plan, and a
+// menu with Settings, the server's log page and
 // sign-out. logsOpen marks the Log item as the page shown. logUnseen puts
 // the dot for unseen warnings on the Log item and, so it shows with the menu
 // closed, on the avatar; the account button keeps its name and gets the
@@ -38,7 +45,6 @@ export function UserMenu({
 
   if (!account) return null;
   const name = account.name;
-  const host = window.location.host;
   const unseen = logUnseen && onOpenLogs !== undefined;
 
   if (compact) {
@@ -51,7 +57,7 @@ export function UserMenu({
           title={t("settings")}
           onClick={onOpenSettings}
         >
-          {initial(name)}
+          {initials(name)}
         </button>
       </div>
     );
@@ -70,14 +76,12 @@ export function UserMenu({
         onClick={() => setOpen((o) => !o)}
       >
         <span className="avatar" aria-hidden="true">
-          {initial(name)}
+          {initials(name)}
           {unseen && <span className="log-dot" />}
         </span>
         <span className="user-meta">
           <span className="nm">{name}</span>
-          <span className="sub">
-            {host ? t("ownerAt", { host }) : t("owner")}
-          </span>
+          <span className="sub">{t("plan")}</span>
         </span>
         <Icon name="chevDown" />
       </button>
