@@ -23,9 +23,8 @@ Self-hosted: runs Claude Code and OpenCode sessions in sandboxes on a Linux serv
 
 ## Working conventions
 - Commit subjects + PR titles: Go style `area: what` (`server: …`, `flowd: …`, `ui: …`, `sidecar: …`), gated by ship; release notes list them by area.
-- Fresh clone: `ship hooks` before the first push (check, conform and init install it too); without the pre-push hook a push skips the gate.
-- `ship` is no binary on PATH: `make hooks` runs it with `go run` (ship conform demands the line above verbatim).
-  No hook → no gate at all: CI skips own PRs. In a Flow sandbox the push's gate takes ~4 min (measured 3m53s):
+- Fresh clone: `make hooks` before the first push (no Makefile: `go run github.com/trick77/ship@master hooks`; check, conform and init install it too); without the pre-push hook a push skips the gate.
+- No hook → no gate at all: CI skips own PRs. In a Flow sandbox the push's gate takes ~4 min (measured 3m53s):
   `git push` with a 10 min timeout, never `--no-verify`.
 - Env vars: `BACKEND_*`, never the project name (a rename then touches no config). Host-only names Flow never reads (`PROXY_NETWORK`, `DOCKER_NETWORK`, `INCUS_CERT_DIR`, `CONTAINER_ADDRESS`, host-setup's) stay unprefixed. llmwire's `LLMWIRE_*` (helper model's key) too: llmwire reads them, same names in every app on it.
 - UI strings only through i18next, one namespace per UI area (`ui/src/i18n/locales/en/<area>.ts`), English only.
