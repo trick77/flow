@@ -10,3 +10,9 @@ import "../i18n";
 // The gate runs the suites side by side on a loaded machine: findBy* and
 // waitFor wait 5 s there, not Testing Library's 1 s (test.testTimeout is 15 s).
 configure({ asyncUtilTimeout: 5000 });
+
+// The app writes its view into the address: each test starts on "/".
+afterEach(() => {
+  window.history.replaceState(null, "", "/");
+  window.sessionStorage.clear();
+});

@@ -22,6 +22,7 @@ import type {
 import { resources } from "./i18n/resources";
 import { FakeWebSocket } from "./terminal/fakeSocket";
 import { FakeEventSource } from "./test/fakeEventSource";
+import { AccountContext } from "./shell/AuthGate";
 import { installPush, workerMessage } from "./test/fakePush";
 import { fixtureLines, mk } from "./test/flowEvents";
 import { clearSessionStreamCache } from "./timeline/useSessionStream";
@@ -277,6 +278,11 @@ async function doneStream(): Promise<FakeEventSource> {
   await waitFor(() => expect(FakeEventSource.forUrl(url)).not.toHaveLength(0));
   return FakeEventSource.forUrl(url)[0];
 }
+
+// The app starts where the address points. A load answering after a test's
+// own reset of the address, before its unmount, writes the view there
+// again: each test starts on "/" once the one before is gone.
+beforeEach(() => window.history.replaceState(null, "", "/"));
 
 describe("App", () => {
   beforeEach(() => {
@@ -1290,7 +1296,12 @@ describe("App", () => {
       expect(
         await screen.findByRole("heading", { level: 2, name: "Preview one" }),
       ).toBeInTheDocument();
-      expect(window.location.search).toBe("?x=1");
+      // The address names the session now; a foreign parameter goes with
+      // the preview's.
+      await waitFor(() =>
+        expect(window.location.pathname).toBe(`/session/${id}`),
+      );
+      expect(window.location.search).toBe("");
       const list = await screen.findByRole("menu", {
         name: en.preview.listLabel,
       });
@@ -2800,6 +2811,7 @@ describe("App notifications", () => {
     expect(
       await screen.findByRole("heading", { level: 2, name: "Second one" }),
     ).toBeInTheDocument();
+    await waitFor(() => expect(window.location.pathname).toBe("/session/s2"));
     expect(window.location.search).toBe("");
   });
 
@@ -2857,6 +2869,370 @@ describe("App notifications", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: en.projects.title }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("App address", () => {
+  beforeEach(() => {
+    FakeEventSource.reset();
+    clearSessionStreamCache();
+    window.localStorage.clear();
+    // A fresh last entry: an earlier test's Back left entries ahead, and a
+    // push would cut them, history.length with them.
+    window.history.pushState(null, "", "/");
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const three = () => [
+    summary({ status: "approval", lastActivityAt: "2026-11-26T13:00:00Z" }),
+    summary({
+      id: "s2",
+      title: "Second one",
+      status: "failed",
+      lastActivityAt: "2026-11-26T12:00:00Z",
+    }),
+    summary({ id: "s3", title: "Third one", status: "done" }),
+  ];
+  const first = summary({}).title;
+  const row = (name: RegExp) =>
+    within(
+      screen.getByRole("navigation", { name: en.sidebar.listLabel }),
+    ).getByRole("button", { name });
+  const path = () => window.location.pathname + window.location.search;
+  const at = (want: string) => waitFor(() => expect(path()).toBe(want));
+  // travel goes Back (-1) or Forward (1) and settles once the browser moved
+  // (jsdom moves later, not in the call): a move must not land in the next
+  // test. Answers the address it landed on, before the app wrote any.
+  const travel = (delta: number) =>
+    act(
+      () =>
+        new Promise<string>((done) => {
+          window.addEventListener("popstate", () => done(path()), {
+            once: true,
+          });
+          window.history.go(delta);
+        }),
+    );
+  // open sets the address a reload would find and renders the app on it.
+  const open = (address: string, sessions = three()) => {
+    window.history.replaceState(null, "", address);
+    const server: Server = { sessions, projects: [project], calls: [] };
+    serve(server);
+    const before = window.history.length;
+    const view = render(<App EventSource={FakeEventSource} />);
+    return { server, before, view };
+  };
+
+  it("opens the session a deep link names and keeps the address", async () => {
+    const { before } = open("/session/s2");
+    await screen.findByRole("heading", { level: 2, name: "Second one" });
+    await act(async () => {});
+    expect(path()).toBe("/session/s2");
+    expect(window.history.length).toBe(before);
+    // Opened in place: the first session never showed on the way.
+    expect(FakeEventSource.forUrl("/api/sessions/s-done/events")).toHaveLength(
+      0,
+    );
+  });
+
+  it("opens the page a reload names without the first session's view", async () => {
+    open("/settings");
+    await screen.findByRole("heading", { level: 1, name: en.settings.title });
+    await act(async () => {});
+    // The session under the page is mounted hidden, as under any page; it
+    // never showed.
+    expect(screen.queryByRole("heading", { level: 2, name: first })).toBeNull();
+    expect(path()).toBe("/settings");
+  });
+
+  it("keeps a deep link through a failed first read and opens it later", async () => {
+    window.history.replaceState(null, "", "/session/s2");
+    const server: Server = {
+      sessions: three(),
+      projects: [project],
+      calls: [],
+      sessionsStatus: 503,
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await waitFor(() => expect(server.calls).toContain("/api/sessions"));
+    await act(async () => {});
+    expect(path()).toBe("/session/s2");
+    server.sessionsStatus = undefined;
+    act(() => FakeEventSource.forUrl("/api/events")[0].open());
+    await screen.findByRole("heading", { level: 2, name: "Second one" });
+    expect(path()).toBe("/session/s2");
+  });
+
+  it("does not reopen a session by Back while its header archive runs", async () => {
+    window.history.replaceState(null, "", "/session/s2");
+    const server: Server = {
+      sessions: three(),
+      projects: [project],
+      calls: [],
+      // The archive stays on its way.
+      extra: (_url, init) =>
+        init?.method === "DELETE" ? new Promise<Response>(() => {}) : undefined,
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", { level: 2, name: "Second one" });
+    fireEvent.click(row(/Third one/));
+    await at("/session/s3");
+    fireEvent.click(row(/Second one/));
+    await at("/session/s2");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: en.shell.archive }));
+    });
+    expect(server.calls).toContain("DELETE /api/sessions/s2");
+    await at("/new");
+    expect(await travel(-1)).toBe("/session/s3");
+    await screen.findByRole("heading", { level: 2, name: "Third one" });
+    await at("/session/s3");
+    const reads = () => server.calls.filter((c) => c === "/api/sessions");
+    const before = reads().length;
+    const entries = window.history.length;
+    expect(await travel(-1)).toBe("/session/s2");
+    // Back lands on s2's address; the lists are read again, s2 stays shut.
+    await waitFor(() => expect(reads()).toHaveLength(before + 1));
+    await at("/session/s3");
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Third one" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("heading", { level: 2, name: "Second one" }),
+    ).toBeNull();
+    // Corrected in place: the entries ahead stay, Forward walks them.
+    expect(window.history.length).toBe(entries);
+    expect(await travel(1)).toBe("/session/s3");
+    expect(await travel(1)).toBe("/new");
+    await screen.findByLabelText(en.composer.startPlaceholder);
+  });
+
+  it("keeps / of the empty view as an entry Back can reach", async () => {
+    const { server } = open("/", []);
+    await screen.findByText(en.shell.empty);
+    fireEvent.click(
+      document.querySelector<HTMLElement>(".empty-start .empty-new")!,
+    );
+    await at("/new");
+    const s = summary({ id: "s-new", title: "Brand new" });
+    server.sessions = [s];
+    act(() =>
+      newSession.props!.onCreated(
+        { summary: s, worktrees: [], dir: "/w", lastSeq: 0 },
+        { messageId: "m1", text: "Hi", ts: "2026-11-26T12:50:00Z" },
+      ),
+    );
+    await screen.findByRole("heading", { level: 2, name: "Brand new" });
+    await at("/session/s-new");
+    expect(await travel(-1)).toBe("/new");
+    await screen.findByLabelText(en.composer.startPlaceholder);
+    // Back onto "/": the session view, as a reload of "/" shows it, and the
+    // address names its session.
+    expect(await travel(-1)).toBe("/");
+    await screen.findByRole("heading", { level: 2, name: "Brand new" });
+    await at("/session/s-new");
+  });
+
+  it("replaces another spelling of the route", async () => {
+    const { before } = open("/settings/");
+    await screen.findByRole("heading", { level: 1, name: en.settings.title });
+    await at("/settings");
+    expect(window.history.length).toBe(before);
+  });
+
+  it("pushes a sidebar click, and Back shows the session before", async () => {
+    const { before } = open("/session/s2");
+    await screen.findByRole("heading", { level: 2, name: "Second one" });
+    fireEvent.click(row(/Third one/));
+    await screen.findByRole("heading", { level: 2, name: "Third one" });
+    await at("/session/s3");
+    expect(window.history.length).toBe(before + 1);
+    await travel(-1);
+    await screen.findByRole("heading", { level: 2, name: "Second one" });
+    expect(path()).toBe("/session/s2");
+    await travel(1);
+    await screen.findByRole("heading", { level: 2, name: "Third one" });
+    expect(path()).toBe("/session/s3");
+  });
+
+  it("names each page in the address", async () => {
+    window.history.replaceState(null, "", "/session/s2");
+    serve({ sessions: three(), projects: [project], calls: [] });
+    // Signed in: the account menu holds the Log entry.
+    render(
+      <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
+        <App EventSource={FakeEventSource} />
+      </AccountContext.Provider>,
+    );
+    await screen.findByRole("heading", { level: 2, name: "Second one" });
+    fireEvent.click(screen.getByRole("button", { name: en.shell.settings }));
+    await at("/settings");
+    fireEvent.click(screen.getByRole("button", { name: en.shell.projects }));
+    await at("/projects");
+    fireEvent.click(screen.getByRole("button", { name: en.sidebar.archived }));
+    await at("/archived");
+    fireEvent.click(screen.getByRole("button", { name: "Account: owner" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: en.shell.log }));
+    await at("/logs");
+    newSessionIn("scener");
+    await at("/new");
+    await travel(-1);
+    await screen.findByRole("heading", { level: 1, name: en.logs.title });
+    expect(path()).toBe("/logs");
+  });
+
+  it.each([
+    [
+      "/settings",
+      () => screen.findByRole("heading", { level: 1, name: en.settings.title }),
+    ],
+    [
+      "/projects",
+      () => screen.findByRole("heading", { level: 1, name: en.projects.title }),
+    ],
+    [
+      "/archived",
+      () =>
+        screen.findByRole("heading", {
+          level: 1,
+          name: en.projects.archivedTitle,
+        }),
+    ],
+    [
+      "/logs",
+      () => screen.findByRole("heading", { level: 1, name: en.logs.title }),
+    ],
+    ["/new", () => screen.findByLabelText(en.composer.startPlaceholder)],
+  ])("opens %s on a reload", async (address, find) => {
+    const { before } = open(address);
+    await find();
+    await act(async () => {});
+    expect(path()).toBe(address);
+    expect(window.history.length).toBe(before);
+  });
+
+  it("names the first session for /, without a new entry", async () => {
+    const { before } = open("/");
+    await screen.findByRole("heading", { level: 2, name: first });
+    await at("/session/s-done");
+    expect(window.history.length).toBe(before);
+  });
+
+  it("replaces an unknown session with the first one", async () => {
+    const { before, server } = open("/session/gone");
+    await screen.findByRole("heading", { level: 2, name: first });
+    await at("/session/s-done");
+    expect(window.history.length).toBe(before);
+    // The lists just read are the answer: no second read for it.
+    expect(server.calls.filter((c) => c === "/api/sessions")).toHaveLength(1);
+  });
+
+  it("leaves / alone without sessions", async () => {
+    const { before } = open("/", []);
+    await screen.findByText(en.shell.empty);
+    await act(async () => {});
+    expect(path()).toBe("/");
+    expect(window.history.length).toBe(before);
+  });
+
+  it("replaces a session archived from its header with /new", async () => {
+    const { before } = open("/session/s2");
+    await screen.findByRole("heading", { level: 2, name: "Second one" });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: en.shell.archive }));
+    });
+    expect(screen.getByLabelText(en.composer.startPlaceholder)).toBeVisible();
+    await at("/new");
+    expect(window.history.length).toBe(before);
+  });
+
+  it.each([
+    [
+      "/?session=s2",
+      "/session/s2",
+      () => screen.findByRole("heading", { level: 2, name: "Second one" }),
+    ],
+    [
+      "/?view=settings",
+      "/settings",
+      () => screen.findByRole("heading", { level: 1, name: en.settings.title }),
+    ],
+  ])(
+    "reads the older %s and names it by its path",
+    async (address, want, find) => {
+      const { before } = open(address);
+      await find();
+      await at(want);
+      expect(window.history.length).toBe(before);
+    },
+  );
+
+  it("adds no entry for a preview's ask", async () => {
+    const { before } = open("/?preview=flow-ffffffffffff-5173");
+    await screen.findByRole("heading", { level: 2, name: first });
+    await at("/session/s-done");
+    expect(window.history.length).toBe(before);
+  });
+
+  it("stays on the view when Back leads to a session archived meanwhile", async () => {
+    const { server } = open("/session/s2");
+    await screen.findByRole("heading", { level: 2, name: "Second one" });
+    fireEvent.click(row(/Third one/));
+    await at("/session/s3");
+    server.sessions = server.sessions.filter((s) => s.id !== "s2");
+    const app = FakeEventSource.forUrl("/api/events")[0];
+    act(() => app.emit("app", { kind: "session.removed", sessionId: "s2" }));
+    const reads = () => server.calls.filter((c) => c === "/api/sessions");
+    const before = reads().length;
+    await travel(-1);
+    // Back lands on s2's address; the lists are read again, without it.
+    await waitFor(() => expect(reads()).toHaveLength(before + 1));
+    await at("/session/s3");
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Third one" }),
+    ).toBeVisible();
+  });
+
+  it("lets a click win over a Back target still waiting for its session", async () => {
+    let answer: (r: Response) => void = () => undefined;
+    let loads = 0;
+    window.history.replaceState(null, "", "/session/s2");
+    serve({
+      sessions: three(),
+      projects: [project],
+      calls: [],
+      // The second read of the lists (for s9) answers when the test says.
+      extra: (url) =>
+        url === "/api/sessions" && ++loads === 2
+          ? new Promise<Response>((resolve) => (answer = resolve))
+          : undefined,
+    });
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", { level: 2, name: "Second one" });
+    act(() => {
+      window.history.pushState(null, "", "/session/s9");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await waitFor(() => expect(loads).toBe(2));
+    expect(path()).toBe("/session/s9");
+    fireEvent.click(row(/Third one/));
+    await screen.findByRole("heading", { level: 2, name: "Third one" });
+    await at("/session/s3");
+    const s9 = summary({ id: "s9", title: "Ninth one" });
+    await act(async () =>
+      answer(new Response(JSON.stringify({ items: [...three(), s9] }))),
+    );
+    await screen.findByText("Ninth one");
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Third one" }),
+    ).toBeVisible();
+    expect(path()).toBe("/session/s3");
   });
 });
 

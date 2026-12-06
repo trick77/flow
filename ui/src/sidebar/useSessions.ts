@@ -143,6 +143,9 @@ export function applyAnswer(lists: Lists, e: Answer): Lists {
 export interface SessionsState extends Lists {
   // The first load has answered (with lists or an error).
   loaded: boolean;
+  // reads counts the loads whose lists were applied: a failed or superseded
+  // one does not count. A missing session is known missing only after one.
+  reads: number;
   // error is the session list's load failure, projectsError the project
   // list's: the sidebar works without projects, the Projects page does not.
   error: ErrorCode | null;
@@ -218,6 +221,7 @@ const replayChange = (lists: Lists, c: Change) =>
 export function useSessions(EventSource?: EventSourceCtor): SessionsState {
   const [lists, setLists] = useState<Lists>(empty);
   const [loaded, setLoaded] = useState(false);
+  const [reads, setReads] = useState(0);
   const [error, setError] = useState<ErrorCode | null>(null);
   const [projectsError, setProjectsError] = useState<ErrorCode | null>(null);
   const [profileRev, setProfileRev] = useState(0);
@@ -266,6 +270,7 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
         setError(null);
         setProjectsError(projectsFailed);
         setLoaded(true);
+        setReads((n) => n + 1);
       },
       (err: unknown) => {
         if (gen !== generation.current) return;
@@ -414,6 +419,7 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
     ...lists,
     sessions,
     loaded,
+    reads,
     error,
     projectsError,
     profileRev,
