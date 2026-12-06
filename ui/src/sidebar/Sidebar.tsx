@@ -142,6 +142,10 @@ function RowActions({
   );
 }
 
+// keyFocus: a focus the keyboard moved, not one the browser gave back (a
+// window switch, after a click): only that arms the recap card.
+const keyFocus = (el: HTMLElement) => el.matches(":focus-visible");
+
 // SessionRow is one session. Under its project's head (inProject) the
 // project line would repeat the head: the title takes its place, beside
 // the status. A child (a session another one started) sits indented under
@@ -214,7 +218,9 @@ function SessionRow({
         aria-describedby={describedBy}
         onClick={() => onSelect(session.id)}
         onMouseEnter={(e) => onHover?.(session, e.currentTarget)}
-        onFocus={(e) => onHover?.(session, e.currentTarget)}
+        onFocus={(e) => {
+          if (keyFocus(e.currentTarget)) onHover?.(session, e.currentTarget);
+        }}
         onMouseLeave={() => onLeave?.()}
         onBlur={() => onLeave?.()}
       >
@@ -612,7 +618,10 @@ function RailList({
             aria-describedby={card.describedBy(s.id)}
             onClick={() => onSelect(s.id)}
             onMouseEnter={(e) => card.show(s, e.currentTarget, name)}
-            onFocus={(e) => card.show(s, e.currentTarget, name)}
+            onFocus={(e) => {
+              if (keyFocus(e.currentTarget))
+                card.show(s, e.currentTarget, name);
+            }}
             onMouseLeave={card.hide}
             onBlur={card.hide}
           >
@@ -725,7 +734,10 @@ export function Sidebar({
   const modal = narrow && drawerOpen;
   const aside = useRef<HTMLElement>(null);
   // Touch screens and the narrow drawer have no hover: no card.
-  const card = useRecapCard(useMediaQuery("(hover: hover)") && !narrow);
+  const card = useRecapCard(
+    useMediaQuery("(hover: hover)") && !narrow,
+    sessions,
+  );
 
   // Capture phase on window: the terminal and the composer must not swallow
   // the shortcut before it gets here.

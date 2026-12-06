@@ -197,15 +197,24 @@ describe("snippet", () => {
     );
   });
 
-  it("takes more of what comes before at the end", () => {
+  it("keeps a hit at the text's end in the window's first third", () => {
+    // Not more of what comes before: a line that cuts its end would hide
+    // the hit.
     expect(show(snippet(greek, ["upsilon"], 40))).toBe(
-      "… nu xi omicron pi rho sigma tau |[upsilon]",
+      "… sigma tau |[upsilon]",
     );
   });
 
-  it("marks every hit in the window, around the first", () => {
+  it("centres on the first word that occurs, in their order, marking all", () => {
     expect(show(snippet(greek, ["lambda", "iota"], 40))).toBe(
+      "… |[iota]| kappa |[lambda]| mu nu xi omicron pi …",
+    );
+    expect(show(snippet(greek, ["iota", "lambda"], 40))).toBe(
       "… eta theta |[iota]| kappa |[lambda]| mu nu xi …",
+    );
+    // A word that does not occur gives way to the next.
+    expect(show(snippet(greek, ["nothing", "iota"], 40))).toBe(
+      "… eta theta |[iota]| kappa lambda mu nu xi …",
     );
   });
 
@@ -305,6 +314,19 @@ describe("searchSessions with recaps", () => {
     expect(show(byId.get("r")!.recap)).toBe(
       "The rail tile shows the model but drops the |[effort]| level.",
     );
+  });
+
+  it("centres the snippet on the term the row does not show", () => {
+    const one = [
+      s("e", "Effort in the picker", "2026-11-27T10:00:00Z", {
+        recap:
+          "Effort moved into the model picker; the composer bar lost its control. Open: the rail does not show the level yet.",
+      }),
+    ];
+    // "effort" is in the title, "rail" only in the recap: the line shows
+    // "rail", though "effort" comes first in the query and the text.
+    const r = searchSessions(one, projectName, "effort rail", 40).items[0];
+    expect(show(r.recap)).toBe("… Open: the |[rail]| does not show the …");
   });
 
   it("cuts the recap snippet to the width asked", () => {
