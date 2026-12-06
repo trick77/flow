@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/trick77/toolkit/llmwire"
 
@@ -23,16 +24,17 @@ const (
 )
 
 const (
-	// RecapItemRunes caps one item's text; RecapDeltaRunes is the budget a caller keeps one call's Delta under
-	// (it splits a larger one at a turn's end).
-	RecapItemRunes  = 1500
+	// RecapItemRunes caps one item's text.
+	RecapItemRunes = 1500
+	// RecapDeltaRunes is the budget a caller keeps one call's Delta under (it splits a larger one at a turn's end).
 	RecapDeltaRunes = 12000
-	// RecapEntryBytes and RecapBytes cap the two answers as stored.
+	// RecapEntriesRunes bounds the entries of a long session: the newest that fit this many runes are sent, oldest
+	// first, and the current recap stands in for the ones left out.
+	RecapEntriesRunes = 16000
+	// RecapEntryBytes caps the entry as stored.
 	RecapEntryBytes = 400
-	RecapBytes      = 1200
-	// recapMaxEntries bounds the prompt of a long session: the recap so far already carries the older entries'
-	// gist through the model's earlier answers.
-	recapMaxEntries = 200
+	// RecapBytes caps the recap as stored.
+	RecapBytes = 1200
 	// recapAnswerTokens leaves room for both parts at their byte caps; llmwire adds the reasoning allowance on top.
 	recapAnswerTokens = 700
 )
@@ -48,9 +50,11 @@ type RecapInput struct {
 	Title   string
 	Entries []string    // the entries so far, oldest first
 	Delta   []RecapItem // what happened since the last entry, in log order
+	// Recap is the session's current recap ("" for none), sent only when entries are left out: it stands in for them.
+	Recap string
 }
 
-// RecapResult: Entry is never "" when ok; Recap is "" when the answer had no usable recap part (the caller keeps
+// RecapResult holds one call's answer: Entry is never "" when ok; Recap is "" when the answer had no usable recap part (the caller keeps
 // its old one and the next call rebuilds it from the entries).
 type RecapResult struct {
 	Entry string
@@ -112,10 +116,23 @@ func recapMessage(in RecapInput) (string, bool) {
 	if len(in.Entries) == 0 {
 		b.WriteString("Entries so far: none\n")
 	} else {
+		entries := make([]string, len(in.Entries))
+		first, runes := len(in.Entries), 0
+		for first > 0 {
+			e := collapse(in.Entries[first-1])
+			if runes += utf8.RuneCountInString(e); runes > RecapEntriesRunes {
+				break
+			}
+			first--
+			entries[first] = e
+		}
+		// Without the entries left out the recap is rebuilt from the listed ones alone.
+		if recap := collapse(in.Recap); first > 0 && recap != "" {
+			fmt.Fprintf(&b, "Recap so far, covering the earlier entries not listed below:\n%s\n\n", recap)
+		}
 		b.WriteString("Entries so far:\n")
-		first := max(0, len(in.Entries)-recapMaxEntries)
-		for i, e := range in.Entries[first:] {
-			fmt.Fprintf(&b, "%d. %s\n", first+i+1, collapse(e))
+		for i := first; i < len(entries); i++ {
+			fmt.Fprintf(&b, "%d. %s\n", i+1, entries[i])
 		}
 	}
 	b.WriteString("\nSince the last entry:\n")
@@ -126,19 +143,33 @@ func recapMessage(in RecapInput) (string, bool) {
 // parseRecap reads the model's two labelled parts; cut is an answer the output cap ended. The recap is the later
 // part, so a cut answer that reached its label lost only the recap.
 func parseRecap(text string, cut bool) (RecapResult, bool) {
-	entryAt, entryEnd := findLabel(text, "entry", 0)
-	if entryAt < 0 {
-		return RecapResult{}, false
-	}
-	recapAt, recapEnd := findLabel(text, "recap", entryEnd)
 	var entry, recap string
-	if recapAt < 0 {
-		if cut {
+	if _, entryEnd := findLabel(text, "entry", 0); entryEnd >= 0 {
+		recapAt, recapEnd := findLabel(text, "recap", entryEnd)
+		if recapAt < 0 {
+			// Models put both parts on one line too.
+			recapAt, recapEnd = findInline(text, "recap", entryEnd)
+		}
+		if recapAt < 0 {
+			if cut {
+				return RecapResult{}, false
+			}
+			entry = text[entryEnd:]
+		} else {
+			entry, recap = text[entryEnd:recapAt], text[recapEnd:]
+		}
+	} else {
+		// The parts the other way round, on one line: the entry is the later part, so a cut answer lost it.
+		_, recapEnd := findLabel(text, "recap", 0)
+		if recapEnd < 0 {
 			return RecapResult{}, false
 		}
-		entry = text[entryEnd:]
-	} else {
-		entry, recap = text[entryEnd:recapAt], text[recapEnd:]
+		entryAt, entryEnd := findInline(text, "entry", recapEnd)
+		if entryAt < 0 || cut {
+			return RecapResult{}, false
+		}
+		recap, entry = text[recapEnd:entryAt], text[entryEnd:]
+		cut = false
 	}
 	res := RecapResult{Entry: capSentences(clean(entry), RecapEntryBytes)}
 	if !cut {
@@ -169,16 +200,42 @@ func findLabel(text, label string, from int) (int, int) {
 			line = line[:nl]
 		}
 		rest := strings.TrimLeft(line, " \t*#-")
-		if len(rest) >= len(label) && strings.EqualFold(rest[:len(label)], label) {
-			after := strings.TrimLeft(rest[len(label):], "*")
-			if strings.HasPrefix(after, ":") {
-				after = strings.TrimLeft(after[1:], "*")
-				return start, start + len(line) - len(after)
-			}
+		if end := labelEnd(rest, label); end >= 0 {
+			return start, start + len(line) - len(rest) + end
 		}
 		start += len(line) + 1
 	}
 	return -1, -1
+}
+
+// findInline finds label inside a line at or after from, as findLabel's forms but not at a word's inside: the
+// offset of the label with its leading emphasis and that of the text after it, -1 for none.
+func findInline(text, label string, from int) (int, int) {
+	for at := from; at < len(text); at++ {
+		end := labelEnd(text[at:], label)
+		if end < 0 {
+			continue
+		}
+		before, _ := utf8.DecodeLastRuneInString(text[:at])
+		if at == 0 || !unicode.IsLetter(before) && !unicode.IsDigit(before) {
+			return len(strings.TrimRight(text[:at], "*")), at + end
+		}
+	}
+	return -1, -1
+}
+
+// labelEnd is the length of label (any case) with its colon and the emphasis around that at the start of s, -1 when
+// s does not start with one.
+func labelEnd(s, label string) int {
+	if len(s) < len(label) || !strings.EqualFold(s[:len(label)], label) {
+		return -1
+	}
+	after := strings.TrimLeft(s[len(label):], "*")
+	if !strings.HasPrefix(after, ":") {
+		return -1
+	}
+	after = strings.TrimLeft(after[1:], "*")
+	return len(s) - len(after)
 }
 
 // collapse makes s one line: white space runs as one space, trimmed.
@@ -197,23 +254,42 @@ func clean(s string) string {
 	return collapse(s)
 }
 
-// capSentences cuts s to at most n bytes at the last sentence end that fits, else at the last space; "" when neither
-// fits. Both cut points are ASCII, so never mid-rune.
+// capSentences cuts s to at most n bytes at the last sentence end that fits, else at the last space, else at the last
+// rune that fits: CJK text has neither ASCII spaces nor ". ". Never mid-rune, and never "" for a non-empty s (n
+// holds a rune).
 func capSentences(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	end := -1
-	for i := 0; i < n; i++ {
-		if (s[i] == '.' || s[i] == '!' || s[i] == '?') && s[i+1] == ' ' {
-			end = i + 1
+	end, space, runes := 0, 0, 0
+	for i, r := range s {
+		size := utf8.RuneLen(r)
+		if size < 0 {
+			size = 1
 		}
+		if i+size > n {
+			break
+		}
+		switch r {
+		case '.', '!', '?':
+			if s[i+1] == ' ' {
+				end = i + 1
+			}
+		case '。', '！', '？':
+			end = i + size
+		case ' ':
+			space = i
+		}
+		runes = i + size
 	}
-	if end > 0 {
+	if s[n] == ' ' {
+		space = n
+	}
+	switch {
+	case end > 0:
 		return s[:end]
+	case space > 0:
+		return strings.TrimRight(s[:space], " ")
 	}
-	if i := strings.LastIndexByte(s[:n+1], ' '); i > 0 {
-		return strings.TrimRight(s[:i], " ")
-	}
-	return ""
+	return s[:runes]
 }
