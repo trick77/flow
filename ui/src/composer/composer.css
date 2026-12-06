@@ -5,8 +5,9 @@
   position: relative;
   min-width: 0;
 }
-/* A running session's pickers, in a row under the composer. The inset lines
-   the picker text up with the "+" inside the box. */
+/* The model and mode pickers in a row under the composer, for a running
+   session and a new one. The inset lines the picker text up with the "+"
+   inside the box. */
 .comp-under {
   display: flex;
   align-items: center;
@@ -649,11 +650,6 @@ button.picker:disabled:hover {
   /* .composer: index.css's .comp-bar loads after this file and would win. */
   .composer .comp-bar {
     gap: 2px;
-  }
-  /* With Stop in the bar the number would push Send onto a row of its own:
-     the ring alone, its figures stay in the tooltip and the meter's value. */
-  .ctx-ring-num {
-    display: none;
   }
 }
 

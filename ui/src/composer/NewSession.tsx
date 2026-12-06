@@ -547,7 +547,7 @@ export function NewSession({
             </button>
           </div>
         </form>
-        <div className="comp-under">
+        <div className="comp-under" {...drop.dropHandlers}>
           <Picker
             label={
               chosenEffort

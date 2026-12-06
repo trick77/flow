@@ -21,7 +21,7 @@ import { Picker, type PickerOption } from "./Picker";
 export type SettingsPatch = Pick<SessionUpdate, "model" | "effort" | "mode">;
 
 // SessionPickers are a running session's model, effort and permission mode in
-// the composer bar. A pick shows at once and is sent as updateSession; the
+// the row under the composer. A pick shows at once and is sent as updateSession; the
 // answer's values go to onUpdated, a refusal puts the old value back and
 // goes to onError. Only the session's own agent's models and efforts are
 // offered (a session cannot change agent); modes above the cap are disabled.
