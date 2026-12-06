@@ -12,6 +12,10 @@ export const sidebar = {
   launcherNone: "No project matches.",
   launcherOpen_one: "{{n}} open session",
   launcherOpen_other: "{{n}} open sessions",
+  // The new session not started yet, in its project's section.
+  draftTitle: "New session",
+  draftStatus: "Draft",
+  draftNote: "Starts here",
   search: "Search sessions",
   // The search button's tooltip, with the platform's shortcut.
   searchTitle: "Search sessions ({{shortcut}})",

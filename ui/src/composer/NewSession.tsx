@@ -84,6 +84,7 @@ export function NewSession({
   onAnswerLost,
   onOpenSettings,
   onOpenProjects,
+  onProject,
 }: {
   projects: readonly Project[];
   // The project list has answered; projectsError is its failure.
@@ -110,6 +111,9 @@ export function NewSession({
   onAnswerLost?: () => Promise<void>;
   onOpenSettings: () => void;
   onOpenProjects: () => void;
+  // The project the session would start in, on each change; undefined once
+  // it unmounts (the sidebar's draft row follows it).
+  onProject?: (projectId: string | undefined) => void;
 }) {
   const { t } = useTranslation("composer");
   const agentName = useAgentName();
@@ -163,14 +167,21 @@ export function NewSession({
   // A "+" while a start runs is dropped, not held: applied after a refusal
   // it would clear that refusal and move the draft away from it; after a
   // success the next new session begins on its own default anyway.
+  // Counts the picks applied: each puts the focus in the textarea.
+  const [picks, setPicks] = useState(0);
   if (pick && pick.seq !== pickSeen) {
     setPickSeen(pick.seq);
     if (!busy) {
       setProjectId(pick.projectId);
       setError(null);
       setLost(false);
+      setPicks((n) => n + 1);
     }
   }
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (picks > 0) textarea.current?.focus({ preventScroll: true });
+  }, [picks]);
 
   // Each time it shows again, the catalog is asked again: a credential may
   // have been added in Settings meanwhile (the mount asks by itself).
@@ -183,6 +194,16 @@ export function NewSession({
   const project =
     projects.find((p) => p.id === projectId) ??
     defaultProject(projects, prefs, currentProjectId);
+  const targetId = project?.id;
+  // The latest onProject, so a new function from the parent is no change.
+  const reportProject = useRef(onProject);
+  useEffect(() => {
+    reportProject.current = onProject;
+  });
+  useEffect(() => {
+    reportProject.current?.(targetId);
+  }, [targetId]);
+  useEffect(() => () => reportProject.current?.(undefined), []);
   const catalog: AgentCatalog | undefined =
     catalogState.state === "ready" ? catalogState.catalog : undefined;
   const picked = model ? parseChoiceKey(model) : undefined;
@@ -532,6 +553,7 @@ export function NewSession({
             {t("startPlaceholder")}
           </label>
           <textarea
+            ref={textarea}
             id={inputId}
             rows={2}
             placeholder={t("startPlaceholder")}

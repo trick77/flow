@@ -243,6 +243,84 @@ describe("Sidebar", () => {
     expect(props.onNewSession).toHaveBeenLastCalledWith("pa");
   });
 
+  // draftRow is the draft row in a project's section, if any.
+  const draftRow = (section: HTMLElement) =>
+    within(section).queryByRole("button", {
+      name: new RegExp(`^${en.draftTitle}\\s*${en.draftStatus}`),
+    });
+
+  it("shows the draft row first in its open project's section", () => {
+    const { props } = renderSidebar({
+      grouping: "project",
+      draftProjectId: "pa",
+      newSessionOpen: true,
+    });
+    const alpha = screen.getByRole("region", { name: "alpha" });
+    const row = draftRow(alpha) as HTMLElement;
+    expect(row).toHaveClass("srow", "in-proj", "draft");
+    expect(row).toHaveAttribute("aria-current", "true");
+    expect(row).toHaveTextContent(en.draftStatus);
+    expect(row).toHaveTextContent(en.draftNote);
+    expect(alpha.querySelectorAll(".srow")[0]).toBe(row);
+    expect(draftRow(screen.getByRole("region", { name: "beta" }))).toBeNull();
+    fireEvent.click(row);
+    expect(props.onNewSession).toHaveBeenCalledWith("pa");
+  });
+
+  it("lifts an idle draft project out of No open sessions while it is the target", () => {
+    const projects3 = [
+      proj("pa", "alpha"),
+      proj("pb", "beta"),
+      proj("pc", "gamma"),
+    ];
+    const { props, rerender } = renderSidebar({
+      sessions: [sessions[4]],
+      grouping: "project",
+      projects: projects3,
+      draftProjectId: "pc",
+    });
+    const gamma = screen.getByRole("region", { name: "gamma" });
+    expect(draftRow(gamma)).not.toBeNull();
+    const idle = screen.getByRole("region", { name: en.noSessionsYet });
+    expect(within(idle).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(idle).queryByText("gamma")).toBeNull();
+
+    // No draft: gamma back among the idle ones, no draft row anywhere.
+    rerender(
+      <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
+        <Sidebar {...props} draftProjectId={undefined} />
+      </AccountContext.Provider>,
+    );
+    expect(screen.queryByRole("region", { name: "gamma" })).toBeNull();
+    expect(
+      within(
+        screen.getByRole("region", { name: en.noSessionsYet }),
+      ).getAllByRole("listitem"),
+    ).toHaveLength(2);
+    expect(document.querySelector(".srow.draft")).toBeNull();
+  });
+
+  it("shows no draft row without a draft project, nor grouped by status", () => {
+    renderSidebar({ grouping: "project" });
+    expect(document.querySelector(".srow.draft")).toBeNull();
+    cleanup();
+    renderSidebar({ grouping: "status", draftProjectId: "pa" });
+    expect(document.querySelector(".srow.draft")).toBeNull();
+  });
+
+  it("shows the draft row in a folded section, the fold left alone", () => {
+    renderSidebar({ grouping: "project", draftProjectId: "pa" });
+    const fold = within(head("alpha")).getByRole("button", {
+      name: /^alpha/,
+    });
+    fireEvent.click(fold);
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    const alpha = screen.getByRole("region", { name: "alpha" });
+    expect(draftRow(alpha)).not.toBeNull();
+    // The rows stay folded.
+    expect(within(alpha).queryByText("Needs an answer")).toBeNull();
+  });
+
   it("lists idle projects last used first, five until expanded, foldable", () => {
     const names = ["p1", "p2", "p3", "p4", "p5", "p6", "p7"];
     // p4 was worked in last (its session settled), p6 before it; the rest

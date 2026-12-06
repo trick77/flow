@@ -286,6 +286,29 @@ function SessionRow({
   );
 }
 
+// DraftRow is the new session not started yet, first in the section of the
+// project it will start in, while New session is the view shown; a click
+// shows it again.
+function DraftRow({ onOpen }: { onOpen: () => void }) {
+  const { t } = useTranslation("sidebar");
+  return (
+    <div className="srow-wrap">
+      <button
+        type="button"
+        className="srow in-proj draft"
+        aria-current={true}
+        onClick={onOpen}
+      >
+        <span className="s-title">{t("draftTitle")}</span>
+        <span className="s-right">
+          <span className="status st-draft">{t("draftStatus")}</span>
+        </span>
+        <span className="s-note">{t("draftNote")}</span>
+      </button>
+    </div>
+  );
+}
+
 // AddButton is the "+" that starts a new session in one project.
 function AddButton({
   project,
@@ -626,6 +649,7 @@ export function Sidebar({
   onSelect,
   onNewSession,
   newSessionOpen = false,
+  draftProjectId,
   loaded,
   error,
   grouping = "status",
@@ -667,6 +691,10 @@ export function Sidebar({
   projectsError?: ErrorCode | null;
   // newSessionOpen marks New session as the view shown.
   newSessionOpen?: boolean;
+  // The project New session will start in, while it is the view shown:
+  // grouped by project, its section shows the draft row (an idle project
+  // gets a section of its own meanwhile).
+  draftProjectId?: string;
   loaded: boolean;
   error: ErrorCode | null;
   grouping?: SidebarGrouping;
@@ -773,7 +801,9 @@ export function Sidebar({
         className={className}
         projects={projects}
         used={used}
-        initialProjectId={sessions.find((s) => s.id === selectedId)?.projectId}
+        initialProjectId={
+          draftProjectId ?? sessions.find((s) => s.id === selectedId)?.projectId
+        }
         sessions={sessions}
         onPick={(id) => {
           setLaunching(false);
@@ -1035,9 +1065,13 @@ export function Sidebar({
         );
       // Idle: no session that is not set aside. A project whose open
       // sessions are all pinned keeps its head (no rows under it).
+      // The draft's project counts as open: a section of its own, out of
+      // the idle list, while the new session would start there.
+      const isDraft = (g: { projectId: string | null }) =>
+        draftProjectId !== undefined && g.projectId === draftProjectId;
       const idle = byLastUse(
         layout.projects.flatMap((g) =>
-          g.project && g.open === 0 ? [g.project] : [],
+          g.project && g.open === 0 && !isDraft(g) ? [g.project] : [],
         ),
         used,
       );
@@ -1047,9 +1081,14 @@ export function Sidebar({
         <>
           {pinnedSection(layout.pinned)}
           {layout.projects.map((g) => {
-            if (g.open === 0) return null;
+            const draft = isDraft(g);
+            if (g.open === 0 && !draft) return null;
             const key = `project:${g.projectId ?? "other"}`;
             const open = !folds.isFolded(key);
+            // A folded section still shows the draft row: the view shown.
+            const draftRow = draft && (
+              <DraftRow onOpen={() => startNew?.(draftProjectId)} />
+            );
             return foldable(
               key,
               "",
@@ -1061,7 +1100,14 @@ export function Sidebar({
                 onToggle={() => folds.toggle(key)}
                 onAdd={startNew}
               />,
-              open ? rows(key, g.sessions, true) : null,
+              open ? (
+                <>
+                  {draftRow}
+                  {rows(key, g.sessions, true)}
+                </>
+              ) : (
+                draftRow || null
+              ),
             );
           })}
           {idle.length > 0 && (
