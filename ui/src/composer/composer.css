@@ -15,10 +15,14 @@
   gap: 2px;
   padding: 6px 6px 0;
 }
+/* A picker never grows past the row: a long model label is cut with an
+   ellipsis, its pill, effort and chevron stay whole. */
 .picker {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  min-width: 0;
   height: 28px;
   padding: 0 9px;
   border-radius: 8px;
@@ -32,16 +36,35 @@ button.picker:hover,
   background: var(--color-track);
   color: var(--color-ink);
 }
+/* The CC pill's fill is the hover's own: a mix of track and ink keeps it
+   apart from the hovered or open button. */
+button.picker:hover .prov-cc,
+.picker[aria-expanded="true"] .prov-cc {
+  background: color-mix(in srgb, var(--color-track) 78%, var(--color-ink));
+}
 .picker svg.i {
+  flex-shrink: 0;
   width: 13px;
   height: 13px;
   color: var(--color-muted);
 }
 .picker .prov {
+  flex-shrink: 0;
   margin-right: 1px;
+}
+.picker .pick-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The dot between agent and model, spaced like the effort's below. */
+.picker .pick-agent::after {
+  content: "·";
+  margin: 0 5px;
 }
 /* The model's effort after its name, when not the agent's default. */
 .picker .pick-sub {
+  flex-shrink: 0;
   margin-left: -6px;
   color: var(--color-muted);
   white-space: nowrap;
@@ -63,6 +86,7 @@ button.picker:hover,
   display: inline-flex;
   align-items: center;
   gap: inherit;
+  min-width: 0;
 }
 button.picker:disabled {
   cursor: default;
@@ -71,6 +95,9 @@ button.picker:disabled {
 button.picker:disabled:hover {
   background: transparent;
   color: var(--color-ink-warm);
+}
+button.picker:disabled:hover .prov-cc {
+  background: var(--color-track);
 }
 .pop-note {
   margin-top: -4px;
