@@ -223,8 +223,9 @@ func TestAttachment_prune(t *testing.T) {
 	}
 }
 
-// A committed attachment stays readable after an archive, with no host and the session's directory gone.
-func TestAttachment_afterArchive(t *testing.T) {
+// A committed attachment stays readable after an archive, with no host and the session's directory gone; the
+// archive drops the pending ones. DropSessionLog then removes the committed ones with the log directory.
+func TestAttachment_goneAfterArchive(t *testing.T) {
 	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
@@ -247,6 +248,12 @@ func TestAttachment_afterArchive(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Dir(pendingAt(r, "unsent"))); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("pending directory left after the archive: %v", err)
+	}
+	if err := r.api.DropSessionLog(ctx, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.api.Attachment(ctx, "s1", "a1"); !errors.Is(err, flowdproto.ErrNotFound) {
+		t.Errorf("read after the drop of the log: %d bytes, %v, want ErrNotFound", len(got), err)
 	}
 }
 

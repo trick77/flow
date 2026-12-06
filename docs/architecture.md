@@ -435,7 +435,7 @@ against targeted escapes.
 | work volume `/srv/flow-work/work/<project-dir>/.sessions/<name>/<repo>` | worktrees; agent cwd = the one worktree, or the session dir with several | spec; "Agent working directory"; unpushed work survives a rebuild |
 | work volume `/srv/flow-work/sessions/<id>/events.jsonl` | logs | outside work trees: no git noise, survives worktree removal and a rebuild |
 | work volume `/srv/flow-work/sessions/<id>/spec.json`, `/srv/flow-work/session-dirs/<project-dir>/<name>` | host spec; which session id owns a session directory | the log is served with no host running; no session adopts another's worktrees; a session resumes after a rebuild |
-| work volume `/srv/flow-work/sessions/<id>/attachments/<att>`, `attachments/.pending/<att>` | a session's image attachments (agent 0640 in agent 0750) | beside the log they belong to; kept on archive like it |
+| work volume `/srv/flow-work/sessions/<id>/attachments/<att>`, `attachments/.pending/<att>` | a session's image attachments (agent 0640 in agent 0750) | beside the log they belong to; kept on archive like it, removed with it (`DELETE /v1/sessions/{id}/log`) |
 | root fs `/var/lib/flow/jobs/<id>.{log,json}` (root 0700) | setup scripts' logs and results | the result is the marker that a script ran; root's, so no planted link is followed |
 | root fs `/opt/flow/releases/<v>/`, `/etc/flow/` | flowd, sidecar, config, Claude settings layer | versioned, root-owned |
 | home volume `/srv/flow-home/` | `claude/` (`CLAUDE_CONFIG_DIR`), `config/` + `data/` (XDG for OpenCode), `agent-config/` (config sync), `cache/{go-mod,go-build,golangci-lint,npm}` | one volume, kept apart from the root filesystem so it outlives a rebuild; the build and lint caches live there so a gate in a rebuilt sandbox starts warm (measured: a per-container GOCACHE left every new sandbox compiling ship, the project and the lint analysis cold), both are safe for concurrent use and Go trims unused build-cache entries itself |
@@ -451,7 +451,8 @@ against targeted escapes.
   ones older than 24 h go on the next put and on every stop; an archive drops `.pending` whole, and a session holds at
   most 40 pending ones (a re-put of one is fine). Events carry only references (id, name,
   type, size); `GET .../attachments/{att}` serves the committed bytes with no host running, an archived session's
-  too, since an archive keeps `attachments/` with `events.jsonl` and `spec.json`. flowd writes there through an
+  too, since an archive keeps `attachments/` with `events.jsonl` and `spec.json`; `DELETE /v1/sessions/{id}/log`
+  removes them together later. flowd writes there through an
   `os.Root` and never follows a link the agent planted. The server's `uploadAttachment` checks the bytes itself
   (too large, empty or no image: `invalid_request`) and starts a stopped sandbox, as a message does;
   `readAttachment` reads like the log (never starts one: `sandbox_unavailable`), detects the type again (bytes from
@@ -1048,9 +1049,16 @@ the agent's state, best effort (a failure is logged, never the archive's): Claud
 `projects/<cwd>/<id>/` and `session-env/<id>` (an emptied `projects/<cwd>` too; links on the way are not
 followed), the SDK recording (`sdk.jsonl`), and an OpenCode session's `ses_<id>` on opencode serve (`DELETE
 /api/session/{id}`; serve down or refusing leaves a marker in `/var/lib/flow/opencode-drop/` for a later retry,
-serve is never started for it). Only `events.jsonl`, `spec.json` and the committed attachments stay: the log stays
-readable. A session
-directory whose claim names another session id is left untouched. The confirm comes from a check: flowd's
+serve is never started for it). The archive keeps the session's log directory (`events.jsonl`, `spec.json`, the
+committed `attachments/`): the log stays readable for the archived session's final recap pass, and a retry after a
+failed step reads `spec.json` to find the leftovers. flowd's `DELETE /v1/sessions/{id}/log` removes that directory
+whole afterwards, under the same per-session lock as the archive. It refuses with `cleanup_incomplete`, removing
+nothing, while the host unit runs or the claim of the spec's session directory still names the session (the archive
+is not finished: retry it first); a log directory that is not there answers `not_found`, which counts as done; a
+removal that fails is an error. A session directory whose claim names another session id, or a spec naming a
+directory flowd did not make, is left untouched by the archive; what the archived session's id alone names goes all
+the same (its Claude state, its OpenCode session on serve), and its log directory may be dropped. The confirm comes
+from a check: flowd's
 `GET /v1/sessions/{id}/archive-check` counts per worktree the changed files and the commits no remote holds that
 `git cherry` finds no equivalent of in the base (a branch rebase-merged upstream counts none), plus the other entries
 of the session directory; gitignored files (`.env`, local databases, build output) are not counted, or

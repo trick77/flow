@@ -262,6 +262,48 @@ func TestPreviewLog(t *testing.T) {
 	}
 }
 
+// The drop of a session's log is a DELETE of its log route without a body. flowd's cleanup_incomplete is
+// ErrCleanupIncomplete, its not_found ErrNotFound; a 404 without that code (a flowd predating the route) is
+// ErrUnsupported, never ErrNotFound.
+func TestDropSessionLog(t *testing.T) {
+	var gotMethod, gotPath string
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath = r.Method, r.URL.EscapedPath()
+		gotBody, _ = io.ReadAll(r.Body)
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/v1/sessions/old/"):
+			http.NotFound(w, r)
+		case strings.HasPrefix(r.URL.Path, "/v1/sessions/gone/"):
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":"not_found"}`))
+		case strings.HasPrefix(r.URL.Path, "/v1/sessions/busy/"):
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"code":"cleanup_incomplete"}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	defer srv.Close()
+	ctx := t.Context()
+	c := NewDialer().Dial(flowdproto.Endpoint{Address: strings.TrimPrefix(srv.URL, "http://"), Token: "t"})
+	if err := c.DropSessionLog(ctx, "s/1"); err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != http.MethodDelete || gotPath != "/v1/sessions/s%2F1/log" || len(gotBody) != 0 {
+		t.Errorf("drop: %s %s, %d body bytes", gotMethod, gotPath, len(gotBody))
+	}
+	if err := c.DropSessionLog(ctx, "busy"); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+		t.Errorf("drop refused: %v", err)
+	}
+	if err := c.DropSessionLog(ctx, "gone"); !errors.Is(err, flowdproto.ErrNotFound) || errors.Is(err, ErrUnsupported) {
+		t.Errorf("drop of a log that is not there: %v", err)
+	}
+	if err := c.DropSessionLog(ctx, "old"); !errors.Is(err, ErrUnsupported) || errors.Is(err, flowdproto.ErrNotFound) {
+		t.Errorf("drop to a flowd without the route: %v", err)
+	}
+}
+
 // An attachment goes as the raw body to its route and comes back as the raw response body, not JSON. A 404 without
 // flowd's not_found (a flowd predating the routes) is ErrUnsupported; not_found stays ErrNotFound.
 func TestAttachment(t *testing.T) {
