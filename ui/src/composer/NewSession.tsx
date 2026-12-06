@@ -586,11 +586,9 @@ export function NewSession({
             ) : (
               <>
                 <AgentPill provider={choice.provider.provider} />
-                <span>
-                  <span className="long">
-                    {t("agentPrefix", {
-                      agent: agentName(choice.provider.provider),
-                    })}
+                <span className="pick-label">
+                  <span className="long pick-agent">
+                    {agentName(choice.provider.provider)}
                   </span>
                   {choice.model.label}
                 </span>
