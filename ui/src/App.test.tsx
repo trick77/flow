@@ -1033,12 +1033,17 @@ describe("App", () => {
     );
     await confirm();
     expect(server.calls).toContain("DELETE /api/sessions/s-done?drop=true");
-    // Gone from the sidebar; the other session shows.
+    // Gone from the sidebar; New session opens on its project, not the
+    // other session.
     expect(
-      await screen.findByRole("heading", { level: 2, name: "Second one" }),
-    ).toBeInTheDocument();
+      await screen.findByLabelText(en.composer.startPlaceholder),
+    ).toBeVisible();
+    expect(screen.getByText(startQuestion("scener"))).toBeInTheDocument();
     expect(screen.queryByText("Persist the sidebar width")).toBeNull();
     // Nothing to lose: archived at once, without asking or drop.
+    fireEvent.click(
+      within(sessionList()).getByRole("button", { name: /Second one/ }),
+    );
     await header();
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(server.calls).toContain("DELETE /api/sessions/s2");
@@ -1604,6 +1609,299 @@ describe("App", () => {
       1,
     );
     expect(server.calls).not.toContain("DELETE /api/sessions/s-done");
+  });
+
+  it("opens New session on the project at once while the header's archive runs", async () => {
+    let answer: () => void = () => undefined;
+    const server: Server = {
+      sessions: [
+        summary({}),
+        summary({
+          id: "s2",
+          title: "Second one",
+          lastActivityAt: "2026-11-26T10:00:00Z",
+        }),
+      ],
+      projects: [project],
+      calls: [],
+      extra: (url, init) =>
+        init?.method === "DELETE"
+          ? new Promise<Response>((resolve) => {
+              answer = () => resolve(new Response(null, { status: 204 }));
+            })
+          : undefined,
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Persist the sidebar width",
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: en.shell.archive }));
+    });
+    // Sent, not answered: New session on the session's project, row gone.
+    expect(server.calls).toContain("DELETE /api/sessions/s-done");
+    expect(screen.getByLabelText(en.composer.startPlaceholder)).toBeVisible();
+    expect(screen.getByText(startQuestion("scener"))).toBeInTheDocument();
+    expect(
+      within(sessionList()).queryByRole("button", {
+        name: /Persist the sidebar width/,
+      }),
+    ).toBeNull();
+    const pick = newSession.props?.pick;
+    await act(async () => answer());
+    // Archived: New session stays, no second switch of its project.
+    expect(screen.getByLabelText(en.composer.startPlaceholder)).toBeVisible();
+    expect(newSession.props?.pick).toBe(pick);
+    expect(
+      screen.queryByRole("heading", { level: 2, name: "Second one" }),
+    ).toBeNull();
+  });
+
+  it("offers no way back to a session while its header archive runs", async () => {
+    let answer: () => void = () => undefined;
+    const server: Server = {
+      sessions: [summary({})],
+      projects: [project],
+      calls: [],
+      extra: (url, init) =>
+        init?.method === "DELETE"
+          ? new Promise<Response>((resolve) => {
+              answer = () => resolve(new Response(null, { status: 204 }));
+            })
+          : undefined,
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Persist the sidebar width",
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: en.shell.archive }));
+    });
+    fireEvent.click(screen.getByRole("button", { name: en.shell.settings }));
+    expect(
+      screen.queryByRole("button", { name: en.shell.backToSession }),
+    ).toBeNull();
+    await act(async () => answer());
+    expect(server.calls).toContain("DELETE /api/sessions/s-done");
+  });
+
+  it("brings a refused header archive back with what it would lose, wherever the owner went", async () => {
+    let refuse: () => void = () => undefined;
+    const server: Server = {
+      sessions: [
+        summary({}),
+        summary({
+          id: "s2",
+          title: "Second one",
+          lastActivityAt: "2026-11-26T10:00:00Z",
+        }),
+      ],
+      projects: [project],
+      calls: [],
+      extra: (url, init) =>
+        init?.method === "DELETE"
+          ? new Promise<Response>((resolve) => {
+              refuse = () =>
+                resolve(
+                  new Response(
+                    JSON.stringify({
+                      code: "work_would_be_lost",
+                      archiveCheck: {
+                        reachable: true,
+                        repos: [
+                          {
+                            repo: "dev/flow",
+                            changedFiles: 2,
+                            unpushedCommits: 0,
+                          },
+                        ],
+                        strayFiles: 0,
+                      },
+                    }),
+                    { status: 409 },
+                  ),
+                );
+            })
+          : undefined,
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Persist the sidebar width",
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: en.shell.archive }));
+    });
+    expect(screen.getByLabelText(en.composer.startPlaceholder)).toBeVisible();
+    // The owner opens another session meanwhile: the archived one's view goes.
+    fireEvent.click(
+      within(sessionList()).getByRole("button", { name: /Second one/ }),
+    );
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Second one" }),
+    ).toBeVisible();
+    await act(async () => refuse());
+    // Back in the session, its row too, asking with what the server found.
+    expect(
+      screen.getByRole("heading", {
+        level: 2,
+        name: "Persist the sidebar width",
+      }),
+    ).toBeVisible();
+    expect(
+      within(sessionList()).getByRole("button", {
+        name: /Persist the sidebar width/,
+      }),
+    ).toBeInTheDocument();
+    const ask = screen.getByRole("alertdialog", { name: en.shell.archive });
+    expect(ask).toHaveTextContent("flow: 2 changed files");
+    // Cancelled, it does not ask again when the view mounts once more.
+    fireEvent.click(within(ask).getByRole("button", { name: en.shell.cancel }));
+    fireEvent.click(
+      within(sessionList()).getByRole("button", { name: /Second one/ }),
+    );
+    fireEvent.click(
+      within(sessionList()).getByRole("button", {
+        name: /Persist the sidebar width/,
+      }),
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("sends a header archive whose check answers after the owner left, without taking the owner along", async () => {
+    let answerCheck: () => void = () => undefined;
+    const server: Server = {
+      sessions: [
+        summary({}),
+        summary({
+          id: "s2",
+          title: "Second one",
+          lastActivityAt: "2026-11-26T10:00:00Z",
+        }),
+      ],
+      projects: [project],
+      calls: [],
+      extra: (url) =>
+        url.endsWith("/s-done/archive-check")
+          ? new Promise<Response>((resolve) => {
+              answerCheck = () =>
+                resolve(
+                  new Response(
+                    JSON.stringify({
+                      reachable: true,
+                      repos: [],
+                      strayFiles: 0,
+                    }),
+                  ),
+                );
+            })
+          : undefined,
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Persist the sidebar width",
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: en.shell.archive }));
+    });
+    fireEvent.click(
+      within(sessionList()).getByRole("button", { name: /Second one/ }),
+    );
+    await act(async () => answerCheck());
+    expect(server.calls).toContain("DELETE /api/sessions/s-done");
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Second one" }),
+    ).toBeVisible();
+    expect(screen.queryByLabelText(en.composer.startPlaceholder)).toBeNull();
+  });
+
+  it("does not bring back a refused header archive whose session is gone meanwhile", async () => {
+    let refuse: () => void = () => undefined;
+    const server: Server = {
+      sessions: [
+        summary({}),
+        summary({
+          id: "s2",
+          title: "Second one",
+          lastActivityAt: "2026-11-26T10:00:00Z",
+        }),
+      ],
+      projects: [project],
+      calls: [],
+      extra: (url, init) =>
+        init?.method === "DELETE"
+          ? new Promise<Response>((resolve) => {
+              refuse = () =>
+                resolve(
+                  new Response(JSON.stringify({ code: "internal" }), {
+                    status: 502,
+                  }),
+                );
+            })
+          : undefined,
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Persist the sidebar width",
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: en.shell.archive }));
+    });
+    // The server archived it after all: the stream says so first.
+    await act(async () => {
+      FakeEventSource.forUrl("/api/events")[0].emit("app", {
+        kind: "session.removed",
+        sessionId: "s-done",
+      });
+    });
+    await act(async () => refuse());
+    expect(screen.getByLabelText(en.composer.startPlaceholder)).toBeVisible();
+    expect(
+      screen.queryByRole("heading", { level: 2, name: "Second one" }),
+    ).toBeNull();
+  });
+
+  it("opens New session on the project once the open session's row archive is sent", async () => {
+    const server: Server = {
+      sessions: [
+        summary({}),
+        summary({
+          id: "s2",
+          title: "Second one",
+          lastActivityAt: "2026-11-26T10:00:00Z",
+        }),
+      ],
+      projects: [project],
+      calls: [],
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Persist the sidebar width",
+    });
+    await rowAction("Persist the sidebar width", en.sidebar.archiveRow);
+    // Dismissing the notice sends the archive.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: en.sidebar.dismiss }));
+    });
+    expect(server.calls).toContain("DELETE /api/sessions/s-done");
+    expect(
+      await screen.findByLabelText(en.composer.startPlaceholder),
+    ).toBeVisible();
+    expect(screen.getByText(startQuestion("scener"))).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { level: 2, name: "Second one" }),
+    ).toBeNull();
   });
 
   it("opens a row's session to ask before an archive that would lose work", async () => {
