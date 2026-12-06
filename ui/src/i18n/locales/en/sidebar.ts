@@ -51,8 +51,6 @@ export const sidebar = {
   sectionPinned: "Pinned",
   // The shelf of settled sessions at the end, folded until opened.
   sectionSettled: "Done",
-  settledHint:
-    "Out of the list, not archived. Anything that needs you brings a session back; quiet sessions land here on their own.",
   empty: "Nothing here",
   // Below a list cut to its loud rows and the first quiet ones.
   showMore_one: "Show {{n}} more",

@@ -448,11 +448,6 @@
 .srow.settled .s-title {
   color: var(--color-muted-2);
 }
-/* The settled shelf's hint above its rows. */
-.sb-settled .sb-empty {
-  margin-bottom: 4px;
-  color: var(--color-muted-2);
-}
 
 /* Grouped by project: a project's head (its fold button with chevron,
    badge, name and count; the sandbox dot and the "+" at the right), and

@@ -852,7 +852,6 @@ describe("Sidebar", () => {
     expect(fold).toHaveTextContent("1");
     fireEvent.click(fold);
     const shelf = screen.getByRole("region", { name: en.sectionSettled });
-    expect(within(shelf).getByText(en.settledHint)).toHaveClass("sb-empty");
     const row = within(shelf).getByRole("button", { name: /Set aside/ });
     expect(row).toHaveClass("settled");
     expect(row).toHaveTextContent("1w");
