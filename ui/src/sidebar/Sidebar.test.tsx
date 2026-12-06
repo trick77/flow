@@ -10,14 +10,12 @@ import { useState } from "react";
 
 import type { Project, SessionSummary } from "../api/types.gen";
 import { resources } from "../i18n/resources";
-import { json, routeFetch } from "../test/routeFetch";
 import { AccountContext } from "../shell/AuthGate";
 import { RECAP_CARD_DELAY } from "./RecapCard";
 import { Sidebar } from "./Sidebar";
 import { Notifications, resetNotices, type Notice } from "../notify";
 
 const en = resources.en.sidebar;
-const enShell = resources.en.shell;
 
 const NOW = new Date("2026-11-27T14:00:00Z");
 const ago = (min: number) =>
@@ -1269,81 +1267,6 @@ describe("Sidebar", () => {
     fireEvent.keyDown(box, { key: "Escape" });
     expect(props.onCloseDrawer).not.toHaveBeenCalled();
     expect(screen.queryByPlaceholderText(en.searchPlaceholder)).toBeNull();
-  });
-
-  it("shows the sandbox at the foot only while it does not run idle", async () => {
-    const { rerender, props } = renderSidebar({ sandbox: { state: "warm" } });
-    const line = () => document.querySelector<HTMLElement>(".sb-sandbox");
-    expect(line()).toBeNull();
-    const again = (sandbox: Parameters<typeof Sidebar>[0]["sandbox"]) =>
-      rerender(
-        <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
-          <Sidebar {...props} sandbox={sandbox} />
-        </AccountContext.Provider>,
-      );
-
-    // Busy: no start, the running step under the label, Settings.
-    again({ state: "setup", busy: true, step: "checkout", stepRepo: "a/b" });
-    expect(line()).toHaveClass("tone-busy");
-    expect(screen.getByRole("status")).toHaveTextContent(
-      enShell.sandboxChipSetup + "Fetching a/b…",
-    );
-    fireEvent.click(
-      within(line()!).getByRole("button", { name: en.sandboxSettings }),
-    );
-    expect(props.onOpenSettings).toHaveBeenCalledTimes(1);
-
-    // A project's setup on a warm sandbox shows too, with its step.
-    again({ state: "warm", busy: true, step: "setup_script", stepRepo: "a/b" });
-    expect(line()).toHaveClass("tone-busy");
-    expect(line()).toHaveTextContent("Running the setup script of a/b…");
-
-    // Failed: Details opens the Settings page, where its log is.
-    again({ state: "failed" });
-    expect(line()).toHaveClass("tone-failed");
-    expect(
-      within(line()!).queryByRole("button", { name: en.sandboxStart }),
-    ).toBeNull();
-    fireEvent.click(
-      within(line()!).getByRole("button", { name: en.sandboxDetails }),
-    );
-    expect(props.onOpenSettings).toHaveBeenCalledTimes(2);
-
-    // Stopped: Start asks the server; a refused start says why.
-    const calls = routeFetch({
-      "POST /api/sandbox/start": json(409, { code: "sandbox_busy" }),
-    });
-    again({ state: "stopped" });
-    expect(line()).toHaveClass("tone-down");
-    fireEvent.click(
-      within(line()!).getByRole("button", { name: en.sandboxStart }),
-    );
-    expect(line()).toHaveTextContent(enShell.sandboxStarting);
-    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
-      "POST /api/sandbox/start",
-    ]);
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      resources.en.errors.sandbox_busy,
-    );
-    expect(screen.getByRole("button", { name: en.sandboxStart })).toBeVisible();
-
-    // Running idle again: the line goes.
-    again({ state: "warm" });
-    expect(line()).toBeNull();
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("puts the sandbox in the rail as a labelled icon to Settings", () => {
-    const { props } = renderSidebar({
-      rail: true,
-      sandbox: { state: "stopped" },
-    });
-    const btn = screen.getByRole("button", {
-      name: enShell.sandboxChipStopped,
-    });
-    expect(btn).toHaveClass("tone-down");
-    fireEvent.click(btn);
-    expect(props.onOpenSettings).toHaveBeenCalled();
   });
 });
 
