@@ -33,7 +33,13 @@ func (s *Supervisor) Journal(ctx context.Context, q flowdproto.JournalQuery) ([]
 	if s.o.Run == nil {
 		return nil, errors.New("journal: no runner")
 	}
-	args := []string{"-u", unit, "-o", "short-iso", "-n", strconv.Itoa(journalCount(q.Lines)), "--no-pager", "-q"}
+	args := []string{"-u", unit}
+	if q.Unit == "docker" && s.rootlessDocker() {
+		// The rootless daemon is the agent's user unit: root reads it by these fields; -u shows only the masked
+		// system unit's old lines, --user-unit nothing.
+		args = []string{"_SYSTEMD_USER_UNIT=" + unit, "_UID=" + strconv.Itoa(layout.AgentUID)}
+	}
+	args = append(args, "-o", "short-iso", "-n", strconv.Itoa(journalCount(q.Lines)), "--no-pager", "-q")
 	if !q.Since.IsZero() {
 		args = append(args, "--since", q.Since.UTC().Format(journalSince), "--utc")
 	}

@@ -703,9 +703,10 @@ type Listener struct {
 }
 
 // JournalQuery asks for the tail of one unit's systemd journal. Unit is a name, never a systemd unit: "flowd"
-// (layout.FlowdUnit), "opencode" (layout.OpenCodeUnit), "docker" (docker.service) or "session:<id>"
-// (layout.HostUnit, whose journal carries the sidecar's stderr); any other is ErrInvalid. Lines is the number of
-// newest lines (0 or less: 500, at most JournalMaxLines); Since, when set, leaves out older entries.
+// (layout.FlowdUnit), "opencode" (layout.OpenCodeUnit), "docker" (the sandbox's Docker daemon: docker.service, or
+// the agent's user unit on a rootless image) or "session:<id>" (layout.HostUnit, whose journal carries the sidecar's
+// stderr); any other is ErrInvalid. Lines is the number of newest lines (0 or less: 500, at most JournalMaxLines);
+// Since, when set, leaves out older entries.
 type JournalQuery struct {
 	Unit  string    `json:"unit"`
 	Lines int       `json:"lines"`
