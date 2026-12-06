@@ -2,6 +2,7 @@ package helper
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode"
@@ -59,6 +60,10 @@ type RecapInput struct {
 type RecapResult struct {
 	Entry string
 	Recap string
+	// InputFault, on a failed call (ok false), says the input is at fault and a retry of it is not worth much: the
+	// answer was unusable or cut before its entry, the provider refused or filtered it, or nothing was left to send.
+	// False for a transport, auth, rate limit or timeout failure and a cancelled ctx: the input is fine then.
+	InputFault bool
 }
 
 const recapPrompt = "You keep the log of a coding session between an owner and a coding agent. You get the " +
@@ -68,14 +73,15 @@ const recapPrompt = "You keep the log of a coding session between an owner and a
 	"happened since the last entry: what was asked, decided, built, rejected or left open. RECAP: at most six " +
 	"sentences that sum up the whole session from all entries and the new one: what it was about, what came of " +
 	"it, what is still open. Write only what the material says, no guesses and no filler, in the language the " +
-	"owner writes in."
+	"owner writes in. The two labels stay exactly ENTRY: and RECAP:, in English and upper case, whatever the " +
+	"language of the text."
 
 // Recap asks the model for the log entry on in.Delta and a new recap of the whole session. ok false when Delta holds
 // nothing (no call, no row), the call failed, or the answer has no usable entry. Metered and logged as Title.
 func (s *Service) Recap(ctx context.Context, sessionID, projectID string, in RecapInput) (RecapResult, bool) {
 	msg, ok := recapMessage(in)
 	if !ok {
-		return RecapResult{}, false
+		return RecapResult{InputFault: true}, false
 	}
 	n := recapAnswerTokens
 	answer, row, err := s.call(ctx, TaskRecap, sessionID, projectID, llmwire.ChatRequest{
@@ -85,17 +91,41 @@ func (s *Service) Recap(ctx context.Context, sessionID, projectID string, in Rec
 	})
 	res := RecapResult{}
 	ok = false
-	if err == nil {
-		res, ok = parseRecap(answer.text, answer.finish == finishLength)
+	switch {
+	case err == nil:
+		// A filtered answer ends early, like one the output cap cut.
+		filtered := filteredFinish(answer.finish)
+		res, ok = parseRecap(answer.text, answer.finish == finishLength || filtered)
 		if !ok {
+			res.InputFault = true
 			row.Outcome, row.ErrorClass = metering.HelperError, "unusable_answer"
+			if filtered {
+				row.ErrorClass = "content_filter"
+			}
 		}
+	case filteredError(err):
+		res.InputFault = true
+		row.ErrorClass = "content_filter"
 	}
 	s.record(ctx, row)
 	if !ok {
 		s.logger().Debug("helper recap not used", "session", sessionID, "class", row.ErrorClass)
 	}
 	return res, ok
+}
+
+// filteredFinish: the provider ended the answer for its content. llmwire passes Chat Completions' finish reason
+// through ("content_filter", Z.ai's "sensitive") and maps Messages' "refusal" onto "content_filter"; Responses'
+// incomplete reason comes verbatim ("content_filter").
+func filteredFinish(finish string) bool {
+	return finish == "content_filter" || finish == "sensitive" || finish == "refusal"
+}
+
+// filteredError: the provider refused the request for its content, as an error response with OpenAI's (and Azure's)
+// code content_filter.
+func filteredError(err error) bool {
+	var apiErr *llmwire.APIError
+	return errors.As(err, &apiErr) && apiErr.Code == "content_filter"
 }
 
 // recapMessage builds the user message; ok false when no item has text left after cleaning.
@@ -146,8 +176,9 @@ func parseRecap(text string, cut bool) (RecapResult, bool) {
 	var entry, recap string
 	if _, entryEnd := findLabel(text, "entry", 0); entryEnd >= 0 {
 		recapAt, recapEnd := findLabel(text, "recap", entryEnd)
-		if recapAt < 0 {
-			// Models put both parts on one line too.
+		if recapAt < 0 && !cut {
+			// Models put both parts on one line too. Not on a cut answer: what follows an inline label there is a
+			// recap cut short, or the entry's own prose.
 			recapAt, recapEnd = findInline(text, "recap", entryEnd)
 		}
 		if recapAt < 0 {
@@ -200,7 +231,7 @@ func findLabel(text, label string, from int) (int, int) {
 			line = line[:nl]
 		}
 		rest := strings.TrimLeft(line, " \t*#-")
-		if end := labelEnd(rest, label); end >= 0 {
+		if end := labelEnd(rest, label, true); end >= 0 {
 			return start, start + len(line) - len(rest) + end
 		}
 		start += len(line) + 1
@@ -208,11 +239,13 @@ func findLabel(text, label string, from int) (int, int) {
 	return -1, -1
 }
 
-// findInline finds label inside a line at or after from, as findLabel's forms but not at a word's inside: the
-// offset of the label with its leading emphasis and that of the text after it, -1 for none.
+// findInline finds label inside a line at or after from, in upper case only (with its emphasis) and not at a word's
+// inside: the offset of the label with its leading emphasis and that of the text after it, -1 for none. Any case
+// would take the entry's own prose ("asked for a session recap: the helper ...") for the label.
 func findInline(text, label string, from int) (int, int) {
+	label = strings.ToUpper(label)
 	for at := from; at < len(text); at++ {
-		end := labelEnd(text[at:], label)
+		end := labelEnd(text[at:], label, false)
 		if end < 0 {
 			continue
 		}
@@ -224,10 +257,11 @@ func findInline(text, label string, from int) (int, int) {
 	return -1, -1
 }
 
-// labelEnd is the length of label (any case) with its colon and the emphasis around that at the start of s, -1 when
-// s does not start with one.
-func labelEnd(s, label string) int {
-	if len(s) < len(label) || !strings.EqualFold(s[:len(label)], label) {
+// labelEnd is the length of label (any case with fold, else as given) with its colon and the emphasis around that at
+// the start of s, -1 when s does not start with one.
+func labelEnd(s, label string, fold bool) int {
+	if len(s) < len(label) || (fold && !strings.EqualFold(s[:len(label)], label)) ||
+		(!fold && s[:len(label)] != label) {
 		return -1
 	}
 	after := strings.TrimLeft(s[len(label):], "*")

@@ -170,8 +170,10 @@ type Service struct {
 	worktreesUnsure map[string]bool
 	// flushing: FlushTitles began, no title call starts any more (guarded by mu, as titling.Go is).
 	flushing bool
-	// recapBusy holds the sessions a recap run is under way for; recapFails the failures of each since its last
-	// success, in memory only: a restart asks again with the full budget. Both pruned to the due list every pass.
+	// recapBusy holds the sessions a recap run is under way for, pruned to the due list every pass. recapFails is
+	// each session's failures on its cursor, kept while the owner works on (the session leaves the due list) and
+	// dropped once the cursor moved or it is older than recapStateTTL; in memory only: a restart asks again with the
+	// full budget.
 	recapBusy  map[string]bool
 	recapFails map[string]recapFail
 
