@@ -40,7 +40,7 @@ browser ── HTTPS/SSE ──► flow (Go, embedded React UI, SQLite)
 ```
 
 - **One sandbox for all projects.** With a single owner, walls between projects would add little. The boundary that counts is between the sandbox and the server.
-- **An Incus system container instead of a plain Docker container.** It offers Docker, systemd and root inside the sandbox without root rights on the server. Plain Docker would need `--privileged` or the server's Docker socket for that.
+- **An Incus system container instead of a plain Docker container.** It offers Docker, systemd and root inside the sandbox without root rights on the server. Plain Docker would need `--privileged` or the server's Docker socket for that. Inside the sandbox, Docker runs rootless and the agent as an unprivileged user.
 - **Every session runs as its own systemd unit.** Restarting Flow, the supervisor or the browser does not interrupt a running turn, and a build that runs out of memory only takes itself down.
 - **One event model for all agents.** A small sidecar translates Claude's output, a Go adapter translates OpenCode's; queueing and ordering live in tested Go code. The UI reads one event model, whatever the agent.
 - **Simple, resumable streams.** HTTP and server-sent events between the parts, a WebSocket only for terminal bytes; after a dropped connection the stream picks up where it left off.
