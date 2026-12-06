@@ -1,12 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type KeyboardEvent,
-  type PointerEvent,
-} from "react";
+import { useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 
 import { sandboxStartable } from "../api";
@@ -22,19 +14,10 @@ import { openPreview, previewsOn, usePreviewSession } from "../preview";
 import { shortBranch } from "../shell/branch";
 import { ErrorBoundary } from "../shell/ErrorBoundary";
 import { Icon } from "../shell/Icon";
-import { readStored, STORAGE_KEYS, writeStored } from "../shell/storage";
 import { useSandboxStart } from "../shell/useSandboxStart";
-import {
-  clampWidth,
-  diffTotals,
-  numberHunk,
-  PANEL_MIN,
-  panelMax,
-} from "./diff";
+import { diffTotals, numberHunk } from "./diff";
+import { PANEL_ID, PanelFrame } from "./PanelFrame";
 import { useDiff } from "./useDiff";
-import "./panel.css";
-
-export const PANEL_ID = "review-panel";
 
 // Counts is "+12 −3", read out as a sentence; nothing when both are zero.
 function Counts({ added, removed }: { added: number; removed: number }) {
@@ -329,80 +312,11 @@ function PanelError({
   );
 }
 
-// ResizeHandle is the panel's left edge: drag it, or focus it and use Left
-// (wider), Right (narrower), Home and End.
-function ResizeHandle({
-  width,
-  max,
-  onWidth,
-  onDone,
-}: {
-  width: number;
-  max: number;
-  onWidth: (w: number) => void;
-  onDone: (w: number) => void;
-}) {
-  const { t } = useTranslation("panel");
-  const drag = useRef<{ x: number; w: number; last: number } | null>(null);
-  const down = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    drag.current = { x: e.clientX, w: width, last: width };
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-  };
-  const move = (e: PointerEvent<HTMLDivElement>) => {
-    const d = drag.current;
-    if (!d) return;
-    d.last = d.w + (d.x - e.clientX);
-    onWidth(d.last);
-  };
-  const up = () => {
-    const d = drag.current;
-    drag.current = null;
-    if (d) onDone(d.last);
-  };
-  const key = (e: KeyboardEvent<HTMLDivElement>) => {
-    const next =
-      e.key === "ArrowLeft"
-        ? width + 16
-        : e.key === "ArrowRight"
-          ? width - 16
-          : e.key === "Home"
-            ? PANEL_MIN
-            : e.key === "End"
-              ? max
-              : null;
-    if (next === null) return;
-    e.preventDefault();
-    onDone(next);
-  };
-  return (
-    <div
-      className="rp-resize"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={t("resize")}
-      aria-controls={PANEL_ID}
-      aria-valuemin={PANEL_MIN}
-      aria-valuemax={max}
-      aria-valuenow={width}
-      tabIndex={0}
-      onPointerDown={down}
-      onPointerMove={move}
-      onPointerUp={up}
-      onPointerCancel={up}
-      onKeyDown={key}
-    />
-  );
-}
-
 // ReviewPanel is the session's diff beside the timeline: a switch per
 // repository, the changed files with their counts, the unified hunks; rev
 // changes ask for the diff again (the refresh button, a turn's end). Previews
-// are no part of it: they open in a new tab (preview area). Its width is the
-// owner's (remembered in this browser); on narrow screens it
-// covers the session (CSS), and while it overlays (overlay) it takes focus
-// and Escape closes it.
+// are no part of it: they open in a new tab (preview area). The frame
+// (width, overlay, close) is PanelFrame's.
 export function ReviewPanel({
   sessionId,
   branch,
@@ -435,8 +349,6 @@ export function ReviewPanel({
   narrow?: boolean;
 }) {
   const { t } = useTranslation("panel");
-  const panel = useRef<HTMLElement>(null);
-  const closeBtn = useRef<HTMLButtonElement>(null);
   const picked = worktrees?.find((w) => w.repoId === repoId) ?? worktrees?.[0];
   const state = useDiff(sessionId, picked?.repoId, rev);
   // HTML files open in a tab while previews are on: the session's shared
@@ -444,39 +356,6 @@ export function ReviewPanel({
   // on this server).
   const previews = usePreviewSession();
   const pagesOn = previews?.sessionId === sessionId && previewsOn(previews);
-
-  // The centre's width bounds the panel's.
-  const [room, setRoom] = useState(() => window.innerWidth);
-  useLayoutEffect(() => {
-    const measure = () =>
-      setRoom(panel.current?.parentElement?.clientWidth || window.innerWidth);
-    measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, []);
-  const [stored, setStored] = useState(() =>
-    readStored(STORAGE_KEYS.panelWidth),
-  );
-  const [dragging, setDragging] = useState<number | null>(null);
-  const width = clampWidth(dragging ?? stored, room);
-  const setDone = (w: number) => {
-    const v = String(clampWidth(w, room));
-    setDragging(null);
-    setStored(v);
-    writeStored(STORAGE_KEYS.panelWidth, v);
-  };
-
-  useEffect(() => {
-    if (overlay) closeBtn.current?.focus();
-  }, [overlay]);
-
-  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    if (overlay && e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
-    }
-  };
 
   const content = () => {
     const code = worktreesError ?? state.error;
@@ -513,27 +392,14 @@ export function ReviewPanel({
   };
 
   const loading = worktrees === undefined || state.loading;
-  const style = { "--panel-w": `${width}px` } as CSSProperties;
   return (
-    <aside
-      ref={panel}
-      id={PANEL_ID}
-      className="rpanel"
-      aria-label={t("label")}
-      style={style}
-      onKeyDown={onKeyDown}
-    >
-      {!narrow && (
-        <ResizeHandle
-          width={width}
-          max={panelMax(room)}
-          onWidth={(w) => setDragging(w)}
-          onDone={setDone}
-        />
-      )}
-      <div className="rp-h">
-        <h2 className="rp-title">{t("diff")}</h2>
-        <span className="hdr-spacer" />
+    <PanelFrame
+      label={t("label")}
+      title={t("diff")}
+      onClose={onClose}
+      overlay={overlay}
+      narrow={narrow}
+      actions={
         <button
           type="button"
           className="icon-btn"
@@ -544,67 +410,56 @@ export function ReviewPanel({
         >
           <Icon name="reload" className={loading ? "turning" : undefined} />
         </button>
-        <button
-          ref={closeBtn}
-          type="button"
-          className="icon-btn"
-          aria-label={t("close")}
-          title={t("close")}
-          onClick={onClose}
+      }
+    >
+      {worktrees && worktrees.length > 1 && (
+        <div
+          className="seg repo-seg"
+          role="radiogroup"
+          aria-label={t("repository")}
+          style={{ "--n": worktrees.length } as CSSProperties}
+          onKeyDown={(e) => {
+            const step =
+              e.key === "ArrowRight" || e.key === "ArrowDown"
+                ? 1
+                : e.key === "ArrowLeft" || e.key === "ArrowUp"
+                  ? -1
+                  : 0;
+            if (step === 0 || !picked) return;
+            e.preventDefault();
+            const i = worktrees.indexOf(picked);
+            const next =
+              worktrees[(i + step + worktrees.length) % worktrees.length];
+            onRepo(next.repoId);
+            e.currentTarget
+              .querySelector<HTMLElement>(`[data-repo="${next.repoId}"]`)
+              ?.focus();
+          }}
         >
-          <Icon name="x" />
-        </button>
-      </div>
-      <div className="rp-body">
-        {worktrees && worktrees.length > 1 && (
-          <div
-            className="seg repo-seg"
-            role="radiogroup"
-            aria-label={t("repository")}
-            style={{ "--n": worktrees.length } as CSSProperties}
-            onKeyDown={(e) => {
-              const step =
-                e.key === "ArrowRight" || e.key === "ArrowDown"
-                  ? 1
-                  : e.key === "ArrowLeft" || e.key === "ArrowUp"
-                    ? -1
-                    : 0;
-              if (step === 0 || !picked) return;
-              e.preventDefault();
-              const i = worktrees.indexOf(picked);
-              const next =
-                worktrees[(i + step + worktrees.length) % worktrees.length];
-              onRepo(next.repoId);
-              e.currentTarget
-                .querySelector<HTMLElement>(`[data-repo="${next.repoId}"]`)
-                ?.focus();
-            }}
-          >
-            {worktrees.map((w) => (
-              <button
-                key={w.repoId}
-                type="button"
-                role="radio"
-                data-repo={w.repoId}
-                aria-checked={w.repoId === picked?.repoId}
-                tabIndex={w.repoId === picked?.repoId ? 0 : -1}
-                title={w.repo}
-                onClick={() => onRepo(w.repoId)}
-              >
-                {w.repo.split("/").pop()}
-              </button>
-            ))}
-          </div>
-        )}
-        {/* A diff that cannot be rendered fails here only: the panel and
+          {worktrees.map((w) => (
+            <button
+              key={w.repoId}
+              type="button"
+              role="radio"
+              data-repo={w.repoId}
+              aria-checked={w.repoId === picked?.repoId}
+              tabIndex={w.repoId === picked?.repoId ? 0 : -1}
+              title={w.repo}
+              onClick={() => onRepo(w.repoId)}
+            >
+              {w.repo.split("/").pop()}
+            </button>
+          ))}
+        </div>
+      )}
+      {/* A diff that cannot be rendered fails here only: the panel and
           its header stay; a new repository or rev tries again. */}
-        <ErrorBoundary
-          label={t("panelBroken", { ns: "shell" })}
-          resetKey={`${picked?.repoId ?? ""}\n${rev}`}
-        >
-          {content()}
-        </ErrorBoundary>
-      </div>
-    </aside>
+      <ErrorBoundary
+        label={t("panelBroken", { ns: "shell" })}
+        resetKey={`${picked?.repoId ?? ""}\n${rev}`}
+      >
+        {content()}
+      </ErrorBoundary>
+    </PanelFrame>
   );
 }
