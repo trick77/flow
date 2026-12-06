@@ -238,7 +238,8 @@ against targeted escapes.
   `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `GH_CONFIG_DIR`), and the one credential variable of the session's mode.
   Nothing else passes: no other credential, no cloud-provider switch, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`,
   `GH_TOKEN` or MCP token. The sidecar spreads this environment into the SDK's `env`, which replaces Claude Code's,
-  so it is also what every agent command sees.
+  so it is also what every agent command sees; the host masks that value in the session's events (session secrets,
+  see 5).
 - **Sidecar supervision.** stdin and stdout each have their own goroutine and an unbounded queue: `Send` never blocks,
   a sidecar flooding stdout while not reading stdin stalls nothing. Draft lines that are not JSON, name no contract
   kind, carry no object `data`, do not decode into their kind's payload, or exceed `event.MaxLine` are dropped and
@@ -314,8 +315,10 @@ against targeted escapes.
 - **Decision.** JSON Lines, one `event.Event` per line, file `layout.EventLog` on the sandbox's work volume.
   `seq` from 1, gapless, assigned by the host; positions everywhere (flowd, Flow DB `last_seq`/`seen_seq`, SSE `id`,
   browser) are seqs, never byte offsets. No rotation, no compaction: logs are complete and readable from any
-  position. Why: line framing is crash-friendly and greppable; seqs survive any re-encoding. Rejected: length-prefixed
-  binary (not inspectable), SQLite per session (heavier to tail live, no gain for an append-only stream).
+  position. Content events are masked before they are written: the host replaces known secrets and token-shaped
+  strings with `[redacted]` (session secrets, see 5), so a log holds what an agent printed minus those. Why: line
+  framing is crash-friendly and greppable; seqs survive any re-encoding. Rejected: length-prefixed binary (not
+  inspectable), SQLite per session (heavier to tail live, no gain for an append-only stream).
 - **Crash safety.** One write per line at the end of the last complete line (no `O_APPEND`: a failed or short
   write is cut back to that offset, so no fragment glues the next line onto itself; if the cut fails too the writer
   closes); exclusive `flock` held by the one writer; on open the writer truncates a torn last line (no `\n`, or an
@@ -587,8 +590,40 @@ against targeted escapes.
   `allow_once` with `provided`, replacing an earlier secret of that name only then, and removes it when the request
   ends any other way (deny, expiry, interrupt, a newer request). The host runs as the agent user, whose directories
   these are. Every session stop (stop or archive) removes the session's directory. No log line, error text or event
-  carries the value; refusals name the length. Every session of a sandbox runs as the same user: this keeps a value
-  off disk and out of logs, it does not separate sessions from each other.
+  of Flow's own path carries the value; refusals name the length. Every session of a sandbox runs as the same user:
+  this keeps a value off disk and out of logs, it does not separate sessions from each other.
+  An agent can still print a value by mistake (`env`, `cat` of the secret's file), so the host masks content events
+  before it appends them to `events.jsonl` or sends them as a live frame or live snapshot: secrets in their JSON
+  strings become `[redacted]` (`internal/redact`). By exact value it knows the session's secrets (read once at their
+  final place after it moved a staged value in, and from the session's secrets directory when it starts; a replaced
+  value stays known until the host ends) and the credentials in its own environment (`CLAUDE_CODE_OAUTH_TOKEN` or
+  `ANTHROPIC_API_KEY`, `OPENCODE_PASSWORD`, `BACKEND_MCP_TOKEN`). Values under 10 bytes are not masked. Besides the
+  whole value the host masks the key-material lines of a multi-line value (lines of 20+ base64-like characters with
+  letters and digits, a PEM body); other lines of such a value (a config file given as one secret) are masked only
+  when the value is printed whole. By shape, as the host does not hold them: GitHub tokens (`ghp_`, `gho_`, `ghu_`,
+  `ghs_`, `ghr_` plus 36+ letters and digits; `github_pat_` plus 60+), `sk-` keys whose body has a run of 20+ letters
+  and digits (this covers `sk-ant-` keys), Flow's API tokens; masked wherever they stand, also right after other
+  text. Identifiers that merely start with such a prefix stay. Not bearer headers or URL userinfo (those only the log
+  readers' redaction covers). Object keys and id fields (`id`, `…Id`, `…Ids`: request, tool, block, question and
+  option ids) are never rewritten, so replies keep matching their requests. Masked kinds:
+  `assistant.text`, `assistant.thinking`, `assistant.text_delta`, `tool.started`, `tool.finished`,
+  `provider.passthrough`, `notice`, `permission.requested`, `permission.resolved`, `question.asked`,
+  `question.resolved`, `plan.proposed`, `plan.resolved`, the todo, schedule and pull-request-set events,
+  `child.started`, `child.reported`, `live.snapshot`. Not the owner's messages (`message.user`, `message.queued`: the
+  host rebuilds its queue from the log and delivers queued messages from it), not settings, worktree or status
+  events. Assistant text deltas are masked as a stream per block: text that may still become a known value or a token
+  is held back until it is decided (at most 512 bytes), so the live frames and the live snapshot never carry a split
+  secret; the snapshot holds the text shown so far. It guards against mistakes, not against an agent that splits or
+  encodes a value on purpose. Limits: a known value longer than 512 bytes that arrives in pieces (only its
+  key-material lines are still caught); a value cut by the 16 KiB head/tail cut leaves a fragment; logs written
+  before this are not rewritten; the provider's own transcript, OpenCode's database, the SDK recording and the shell
+  context handed to the agent are not masked; a host started before the update masks only after its next start.
+  OpenCode provider keys live in `opencode serve`'s environment, not the host's: only the token shapes catch them, a
+  key of another format printed by an agent stays visible. A session stop removes the session's secrets directory,
+  so a host started afterwards no longer knows those values (nor one replaced before the stop): a copy the agent
+  wrote elsewhere, against the tool's rules, then prints unmasked. An allow-always remembered from a masked
+  `permission.requested` no longer matches after a host restart, so the owner is asked again. Redaction for API-token
+  readers of the log (`internal/redact`, `String`) stays as it was and still covers old logs.
 - **GitHub App, Flow side** (`internal/github`, sources:
   [user tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app),
   [refresh](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens)).
@@ -688,13 +723,14 @@ against targeted escapes.
 - **`request_secret`** (`name`, a `layout.ValidName`; `purpose`, one sentence for the owner): the tool asks nobody.
   The agent's permission step asks the owner (kind `secret`). Flow has flowd stage the typed value for the request
   (white space around it dropped, a multi-line value ending in one newline),
-  then sends the reply; the host moves the value to `layout.SecretFile` before the agent hears the allow (session
-  secrets, see 5). The browser's reply route grants no secret: the host refuses an allow without the staged value
-  (`request_not_pending`), so only a deny goes that way. The tool then only checks that a
-  regular file is there and answers its path, never opening it; no file (declined, or a call let through without
-  the owner's value) is an error, never a path (fail closed). No session id in its environment: an error. The
-  model uses the value by reference (`"$(cat <path>)"`, a file argument). The file lasts until the session stops;
-  every session of the sandbox runs as the same user, so nothing separates one session's secrets from another's.
+  then sends the reply; the host moves the value to `layout.SecretFile` before the agent hears the allow, then reads
+  it once there to mask it in the session's events (session secrets, see 5). The browser's reply route grants no
+  secret: the host refuses an allow without the staged value (`request_not_pending`), so only a deny goes that way.
+  The tool then only checks that a regular file is there and answers its path, never opening it; no file (declined,
+  or a call let through without the owner's value) is an error, never a path (fail closed). No session id in its
+  environment: an error. The model uses the value by reference (`"$(cat <path>)"`, a file argument). The file lasts
+  until the session stops; every session of the sandbox runs as the same user, so nothing separates one session's
+  secrets from another's.
   The owner's answer never offers "always": every secret is asked for. Claude: `_meta`
   `anthropic/requiresUserInteraction: true`, no `readOnlyHint`; measured on Claude Code 2.1.336 / SDK 0.3.336, the
   permission callback then fires in every mode Flow maps, `bypassPermissions` (full access) included, although the
