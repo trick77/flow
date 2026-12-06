@@ -1104,6 +1104,8 @@ type QuestionAnswer struct {
 	Answers []Answer `json:"answers,omitempty"`
 	// Answer typed in the composer.
 	Text string `json:"text,omitempty"`
+	// Decline the question instead of answering it; answers and text must be absent.
+	Declined bool `json:"declined,omitempty"`
 }
 
 // PlanReplyDecision is part of the contract.

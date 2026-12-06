@@ -637,11 +637,12 @@ type QuestionOutcome string
 // QuestionOutcome values.
 const (
 	QuestionOutcomeAnswered QuestionOutcome = "answered"
+	QuestionOutcomeDeclined QuestionOutcome = "declined"
 	QuestionOutcomeExpired  QuestionOutcome = "expired"
 )
 
 // QuestionOutcomeValues lists every QuestionOutcome.
-var QuestionOutcomeValues = []QuestionOutcome{QuestionOutcomeAnswered, QuestionOutcomeExpired}
+var QuestionOutcomeValues = []QuestionOutcome{QuestionOutcomeAnswered, QuestionOutcomeDeclined, QuestionOutcomeExpired}
 
 // QuestionResolved is part of the contract.
 type QuestionResolved struct {
@@ -975,6 +976,8 @@ type QuestionReply struct {
 	RequestID string   `json:"requestId"`
 	Answers   []Answer `json:"answers,omitempty"`
 	Text      string   `json:"text,omitempty"`
+	// The owner declines to answer: no answers, no text. The agent is told so and the turn goes on.
+	Declined bool `json:"declined,omitempty"`
 }
 
 // PlanReplyDecision is part of the contract.

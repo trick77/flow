@@ -758,8 +758,13 @@ func (h *Host) apply(c event.Command, p any) error {
 		if err := h.resolve(event.KindQuestionAsked, p.RequestID); err != nil {
 			return err
 		}
-		h.append(event.KindQuestionResolved, cmd, event.QuestionResolved{RequestID: p.RequestID,
-			Outcome: event.QuestionOutcomeAnswered, Answers: p.Answers, Text: p.Text})
+		resolved := event.QuestionResolved{RequestID: p.RequestID, Outcome: event.QuestionOutcomeAnswered,
+			Answers: p.Answers, Text: p.Text}
+		if p.Declined {
+			// The owner answered nothing: the log says declined, never an answer the command happened to carry.
+			resolved = event.QuestionResolved{RequestID: p.RequestID, Outcome: event.QuestionOutcomeDeclined}
+		}
+		h.append(event.KindQuestionResolved, cmd, resolved)
 		h.setStatus(event.SessionStatusWorking)
 		h.send(c)
 	case *event.PlanReply:

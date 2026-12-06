@@ -878,6 +878,8 @@ export interface QuestionAnswer {
   answers?: Answer[];
   /** Answer typed in the composer. */
   text?: string;
+  /** Decline the question instead of answering it; answers and text must be absent. */
+  declined?: boolean;
 }
 
 export type PlanReplyDecision = "approved" | "rejected";

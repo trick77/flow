@@ -719,6 +719,41 @@ func TestQuestionReply_refusesUnknownIds(t *testing.T) {
 	r.waitKind(event.KindQuestionResolved, 1)
 }
 
+// A declined reply closes the question as declined, the turn goes on, and the adapter hears the decline.
+func TestQuestionReply_declined(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	_, _ = r.h.Command(send(t, "m1", "ask me"))
+	<-f.got
+	f.out <- draft(event.KindQuestionAsked, event.QuestionAsked{RequestID: "q1", Questions: []event.Question{
+		{ID: "q0", Text: "Which?", Options: []event.QuestionOption{{ID: "o0", Label: "A"}}}}})
+	r.waitKind(event.KindQuestionAsked, 1)
+	if _, err := r.h.Command(cmd(t, "d1", event.CmdQuestionReply,
+		event.QuestionReply{RequestID: "q1", Declined: true})); err != nil {
+		t.Fatal(err)
+	}
+	nextCommand(t, f, "d1")
+	var got event.QuestionResolved
+	for _, e := range r.waitKind(event.KindQuestionResolved, 1) {
+		if e.Kind == event.KindQuestionResolved {
+			if err := json.Unmarshal(e.Data, &got); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if got.RequestID != "q1" || got.Outcome != event.QuestionOutcomeDeclined || len(got.Answers) != 0 || got.Text != "" {
+		t.Errorf("question.resolved %+v, want declined", got)
+	}
+	if st := r.h.Hello(0).Status; st != event.SessionStatusWorking {
+		t.Errorf("status after a decline %s, want working", st)
+	}
+	_, err := r.h.Command(cmd(t, "d2", event.CmdQuestionReply, event.QuestionReply{RequestID: "q1", Declined: true}))
+	var ce *CommandError
+	if !errors.As(err, &ce) || ce.Code != hostproto.CodeNotPending {
+		t.Errorf("second reply: %v, want not pending", err)
+	}
+}
+
 // The queue's order survives a restart: a message sent with interrupt and a queued one sent now go to the head,
 // and the log says so.
 func TestRestart_keepsTheQueueOrder(t *testing.T) {

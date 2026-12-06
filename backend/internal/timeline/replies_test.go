@@ -64,6 +64,28 @@ func TestReplies_questionAndPlan(t *testing.T) {
 		t.Errorf("question not pending: %d", code)
 	}
 
+	// A decline is the one reply that answers nothing; it carries neither answers nor text.
+	if code := r.post(t, base+"/questions/q4", `{"declined":true}`); code != http.StatusNoContent {
+		t.Fatalf("decline: %d", code)
+	}
+	c = r.fake.last()
+	qr = event.QuestionReply{}
+	_ = json.Unmarshal(c.Data, &qr)
+	if c.Kind != event.CmdQuestionReply || c.ID != "reply-q4" || qr.RequestID != "q4" || !qr.Declined ||
+		len(qr.Answers) != 0 || qr.Text != "" {
+		t.Errorf("decline command %s %s %+v", c.Kind, c.ID, qr)
+	}
+	for _, body := range []string{
+		`{"declined":true,"answers":[{"questionId":"q0","optionIds":["o0"]}]}`,
+		`{"declined":true,"text":"x"}`,
+		`{"declined":true,"text":"   "}`,
+		`{"declined":false}`,
+	} {
+		if code := r.post(t, base+"/questions/q9", body); code != http.StatusBadRequest {
+			t.Errorf("question reply %s: %d, want 400", body, code)
+		}
+	}
+
 	if code := r.post(t, base+"/plans/p1", `{"decision":"approved","mode":"accept_edits"}`); code != http.StatusNoContent {
 		t.Fatalf("plan approval: %d", code)
 	}

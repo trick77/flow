@@ -442,12 +442,16 @@ func (q *requests) permissionReply(ctx context.Context, p event.PermissionReply)
 // questionReply answers a question form: each field with the option the owner picked or the text they typed, and a
 // field that takes several values with the list. An option the owner added to goes with the addition in the one value
 // a single field takes, so the agent gets both. The text typed in the composer instead of the options answers every
-// field left empty. Only a form with nothing to answer is withdrawn.
+// field left empty. The owner's decline withdraws the form, whatever answers or text the command carries: the host
+// logs it as declined, so the agent must not hear an answer. A form left with nothing to answer is withdrawn too.
 func (q *requests) questionReply(ctx context.Context, p event.QuestionReply) []event.EventDraft {
 	req := q.take(p.RequestID, questionRequest)
 	if req == nil {
 		q.log.Warn("opencode question.reply not shown", "request", p.RequestID)
 		return nil
+	}
+	if p.Declined {
+		return q.answer(req, func() error { return q.r.WithdrawForm(ctx, req.sid, req.id) })
 	}
 	multi := map[string]bool{}
 	for _, f := range req.fields {

@@ -603,8 +603,9 @@ func decodeSecret(r *http.Request, v *apitypes.SecretValue) error {
 }
 
 // ReplyQuestion implements httpapi.Timeline: chosen option ids and/or free text per question, or one text typed in
-// the composer; the sidecar turns them into AskUserQuestion's answers (keyed by question text). A reply that answers
-// nothing is refused: the agent would hear "no answer" while the log says answered.
+// the composer; the sidecar turns them into AskUserQuestion's answers (keyed by question text). A decline is the one
+// reply that answers nothing: it carries no answers and no text and is logged as declined, not answered. Any other
+// reply that answers nothing is refused: the agent would hear "no answer" while the log says answered.
 func (a *API) ReplyQuestion(w http.ResponseWriter, r *http.Request) {
 	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
@@ -613,6 +614,15 @@ func (a *API) ReplyQuestion(w http.ResponseWriter, r *http.Request) {
 	var in apitypes.QuestionAnswer
 	if err := httpapi.Decode(r, &in); err != nil {
 		httpapi.WriteError(w, err)
+		return
+	}
+	if in.Declined {
+		if len(in.Answers) > 0 || in.Text != "" {
+			httpapi.WriteError(w, apitypes.Invalid("declined"))
+			return
+		}
+		req := r.PathValue("requestId")
+		a.reply(w, r, se, req, event.CmdQuestionReply, event.QuestionReply{RequestID: req, Declined: true})
 		return
 	}
 	answered := strings.TrimSpace(in.Text) != ""
