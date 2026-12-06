@@ -195,6 +195,8 @@ export function requestDraft(
 const DENIED = "The user denied this action.";
 const PLAN_REJECTED = "The user did not approve the plan. Keep planning.";
 const NO_ANSWER = "The user did not answer the question.";
+const QUESTION_DECLINED =
+  "The user declined to answer this question. Do not ask it again; continue with your own judgement, or stop and say what you need.";
 // SECRET_DECLINED is what the agent hears when a secret request is declined:
 // the tool never runs then. Word for word secretDeclined of the OpenCode
 // adapter (backend/internal/opencode).
@@ -247,10 +249,12 @@ export function permissionResult(
 // questionResult answers AskUserQuestion (user-input page): updatedInput is
 // the input with answers keyed by question text, each the chosen labels
 // joined with ", " (free text in place of or after them).
+// A decline denies without interrupt: the turn goes on, the agent stops asking.
 export function questionResult(
   req: ToolRequest,
   reply: QuestionReply,
 ): PermissionResult {
+  if (reply.declined) return { behavior: "deny", message: QUESTION_DECLINED };
   const qs = questions(req.input);
   const answers: Record<string, string> = {};
   for (const q of qs) {
