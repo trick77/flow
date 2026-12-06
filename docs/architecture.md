@@ -224,9 +224,10 @@ against targeted escapes.
 - **Agent language** (`agentLanguage`: `auto` = no preference, the agent answers in the request's language; `en`,
   `de`, `de-CH`), independent of the UI language and stored in Flow, not in a Claude Code file, so another agent type
   can take it from the same `Preferences`. One carrier: Flow's own instruction in (b), complete on its own: the
-  language to talk to the owner in, with correct spelling, grammar and punctuation (for `de-CH`: Swiss Standard
-  German, not dialect, `ss` never the sharp s, umlauts kept), and the scope (code, code comments, documentation,
-  commit messages, branch names, pull requests, issues and review comments keep the repository's language). Claude
+  language to talk to the owner in (`en` plain; `de` keeps umlauts, uses du; `de-CH` also `ss` never the sharp s,
+  Swiss Standard German, not dialect), and the scope: what is said to the owner, a subagent's draft included
+  (translated before presenting); English between agents, sessions and harnesses; repository and GitHub content
+  (code, comments, docs, commits, branches, PRs, issues, reviews) keeps the repository's language. Claude
   Code's `language` setting is not set (owner's decision): 2.1.332 renders it as a `# Language` instruction, "Always
   respond in X. Use X for all explanations, comments, and communications", which pulls code comments into the
   language and contradicts the scope in the same prompt.

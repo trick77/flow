@@ -168,9 +168,10 @@ type Profile struct {
 }
 
 // AgentLanguage: The language agents talk to the owner in, independent of the UI language. auto: no preference,
-// the agent answers in the language of the request. de-CH: German as written in Switzerland, ss instead of the
-// sharp s. Only what the agent says to the owner: code, comments, commits, pull requests and everything written
-// to GitHub keep the repository's language. New sessions get it.
+// the agent answers in the language of the request. de and de-CH keep umlauts and use du; de-CH: Swiss Standard
+// German, ss instead of the sharp s. Covers what the agent says to the owner, a subagent's draft translated
+// before presenting; English between agents; code, comments, commits, pull requests and everything written to
+// GitHub keep the repository's language. New sessions get it.
 type AgentLanguage string
 
 // AgentLanguage values.

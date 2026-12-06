@@ -2348,8 +2348,7 @@ func TestFirstEnsureAppliesSettingsOnce(t *testing.T) {
 }
 
 // ownerPromptText is the owner's preferences as text, in the shape host.OwnerPrompt hands them over.
-const ownerPromptText = "# The owner's preferences\n\nTalk to the owner in German, with correct spelling, grammar " +
-	"and punctuation."
+const ownerPromptText = "# The owner's preferences\n\nTalk to the owner in German. Keep umlauts. Use du, never Sie."
 
 // ownerInstructionText is what the entry carries: the sentence naming the owner, then the text as it came.
 func ownerInstructionText(prompt string) string {
