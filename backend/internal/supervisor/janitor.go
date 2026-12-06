@@ -3,17 +3,21 @@ package supervisor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
+	"golang.org/x/sys/unix"
 )
 
 // procRoot is where the janitor reads the live processes; a var for tests.
@@ -43,8 +47,8 @@ var releasesMu, dockerMu, diskMu sync.Mutex
 
 // Janitor implements flowdproto.API: the releases nothing runs from and the OpenCode session deletes archives left
 // marked (unless o.SkipReleases), Docker's stopped containers, volumes, networks, images and build cache nobody
-// needs any more (pruneDocker, unless o.SkipDocker), the
-// home volume's build caches over o.CacheLimitBytes while nothing runs in the sandbox (unless o.SkipDisk). Every
+// needs any more (pruneDocker, unless o.SkipDocker), the home volume's build caches over o.CacheLimitBytes while
+// nothing runs in the sandbox and what an earlier pass left in their trash (pruneCaches, unless o.SkipDisk). Every
 // step is best effort: one that fails is logged and the others run. Flow delivers releases from outside under its
 // sandbox lock and makes the releases call under the same lock, so no release is pushed while the pass decides
 // what to keep; the Docker and cache call it makes without.
@@ -61,7 +65,8 @@ func (s *Supervisor) Janitor(ctx context.Context, o flowdproto.JanitorOptions) (
 		r.Docker = s.pruneDocker(ctx)
 		dockerMu.Unlock()
 	}
-	if !o.SkipDisk && o.CacheLimitBytes > 0 {
+	if !o.SkipDisk {
+		// Also with limit 0: what an earlier pass left in the trash is finished whatever the limit.
 		diskMu.Lock()
 		s.pruneCaches(ctx, o.CacheLimitBytes, &r)
 		diskMu.Unlock()
@@ -71,87 +76,280 @@ func (s *Supervisor) Janitor(ctx context.Context, o flowdproto.JanitorOptions) (
 	return r, ctx.Err()
 }
 
-// pruneCaches empties every home volume cache (homeCaches) larger than limit, only while the sandbox is quiet
-// (sandboxQuiet): a build that runs reads and writes them. The directory itself, its owner and mode stay. A cache over
-// the limit left for later (the sandbox busy, or its removal failed) goes to r.CachesDeferred.
+// pruneCaches empties every home volume cache (homeCaches) larger than limit (0: none), only while the sandbox is
+// quiet (sandboxQuiet): a build that runs reads and writes them. A cache's entries are moved into the trash
+// (layout.CacheTrash) first, which takes milliseconds: a build that starts after finds the cache empty, never half
+// deleted. The directory itself, its owner and mode stay. Then the trash is deleted, and with it whatever an earlier
+// pass left there, whatever the sizes and whether or not the sandbox is quiet: nothing reads it. A cache left for
+// later (the sandbox busy, an entry not moved, its trash not deleted) goes to r.CachesDeferred.
+//
+// Order: the trash an earlier pass left first; then the sizes, but not while the sandbox is busy and the last sizing
+// still named caches over the limit (s.cachesOver): those are deferred again without walking them, so the hourly retry
+// stays cheap. The sandbox is asked again right before each cache is moved: busy by then defers it and the rest.
+// Called under diskMu.
 func (s *Supervisor) pruneCaches(ctx context.Context, limit int64, r *flowdproto.JanitorReport) {
+	trashName := path.Base(layout.CacheTrash)
+	parent, err := openDirNoLink(s.p(path.Dir(layout.CacheTrash)))
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			s.o.Log.Warn("janitor: opening the caches", "err", err)
+			deferCaches(r, s.cachesOver...)
+		}
+		return
+	}
+	defer func() { _ = parent.Close() }()
+	if trash, err := openTrash(parent, trashName, false); err != nil {
+		s.o.Log.Warn("janitor: opening the cache trash", "err", err)
+	} else if trash != nil {
+		s.clearTrash(parent, trash, trashName, r)
+		_ = trash.Close()
+	}
+	if limit <= 0 {
+		s.cachesOver = nil
+		return
+	}
+	if len(s.cachesOver) > 0 && !s.sandboxQuiet(ctx) {
+		deferCaches(r, s.cachesOver...)
+		return
+	}
 	var over []string
-	sizes := map[string]int64{}
 	for _, rel := range homeCaches {
-		if n := dirSize(s.p(rel)); n > limit {
-			over = append(over, rel)
-			sizes[rel] = n
+		if cacheSize(s.p(rel)) > limit {
+			over = append(over, path.Base(rel))
 		}
 	}
+	s.cachesOver = over
 	if len(over) == 0 {
 		return
 	}
-	if !s.sandboxQuiet(ctx) {
-		for _, rel := range over {
-			r.CachesDeferred = append(r.CachesDeferred, path.Base(rel))
-		}
+	trash, err := openTrash(parent, trashName, true)
+	if err != nil {
+		s.o.Log.Warn("janitor: opening the cache trash", "err", err)
+		deferCaches(r, over...)
 		return
 	}
-	for _, rel := range over {
-		name := path.Base(rel)
-		if err := s.emptyCache(rel); err != nil {
-			s.o.Log.Warn("janitor: emptying cache", "cache", name, "err", err)
-			r.CachesDeferred = append(r.CachesDeferred, name)
+	defer func() { _ = trash.Close() }()
+	for i, name := range over {
+		if !s.sandboxQuiet(ctx) {
+			deferCaches(r, over[i:]...)
+			break
+		}
+		if err := moveToTrash(parent, trash, name); err != nil {
+			s.o.Log.Warn("janitor: moving a cache's entries to the trash", "cache", name, "err", err)
+			deferCaches(r, name)
 			continue
 		}
 		r.CachesEmptied = append(r.CachesEmptied, name)
-		r.FreedBytes += sizes[rel]
+		s.cachesOver = slices.DeleteFunc(s.cachesOver, func(n string) bool { return n == name })
+	}
+	s.clearTrash(parent, trash, trashName, r)
+}
+
+// cacheSize sizes a cache for pruneCaches; a var for tests.
+var cacheSize = dirSize
+
+// deferCaches adds names to r.CachesDeferred, each once.
+func deferCaches(r *flowdproto.JanitorReport, names ...string) {
+	for _, n := range names {
+		if !slices.Contains(r.CachesDeferred, n) {
+			r.CachesDeferred = append(r.CachesDeferred, n)
+		}
 	}
 }
 
-// emptyCache removes every entry in the cache directory rel, never through a link (the caches are the agent's).
-// Directories inside are made writable first: Go's module cache keeps them read-only, which stops a removal that
-// lacks root's override.
-func (s *Supervisor) emptyCache(rel string) error {
-	dir := s.p(rel)
-	info, err := os.Lstat(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
+// openDirNoLink opens the directory p as an os.Root, refusing a link: the directory opened must be the one checked.
+func openDirNoLink(p string) (*os.Root, error) {
+	info, err := os.Lstat(p)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !info.IsDir() {
-		return errors.New("not a directory")
+		return nil, fmt.Errorf("%s: not a directory", p)
 	}
-	root, err := os.OpenRoot(dir)
+	root, err := os.OpenRoot(p)
+	if err != nil {
+		return nil, err
+	}
+	if opened, err := root.Stat("."); err != nil || !os.SameFile(info, opened) {
+		_ = root.Close()
+		return nil, fmt.Errorf("%s: changed while opened", p)
+	}
+	return root, nil
+}
+
+// openSubdirNoLink is openDirNoLink for the entry name of parent.
+func openSubdirNoLink(parent *os.Root, name string) (*os.Root, fs.FileInfo, error) {
+	info, err := parent.Lstat(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.IsDir() {
+		return nil, nil, fmt.Errorf("%s: not a directory", name)
+	}
+	root, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	if opened, err := root.Stat("."); err != nil || !os.SameFile(info, opened) {
+		_ = root.Close()
+		return nil, nil, fmt.Errorf("%s: changed while opened", name)
+	}
+	return root, info, nil
+}
+
+// openTrash opens the trash name in parent, made (0700) when missing and create is set; nil without error when it is
+// missing and create is not. The directory holding the caches is the agent's: a trash that is a link, not flowd's
+// user's or open to others is refused, never used as the agent made it.
+func openTrash(parent *os.Root, name string, create bool) (*os.Root, error) {
+	if _, err := parent.Lstat(name); errors.Is(err, fs.ErrNotExist) {
+		if !create {
+			return nil, nil
+		}
+		if err := parent.Mkdir(name, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	trash, info, err := openSubdirNoLink(parent, name)
+	if err != nil {
+		return nil, err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(st.Uid) != os.Geteuid() || info.Mode().Perm()&0o077 != 0 {
+		_ = trash.Close()
+		return nil, fmt.Errorf("%s: not flowd's or open to others", name)
+	}
+	return trash, nil
+}
+
+// moveToTrash moves every entry of the cache name in parent into a new directory of the trash, renamed relative to
+// both opened directories (a link moves as itself). An entry not moved stays in the cache, which is then valid, just
+// not emptied; the error names it.
+func moveToTrash(parent, trash *os.Root, name string) error {
+	cache, _, err := openSubdirNoLink(parent, name)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = root.Close() }()
-	// The directory opened must be the one checked: a link swapped in between is refused.
-	if opened, err := root.Lstat("."); err != nil || !os.SameFile(info, opened) {
-		return errors.New("cache directory changed while opened")
+	defer func() { _ = cache.Close() }()
+	sub := fmt.Sprintf("%s-%d", name, time.Now().UnixNano())
+	if err := trash.Mkdir(sub, 0o700); err != nil {
+		return err
 	}
-	f, err := root.Open(".")
+	from, err := cache.Open(".")
 	if err != nil {
 		return err
 	}
-	names, err := f.Readdirnames(-1)
-	_ = f.Close()
+	defer func() { _ = from.Close() }()
+	to, err := trash.Open(sub)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = to.Close() }()
+	names, err := from.Readdirnames(-1)
 	if err != nil {
 		return err
 	}
 	var errs []error
-	for _, name := range names {
-		if err := makeWritable(root, name); err != nil {
-			errs = append(errs, err)
-			continue
+	rename := func(n string) error {
+		return unix.Renameat(int(from.Fd()), n, int(to.Fd()), n) //nolint:gosec // fd fits an int
+	}
+	for _, n := range names {
+		err := rename(n)
+		// Moving a directory to another parent rewrites its "..": without root's override that needs write access
+		// to it, which Go's read-only module directories lack.
+		if errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM) {
+			info, lerr := cache.Lstat(n)
+			if lerr == nil && info.IsDir() && cache.Chmod(n, info.Mode().Perm()|0o700) == nil {
+				err = rename(n)
+			}
 		}
-		if err := removeTreeNoFollow(s.o.Root, path.Join(rel, name)); err != nil {
-			errs = append(errs, err)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", n, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
+// clearTrash deletes every entry of the trash, links not followed, read-only directories (Go's module cache) made
+// writable first; FreedBytes counts what went. An entry left reports the cache it came from (its name up to the last
+// "-") deferred, so the server tries again. An emptied trash goes itself.
+func (s *Supervisor) clearTrash(parent, trash *os.Root, name string, r *flowdproto.JanitorReport) {
+	f, err := trash.Open(".")
+	if err != nil {
+		s.o.Log.Warn("janitor: listing the cache trash", "err", err)
+		return
+	}
+	names, err := f.Readdirnames(-1)
+	_ = f.Close()
+	if err != nil {
+		s.o.Log.Warn("janitor: listing the cache trash", "err", err)
+		return
+	}
+	left := false
+	for _, n := range names {
+		before := rootSize(trash, n)
+		err := makeWritable(trash, n)
+		if err == nil {
+			err = removeTrashEntry(trash, n)
+		}
+		if err != nil {
+			r.FreedBytes += before - rootSize(trash, n)
+			cache := n
+			if i := strings.LastIndex(n, "-"); i > 0 {
+				cache = n[:i]
+			}
+			s.o.Log.Warn("janitor: deleting the cache trash", "cache", cache, "err", err)
+			deferCaches(r, cache)
+			left = true
+			continue
+		}
+		r.FreedBytes += before
+	}
+	if left {
+		return
+	}
+	// The trash goes only when it is still the directory emptied: the agent may have moved another in its place.
+	if mine, err := trash.Stat("."); err == nil {
+		if there, err := parent.Lstat(name); err == nil && os.SameFile(mine, there) {
+			if err := parent.Remove(name); err != nil {
+				s.o.Log.Warn("janitor: removing the cache trash", "err", err)
+			}
+		}
+	}
+}
+
+// removeTrashEntry deletes one entry of the trash, links not followed; a var for tests (a removal that fails needs no
+// root there).
+var removeTrashEntry = func(trash *os.Root, name string) error { return trash.RemoveAll(name) }
+
+// rootSize is the bytes of the regular files at and below name in root, links not followed.
+func rootSize(root *os.Root, name string) int64 {
+	info, err := root.Lstat(name)
+	if err != nil {
+		return 0
+	}
+	if !info.IsDir() {
+		if info.Mode().IsRegular() {
+			return info.Size()
+		}
+		return 0
+	}
+	var n int64
+	_ = fs.WalkDir(root.FS(), name, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil //nolint:nilerr // best effort: a part unreadable counts nothing
+		}
+		if d.Type().IsRegular() {
+			if info, err := d.Info(); err == nil {
+				n += info.Size()
+			}
+		}
+		return nil
+	})
+	return n
+}
+
 // makeWritable gives the owner full access to every directory at and below name in root, links not followed: a
-// directory's entries can then be removed. os.Root keeps every change inside the cache.
+// directory's entries can then be removed. os.Root keeps every change inside it.
 func makeWritable(root *os.Root, name string) error {
 	info, err := root.Lstat(name)
 	if err != nil || !info.IsDir() {
@@ -171,8 +369,9 @@ func makeWritable(root *os.Root, name string) error {
 }
 
 // sandboxQuiet reports whether nothing runs in the sandbox: no session host unit, no job unit and no terminal is
-// active or activating. Any error while asking counts as busy. opencode serve does not count: processes an OpenCode
-// agent left there outlive an idle stop.
+// active or activating, and opencode serve's unit holds no process working in a session directory (an OpenCode
+// agent's go test or npm ci: a build like any other). Serve itself and what it keeps elsewhere do not count. Any
+// error while asking counts as busy.
 func (s *Supervisor) sandboxQuiet(ctx context.Context) bool {
 	if s.o.Units == nil {
 		return false
@@ -190,27 +389,39 @@ func (s *Supervisor) sandboxQuiet(ctx context.Context) bool {
 			return false
 		}
 	}
-	jobs, err := s.o.Units.List(ctx, jobUnits)
-	if err != nil {
-		return false
-	}
-	for _, u := range jobs {
-		if busy(u) {
+	// Terminals by their units, not by what each says about itself: one whose state cannot be read is busy, not gone.
+	for _, glob := range []string{jobUnits, layout.TerminalUnits} {
+		units, err := s.o.Units.List(ctx, glob)
+		if err != nil {
 			return false
 		}
-	}
-	qctx, cancel := context.WithTimeout(ctx, cleanupWait)
-	defer cancel()
-	terms, err := s.terminals(ctx, qctx)
-	if err != nil {
-		return false
-	}
-	for _, t := range terms {
-		if !t.Exited && (t.Unit == flowdproto.UnitActive || t.Unit == flowdproto.UnitActivating) {
-			return false
+		for _, u := range units {
+			if busy(u) {
+				return false
+			}
 		}
 	}
-	return true
+	return !s.openCodeBuilding()
+}
+
+// openCodeBuilding reports whether opencode serve's cgroup tree holds a process whose cwd lies in a session directory
+// (sessionProcs, as an archive finds them, nothing signalled); one that cannot be read counts as building.
+func (s *Supervisor) openCodeBuilding() bool {
+	live, err := s.liveSessionDirs()
+	if err != nil {
+		return true
+	}
+	var dirs []string
+	for _, forms := range live {
+		for _, d := range forms {
+			dirs = append(dirs, path.Clean(s.p(d)))
+		}
+	}
+	if len(dirs) == 0 {
+		return false
+	}
+	pids, err := s.sessionProcs(filepath.Join(s.procs.cgroupRoot, "system.slice", layout.OpenCodeUnit), dirs, 0)
+	return err != nil || len(pids) > 0
 }
 
 // pruneReleases removes every release directory not in keptReleases. A keep-set that cannot be made whole (the

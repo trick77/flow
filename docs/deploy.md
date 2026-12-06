@@ -35,8 +35,8 @@ A pool made earlier, a btrfs loop file included, keeps working: the setup does n
 Known gap: a dir pool has no size limit. The sandbox's Docker images, build caches and worktrees can grow until `/`
 is full, and then the host's Docker, Flow's database and journald fail with it. The janitor prunes old flowd
 releases, Docker's unused images and build cache, stopped containers outside a live session's directory whose
-Compose directory is gone or that ended 14 days ago, networks no container (stopped ones included) used for 14 days
-and named volumes no container referenced and nobody read or wrote for 14 days every
+Compose directory is gone or that ended 14 days ago, networks no container (stopped ones included) was attached to
+for 14 days, and named volumes outside a live session no container referenced and nobody read or wrote for 14 days every
 `BACKEND_JANITOR_HOURS`, and empties a Go, lint or npm build cache grown past `BACKEND_JANITOR_CACHE_GB` while nothing
 runs in the sandbox; systemd-tmpfiles ages `/tmp` and `/var/tmp` (7 and 14 days, from the image built with it and a
 sandbox rebuilt on that). What stays unbounded is the work of live sessions (worktrees, logs) and running containers. Where that matters, give the pool a partition of its own with `POOL_PATH` (below), which caps it at the
