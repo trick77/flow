@@ -1933,7 +1933,8 @@ func summary(se Session, wts []Worktree) apitypes.SessionSummary {
 		Effort: apitypes.Effort(rowEffort(se)), Mode: apitypes.PermissionMode(se.Mode), ModeCap: apitypes.PermissionMode(se.ModeCap),
 		Role: rowRole(se), Status: apitypes.SessionStatus(se.Status), Unseen: se.Unseen, Repos: []string{}, Branch: se.Branch,
 		TurnStartedAt: se.TurnStartedAt, LastSeq: int(se.LastSeq), LastActivityAt: se.LastActivityAt,
-		CreatedAt: se.CreatedAt, Pinned: se.Pinned, Settled: se.SettledAt != nil, ArchivedAt: se.ArchivedAt}
+		CreatedAt: se.CreatedAt, Pinned: se.Pinned, Settled: se.SettledAt != nil, ArchivedAt: se.ArchivedAt,
+		Recap: se.Recap, RecapAt: se.RecapAt}
 	if se.ParentID != nil {
 		sum.ParentID = *se.ParentID
 	}

@@ -72,6 +72,26 @@ type RepoLoss struct {
 	UnpushedCommits int `json:"unpushedCommits"`
 }
 
+// RecapEntry: One stage of a session in a few sentences. Written once, never changed.
+type RecapEntry struct {
+	// First seq of the session's log the entry covers.
+	FromSeq int64 `json:"fromSeq"`
+	// Last seq of the session's log the entry covers.
+	ToSeq     int64     `json:"toSeq"`
+	Text      string    `json:"text"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// SessionRecap is part of the contract.
+type SessionRecap struct {
+	// "" until the first entry.
+	Recap string `json:"recap"`
+	// When recap was last written.
+	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
+	// Oldest first.
+	Entries []RecapEntry `json:"entries"`
+}
+
 // Version is part of the contract.
 type Version struct {
 	Version string `json:"version"`
@@ -815,6 +835,10 @@ type SessionSummary struct {
 	Scheduled bool `json:"scheduled,omitempty"`
 	// Only on an archived session.
 	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
+	// What was done in the session, in a few sentences, derived from its recap entries. Absent until the first one.
+	Recap string `json:"recap,omitempty"`
+	// When recap was last written.
+	RecapAt *time.Time `json:"recapAt,omitempty"`
 }
 
 // SessionList is part of the contract.

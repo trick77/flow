@@ -292,6 +292,14 @@
         "responses": { "200": { "description": "The check.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ArchiveCheck" } } } }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/sessions/{sessionId}/recap": {
+      "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
+      "get": {
+        "tags": ["sessions"], "operationId": "getSessionRecap", "x-flow-area": "sessions", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
+        "summary": "A session's recap and its entries", "description": "Read from Flow's database alone: answers with the sandbox stopped and for an archived session.",
+        "responses": { "200": { "description": "The recap.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionRecap" } } } }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/sessions/{sessionId}/seen": {
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
       "post": {
@@ -671,6 +679,23 @@
           "repo": { "type": "string", "description": "owner/name." },
           "changedFiles": { "type": "integer", "description": "Uncommitted and untracked files." },
           "unpushedCommits": { "type": "integer", "description": "Commits no remote holds and the base has no equivalent of." }
+        }
+      },
+      "RecapEntry": {
+        "type": "object", "required": ["fromSeq", "toSeq", "text", "createdAt"], "description": "One stage of a session in a few sentences. Written once, never changed.",
+        "properties": {
+          "fromSeq": { "type": "integer", "format": "int64", "description": "First seq of the session's log the entry covers." },
+          "toSeq": { "type": "integer", "format": "int64", "description": "Last seq of the session's log the entry covers." },
+          "text": { "type": "string" },
+          "createdAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "SessionRecap": {
+        "type": "object", "required": ["recap", "entries"],
+        "properties": {
+          "recap": { "type": "string", "description": "\"\" until the first entry." },
+          "updatedAt": { "type": "string", "format": "date-time", "description": "When recap was last written." },
+          "entries": { "type": "array", "items": { "$ref": "#/components/schemas/RecapEntry" }, "description": "Oldest first." }
         }
       },
       "Version": { "type": "object", "required": ["version"], "properties": { "version": { "type": "string" } } },
@@ -1120,7 +1145,9 @@
           "pinned": { "type": "boolean" },
           "settled": { "type": "boolean", "description": "Set aside by the owner or by the idle rule: out of the sidebar's main list, not archived." },
           "scheduled": { "type": "boolean", "description": "The session's host has prompts scheduled to run later: its last schedule.updated had items." },
-          "archivedAt": { "type": "string", "format": "date-time", "description": "Only on an archived session." }
+          "archivedAt": { "type": "string", "format": "date-time", "description": "Only on an archived session." },
+          "recap": { "type": "string", "description": "What was done in the session, in a few sentences, derived from its recap entries. Absent until the first one." },
+          "recapAt": { "type": "string", "format": "date-time", "description": "When recap was last written." }
         }
       },
       "SessionList": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/SessionSummary" } } } },
