@@ -398,6 +398,15 @@ func TestSessionFromCgroup(t *testing.T) {
 		"0::/system.slice/flow-session-../x.service\n":                                 "",
 		"0::/system.slice/flow-session-Abc.service\n":                                  "",
 		"": "",
+		"0::/system.slice/flow-opencode.service\n":           "",
+		"0::/system.slice/docker.service\n":                  "",
+		"0::" + agentManager + "/app.slice/docker.service\n": "",
+		// A user unit the agent names like a session's host unit is not that session's.
+		"0::" + agentManager + "/app.slice/flow-session-abc.service\n":     "",
+		"0::" + agentManager + "/app.slice/flow-session-abc.service/sub\n": "",
+		"0::/system.slice/other.service/flow-session-abc.service\n":        "",
+		"0::/flow-session-abc.service\n":                                   "",
+		"/system.slice/flow-session-abc.service\n":                         "",
 	} {
 		if got := sessionFromCgroup(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)

@@ -211,8 +211,13 @@ const (
 var (
 	cgroupTermRE     = cgroupUnitRE(strings.TrimSuffix(layout.TerminalUnit(""), ".service"))
 	cgroupJobRE      = cgroupUnitRE(strings.TrimSuffix(layout.JobUnit(""), ".service"))
-	cgroupOpenCodeRE = regexp.MustCompile(`/` + regexp.QuoteMeta(layout.OpenCodeUnit) + `(/|$)`)
-	cgroupDockerRE   = regexp.MustCompile(`/(docker\.service|docker-[^/]+\.scope)(/|$)`)
+	cgroupOpenCodeRE = regexp.MustCompile(cgroupSystemUnitRE + regexp.QuoteMeta(layout.OpenCodeUnit) + `(/|$)`)
+	// cgroupDockerRE: the rootful daemon (with docker-proxy) and its containers in the system slice, the agent's
+	// rootless daemon (with rootlesskit) and its containers under the agent's user manager. Nowhere else: below a
+	// user manager the agent names its units, and another user's manager is not the agent's docker.
+	cgroupDockerRE = regexp.MustCompile(cgroupLineRE + `(/system\.slice/(docker\.service|docker-[^/]+\.scope)` +
+		`|/user\.slice/user-` + strconv.Itoa(layout.AgentUID) + `\.slice/user@` + strconv.Itoa(layout.AgentUID) +
+		`\.service/(app\.slice/docker\.service|user\.slice/docker-[^/]+\.scope))(/|$)`)
 )
 
 // unitOfCgroup is the unit a /proc/<pid>/cgroup puts the process in: kind session, term or job with the unit's id,
