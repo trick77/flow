@@ -49,7 +49,7 @@ func (s *Stream) limit() int {
 }
 
 // Events opens the event stream. The stream itself has no deadline (it lives until ctx ends); only the wait for
-// the response headers is bounded by CallTimeout.
+// the response headers is bounded by the client's call timeout.
 func (c *Client) Events(ctx context.Context) (*Stream, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	req, err := c.request(ctx, http.MethodGet, "/api/event", nil)
@@ -58,13 +58,14 @@ func (c *Client) Events(ctx context.Context) (*Stream, error) {
 		return nil, err
 	}
 	req.Header.Set("Accept", "text/event-stream")
-	stop := time.AfterFunc(CallTimeout, cancel)
+	timeout := c.callTimeout()
+	stop := time.AfterFunc(timeout, cancel)
 	resp, err := c.http.Do(req)
 	if !stop.Stop() {
 		// The deadline won the race with the headers: the stream's context is done and its body unusable.
 		if err == nil {
 			_ = resp.Body.Close()
-			err = fmt.Errorf("opencode: no event stream headers within %s", CallTimeout)
+			err = fmt.Errorf("opencode: no event stream headers within %s", timeout)
 		}
 		cancel()
 		return nil, err

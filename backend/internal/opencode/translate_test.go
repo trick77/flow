@@ -1372,12 +1372,11 @@ func TestUserShellFinished(t *testing.T) {
 // Commands the owner runs while the server cannot be reached each end as an error row, and none of them stays behind:
 // a closed command is forgotten, and only the last few runIds are kept, for a start frame that still comes.
 func TestUserShellsClosedForgotten(t *testing.T) {
-	old := CallTimeout
-	CallTimeout = 20 * time.Millisecond
-	t.Cleanup(func() { CallTimeout = old })
+	t.Parallel()
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close() // nothing answers there: every connect fails
-	a := New(Config{Client: NewClient(srv.URL, "pw"), Session: "s1", Log: slog.New(slog.DiscardHandler)})
+	client := NewClient(srv.URL, "pw").WithCallTimeout(20 * time.Millisecond)
+	a := New(Config{Client: client, Session: "s1", Log: slog.New(slog.DiscardHandler)})
 	out := make(chan event.EventDraft, 1024)
 	r := &run{a: a, ctx: t.Context(), out: out, sid: sessionID("s1"), delay: time.Hour,
 		shellAnswers: make(chan shellAnswer, 16)}
