@@ -1045,7 +1045,7 @@ func TestSettingsLayer(t *testing.T) {
 		{"default: off", claude.Session{},
 			`{"attribution":{"commit":"","pr":"","sessionUrl":false},"crossSessionInbound":"refuse","remoteControlAtStartup":false,"sandbox":{"enabled":false}}`},
 		{"kept by the owner", claude.Session{Attribution: true}, `{"crossSessionInbound":"refuse","remoteControlAtStartup":false,"sandbox":{"enabled":false}}`},
-		{"with owner text", claude.Session{OwnerPrompt: "# The owner's preferences\n\nTalk to the owner in German."},
+		{"with owner text", claude.Session{OwnerPrompt: "# Preferences\n\nAnswer in German."},
 			`{"attribution":{"commit":"","pr":"","sessionUrl":false},"crossSessionInbound":"refuse","remoteControlAtStartup":false,"sandbox":{"enabled":false}}`},
 	} {
 		got := claude.SettingsLayer(tc.s)
@@ -1064,7 +1064,7 @@ func TestStartSpec_ownerPromptBesideTheNote(t *testing.T) {
 	const dir = "/home/flow/work/.sessions/fix"
 	wts := []event.WorktreeAdded{{Repo: "acme/api", Branch: "flow/fix", Path: dir + "/api", BaseRef: "origin/main"},
 		{Repo: "acme/web", Branch: "flow/fix", Path: dir + "/web", BaseRef: "origin/main"}}
-	owner := "# The owner's preferences\n\nTalk to the owner in German."
+	owner := "# Preferences\n\nAnswer in German."
 	s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: dir, OwnerPrompt: owner}, adapterkit.AgentState{Worktrees: wts})
 	if s.OwnerPrompt != owner || s.AppendSystemPrompt == "" || strings.Contains(s.AppendSystemPrompt, "owner") {
 		t.Errorf("note %q, owner %q", s.AppendSystemPrompt, s.OwnerPrompt)

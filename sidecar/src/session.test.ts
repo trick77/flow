@@ -1092,7 +1092,7 @@ describe("stdio loop against a stand-in SDK", () => {
       },
     ]);
     const h = harness(sdk.query);
-    const owner = "# The owner's preferences\n\nTalk to the owner in English.";
+    const owner = "# Preferences\n\nAnswer in English.";
     h.start({
       ownerPrompt: owner,
       ...ROLE,
@@ -2181,7 +2181,7 @@ describe("stdio loop against a stand-in SDK", () => {
     });
   });
 
-  it("appends the environment note, then the owner's preferences, each only with content", () => {
+  it("appends the environment note, then the preferences, each only with content", () => {
     const base: StartSpec = {
       sessionId: SID,
       resume: false,
@@ -2191,7 +2191,7 @@ describe("stdio loop against a stand-in SDK", () => {
       settingsPath: "/etc/flow/claude-settings.json",
     };
     const env = "The session's repositories:\n- /w/s/api: acme/api";
-    const owner = "# The owner's preferences\n\nTalk to the owner in German.";
+    const owner = "# Preferences\n\nAnswer in German.";
     for (const [spec, want] of [
       [{}, ""],
       [{ appendSystemPrompt: "", ownerPrompt: "" }, ""],
@@ -2203,7 +2203,7 @@ describe("stdio loop against a stand-in SDK", () => {
     }
   });
 
-  it("passes the owner's preferences after the note, not recorded once; without either, Claude Code's own prompt", async () => {
+  it("passes the preferences after the note, not recorded once; without either, Claude Code's own prompt", async () => {
     const run = async (start: Partial<StartSpec>) => {
       const sdk = fakeSDK([
         async (ctx) => {
@@ -2219,7 +2219,7 @@ describe("stdio loop against a stand-in SDK", () => {
       await h.close();
       return sdk.calls[0].options.systemPrompt;
     };
-    const owner = "# The owner's preferences\n\nTalk to the owner in English.";
+    const owner = "# Preferences\n\nAnswer in English.";
     expect(await run({ ownerPrompt: owner })).toEqual({
       type: "preset",
       preset: "claude_code",
