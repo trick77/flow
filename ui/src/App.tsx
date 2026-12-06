@@ -32,6 +32,7 @@ import {
   type View,
 } from "./shell";
 import { SIDEBAR_ID } from "./shell/drawer";
+import { pathForRoute, routeFromLocation, routeFromPath } from "./shell/route";
 import { ErrorBoundary, Fallback, ViewBoundary } from "./shell/ErrorBoundary";
 import {
   ArchiveConfirm,
@@ -76,6 +77,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     logRev,
     logAlertId,
     reload,
+    reads,
   } = useSessions(EventSource);
   // Every answer the lists take: an archived session's sends go with it,
   // whether its own view or a row archived it.
@@ -90,11 +92,19 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const logDot = useLogDot(logAlertId);
   // A row's pin, mark done and archive, each undoable from the toast.
   const actions = useSessionActions({ sessions, patch, apply, hide, unhide });
-  const [picked, setPicked] = useState<string | null>(null);
+  // The address the page opened with is where it starts: no first frame on
+  // another session. An id the lists do not hold falls to the automatic
+  // choice below, and the address is replaced.
+  const [initialRoute] = useState(() =>
+    routeFromLocation(location.pathname, location.search),
+  );
+  const [picked, setPicked] = useState<string | null>(
+    initialRoute?.view === "session" ? initialRoute.id : null,
+  );
   // Counts archives flushed on the way to the archived page: it reads its
   // list again when one has been sent.
   const [flushedRev, setFlushedRev] = useState(0);
-  const [view, setView] = useState<View>("session");
+  const [view, setView] = useState<View>(initialRoute?.view ?? "session");
   // How the archived page opens: from the search with its query and the
   // chosen session. n counts the searches' openings: each starts the page
   // anew; a plain one keeps a page already open as it is.
@@ -106,7 +116,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // New session mounts on first open and then stays mounted, hidden under
   // the other views: its draft and a start under way survive a look
   // elsewhere. A new key after a start begins the next one empty.
-  const [newOpened, setNewOpened] = useState(false);
+  const [newOpened, setNewOpened] = useState(initialRoute?.view === "new");
   const [newKey, setNewKey] = useState(0);
   // newFor: the project a project's "+" asked New session to switch to; seq
   // tells a second ask for the same project from the one already applied.
@@ -314,28 +324,72 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     });
   }, []);
 
+  // The address's or a notification's target still waiting: the owner's own
+  // navigation drops it, or it would pull the view away later. Filled once
+  // useNavigateTarget below has run.
+  const cancelTarget = useRef<() => void>(() => {});
   // Picking a session in the sidebar shows it, from any page.
   const onSelect = useCallback((id: string) => {
+    cancelTarget.current();
     // The first message's echo is for the handover right after creating:
     // a later visit mounts the session from its stream like any other.
     setEchoFor((e) => (e === undefined || e.sessionId === id ? e : undefined));
     setPicked(id);
     setView("session");
   }, []);
+  // The header's and the sidebar's own page buttons.
+  const navigate = useCallback((v: View) => {
+    cancelTarget.current();
+    setView(v);
+  }, []);
+  // A launcher pick or a project's "+" (projectId) switches New session to
+  // that project; plain New session keeps what it shows.
+  const startNew = useCallback((projectId?: string) => {
+    cancelTarget.current();
+    if (projectId) setNewFor((f) => ({ projectId, seq: (f?.seq ?? 0) + 1 }));
+    setNewOpened(true);
+    setView("new");
+  }, []);
+  // The archived page shows at once; an archive still waiting for its undo
+  // is sent now, and the page reads its list again once it is.
+  const flush = actions.flush;
+  const openArchived = useCallback(
+    (target?: { query?: string; id?: string }) => {
+      cancelTarget.current();
+      setArchivedOpen((cur) =>
+        target ? { n: cur.n + 1, ...target } : { n: cur.n },
+      );
+      setView("archived");
+      void flush().then((sent) => {
+        if (sent) setFlushedRev((r) => r + 1);
+      });
+    },
+    [flush],
+  );
   // The tab says when it is in front (no push then), shows how many sessions
   // want attention, and keeps this browser's push subscription fresh.
   usePresence();
   useAttentionBadge(sessions);
   usePushSync();
-  // A notification's target: the address the page opened with, or a
-  // message from the service worker when a notification is clicked; it
-  // opens as a click in the sidebar or on a header button would. A session
+  // A target from Back and Forward, or a message from the service worker
+  // when a notification is clicked; it opens as a click in the sidebar or
+  // on a header button would. A session
   // the list does not hold yet reads the lists again and is waited for.
   // Every session picked can resolve to (see selected): the listed ones and
   // those archived from their row whose undo still runs.
   const sessionIds = useMemo(
     () => [...sessions, ...hidden].map((s) => s.id),
     [sessions, hidden],
+  );
+  // The session whose header archive is on its way: no way back to it, Back
+  // onto its address included.
+  const [archiving, setArchiving] = useState<string>();
+  const targetIds = useMemo(
+    () =>
+      archiving === undefined
+        ? sessionIds
+        : sessionIds.filter((id) => id !== archiving),
+    [sessionIds, archiving],
   );
   const onTargetSession = useCallback(
     (id: string) => {
@@ -344,45 +398,61 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     },
     [onSelect],
   );
-  const onTargetView = useCallback((v: "settings" | "projects") => {
-    setView(v);
+  const onTargetView = useCallback(
+    (v: Exclude<View, "session">) => {
+      if (v === "new") startNew();
+      else if (v === "archived") openArchived();
+      else setView(v);
+      setDrawerOpen(false);
+    },
+    [startNew, openArchived],
+  );
+  // Back onto an address that names nothing shows what a reload of it
+  // shows: the session view.
+  const onTargetNone = useCallback(() => {
+    setView("session");
     setDrawerOpen(false);
   }, []);
-  useNavigateTarget({
+  const { pending, cancel } = useNavigateTarget({
     loaded,
-    sessionIds,
+    sessionIds: targetIds,
+    reads,
     onSession: onTargetSession,
     onView: onTargetView,
+    onNone: onTargetNone,
     reload,
   });
+  useEffect(() => {
+    cancelTarget.current = cancel;
+  }, [cancel]);
   // ?preview=<host label>&to=<path>: a signed-out preview page sent the
   // owner here. Its session opens with the header's preview list open, to
   // open the asked target again signed in. Read once, at mount; the address
-  // loses it right away. An unknown label is ignored. The ask is shown once:
-  // the list closing or a switch to another session ends it.
-  const [previewQuery] = useState(() => readPreviewQuery(location.search));
-  useEffect(() => {
-    if (previewQuery !== undefined) stripPreviewQuery();
-  }, [previewQuery]);
-  // pending: the query, until the list is loaded. Resolved during render,
-  // not in an effect: the session opens in this very frame.
-  const [pending, setPending] = useState(previewQuery);
+  // keeps it until the view is written there. An unknown label is ignored.
+  // The ask is shown once: the list closing or a switch to another session
+  // ends it.
+  // previewWait: the query, until the list is loaded. Resolved during
+  // render, not in an effect: the session opens in this very frame.
+  const [previewWait, setPreviewWait] = useState(() =>
+    readPreviewQuery(location.search),
+  );
+  const previewPending = previewWait !== undefined;
   const [previewAsk, setPreviewAsk] = useState<{
     sessionId: string;
     ask: PreviewAsk;
   }>();
-  if (pending !== undefined && loaded) {
-    setPending(undefined);
-    const id = pending
-      ? sessionIds.find((s) => shortId(s) === pending.short)
+  if (previewWait !== undefined && loaded) {
+    setPreviewWait(undefined);
+    const id = previewWait
+      ? sessionIds.find((s) => shortId(s) === previewWait.short)
       : undefined;
-    if (pending && id !== undefined) {
+    if (previewWait && id !== undefined) {
       setEchoFor((e) => (e?.sessionId === id ? e : undefined));
       setPicked(id);
       setView("session");
       setPreviewAsk({
         sessionId: id,
-        ask: { port: pending.port, to: pending.to },
+        ask: { port: previewWait.port, to: previewWait.to },
       });
     }
   }
@@ -419,16 +489,18 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // The header's archive opens New session on the session's project at
   // once, its row gone, while the server stops and removes it. A refusal
   // brings it back with what the server said, wherever the owner went.
-  // The session whose header archive is on its way: no way back to it.
-  const [archiving, setArchiving] = useState<string>();
   // Every session that can still be brought back, for a refusal that
   // answers late (its callback is the one from when it was sent).
   const known = useRef(sessionIds);
   useEffect(() => {
     known.current = sessionIds;
   });
+  // Set by a header archive: its session's address is no way back either,
+  // the move to New session replaces it.
+  const archivedAway = useRef(false);
   const onArchiving = useCallback(
     (s: SessionSummary) => {
+      archivedAway.current = true;
       hide(s.id);
       setArchiving(s.id);
       setNewFor((f) => ({ projectId: s.projectId, seq: (f?.seq ?? 0) + 1 }));
@@ -476,10 +548,47 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     [apply, dropDraft],
   );
 
-  const nav = <Nav view={view} onNavigate={setView} />;
+  // The address names what shows, so a reload, Back and a copied link lead
+  // back to it. Not while a target from the address waits: it is what the
+  // address asks for. An address that names nothing live (no route, a
+  // query, a session gone) is replaced, not stacked: Back must not lead
+  // onto it again, nor is another spelling of the same route.
+  // The address the last write (or check) found canonical.
+  const lastWant = useRef<string | null>(null);
+  useEffect(() => {
+    if (!loaded || pending || previewPending) return;
+    // No lists applied yet (a failed first load reports loaded, with none):
+    // the address's session may still come, "/" must not overwrite it.
+    if (view === "session" && !selectedId && reads === 0) return;
+    const replace = archivedAway.current;
+    archivedAway.current = false;
+    const want =
+      view === "session"
+        ? selectedId
+          ? pathForRoute({ view: "session", id: selectedId })
+          : "/"
+        : pathForRoute({ view });
+    const here = location.pathname + location.search;
+    const shownBefore = lastWant.current;
+    lastWant.current = want;
+    if (want === here) return;
+    const route = routeFromPath(location.pathname);
+    // "/" is the address of the empty session view; only when that was
+    // shown is it an entry worth keeping.
+    const dead =
+      route === null
+        ? here !== "/" || shownBefore !== "/"
+        : location.search !== "" ||
+          pathForRoute(route) !== location.pathname ||
+          (route.view === "session" && !targetIds.includes(route.id));
+    if (dead || replace) history.replaceState(history.state, "", want);
+    else history.pushState(null, "", want);
+  }, [view, selectedId, loaded, pending, previewPending, targetIds, reads]);
+
+  const nav = <Nav view={view} onNavigate={navigate} />;
   const back =
     selected && selected.id !== archiving
-      ? () => setView("session")
+      ? () => navigate("session")
       : undefined;
   const project = projects.find((p) => p.id === selected?.projectId);
   // Open sessions per project, for the Projects page's refusal of a delete.
@@ -491,13 +600,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     }
     return n;
   }, [sessions, hidden]);
-  // A launcher pick or a project's "+" (projectId) switches New session to
-  // that project; plain New session keeps what it shows.
-  const startNew = (projectId?: string) => {
-    if (projectId) setNewFor((f) => ({ projectId, seq: (f?.seq ?? 0) + 1 }));
-    setNewOpened(true);
-    setView("new");
-  };
   const appClass = [
     "app",
     rail && !narrow ? "rail" : "",
@@ -532,20 +634,10 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             narrow={narrow}
             drawerOpen={drawerOpen}
             onCloseDrawer={closeDrawer}
-            onOpenSettings={() => setView("settings")}
-            onOpenProjects={() => setView("projects")}
-            onOpenArchived={(target) => {
-              // The page shows at once; an archive still waiting for its undo
-              // is sent now, and the page reads its list again once it is.
-              setArchivedOpen((cur) =>
-                target ? { n: cur.n + 1, ...target } : { n: cur.n },
-              );
-              setView("archived");
-              void actions.flush().then((sent) => {
-                if (sent) setFlushedRev((r) => r + 1);
-              });
-            }}
-            onOpenLogs={() => setView("logs")}
+            onOpenSettings={() => navigate("settings")}
+            onOpenProjects={() => navigate("projects")}
+            onOpenArchived={openArchived}
+            onOpenLogs={() => navigate("logs")}
             logsOpen={view === "logs"}
             logUnseen={logDot.unseen}
             projectsError={projectsError ?? error}
@@ -576,8 +668,8 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 nav={nav}
                 onCreated={onCreated}
                 onAnswerLost={reload}
-                onOpenSettings={() => setView("settings")}
-                onOpenProjects={() => setView("projects")}
+                onOpenSettings={() => navigate("settings")}
+                onOpenProjects={() => navigate("projects")}
               />
             </ViewBoundary>
           )}
@@ -736,12 +828,4 @@ function readPreviewQuery(
   if (!parsed) return null;
   const to = q.get("to");
   return to?.startsWith("/") ? { ...parsed, to } : parsed;
-}
-
-// stripPreviewQuery drops ?preview and its to from the address.
-function stripPreviewQuery() {
-  const url = new URL(window.location.href);
-  url.searchParams.delete("preview");
-  url.searchParams.delete("to");
-  window.history.replaceState(window.history.state, "", url.toString());
 }

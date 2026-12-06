@@ -203,6 +203,46 @@ describe("useSessions log.recorded", () => {
   });
 });
 
+describe("useSessions reads", () => {
+  beforeEach(() => FakeEventSource.reset());
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("counts the loads whose lists were applied, only", async () => {
+    let answerLate: (r: Response) => void = () => undefined;
+    const late = () =>
+      new Promise<Response>((resolve) => (answerLate = resolve));
+    routeFetch({
+      "GET /api/sessions": [
+        json(200, { items: [s("a")] }),
+        json(500, { code: "internal" }),
+        late as unknown as () => Response,
+        json(200, { items: [s("a"), s("b")] }),
+      ],
+      "GET /api/projects": json(200, { items: [] }),
+    });
+    const { result } = renderHook(() => useSessions(FakeEventSource));
+    await waitFor(() => expect(result.current.reads).toBe(1));
+    // A failed load: loaded, with an error, not counted.
+    await act(() => result.current.reload());
+    expect(result.current.error).not.toBeNull();
+    expect(result.current.reads).toBe(1);
+    // Two overlapping loads: the newer one counts, the older one's late
+    // answer is dropped and does not.
+    let older: Promise<void> = Promise.resolve();
+    await act(async () => {
+      older = result.current.reload();
+      await result.current.reload();
+    });
+    expect(result.current.reads).toBe(2);
+    await act(async () => {
+      answerLate(json(200, { items: [] }));
+      await older;
+    });
+    expect(result.current.reads).toBe(2);
+    expect(result.current.sessions.map((x) => x.id)).toEqual(["a", "b"]);
+  });
+});
+
 describe("useSessions sandbox", () => {
   beforeEach(() => FakeEventSource.reset());
   afterEach(() => vi.unstubAllGlobals());
