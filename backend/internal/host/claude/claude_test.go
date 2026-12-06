@@ -13,8 +13,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -629,6 +631,41 @@ func TestStderr_lastWordsKept(t *testing.T) {
 	r.waitJournal("last-words-marker")
 }
 
+// A sidecar that ended on its own has its last stderr lines journalled before its end is.
+func TestStderr_lastWordsBeforeEnded(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, opts{})
+	r.send("m1", "lastwords")
+	r.waitKind(event.KindTurnEnded, 1)
+	r.waitJournal("sidecar ended")
+	j := r.journal.String()
+	marker, ended := strings.Index(j, "last-words-marker"), strings.Index(j, "sidecar ended")
+	if marker < 0 || marker > ended {
+		t.Errorf("last-words-marker at %d, sidecar ended at %d", marker, ended)
+	}
+}
+
+// A process the sidecar started that holds only its stderr open does not hold up the turn's end for KillWait.
+func TestStderr_holderDoesNotDelayEnd(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, opts{})
+	t.Cleanup(func() {
+		for _, d := range r.dumped() {
+			if pid, err := strconv.Atoi(d.ID); d.Type == "holder" && err == nil && pid > 0 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	r.send("m1", "stderr-holder")
+	r.waitJournal("holder-started")
+	t0 := time.Now()
+	r.waitKind(event.KindTurnEnded, 1)
+	r.waitJournal("sidecar ended")
+	if d := time.Since(t0); d >= 3*time.Second {
+		t.Errorf("the turn ended after %v", d)
+	}
+}
+
 // The stop bounds let the sidecar's own orderly shutdown (its interrupt grace) finish first.
 func TestStopBounds(t *testing.T) {
 	t.Parallel()
@@ -906,7 +943,7 @@ func TestRecord_flag(t *testing.T) {
 // stderr goes to the journal up to its cap and is drained beyond it.
 func TestStderr_capped(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, opts{stderrCap: 64 << 10, kill: 30 * time.Second})
+	r := newRig(t, opts{stderrCap: 64 << 10})
 	r.send("m1", "noisy")
 	evs := r.waitKind(event.KindTurnEnded, 1)
 	if te, _ := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
@@ -918,11 +955,13 @@ func TestStderr_capped(t *testing.T) {
 			t.Fatal("stderr reached the event log")
 		}
 	}
-	// The dropped line is written at the stderr reader's EOF, which may come after the stop returns.
-	// KillWait outlasts the wait, so only a real EOF passes, not the fallback closing the pipe after KillWait.
-	r.waitJournal("over its cap")
-	r.waitJournal("sidecar stderr dropped")
+	// The stop returns after the stderr reader's EOF, so the dropped line is already journalled.
 	j := r.journal.String()
+	for _, want := range []string{"over its cap", "sidecar stderr dropped"} {
+		if !strings.Contains(j, want) {
+			t.Errorf("journal lacks %q", want)
+		}
+	}
 	if n := strings.Count(j, "sidecar stderr\" line=eeee"); n == 0 || n > (64<<10)/100+1 {
 		t.Errorf("%d stderr lines journalled", n)
 	}

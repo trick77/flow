@@ -283,6 +283,8 @@ type fakeServe struct {
 	modelListURIs      []string
 	// modelListHold, when set, holds the answer of every call after the run's first until it is closed.
 	modelListHold chan struct{}
+	// modelListFirstHold, when set, holds the answer of the run's first call until it is closed.
+	modelListFirstHold chan struct{}
 }
 
 // defaultModelList is the model list a fake answers unless the test sets its own.
@@ -303,8 +305,11 @@ func (f *fakeServe) modelListAnswer(w http.ResponseWriter, r *http.Request) {
 		list = f.modelListFor(n)
 	}
 	hold := f.modelListHold
+	if n == 0 {
+		hold = f.modelListFirstHold
+	}
 	f.mu.Unlock()
-	if hold != nil && n >= 1 {
+	if hold != nil {
 		select {
 		case <-hold:
 		case <-r.Context().Done():
@@ -2120,6 +2125,132 @@ func TestContextWindowLateLimitInTurn(t *testing.T) {
 	}
 }
 
+// A step that starts while the run's first limits call is still in flight gets its model asked for once that answer
+// is in and lacks it; the late limit is announced inside the turn, and the turn's end carries it.
+func TestContextWindowLateLimitStepDuringFirstAsk(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.modelListFor = func(n int) []map[string]any {
+		if n >= 1 {
+			return deepseekModels
+		}
+		return nil
+	}
+	f.modelListFirstHold = make(chan struct{})
+	f.onPrompt = func(_ int, prompt string) { f.sendFixture(fixtureMessage, prompt, "", "session.execution.succeeded") }
+	r := newRig(t, opts{serve: f})
+	waitFor(t, "the run's first ask", func() bool { return f.modelListCount() == 1 })
+	r.send("m1", "hello")
+	r.waitKind(event.KindContextUpdated, 1)
+	if n := f.modelListCount(); n != 1 {
+		t.Fatalf("model list calls %d before the first answer, want 1", n)
+	}
+	close(f.modelListFirstHold)
+	waitFor(t, "the step's model asked for", func() bool { return f.modelListCount() == 2 })
+	r.waitKind(event.KindContextUpdated, 2)
+	f.sendFixture(fixtureMessage, "msg_m1", "session.execution.succeeded", "")
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	want := event.ContextUsage{Tokens: 8849 + 5120, Limit: 1048576}
+	got := contextEvents(t, evs)
+	if len(got) != 2 || got[0] != (event.ContextUsage{Tokens: want.Tokens}) || got[1] != want {
+		t.Errorf("context.updated %+v, want the value, then the same with the limit", got)
+	}
+	for _, e := range evs {
+		if e.Kind == event.KindContextUpdated && e.Turn != "t-1" {
+			t.Errorf("context.updated in turn %q, want t-1", e.Turn)
+		}
+	}
+	if te := lastTurnEnded(t, evs); te.Context == nil || *te.Context != want {
+		t.Errorf("turn.ended context %+v, want %+v", te.Context, want)
+	}
+}
+
+// A later step on another model during the run's first call does not cost the earlier step's model its ask: the
+// answer holds the later one, and the earlier one is asked for.
+func TestContextWindowLateLimitTwoStepsDuringFirstAsk(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.modelListFor = func(n int) []map[string]any {
+		if n >= 1 {
+			return deepseekModels
+		}
+		return nil // the default list: it holds fake/fake-model, not the recorded turns' model
+	}
+	f.modelListFirstHold = make(chan struct{})
+	var started string
+	for _, fr := range f.frames {
+		if fr.session == fixtureID && fr.typ == "session.step.started" {
+			started = fr.raw
+		}
+	}
+	if started == "" {
+		t.Fatal("the recording has no step start")
+	}
+	other := strings.ReplaceAll(started, `"id":"deepseek-flash","providerID":"deepseek"`,
+		`"id":"fake-model","providerID":"fake"`)
+	other = strings.ReplaceAll(other, fixtureMessage, "msg_other")
+	other = strings.ReplaceAll(other, fixtureID, f.sid)
+	if !strings.Contains(other, `"providerID":"fake"`) {
+		t.Fatal("the step start names no model to rewrite")
+	}
+	f.onPrompt = func(_ int, prompt string) {
+		f.sendFixture(fixtureMessage, prompt, "", "session.text.started")
+		f.push(other)
+		f.sendFixture(fixtureMessage, prompt, "session.text.started", "session.execution.succeeded")
+	}
+	r := newRig(t, opts{serve: f})
+	waitFor(t, "the run's first ask", func() bool { return f.modelListCount() == 1 })
+	r.send("m1", "hello")
+	r.waitKind(event.KindContextUpdated, 1)
+	if n := f.modelListCount(); n != 1 {
+		t.Fatalf("model list calls %d before the first answer, want 1", n)
+	}
+	close(f.modelListFirstHold)
+	waitFor(t, "the earlier step's model asked for", func() bool { return f.modelListCount() == 2 })
+	r.waitKind(event.KindContextUpdated, 2)
+	f.sendFixture(fixtureMessage, "msg_m1", "session.execution.succeeded", "")
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	want := event.ContextUsage{Tokens: 8849 + 5120, Limit: 1048576}
+	if got := contextEvents(t, evs); len(got) != 2 || got[1] != want {
+		t.Errorf("context.updated %+v, want the late one %+v", got, want)
+	}
+	if n := f.modelListCount(); n != 2 {
+		t.Errorf("%d model list reads, want two", n)
+	}
+}
+
+// A failed first call drops the model a step named while it was in flight: nothing asks the failing server again at
+// once, and the next step on that model asks.
+func TestContextWindowFailedFirstAskWaitsForStep(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.modelListStatusFor = func(n int) int {
+		if n == 0 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	f.modelListFirstHold = make(chan struct{})
+	f.assistantID = func(n int) string { return fmt.Sprintf("msg_turn%d", n) }
+	r := newRig(t, opts{serve: f})
+	waitFor(t, "the run's first ask", func() bool { return f.modelListCount() == 1 })
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	close(f.modelListFirstHold)
+	waitFor(t, "the failed ask logged", func() bool {
+		return strings.Contains(r.journal.String(), "opencode model limits not read")
+	})
+	if n := f.modelListCount(); n != 1 {
+		t.Fatalf("%d model list reads after the failure, want one", n)
+	}
+	r.send("m2", "two")
+	r.waitKind(event.KindTurnEnded, 2)
+	waitFor(t, "the next step's ask", func() bool { return f.modelListCount() == 2 })
+	r.send("m3", "three")
+	r.waitKind(event.KindTurnEnded, 3)
+	waitFor(t, "the third turn's step asks", func() bool { return f.modelListCount() == 3 })
+}
+
 // A limit that lands after the turn ended is announced between turns; the ended turn keeps what it was written with,
 // and the next turn carries the limit without asking again.
 func TestContextWindowLateLimitBetweenTurns(t *testing.T) {
@@ -2189,6 +2320,7 @@ func TestContextWindowAskOncePerTurn(t *testing.T) {
 	})
 	r.send("m1", "probe")
 	r.waitKind(event.KindTurnEnded, 1)
+	waitFor(t, "the turn's ask reached the server", func() bool { return f.modelListCount() >= 2 })
 	if n := f.modelListCount(); n != 2 {
 		t.Errorf("%d model list reads after a three-step turn, want the first and one for the turn", n)
 	}

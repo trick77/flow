@@ -258,7 +258,7 @@ against targeted escapes.
   turns: restarted on the next message. Start failure: the turn ends `error` / `adapter`. A sidecar refusing its start
   line is killed. Host stop: `host.shutdown` (the host's own, or an immediate one), stdin closed, 40 s (past the
   sidecar's 30 s interrupt grace, so Claude Code closes in order), SIGTERM, 5 s, SIGKILL to the process group: at
-  most 45 s (`claude.StopLimit`), below systemd's 90 s stop timeout.
+  most 45 s (`claude.StopLimit`), plus at most 1 s for the stderr tail, below systemd's 90 s stop timeout.
 - **Reattach.** On start flowd lists `flow-session-*`/`flow-term-*` units (`systemctl list-units`), connects to
   each socket, sends `hello` (`hostproto`). A host started from an older release keeps running it (versioned
   release dirs, `layout.Release`; hosts start from the release's own binary, not the symlink) until it stops; its

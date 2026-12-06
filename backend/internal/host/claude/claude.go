@@ -21,13 +21,18 @@ import (
 // Stop bounds. The sidecar's immediate shutdown interrupts a running turn and waits up to its own grace
 // (sidecar/src/session.ts interruptGraceMs, 30 s) for the turn to end before it closes Claude Code, and its SIGTERM
 // handler awaits that same shutdown; so the host waits past that grace before SIGTERM, then KillWait before SIGKILL.
-// StopLimit is the one total bound, below systemd's default stop timeout (90 s).
+// StopLimit is the one total bound, below systemd's default stop timeout (90 s); the stderr tail wait of at most
+// stderrTailWait comes on top.
 const (
 	SidecarInterruptGrace = 30 * time.Second
 	DefaultShutdownWait   = SidecarInterruptGrace + 10*time.Second
 	DefaultKillWait       = 5 * time.Second
 	StopLimit             = DefaultShutdownWait + DefaultKillWait
 )
+
+// stderrTailWait bounds how long reap waits for the stderr reader after the exit; the sidecar's own last lines are
+// read within milliseconds, only a process holding the pipe reaches the bound.
+const stderrTailWait = time.Second
 
 // Config wires an Adapter.
 type Config struct {
@@ -507,15 +512,15 @@ func (a *Adapter) spawn() (*proc, error) {
 	_ = errW.Close()
 	stdin := inW
 	a.cfg.Log.Info("sidecar started", "pid", cmd.Process.Pid, "resume", st.Resume, "record", a.cfg.RecordPath != "")
-	p := &proc{cmd: cmd, stdin: stdin, stdout: outR, startID: id, session: a.cfg.Session.ID, drafts: make(chan event.EventDraft, 64),
-		exited: make(chan struct{}), quit: make(chan struct{}), inWake: make(chan struct{}, 1), log: a.cfg.Log}
+	p := &proc{cmd: cmd, stdin: stdin, stdout: outR, stderr: errR, startID: id, session: a.cfg.Session.ID, drafts: make(chan event.EventDraft, 64),
+		exited: make(chan struct{}), quit: make(chan struct{}), inWake: make(chan struct{}, 1),
+		stderrDone: make(chan struct{}), log: a.cfg.Log}
 	p.queue = append(p.queue, line)
-	stderrDone := make(chan struct{})
 	go p.writeLoop()
 	go p.readLoop()
 	go func() {
 		logStderr(errR, a.cfg.StderrCap, a.cfg.Log)
-		close(stderrDone)
+		close(p.stderrDone)
 	}()
 	go func() {
 		p.waitErr = cmd.Wait()
@@ -523,7 +528,7 @@ func (a *Adapter) spawn() (*proc, error) {
 		// Its last words are still in the pipe: read them to the end, unless a process it started holds the pipe
 		// open past the bound.
 		select {
-		case <-stderrDone:
+		case <-p.stderrDone:
 		case <-time.After(a.cfg.KillWait):
 		}
 		_ = errR.Close()
@@ -536,6 +541,7 @@ type proc struct {
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
 	stdout  *os.File
+	stderr  *os.File // read end; reap closes it when a process the sidecar started holds the pipe
 	startID string
 	session string
 	log     *slog.Logger
@@ -544,9 +550,11 @@ type proc struct {
 	drafts   chan event.EventDraft // closed at the end of stdout
 	exited   chan struct{}         // closed once it exited; waitErr is set then
 	waitErr  error
-	quit     chan struct{} // closed when nobody takes drafts any more
-	quitOnce sync.Once
-	killOnce sync.Once
+	// stderrDone is closed once the stderr reader returned (EOF, or the read end closed).
+	stderrDone chan struct{}
+	quit       chan struct{} // closed when nobody takes drafts any more
+	quitOnce   sync.Once
+	killOnce   sync.Once
 
 	mu      sync.Mutex
 	queue   [][]byte
@@ -702,8 +710,11 @@ func (p *proc) waitFor(d time.Duration, forward func(event.EventDraft)) bool {
 	}
 }
 
-// reap passes on the rest of the output and returns once the sidecar exited and its stdout ended; after wait it
-// kills the group and closes stdout (a process it started may hold the pipe open).
+// reap passes on the rest of the output and returns once the sidecar exited, its stdout ended and its stderr reader
+// returned; after wait it kills the group and closes stdout (a process it started may hold the pipe open). Then it
+// waits for the stderr reader at most stderrTailWait; past that (a process it started holds stderr open) it closes
+// the read end and waits for the reader to return on it. Its last stderr lines are thus journalled before a stop or
+// a turn's end returns, even when the host exits right after.
 func (p *proc) reap(wait time.Duration, forward func(event.EventDraft)) {
 	defer p.quitOnce.Do(func() { close(p.quit) })
 	t := time.NewTimer(wait)
@@ -729,6 +740,14 @@ func (p *proc) reap(wait time.Duration, forward func(event.EventDraft)) {
 			}
 			_ = p.stdout.Close()
 		}
+	}
+	st := time.NewTimer(stderrTailWait)
+	defer st.Stop()
+	select {
+	case <-p.stderrDone:
+	case <-st.C:
+		_ = p.stderr.Close()
+		<-p.stderrDone
 	}
 }
 
