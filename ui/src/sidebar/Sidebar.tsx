@@ -1010,12 +1010,7 @@ export function Sidebar({
         open={open}
         onToggle={() => folds.toggle("settled", true)}
       />,
-      open ? (
-        <>
-          <p className="sb-empty">{t("settledHint")}</p>
-          {rows("settled", settled)}
-        </>
-      ) : null,
+      open ? rows("settled", settled) : null,
     );
   };
 
