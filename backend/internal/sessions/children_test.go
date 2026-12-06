@@ -164,8 +164,11 @@ func TestChildCreate(t *testing.T) {
 	}
 	// flowd sends the request again (a new stream): the same session, no second one.
 	raw, _ := json.Marshal(in)
-	again := r.svc.decide(t.Context(), flowdproto.ControlRequest{ID: "req-1", Session: par,
+	again, after := r.svc.decide(t.Context(), flowdproto.ControlRequest{ID: "req-1", Session: par,
 		Kind: flowdproto.ControlChildCreate, Data: raw})
+	if after != nil {
+		t.Error("a create returned an after")
+	}
 	if info(t, again).Session != child.ID {
 		t.Errorf("again: %s", again.Data)
 	}

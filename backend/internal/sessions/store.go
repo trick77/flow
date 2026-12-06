@@ -1,7 +1,7 @@
 // Package sessions is Flow's side of sessions: creation with worktrees, following every session's event log through
 // flowd and mirroring its status into the database (owner: sessions area, docs/ownership.md). The child-session
-// rules are decided here (children.go: flowd's control stream); the reports a started session sends its parent are
-// not built yet.
+// rules are decided here (children.go: flowd's control stream), and the reports a started session sends its parent
+// (reports.go).
 package sessions
 
 import (
@@ -76,6 +76,11 @@ type Store interface {
 	HelperTitle(ctx context.Context, id, title string) (applied bool, err error)
 	// ApplyMirror records progress through the log; it never moves LastSeq backwards.
 	ApplyMirror(ctx context.Context, id string, m Mirror) error
+	// Unreported lists the sessions not archived, started by another session, whose status is done, failed or
+	// waiting for the owner and not told their parent yet (status_seq > reported_seq), oldest status first.
+	Unreported(ctx context.Context) ([]Session, error)
+	// MarkReported records that the parent was told the session's status up to seq; it never moves backwards.
+	MarkReported(ctx context.Context, id string, seq int64) error
 	MarkSeen(ctx context.Context, id string, seq int64) error
 	// SettleIdle sets aside (settled_at = now) every session quiet since before that nothing keeps in the main
 	// list: not archived, not set aside already, not pinned, seen, idle, done or failed, and not brought back by the

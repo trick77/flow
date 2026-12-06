@@ -133,8 +133,8 @@ type Service struct {
 	MaxChildren int
 	// RecordWait records a child.wait as a metering wait (metering.Recorder.RecordWait); nil: not recorded.
 	RecordWait func(ctx context.Context, w metering.Wait) error
-	// childWaitTick overrides the const of the same name (tests); 0: the const.
-	childWaitTick time.Duration
+	// childWaitTick and reportTick override the consts of the same names (tests); 0: the const.
+	childWaitTick, reportTick time.Duration
 
 	// settling holds RunSettle started by GoSettle (WaitSettle waits for it).
 	settling sync.WaitGroup
@@ -144,6 +144,8 @@ type Service struct {
 	recapping sync.WaitGroup
 	// controlling holds RunControl started by GoControl and the control requests it runs (WaitControl waits for them).
 	controlling sync.WaitGroup
+	// reporting holds RunReports started by GoReports (WaitReports waits for it).
+	reporting sync.WaitGroup
 	// titling holds the background title calls (FlushTitles and tests wait for them).
 	titling sync.WaitGroup
 	// recovering holds the read-backs of the sessions' schedules after Start (tests wait for them); recoverOne lets
@@ -189,6 +191,11 @@ type Service struct {
 	// inflight holds the control requests a run is under way for, by request id: flowd sends an unanswered one again
 	// on every new stream. An entry goes when its run replied.
 	inflight map[string]bool
+	// waitHolds counts, per session, the child.waits running that name it: its report waits for them, as the
+	// wait's answer may tell the parent the same state. An entry goes with its last wait.
+	waitHolds map[string]int
+	// reportKick wakes RunReports (kickReports); made on first use.
+	reportKick chan struct{}
 
 	// toolSets is, per session, the tool set "session tools" last logged: init comes with every turn, the line only
 	// on a change. Dropped when the session's follower ends.
