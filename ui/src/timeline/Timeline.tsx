@@ -417,8 +417,8 @@ export function Timeline({
     if (shown) pin();
   }, [shown, pin]);
   // The running turn's latest group, when it is the last item: its line is
-  // the working indicator, with the clock and the step or the thinking
-  // estimate. Anything below it (the agent's text, a card) hands that to the
+  // the working indicator, with the clock and the step or "Thinking…".
+  // Anything below it (the agent's text, a card) hands that to the
   // indicator at the bottom: one live indication, always the lowest.
   const last = folded.items[folded.items.length - 1];
   const tail =

@@ -716,6 +716,8 @@ describe("provider messages the timeline does not show", () => {
     const f = foldRaw(thinking);
     expect(rows(f)).toEqual([]);
     expect(f.thinking).toEqual({});
+    // One marker object for every fold: memoized items keep their props.
+    expect(foldRaw(thinking.slice(0, 2)).thinking).toBe(f.thinking);
 
     // Over once the agent does something else, or the turn ends.
     const tool = mk(
@@ -734,8 +736,6 @@ describe("provider messages the timeline does not show", () => {
     expect(
       foldRaw([...thinking, pt("command_lifecycle", {}, 4)]).thinking,
     ).toEqual({});
-    // Without a readable estimate: the indicator all the same.
-    expect(foldRaw([started, pt(THINKING, { x: 1 }, 2)]).thinking).toEqual({});
     // Not while the answer streams already.
     expect(
       foldEvents({
@@ -744,6 +744,12 @@ describe("provider messages the timeline does not show", () => {
         live: [{ blockId: "b", text: "Here" }],
       }).thinking,
     ).toBeUndefined();
+  });
+
+  it("shows the indicator for a truncated thinking message too, no raw row", () => {
+    const f = foldRaw([started, pt(THINKING, '{"estimated', 2, true)]);
+    expect(rows(f)).toEqual([]);
+    expect(f.thinking).toEqual({});
   });
 
   describe("task bookends", () => {

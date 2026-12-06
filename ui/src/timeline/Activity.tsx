@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, interruptTurn } from "../api";
@@ -1156,8 +1156,14 @@ function NoteRowView({ row }: { row: NoteRow }) {
   );
 }
 
-// ThoughtRowView is the agent's thinking, shown in full on the row.
-function ThoughtRowView({ row }: { row: ThoughtRow }) {
+// ThoughtRowView is the agent's thinking, shown in full on the row. Memoized:
+// the fold hands out a new row object only when the row changed, so an open
+// group does not parse every thought's Markdown again on each event.
+const ThoughtRowView = memo(function ThoughtRowView({
+  row,
+}: {
+  row: ThoughtRow;
+}) {
   return (
     <div className={row.nested ? "trow nested" : "trow"} data-testid={row.key}>
       <TraceIcon spin={false} name="info" />
@@ -1168,7 +1174,7 @@ function ThoughtRowView({ row }: { row: ThoughtRow }) {
       </div>
     </div>
   );
-}
+});
 
 function TaskHead({ row }: { row: TaskRow }) {
   const { t } = useTranslation("timeline");
