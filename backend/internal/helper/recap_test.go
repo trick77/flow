@@ -37,7 +37,7 @@ func TestRecap_parsedAndMetered(t *testing.T) {
 		t.Errorf("request %+v", req)
 	}
 	want := "Title: Rename the project\n\nEntries so far:\n1. The owner asked for a rename.\n\n" +
-		"Since the last entry:\n[owner] Go ahead.\n[agent] Renamed it."
+		"Since the last entry:\n[person] Go ahead.\n[agent] Renamed it."
 	if req.Messages[1].Text != want {
 		t.Errorf("user message %q", req.Messages[1].Text)
 	}
@@ -223,7 +223,7 @@ func TestRecapMessage(t *testing.T) {
 		{RecapPullRequest, "#7 opened"},
 		{RecapAgent, strings.Repeat("ä", 2000)},
 	}})
-	want := "Title: Fix the build\n\nEntries so far: none\n\nSince the last entry:\n[owner] please fix it\n" +
+	want := "Title: Fix the build\n\nEntries so far: none\n\nSince the last entry:\n[person] please fix it\n" +
 		"[commit] abc123 ci: fix\n[pull request] #7 opened\n[agent] " + strings.Repeat("ä", RecapItemRunes)
 	if !ok || msg != want {
 		t.Errorf("message %q, %v", msg, ok)

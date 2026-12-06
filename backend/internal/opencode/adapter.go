@@ -4014,10 +4014,10 @@ const toolsInstructionKey = "flow-tools"
 const toolsInstruction = "`flow` MCP: `list_projects` when a task spans other repositories. Never ask for secrets " +
 	"in chat: `request_secret`. " + previewSentence
 
-// previewSentence is the same in the Claude adapter's note (claude.mcpNote): the owner opens nothing on the
-// sandbox's loopback, so a dev server or a written file reaches them only through the address preview returns.
-const previewSentence = "The owner can't reach this sandbox's localhost: for a dev server or an HTML file, call " +
-	"`preview` and give them its address."
+// previewSentence is the same in the Claude adapter's note (claude.mcpNote): nothing outside the sandbox opens its
+// loopback, so a dev server or a written file is reached only through the address preview returns.
+const previewSentence = "Nobody outside this sandbox reaches its localhost: for a dev server or an HTML file, call " +
+	"`preview` and give its address."
 
 // applyMode switches the session's agent and rules; before the first create the create carries both, so there is
 // nothing to do. Each call leaves the session holding the old and the new side for a moment, so the state in between

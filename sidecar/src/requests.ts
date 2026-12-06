@@ -201,7 +201,7 @@ const QUESTION_DECLINED =
 // the tool never runs then. Word for word secretDeclined of the OpenCode
 // adapter (backend/internal/opencode).
 const SECRET_DECLINED =
-  "The owner declined. Continue without it or stop; do not ask for it in chat.";
+  "Declined. Continue without it or stop; do not ask for it in chat.";
 
 // secretRejection is the deny message of a secret request: the owner's note,
 // if any, then SECRET_DECLINED. secretRejection of the OpenCode adapter

@@ -118,7 +118,7 @@ func TestOutputText(t *testing.T) {
 // No slack: every character costs on every request, so any change in length needs the approved number moved.
 func TestToolsInstructionBudget(t *testing.T) {
 	t.Parallel()
-	const approved = 238
+	const approved = 236
 	switch n := len(toolsInstruction); {
 	case n > approved:
 		t.Errorf("toolsInstruction %d chars, approved %d: a longer note needs the owner's word", n, approved)

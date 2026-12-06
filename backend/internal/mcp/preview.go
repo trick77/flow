@@ -19,11 +19,12 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
-const previewDescription = "Returns the address under which the owner can open a dev server you started " +
-	"(`port`) or files you wrote (`paths`). Give them that address, never a localhost or 127.0.0.1 one."
+const previewDescription = "Returns the address under which a dev server you started (`port`) or files you " +
+	"wrote (`paths`) open outside this sandbox. Give that address, never a localhost or 127.0.0.1 one."
 
 const (
-	previewOff        = "Previews are not set up on this Flow installation; the owner cannot open it from here."
+	previewOff = "Previews are not set up on this Flow installation; nothing here can be opened from outside " +
+		"the sandbox."
 	previewUnreadable = "The preview settings cannot be read."
 	previewNoSession  = "This session has no preview address."
 	previewNoArgs     = "Give a `port`, `paths`, or `requests`."
@@ -95,7 +96,7 @@ func (s *server) previewTool() tool {
 					"description": "Files to open, absolute or relative to the working directory, inside one of " +
 						"the session's worktrees."},
 				"requests": map[string]any{"type": "integer", "minimum": 1, "maximum": maxPreviewRequests,
-					"description": "List the last n requests the owner's browser made to this session's previews."},
+					"description": "List the last n requests browsers made to this session's previews."},
 				"errors": map[string]any{"type": "boolean",
 					"description": "With requests: only those answered 400 or above."},
 			},

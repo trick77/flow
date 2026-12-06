@@ -216,7 +216,7 @@ const badSecretRequest = "request_secret needs a name (lowercase letters, digits
 
 // secretDeclined is what the agent hears when a request_secret prompt ends without a value: the tool never runs then.
 // The sidecar's SECRET_DECLINED is the same text.
-const secretDeclined = "The owner declined. Continue without it or stop; do not ask for it in chat." //nolint:gosec // a message, not a credential
+const secretDeclined = "Declined. Continue without it or stop; do not ask for it in chat." //nolint:gosec // a message, not a credential
 
 // secretRejection is the message of a rejected request_secret prompt: the owner's note, if any, then secretDeclined.
 // The sidecar's secretRejection builds the same.

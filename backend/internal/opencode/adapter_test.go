@@ -2680,8 +2680,8 @@ func TestMCPInstruction(t *testing.T) {
 	}
 	if !strings.Contains(got[0].value, "`flow` MCP") || !strings.Contains(got[0].value, "`list_projects`") ||
 		!strings.Contains(got[0].value, "Never ask for secrets in chat: `request_secret`.") ||
-		!strings.HasSuffix(got[0].value, "The owner can't reach this sandbox's localhost: for a dev server or an "+
-			"HTML file, call `preview` and give them its address.") {
+		!strings.HasSuffix(got[0].value, "Nobody outside this sandbox reaches its localhost: for a dev server or an "+
+			"HTML file, call `preview` and give its address.") {
 		t.Errorf("instruction %q", got[0].value)
 	}
 	if keys := f.instructionDeleteKeys(); slices.Contains(keys, "flow-tools") {

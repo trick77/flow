@@ -18,7 +18,7 @@ const TaskRecap = "recap"
 
 // Kinds of a RecapItem.
 const (
-	RecapOwner       = "owner"        // a message of the owner (or of the parent session to its child)
+	RecapOwner       = "person"       // a message of the person (or of the parent session to its child)
 	RecapAgent       = "agent"        // the agent's last reply of a turn
 	RecapCommit      = "commit"       // commits added
 	RecapPullRequest = "pull_request" // a pull request opened or changed
@@ -66,14 +66,14 @@ type RecapResult struct {
 	InputFault bool
 }
 
-const recapPrompt = "You keep the log of a coding session between an owner and a coding agent. You get the " +
-	"session's title, the log entries written so far, and what happened since the last entry: the owner's " +
+const recapPrompt = "You keep the log of a coding session between a person and a coding agent. You get the " +
+	"session's title, the log entries written so far, and what happened since the last entry: the person's " +
 	"messages, the agent's final reply of each turn, commits and pull requests. Answer in plain text without " +
 	"Markdown, in two parts, each starting on its own line with its label. ENTRY: one to three sentences on what " +
 	"happened since the last entry: what was asked, decided, built, rejected or left open. RECAP: at most six " +
 	"sentences that sum up the whole session from all entries and the new one: what it was about, what came of " +
 	"it, what is still open. Write only what the material says, no guesses and no filler, in the language the " +
-	"owner writes in. The two labels stay exactly ENTRY: and RECAP:, in English and upper case, whatever the " +
+	"person writes in. The two labels stay exactly ENTRY: and RECAP:, in English and upper case, whatever the " +
 	"language of the text."
 
 // Recap asks the model for the log entry on in.Delta and a new recap of the whole session. ok false when Delta holds

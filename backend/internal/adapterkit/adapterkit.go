@@ -99,7 +99,7 @@ func NotRun(messageID string) event.EventDraft {
 // Refusal answers a request of kind (permission.requested, question.asked, anything else as a plan) for an owner
 // who never saw it: deny, an empty answer that says so, or reject. Host and adapter refuse alike.
 func Refusal(session string, kind event.EventKind, requestID string) (event.Command, error) {
-	const why = "This request could not be shown to the owner."
+	const why = "This request could not be shown."
 	id := "refuse-" + requestID
 	switch kind {
 	case event.KindPermissionRequested:
