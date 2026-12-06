@@ -167,6 +167,41 @@ func TestQuestionPlanInterruptAndStop(t *testing.T) {
 	}
 }
 
+// A declined reply resolves the question as declined and the turn goes on.
+func TestQuestionDeclined(t *testing.T) {
+	f := newSession(t)
+	f.Script = func(string) []event.EventDraft {
+		return []event.EventDraft{draft(t, event.KindQuestionAsked, event.QuestionAsked{RequestID: "q1"})}
+	}
+	send(t, f, cmd(t, "a", event.CmdMessageSend, event.MessageSend{MessageID: "a", Text: "ask",
+		Origin: event.MessageOriginUser}))
+	send(t, f, cmd(t, "qd", event.CmdQuestionReply, event.QuestionReply{RequestID: "q1", Declined: true}))
+	got := strings.Join(kinds(t, f), " ")
+	if want := "question.asked status:question question.resolved status:working turn.ended status:done"; !strings.Contains(got, want) {
+		t.Errorf("log lacks %q:\n%s", want, got)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st, _ := f.Session(ctx, sid)
+	var resolved *event.QuestionResolved
+	for e, err := range f.Events(ctx, sid, 0) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.Kind == event.KindQuestionResolved {
+			p, _ := e.Payload()
+			resolved = p.(*event.QuestionResolved)
+		}
+		if e.Seq == st.LastSeq {
+			break
+		}
+	}
+	if resolved == nil || resolved.Outcome != event.QuestionOutcomeDeclined || len(resolved.Answers) != 0 ||
+		resolved.Text != "" {
+		t.Errorf("question.resolved %+v, want declined", resolved)
+	}
+}
+
 // An archive whose cleanup fails stops the host and keeps the worktrees; once it works again, they go.
 func TestArchiveCleanupFails(t *testing.T) {
 	f := newSession(t)

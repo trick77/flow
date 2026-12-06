@@ -489,7 +489,7 @@
         "text": { "type": "string", "description": "Free text instead of or besides the options." }
       }
     },
-    "QuestionOutcome": { "type": "string", "enum": ["answered", "expired"] },
+    "QuestionOutcome": { "type": "string", "enum": ["answered", "declined", "expired"] },
     "QuestionResolved": {
       "type": "object",
       "required": ["requestId", "outcome"],
@@ -744,7 +744,8 @@
       "properties": {
         "requestId": { "type": "string" },
         "answers": { "type": "array", "items": { "$ref": "#/$defs/Answer" } },
-        "text": { "type": "string" }
+        "text": { "type": "string" },
+        "declined": { "type": "boolean", "description": "The owner declines to answer: no answers, no text. The agent is told so and the turn goes on." }
       }
     },
     "PlanReplyDecision": { "type": "string", "enum": ["approved", "rejected"] },

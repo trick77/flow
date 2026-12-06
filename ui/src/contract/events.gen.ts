@@ -483,8 +483,8 @@ export interface Answer {
   text?: string;
 }
 
-export type QuestionOutcome = "answered" | "expired";
-export const QUESTION_OUTCOME_VALUES: readonly QuestionOutcome[] = ["answered", "expired"];
+export type QuestionOutcome = "answered" | "declined" | "expired";
+export const QUESTION_OUTCOME_VALUES: readonly QuestionOutcome[] = ["answered", "declined", "expired"];
 
 export interface QuestionResolved {
   requestId: string;
@@ -752,6 +752,8 @@ export interface QuestionReply {
   requestId: string;
   answers?: Answer[];
   text?: string;
+  /** The owner declines to answer: no answers, no text. The agent is told so and the turn goes on. */
+  declined?: boolean;
 }
 
 export type PlanReplyDecision = "approved" | "rejected";

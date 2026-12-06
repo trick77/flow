@@ -644,8 +644,12 @@ func (f *Fake) apply(h *host, cmd string, p any) {
 		}
 	case *event.QuestionReply:
 		if h.waitFor == p.RequestID {
-			f.append(h, event.KindQuestionResolved, cmd, event.QuestionResolved{RequestID: p.RequestID,
-				Outcome: event.QuestionOutcomeAnswered, Answers: p.Answers, Text: p.Text})
+			resolved := event.QuestionResolved{RequestID: p.RequestID, Outcome: event.QuestionOutcomeAnswered,
+				Answers: p.Answers, Text: p.Text}
+			if p.Declined {
+				resolved = event.QuestionResolved{RequestID: p.RequestID, Outcome: event.QuestionOutcomeDeclined}
+			}
+			f.append(h, event.KindQuestionResolved, cmd, resolved)
 			f.resume(h)
 		}
 	case *event.PlanReply:

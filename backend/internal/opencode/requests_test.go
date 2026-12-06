@@ -502,6 +502,27 @@ func TestRequests_questionAnswers(t *testing.T) {
 			t.Errorf("calls %+v, want %+v", r.calls, want)
 		}
 	})
+	t.Run("declined withdraws", func(t *testing.T) {
+		r := &fakeReplier{}
+		q := newRequests(r, nil)
+		q.frame(t.Context(), questionForm(t, "q0", "Mode", "Which mode?", ""), true)
+		q.questionReply(t.Context(), event.QuestionReply{RequestID: "frm_1", Declined: true})
+		want := replyCall{kind: "withdraw", id: "frm_1"}
+		if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0], want) {
+			t.Errorf("calls %+v, want %+v", r.calls, want)
+		}
+	})
+	t.Run("declined withdraws despite answers", func(t *testing.T) {
+		r := &fakeReplier{}
+		q := newRequests(r, nil)
+		q.frame(t.Context(), questionForm(t, "q0", "Mode", "Which mode?", "", "fast", "safe"), true)
+		q.questionReply(t.Context(), event.QuestionReply{RequestID: "frm_1", Declined: true,
+			Answers: []event.Answer{{QuestionID: "q0", OptionIds: []string{"fast"}}}, Text: "go"})
+		want := replyCall{kind: "withdraw", id: "frm_1"}
+		if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0], want) {
+			t.Errorf("calls %+v, want %+v", r.calls, want)
+		}
+	})
 	t.Run("option and text", func(t *testing.T) {
 		r := &fakeReplier{}
 		q := newRequests(r, nil)

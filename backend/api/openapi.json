@@ -421,7 +421,7 @@
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }, { "$ref": "#/components/parameters/RequestID" }],
       "post": {
         "tags": ["timeline"], "operationId": "replyQuestion", "x-flow-area": "timeline",
-        "summary": "Answer a question", "description": "Chosen options and/or free text per question (ids from question.asked), or one text typed in the composer for every question. A reply that answers nothing, an answer without questionId, or text past 64 KiB is invalid_request. One reply per request: a repeat changes nothing; a request no longer open (or a stopped sandbox, never started for it) is request_not_pending.",
+        "summary": "Answer a question", "description": "Chosen options and/or free text per question (ids from question.asked), or one text typed in the composer for every question. declined: true closes the question unanswered: the agent is told the owner declined and the turn continues. A reply that answers nothing without declined, declined together with answers or text, an answer without questionId, or text past 64 KiB is invalid_request. One reply per request: a repeat changes nothing; a request no longer open (or a stopped sandbox, never started for it) is request_not_pending.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/QuestionAnswer" } } } },
         "responses": { "204": { "description": "Delivered." }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -1320,7 +1320,8 @@
         "type": "object",
         "properties": {
           "answers": { "type": "array", "items": { "$ref": "#/components/schemas/Answer" } },
-          "text": { "type": "string", "description": "Answer typed in the composer." }
+          "text": { "type": "string", "description": "Answer typed in the composer." },
+          "declined": { "type": "boolean", "description": "Decline the question instead of answering it; answers and text must be absent." }
         }
       },
       "PlanReplyDecision": { "type": "string", "enum": ["approved", "rejected"] },
