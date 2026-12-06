@@ -96,6 +96,7 @@
 .plus-disc {
   display: grid;
   place-items: center;
+  flex: 0 0 auto;
   width: 20px;
   height: 20px;
   border-radius: 50%;
@@ -103,9 +104,9 @@
   color: var(--color-ink);
 }
 .plus-disc svg.i {
-  width: 13px;
-  height: 13px;
-  stroke-width: 2.2;
+  width: 14px;
+  height: 14px;
+  stroke-width: 2;
 }
 
 /* The search (a magnifier icon, no field: owner decision; Cmd/Ctrl+K too)
