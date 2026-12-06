@@ -4047,7 +4047,8 @@ func TestDeliveryTimeout(t *testing.T) {
 // An interrupt ends the running turn exactly once: a confirmed one through the frames, an unconfirmed one through
 // its grace, and a refused call leaves the turn open.
 func TestInterrupt(t *testing.T) {
-	// Serial: the refused-call case failed under the full suite's parallel load.
+	// Serial. Each stop goes to a turn that is live with its step counted: one sent before the delivery is asked again
+	// once the turn goes live (stopAgain), which under load ended the refused case and cut the confirmed one short.
 	t.Run("confirmed", func(t *testing.T) {
 		f := newFake(t)
 		f.interruptReplyFor = func(n int) bool { return n >= 1 }
@@ -4069,7 +4070,7 @@ func TestInterrupt(t *testing.T) {
 		}
 		r := newRig(t, opts{serve: f})
 		r.send("m1", "hold")
-		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+		waitFor(t, "the turn live", func() bool { return count(r.events(), event.KindContextUpdated) >= 1 })
 		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
 			t.Fatal(err)
 		}
@@ -4110,7 +4111,7 @@ func TestInterrupt(t *testing.T) {
 		}
 		r := newRig(t, opts{serve: f, interruptGrace: 100 * time.Millisecond})
 		r.send("m1", "hold")
-		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+		waitFor(t, "the turn live", func() bool { return count(r.events(), event.KindContextUpdated) >= 1 })
 		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
 			t.Fatal(err)
 		}
@@ -4141,7 +4142,7 @@ func TestInterrupt(t *testing.T) {
 		}
 		r := newRig(t, opts{serve: f})
 		r.send("m1", "hold")
-		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+		waitFor(t, "the turn live", func() bool { return count(r.events(), event.KindContextUpdated) >= 1 })
 		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
 			t.Fatal(err)
 		}
