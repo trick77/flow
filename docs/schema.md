@@ -767,6 +767,7 @@ Go types:
 | `turn_end_seq` | INTEGER | no | `0` |  |
 | `recap_closed` | INTEGER | no | `0` |  |
 | `log_dropped` | INTEGER | no | `0` |  |
+| `last_text` | TEXT | no | `''` |  |
 
 Foreign keys:
 
@@ -1193,6 +1194,7 @@ erDiagram
         INTEGER turn_end_seq
         INTEGER recap_closed
         INTEGER log_dropped
+        TEXT last_text
     }
     project_repos }o--|| projects : "project_id"
     session_recap_entries }o--|| sessions : "session_id"

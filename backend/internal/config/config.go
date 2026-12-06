@@ -69,6 +69,9 @@ type Config struct {
 	// SessionSettleDays: a session quiet that many days is set aside by the server (sessions.Service.RunSettle);
 	// 0 turns the rule off.
 	SessionSettleDays int
+	// MaxChildSessions is how many sessions one session may have started and not yet archived
+	// (sessions.Service.MaxChildren).
+	MaxChildSessions int
 	// SessionIdleStop: a running session host without activity that long is stopped (sessions.Service.RunIdle);
 	// 0 turns the rule off.
 	SessionIdleStop time.Duration
@@ -163,6 +166,13 @@ const DefaultSessionIdleStop = 60 * time.Minute
 // maxSessionSettleDays bounds BACKEND_SESSION_SETTLE_DAYS: ten years.
 const maxSessionSettleDays = 3650
 
+// DefaultMaxChildSessions is BACKEND_MAX_CHILD_SESSIONS when unset.
+const DefaultMaxChildSessions = 5
+
+// maxMaxChildSessions bounds BACKEND_MAX_CHILD_SESSIONS: every started session is a running agent in the one
+// sandbox.
+const maxMaxChildSessions = 50
+
 // DefaultJanitorHours is the janitor's interval when BACKEND_JANITOR_HOURS is unset: once a day.
 const DefaultJanitorHours = 24
 
@@ -200,6 +210,7 @@ func Load(getenv func(string) string) (Config, error) {
 		SandboxReservedCPUs: r.Int("BACKEND_SANDBOX_RESERVED_CPUS", DefaultSandboxReservedCPUs),
 		SessionReplay:       r.Bool("BACKEND_SESSION_REPLAY", false),
 		SessionSettleDays:   r.Int("BACKEND_SESSION_SETTLE_DAYS", DefaultSessionSettleDays),
+		MaxChildSessions:    r.Int("BACKEND_MAX_CHILD_SESSIONS", DefaultMaxChildSessions),
 		SessionIdleStop:     r.Duration("BACKEND_SESSION_IDLE_STOP", DefaultSessionIdleStop),
 		JanitorHours:        r.Int("BACKEND_JANITOR_HOURS", DefaultJanitorHours),
 		JanitorCacheGB:      r.Int("BACKEND_JANITOR_CACHE_GB", DefaultJanitorCacheGB),
@@ -228,6 +239,9 @@ func Load(getenv func(string) string) (Config, error) {
 	// Ten years is the bound: far above it the days overflow a time.Duration.
 	if cfg.SessionSettleDays < 0 || cfg.SessionSettleDays > maxSessionSettleDays {
 		r.Fail("BACKEND_SESSION_SETTLE_DAYS: want 0 (off) to %d", maxSessionSettleDays)
+	}
+	if cfg.MaxChildSessions < 1 || cfg.MaxChildSessions > maxMaxChildSessions {
+		r.Fail("BACKEND_MAX_CHILD_SESSIONS: want 1 to %d", maxMaxChildSessions)
 	}
 	if cfg.SessionIdleStop < 0 {
 		r.Fail("BACKEND_SESSION_IDLE_STOP: want 0 (off) or a duration above zero")

@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/httpapi"
@@ -30,6 +31,29 @@ var orchestrated = apitypes.Composition{
 		{Name: "Explore", Model: "claude-sonnet-5-5", Effort: apitypes.EffortMedium},
 		{Name: "implementer", Model: "claude-opus-5-5", Effort: apitypes.EffortMedium},
 	},
+}
+
+// implementer is what a session started by an orchestrator runs on: the composition's implementer role. The one
+// place that names it; a composition whose implementer sits with another provider changes only this.
+//
+//nolint:unparam // the provider is the point: a composition whose implementer sits with another provider changes only this
+func implementer() (provider apitypes.Provider, model string, effort apitypes.Effort) {
+	i := slices.IndexFunc(orchestrated.Subagents, func(r apitypes.CompositionRole) bool { return r.Name == "implementer" })
+	if i < 0 {
+		return apitypes.ProviderClaude, claudeDefaultModel, apitypes.EffortDefault
+	}
+	return apitypes.ProviderClaude, orchestrated.Subagents[i].Model, orchestrated.Subagents[i].Effort
+}
+
+// defaultModel is the catalog's default model of a provider ("" for one the catalog does not list).
+func defaultModel(p apitypes.Provider) string {
+	switch p {
+	case apitypes.ProviderClaude:
+		return claudeDefaultModel
+	case apitypes.ProviderOpencode:
+		return opencodeInfo(nil).DefaultModel
+	}
+	return ""
 }
 
 // claudeEfforts are the efforts Claude Code takes (the SDK's EffortLevel), least to most, offered for every model:

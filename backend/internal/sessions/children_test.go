@@ -1,0 +1,596 @@
+package sessions
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/metering"
+	"github.com/trick77/flow/internal/projects"
+)
+
+// childRig is a rig whose control loop and followers run, with a parent session made by the owner.
+func childRig(t *testing.T, parentBody string) (*rig, string) {
+	t.Helper()
+	r := newRig(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(func() {
+		cancel()
+		r.svc.WaitControl()
+	})
+	if err := r.svc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.GoControl(ctx)
+	w := create(t, r, parentBody)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create parent: %d %s", w.Code, w.Body)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	return r, s.Summary.ID
+}
+
+const parentAuto = `{"projectId":"p1","repoIds":["r1"],"provider":"claude","claudeAuth":"api_key",
+	"model":"claude-sonnet-5-5","effort":"high","mode":"auto","title":"parent"}`
+
+// ask raises a control request as flowd does and returns Flow's reply.
+func ask(t *testing.T, r *rig, id, session string, kind flowdproto.ControlKind, data any) flowdproto.ControlReply {
+	t.Helper()
+	raw, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	rep, err := r.sb.api.Request(ctx, flowdproto.ControlRequest{ID: id, Session: session, Kind: kind, Data: raw})
+	if err != nil {
+		t.Fatalf("%s %s: %v", kind, id, err)
+	}
+	return rep
+}
+
+// info decodes a ChildInfo reply.
+func info(t *testing.T, rep flowdproto.ControlReply) flowdproto.ChildInfo {
+	t.Helper()
+	if rep.Error != "" {
+		t.Fatalf("refused: %s %s", rep.Error, rep.Data)
+	}
+	var out flowdproto.ChildInfo
+	if err := json.Unmarshal(rep.Data, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// infos decodes a []ChildInfo reply.
+func infos(t *testing.T, rep flowdproto.ControlReply) []flowdproto.ChildInfo {
+	t.Helper()
+	if rep.Error != "" {
+		t.Fatalf("refused: %s %s", rep.Error, rep.Data)
+	}
+	var out []flowdproto.ChildInfo
+	if err := json.Unmarshal(rep.Data, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// refused checks a reply is a refusal with code and a sentence for the agent.
+func refused(t *testing.T, rep flowdproto.ControlReply, code apitypes.ErrorCode) {
+	t.Helper()
+	var detail string
+	if rep.Error != string(code) || json.Unmarshal(rep.Data, &detail) != nil || detail == "" {
+		t.Errorf("reply %s %s, want %s with a detail", rep.Error, rep.Data, code)
+	}
+}
+
+func logOf(t *testing.T, r *rig, id string) []event.Event {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	var out []event.Event
+	for e, err := range r.sb.api.Events(ctx, id, 0) {
+		if err != nil {
+			break
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func startChild(t *testing.T, r *rig, reqID, parent string, in flowdproto.ChildCreate) Session {
+	t.Helper()
+	got := info(t, ask(t, r, reqID, parent, flowdproto.ControlChildCreate, in))
+	se, err := r.svc.Store.Get(t.Context(), got.Session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return se
+}
+
+// A started session's row holds its parent, project, the lower mode and the parent's mode as its cap; its first
+// message names the parent; the parent's log tells of it under child-<id>; the same request again starts none.
+func TestChildCreate(t *testing.T) {
+	r, par := childRig(t, strings.Replace(parentAuto, `"mode":"auto"`, `"mode":"accept_edits"`, 1))
+	in := flowdproto.ChildCreate{Title: "Fix the tests", Prompt: "Make the tests green", Mode: event.PermissionModeAsk}
+	got := info(t, ask(t, r, "req-1", par, flowdproto.ControlChildCreate, in))
+	if got.Title != "Fix the tests" || got.Mode != event.PermissionModeAsk ||
+		!slices.Equal(got.Repos, []string{"trick77/toolkit"}) {
+		t.Errorf("info %+v", got)
+	}
+	child, err := r.svc.Store.Get(t.Context(), got.Session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if child.ParentID == nil || *child.ParentID != par || child.ProjectID != "p1" || child.Mode != "ask" ||
+		child.ModeCap != "accept_edits" || child.Role != "standard" || child.TitleSource != "parent" ||
+		child.ClientID != "req-1" {
+		t.Errorf("child row %+v", child)
+	}
+	var first *event.UserMessage
+	for _, e := range logOf(t, r, child.ID) {
+		if e.Kind == event.KindMessageUser && first == nil {
+			first = &event.UserMessage{}
+			_ = json.Unmarshal(e.Data, first)
+		}
+	}
+	if first == nil || first.Origin != event.MessageOriginParentSession || first.FromSession != par ||
+		first.MessageID != "req-1" || first.Text != "Make the tests green" {
+		t.Errorf("first message %+v", first)
+	}
+	started := 0
+	for _, e := range logOf(t, r, par) {
+		if e.Kind == event.KindChildStarted {
+			var cs event.ChildStarted
+			_ = json.Unmarshal(e.Data, &cs)
+			if e.Cmd != "child-"+child.ID || cs.Session != child.ID || cs.Title != "Fix the tests" ||
+				cs.Mode != event.PermissionModeAsk || !slices.Equal(cs.Repos, []string{"trick77/toolkit"}) {
+				t.Errorf("child.started %+v cmd %s", cs, e.Cmd)
+			}
+			started++
+		}
+	}
+	if started != 1 {
+		t.Errorf("%d child.started in the parent's log", started)
+	}
+	// flowd sends the request again (a new stream): the same session, no second one.
+	raw, _ := json.Marshal(in)
+	again := r.svc.decide(t.Context(), flowdproto.ControlRequest{ID: "req-1", Session: par,
+		Kind: flowdproto.ControlChildCreate, Data: raw})
+	if info(t, again).Session != child.ID {
+		t.Errorf("again: %s", again.Data)
+	}
+	if list, _ := r.svc.Store.Children(t.Context(), par); len(list) != 1 {
+		t.Errorf("%d children", len(list))
+	}
+}
+
+// At the limit a create is too_many_sessions; an archived child frees its place.
+func TestChildCreate_limit(t *testing.T) {
+	r, par := childRig(t, parentAuto)
+	r.svc.MaxChildren = 2
+	in := flowdproto.ChildCreate{Title: "t", Prompt: "p"}
+	first := startChild(t, r, "c1", par, in)
+	startChild(t, r, "c2", par, in)
+	refused(t, ask(t, r, "c3", par, flowdproto.ControlChildCreate, in), apitypes.ErrorCodeTooManySessions)
+	if err := r.svc.Store.Archive(t.Context(), first.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	startChild(t, r, "c4", par, in)
+}
+
+// A started session neither starts nor manages sessions, whatever it asks.
+func TestChild_startedSessionForbidden(t *testing.T) {
+	r, par := childRig(t, parentAuto)
+	child := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
+	for i, kind := range []flowdproto.ControlKind{flowdproto.ControlChildCreate, flowdproto.ControlChildSend,
+		flowdproto.ControlChildStatus, flowdproto.ControlChildList, flowdproto.ControlChildWait} {
+		rep := ask(t, r, "f"+string(rune('0'+i)), child.ID, kind, map[string]any{"title": "t", "prompt": "p",
+			"session": child.ID, "text": "x", "sessions": []string{child.ID}})
+		refused(t, rep, apitypes.ErrorCodeForbidden)
+	}
+}
+
+// A target must be a session the caller started in its project: another parent's, another project's and an unknown
+// id get the same not_found.
+func TestChild_targetNotFound(t *testing.T) {
+	r, par := childRig(t, parentAuto)
+	ps := r.svc.Projects.(projects.SQL)
+	if err := ps.Create(t.Context(), projects.Project{ID: "p2", Name: "other", Dir: "other-p2"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	other := "other-parent"
+	for _, se := range []Session{
+		{ID: other, ProjectID: "p1", Name: "op", Provider: "claude", Model: "m", Mode: "auto", Branch: "b"},
+		{ID: "foreign", ProjectID: "p1", ParentID: &other, Name: "fc", Provider: "claude", Model: "m", Mode: "auto",
+			Branch: "b2"},
+		{ID: "elsewhere", ProjectID: "p2", ParentID: &par, Name: "ec", Provider: "claude", Model: "m", Mode: "auto",
+			Branch: "b3"},
+	} {
+		if err := r.svc.Store.Create(t.Context(), se, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"foreign", "elsewhere", "nope"} {
+		refused(t, ask(t, r, "st-"+id, par, flowdproto.ControlChildStatus, flowdproto.ChildRef{Session: id}),
+			apitypes.ErrorCodeNotFound)
+		refused(t, ask(t, r, "sd-"+id, par, flowdproto.ControlChildSend, flowdproto.ChildSend{Session: id, Text: "x"}),
+			apitypes.ErrorCodeNotFound)
+		refused(t, ask(t, r, "wt-"+id, par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{id}}),
+			apitypes.ErrorCodeNotFound)
+	}
+}
+
+// A requested mode above the caller's is lowered to it; an unknown one is refused.
+func TestChildCreate_mode(t *testing.T) {
+	r, par := childRig(t, strings.Replace(parentAuto, `"mode":"auto"`, `"mode":"ask"`, 1))
+	child := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p",
+		Mode: event.PermissionModeFullAccess})
+	if child.Mode != "ask" || child.ModeCap != "ask" {
+		t.Errorf("mode %s cap %s", child.Mode, child.ModeCap)
+	}
+	refused(t, ask(t, r, "c2", par, flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: "t", Prompt: "p",
+		Mode: "yolo"}), apitypes.ErrorCodeInvalidRequest)
+}
+
+// An orchestrator's started session is a standard one on the implementer's model; it may not pick provider or model.
+func TestChildCreate_orchestrator(t *testing.T) {
+	r, par := childRig(t, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","claudeAuth":"api_key",
+		"model":"orchestrated","mode":"auto","title":"lead"}`)
+	child := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
+	p, m, e := implementer()
+	if child.Role != "standard" || child.Provider != string(p) || child.Model != m || child.Effort != string(e) ||
+		child.ClaudeAuth != "api_key" || child.Mode != "plan" {
+		t.Errorf("child %+v", child)
+	}
+	if m != "claude-opus-5-5" || e != apitypes.EffortMedium {
+		t.Errorf("implementer %s %s %s", p, m, e)
+	}
+	refused(t, ask(t, r, "c2", par, flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: "t", Prompt: "p",
+		Provider: event.ProviderClaude}), apitypes.ErrorCodeInvalidRequest)
+	refused(t, ask(t, r, "c3", par, flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: "t", Prompt: "p",
+		Model: "claude-haiku-5-5"}), apitypes.ErrorCodeInvalidRequest)
+}
+
+// No caller starts an orchestrator.
+func TestChildCreate_noOrchestrated(t *testing.T) {
+	r, par := childRig(t, parentAuto)
+	refused(t, ask(t, r, "c1", par, flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: "t", Prompt: "p",
+		Model: apitypes.Orchestrated}), apitypes.ErrorCodeInvalidRequest)
+	if _, err := r.svc.create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", RepoIds: []string{"r1"},
+		Provider: apitypes.ProviderClaude, Model: apitypes.Orchestrated, Mode: apitypes.PermissionModePlan},
+		&parentLink{ID: par, ModeCap: "auto"}); err == nil {
+		t.Error("create with a parent took the orchestrated composition")
+	}
+}
+
+// Another provider without a model gets that provider's default model and none of the caller's effort or Claude
+// auth; the same provider inherits model, effort and auth.
+func TestChildCreate_providerAndModel(t *testing.T) {
+	r, par := childRig(t, parentAuto)
+	other := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p",
+		Provider: event.ProviderOpencode})
+	if other.Provider != "opencode" || other.Model != defaultModel(apitypes.ProviderOpencode) || other.Model == "" ||
+		other.ClaudeAuth != "" || other.Effort != "default" {
+		t.Errorf("other provider %+v", other)
+	}
+	same := startChild(t, r, "c2", par, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
+	if same.Provider != "claude" || same.Model != "claude-sonnet-5-5" || same.Effort != "high" ||
+		same.ClaudeAuth != "api_key" {
+		t.Errorf("same provider %+v", same)
+	}
+	picked := startChild(t, r, "c3", par, flowdproto.ChildCreate{Title: "t", Prompt: "p", Model: "claude-haiku-5-5"})
+	if picked.Model != "claude-haiku-5-5" || picked.Effort != "high" {
+		t.Errorf("picked model %+v", picked)
+	}
+	if defaultModel(apitypes.ProviderClaude) != claudeDefaultModel {
+		t.Error("claude default model")
+	}
+}
+
+// Repositories are named by id, full name or bare name; an unknown one is refused, none named takes the caller's.
+func TestChildCreate_repos(t *testing.T) {
+	r, par := childRig(t, parentAuto)
+	for i, tc := range []struct {
+		repos []string
+		want  []string
+	}{
+		{[]string{"r2"}, []string{"trick77/ship"}},
+		{[]string{"trick77/ship", "toolkit"}, []string{"trick77/ship", "trick77/toolkit"}},
+		{nil, []string{"trick77/toolkit"}},
+	} {
+		got := info(t, ask(t, r, "c"+string(rune('0'+i)), par, flowdproto.ControlChildCreate,
+			flowdproto.ChildCreate{Title: "t", Prompt: "p", Repos: tc.repos}))
+		if !slices.Equal(got.Repos, tc.want) {
+			t.Errorf("%v: %v, want %v", tc.repos, got.Repos, tc.want)
+		}
+	}
+	refused(t, ask(t, r, "bad", par, flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: "t", Prompt: "p",
+		Repos: []string{"nope"}}), apitypes.ErrorCodeInvalidRequest)
+}
+
+// A message to a started session is queued in its log with the parent as origin under the request's id; an archived
+// session takes none.
+func TestChildSend(t *testing.T) {
+	r, par := childRig(t, parentAuto)
+	child := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
+	rep := ask(t, r, "send-1", par, flowdproto.ControlChildSend, flowdproto.ChildSend{Session: child.ID, Text: "more"})
+	if rep.Error != "" || string(rep.Data) != "{}" {
+		t.Fatalf("send: %s %s", rep.Error, rep.Data)
+	}
+	found := false
+	for _, e := range logOf(t, r, child.ID) {
+		var m event.UserMessage
+		if e.Kind == event.KindMessageUser && json.Unmarshal(e.Data, &m) == nil && m.MessageID == "send-1" {
+			found = m.Text == "more" && m.Origin == event.MessageOriginParentSession && m.FromSession == par
+		}
+	}
+	if !found {
+		t.Error("no message send-1 from the parent in the child's log")
+	}
+	refused(t, ask(t, r, "send-2", par, flowdproto.ControlChildSend, flowdproto.ChildSend{Session: child.ID,
+		Text: " "}), apitypes.ErrorCodeInvalidRequest)
+	if err := r.svc.Store.Archive(t.Context(), child.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, ask(t, r, "send-3", par, flowdproto.ControlChildSend, flowdproto.ChildSend{Session: child.ID,
+		Text: "more"}), apitypes.ErrorCodeSessionArchived)
+}
+
+// status and list tell a finished turn's last text; a list of none is an empty array.
+func TestChildStatusAndList(t *testing.T) {
+	r, par := childRig(t, parentAuto)
+	rep := ask(t, r, "l0", par, flowdproto.ControlChildList, struct{}{})
+	if rep.Error != "" || string(rep.Data) != "[]" {
+		t.Errorf("empty list: %s %s", rep.Error, rep.Data)
+	}
+	child := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "hello"})
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		se, _ := r.svc.Store.Get(t.Context(), child.ID)
+		if se.LastText != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("last text never mirrored")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	got := info(t, ask(t, r, "s1", par, flowdproto.ControlChildStatus, flowdproto.ChildRef{Session: child.ID}))
+	if got.LastText != "You said: hello" || got.Status != event.SessionStatusDone {
+		t.Errorf("status %+v", got)
+	}
+	list := infos(t, ask(t, r, "l1", par, flowdproto.ControlChildList, struct{}{}))
+	if len(list) != 1 || list[0].Session != child.ID || list[0].LastText != "You said: hello" {
+		t.Errorf("list %+v", list)
+	}
+}
+
+// waits records RecordWait's calls.
+type waits struct {
+	mu  sync.Mutex
+	got []metering.Wait
+}
+
+func (w *waits) list() []metering.Wait {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.got)
+}
+
+// waitRig is a rig with its control loop running, a parent and started sessions as rows made directly (status
+// working), short wait ticks and quiet time, and its waits recorded; hub false: no hub, the tick alone.
+func waitRig(t *testing.T, hub bool, children ...string) (*rig, string, *waits) {
+	t.Helper()
+	r := newRig(t)
+	if !hub {
+		r.svc.Hub = nil
+	}
+	r.svc.childWaitTick = 20 * time.Millisecond
+	r.svc.doneQuiet = 200 * time.Millisecond
+	w := &waits{}
+	r.svc.RecordWait = func(_ context.Context, mw metering.Wait) error {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.got = append(w.got, mw)
+		return nil
+	}
+	par := "par"
+	if err := r.svc.Store.Create(t.Context(), Session{ID: par, ProjectID: "p1", Name: "par", Provider: "claude",
+		Model: "m", Mode: "auto", Branch: "b"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range children {
+		if err := r.svc.Store.Create(t.Context(), Session{ID: id, ProjectID: "p1", ParentID: &par, Name: id,
+			Provider: "claude", Model: "m", Mode: "auto", Branch: "b-" + id, Status: "working"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(func() {
+		cancel()
+		r.svc.WaitControl()
+	})
+	r.svc.GoControl(ctx)
+	return r, par, w
+}
+
+// setStatus changes a row's status as the mirror does; publish announces it on the hub.
+func setStatus(t *testing.T, r *rig, id, status string, publish bool) {
+	t.Helper()
+	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{Status: status}); err != nil {
+		t.Fatal(err)
+	}
+	if publish {
+		r.svc.Publish(t.Context(), id)
+	}
+}
+
+// askAsync raises a request and hands its reply over a channel (a failed request: a reply with Error "request").
+func askAsync(t *testing.T, r *rig, id, session string, kind flowdproto.ControlKind,
+	data any) <-chan flowdproto.ControlReply {
+	t.Helper()
+	raw, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := make(chan flowdproto.ControlReply, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		rep, err := r.sb.api.Request(ctx, flowdproto.ControlRequest{ID: id, Session: session, Kind: kind, Data: raw})
+		if err != nil {
+			rep = flowdproto.ControlReply{ID: id, Error: "request"}
+		}
+		ch <- rep
+	}()
+	return ch
+}
+
+func statuses(list []flowdproto.ChildInfo) []string {
+	var out []string
+	for _, c := range list {
+		out = append(out, c.Session+"="+string(c.Status))
+	}
+	return out
+}
+
+// A wait returns once the session stayed done for the quiet time, and is recorded once as a started_sessions wait.
+func TestChildWait_done(t *testing.T) {
+	r, par, w := waitRig(t, true, "c1")
+	ch := askAsync(t, r, "w1", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1"},
+		TimeoutSeconds: 30})
+	time.Sleep(50 * time.Millisecond)
+	start := time.Now()
+	setStatus(t, r, "c1", "done", true)
+	got := infos(t, <-ch)
+	if el := time.Since(start); el < 150*time.Millisecond {
+		t.Errorf("returned after %s, before the quiet time", el)
+	}
+	if !slices.Equal(statuses(got), []string{"c1=done"}) {
+		t.Errorf("wait %v", statuses(got))
+	}
+	list := w.list()
+	if len(list) != 1 || list[0].Reason != metering.WaitStartedSessions || list[0].SessionID == nil ||
+		*list[0].SessionID != par || list[0].ProjectID != "p1" || list[0].EndedAt.Before(list[0].StartedAt) {
+		t.Errorf("recorded waits %+v", list)
+	}
+}
+
+// any returns on the first ready session, with every named one in the order given.
+func TestChildWait_any(t *testing.T) {
+	r, par, _ := waitRig(t, true, "c1", "c2")
+	ch := askAsync(t, r, "w1", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1", "c2"},
+		Any: true, TimeoutSeconds: 30})
+	time.Sleep(50 * time.Millisecond)
+	setStatus(t, r, "c2", "question", true)
+	if got := infos(t, <-ch); !slices.Equal(statuses(got), []string{"c1=working", "c2=question"}) {
+		t.Errorf("wait %v", statuses(got))
+	}
+}
+
+// At the timeout the wait answers the sessions as they are, no error.
+func TestChildWait_timeout(t *testing.T) {
+	r, par, _ := waitRig(t, true, "c1")
+	start := time.Now()
+	got := infos(t, ask(t, r, "w1", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1"},
+		TimeoutSeconds: 1}))
+	if !slices.Equal(statuses(got), []string{"c1=working"}) || time.Since(start) < time.Second {
+		t.Errorf("wait %v after %s", statuses(got), time.Since(start))
+	}
+}
+
+// A change whose session.updated never reached the wait is seen by the tick.
+func TestChildWait_tick(t *testing.T) {
+	r, par, _ := waitRig(t, false, "c1")
+	ch := askAsync(t, r, "w1", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1"},
+		TimeoutSeconds: 30})
+	time.Sleep(50 * time.Millisecond)
+	setStatus(t, r, "c1", "failed", false)
+	select {
+	case rep := <-ch:
+		if got := infos(t, rep); !slices.Equal(statuses(got), []string{"c1=failed"}) {
+			t.Errorf("wait %v", statuses(got))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the tick never saw the change")
+	}
+}
+
+// A request flowd delivers again while its first run still goes runs once.
+func TestControl_deliveredTwiceRunsOnce(t *testing.T) {
+	r, par, w := waitRig(t, true, "c1")
+	raw, _ := json.Marshal(flowdproto.ChildWait{Sessions: []string{"c1"}, TimeoutSeconds: 30})
+	req := flowdproto.ControlRequest{ID: "w1", Session: par, Kind: flowdproto.ControlChildWait, Data: raw}
+	ctx := t.Context()
+	r.svc.dispatch(ctx, r.sb.api, req)
+	r.svc.dispatch(ctx, r.sb.api, req)
+	r.svc.mu.Lock()
+	n := len(r.svc.inflight)
+	r.svc.mu.Unlock()
+	if n != 1 {
+		t.Errorf("%d in flight", n)
+	}
+	setStatus(t, r, "c1", "failed", true)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		r.svc.mu.Lock()
+		n = len(r.svc.inflight)
+		r.svc.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the request stayed in flight")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := len(w.list()); got != 1 {
+		t.Errorf("%d runs", got)
+	}
+}
+
+// The gate kinds and unknown kinds are not decided yet.
+func TestControl_notImplemented(t *testing.T) {
+	r, par := childRig(t, parentAuto)
+	refused(t, ask(t, r, "g1", par, flowdproto.ControlGateAcquire, flowdproto.GateAcquire{Repo: "r1"}),
+		apitypes.ErrorCodeNotImplemented)
+	refused(t, ask(t, r, "g2", par, "child.dance", struct{}{}), apitypes.ErrorCodeNotImplemented)
+}
+
+// The mirror stores the turn's last text at its end, and the open turn's when it stops to wait for the owner; a
+// subagent's text is not the session's, and a long one is cut.
+func TestMirror_lastText(t *testing.T) {
+	r, se, _ := noteRig(t)
+	ctx := t.Context()
+	sub := text(t, 3, "a subagent's report")
+	sub.ParentTool = "tool-1"
+	r.svc.mirror(ctx, scripted{API: r.sb.api, evs: []event.Event{turnStarted(t, 1), text(t, 2, "all done"), sub,
+		turnEnded(t, 4, event.TurnOutcomeCompleted), status(t, 5, event.SessionStatusDone)}}, se, map[string]bool{},
+		map[string]toolInfo{})
+	if got := row(t, r, "s1").LastText; got != "all done" {
+		t.Errorf("after the turn: %q", got)
+	}
+	se = row(t, r, "s1")
+	r.svc.mirror(ctx, scripted{API: r.sb.api, evs: []event.Event{turnStarted(t, 6), text(t, 7, "which one?"),
+		status(t, 8, event.SessionStatusQuestion)}}, se, map[string]bool{}, map[string]toolInfo{})
+	if got := row(t, r, "s1").LastText; got != "which one?" {
+		t.Errorf("waiting for the owner: %q", got)
+	}
+	se = row(t, r, "s1")
+	long := strings.Repeat("é", lastTextMax) // two bytes each
+	r.svc.mirror(ctx, scripted{API: r.sb.api, evs: []event.Event{text(t, 9, long),
+		turnEnded(t, 10, event.TurnOutcomeCompleted)}}, se, map[string]bool{}, map[string]toolInfo{})
+	if got := row(t, r, "s1").LastText; len(got) != lastTextMax || !strings.HasPrefix(long, got) {
+		t.Errorf("long text stored with %d bytes", len(got))
+	}
+}

@@ -192,6 +192,7 @@ func serve(logs *logstore.Store) (err error) {
 			svc.WaitSettle()
 			svc.WaitIdle()
 			svc.WaitRecap()
+			svc.WaitControl()
 			manager.WaitJanitor()
 			<-previewPushed
 			if !svc.FlushTitles(titleFlushTimeout) {
@@ -351,6 +352,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.Limits = manager.SessionLimits
 	svc.Replay = cfg.SessionReplay
 	svc.SettleAfter = time.Duration(cfg.SessionSettleDays) * 24 * time.Hour
+	svc.MaxChildren = cfg.MaxChildSessions
 	svc.IdleStopAfter = cfg.SessionIdleStop
 	if err := attachHelper(svc, cfg.Helper, os.LookupEnv, meter, areaLog("helper")); err != nil {
 		return nil, nil, nil, err
@@ -412,6 +414,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	if err := manager.Reconcile(ctx); err != nil {
 		return nil, nil, nil, err
 	}
+	svc.GoControl(ctx)
 	if err := svc.Start(ctx); err != nil {
 		return nil, nil, nil, err
 	}
@@ -648,11 +651,13 @@ func serialChanges(lookup func(context.Context) (apitypes.Sandbox, error), publi
 	}
 }
 
-// sessionService is the sessions area, its follower feeding the metering ledger on the same database.
+// sessionService is the sessions area, its follower and its started sessions' waits feeding the metering ledger on
+// the same database.
 func sessionService(db *sql.DB, projectStore projects.SQL, sb sessions.Sandboxes,
 	hub *sse.Hub[apitypes.AppEvent]) *sessions.Service {
+	rec := &metering.Recorder{Store: metering.SQL{DB: db}}
 	return &sessions.Service{Store: sessions.SQL{DB: db}, Projects: projectStore, Sandboxes: sb, Hub: hub,
-		Log: areaLog("sessions"), Meter: &metering.Recorder{Store: metering.SQL{DB: db}}}
+		Log: areaLog("sessions"), Meter: rec, RecordWait: rec.RecordWait}
 }
 
 // areaLog is the default logger with the area its records are filed under in the server's log.

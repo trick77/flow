@@ -19,8 +19,8 @@ var _ Store = SQL{}
 
 const cols = `id, project_id, parent_id, name, title, title_source, provider, claude_auth, provider_session_id, model,
 	effort, role, mode, mode_cap, branch, status, status_at, unseen, seen_seq, last_seq, turn_end_seq, recap, recap_seq,
-	recap_at, recap_closed, turn_started_at, last_activity_at, archived_at, cleanup_pending, log_dropped, pinned, settled_at,
-	unsettled_at, client_id, created_at, updated_at`
+	recap_at, recap_closed, last_text, turn_started_at, last_activity_at, archived_at, cleanup_pending, log_dropped,
+	pinned, settled_at, unsettled_at, client_id, created_at, updated_at`
 
 func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	var s Session
@@ -28,8 +28,8 @@ func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	var statusAt, activity, created, updated string
 	err := sc.Scan(&s.ID, &s.ProjectID, &parent, &s.Name, &s.Title, &s.TitleSource, &s.Provider, &s.ClaudeAuth,
 		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
-		&s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.Recap, &s.RecapSeq, &recapAt, &s.RecapClosed, &turn, &activity,
-		&archived, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &created, &updated)
+		&s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.Recap, &s.RecapSeq, &recapAt, &s.RecapClosed, &s.LastText,
+		&turn, &activity, &archived, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &created, &updated)
 	if parent.Valid {
 		s.ParentID = &parent.String
 	}
@@ -113,6 +113,25 @@ func (s SQL) GetByShortID(ctx context.Context, short string) ([]Session, error) 
 		return nil, nil
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE id LIKE '%-' || ? ORDER BY id`, short)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Session
+	for rows.Next() {
+		se, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, se)
+	}
+	return out, rows.Err()
+}
+
+// Children implements Store, oldest first.
+func (s SQL) Children(ctx context.Context, parentID string) ([]Session, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE parent_id = ? AND archived_at IS NULL
+		ORDER BY created_at, id`, parentID)
 	if err != nil {
 		return nil, err
 	}
@@ -294,6 +313,9 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 	}
 	if m.ModeCap != "" {
 		q, args = q+`, mode_cap = ?`, append(args, m.ModeCap)
+	}
+	if m.SetLastText {
+		q, args = q+`, last_text = ?`, append(args, m.LastText)
 	}
 	res, err := s.DB.ExecContext(ctx, q+` WHERE id = ?`, append(args, id)...)
 	return affected(res, err, "session "+id)
