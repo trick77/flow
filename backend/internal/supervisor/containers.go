@@ -11,7 +11,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/trick77/flow/internal/flowdproto"
@@ -102,8 +101,8 @@ func sessionContainer(c container, dirs ...string) bool {
 // removeSessionContainers stops and removes every Docker container of the session at dirs (sessionDirs,
 // sandbox-absolute: the paths Docker sees; sessionContainer), running or not, by ID; volumes stay. Without the
 // rootful daemon's socket there is no Docker in the sandbox: nothing to remove. The agent's rootless daemon has no
-// socket activation: its socket missing, or left behind by a crash and refusing connections, asks its user unit
-// (rootlessDockerDown). Down with nothing starting it (the agent stopped it, or it hit its start limit) is nothing to
+// socket activation: its socket missing, or the listing getting no answer through it (left behind by a crash: any
+// transport failure, not an HTTP status the daemon sent), asks its user unit (rootlessDockerDown). Down with nothing starting it (the agent stopped it, or it hit its start limit) is nothing to
 // remove now, logged: the session's containers stay on record, and a later start of the daemon brings back those with
 // a restart policy. Any other state (not up yet, starting, a job queued) or no answer is an error, so the caller
 // retries. One that cannot be removed does not keep the others: the failures come back joined. Docker keeps a
@@ -130,7 +129,9 @@ func (s *Supervisor) removeSessionContainers(ctx context.Context, dirs []string)
 	}
 	cs, err := listContainers(ctx, dockerClient(sock, 5*time.Second), true)
 	if err != nil {
-		if rootless && (errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED)) {
+		// The HTTP client's *url.Error is a request that got no response: dial errors, resets, EOF, timeouts.
+		var urlErr *url.Error
+		if rootless && errors.As(err, &urlErr) {
 			return unreachable(err)
 		}
 		return err
