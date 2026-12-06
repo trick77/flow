@@ -22,7 +22,8 @@ const (
 	// sandbox's own units (flowd, terminals, other sessions) starve.
 	DefaultSessionTasks = 4096
 	// DefaultSandboxProcesses bounds the one sandbox's processes as a whole: units have their TasksMax, but a
-	// `docker run` from a session lands in the inner docker.service, which has none. Without it a loop in an inner
+	// `docker run` from a session lands in the inner docker.service, which has none, or on a rootless image in the
+	// agent's user slice, whose TasksMax the image lifts: this limit caps both. Without it a loop in an inner
 	// container reached 10'678 processes in 12 s, still growing (measured on Incus 6.0.4); this ends it at room for
 	// eight sessions at DefaultSessionTasks.
 	DefaultSandboxProcesses = 8 * DefaultSessionTasks

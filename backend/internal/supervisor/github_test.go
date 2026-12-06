@@ -39,6 +39,10 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "isolating git:", err)
 		os.Exit(1)
 	}
+	// Inside a sandbox on a rootless image the environment already points at the agent's Docker daemon: tests that
+	// check what flowd sets would see it already there.
+	_ = os.Unsetenv("XDG_RUNTIME_DIR")
+	_ = os.Unsetenv("DOCKER_HOST")
 	if os.Geteuid() == 0 {
 		// Test dirs are root's and 0700: the agent user cannot enter them, so tests take the unprivileged path.
 		unprivileged.Store(true)

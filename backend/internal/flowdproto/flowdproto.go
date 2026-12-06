@@ -699,7 +699,7 @@ type Listener struct {
 	Port     int    `json:"port"`
 	Loopback bool   `json:"loopback,omitempty"` // bound to 127.0.0.1/::1 only
 	Session  string `json:"session,omitempty"`  // owning session id, "" when no session owns it
-	Process  string `json:"process,omitempty"`  // comm of the listening process (docker-proxy: the container name)
+	Process  string `json:"process,omitempty"`  // comm of the listening process (docker-proxy, rootlesskit on a rootless image: the container name)
 }
 
 // JournalQuery asks for the tail of one unit's systemd journal. Unit is a name, never a systemd unit: "flowd"

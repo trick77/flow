@@ -555,8 +555,8 @@ func jobEnv(base []string) []string {
 	return env
 }
 
-// agentGroups are the agent user's supplementary groups (docker among them): setting only uid and gid would drop
-// them.
+// agentGroups are the agent user's supplementary groups (docker among them on a rootful image; a rootless image
+// puts the agent in no docker group, its other groups still count): setting only uid and gid would drop them.
 func agentGroups() []uint32 {
 	u, err := user.LookupId(strconv.Itoa(layout.AgentUID))
 	if err != nil {
