@@ -80,8 +80,6 @@ export const composer = {
   settingsFailed: "The change was not applied.",
   // Starting a new session.
   newTitle: "New session",
-  project: "Project",
-  projectOf: "Project: {{name}}",
   startQuestion: "What should we work on in <name>{{project}}</name>?",
   startHint:
     "Each repository gets a worktree from its default branch, on one new branch, when you start.",
@@ -99,10 +97,6 @@ export const composer = {
   repoSearchNone: "No repository matches.",
   repoAll: "Select all",
   repoNone: "Select none",
-  // A long project menu.
-  projectSearch: "Search projects",
-  projectSearchPlaceholder: "Search projects",
-  projectSearchNone: "No project matches.",
   startPlaceholder: "Describe the task",
   // The new session's send button, naming where it starts.
   startIn: "Start in {{project}}",

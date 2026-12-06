@@ -40,7 +40,6 @@ import {
   type Echo,
 } from "./shell/SessionView";
 import {
-  lastUse,
   orderSessions,
   Sidebar,
   Toast,
@@ -484,14 +483,8 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     }
     return n;
   }, [sessions, hidden]);
-  // A project's "+" (projectId) switches New session to that project, as a
-  // pick in its project menu does; plain New session keeps what it shows.
-  // When each project was last worked in: the new session's project menu
-  // lists by it once it is long.
-  const lastUsed = useMemo(
-    () => lastUse([...sessions, ...hidden]),
-    [sessions, hidden],
-  );
+  // A launcher pick or a project's "+" (projectId) switches New session to
+  // that project; plain New session keeps what it shows.
   const startNew = (projectId?: string) => {
     if (projectId) setNewFor((f) => ({ projectId, seq: (f?.seq ?? 0) + 1 }));
     setNewOpened(true);
@@ -569,7 +562,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 projectsError={projectsError ?? error}
                 currentProjectId={selected?.projectId}
                 pick={newFor}
-                lastUse={lastUsed}
                 nav={nav}
                 onCreated={onCreated}
                 onAnswerLost={reload}
