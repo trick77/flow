@@ -18,7 +18,9 @@ import {
 } from "../api";
 import type { ErrorCode } from "../api/types.gen";
 import { dropPush } from "../notifications/pushDevice";
+import { pathForRoute, routeFromLocation, routeFromPath } from "./route";
 import signInImage from "./sign-in.webp";
+import { STORAGE_KEYS } from "./storage";
 
 // Account is the signed-in owner as the shell shows it.
 export interface Account {
@@ -39,6 +41,47 @@ type State =
 // auth.SignInFailed, "/?signin=failed").
 function signInFailed(): boolean {
   return new URLSearchParams(window.location.search).get("signin") === "failed";
+}
+
+// rememberAddress keeps the address a signed-out page shows, as its canonical
+// path, for after sign-in: the server's sign-in round trip always ends on "/".
+// In sessionStorage: it survives the same-tab redirects and dies with the
+// tab. An address naming no route leaves an earlier value alone (the
+// "/?signin=failed" return keeps it for the next attempt). Storage can throw
+// in locked-down browsers; then nothing is restored.
+function rememberAddress(): void {
+  const route = routeFromLocation(
+    window.location.pathname,
+    window.location.search,
+  );
+  if (!route) return;
+  try {
+    window.sessionStorage.setItem(STORAGE_KEYS.returnTo, pathForRoute(route));
+  } catch {
+    // No storage: the sign-in lands on "/".
+  }
+}
+
+// restoreAddress takes the remembered address once signed in (always
+// dropping it) and puts it in place of a bare "/", before the app mounts and
+// reads the address. Only an own canonical path is ever written back: the
+// value came from storage, which anything may have filled.
+function restoreAddress(): void {
+  let value: string | null;
+  try {
+    value = window.sessionStorage.getItem(STORAGE_KEYS.returnTo);
+    window.sessionStorage.removeItem(STORAGE_KEYS.returnTo);
+  } catch {
+    return;
+  }
+  if (
+    value !== null &&
+    window.location.pathname === "/" &&
+    window.location.search === "" &&
+    routeFromPath(value) !== null
+  ) {
+    window.history.replaceState(window.history.state, "", value);
+  }
 }
 
 // AuthGate renders children only for a signed-in owner: the session endpoint
@@ -69,7 +112,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
         }),
       )
       .then((next) => {
-        if (live) setState(next);
+        if (!live) return;
+        if (next.kind === "signedIn") restoreAddress();
+        setState(next);
       });
     // A sign-in that ran out keeps this browser's push subscription: the
     // owner signs in again and expects notifications to go on, and nothing
@@ -92,6 +137,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
       offGaveUp();
     };
   }, [failed]);
+
+  // Every way into the sign-in screen (the first check, a lapsed session, a
+  // stream given up on) remembers the address for after sign-in.
+  useEffect(() => {
+    if (state.kind === "signedOut") rememberAddress();
+  }, [state.kind]);
 
   // A failed sign-out leaves the session as it was: the menu stays usable for
   // another try (an expired one already swapped through onUnauthenticated).
