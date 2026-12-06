@@ -18,8 +18,8 @@ const (
 // approved pins each tool's text size as last agreed.
 var approved = map[string]int{
 	"list_projects":  194,
-	"request_secret": 353,
-	"preview":        431,
+	"request_secret": 350,
+	"preview":        422,
 }
 
 func TestToolTextBudget(t *testing.T) {

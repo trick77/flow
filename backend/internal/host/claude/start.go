@@ -155,8 +155,8 @@ func worktreeLayout(cwd string, wts []event.WorktreeAdded) (outside []string, no
 // them, so the model must be told they exist. It depends only on MCPCommand, so it is the same at every start of
 // every session.
 const mcpNote = "`flow` MCP: `list_projects` when a task spans other repositories. Never ask for secrets in chat: " +
-	"`request_secret`. The owner can't reach this sandbox's localhost: for a dev server or an HTML file, call " +
-	"`preview` and give them its address."
+	"`request_secret`. Nobody outside this sandbox reaches its localhost: for a dev server or an HTML file, call " +
+	"`preview` and give its address."
 
 // NewStartSpec builds the start line's data. The flow MCP server's env is per session (its token, the session's id
 // and project, mcp.SessionIDVar and mcp.ProjectIDVar), while the tool list and the system prompt note stay the same

@@ -181,7 +181,7 @@ func TestToolsList(t *testing.T) {
 		!slices.Equal(schema.Required, []string{"name", "purpose"}) {
 		t.Errorf("inputSchema %s", tl["inputSchema"])
 	}
-	if !strings.Contains(string(tl["description"]), "they type it into a field in Flow") ||
+	if !strings.Contains(string(tl["description"]), "Opens a field in Flow where a secret you cannot get yourself") ||
 		!strings.Contains(string(tl["description"]), "use it by reference, never print the value") {
 		t.Errorf("description %s", tl["description"])
 	}

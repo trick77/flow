@@ -1100,7 +1100,7 @@ func TestRequests_secretWithoutName(t *testing.T) {
 }
 
 // declinedText is what the agent hears for a secret request that ends without a value.
-const declinedText = "The owner declined. Continue without it or stop; do not ask for it in chat."
+const declinedText = "Declined. Continue without it or stop; do not ask for it in chat."
 
 // "Allow always" on a secret is sent as once: no rule is saved, so the next call asks again. The owner's rejection
 // tells the agent not to ask in chat, after the owner's note if there is one; an unknown decision rejects the same way.
