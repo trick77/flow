@@ -1,5 +1,9 @@
 go:
   dir: backend
+  # SQLite is Go generated from wasm: -race instruments each of its memory accesses (internal/sessions: 75 s, 9 s
+  # without). -race=false drops the compiler's checkptr with it, -d=checkptr keeps that. A pattern that matches no
+  # package is silent: a go-sqlite3 bump that moves the generated module needs the path here.
+  testflags: ["-gcflags=github.com/ncruces/go-sqlite3-wasm/...=-race=false -d=checkptr"]
 ui:
   embed: backend/web/dist
 steps:
