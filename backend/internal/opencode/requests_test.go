@@ -438,6 +438,16 @@ func TestRequests_denyWithMessage(t *testing.T) {
 	if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0], want) {
 		t.Errorf("calls %+v, want %+v", r.calls, want)
 	}
+
+	// Without a note, a prompt of another kind than secret is rejected with no message.
+	r = &fakeReplier{}
+	q = newRequests(r, nil)
+	q.frame(t.Context(), askedFrame(t, "per_1", "rm -rf x", ""), true)
+	q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_1", Decision: event.ReplyDecisionDeny})
+	want = replyCall{kind: "permission", id: "per_1", decision: "reject"}
+	if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0], want) {
+		t.Errorf("calls %+v, want %+v", r.calls, want)
+	}
 }
 
 // Only an explicit allow approves: a reply that names no decision, and one this code does not know, are both a
@@ -448,8 +458,9 @@ func TestRequests_unknownDecisionRejects(t *testing.T) {
 			r := &fakeReplier{}
 			q := newRequests(r, nil)
 			q.frame(t.Context(), askedFrame(t, "per_1", "uname", ""), true)
+			// A note that comes with an unknown decision is not sent for a prompt of another kind than secret.
 			if drafts := q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_1",
-				Decision: decision}); len(drafts) != 0 {
+				Decision: decision, Message: "not now"}); len(drafts) != 0 {
 				t.Errorf("%d drafts, want none", len(drafts))
 			}
 			want := replyCall{kind: "permission", id: "per_1", decision: "reject"}
@@ -612,6 +623,17 @@ func TestRequests_outsideATurn(t *testing.T) {
 	// The server's reply frames for them are our own doing and change nothing.
 	if drafts := q.frame(t.Context(), repliedFrame(t, "per_1", "reject"), true); len(drafts) != 0 {
 		t.Errorf("%d drafts for the refusal's reply, want none", len(drafts))
+	}
+
+	// A secret request refused this way carries no message either: the owner never saw it.
+	r = &fakeReplier{}
+	q = newRequests(r, nil)
+	if drafts := q.frame(t.Context(), secretFrame(requestSID), false); len(drafts) != 0 {
+		t.Errorf("%d drafts for a secret without a turn, want none", len(drafts))
+	}
+	want = []replyCall{{kind: "permission", id: "per_secret", decision: "reject"}}
+	if !reflect.DeepEqual(r.calls, want) {
+		t.Errorf("secret calls %+v, want %+v", r.calls, want)
 	}
 }
 
@@ -1033,24 +1055,39 @@ func TestRequests_secretWithoutName(t *testing.T) {
 	}
 }
 
-// "Allow always" on a secret is sent as once: no rule is saved, so the next call asks again. A deny is a rejection
-// with the owner's note, as for any prompt.
+// declinedText is what the agent hears for a secret request that ends without a value.
+const declinedText = "The owner declined. Continue without it or stop; do not ask for it in chat."
+
+// "Allow always" on a secret is sent as once: no rule is saved, so the next call asks again. The owner's rejection
+// tells the agent not to ask in chat, after the owner's note if there is one; an unknown decision rejects the same way.
 func TestRequests_secretReply(t *testing.T) {
 	for _, tc := range []struct {
+		name     string
 		decision event.ReplyDecision
+		message  string
 		want     replyCall
 	}{
-		{event.ReplyDecisionAllowAlways, replyCall{kind: "permission", id: "per_secret", decision: "once"}},
-		{event.ReplyDecisionAllowOnce, replyCall{kind: "permission", id: "per_secret", decision: "once"}},
-		{event.ReplyDecisionDeny, replyCall{kind: "permission", id: "per_secret", decision: "reject",
-			message: "not now"}},
+		{"always", event.ReplyDecisionAllowAlways, "not now",
+			replyCall{kind: "permission", id: "per_secret", decision: "once"}},
+		{"once", event.ReplyDecisionAllowOnce, "not now",
+			replyCall{kind: "permission", id: "per_secret", decision: "once"}},
+		{"deny with note", event.ReplyDecisionDeny, "not now",
+			replyCall{kind: "permission", id: "per_secret", decision: "reject",
+				message: "not now\n\n" + declinedText}},
+		{"deny", event.ReplyDecisionDeny, "",
+			replyCall{kind: "permission", id: "per_secret", decision: "reject", message: declinedText}},
+		{"unknown", event.ReplyDecision("maybe"), "",
+			replyCall{kind: "permission", id: "per_secret", decision: "reject", message: declinedText}},
+		{"unknown with note", event.ReplyDecision("maybe"), "not now",
+			replyCall{kind: "permission", id: "per_secret", decision: "reject",
+				message: "not now\n\n" + declinedText}},
 	} {
-		t.Run(string(tc.decision), func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			r := &fakeReplier{}
 			q := newRequests(r, nil)
 			q.frame(t.Context(), secretFrame(requestSID), true)
 			q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_secret", Decision: tc.decision,
-				Message: "not now"})
+				Message: tc.message})
 			if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0], tc.want) {
 				t.Errorf("calls %+v, want %+v", r.calls, tc.want)
 			}

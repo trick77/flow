@@ -195,6 +195,18 @@ export function requestDraft(
 const DENIED = "The user denied this action.";
 const PLAN_REJECTED = "The user did not approve the plan. Keep planning.";
 const NO_ANSWER = "The user did not answer the question.";
+// SECRET_DECLINED is what the agent hears when a secret request is declined:
+// the tool never runs then. Word for word secretDeclined of the OpenCode
+// adapter (backend/internal/opencode).
+const SECRET_DECLINED =
+  "The owner declined. Continue without it or stop; do not ask for it in chat.";
+
+// secretRejection is the deny message of a secret request: the owner's note,
+// if any, then SECRET_DECLINED. secretRejection of the OpenCode adapter
+// builds the same.
+function secretRejection(note: string | undefined): string {
+  return note ? `${note}\n\n${SECRET_DECLINED}` : SECRET_DECLINED;
+}
 
 export function permissionResult(
   req: ToolRequest,
@@ -223,7 +235,12 @@ export function permissionResult(
           }),
       };
     default:
-      return { behavior: "deny", message: reply.message || DENIED };
+      return {
+        behavior: "deny",
+        message: isSecretRequest(req)
+          ? secretRejection(reply.message)
+          : reply.message || DENIED,
+      };
   }
 }
 

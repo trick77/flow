@@ -19,9 +19,8 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
-const previewDescription = "The owner cannot open localhost or 127.0.0.1 of this sandbox. Returns the address " +
-	"where they open a dev server you started (`port`) or HTML files you wrote (`paths`). Give the owner that " +
-	"address, never a localhost one."
+const previewDescription = "Returns the address under which the owner can open a dev server you started " +
+	"(`port`) or files you wrote (`paths`). Give them that address, never a localhost or 127.0.0.1 one."
 
 const (
 	previewOff        = "Previews are not set up on this Flow installation; the owner cannot open it from here."
@@ -91,12 +90,12 @@ func (s *server) previewTool() tool {
 			"type": "object",
 			"properties": map[string]any{
 				"port": map[string]any{"type": "integer", "minimum": 1, "maximum": 65535,
-					"description": "The port a dev server you started listens on in this sandbox."},
+					"description": "Port your dev server listens on."},
 				"paths": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
-					"description": "HTML files (or other files) to open, absolute or relative to the working " +
-						"directory, inside one of the session's worktrees."},
+					"description": "Files to open, absolute or relative to the working directory, inside one of " +
+						"the session's worktrees."},
 				"requests": map[string]any{"type": "integer", "minimum": 1, "maximum": maxPreviewRequests,
-					"description": "Last n requests from the owner's browser (status, path, time)."},
+					"description": "List the last n requests the owner's browser made to this session's previews."},
 				"errors": map[string]any{"type": "boolean",
 					"description": "With requests: only those answered 400 or above."},
 			},

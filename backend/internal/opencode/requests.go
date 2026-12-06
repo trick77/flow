@@ -214,6 +214,19 @@ func secretAsked(e Envelope, p event.PermissionRequested, name, purpose string) 
 const badSecretRequest = "request_secret needs a name (lowercase letters, digits, `.`, `_`, `-`) and a purpose of " +
 	"at most 1000 characters. Load the tool's schema and call it again with both."
 
+// secretDeclined is what the agent hears when a request_secret prompt ends without a value: the tool never runs then.
+// The sidecar's SECRET_DECLINED is the same text.
+const secretDeclined = "The owner declined. Continue without it or stop; do not ask for it in chat." //nolint:gosec // a message, not a credential
+
+// secretRejection is the message of a rejected request_secret prompt: the owner's note, if any, then secretDeclined.
+// The sidecar's secretRejection builds the same.
+func secretRejection(note string) string {
+	if note == "" {
+		return secretDeclined
+	}
+	return note + "\n\n" + secretDeclined
+}
+
 // maxSecretPurpose bounds a request_secret call's purpose, in characters: one sentence for the owner. The sidecar
 // holds the same bound.
 const maxSecretPurpose = 1000
@@ -413,6 +426,13 @@ func (q *requests) permissionReply(ctx context.Context, p event.PermissionReply)
 		// Only an explicit allow may approve: a decision this code does not know rejects, so a broken or newer
 		// host cannot grant anything the owner did not ask for.
 		q.log.Warn("opencode permission.reply unknown decision", "decision", string(p.Decision))
+		if req.secret {
+			// The same rejection as the sidecar builds for a secret: the note, then the guidance.
+			message = p.Message
+		}
+	}
+	if decision == "reject" && req.secret {
+		message = secretRejection(message)
 	}
 	return q.answer(req, func() error {
 		return q.r.ReplyPermission(ctx, req.sid, req.id, decision, message)

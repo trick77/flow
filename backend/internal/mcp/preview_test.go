@@ -88,7 +88,7 @@ func TestPreviewListed(t *testing.T) {
 		tl.InputSchema.Properties["errors"]["type"] != "boolean" {
 		t.Errorf("tool %s", r.Result)
 	}
-	if !strings.Contains(tl.Description, "cannot open localhost or 127.0.0.1") {
+	if !strings.Contains(tl.Description, "never a localhost or 127.0.0.1 one") {
 		t.Errorf("description %q", tl.Description)
 	}
 }
