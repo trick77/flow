@@ -9,16 +9,18 @@
 # What the image holds: the versions in image/versions.sh (the one place to bump them), installed by
 # image/provision.sh: Debian 13 with systemd; Go, Node with npm, Claude Code's CLI (/usr/local/bin/claude),
 # OpenCode, gh, shellcheck, Playwright with Chromium and WebKit (/opt/ms-playwright), Docker Engine with compose and
-# buildx; git, make, gcc, PostgreSQL client tools and the rest of versions.sh's Debian list; the agent user flow
-# (uid and gid 65532, never 1000: layout.AgentUID) in the docker group, Flow's directories, and one environment
-# for units, PAM sessions and shells (/etc/environment, DefaultEnvironment, profile.d). Inside the image,
+# buildx, rootless: the agent's own daemon in its systemd user manager (/etc/systemd/user/docker.service, socket
+# /run/user/65532/docker.sock), the rootful units masked; git, make, gcc, PostgreSQL client tools and the rest of
+# versions.sh's Debian list; the agent user flow (uid and gid 65532, never 1000: layout.AgentUID), not in the docker
+# group, Flow's directories, and one environment for units, PAM sessions and shells (/etc/environment,
+# DefaultEnvironment, profile.d). Inside the image,
 # /usr/local/share/flow/ keeps versions.sh, check.sh and the inventory (tool, pinned, reported version).
 # Not in it: flowd and the sidecar, which Flow pushes into the sandbox. No network configuration of its own: Flow
 # writes eth0's before each start (layout.NetworkConfig), and the image's DHCP unit is removed (Docker bridges have
 # no DHCP).
 #
-# Check a sandbox made from it (image/check.sh: versions, Docker with nested NAT, Chromium and WebKit, the race
-# detector, npm ci):
+# Check a sandbox made from it (image/check.sh: versions, rootless Docker with nested NAT and a port below 1024,
+# Chromium and WebKit, the race detector, npm ci):
 #
 #   incus exec --project flow <sandbox> -- systemd-run --quiet --wait --pipe --collect --uid=flow \
 #     -p MemorySwapMax=0 sh /usr/local/share/flow/check.sh </dev/null

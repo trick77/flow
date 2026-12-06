@@ -51,7 +51,8 @@ PLAYWRIGHT_VERSION=1.65.1
 
 # Docker Engine from Docker's apt repository for trixie. The repository's signing key, checked by its SHA-256
 # (fingerprint 9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88, checked once with gpg; Docker publishes the
-# fingerprint, not a file hash); apt checks the packages against it.
+# fingerprint, not a file hash); apt checks the packages against it. docker-ce-rootless-extras (dockerd-rootless.sh,
+# rootlesskit) comes at DOCKER_APT_VERSION, like docker-ce and docker-ce-cli.
 DOCKER_KEY_SHA256=1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570
 DOCKER_VERSION=29.10.1
 DOCKER_APT_VERSION=5:29.10.1-1~debian.13~trixie
@@ -61,6 +62,8 @@ COMPOSE_APT_VERSION=5.8.0-1~debian.13~trixie
 
 # From Debian 13 itself (signed by Debian, versions as the point release has them; listed in the inventory):
 # git, make, gcc, libc6-dev, curl, jq, python3, ripgrep, unzip, zip, xz-utils, openssh-client, sqlite3,
-# postgresql-client (17), universal-ctags, ffmpeg, imagemagick, librsvg2-bin.
+# postgresql-client (17), universal-ctags, ffmpeg, imagemagick, librsvg2-bin. Rootless Docker's own: uidmap
+# (newuidmap, newgidmap), slirp4netns (the daemon's network), dbus-user-session (the agent's systemd user manager).
 DEBIAN_PACKAGES="ca-certificates curl git make gcc libc6-dev jq python3 ripgrep unzip zip xz-utils openssh-client
-sqlite3 postgresql-client universal-ctags ffmpeg imagemagick librsvg2-bin procps less file iproute2 iputils-ping"
+sqlite3 postgresql-client universal-ctags ffmpeg imagemagick librsvg2-bin procps less file iproute2 iputils-ping
+uidmap slirp4netns dbus-user-session"
