@@ -21,8 +21,8 @@ sandbox (Incus system container `flow-sandbox`, one for all projects)
 
 | Process | Owns | Survives |
 |---|---|---|
-| Flow | DB, credentials (sealed), browser streams; gate queue and child-session rules (designed, not built) | nothing in the sandbox depends on it staying up |
-| flowd | unit management, credential delivery, diffs, repo/worktree git; control requests (designed, not built) | restart and update: no unit is its child |
+| Flow | DB, credentials (sealed), browser streams; child-session rules and reports; gate queue (designed, not built) | nothing in the sandbox depends on it staying up |
+| flowd | unit management, credential delivery, diffs, repo/worktree git; control requests | restart and update: no unit is its child |
 | session host | the session's event log (single writer), command socket, message queue, status | flowd restarts and updates |
 | sidecar | Claude Agent SDK translation only (no product logic) | — it is the host's child |
 | opencode serve | all OpenCode sessions of the sandbox, every project's (one instance, `flow-opencode.service`) | flowd and host restarts |
@@ -268,9 +268,11 @@ against targeted escapes.
   it as is); the next start after it stopped runs the new release with resume. Designed, not built: flowd asking old
   hosts to `host.shutdown {whenIdle}` for an upgrade; the host handles `whenIdle`, nothing sends it.
 - **Commands** travel Flow → flowd (`POST /v1/sessions/{id}/commands`) → host socket → (sidecar stdin). Each carries
-  an id chosen by the sender (browser `clientId` for messages, deterministic ids for Flow's own: `gate-<req>-q`,
-  `child-<sid>`, both designed, not built). The host records the id in the `cmd` field of the events it writes and rebuilds its seen-set from
-  the log on start, so a retry after any reconnect is acknowledged as `duplicate`, never applied twice.
+  an id chosen by the sender (browser `clientId` for messages, deterministic ids for Flow's own: `child-<sid>`,
+  `report-<child>-<statusSeq>`, `sent-<child>-<statusSeq>`; `gate-<req>-q` designed, not built; a `child.send`'s
+  message and a `child.create`'s first message take the control request's id). The host records the id in the `cmd`
+  field of the events it writes and rebuilds its seen-set from the log on start, so a retry after any reconnect is
+  acknowledged as `duplicate`, never applied twice.
 - **Claude SDK settings** (sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
   [sessions](https://code.claude.com/docs/en/agent-sdk/sessions)): streaming input mode (an `AsyncIterable` of
   `SDKUserMessage`) so the process lives across turns and `interrupt()`, `setPermissionMode()`, `setModel()` work
@@ -350,7 +352,7 @@ against targeted escapes.
 ### 3. Flow↔flowd transport
 
 - **Decision.** HTTP/1.1 with JSON bodies, server-sent events for streams (`GET /v1/sessions/{id}/events`,
-  `GET /v1/control`, designed, not built: flowd serves no such route), WebSocket only for terminal bytes, a reverse proxy for preview ports. Flow always dials and
+  `GET /v1/control`), WebSocket only for terminal bytes, a reverse proxy for preview ports. Flow always dials and
   listens for nothing from the sandbox (see "Sandbox network": it can reach Flow's container). Wire names:
   `flowdproto`. Why: SSE gives ordered resumable streams with
   `Last-Event-ID` on the standard library; the same shape as the browser leg. Rejected: gRPC (dependency, codegen,
@@ -396,11 +398,17 @@ against targeted escapes.
   provider offers stays the provider's (the SDK's session rule, unchanged).
 - **Command results** say whether a `message.send` was queued (`CommandResult.queued`, from the host): the browser's
   `MessageAccepted.queued` is that, not the mirrored status.
-- **flowd → Flow requests** (designed, not built: `flowdproto` holds the wire names, `flowdclient` answers
-  `ErrUnsupported`, flowd has no control route, only `flowdfake` implements it for tests). Child-session tools and
-  gate acquire ride the control stream: flowd queues them with ids,
-  re-sends every unanswered one to each new control stream, Flow answers with `POST /v1/control/{id}`, idempotent
-  by id. A Flow restart therefore loses nothing: an MCP tool call just waits.
+- **flowd → Flow requests** ride the control stream. They come in on `flowd.sock` (op `control`, one JSON line in,
+  one `ControlReply` line out, a connection per call) from `flowd mcp`; flowd checks the caller's token against
+  `BACKEND_MCP_TOKEN` in the session's env file (the record survives a flowd restart), queues the request in memory
+  under a random id and sends every unanswered one again to each new control stream. Flow decides each in its own
+  goroutine (one run per id at a time) and answers with `POST /v1/control/{id}`: the first reply wins, a later one is
+  `not_pending`. A caller that leaves, a hold that runs out (120 s; 630 s for `child.wait`; the caller gets `busy`)
+  or flowd stopping drops the request. Waiting requests take slots of their own (64), apart from the credential
+  helper's 32, so they never hold up a `get`. A Flow restart loses nothing while the caller still waits: the next
+  stream carries the request again, and a `child.create` sent twice answers the session the first made. A flowd
+  restart drops the open requests with their callers' connections: the tool call fails and the agent may call
+  again. Gate acquire: designed, not built.
 - **Authentication.** Flow → flowd: bearer token, random (made on the sandbox's first bring-up, not per start),
   pushed with the Incus file API to `/etc/flow/flowd.json` (root 0600) and kept sealed in `sandboxes.flowd_token`.
   Fixed rather than per start because the agent user can read it anyway (below) and a per-start token would need a
@@ -435,8 +443,8 @@ against targeted escapes.
   misattribute its own containers' ports or hide containers from the janitor, without gaining a credential;
   flowd.service runs as full root without unit hardening. The hard boundary towards the host is the sandbox
   (unprivileged Incus container). Flow treats everything from the sandbox as untrusted and authorizes by the
-  sandbox connection a request arrived on, never by ids inside it; rules between sessions (child tools, designed,
-  not built) are a convenience, not a boundary (6).
+  sandbox connection a request arrived on, never by ids inside it; rules between sessions (child tools) are a
+  convenience, not a boundary (6).
 - **Versioning.** `Flow-Protocol` header both ways; `Hello` reports `[minProtocol, protocol]`; outside Flow's range
   → `ErrProtocol` → Flow redeploys flowd. Within a version: additive only.
 - **Delivery and update of flowd** without a long exec: push `/opt/flow/releases/<release>/flowd.new`, the sidecar
@@ -548,9 +556,9 @@ against targeted escapes.
     `credential.https://github.com.helper = /opt/flow/bin/flowd git-credential` (an absolute path: git runs it as
     written and appends `get`/`store`/`erase`), `push.default=current`, `push.autoSetupRemote=true`. System-wide,
     so session units, terminals, setup scripts (private submodules, Go modules fetched over git) and flowd's own
-    clones all use it. The helper asks flowd over `flowd.sock` (0666 in root's 0711 `/run/flow`; one request
-    kind, no part of the bearer API) on every `get` and stores nothing; username = the login, password = the
-    token, `password_expiry_utc` set. A token with under a minute left is not handed out: the helper waits up to
+    clones all use it. The helper asks flowd over `flowd.sock` (0666 in root's 0711 `/run/flow`; two request
+    kinds, this one and `flowd mcp`'s control (3); no part of the bearer API) on every `get` and stores nothing;
+    username = the login, password = the token, `password_expiry_utc` set. A token with under a minute left is not handed out: the helper waits up to
     10 s for the push of the renewed one. Without a token it writes the reason to stderr and answers nothing, so
     git fails with its own error; public clones never ask. The URL form `x-access-token:<token>@` is never used (it
     would put the token into process arguments and `.git/config`). Go's private modules over https need only
@@ -744,11 +752,13 @@ against targeted escapes.
   tool table), configured identically for every session (stable tool list). Why stdio: it survives flowd restarts
   (a tool that needs flowd reconnects to `flowd.sock` per call) and needs no port. Rejected: an HTTP MCP endpoint in
   flowd (a flowd restart breaks the MCP session). The house `toolkit/mcpserver` is not used: it serves HTTP only,
-  with a short tool timeout; the stdio subset is served in-house.
-- **Caller.** Each adapter puts `BACKEND_SESSION_ID` (the Flow session) and `BACKEND_PROJECT_ID` (its project,
-  `SessionSpec.projectId`) into the server's own process environment (Claude: the start spec's `env`; OpenCode: the
-  registration's `environment`), never the session's; `flowd mcp` reads these two once at start. Under OpenCode a
-  subagent's call reaches its parent's process, so they name the parent session.
+  with a short tool timeout; the stdio subset is served in-house. A `tools/call` runs in its own goroutine, so a call
+  that waits (`wait_for_sessions`) holds back no other request.
+- **Caller.** Each adapter puts `BACKEND_SESSION_ID` (the Flow session), `BACKEND_PROJECT_ID` (its project,
+  `SessionSpec.projectId`) and `BACKEND_MCP_TOKEN` (the session's token, when the host has one) into the server's own
+  process environment (Claude: the start spec's `env`; OpenCode: the registration's `environment`), never the
+  session's; `flowd mcp` reads these three once at start. Under OpenCode a subagent's call reaches its parent's
+  process, so they name the parent session.
 - **`list_projects`**: returns the projects of `/run/flow/projects.json` (see 5), read fresh on
   every call, with `current` set on exactly the project `BACKEND_PROJECT_ID` names (none without it), whatever the
   file marks; no socket, no token, no decision by Flow. Before the first push it answers an error saying the list
@@ -821,27 +831,50 @@ says which address was handed out. The UI therefore derives the preview card fro
 session on the preview domain) in the assistant's text, the same way under both agents; the agent's notes make it
 write the address there.
 
-**Child-session tools** (designed, not built: of what follows only the token's delivery exists, nothing reads it):
+**Child-session tools:**
 
 - **Decision.** Tools on the same server: `create_session`, `send_message`, `get_status`, `list_sessions`,
-  `wait_for_sessions` (≤ 600 s; `MCP_TOOL_TIMEOUT` defaults to about 28 hours, so the cap is Flow's). They relay
-  through flowd as control requests, since Flow decides them. No tool answers permission requests or changes modes.
+  `wait_for_sessions` (default 120 s, at most 600 s; `MCP_TOOL_TIMEOUT` defaults to about 28 hours, so the cap is
+  Flow's; a timeout is a normal answer, the sessions go on). They relay through flowd as control requests, one per
+  call, since Flow decides them; the server keeps no state of its own about started sessions. No tool answers a
+  started session's requests or changes modes.
 - **Caller identity.** flowd writes `BACKEND_MCP_TOKEN` (random per host start) into the host unit's environment file;
-  the host puts it only into the MCP server's `env`, not the agent's; `flowd mcp` sends
-  it with each call; flowd maps it to the session and raises a control request. Spoofable inside the sandbox (see
-  3), so it is a convenience, not a boundary.
+  the host puts it only into the MCP server's `env`, not the agent's; `flowd mcp` sends it with each call; flowd
+  compares it with the one in the session's environment file (no table in memory, so a restarted flowd still knows
+  it) and raises a control request for that session. Spoofable inside the sandbox (see 3), so it is a convenience,
+  not a boundary.
 - **Rules, enforced by Flow** on every control request: same project as the caller, read from
   `sessions.project_id` of the session the MCP token maps to (not from the sandbox, which every project shares); the
-  target was started by the caller (`sessions.parent_id`); the caller has no parent (depth 1); at most
-  `BACKEND_MAX_CHILD_SESSIONS` non-archived children; the child's mode is `min(requested, caller's mode)` and stored
-  as `mode_cap`; later mode changes above the cap are `mode_above_cap`. Because every session's processes run as the same
-  uid and can read each other's environment and files (see 3), the project rule, the mode cap and the own-sessions-only rule guard against mistakes, not
-  against a deliberately hostile agent; the hard boundary is the sandbox.
-- **Reports.** When a child's turn ends (done, failed, or waiting for the owner), Flow sends the parent
-  `child.report`; the parent host queues it until the parent is between turns, then logs `child.reported` and
-  delivers it as a message with origin `child_report`. The child logs `session.reported`. Never mid-turn.
-  Built so far: the host logs `child.started`/`child.reported` at once for a `child.start`/`child.report` command
-  (no queueing, no message); Flow, the sending side, is not built.
+  target was started by the caller (`sessions.parent_id`; a foreign and a missing id get the same `not_found`); the
+  caller has no parent (depth 1) and is not archived; at most `BACKEND_MAX_CHILD_SESSIONS` (default 5, 1 to 50)
+  non-archived children; the child's mode is `min(requested, caller's mode)`, the caller's mode as it is at the
+  call, and that mode is stored as `mode_cap`; later mode changes above the cap are `mode_above_cap`. Provider, model, effort, `ClaudeAuth`
+  and repositories come from the caller unless the call names them (repositories by id, `owner/name` or bare name,
+  in the caller's project); another provider without a model takes that provider's default model and inherits no
+  effort or `ClaudeAuth`. The composition id `orchestrated` is refused for a started session. A session started by
+  an orchestrator always has role `standard` and runs on the composition's implementer (`implementer()`, the one
+  place that names it); the orchestrator may name neither provider nor model: the composition is fixed so that a
+  started session never runs on the orchestrator's model. A refusal carries an API error code and one sentence for
+  the agent (`ControlReply.data`, a JSON string; the tool prints `code: sentence`). Because every session's
+  processes run as the same uid and can read each other's environment and files (see 3), the project rule, the
+  mode cap and the own-sessions-only rule guard against mistakes, not against a deliberately hostile agent; the
+  hard boundary is the sandbox.
+- **Reports.** Flow reports a started session once per status change: done (after 3 s without a further change, so
+  a queued message's next turn comes first), failed, or waiting for the owner (approval, question, plan: outcome
+  `needs_user`, sent at once, while the child's turn is still open). `sessions.status_seq` is the seq of the status
+  event that last changed the status, `sessions.reported_seq` the one last reported; after a Flow restart these rows
+  alone tell what is still owed. The report goes to the parent's host as `child.report` (id
+  `report-<child>-<statusSeq>`; the summary is the child's `last_text` cut to 4000 bytes, masked with the parent's
+  known secrets before it is queued), then `report.sent` (id `sent-<child>-<statusSeq>`) to the child's host if it
+  runs, which logs `session.reported`. A report never starts the sandbox, but starts a stopped parent host. The
+  parent's host queues it like a message (`message.queued` with `report`), never as an interrupt and never ahead of
+  a request the parent waits on, and delivers it when the parent is idle; reports queued one behind the other go in
+  ONE turn: a `child.reported` for each, then one `message.user` with origin `child_report`. The owner cannot remove
+  or send now a queued report (`invalid`). The log keeps the plain text; the agent's text gets a first line per
+  report saying it comes from a started session, not the owner, and approves nothing on the owner's behalf (for
+  `needs_user` also: tell the owner, do not answer for it). A `send_message` reaches the child with the
+  corresponding first line (origin `parent_session`). No duplicate after a wait: a `child.wait` in flight holds the
+  reports of the sessions it names, and once its answer was delivered the states it showed count as reported.
 
 ## Sandbox network
 
@@ -1569,8 +1602,8 @@ nothing (owner decision).
 | Failure | What happens | Recovery |
 |---|---|---|
 | Browser disconnect | nothing in Flow or the sandbox changes | EventSource reconnects with `Last-Event-ID`; durable gap filled from the log, then `live.snapshot` |
-| Flow restart or update | hosts keep running turns; control requests wait (designed, not built) | Flow reads `last_seq` per session, re-dials flowd, re-follows from there; re-reads pending control requests (designed, not built) |
-| flowd restart or update | no unit is its child; turns go on, logs keep growing | flowd reattaches by unit name and socket; Flow's streams reconnect |
+| Flow restart or update | hosts keep running turns; control requests wait in flowd | Flow reads `last_seq` per session, re-dials flowd, re-follows from there; flowd sends the pending control requests again on Flow's next control stream; reports still owed are read from the session rows (`status_seq`, `reported_seq`) |
+| flowd restart or update | no unit is its child; turns go on, logs keep growing; open control requests are dropped with their callers' connections (the tool call fails) | flowd reattaches by unit name and socket; Flow's streams reconnect; the agent may call the tool again |
 | host crash | sidecar dies with it; turn lost | flowd restarts it on the next message: `turn.ended {lost}`, open requests `expired`, `session.resumed` |
 | sidecar exit or broken pipe | during a turn: `notice {message_may_not_have_run}` (not for a turn the provider began), `turn.ended {error, adapter_exited}`, open request `expired`; between turns: nothing | the host lives on; the owner re-sends if needed; the next message starts a sidecar with `resume` |
 | opencode serve restart | the host's event stream breaks; the turn stays open | once the stream is back the adapter reads the message list from the turn's prompt on (OpenCode's `/api/event` has no replay, [openapi.json](https://github.com/anomalyco/opencode/blob/dev/packages/protocol/openapi.json)), emits what it missed, takes usage and cost from the list and ends the turn if the list shows its end; after two minutes without the list the turn ends with `message_may_not_have_run` and `adapter_exited` |
@@ -1591,7 +1624,7 @@ nothing (owner decision).
 | Conversation, tool calls, requests, todo, PR set history | sandbox event log (work volume) |
 | Checkouts, worktrees, session specs and claims | work volume |
 | Sidebar fields, worktrees, PR numbers, modes, credentials (sealed), sandbox rows | Flow SQLite (`docs/schema.md`) |
-| Message queue | host, logged as `message.queued`/`message.dequeued` (survives reloads and restarts) |
+| Message queue, queued reports of started sessions included | host, logged as `message.queued`/`message.dequeued` (survives reloads and restarts) |
 | Gate queue (designed, not built) | Flow memory; rebuilt from pending control requests after a restart |
 | Terminal scrollback | terminal unit memory (256 KiB ring) |
 | Claude login, transcripts, OpenCode data, caches | home volume |
@@ -1606,7 +1639,7 @@ nothing (owner decision).
 - Flow's API refuses requests whose `Origin`/`Referer` is a preview host (`preview_origin`); preview hosts get
   their own host-only cookie through a one-use ticket; the proxy strips that cookie and `Authorization`
   ("Previews").
-- Everything the sandbox sends (events, control requests once built, diffs) is untrusted input; a request's project is the
+- Everything the sandbox sends (events, control requests, diffs) is untrusted input; a request's project is the
   calling session's (`sessions.project_id`), never an id the sandbox names.
 - Nothing on the sandbox network answers without authentication: the sandbox reaches Flow's container there at L2.
   Flow's browser API refuses every request whose local or remote address is on the sandbox subnet.

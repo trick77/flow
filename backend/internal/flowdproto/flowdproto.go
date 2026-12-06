@@ -2,8 +2,8 @@
 // client, over the Incus bridge to the sandbox's flowd on Port. API is the one interface both ends implement: the
 // HTTP client in Flow (flowd runtime area), flowd's core behind its HTTP server, and flowdfake for Flow's tests.
 // docs/architecture.md explains the rules; this file holds the wire names. The control stream (RouteControl,
-// ControlRequest and its data types): flowd raises requests from flowd.sock and serves them; Flow's deciding side
-// and the gate kinds are not built yet.
+// ControlRequest and its data types): flowd raises requests from flowd.sock and serves them, Flow decides the child
+// kinds; only the gate kinds are not built.
 //
 // Authentication: every request carries "Authorization: Bearer <token>", the sandbox's token Flow generated and
 // pushed to /etc/flow/flowd.json through the Incus file API; it authenticates Flow to flowd, since anything on the
@@ -418,7 +418,8 @@ type CommandResult struct {
 }
 
 // ControlKind is a request flowd raises for Flow to decide: the child-session tools and the gate queue. flowd raises
-// the child kinds; Flow decides none yet, and nothing raises the gate kinds.
+// the child kinds and Flow decides them; the gate kinds are not built (nothing raises them, Flow answers
+// not_implemented).
 type ControlKind string
 
 // ControlKind values.
@@ -444,8 +445,9 @@ type ControlRequest struct {
 	Created time.Time       `json:"created"`
 }
 
-// ControlReply answers a ControlRequest; Error is an apitypes.ErrorCode when Flow refused. It is also the answer
-// line on flowd.sock: when flowd itself refuses there, Error is CodeUnauthorized, CodeInvalid or CodeBusy.
+// ControlReply answers a ControlRequest; Error is an apitypes.ErrorCode when Flow refused, and Data then a JSON
+// string with one sentence for the agent. It is also the answer line on flowd.sock: when flowd itself refuses
+// there, Error is CodeUnauthorized, CodeInvalid or CodeBusy.
 type ControlReply struct {
 	ID    string          `json:"id"`
 	Error string          `json:"error,omitempty"`
@@ -493,7 +495,8 @@ type ChildRef struct {
 	Session string `json:"session"`
 }
 
-// ChildInfo is what child.create, child.status, child.list and child.wait answer, one per session.
+// ChildInfo is what child.create and child.status answer; child.list and child.wait answer an array of them, one
+// per session.
 type ChildInfo struct {
 	Session  string               `json:"session"`
 	Title    string               `json:"title"`
