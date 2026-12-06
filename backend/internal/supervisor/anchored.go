@@ -25,10 +25,11 @@ import (
 // session-dirs, the janitor's trash), and a link work/<proj> -> ../session-dirs would have root create or write
 // agent-owned entries there. No path flowd builds there legitimately holds a link.
 
-// errPlantedLink marks a path the no-follow openers refuse because a link sits on the way (openRootNoFollow,
-// removeTreeNoFollow, anchor): flowd made none there, so the path holds nothing of flowd's. A caller that only reads
-// or removes treats it like a path that is not there; one that starts or ensures a session fails on it.
-var errPlantedLink = errors.New("a link on the way")
+// errPlantedPath marks a path the no-follow openers refuse because a link or something that is no directory sits
+// where they need a directory (openRootNoFollow, removeTreeNoFollow, anchor): flowd made neither there, so the path
+// holds nothing of flowd's. A caller that only reads or removes treats it like a path that is not there; one that
+// starts or ensures a session fails on it.
+var errPlantedPath = errors.New("a link or a non-directory on the way")
 
 // anchoredVolumes are the root-owned volumes an agent-owned path is anchored at.
 var anchoredVolumes = []string{layout.WorkVolume, layout.HomeVolume}
@@ -49,7 +50,7 @@ func (s *Supervisor) volumeOf(p string) (vol, rel string, ok bool) {
 
 // anchor opens the directory holding p as an *os.Root, no link followed below p's volume, and returns p's last name
 // in it; ok is false (no root, no error) for a path below no volume, or the volume itself. The caller closes root.
-// A link among p's parents fails with an error naming the parent (errPlantedLink).
+// A link among p's parents fails with an error naming the parent (errPlantedPath).
 func (s *Supervisor) anchor(p string) (root *os.Root, name string, ok bool, err error) {
 	vol, rel, ok := s.volumeOf(p)
 	if !ok {
@@ -174,9 +175,10 @@ func openLeafNoFollow(dir *os.Root, name string, flag int) (*os.File, error) {
 // mkdirNoFollow makes the directory rel (slash form) below the volume vol, one component at a time: each missing
 // one is made in the directory reached so far (parents with parentMode, the last with mode), and each is checked to
 // be a directory, not a link, before it is entered; the descriptor entered must be the directory checked, so a link
-// swapped in between is refused too. last gets the open root of rel's last component's parent and its name, for
-// what the caller does to it (a chown); the root is closed afterwards.
-func mkdirNoFollow(vol, rel string, parentMode, mode fs.FileMode, last func(*os.Root, string) error) error {
+// swapped in between is refused too. The last component is opened the same way (O_DIRECTORY, no link followed) and
+// must be the directory checked; a mode is set through that descriptor when this call made it (umask-proof), and last
+// gets the descriptor for what the caller does to it (a chown); it is closed afterwards.
+func mkdirNoFollow(vol, rel string, parentMode, mode fs.FileMode, last func(*os.File) error) error {
 	cur, err := os.OpenRoot(vol)
 	if err != nil {
 		return err
@@ -189,8 +191,9 @@ func mkdirNoFollow(vol, rel string, parentMode, mode fs.FileMode, last func(*os.
 		if i == len(parts)-1 {
 			m = mode
 		}
-		if err := cur.Mkdir(c, m); err != nil && !errors.Is(err, fs.ErrExist) {
-			return err
+		merr := cur.Mkdir(c, m)
+		if merr != nil && !errors.Is(merr, fs.ErrExist) {
+			return merr
 		}
 		fi, err := cur.Lstat(c)
 		if err != nil {
@@ -200,7 +203,7 @@ func mkdirNoFollow(vol, rel string, parentMode, mode fs.FileMode, last func(*os.
 			return fmt.Errorf("%s is a link or not a directory", at)
 		}
 		if i == len(parts)-1 {
-			return last(cur, c)
+			return mkdirLeaf(cur, c, at, fi, merr == nil, m, last)
 		}
 		next, err := cur.OpenRoot(c)
 		if err != nil {
@@ -220,6 +223,33 @@ func mkdirNoFollow(vol, rel string, parentMode, mode fs.FileMode, last func(*os.
 	return nil
 }
 
+// mkdirLeaf is mkdirNoFollow's last component name in parent (at its full path for errors, fi its Lstat): opened
+// without following a link, it must be the directory fi found; made says this call made it, so mode is set.
+func mkdirLeaf(parent *os.Root, name, at string, fi fs.FileInfo, made bool, mode fs.FileMode,
+	last func(*os.File) error) error {
+	f, err := openLeafNoFollow(parent, name, os.O_RDONLY|syscall.O_DIRECTORY)
+	if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR) {
+		return fmt.Errorf("%s is a link or not a directory", at)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	ffi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(fi, ffi) {
+		return fmt.Errorf("%s was replaced while opened", at)
+	}
+	if made {
+		if err := f.Chmod(mode); err != nil {
+			return err
+		}
+	}
+	return last(f)
+}
+
 // eventLogReader is the reader of session id's event log. The log and its directory are the agent's: the file is
 // opened through openEventLog, never through a link.
 func (s *Supervisor) eventLogReader(id string) *eventlog.Reader {
@@ -232,8 +262,9 @@ var errEventLog = errors.New("not a readable event log")
 
 // openEventLog opens the event log p of session id for reading as root: its directory through anchor (no link in
 // any component below the volume), the file itself with O_NOFOLLOW (a link at its name fails the open) and
-// O_NONBLOCK (a FIFO does not block the reader), and only a regular file with one name is returned (a hard link
-// could name any file root can read). A missing file or directory is os.ErrNotExist, a log not there yet.
+// O_NONBLOCK (a FIFO does not block the reader), and only a regular file with no second name is returned (a hard
+// link could name any file root can read; checkEventLog). A missing file or directory, or a file removed since the
+// open, is os.ErrNotExist, a log not there yet.
 func (s *Supervisor) openEventLog(id, p string) (*os.File, error) {
 	root, name, err := s.mustAnchor(p)
 	if err != nil {
@@ -254,22 +285,36 @@ func (s *Supervisor) openEventLog(id, p string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	refuse := func(class string) (*os.File, error) {
-		_ = f.Close()
-		return nil, fmt.Errorf("event log of session %s: %w: %s", id, errEventLog, class)
-	}
 	fi, err := f.Stat()
-	switch {
-	case err != nil:
+	if err == nil {
+		err = checkEventLog(id, lfi, fi)
+	}
+	if err != nil {
 		_ = f.Close()
 		return nil, err
+	}
+	return f, nil
+}
+
+// checkEventLog judges an opened event log by its descriptor's fi (lfi: the Lstat before the open): the file the
+// Lstat found, a regular file, with no second name. One with no name left was removed since the open:
+// os.ErrNotExist, a log not there.
+func checkEventLog(id string, lfi, fi fs.FileInfo) error {
+	refuse := func(class string) error {
+		return fmt.Errorf("event log of session %s: %w: %s", id, errEventLog, class)
+	}
+	switch {
 	case !os.SameFile(lfi, fi):
 		return refuse("replaced while opened")
 	case !fi.Mode().IsRegular():
 		return refuse("not a regular file")
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || st.Nlink != 1 {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	switch {
+	case !ok || st.Nlink > 1:
 		return refuse("a hard link")
+	case st.Nlink == 0:
+		return fmt.Errorf("event log of session %s: %w", id, os.ErrNotExist)
 	}
-	return f, nil
+	return nil
 }

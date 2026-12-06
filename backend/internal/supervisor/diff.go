@@ -17,6 +17,9 @@ import (
 // to gitdiff (gitdiff.MaxFiles and the byte and line limits there), not this package.
 const diffWait = 2 * time.Minute
 
+// diffCleanupWait bounds the removal of a diff's temporary index.
+const diffCleanupWait = 10 * time.Second
+
 // Diff implements flowdproto.API: the worktree of repo (owner/name) against the merge-base of HEAD and BaseRef
 // (follows a rebase; the cut commit, the spec's baseSha, only when BaseRef does not resolve), committed and
 // uncommitted changes and untracked files (.gitignore respected), as git sees them now. Untracked files are taken
@@ -55,7 +58,13 @@ func (s *Supervisor) Diff(ctx context.Context, id, repo string) (apitypes.Diff, 
 		index = filepath.Join(dir, index)
 	}
 	tmp := filepath.Join(filepath.Dir(index), "flow-diff-"+gitdiff.RandomHex()+".index")
-	defer func() { _ = os.Remove(tmp); _ = os.Remove(tmp + ".lock") }()
+	// The directory is the agent's (git's answer, in its worktree): removed as the agent, as the git calls run, never
+	// as root by a path the agent controls. Its own bound: the diff's may be spent.
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), diffCleanupWait)
+		defer cancel()
+		_, _ = s.o.Run.Run(ctx, Cmd{Name: "rm", Args: []string{"-f", "--", tmp, tmp + ".lock"}, AsAgent: true})
+	}()
 	env := []string{"GIT_INDEX_FILE=" + tmp, "GIT_OPTIONAL_LOCKS=0"}
 	run := func(limit int, args ...string) ([]byte, error) {
 		return s.o.Run.Run(ctx, Cmd{Name: "git", Args: append([]string{"-c", "core.quotePath=false"}, args...), Dir: dir,

@@ -118,15 +118,22 @@ func (s *Supervisor) homeDir(p string, mode fs.FileMode) error {
 	return s.ownedDir(p, mode, layout.AgentUID, layout.AgentGID)
 }
 
-// ownedDir makes p a directory owned by uid:gid (when flowd is root), never recursively; a missing one gets mode.
-// p's parent may be the agent's (cache/<x>): the chmod and the chown go through a descriptor of p opened without
-// following a link (fixDir), so a link swapped in after the mkdir is refused, never followed.
+// ownedDir makes p, a directory below the work or home volume, owned by uid:gid (when flowd is root), never
+// recursively; a missing one gets mode. p's parent may be the agent's (cache, the parent of cache/<x>, is in
+// layout.HomeDirs): p's directory is opened through anchor (no link followed in any component below the volume), the
+// mkdir and the Lstat act on the last name through it, and the chmod and the chown go through a descriptor of p
+// opened without following a link (fixDir), so a link swapped in after the mkdir is refused, never followed.
 func (s *Supervisor) ownedDir(p string, mode fs.FileMode, uid, gid int) error {
-	fi, err := os.Lstat(p)
+	root, name, err := s.mustAnchor(p)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	fi, err := root.Lstat(name)
 	made := false
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		if err := os.Mkdir(p, mode); err != nil && !errors.Is(err, os.ErrExist) {
+		if err := root.Mkdir(name, mode); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
 		}
 		made = true
@@ -135,14 +142,14 @@ func (s *Supervisor) ownedDir(p string, mode fs.FileMode, uid, gid int) error {
 	case !fi.IsDir():
 		return fmt.Errorf("not a directory (%s), left as it is", fi.Mode().Type())
 	}
-	return fixDir(p, mode, made, uid, gid)
+	return fixDir(root, name, mode, made, uid, gid)
 }
 
-// fixDir opens the directory p without following a link and, through that descriptor, sets mode (when chmod: a
-// directory just made, umask-proof) and, when flowd is root, the owner uid:gid unless it already has it. A link or
-// anything but a directory at p is refused.
-func fixDir(p string, mode fs.FileMode, chmod bool, uid, gid int) error {
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0) //nolint:gosec // flowd's own path
+// fixDir opens the directory name in parent without following a link and, through that descriptor, sets mode (when
+// chmod: a directory just made, umask-proof) and, when flowd is root, the owner uid:gid unless it already has it. A
+// link or anything but a directory at name is refused.
+func fixDir(parent *os.Root, name string, mode fs.FileMode, chmod bool, uid, gid int) error {
+	f, err := openLeafNoFollow(parent, name, os.O_RDONLY|syscall.O_DIRECTORY)
 	if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR) {
 		return fmt.Errorf("not a directory (a link or another file), left as it is: %w", err)
 	}

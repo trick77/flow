@@ -193,10 +193,28 @@ func (s *Supervisor) events(w http.ResponseWriter, r *http.Request) {
 			cancel()
 		}
 	})
-	// A refused log ends every stream empty and the client reconnects: the journal says why, once per stream.
-	if errors.Is(err, errEventLog) || errors.Is(err, errPlantedLink) {
-		s.o.Log.Warn("event log refused", "session", id, "err", err)
+	// A refused log ends every stream empty and the client reconnects: the journal says why, once per noticeEvery.
+	if errors.Is(err, errEventLog) || errors.Is(err, errPlantedPath) {
+		s.warnRefusedLog(id, err)
 	}
+}
+
+// refusedLogKey is the notices slot (noticeKey with the session id) of a refused event log's warning; no notice code.
+const refusedLogKey = "event-log-refused"
+
+// warnRefusedLog logs a refused event log of session id at most once per noticeEvery: a client reconnects at its own
+// rate, each stream refused alike. The time is kept with the session's notice times and forgotten with them.
+func (s *Supervisor) warnRefusedLog(id string, err error) {
+	key, now := noticeKey(id, refusedLogKey), time.Now()
+	s.mu.Lock()
+	last, had := s.notices[key]
+	if had && now.Sub(last) < noticeEvery {
+		s.mu.Unlock()
+		return
+	}
+	s.notices[key] = now
+	s.mu.Unlock()
+	s.o.Log.Warn("event log refused", "session", id, "err", err)
 }
 
 func send(sw *ssewire.Writer, e event.Event) error {

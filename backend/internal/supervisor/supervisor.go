@@ -366,9 +366,9 @@ func (s *Supervisor) git(ctx context.Context, dir string, args ...string) (strin
 // mkdir or the chown.
 func (s *Supervisor) mkdirAgent(dir string) error {
 	if vol, rel, ok := s.volumeOf(dir); ok {
-		return mkdirNoFollow(vol, rel, 0o711, 0o750, func(parent *os.Root, name string) error {
+		return mkdirNoFollow(vol, rel, 0o711, 0o750, func(f *os.File) error {
 			if asRoot() {
-				return parent.Lchown(name, layout.AgentUID, layout.AgentGID)
+				return f.Chown(layout.AgentUID, layout.AgentGID)
 			}
 			return nil
 		})
@@ -661,7 +661,7 @@ func (s *Supervisor) readSpec(id string) (host.Spec, error) {
 	if !layout.ValidName(id) {
 		return sp, invalid("session id %q", id)
 	}
-	// A link among the spec's parents is errPlantedLink, never badSpec: nothing is set aside through it. A start fails
+	// A link among the spec's parents is errPlantedPath, never badSpec: nothing is set aside through it. A start fails
 	// on it; an archive, a log drop, an archive check and the busy poll treat it as no spec.
 	root, name, err := s.mustAnchor(s.p(layout.SessionSpecFile(id)))
 	if errors.Is(err, os.ErrNotExist) {
@@ -875,9 +875,10 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	}
 	// A host that resumes an existing log logs no worktree.added for its spec (only a first start does): worktrees
 	// added while it was down get theirs as commands once it runs.
-	resumed := false
-	if fi, err := os.Stat(s.p(layout.EventLog(sp.ID))); err == nil && fi.Size() > 0 {
-		resumed = true
+	// Judged through the anchored open the later read uses: a log it refuses fails the start here, before the unit.
+	resumed, err := s.logResumed(sp.ID)
+	if err != nil {
+		return flowdproto.SessionState{}, err
 	}
 	for _, w := range sp.Worktrees {
 		if hasWorktree(spec.Worktrees, w.Repo) {
@@ -957,6 +958,24 @@ func (s *Supervisor) announceWorktree(ctx context.Context, id string, st flowdpr
 		_, err = s.Command(ctx, c)
 	}
 	return err
+}
+
+// logResumed reports whether the session's event log holds anything, opened as every read opens it (openEventLog):
+// a missing log is a first start, a refused one an error.
+func (s *Supervisor) logResumed(id string) (bool, error) {
+	f, err := s.openEventLog(id, s.p(layout.EventLog(id)))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return false, err
+	}
+	return fi.Size() > 0, nil
 }
 
 // loggedWorktrees names the repositories the session's log holds a worktree.added for.
@@ -1075,9 +1094,14 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 		}
 		return nil
 	}
-	if errors.Is(err, errPlantedLink) {
-		// A link the agent put on the spec's way holds nothing flowd made: as no spec (DropSessionLog removes the
-		// link itself).
+	if errors.Is(err, errPlantedPath) {
+		// A link or file the agent put on the spec's way holds nothing flowd made: as no spec (DropSessionLog removes
+		// it itself), after what the session id alone names (dropByID's steps). No spec names the provider: OpenCode's
+		// drop is asked either way, serve answers a session it never had as gone.
+		s.forgetLog(id)
+		s.forgetNotices(id)
+		s.dropOpenCodeSession(ctx, id)
+		s.dropClaudeState(id)
 		return fmt.Errorf("%w: session %s: %w", flowdproto.ErrNotFound, id, err)
 	}
 	if err != nil {
@@ -1169,7 +1193,7 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 // DropSessionLog implements flowdproto.API: the session's log directory goes whole (dropLogDir). Refused with
 // ErrCleanupIncomplete, nothing removed, while the host unit is active or activating, or while the claim of the
 // directory the spec names still holds this id: the archive has not finished, and its retry reads spec.json. A spec
-// gone, behind a link (errPlantedLink: dropLogDir removes the link itself), not flowd's (errBadSpec), or naming a directory flowd did not make or another session claims holds nothing
+// gone, behind a link (errPlantedPath: dropLogDir removes the link itself), not flowd's (errBadSpec), or naming a directory flowd did not make or another session claims holds nothing
 // back: no archive retry works from it. A log directory that is not there is ErrNotFound. Under the unit's lock,
 // as StopSession.
 func (s *Supervisor) DropSessionLog(ctx context.Context, id string) error {
@@ -1199,7 +1223,7 @@ func (s *Supervisor) DropSessionLog(ctx context.Context, id string) error {
 				return cleanupIncomplete(fmt.Errorf("session log of %s: claim: %w", id, err))
 			}
 		}
-	case errors.Is(err, flowdproto.ErrNotFound), errors.Is(err, errBadSpec), errors.Is(err, errPlantedLink):
+	case errors.Is(err, flowdproto.ErrNotFound), errors.Is(err, errBadSpec), errors.Is(err, errPlantedPath):
 	default:
 		return err
 	}

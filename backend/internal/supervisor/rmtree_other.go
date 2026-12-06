@@ -64,13 +64,14 @@ func openRootNoFollow(root, rel string) (*os.Root, error) {
 	return os.OpenRoot(p)
 }
 
-// refuseNonDir refuses p unless fi (its Lstat) is a directory: a link is errPlantedLink, as the Linux version's ELOOP.
+// refuseNonDir refuses p unless fi (its Lstat) is a directory: a link or anything else is errPlantedPath, as the
+// Linux version's ELOOP and ENOTDIR.
 func refuseNonDir(p string, fi fs.FileInfo) error {
 	switch {
 	case fi.Mode()&fs.ModeSymlink != 0:
-		return fmt.Errorf("%s: %w", p, errPlantedLink)
+		return fmt.Errorf("%s: a link: %w", p, errPlantedPath)
 	case !fi.IsDir():
-		return fmt.Errorf("%s: not a directory", p)
+		return fmt.Errorf("%s: not a directory: %w", p, errPlantedPath)
 	}
 	return nil
 }
