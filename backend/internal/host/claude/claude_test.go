@@ -13,8 +13,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -62,6 +64,7 @@ type opts struct {
 	record    string
 	shutdown  time.Duration
 	kill      time.Duration
+	tail      time.Duration
 	stderrCap int64
 }
 
@@ -111,7 +114,8 @@ func newRig(t *testing.T, o opts) *rig {
 			SettingsPath: layout.Settings, Version: "1.2.3", MCPCommand: "/opt/flow/releases/1.2.3/flowd",
 			MCPToken: "mcp-token"},
 		State: func() adapterkit.AgentState { return h.AgentState() },
-		Log:   log, ShutdownWait: o.shutdown, KillWait: o.kill, StderrCap: o.stderrCap,
+		Log:   log, ShutdownWait: o.shutdown, KillWait: o.kill, StderrTailWait: o.tail,
+		StderrCap: o.stderrCap,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "demo", Provider: event.ProviderClaude,
 		ClaudeAuth: o.auth, Model: "claude-opus-5-5", Mode: event.PermissionModeAsk, ModeCap: event.PermissionModeAuto},
@@ -629,6 +633,59 @@ func TestStderr_lastWordsKept(t *testing.T) {
 	r.waitJournal("last-words-marker")
 }
 
+// A sidecar that ended on its own has its last stderr lines journalled before its end is.
+func TestStderr_lastWordsBeforeEnded(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, opts{})
+	r.send("m1", "lastwords")
+	r.waitKind(event.KindTurnEnded, 1)
+	r.waitJournal("sidecar ended")
+	j := r.journal.String()
+	marker, ended := strings.Index(j, "last-words-marker"), strings.Index(j, "sidecar ended")
+	if marker < 0 || marker > ended {
+		t.Errorf("last-words-marker at %d, sidecar ended at %d", marker, ended)
+	}
+}
+
+// A process the sidecar started that holds only its stderr open does not hold up the turn's end for KillWait.
+func TestStderr_holderDoesNotDelayEnd(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, opts{tail: 100 * time.Millisecond, kill: 10 * time.Second})
+	holder := func() int {
+		for _, d := range r.dumped() {
+			if pid, err := strconv.Atoi(d.ID); d.Type == "holder" && err == nil && pid > 0 {
+				return pid
+			}
+		}
+		return 0
+	}
+	t.Cleanup(func() {
+		if pid := holder(); pid > 0 {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	r.send("m1", "stderr-holder")
+	r.waitJournal("holder-started")
+	t0 := time.Now()
+	r.waitKind(event.KindTurnEnded, 1)
+	r.waitJournal("sidecar ended")
+	if d := time.Since(t0); d >= 5*time.Second {
+		t.Errorf("the turn ended after %v", d)
+	}
+	if !strings.Contains(r.journal.String(), "sidecar stderr still open") {
+		t.Error("no stderr-still-open line in the journal")
+	}
+	pid := holder()
+	if pid == 0 {
+		t.Fatal("no holder pid recorded")
+	}
+	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("holder %d still running", pid)
+		}
+	}
+}
+
 // The stop bounds let the sidecar's own orderly shutdown (its interrupt grace) finish first.
 func TestStopBounds(t *testing.T) {
 	t.Parallel()
@@ -906,7 +963,7 @@ func TestRecord_flag(t *testing.T) {
 // stderr goes to the journal up to its cap and is drained beyond it.
 func TestStderr_capped(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, opts{stderrCap: 64 << 10, kill: 30 * time.Second})
+	r := newRig(t, opts{stderrCap: 64 << 10})
 	r.send("m1", "noisy")
 	evs := r.waitKind(event.KindTurnEnded, 1)
 	if te, _ := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
@@ -918,11 +975,13 @@ func TestStderr_capped(t *testing.T) {
 			t.Fatal("stderr reached the event log")
 		}
 	}
-	// The dropped line is written at the stderr reader's EOF, which may come after the stop returns.
-	// KillWait outlasts the wait, so only a real EOF passes, not the fallback closing the pipe after KillWait.
-	r.waitJournal("over its cap")
-	r.waitJournal("sidecar stderr dropped")
+	// The stop returns after the stderr reader's EOF, so the dropped line is already journalled.
 	j := r.journal.String()
+	for _, want := range []string{"over its cap", "sidecar stderr dropped"} {
+		if !strings.Contains(j, want) {
+			t.Errorf("journal lacks %q", want)
+		}
+	}
 	if n := strings.Count(j, "sidecar stderr\" line=eeee"); n == 0 || n > (64<<10)/100+1 {
 		t.Errorf("%d stderr lines journalled", n)
 	}
