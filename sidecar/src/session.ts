@@ -341,9 +341,10 @@ export class Session {
         });
         return;
       case "question.reply":
-        this.settle(c.id, "question", c.data.requestId, (req) =>
-          questionResult(req, c.data),
-        );
+        this.settle(c.id, "question", c.data.requestId, (req) => {
+          if (c.data.declined) this.turn?.denied.add(req.toolUseID);
+          return questionResult(req, c.data);
+        });
         return;
       case "plan.reply":
         this.settle(c.id, "plan", c.data.requestId, (req) => {

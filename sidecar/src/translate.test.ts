@@ -2074,6 +2074,51 @@ describe("permission callback", () => {
     });
   });
 
+  it("[docs only] question declined denies without interrupt, wins over answers", () => {
+    const r = req("AskUserQuestion", {
+      questions: [
+        {
+          question: "Which cache key?",
+          header: "Cache",
+          multiSelect: false,
+          options: [{ label: "SHA", description: "" }],
+        },
+      ],
+    });
+    const declined = {
+      behavior: "deny",
+      message:
+        "The user declined to answer this question. Do not ask it again; continue with your own judgement, or stop and say what you need.",
+    };
+    const res = questionResult(r, { requestId: "req_9", declined: true });
+    expect(res).toEqual(declined);
+    expect(res).not.toHaveProperty("interrupt");
+    const withAnswers = questionResult(r, {
+      requestId: "req_9",
+      declined: true,
+      answers: [{ questionId: "q0", optionIds: ["o0"] }],
+      text: "SHA",
+    });
+    expect(withAnswers).toEqual(declined);
+  });
+
+  it("[docs only] question without answers or text denies as unanswered", () => {
+    const r = req("AskUserQuestion", {
+      questions: [
+        {
+          question: "Which cache key?",
+          header: "Cache",
+          multiSelect: false,
+          options: [{ label: "SHA", description: "" }],
+        },
+      ],
+    });
+    expect(questionResult(r, { requestId: "req_9" })).toEqual({
+      behavior: "deny",
+      message: "The user did not answer the question.",
+    });
+  });
+
   it("[docs only] plan approval sets the next mode for the session; rejection keeps planning", () => {
     const r = req("ExitPlanMode", { plan: "# Plan" });
     expect(

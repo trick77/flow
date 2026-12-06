@@ -2531,6 +2531,78 @@ describe("stdio loop against a stand-in SDK", () => {
     for (const d of h.drafts) expect(draftErrors(d), d.kind).toEqual([]);
   });
 
+  it("[docs only] a declined question denies without interrupt, the sidecar emits no question.resolved, its row ends denied", async () => {
+    let got: PermissionResult | undefined;
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(
+          assistant("msg_q", [
+            {
+              type: "tool_use",
+              id: "toolu_q",
+              name: "AskUserQuestion",
+              input: {},
+            },
+          ]),
+        );
+        got = await ctx.ask(
+          "AskUserQuestion",
+          {
+            questions: [
+              {
+                question: "Which?",
+                header: "Q",
+                multiSelect: false,
+                options: [{ label: "A", description: "" }],
+              },
+            ],
+          },
+          { toolUseID: "toolu_q", requestId: "req_q" },
+        );
+        ctx.emit({
+          ...base,
+          type: "user",
+          parent_tool_use_id: null,
+          message: {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "toolu_q",
+                content: got.behavior === "deny" ? got.message : "",
+                is_error: true,
+              },
+            ],
+          },
+        });
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "go", origin: "user" });
+    await h.kind("question.asked");
+    h.send("question.reply", { requestId: "req_q", declined: true });
+    expect((await h.kind("tool.finished")).data).toMatchObject({
+      toolId: "toolu_q",
+      status: "denied",
+    });
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      outcome: "completed",
+    });
+    await h.close();
+    expect(got).toEqual({
+      behavior: "deny",
+      message:
+        "The user declined to answer this question. Do not ask it again; continue with your own judgement, or stop and say what you need.",
+    });
+    expect(got).not.toHaveProperty("interrupt");
+    expect(h.drafts.filter((d) => d.kind === "question.resolved")).toEqual([]);
+    for (const d of h.drafts) expect(draftErrors(d), d.kind).toEqual([]);
+  });
+
   it("review 1: a when-idle shutdown lets the turn finish, still takes replies, and refuses new messages", async () => {
     let answer: PermissionResult | undefined;
     const sdk = fakeSDK([
