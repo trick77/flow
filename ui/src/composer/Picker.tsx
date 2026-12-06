@@ -33,6 +33,18 @@ export interface PickerSearch {
   empty: string;
 }
 
+// A further group of choices in a Picker's menu, below its own options,
+// with its own checked value and its own onChange (a model's effort under
+// the models).
+export type PickerSection = {
+  key: string;
+  heading: string;
+  note?: string;
+  value: string | undefined;
+  options: readonly PickerOption<string>[];
+  onChange: (value: string) => void;
+};
+
 // The least height a menu is given below its button before it opens above
 // instead, in px.
 const MIN_BELOW = 220;
@@ -278,6 +290,7 @@ export function Picker<T extends string>({
   disabled = false,
   title,
   search,
+  sections,
 }: {
   // The button's accessible name.
   label: string;
@@ -296,6 +309,8 @@ export function Picker<T extends string>({
   className?: string;
   placement?: "up" | "down";
   search?: PickerSearch;
+  // Further groups of choices below the options.
+  sections?: readonly PickerSection[];
 }) {
   const [open, setOpen, wrap] = usePopup();
   const button = useRef<HTMLButtonElement>(null);
@@ -337,6 +352,35 @@ export function Picker<T extends string>({
     setOpen(false);
     button.current?.focus();
   };
+
+  // optionButton is one choice of the menu, its own options' or a
+  // section's: a click picks it and closes the menu.
+  const optionButton = (
+    o: PickerOption<string>,
+    checked: boolean,
+    pick: () => void,
+  ) => (
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={checked}
+      className={o.warn ? "opt warn" : "opt"}
+      disabled={o.disabled}
+      onClick={() => {
+        pick();
+        close();
+      }}
+    >
+      <span className="ck" aria-hidden="true">
+        <Icon name="check" />
+      </span>
+      {o.lead}
+      <span className="grow">
+        <span className="t">{o.label}</span>
+        {o.description && <span className="d">{o.description}</span>}
+      </span>
+    </button>
+  );
 
   const onMenuKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Tab") {
@@ -425,45 +469,50 @@ export function Picker<T extends string>({
               onClose={close}
             />
           ) : (
-            options.map((o, i) => {
-              const head =
-                o.group !== undefined &&
-                (i === 0 || options[i - 1].group !== o.group);
-              return (
-                <div key={o.value} role="none">
-                  {head && (
-                    <>
-                      {i > 0 && <div className="pop-sep" role="separator" />}
-                      <div className="pop-h" role="presentation">
-                        {o.group}
-                      </div>
-                    </>
+            <>
+              {options.map((o, i) => {
+                const head =
+                  o.group !== undefined &&
+                  (i === 0 || options[i - 1].group !== o.group);
+                return (
+                  <div key={o.value} role="none">
+                    {head && (
+                      <>
+                        {i > 0 && <div className="pop-sep" role="separator" />}
+                        <div className="pop-h" role="presentation">
+                          {o.group}
+                        </div>
+                      </>
+                    )}
+                    {optionButton(o, o.value === value, () =>
+                      onChange(o.value),
+                    )}
+                  </div>
+                );
+              })}
+              {/* Sections only in a menu without search: a search list
+                  holds one group of choices. */}
+              {sections?.map((s) => (
+                <div key={s.key} role="none">
+                  <div className="pop-sep" role="separator" />
+                  <div className="pop-h" role="presentation">
+                    {s.heading}
+                  </div>
+                  {s.note && (
+                    <div className="pop-h pop-note" role="presentation">
+                      {s.note}
+                    </div>
                   )}
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={o.value === value}
-                    className={o.warn ? "opt warn" : "opt"}
-                    disabled={o.disabled}
-                    onClick={() => {
-                      onChange(o.value);
-                      close();
-                    }}
-                  >
-                    <span className="ck" aria-hidden="true">
-                      <Icon name="check" />
-                    </span>
-                    {o.lead}
-                    <span className="grow">
-                      <span className="t">{o.label}</span>
-                      {o.description && (
-                        <span className="d">{o.description}</span>
+                  {s.options.map((o) => (
+                    <div key={o.value} role="none">
+                      {optionButton(o, o.value === s.value, () =>
+                        s.onChange(o.value),
                       )}
-                    </span>
-                  </button>
+                    </div>
+                  ))}
                 </div>
-              );
-            })
+              ))}
+            </>
           )}
         </div>
       )}

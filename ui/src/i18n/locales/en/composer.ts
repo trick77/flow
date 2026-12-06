@@ -57,6 +57,9 @@ export const composer = {
   // The model and mode pickers.
   model: "Model",
   modelOf: "Model: {{agent}}, {{model}}",
+  // The model button's name with the effort section in its menu; name is
+  // modelOf's text.
+  modelEffortOf: "{{name}}, effort: {{effort}}",
   mode: "Permission mode",
   modeOf: "Permission mode: {{mode}}",
   modeCapped: "Capped by the parent session",

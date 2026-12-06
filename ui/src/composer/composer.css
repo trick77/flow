@@ -30,6 +30,18 @@ button.picker:hover,
 .picker .prov {
   margin-right: 1px;
 }
+/* The model's effort after its name, when not the agent's default. */
+.picker .pick-sub {
+  margin-left: -6px;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+/* The dot between model and effort: the button's gap before it is pulled
+   back above, so the room on both sides is the same margin. */
+.picker .pick-sub::before {
+  content: "·";
+  margin: 0 5px;
+}
 /* A model and mode shown without a catalog to change them from. Not
    "fixed": that is Tailwind's position utility. */
 .picker.picker-ro {
@@ -560,7 +572,10 @@ button.picker:disabled:hover {
   }
 }
 @media (max-width: 420px) {
-  .picker .long {
+  /* The mode shows as its shield alone: the button's name carries it. */
+  .picker .long,
+  .picker .pick-sub,
+  .picker .mode-t {
     display: none;
   }
   .comp-bar {
