@@ -10,6 +10,7 @@ import (
 // The table is the whole of OpenCode's names this build knows; anything else is "other", an MCP server's name
 // included (its prefix cannot be told from a tool's own here).
 func TestToolKind(t *testing.T) {
+	t.Parallel()
 	cases := map[string]event.ToolKind{
 		"shell":       event.ToolKindBash,
 		"read":        event.ToolKindRead,
@@ -40,6 +41,7 @@ func TestToolKind(t *testing.T) {
 }
 
 func TestToolFields(t *testing.T) {
+	t.Parallel()
 	const cwd = "/home/flow/work/.sessions/wal"
 	cases := []struct {
 		name    string
@@ -96,6 +98,7 @@ func TestToolFields(t *testing.T) {
 }
 
 func TestOutputText(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ in, want string }{
 		{`[{"type":"text","text":"one"},{"type":"text","text":"two"}]`, "one\ntwo"},
 		{`[{"type":"text","text":"one"},{"type":"image"}]`, "one\n[image]"},
@@ -114,6 +117,7 @@ func TestOutputText(t *testing.T) {
 // toolsInstruction goes into every session's instructions and is paid on every request.
 // No slack: every character costs on every request, so any change in length needs the approved number moved.
 func TestToolsInstructionBudget(t *testing.T) {
+	t.Parallel()
 	const approved = 238
 	switch n := len(toolsInstruction); {
 	case n > approved:

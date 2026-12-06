@@ -137,6 +137,7 @@ func testModelsAddUp(t *testing.T, te event.TurnEnded) {
 // The recorded turn is the translation's contract: its frames of this session become two text drafts and the
 // turn's end.
 func TestTurn_recordedTextTurn(t *testing.T) {
+	t.Parallel()
 	frames := fixtureFrames(t, fixtureStream)
 	var tr turn
 	var drafts []event.EventDraft
@@ -204,6 +205,7 @@ func TestTurn_recordedTextTurn(t *testing.T) {
 // The recorded tool turn's first turn: a shell command behind a permission prompt and a file read become tool rows,
 // with the answer's text, and the turn's sums come from its three steps.
 func TestTurn_recordedToolTurn(t *testing.T) {
+	t.Parallel()
 	frames := fixtureFrames(t, toolFixture)
 	tr := &turn{cwd: "/home/flow/work/.sessions/wal"}
 	var drafts []event.EventDraft
@@ -322,6 +324,7 @@ func TestTurn_recordedToolTurn(t *testing.T) {
 // The recorded tool turn's second turn: it is interrupted while the model reasons, so its thinking comes through as
 // one block and the turn ends interrupted.
 func TestTurn_recordedToolTurnInterrupted(t *testing.T) {
+	t.Parallel()
 	frames := fixtureFrames(t, toolFixture)
 	tr := &turn{cwd: "/home/flow/work/.sessions/wal"}
 	var drafts []event.EventDraft
@@ -372,6 +375,7 @@ func TestTurn_recordedToolTurnInterrupted(t *testing.T) {
 // The recorded denied turn: a read that fails, a shell command a rule allowed, and one whose permission was
 // rejected. The frames after the turn change the session and produce nothing.
 func TestTurn_recordedDeniedTurn(t *testing.T) {
+	t.Parallel()
 	frames := fixtureFrames(t, deniedFixture)
 	tr := &turn{cwd: "/home/flow/work/.sessions/wal"}
 	finished := map[string]event.ToolFinished{}
@@ -423,6 +427,7 @@ func TestTurn_recordedDeniedTurn(t *testing.T) {
 // until their translation follows, so a new case fails until it is sorted into one of the two lists. One turn takes
 // them in file order: a tool's name arrives in a frame of its own.
 func TestTurn_mappingFixture(t *testing.T) {
+	t.Parallel()
 	translated := []string{"text delta", "text ended", "tool input started", "tool called", "tool success",
 		"turn done", "turn interrupted", "an event the adapter does not know passes through", "permission asked",
 		"question as a form"}
@@ -517,6 +522,7 @@ func TestTurn_mappingFixture(t *testing.T) {
 // Two steps add up, the last step's model names the turn, and the reasoning tokens count as output (Flow's Usage
 // has no field of its own for them).
 func TestTurn_twoSteps(t *testing.T) {
+	t.Parallel()
 	var tr turn
 	drafts, ended := through(t, &tr,
 		envOf(t, "session.step.started", `{"model":{"id":"deepseek-flash","providerID":"deepseek"}}`),
@@ -552,6 +558,7 @@ func TestTurn_twoSteps(t *testing.T) {
 
 // A turn that stayed on one model has one entry, and that entry is the turn's own sums: there is no breakdown to make.
 func TestTurn_modelsOneModel(t *testing.T) {
+	t.Parallel()
 	var tr turn
 	drafts, ended := through(t, &tr,
 		envOf(t, "session.step.started",
@@ -585,6 +592,7 @@ func TestTurn_modelsOneModel(t *testing.T) {
 // A turn whose steps ran on two models lists both, in the order the models first appeared, and the entries add up to
 // the turn's sums.
 func TestTurn_modelsTwoModels(t *testing.T) {
+	t.Parallel()
 	var tr turn
 	drafts, ended := through(t, &tr,
 		envOf(t, "session.step.started",
@@ -623,6 +631,7 @@ func TestTurn_modelsTwoModels(t *testing.T) {
 // model carries no cost at all, while a reported zero is a cost of zero. The turn's own cost counts such a step as no
 // cost either way.
 func TestTurn_modelWithoutCost(t *testing.T) {
+	t.Parallel()
 	var tr turn
 	drafts, ended := through(t, &tr,
 		envOf(t, "session.step.started",
@@ -669,6 +678,7 @@ func TestTurn_modelWithoutCost(t *testing.T) {
 // model was known goes to the turn's final model when the turn ends, so the entries still add up to the turn. Only a
 // turn that names no model at all leaves those steps out.
 func TestTurn_modelsUnknownStart(t *testing.T) {
+	t.Parallel()
 	var tr turn
 	drafts, ended := through(t, &tr,
 		envOf(t, "session.step.started", `{"assistantMessageID":"msg_1","model":{"id":"a","providerID":"p"}}`),
@@ -733,6 +743,7 @@ func TestTurn_modelsUnknownStart(t *testing.T) {
 // The turn adds its steps' costs in the step order and its entries in another: a tenth, a fifth and three tenths over
 // two models still add up.
 func TestTurn_modelsCostOrder(t *testing.T) {
+	t.Parallel()
 	step := func(id, model string, cost float64) []Envelope {
 		return []Envelope{
 			envOf(t, "session.step.started",
@@ -760,6 +771,7 @@ func TestTurn_modelsCostOrder(t *testing.T) {
 
 // An interrupted turn lists the entry of the step it finished: the step the interrupt cut off reports nothing.
 func TestTurn_modelsInterrupted(t *testing.T) {
+	t.Parallel()
 	var tr turn
 	drafts, ended := through(t, &tr,
 		envOf(t, "session.step.started",
@@ -786,6 +798,7 @@ func TestTurn_modelsInterrupted(t *testing.T) {
 
 // A failed execution reports what failed in a notice, then ends the turn as an error.
 func TestTurn_failedExecution(t *testing.T) {
+	t.Parallel()
 	drafts, ended := through(t, &turn{}, envOf(t, "session.execution.failed",
 		`{"sessionID":"ses_1","error":{"type":"boom","message":"it broke"}}`))
 	if !ended || len(drafts) != 2 {
@@ -807,6 +820,7 @@ func TestTurn_failedExecution(t *testing.T) {
 // A step the interrupt aborted says nothing: the execution frame that follows ends the turn. Any other failed step
 // reports its error and the execution may go on.
 func TestTurn_stepFailed(t *testing.T) {
+	t.Parallel()
 	drafts, ended := through(t, &turn{}, envOf(t, "session.step.failed",
 		`{"sessionID":"ses_1","error":{"type":"aborted","message":"Step interrupted"}}`))
 	if len(drafts) != 0 || ended {
@@ -832,6 +846,7 @@ const billedFailure = `{"sessionID":"ses_1","assistantMessageID":"msg_2","error"
 // A failed step that was billed counts like a step that ended: into the turn's usage, cost and step count, and into
 // the entry of the model it started on. The aborted step still drafts nothing.
 func TestTurn_stepFailedBilled(t *testing.T) {
+	t.Parallel()
 	var tr turn
 	drafts, ended := through(t, &tr,
 		envOf(t, "session.step.started",
@@ -870,6 +885,7 @@ func TestTurn_stepFailedBilled(t *testing.T) {
 // A failed step that carries neither tokens nor cost (cut off before the model was called) adds nothing and is no
 // step.
 func TestTurn_stepFailedUnbilled(t *testing.T) {
+	t.Parallel()
 	var tr turn
 	through(t, &tr,
 		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_1","tokens":{"input":10,"output":2,"reasoning":0,`+
@@ -886,6 +902,7 @@ func TestTurn_stepFailedUnbilled(t *testing.T) {
 // The same billed failed step's frame arriving twice counts once; a failure that is not the interrupt's still reports
 // its error each time.
 func TestTurn_stepFailedTwice(t *testing.T) {
+	t.Parallel()
 	var tr turn
 	through(t, &tr, envOf(t, "session.step.failed", billedFailure), envOf(t, "session.step.failed", billedFailure))
 	want := event.Usage{InputTokens: 231, OutputTokens: 62, CacheReadTokens: 5376}
@@ -907,6 +924,7 @@ func TestTurn_stepFailedTwice(t *testing.T) {
 // A child's billed failed step with no turn open goes into the carry the next turn takes in, once even when its frame
 // repeats.
 func TestTurn_childFailedStepCarried(t *testing.T) {
+	t.Parallel()
 	var child turn
 	r := &run{}
 	child.translate(envOf(t, "session.step.failed", billedFailure))
@@ -922,6 +940,7 @@ func TestTurn_childFailedStepCarried(t *testing.T) {
 // Only the end of a turn the server started carries the provider mark, whatever way the turn ends: the host tells it
 // from the end of the owner's turn by that mark alone.
 func TestTurn_endedOrigin(t *testing.T) {
+	t.Parallel()
 	for _, outcome := range []event.TurnOutcome{event.TurnOutcomeCompleted, event.TurnOutcomeInterrupted,
 		event.TurnOutcomeError} {
 		for _, provider := range []bool{false, true} {
@@ -956,6 +975,7 @@ func TestTurn_endedOrigin(t *testing.T) {
 
 // A turn that ended without a step reported has neither usage nor cost: absent is not the same as zero.
 func TestTurn_noStepReported(t *testing.T) {
+	t.Parallel()
 	drafts, ended := through(t, &turn{}, envOf(t, "session.execution.interrupted", `{"sessionID":"ses_1"}`))
 	if !ended || len(drafts) != 1 {
 		t.Fatalf("drafts %v ended %v", drafts, ended)
@@ -970,6 +990,7 @@ func TestTurn_noStepReported(t *testing.T) {
 // A tool still open when the turn ends is closed as interrupted before the turn.ended, and two close in the order
 // they started.
 func TestTurn_openToolsClosedInterrupted(t *testing.T) {
+	t.Parallel()
 	drafts, ended := through(t, &turn{},
 		envAt(t, "session.tool.input.started", 100, `{"id":"a","name":"shell"}`),
 		envAt(t, "session.tool.called", 110, `{"id":"a","input":{"command":"one"}}`),
@@ -1003,6 +1024,7 @@ func TestTurn_openToolsClosedInterrupted(t *testing.T) {
 // A call the record already started keeps the row the record opened: the frame that follows keeps the input a
 // permission prompt looks up and opens no second row.
 func TestTurn_toolCalledAfterRecordStart(t *testing.T) {
+	t.Parallel()
 	recorded := Message{ID: "msg_1", Type: "assistant",
 		Parts: []Part{{Type: "tool", ID: "call_1", Name: "shell", CreatedMs: 100, Ran: true,
 			State: &ToolState{Status: "running", Input: json.RawMessage(`{"command":"make tes"}`)}}}}
@@ -1025,6 +1047,7 @@ func TestTurn_toolCalledAfterRecordStart(t *testing.T) {
 // rune boundary, and is marked background, since OpenCode's call returns at once; a call of another kind carries
 // neither.
 func TestTurn_subagentType(t *testing.T) {
+	t.Parallel()
 	call := func(t *testing.T, name, input string) event.ToolStarted {
 		t.Helper()
 		drafts, _ := through(t, &turn{},
@@ -1073,6 +1096,7 @@ func TestTurn_subagentType(t *testing.T) {
 
 // A command that ran and exited non-zero is a success frame whose exit code makes the row an error.
 func TestTurn_toolExitCode(t *testing.T) {
+	t.Parallel()
 	drafts, _ := through(t, &turn{},
 		envAt(t, "session.tool.called", 1, `{"id":"c","input":{"command":"false"}}`),
 		envAt(t, "session.tool.success", 9,
@@ -1092,6 +1116,7 @@ func TestTurn_toolExitCode(t *testing.T) {
 // pull request shows on the tool row. A create that failed names none, even with a URL in its output: it was not
 // opened, and the URL may be any it printed before failing.
 func TestTurn_toolPullRequest(t *testing.T) {
+	t.Parallel()
 	const prURL = `https://github.com/trick77/flow/pull/89\n`
 	create := []Envelope{
 		envAt(t, "session.tool.input.started", 1, `{"id":"c","name":"shell"}`),
@@ -1132,6 +1157,7 @@ const shellInterruptedError = `{"type":"tool.execution","message":"[no output; o
 // call's own, also in a turn that was stopped (a stop whose interrupt failed stopped nothing), and a denial stays a
 // denial.
 func TestTurn_toolFailedByStop(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		session     string
@@ -1166,6 +1192,7 @@ func TestTurn_toolFailedByStop(t *testing.T) {
 // A result the turn holds no started call for has nothing to attach to in the timeline: no row opens for it, so its
 // result must not close one.
 func TestTurn_resultWithoutStart(t *testing.T) {
+	t.Parallel()
 	for _, typ := range []string{"session.tool.success", "session.tool.failed"} {
 		drafts, ended := through(t, &turn{}, envAt(t, typ, 9, `{"id":"c",`+
 			`"content":[{"type":"text","text":"boom"}],"error":{"type":"boom","message":"it broke"}}`))
@@ -1185,6 +1212,7 @@ func TestTurn_resultWithoutStart(t *testing.T) {
 
 // Tool output and input over the cap are shortened the same way: head, the mark and tail, with the flag set.
 func TestTurn_toolCaps(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("x", adapterkit.Cap+100)
 	drafts, _ := through(t, &turn{},
 		envAt(t, "session.tool.called", 1, `{"id":"c","input":{"command":"`+long+`"}}`),
@@ -1211,6 +1239,7 @@ func TestTurn_toolCaps(t *testing.T) {
 
 // Text over the line's bound is shortened instead of dropped, so the answer is still there to read.
 func TestTurn_textShortened(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("x", event.MaxText+1)
 	drafts, ended := through(t, &turn{}, envOf(t, "session.text.ended",
 		`{"assistantMessageID":"msg_1","ordinal":0,"text":"`+long+`"}`))
@@ -1227,6 +1256,7 @@ func TestTurn_textShortened(t *testing.T) {
 // A reasoning block gets the message id and its own ordinal, marked with an "r" so it cannot collide with a text
 // block that numbers from zero too.
 func TestTurn_thinkingBlock(t *testing.T) {
+	t.Parallel()
 	drafts, _ := through(t, &turn{}, envOf(t, "session.reasoning.ended",
 		`{"assistantMessageID":"msg_1","ordinal":0,"text":"thinking"}`))
 	if len(drafts) != 1 || drafts[0].Kind != event.KindAssistantThinking {
@@ -1241,6 +1271,7 @@ func TestTurn_thinkingBlock(t *testing.T) {
 
 // A session frame this build does not map is passed through whole, and shortened once over the cap.
 func TestTurn_unknownFramePassesThrough(t *testing.T) {
+	t.Parallel()
 	f := envAt(t, "session.foo.bar", 5, `{"sessionID":"ses_1","files":3}`)
 	drafts, ended := through(t, &turn{}, f)
 	if ended || len(drafts) != 1 || drafts[0].Kind != event.KindProviderPassthrough {
@@ -1272,6 +1303,7 @@ func TestTurn_unknownFramePassesThrough(t *testing.T) {
 // A frame whose data does not decode is skipped, not turned into an empty draft. An execution's end is not among them:
 // its data names the session, so one that does not decode never reaches the turn.
 func TestTurn_brokenDataSkipped(t *testing.T) {
+	t.Parallel()
 	for _, typ := range []string{"session.text.delta", "session.text.ended", "session.step.started",
 		"session.step.ended", "session.reasoning.ended",
 		"session.tool.called", "session.tool.success", "session.tool.failed"} {
@@ -1288,6 +1320,7 @@ const userShellFixture = "../../../contract/fixtures/opencode/user-shell.sse"
 // that exits 3 an error carrying its code, the killed one interrupted. They open, end and leave nothing in the turn,
 // and the result items the server enqueues for them map to nothing.
 func TestTurn_userShellFixture(t *testing.T) {
+	t.Parallel()
 	tr := &turn{cwd: "/home/flow/work/.sessions/wal"}
 	drafts, ended := through(t, tr, fixtureFrames(t, userShellFixture)...)
 	if ended {
@@ -1321,6 +1354,7 @@ func TestTurn_userShellFixture(t *testing.T) {
 
 // A command that exits 0 is ok; one the server cut, or whose output is longer than a row holds, says so.
 func TestUserShellFinished(t *testing.T) {
+	t.Parallel()
 	zero := 0.0
 	ok := shellInfo{ID: "sh_1", Status: "exited", Exit: &zero}
 	var tf event.ToolFinished
@@ -1366,6 +1400,7 @@ func TestUserShellsClosedForgotten(t *testing.T) {
 // model the step started on. A step whose value did not change reports nothing, and turn.ended carries the last value
 // with the limit looked up again, so a limit that arrived after the last step is in it.
 func TestTurn_contextWindow(t *testing.T) {
+	t.Parallel()
 	limits := map[string]int64{"deepseek/deepseek-flash": 1000}
 	tr := turn{limitOf: func(m string) int64 { return limits[m] }}
 	step := func(id string, input, read, write int64) []Envelope {
@@ -1397,6 +1432,7 @@ func TestTurn_contextWindow(t *testing.T) {
 
 // A model the limits do not hold reports the window without a limit; a step without any input side reports nothing.
 func TestTurn_contextWindowWithoutLimit(t *testing.T) {
+	t.Parallel()
 	tr := turn{limitOf: func(string) int64 { return 0 }}
 	drafts, _ := through(t, &tr,
 		envOf(t, "session.step.started", `{"assistantMessageID":"msg_1","model":{"id":"x","providerID":"p"}}`),
@@ -1416,6 +1452,7 @@ func TestTurn_contextWindowWithoutLimit(t *testing.T) {
 // A subagent's translator reports no context window, neither from its frames nor from its record, and a turn that
 // never had one ends without it.
 func TestTurn_noContext(t *testing.T) {
+	t.Parallel()
 	tr := turn{noContext: true, limitOf: func(string) int64 { return 1000 }}
 	drafts, _ := through(t, &tr,
 		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_1","tokens":{"input":5,"output":1,"reasoning":0,`+

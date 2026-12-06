@@ -8,6 +8,7 @@ import (
 )
 
 func TestAgentFor(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		mode  event.PermissionMode
@@ -36,6 +37,7 @@ var allModes = []event.PermissionMode{event.PermissionModePlan, event.Permission
 	event.PermissionModeAcceptEdits, event.PermissionModeAuto, event.PermissionModeFullAccess, ""}
 
 func TestRulesFor(t *testing.T) {
+	t.Parallel()
 	askRules := []Rule{{Action: "shell", Resource: "*", Effect: "ask"}, secretAsk}
 	for _, tc := range []struct {
 		mode event.PermissionMode
@@ -68,6 +70,7 @@ func TestRulesFor(t *testing.T) {
 // and a child session inherits the parent's rules, so no mode denies `subagent`, or `task`, the name it had in other
 // versions. Plan denies file changes instead, which its child inherits.
 func TestRulesForSubagent(t *testing.T) {
+	t.Parallel()
 	for _, mode := range allModes {
 		for _, r := range rulesFor(mode) {
 			if (r.Action == "subagent" || r.Action == "task") && r.Effect == "deny" {
@@ -85,6 +88,7 @@ func TestRulesForSubagent(t *testing.T) {
 // (modeToChildren) and the undo's alike: they all come from rulesFor, and OpenCode lets the later of two matching rules
 // win. The rule is the flow tool server's action, built from the name the server is registered under.
 func TestRulesEndWithSecretAsk(t *testing.T) {
+	t.Parallel()
 	if secretAction != "flow_request_secret" {
 		t.Fatalf("secretAction = %q, want flow_request_secret", secretAction)
 	}
@@ -109,6 +113,7 @@ func TestRulesEndWithSecretAsk(t *testing.T) {
 // DeepSeek Flash runs at high, whatever Flow's effort holds; every model whose variants are not known here at its
 // provider's default.
 func TestVariantFor(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		model Model

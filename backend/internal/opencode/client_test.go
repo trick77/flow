@@ -57,6 +57,7 @@ func wantBody(t *testing.T, got []byte, want string) {
 }
 
 func TestEnsureSession(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -86,6 +87,7 @@ func TestEnsureSession(t *testing.T) {
 
 // A second create under the same id is how the session is found again: only the id may be in that body.
 func TestEnsureSession_leavesEmptyFieldsOut(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -99,6 +101,7 @@ func TestEnsureSession_leavesEmptyFieldsOut(t *testing.T) {
 
 // A create may bring the session's rules along; an empty list is "no rules" and must go out as [].
 func TestEnsureSession_permissions(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		rules []Rule
@@ -125,6 +128,7 @@ func TestEnsureSession_permissions(t *testing.T) {
 
 // The rules are replaced wholesale through the session PATCH; a nil list still goes out as [].
 func TestSetPermissions(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -150,6 +154,7 @@ func TestSetPermissions(t *testing.T) {
 }
 
 func TestSetAgent(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -168,6 +173,7 @@ func TestSetAgent(t *testing.T) {
 }
 
 func TestSetModel(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -187,6 +193,7 @@ func TestSetModel(t *testing.T) {
 }
 
 func TestSetInstruction(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -208,6 +215,7 @@ func TestSetInstruction(t *testing.T) {
 // The registration names its directory in the query; without one the query is left out. The environment goes into
 // the config, left out when empty.
 func TestRegisterMCP(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -241,6 +249,7 @@ func TestRegisterMCP(t *testing.T) {
 
 // An instruction entry the server no longer has is already gone.
 func TestRemoveInstruction(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -270,6 +279,7 @@ func TestRemoveInstruction(t *testing.T) {
 
 // The removal names its directory in the query; a server already gone is no error, any other refusal is.
 func TestUnregisterMCP(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -307,6 +317,7 @@ func TestUnregisterMCP(t *testing.T) {
 }
 
 func TestReplyPermission(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -330,6 +341,7 @@ func TestReplyPermission(t *testing.T) {
 }
 
 func TestReplyForm(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -348,6 +360,7 @@ func TestReplyForm(t *testing.T) {
 }
 
 func TestWithdrawForm(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -376,6 +389,7 @@ func TestWithdrawForm(t *testing.T) {
 }
 
 func TestPrompt(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -400,6 +414,7 @@ func TestPrompt(t *testing.T) {
 
 // Files go as uri and name only: the server refuses any other key on a file.
 func TestPrompt_withFiles(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -414,6 +429,7 @@ func TestPrompt_withFiles(t *testing.T) {
 }
 
 func TestPrompt_withoutMessageID(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -427,6 +443,7 @@ func TestPrompt_withoutMessageID(t *testing.T) {
 
 // The id ends up in a path, where a slash would make it a different resource.
 func TestSessionIDIsEscapedInThePath(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -442,6 +459,7 @@ func TestSessionIDIsEscapedInThePath(t *testing.T) {
 
 // CancelPrompt deletes the queued inbox item; a prompt the server no longer has is already gone.
 func TestCancelPrompt(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -459,6 +477,7 @@ func TestCancelPrompt(t *testing.T) {
 }
 
 func TestCancelPrompt_notFoundIsGone(t *testing.T) {
+	t.Parallel()
 	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `{"_tag":"NotFound"}`)
@@ -470,6 +489,7 @@ func TestCancelPrompt_notFoundIsGone(t *testing.T) {
 
 // The job list as opencode serve 2.4.2 answered it: the session's jobs, its subagents' included.
 func TestJobs(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -499,6 +519,7 @@ func TestJobs(t *testing.T) {
 }
 
 func TestJobs_empty(t *testing.T) {
+	t.Parallel()
 	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"data":[]}`)
 	})
@@ -509,6 +530,7 @@ func TestJobs_empty(t *testing.T) {
 }
 
 func TestJobs_refused(t *testing.T) {
+	t.Parallel()
 	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	})
@@ -518,6 +540,7 @@ func TestJobs_refused(t *testing.T) {
 }
 
 func TestCancelJob(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -535,6 +558,7 @@ func TestCancelJob(t *testing.T) {
 }
 
 func TestCancelJob_notFoundIsGone(t *testing.T) {
+	t.Parallel()
 	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `{"_tag":"NotFound"}`)
@@ -545,6 +569,7 @@ func TestCancelJob_notFoundIsGone(t *testing.T) {
 }
 
 func TestCancelJob_refused(t *testing.T) {
+	t.Parallel()
 	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	})
@@ -555,6 +580,7 @@ func TestCancelJob_refused(t *testing.T) {
 
 // A synthetic entry carries the metadata of the background result it holds.
 func TestMessageMetadata(t *testing.T) {
+	t.Parallel()
 	var m Message
 	if err := json.Unmarshal([]byte(`{"id":"msg_1","type":"synthetic","metadata":{"source":"shell",`+
 		`"shellID":"sh_1","jobID":"sh_1","state":"cancelled"},"time":{"created":1796219023912}}`), &m); err != nil {
@@ -567,6 +593,7 @@ func TestMessageMetadata(t *testing.T) {
 
 // A subagent's result names the child session it came from.
 func TestMessageMetadataSubagent(t *testing.T) {
+	t.Parallel()
 	var m Message
 	if err := json.Unmarshal([]byte(`{"id":"msg_1","type":"synthetic","metadata":{"source":"subagent",`+
 		`"childID":"ses_child","agent":"general","state":"completed"},"time":{"created":1796235679052}}`), &m); err != nil {
@@ -580,6 +607,7 @@ func TestMessageMetadataSubagent(t *testing.T) {
 // Three pages, newest first: the entries newer than the prompt come back oldest first, and the walk stops at the
 // message it looked for.
 func TestMessagesSince(t *testing.T) {
+	t.Parallel()
 	var got []request
 	var queries []url.Values
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -663,6 +691,7 @@ func TestMessagesSince(t *testing.T) {
 // A message the list does not hold comes back not found with no entries, and the walk stops at its bound: a whole
 // long session must not be read to look for a prompt that is not there.
 func TestMessagesSince_notFound(t *testing.T) {
+	t.Parallel()
 	pages := 0
 	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		pages++
@@ -693,6 +722,7 @@ func TestMessagesSince_notFound(t *testing.T) {
 // Running reads the server's list of sessions that execute now: a session the server left after a restart is not
 // in it, and neither is one that sits idle.
 func TestRunning(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -722,6 +752,7 @@ func TestRunning(t *testing.T) {
 // A session's pending requests come back as the frames' own data: they are what a catch-up cannot read off the
 // message list.
 func TestPendingPermissions(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -753,6 +784,7 @@ func TestPendingPermissions(t *testing.T) {
 }
 
 func TestPendingForms(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -818,6 +850,7 @@ func entryIDs(msgs []Message) []string {
 
 // A run the server started is found by its synthetic trigger: the entries above it are the run's, its end included.
 func TestMessagesSince_syntheticAnchor(t *testing.T) {
+	t.Parallel()
 	c := serveRecorded(t, nil)
 	msgs, found, err := c.MessagesSince(t.Context(), "ses_1", "msg_236f59690001BBIMdE9fP6WHC7")
 	if err != nil {
@@ -837,6 +870,7 @@ func TestMessagesSince_syntheticAnchor(t *testing.T) {
 // MessagesSinceIdle stops at the newest idle entry: above it are the entries of the execution running now, its trigger
 // the oldest of them; an idle entry on top is an execution that ended, with nothing running above it.
 func TestMessagesSinceIdle(t *testing.T) {
+	t.Parallel()
 	c := serveRecorded(t, nil)
 	msgs, found, err := c.MessagesSinceIdle(t.Context(), "ses_1")
 	if err != nil || !found || len(msgs) != 0 {
@@ -864,6 +898,7 @@ func TestMessagesSinceIdle(t *testing.T) {
 // The walk to the newest idle entry crosses pages, and it has MessagesSince's bounds: a list with no idle entry is read
 // up to the page bound or its end, and gives nothing.
 func TestMessagesSinceIdle_pages(t *testing.T) {
+	t.Parallel()
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("cursor") {
 		case "":
@@ -900,6 +935,7 @@ func TestMessagesSinceIdle_pages(t *testing.T) {
 // MessagesOfLastExecution gives the newest execution's entries, oldest first: up to an idle entry on top, which is its
 // own end, and back to the idle entry before it, across pages; a list with no earlier execution is given whole.
 func TestMessagesOfLastExecution(t *testing.T) {
+	t.Parallel()
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("cursor") {
 		case "":
@@ -926,6 +962,7 @@ func TestMessagesOfLastExecution(t *testing.T) {
 // A page past the last entry answers with no entries and may still carry a next: the walk stops there instead of
 // reading on into a list that holds nothing.
 func TestMessagesSince_stopsAtAnEmptyPage(t *testing.T) {
+	t.Parallel()
 	pages := 0
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		pages++
@@ -948,6 +985,7 @@ func TestMessagesSince_stopsAtAnEmptyPage(t *testing.T) {
 }
 
 func TestInterrupt(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -972,6 +1010,7 @@ func TestInterrupt(t *testing.T) {
 }
 
 func TestAPIError(t *testing.T) {
+	t.Parallel()
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/session/ses_1/prompt":
@@ -1009,6 +1048,7 @@ func TestAPIError(t *testing.T) {
 // An error message stays valid UTF-8 and within its bound, whatever bytes the server sent: a 0xff byte included, and
 // a cut that would land inside a rune.
 func TestAPIError_messageValidUTF8(t *testing.T) {
+	t.Parallel()
 	msg := "\xff" + strings.Repeat("é", maxMessage)
 	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -1026,6 +1066,7 @@ func TestAPIError_messageValidUTF8(t *testing.T) {
 
 // The password rides in the Authorization header only, so no error text can carry it.
 func TestPasswordNeverInAnError(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dead := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	dead.Close()
@@ -1079,6 +1120,7 @@ func TestCallTimeout(t *testing.T) {
 // id when there is no modelID (taken as it is when it already carries the provider), and the entries without a
 // provider or a positive limit left out. The request is scoped to the session's directory.
 func TestModelLimits(t *testing.T) {
+	t.Parallel()
 	var got request
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		got = record(t, r)
@@ -1114,6 +1156,7 @@ func TestModelLimits(t *testing.T) {
 
 // Without a directory the request carries no location.
 func TestModelLimits_noDirectory(t *testing.T) {
+	t.Parallel()
 	var uri string
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		uri = r.URL.RequestURI()
@@ -1129,6 +1172,7 @@ func TestModelLimits_noDirectory(t *testing.T) {
 
 // A list that is there and readable but yields no limit is no models with a limit, not an error.
 func TestModelLimits_noLimits(t *testing.T) {
+	t.Parallel()
 	for name, body := range map[string]string{
 		"empty data":           `{"data":[],"location":{}}`,
 		"empty page":           `{"data":{"items":[],"cursor":"c"}}`,
@@ -1144,6 +1188,7 @@ func TestModelLimits_noLimits(t *testing.T) {
 
 // A body that holds no list is not a list of no models, and a refused call is an error too.
 func TestModelLimits_unknownBody(t *testing.T) {
+	t.Parallel()
 	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"data":{"providers":[]}}`)
 	})
@@ -1169,6 +1214,7 @@ func modelLimitsOf(t *testing.T, body string) (map[string]int64, error) {
 
 // Every place the model list may sit, and every form a model's limit may take.
 func TestModelLimits_shapes(t *testing.T) {
+	t.Parallel()
 	const arr = `[{"modelID":"m","providerID":"p","limit":{"context":1000}}]`
 	want := map[string]int64{"p/m": 1000}
 	for name, body := range map[string]string{
@@ -1199,6 +1245,7 @@ func TestModelLimits_shapes(t *testing.T) {
 
 // A body with no model list is an error naming its key names, sorted and capped, and none of its values.
 func TestModelLimits_diagnostic(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, body, want string
 	}{

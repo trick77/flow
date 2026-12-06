@@ -1788,6 +1788,7 @@ func notices(t *testing.T, evs []event.Event) []event.Notice {
 // A plain text turn: the session is created, the prompt posted, the text logged and the turn ends with the step's
 // usage and cost.
 func TestTextTurn(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, opts{})
 	r.send("m1", "hello")
 	evs := r.waitKind(event.KindTurnEnded, 1)
@@ -1838,6 +1839,7 @@ func TestTextTurn(t *testing.T) {
 
 // A second turn in the same session creates nothing and opens its text blocks as its own frames say.
 func TestSecondTurn(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.assistantID = func(n int) string {
 		if n == 0 {
@@ -1883,6 +1885,7 @@ func contextEvents(t *testing.T, evs []event.Event) []event.ContextUsage {
 // The recorded turn reports its context window with the limit the server's model list gives its model: the input
 // limit over the context window. The list is read once, in the background.
 func TestContextWindowWithLimit(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.modelList = []map[string]any{
 		{"id": "deepseek/deepseek-flash", "modelID": "deepseek-flash", "providerID": "deepseek",
@@ -1919,6 +1922,7 @@ func TestContextWindowWithLimit(t *testing.T) {
 // limit, and the failure is logged once. A failed ask leaves the model to its next step: at most one ask per step, never
 // a loop.
 func TestContextWindowLimitsRefused(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.modelListStatus = http.StatusInternalServerError
 	f.assistantID = func(n int) string { return fmt.Sprintf("msg_turn%d", n) }
@@ -1951,6 +1955,7 @@ func TestContextWindowLimitsRefused(t *testing.T) {
 // A failed ask does not use up the model's one retry: the next step on the model asks again and gets the limit, and
 // the failure is logged once.
 func TestContextWindowLimitAskedAgainAfterFailure(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	// The run's first read lacks the model, the first step's ask fails, the next step's holds it.
 	f.modelListStatusFor = func(n int) int {
@@ -1995,6 +2000,7 @@ func TestContextWindowLimitAskedAgainAfterFailure(t *testing.T) {
 
 // A model the turn learns only from the record (the break took the step's start frame) is asked for too.
 func TestContextWindowModelFromRecord(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	frames := readFrames(t, toolTurn)
 	f.messageList = turnRecord(withPrompt(readMessageList(t)))
@@ -2040,6 +2046,7 @@ func contextKinds(evs []event.Event) []event.EventKind {
 // A limit that lands after the step's value went out without it is announced at once inside the turn, and the turn's
 // end carries it.
 func TestContextWindowLateLimitInTurn(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.modelListFor = func(n int) []map[string]any {
 		if n >= 1 {
@@ -2075,6 +2082,7 @@ func TestContextWindowLateLimitInTurn(t *testing.T) {
 // A limit that lands after the turn ended is announced between turns; the ended turn keeps what it was written with,
 // and the next turn carries the limit without asking again.
 func TestContextWindowLateLimitBetweenTurns(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.modelListFor = func(n int) []map[string]any {
 		if n >= 1 {
@@ -2123,6 +2131,7 @@ func TestContextWindowLateLimitBetweenTurns(t *testing.T) {
 // A list that keeps failing is asked once per turn for the model, not once per step: the recorded tool turn has three
 // steps and makes one request, the next turn one more.
 func TestContextWindowAskOncePerTurn(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.modelListStatus = http.StatusInternalServerError
 	frames := readFrames(t, toolTurn)
@@ -2153,6 +2162,7 @@ func TestContextWindowAskOncePerTurn(t *testing.T) {
 // The default model list reads fine but lacks the recorded turn's model, and an empty list reads fine too: the context
 // window carries no limit, the step's model is asked for once more, and nothing is logged.
 func TestContextWindowModelNotListed(t *testing.T) {
+	t.Parallel()
 	t.Run("empty list", func(t *testing.T) {
 		f := newFake(t)
 		f.modelList = []map[string]any{}
@@ -2180,6 +2190,7 @@ func TestContextWindowModelNotListed(t *testing.T) {
 
 // A settings.set before the first turn has no session to apply to: the create carries it.
 func TestSettingsBeforeTheFirstTurn(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := newRig(t, opts{serve: f})
 	r.settings("s1", event.SettingsSet{Mode: event.PermissionModePlan, Effort: event.EffortMax})
@@ -2203,6 +2214,7 @@ func TestSettingsBeforeTheFirstTurn(t *testing.T) {
 
 // The create carries the mode's agent and rules and the model with the variant its provider runs at.
 func TestCreateCarriesSettings(t *testing.T) {
+	t.Parallel()
 	wantModel := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: "high"}
 	for _, tc := range []struct {
 		name   string
@@ -2241,6 +2253,7 @@ func TestCreateCarriesSettings(t *testing.T) {
 // DeepSeek runs at high whatever effort Flow holds, and another provider at its own default: both the create and the
 // model setter carry that.
 func TestModelVariant(t *testing.T) {
+	t.Parallel()
 	wantDeepSeek := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: "high"}
 	for _, effort := range []event.Effort{event.EffortDefault, event.EffortLow, event.EffortXhigh, event.EffortMax} {
 		t.Run("deepseek at "+string(effort), func(t *testing.T) {
@@ -2275,6 +2288,7 @@ func TestModelVariant(t *testing.T) {
 // carries the state's model, effort and mode. The state is read once per run, and New does not read it at all, since
 // the host does not exist yet when the adapter is built.
 func TestStateWinsOverConfig(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	var calls atomic.Int32
 	state := func() opencode.State {
@@ -2315,6 +2329,7 @@ func TestStateWinsOverConfig(t *testing.T) {
 // A session found again holds the settings of its last life, so the first create also sets agent, rules and model;
 // the second turn sets nothing.
 func TestFirstEnsureAppliesSettingsOnce(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.assistantID = func(n int) string {
 		if n == 0 {
@@ -2358,6 +2373,7 @@ func ownerInstructionText(prompt string) string {
 // The owner's preferences reach the session as one instruction entry at the first ensure, with the sentence in front
 // that says who the owner is; a second turn sets nothing.
 func TestOwnerInstruction(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.assistantID = func(n int) string {
 		if n == 0 {
@@ -2390,6 +2406,7 @@ func TestOwnerInstruction(t *testing.T) {
 
 // Without preferences the entry goes at the first ensure: a session found again must not keep an earlier life's text.
 func TestOwnerInstructionRemoved(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := newRig(t, opts{serve: f})
 	r.send("m1", "one")
@@ -2405,6 +2422,7 @@ func TestOwnerInstructionRemoved(t *testing.T) {
 // An instruction entry the server refuses fails the turn before the prompt, like the other setters that make a
 // session's settings its own.
 func TestOwnerInstructionFailure(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.instructionStatusFor = func(int) int { return http.StatusInternalServerError }
 	r := newRig(t, opts{serve: f, ownerPrompt: ownerPromptText})
@@ -2420,6 +2438,7 @@ func TestOwnerInstructionFailure(t *testing.T) {
 
 // Removing the entry is best effort: nothing asked for it to be there, so a failed removal leaves the turn going.
 func TestOwnerInstructionRemovalFailure(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.instructionStatusFor = func(int) int { return http.StatusInternalServerError }
 	r := newRig(t, opts{serve: f})
@@ -2438,6 +2457,7 @@ var flowdMCP = []string{"/opt/flow/bin/flowd", "mcp"}
 // Every connect registers the flow tool server for the session's directory, with its environment: a reconnect does
 // it again, since a restarted serve has forgotten it.
 func TestMCPRegisteredOnConnect(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	env := map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_PROJECT_ID": "p1"}
 	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP, mcpEnv: env})
@@ -2458,6 +2478,7 @@ func TestMCPRegisteredOnConnect(t *testing.T) {
 // A refused registration (an older opencode answers 404) leaves the session without the tools and without the hint,
 // not the turn without its prompt.
 func TestMCPRegistrationFailure(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.mcpStatus = http.StatusNotFound
 	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP})
@@ -2484,6 +2505,7 @@ func TestMCPRegistrationFailure(t *testing.T) {
 
 // A registration refused at connect is tried again before the turn; once it is in place the model is told of it.
 func TestMCPRegisteredBeforeTurn(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.mcpStatusFor = func(n int) int {
 		if n == 0 {
@@ -2509,6 +2531,7 @@ func TestMCPRegisteredBeforeTurn(t *testing.T) {
 // A registration that lands after the entry was removed (a reconnect's, here) gets the model told before the next
 // turn: the hint follows the registration, however it came about.
 func TestMCPHintFollowsLateRegistration(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.mcpStatusFor = func(n int) int {
 		if n < 2 {
@@ -2548,6 +2571,7 @@ func TestMCPHintFollowsLateRegistration(t *testing.T) {
 
 // The turn waits for the connect's registration in flight instead of sending a second one beside it.
 func TestMCPNoSecondRegistration(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.mcpHold, f.mcpHeld = make(chan struct{}), make(chan struct{})
 	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP})
@@ -2566,6 +2590,7 @@ func TestMCPNoSecondRegistration(t *testing.T) {
 // A host that stops with a turn of the session open keeps the registration: the run goes on until the interrupt lands,
 // and the next host registers again.
 func TestMCPKeptWithTurnOpen(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	prompted := make(chan struct{})
 	f.onPrompt = func(int, string) { close(prompted) }
@@ -2581,6 +2606,7 @@ func TestMCPKeptWithTurnOpen(t *testing.T) {
 // The registration goes when an idle session's host stops, for the session's directory; without a command nothing
 // is removed.
 func TestMCPUnregisteredOnStop(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP})
 	f.mcpTaken(1)
@@ -2604,6 +2630,7 @@ func TestMCPUnregisteredOnStop(t *testing.T) {
 
 // With the tool server the session's ensure tells the model of it in its own instruction entry.
 func TestMCPInstruction(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP})
 	r.send("m1", "one")
@@ -2625,6 +2652,7 @@ func TestMCPInstruction(t *testing.T) {
 
 // The tools entry is only a hint: a refused one leaves the session without it, not the turn without its prompt.
 func TestMCPInstructionFailure(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.instructionStatusFor = func(int) int { return http.StatusInternalServerError }
 	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP})
@@ -2642,6 +2670,7 @@ func TestMCPInstructionFailure(t *testing.T) {
 
 // Without a command nothing is registered, and the entry goes like the owner's without preferences.
 func TestMCPNone(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := newRig(t, opts{serve: f})
 	r.send("m1", "one")
@@ -2656,6 +2685,7 @@ func TestMCPNone(t *testing.T) {
 
 // A mode change reaches the session: the rules follow the mode, and only entering plan switches the agent.
 func TestSettingsSetMode(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		mode  event.PermissionMode
 		rules []opencode.Rule
@@ -2694,6 +2724,7 @@ func TestSettingsSetMode(t *testing.T) {
 // A rules PATCH the server refuses leaves the mode in force: the log says so and the next change still starts from
 // the old mode.
 func TestSettingsSetModeRefused(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	// Call 0 is the first create's, call 1 the change's.
 	f.permissionsStatusFor = func(n int) int {
@@ -2710,6 +2741,7 @@ func TestSettingsSetModeRefused(t *testing.T) {
 	if n := findNotice(t, evs, "mode_change_failed"); n == nil || n.Params["mode"] != "accept_edits" {
 		t.Errorf("notice %+v, want accept_edits refused", n)
 	}
+	evs = r.waitSettings("s1", 2)
 	if got := settingsBy(t, evs, "s1"); len(got) == 0 || got[len(got)-1].Mode != event.PermissionModeAsk {
 		t.Errorf("session.settings %+v, want the ask mode still in force", got)
 	}
@@ -2724,6 +2756,7 @@ func TestSettingsSetModeRefused(t *testing.T) {
 // agent decides what it may touch; leaving plan the rules come first, since they already narrow what the agent then
 // allows; outside plan the agent does not change at all.
 func TestSettingsModeCallOrder(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		from, to event.PermissionMode
@@ -2751,6 +2784,7 @@ func TestSettingsModeCallOrder(t *testing.T) {
 // A mode change whose second call fails puts the first back, so the session does not stay between two modes: the plan
 // mode's rules are sent again and the owner hears the change was refused.
 func TestSettingsModeUndone(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	// Call 0 is the first create's; call 1 the change's, which must fail.
 	f.agentStatusFor = func(n int) int {
@@ -2773,6 +2807,7 @@ func TestSettingsModeUndone(t *testing.T) {
 		!slices.Equal(got[2], planRules) {
 		t.Errorf("rule sets %+v, want plan's, the change's and plan's again", got)
 	}
+	evs = r.waitSettings("s1", 2)
 	if settings := settingsBy(t, evs, "s1"); len(settings) == 0 || settings[len(settings)-1].Mode != event.PermissionModePlan {
 		t.Errorf("session.settings %+v, want the plan mode still in force", settings)
 	}
@@ -2781,6 +2816,7 @@ func TestSettingsModeUndone(t *testing.T) {
 // A cap that pulls the mode down but whose rules the server refuses leaves both the old mode and the old cap in force:
 // the host's view must not claim a stricter mode than the rules OpenCode still runs.
 func TestSettingsCapRefused(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	// Call 0 is the first create's, call 1 the change's.
 	f.permissionsStatusFor = func(n int) int {
@@ -2793,7 +2829,8 @@ func TestSettingsCapRefused(t *testing.T) {
 	r.send("m1", "one")
 	r.waitKind(event.KindTurnEnded, 1)
 	r.settings("s1", event.SettingsSet{ModeCap: event.PermissionModeAsk})
-	evs := r.waitNotice("mode_change_failed")
+	r.waitNotice("mode_change_failed")
+	evs := r.waitSettings("s1", 2)
 	got := settingsBy(t, evs, "s1")
 	if len(got) < 2 {
 		t.Fatalf("session.settings %+v, want the host's and the adapter's correction", got)
@@ -2809,6 +2846,7 @@ func TestSettingsCapRefused(t *testing.T) {
 // A model change is one call, with the variant its provider runs at; a change to the effort alone reaches no call, so
 // it makes none.
 func TestSettingsSetModel(t *testing.T) {
+	t.Parallel()
 	t.Run("another provider's model", func(t *testing.T) {
 		f := newFake(t)
 		r := newRig(t, opts{serve: f})
@@ -2874,6 +2912,7 @@ func TestSettingsSetModel(t *testing.T) {
 // A model the server cannot be told is a refused change, not a silent success: no call can name a model without a
 // provider, so the owner hears it and the settings in force come back.
 func TestSettingsSetModelWithoutProvider(t *testing.T) {
+	t.Parallel()
 	t.Run("a model without a provider", func(t *testing.T) {
 		f := newFake(t)
 		r := newRig(t, opts{serve: f})
@@ -2923,6 +2962,7 @@ func TestSettingsSetModelWithoutProvider(t *testing.T) {
 // The prompt waits for server.connected: a stream that has its headers but not its first frame never sees it
 // early, since the stream has no replay and the first frames would be lost.
 func TestPromptOnlyAfterConnected(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	gate := make(chan struct{})
 	f.gate = gate
@@ -2944,6 +2984,7 @@ func TestPromptOnlyAfterConnected(t *testing.T) {
 
 // A create the server refuses fails the turn as the adapter's own error; so does a refused prompt.
 func TestStartFailures(t *testing.T) {
+	t.Parallel()
 	t.Run("create", func(t *testing.T) {
 		f := newFake(t)
 		f.createStatus = http.StatusInternalServerError
@@ -2980,6 +3021,7 @@ func (r *rig) sendAttachments(id, text string, as []event.Attachment) {
 
 // A message's attachments go with its prompt as file: URLs into the attachments directory, under their names.
 func TestPromptCarriesAttachments(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "attachments")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		t.Fatal(err)
@@ -3005,6 +3047,7 @@ func TestPromptCarriesAttachments(t *testing.T) {
 
 // An attachment the adapter cannot send fails the turn: no prompt goes out with the images left out.
 func TestPromptAttachmentMissingFailsTheTurn(t *testing.T) {
+	t.Parallel()
 	as := []event.Attachment{{ID: "a1", Name: "shot.png", MediaType: "image/png", Size: 3}}
 	for name, dir := range map[string]string{"missing file": t.TempDir(), "no directory": ""} {
 		t.Run(name, func(t *testing.T) {
@@ -3025,6 +3068,7 @@ func TestPromptAttachmentMissingFailsTheTurn(t *testing.T) {
 // A prompt the server answers as not found (its session is gone) creates the session again, so the next turn works,
 // with this life's settings set on the new session: agent, rules, model and the owner's instruction entry.
 func TestPromptNotFoundRecreates(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.promptStatusFor = func(n int) int {
 		if n == 0 {
@@ -3054,6 +3098,7 @@ func TestPromptNotFoundRecreates(t *testing.T) {
 // A re-create that fails leaves the session's agent, rules and model unknown: the next turn's ensure applies them
 // again instead of trusting a create that may have half finished.
 func TestPromptNotFoundThenFailedRecreate(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	// Call 0 is the first create, call 1 the re-create after the 404, which fails.
 	f.createStatusFor = func(n int) int {
@@ -3096,6 +3141,7 @@ func TestPromptNotFoundThenFailedRecreate(t *testing.T) {
 // A stream the server closes mid-turn no longer ends the turn: once the stream is back, the message list holds what
 // the stream lost, and the turn completes from that record — with its sums, and with nothing in the log twice.
 func TestStreamBreakCatchesUp(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	frames := readFrames(t, toolTurn)
 	f.messageList = turnRecord(withPrompt(readMessageList(t)))
@@ -3149,6 +3195,7 @@ func TestStreamBreakCatchesUp(t *testing.T) {
 // An end frame that arrives while the catch-up still owes the rows the break hid does not end the turn from the frame
 // alone: the record is read and the turn ends from it, with the rows and sums the stream never showed.
 func TestStreamBreakEndFrameWhileCatchingUp(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	frames := readFrames(t, toolTurn)
 	f.messageList = turnRecord(withPrompt(readMessageList(t)))
@@ -3201,6 +3248,7 @@ func TestStreamBreakEndFrameWhileCatchingUp(t *testing.T) {
 // A record without an idle entry is a turn that has not ended: the catch-up brings its rows and the turn stays open,
 // and the frames of its end on the new stream complete it once.
 func TestStreamBreakCatchesUpBeforeTheEnd(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	frames := readFrames(t, toolTurn)
 	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t))))
@@ -3267,6 +3315,7 @@ func TestStreamBreakGivesUp(t *testing.T) {
 // A prompt the list does not hold yet is one the server still has queued: the turn keeps waiting, and the frames of
 // its own delivery and its end complete it on the new stream.
 func TestStreamBreakWaitsForThePrompt(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.onPrompt = func(int, string) {}
 	r := newRig(t, opts{serve: f})
@@ -3358,6 +3407,7 @@ func TestStreamBreakRecordWithoutEndKeepsRunning(t *testing.T) {
 // A record without an end whose session executes nothing is a turn the server restarted over: its end entry never
 // comes, so the catch-up closes it as one that ran unseen, with the sums the record holds.
 func TestStreamBreakRecordWithoutEndServerRestarted(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.active = false
 	frames := readFrames(t, toolTurn)
@@ -3388,6 +3438,7 @@ func TestStreamBreakRecordWithoutEndServerRestarted(t *testing.T) {
 // The execution may end between the record read and the check that says nothing runs: the list is read once more, and
 // an end that arrived meanwhile ends the turn from the record — never as one the catch-up could not recover.
 func TestStreamBreakRecordEndsBetweenChecks(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	ended := turnRecord(withPrompt(readMessageList(t)))
 	running := withoutIdle(ended)
@@ -3424,6 +3475,7 @@ func TestStreamBreakRecordEndsBetweenChecks(t *testing.T) {
 // An active list that fails once is no answer: the turn stays open in its catch-up, the check is repeated, and the
 // frames of its end still complete it.
 func TestStreamBreakActiveListRetried(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t))))
 	f.activeStatusFor = func(n int) int {
@@ -3497,6 +3549,7 @@ func TestStreamBreakActiveListUnanswered(t *testing.T) {
 // A live turn whose prompt the list does not hold is either a walk that hit its page bound or a server that came back
 // without it: the active list tells the two apart, and only a session that runs goes on waiting for its frames.
 func TestStreamBreakLiveTurnPromptGone(t *testing.T) {
+	t.Parallel()
 	start := func(t *testing.T, active bool) (*fakeServe, *rig) {
 		t.Helper()
 		f := newFake(t)
@@ -3547,6 +3600,7 @@ func TestStreamBreakLiveTurnPromptGone(t *testing.T) {
 
 // A pending request of a subagent session is the owner's too after a break: a child's prompt nobody answers would hold the parent's turn open, so the catch-up asks the children's lists as well.
 func TestStreamBreakShowsPendingSubagentPermission(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t))))
@@ -3583,6 +3637,7 @@ func TestStreamBreakShowsPendingSubagentPermission(t *testing.T) {
 // A permission the agent asked for while the stream was down is shown once the catch-up is done, and the same request
 // arriving again as its own frame is not shown a second time.
 func TestStreamBreakShowsPendingPermission(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	frames := readFrames(t, toolTurn)
 	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t))))
@@ -3704,6 +3759,7 @@ func TestStreamBreakAfterInterruptGivesUp(t *testing.T) {
 // Frames of an earlier execution that arrive after the post but before this turn's delivery are its tail, not this
 // turn's answer: they are dropped, and the turn's own frames still complete it.
 func TestFramesBeforeDeliveryDropped(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.onPrompt = func(_ int, prompt string) {
 		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
@@ -4299,6 +4355,7 @@ func startProviderRun(t *testing.T, r *rig) string {
 // An execution of the session that starts while no turn is open is the server's own: it is announced as a turn the
 // provider began, its frames are that turn's, and its own end closes it, so the next post needs no stop first.
 func TestExecutionStartedOutsideTurnAnnounced(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := providerRig(t, f)
 	turn := startProviderRun(t, r)
@@ -4333,6 +4390,7 @@ func TestExecutionStartedOutsideTurnAnnounced(t *testing.T) {
 // result comes back as a synthetic inbox item, and the run the server starts for it is a turn of its own, with its
 // text and usage.
 func TestBackgroundShellReplay(t *testing.T) {
+	t.Parallel()
 	frames := readFrames(t, backgroundShell)
 	f := newFake(t)
 	f.onPrompt = func(_ int, prompt string) {
@@ -4379,6 +4437,7 @@ func TestBackgroundShellReplay(t *testing.T) {
 
 // A run the server started ends with its own end frame, whichever it is.
 func TestProviderTurnEnds(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		frame   string
@@ -4408,6 +4467,7 @@ func TestProviderTurnEnds(t *testing.T) {
 // The owner's stop reaches a run the server started like any live turn: one interrupt, no prompt to cancel, and the
 // frame the stop brings ends the turn interrupted.
 func TestProviderTurnInterrupt(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := providerRig(t, f)
 	startProviderRun(t, r)
@@ -4435,6 +4495,7 @@ func TestProviderTurnInterrupt(t *testing.T) {
 // An own prompt's execution is never announced: the turn is open before its start frame is read, so the owner's turn
 // is the only one.
 func TestOwnPromptNotAnnounced(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.onPrompt = func(_ int, prompt string) {
 		f.push(jsonFrame("session.inbox.enqueued", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
@@ -4462,6 +4523,7 @@ func TestOwnPromptNotAnnounced(t *testing.T) {
 // up from the record, which is found by that trigger: the turn ends there as a catch-up that gave out ends, its open
 // tool closed, no message named, and the next post stops whatever of it may still run.
 func TestProviderTurnStreamBreak(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := providerRig(t, f)
 	startProviderRun(t, r)
@@ -4576,6 +4638,7 @@ func providerRunEnded(t *testing.T, evs []event.Event) {
 // like any live turn: the record found by the trigger brings the step the break hid, the run goes on live, and the
 // frames that follow for that same step add no second row and no second count before its end frame ends it.
 func TestProviderTurnStreamBreakCatchesUp(t *testing.T) {
+	t.Parallel()
 	owner, start, rest := shellRun(t)
 	f := newFake(t)
 	f.messageList = readMessages(t, backgroundShellMessages)[1:] // the run still going: no idle above it yet
@@ -4599,6 +4662,7 @@ func TestProviderTurnStreamBreakCatchesUp(t *testing.T) {
 // A run the server started that ends while the stream is down ends from the record once the stream is back, with the
 // record's outcome and sums, and leaves nothing for the next post to stop.
 func TestProviderTurnStreamBreakRecordEnds(t *testing.T) {
+	t.Parallel()
 	owner, start, _ := shellRun(t)
 	f := newFake(t)
 	f.messageList = readMessages(t, backgroundShellMessages)
@@ -4625,6 +4689,7 @@ func TestProviderTurnStreamBreakRecordEnds(t *testing.T) {
 // step the break hid comes from the record, the frames that follow add nothing twice, and their end ends it. The next
 // post needs no stop first.
 func TestStreamBreakOutsideTurnResumesProviderRun(t *testing.T) {
+	t.Parallel()
 	owner, _, rest := shellRun(t)
 	f := newFake(t)
 	r := shellRig(t, f, owner)
@@ -4653,6 +4718,7 @@ func TestStreamBreakOutsideTurnResumesProviderRun(t *testing.T) {
 // A session that runs after a break with no turn open, whose record does not show a run the server started for a
 // synthetic item, or cannot be read, is not taken up: no turn is announced, and the next post stops it first.
 func TestStreamBreakOutsideTurnRunNotResumed(t *testing.T) {
+	t.Parallel()
 	recorded := func(t *testing.T) []map[string]any { return readMessages(t, backgroundShellMessages) }
 	for _, tc := range []struct {
 		name   string
@@ -4717,6 +4783,7 @@ func TestStreamBreakOutsideTurnRunNotResumed(t *testing.T) {
 // its own, the prompt it raised): the reconnect asks the active list, and the next post stops the session before it
 // posts when it runs or the list cannot say. An idle session is posted to straight away.
 func TestStreamBreakOutsideTurnMarksDirty(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		active    bool
@@ -4763,6 +4830,7 @@ func TestStreamBreakOutsideTurnMarksDirty(t *testing.T) {
 // An interrupt before the post that fails does not post: the earlier execution may still run, so the new message
 // waits and the following send tries the interrupt again.
 func TestInterruptBeforePostFailure(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.promptStatusFor = func(n int) int {
 		if n == 0 {
@@ -4848,6 +4916,7 @@ func TestStreamBreakBeforeDelivery(t *testing.T) {
 
 // A message.send that arrives while a turn runs ends that turn and gets its own turn.ended.
 func TestTwoSendsBackToBack(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.onPrompt = func(int, string) {}
 	a := opencode.New(opencode.Config{
@@ -4890,6 +4959,7 @@ func TestTwoSendsBackToBack(t *testing.T) {
 // Frames of another session and frames without a session change nothing; a form of another session is not this
 // one's to show.
 func TestOtherSessionsDropped(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.onPrompt = func(_ int, prompt string) {
 		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": "ses_other",
@@ -4916,6 +4986,7 @@ func TestOtherSessionsDropped(t *testing.T) {
 
 // A frame the envelope cannot hold is skipped, and nothing of its bytes reaches the journal or the log.
 func TestBadFrameSkipped(t *testing.T) {
+	t.Parallel()
 	const marker = "MARKER-bad-frame-bytes"
 	f := newFake(t)
 	f.onPrompt = func(_ int, prompt string) {
@@ -4948,6 +5019,7 @@ func TestBadFrameSkipped(t *testing.T) {
 
 // ctx ending with a turn open asks the server to stop it: the agent must not keep editing with nobody recording it.
 func TestRunEndsInterruptsTheTurn(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.onPrompt = func(_ int, prompt string) {
 		f.sendFixture(fixtureMessage, prompt, "", "session.execution.succeeded")
@@ -4967,6 +5039,7 @@ func TestRunEndsInterruptsTheTurn(t *testing.T) {
 
 // The server's password never reaches the journal or the log.
 func TestPasswordNeverLogged(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, opts{})
 	r.send("m1", "hello")
 	r.waitKind(event.KindTurnEnded, 1)
@@ -5150,6 +5223,7 @@ func turnEvent(t *testing.T, evs []event.Event, kind event.EventKind, v any) {
 // The recorded turn end to end: the two writes ask at once, the owner allows the shown one "always", the server
 // settles the waiting one with the same answer, and the question tool's form is answered with an option.
 func TestRequestsRecordedTurn(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	hold := make(chan struct{}, 2)
 	f.hold = hold
@@ -5240,6 +5314,7 @@ func TestRequestsRecordedTurn(t *testing.T) {
 
 // A deny reaches the server with the owner's note, and the tool the prompt held finishes denied.
 func TestRequestsDeny(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	hold := make(chan struct{}, 1)
 	f.hold = hold
@@ -5296,6 +5371,7 @@ func TestRequestsDeny(t *testing.T) {
 // A prompt that arrives with no turn running is refused on the server instead of shown: nothing could show it, and
 // the agent would wait for an answer nobody can give.
 func TestRequestsOutsideTurnRefused(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := newRig(t, opts{serve: f})
 	waitFor(t, "the open stream", func() bool { return f.streamCount() >= 1 })
@@ -5327,6 +5403,7 @@ func TestRequestsOutsideTurnRefused(t *testing.T) {
 // An interrupt with a request shown ends the turn; the host expires the request itself, so a reply that arrives
 // afterwards names a prompt this code no longer holds and never reaches the server.
 func TestInterruptWithRequestShown(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	hold := make(chan struct{}, 1)
 	f.hold = hold
@@ -5368,6 +5445,7 @@ func TestInterruptWithRequestShown(t *testing.T) {
 // A session created with this one as its parentID is a subagent's: its prompt reaches this session's owner, and the
 // answer goes to the session the prompt came from.
 func TestSubagentRequestAnswered(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.onPrompt = func(_ int, prompt string) {
@@ -5399,6 +5477,7 @@ func TestSubagentRequestAnswered(t *testing.T) {
 // A subagent's request_secret call is asked in the child's session: it reaches this session's owner as a secret
 // request, and the answer goes to the child's permission route, as any child prompt's does.
 func TestSubagentSecretRequestAnswered(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.onPrompt = func(_ int, prompt string) {
@@ -5446,6 +5525,7 @@ func TestSubagentSecretRequestAnswered(t *testing.T) {
 // A subagent's prompts wait one behind the other like this session's: the frames that follow its reply carry the
 // subagent's id, so they are what ends the wait and shows the prompt it asked next.
 func TestSubagentSecondRequestShown(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.onPrompt = func(_ int, prompt string) {
@@ -5592,6 +5672,7 @@ func textsIn(t *testing.T, evs []event.Event, turn string) []string {
 // A message that crosses a run the server started is posted into it without a stop, and the server's delivery makes
 // the run the message's turn: the host logs one turn, the message's, ended completed with the usage of the whole run.
 func TestCrossedMessageDelivered(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	enqueueOnly(f)
 	c := newCrossRig(t, f)
@@ -5625,6 +5706,7 @@ func TestCrossedMessageDelivered(t *testing.T) {
 // the run the server starts for the queued message is not announced, and the message's turn ends with the sums of
 // both runs.
 func TestCrossedMessageAfterRun(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	enqueueOnly(f)
 	c := newCrossRig(t, f)
@@ -5659,6 +5741,7 @@ func TestCrossedMessageAfterRun(t *testing.T) {
 // The owner stops their turn while the crossed message is still queued: one stop for the run, the queued message is
 // taken back, and the run's end is the end of the owner's turn.
 func TestCrossedMessageInterrupt(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	enqueueOnly(f)
 	f.interruptReplyFor = func(int) bool { return true }
@@ -5689,6 +5772,7 @@ func TestCrossedMessageInterrupt(t *testing.T) {
 // A post that fails while a run of the server's own is open ends the owner's turn as not started; the run is announced
 // again, and its remaining frames land in a turn of the provider's.
 func TestCrossedMessagePostFails(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.promptStatusFor = func(int) int { return http.StatusBadRequest }
 	c := newCrossRig(t, f)
@@ -5718,6 +5802,7 @@ func TestCrossedMessagePostFails(t *testing.T) {
 // catch-up finds the record by the message's prompt and ends the turn from it, with nothing said about a message that
 // did not run.
 func TestCrossedMessageStreamBreak(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.messageList = turnRecord(withPrompt(readMessageList(t)))
 	enqueueOnly(f)
@@ -5769,6 +5854,7 @@ func jobResult(f *fakeServe, inbox, job, state string) string {
 // a cancelled job's result is stopped before the model is called: no turn is announced, and the next message is posted
 // without a stop first.
 func TestBackgroundStopCancelsJobs(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		jobs []string
@@ -5837,6 +5923,7 @@ func TestBackgroundStopCancelsJobs(t *testing.T) {
 // A run the server starts for a result it did not get from a cancel is the provider's like any other, after a
 // background stop that found nothing to cancel too.
 func TestBackgroundStopLeavesOtherRuns(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := providerRig(t, f)
 	n := len(f.requests())
@@ -5853,6 +5940,7 @@ func TestBackgroundStopLeavesOtherRuns(t *testing.T) {
 
 // A plain stop with no turn open touches no background job.
 func TestPlainStopLeavesJobs(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := providerRig(t, f)
 	f.mu.Lock()
@@ -5871,6 +5959,7 @@ func TestPlainStopLeavesJobs(t *testing.T) {
 
 // A job list or a cancel that fails is a stop that did not take; the other jobs are still cancelled.
 func TestBackgroundStopFails(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		list    int
@@ -5905,6 +5994,7 @@ func TestBackgroundStopFails(t *testing.T) {
 // The host never forwards one then, so the adapter is driven on its own here. A stop whose payload cannot be read
 // counts as the plain one.
 func TestBackgroundStopInTurnIgnored(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.mu.Lock()
 	f.jobs = []map[string]any{runningJob(f, "sh_1")}
@@ -5942,6 +6032,7 @@ func TestBackgroundStopInTurnIgnored(t *testing.T) {
 // A cancelled job's result whose run the server started while the stream was down is found by the reconnect's record
 // read and stopped there, not taken up as a turn of the provider's.
 func TestBackgroundStopWakeDuringBreak(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := providerRig(t, f)
 	f.mu.Lock()
@@ -6092,6 +6183,7 @@ func shellJobRig(t *testing.T, f *fakeServe, owner []fixtureFrame) *rig {
 // A shell the owner's turn moved to the background is reported started at that turn's end, and ended when its result
 // is enqueued, with no turn open: a non-zero exit is a failure.
 func TestJobReportsBackgroundShell(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		exit   int
@@ -6124,6 +6216,7 @@ func TestJobReportsBackgroundShell(t *testing.T) {
 // A job the owner's background stop cancelled is reported stopped, and the run its result wakes is still not
 // announced.
 func TestJobReportsCancelled(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := jobShellRig(t, f)
 	f.mu.Lock()
@@ -6149,6 +6242,7 @@ func TestJobReportsCancelled(t *testing.T) {
 
 // A job list that cannot be read reports nothing, and the turn ends as it would without one.
 func TestJobReportsListFails(t *testing.T) {
+	t.Parallel()
 	owner, _, _ := shellRun(t)
 	f := newFake(t)
 	f.mu.Lock()
@@ -6172,6 +6266,7 @@ func TestJobReportsListFails(t *testing.T) {
 // stopped once a second read misses it too, inside the turn whose end made that read: the first miss may be a job that
 // just completed, whose result is still on its way.
 func TestJobReportsLostJob(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := jobShellRig(t, f)
 	r.send("m2", "two")
@@ -6195,6 +6290,7 @@ func TestJobReportsLostJob(t *testing.T) {
 // A job that completed between two reads of the list, whose result frame comes only after the next turn's end read
 // it, is reported completed from that result, not stopped.
 func TestJobReportsCompletedNotStopped(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := jobShellRig(t, f)
 	r.send("m2", "two")
@@ -6214,6 +6310,7 @@ func TestJobReportsCompletedNotStopped(t *testing.T) {
 
 // After the life's first read of the job list, a turn with nothing to list reads none.
 func TestJobReportsListOnlyWhenNeeded(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := providerRig(t, f)
 	if !slices.Contains(f.requests(), "jobs") {
@@ -6289,6 +6386,7 @@ func TestCrossedMessageStopEndFromRecord(t *testing.T) {
 // without taking the message in: the run's end is handed over, and the message's turn goes on to the run the server
 // starts for it, with the sums of both runs.
 func TestCrossedMessageRecordEndHandsOver(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	enqueueOnly(f)
 	var ready atomic.Bool
@@ -6407,6 +6505,7 @@ func TestCrossedMessageStreamBreakRunGoesOn(t *testing.T) {
 // The sums of a turn a crossed message took over cover the whole run after a catch-up: the steps before the message
 // went in (adopted) or before the run ended and handed it over are not lost when the record is read.
 func TestCrossedMessageSumsAfterCatchUp(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		// run pushes what the stream shows before the break.
@@ -6466,6 +6565,7 @@ func TestCrossedMessageSumsAfterCatchUp(t *testing.T) {
 // A run the server started for a job's result while the stream was down is taken up from the record, and the record's
 // result reports that job's end: the inbox frame that carried it was lost in the break.
 func TestJobReportsEndFromRecord(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := jobShellRig(t, f)
 	f.mu.Lock()
@@ -6490,6 +6590,7 @@ func TestJobReportsEndFromRecord(t *testing.T) {
 // A shell the turn moved to the background while the stream was down, its progress frame lost, shows from the record:
 // the turn that caught up reads the job list at its end, and the record's call is the job's parent.
 func TestJobReportsShellDuringBreak(t *testing.T) {
+	t.Parallel()
 	owner, _, _ := shellRun(t)
 	f := newFake(t)
 	list := readMessages(t, backgroundShellMessages)[3:] // the owner's turn: its end, two steps, its prompt
@@ -6526,6 +6627,7 @@ func TestJobReportsShellDuringBreak(t *testing.T) {
 // A life's start reports the session's jobs that still run, which a host restart left running in the server, and
 // their ends follow like any job's.
 func TestJobReportsAtLifeStart(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.jobs = []map[string]any{runningJob(f, "sh_1")}
 	r := newRig(t, opts{serve: f})
@@ -6580,6 +6682,7 @@ func TestUnsurePromptRunStopped(t *testing.T) {
 // A run woken by a cancelled job's result that the server answers with nothing stopped may still run: the next post
 // stops the session first.
 func TestBackgroundStopWakeNotConfirmed(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := providerRig(t, f)
 	f.mu.Lock()
@@ -6648,6 +6751,7 @@ func TestJobListBounded(t *testing.T) {
 // A job's end state maps to the row's: completed with exit 0 or none is completed, any other exit failed, cancelled
 // stopped, and a state this build does not know failed.
 func TestJobReportsEndStates(t *testing.T) {
+	t.Parallel()
 	one := 1
 	for _, tc := range []struct {
 		name, state string
@@ -6774,6 +6878,7 @@ func TestUnsurePromptTakenBackBeforeNextPost(t *testing.T) {
 // A run of the server's own that ends while a crossed message waits closes the request it showed: the host drops the
 // run's marked end, so nothing else would.
 func TestHandOverExpiresRequest(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	enqueueOnly(f)
 	c := newCrossRig(t, f)
@@ -6879,6 +6984,7 @@ func TestStaleProviderRunNotResumed(t *testing.T) {
 // A job whose result came, and whose result run began and ended, while the stream was down with no turn open is
 // reported ended from the record once the stream is back.
 func TestJobReportsEndDuringIdleBreak(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := jobShellRig(t, f)
 	list := readMessages(t, backgroundShellMessages)
@@ -6935,6 +7041,7 @@ func near(a, b float64) bool { return a-b < 1e-12 && b-a < 1e-12 }
 // the parent's report and ends once, with the report run's end; its cost is the child's steps after the owner's turn
 // and the report's. The child's job row starts in the owner's turn and ends in the provider's.
 func TestSubagentReplay(t *testing.T) {
+	t.Parallel()
 	frames := readFrames(t, subagentTurn)
 	f := newFake(t)
 	f.onPrompt = func(_ int, prompt string) {
@@ -7082,6 +7189,7 @@ func subagentRig(t *testing.T, push func(f *fakeServe)) *rig {
 // A child's execution end closes the child's open calls as interrupted and ends no turn: the owner's turn goes on to its
 // own end, which counts the child's step that arrived while it was open.
 func TestSubagentEndClosesTools(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	r := subagentRig(t, func(f *fakeServe) {
 		subagentStart(f, "call_sub", child, true)
@@ -7131,6 +7239,7 @@ func TestSubagentEndClosesTools(t *testing.T) {
 // A child's step the interrupt cut off after the model answered is counted in the owner's open turn, once even when
 // its frame repeats; a cut-off step that carries nothing adds nothing.
 func TestSubagentFailedStepCounted(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	failed := map[string]any{"sessionID": child, "assistantMessageID": "msg_c1",
 		"error": map[string]any{"type": "aborted", "message": "Step interrupted"}, "rawFinish": "tool_calls",
@@ -7158,6 +7267,7 @@ func TestSubagentFailedStepCounted(t *testing.T) {
 
 // Two subagents at once: each child's rows carry the call that started it.
 func TestSubagentTwoChildren(t *testing.T) {
+	t.Parallel()
 	r := subagentRig(t, func(f *fakeServe) {
 		subagentStart(f, "call_a", "ses_a", true)
 		subagentStart(f, "call_b", "ses_b", true)
@@ -7174,6 +7284,7 @@ func TestSubagentTwoChildren(t *testing.T) {
 
 // A child used again by a later call is tied to that call: the second round's rows carry the new call.
 func TestSubagentSecondRound(t *testing.T) {
+	t.Parallel()
 	r := subagentRig(t, func(f *fakeServe) {
 		subagentStart(f, "call_one", "ses_child", true)
 		childText(f, "ses_child", "msg_r1", "round one")
@@ -7193,6 +7304,7 @@ func TestSubagentSecondRound(t *testing.T) {
 // A child's frames before its call named it, and frames of a session this one never created, are dropped, even one a
 // subagent call named.
 func TestSubagentUnmappedDropped(t *testing.T) {
+	t.Parallel()
 	r := subagentRig(t, func(f *fakeServe) {
 		f.push(jsonFrame("session.created", map[string]any{"sessionID": "ses_child", "parentID": f.sid}))
 		childText(f, "ses_child", "msg_early", "before the call named it")
@@ -7216,6 +7328,7 @@ func TestSubagentUnmappedDropped(t *testing.T) {
 // A mapped child's frame with no turn open stays outside a turn while the child is not seen running; its execution
 // start opens a turn of the provider's, which the child's frames from there on go into.
 func TestSubagentStartOpensCoverTurn(t *testing.T) {
+	t.Parallel()
 	r := subagentRig(t, func(f *fakeServe) {
 		subagentStart(f, "call_sub", "ses_child", true)
 	})
@@ -7306,6 +7419,7 @@ func turnEnds(t *testing.T, evs []event.Event) ([]event.TurnEnded, []string) {
 // A child's permission prompt with no turn open opens the provider's turn first, so the host shows the prompt instead
 // of refusing it, and the owner's reply goes to the child's session.
 func TestSubagentCoverTurnTakesRequest(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	r := subagentRig(t, func(f *fakeServe) { launch(f, "call_sub", child) })
 	f := r.f
@@ -7350,6 +7464,7 @@ func TestSubagentCoverTurnTakesRequest(t *testing.T) {
 
 // The last child ends and no report run starts within the report wait: the provider's turn ends completed there.
 func TestSubagentCoverTurnReportTimeout(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	r := subagentRigWith(t, opts{reportTimeout: 50 * time.Millisecond},
 		func(f *fakeServe) { launch(f, "call_sub", child) })
@@ -7370,6 +7485,7 @@ func TestSubagentCoverTurnReportTimeout(t *testing.T) {
 // Two children: the report run of the first ends the provider's turn while the second still runs; the second child's
 // next frame opens the next provider turn, and its own report ends that one.
 func TestSubagentCoverTurnTwoChildren(t *testing.T) {
+	t.Parallel()
 	r := subagentRig(t, func(f *fakeServe) {
 		launch(f, "call_a", "ses_a")
 		launch(f, "call_b", "ses_b")
@@ -7415,6 +7531,7 @@ func TestSubagentCoverTurnTwoChildren(t *testing.T) {
 // A child used again inside a later owner's turn: the second round starts the child's job row again under the new call,
 // and the child's work after that turn opens a provider turn whose rows carry the new call.
 func TestSubagentCoverTurnSecondRound(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.onPrompt = func(n int, prompt string) {
@@ -7544,6 +7661,7 @@ func TestSubagentCoverTurnCrossedMessage(t *testing.T) {
 // called, and the cover turn ends completed with that run's end; the child's next frame opens the next provider turn.
 // The call names the child before its execution starts, so no turn is open for the background stop.
 func TestSubagentCoverTurnMutedRun(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.jobs = []map[string]any{runningJob(f, "sh_1")}
@@ -7639,6 +7757,7 @@ func coverText(t *testing.T, r *rig, block string) {
 // the parent, the turn ends interrupted once the child ended, the child's open call closes and its job row ends
 // stopped, and the run its result wakes is stopped and not announced: the next message is the only turn after.
 func TestSubagentStopCoverTurn(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	r := subagentRig(t, func(f *fakeServe) { launch(f, "call_sub", child) })
 	f := r.f
@@ -7692,6 +7811,7 @@ func TestSubagentStopCoverTurn(t *testing.T) {
 // A stop in the turn that launched the child, the parent still running: both are stopped, the child first, the turn
 // ends interrupted once, and the run the child's result wakes is stopped and not announced.
 func TestSubagentStopLaunchingTurn(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.interruptReplyFor = func(int) bool { return true }
@@ -7739,6 +7859,7 @@ func TestSubagentStopLaunchingTurn(t *testing.T) {
 // Two children run under a cover turn and the owner stops it: both are stopped, the first result's wake-up is stopped
 // with the turn open and ends it interrupted, the second's with none open; neither is announced.
 func TestSubagentStopTwoChildren(t *testing.T) {
+	t.Parallel()
 	r := subagentRig(t, func(f *fakeServe) {
 		launch(f, "call_a", "ses_a")
 		launch(f, "call_b", "ses_b")
@@ -7784,6 +7905,7 @@ func TestSubagentStopTwoChildren(t *testing.T) {
 // turn ends interrupted at once, and the report run the server starts next is stopped and not announced, whether the
 // child's result item was enqueued before the stop or after it.
 func TestSubagentStopReportWait(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	for _, tc := range []struct {
 		name     string
@@ -7835,6 +7957,7 @@ func TestSubagentStopReportWait(t *testing.T) {
 // child, so no turn carries it): the child is stopped on its own session, its end opens no turn, and its result's
 // wake-up is stopped.
 func TestSubagentBackgroundStopNoTurn(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.interruptReplyFor = func(int) bool { return true }
@@ -7882,6 +8005,7 @@ func TestSubagentBackgroundStopNoTurn(t *testing.T) {
 // A child the owner stopped and a later call uses again works for that call: its next result is not muted, and the
 // report run it wakes is shown.
 func TestSubagentStoppedChildMappedAgain(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.onPrompt = func(n int, prompt string) {
@@ -7926,6 +8050,7 @@ func TestSubagentStoppedChildMappedAgain(t *testing.T) {
 
 // The child's stop fails: the parent's stop still goes out, and the turn ends interrupted with the parent's end.
 func TestSubagentStopChildFails(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.interruptReplyFor = func(int) bool { return true }
@@ -7998,6 +8123,7 @@ func blockCount(evs []event.Event, block string) int {
 // A break while a cover turn carries a child that goes on running: the child's step the break hid comes from its record
 // under the child's call, the turn stays open, and the same frames arriving after are not shown or counted again.
 func TestSubagentBreakChildRuns(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running", "title": "probe"}}
@@ -8037,6 +8163,7 @@ func TestSubagentBreakChildRuns(t *testing.T) {
 // A break during which the child ended and its report run ran and ended: the child's rest and its end come from its
 // record, the report run's from the parent's, and the cover turn ends once with the sums of both.
 func TestSubagentBreakChildAndReportEnded(t *testing.T) {
+	t.Parallel()
 	t.Run("plain", func(t *testing.T) { subagentBreakChildAndReportEnded(t, nil) })
 	// A command the owner ran between the last end and the report, and its result item, start no run: the report run
 	// after them is still found.
@@ -8095,6 +8222,7 @@ func subagentBreakChildAndReportEnded(t *testing.T, between []map[string]any) {
 // A break during which the child ended and no report came: the child's job row ends, and the cover turn ends completed,
 // not as a run that may not have run; the next message is posted without a stop first.
 func TestSubagentBreakChildEndedNoReport(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.active = false
@@ -8131,6 +8259,7 @@ func TestSubagentBreakChildEndedNoReport(t *testing.T) {
 // A subagent that runs when the adapter starts is reported as a job with no parent call, its frames are not shown,
 // and it ends once the job list missed it twice.
 func TestSubagentAtLifeStart(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running", "title": "probe"}}
@@ -8159,6 +8288,7 @@ func TestSubagentAtLifeStart(t *testing.T) {
 // The turn that launched a child ends while the child works without sending a frame (a long shell call): the provider's
 // turn for the child's work opens at once, not at the child's next frame.
 func TestSubagentCoverTurnOpensAtTurnEnd(t *testing.T) {
+	t.Parallel()
 	r := subagentRig(t, func(f *fakeServe) { launch(f, "call_sub", "ses_child") })
 	evs := r.waitKind(event.KindTurnStarted, 2)
 	if starts, _ := turnStarts(t, evs); starts[1].Origin != event.TurnOriginProvider || starts[1].MessageID != "" {
@@ -8173,6 +8303,7 @@ func TestSubagentCoverTurnOpensAtTurnEnd(t *testing.T) {
 // nothing: the provider's turn that opens for the child reads the child's pending lists and shows the prompt again, and
 // the owner's answer goes to the child.
 func TestSubagentCoverTurnShowsPendingAgain(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	perm := map[string]any{"id": "per_child", "sessionID": child, "action": "shell", "resources": []string{"sleep 8"},
 		"save": []string{}, "source": map[string]any{"type": "tool", "messageID": "msg_c", "id": "call_child"}}
@@ -8209,6 +8340,7 @@ func TestSubagentCoverTurnShowsPendingAgain(t *testing.T) {
 // while it waits for the report run: the message is taken back before the end is built, so the end closes the owner's
 // turn interrupted instead of being a marked end the host drops as stray.
 func TestSubagentCoverTurnCrossedMessageStopped(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.onPrompt = func(n int, prompt string) {
@@ -8262,6 +8394,7 @@ func subagentToolEntry(id, call string) map[string]any {
 // child in the job list, maps the child to the call, shows its work from its own record under that call in the owner's
 // turn, and the child's work goes on in a provider's turn once the owner's turn ended.
 func TestSubagentBreakMapsChildFromRecord(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.messageList = []map[string]any{
@@ -8306,6 +8439,7 @@ func TestSubagentBreakMapsChildFromRecord(t *testing.T) {
 // holds it, so it leaves the running set, and the mapped child's end ends the provider's turn after the report wait, as
 // the last child's end does.
 func TestSubagentBreakUnmappedChildEnds(t *testing.T) {
+	t.Parallel()
 	const child, stray = "ses_child", "ses_stray"
 	f := newFake(t)
 	r := subagentRigWith(t, opts{serve: f, reportTimeout: 50 * time.Millisecond}, func(f *fakeServe) {
@@ -8332,6 +8466,7 @@ func TestSubagentBreakUnmappedChildEnds(t *testing.T) {
 // started still runs at the reconnect. The catch-up asks the parent although the other child runs, and takes the run up:
 // the other child's end does not end the turn under it, the report's step lands in the turn, and its end ends it.
 func TestSubagentBreakReportRunWhileChildRuns(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := subagentRigWith(t, opts{serve: f, reportTimeout: 50 * time.Millisecond}, func(f *fakeServe) {
 		launch(f, "call_a", "ses_a")
@@ -8376,6 +8511,7 @@ func TestSubagentBreakReportRunWhileChildRuns(t *testing.T) {
 // longer than that wait: the wait does not end the turn meanwhile. The reconnect finds the report run running and takes
 // it up, and its end ends the turn.
 func TestSubagentBreakDuringReportWait(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	r := subagentRigWith(t, opts{serve: f, reportTimeout: 100 * time.Millisecond},
@@ -8446,6 +8582,7 @@ func TestSubagentStopChildFailsCoverTurnStays(t *testing.T) {
 // The owner's stop reached a child, and the stream breaks before the child's result item is seen enqueued; the run the
 // server starts for that result runs at the reconnect: it is stopped, not announced.
 func TestSubagentBreakStoppedChildResultMuted(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.interruptReplyFor = func(int) bool { return true }
@@ -8488,6 +8625,7 @@ func TestSubagentBreakStoppedChildResultMuted(t *testing.T) {
 // its pending list and refused with no turn open, and one it raises later is refused too, so the child goes on instead
 // of waiting for good.
 func TestSubagentAtLifeStartPromptsRefused(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	asked := func(id string) map[string]any {
 		return map[string]any{"id": id, "sessionID": child, "action": "shell", "resources": []string{"ls"},
@@ -8513,6 +8651,7 @@ func TestSubagentAtLifeStartPromptsRefused(t *testing.T) {
 // The host goes away while a child runs with no turn open (one the adapter found at its start): the child is
 // interrupted on its own session, since the parent's interrupt would not reach it.
 func TestSubagentRunEndsInterruptsChild(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running", "title": "probe"}}
@@ -8568,6 +8707,7 @@ func TestSubagentRunEndsStopsReportRun(t *testing.T) {
 // caught up from its whole list after a break: its step the break hid is shown and counted; ended in the break, its job
 // row ends with the record's outcome, not as stopped.
 func TestSubagentBreakFirstRoundNoAnchor(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	for _, tc := range []struct {
 		name  string
@@ -8624,6 +8764,7 @@ func TestSubagentBreakFirstRoundNoAnchor(t *testing.T) {
 // The job list cannot be read after a break and the child's record shows no end yet: the child may have ended in the
 // break, so its record is read again until it shows the end, and the cover turn ends then.
 func TestSubagentBreakJobListFailsRetried(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.active = false
@@ -8656,6 +8797,7 @@ func TestSubagentBreakJobListFailsRetried(t *testing.T) {
 // runs and ends there too. The other child still runs at the reconnect: the report's rows and steps go into the turn,
 // which goes on, and the other child's end ends it after the report wait.
 func TestSubagentBreakReportEndedWhileChildRuns(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := subagentRigWith(t, opts{serve: f, reportTimeout: 50 * time.Millisecond}, func(f *fakeServe) {
 		launch(f, "call_a", "ses_a")
@@ -8701,6 +8843,7 @@ func TestSubagentBreakReportEndedWhileChildRuns(t *testing.T) {
 // The background stop cancels this session's own jobs only: a subagent's background shell, listed with the child's
 // session, is not cancelled, since its result would wake the child and through it the parent's model.
 func TestBackgroundStopLeavesChildJobs(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := providerRig(t, f)
 	f.mu.Lock()
@@ -8722,6 +8865,7 @@ func TestBackgroundStopLeavesChildJobs(t *testing.T) {
 // A mode change reaches a running child too: its session gets the mode's rules, as the parent's does. A change to plan
 // sends the child the plan rules and then stops it, and the run its result wakes is stopped like after the owner's stop.
 func TestSubagentModeChangeReachesChildren(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	r := subagentRig(t, func(f *fakeServe) { launch(f, "call_sub", child) })
 	f := r.f
@@ -8757,6 +8901,7 @@ func TestSubagentModeChangeReachesChildren(t *testing.T) {
 // The run woken for a cancelled job's result is stopped while a cover turn carries a child that still works: that run's
 // end ends the cover turn, and the next one opens at once for the child, not only at the child's next frame.
 func TestSubagentCoverTurnAfterMutedRunReopens(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.jobs = []map[string]any{runningJob(f, "sh_1")}
@@ -8788,6 +8933,7 @@ func TestSubagentCoverTurnAfterMutedRunReopens(t *testing.T) {
 // row, and a round the child runs without a new call (woken by its own background job) starts the row again, under the
 // call of its round, in the turn that carries the round.
 func TestSubagentJobRowInStep(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	r := subagentRigWith(t, opts{reportTimeout: 50 * time.Millisecond}, func(f *fakeServe) {
 		launch(f, "call_one", child)
@@ -8814,6 +8960,7 @@ func TestSubagentJobRowInStep(t *testing.T) {
 // the interrupt's message) interrupted, as the session's own calls end on a stop; a call that failed otherwise while
 // the stop stood failed on its own and stays an error.
 func TestSubagentStoppedChildToolsInterrupted(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	r := subagentRig(t, func(f *fakeServe) { launch(f, "call_sub", child) })
 	f := r.f
@@ -8859,6 +9006,7 @@ func TestSubagentStoppedChildToolsInterrupted(t *testing.T) {
 // A mode change reaches a child that is idle too, since a later call may run it again: it gets each mode's rules, the
 // plan rules included, and is not stopped, as nothing of it runs.
 func TestSubagentModeChangeReachesIdleChild(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	r := subagentRig(t, func(f *fakeServe) { launch(f, "call_sub", child) })
 	f := r.f
@@ -8892,6 +9040,7 @@ func TestSubagentModeChangeReachesIdleChild(t *testing.T) {
 // A change to plan reaches a running child no call maps as well: it gets the plan rules and is stopped. A child whose
 // stop fails still got the plan rules first, and the owner hears the stop did not take.
 func TestSubagentModeChangePlanStopsEveryChild(t *testing.T) {
+	t.Parallel()
 	const child, stray = "ses_child", "ses_stray"
 	f := newFake(t)
 	f.childInterruptStatus = map[string]int{child: http.StatusInternalServerError}
@@ -8930,6 +9079,7 @@ func TestSubagentModeChangePlanStopsEveryChild(t *testing.T) {
 // other ended and its report run ran and ended. The second catch-up does not take that report again: its step is
 // counted once.
 func TestSubagentBreakReportTakenOnce(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	r := subagentRigWith(t, opts{serve: f, reportTimeout: 50 * time.Millisecond}, func(f *fakeServe) {
 		launch(f, "call_a", "ses_a")
@@ -9273,6 +9423,7 @@ func mutedCoverRig(t *testing.T) (*rig, *fakeServe) {
 // The run stopped for a cancelled job's result ends in a break, and at the reconnect a report run executes: that run is
 // not the muted one, so its end is translated as the turn's end (here a failure), not taken for the muted run's.
 func TestSubagentCoverReconnectRunAfterMutedRun(t *testing.T) {
+	t.Parallel()
 	r, f := mutedCoverRig(t)
 	f.mu.Lock()
 	f.messageList = []map[string]any{
@@ -9301,6 +9452,7 @@ func TestSubagentCoverReconnectRunAfterMutedRun(t *testing.T) {
 // reconnect finds the session idle, so the item was delivered. A child's report run after it is not stopped as that
 // item's wake-up: it runs in the turn and ends it.
 func TestSubagentCoverReconnectForgetsMutedItem(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.jobs = []map[string]any{runningJob(f, "sh_1")}
@@ -9346,6 +9498,7 @@ func TestSubagentCoverReconnectForgetsMutedItem(t *testing.T) {
 // reconnect: it is still that run's end, which ends the turn as the stopped run's (completed), not as a stop of the
 // owner's.
 func TestSubagentCoverReconnectMutedEndAfter(t *testing.T) {
+	t.Parallel()
 	r, f := mutedCoverRig(t)
 	f.mu.Lock()
 	f.active = false
@@ -9368,6 +9521,7 @@ func TestSubagentCoverReconnectMutedEndAfter(t *testing.T) {
 // holds it, so that end ends the earlier round only. The new round's rows are shown, the child stays running, and the
 // turn that carries it does not end.
 func TestSubagentBreakChildSecondRound(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.active = false
@@ -9408,6 +9562,7 @@ func TestSubagentBreakChildSecondRound(t *testing.T) {
 // cancelled job's result is stopped: once that stop settled, by the run's end or by an answer that nothing ran, the
 // child gets its turn at once, not only at its next frame, and its frames go into it.
 func TestSubagentMutedRunSettledOpensCoverTurn(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	for _, tc := range []struct {
 		name    string
@@ -9548,6 +9703,7 @@ func TestSubagentRecordChildEndsTurnOnce(t *testing.T) {
 // its job row ends stopped, the turn that carries it ends after the report wait), and the run forgets it: a later
 // frame of that session is dropped, and a mode change sends it no rules.
 func TestSubagentDeletedChildForgotten(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	r := subagentRigWith(t, opts{reportTimeout: 50 * time.Millisecond}, func(f *fakeServe) { launch(f, "call_sub", child) })
 	f := r.f
@@ -9652,6 +9808,7 @@ func userRows(t *testing.T, evs []event.Event, run string) (starts []event.ToolS
 // server's item), so nothing runs and no turn is announced. The session's first post still stops an earlier life's
 // execution first, though the shell created the session.
 func TestUserShellRun(t *testing.T) {
+	t.Parallel()
 	exited, _ := userShellFrames(t)
 	f := newFake(t)
 	f.onShell = func(string, string) {
@@ -9728,6 +9885,7 @@ func pushKilledEnd(f *fakeServe, killed []fixtureFrame) {
 
 // A stop of the owner's commands alone kills them and nothing else: the open turn goes on, uninterrupted.
 func TestUserShellInterruptShellsOnly(t *testing.T) {
+	t.Parallel()
 	_, killed := userShellFrames(t)
 	const run = "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c72"
 	f := newFake(t)
@@ -9800,6 +9958,7 @@ func TestUserShellStartWaitBounded(t *testing.T) {
 // An end frame of a command this life never saw start (an earlier life's) adds no row: that life may have written its
 // start, which the host's resume closed.
 func TestUserShellEndWithoutStartDropped(t *testing.T) {
+	t.Parallel()
 	exited, killed := userShellFrames(t)
 	f := newFake(t)
 	f.onShell = func(string, string) {
@@ -9826,6 +9985,7 @@ func TestUserShellEndWithoutStartDropped(t *testing.T) {
 // A command whose start frame a stream break took still gets its whole row from its end frame, matched by command to
 // the shell.run that waits.
 func TestUserShellStartLostRecovered(t *testing.T) {
+	t.Parallel()
 	exited, _ := userShellFrames(t)
 	f := newFake(t)
 	f.onShell = func(string, string) {
@@ -9852,6 +10012,7 @@ func TestUserShellStartLostRecovered(t *testing.T) {
 // A turn's stop leaves the owner's command running (the host also stops a turn to make way for a message); the stop of
 // the shells kills it, and the kill's end frame ends its row as interrupted.
 func TestUserShellInterruptKills(t *testing.T) {
+	t.Parallel()
 	_, killed := userShellFrames(t)
 	const run = "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c71"
 	f := newFake(t)
@@ -9889,6 +10050,7 @@ func TestUserShellInterruptKills(t *testing.T) {
 
 // A shell call the server refuses ends the row it never started as an error, so it does not spin.
 func TestUserShellCallFails(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.shellStatus = http.StatusInternalServerError
 	r := newRig(t, opts{serve: f})
@@ -9907,6 +10069,7 @@ func TestUserShellCallFails(t *testing.T) {
 
 // A host that goes away kills the owner's command that runs: nobody would see its end.
 func TestUserShellKilledOnStop(t *testing.T) {
+	t.Parallel()
 	_, killed := userShellFrames(t)
 	f := newFake(t)
 	f.shellHold = make(chan struct{})
@@ -10207,6 +10370,7 @@ func TestUserShellDetached(t *testing.T) {
 
 // A command whose group is empty at its end is no detached one: a single end, as before.
 func TestUserShellNotDetached(t *testing.T) {
+	t.Parallel()
 	exited, _ := userShellFrames(t)
 	f := newFake(t)
 	f.onShell = func(string, string) {

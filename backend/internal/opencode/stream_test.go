@@ -53,6 +53,7 @@ func collect(t *testing.T, s *Stream) []Envelope {
 // The recorded turn is the parse's contract: a real stream, its heartbeats and its frames of other sessions and of
 // no session at all.
 func TestStream_recordedTextTurn(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(filepath.Clean(fixtureStream))
 	if err != nil {
 		t.Fatal(err)
@@ -106,6 +107,7 @@ func TestStream_recordedTextTurn(t *testing.T) {
 }
 
 func TestStream_crlf(t *testing.T) {
+	t.Parallel()
 	frames := collect(t, openStream(t, "data: {\"id\":\"evt_1\",\"type\":\"a\"}\r\n\r\n\r\n: heartbeat\r\n\r\n"))
 	if len(frames) != 1 || frames[0].ID != "evt_1" || frames[0].Type != "a" {
 		t.Errorf("frames = %+v", frames)
@@ -113,6 +115,7 @@ func TestStream_crlf(t *testing.T) {
 }
 
 func TestStream_dataLinesAreJoined(t *testing.T) {
+	t.Parallel()
 	frames := collect(t, openStream(t, "event: ignored\nid: 7\nretry: 10\ndata: {\"type\":\"a\",\ndata: \"data\":{\"sessionID\":\"ses_1\"}}\n\n"))
 	if len(frames) != 1 || frames[0].Type != "a" || frames[0].SessionID != "ses_1" {
 		t.Fatalf("frames = %+v", frames)
@@ -123,18 +126,30 @@ func TestStream_dataLinesAreJoined(t *testing.T) {
 }
 
 func TestStream_frameOverMaxFrame(t *testing.T) {
-	max := MaxFrame
-	MaxFrame = 64
-	t.Cleanup(func() { MaxFrame = max })
+	t.Parallel()
 	s := openStream(t, "data: {\"type\":\"a\",\"data\":\""+strings.Repeat("x", 128)+"\"}\n\n")
+	s.maxFrame = 64
 	if _, err := s.Next(); err == nil || errors.Is(err, io.EOF) {
 		t.Fatalf("a frame over MaxFrame: %v", err)
+	}
+}
+
+// A frame of data lines each under the limit but over it joined is refused too: the bound holds for the frame, not
+// only for one line.
+func TestStream_joinedFrameOverMaxFrame(t *testing.T) {
+	t.Parallel()
+	line := "data: " + strings.Repeat("x", 30) + "\n"
+	s := openStream(t, strings.Repeat(line, 4)+"\n")
+	s.maxFrame = 64
+	if _, err := s.Next(); err == nil || !strings.Contains(err.Error(), "event frame over") {
+		t.Fatalf("a joined frame over MaxFrame: %v", err)
 	}
 }
 
 // A frame whose envelope does not decode is reported and skipped: the stream keeps its next frames, and the error
 // never quotes the frame.
 func TestStream_badFrameKeepsStream(t *testing.T) {
+	t.Parallel()
 	const marker = "MARKER-frame-bytes"
 	s := openStream(t, "data: {\"type\":\"a\",\"created\":\"x\",\"marker\":\""+marker+"\"}\n\n"+
 		"data: {\"id\":\"evt_2\",\"type\":\"b\"}\n\n")
@@ -187,6 +202,7 @@ func TestStream_nextEndsOnCancel(t *testing.T) {
 }
 
 func TestEvents_unauthorized(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = io.WriteString(w, `{"_tag":"UnauthorizedError","message":"no password"}`)
