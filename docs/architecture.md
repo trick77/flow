@@ -1107,6 +1107,18 @@ worktrees and maybe a pushed branch use them by then. Failure or no helper model
 waits. Each call is a `metering_helper_calls` row, except one the shutdown ends: the base context's end stops it, the
 server waits up to 5 s for it before the database closes, and it stores neither title nor row.
 
+**Session recap (helper model).** A session's recap is append-only entries, one per stage, never rewritten, plus a
+recap text the model rebuilds from all entries on every call: a bad answer costs at most that call's recap, never an
+earlier stage. Both live in Flow's database, not in the session log: the log sits in the sandbox and is unreadable
+while that is stopped, which is when a recap is wanted, and the log has one writer, the session host. The trigger is
+state, not a timer: a session is due while `turn_end_seq > recap_seq`, read every minute, so a restart, a crash or a
+stopped sandbox only delay it; the pass never starts the sandbox. The cursor `recap_seq` moves only in the same
+transaction as the stored entry, guarded by its old value, so two runs on one stage write once; a stage too small to
+be worth an entry moves the cursor without one. Failures never reach the owner: after three in a row a session pauses
+(10 min, 1 h, 6 h), and a failed input is retried smaller. Rejected: a step before a sandbox stop or rebuild that
+recaps open sessions first. The logs survive a rebuild and the next pass catches up; it would only have covered the
+minutes of the rebuild.
+
 ## Owner operations on projects and the profile
 
 - **Project delete** (`DELETE /api/projects/{id}`). Refused with `project_has_sessions` while a session of the project
