@@ -1115,7 +1115,8 @@ state, not a timer: a session is due while `turn_end_seq > recap_seq`, read ever
 stopped sandbox only delay it; the pass never starts the sandbox. The cursor `recap_seq` moves only in the same
 transaction as the stored entry, guarded by its old value, so two runs on one stage write once; a stage too small to
 be worth an entry moves the cursor without one. Failures never reach the owner: after three in a row a session pauses
-(10 min, 1 h, 6 h), and a failed input is retried smaller. Rejected: a step before a sandbox stop or rebuild that
+(10 min, 1 h, 6 h), a failed input is retried smaller, and a stage the model fails on through all pauses is skipped
+without an entry. A failed log read is retried on the next pass and counts as nothing. Rejected: a step before a sandbox stop or rebuild that
 recaps open sessions first. The logs survive a rebuild and the next pass catches up; it would only have covered the
 minutes of the rebuild.
 
