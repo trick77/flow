@@ -48,10 +48,11 @@ type dockerPruned struct {
 // is nothing to do. A container listing that fails, or session directories that cannot be read, leave everything
 // alone: the references and the session ties come from them.
 func (s *Supervisor) pruneDockerObjects(ctx context.Context) dockerPruned {
-	if _, err := os.Stat(s.dockerSock); errors.Is(err, fs.ErrNotExist) {
+	sock := s.activeDockerSock()
+	if _, err := os.Stat(sock); errors.Is(err, fs.ErrNotExist) {
 		return dockerPruned{}
 	}
-	hc := dockerClient(s.dockerSock, dockerListWait)
+	hc := dockerClient(sock, dockerListWait)
 	cs, err := listContainers(ctx, hc, true)
 	if err != nil {
 		s.o.Log.Warn("janitor: listing docker containers", "err", err)
@@ -90,7 +91,7 @@ func (s *Supervisor) pruneDockerObjects(ctx context.Context) dockerPruned {
 // listing stays (Docker refuses it); anonymous volumes go with the container (v=1). The IDs removed.
 func (s *Supervisor) pruneContainers(ctx context.Context, hc *http.Client, cs []container, live [][]string,
 	now time.Time) map[string]bool {
-	del := dockerClient(s.dockerSock, dockerDeleteWait)
+	del := dockerClient(s.activeDockerSock(), dockerDeleteWait)
 	removed := map[string]bool{}
 	for _, c := range cs {
 		if c.ID == "" || activeContainer(c.State) || liveContainer(c, live) {
@@ -254,7 +255,7 @@ func (s *Supervisor) pruneVolumes(ctx context.Context, hc *http.Client, cs []con
 	}
 	stamp := now.UTC().Format(time.RFC3339)
 	next := map[string]volumeEntry{}
-	del := dockerClient(s.dockerSock, dockerDeleteWait)
+	del := dockerClient(s.activeDockerSock(), dockerDeleteWait)
 	for _, v := range vols {
 		if _, anon := v.Labels[anonymousVolume]; anon || v.Name == "" {
 			continue
@@ -372,10 +373,11 @@ var errVolumeInUse = errors.New("volume in use")
 // volumeInUse reports whether a volume's files at mountpoint were changed or read after cutoff: the first entry
 // (the mountpoint itself included) with a newer mtime, or a newer atime for anything but a directory, ends the walk.
 // A directory's atime does not count: listing it, this walk included, moves it. Links are never followed. Only a
-// mountpoint below dockerVolumeRoot is walked; any other (another driver) and one that cannot be read count as in use.
+// mountpoint below the volume root of the daemon in use (dockerVolumes) is walked; any other (another driver) and one
+// that cannot be read count as in use.
 func (s *Supervisor) volumeInUse(mountpoint string, cutoff time.Time) bool {
-	mp := path.Clean(mountpoint)
-	if !path.IsAbs(mountpoint) || mp == dockerVolumeRoot || !pathAtOrBelow(mp, dockerVolumeRoot) {
+	mp, root := path.Clean(mountpoint), s.dockerVolumes()
+	if !path.IsAbs(mountpoint) || mp == root || !pathAtOrBelow(mp, root) {
 		return true
 	}
 	err := filepath.WalkDir(s.p(mp), func(_ string, d fs.DirEntry, err error) error {
@@ -420,7 +422,7 @@ func (s *Supervisor) pruneNetworks(ctx context.Context, hc *http.Client, cs []co
 	}
 	stamp := now.UTC().Format(time.RFC3339)
 	next := map[string]networkEntry{}
-	del := dockerClient(s.dockerSock, dockerDeleteWait)
+	del := dockerClient(s.activeDockerSock(), dockerDeleteWait)
 	for _, nw := range nets {
 		if nw.ID == "" || predefinedNetworks[nw.Name] || attached[nw.Name] || attached[nw.ID] {
 			continue

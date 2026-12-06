@@ -58,8 +58,10 @@ type Supervisor struct {
 	mu     sync.Mutex
 	env    int64
 	envSet flowdproto.Env
-	// dockerSock is the Docker Engine socket an archive removes the session's containers through (below Root).
-	dockerSock string
+	// dockerSock is the rootful daemon's Docker Engine socket, rootlessSock the agent's rootless one (both below
+	// Root); activeDockerSock picks the one in use for archive, janitor and port scan.
+	dockerSock   string
+	rootlessSock string
 	// cachesOver names the home volume caches the janitor last measured over the limit and has not emptied yet (under
 	// diskMu): a busy pass reports them deferred without sizing again. In memory only: after a restart the next pass
 	// sizes.
@@ -180,6 +182,7 @@ func New(o Options) *Supervisor {
 	s.ocHold = 10 * time.Minute
 	s.ocStartWait = 15 * time.Second
 	s.dockerSock = s.p(dockerSocket)
+	s.rootlessSock = s.p(layout.AgentDockerSock)
 	s.killProcs, s.procs = s.killSessionProcs, defaultProcKill()
 	return s
 }

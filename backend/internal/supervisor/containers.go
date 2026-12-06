@@ -104,14 +104,15 @@ func sessionContainer(c container, dirs ...string) bool {
 // come back joined. Docker keeps a container's labels and mount paths after the directory is gone, so a retry finds
 // what is left.
 func (s *Supervisor) removeSessionContainers(ctx context.Context, dirs []string) error {
-	if _, err := os.Stat(s.dockerSock); errors.Is(err, fs.ErrNotExist) || len(dirs) == 0 {
+	sock := s.activeDockerSock()
+	if _, err := os.Stat(sock); errors.Is(err, fs.ErrNotExist) || len(dirs) == 0 {
 		return nil
 	}
-	cs, err := listContainers(ctx, dockerClient(s.dockerSock, 5*time.Second), true)
+	cs, err := listContainers(ctx, dockerClient(sock, 5*time.Second), true)
 	if err != nil {
 		return err
 	}
-	hc := dockerClient(s.dockerSock, dockerDeleteWait)
+	hc := dockerClient(sock, dockerDeleteWait)
 	var errs []error
 	for _, c := range cs {
 		if c.ID == "" || !sessionContainer(c, dirs...) {

@@ -269,7 +269,13 @@ func writeStateFile(t *testing.T, root, content string) {
 // mountpoint as Docker reports it.
 func volumeDir(t *testing.T, root, name string, at time.Time) string {
 	t.Helper()
-	mp := dockerVolumeRoot + "/" + name + "/_data"
+	return volumeDirBelow(t, root, dockerVolumeRoot, name, at)
+}
+
+// volumeDirBelow is volumeDir for the daemon whose volumes lie below volumes.
+func volumeDirBelow(t *testing.T, root, volumes, name string, at time.Time) string {
+	t.Helper()
+	mp := volumes + "/" + name + "/_data"
 	dir := filepath.Join(root, mp)
 	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
 		t.Fatal(err)
@@ -587,6 +593,50 @@ func TestJanitorDocker_volumeFilesInUse(t *testing.T) {
 		if got[name] != t0.Format(time.RFC3339) {
 			t.Errorf("%s: entry %q, want it started over", name, got[name])
 		}
+	}
+}
+
+// With the user unit, only a mountpoint below the rootless daemon's volume root is walked; one below the rootful
+// root counts as in use then. Without it, the other way round.
+func TestVolumeInUse_rootless(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	s := New(Options{Root: root, Log: slog.New(slog.DiscardHandler)})
+	idle := t0.Add(-30 * day)
+	rootless := volumeDirBelow(t, root, layout.AgentVolumeRoot, "db", idle)
+	rootful := volumeDir(t, root, "db", idle)
+	if !s.volumeInUse(rootless, t0) || s.volumeInUse(rootful, t0) {
+		t.Errorf("rootful daemon: rootless volume walked or rootful one not")
+	}
+	writeDockerUserUnit(t, root)
+	if s.volumeInUse(rootless, t0) || !s.volumeInUse(rootful, t0) || !s.volumeInUse(layout.AgentVolumeRoot, t0) {
+		t.Errorf("rootless daemon: rootful volume walked, rootless one not, or the volume root itself walked")
+	}
+}
+
+// With the user unit, the janitor prunes through the rootless daemon; its socket missing (right after a boot) is
+// nothing to do, never the rootful daemon.
+func TestJanitorDocker_rootless(t *testing.T) {
+	rootless, rootful := newDockerObjects(t), newDockerObjects(t)
+	now := t0
+	s, root, _ := dockerJanitor(t, rootful, &now)
+	writeDockerUserUnit(t, root)
+	gone := map[string]string{composeWorkingDir: layout.Worktree(testPD, "old", "toolkit")}
+	for _, d := range []*dockerObjects{rootless, rootful} {
+		d.add("orphan", "exited", gone, nil, now.Add(-2*time.Hour), now.Add(-time.Hour))
+	}
+	s.rootlessSock = filepath.Join(root, "missing.sock")
+	dockerPass(t, s)
+	if cs, _ := rootful.removed(); len(cs) != 0 {
+		t.Errorf("socket missing: rootful daemon pruned %v", cs)
+	}
+	s.rootlessSock = rootless.sock
+	dockerPass(t, s)
+	if cs, _ := rootless.removed(); !slices.Equal(cs, []string{"orphan v=1"}) {
+		t.Errorf("rootless removed %v, want [orphan v=1]", cs)
+	}
+	if cs, _ := rootful.removed(); len(cs) != 0 {
+		t.Errorf("rootful daemon pruned %v", cs)
 	}
 }
 

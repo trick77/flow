@@ -112,6 +112,18 @@ var WorkDirs = []struct {
 	{Work, 0o755, false}, {Logs, 0o755, false}, {sessionDirs, 0o700, true},
 }
 
+// Rootless Docker: the agent's own dockerd, a systemd user unit, on images that carry DockerUserUnit.
+const (
+	// AgentRuntimeDir is XDG_RUNTIME_DIR of the agent's user manager (/run/user/<AgentUID>).
+	AgentRuntimeDir = "/run/user/65532"
+	// AgentDockerSock is the rootless daemon's Docker Engine API socket.
+	AgentDockerSock = AgentRuntimeDir + "/docker.sock"
+	// DockerUserUnit is the image's user unit for the rootless daemon: its presence selects rootless Docker.
+	DockerUserUnit = "/etc/systemd/user/docker.service"
+	// AgentVolumeRoot is where the rootless daemon's local driver keeps its volumes.
+	AgentVolumeRoot = Home + "/.local/share/docker/volumes"
+)
+
 // PlaywrightDir holds Playwright's browsers: in the image (owned by the agent user), not on the home volume, which
 // is not mounted when the image is built.
 const PlaywrightDir = "/opt/ms-playwright"

@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -52,6 +53,10 @@ func TestPaths(t *testing.T) {
 		SecretFile(id, "db-password"):            "/run/flow/secrets/" + id + "/db-password",
 		SecretPendingDir(id):                     "/run/flow/secrets/" + id + "/.pending",
 		SecretPendingFile(id, "k1"):              "/run/flow/secrets/" + id + "/.pending/k1",
+		AgentRuntimeDir:                          "/run/user/" + strconv.Itoa(AgentUID),
+		AgentDockerSock:                          "/run/user/65532/docker.sock",
+		DockerUserUnit:                           "/etc/systemd/user/docker.service",
+		AgentVolumeRoot:                          "/home/flow/.local/share/docker/volumes",
 	} {
 		if got != want {
 			t.Errorf("got %s, want %s", got, want)

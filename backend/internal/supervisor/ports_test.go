@@ -89,6 +89,10 @@ func TestUnitOfCgroup(t *testing.T) {
 		"0::/system.slice/dockerd.service\n":                         {"", ""},
 		"0::/user.slice/user-1000.slice/flow-term-x.service.d/other": {"", ""},
 		"": {"", ""},
+
+		// The agent's rootless daemon: a container, and rootlesskit holding a published port.
+		"0::/user.slice/user-65532.slice/user@65532.service/user.slice/docker-0123abcd.scope\n": {unitDocker, ""},
+		"0::/user.slice/user-65532.slice/user@65532.service/app.slice/docker.service\n":         {unitDocker, ""},
 	} {
 		if k, id := unitOfCgroup(in); k != want[0] || id != want[1] {
 			t.Errorf("unitOfCgroup(%q) = %q, %q; want %q", in, k, id, want)
@@ -222,6 +226,29 @@ func TestListenersAttribution(t *testing.T) {
 	}
 	if f.csHits != 1 {
 		t.Errorf("docker asked %d times in one scan", f.csHits)
+	}
+}
+
+// The rootless daemon publishes a port through rootlesskit in the agent's user manager: attributed like docker-proxy.
+func TestListenersRootlessDocker(t *testing.T) {
+	t.Parallel()
+	sessDir := layout.SessionDir("proj", "fix-bug")
+	userDocker := "0::/user.slice/user-65532.slice/user@65532.service/app.slice/docker.service\n"
+	f := &fakeScan{
+		socks: []sock{{3004, 1, false, true}, {3005, 2, false, true}},
+		pids:  map[uint64]int{1: 101, 2: 101},
+		procs: map[int]procInfo{101: {userDocker, "rootlesskit", "/"}},
+		cs: []container{
+			{Names: []string{"/proj-web-1"}, Ports: []containerPort{{PublicPort: 3004}},
+				Labels: map[string]string{composeWorkingDir: sessDir + "/repo"}},
+			{Names: []string{"/plain"}, Ports: []containerPort{{PublicPort: 3005}}},
+		},
+		claims: map[string]string{"proj/fix-bug": "s3"},
+	}
+	got, err := f.scan().listeners(context.Background())
+	want := []flowdproto.Listener{{Port: 3004, Session: "s3", Process: "proj-web-1"}, {Port: 3005, Process: "plain"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v, %v; want %+v", got, err, want)
 	}
 }
 
