@@ -51,21 +51,46 @@ func sessionToken(t *testing.T, s *Supervisor, id string) string {
 	return ""
 }
 
-// controlStream follows the control stream until the test ends or stop is called.
+// controlStream follows the control stream until the test ends or stop is called; it hands on the requests, not the
+// drops.
 func controlStream(t *testing.T, c flowdproto.API) (<-chan flowdproto.ControlRequest, context.CancelFunc) {
+	t.Helper()
+	reqs, _, stop := controlStreams(t, c)
+	return reqs, stop
+}
+
+// controlStreams is controlStream with the ids of the drops on a channel of their own.
+func controlStreams(t *testing.T, c flowdproto.API) (<-chan flowdproto.ControlRequest, <-chan string,
+	context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	ch := make(chan flowdproto.ControlRequest, 128)
+	drops := make(chan string, 512)
 	go func() {
 		for r, err := range c.Control(ctx) {
 			if err != nil {
 				return
 			}
+			if r.Dropped {
+				drops <- r.ID
+				continue
+			}
 			ch <- r
 		}
 	}()
-	return ch, cancel
+	return ch, drops, cancel
+}
+
+func nextDrop(t *testing.T, ch <-chan string) string {
+	t.Helper()
+	select {
+	case id := <-ch:
+		return id
+	case <-time.After(5 * time.Second):
+		t.Fatal("no drop on the stream")
+		return ""
+	}
 }
 
 func nextControl(t *testing.T, ch <-chan flowdproto.ControlRequest) flowdproto.ControlRequest {
@@ -262,6 +287,73 @@ func TestControlHoldExpires(t *testing.T) {
 	}
 	if err := c.ReplyControl(t.Context(), flowdproto.ControlReply{ID: r.ID}); !errors.Is(err, flowdproto.ErrNotPending) {
 		t.Errorf("reply after the hold: %v", err)
+	}
+}
+
+// A caller that leaves drops its request: every open stream is told, and a stream opened later too.
+func TestControlDroppedCallerGone(t *testing.T) {
+	s, sock, c := controlSetup(t)
+	tok := sessionToken(t, s, "sa")
+	first, firstDrops, _ := controlStreams(t, c)
+	_, secondDrops, _ := controlStreams(t, c)
+	conn := askControl(t, sock, flowdproto.SocketControl{Token: tok, Session: "sa", Kind: flowdproto.ControlChildWait})
+	r := nextControl(t, first)
+	_ = conn.Close()
+	if id := nextDrop(t, firstDrops); id != r.ID {
+		t.Errorf("first stream: dropped %s, want %s", id, r.ID)
+	}
+	if id := nextDrop(t, secondDrops); id != r.ID {
+		t.Errorf("second stream: dropped %s, want %s", id, r.ID)
+	}
+	_, lateDrops, _ := controlStreams(t, c)
+	if id := nextDrop(t, lateDrops); id != r.ID {
+		t.Errorf("later stream: dropped %s, want %s", id, r.ID)
+	}
+}
+
+// A request dropped at the hold's end while no stream is open reaches the next stream; the drops kept are bounded.
+func TestControlDroppedHoldOver(t *testing.T) {
+	old := controlHold
+	controlHold = 100 * time.Millisecond
+	t.Cleanup(func() { controlHold = old })
+	s, sock, c := controlSetup(t)
+	tok := sessionToken(t, s, "sa")
+	conn := askControl(t, sock, flowdproto.SocketControl{Token: tok, Session: "sa", Kind: flowdproto.ControlChildList})
+	if a := controlAnswer(t, conn); a.Error != flowdproto.CodeBusy || a.ID == "" {
+		t.Fatalf("answer %+v", a)
+	}
+	s.ctl.mu.Lock()
+	id := s.ctl.drops[0].id
+	s.ctl.mu.Unlock()
+	reqs, drops, _ := controlStreams(t, c)
+	if got := nextDrop(t, drops); got != id {
+		t.Errorf("dropped %s, want %s", got, id)
+	}
+	select {
+	case r := <-reqs:
+		t.Errorf("dropped request sent: %+v", r)
+	default:
+	}
+	q := newControlQueue()
+	for range controlDropsKept + 10 {
+		q.drop(q.add(flowdproto.ControlRequest{ID: controlID()}).req.ID)
+	}
+	if _, dropped, last, _ := q.open(map[string]bool{}, 0); len(dropped) != controlDropsKept ||
+		last != controlDropsKept+10 {
+		t.Errorf("%d drops kept, last %d", len(dropped), last)
+	}
+}
+
+// child.create waits 300 s for Flow, child.wait 630 s, the rest 120 s.
+func TestControlHolds(t *testing.T) {
+	q := newControlQueue()
+	for kind, want := range map[flowdproto.ControlKind]time.Duration{
+		flowdproto.ControlChildCreate: 300 * time.Second, flowdproto.ControlChildWait: 630 * time.Second,
+		flowdproto.ControlChildList: 120 * time.Second, flowdproto.ControlChildSend: 120 * time.Second,
+	} {
+		if got := q.holdFor(kind); got != want {
+			t.Errorf("%s: hold %s, want %s", kind, got, want)
+		}
 	}
 }
 

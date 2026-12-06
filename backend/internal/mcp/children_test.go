@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/flowdproto"
 )
@@ -242,4 +243,72 @@ func TestChildBadArgs(t *testing.T) {
 	if n := len(f.requests()); n != 0 {
 		t.Errorf("%d requests to flowd", n)
 	}
+}
+
+// holdingFlowd is a flowd.sock that never answers: it reads the request line, then signals on closed once the caller
+// closed the connection.
+func holdingFlowd(t *testing.T) (path string, got, closed <-chan struct{}) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path = filepath.Join(dir, "h.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	gotc, closedc := make(chan struct{}), make(chan struct{})
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		r := bufio.NewReader(conn)
+		if _, err := r.ReadBytes('\n'); err != nil {
+			return
+		}
+		close(gotc)
+		_, _ = r.ReadByte() // returns once the caller closed
+		close(closedc)
+	}()
+	return path, gotc, closedc
+}
+
+func waitFor(t *testing.T, what string, ch <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal(what)
+	}
+}
+
+// A cancelled call closes its connection to flowd at once and writes no result.
+func TestChildCallCancelled(t *testing.T) {
+	path, got, closed := holdingFlowd(t)
+	p := servePiped(childServer(path))
+	p.send(t, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"create_session",`+
+		`"arguments":{"title":"T","prompt":"P"}}}`)
+	waitFor(t, "flowd never got the request", got)
+	p.send(t, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`)
+	waitFor(t, "the connection to flowd stayed open", closed)
+	p.send(t, `{"jsonrpc":"2.0","id":8,"method":"ping"}`)
+	if r := p.next(t); string(r.ID) != "8" {
+		t.Errorf("reply %+v, want only the ping's", r)
+	}
+	p.end(t)
+}
+
+// The end of the input ends a blocked wait: its connection to flowd closes, serve returns, no result is written.
+func TestChildWaitInputEnds(t *testing.T) {
+	path, got, closed := holdingFlowd(t)
+	p := servePiped(childServer(path))
+	p.send(t, toolCall("wait_for_sessions", `{"sessions":["c1"],"timeout_seconds":600}`))
+	waitFor(t, "flowd never got the request", got)
+	p.end(t)
+	waitFor(t, "the connection to flowd stayed open", closed)
 }

@@ -371,9 +371,9 @@ func (c *Client) Diff(ctx context.Context, sessionID, repo string) (apitypes.Dif
 		nil, &d)
 }
 
-// Control implements flowdproto.API: one stream of flowd's unanswered requests, then new ones; a failure is the last
-// item (the caller re-dials, flowd sends every unanswered request again). A flowd that predates the route (404) is
-// ErrUnsupported.
+// Control implements flowdproto.API: one stream of flowd's unanswered requests, then new ones, and an item with
+// Dropped set for each dropped one; a failure is the last item (the caller re-dials, flowd sends every unanswered
+// request again). A flowd that predates the route (404) is ErrUnsupported.
 func (c *Client) Control(ctx context.Context) iter.Seq2[flowdproto.ControlRequest, error] {
 	return func(yield func(flowdproto.ControlRequest, error) bool) {
 		req, err := c.request(ctx, http.MethodGet, "/v1/control", nil)
@@ -395,7 +395,13 @@ func (c *Client) Control(ctx context.Context) iter.Seq2[flowdproto.ControlReques
 		stopped := false
 		err = ssewire.Parse(resp.Body, func(f ssewire.Frame) bool {
 			var r flowdproto.ControlRequest
-			if json.Unmarshal([]byte(f.Data), &r) != nil || r.ID == "" {
+			if f.Event == flowdproto.ControlEventDropped {
+				var d flowdproto.ControlDropped
+				if json.Unmarshal([]byte(f.Data), &d) != nil || d.ID == "" {
+					return true
+				}
+				r = flowdproto.ControlRequest{ID: d.ID, Dropped: true}
+			} else if json.Unmarshal([]byte(f.Data), &r) != nil || r.ID == "" {
 				return true // not a request: skip
 			}
 			if !yield(r, nil) {
