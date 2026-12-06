@@ -24,7 +24,6 @@ import { ProjectBadge } from "../shell/ProjectBadge";
 import { MenuButton } from "../shell/drawer";
 import { Icon } from "../shell/Icon";
 import type { Echo } from "../shell/SessionView";
-import { byLastUse } from "../sidebar/group";
 import { UserMessage } from "../timeline/Cards";
 import {
   choiceKey,
@@ -51,10 +50,6 @@ import { useStartProfile } from "./identity";
 import { loadPrefs, savePrefs } from "./prefs";
 import { RepoChoice } from "./RepoChoice";
 
-// From this many projects on, the project menu has a search field and lists
-// the most recently used first.
-export const PROJECT_SEARCH_FROM = 8;
-
 // NewSession starts a session: the project, its repositories (all picked at
 // first), the model, the effort, the permission mode and the first message.
 // The models, efforts and modes come from the agent catalog; without an agent
@@ -76,7 +71,6 @@ export function NewSession({
   projectsError = null,
   currentProjectId,
   pick,
-  lastUse,
   nav,
   hidden = false,
   profileRev = 0,
@@ -91,11 +85,9 @@ export function NewSession({
   projectsError?: ErrorCode | null;
   // The project of the session on screen, the default project.
   currentProjectId?: string;
-  // The project a project's "+" asked for; a new seq is a new ask.
+  // The project the sidebar's launcher or a "+" asked for; a new seq is a
+  // new ask.
   pick?: { projectId: string; seq: number };
-  // When each project was last worked in (ms): a long project menu lists
-  // the most recent first.
-  lastUse?: ReadonlyMap<string, number>;
   nav?: ReactNode;
   hidden?: boolean;
   // Counts the app stream's profile.updated frames: the profile (git
@@ -121,8 +113,8 @@ export function NewSession({
   const [projectId, setProjectId] = useState<string | undefined>(
     pick?.projectId,
   );
-  // A project's "+" in the sidebar (pick) switches the draft to that
-  // project as a pick in the project menu does; not while a start runs.
+  // The sidebar's launcher or a project's "+" (pick) switches the draft to
+  // that project; not while a start runs.
   const [pickSeen, setPickSeen] = useState(pick?.seq);
   // Repositories left out, per project: a project switched to starts with
   // all of its repositories.
@@ -382,15 +374,6 @@ export function NewSession({
     }
   };
 
-  // A long project menu searches and lists the most recently used first, as
-  // the sidebar's idle projects; a short one keeps the list's order.
-  const longMenu = projects.length >= PROJECT_SEARCH_FROM;
-  const byUse = longMenu ? byLastUse(projects, lastUse ?? new Map()) : projects;
-  const projectOptions: PickerOption<string>[] = byUse.map((p) => ({
-    value: p.id,
-    label: p.name,
-    lead: <ProjectBadge project={p} />,
-  }));
   const modelOptions: PickerOption<string>[] = (
     catalog?.providers ?? []
   ).flatMap((p) => {
@@ -440,45 +423,6 @@ export function NewSession({
     .filter((a) => a in authKeys)
     .map((a) => ({ value: a, label: t(authKeys[a]) }));
 
-  // projectPicker is the project menu: the composer's chip while the
-  // composer shows, else the header crumb (a failed catalog or no agent
-  // must not leave the project fixed).
-  const projectPicker = (
-    p: Project,
-    className: string,
-    placement: "up" | "down",
-    disabled: boolean,
-    chip: boolean,
-  ) => (
-    <Picker
-      label={t("projectOf", { name: p.name })}
-      heading={t("project")}
-      value={p.id}
-      options={projectOptions}
-      onChange={(id) => {
-        setProjectId(id);
-        setError(null);
-        setLost(false);
-      }}
-      className={className}
-      placement={placement}
-      disabled={disabled}
-      search={
-        longMenu
-          ? {
-              label: t("projectSearch"),
-              placeholder: t("projectSearchPlaceholder"),
-              empty: t("projectSearchNone"),
-            }
-          : undefined
-      }
-    >
-      <ProjectBadge project={p} />
-      <span className={chip ? "t" : undefined}>{p.name}</span>
-    </Picker>
-  );
-  // The composer form shows (its chip picks the project).
-  let composing = false;
   let dock: ReactNode;
   if (!project && !projectsLoaded) {
     dock = (
@@ -530,7 +474,6 @@ export function NewSession({
       </div>
     );
   } else {
-    composing = true;
     dock = (
       <>
         {noIdentity && (
@@ -547,9 +490,6 @@ export function NewSession({
           aria-label={t("newTitle")}
           {...drop.dropHandlers}
         >
-          <div className="comp-target">
-            {projectPicker(project, "picker target-pick", "up", busy, true)}
-          </div>
           <label className="sr" htmlFor={inputId}>
             {t("startPlaceholder")}
           </label>
@@ -722,14 +662,10 @@ export function NewSession({
         <div className="crumb">
           {project && projects.length > 0 && (
             <>
-              {composing ? (
-                <span className="proj crumb-proj">
-                  <ProjectBadge project={project} />
-                  <span>{project.name}</span>
-                </span>
-              ) : (
-                projectPicker(project, "proj crumb-pick", "down", false, false)
-              )}
+              <span className="proj crumb-proj">
+                <ProjectBadge project={project} />
+                <span>{project.name}</span>
+              </span>
               <span className="sep" aria-hidden="true">
                 {t("crumbSeparator", { ns: "shell" })}
               </span>

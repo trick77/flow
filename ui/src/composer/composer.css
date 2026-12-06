@@ -112,70 +112,14 @@ button.picker:disabled:hover {
   font-size: 0.8125rem;
 }
 
-.crumb .crumb-pick {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 28px;
-  margin-left: -6px;
-  padding: 0 6px;
-  border-radius: 6px;
-  color: var(--color-muted);
-  white-space: nowrap;
-}
-.crumb .crumb-pick:hover,
-.crumb .crumb-pick[aria-expanded="true"] {
-  background: var(--color-raised);
-  color: var(--color-ink-bright);
-}
-/* The header's crumb clips to truncate a title; the open project menu
-   hangs below it and must not be cut off. */
-.hdr .crumb:has(.crumb-pick[aria-expanded="true"]) {
-  overflow: visible;
-}
-.crumb .crumb-pick svg.i {
-  width: 13px;
-  height: 13px;
-}
-
-/* The new session's project in the header: plain text, the composer's
-   chip picks it. */
+/* The new session's project in the header: plain text, the sidebar's
+   New session picks it. */
 .crumb .crumb-proj {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   color: var(--color-muted);
   white-space: nowrap;
-}
-
-/* The new session's project chip above the textarea (opens the project
-   picker): where the session starts, unmistakable. */
-.comp-target {
-  display: flex;
-  padding: 12px 14px 0 16px;
-}
-.composer .comp-target ~ textarea {
-  padding-top: 10px;
-}
-.picker.target-pick {
-  height: 30px;
-  gap: 7px;
-  padding: 0 10px 0 8px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: 8px;
-  background: var(--color-card);
-  color: var(--color-ink-bright);
-  font-size: 0.875rem;
-}
-button.picker.target-pick:hover,
-.picker.target-pick[aria-expanded="true"] {
-  background: var(--color-track);
-  color: var(--color-ink);
-}
-.picker.target-pick .t {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* The new session's send button names the project it starts in; a long

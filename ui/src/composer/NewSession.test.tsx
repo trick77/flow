@@ -158,13 +158,19 @@ describe("NewSession", () => {
     });
   }
 
+  // pickIn picks a project in the last view, as the sidebar's launcher does.
+  let pickIn: (projectId: string) => void = () => {};
   function view(over: Partial<Parameters<typeof NewSession>[0]> = {}) {
     const props = {
       onCreated: vi.fn(),
       onOpenSettings: vi.fn(),
       onOpenProjects: vi.fn(),
     };
-    render(<NewSession projects={projects} {...props} {...over} />);
+    const all = { projects, ...props, ...over };
+    const r = render(<NewSession {...all} />);
+    let seq = 0;
+    pickIn = (projectId) =>
+      r.rerender(<NewSession {...all} pick={{ projectId, seq: ++seq }} />);
     return props;
   }
 
@@ -260,24 +266,12 @@ describe("NewSession", () => {
     // The session on screen gives the project when nothing is remembered.
     expect(screen.getByText(startQuestion("harbor"))).toBeInTheDocument();
     expect(startButton()).toHaveTextContent(startIn("harbor"));
-    // The project picker is the chip in the composer, not the crumb.
-    const form = screen.getByRole("form", { name: en.composer.newTitle });
+    // No project menu: the sidebar's launcher picks.
     expect(
-      within(form).getByRole("button", { name: "Project: harbor" }),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: /^Project/ }),
+    ).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Project: harbor" }));
-    const projectMenu = screen.getByRole("menu", { name: "Project: harbor" });
-    expect(
-      within(projectMenu).getByRole("menuitemradio", { name: /harbor/ }),
-    ).toHaveFocus();
-    fireEvent.click(
-      within(projectMenu).getByRole("menuitemradio", { name: /riptide/ }),
-    );
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Project: riptide" }),
-    ).toHaveFocus();
+    act(() => pickIn("p1"));
     // The send button follows the switch.
     expect(startButton()).toHaveTextContent(startIn("riptide"));
     expect(document.querySelector(".hdr .crumb")).toHaveTextContent("riptide");
@@ -332,9 +326,7 @@ describe("NewSession", () => {
     view();
     await box();
     // Without a session on screen the remembered project applies.
-    expect(
-      screen.getByRole("button", { name: "Project: harbor" }),
-    ).toBeInTheDocument();
+    expect(startButton()).toHaveTextContent(startIn("harbor"));
     expect(
       screen.getByRole("button", { name: "Model: Claude Code, Haiku 5.5" }),
     ).toBeInTheDocument();
@@ -354,14 +346,7 @@ describe("NewSession", () => {
     );
   const remember = (model: string) =>
     window.localStorage.setItem(PREFS_KEY, JSON.stringify({ model }));
-  const switchProject = (from: string, to: string) => {
-    fireEvent.click(screen.getByRole("button", { name: `Project: ${from}` }));
-    fireEvent.click(
-      within(screen.getByRole("menu")).getByRole("menuitemradio", {
-        name: new RegExp(to),
-      }),
-    );
-  };
+  const switchProject = (projectId: string) => act(() => pickIn(projectId));
 
   it("begins with the project's default model over the owner's", async () => {
     ownerDefault = "claude-opus-5-5";
@@ -581,9 +566,9 @@ describe("NewSession", () => {
     serve();
     view({ projects: withDefaults("", "claude-haiku-5-5") });
     expect(await modelButton("Opus 5.5")).toBeInTheDocument();
-    switchProject("riptide", "harbor");
+    switchProject("p2");
     expect(await modelButton("Haiku 5.5")).toBeInTheDocument();
-    switchProject("harbor", "riptide");
+    switchProject("p1");
     expect(await modelButton("Opus 5.5")).toBeInTheDocument();
   });
 
@@ -597,9 +582,9 @@ describe("NewSession", () => {
         name: /Opus 5.5/,
       }),
     );
-    switchProject("riptide", "harbor");
+    switchProject("p2");
     expect(await modelButton("Opus 5.5")).toBeInTheDocument();
-    switchProject("harbor", "riptide");
+    switchProject("p1");
     expect(await modelButton("Opus 5.5")).toBeInTheDocument();
   });
 
@@ -740,20 +725,14 @@ describe("NewSession", () => {
     serve();
     const { rerender, props } = viewWithRerender({ currentProjectId: "p1" });
     await box();
-    expect(
-      screen.getByRole("button", { name: "Project: riptide" }),
-    ).toBeInTheDocument();
+    expect(startButton()).toHaveTextContent(startIn("riptide"));
     // An empty draft follows the session on screen.
     rerender({ ...props, currentProjectId: "p2" });
-    expect(
-      screen.getByRole("button", { name: "Project: harbor" }),
-    ).toBeInTheDocument();
+    expect(startButton()).toHaveTextContent(startIn("harbor"));
     // A draft keeps its project whatever is opened meanwhile.
     fireEvent.change(await box(), { target: { value: "Go" } });
     rerender({ ...props, currentProjectId: "p1" });
-    expect(
-      screen.getByRole("button", { name: "Project: harbor" }),
-    ).toBeInTheDocument();
+    expect(startButton()).toHaveTextContent(startIn("harbor"));
   });
 
   it("keys the model by its agent: the same id from two agents", async () => {
@@ -909,9 +888,7 @@ describe("NewSession", () => {
     serve();
     view();
     await box();
-    expect(
-      screen.getByRole("button", { name: "Project: riptide" }),
-    ).toBeInTheDocument();
+    expect(startButton()).toHaveTextContent(startIn("riptide"));
     expect(
       screen.getByRole("button", { name: "Model: Claude Code, Opus 5.5" }),
     ).toBeInTheDocument();
@@ -1333,37 +1310,6 @@ describe("NewSession", () => {
     expect(await box()).toBeInTheDocument();
   });
 
-  it("picks the project in the header while the composer does not show", async () => {
-    serve({ code: "internal" }, 500);
-    view();
-    await screen.findByRole("alert");
-    expect(screen.queryByRole("form")).toBeNull();
-    const crumb = document.querySelector(".hdr .crumb") as HTMLElement;
-    fireEvent.click(
-      within(crumb).getByRole("button", { name: "Project: riptide" }),
-    );
-    fireEvent.click(
-      within(screen.getByRole("menu")).getByRole("menuitemradio", {
-        name: /harbor/,
-      }),
-    );
-    expect(
-      within(crumb).getByRole("button", { name: "Project: harbor" }),
-    ).toBeInTheDocument();
-
-    // The composer back: the crumb is text again, the chip picks.
-    serve();
-    fireEvent.click(screen.getByRole("button", { name: en.composer.retry }));
-    await box();
-    expect(within(crumb).queryByRole("button")).toBeNull();
-    expect(crumb).toHaveTextContent("harbor");
-    expect(
-      within(screen.getByRole("form")).getByRole("button", {
-        name: "Project: harbor",
-      }),
-    ).toBeInTheDocument();
-  });
-
   const withRepos = (id: string, n: number): Project => ({
     id,
     name: id,
@@ -1508,9 +1454,7 @@ describe("NewSession", () => {
     fireEvent.change(await box(), { target: { value: "Go" } });
     fireEvent.click(startButton());
     rerender({ ...props, pick: { projectId: "p2", seq: 1 } });
-    expect(
-      screen.getByRole("button", { name: "Project: riptide" }),
-    ).toBeInTheDocument();
+    expect(document.querySelector(".hdr .crumb")).toHaveTextContent("riptide");
     // Refused: the "+" was dropped; the refusal stays with its draft.
     await act(async () => answer(json(409, { code: "conflict" })));
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -1546,9 +1490,7 @@ describe("NewSession", () => {
       ),
     );
     await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
-    expect(
-      screen.getByRole("button", { name: "Project: riptide" }),
-    ).toBeInTheDocument();
+    expect(document.querySelector(".hdr .crumb")).toHaveTextContent("riptide");
   });
 
   it("sends a new client id after a lost answer when the project changes", async () => {
@@ -1582,9 +1524,8 @@ describe("NewSession", () => {
     await waitFor(() => expect(startButton()).toBeEnabled());
     fireEvent.click(startButton());
     await waitFor(() => expect(bodies).toHaveLength(3));
-    // The crumb's menu back to the first: again a new id.
-    fireEvent.click(screen.getByRole("button", { name: "Project: harbor" }));
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /riptide/ }));
+    // Back to the first: again a new id.
+    rerender({ ...props, pick: { projectId: "p1", seq: 2 } });
     await waitFor(() => expect(startButton()).toBeEnabled());
     fireEvent.click(startButton());
     await waitFor(() => expect(bodies).toHaveLength(4));
@@ -1594,60 +1535,6 @@ describe("NewSession", () => {
       ["p2", "id-2"],
       ["p1", "id-3"],
     ]);
-  });
-
-  it("searches a long project menu, most recently used first", async () => {
-    serve();
-    const many = Array.from({ length: 8 }, (_, i) => withRepos(`proj${i}`, 1));
-    view({
-      projects: many,
-      lastUse: new Map([
-        ["proj5", Date.parse("2026-11-20T00:00:00Z")],
-        ["proj2", Date.parse("2026-11-10T00:00:00Z")],
-      ]),
-    });
-    await box();
-    fireEvent.click(screen.getByRole("button", { name: "Project: proj0" }));
-    const field = screen.getByRole("combobox", {
-      name: en.composer.projectSearch,
-    });
-    expect(field).toHaveFocus();
-    const names = () =>
-      screen.getAllByRole("option").map((o) => o.textContent?.slice(2));
-    expect(names()).toEqual([
-      "proj5",
-      "proj2",
-      "proj0",
-      "proj1",
-      "proj3",
-      "proj4",
-      "proj6",
-      "proj7",
-    ]);
-    // The checked one is active at first.
-    expect(screen.getByRole("option", { name: /proj0/ })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    fireEvent.change(field, { target: { value: "PROJ7" } });
-    expect(names()).toEqual(["proj7"]);
-    fireEvent.keyDown(field, { key: "Enter" });
-    expect(
-      screen.getByRole("button", { name: "Project: proj7" }),
-    ).toHaveFocus();
-    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
-  });
-
-  it("keeps a short project menu in the list's order, without search", async () => {
-    serve();
-    const seven = Array.from({ length: 7 }, (_, i) => withRepos(`proj${i}`, 1));
-    view({ projects: seven, lastUse: new Map([["proj5", 3000]]) });
-    await box();
-    fireEvent.click(screen.getByRole("button", { name: "Project: proj0" }));
-    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-    expect(
-      screen.getAllByRole("menuitemradio").map((o) => o.textContent?.slice(2)),
-    ).toEqual(["proj0", "proj1", "proj2", "proj3", "proj4", "proj5", "proj6"]);
   });
 
   describe("images", () => {
