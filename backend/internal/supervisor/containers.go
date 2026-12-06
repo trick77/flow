@@ -117,7 +117,7 @@ func (s *Supervisor) removeSessionContainers(ctx context.Context, dirs []string)
 		if c.ID == "" || !sessionContainer(c, dirs...) {
 			continue
 		}
-		if err := deleteContainer(ctx, hc, c.ID); err != nil {
+		if err := deleteContainer(ctx, hc, c.ID, true, false); err != nil {
 			errs = append(errs, err)
 			continue
 		}
@@ -126,11 +126,25 @@ func (s *Supervisor) removeSessionContainers(ctx context.Context, dirs []string)
 	return errors.Join(errs...)
 }
 
-// deleteContainer is DELETE /containers/<id>?force=1: a running container is killed first. Anonymous and named
-// volumes stay (no v). One already gone counts as removed.
-func deleteContainer(ctx context.Context, hc *http.Client, id string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete,
-		"http://docker/containers/"+url.PathEscape(id)+"?force=1", nil)
+// errContainerConflict is Docker's 409 on a removal: without force, the container runs.
+var errContainerConflict = errors.New("container in use")
+
+// deleteContainer is DELETE /containers/<id>: with force (force=1) a running container is killed first, without it
+// Docker refuses one (errContainerConflict). Named volumes always stay; anonymous ones go with it only with volumes
+// (v=1). One already gone counts as removed.
+func deleteContainer(ctx context.Context, hc *http.Client, id string, force, volumes bool) error {
+	q := url.Values{}
+	if force {
+		q.Set("force", "1")
+	}
+	if volumes {
+		q.Set("v", "1")
+	}
+	u := "http://docker/containers/" + url.PathEscape(id)
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, u, nil)
 	if err != nil {
 		return err
 	}
@@ -139,6 +153,9 @@ func deleteContainer(ctx context.Context, hc *http.Client, id string) error {
 		return fmt.Errorf("docker: remove container %s: %w", id, err)
 	}
 	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusConflict {
+		return fmt.Errorf("docker: remove container %s: %s: %w", id, resp.Status, errContainerConflict)
+	}
 	if resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusNotFound {
 		return fmt.Errorf("docker: remove container %s: %s", id, resp.Status)
 	}

@@ -437,6 +437,7 @@ against targeted escapes.
 | work volume `/srv/flow-work/sessions/<id>/spec.json`, `/srv/flow-work/session-dirs/<project-dir>/<name>` | host spec; which session id owns a session directory | the log is served with no host running; no session adopts another's worktrees; a session resumes after a rebuild |
 | work volume `/srv/flow-work/sessions/<id>/attachments/<att>`, `attachments/.pending/<att>` | a session's image attachments (agent 0640 in agent 0750) | beside the log they belong to; kept on archive like it, removed with it (`DELETE /v1/sessions/{id}/log`) |
 | root fs `/var/lib/flow/jobs/<id>.{log,json}` (root 0700) | setup scripts' logs and results | the result is the marker that a script ran; root's, so no planted link is followed |
+| root fs `/var/lib/flow/janitor/volumes.json` (root 0600 in root 0700) | when the janitor first saw each named Docker volume unreferenced | Docker keeps no last use of a volume; on the root filesystem like the volumes, so a rebuild loses both together |
 | root fs `/opt/flow/releases/<v>/`, `/etc/flow/` | flowd, sidecar, config, Claude settings layer | versioned, root-owned |
 | home volume `/srv/flow-home/` | `claude/` (`CLAUDE_CONFIG_DIR`), `config/` + `data/` (XDG for OpenCode), `agent-config/` (config sync), `cache/{go-mod,go-build,golangci-lint,npm}` | one volume, kept apart from the root filesystem so it outlives a rebuild; the build and lint caches live there so a gate in a rebuilt sandbox starts warm (measured: a per-container GOCACHE left every new sandbox compiling ship, the project and the lint analysis cold), both are safe for concurrent use and Go trims unused build-cache entries itself |
 | image `/opt/ms-playwright` | Playwright's browsers | the volume is not mounted when the image is built |
@@ -1015,9 +1016,21 @@ the one its delivery of a release holds, then Docker and the caches without it (
 not hold up a session's start). While the last pass deferred a cache, a cache-only call follows every hour until one
 defers none; that state is in memory only, a Flow restart starts over with the first pass. After every bring-up it
 makes only the first call (right after a start every container without a restart policy is exited, so its image
-would look unused). One `janitor` log record per sandbox and run. Never touched by it: containers (no `container
-prune`, no `system prune`: a stopped compose stack and its volumes survive; an archive removes its session's own), named volumes,
-metering. At every start Flow also lists its Incus project and logs every instance no sandbox row names
+would look unused). One `janitor` log record per sandbox and run. The Docker call also removes, through the Engine
+API: never a stopped container whose Compose directory (`com.docker.compose.project.working_dir`, gone or not) or a
+bind mount lies in a session directory that still exists (it goes with the session's archive; session directories
+that cannot be read protect every container); of the others, one whose Compose directory is gone at once, any other
+14 days after it ended (never started: after its creation); each with its anonymous volumes and without force, so one
+started since the listing stays (Docker refuses it). Containers are matched by directory only, never by Compose
+project name. A network goes 14 days after its creation once no container, stopped ones included, is attached: not
+`network prune`, which counts only running ones and would leave a stopped stack unable to start; Docker's own
+`bridge`, `host`, `none` never. A named volume goes after 14 days without any container referencing it and without
+any of its files read or changed in that time (a local volume's mountpoint only; any other counts as in use): Docker
+keeps no last use, so flowd records when it first saw each one unreferenced in `/var/lib/flow/janitor/volumes.json`
+(a volume referenced again, or whose files were used, starts over), and the file times catch use by short-lived
+containers between passes. Not by session: two sessions of one repository share a Compose project name and so a
+volume name, a volume cannot be attributed to one. Never touched: running containers (no `container prune`, no
+`system prune`), metering. At every start Flow also lists its Incus project and logs every instance no sandbox row names
 (`janitor: orphan instance`), whatever the interval; it never deletes one, since a dev and a production Flow may
 share the project. Everything is best effort and logged.
 

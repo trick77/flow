@@ -42,7 +42,8 @@ var homeCaches = []string{layout.GoModCache, layout.NPMCache, layout.GoBuildCach
 var releasesMu, dockerMu, diskMu sync.Mutex
 
 // Janitor implements flowdproto.API: the releases nothing runs from and the OpenCode session deletes archives left
-// marked (unless o.SkipReleases), Docker's old images, build cache and anonymous volumes (unless o.SkipDocker), the
+// marked (unless o.SkipReleases), Docker's stopped containers, volumes, networks, images and build cache nobody
+// needs any more (pruneDocker, unless o.SkipDocker), the
 // home volume's build caches over o.CacheLimitBytes while nothing runs in the sandbox (unless o.SkipDisk). Every
 // step is best effort: one that fails is logged and the others run. Flow delivers releases from outside under its
 // sandbox lock and makes the releases call under the same lock, so no release is pushed while the pass decides
@@ -352,9 +353,15 @@ func dirSize(dir string) int64 {
 	return n
 }
 
-// pruneDocker prunes Docker's unused images and build cache older than a week and its anonymous volumes no container
-// uses, as root; the summary line of each, "" when Docker is not there. Never containers and never a system prune:
-// a stopped compose stack and its volumes must survive.
+// pruneDocker cleans Docker up as root; the summary line of each step, "" when Docker is not there. First, through
+// the Engine API (pruneDockerObjects): a stopped container tied to a live session's directory (its Compose directory
+// or a bind mount lies there, the Compose directory gone or not) is never touched, it goes with the session's
+// archive; any other stopped container goes when its Compose directory is gone, or else once it ended more than
+// dockerStale ago, each with its anonymous volumes and never with force, so one started meanwhile stays. Then networks
+// older than dockerStale no container of any state is attached to, and named volumes no container referenced for
+// dockerStale and whose files nobody read or changed in that time. Then the CLI prunes: unused images and build cache
+// older than a week, anonymous volumes no container uses. Running containers never; never a container, network or
+// system prune either: those cannot tell a live session's stopped stack from a forgotten one.
 func (s *Supervisor) pruneDocker(ctx context.Context) string {
 	if s.o.Run == nil {
 		return ""
@@ -363,6 +370,15 @@ func (s *Supervisor) pruneDocker(ctx context.Context) string {
 		return ""
 	}
 	var lines []string
+	pruned := s.pruneDockerObjects(ctx)
+	for _, p := range []struct {
+		what string
+		n    int
+	}{{"containers", pruned.containers}, {"networks", pruned.networks}, {"volumes", pruned.volumes}} {
+		if p.n > 0 {
+			lines = append(lines, p.what+" removed: "+strconv.Itoa(p.n))
+		}
+	}
 	for _, args := range [][]string{
 		{"image", "prune", "-af", "--filter", dockerAge},
 		{"builder", "prune", "-af", "--filter", dockerAge},

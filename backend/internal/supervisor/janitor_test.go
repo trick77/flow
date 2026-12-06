@@ -219,8 +219,8 @@ func TestJanitor_leavesReleasesWhenTheKeepSetIsUnknown(t *testing.T) {
 	}
 }
 
-// Docker prunes images and build cache older than a week and anonymous volumes, never containers or the system; a
-// Docker that does not answer is skipped.
+// The CLI prunes images and build cache older than a week and anonymous volumes, never containers, networks or the
+// system; a Docker that does not answer is skipped.
 func TestJanitor_prunesDocker(t *testing.T) {
 	root := t.TempDir()
 	fakeProc(t, nil)
@@ -240,7 +240,8 @@ func TestJanitor_prunesDocker(t *testing.T) {
 	if got := run.commands("docker"); !slices.Equal(got, want) {
 		t.Errorf("docker %q", got)
 	}
-	if r.Docker != "image prune: Total reclaimed space: 1.2GB; builder prune: Total:\t3.4GB; volume prune: Total reclaimed space: 0B" {
+	if r.Docker != "image prune: Total reclaimed space: 1.2GB; builder prune: Total:\t3.4GB; "+
+		"volume prune: Total reclaimed space: 0B" {
 		t.Errorf("docker report %q", r.Docker)
 	}
 
