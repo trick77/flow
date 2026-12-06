@@ -35,7 +35,7 @@ import type {
 import { Composer } from "../composer";
 import type { FailedDraft } from "../composer/attachments";
 import type { SendOutcome } from "../composer/Composer";
-import { PANEL_ID, ReviewPanel } from "../panel";
+import { PANEL_ID, PlanPanel, ReviewPanel } from "../panel";
 import { formatNumber } from "../i18n/format";
 import {
   PreviewAskNotice,
@@ -66,6 +66,7 @@ import {
   useSessionStream,
 } from "../timeline";
 import {
+  latestPlan,
   previewFiles,
   shownSchedule,
   withPreviews,
@@ -236,7 +237,8 @@ export function ArchiveConfirm({
   );
 }
 
-// MoreMenu holds the diff panel toggle, the Preview list (while there is
+// MoreMenu holds the diff panel toggle, the plan toggle (disabled while the
+// session has no plan), the Preview list (while there is
 // something to open: previews) and Archive on phones (COMPACT), so the
 // session title keeps its room in the header. Choosing an item closes the
 // menu and puts the focus back on its button; Up and Down move, Escape
@@ -246,6 +248,9 @@ function MoreMenu({
   buttonRef,
   panelOpen,
   onTogglePanel,
+  planOpen,
+  hasPlan,
+  onTogglePlan,
   onArchive,
   sessionId,
   previewsOn,
@@ -255,6 +260,9 @@ function MoreMenu({
   buttonRef: RefObject<HTMLButtonElement | null>;
   panelOpen: boolean;
   onTogglePanel: () => void;
+  planOpen: boolean;
+  hasPlan: boolean;
+  onTogglePlan: () => void;
   onArchive: () => void;
   sessionId: string;
   // previewsOn: the session's ports are read (shared poll).
@@ -325,6 +333,19 @@ function MoreMenu({
           >
             <Icon name="panelRight" />
             <span className="grow">{t("panelItem")}</span>
+          </button>
+          <button
+            type="button"
+            className="opt"
+            role="menuitemcheckbox"
+            aria-checked={planOpen}
+            aria-controls={planOpen ? PANEL_ID : undefined}
+            disabled={!hasPlan}
+            title={hasPlan ? undefined : t("noPlan")}
+            onClick={() => choose(onTogglePlan)}
+          >
+            <Icon name="map" />
+            <span className="grow">{t("planItem")}</span>
           </button>
           {previews && (
             <button
@@ -902,10 +923,15 @@ export function SessionView({
     [session.id, session.projectId],
   );
 
-  // The review panel and the session's worktrees it needs (repoIds). rev
-  // asks for both again: the refresh button, a turn's end, the sandbox
-  // coming up. The panel reads nothing while closed.
-  const [panelOpen, setPanelOpen] = useState(false);
+  // The right panel's view: the diff, with the session's worktrees it needs
+  // (repoIds), or the latest plan. rev asks for both again: the refresh
+  // button, a turn's end, the sandbox coming up. The diff reads nothing
+  // while not shown; the plan is the stream's.
+  const [view, setView] = useState<"diff" | "plan" | null>(null);
+  const plan = useMemo(() => latestPlan(shown.items), [shown.items]);
+  const panelView = view === "plan" && !plan ? null : view;
+  const panelOpen = panelView === "diff";
+  const planOpen = panelView === "plan";
   const [diffRepo, setDiffRepo] = useState<string | undefined>();
   const [rev, setRev] = useState(0);
   const refresh = useCallback(() => setRev((r) => r + 1), []);
@@ -928,21 +954,23 @@ export function SessionView({
   // One poll of the session's ports for the header, the cards and the
   // links (PreviewProvider); phones list them in the More menu.
   const previewsOn = warm && !hidden;
-  // The panel's toggle, or on phones the menu holding it: the focus goes back
-  // there when the panel closes.
+  // The panel's toggles, or on phones the menu holding both: the focus goes
+  // back to the shown view's toggle when the panel closes.
   const panelToggle = useRef<HTMLButtonElement>(null);
+  const planToggle = useRef<HTMLButtonElement>(null);
   const togglePanel = () => {
     if (!panelOpen) refresh();
-    setPanelOpen((o) => !o);
+    setView(panelOpen ? null : "diff");
   };
+  const togglePlan = () => setView(planOpen || !plan ? null : "plan");
   const openRepo = (repoId: string) => {
     setDiffRepo(repoId);
     if (!panelOpen) refresh();
-    setPanelOpen(true);
+    setView("diff");
   };
   const closePanel = () => {
-    setPanelOpen(false);
-    panelToggle.current?.focus();
+    setView(null);
+    (planOpen && !compact ? planToggle : panelToggle).current?.focus();
   };
   const repos: RepoEntry[] = detail.worktrees
     ? detail.worktrees.map((w) => ({
@@ -963,7 +991,7 @@ export function SessionView({
     >
       <section
         className={
-          panelOpen ? "view session-view panel-open" : "view session-view"
+          panelView ? "view session-view panel-open" : "view session-view"
         }
         aria-label={t("session")}
         hidden={hidden}
@@ -987,6 +1015,9 @@ export function SessionView({
                     buttonRef={panelToggle}
                     panelOpen={panelOpen}
                     onTogglePanel={togglePanel}
+                    planOpen={planOpen}
+                    hasPlan={plan !== undefined}
+                    onTogglePlan={togglePlan}
                     onArchive={toggleAsking}
                     sessionId={session.id}
                     previewsOn={previewsOn}
@@ -1001,6 +1032,19 @@ export function SessionView({
                       shown={!hidden}
                       files={files}
                     />
+                    <button
+                      ref={planToggle}
+                      type="button"
+                      className="icon-btn"
+                      aria-label={t("togglePlan")}
+                      title={plan ? t("togglePlan") : t("noPlan")}
+                      aria-pressed={planOpen}
+                      aria-controls={planOpen ? PANEL_ID : undefined}
+                      disabled={!plan}
+                      onClick={togglePlan}
+                    >
+                      <Icon name="map" />
+                    </button>
                     <button
                       ref={panelToggle}
                       type="button"
@@ -1147,6 +1191,14 @@ export function SessionView({
             />
           </div>
         </div>
+        {planOpen && plan && (
+          <PlanPanel
+            plan={plan}
+            onClose={closePanel}
+            overlay={overlay}
+            narrow={narrow}
+          />
+        )}
         {panelOpen && (
           <ReviewPanel
             sessionId={session.id}

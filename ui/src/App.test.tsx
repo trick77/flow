@@ -2099,6 +2099,149 @@ describe("App", () => {
     expect(toggle).toHaveAttribute("aria-pressed", "false");
   });
 
+  it("shows the session's latest plan from the header, enabled once there is one", async () => {
+    const server: Server = {
+      sessions: [summary({ status: "idle" })],
+      projects: [project],
+      calls: [],
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", { level: 2, name: summary({}).title });
+    const planBtn = screen.getByRole("button", { name: en.shell.togglePlan });
+    expect(planBtn).toBeDisabled();
+    expect(planBtn).toHaveAttribute("title", en.shell.noPlan);
+
+    const es = await doneStream();
+    act(() => {
+      es.open();
+      [
+        mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t1" }),
+        mk(
+          "plan.proposed",
+          { requestId: "p1", plan: "## First plan\n\nRead the code." },
+          { seq: 2, turn: "t1" },
+        ),
+        mk(
+          "plan.resolved",
+          { requestId: "p1", decision: "approved", mode: "auto" },
+          { seq: 3, turn: "t1" },
+        ),
+        mk(
+          "turn.ended",
+          { outcome: "completed", durationMs: 5 },
+          { seq: 4, turn: "t1" },
+        ),
+      ].forEach((e) => es.emit("flow", e));
+    });
+    await batchWindow();
+    expect(planBtn).toBeEnabled();
+    expect(planBtn).toHaveAttribute("aria-pressed", "false");
+
+    // The plan, decided, beside the timeline: no diff is read for it.
+    fireEvent.click(planBtn);
+    const panel = screen.getByRole("complementary", {
+      name: en.panel.planLabel,
+    });
+    expect(planBtn).toHaveAttribute("aria-pressed", "true");
+    expect(
+      within(panel).getByRole("heading", { name: "First plan" }),
+    ).toBeInTheDocument();
+    expect(panel).toHaveTextContent(en.timeline.planApproved);
+    expect(panel).toHaveTextContent("continues in Auto");
+    expect(server.calls.some((c) => c.endsWith("/diff"))).toBe(false);
+
+    // The diff toggle switches the panel's view, the plan's back.
+    const diffBtn = screen.getByRole("button", { name: en.shell.togglePanel });
+    fireEvent.click(diffBtn);
+    expect(
+      screen.queryByRole("complementary", { name: en.panel.planLabel }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("complementary", { name: en.panel.label }),
+    ).toBeInTheDocument();
+    expect(planBtn).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(planBtn);
+    expect(diffBtn).toHaveAttribute("aria-pressed", "false");
+
+    // A new plan replaces the one shown, waiting.
+    act(() => {
+      [
+        mk("turn.started", { messageId: "m2" }, { seq: 5, turn: "t2" }),
+        mk(
+          "plan.proposed",
+          { requestId: "p2", plan: "## Second plan" },
+          { seq: 6, turn: "t2" },
+        ),
+      ].forEach((e) => es.emit("flow", e));
+    });
+    await batchWindow();
+    const next = screen.getByRole("complementary", {
+      name: en.panel.planLabel,
+    });
+    expect(
+      within(next).getByRole("heading", { name: "Second plan" }),
+    ).toBeInTheDocument();
+    expect(within(next).queryByText("First plan")).toBeNull();
+    expect(next).toHaveTextContent(en.timeline.awaitingApproval);
+
+    fireEvent.click(within(next).getByRole("button", { name: en.panel.close }));
+    expect(
+      screen.queryByRole("complementary", { name: en.panel.planLabel }),
+    ).toBeNull();
+    expect(planBtn).toHaveFocus();
+  });
+
+  it("offers the plan in the phone menu once the session has one", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: [
+        "(max-width: 420px)",
+        "(max-width: 900px)",
+        "(max-width: 1180px)",
+      ].includes(q),
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    serve({ sessions: [summary({})], projects: [project], calls: [] });
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Persist the sidebar width",
+    });
+    const more = screen.getByRole("button", { name: en.shell.more });
+    fireEvent.click(more);
+    expect(
+      screen.getByRole("menuitemcheckbox", { name: en.shell.planItem }),
+    ).toBeDisabled();
+    fireEvent.click(more);
+
+    const es = await doneStream();
+    act(() => {
+      es.open();
+      es.emit(
+        "flow",
+        mk(
+          "plan.proposed",
+          { requestId: "p1", plan: "## The plan" },
+          { seq: 1, turn: "t1" },
+        ),
+      );
+    });
+    await batchWindow();
+    fireEvent.click(more);
+    const item = screen.getByRole("menuitemcheckbox", {
+      name: en.shell.planItem,
+    });
+    expect(item).toBeEnabled();
+    fireEvent.click(item);
+    expect(
+      screen.getByRole("complementary", { name: en.panel.planLabel }),
+    ).toHaveTextContent("The plan");
+    // Closed, the focus goes back to the menu's button.
+    fireEvent.click(screen.getByRole("button", { name: en.panel.close }));
+    expect(more).toHaveFocus();
+  });
+
   it("groups as the profile says and reads it again on profile.updated", async () => {
     window.localStorage.clear();
     let grouping = "status";

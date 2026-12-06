@@ -29,9 +29,13 @@
     background-color 0.12s,
     color 0.12s;
 }
-.icon-btn:hover {
+.icon-btn:not(:disabled):hover {
   background: var(--color-raised);
   color: var(--color-ink);
+}
+/* unavailable, not busy: a busy one (aria-busy) keeps its look */
+.icon-btn:disabled:not([aria-busy="true"]) {
+  opacity: 0.4;
 }
 .icon-btn[aria-current="page"] {
   background: var(--color-active);

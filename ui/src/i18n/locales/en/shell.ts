@@ -56,10 +56,14 @@ export const shell = {
   repoNoWorktree: "worktree created with the first message",
   // The toggle of the review panel beside the timeline.
   togglePanel: "Toggle diff",
+  // The header's plan button: the session's latest plan in the panel.
+  togglePlan: "Toggle plan",
+  noPlan: "No plan in this session yet",
   // Phones: the diff panel and Archive in one menu of the session header.
   more: "More actions",
   moreMenu: "Session actions",
   panelItem: "Diff",
+  planItem: "Plan",
   projects: "Projects",
   settings: "Settings",
   backToSession: "Back to session",

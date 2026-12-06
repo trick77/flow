@@ -8,6 +8,7 @@ import {
   hostGone,
   JOB_ENDED,
   JOB_STARTED,
+  latestPlan,
   type PermissionItem,
   type PlanItem,
   previewFiles,
@@ -578,6 +579,42 @@ describe("foldEvents: questions, plans, the queue", () => {
     expect(f.queue[0]).not.toHaveProperty("attachments");
     const user = f.items.find((i) => i.type === "user");
     expect(user).not.toHaveProperty("attachments");
+  });
+});
+
+describe("latestPlan", () => {
+  it("is the newest plan, open or decided", () => {
+    expect(latestPlan(foldEvents(emptyStream).items)).toBeUndefined();
+    const decided = [
+      mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t1" }),
+      mk(
+        "plan.proposed",
+        { requestId: "p1", plan: "one" },
+        { seq: 2, turn: "t1" },
+      ),
+      mk(
+        "plan.resolved",
+        { requestId: "p1", decision: "rejected" },
+        { seq: 3, turn: "t1" },
+      ),
+    ];
+    const one = latestPlan(foldEvents(stateOf(decided)).items);
+    expect(one?.request.plan).toBe("one");
+    expect(one?.open).toBe(false);
+    const two = latestPlan(
+      foldEvents(
+        stateOf([
+          ...decided,
+          mk(
+            "plan.proposed",
+            { requestId: "p2", plan: "two" },
+            { seq: 4, turn: "t1" },
+          ),
+        ]),
+      ).items,
+    );
+    expect(two?.request.plan).toBe("two");
+    expect(two?.open).toBe(true);
   });
 });
 

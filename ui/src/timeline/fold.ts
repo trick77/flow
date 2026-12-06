@@ -1838,6 +1838,18 @@ export function previewFiles(
   return out;
 }
 
+// latestPlan is the newest plan a timeline holds, open or decided: the one
+// the header's plan button shows.
+export function latestPlan(
+  items: readonly TimelineItem[],
+): PlanItem | undefined {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (item.type === "plan") return item;
+  }
+  return undefined;
+}
+
 // The folder of each log seen, by its first event: a stream's next state
 // appends to the same events, so only the new ones are folded.
 const folders = new WeakMap<

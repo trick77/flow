@@ -1,5 +1,5 @@
-// The right panel: diff with repository picker. Owned by the right panel
-// area.
+// The right panel: diff with repository picker, or the session's latest
+// plan. Owned by the right panel area.
 export const panel = {
   label: "Diff",
   diff: "Diff",
@@ -35,6 +35,13 @@ export const panel = {
   startSandbox: "Start sandbox",
   failed: "The diff could not be read.",
   retry: "Try again",
+  // The plan view: the session's latest plan.
+  plan: "Plan",
+  planLabel: "Plan",
+  copyPlan: "Copy plan",
+  planCopied: "Plan copied",
+  planCopyFailed: "Copy failed",
+  planBroken: "The plan could not be shown.",
   oldLine: "Old line",
   newLine: "New line",
 };
