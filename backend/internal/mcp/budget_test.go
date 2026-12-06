@@ -1,26 +1,69 @@
 package mcp
 
-import "testing"
+import (
+	"sort"
+	"testing"
+)
 
-const toolTextBudget = 1550 // chars: tool descriptions + schema descriptions, every session pays them; raise only on the owner's word (1537 at 2026-12-06)
-const toolCountBudget = 3
+// Both providers defer MCP tools: a session pays a tool's text only once it uses a tool (measured: 3 tools cost
+// about 34 prompt tokens deferred, about 870 loaded). A description says when to call the tool and what its
+// parameters mean; what is needed only after the call belongs in the tool's answer. Note and description say
+// nothing twice. An approved size above its slack, a higher ceiling and a new tool only on the owner's word.
+const (
+	toolTextCeiling  = 500 // per tool: description + every schema description; "chars" are bytes (len), the texts are ASCII
+	toolCountCeiling = 10
+	toolTextSlack    = 100 // a tool may grow to min(approved+slack, ceiling) without asking: near the ceiling less than 100 is left
+)
 
-// Every session's prompt carries the tool definitions: their text stays under a fixed budget.
+// approved pins each tool's text size as last agreed.
+var approved = map[string]int{
+	"list_projects":  194,
+	"request_secret": 353,
+	"preview":        431,
+}
+
 func TestToolTextBudget(t *testing.T) {
 	s := newServer("/nonexistent", "", "")
-	total := 0
 	perTool := map[string]int{}
 	for _, tl := range s.tools {
-		n := len(tl.description) + schemaDescLen(tl.inputSchema)
-		perTool[tl.name] = n
-		total += n
+		perTool[tl.name] = len(tl.description) + schemaDescLen(tl.inputSchema)
 	}
-	if total > toolTextBudget {
-		t.Errorf("tool text %d chars, budget %d (per tool: %v)", total, toolTextBudget, perTool)
+	if len(s.tools) > toolCountCeiling {
+		t.Errorf("tool count %d, ceiling %d", len(s.tools), toolCountCeiling)
 	}
-	if len(s.tools) > toolCountBudget {
-		t.Errorf("tool count %d, budget %d (per tool: %v)", len(s.tools), toolCountBudget, perTool)
+	for _, name := range sortedKeys(perTool) {
+		n := perTool[name]
+		if n > toolTextCeiling {
+			t.Errorf("tool %q %d chars, ceiling %d", name, n, toolTextCeiling)
+		}
+		a, ok := approved[name]
+		if !ok {
+			t.Logf("%s: %d chars (not approved)", name, n)
+			t.Errorf("tool %q (%d chars) not in approved: a new tool needs the owner's word; check first whether a parameter on an existing tool does it", name, n)
+			continue
+		}
+		t.Logf("%s: %d chars (approved %d)", name, n, a)
+		switch {
+		case n > a+toolTextSlack:
+			t.Errorf("tool %q %d chars, approved %d + slack %d: more needs the owner's word", name, n, a, toolTextSlack)
+		case n < a:
+			t.Errorf("tool %q %d chars, below approved %d: lower the approved number in the same commit", name, n, a)
+		}
 	}
+	for _, name := range sortedKeys(approved) {
+		if _, ok := perTool[name]; !ok {
+			t.Errorf("approved lists %q, no such tool: remove or rename the entry", name)
+		}
+	}
+}
+
+func sortedKeys(m map[string]int) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // schemaDescLen sums the length of every "description" string anywhere inside v.

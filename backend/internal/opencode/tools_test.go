@@ -111,10 +111,14 @@ func TestOutputText(t *testing.T) {
 	}
 }
 
-// toolsInstruction goes into every session's instructions; raise the budget only on the owner's word.
+// toolsInstruction goes into every session's instructions and is paid on every request.
+// No slack: every character costs on every request, so any change in length needs the approved number moved.
 func TestToolsInstructionBudget(t *testing.T) {
-	const budget = 250 // chars (238 at 2026-12-06)
-	if len(toolsInstruction) > budget {
-		t.Errorf("toolsInstruction %d chars, budget %d", len(toolsInstruction), budget)
+	const approved = 238
+	switch n := len(toolsInstruction); {
+	case n > approved:
+		t.Errorf("toolsInstruction %d chars, approved %d: a longer note needs the owner's word", n, approved)
+	case n < approved:
+		t.Errorf("toolsInstruction %d chars, approved %d: lower the number in the same commit", n, approved)
 	}
 }
