@@ -97,7 +97,7 @@ func newOpenCodeAdapter(spec Spec, logPath string, environ []string, state func(
 		OwnerPrompt: OwnerPrompt(prefs),
 		// BinDir's symlink, not this host's resolved binary: serve outlives the host, and old releases are pruned.
 		MCPCommand: []string{layout.BinDir + "/flowd", "mcp"},
-		MCPEnv:     mcpEnv(s.ID, s.ProjectID),
+		MCPEnv:     mcpEnv(s.ID, s.ProjectID, lookup(environ, claude.MCPTokenVar)),
 		// The host runs inside the sandbox beside opencode serve: both see the same files.
 		AttachmentsDir: attachmentsDir(logPath),
 		State: func() opencode.State {
@@ -115,11 +115,15 @@ func attachmentsDir(logPath string) string {
 }
 
 // mcpEnv names the session and, when it has one, its project to the flow tool server (mcp.SessionIDVar,
-// mcp.ProjectIDVar).
-func mcpEnv(sessionID, projectID string) map[string]string {
+// mcp.ProjectIDVar), and hands it the session's MCP token when the host has one (claude.MCPTokenVar), with which it
+// proves its session to flowd.
+func mcpEnv(sessionID, projectID, token string) map[string]string {
 	env := map[string]string{mcp.SessionIDVar: sessionID}
 	if projectID != "" {
 		env[mcp.ProjectIDVar] = projectID
+	}
+	if token != "" {
+		env[claude.MCPTokenVar] = token
 	}
 	return env
 }

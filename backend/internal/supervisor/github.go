@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/trick77/flow/internal/event"
@@ -55,8 +56,35 @@ type credRequest struct {
 	Op string `json:"op"`
 }
 
-// opGitCredential is the one request FlowdSocket takes so far.
+// opGitCredential is the credential helper's request on FlowdSocket (the other is flowdproto.SocketOpControl).
 const opGitCredential = "git-credential" //nolint:gosec // a request name, not a credential
+
+// socketMaxLine bounds a request line on FlowdSocket (a control request carries its tool's input).
+const socketMaxLine = 256 << 10
+
+var errLineTooLong = errors.New("request line too long")
+
+// readSocketLine reads one line up to socketMaxLine bytes. A line that fits the reader's buffer is returned as the
+// buffer's slice, so a credential request allocates nothing beyond the reader.
+func readSocketLine(r *bufio.Reader) ([]byte, error) {
+	var buf []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if len(buf)+len(chunk) > socketMaxLine {
+			return nil, errLineTooLong
+		}
+		switch {
+		case err == nil && buf == nil:
+			return chunk, nil
+		case err == nil:
+			return append(buf, chunk...), nil
+		case errors.Is(err, bufio.ErrBufferFull):
+			buf = append(buf, chunk...)
+		default:
+			return nil, err
+		}
+	}
+}
 
 // writeGitConfig makes git in the whole sandbox use flowd's helper for https://github.com and publish a session's
 // branch under its own name: push.default=current pushes the branch to the same name on origin (never to the
@@ -322,7 +350,8 @@ func (s *Supervisor) gitToken(ctx context.Context) credAnswer {
 
 // serveCredentials answers FlowdSocket until ctx ends: one JSON request line, one answer line per connection. The
 // socket is the agent's to use (0666 in root's 0711 /run/flow): every process in the sandbox may get the token,
-// the accepted risk of the spec. It takes only the credential request, nothing of Flow's API.
+// the accepted risk of the spec. It takes the credential helper's request and the flow tool server's control
+// request (serveControl), nothing else of Flow's API.
 func (s *Supervisor) serveCredentials(ctx context.Context) error {
 	path := s.p(layout.FlowdSocket)
 	if err := os.MkdirAll(filepath.Dir(path), 0o711); err != nil { //nolint:gosec // traverse only
@@ -340,6 +369,7 @@ func (s *Supervisor) serveCredentials(ctx context.Context) error {
 		return err
 	}
 	slots := make(chan struct{}, 32) // an agent opening connections in a loop cannot pile up goroutines
+	ctlSlots := make(chan struct{}, controlSlots)
 	go func() {
 		<-ctx.Done()
 		_ = l.Close()
@@ -357,23 +387,51 @@ func (s *Supervisor) serveCredentials(ctx context.Context) error {
 				continue
 			}
 			go func() {
-				defer func() { <-slots }()
-				s.serveCredential(ctx, conn)
+				var once sync.Once
+				release := func() { once.Do(func() { <-slots }) }
+				defer release()
+				s.serveSocket(ctx, conn, release, ctlSlots)
 			}()
 		}
 	}()
 	return nil
 }
 
-func (s *Supervisor) serveCredential(ctx context.Context, conn net.Conn) {
+// serveSocket reads one request line and dispatches it. A control request gives the accept slot back (release) and
+// waits in one of ctlSlots instead, so waiting requests never hold up the credential helper.
+func (s *Supervisor) serveSocket(ctx context.Context, conn net.Conn, release func(), ctlSlots chan struct{}) {
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(s.o.HelperWait + 5*time.Second))
-	line, err := bufio.NewReader(conn).ReadSlice('\n')
+	line, err := readSocketLine(bufio.NewReader(conn))
 	var req credRequest
-	if err != nil || json.Unmarshal(line, &req) != nil || req.Op != opGitCredential {
+	if err != nil || json.Unmarshal(line, &req) != nil {
 		_ = json.NewEncoder(conn).Encode(credAnswer{Code: "invalid"})
 		return
 	}
+	switch req.Op {
+	case opGitCredential:
+		s.serveCredential(ctx, conn)
+	case flowdproto.SocketOpControl:
+		var cr flowdproto.SocketControl
+		if json.Unmarshal(line, &cr) != nil {
+			writeControlAnswer(conn, flowdproto.ControlReply{Error: flowdproto.CodeInvalid})
+			return
+		}
+		release()
+		select {
+		case ctlSlots <- struct{}{}:
+		default:
+			writeControlAnswer(conn, flowdproto.ControlReply{Error: flowdproto.CodeBusy})
+			return
+		}
+		defer func() { <-ctlSlots }()
+		s.serveControl(ctx, conn, cr)
+	default:
+		_ = json.NewEncoder(conn).Encode(credAnswer{Code: "invalid"})
+	}
+}
+
+func (s *Supervisor) serveCredential(ctx context.Context, conn net.Conn) {
 	pid := peerPID(conn) // while the helper waits for the answer, its process is there to be read
 	a := s.gitToken(ctx)
 	if a.Code == NoticeGitHubDisconnected || a.Code == NoticeGitHubTokenExpired {

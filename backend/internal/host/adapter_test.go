@@ -51,8 +51,18 @@ func TestNewAdapter_selection(t *testing.T) {
 	}
 	if o, ok := oa.(*opencode.Adapter); !ok {
 		t.Errorf("opencode spec got %T", oa)
-	} else if env, want := o.Config().MCPEnv, map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_PROJECT_ID": "p1"}; !reflect.DeepEqual(env, want) {
+	} else if env, want := o.Config().MCPEnv, map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_PROJECT_ID": "p1",
+		"BACKEND_MCP_TOKEN": "mcp"}; !reflect.DeepEqual(env, want) {
 		t.Errorf("opencode tool server environment %v, want %v", env, want)
+	}
+	// Without a token in the host's environment the registration carries none.
+	if oa, err := mkIn([]string{"PATH=/bin", opencode.PasswordVar + "=x"},
+		func(s *Spec) { s.Session.Provider = event.ProviderOpencode }); err != nil {
+		t.Fatalf("opencode without a token: %v", err)
+	} else if o, ok := oa.(*opencode.Adapter); !ok {
+		t.Errorf("opencode spec got %T", oa)
+	} else if env, want := o.Config().MCPEnv, map[string]string{"BACKEND_SESSION_ID": sid}; !reflect.DeepEqual(env, want) {
+		t.Errorf("opencode tool server environment without a token %v, want %v", env, want)
 	}
 	if n := stateCalls - before; n != 0 {
 		t.Errorf("building the opencode adapter read the state %d times", n)

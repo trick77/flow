@@ -107,7 +107,8 @@ type Config struct {
 	OwnerPrompt string
 	// MCPCommand is the flow tool server's command, registered with serve for Dir on every connect; nil registers none.
 	MCPCommand []string
-	// MCPEnv is the environment of the flow tool server's process (the session and its project), sent with every
+	// MCPEnv is the environment of the flow tool server's process (the session, its project and the session's MCP
+	// token), sent with every
 	// registration; nil sends none.
 	MCPEnv map[string]string
 	// AttachmentsDir holds the session's image attachments by id (layout.AttachmentsDir), on the file system serve
