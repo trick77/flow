@@ -1,6 +1,7 @@
 package host
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -176,4 +177,94 @@ func TestSecret_providedOnOtherRequest(t *testing.T) {
 	if _, err := r.h.Command(reply(t, "p1", event.ReplyDecisionAllowOnce, false)); err != nil {
 		t.Errorf("plain allow: %v", err)
 	}
+}
+
+// fileLacks fails when the file at p holds v anywhere.
+func fileLacks(t *testing.T, p, v string) {
+	t.Helper()
+	b, err := os.ReadFile(p) //nolint:gosec // test path
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(b, []byte(v)) {
+		t.Errorf("%s holds the secret", filepath.Base(p))
+	}
+}
+
+// provide answers secret request id with its staged value.
+func provide(t *testing.T, r *rig, f *fakeAdapter, id string) {
+	t.Helper()
+	if _, err := r.h.Command(reply(t, id, event.ReplyDecisionAllowOnce, true)); err != nil {
+		t.Fatal(err)
+	}
+	nextReply(t, f)
+}
+
+// A provided value is masked in the session's events from then on, in the log file too; a trailing newline of the
+// staged value does not keep the printed one from matching.
+func TestSecret_providedValueIsMasked(t *testing.T) {
+	for _, staged := range []string{secretValue, secretValue + "\n"} {
+		r, f := secretHost(t, "per_E1", staged, "")
+		provide(t, r, f, "per_E1")
+		fileIs(t, r.secret("db-password"), staged) // the value masked is the one moved in
+		f.out <- finished("t1", secretValue)
+		isMasked(t, last(t, r.waitKind(event.KindToolFinished, 1), event.KindToolFinished), secretValue)
+		fileLacks(t, r.path, secretValue)
+	}
+}
+
+// A denied or expired request's staged value never enters the set.
+func TestSecret_unprovidedValueStaysUnmasked(t *testing.T) {
+	r, f := secretHost(t, "per_F1", secretValue, "")
+	if _, err := r.h.Command(reply(t, "per_F1", event.ReplyDecisionDeny, false)); err != nil {
+		t.Fatal(err)
+	}
+	nextReply(t, f)
+	f.out <- finished("t1", secretValue)
+	isPlain(t, last(t, r.waitKind(event.KindToolFinished, 1), event.KindToolFinished), secretValue)
+
+	r, f = secretHost(t, "per_F2", secretValue, "")
+	if _, err := r.h.Command(cmd(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	f.out <- finished("t1", secretValue)
+	isPlain(t, last(t, r.waitKind(event.KindToolFinished, 1), event.KindToolFinished), secretValue)
+}
+
+// A value replaced under the same name stays masked, and so is the new one.
+func TestSecret_replacedValueStaysMasked(t *testing.T) {
+	const newer = "an0ther-secret-value"
+	r, f := secretHost(t, "per_G1", secretValue, "")
+	provide(t, r, f, "per_G1")
+	f.out <- draft(event.KindPermissionRequested, event.PermissionRequested{RequestID: "per_G2",
+		Tool: "mcp__flow__request_secret", Kind: event.PermissionKindSecret, Mode: event.PermissionModeAsk,
+		Input: json.RawMessage(`{"name":"db-password","purpose":"migrations"}`)})
+	r.waitKind(event.KindPermissionRequested, 2)
+	writeSecret(t, r.staged("per_G2"), newer)
+	provide(t, r, f, "per_G2")
+	fileIs(t, r.secret("db-password"), newer)
+	f.out <- finished("t1", secretValue+" "+newer)
+	e := last(t, r.waitKind(event.KindToolFinished, 1), event.KindToolFinished)
+	isMasked(t, e, secretValue)
+	isMasked(t, e, newer)
+}
+
+// A restarted host masks the session's secrets again, read from its directory; a value only staged is not.
+func TestSecret_restartLoadsTheSecrets(t *testing.T) {
+	const staged = "only-st4ged-value"
+	r, f := secretHost(t, "per_H1", secretValue, "")
+	provide(t, r, f, "per_H1")
+	r.stop()
+	writeSecret(t, r.staged("per_H9"), staged)
+
+	f2 := newFake()
+	r2 := startCfg(t, Config{LogPath: r.path, Adapter: f2, Root: r.root})
+	if _, err := r2.h.Command(send(t, "m2", "go")); err != nil {
+		t.Fatal(err)
+	}
+	<-f2.got
+	f2.out <- finished("t1", secretValue)
+	isMasked(t, last(t, r2.waitKind(event.KindToolFinished, 1), event.KindToolFinished), secretValue)
+	f2.out <- finished("t2", staged)
+	isPlain(t, last(t, r2.waitKind(event.KindToolFinished, 2), event.KindToolFinished), staged)
 }

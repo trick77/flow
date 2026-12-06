@@ -19,8 +19,10 @@ import (
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/hostproto"
 	"github.com/trick77/flow/internal/layout"
+	"github.com/trick77/flow/internal/opencode"
 )
 
 const sid = "0193a8f2-9000-7000-8000-0000000000d1"
@@ -53,14 +55,30 @@ func start(t *testing.T, path string, a Adapter) *rig {
 // startFor is start with the session.resumed reason the host is started for.
 func startFor(t *testing.T, path string, a Adapter, reason event.ResumeReason) *rig {
 	t.Helper()
-	root := t.TempDir()
-	h, err := New(Config{Spec: spec(), LogPath: path, Adapter: a, Version: "test", ResumeReason: reason,
-		Log: slog.New(slog.DiscardHandler), Root: root})
+	return startCfg(t, Config{LogPath: path, Adapter: a, ResumeReason: reason})
+}
+
+// startCfg starts a host on cfg; an unset Spec, Version, Log or Root gets the tests' own.
+func startCfg(t *testing.T, cfg Config) *rig {
+	t.Helper()
+	if cfg.Spec.Session.ID == "" {
+		cfg.Spec = spec()
+	}
+	if cfg.Version == "" {
+		cfg.Version = "test"
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	if cfg.Root == "" {
+		cfg.Root = t.TempDir()
+	}
+	h, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &rig{t: t, h: h, path: path, root: root, cancel: cancel, done: make(chan error, 1)}
+	r := &rig{t: t, h: h, path: cfg.LogPath, root: cfg.Root, cancel: cancel, done: make(chan error, 1)}
 	go func() { r.done <- h.Pump(ctx) }()
 	t.Cleanup(r.stop)
 	return r
@@ -1053,5 +1071,439 @@ func TestAttachments_removeDeletesTheFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Errorf("an id outside the directory reached the log: %v", err)
+	}
+}
+
+// secretValue is the secret the masking tests print; long enough for redact.Values.
+const secretValue = "s3cr3t-value-long"
+
+// last is the last event of kind in evs.
+func last(t *testing.T, evs []event.Event, kind event.EventKind) event.Event {
+	t.Helper()
+	for i := len(evs) - 1; i >= 0; i-- {
+		if evs[i].Kind == kind {
+			return evs[i]
+		}
+	}
+	t.Fatalf("no %s in %v", kind, kinds(evs))
+	return event.Event{}
+}
+
+// isMasked fails when e's data still holds v or does not hold the mask. The message names no value.
+func isMasked(t *testing.T, e event.Event, v string) {
+	t.Helper()
+	if strings.Contains(string(e.Data), v) || !strings.Contains(string(e.Data), "[redacted]") {
+		t.Errorf("%s not masked (%d bytes)", e.Kind, len(e.Data))
+	}
+}
+
+// isPlain fails when e's data does not hold v.
+func isPlain(t *testing.T, e event.Event, v string) {
+	t.Helper()
+	if !strings.Contains(string(e.Data), v) {
+		t.Errorf("%s lost the value it holds (%d bytes)", e.Kind, len(e.Data))
+	}
+}
+
+// finished is a tool.finished draft whose output holds v.
+func finished(id, v string) event.EventDraft {
+	return draft(event.KindToolFinished, event.ToolFinished{ToolID: id, Status: event.ToolStatusOk,
+		Output: "out: " + v + "\n"})
+}
+
+// The host's own credentials are masked in content events: tool output, the agent's text, a passthrough's raw
+// payload; a token-shaped string is masked with no value known.
+func TestMask_contentEvents(t *testing.T) {
+	f := newFake()
+	r := startCfg(t, Config{LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
+		Secrets: [][]byte{[]byte(secretValue)}})
+	if _, err := r.h.Command(send(t, "m1", "go")); err != nil {
+		t.Fatal(err)
+	}
+	<-f.got
+	f.out <- finished("t1", secretValue)
+	evs := r.waitKind(event.KindToolFinished, 1)
+	isMasked(t, last(t, evs, event.KindToolFinished), secretValue)
+
+	f.out <- draft(event.KindAssistantText, event.AssistantText{BlockID: "b1", Text: "it is " + secretValue})
+	evs = r.waitKind(event.KindAssistantText, 1)
+	isMasked(t, last(t, evs, event.KindAssistantText), secretValue)
+
+	f.out <- draft(event.KindProviderPassthrough, event.ProviderPassthrough{Provider: event.ProviderClaude,
+		Name: "x", Raw: json.RawMessage(`{"k":"` + secretValue + `"}`)})
+	evs = r.waitKind(event.KindProviderPassthrough, 1)
+	isMasked(t, last(t, evs, event.KindProviderPassthrough), secretValue)
+
+	token := "ghu_" + strings.Repeat("a1B2", 9)
+	f.out <- finished("t2", token)
+	evs = r.waitKind(event.KindToolFinished, 2)
+	isMasked(t, last(t, evs, event.KindToolFinished), token)
+}
+
+// A token-shaped string is masked with an empty set.
+func TestMask_tokenWithoutValues(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	if _, err := r.h.Command(send(t, "m1", "go")); err != nil {
+		t.Fatal(err)
+	}
+	<-f.got
+	token := "ghu_" + strings.Repeat("a1B2", 9)
+	f.out <- finished("t1", token)
+	isMasked(t, last(t, r.waitKind(event.KindToolFinished, 1), event.KindToolFinished), token)
+}
+
+// The owner's own messages are what the host delivers, also after a restart: message.user and message.queued keep
+// the value, and the restarted host hands the adapter the original text.
+func TestMask_messagesStay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	secrets := [][]byte{[]byte(secretValue)}
+	f := newFake()
+	r := startCfg(t, Config{LogPath: path, Adapter: f, Secrets: secrets})
+	if _, err := r.h.Command(send(t, "m1", "use "+secretValue)); err != nil {
+		t.Fatal(err)
+	}
+	<-f.got
+	isPlain(t, last(t, r.waitKind(event.KindMessageUser, 1), event.KindMessageUser), secretValue)
+	if _, err := r.h.Command(send(t, "m2", "then "+secretValue)); err != nil {
+		t.Fatal(err)
+	}
+	isPlain(t, last(t, r.waitKind(event.KindMessageQueued, 1), event.KindMessageQueued), secretValue)
+	r.stop()
+
+	f2 := newFake()
+	startCfg(t, Config{LogPath: path, Adapter: f2, Secrets: secrets})
+	var c event.Command
+	select {
+	case c = <-f2.got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("queued message not delivered after the restart")
+	}
+	p, err := c.Payload()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, ok := p.(*event.MessageSend); !ok || m.MessageID != "m2" || m.Text != "then "+secretValue {
+		t.Errorf("adapter got %s, not the original queued text", c.Kind)
+	}
+}
+
+// The live path masks too: a delta's frame, a subscription's snapshot of the open block, and the block's durable
+// text.
+func TestMask_live(t *testing.T) {
+	f := newFake()
+	r := startCfg(t, Config{LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
+		Secrets: [][]byte{[]byte(secretValue)}})
+	if _, err := r.h.Command(send(t, "m1", "go")); err != nil {
+		t.Fatal(err)
+	}
+	<-f.got
+	frames, cancel := r.h.Subscribe()
+	defer cancel()
+	<-frames
+	f.out <- draft(event.KindAssistantTextDelta, event.AssistantTextDelta{BlockID: "b", Text: "is " + secretValue})
+	for {
+		fr := <-frames
+		if fr.Live != nil && fr.Live.Kind == event.KindAssistantTextDelta {
+			isMasked(t, *fr.Live, secretValue)
+			break
+		}
+	}
+	again, cancelAgain := r.h.Subscribe()
+	defer cancelAgain()
+	fr := <-again
+	if fr.Live == nil || fr.Live.Kind != event.KindLiveSnapshot {
+		t.Fatalf("first frame %+v", fr)
+	}
+	isMasked(t, *fr.Live, secretValue)
+	f.out <- draft(event.KindAssistantText, event.AssistantText{BlockID: "b", Text: "is " + secretValue})
+	isMasked(t, last(t, r.waitKind(event.KindAssistantText, 1), event.KindAssistantText), secretValue)
+}
+
+// Events the host reads back into its state are written as they are.
+func TestMask_stateEventsStay(t *testing.T) {
+	f := newFake()
+	r := startCfg(t, Config{LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
+		Secrets: [][]byte{[]byte(secretValue)}})
+	if _, err := r.h.Command(cmd(t, "s1", event.CmdSettingsSet, event.SettingsSet{Model: secretValue})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.h.Command(cmd(t, "w1", event.CmdWorktreeAdd, event.WorktreeAdd{Repo: "a/b", Branch: "x",
+		Path: "/p/" + secretValue, BaseRef: "origin/main"})); err != nil {
+		t.Fatal(err)
+	}
+	isPlain(t, last(t, r.waitKind(event.KindSessionSettings, 1), event.KindSessionSettings), secretValue)
+	isPlain(t, last(t, r.waitKind(event.KindWorktreeAdded, 2), event.KindWorktreeAdded), secretValue)
+}
+
+// Free text in notices, resolutions and a child's start is masked; what the host reads back from them (a notice's
+// code, a decision, a mode) still takes effect, as written and after a restart.
+func TestMask_freeTextInStateKinds(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	secrets := [][]byte{[]byte(secretValue)}
+	f := newFake()
+	r := startCfg(t, Config{LogPath: path, Adapter: f, Secrets: secrets})
+	if _, err := r.h.Command(send(t, "m1", "go")); err != nil {
+		t.Fatal(err)
+	}
+	<-f.got
+	f.out <- draft(event.KindNotice, event.Notice{Code: NoticeProviderSession, Level: event.NoticeLevelInfo,
+		Params: map[string]string{"v": secretValue}})
+	isMasked(t, last(t, r.waitKind(event.KindNotice, 1), event.KindNotice), secretValue)
+
+	f.out <- draft(event.KindQuestionAsked, event.QuestionAsked{RequestID: "q1", Questions: []event.Question{}})
+	r.waitKind(event.KindQuestionAsked, 1)
+	if _, err := r.h.Command(cmd(t, "q", event.CmdQuestionReply, event.QuestionReply{RequestID: "q1",
+		Text: "use " + secretValue})); err != nil {
+		t.Fatal(err)
+	}
+	<-f.got
+	isMasked(t, last(t, r.waitKind(event.KindQuestionResolved, 1), event.KindQuestionResolved), secretValue)
+
+	f.out <- draft(event.KindPlanProposed, event.PlanProposed{RequestID: "pl", Plan: "x"})
+	r.waitKind(event.KindPlanProposed, 1)
+	if _, err := r.h.Command(cmd(t, "pl", event.CmdPlanReply, event.PlanReply{RequestID: "pl",
+		Decision: event.PlanReplyDecisionApproved, Feedback: "with " + secretValue,
+		Mode: event.PermissionModeAsk})); err != nil {
+		t.Fatal(err)
+	}
+	<-f.got
+	isMasked(t, last(t, r.waitKind(event.KindPlanResolved, 1), event.KindPlanResolved), secretValue)
+
+	f.out <- bash("p1", "ls", nil)
+	r.waitKind(event.KindPermissionRequested, 1)
+	if _, err := r.h.Command(cmd(t, "p", event.CmdPermissionReply, event.PermissionReply{RequestID: "p1",
+		Decision: event.ReplyDecisionDeny, Message: "not " + secretValue})); err != nil {
+		t.Fatal(err)
+	}
+	nextReply(t, f)
+	isMasked(t, last(t, r.waitKind(event.KindPermissionResolved, 1), event.KindPermissionResolved), secretValue)
+
+	if _, err := r.h.Command(cmd(t, "c1", event.CmdChildStart, event.ChildStart{Session: "c",
+		Title: "fix " + secretValue, Repos: []string{}, Mode: event.PermissionModeAsk})); err != nil {
+		t.Fatal(err)
+	}
+	isMasked(t, last(t, r.waitKind(event.KindChildStarted, 1), event.KindChildStarted), secretValue)
+
+	if r.h.Hello(0).Status != event.SessionStatusWorking {
+		t.Errorf("status %s after the replies", r.h.Hello(0).Status)
+	}
+	check := func(when string, a AgentState) {
+		t.Helper()
+		if !a.Resume || a.Mode != event.PermissionModeAsk {
+			t.Errorf("%s: resume %v, mode %s", when, a.Resume, a.Mode)
+		}
+	}
+	check("running", r.h.AgentState())
+	r.stop()
+	r = startCfg(t, Config{LogPath: path, Adapter: newFake(), Secrets: secrets})
+	check("restarted", r.h.AgentState())
+}
+
+func TestKnownSecrets(t *testing.T) {
+	environ := []string{"PATH=/bin", claude.OAuthTokenVar + "=a-oauth", claude.APIKeyVar + "=",
+		claude.MCPTokenVar + "=a-mcp", opencode.PasswordVar + "=a-pw"}
+	var got []string
+	for _, b := range knownSecrets(environ) {
+		got = append(got, string(b))
+	}
+	if want := []string{"a-oauth", "a-mcp", "a-pw"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if n := len(knownSecrets([]string{"PATH=/bin"})); n != 0 {
+		t.Errorf("%d values from an environment without credentials", n)
+	}
+}
+
+// A question's ids stay as asked although they look like a token: the reply names the option by its id.
+func TestMask_idsStay(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	if _, err := r.h.Command(send(t, "m1", "go")); err != nil {
+		t.Fatal(err)
+	}
+	<-f.got
+	token := "ghp_" + strings.Repeat("Zx9Q", 9)
+	f.out <- draft(event.KindQuestionAsked, event.QuestionAsked{RequestID: "q1", Questions: []event.Question{{
+		ID: "q0", Text: "which?", Options: []event.QuestionOption{{ID: token, Label: token}}}}})
+	e := last(t, r.waitKind(event.KindQuestionAsked, 1), event.KindQuestionAsked)
+	var q event.QuestionAsked
+	if err := json.Unmarshal(e.Data, &q); err != nil {
+		t.Fatal(err)
+	}
+	if o := q.Questions[0].Options[0]; o.ID != token || o.Label != "[redacted]" {
+		t.Errorf("option logged as id %d bytes, label %d bytes", len(o.ID), len(o.Label))
+	}
+	if _, err := r.h.Command(cmd(t, "ok", event.CmdQuestionReply, event.QuestionReply{RequestID: "q1",
+		Answers: []event.Answer{{QuestionID: "q0", OptionIds: []string{token}}}})); err != nil {
+		t.Fatal(err)
+	}
+	r.waitKind(event.KindQuestionResolved, 1)
+}
+
+// pieces cuts s into pieces of n bytes.
+func pieces(s string, n int) []string {
+	var out []string
+	for len(s) > n {
+		out = append(out, s[:n])
+		s = s[n:]
+	}
+	return append(out, s)
+}
+
+// deltaTexts drains the frames sent so far and returns the texts of their deltas for block id.
+func deltaTexts(t *testing.T, frames <-chan hostproto.Frame, id string) []string {
+	t.Helper()
+	var out []string
+	for {
+		select {
+		case fr := <-frames:
+			if fr.Live == nil || fr.Live.Kind != event.KindAssistantTextDelta {
+				continue
+			}
+			var p event.AssistantTextDelta
+			if err := json.Unmarshal(fr.Live.Data, &p); err != nil {
+				t.Fatal(err)
+			}
+			if p.BlockID == id {
+				out = append(out, p.Text)
+			}
+		default:
+			return out
+		}
+	}
+}
+
+// snapshotText is the text of block id in the first frame of a new subscription.
+func snapshotText(t *testing.T, h *Host, id string) string {
+	t.Helper()
+	frames, cancel := h.Subscribe()
+	defer cancel()
+	fr := <-frames
+	var snap event.LiveSnapshot
+	if fr.Live == nil || json.Unmarshal(fr.Live.Data, &snap) != nil {
+		t.Fatalf("first frame %+v", fr)
+	}
+	for _, b := range snap.Blocks {
+		if b.BlockID == id {
+			return b.Text
+		}
+	}
+	return ""
+}
+
+// leaks reports whether text holds any n bytes of secret in a row.
+func leaks(text, secret string, n int) bool {
+	for i := 0; i+n <= len(secret); i++ {
+		if strings.Contains(text, secret[i:i+n]) {
+			return true
+		}
+	}
+	return false
+}
+
+// Secrets split across text deltas never reach the live frames or a snapshot: the deltas are masked as one stream.
+func TestMask_splitAcrossDeltas(t *testing.T) {
+	r := startCfg(t, Config{LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: newFake(),
+		Secrets: [][]byte{[]byte(secretValue)}})
+	token := "sk-ant-api03-" + strings.Repeat("Ab3xY9Qz7K", 9) + "w-Q"
+	if len(token) != 106 {
+		t.Fatalf("token is %d bytes", len(token))
+	}
+	text := "Here is the key: " + token + " and the password " + secretValue + " for the db. Done.\n"
+	frames, cancel := r.h.Subscribe()
+	defer cancel()
+	<-frames
+	ps := pieces(text, 7)
+	half := len(ps) / 2
+	for _, p := range ps[:half] {
+		r.h.Draft(draft(event.KindAssistantTextDelta, event.AssistantTextDelta{BlockID: "b", Text: p}))
+	}
+	before := strings.Join(deltaTexts(t, frames, "b"), "")
+	snap := snapshotText(t, r.h, "b")
+	if snap != before {
+		t.Errorf("snapshot of %d bytes, %d bytes shown before it", len(snap), len(before))
+	}
+	if leaks(snap, token[len("sk-ant-api03-"):], 7) || leaks(snap, secretValue, 7) {
+		t.Error("snapshot holds part of a secret")
+	}
+	for _, p := range ps[half:] {
+		r.h.Draft(draft(event.KindAssistantTextDelta, event.AssistantTextDelta{BlockID: "b", Text: p}))
+	}
+	after := strings.Join(deltaTexts(t, frames, "b"), "")
+	all := before + after
+	if snap+after != all {
+		t.Error("snapshot and later deltas differ from the whole stream")
+	}
+	if leaks(all, token[len("sk-ant-api03-"):], 7) || leaks(all, secretValue, 7) {
+		t.Error("live deltas hold part of a secret")
+	}
+	if n := strings.Count(all, "[redacted]"); n != 2 {
+		t.Errorf("%d masks in the live deltas, want 2", n)
+	}
+	r.h.mu.Lock()
+	raw := r.h.blocks["b"]
+	r.h.mu.Unlock()
+	if raw != text {
+		t.Error("the host's own block text is not the original")
+	}
+}
+
+// Prose without secrets streams through delta by delta when its pieces end in spaces.
+func TestMask_proseStreamsThrough(t *testing.T) {
+	r := startCfg(t, Config{LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: newFake(),
+		Secrets: [][]byte{[]byte(secretValue)}})
+	frames, cancel := r.h.Subscribe()
+	defer cancel()
+	<-frames
+	ps := []string{"The quick ", "brown fox ", "jumps over ", "the lazy ", "dog again. "}
+	for _, p := range ps {
+		r.h.Draft(draft(event.KindAssistantTextDelta, event.AssistantTextDelta{BlockID: "b", Text: p}))
+	}
+	if got := deltaTexts(t, frames, "b"); !slices.Equal(got, ps) {
+		t.Errorf("deltas %q, want %q", got, ps)
+	}
+}
+
+// A block's durable text ends its stream, and a turn's end drops every stream, a subagent's included: a block of
+// the same id starts clean.
+func TestMask_streamsEndWithTheirBlock(t *testing.T) {
+	f := newFake()
+	r := startCfg(t, Config{LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
+		Secrets: [][]byte{[]byte(secretValue)}})
+	if _, err := r.h.Command(send(t, "m1", "go")); err != nil {
+		t.Fatal(err)
+	}
+	<-f.got
+	frames, cancel := r.h.Subscribe()
+	defer cancel()
+	<-frames
+	r.h.Draft(draft(event.KindAssistantTextDelta, event.AssistantTextDelta{BlockID: "b", Text: "held sk-"}))
+	sub := draft(event.KindAssistantTextDelta, event.AssistantTextDelta{BlockID: "b", Text: "sub sk-"})
+	sub.ParentTool = "ag"
+	r.h.Draft(sub)
+	r.h.Draft(draft(event.KindAssistantText, event.AssistantText{BlockID: "b", Text: "held sk-"}))
+	r.h.mu.Lock()
+	_, main := r.h.streams["b"]
+	_, shown := r.h.shown["b"]
+	_, subStream := r.h.streams["ag/b"]
+	r.h.mu.Unlock()
+	if main || shown || !subStream {
+		t.Errorf("after the durable text: stream %v, shown %v, subagent stream %v", main, shown, subStream)
+	}
+	r.h.Draft(event.EventDraft{Kind: event.KindTurnEnded, Data: []byte(`{"outcome":"completed","durationMs":1}`)})
+	r.h.mu.Lock()
+	n, m := len(r.h.streams), len(r.h.shown)
+	r.h.mu.Unlock()
+	if n != 0 || m != 0 {
+		t.Errorf("after the turn: %d streams, %d shown", n, m)
+	}
+	deltaTexts(t, frames, "b")
+	r.h.Draft(draft(event.KindAssistantTextDelta, event.AssistantTextDelta{BlockID: "b", Text: "fresh "}))
+	if got := deltaTexts(t, frames, "b"); !slices.Equal(got, []string{"fresh "}) {
+		t.Errorf("new block's deltas %q", got)
+	}
+	if got := snapshotText(t, r.h, "b"); got != "fresh " {
+		t.Errorf("new block's snapshot %q", got)
 	}
 }

@@ -66,12 +66,13 @@ func Run(ctx context.Context, args []string, version string, log *slog.Logger) e
 		p.Factor = *pace
 	}
 	var h *Host
-	adapter, err := newAdapter(spec, p, paths, *logPath, version, os.Environ(), func() AgentState { return h.AgentState() }, log)
+	environ := os.Environ()
+	adapter, err := newAdapter(spec, p, paths, *logPath, version, environ, func() AgentState { return h.AgentState() }, log)
 	if err != nil {
 		return err
 	}
 	h, err = New(Config{Spec: spec, LogPath: *logPath, Adapter: adapter, Version: version, Facts: factsFor(spec),
-		ResumeReason: event.ResumeReason(*resume), Log: log})
+		ResumeReason: event.ResumeReason(*resume), Log: log, Secrets: knownSecrets(environ)})
 	if err != nil {
 		return err
 	}

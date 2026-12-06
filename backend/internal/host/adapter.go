@@ -124,6 +124,18 @@ func mcpEnv(sessionID, projectID string) map[string]string {
 	return env
 }
 
+// knownSecrets are the credentials in environ the host masks in content events: the non-empty values of the Claude
+// credentials, the MCP token and the OpenCode password.
+func knownSecrets(environ []string) [][]byte {
+	var out [][]byte
+	for _, name := range []string{claude.OAuthTokenVar, claude.APIKeyVar, claude.MCPTokenVar, opencode.PasswordVar} {
+		if v := lookup(environ, name); v != "" {
+			out = append(out, []byte(v))
+		}
+	}
+	return out
+}
+
 func lookup(environ []string, name string) string {
 	for _, kv := range environ {
 		if len(kv) > len(name) && kv[len(name)] == '=' && kv[:len(name)] == name {
