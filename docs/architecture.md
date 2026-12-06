@@ -412,16 +412,22 @@ against targeted escapes.
   no docker group: its Docker runs rootless, as itself (see "Ports"), so `/etc/flow/flowd.json` and
   `/run/flow/session-env/*` are unreadable to it, directly and through `docker run -v` (measured). The agent owns
   `work/<proj>`, `.sessions/<name>`, `sessions/<id>` and `cache/<x>` and can swap any of them for a link, and the
-  volumes also hold root's own directories (claims), so staying inside the volume is not enough: every create,
-  chown, chmod, write, rename and remove flowd does as root below the work and home volumes is anchored. The parent
-  directory is opened without following a symlink in any component (Linux: `openat2` with
-  `RESOLVE_NO_SYMLINKS|RESOLVE_BENEATH`), the last name is handled through that descriptor, a link is refused; this
-  covers session, log and cache directories, the spec file, worktree and clone cleanup. The agent-written event log
-  is read the same way, a regular file with one link only; the janitor opens a volume's mountpoint (reported by the
-  agent's daemon, in the agent's home) likewise and counts a link there as in use. The cgroup patterns that tell a
-  Flow unit match only units directly in `/system.slice/`, Docker only at the system unit and below the agent's user
-  manager, so a user unit named `flow-session-<id>.service` is no session. Each refusal has a test that plants the
-  link. Still no boundary: every session's processes run as the same uid 65532, so one session's agent can read
+  volumes also hold root's own directories (claims), so staying inside the volume is not enough. These operations
+  flowd does as root there are anchored: making the session, log and cache directories (and their owner and
+  mode), writing, reading, renaming and setting aside the spec file, the attachments, removing the session directory,
+  log directory, worktrees, clones and Claude's session state. The parent directory is opened without following a
+  symlink in any component (Linux: `openat2` with `RESOLVE_NO_SYMLINKS|RESOLVE_BENEATH`), the last name is handled
+  through that descriptor; a link, or a file where a directory belongs, is refused. A read or removal that meets one
+  treats the path as absent (archive, archive check, log drop, the busy poll), and the log drop removes the planted
+  link or file itself; a session start fails on it. The agent-written event log is read the same way, a regular file
+  with no second name, and a start whose log is refused fails before its host unit starts; the janitor opens a
+  volume's mountpoint (reported by the agent's daemon, in the agent's home) likewise and counts a link there as in
+  use. The diff's temporary index beside a worktree's git directory is removed as the agent, not as root. Not
+  anchored: the config sync job's write of Claude's memory file (`claude/CLAUDE.md`, a new file renamed over the
+  name, by path). The cgroup patterns that tell a Flow unit match only units directly in `/system.slice/`; Docker's
+  daemon only at its system unit or the agent's user unit, its containers in a chain of slices below the root or the
+  agent's user manager, so a user unit named `flow-session-<id>.service` is no session. Each refusal has a test that
+  plants the link or file. Still no boundary: every session's processes run as the same uid 65532, so one session's agent can read
   another's files and process environment (`/proc/<pid>/environ`: its MCP token, its credentials); `flowd.sock` is
   0666 with no peer check beyond the pid for the notice, so every process in the sandbox, containers that mount it
   included, gets the GitHub token (by design: the agent is meant to push); flowd dials agent-created sockets by path

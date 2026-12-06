@@ -455,11 +455,11 @@ func (s *Supervisor) raiseNotice(ctx context.Context, id, code string) {
 
 func noticeKey(id, code string) string { return id + " " + code }
 
-// forgetNotices drops a removed session's notice times.
+// forgetNotices drops a removed session's notice times, the refused log's warning (warnRefusedLog) included.
 func (s *Supervisor) forgetNotices(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, code := range []string{NoticeGitHubDisconnected, NoticeGitHubTokenExpired} {
+	for _, code := range []string{NoticeGitHubDisconnected, NoticeGitHubTokenExpired, refusedLogKey} {
 		delete(s.notices, noticeKey(id, code))
 	}
 }

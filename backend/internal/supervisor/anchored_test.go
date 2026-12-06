@@ -178,11 +178,34 @@ func TestOwnedDir_refusesALinkAtTheLeaf(t *testing.T) {
 		r.plant(t, layout.GoModCache)
 		r.seal(t)
 		link := r.s.p(layout.GoModCache)
-		if err := fixDir(link, 0o755, true, layout.AgentUID, layout.AgentGID); err == nil {
+		parent, err := os.OpenRoot(filepath.Dir(link))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = parent.Close() }()
+		if err := fixDir(parent, filepath.Base(link), 0o755, true, layout.AgentUID, layout.AgentGID); err == nil {
 			t.Error("fixDir went through a link")
 		}
 		if err := r.s.ownedDir(link, 0o755, layout.AgentUID, layout.AgentGID); err == nil {
 			t.Error("ownedDir accepted a link")
+		}
+		r.unchanged(t)
+	})
+}
+
+// A link in place of cache (the agent's, the parent of cache/<x>): ownedDir makes, chmods and chowns nothing through
+// it, though the target holds a directory of that name.
+func TestOwnedDir_refusesALinkOnTheWay(t *testing.T) {
+	linkTargets(t, nil, func(t *testing.T, r *anchorRig) {
+		if err := os.Mkdir(filepath.Join(r.target, path.Base(layout.NPMCache)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		r.plant(t, path.Dir(layout.GoModCache))
+		r.seal(t)
+		for _, p := range []string{layout.GoModCache, layout.NPMCache} {
+			if err := r.s.ownedDir(r.s.p(p), 0o755, layout.AgentUID, layout.AgentGID); !errors.Is(err, errPlantedPath) {
+				t.Errorf("ownedDir(%s) through a linked parent = %v, want errPlantedPath", p, err)
+			}
 		}
 		r.unchanged(t)
 	})
@@ -317,7 +340,7 @@ func TestWriteSpec_roundTrip(t *testing.T) {
 	}
 }
 
-// A link in place of the session's log directory, to a valid spec: never read, and errPlantedLink (nothing to set
+// A link in place of the session's log directory, to a valid spec: never read, and errPlantedPath (nothing to set
 // aside), not badSpec.
 func TestReadSpec_refusesALinkOnTheWay(t *testing.T) {
 	linkTargets(t, nil, func(t *testing.T, r *anchorRig) {
@@ -337,8 +360,8 @@ func TestReadSpec_refusesALinkOnTheWay(t *testing.T) {
 		r.plant(t, layout.SessionLogDir("s1"))
 		r.seal(t)
 		sp, err := r.s.readSpec("s1")
-		if !errors.Is(err, errPlantedLink) || errors.Is(err, errBadSpec) || errors.Is(err, flowdproto.ErrNotFound) {
-			t.Errorf("readSpec through a link: %+v, %v; want errPlantedLink", sp, err)
+		if !errors.Is(err, errPlantedPath) || errors.Is(err, errBadSpec) || errors.Is(err, flowdproto.ErrNotFound) {
+			t.Errorf("readSpec through a link: %+v, %v; want errPlantedPath", sp, err)
 		}
 		r.unchanged(t)
 	})
@@ -525,27 +548,195 @@ func plantedLogDir(t *testing.T, r *anchorRig) {
 func TestPlantedLogDir_doesNotWedgeTheArchive(t *testing.T) {
 	linkTargets(t, nil, func(t *testing.T, r *anchorRig) {
 		plantedLogDir(t, r)
-		units := newUnits()
-		s := New(Options{Root: r.root, Units: listFirst{units, layout.HostUnit("s1")}, Run: &fakeRun{},
-			Log: slog.New(slog.DiscardHandler)})
-		ctx := context.Background()
-		if loss, err := s.ArchiveCheck(ctx, "s1"); err != nil || !loss.Empty() {
-			t.Errorf("archive check = %+v, %v; want nothing lost", loss, err)
+		archivesAsNoSpec(t, r)
+	})
+}
+
+// A regular file in place of the session's log directory: the same as a link there, and the drop removes the file.
+func TestPlantedLogFile_doesNotWedgeTheArchive(t *testing.T) {
+	t.Parallel()
+	r := newAnchorRig(t, nil, false)
+	if err := os.WriteFile(r.s.p(layout.SessionLogDir("s1")), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.seal(t)
+	if _, err := r.s.readSpec("s1"); !errors.Is(err, errPlantedPath) {
+		t.Errorf("readSpec below a file = %v, want errPlantedPath", err)
+	}
+	archivesAsNoSpec(t, r)
+}
+
+// archivesAsNoSpec checks that session s1, whose log directory r replaced, archives as one without a spec: the
+// archive check loses nothing, the busy poll skips it, the archive answers ErrNotFound (which Flow counts as done)
+// after dropping what the session id names (reader, notice times, Claude state), and the log drop removes what was
+// planted itself, the link's target untouched.
+func archivesAsNoSpec(t *testing.T, r *anchorRig) {
+	t.Helper()
+	s := New(Options{Root: r.root, Units: listFirst{newUnits(), layout.HostUnit("s1")}, Run: &fakeRun{},
+		Log: slog.New(slog.DiscardHandler)})
+	ctx := context.Background()
+	claude := filepath.Join(r.root, layout.ClaudeConfig)
+	transcript := filepath.Join(claude, "projects", "-cwd", "s1.jsonl")
+	sessionEnv := filepath.Join(claude, "session-env", "s1")
+	for _, p := range []string{transcript, sessionEnv} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
 		}
-		if s.openCodeBusy(ctx) {
-			t.Error("a session behind a link counted as busy")
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
 		}
-		if err := s.StopSession(ctx, "s1", true); !errors.Is(err, flowdproto.ErrNotFound) {
-			t.Errorf("archive = %v, want ErrNotFound", err)
+	}
+	if loss, err := s.ArchiveCheck(ctx, "s1"); err != nil || !loss.Empty() {
+		t.Errorf("archive check = %+v, %v; want nothing lost", loss, err)
+	}
+	if s.openCodeBusy(ctx) {
+		t.Error("a session without a readable spec counted as busy")
+	}
+	s.log("s1")
+	s.warnRefusedLog("s1", errEventLog)
+	if err := s.StopSession(ctx, "s1", true); !errors.Is(err, flowdproto.ErrNotFound) {
+		t.Errorf("archive = %v, want ErrNotFound", err)
+	}
+	for _, p := range []string{transcript, sessionEnv} {
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s kept: %v", p, err)
 		}
-		if err := s.DropSessionLog(ctx, "s1"); err != nil {
-			t.Errorf("log drop = %v", err)
+	}
+	s.mu.Lock()
+	_, reader := s.logs["s1"]
+	_, notice := s.notices[noticeKey("s1", refusedLogKey)]
+	s.mu.Unlock()
+	if reader || notice {
+		t.Errorf("after the archive: reader kept %v, notice time kept %v", reader, notice)
+	}
+	if err := s.DropSessionLog(ctx, "s1"); err != nil {
+		t.Errorf("log drop = %v", err)
+	}
+	if _, err := os.Lstat(r.s.p(layout.SessionLogDir("s1"))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("planted log directory kept: %v", err)
+	}
+	r.unchanged(t)
+}
+
+// The last component of mkdirNoFollow is used through a descriptor that must be the directory its Lstat found: one
+// swapped for a link after the Lstat, or for another directory, is refused, and nothing is done to it.
+func TestMkdirLeaf_refusesASwap(t *testing.T) {
+	linkTargets(t, nil, func(t *testing.T, r *anchorRig) {
+		dir := r.s.p(layout.SessionDir(testPD, "demo"))
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
 		}
-		if _, err := os.Lstat(r.s.p(layout.SessionLogDir("s1"))); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("link kept: %v", err)
+		parent, err := os.OpenRoot(filepath.Dir(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = parent.Close() }()
+		name := filepath.Base(dir)
+		fi, err := parent.Lstat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		called := false
+		last := func(*os.File) error { called = true; return nil }
+		// Swapped for a link to the target.
+		r.plant(t, layout.SessionDir(testPD, "demo"))
+		r.seal(t)
+		if err := mkdirLeaf(parent, name, dir, fi, true, 0o777, last); err == nil {
+			t.Error("a leaf swapped for a link was accepted")
 		}
 		r.unchanged(t)
+		// Swapped for another directory.
+		if err := os.Remove(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := mkdirLeaf(parent, name, dir, fi, true, 0o777, last); err == nil {
+			t.Error("a leaf replaced by another directory was accepted")
+		}
+		if got, _ := os.Lstat(dir); got.Mode().Perm() != 0o700 {
+			t.Errorf("the replacing directory's mode changed to %v", got.Mode().Perm())
+		}
+		if called {
+			t.Error("last was given a swapped leaf")
+		}
 	})
+}
+
+// A hard-linked event log fails a start before its host unit is started: the read after the start would refuse it.
+func TestEnsureSession_refusedLogStartsNoUnit(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	outside := filepath.Join(r.root, "outside.jsonl")
+	if err := os.WriteFile(outside, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(r.root, layout.EventLog("s1"))
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(outside, logPath); err != nil {
+		t.Fatal(err)
+	}
+	_, err := r.api.EnsureSession(context.Background(), sessionSpec("s1", "demo", "trick77/toolkit"))
+	if err == nil || !strings.Contains(err.Error(), errEventLog.Error()) {
+		t.Fatalf("a start with a hard-linked log = %v, want the log refused", err)
+	}
+	r.units.mu.Lock()
+	started := slices.Contains(r.units.started, layout.HostUnit("s1"))
+	r.units.mu.Unlock()
+	if started {
+		t.Error("the host unit was started")
+	}
+}
+
+// An event log unlinked between its open and the descriptor's stat (no name left) is a log not there; a second name
+// is refused.
+func TestCheckEventLog_links(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := filepath.Join(dir, "events.jsonl")
+	if err := os.WriteFile(p, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	open := func() (fs.FileInfo, *os.File) {
+		t.Helper()
+		lfi, err := os.Lstat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Open(p) //nolint:gosec // test path
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		return lfi, f
+	}
+	lfi, f := open()
+	if err := os.Link(p, p+".2"); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkEventLog("s1", lfi, fi); !errors.Is(err, errEventLog) {
+		t.Errorf("a second name = %v, want errEventLog", err)
+	}
+	if err := os.Remove(p + ".2"); err != nil {
+		t.Fatal(err)
+	}
+	lfi, f = open()
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err = f.Stat(); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkEventLog("s1", lfi, fi); !errors.Is(err, os.ErrNotExist) || errors.Is(err, errEventLog) {
+		t.Errorf("no name left = %v, want os.ErrNotExist", err)
+	}
 }
 
 // writeSpec renames a new spec over the name while readers hold no lock: a read in between never sees badSpec.
@@ -594,8 +785,8 @@ func TestOpenLogRoot_refusesALink(t *testing.T) {
 		if err == nil {
 			_ = root.Close()
 		}
-		if !errors.Is(err, errPlantedLink) {
-			t.Errorf("openLogRoot through a link = %v, want errPlantedLink", err)
+		if !errors.Is(err, errPlantedPath) {
+			t.Errorf("openLogRoot through a link = %v, want errPlantedPath", err)
 		}
 	})
 }
@@ -617,6 +808,8 @@ func TestEvents_logsARefusedLog(t *testing.T) {
 	s := New(Options{Root: root, Units: newUnits(), Run: &fakeRun{}, Log: slog.New(slog.NewTextHandler(logs, nil))})
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.SetPathValue("id", "s1")
+	// Two streams within noticeEvery, as a client reconnecting: one line.
+	s.events(httptest.NewRecorder(), req)
 	s.events(httptest.NewRecorder(), req)
 	got := logs.String()
 	if n := strings.Count(got, "event log refused"); n != 1 || !strings.Contains(got, "session=s1") {

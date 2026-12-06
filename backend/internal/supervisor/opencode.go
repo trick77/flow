@@ -516,7 +516,7 @@ func (s *Supervisor) openCodeProps() []string {
 // fails, an active host that does not answer its hello, or a spec whose read failed (EIO, EACCES) counts as busy, since
 // a restart must not cut a turn that may well be running. A unit without a spec names no provider, so no turn; nor does
 // one whose spec is not flowd's (errBadSpec: the file lies in the agent's directory) or lies behind a link
-// (errPlantedLink), else the agent could hold every owed restart and stop for ocHold by planting a link there. A host that does not answer and is no longer running
+// (errPlantedPath), else the agent could hold every owed restart and stop for ocHold by planting a link there. A host that does not answer and is no longer running
 // says nothing about the others: they are asked too.
 func (s *Supervisor) openCodeBusy(ctx context.Context) bool {
 	ids, err := s.sessionIDs(ctx)
@@ -525,7 +525,7 @@ func (s *Supervisor) openCodeBusy(ctx context.Context) bool {
 	}
 	for _, id := range ids {
 		sp, err := s.readSpec(id)
-		if errors.Is(err, flowdproto.ErrNotFound) || errors.Is(err, errBadSpec) || errors.Is(err, errPlantedLink) {
+		if errors.Is(err, flowdproto.ErrNotFound) || errors.Is(err, errBadSpec) || errors.Is(err, errPlantedPath) {
 			continue
 		} else if err != nil {
 			return true

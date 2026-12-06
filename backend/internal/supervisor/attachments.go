@@ -374,7 +374,7 @@ func (s *Supervisor) pruneIn(root *os.Root, sessionID string) {
 }
 
 // openLogRoot opens the session's log directory as an os.Root without following a link below the work volume, its
-// own name included (openRootNoFollow): the directory is the agent's, and a link there is refused (errPlantedLink),
+// own name included (openRootNoFollow): the directory is the agent's, and a link there is refused (errPlantedPath),
 // never followed, not even to another directory of the logs. A missing one is ErrNotFound.
 func (s *Supervisor) openLogRoot(sessionID string) (*os.Root, error) {
 	vol, rel, ok := s.volumeOf(s.p(layout.SessionLogDir(sessionID)))

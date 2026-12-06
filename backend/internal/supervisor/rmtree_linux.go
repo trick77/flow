@@ -46,8 +46,8 @@ func removeEmptyDirNoFollow(root, rel string) error {
 }
 
 // openRootNoFollow opens the directory rel below root as an os.Root without following any link below root, rel's last
-// component included: a link anywhere on the way fails the open (ELOOP, errPlantedLink). The Root is reopened from the descriptor
-// openat2 resolved, so nothing swapped in after that open is followed to it.
+// component included: a link or a non-directory anywhere on the way fails the open (ELOOP, ENOTDIR: errPlantedPath).
+// The Root is reopened from the descriptor openat2 resolved, so nothing swapped in after that open is followed to it.
 func openRootNoFollow(root, rel string) (*os.Root, error) {
 	base, dir, name, err := splitBelow(root, rel)
 	if err != nil {
@@ -90,11 +90,11 @@ func openParentNoFollow(root, rel string) (fd int, name string, err error) {
 	return fd, name, nil
 }
 
-// linkRefused marks openat2's refusal of a link on the way (ELOOP under RESOLVE_NO_SYMLINKS) as errPlantedLink; the
-// errno stays in the chain.
+// linkRefused marks openat2's refusal of a link on the way (ELOOP under RESOLVE_NO_SYMLINKS) or of a component that
+// is no directory (ENOTDIR) as errPlantedPath; the errno stays in the chain.
 func linkRefused(err error) error {
-	if errors.Is(err, unix.ELOOP) {
-		return fmt.Errorf("%w: %w", errPlantedLink, err)
+	if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
+		return fmt.Errorf("%w: %w", errPlantedPath, err)
 	}
 	return err
 }
