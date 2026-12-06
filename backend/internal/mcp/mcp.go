@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"sync"
 
 	"github.com/trick77/ship/kit/version"
 
@@ -50,23 +51,30 @@ const (
 	SessionIDVar = "BACKEND_SESSION_ID"
 	// ProjectIDVar is that session's project, which list_projects marks current; absent: no project is marked.
 	ProjectIDVar = "BACKEND_PROJECT_ID"
+	// TokenVar is the session's MCP token, sent with every request to flowd; flowd checks it against the session's
+	// env file. A convenience that names the caller, not a boundary.
+	TokenVar = "BACKEND_MCP_TOKEN" //nolint:gosec // a variable's name, not a credential
 )
 
-// server holds what the tools read; tests point projectsFile, secretFile, previewFile and specFile elsewhere.
-// sessionID and projectID come from the process environment at start (SessionIDVar, ProjectIDVar).
+// server holds what the tools read; tests point projectsFile, secretFile, previewFile, specFile and socket
+// elsewhere. sessionID, projectID and token come from the process environment at start (SessionIDVar, ProjectIDVar,
+// TokenVar).
 type server struct {
 	projectsFile string
 	secretFile   func(sessionID, name string) string // layout.SecretFile
 	previewFile  string                              // layout.PreviewFile
 	specFile     func(sessionID string) string       // layout.SessionSpecFile
+	socket       string                              // layout.FlowdSocket
 	sessionID    string
 	projectID    string
+	token        string
 	tools        []tool
 }
 
 // Run is "flowd mcp": newline-delimited JSON-RPC 2.0 on stdin/stdout until stdin ends (exit status 0). stdout
 // carries only the protocol and nothing is logged (the environment may hold secrets); stderr only reports a failed
-// write to stdout, which ends the server with 1. Of the environment it reads SessionIDVar and ProjectIDVar only.
+// write to stdout, which ends the server with 1. Of the environment it reads SessionIDVar, ProjectIDVar and TokenVar
+// only.
 func Run(_ []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	s := serverFromEnv(layout.ProjectsFile, os.Getenv)
 	if err := s.serve(context.Background(), stdin, stdout); err != nil {
@@ -76,15 +84,21 @@ func Run(_ []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// serverFromEnv builds the server with session and project from getenv, asked for those two variables only.
+// serverFromEnv builds the server with session, project and token from getenv, asked for those three variables
+// only.
 func serverFromEnv(projectsFile string, getenv func(string) string) *server {
-	return newServer(projectsFile, getenv(SessionIDVar), getenv(ProjectIDVar))
+	sessionID := getenv(SessionIDVar)
+	projectID := getenv(ProjectIDVar)
+	token := getenv(TokenVar)
+	return newServer(projectsFile, sessionID, projectID, token)
 }
 
-func newServer(projectsFile, sessionID, projectID string) *server {
+func newServer(projectsFile, sessionID, projectID, token string) *server {
 	s := &server{projectsFile: projectsFile, secretFile: layout.SecretFile, previewFile: layout.PreviewFile,
-		specFile: layout.SessionSpecFile, sessionID: sessionID, projectID: projectID}
-	s.tools = []tool{s.listProjectsTool(), s.requestSecretTool(), s.previewTool()}
+		specFile: layout.SessionSpecFile, socket: layout.FlowdSocket, sessionID: sessionID, projectID: projectID,
+		token: token}
+	s.tools = []tool{s.listProjectsTool(), s.requestSecretTool(), s.previewTool(),
+		s.createSessionTool(), s.sendMessageTool(), s.getStatusTool(), s.listSessionsTool(), s.waitForSessionsTool()}
 	return s
 }
 
@@ -106,25 +120,57 @@ type response struct {
 	Error   *rpcError       `json:"error,omitempty"`
 }
 
-// serve answers requests until in ends; only a failed write is an error.
+// serve answers requests until in ends; only a failed write is an error. A tools/call runs in its own goroutine, so
+// a call that blocks (wait_for_sessions) holds back no later request; everything else is answered inline. serve
+// returns once the input ended or a write failed, after every running call has answered.
 func (s *server) serve(ctx context.Context, in io.Reader, out io.Writer) error {
+	o := &output{w: out}
+	var calls sync.WaitGroup
 	r := bufio.NewReaderSize(in, 64<<10)
 	for {
 		line, tooLong, ended := readLine(r)
-		var err error
 		switch {
 		case tooLong:
-			err = writeResponse(out, parseError())
+			_ = o.write(parseError())
 		case len(bytes.TrimSpace(line)) > 0:
-			err = s.handleLine(ctx, line, out)
+			s.handleLine(ctx, line, o, &calls)
 		}
-		if err != nil {
-			return err
-		}
-		if ended {
-			return nil // EOF or a read error: the client is gone
+		if o.failed() != nil || ended {
+			break // ended: EOF or a read error, the client is gone
 		}
 	}
+	calls.Wait()
+	return o.failed()
+}
+
+// output serializes the response lines of serve and its running calls: one whole line per write. After a failed
+// write it writes nothing more.
+type output struct {
+	mu  sync.Mutex
+	w   io.Writer
+	err error
+}
+
+// write sends one response line; it returns the first write error, this one's or an earlier one's.
+func (o *output) write(resp response) error {
+	data, err := json.Marshal(resp)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.err != nil {
+		return o.err
+	}
+	if err == nil {
+		_, err = o.w.Write(append(data, '\n'))
+	}
+	o.err = err
+	return err
+}
+
+// failed is the first write error, nil while every write succeeded.
+func (o *output) failed() error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.err
 }
 
 // readLine returns the next line without its newline; a line longer than maxLine comes back empty with tooLong set.
@@ -156,16 +202,30 @@ func parse(line []byte) (req request, ok bool) {
 	return req, ok
 }
 
-func (s *server) handleLine(ctx context.Context, line []byte, out io.Writer) error {
+// handleLine answers one request line; a tools/call is answered from its own goroutine, counted in calls. Write
+// errors stay in o.
+func (s *server) handleLine(ctx context.Context, line []byte, o *output, calls *sync.WaitGroup) {
 	req, ok := parse(line)
 	if !ok {
-		return writeResponse(out, parseError())
+		_ = o.write(parseError())
+		return
 	}
 	if len(req.ID) == 0 {
-		return nil // a notification: no answer
+		return // a notification: no answer
 	}
-	result, rerr := s.dispatch(ctx, req)
-	return writeResponse(out, response{JSONRPC: "2.0", ID: req.ID, Result: result, Error: rerr})
+	answer := func() {
+		result, rerr := s.dispatch(ctx, req)
+		_ = o.write(response{JSONRPC: "2.0", ID: req.ID, Result: result, Error: rerr})
+	}
+	if req.Method != "tools/call" {
+		answer()
+		return
+	}
+	calls.Add(1)
+	go func() {
+		defer calls.Done()
+		answer()
+	}()
 }
 
 // parseError answers a line that cannot be read (not JSON, or over maxLine): its id is unknown, so it is null
@@ -173,16 +233,6 @@ func (s *server) handleLine(ctx context.Context, line []byte, out io.Writer) err
 func parseError() response {
 	return response{JSONRPC: "2.0", ID: json.RawMessage("null"),
 		Error: &rpcError{Code: codeParseError, Message: "parse error"}}
-}
-
-// writeResponse sends one response line.
-func writeResponse(out io.Writer, resp response) error {
-	data, err := json.Marshal(resp)
-	if err != nil {
-		return err
-	}
-	_, err = out.Write(append(data, '\n'))
-	return err
 }
 
 func (s *server) dispatch(ctx context.Context, req request) (any, *rpcError) {

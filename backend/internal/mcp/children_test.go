@@ -1,0 +1,245 @@
+package mcp
+
+import (
+	"bufio"
+	"encoding/json"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/trick77/flow/internal/flowdproto"
+)
+
+// fakeFlowd is a flowd.sock that records each control request and answers it with reply, one line per connection.
+type fakeFlowd struct {
+	path  string
+	reply string
+	mu    sync.Mutex
+	reqs  []flowdproto.SocketControl
+}
+
+// startFlowd listens on a short socket path (unix socket paths are bounded) and serves until the test ends.
+func startFlowd(t *testing.T, reply string) *fakeFlowd {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	f := &fakeFlowd{path: filepath.Join(dir, "f.sock"), reply: reply}
+	ln, err := net.Listen("unix", f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			line, err := bufio.NewReader(conn).ReadBytes('\n')
+			if err == nil {
+				var req flowdproto.SocketControl
+				_ = json.Unmarshal(line, &req)
+				f.mu.Lock()
+				f.reqs = append(f.reqs, req)
+				f.mu.Unlock()
+				_, _ = conn.Write([]byte(f.reply + "\n"))
+			}
+			_ = conn.Close()
+		}
+	}()
+	return f
+}
+
+func (f *fakeFlowd) requests() []flowdproto.SocketControl {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]flowdproto.SocketControl(nil), f.reqs...)
+}
+
+// childServer is a session's server with a token, talking to socket.
+func childServer(socket string) *server {
+	s := newServer("/nonexistent", "s1", "p1", "tok")
+	s.socket = socket
+	return s
+}
+
+func toolCall(name, args string) string {
+	return `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + name + `","arguments":` + args + `}}`
+}
+
+// relayed calls the tool against a fake flowd answering reply and returns the result and the one request it got.
+func relayed(t *testing.T, reply, name, args string) (callResult, flowdproto.SocketControl) {
+	t.Helper()
+	f := startFlowd(t, reply)
+	res := callWith(t, childServer(f.path), toolCall(name, args))
+	reqs := f.requests()
+	if len(reqs) != 1 {
+		t.Fatalf("%s: %d requests to flowd", name, len(reqs))
+	}
+	r := reqs[0]
+	if r.Op != flowdproto.SocketOpControl || r.Token != "tok" || r.Session != "s1" {
+		t.Errorf("%s: request %+v", name, r)
+	}
+	return res, r
+}
+
+func wantText(t *testing.T, what string, res callResult, isError bool, text string) {
+	t.Helper()
+	if (res.IsError != nil && *res.IsError) != isError || res.Content[0].Text != text {
+		t.Errorf("%s: %+v (isError %v), want %q (isError %v)", what, res.Content[0].Text, res.IsError, text, isError)
+	}
+}
+
+func TestCreateSession(t *testing.T) {
+	res, req := relayed(t,
+		`{"id":"r","data":{"session":"c1","title":"Fix \"x\"","repos":["o/a","o/b"],"mode":"plan","status":"idle"}}`,
+		"create_session", `{"title":"Fix \"x\"","prompt":"Do it.","repos":["o/a","o/b"],"mode":"plan"}`)
+	if req.Kind != flowdproto.ControlChildCreate ||
+		string(req.Data) != `{"title":"Fix \"x\"","prompt":"Do it.","repos":["o/a","o/b"],"mode":"plan"}` {
+		t.Errorf("request %s %s", req.Kind, req.Data)
+	}
+	wantText(t, "create", res, false, `c1 "Fix \"x\"" status=idle mode=plan repos=o/a,o/b`+"\n"+childCreated)
+
+	_, req = relayed(t, `{"id":"r","data":{"session":"c1","title":"T","status":"idle"}}`, "create_session",
+		`{"title":"T","prompt":"P","provider":"claude","model":"m"}`)
+	if string(req.Data) != `{"title":"T","prompt":"P","repos":null,"provider":"claude","model":"m"}` {
+		t.Errorf("request data %s", req.Data)
+	}
+}
+
+func TestSendMessage(t *testing.T) {
+	res, req := relayed(t, `{"id":"r"}`, "send_message", `{"session":"c1","text":"Go on."}`)
+	if req.Kind != flowdproto.ControlChildSend || string(req.Data) != `{"session":"c1","text":"Go on."}` {
+		t.Errorf("request %s %s", req.Kind, req.Data)
+	}
+	wantText(t, "send", res, false, childSent)
+}
+
+func TestGetStatus(t *testing.T) {
+	res, req := relayed(t,
+		`{"id":"r","data":{"session":"c1","title":"T","repos":[],"mode":"default","status":"done","lastText":"Done.\nAll green."}}`,
+		"get_status", `{"session":"c1"}`)
+	if req.Kind != flowdproto.ControlChildStatus || string(req.Data) != `{"session":"c1"}` {
+		t.Errorf("request %s %s", req.Kind, req.Data)
+	}
+	wantText(t, "status", res, false, `c1 "T" status=done mode=default`+"\n  Done.\n  All green.")
+}
+
+func TestListSessions(t *testing.T) {
+	res, req := relayed(t, `{"id":"r","data":[]}`, "list_sessions", `{}`)
+	if req.Kind != flowdproto.ControlChildList || string(req.Data) != `{}` {
+		t.Errorf("request %s %s", req.Kind, req.Data)
+	}
+	wantText(t, "empty list", res, false, childNone)
+
+	res, _ = relayed(t, `{"id":"r","data":[{"session":"c1","title":"A","repos":["o/a"],"mode":"plan","status":"working",`+
+		`"lastText":"not shown"},{"session":"c2","title":"B","mode":"default","status":"done"}]}`, "list_sessions", `{}`)
+	wantText(t, "list", res, false, `c1 "A" status=working mode=plan repos=o/a`+"\n"+`c2 "B" status=done mode=default`)
+}
+
+func TestWaitForSessions(t *testing.T) {
+	const working = `{"id":"r","data":[{"session":"c1","title":"A","mode":"plan","status":"done","lastText":"ok"},` +
+		`{"session":"c2","title":"B","mode":"plan","status":"working"}]}`
+	res, req := relayed(t, working, "wait_for_sessions", `{"sessions":["c1","c2"],"any":true,"timeout_seconds":30}`)
+	if req.Kind != flowdproto.ControlChildWait ||
+		string(req.Data) != `{"sessions":["c1","c2"],"any":true,"timeoutSeconds":30}` {
+		t.Errorf("request %s %s", req.Kind, req.Data)
+	}
+	wantText(t, "wait", res, false, `c1 "A" status=done mode=plan`+"\n  ok\n"+`c2 "B" status=working mode=plan`+"\n"+childStillWorking)
+
+	// Done, failed and waiting for the owner end a wait: no "still working" line.
+	res, _ = relayed(t, `{"id":"r","data":[{"session":"c1","title":"A","mode":"plan","status":"failed"},`+
+		`{"session":"c2","title":"B","mode":"plan","status":"question"}]}`, "wait_for_sessions", `{"sessions":["c1","c2"]}`)
+	wantText(t, "settled", res, false, `c1 "A" status=failed mode=plan`+"\n"+`c2 "B" status=question mode=plan`)
+
+	for _, c := range []struct {
+		args string
+		want int
+	}{
+		{`{"sessions":["c1"]}`, waitDefault},
+		{`{"sessions":["c1"],"timeout_seconds":0}`, 120},
+		{`{"sessions":["c1"],"timeout_seconds":-5}`, 120},
+		{`{"sessions":["c1"],"timeout_seconds":9999}`, 600},
+		{`{"sessions":["c1"],"timeout_seconds":600}`, waitMax},
+	} {
+		_, req := relayed(t, `{"id":"r","data":[]}`, "wait_for_sessions", c.args)
+		var data flowdproto.ChildWait
+		if err := json.Unmarshal(req.Data, &data); err != nil || data.TimeoutSeconds != c.want || data.Any {
+			t.Errorf("%s: data %s, want timeout %d", c.args, req.Data, c.want)
+		}
+	}
+}
+
+func TestChildRefused(t *testing.T) {
+	res, _ := relayed(t, `{"id":"r","error":"forbidden"}`, "send_message", `{"session":"c9","text":"x"}`)
+	wantText(t, "refused", res, true, "forbidden")
+
+	res, _ = relayed(t, `{"id":"r","error":"forbidden","data":"not a session you started"}`, "get_status",
+		`{"session":"c9"}`)
+	wantText(t, "refused with detail", res, true, "forbidden: not a session you started")
+
+	res, _ = relayed(t, `{"id":"r","error":"invalid","data":{"field":"repos"}}`, "create_session",
+		`{"title":"T","prompt":"P"}`)
+	wantText(t, "refused with object data", res, true, "invalid")
+
+	res, _ = relayed(t, `not json`, "list_sessions", `{}`)
+	wantText(t, "unreadable answer", res, true, childUnreachable)
+
+	res, _ = relayed(t, `{"id":"r","data":"x"}`, "get_status", `{"session":"c1"}`)
+	wantText(t, "answer of the wrong shape", res, true, childBadReply)
+}
+
+func TestChildUnreachable(t *testing.T) {
+	dir, err := os.MkdirTemp("", "mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	res := callWith(t, childServer(filepath.Join(dir, "none.sock")), toolCall("list_sessions", `{}`))
+	wantText(t, "no socket", res, true, childUnreachable)
+}
+
+func TestChildNoToken(t *testing.T) {
+	f := startFlowd(t, `{"id":"r","data":[]}`)
+	for _, c := range []struct{ session, token string }{{"s1", ""}, {"", "tok"}} {
+		s := newServer("/nonexistent", c.session, "", c.token)
+		s.socket = f.path
+		res := callWith(t, s, toolCall("list_sessions", `{}`))
+		wantText(t, "session "+c.session+" token "+c.token, res, true, childNoSession)
+	}
+	if n := len(f.requests()); n != 0 {
+		t.Errorf("%d requests to flowd", n)
+	}
+}
+
+func TestChildBadArgs(t *testing.T) {
+	f := startFlowd(t, `{"id":"r","data":[]}`)
+	s := childServer(f.path)
+	for _, c := range []struct{ tool, args, want string }{
+		{"create_session", `{}`, childCreateArgs},
+		{"create_session", `{"title":"T"}`, childCreateArgs},
+		{"create_session", `{"title":"","prompt":"P"}`, childCreateArgs},
+		{"create_session", `{"title":"T","prompt":"P","repos":"o/a"}`, childCreateArgs},
+		{"create_session", `{"title":1,"prompt":"P"}`, childCreateArgs},
+		{"send_message", `{"session":"c1"}`, childSendArgs},
+		{"send_message", `{"session":"c1","text":5}`, childSendArgs},
+		{"get_status", `{}`, childStatusArgs},
+		{"get_status", `{"session":["c1"]}`, childStatusArgs},
+		{"wait_for_sessions", `{}`, childWaitArgs},
+		{"wait_for_sessions", `{"sessions":[]}`, childWaitArgs},
+		{"wait_for_sessions", `{"sessions":[""]}`, childWaitArgs},
+		{"wait_for_sessions", `{"sessions":["c1"],"timeout_seconds":1.5}`, childWaitArgs},
+		{"wait_for_sessions", `{"sessions":["c1"],"any":"yes"}`, childWaitArgs},
+	} {
+		res := callWith(t, s, toolCall(c.tool, c.args))
+		wantText(t, c.tool+" "+c.args, res, true, c.want)
+	}
+	if n := len(f.requests()); n != 0 {
+		t.Errorf("%d requests to flowd", n)
+	}
+}

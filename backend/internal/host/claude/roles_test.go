@@ -20,7 +20,8 @@ func TestRole(t *testing.T) {
 		{Name: "reviewer", Model: "claude-haiku-5-5"},
 	})
 	if !strings.HasPrefix(prompt, "## Orchestrated session") || strings.HasSuffix(prompt, "\n") ||
-		!strings.Contains(prompt, "the `Explore` subagent") {
+		!strings.Contains(prompt, "the `Explore` subagent") || !strings.Contains(prompt, "`create_session`") ||
+		!strings.Contains(prompt, "`wait_for_sessions`") {
 		t.Errorf("prompt %q", prompt)
 	}
 	if len(defs) != 2 {

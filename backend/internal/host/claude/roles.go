@@ -84,6 +84,10 @@ const orchestratorPrompt = "## Orchestrated session\n\n" +
 	"- After each run: confirm only the briefed files changed and the check passed, read the diff, then commit.\n" +
 	"- Review findings for one unit go back as ONE follow-up brief. " +
 	"Two failed briefs on the same defect: stop and tell the user.\n" +
+	"- A started session (`create_session`) is for a unit that runs on its own while you go on: its own branch, " +
+	"its own turns, visible to the owner. A subagent is for a result you need now. Never pass `provider` or `model` " +
+	"to `create_session`. Its report arrives as a message after your turn ends: do not poll, and use " +
+	"`wait_for_sessions` only for a result this turn needs.\n" +
 	"- Never set `run_in_background`, `model` or `effort` on a subagent call."
 
 const exploreDescription = "Read-only search across the codebase: finds code, patterns and facts, reports them " +

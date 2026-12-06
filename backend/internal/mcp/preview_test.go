@@ -34,7 +34,7 @@ func previewServer(t *testing.T, cfg string) (*server, string) {
 	if err := os.WriteFile(specPath, spec, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s := newServer("/nonexistent", previewSession, "")
+	s := newServer("/nonexistent", previewSession, "", "")
 	s.previewFile = filepath.Join(root, "preview.json")
 	s.specFile = func(id string) string {
 		if id != previewSession {
