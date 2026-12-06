@@ -93,6 +93,22 @@ func runs(t *testing.T, counter string) int {
 	return bytes.Count(b, []byte("ran\n"))
 }
 
+// waitRuns polls the counter until the script ran at least want times, failing the test after 30 s.
+func waitRuns(t *testing.T, counter string, want int) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		n := runs(t, counter)
+		if n >= want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the script ran %d times, awaited %d", n, want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // The setup script runs once, in a detached worktree at origin's commit (removed afterwards), with its output and
 // status in the log and the commit and blob it ran from in the result; asking again (a later bring-up of the same
 // instance) reports the job, never runs it.
@@ -214,9 +230,7 @@ func TestSetupJob_flowdRestartAndCutOff(t *testing.T) {
 	if _, err := r2.api.StartJob(ctx, setupSpec); err != nil {
 		t.Fatal(err)
 	}
-	for runs(t, counter2) == 0 {
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitRuns(t, counter2, 1)
 	_ = r2.units.Stop(ctx, layout.JobUnit(setupSpec.ID))
 	st, err := r2.api.Job(ctx, setupSpec.ID)
 	if err != nil || st.Done || st.Running() {
@@ -225,9 +239,7 @@ func TestSetupJob_flowdRestartAndCutOff(t *testing.T) {
 	if st, err := r2.api.StartJob(ctx, setupSpec); err != nil || !st.Running() {
 		t.Fatalf("restart of a cut-off job: %+v, %v", st, err)
 	}
-	for runs(t, counter2) < 2 {
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitRuns(t, counter2, 2)
 	if lines := r2.jobLog(setupSpec.ID); len(lines) == 0 || !strings.HasPrefix(lines[0], "[flow] .flow/setup.sh of") {
 		t.Errorf("log of the second run %q", lines)
 	}
@@ -256,10 +268,25 @@ func TestRunJob_stopSignalIsNoResult(t *testing.T) {
 			slog.New(slog.DiscardHandler))
 	}()
 	var pid int
+	deadline := time.After(30 * time.Second)
 	for pid == 0 {
 		b, _ := os.ReadFile(pidFile)
-		pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
-		time.Sleep(5 * time.Millisecond)
+		if pid, _ = strconv.Atoi(strings.TrimSpace(string(b))); pid != 0 {
+			break
+		}
+		select {
+		case err := <-done:
+			log, _ := os.ReadFile(filepath.Join(out, "log"))
+			t.Fatalf("runJob ended before the script started: %v; log: %s", err, log)
+		case <-deadline:
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+			}
+			t.Fatal("the setup script wrote no pid within 30s")
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
 	_ = syscall.Kill(-pid, syscall.SIGTERM)
 	time.Sleep(50 * time.Millisecond)
