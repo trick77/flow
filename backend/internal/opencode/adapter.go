@@ -362,11 +362,15 @@ type run struct {
 	// limits is the context limit of each model the server lists (ModelLimits), by "<providerID>/<modelID>"; nil until
 	// the first answer. limitsC brings each call's answer back into the loop, limitsBusy is a call in flight, and
 	// limitsAsked are the models a step of the open turn named that the map lacked, asked for once each per turn
-	// (newTurn clears them). limitsLogged: a failed call was logged; the limit just stays unknown.
+	// (newTurn clears them). limitsWanted are the models a step of the open turn named that the map lacked while a call
+	// was in flight: those a good answer still lacks are asked for together with one call, dropped on a failed answer
+	// (newTurn clears them too).
+	// limitsLogged: a failed call was logged; the limit just stays unknown.
 	limits       map[string]int64
 	limitsC      chan limitsAnswer
 	limitsBusy   bool
 	limitsAsked  map[string]bool
+	limitsWanted map[string]bool
 	limitsLogged bool
 	// window, windowModel and windowStep are the context window the last turn ended with, the model and the step it
 	// came from: the next turn starts from them, so its turn.ended carries the value even when none of its steps
@@ -571,7 +575,10 @@ func (r *run) askLimits(model string) {
 
 // limitsAnswered takes a ModelLimits answer into the map. A failure is logged once a run and leaves the limits unknown:
 // the context window is then reported without one. A limit that arrives after the current value went out without it
-// (or with another) is announced at once (lateLimit).
+// (or with another) is announced at once (lateLimit). The models steps named while the call was in flight
+// (limitsWanted) that the answer still lacks are all asked for with one call, whose answer is the whole list: each
+// counts as asked for the turn. A failure drops them and asks nothing, so the server is not called again at once: the
+// next step on such a model asks.
 func (r *run) limitsAnswered(a limitsAnswer) {
 	r.limitsBusy = false
 	if a.err != nil {
@@ -579,6 +586,7 @@ func (r *run) limitsAnswered(a limitsAnswer) {
 			r.a.cfg.Log.Warn("opencode model limits not read", "err", a.err)
 			r.limitsLogged = true
 		}
+		r.limitsWanted = nil
 		return
 	}
 	if r.limits == nil {
@@ -586,6 +594,21 @@ func (r *run) limitsAnswered(a limitsAnswer) {
 	}
 	maps.Copy(r.limits, a.limits)
 	r.lateLimit()
+	ask := ""
+	for model := range r.limitsWanted {
+		if _, ok := r.limits[model]; ok || r.limitsAsked[model] {
+			continue
+		}
+		if r.limitsAsked == nil {
+			r.limitsAsked = map[string]bool{}
+		}
+		r.limitsAsked[model] = true
+		ask = model
+	}
+	r.limitsWanted = nil
+	if ask != "" {
+		r.askLimits(ask)
+	}
 }
 
 // lateLimit announces the limit of the current context value's model when the value went out without it or with
@@ -613,12 +636,19 @@ func (r *run) lateLimit() {
 
 // wantLimit asks for the limits again when a step (a frame or the record) runs on a model the map lacks (the server may
 // have learned it since): at most once per model and turn, whatever the answer (newTurn clears the asks), and not while
-// a call is in flight, whose answer may hold it.
+// a call is in flight, whose answer may hold it: a good answer that does not asks for it then (limitsWanted).
 func (r *run) wantLimit(model string) {
-	if model == "" || r.limitsBusy || r.limitsAsked[model] {
+	if model == "" || r.limitsAsked[model] {
 		return
 	}
 	if _, ok := r.limits[model]; ok {
+		return
+	}
+	if r.limitsBusy {
+		if r.limitsWanted == nil {
+			r.limitsWanted = map[string]bool{}
+		}
+		r.limitsWanted[model] = true
 		return
 	}
 	if r.limitsAsked == nil {
@@ -639,6 +669,7 @@ func (r *run) newTurn(t *turn) *turn {
 	t.limitOf = r.limitOf
 	t.context, t.contextModel, t.contextStep = r.window, r.windowModel, r.windowStep
 	r.limitsAsked = nil
+	r.limitsWanted = nil
 	return t
 }
 
