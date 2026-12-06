@@ -92,18 +92,10 @@ func TestDiff(t *testing.T) {
 	}
 
 	// A base file turned symlink: git patches the type change as two sections under one name-status entry, which
-	// must not shift the hunks of the files after it. The base is moved to HEAD for this (the spec's baseSha).
+	// must not shift the hunks of the files after it. The base is moved to HEAD for this by moving origin/master there.
 	gitRun(t, wt, "add", "-A")
 	gitRun(t, wt, "commit", "--quiet", "-m", "all")
-	s := New(Options{Root: r.root})
-	sp, err := s.readSpec("s1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sp.Worktrees[0].BaseSHA = gitOut(t, wt, "rev-parse", "HEAD")
-	if err := s.writeSpec(sp); err != nil {
-		t.Fatal(err)
-	}
+	gitRun(t, wt, "update-ref", "refs/remotes/origin/master", "HEAD")
 	_ = os.Remove(filepath.Join(wt, "new.txt"))
 	if err := os.Symlink("README", filepath.Join(wt, "new.txt")); err != nil {
 		t.Fatal(err)
@@ -116,6 +108,100 @@ func TestDiff(t *testing.T) {
 	if len(d.Files) != 2 || d.Files[0].Path != "new.txt" || d.Files[1].Path != "zz-last.txt" ||
 		len(d.Files[1].Hunks) != 1 || strings.Join(d.Files[1].Hunks[0].Lines, ",") != "+last" {
 		t.Errorf("after a type change: %+v", d.Files)
+	}
+}
+
+// A branch rebased onto a newer master diffs against that master: only its own work, not what was merged meanwhile.
+// Without the base ref the cut commit stands in.
+func TestDiff_afterRebase(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit"))
+	if err := os.WriteFile(filepath.Join(wt, "mine.txt"), []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, wt, "add", "mine.txt")
+	gitRun(t, wt, "commit", "--quiet", "-m", "mine")
+	other := filepath.Join(t.TempDir(), "other")
+	gitRun(t, "", "clone", "--quiet", filepath.Join(r.base, "trick77/toolkit.git"), other)
+	if err := os.WriteFile(filepath.Join(other, "theirs.txt"), []byte("theirs\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, other, "add", "theirs.txt")
+	gitRun(t, other, "commit", "--quiet", "-m", "theirs")
+	gitRun(t, other, "push", "--quiet", "origin", "HEAD:master")
+	gitRun(t, wt, "fetch", "--quiet", "origin")
+	gitRun(t, wt, "rebase", "--quiet", "origin/master")
+
+	paths := func(d apitypes.Diff) []string {
+		var out []string
+		for _, f := range d.Files {
+			out = append(out, f.Path)
+		}
+		return out
+	}
+	d, err := r.api.Diff(ctx, "s1", "trick77/toolkit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := paths(d); !slices.Equal(got, []string{"mine.txt"}) {
+		t.Errorf("after a rebase: %v", got)
+	}
+	if want := gitOut(t, wt, "rev-parse", "origin/master"); d.BaseSHA != want {
+		t.Errorf("base %s, want origin/master %s", d.BaseSHA, want)
+	}
+
+	gitRun(t, wt, "update-ref", "-d", "refs/remotes/origin/master")
+	sp, err := New(Options{Root: r.root}).readSpec("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err = r.api.Diff(ctx, "s1", "trick77/toolkit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cut := sp.Worktrees[0].BaseSHA; cut == "" || d.BaseSHA != cut {
+		t.Errorf("without origin/master: base %s, want the cut commit %s", d.BaseSHA, cut)
+	}
+	if got := paths(d); !slices.Equal(got, []string{"mine.txt", "theirs.txt"}) {
+		t.Errorf("without origin/master: %v", got)
+	}
+}
+
+// A base ref with no common history, or no base at all, is an error, never a diff against some other commit.
+func TestDiff_baseErrors(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit"))
+	orphan := gitOut(t, wt, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit-tree", "HEAD^{tree}", "-m",
+		"orphan")
+	gitRun(t, wt, "update-ref", "refs/remotes/origin/master", orphan)
+	if _, err := r.api.Diff(ctx, "s1", "trick77/toolkit"); err == nil ||
+		!strings.Contains(err.Error(), "merge-base of HEAD and origin/master") {
+		t.Errorf("unrelated base: %v", err)
+	}
+
+	gitRun(t, wt, "update-ref", "-d", "refs/remotes/origin/master")
+	s := New(Options{Root: r.root})
+	sp, err := s.readSpec("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp.Worktrees[0].BaseSHA = ""
+	if err := s.writeSpec(sp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.api.Diff(ctx, "s1", "trick77/toolkit"); err == nil ||
+		!strings.Contains(err.Error(), "resolve origin/master") {
+		t.Errorf("no base: %v", err)
 	}
 }
 

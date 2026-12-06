@@ -1167,8 +1167,10 @@ type DiffFile struct {
 
 // Diff is part of the contract.
 type Diff struct {
-	Repo    string     `json:"repo"`
-	BaseRef string     `json:"baseRef"`
+	Repo    string `json:"repo"`
+	BaseRef string `json:"baseRef"`
+	// Merge-base of HEAD and baseRef (follows a rebase); the commit the worktree was cut from only when baseRef does
+	// not resolve.
 	BaseSHA string     `json:"baseSha"`
 	Files   []DiffFile `json:"files"`
 	// Files left out past the file-count or size limit.

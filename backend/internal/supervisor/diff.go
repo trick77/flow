@@ -17,10 +17,11 @@ import (
 // to gitdiff (gitdiff.MaxFiles and the byte and line limits there), not this package.
 const diffWait = 2 * time.Minute
 
-// Diff implements flowdproto.API: the worktree of repo (owner/name) against the base commit it was cut from
-// (the spec's baseSha), committed and uncommitted changes and untracked files (.gitignore respected), as git sees
-// them now. Untracked files are taken in as intent-to-add entries of a temporary index beside the worktree's own,
-// never the real one: the agent's staging stays as it is. Output from git is read bounded (see the limits above).
+// Diff implements flowdproto.API: the worktree of repo (owner/name) against the merge-base of HEAD and BaseRef
+// (follows a rebase; the cut commit, the spec's baseSha, only when BaseRef does not resolve), committed and
+// uncommitted changes and untracked files (.gitignore respected), as git sees them now. Untracked files are taken
+// in as intent-to-add entries of a temporary index beside the worktree's own, never the real one: the agent's
+// staging stays as it is. Output from git is read bounded (see the limits above).
 func (s *Supervisor) Diff(ctx context.Context, id, repo string) (apitypes.Diff, error) {
 	sp, err := s.readSpec(id)
 	if err != nil {
@@ -37,11 +38,14 @@ func (s *Supervisor) Diff(ctx context.Context, id, repo string) (apitypes.Diff, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, diffWait)
 	defer cancel()
-	base := w.BaseSHA
-	if base == "" {
-		if base, err = s.git(ctx, dir, "rev-parse", "--verify", w.BaseRef+"^{commit}"); err != nil {
-			return apitypes.Diff{}, err
+	base := ""
+	ref, err := s.git(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", w.BaseRef+"^{commit}")
+	if err != nil {
+		if base = w.BaseSHA; base == "" {
+			return apitypes.Diff{}, fmt.Errorf("resolve %s: %w", w.BaseRef, err)
 		}
+	} else if base, err = s.git(ctx, dir, "merge-base", "--end-of-options", "HEAD", ref); err != nil {
+		return apitypes.Diff{}, fmt.Errorf("merge-base of HEAD and %s: %w", w.BaseRef, err)
 	}
 	index, err := s.git(ctx, dir, "rev-parse", "--git-path", "index")
 	if err != nil {

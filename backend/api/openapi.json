@@ -439,7 +439,7 @@
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }, { "$ref": "#/components/parameters/RepoID" }],
       "get": {
         "tags": ["review"], "operationId": "getSessionDiff", "x-flow-area": "review",
-        "summary": "Diff of one worktree", "description": "Working tree against the base commit the worktree was cut from (baseSha): commits on the branch, uncommitted changes and untracked files (.gitignore respected); computed by flowd in the sandbox without touching the worktree's index. Bounded: binary files are summarized (binary, no hunks), a file past 5000 diff lines or the 4 MiB patch budget keeps its counts and is truncated, files past 2000 are left out (Diff.truncated). A sandbox that does not run is sandbox_unavailable and never started for it.",
+        "summary": "Diff of one worktree", "description": "Working tree against where its branch leaves baseRef now (baseSha: merge-base of HEAD and baseRef, follows a rebase; the commit the worktree was cut from only when baseRef does not resolve): commits on the branch, uncommitted changes and untracked files (.gitignore respected); computed by flowd in the sandbox without touching the worktree's index. Bounded: binary files are summarized (binary, no hunks), a file past 5000 diff lines or the 4 MiB patch budget keeps its counts and is truncated, files past 2000 are left out (Diff.truncated). A sandbox that does not run is sandbox_unavailable and never started for it.",
         "responses": { "200": { "description": "The diff.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Diff" } } } }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
@@ -1363,7 +1363,7 @@
         "properties": {
           "repo": { "type": "string" },
           "baseRef": { "type": "string" },
-          "baseSha": { "type": "string" },
+          "baseSha": { "type": "string", "description": "Merge-base of HEAD and baseRef (follows a rebase); the commit the worktree was cut from only when baseRef does not resolve." },
           "files": { "type": "array", "items": { "$ref": "#/components/schemas/DiffFile" } },
           "truncated": { "type": "boolean", "description": "Files left out past the file-count or size limit." }
         }
