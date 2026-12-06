@@ -183,13 +183,15 @@ func serve(logs *logstore.Store) (err error) {
 		} else {
 			close(previewPushed)
 		}
-		// Runs before db.Close (defers run last first): background title calls, the idle rule, the janitor and the
-		// preview log push end with base and are waited for, so none touches the database after it closed. Push
-		// deliveries have their own timeouts and are waited for too.
+		// Runs before db.Close (defers run last first): background title calls, the idle rule, the recap pass, the
+		// janitor and the preview log push end with base and are waited for, so none touches the database after it
+		// closed. A recap call cut off by base stores nothing and is redone after the restart, so it needs no flush
+		// like the titles. Push deliveries have their own timeouts and are waited for too.
 		defer func() {
 			cancel()
 			svc.WaitSettle()
 			svc.WaitIdle()
+			svc.WaitRecap()
 			manager.WaitJanitor()
 			<-previewPushed
 			if !svc.FlushTitles(titleFlushTimeout) {
@@ -226,7 +228,8 @@ func logHelperOff(log *slog.Logger) {
 	log.Info("helper model off: BACKEND_HELPER_MODEL unset, session titles are the first message's first line")
 }
 
-// attachHelper builds the helper service for h and hands it the session titles; without a model it does nothing.
+// attachHelper builds the helper service for h and hands it the session titles and recaps; without a model it does
+// nothing.
 // llmwire reads its variables through lookup: nil is the process environment, tests pass a map. The "on" line comes
 // once the helper is attached, so it never shows for one that failed to build or is not used.
 func attachHelper(svc *sessions.Service, h config.Helper, lookup func(string) (string, bool), meter helper.Meter,
@@ -239,6 +242,7 @@ func attachHelper(svc *sessions.Service, h config.Helper, lookup func(string) (s
 		return nil
 	}
 	svc.Titles = titles
+	svc.Recaps = titles
 	logHelperOn(log, titles)
 	return nil
 }
@@ -415,6 +419,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	go gh.Run(ctx)
 	svc.GoSettle(ctx)
 	svc.GoIdle(ctx)
+	svc.GoRecap(ctx)
 	areas.Profile = &profile.API{Store: profile.SQL{DB: db}, Changed: creds.Changed, Publish: publish,
 		Sync: func(ctx context.Context) (profile.ConfigSync, bool, error) { return cs.Start(ctx, nil) }}
 	areas.Connections = &credentials.API{Service: creds, GitHub: gh}

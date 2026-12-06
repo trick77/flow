@@ -21,6 +21,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/projects"
@@ -52,6 +53,12 @@ type Meter interface {
 // title. It bounds its own call.
 type Titler interface {
 	Title(ctx context.Context, sessionID, projectID, text string) (title string, ok bool)
+}
+
+// Recapper writes a session's next recap entry and its recap from the entries so far and what happened since
+// (*helper.Service is one): ok false stores nothing. It bounds its own call.
+type Recapper interface {
+	Recap(ctx context.Context, sessionID, projectID string, in helper.RecapInput) (helper.RecapResult, bool)
 }
 
 // Service is the sessions area's core: creation with worktrees, the host of a session, and following every
@@ -114,11 +121,19 @@ type Service struct {
 	// IdleStopAfter is how long a running host goes without activity before RunIdle stops it
 	// (BACKEND_SESSION_IDLE_STOP); 0 turns the rule off. IdleTick is how often RunIdle looks (0: DefaultIdleTick).
 	IdleStopAfter, IdleTick time.Duration
+	// Recaps, when set, writes the recap entries of sessions whose finished turns no entry covers (RunRecap,
+	// internal/helper); nil: no recaps.
+	Recaps Recapper
+	// RecapQuiet is how long a session stays quiet before its turns are recapped (0: DefaultRecapQuiet); RecapTick is
+	// how often RunRecap looks (0: DefaultRecapTick).
+	RecapQuiet, RecapTick time.Duration
 
 	// settling holds RunSettle started by GoSettle (WaitSettle waits for it).
 	settling sync.WaitGroup
 	// idling holds RunIdle started by GoIdle (WaitIdle waits for it).
 	idling sync.WaitGroup
+	// recapping holds RunRecap started by GoRecap (WaitRecap waits for it).
+	recapping sync.WaitGroup
 	// titling holds the background title calls (FlushTitles and tests wait for them).
 	titling sync.WaitGroup
 	// recovering holds the read-backs of the sessions' schedules after Start (tests wait for them); recoverOne lets
@@ -155,6 +170,10 @@ type Service struct {
 	worktreesUnsure map[string]bool
 	// flushing: FlushTitles began, no title call starts any more (guarded by mu, as titling.Go is).
 	flushing bool
+	// recapBusy holds the sessions a recap run is under way for; recapFails the failures of each since its last
+	// success, in memory only: a restart asks again with the full budget. Both pruned to the due list every pass.
+	recapBusy  map[string]bool
+	recapFails map[string]recapFail
 
 	// toolSets is, per session, the tool set "session tools" last logged: init comes with every turn, the line only
 	// on a change. Dropped when the session's follower ends.
