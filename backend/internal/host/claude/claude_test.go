@@ -906,24 +906,25 @@ func TestRecord_flag(t *testing.T) {
 // stderr goes to the journal up to its cap and is drained beyond it.
 func TestStderr_capped(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, opts{stderrCap: 64 << 10})
+	r := newRig(t, opts{stderrCap: 64 << 10, kill: 30 * time.Second})
 	r.send("m1", "noisy")
 	evs := r.waitKind(event.KindTurnEnded, 1)
 	if te, _ := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
 		t.Errorf("turn %+v", te)
 	}
 	r.stop()
-	j := r.journal.String()
-	if n := strings.Count(j, "sidecar stderr\" line=eeee"); n == 0 || n > (64<<10)/100+1 {
-		t.Errorf("%d stderr lines journalled", n)
-	}
-	if !strings.Contains(j, "over its cap") || !strings.Contains(j, "sidecar stderr dropped") {
-		t.Error("the cap is not journalled")
-	}
 	for _, e := range evs {
 		if strings.Contains(string(e.Data), "eeee") {
 			t.Fatal("stderr reached the event log")
 		}
+	}
+	// The dropped line is written at the stderr reader's EOF, which may come after the stop returns.
+	// KillWait outlasts the wait, so only a real EOF passes, not the fallback closing the pipe after KillWait.
+	r.waitJournal("over its cap")
+	r.waitJournal("sidecar stderr dropped")
+	j := r.journal.String()
+	if n := strings.Count(j, "sidecar stderr\" line=eeee"); n == 0 || n > (64<<10)/100+1 {
+		t.Errorf("%d stderr lines journalled", n)
 	}
 }
 
