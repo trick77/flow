@@ -360,6 +360,109 @@ describe("AuthGate", () => {
     expect(screen.getByRole("link", { name: en.shell.signIn })).toBeVisible();
   });
 
+  describe("returning to the address after sign-in", () => {
+    const key = "flow.returnTo";
+    const signedOut = { body: { signedIn: false, mode: "oidc" } };
+
+    async function renderInside() {
+      await act(async () => {
+        render(
+          <AuthGate>
+            <p>inside</p>
+          </AuthGate>,
+        );
+      });
+    }
+
+    function address() {
+      return window.location.pathname + window.location.search;
+    }
+
+    beforeEach(() => {
+      window.sessionStorage.clear();
+    });
+
+    afterEach(() => {
+      window.sessionStorage.clear();
+      window.history.replaceState(null, "", "/");
+    });
+
+    it("opens the address a signed-out visit asked for", async () => {
+      window.history.pushState(null, "", "/session/x");
+      serve({ "GET /api/auth/session": signedOut });
+      const { unmount } = render(
+        <AuthGate>
+          <p>inside</p>
+        </AuthGate>,
+      );
+      await expectSignIn();
+      expect(window.sessionStorage.getItem(key)).toBe("/session/x");
+      unmount();
+
+      // The sign-in round trip ends on "/".
+      window.history.replaceState(null, "", "/");
+      serve({ "GET /api/auth/session": signedIn });
+      await renderInside();
+      expect(screen.getByText("inside")).toBeInTheDocument();
+      expect(address()).toBe("/session/x");
+      expect(window.sessionStorage.getItem(key)).toBeNull();
+    });
+
+    it("remembers an older session link as its path", async () => {
+      window.history.pushState(null, "", "/?session=x");
+      serve({ "GET /api/auth/session": signedOut });
+      await renderInside();
+      await expectSignIn();
+      expect(window.sessionStorage.getItem(key)).toBe("/session/x");
+    });
+
+    it("leaves an address other than / as it is", async () => {
+      window.history.pushState(null, "", "/settings");
+      window.sessionStorage.setItem(key, "/session/x");
+      serve({ "GET /api/auth/session": signedIn });
+      await renderInside();
+      expect(address()).toBe("/settings");
+      expect(window.sessionStorage.getItem(key)).toBeNull();
+    });
+
+    it.each(["//evil.example", "https://evil.example/", "/nope"])(
+      "never opens %s",
+      async (value) => {
+        window.sessionStorage.setItem(key, value);
+        serve({ "GET /api/auth/session": signedIn });
+        await renderInside();
+        expect(screen.getByText("inside")).toBeInTheDocument();
+        expect(window.location.href).toBe(`${window.location.origin}/`);
+        expect(window.sessionStorage.getItem(key)).toBeNull();
+      },
+    );
+
+    it("keeps the address through a refused sign-in", async () => {
+      window.sessionStorage.setItem(key, "/session/x");
+      window.history.pushState(null, "", "/?signin=failed");
+      serve({ "GET /api/auth/session": signedOut });
+      await renderInside();
+      await expectSignIn();
+      expect(window.sessionStorage.getItem(key)).toBe("/session/x");
+    });
+
+    it("remembers the address when the session runs out", async () => {
+      window.history.pushState(null, "", "/session/x");
+      serve({
+        "GET /api/auth/session": signedIn,
+        "GET /api/profile": { status: 401, body: { code: "unauthenticated" } },
+      });
+      await renderInside();
+      expect(screen.getByText("inside")).toBeInTheDocument();
+      expect(window.sessionStorage.getItem(key)).toBeNull();
+      await act(async () => {
+        await getProfile().catch(() => undefined);
+      });
+      await expectSignIn();
+      expect(window.sessionStorage.getItem(key)).toBe("/session/x");
+    });
+  });
+
   it("renders nothing until the session check answers", async () => {
     let answer: (r: Response) => void = () => {};
     vi.stubGlobal(
