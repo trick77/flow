@@ -264,3 +264,134 @@
   color: var(--color-danger);
   font-size: 0.75rem;
 }
+
+/* The session's recap under the header (Recap.tsx): one line, opening a
+   panel that floats over the timeline; pinned in place while the sandbox
+   does not run (.inline). Sans like the rest of the chrome. */
+.recap-bar {
+  position: relative;
+  flex: 0 0 auto;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--color-border-faint);
+}
+.recap-in {
+  position: relative;
+  max-width: 760px;
+  margin: 0 auto;
+}
+.recap-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  text-align: left;
+  color: var(--color-trace);
+  font-size: 0.8125rem;
+}
+.recap-btn:hover {
+  color: var(--color-trace-hover);
+}
+.recap-btn svg.i {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+.recap-btn .lbl {
+  flex: 0 0 auto;
+  color: var(--color-muted-2);
+}
+.recap-btn .txt {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink-dim);
+}
+.recap-btn .chev {
+  flex: 0 0 auto;
+}
+/* display: Tailwind's .inline utility would make the pinned panel inline. */
+.recap-pop {
+  display: block;
+  position: absolute;
+  top: calc(100% + 6px);
+  left: -16px;
+  right: -16px;
+  z-index: 30;
+  max-height: min(64vh, 560px);
+  overflow-y: auto;
+  padding: 16px 18px 10px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 10px;
+  background: var(--color-popover);
+  box-shadow: 0 18px 32px rgba(0, 0, 0, 0.38);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  line-height: 1.4rem;
+}
+.recap-pop.inline {
+  position: static;
+  margin: 0 0 14px;
+  max-height: none;
+  border-color: var(--color-border);
+  background: var(--color-card);
+  box-shadow: none;
+}
+.recap-text {
+  margin: 0;
+  color: var(--color-ink-bright);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.recap-meta,
+.recap-note {
+  margin: 8px 0 0;
+  color: var(--color-faint);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.recap-h {
+  margin: 16px 0 4px;
+  color: var(--color-muted-2);
+  font-size: 0.6875rem;
+  letter-spacing: 0.02em;
+  font-weight: 400;
+}
+.recap-entries {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.recap-entry {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  column-gap: 14px;
+  padding: 8px 0;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-ink-warm);
+  font-size: 0.8125rem;
+  line-height: 1.3rem;
+}
+.recap-entry time {
+  color: var(--color-faint);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.recap-entry span {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 900px) {
+  .recap-pop {
+    left: 0;
+    right: 0;
+  }
+}
+/* Phones: the time goes above its entry, the text needs the width. */
+@media (max-width: 600px) {
+  .recap-entry {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

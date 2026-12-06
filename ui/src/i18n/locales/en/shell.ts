@@ -97,6 +97,12 @@ export const shell = {
     "The sandbox did not finish stopping. Start it again to see this session's history and continue.",
   sandboxStarting: "Starting the sandbox…",
   startSandbox: "Start sandbox",
+  // The session's recap under the header and its panel.
+  recap: "Recap",
+  recapUpdated: "Updated {{at}}",
+  recapEntries_one: "{{n}} entry",
+  recapEntries_other: "{{n}} entries",
+  recapLoading: "Loading entries…",
   // In place of a part that failed to render; the button renders it again.
   panelBroken: "The diff could not be shown.",
   viewBroken: "This view could not be shown.",

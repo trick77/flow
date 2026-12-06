@@ -46,6 +46,7 @@ import {
   type Session,
   type SessionCreate,
   type SessionList,
+  type SessionRecap,
   type SessionUpdate,
   type SetupLog,
 } from "./types.gen";
@@ -273,6 +274,11 @@ export function getSessionDiff(
     "GET",
     `/api/sessions/${seg(sessionId)}/repos/${seg(repoId)}/diff`,
   );
+}
+
+// getSessionRecap is the session's recap with its entries, oldest first.
+export function getSessionRecap(sessionId: string): Promise<SessionRecap> {
+  return request<SessionRecap>("GET", `/api/sessions/${seg(sessionId)}/recap`);
 }
 
 // listPreviews is the session's dev-server ports: the ones opened for it and

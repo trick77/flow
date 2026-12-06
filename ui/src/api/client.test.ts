@@ -26,6 +26,7 @@ import {
   getProfile,
   getSession,
   getSessionDiff,
+  getSessionRecap,
   getSandbox,
   getSetupLog,
   retrySetup,
@@ -122,6 +123,14 @@ describe("API client", () => {
     expect(fetchMock.mock.calls[0][0]).toBe(
       "/api/sessions/s%2F1/repos/r%201/diff",
     );
+    expect(fetchMock.mock.calls[0][1]?.method).toBe("GET");
+  });
+
+  it("reads a session's recap", async () => {
+    const recap = { recap: "r", entries: [] };
+    fetchMock.mockResolvedValueOnce(respond(200, recap));
+    await expect(getSessionRecap("s/1")).resolves.toEqual(recap);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s%2F1/recap");
     expect(fetchMock.mock.calls[0][1]?.method).toBe("GET");
   });
 
