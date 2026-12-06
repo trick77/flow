@@ -104,8 +104,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // newFor: the project a project's "+" asked New session to switch to; seq
   // tells a second ask for the same project from the one already applied.
   const [newFor, setNewFor] = useState<{ projectId: string; seq: number }>();
-  // The project New session would start in: the sidebar's draft row.
-  const [draftProjectId, setDraftProjectId] = useState<string>();
   // The first message of the session started last, as sent.
   const [echoFor, setEchoFor] = useState<{ sessionId: string; echo: Echo }>();
   // First messages with images whose upload or send failed, by session:
@@ -524,7 +522,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             onSelect={onSelect}
             onNewSession={startNew}
             newSessionOpen={view === "new"}
-            draftProjectId={view === "new" ? draftProjectId : undefined}
             loaded={loaded}
             error={error}
             grouping={grouping}
@@ -578,7 +575,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 onAnswerLost={reload}
                 onOpenSettings={() => setView("settings")}
                 onOpenProjects={() => setView("projects")}
-                onProject={setDraftProjectId}
               />
             </ViewBoundary>
           )}

@@ -484,27 +484,6 @@
 .srow.in-proj .s-title {
   grid-column: 1;
 }
-/* The new session not started yet (DraftRow), dashed in the accent; 1px
-   less padding for the border keeps the row's height. */
-.srow.draft,
-.srow.draft[aria-current="true"],
-.srow.draft:hover {
-  padding: 7px;
-  border: 1px dashed var(--color-accent-strong);
-  background: color-mix(in srgb, var(--color-accent-strong) 8%, transparent);
-}
-.st-draft {
-  color: var(--color-accent-strong);
-}
-.s-note {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--color-muted-2);
-  font-size: 0.75rem;
-  line-height: 16px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .sb-proj-h .nm,
 .sb-prow .nm {
   min-width: 0;

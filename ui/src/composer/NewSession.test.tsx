@@ -1335,8 +1335,7 @@ describe("NewSession", () => {
 
   it("picks the project in the header while the composer does not show", async () => {
     serve({ code: "internal" }, 500);
-    const onProject = vi.fn();
-    view({ onProject });
+    view();
     await screen.findByRole("alert");
     expect(screen.queryByRole("form")).toBeNull();
     const crumb = document.querySelector(".hdr .crumb") as HTMLElement;
@@ -1351,7 +1350,6 @@ describe("NewSession", () => {
     expect(
       within(crumb).getByRole("button", { name: "Project: harbor" }),
     ).toBeInTheDocument();
-    expect(onProject).toHaveBeenLastCalledWith("p2");
 
     // The composer back: the crumb is text again, the chip picks.
     serve();
@@ -1496,31 +1494,6 @@ describe("NewSession", () => {
     rerender({ ...props, pick: { projectId: "p2", seq: 1 } });
     expect(outside).toHaveFocus();
     outside.remove();
-  });
-
-  it("reports the project it would start in, and none once gone", async () => {
-    serve();
-    const onProject = vi.fn();
-    const { unmount } = render(
-      <NewSession
-        projects={projects}
-        onCreated={vi.fn()}
-        onOpenSettings={vi.fn()}
-        onOpenProjects={vi.fn()}
-        onProject={onProject}
-      />,
-    );
-    await box();
-    expect(onProject).toHaveBeenLastCalledWith("p1");
-    fireEvent.click(screen.getByRole("button", { name: "Project: riptide" }));
-    fireEvent.click(
-      within(screen.getByRole("menu")).getByRole("menuitemradio", {
-        name: /harbor/,
-      }),
-    );
-    expect(onProject).toHaveBeenLastCalledWith("p2");
-    unmount();
-    expect(onProject).toHaveBeenLastCalledWith(undefined);
   });
 
   it("does not switch the project while a start runs", async () => {

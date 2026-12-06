@@ -84,7 +84,6 @@ export function NewSession({
   onAnswerLost,
   onOpenSettings,
   onOpenProjects,
-  onProject,
 }: {
   projects: readonly Project[];
   // The project list has answered; projectsError is its failure.
@@ -111,9 +110,6 @@ export function NewSession({
   onAnswerLost?: () => Promise<void>;
   onOpenSettings: () => void;
   onOpenProjects: () => void;
-  // The project the session would start in, on each change; undefined once
-  // it unmounts (the sidebar's draft row follows it).
-  onProject?: (projectId: string | undefined) => void;
 }) {
   const { t } = useTranslation("composer");
   const agentName = useAgentName();
@@ -194,16 +190,6 @@ export function NewSession({
   const project =
     projects.find((p) => p.id === projectId) ??
     defaultProject(projects, prefs, currentProjectId);
-  const targetId = project?.id;
-  // The latest onProject, so a new function from the parent is no change.
-  const reportProject = useRef(onProject);
-  useEffect(() => {
-    reportProject.current = onProject;
-  });
-  useEffect(() => {
-    reportProject.current?.(targetId);
-  }, [targetId]);
-  useEffect(() => () => reportProject.current?.(undefined), []);
   const catalog: AgentCatalog | undefined =
     catalogState.state === "ready" ? catalogState.catalog : undefined;
   const picked = model ? parseChoiceKey(model) : undefined;
