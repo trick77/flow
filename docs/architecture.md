@@ -1088,7 +1088,22 @@ failed step reads `spec.json` to find the leftovers. flowd's `DELETE /v1/session
 whole afterwards, under the same per-session lock as the archive. It refuses with `cleanup_incomplete`, removing
 nothing, while the host unit runs or the claim of the spec's session directory still names the session (the archive
 is not finished: retry it first); a log directory that is not there answers `not_found`, which counts as done; a
-removal that fails is an error. A session directory whose claim names another session id, or a spec naming a
+removal that fails is an error. The server calls it once nothing reads the log any more: the archive's cleanup is done
+(`cleanup_pending` 0) and the final recap pass is closed (`recap_closed` 1), nothing else; done or `not_found` sets
+the row's `log_dropped`. An archive made with recaps off (no helper model) closes its pass itself, so its log is due
+at once and a later switch to recaps finds nothing open; a row an earlier run left open keeps its log until a recap
+pass closes it, also while recaps are off: one start without the helper model must not delete logs a final pass still
+needs. Three callers, each re-reading that rule: the archive itself (after the follower ended), the close of the final
+recap pass, and `sessions.Service.Sweep` after its cleanups (every bring-up and every `SweepEvery` while warm), which
+retries what failed and catches rows archived before the column existed. A sweep drops at most 50 logs, longest
+archived first (the next one takes the rest), and stops at the first failure that is not `cleanup_incomplete` (flowd
+away, no route, a removal error) with one warning; the rows stay due. `cleanup_incomplete` sets `cleanup_pending`
+again, so the next sweep retries the cleanup and then the log. Never before the final pass closed: that pass closes
+on a log it cannot find, and would end without a recap. A pass that gives up (a log unreadable through every pause)
+closes too, and its log goes: nothing reads an archived session's log after the close. The server's session stream
+ends on a log flowd does not know once the row is archived (a live session's is dialled again), and flowd caches no
+reader for a log directory that is gone. So an archived session keeps its row, recap and recap entries in Flow's database, and
+loses its log and attachments in the sandbox. A session directory whose claim names another session id, or a spec naming a
 directory flowd did not make, is left untouched by the archive; what the archived session's id alone names goes all
 the same (its Claude state, its OpenCode session on serve), and its log directory may be dropped. The confirm comes
 from a check: flowd's
@@ -1157,7 +1172,8 @@ stopped sandbox only delay it; the pass never starts the sandbox. Archiving open
 that reads the log to its end whatever was mirrored, counts a cut-off last turn with owner or agent text as a stage
 and, for a session without a recap, re-reads from the start and recaps its first stage however short, so a short
 session still gets one; sessions archived before the column existed are closed by its migration unless turns were
-still due. A log the final pass cannot read through every pause closes it too. The cursor
+still due. A log the final pass cannot read through every pause closes it too. A closed pass drops the session's log
+directory through the same flowd (see "Session" above): the recap and its entries are all that stays. The cursor
 `recap_seq` moves only in the same transaction as the stored entry, guarded by its old value, so two runs on one stage write once; a stage too small to
 be worth an entry moves the cursor without one. Failures never reach the owner and are counted per cursor, kept while
 the owner works on: after three of a kind in a row a session pauses (10 min, 1 h, 6 h). A stage the model fails on

@@ -139,8 +139,8 @@ func (s *Service) RecapPass(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	// Archived sessions are listed at once: their log stays readable while the sandbox is warm, and no follower
-	// exists for them.
+	// Archived sessions are listed at once: their log stays readable while the sandbox is warm until their final
+	// pass closes, and no follower exists for them.
 	due, err := s.Store.RecapDue(ctx, s.now().Add(-cmp.Or(s.RecapQuiet, DefaultRecapQuiet)))
 	if err != nil {
 		return 0, err
@@ -312,12 +312,12 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 		switch {
 		case errors.Is(err, flowdproto.ErrNotFound):
 			s.Log.Warn("session recap: log not found, final pass closed", "session", se.ID, "err", err)
-			s.recapClose(ctx, se.ID)
+			s.recapClose(ctx, api, se.ID)
 			return 0
 		case errors.Is(err, errRecapNoTurn) && end:
 			s.Log.Debug("session recap: nothing to recap, final pass closed", "session", se.ID,
 				"from", se.RecapSeq+1)
-			s.recapClose(ctx, se.ID)
+			s.recapClose(ctx, api, se.ID)
 			return 0
 		case err != nil:
 			// The stream ended before the log's end, failed or ran out of time: no fault of the input, read again,
@@ -325,7 +325,7 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 			if fails.reads+1 >= recapCloseAfterReads {
 				s.Log.Warn("session recap: log unreadable through every pause, final pass closed", "session", se.ID,
 					"cursor", se.RecapSeq, "err", err)
-				s.recapClose(ctx, se.ID)
+				s.recapClose(ctx, api, se.ID)
 				return 0
 			}
 			s.recapFailed(se.ID, se.RecapSeq, recapReadFailed, err)
@@ -418,7 +418,7 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 	}
 	// Every chunk handled up to the log's end: the archived session's final pass is done.
 	if end && handled == len(chunks) && ctx.Err() == nil {
-		s.recapClose(ctx, se.ID)
+		s.recapClose(ctx, api, se.ID)
 	}
 	// Every entry stored moved recap_at, which the UI reloads the entries on. Publish reports an archived session as
 	// removed again: the sidebar has dropped it already, and the Archived page reloads its list on that frame.
@@ -429,13 +429,15 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 }
 
 // recapClose ends an archived session's final recap pass; its failure state goes with it, it is never due again.
-// A failed write leaves the pass open: the next one reads the rest of the log again, which holds nothing new.
-func (s *Service) recapClose(ctx context.Context, id string) {
+// A failed write leaves the pass open: the next one reads the rest of the log again, which holds nothing new. Once
+// closed nothing reads the log any more: it is dropped through api (dropLogOf; a failure is left to Sweep).
+func (s *Service) recapClose(ctx context.Context, api flowdproto.API, id string) {
 	if err := s.Store.CloseRecap(ctx, id); err != nil {
 		s.recapStoreFailed(ctx, id, err)
 		return
 	}
 	s.recapSucceeded(id)
+	s.dropLogOf(ctx, api, id)
 }
 
 // recapStoreFailed logs a store error (nil: another run wrote first, which is fine); neither counts as the model's

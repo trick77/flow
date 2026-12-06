@@ -288,8 +288,9 @@ func SessionSpecFile(sessionID string) string {
 }
 
 // AttachmentsDir holds a session's image attachments beside its log (agent-owned 0750): committed ones by id
-// (AttachmentFile), uploaded ones not yet sent below .pending (AttachmentPendingFile). An archive removes them with
-// the log and the spec; events only reference them by id.
+// (AttachmentFile), uploaded ones not yet sent below .pending (AttachmentPendingFile). An archive keeps the
+// committed ones with the log; DropSessionLog removes them with the log and the spec once nothing reads the log any
+// more. Events only reference them by id.
 func AttachmentsDir(sessionID string) string {
 	return path.Join(SessionLogDir(sessionID), "attachments")
 }
