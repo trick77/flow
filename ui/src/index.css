@@ -1123,6 +1123,32 @@ svg.i {
   font-size: 0.75rem;
   line-height: 1rem;
 }
+/* A started session's card: label and title stay on the first line, the
+   title shortened; mode and repos wrap below when they do not fit. */
+.child-h {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.child-lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+.child-label {
+  flex: none;
+  white-space: nowrap;
+}
+.child-lead .card-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.child-part {
+  white-space: nowrap;
+}
 .card-b {
   padding: 0 12px 12px;
 }

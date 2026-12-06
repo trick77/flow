@@ -305,7 +305,7 @@ func TestInjectedCommands(t *testing.T) {
 	}
 	got := strings.Join(kinds(t, f), " ")
 	want := "session.started worktree.added session.settings gate.queued status:queued gate.started status:working " +
-		"gate.finished child.started child.reported message.user turn.started assistant.text turn.ended status:done " +
+		"gate.finished child.started message.user child.reported turn.started assistant.text turn.ended status:done " +
 		"session.reported worktree.added pull_requests.updated"
 	if got != want {
 		t.Errorf("log:\n got %s\nwant %s", got, want)
@@ -319,7 +319,7 @@ func TestInjectedCommands(t *testing.T) {
 }
 
 // A report during a turn waits in the queue, refuses removal and send-now, and is delivered at the turn's end
-// together with the report behind it: dequeued and reported each, then one turn.
+// together with the report behind it: each dequeued, then one turn whose message comes before the cards.
 func TestReportDuringATurn(t *testing.T) {
 	f := newSession(t)
 	f.Script = func(text string) []event.EventDraft {
@@ -353,7 +353,7 @@ func TestReportDuringATurn(t *testing.T) {
 	got := strings.Join(kinds(t, f), " ")
 	want := "session.started worktree.added message.user turn.started status:working permission.requested " +
 		"status:approval message.queued message.queued permission.resolved status:working turn.ended status:done " +
-		"message.dequeued child.reported message.dequeued child.reported message.user turn.started status:working " +
+		"message.dequeued message.dequeued message.user child.reported child.reported turn.started status:working " +
 		"turn.ended status:done"
 	if got != want {
 		t.Errorf("log:\n got %s\nwant %s", got, want)

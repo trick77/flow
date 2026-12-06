@@ -705,6 +705,28 @@ describe("foldEvents on started sessions", () => {
       "child-reported",
     ]);
     expect(f.queue).toEqual([]);
+    // The host's order: the delivery first, its cards behind it.
+    const g = foldGrown([
+      q,
+      delivery(2),
+      reported(3, "c1"),
+      reported(4, "c2"),
+      mk("turn.started", { messageId: "r" }, { seq: 5, turn: "t2" }),
+    ]);
+    expect(g.items.map((i) => i.type)).toEqual([
+      "child-reported",
+      "child-reported",
+    ]);
+    expect(g.queue).toEqual([]);
+  });
+
+  it("keeps the bubble of a delivery whose cards are missing", () => {
+    const f = foldGrown([
+      delivery(1),
+      mk("turn.started", { messageId: "r" }, { seq: 2, turn: "t1" }),
+      reported(3, "c1"),
+    ]);
+    expect(f.items.map((i) => i.type)).toEqual(["user", "child-reported"]);
   });
 
   it("keeps the bubble of a report without cards before it", () => {

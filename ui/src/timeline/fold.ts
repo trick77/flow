@@ -741,9 +741,13 @@ interface Folder {
 // the rest are the same objects as before, so the view skips them.
 function createFolder(): Folder {
   const items: TimelineItem[] = [];
-  // child.reported cards in a row since the last other item: the
-  // child_report message that delivers them makes no bubble of its own.
+  // A report delivery's cards stand for its child_report message, which
+  // makes no bubble of its own. The host logs the message first, then the
+  // cards (reportBubble: the message's bubble until its first card replaces
+  // it); older logs hold the cards first (reportCards: cards in a row since
+  // the last other item).
   let reportCards = 0;
+  let reportBubble: TimelineItem | undefined;
   // Each turn's groups in order, and its clock: turn.started, turn.ended.
   const groups = new Map<string, FoldItem[]>();
   const turns = new Map<string, TurnInfo>();
@@ -1180,27 +1184,35 @@ function createFolder(): Folder {
         if (queue.some((q) => q.messageId === e.data.messageId)) {
           queue = queue.filter((q) => q.messageId !== e.data.messageId);
         }
-        // A report delivery right after its report cards: the cards
-        // already say who reported and what.
+        // A report delivery right after its report cards (older logs): the
+        // cards already say who reported and what.
         if (e.data.origin === "child_report" && reportCards > 0) {
           reportCards = 0;
           break;
         }
-        items.push({
-          type: "user",
-          key: `msg:${e.data.messageId}:${e.seq}`,
-          text: e.data.text,
-          ts: e.ts,
-          origin: e.data.origin,
-          ...(e.data.fromSession !== undefined
-            ? { fromSession: e.data.fromSession }
-            : {}),
-          ...(e.data.attachments?.length
-            ? { attachments: e.data.attachments }
-            : {}),
-        });
+        {
+          const u: TimelineItem = {
+            type: "user",
+            key: `msg:${e.data.messageId}:${e.seq}`,
+            text: e.data.text,
+            ts: e.ts,
+            origin: e.data.origin,
+            ...(e.data.fromSession !== undefined
+              ? { fromSession: e.data.fromSession }
+              : {}),
+            ...(e.data.attachments?.length
+              ? { attachments: e.data.attachments }
+              : {}),
+          };
+          items.push(u);
+          // Its cards follow it: the first one takes the bubble's place.
+          if (e.data.origin === "child_report") reportBubble = u;
+        }
         break;
       case "turn.started": {
+        // A delivery's cards come before its turn.started.
+        reportBubble = undefined;
+        reportCards = 0;
         const self = e.data.origin === "provider";
         // Only a turn the agent began has a schedule behind it.
         const trigger = self ? e.data.trigger : undefined;
@@ -1652,6 +1664,16 @@ function createFolder(): Folder {
         });
         break;
       case "child.reported": {
+        // The delivery logged right before its cards makes no bubble.
+        if (
+          reportBubble !== undefined &&
+          items[items.length - 1] === reportBubble
+        ) {
+          items.pop();
+          snaps.delete(reportBubble);
+          dirty.delete(reportBubble);
+        }
+        reportBubble = undefined;
         const r: ChildReportedItem = {
           type: "child-reported",
           key: `child-reported:${e.seq}`,

@@ -9,7 +9,12 @@ import {
   FilesCard,
   UserMessage,
 } from "./Cards";
-import type { ChildReportedItem, FilesItem, UserItem } from "./fold";
+import type {
+  ChildReportedItem,
+  ChildStartedItem,
+  FilesItem,
+  UserItem,
+} from "./fold";
 
 const en = resources.en;
 
@@ -215,6 +220,29 @@ describe("ChildStartedCard", () => {
     expect(container.querySelector(".card-sub")).toHaveTextContent(
       `${en.composer.modeAcceptEdits} · dev/loom · dev/toolkit`,
     );
+    // Label and title go together; each part of the line below stays whole.
+    const lead = container.querySelector(".child-lead");
+    expect(lead).toHaveTextContent(`${en.timeline.childStarted}Update loom`);
+    expect(lead).toContainElement(link);
+    expect(
+      [...container.querySelectorAll(".child-part")].map((p) => p.textContent),
+    ).toEqual([en.composer.modeAcceptEdits, "dev/loom", "dev/toolkit"]);
+  });
+
+  it("leaves the line out without mode and repos", () => {
+    const { container } = render(
+      <ChildStartedCard
+        item={{
+          type: "child-started",
+          key: "child-started:1",
+          session: "c1",
+          title: "Update loom",
+          repos: [],
+          mode: "unknown" as ChildStartedItem["mode"],
+        }}
+      />,
+    );
+    expect(container.querySelector(".card-sub")).toBeNull();
   });
 });
 

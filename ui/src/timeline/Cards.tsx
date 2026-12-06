@@ -68,15 +68,29 @@ export function ChildStartedCard({ item }: { item: ChildStartedItem }) {
       ? [t(modeKeys[item.mode].label, { ns: "composer" })]
       : []),
     ...item.repos,
-  ].join(t("separator"));
+  ];
+  // Label and title share the first line (the title shortens); mode and
+  // repos follow on it when they fit, else on a line of their own, each
+  // part whole.
   return (
     <div className="card">
-      <div className="card-h">
-        <span>{t("childStarted")}</span>
-        <SessionLink id={item.session} className="card-title">
-          {item.title}
-        </SessionLink>
-        {sub !== "" && <span className="card-sub">{sub}</span>}
+      <div className="card-h child-h">
+        <span className="child-lead">
+          <span className="child-label">{t("childStarted")}</span>
+          <SessionLink id={item.session} className="card-title">
+            {item.title}
+          </SessionLink>
+        </span>
+        {sub.length > 0 && (
+          <span className="card-sub">
+            {sub.map((s, i) => (
+              <span key={i}>
+                {i > 0 && t("separator")}
+                <span className="child-part">{s}</span>
+              </span>
+            ))}
+          </span>
+        )}
       </div>
     </div>
   );
