@@ -838,8 +838,23 @@ export function Sidebar({
   // focus goes to the toast's Undo, the next sensible stop; without one, or
   // in the open drawer (a modal: the toast is outside it), to the row button
   // nearest to where the row was.
-  // refocus holds that place (the row's index) until the next render.
-  const refocus = useRef<number | null>(null);
+  // refocus holds that place (the row's index and session) until the
+  // render that shows the outcome. An archive checks first: while the row
+  // is still there with focus in it, nothing has happened yet and it waits;
+  // focus moved elsewhere meanwhile (a question, a click) drops it.
+  // The row actions' notice as it reads now: a change says the action's
+  // outcome arrived.
+  const actionsNotice = () => {
+    const el = document.querySelector<HTMLElement>(
+      '.sb-toast[data-notice="session-actions"]',
+    );
+    return el === null ? null : { el, text: el.textContent };
+  };
+  const refocus = useRef<{
+    at: number;
+    id: string;
+    before: { el: HTMLElement; text: string | null } | null;
+  } | null>(null);
   const rowButtons = () => [
     ...(aside.current?.querySelectorAll<HTMLElement>(
       "nav.sb-list .srow-wrap > .srow",
@@ -849,15 +864,30 @@ export function Sidebar({
     const at = rowButtons().findIndex(
       (b) => (b.parentElement as HTMLElement).dataset.session === id,
     );
-    refocus.current = Math.max(0, at);
+    refocus.current = { at: Math.max(0, at), id, before: actionsNotice() };
   };
   useEffect(() => {
-    const at = refocus.current;
-    if (at === null) return;
+    if (refocus.current === null) return;
+    const { at, id, before } = refocus.current;
+    const row = rowButtons().find(
+      (b) => (b.parentElement as HTMLElement).dataset.session === id,
+    )?.parentElement;
+    const now = actionsNotice();
+    const news =
+      now !== null &&
+      (before === null || now.el !== before.el || now.text !== before.text);
+    if (row && !news) {
+      if (!row.contains(document.activeElement)) refocus.current = null;
+      return;
+    }
     refocus.current = null;
     const undo = modal
       ? null
-      : document.querySelector<HTMLElement>(".sb-toast .undo");
+      : // The row actions' own notice (the app's "session-actions" slot),
+        // never another notice's button.
+        document.querySelector<HTMLElement>(
+          '.sb-toast[data-notice="session-actions"] .undo',
+        );
     if (undo) {
       undo.focus();
       return;

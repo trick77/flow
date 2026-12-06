@@ -311,6 +311,11 @@ function ProfileForm({ initial }: { initial: Profile }) {
 
   const dirty =
     name.trim() !== saved.gitName || email.trim() !== saved.gitEmail;
+  // An edit is a new draft: the last save's failure goes.
+  const edit = (set: (v: string) => void, v: string) => {
+    clear("settings-profile-save");
+    set(v);
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     clear("settings-profile-save");
@@ -329,7 +334,7 @@ function ProfileForm({ initial }: { initial: Profile }) {
         if (f.field === "gitName" || f.field === "gitEmail") setFailure(f);
         else
           show("settings-profile-save", {
-            title: t("actionFailed", { ns: "sidebar" }),
+            title: t("actionFailed", { ns: "notify" }),
             body: t(f.code, { ns: "errors" }),
             icon: "alert",
             error: true,
@@ -351,7 +356,7 @@ function ProfileForm({ initial }: { initial: Profile }) {
           placeholder={t("gitNamePlaceholder")}
           value={name}
           aria-invalid={failure?.field === "gitName" || undefined}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => edit(setName, e.target.value)}
         />
         {failure?.field === "gitName" && (
           <span className="err" role="alert">
@@ -370,7 +375,7 @@ function ProfileForm({ initial }: { initial: Profile }) {
           placeholder={t("gitEmailPlaceholder")}
           value={email}
           aria-invalid={failure?.field === "gitEmail" || undefined}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(e) => edit(setEmail, e.target.value)}
         />
         {failure?.field === "gitEmail" && (
           <span className="err" role="alert">
@@ -572,7 +577,7 @@ function AgentForm({
       },
       (err: unknown) => {
         show("settings-sync", {
-          title: t("actionFailed", { ns: "sidebar" }),
+          title: t("actionFailed", { ns: "notify" }),
           body: t(errorCode(err), { ns: "errors" }),
           icon: "alert",
           error: true,
@@ -618,7 +623,7 @@ function AgentForm({
           setFailure(f);
         } else {
           show("settings-agent-save", {
-            title: t("actionFailed", { ns: "sidebar" }),
+            title: t("actionFailed", { ns: "notify" }),
             body: t(f.code, { ns: "errors" }),
             icon: "alert",
             error: true,
@@ -820,7 +825,7 @@ function SecretRow({
   const slot = `settings-${inputId}`;
   const failed = (code: ErrorCode) =>
     show(slot, {
-      title: t("actionFailed", { ns: "sidebar" }),
+      title: t("actionFailed", { ns: "notify" }),
       body: t(code, { ns: "errors" }),
       icon: "alert",
       error: true,

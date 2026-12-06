@@ -37,7 +37,7 @@ import type { FailedDraft } from "../composer/attachments";
 import type { SendOutcome } from "../composer/Composer";
 import { PANEL_ID, PlanPanel, ReviewPanel } from "../panel";
 import { formatNumber } from "../i18n/format";
-import { clear, show } from "../notify";
+import { clear, show, useOwnedSlots } from "../notify";
 import {
   PreviewAskNotice,
   PreviewButton,
@@ -857,9 +857,12 @@ export function SessionView({
   // A rename under way shows at once; a refusal puts the old title back.
   const [renaming, setRenaming] = useState<string | null>(null);
   // A rename and an archive check each hold one notice slot: another try
-  // takes the old failure down.
+  // takes the old failure down. They go with the view, and so does the
+  // slot the session's preview opens share (its header button, timeline
+  // cards and links, the review panel).
   const renameSlot = `session-rename-${session.id}`;
   const archiveCheckSlot = `session-archive-check-${session.id}`;
+  useOwnedSlots(renameSlot, archiveCheckSlot, `preview-open-${session.id}`);
   const rename = (title: string) => {
     clear(renameSlot);
     setRenaming(title);
@@ -871,7 +874,7 @@ export function SessionView({
       (err: unknown) => {
         setRenaming(null);
         show(renameSlot, {
-          title: t("actionFailed", { ns: "sidebar" }),
+          title: t("actionFailed", { ns: "notify" }),
           body: `${t("renameFailed")} ${t(errorCode(err), { ns: "errors" })}`,
           icon: "alert",
           error: true,
@@ -946,7 +949,7 @@ export function SessionView({
       (err: unknown) => {
         setChecking(false);
         show(archiveCheckSlot, {
-          title: t("actionFailed", { ns: "sidebar" }),
+          title: t("actionFailed", { ns: "notify" }),
           body: `${t("archiveCheckFailed")} ${t(errorCode(err), { ns: "errors" })}`,
           icon: "alert",
           error: true,

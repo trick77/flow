@@ -121,7 +121,7 @@ export function useSessionActions(
 
   // failure is the error notice for such a sentence.
   const failure = (sentence: string): Notice => ({
-    title: t("actionFailed"),
+    title: t("actionFailed", { ns: "notify" }),
     body: sentence,
     icon: "alert",
     error: true,

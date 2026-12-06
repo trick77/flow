@@ -21,7 +21,7 @@ import type {
 } from "../api/types.gen";
 import type { ContextUsage } from "../contract/events.gen";
 import { formatCompact, formatNumber } from "../i18n/format";
-import { clear, show } from "../notify";
+import { clear, show, useOwnedSlots } from "../notify";
 import { Icon } from "../shell/Icon";
 import { DropOverlay, useAttachDrop, useAttachPicker } from "./attachInput";
 import { AttachmentStrip } from "./AttachmentStrip";
@@ -141,7 +141,7 @@ export function Composer({
   // sentence.
   const tell = (slot: string, body: string) =>
     show(slot, {
-      title: t("actionFailed", { ns: "sidebar" }),
+      title: t("actionFailed", { ns: "notify" }),
       body,
       icon: "alert",
       error: true,
@@ -240,13 +240,15 @@ export function Composer({
   useEffect(() => {
     if (attachError === null) return;
     show(attachSlot, {
-      title: t("actionFailed", { ns: "sidebar" }),
+      title: t("actionFailed", { ns: "notify" }),
       body: t(attachError),
       icon: "alert",
       error: true,
     });
     dismissAttachError();
   }, [attachError, attachSlot, dismissAttachError, t]);
+  // The session's failures go with its composer (another session, or none).
+  useOwnedSlots(sendSlot, stopSlot, settingsSlot, attachSlot);
   const attachOn = !bash && !questionId;
   const stranded = attach.items.length > 0 && !attachOn;
   // busy: a send runs, or the first message is still being sent.
@@ -262,6 +264,7 @@ export function Composer({
   };
   const removeFile = (id: string) => {
     renewDraft();
+    clear(attachSlot);
     attach.remove(id);
   };
 
@@ -331,7 +334,10 @@ export function Composer({
     call
       .then(() => {
         edit("");
-        if (items.length > 0) attach.clear();
+        if (items.length > 0) {
+          attach.clear();
+          clear(attachSlot);
+        }
         // A command sent leaves bash mode, as in the CLI.
         if (shell) switchBash(false);
       })
@@ -352,6 +358,7 @@ export function Composer({
     setBashOn(false);
     setText(d.text);
     attach.reset(d.items);
+    clear(attachSlot);
     fail(sendSlot, d.error);
   };
   useEffect(() => {

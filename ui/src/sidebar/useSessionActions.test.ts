@@ -35,7 +35,7 @@ const answer = (c: FetchCall) =>
 
 // The error notice of a request the sandbox could not take.
 const failure = {
-  title: en.actionFailed,
+  title: resources.en.notify.actionFailed,
   body: resources.en.errors.sandbox_unavailable,
   icon: "alert",
   error: true,

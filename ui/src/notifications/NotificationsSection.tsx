@@ -90,7 +90,7 @@ function Device() {
   // The notice of the last dismissed permission prompt.
   const hint = useRef<string | null>(null);
   const fail = (body: string) =>
-    failed(DEVICE_SLOT, t("actionFailed", { ns: "sidebar" }), body);
+    failed(DEVICE_SLOT, t("actionFailed", { ns: "notify" }), body);
 
   useEffect(() => {
     let live = true;
@@ -268,7 +268,7 @@ function KindSwitches({ initial }: { initial: Profile }) {
         setKinds((k) => ({ ...k, [field]: !value }));
         failed(
           slot,
-          t("actionFailed", { ns: "sidebar" }),
+          t("actionFailed", { ns: "notify" }),
           t(errorCode(err), { ns: "errors" }),
         );
       },

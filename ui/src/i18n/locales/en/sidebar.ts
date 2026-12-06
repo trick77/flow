@@ -104,16 +104,13 @@ export const sidebar = {
   unsettle: "Reopen",
   archiveRow: "Archive",
   rowActions: "Session actions",
-  // The toast after a row's action, undoable for a while: its title line
-  // (the session's title or the error's sentence below it).
-  undo: "Undo",
-  dismiss: "Dismiss",
+  // The notice after a row's action, undoable for a while: its title line
+  // (Undo, Dismiss and a failure's title: notify namespace).
   noticePinned: "Pinned",
   noticeUnpinned: "Unpinned",
   noticeSettled: "Marked done",
   noticeUnsettled: "Reopened",
   noticeArchived: "Archived",
-  actionFailed: "That did not work",
   // The sidebar's last entry, opening the archived sessions' page (its
   // strings: projects namespace).
   archived: "Archived sessions",

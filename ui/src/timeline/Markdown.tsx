@@ -191,7 +191,7 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
     void openPreview(session.sessionId, link.port, link.to).then((r) => {
       if (r === "opened") return;
       show(slot, {
-        title: t("actionFailed", { ns: "sidebar" }),
+        title: t("actionFailed", { ns: "notify" }),
         body:
           r === "blocked"
             ? t("popupBlocked")

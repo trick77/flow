@@ -129,7 +129,8 @@ export function PreviewPopup({
 }) {
   const { t } = useTranslation("preview");
   const root = useRef<HTMLDivElement>(null);
-  // invalid: the port field holds no port; its message is a notice.
+  // invalid: the port field holds no port; said below the field until it
+  // changes.
   const [invalid, setInvalid] = useState(false);
   const [portText, setPortText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -171,6 +172,9 @@ export function PreviewPopup({
       if (requestsRef.current) return;
       const n = e.target as Node;
       if (root.current?.contains(n) || anchor.current?.contains(n)) return;
+      // A press in the notice stack (dismissing an open's failure) is not
+      // a press outside the list.
+      if (n instanceof Element && n.closest(".notify-stack")) return;
       onCloseRef.current();
       // The press's own focus change comes after this handler: the button
       // takes the focus back only when the press left it nowhere.
@@ -208,7 +212,7 @@ export function PreviewPopup({
   const slot = `preview-open-${sessionId}`;
   const fail = (body: string) =>
     show(slot, {
-      title: t("actionFailed", { ns: "sidebar" }),
+      title: t("actionFailed", { ns: "notify" }),
       body,
       icon: "alert",
       error: true,
@@ -237,7 +241,6 @@ export function PreviewPopup({
     const port = parsePort(portText);
     if (port === null) {
       setInvalid(true);
-      fail(t("portInvalid"));
       return;
     }
     setInvalid(false);
@@ -378,6 +381,7 @@ export function PreviewPopup({
           aria-label={t("portField")}
           placeholder={t("portPlaceholder")}
           aria-invalid={invalid}
+          aria-describedby={invalid ? "pv-err" : undefined}
           value={portText}
           onChange={(e) => {
             setPortText(e.target.value);
@@ -388,6 +392,11 @@ export function PreviewPopup({
           {t("openPort")}
         </button>
       </form>
+      {invalid && (
+        <p className="pv-err" id="pv-err" role="alert">
+          {t("portInvalid")}
+        </p>
+      )}
     </div>
   );
 }

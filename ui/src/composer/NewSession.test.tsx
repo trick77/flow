@@ -1502,11 +1502,13 @@ describe("NewSession", () => {
       en.errors.conflict,
     );
     expect(screen.getByText(startQuestion("riptide"))).toBeInTheDocument();
-    // A later "+" applies.
-    rerender({ ...props, pick: { projectId: "p2", seq: 2 } });
-    expect(screen.getByText(startQuestion("harbor"))).toBeInTheDocument();
     // The refusal was told in a notice; the form keeps no line for it.
     expect(screen.getByRole("alert").closest(".notify-stack")).not.toBeNull();
+    // A later "+" applies, and another project's draft leaves the refusal
+    // behind.
+    rerender({ ...props, pick: { projectId: "p2", seq: 2 } });
+    expect(screen.getByText(startQuestion("harbor"))).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("drops a + pressed while a start runs that then succeeds", async () => {

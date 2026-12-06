@@ -291,6 +291,8 @@ describe("SettingsPage", () => {
     fireEvent.change(screen.getByLabelText(en.gitEmail), {
       target: { value: "jan@example.com" },
     });
+    // An edit takes the save's failure down.
+    expect(screen.queryByRole("alert")).toBeNull();
     await save();
     expect(screen.getByText(en.saved)).toBeInTheDocument();
     expect(form(en.profile).queryByRole("alert")).toBeNull();

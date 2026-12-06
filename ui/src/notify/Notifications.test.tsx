@@ -12,7 +12,7 @@ import {
   type Notice,
 } from "./store";
 
-const en = resources.en.sidebar;
+const en = resources.en.notify;
 
 // failed is an error notice in its showing seq.
 const failed = (seq: number): Notice => ({
@@ -76,7 +76,7 @@ describe("Notifications", () => {
     expect(onDismiss).toHaveBeenCalledTimes(2);
   });
 
-  it("shows extra actions after Undo, in the same style", () => {
+  it("shows extra actions after Undo, styled alike but not as Undo", () => {
     const run = vi.fn();
     render(<Notifications />);
     put("a", {
@@ -88,7 +88,9 @@ describe("Notifications", () => {
     });
     const buttons = [...document.querySelectorAll(".sb-toast .acts button")];
     expect(buttons.map((b) => b.textContent)).toEqual([en.undo, "Open"]);
-    expect(buttons[1]).toHaveClass("undo");
+    expect(buttons[0]).toHaveClass("undo");
+    expect(buttons[1]).toHaveClass("act");
+    expect(buttons[1]).not.toHaveClass("undo");
     fireEvent.click(buttons[1]);
     expect(run).toHaveBeenCalledTimes(1);
   });
@@ -361,6 +363,45 @@ describe("Notifications", () => {
       "two",
       "three",
     ]);
+  });
+
+  it("moves a slot's new showing to the newest place, where the cap shows it", () => {
+    render(<Notifications />);
+    for (const t of ["one", "two", "three", "four"]) {
+      put(t, { title: t, body: "", icon: "pin", seq: 0 }, { ms: null });
+    }
+    // Same showing: in place, still waiting behind the cap.
+    put("one", { title: "one", body: "", icon: "pin", seq: 0 }, { ms: null });
+    expect(toasts().map((t) => t.querySelector(".tt")?.textContent)).toEqual([
+      "two",
+      "three",
+      "four",
+    ]);
+    // A new showing: newest, on screen.
+    put("one", { title: "one", body: "", icon: "pin", seq: 1 }, { ms: null });
+    expect(toasts().map((t) => t.querySelector(".tt")?.textContent)).toEqual([
+      "three",
+      "four",
+      "one",
+    ]);
+  });
+
+  it("never cuts an Undo for the cap: the oldest without one waits", () => {
+    render(<Notifications />);
+    put(
+      "undo",
+      { title: "Archived", body: "", icon: "archive", undo: vi.fn() },
+      { ms: null },
+    );
+    for (const t of ["two", "three", "four"]) {
+      put(t, { title: t, body: "", icon: "pin" }, { ms: null });
+    }
+    expect(toasts().map((t) => t.querySelector(".tt")?.textContent)).toEqual([
+      "Archived",
+      "three",
+      "four",
+    ]);
+    expect(screen.getByRole("button", { name: en.undo })).toBeVisible();
   });
 
   it("dismisses only the newest error on Escape from the body", () => {

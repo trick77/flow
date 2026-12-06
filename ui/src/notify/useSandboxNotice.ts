@@ -117,6 +117,11 @@ export function useSandboxNotice(
     if (state === "warm") {
       const news = wasBusy.current;
       wasBusy.current = false;
+      // "Sandbox running" already up: a re-run while still warm and idle
+      // (a step's text going) leaves it to its own timer.
+      if (!news && kind.current === "ready" && dismissed.current !== key) {
+        return;
+      }
       if (!news || dismissed.current === key) {
         kind.current = null;
         clear(SLOT);
@@ -188,7 +193,7 @@ export function useSandboxNotice(
   useEffect(() => {
     if (failed === null) return;
     notify({
-      title: tSide("actionFailed"),
+      title: tSide("actionFailed", { ns: "notify" }),
       body: tSide(failed, { ns: "errors" }),
       icon: "alert",
       error: true,

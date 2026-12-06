@@ -30,6 +30,20 @@ import "./notify.css";
 
 const MAX = 3;
 
+// shown is the part of the stack on screen: at most MAX, the oldest without
+// an Undo waiting first. An Undo is never hidden while it can be taken
+// (only more than MAX of them cut the oldest).
+function shown(all: NoticeView[]): NoticeView[] {
+  let cut = all.length - MAX;
+  if (cut <= 0) return all;
+  const kept = all.filter((v) => {
+    if (cut === 0 || v.notice.undo !== undefined) return true;
+    cut -= 1;
+    return false;
+  });
+  return kept.slice(-MAX);
+}
+
 // root is the toast around a control inside it.
 const root = (el: HTMLElement) => el.closest<HTMLElement>(".sb-toast");
 
@@ -47,7 +61,7 @@ export interface Channel {
 export function Notifications({ channel }: { channel?: Channel } = {}) {
   const stored = useNotices();
   const all = useChannel(stored, channel);
-  const visible = all.slice(-MAX);
+  const visible = shown(all);
   // The toast that went with focus inside; the next render places focus.
   const inside = useRef<string | null>(null);
 
@@ -155,7 +169,7 @@ function Toast({
   view: NoticeView;
   note: (id: string, box: HTMLElement | null) => void;
 }) {
-  const { t } = useTranslation("sidebar");
+  const { t } = useTranslation("notify");
   const { id, notice, dismiss } = view;
 
   // leaving notes whether focus is in the toast, then acts.
@@ -209,7 +223,7 @@ function Toast({
               <button
                 key={i}
                 type="button"
-                className="undo"
+                className="act"
                 onClick={(e) => leaving(root(e.currentTarget), a.run)}
               >
                 {a.label}

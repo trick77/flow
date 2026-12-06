@@ -99,6 +99,12 @@
 .pv-input[aria-invalid="true"] {
   border-color: var(--color-danger);
 }
+.pv-err {
+  margin: 0 14px 8px;
+  color: var(--color-danger);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
 /* The timeline's preview card (a .card): a row per port, the file
    buttons below. */
 .pv-card-b {
