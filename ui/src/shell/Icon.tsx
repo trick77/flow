@@ -80,6 +80,12 @@ const paths = {
       <path d="M12 11v5.5M12 7.8h.01" />
     </>
   ),
+  alert: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5v5.5M12 16.2h.01" />
+    </>
+  ),
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
   copy: (
     <>
