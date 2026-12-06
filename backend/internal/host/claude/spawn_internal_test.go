@@ -10,6 +10,7 @@ import (
 
 // A spawn that fails halfway closes every pipe end it opened.
 func TestSpawn_closesPipesOnFailure(t *testing.T) {
+	t.Parallel()
 	for fail := 1; fail <= 3; fail++ {
 		a := New(Config{Argv: []string{"/bin/true"}, State: func() adapterkit.AgentState { return adapterkit.AgentState{} }})
 		var opened []*os.File

@@ -13,6 +13,7 @@ import (
 // The orchestrator role: its text, one definition per known agent with the spec's model and effort and the role's
 // tools, an unknown agent skipped, and the policy for every other subagent. Any other role adds nothing.
 func TestRole(t *testing.T) {
+	t.Parallel()
 	prompt, defs, policy := Role(RoleOrchestrator, []flowdproto.AgentSpec{
 		{Name: "Explore", Model: "claude-sonnet-5-5", Effort: event.EffortMedium},
 		{Name: "implementer", Model: "claude-opus-5-5", Effort: event.EffortHigh},

@@ -7,6 +7,7 @@ import "testing"
 const mcpNoteApproved = 238
 
 func TestMCPNoteBudget(t *testing.T) {
+	t.Parallel()
 	switch n := len(mcpNote); {
 	case n > mcpNoteApproved:
 		t.Errorf("mcpNote %d chars, approved %d: a longer note needs the owner's word", n, mcpNoteApproved)
