@@ -18,8 +18,8 @@ import (
 	"github.com/trick77/flow/internal/adapterkit"
 )
 
-// CallTimeout bounds every call but the event stream, which lives until its context ends. A var for tests.
-var CallTimeout = 30 * time.Second
+// CallTimeout bounds every call but the event stream, which lives until its context ends: a Client's default.
+const CallTimeout = 30 * time.Second
 
 // authUser is the one HTTP Basic user opencode serve takes; the password is the caller's, from flowd.
 const authUser = "opencode"
@@ -201,11 +201,28 @@ type Client struct {
 	base     string
 	password string
 	http     *http.Client
+	// timeout bounds each call but the event stream (callTimeout: CallTimeout when WithCallTimeout set none).
+	timeout time.Duration
 }
 
 // NewClient returns a Client for the opencode serve at base (http://127.0.0.1:<port>).
 func NewClient(base, password string) *Client {
 	return &Client{base: base, password: password, http: &http.Client{}}
+}
+
+// callTimeout is the bound of each of c's calls: its own timeout, CallTimeout when none was set.
+func (c *Client) callTimeout() time.Duration {
+	if c.timeout <= 0 {
+		return CallTimeout
+	}
+	return c.timeout
+}
+
+// WithCallTimeout returns a copy of c whose calls are bounded by d instead of CallTimeout; c itself is unchanged.
+func (c *Client) WithCallTimeout(d time.Duration) *Client {
+	cp := *c
+	cp.timeout = d
+	return &cp
 }
 
 // APIError is a refusal opencode serve answered with: its _tag and message, or the status text when the body is not
@@ -260,12 +277,12 @@ func (c *Client) request(ctx context.Context, method, path string, body any) (*h
 }
 
 func (c *Client) call(ctx context.Context, method, path string, body, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, CallTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.callTimeout())
 	defer cancel()
 	return c.do(ctx, method, path, body, out)
 }
 
-// do is call without the CallTimeout: for a call that lasts as long as what it runs, bounded by the caller's ctx.
+// do is call without the call timeout: for a call that lasts as long as what it runs, bounded by the caller's ctx.
 func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
 	req, err := c.request(ctx, method, path, body)
 	if err != nil {

@@ -29,9 +29,10 @@ const (
 	maxReconnect     = 30 * time.Second
 )
 
-// DeliverTimeout and InterruptGrace bound the two waits a turn can sit in: for the server to deliver its prompt, and
-// for the frames an interrupt asked for. Vars for tests.
-var (
+// The adapter's bounds: the defaults of the Config fields of the same name, which a test sets shorter on its own
+// adapter. DeliverTimeout and InterruptGrace bound the two waits a turn can sit in: for the server to deliver its
+// prompt, and for the frames an interrupt asked for.
+const (
 	// DeliverTimeout is how long a posted prompt may take to show up as delivered before the turn is failed.
 	DeliverTimeout = 2 * time.Minute
 	// InterruptGrace is how long a turn waits for its own end frame after an interrupt was taken. It bounds two
@@ -124,7 +125,18 @@ type Config struct {
 	// ReportTimeout is how long a turn opened for a subagent's work (coverChild) waits, once the last running child
 	// ended, for the run the server starts to report the result; when none starts, the turn ends there. 5 s when zero.
 	ReportTimeout time.Duration
-	Log           *slog.Logger
+	// DeliverTimeout, InterruptGrace, ResyncTimeout, JobListTimeout, ReportStopBound, ShellTimeout, ShellStopWait,
+	// ShellKillGrace and ShellProbe bound what the package constant of the same name says; zero is that constant.
+	DeliverTimeout  time.Duration
+	InterruptGrace  time.Duration
+	ResyncTimeout   time.Duration
+	JobListTimeout  time.Duration
+	ReportStopBound time.Duration
+	ShellTimeout    time.Duration
+	ShellStopWait   time.Duration
+	ShellKillGrace  time.Duration
+	ShellProbe      time.Duration
+	Log             *slog.Logger
 }
 
 // defaultReportTimeout is Config.ReportTimeout when unset: measured, the server starts the report run in the same
@@ -150,6 +162,19 @@ func New(cfg Config) *Adapter {
 	}
 	if cfg.ReportTimeout <= 0 {
 		cfg.ReportTimeout = defaultReportTimeout
+	}
+	for _, d := range []struct {
+		v   *time.Duration
+		def time.Duration
+	}{
+		{&cfg.DeliverTimeout, DeliverTimeout}, {&cfg.InterruptGrace, InterruptGrace},
+		{&cfg.ResyncTimeout, ResyncTimeout}, {&cfg.JobListTimeout, JobListTimeout},
+		{&cfg.ReportStopBound, ReportStopBound}, {&cfg.ShellTimeout, ShellTimeout},
+		{&cfg.ShellStopWait, ShellStopWait}, {&cfg.ShellKillGrace, ShellKillGrace}, {&cfg.ShellProbe, ShellProbe},
+	} {
+		if *d.v <= 0 {
+			*d.v = d.def
+		}
 	}
 	return &Adapter{cfg: cfg, q: adapterkit.NewQueue()}
 }
@@ -1444,7 +1469,7 @@ const (
 )
 
 // registerMCP registers the flow tool server with serve for the session's directory, off the frame path (the call is
-// bounded by the client's CallTimeout and ends with the run). Every connect does it: serve keeps the registration in
+// bounded by the client's call timeout and ends with the run). Every connect does it: serve keeps the registration in
 // memory only, so a restarted one has forgotten it (mcpOK is cleared first), and a repeat keeps the running process.
 // A failure leaves the session without the tools, never the turn without its prompt: an older opencode answers 404,
 // and syncMCP tries again before the next turn. mcpPending is closed when this registration answered.
@@ -2102,7 +2127,7 @@ func (r *run) mapRecordChildren(calls []recordCall) {
 	if len(calls) != 1 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.ctx, JobListTimeout)
+	ctx, cancel := context.WithTimeout(r.ctx, r.a.cfg.JobListTimeout)
 	jobs, err := r.a.cfg.Client.Jobs(ctx, r.sid)
 	cancel()
 	if err != nil {
@@ -2433,7 +2458,7 @@ func (r *run) catchUpChildren() {
 		r.childrenUnseen = false
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.ctx, JobListTimeout)
+	ctx, cancel := context.WithTimeout(r.ctx, r.a.cfg.JobListTimeout)
 	jobs, listErr := r.a.cfg.Client.Jobs(ctx, r.sid)
 	cancel()
 	if listErr != nil {
@@ -2772,7 +2797,7 @@ func (r *run) jobDrafts() []event.EventDraft {
 	if !r.shellSeen && len(r.reported) == 0 && r.jobsListed {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(r.ctx, JobListTimeout)
+	ctx, cancel := context.WithTimeout(r.ctx, r.a.cfg.JobListTimeout)
 	defer cancel()
 	jobs, err := r.a.cfg.Client.Jobs(ctx, r.sid)
 	if err != nil {
@@ -2912,7 +2937,7 @@ func (r *run) muteReport() {
 
 func (r *run) armDelivery() {
 	r.stopDelivery()
-	r.deliverTimer = time.NewTimer(DeliverTimeout)
+	r.deliverTimer = time.NewTimer(r.a.cfg.DeliverTimeout)
 	r.deliverC = r.deliverTimer.C
 }
 
@@ -2926,7 +2951,7 @@ func (r *run) stopDelivery() {
 
 func (r *run) armGrace() {
 	r.stopGrace()
-	r.graceTimer = time.NewTimer(InterruptGrace)
+	r.graceTimer = time.NewTimer(r.a.cfg.InterruptGrace)
 	r.graceC = r.graceTimer.C
 }
 
@@ -2997,7 +3022,7 @@ func (r *run) graceLive() {
 
 func (r *run) armGiveUp() {
 	r.stopGiveUp()
-	r.resyncTimer = time.NewTimer(ResyncTimeout)
+	r.resyncTimer = time.NewTimer(r.a.cfg.ResyncTimeout)
 	r.resyncC = r.resyncTimer.C
 }
 
@@ -3412,7 +3437,7 @@ func (r *run) shell(c event.Command) {
 		r.ensured, r.unposted = true, true
 	}
 	// No session.started here: the host drops one outside a turn, and the next send's would then be held back.
-	ctx, cancel := context.WithTimeout(r.ctx, ShellTimeout)
+	ctx, cancel := context.WithTimeout(r.ctx, r.a.cfg.ShellTimeout)
 	go func() {
 		defer cancel()
 		err := r.a.cfg.Client.Shell(ctx, r.sid, promptID(p.RunID), p.Command)
@@ -3438,7 +3463,7 @@ func (r *run) shellAnswered(a shellAnswer) {
 		r.a.cfg.Log.Warn("opencode shell command timed out", "cmd", sh.cmd, "shell", sh.shellID)
 		r.killShell(r.ctx, sh)
 	case a.timedOut && sh.shellID == "":
-		r.closeShell(sh, fmt.Errorf("the command did not start within %s", ShellTimeout))
+		r.closeShell(sh, fmt.Errorf("the command did not start within %s", r.a.cfg.ShellTimeout))
 	case a.err != nil && sh.shellID == "":
 		r.a.cfg.Log.Error("opencode shell command failed", "cmd", sh.cmd, "err", a.err)
 		r.closeShell(sh, a.err)
@@ -3604,7 +3629,7 @@ func (r *run) detach(sh *userShell, tf event.ToolFinished) {
 	}
 	r.detached[sh.shellID] = sh
 	if r.probe == nil {
-		r.probe = time.NewTicker(ShellProbe)
+		r.probe = time.NewTicker(r.a.cfg.ShellProbe)
 		r.probeC = r.probe.C
 	}
 	r.emit(end)
@@ -3658,7 +3683,7 @@ func (r *run) killDetached(sh *userShell) {
 		r.finishDetached(sh)
 		return
 	}
-	time.AfterFunc(ShellKillGrace, func() {
+	time.AfterFunc(r.a.cfg.ShellKillGrace, func() {
 		select {
 		case r.shellGrace <- sh:
 		case <-r.ctx.Done(): // the host stops: stopShells sends what is left its SIGKILL
@@ -3728,7 +3753,7 @@ func (r *run) stopShells() {
 	}
 	r.killShells(ctx, "")
 	defer r.killSignalled()
-	deadline := time.NewTimer(min(ShellStopWait, ShellKillGrace))
+	deadline := time.NewTimer(min(r.a.cfg.ShellStopWait, r.a.cfg.ShellKillGrace))
 	defer deadline.Stop()
 	probe := time.NewTicker(shellStopProbe)
 	defer probe.Stop()
@@ -3828,7 +3853,7 @@ func (r *run) killShell(ctx context.Context, sh *userShell) {
 	}
 	sh.termSent = true
 	_ = r.signalShell(sh, syscall.SIGTERM) // a gone group still sends its end frame, which ends the row
-	time.AfterFunc(ShellKillGrace, func() {
+	time.AfterFunc(r.a.cfg.ShellKillGrace, func() {
 		select {
 		case r.shellGrace <- sh:
 		case <-r.ctx.Done(): // the host stops: stopShells sends what is left its SIGKILL
@@ -4238,7 +4263,7 @@ func (r *run) stopTurn() {
 // the interrupted children's ends start (stopTurn). Once the job list no longer holds any of the children, no further
 // report run can start, and an interrupt that then answers interrupted: false found nothing left to stop.
 func (r *run) stopReportRuns(ctx context.Context, children []string) {
-	wait := ReportStopBound / reportStopTries
+	wait := r.a.cfg.ReportStopBound / reportStopTries
 	start := time.Now()
 	gone := false
 	for {
@@ -4249,7 +4274,7 @@ func (r *run) stopReportRuns(ctx context.Context, children []string) {
 		if IsNotFound(err) || (gone && err == nil && !ok) {
 			return
 		}
-		if time.Since(start) >= ReportStopBound {
+		if time.Since(start) >= r.a.cfg.ReportStopBound {
 			r.a.cfg.Log.Warn("opencode report run of a stopped subagent not confirmed stopped while stopping", "err", err)
 			return
 		}
@@ -4263,7 +4288,7 @@ func (r *run) stopReportRuns(ctx context.Context, children []string) {
 
 // childJobsGone reports whether the job list holds none of the children as running; false when it cannot be read.
 func (r *run) childJobsGone(ctx context.Context, children []string) bool {
-	lctx, cancel := context.WithTimeout(ctx, JobListTimeout)
+	lctx, cancel := context.WithTimeout(ctx, r.a.cfg.JobListTimeout)
 	jobs, err := r.a.cfg.Client.Jobs(lctx, r.sid)
 	cancel()
 	if err != nil {
@@ -4276,12 +4301,12 @@ func (r *run) childJobsGone(ctx context.Context, children []string) bool {
 }
 
 // awaitConnected waits until the open stream has said server.connected, opening a stream if none is open, for at
-// most CallTimeout.
+// most the client's call timeout.
 func (r *run) awaitConnected() bool {
 	if r.connected {
 		return true
 	}
-	deadline := time.NewTimer(CallTimeout)
+	deadline := time.NewTimer(r.a.cfg.Client.callTimeout())
 	defer deadline.Stop()
 	for !r.connected {
 		if r.frames == nil && r.retryC == nil {

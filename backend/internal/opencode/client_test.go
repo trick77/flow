@@ -1089,11 +1089,9 @@ func TestPasswordNeverInAnError(t *testing.T) {
 	}
 }
 
-// A server that takes the request and never answers must not hold a call past CallTimeout.
+// A server that takes the request and never answers must not hold a call past the client's call timeout.
 func TestCallTimeout(t *testing.T) {
-	timeout := CallTimeout
-	CallTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { CallTimeout = timeout })
+	t.Parallel()
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		select {
@@ -1103,7 +1101,8 @@ func TestCallTimeout(t *testing.T) {
 	}))
 	t.Cleanup(func() { close(release); srv.Close() })
 	start := time.Now()
-	err := NewClient(srv.URL, "s3cret").EnsureSession(t.Context(), NewSession{ID: "ses_1"})
+	err := NewClient(srv.URL, "s3cret").WithCallTimeout(50*time.Millisecond).
+		EnsureSession(t.Context(), NewSession{ID: "ses_1"})
 	if err == nil {
 		t.Fatal("a server that never answers ended a call")
 	}

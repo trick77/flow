@@ -956,7 +956,7 @@ func (f *fakeServe) prompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if hold {
-		// A server that takes the request and never answers: the client's CallTimeout is what ends the wait.
+		// A server that takes the request and never answers: the client's call timeout is what ends the wait.
 		<-r.Context().Done()
 		return
 	}
@@ -1508,6 +1508,17 @@ type opts struct {
 	reportTimeout time.Duration
 	// attachmentsDir is the attachments directory the adapter gets; "" for none.
 	attachmentsDir string
+	// callTimeout bounds each of the client's calls; zero is opencode.CallTimeout.
+	callTimeout time.Duration
+	// The adapter's bounds (the opencode.Config fields of the same name); zero is the package's default.
+	deliverTimeout  time.Duration
+	interruptGrace  time.Duration
+	resyncTimeout   time.Duration
+	jobListTimeout  time.Duration
+	reportStopBound time.Duration
+	shellStopWait   time.Duration
+	shellKillGrace  time.Duration
+	shellProbe      time.Duration
 }
 
 type rig struct {
@@ -1553,12 +1564,19 @@ func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
 	if o.staticModel != "" {
 		m = o.staticModel
 	}
+	client := opencode.NewClient(o.serve.URL(), password)
+	if o.callTimeout != 0 {
+		client = client.WithCallTimeout(o.callTimeout)
+	}
 	a := opencode.New(opencode.Config{
-		Client:  opencode.NewClient(o.serve.URL(), password),
+		Client:  client,
 		Session: sid, Dir: dir, Model: m, Title: "flow probe", Reconnect: o.reconnect, Log: log,
 		Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort, State: o.state,
 		OwnerPrompt: o.ownerPrompt, MCPCommand: o.mcpCommand, MCPEnv: o.mcpEnv, ReportTimeout: o.reportTimeout,
 		AttachmentsDir: o.attachmentsDir,
+		DeliverTimeout: o.deliverTimeout, InterruptGrace: o.interruptGrace, ResyncTimeout: o.resyncTimeout,
+		JobListTimeout: o.jobListTimeout, ReportStopBound: o.reportStopBound, ShellStopWait: o.shellStopWait,
+		ShellKillGrace: o.shellKillGrace, ShellProbe: o.shellProbe,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "probe", Provider: event.ProviderOpencode,
 		Model: m, Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort}, Dir: dir}
@@ -3280,13 +3298,11 @@ func TestStreamBreakCatchesUpBeforeTheEnd(t *testing.T) {
 // A message list the server keeps refusing leaves the catch-up without a record: when its bound runs out the turn
 // ends as a broken stream used to end it, and the owner hears the message may not have run.
 func TestStreamBreakGivesUp(t *testing.T) {
-	old := opencode.ResyncTimeout
-	opencode.ResyncTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.ResyncTimeout = old })
+	// Serial: the list's retries must fit several round trips into the 100 ms resync bound.
 	f := newFake(t)
 	f.messageStatusFor = func(int) int { return http.StatusInternalServerError }
 	f.onPrompt = func(int, string) {}
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, resyncTimeout: 100 * time.Millisecond})
 	r.send("m1", "probe")
 	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
 	f.closeStreams()
@@ -3342,13 +3358,11 @@ func TestStreamBreakWaitsForThePrompt(t *testing.T) {
 // A prompt id the server already knew is answered without a run, so no delivered frame was ever going to come: the
 // delivery timeout reads the message list, finds the turn there and completes it from the record, with no cancel.
 func TestDeliveryTimeoutFromTheList(t *testing.T) {
-	old := opencode.DeliverTimeout
-	opencode.DeliverTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.DeliverTimeout = old })
+	t.Parallel()
 	f := newFake(t)
 	f.messageList = turnRecord(withPrompt(readMessageList(t)))
 	f.onPrompt = func(int, string) {}
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, deliverTimeout: 100 * time.Millisecond})
 	r.send("m1", "probe")
 
 	evs := r.waitKind(event.KindTurnEnded, 1)
@@ -3371,15 +3385,14 @@ func TestDeliveryTimeoutFromTheList(t *testing.T) {
 // A record without an end is a turn the server still executes: the catch-up takes its rows, the active list confirms
 // the execution, and the turn stays open until the frames of its end arrive on the new stream.
 func TestStreamBreakRecordWithoutEndKeepsRunning(t *testing.T) {
-	old := opencode.ResyncTimeout
-	opencode.ResyncTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.ResyncTimeout = old })
+	// Serial: the catch-up and the active list must finish within the 100 ms resync bound.
+	const resync = 100 * time.Millisecond
 	f := newFake(t)
 	frames := readFrames(t, toolTurn)
 	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t))))
 	f.onPrompt = func(int, string) {}
 	s := &script{t: t, f: f, frames: frames, inbox: "msg_m1", session: toolTurnSID}
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, resyncTimeout: resync})
 	r.send("m1", "probe")
 	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
 	s.upTo("session.tool.success")
@@ -3390,7 +3403,7 @@ func TestStreamBreakRecordWithoutEndKeepsRunning(t *testing.T) {
 	})
 	// The frames of the turn's end arrive after the catch-up's bound has passed: a timer still armed at the break
 	// would have ended the turn as one that ran unseen, and the frames would find no turn to complete.
-	time.Sleep(3 * opencode.ResyncTimeout)
+	time.Sleep(3 * resync)
 	s.upTo("session.execution.succeeded")
 	evs := r.waitKind(event.KindTurnEnded, 1)
 	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
@@ -3513,9 +3526,7 @@ func TestStreamBreakActiveListRetried(t *testing.T) {
 // An active list that keeps failing leaves the turn to the catch-up's bound: it ends as one that could not be caught
 // up, and the owner hears the message may not have run.
 func TestStreamBreakActiveListUnanswered(t *testing.T) {
-	old := opencode.ResyncTimeout
-	opencode.ResyncTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.ResyncTimeout = old })
+	t.Parallel()
 	f := newFake(t)
 	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t))))
 	f.activeStatusFor = func(int) int { return http.StatusInternalServerError }
@@ -3524,7 +3535,7 @@ func TestStreamBreakActiveListUnanswered(t *testing.T) {
 		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
 			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
 	}
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, resyncTimeout: 100 * time.Millisecond})
 	r.send("m1", "probe")
 	waitFor(t, "the turn live", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
 	f.closeStreams()
@@ -3674,9 +3685,7 @@ func TestStreamBreakShowsPendingPermission(t *testing.T) {
 // A message list that fails once at the delivery timeout is read again: an unanswered call is no sign the prompt never
 // ran, and the second read completes the turn from the record without cancelling anything.
 func TestDeliveryTimeoutListRetried(t *testing.T) {
-	old := opencode.DeliverTimeout
-	opencode.DeliverTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.DeliverTimeout = old })
+	t.Parallel()
 	f := newFake(t)
 	f.messageList = turnRecord(withPrompt(readMessageList(t)))
 	f.messageStatusFor = func(n int) int {
@@ -3686,7 +3695,7 @@ func TestDeliveryTimeoutListRetried(t *testing.T) {
 		return 0
 	}
 	f.onPrompt = func(int, string) {}
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, deliverTimeout: 100 * time.Millisecond})
 	r.send("m1", "probe")
 
 	evs := r.waitKind(event.KindTurnEnded, 1)
@@ -3706,13 +3715,11 @@ func TestDeliveryTimeoutListRetried(t *testing.T) {
 // A list that stays unreadable is no answer either: after the third failure the prompt counts as one that never ran,
 // so the turn does not sit on a wait that nothing ends.
 func TestDeliveryTimeoutListUnreadable(t *testing.T) {
-	old := opencode.DeliverTimeout
-	opencode.DeliverTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.DeliverTimeout = old })
+	t.Parallel()
 	f := newFake(t)
 	f.messageStatusFor = func(int) int { return http.StatusInternalServerError }
 	f.onPrompt = func(int, string) {}
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, deliverTimeout: 100 * time.Millisecond})
 	r.send("m1", "probe")
 
 	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeError ||
@@ -3730,14 +3737,12 @@ func TestDeliveryTimeoutListUnreadable(t *testing.T) {
 
 // A stop asked before the break is not lost to the catch-up: when the catch-up gives out, the turn ends interrupted.
 func TestStreamBreakAfterInterruptGivesUp(t *testing.T) {
-	old := opencode.ResyncTimeout
-	opencode.ResyncTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.ResyncTimeout = old })
+	t.Parallel()
 	f := newFake(t)
 	f.messageStatusFor = func(int) int { return http.StatusInternalServerError }
 	f.interruptReplyFor = func(int) bool { return true }
 	f.onPrompt = func(int, string) {}
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, resyncTimeout: 100 * time.Millisecond})
 	r.send("m1", "hold")
 	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
 	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
@@ -3781,12 +3786,10 @@ func TestFramesBeforeDeliveryDropped(t *testing.T) {
 
 // A prompt the server never delivers fails the turn instead of leaving it open for good.
 func TestDeliveryTimeout(t *testing.T) {
-	old := opencode.DeliverTimeout
-	opencode.DeliverTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.DeliverTimeout = old })
+	t.Parallel()
 	f := newFake(t)
 	f.onPrompt = func(int, string) {}
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, deliverTimeout: 100 * time.Millisecond})
 	r.send("m1", "hello")
 	te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1))
 	if te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeStart {
@@ -3800,6 +3803,7 @@ func TestDeliveryTimeout(t *testing.T) {
 // An interrupt ends the running turn exactly once: a confirmed one through the frames, an unconfirmed one through
 // its grace, and a refused call leaves the turn open.
 func TestInterrupt(t *testing.T) {
+	// Serial: the refused-call case failed under the full suite's parallel load.
 	t.Run("confirmed", func(t *testing.T) {
 		f := newFake(t)
 		f.interruptReplyFor = func(n int) bool { return n >= 1 }
@@ -3856,14 +3860,11 @@ func TestInterrupt(t *testing.T) {
 		}
 	})
 	t.Run("unconfirmed, grace", func(t *testing.T) {
-		old := opencode.InterruptGrace
-		opencode.InterruptGrace = 100 * time.Millisecond
-		t.Cleanup(func() { opencode.InterruptGrace = old })
 		f := newFake(t)
 		f.onPrompt = func(_ int, prompt string) {
 			f.sendFixture(fixtureMessage, prompt, "", "session.execution.succeeded")
 		}
-		r := newRig(t, opts{serve: f})
+		r := newRig(t, opts{serve: f, interruptGrace: 100 * time.Millisecond})
 		r.send("m1", "hold")
 		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
 		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
@@ -3934,20 +3935,18 @@ func interruptedRecord(t *testing.T, prompt string) []map[string]any {
 // A session that no longer executes ends the turn from the record, or as interrupted when the record cannot say; one
 // that still executes leaves the turn open for the frame it ends with.
 func TestInterruptAcknowledgedGrace(t *testing.T) {
+	// Serial: a broken stream must be seen within the 100 ms grace.
 	// stopped runs a live turn and asks the owner's stop on it; every interrupt the server answers as taken, and no
-	// end frame comes.
-	stopped := func(t *testing.T, f *fakeServe) *rig {
+	// end frame comes. resync is the rig's catch-up bound, zero for the default.
+	stopped := func(t *testing.T, f *fakeServe, resync time.Duration) *rig {
 		t.Helper()
-		old := opencode.InterruptGrace
-		opencode.InterruptGrace = 100 * time.Millisecond
-		t.Cleanup(func() { opencode.InterruptGrace = old })
 		f.interruptReplyFor = func(int) bool { return true }
 		f.onPrompt = func(_ int, prompt string) {
 			f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
 			f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
 				"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
 		}
-		r := newRig(t, opts{serve: f})
+		r := newRig(t, opts{serve: f, interruptGrace: 100 * time.Millisecond, resyncTimeout: resync})
 		r.send("m1", "hold")
 		waitFor(t, "the turn live", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
 		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
@@ -3960,7 +3959,7 @@ func TestInterruptAcknowledgedGrace(t *testing.T) {
 		f := newFake(t)
 		f.active = false
 		f.messageList = interruptedRecord(t, "msg_m1")
-		r := stopped(t, f)
+		r := stopped(t, f, 0)
 		evs := r.waitKind(event.KindTurnEnded, 1)
 		if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted || te.ErrorCode != "" {
 			t.Errorf("turn.ended %+v", te)
@@ -3978,7 +3977,7 @@ func TestInterruptAcknowledgedGrace(t *testing.T) {
 		f := newFake(t)
 		f.active = false
 		f.messageStatusFor = func(int) int { return http.StatusInternalServerError }
-		r := stopped(t, f)
+		r := stopped(t, f, 0)
 		evs := r.waitKind(event.KindTurnEnded, 1)
 		if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted {
 			t.Errorf("turn.ended %+v", te)
@@ -3990,7 +3989,7 @@ func TestInterruptAcknowledgedGrace(t *testing.T) {
 	t.Run("still executing ends on the frame", func(t *testing.T) {
 		f := newFake(t)
 		f.active = true
-		r := stopped(t, f)
+		r := stopped(t, f, 0)
 		waitFor(t, "two graces", func() bool { return f.activeCallCount() >= 2 })
 		if n := count(r.events(), event.KindTurnEnded); n != 0 {
 			t.Fatalf("%d turn.ended while the session still executes", n)
@@ -4004,9 +4003,6 @@ func TestInterruptAcknowledgedGrace(t *testing.T) {
 		}
 	})
 	t.Run("stream down lets the catch-up decide", func(t *testing.T) {
-		old := opencode.ResyncTimeout
-		opencode.ResyncTimeout = 200 * time.Millisecond
-		t.Cleanup(func() { opencode.ResyncTimeout = old })
 		f := newFake(t)
 		f.messageStatusFor = func(int) int { return http.StatusInternalServerError }
 		f.onInterrupt = func(n int) {
@@ -4014,7 +4010,7 @@ func TestInterruptAcknowledgedGrace(t *testing.T) {
 				f.closeStreams()
 			}
 		}
-		r := stopped(t, f)
+		r := stopped(t, f, 200*time.Millisecond)
 		if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted {
 			t.Errorf("turn.ended %+v", te)
 		}
@@ -4027,6 +4023,7 @@ func TestInterruptAcknowledgedGrace(t *testing.T) {
 // A stop asked for before the prompt was delivered is asked again when the delivery arrives, and the interrupted
 // frame before delivery still ends the turn; the grace cancels a prompt that never ran.
 func TestInterruptBeforeDelivery(t *testing.T) {
+	// Serial: the stop and its calls must come within a 300-400 ms delivery bound.
 	t.Run("asked again on delivery", func(t *testing.T) {
 		f := newFake(t)
 		f.onPrompt = func(int, string) {}
@@ -4101,9 +4098,6 @@ func TestInterruptBeforeDelivery(t *testing.T) {
 		}
 	})
 	t.Run("a cancel that fails keeps the turn open", func(t *testing.T) {
-		old := opencode.InterruptGrace
-		opencode.InterruptGrace = 100 * time.Millisecond
-		t.Cleanup(func() { opencode.InterruptGrace = old })
 		f := newFake(t)
 		f.cancelStatus = http.StatusInternalServerError
 		f.onPrompt = func(int, string) {}
@@ -4114,7 +4108,7 @@ func TestInterruptBeforeDelivery(t *testing.T) {
 					"reason": "user"}))
 			}
 		}
-		r := newRig(t, opts{serve: f})
+		r := newRig(t, opts{serve: f, interruptGrace: 100 * time.Millisecond})
 		r.send("m1", "hold")
 		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
 		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
@@ -4127,12 +4121,9 @@ func TestInterruptBeforeDelivery(t *testing.T) {
 		}
 	})
 	t.Run("grace cancels the prompt", func(t *testing.T) {
-		old := opencode.InterruptGrace
-		opencode.InterruptGrace = 100 * time.Millisecond
-		t.Cleanup(func() { opencode.InterruptGrace = old })
 		f := newFake(t)
 		f.onPrompt = func(int, string) {}
-		r := newRig(t, opts{serve: f})
+		r := newRig(t, opts{serve: f, interruptGrace: 100 * time.Millisecond})
 		r.send("m1", "hold")
 		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
 		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
@@ -4146,9 +4137,6 @@ func TestInterruptBeforeDelivery(t *testing.T) {
 		}
 	})
 	t.Run("delivery timeout that cancels ends interrupted", func(t *testing.T) {
-		old := opencode.DeliverTimeout
-		opencode.DeliverTimeout = 300 * time.Millisecond
-		t.Cleanup(func() { opencode.DeliverTimeout = old })
 		f := newFake(t)
 		// The stop's own call fails, so no grace runs: the delivery timeout's cancel is what stops the prompt.
 		f.interruptStatusFor = func(n int) int {
@@ -4158,7 +4146,7 @@ func TestInterruptBeforeDelivery(t *testing.T) {
 			return 0
 		}
 		f.onPrompt = func(int, string) {}
-		r := newRig(t, opts{serve: f})
+		r := newRig(t, opts{serve: f, deliverTimeout: 300 * time.Millisecond})
 		r.send("m1", "hold")
 		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
 		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
@@ -4175,14 +4163,10 @@ func TestInterruptBeforeDelivery(t *testing.T) {
 		}
 	})
 	t.Run("delivery timeout whose cancel fails ends not started", func(t *testing.T) {
-		oldGrace, oldDeliver := opencode.InterruptGrace, opencode.DeliverTimeout
-		opencode.InterruptGrace = 100 * time.Millisecond
-		opencode.DeliverTimeout = 400 * time.Millisecond
-		t.Cleanup(func() { opencode.InterruptGrace, opencode.DeliverTimeout = oldGrace, oldDeliver })
 		f := newFake(t)
 		f.cancelStatus = http.StatusInternalServerError
 		f.onPrompt = func(int, string) {}
-		r := newRig(t, opts{serve: f})
+		r := newRig(t, opts{serve: f, interruptGrace: 100 * time.Millisecond, deliverTimeout: 400 * time.Millisecond})
 		r.send("m1", "hold")
 		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
 		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
@@ -4200,9 +4184,7 @@ func TestInterruptBeforeDelivery(t *testing.T) {
 // A second stop whose call fails keeps the grace of the first one the server acknowledged: the end frame never
 // comes, and the grace still ends the turn.
 func TestInterruptFailedKeepsGrace(t *testing.T) {
-	old := opencode.InterruptGrace
-	opencode.InterruptGrace = 500 * time.Millisecond
-	t.Cleanup(func() { opencode.InterruptGrace = old })
+	// Serial: the second stop's failure must be heard within the 500 ms grace, a wall-clock race under load.
 	f := newFake(t)
 	f.active = false
 	f.messageStatusFor = func(int) int { return http.StatusInternalServerError }
@@ -4219,7 +4201,7 @@ func TestInterruptFailedKeepsGrace(t *testing.T) {
 		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
 			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
 	}
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, interruptGrace: 500 * time.Millisecond})
 	r.send("m1", "hold")
 	waitFor(t, "the turn live", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
 	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
@@ -4241,9 +4223,8 @@ func TestInterruptFailedKeepsGrace(t *testing.T) {
 // A stop the server answered with nothing running, on a queued prompt: once the prompt is delivered, the stop is asked
 // again, and when that call fails the first stop's grace must not end the turn that now runs unchecked.
 func TestInterruptUnackedGraceGoneOnDelivery(t *testing.T) {
-	old := opencode.InterruptGrace
-	opencode.InterruptGrace = 150 * time.Millisecond
-	t.Cleanup(func() { opencode.InterruptGrace = old })
+	// Serial: the delivery and its failed stop must come within the 150 ms grace, a wall-clock race under load.
+	const grace = 150 * time.Millisecond
 	f := newFake(t)
 	f.onPrompt = func(int, string) {}
 	// Call 0 is the pre-post one, call 1 the stop (answered with nothing running), call 2 the stop on delivery.
@@ -4253,7 +4234,7 @@ func TestInterruptUnackedGraceGoneOnDelivery(t *testing.T) {
 		}
 		return 0
 	}
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, interruptGrace: grace})
 	r.send("m1", "hold")
 	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
 	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
@@ -4263,7 +4244,7 @@ func TestInterruptUnackedGraceGoneOnDelivery(t *testing.T) {
 	f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": "msg_m1"}))
 	r.waitNotice("interrupt_failed")
 	// Well past the first stop's grace: the turn runs on, since nothing stopped it.
-	time.Sleep(3 * opencode.InterruptGrace)
+	time.Sleep(3 * grace)
 	if n := count(r.events(), event.KindTurnEnded); n != 0 {
 		t.Fatalf("%d turn.ended while the delivered prompt runs unstopped", n)
 	}
@@ -4275,12 +4256,10 @@ func TestInterruptUnackedGraceGoneOnDelivery(t *testing.T) {
 
 // A prompt that never answers leaves a doubt whether it ran: the turn fails, and the next send stops it first.
 func TestPromptTimeoutMarksDirty(t *testing.T) {
-	old := opencode.CallTimeout
-	opencode.CallTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { opencode.CallTimeout = old })
+	// Serial: the 200 ms call timeout bounds every call, the ones meant to succeed too.
 	f := newFake(t)
 	f.holdPromptFor = func(n int) bool { return n == 0 }
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, callTimeout: 200 * time.Millisecond})
 	r.send("m1", "one")
 	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeError ||
 		te.ErrorCode != adapterkit.CodeStart {
@@ -4870,13 +4849,11 @@ func TestInterruptBeforePostFailure(t *testing.T) {
 // ctx ending after a break gave up on a turn, with no turn open, still asks the server to stop: the lost turn's
 // execution may run on.
 func TestRunEndsInterruptsAfterBreak(t *testing.T) {
-	old := opencode.ResyncTimeout
-	opencode.ResyncTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.ResyncTimeout = old })
+	t.Parallel()
 	f := newFake(t)
 	f.messageStatusFor = func(int) int { return http.StatusInternalServerError }
 	f.onPrompt = func(int, string) {}
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, resyncTimeout: 100 * time.Millisecond})
 	r.send("m1", "one")
 	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
 	f.closeStreams()
@@ -4896,13 +4873,11 @@ func TestRunEndsInterruptsAfterBreak(t *testing.T) {
 // A stream that breaks before the prompt was delivered, with no list to catch up from, still tells the owner the
 // message may not have run.
 func TestStreamBreakBeforeDelivery(t *testing.T) {
-	old := opencode.ResyncTimeout
-	opencode.ResyncTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.ResyncTimeout = old })
+	t.Parallel()
 	f := newFake(t)
 	f.messageStatusFor = func(int) int { return http.StatusInternalServerError }
 	f.onPrompt = func(int, string) { f.closeStreams() }
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, resyncTimeout: 100 * time.Millisecond})
 	r.send("m1", "one")
 	evs := r.waitKind(event.KindTurnEnded, 1)
 	te := lastTurnEnded(t, evs)
@@ -5078,6 +5053,7 @@ func TestRunEnds(t *testing.T) {
 // The recorded tool turn through a real host: the tool rows reach the log under the ids they started with, progress
 // stays ephemeral, and a stream that breaks with a tool open finishes that tool as interrupted before the turn's end.
 func TestToolTurn(t *testing.T) {
+	t.Parallel()
 	t.Run("first turn", func(t *testing.T) {
 		f := newFake(t)
 		frames := readFrames(t, toolTurn)
@@ -5115,9 +5091,6 @@ func TestToolTurn(t *testing.T) {
 		}
 	})
 	t.Run("break with a tool open", func(t *testing.T) {
-		old := opencode.ResyncTimeout
-		opencode.ResyncTimeout = 100 * time.Millisecond
-		t.Cleanup(func() { opencode.ResyncTimeout = old })
 		f := newFake(t)
 		// No list to catch up from: the catch-up gives out with the shell call still open.
 		f.messageStatusFor = func(int) int { return http.StatusInternalServerError }
@@ -5126,7 +5099,7 @@ func TestToolTurn(t *testing.T) {
 			f.replay(frames, toolTurnSID, toolTurnInbox, prompt, "session.tool.progress")
 			f.closeStreams()
 		}
-		r := newRig(t, opts{serve: f})
+		r := newRig(t, opts{serve: f, resyncTimeout: 100 * time.Millisecond})
 		r.send("m1", "probe")
 		evs := r.waitKind(event.KindTurnEnded, 1)
 		var open string
@@ -5581,7 +5554,13 @@ type crossRig struct {
 
 func newCrossRig(t *testing.T, f *fakeServe) *crossRig {
 	t.Helper()
-	r, a := buildRig(t, opts{serve: f})
+	return newCrossRigWith(t, opts{serve: f})
+}
+
+// newCrossRigWith is newCrossRig built with o.
+func newCrossRigWith(t *testing.T, o opts) *crossRig {
+	t.Helper()
+	r, a := buildRig(t, o)
 	c := &crossRig{rig: r, held: make(chan struct{}), release: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
@@ -6348,9 +6327,7 @@ func delivered(f *fakeServe, inbox string) string {
 // the grace ends it from the record, and the message is taken back first, so that end is the end of the owner's turn
 // and not a marked one the host drops.
 func TestCrossedMessageStopEndFromRecord(t *testing.T) {
-	old := opencode.InterruptGrace
-	opencode.InterruptGrace = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.InterruptGrace = old })
+	t.Parallel()
 	f := newFake(t)
 	enqueueOnly(f)
 	f.interruptReplyFor = func(int) bool { return true }
@@ -6359,7 +6336,7 @@ func TestCrossedMessageStopEndFromRecord(t *testing.T) {
 		recordStep("msg_run", "the run's own", 100, 10),
 		recordTrigger("msg_trigger"),
 	}
-	c := newCrossRig(t, f)
+	c := newCrossRigWith(t, opts{serve: f, interruptGrace: 100 * time.Millisecond})
 	c.cross("m1", "one")
 	f.push(delivered(f, "msg_trigger"))
 	pushStep(f, "msg_run", "the run's own", 100, 10)
@@ -6449,6 +6426,8 @@ func TestCrossedMessageRecordEndHandsOver(t *testing.T) {
 // once the delivery shows; without it the message's turn waits for the delivery for as long as the session runs. The
 // message is not cancelled either way.
 func TestCrossedMessageStreamBreakRunGoesOn(t *testing.T) {
+	t.Parallel()
+	const deliver = 150 * time.Millisecond
 	for _, tc := range []struct {
 		name    string
 		trigger bool
@@ -6459,9 +6438,6 @@ func TestCrossedMessageStreamBreakRunGoesOn(t *testing.T) {
 		{"no trigger", false, []string{"msg_next:0"}, event.Usage{InputTokens: 200, OutputTokens: 20}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			old := opencode.DeliverTimeout
-			opencode.DeliverTimeout = 150 * time.Millisecond
-			t.Cleanup(func() { opencode.DeliverTimeout = old })
 			f := newFake(t)
 			enqueueOnly(f)
 			if tc.trigger {
@@ -6469,7 +6445,7 @@ func TestCrossedMessageStreamBreakRunGoesOn(t *testing.T) {
 				f.messageList = []map[string]any{recordStep("msg_run", "during the break", 100, 10),
 					recordTrigger("msg_trigger")}
 			}
-			c := newCrossRig(t, f)
+			c := newCrossRigWith(t, opts{serve: f, deliverTimeout: deliver})
 			c.cross("m1", "one")
 			if tc.trigger {
 				f.push(delivered(f, "msg_trigger"))
@@ -6479,7 +6455,7 @@ func TestCrossedMessageStreamBreakRunGoesOn(t *testing.T) {
 			waitFor(t, "the reconnect's record read", func() bool {
 				return f.connectedCount() > connected && f.messageCallCount() > 0
 			})
-			time.Sleep(4 * opencode.DeliverTimeout)
+			time.Sleep(4 * deliver)
 			f.push(delivered(f, "msg_m1"))
 			pushStep(f, "msg_next", "after the delivery", 200, 20)
 			f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
@@ -6647,14 +6623,12 @@ func TestJobReportsAtLifeStart(t *testing.T) {
 // the run the server starts for it later is stopped as soon as its delivery shows, and ends as an interrupted turn of
 // the provider's.
 func TestUnsurePromptRunStopped(t *testing.T) {
-	old := opencode.CallTimeout
-	opencode.CallTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { opencode.CallTimeout = old })
+	// Serial: the 200 ms call timeout bounds every call, the ones meant to succeed too.
 	f := newFake(t)
 	f.holdPromptFor = func(n int) bool { return n == 0 }
 	f.interruptReplyFor = func(int) bool { return true }
 	f.cancelStatus = http.StatusInternalServerError
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, callTimeout: 200 * time.Millisecond})
 	r.send("m1", "one")
 	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.ErrorCode != adapterkit.CodeStart {
 		t.Fatalf("first turn.ended %+v, want not started", te)
@@ -6706,16 +6680,15 @@ func TestBackgroundStopWakeNotConfirmed(t *testing.T) {
 // A slow job list holds a turn's end no longer than its own short bound, and an end reached because the server is
 // unreachable does not ask for it at all.
 func TestJobListBounded(t *testing.T) {
-	old := opencode.JobListTimeout
-	opencode.JobListTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.JobListTimeout = old })
+	// Serial: the 100 ms bound also covers the job list reads of the rig's setup, which must succeed.
+	const jobList = 100 * time.Millisecond
 	shell := func(f *fakeServe) {
 		f.push(jsonFrame("session.tool.progress", map[string]any{"sessionID": f.sid, "id": "call_bg",
 			"metadata": map[string]any{"shellID": "sh_bg"}}))
 	}
 	t.Run("slow", func(t *testing.T) {
 		f := newFake(t)
-		r := providerRig(t, f)
+		r := providerRigWith(t, opts{serve: f, jobListTimeout: jobList})
 		f.mu.Lock()
 		f.jobsDelay = 10 * time.Second
 		f.mu.Unlock()
@@ -6734,7 +6707,7 @@ func TestJobListBounded(t *testing.T) {
 	})
 	t.Run("unreachable", func(t *testing.T) {
 		f := newFake(t)
-		r := providerRig(t, f)
+		r := providerRigWith(t, opts{serve: f, jobListTimeout: jobList})
 		startProviderRun(t, r)
 		shell(f)
 		n := len(f.requests())
@@ -6779,15 +6752,12 @@ func TestJobReportsEndStates(t *testing.T) {
 // m2 is posted.
 func selfStopRig(t *testing.T) (*fakeServe, *crossRig) {
 	t.Helper()
-	old := opencode.CallTimeout
-	opencode.CallTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { opencode.CallTimeout = old })
 	f := newFake(t)
 	f.holdPromptFor = func(n int) bool { return n == 0 }
 	f.cancelStatus = http.StatusInternalServerError
 	f.interruptReplyFor = func(int) bool { return true }
 	enqueueOnly(f)
-	c := newCrossRig(t, f)
+	c := newCrossRigWith(t, opts{serve: f, callTimeout: 200 * time.Millisecond})
 	c.send("m1", "one")
 	if te := lastTurnEnded(t, c.waitKind(event.KindTurnEnded, 1)); te.ErrorCode != adapterkit.CodeStart {
 		t.Fatalf("m1's turn.ended %+v, want not started", te)
@@ -6811,6 +6781,7 @@ func selfStopRig(t *testing.T) (*fakeServe, *crossRig) {
 // The adapter's own stop of a run is not the owner's: a message that crossed that run and is handed its own run once
 // the stopped one ends is not stopped in turn.
 func TestSelfStopHandOverNotStopped(t *testing.T) {
+	// Serial: selfStopRig's 200 ms call timeout bounds every call, the ones meant to succeed too.
 	f, c := selfStopRig(t)
 	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
 	interrupts := f.interruptCount()
@@ -6830,6 +6801,7 @@ func TestSelfStopHandOverNotStopped(t *testing.T) {
 // A message delivered into a run the adapter already stopped went into a run that answers nothing: its turn ends at
 // once, and the owner hears it may not have run.
 func TestSelfStopCrossedDeliveredIntoStoppedRun(t *testing.T) {
+	// Serial: selfStopRig's 200 ms call timeout bounds every call, the ones meant to succeed too.
 	f, c := selfStopRig(t)
 	f.push(delivered(f, "msg_m2"))
 	evs := c.waitKind(event.KindTurnEnded, 2)
@@ -6845,9 +6817,7 @@ func TestSelfStopCrossedDeliveredIntoStoppedRun(t *testing.T) {
 // A post without a definite answer is taken back at once; when that fails, the next post takes it back first, so it
 // cannot be delivered with the new message and answered in its turn.
 func TestUnsurePromptTakenBackBeforeNextPost(t *testing.T) {
-	old := opencode.CallTimeout
-	opencode.CallTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { opencode.CallTimeout = old })
+	// Serial: the 200 ms call timeout bounds every call, the ones meant to succeed too.
 	f := newFake(t)
 	f.holdPromptFor = func(n int) bool { return n == 0 }
 	f.cancelStatusFor = func(n int) int {
@@ -6856,7 +6826,7 @@ func TestUnsurePromptTakenBackBeforeNextPost(t *testing.T) {
 		}
 		return 0
 	}
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, callTimeout: 200 * time.Millisecond})
 	r.send("m1", "one")
 	r.waitKind(event.KindTurnEnded, 1)
 	if got := f.requests(); got[len(got)-1] != "cancel" {
@@ -6909,9 +6879,7 @@ func TestHandOverExpiresRequest(t *testing.T) {
 // The adapter's own stop that fails tells the owner nothing (they stopped nothing): the run goes on as the provider's,
 // and the next post stops the session first.
 func TestSelfStopFails(t *testing.T) {
-	old := opencode.CallTimeout
-	opencode.CallTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { opencode.CallTimeout = old })
+	// Serial: the 200 ms call timeout bounds every call, the ones meant to succeed too.
 	f := newFake(t)
 	f.holdPromptFor = func(n int) bool { return n == 0 }
 	f.cancelStatus = http.StatusInternalServerError
@@ -6921,7 +6889,7 @@ func TestSelfStopFails(t *testing.T) {
 		}
 		return 0
 	}
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, callTimeout: 200 * time.Millisecond})
 	r.send("m1", "one")
 	r.waitKind(event.KindTurnEnded, 1)
 	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
@@ -6946,11 +6914,9 @@ func TestSelfStopFails(t *testing.T) {
 // A provider turn the owner stopped that the grace ended while its execution ran on is not announced again when a
 // break with no turn open finds that same run going: the next post stops it instead.
 func TestStaleProviderRunNotResumed(t *testing.T) {
-	old := opencode.InterruptGrace
-	opencode.InterruptGrace = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.InterruptGrace = old })
+	t.Parallel()
 	f := newFake(t)
-	r := providerRig(t, f)
+	r := providerRigWith(t, opts{serve: f, interruptGrace: 100 * time.Millisecond})
 	startProviderRun(t, r)
 	f.push(delivered(f, "msg_trigger"))
 	texts := count(r.events(), event.KindAssistantText)
@@ -8552,13 +8518,11 @@ func TestSubagentBreakDuringReportWait(t *testing.T) {
 // The owner stops a provider's turn that carries a child's work and the child's stop fails: the owner hears the stop
 // did not take, and the grace does not end the turn while the child works on; the child's end ends it interrupted.
 func TestSubagentStopChildFailsCoverTurnStays(t *testing.T) {
-	old := opencode.InterruptGrace
-	opencode.InterruptGrace = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.InterruptGrace = old })
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.childInterruptStatus = map[string]int{child: http.StatusInternalServerError}
-	r := subagentRigWith(t, opts{serve: f}, func(f *fakeServe) { launch(f, "call_sub", child) })
+	r := subagentRigWith(t, opts{serve: f, interruptGrace: 100 * time.Millisecond}, func(f *fakeServe) { launch(f, "call_sub", child) })
 	r.waitKind(event.KindTurnStarted, 2)
 	r.plainStop("i1")
 	r.waitNotice("interrupt_failed")
@@ -8673,9 +8637,7 @@ func TestSubagentRunEndsInterruptsChild(t *testing.T) {
 // the child's result does not exist yet, so the parent is interrupted again. An interrupted: true does not end that:
 // only an interrupt that stops nothing once the job list no longer holds the child does.
 func TestSubagentRunEndsStopsReportRun(t *testing.T) {
-	old := opencode.ReportStopBound
-	opencode.ReportStopBound = 500 * time.Millisecond
-	t.Cleanup(func() { opencode.ReportStopBound = old })
+	// Serial: the stop's request order is paced by the 500 ms bound's tries, a wall-clock bound.
 	const child = "ses_child"
 	f := newFake(t)
 	f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running", "title": "probe"}}
@@ -8688,7 +8650,7 @@ func TestSubagentRunEndsStopsReportRun(t *testing.T) {
 			f.mu.Unlock()
 		}
 	}
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, reportStopBound: 500 * time.Millisecond})
 	r.waitJobReports(opencode.JobStartedName, 1)
 	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": child}))
 	f.push(jsonFrame("permission.asked", map[string]any{"id": "per_c", "sessionID": child, "action": "shell",
@@ -9121,9 +9083,7 @@ func TestSubagentBreakReportTakenOnce(t *testing.T) {
 // the child does not take that execution's tail, whose rows stay out and whose end does not end it; the next run of
 // the session, the child's report, goes on in it as usual.
 func TestSubagentCoverTurnDropsOldTail(t *testing.T) {
-	old := opencode.ResyncTimeout
-	opencode.ResyncTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { opencode.ResyncTimeout = old })
+	t.Parallel()
 	const child = "ses_child"
 	f := newFake(t)
 	f.messageStatus = http.StatusInternalServerError
@@ -9135,7 +9095,7 @@ func TestSubagentCoverTurnDropsOldTail(t *testing.T) {
 		launch(f, "call_sub", child)
 		f.closeStreams()
 	}
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, resyncTimeout: 200 * time.Millisecond})
 	r.send("m1", "use a subagent")
 	evs := r.waitKind(event.KindTurnStarted, 2)
 	if starts, _ := turnStarts(t, evs); starts[1].Origin != event.TurnOriginProvider {
@@ -9176,9 +9136,7 @@ func oldRunCoverRig(t *testing.T, o opts) (*rig, *fakeServe) {
 	t.Helper()
 	// The bound ends the first catch-up only, which every read refuses; it is far above what a reconnect that can read
 	// the record takes, so the later catch-ups finish inside it.
-	old := opencode.ResyncTimeout
-	opencode.ResyncTimeout = time.Second
-	t.Cleanup(func() { opencode.ResyncTimeout = old })
+	o.resyncTimeout = time.Second
 	const child = "ses_child"
 	f := newFake(t)
 	o.serve = f
@@ -9233,6 +9191,7 @@ func breakAndSettle(t *testing.T, r *rig, message string) {
 // a reconnect: the run is still executing then, and ends during the next break while the child works. Its rows are not
 // logged again, the turn stays open, and its steps stay out of the turn's sums.
 func TestSubagentCoverReconnectSkipsOldRun(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	r, f := oldRunCoverRig(t, opts{})
 	if n := blockCount(r.events(), "msg_old:0"); n != 1 {
@@ -9270,6 +9229,7 @@ func TestSubagentCoverReconnectSkipsOldRun(t *testing.T) {
 // As above, but in the second break the child ends and its report run starts and ends too: the report's rows and steps
 // are the turn's, the old run's are not, and the turn ends once, at the report's end.
 func TestSubagentCoverReconnectReportAfterOldRun(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	r, f := oldRunCoverRig(t, opts{})
 	f.mu.Lock()
@@ -9312,6 +9272,7 @@ func TestSubagentCoverReconnectReportAfterOldRun(t *testing.T) {
 // idle while the child works on: its end frame is lost, but nothing of the parent runs any more. When the child then
 // ends and no report run follows, the turn ends after the report wait, as it does when the run's end frame was seen.
 func TestSubagentCoverReconnectIdleParentReportWait(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	r, f := oldRunCoverRig(t, opts{reportTimeout: 50 * time.Millisecond})
 	f.mu.Lock()
@@ -9336,6 +9297,7 @@ func TestSubagentCoverReconnectIdleParentReportWait(t *testing.T) {
 // its frames after the reconnect are translated though the break took its start frame, and its end ends the turn with
 // all its steps.
 func TestSubagentCoverReconnectRunningReportLive(t *testing.T) {
+	t.Parallel()
 	const child = "ses_child"
 	r, f := oldRunCoverRig(t, opts{reportTimeout: 50 * time.Millisecond})
 	f.mu.Lock()
@@ -9371,6 +9333,7 @@ func TestSubagentCoverReconnectRunningReportLive(t *testing.T) {
 // catch-up gives out too): the earlier run stays the one already shown, so the next turn for the child does not take it
 // on a reconnect, and its rows are not logged again.
 func TestSubagentCoverEndedUnanchoredKeepsStale(t *testing.T) {
+	t.Parallel()
 	r, f := oldRunCoverRig(t, opts{})
 	f.mu.Lock()
 	f.messageStatus = http.StatusInternalServerError
@@ -9648,9 +9611,7 @@ func endCountRig(t *testing.T, o opts) (*rig, *atomic.Int32) {
 // the record, whose subagent call started a child that ended too. That child's end ends the stopped turn on the way;
 // the record's own end is then not a second turn.ended.
 func TestSubagentRecordChildEndsTurnOnce(t *testing.T) {
-	old := opencode.InterruptGrace
-	opencode.InterruptGrace = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.InterruptGrace = old })
+	t.Parallel()
 	f := newFake(t)
 	f.interruptReplyFor = func(int) bool { return true }
 	f.onPrompt = func(_ int, prompt string) {
@@ -9658,7 +9619,7 @@ func TestSubagentRecordChildEndsTurnOnce(t *testing.T) {
 		launch(f, "call_a", "ses_a")
 		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
 	}
-	r, ends := endCountRig(t, opts{serve: f})
+	r, ends := endCountRig(t, opts{serve: f, interruptGrace: 100 * time.Millisecond})
 	r.send("m1", "use a subagent")
 	r.waitKind(event.KindTurnStarted, 2)
 	childEnds(f, "ses_a", "msg_res")
@@ -9939,12 +9900,9 @@ func TestUserShellStartAwaitedOnStop(t *testing.T) {
 
 // The wait for a start frame that never comes is bounded.
 func TestUserShellStartWaitBounded(t *testing.T) {
-	old := opencode.ShellStopWait
-	opencode.ShellStopWait = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.ShellStopWait = old })
 	f := newFake(t)
 	f.shellHold = make(chan struct{})
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, shellStopWait: 100 * time.Millisecond})
 	r.shellRun(userShellRun, "sleep 20; echo done")
 	waitFor(t, "the shell call", func() bool { posts, _ := f.shellCalls(); return len(posts) == 1 })
 	if took := r.stop(); took > 2*time.Second {
@@ -10069,7 +10027,6 @@ func TestUserShellCallFails(t *testing.T) {
 
 // A host that goes away kills the owner's command that runs: nobody would see its end.
 func TestUserShellKilledOnStop(t *testing.T) {
-	t.Parallel()
 	_, killed := userShellFrames(t)
 	f := newFake(t)
 	f.shellHold = make(chan struct{})
@@ -10186,7 +10143,7 @@ func killedEnd(killed []fixtureFrame) string {
 
 // shellKillRig runs the killed command and stops it with the shells' stop; onKill is what the fake does after it
 // answered the remove with 204.
-func shellKillRig(t *testing.T, onKill func(f *fakeServe)) (*rig, *fakeServe) {
+func shellKillRig(t *testing.T, o opts, onKill func(f *fakeServe)) (*rig, *fakeServe) {
 	t.Helper()
 	_, killed := userShellFrames(t)
 	f := newFake(t)
@@ -10194,7 +10151,8 @@ func shellKillRig(t *testing.T, onKill func(f *fakeServe)) (*rig, *fakeServe) {
 	f.onShell = func(id, _ string) { pushStart(f, killed, id) }
 	f.onShellKill = func(string) { onKill(f) }
 	resetSignals(t)
-	r := newRig(t, opts{serve: f})
+	o.serve = f
+	r := newRig(t, o)
 	r.shellRun(userShellRun, "sleep 20; echo done")
 	r.waitKind(event.KindToolStarted, 1)
 	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true})); err != nil {
@@ -10207,11 +10165,8 @@ func shellKillRig(t *testing.T, onKill func(f *fakeServe)) (*rig, *fakeServe) {
 // process group SIGTERM, then SIGKILL once the grace is over with no end frame. The end that follows is the stop's:
 // the row is interrupted, with the code the command reported.
 func TestUserShellKillSignalsGroup(t *testing.T) {
-	old := opencode.ShellKillGrace
-	opencode.ShellKillGrace = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.ShellKillGrace = old })
 	_, killed := userShellFrames(t)
-	r, f := shellKillRig(t, func(*fakeServe) {})
+	r, f := shellKillRig(t, opts{shellKillGrace: 100 * time.Millisecond}, func(*fakeServe) {})
 	waitFor(t, "SIGKILL", func() bool { return len(sentSignals()) == 2 })
 	want := []groupSignal{{74382, syscall.SIGTERM}, {74382, syscall.SIGKILL}}
 	if got := sentSignals(); !slices.Equal(got, want) {
@@ -10231,11 +10186,8 @@ func TestUserShellKillSignalsGroup(t *testing.T) {
 
 // A command whose end frame comes within the grace gets no SIGKILL: after its end its pid may be another process's.
 func TestUserShellEndBeforeGraceNoKill(t *testing.T) {
-	old := opencode.ShellKillGrace
-	opencode.ShellKillGrace = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.ShellKillGrace = old })
 	_, killed := userShellFrames(t)
-	r, _ := shellKillRig(t, func(f *fakeServe) {
+	r, _ := shellKillRig(t, opts{shellKillGrace: 100 * time.Millisecond}, func(f *fakeServe) {
 		f.push(killedEnd(killed))
 		close(f.shellHold)
 	})
@@ -10283,18 +10235,12 @@ func exitedFor(t *testing.T, run, shellID string, pid int) []string {
 }
 
 // detachedRig runs the exiting command once per run, each under its shell id and pid, with every group alive at its
-// end: each row ends detached.
-func detachedRig(t *testing.T, runs, shellIDs []string, pids []int) (*rig, *fakeServe) {
+// end: each row ends detached. The groups are probed every o.shellProbe, 20 ms when zero.
+func detachedRig(t *testing.T, o opts, runs, shellIDs []string, pids []int) (*rig, *fakeServe) {
 	t.Helper()
-	return detachedRigProbe(t, 20*time.Millisecond, runs, shellIDs, pids)
-}
-
-// detachedRigProbe is detachedRig with the groups probed every probe.
-func detachedRigProbe(t *testing.T, probe time.Duration, runs, shellIDs []string, pids []int) (*rig, *fakeServe) {
-	t.Helper()
-	old := opencode.ShellProbe
-	opencode.ShellProbe = probe
-	t.Cleanup(func() { opencode.ShellProbe = old })
+	if o.shellProbe == 0 {
+		o.shellProbe = 20 * time.Millisecond
+	}
 	frames := map[string][]string{}
 	for i, run := range runs {
 		frames["msg_"+run] = exitedFor(t, run, shellIDs[i], pids[i])
@@ -10307,7 +10253,8 @@ func detachedRigProbe(t *testing.T, probe time.Duration, runs, shellIDs []string
 		}
 	}
 	resetSignals(t)
-	r := newRig(t, opts{serve: f})
+	o.serve = f
+	r := newRig(t, o)
 	for i, run := range runs {
 		r.shellRun(run, "echo hello-out; echo hello-err >&2; exit 3")
 		r.waitKind(event.KindToolFinished, i+1)
@@ -10339,7 +10286,7 @@ func sameEnd(first, final event.ToolFinished) bool {
 // A command that exits while processes it started still run in its group ends its row detached; once a probe finds
 // the group empty, the final end repeats the first without detached. Nothing is signalled.
 func TestUserShellDetached(t *testing.T) {
-	r, f := detachedRig(t, []string{userShellRun}, []string{userShellExited}, []int{exitedPID})
+	r, f := detachedRig(t, opts{}, []string{userShellRun}, []string{userShellExited}, []int{exitedPID})
 	ends := finishes(t, r.events(), userShellRun)
 	if len(ends) != 1 || !ends[0].Detached || ends[0].Status != event.ToolStatusError || ends[0].Result == nil ||
 		ends[0].Result.ExitCode != 3 || ends[0].Output != "hello-out\nhello-err\n" {
@@ -10391,10 +10338,7 @@ func TestUserShellNotDetached(t *testing.T) {
 // the group still alive, no remove (the server's shell is gone). The final end is interrupted, with the first's
 // output and result.
 func TestUserShellDetachedKilled(t *testing.T) {
-	old := opencode.ShellKillGrace
-	opencode.ShellKillGrace = 100 * time.Millisecond
-	t.Cleanup(func() { opencode.ShellKillGrace = old })
-	r, f := detachedRig(t, []string{userShellRun}, []string{userShellExited}, []int{exitedPID})
+	r, f := detachedRig(t, opts{shellKillGrace: 100 * time.Millisecond}, []string{userShellRun}, []string{userShellExited}, []int{exitedPID})
 	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true})); err != nil {
 		t.Fatal(err)
 	}
@@ -10415,10 +10359,7 @@ func TestUserShellDetachedKilled(t *testing.T) {
 
 // A detached group a probe finds empty after its SIGTERM gets no SIGKILL: its id may be another process's by then.
 func TestUserShellDetachedGoneNoKill(t *testing.T) {
-	old := opencode.ShellKillGrace
-	opencode.ShellKillGrace = 200 * time.Millisecond
-	t.Cleanup(func() { opencode.ShellKillGrace = old })
-	r, _ := detachedRig(t, []string{userShellRun}, []string{userShellExited}, []int{exitedPID})
+	r, _ := detachedRig(t, opts{shellKillGrace: 200 * time.Millisecond}, []string{userShellRun}, []string{userShellExited}, []int{exitedPID})
 	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true})); err != nil {
 		t.Fatal(err)
 	}
@@ -10441,10 +10382,8 @@ func TestUserShellDetachedRunStop(t *testing.T) {
 		otherShell = "sh_240a8f134002OtherShellIdxx"
 		otherPID   = 53813
 	)
-	old := opencode.ShellStopWait
-	opencode.ShellStopWait = 200 * time.Millisecond // the run left alive is killed when the rig stops
-	t.Cleanup(func() { opencode.ShellStopWait = old })
-	r, _ := detachedRig(t, []string{userShellRun, other}, []string{userShellExited, otherShell},
+	// The run left alive is killed when the rig stops, within its short stop wait.
+	r, _ := detachedRig(t, opts{shellStopWait: 200 * time.Millisecond}, []string{userShellRun, other}, []string{userShellExited, otherShell},
 		[]int{exitedPID, otherPID})
 	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt,
 		event.TurnInterrupt{Shells: true, RunID: other})); err != nil {
@@ -10470,11 +10409,10 @@ func TestUserShellDetachedRunStop(t *testing.T) {
 // A host that goes away kills the leftovers of detached commands: SIGTERM, and SIGKILL before Run returns while the
 // group lives on. Nothing outlives Run.
 func TestUserShellDetachedKilledOnStop(t *testing.T) {
-	old := opencode.ShellStopWait
-	opencode.ShellStopWait = 200 * time.Millisecond
-	t.Cleanup(func() { opencode.ShellStopWait = old })
-	r, f := detachedRig(t, []string{userShellRun}, []string{userShellExited}, []int{exitedPID})
-	if took := r.stop(); took > opencode.ShellStopWait+time.Second {
+	const stopWait = 200 * time.Millisecond
+	r, f := detachedRig(t, opts{shellStopWait: stopWait}, []string{userShellRun}, []string{userShellExited},
+		[]int{exitedPID})
+	if took := r.stop(); took > stopWait+time.Second {
 		t.Errorf("stop took %s", took)
 	}
 	want := []groupSignal{{exitedPID, syscall.SIGTERM}, {exitedPID, syscall.SIGKILL}}
@@ -10494,7 +10432,7 @@ func TestUserShellDetachedKilledOnStop(t *testing.T) {
 // A shells stop that finds a detached group gone already (it ended since the last probe) killed nothing: the final
 // end keeps the first one's status instead of interrupted, and nothing more is signalled.
 func TestUserShellDetachedStopAfterEnd(t *testing.T) {
-	r, f := detachedRigProbe(t, time.Hour, []string{userShellRun}, []string{userShellExited}, []int{exitedPID})
+	r, f := detachedRig(t, opts{shellProbe: time.Hour}, []string{userShellRun}, []string{userShellExited}, []int{exitedPID})
 	setAlive(t, exitedPID, false)
 	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true})); err != nil {
 		t.Fatal(err)
