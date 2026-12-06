@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/trick77/flow/internal/flowdproto"
@@ -101,23 +102,37 @@ func sessionContainer(c container, dirs ...string) bool {
 // removeSessionContainers stops and removes every Docker container of the session at dirs (sessionDirs,
 // sandbox-absolute: the paths Docker sees; sessionContainer), running or not, by ID; volumes stay. Without the
 // rootful daemon's socket there is no Docker in the sandbox: nothing to remove. The agent's rootless daemon has no
-// socket activation, so its socket missing means the daemon is not up yet or crashed, with the session's containers
-// possibly still on record and coming back with it (restart policies): an error, so the caller retries. One that
-// cannot be removed does not keep the others: the failures come back joined. Docker keeps a container's labels and
-// mount paths after the directory is gone, so a retry finds what is left.
+// socket activation: its socket missing, or left behind by a crash and refusing connections, asks its user unit
+// (rootlessDockerDown). Down with nothing starting it (the agent stopped it, or it hit its start limit) is nothing to
+// remove now, logged: the session's containers stay on record, and a later start of the daemon brings back those with
+// a restart policy. Any other state (not up yet, starting, a job queued) or no answer is an error, so the caller
+// retries. One that cannot be removed does not keep the others: the failures come back joined. Docker keeps a
+// container's labels and mount paths after the directory is gone, so a retry finds what is left.
 func (s *Supervisor) removeSessionContainers(ctx context.Context, dirs []string) error {
 	if len(dirs) == 0 {
 		return nil
 	}
+	rootless := s.rootlessDocker()
 	sock := s.activeDockerSock()
+	unreachable := func(err error) error {
+		if state, down := s.rootlessDockerDown(ctx); down {
+			s.o.Log.Warn("agent's Docker daemon down: session containers left on record", "dir", dirs[0],
+				"state", state)
+			return nil
+		}
+		return fmt.Errorf("agent's Docker daemon not up: %w", err)
+	}
 	if _, err := os.Stat(sock); errors.Is(err, fs.ErrNotExist) {
-		if s.rootlessDocker() {
-			return fmt.Errorf("agent's Docker daemon not up: %w", err)
+		if rootless {
+			return unreachable(err)
 		}
 		return nil
 	}
 	cs, err := listContainers(ctx, dockerClient(sock, 5*time.Second), true)
 	if err != nil {
+		if rootless && (errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED)) {
+			return unreachable(err)
+		}
 		return err
 	}
 	hc := dockerClient(sock, dockerDeleteWait)
