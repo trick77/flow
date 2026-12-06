@@ -919,6 +919,10 @@ export interface DiffFile {
 export interface Diff {
   repo: string;
   baseRef: string;
+  /**
+   * Merge-base of HEAD and baseRef (follows a rebase); the commit the worktree was cut from only when
+   * baseRef does not resolve.
+   */
   baseSha: string;
   files: DiffFile[];
   /** Files left out past the file-count or size limit. */
