@@ -407,10 +407,14 @@ against targeted escapes.
   bring-up makes a new one, flowd refuses the old one, and Flow re-delivers the config. flowd → Flow: there is no separate
   credential; Flow dials the sandbox's fixed address from config, and the NIC has `security.mac_filtering` and
   `security.ipv4_filtering` ([devices_nic](https://linuxcontainers.org/incus/docs/main/reference/devices_nic/)),
-  so nothing else on the bridge can answer on it (measured: ARP and source spoofing blocked). Because the agent user is effectively root in its sandbox (docker group,
-  spike 10), it can read the token and every session's MCP token, of every project: Flow treats everything from
-  the sandbox as untrusted and authorizes by the sandbox connection a request arrived on, never by ids inside it;
-  rules between sessions (child tools, designed, not built) are a convenience, not a boundary (6).
+  so nothing else on the bridge can answer on it (measured: ARP and source spoofing blocked). The agent user is in
+  no docker group: its Docker runs rootless, as itself (see "Ports"), so `/etc/flow/flowd.json` and
+  `/run/flow/session-env/*` are unreadable to it, directly and through `docker run -v` (measured). Not yet hardened:
+  flowd's root code paths on agent-owned trees (chown, create, remove by path) and the cgroup patterns that
+  attribute ports (not anchored to the system slice, so a user unit named like a session unit could claim another
+  session's ports). Until then Flow treats everything from the sandbox as untrusted and authorizes by the sandbox
+  connection a request arrived on, never by ids inside it; rules between sessions (child tools, designed, not
+  built) are a convenience, not a boundary (6).
 - **Versioning.** `Flow-Protocol` header both ways; `Hello` reports `[minProtocol, protocol]`; outside Flow's range
   → `ErrProtocol` → Flow redeploys flowd. Within a version: additive only.
 - **Delivery and update of flowd** without a long exec: push `/opt/flow/releases/<release>/flowd.new`, the sidecar
@@ -489,7 +493,7 @@ against targeted escapes.
   CLI, OpenCode) live in the image (`deploy/image/provision.sh`, `versions.sh`), so every harness bump is a
   rebuild; with one sandbox, worktrees on the root filesystem would make each rebuild the archive of every session
   of every project. What stays on the root filesystem is lost on a rebuild: setup job results, flowd releases, the
-  sandbox's Docker data (`/var/lib/docker`: images, containers, volumes).
+  sandbox's Docker data (`/home/flow/.local/share/docker`: images, containers, volumes).
 - `CLAUDE_CONFIG_DIR` relocates "all settings, session history, and plugins"
   ([env-vars](https://code.claude.com/docs/en/env-vars)); `.claude.json` moves with it (measured: Claude Code
   2.1.332 started by the sidecar wrote `.claude.json`, `projects/` and `backups/` below `CLAUDE_CONFIG_DIR`).
@@ -808,8 +812,8 @@ write the address there.
   `sessions.project_id` of the session the MCP token maps to (not from the sandbox, which every project shares); the
   target was started by the caller (`sessions.parent_id`); the caller has no parent (depth 1); at most
   `BACKEND_MAX_CHILD_SESSIONS` non-archived children; the child's mode is `min(requested, caller's mode)` and stored
-  as `mode_cap`; later mode changes above the cap are `mode_above_cap`. Because the agent user is effectively root
-  inside the sandbox, the project rule, the mode cap and the own-sessions-only rule guard against mistakes, not
+  as `mode_cap`; later mode changes above the cap are `mode_above_cap`. Because flowd's root paths are not yet hardened
+  against the agent (see 3), the project rule, the mode cap and the own-sessions-only rule guard against mistakes, not
   against a deliberately hostile agent; the hard boundary is the sandbox.
 - **Reports.** When a child's turn ends (done, failed, or waiting for the owner), Flow sends the parent
   `child.report`; the parent host queues it until the parent is between turns, then logs `child.reported` and
@@ -906,7 +910,17 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   start.
 - **Ports.** One network namespace for every project's sessions, no isolation between sessions: two that bind the
   same port get a plain "address in use". A port opened by a session's processes is attributed to the session by
-  its cgroup. A port Docker publishes (dockerd and docker-proxy run in `docker.service`'s cgroup) is attributed
+  its cgroup. Docker runs rootless as the agent: its own dockerd in a systemd user unit
+  (`/etc/systemd/user/docker.service`, `user@65532.service` through linger, sub ids 100000-165535), socket
+  `/run/user/65532/docker.sock`; the rootful `docker.service`, `docker.socket` and `containerd.service` are masked,
+  `/var/run/docker.sock` does not exist. flowd (root) tells a rootless image by that unit file and uses the agent's
+  socket; an older image keeps rootful Docker until its sandbox is rebuilt. Container root is the agent's uid on
+  bind mounts, other container uids are sub ids (100000+); native overlayfs with the containerd snapshotter, no
+  penalty against rootful (pull 5.98 s vs 5.85 s, measured). Ports below 1024 stay publishable (the image sets
+  `net.ipv4.ip_unprivileged_port_start=0`). `--privileged` containers run inside the agent's user namespace. A
+  published port's listener is `rootlesskit` in the agent's user manager
+  (`…/user@65532.service/app.slice/docker.service`), containers sit in
+  `…/user@65532.service/user.slice/docker-<id>.scope`. A port Docker publishes is attributed
   through the container's compose label `com.docker.compose.project.working_dir`, matched to the session's
   worktree; a container without that label (plain `docker run`) is attributed to no session. Compose names a project after its directory's basename (`<repo>`), so two checkouts of a repository with the same
   name (two sessions on one repository, as today within a project, or two projects) share a compose project in the
@@ -915,8 +929,8 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   flowd's `GET /v1/ports` lists them (`flowdproto.Listener`, sorted by port): it reads `/proc/net/tcp{,6}` and the
   socket owners' cgroup, comm and cwd on request only, cached 1 s, no poller. Only processes in a session, terminal,
   job, `flow-opencode` or Docker unit count; flowd's port 7433 and opencode serve's 4096 never. Attribution: the
-  session unit's id; a terminal's session; a cwd inside a claimed session directory; for docker-proxy the container
-  publishing the port (Engine API on `/var/run/docker.sock`, compose working_dir inside a session directory). Docker
+  session unit's id; a terminal's session; a cwd inside a claimed session directory; for Docker's listener the container
+  publishing the port (Engine API on the agent's socket, compose working_dir inside a session directory). Docker
   unreachable → no session, never a failed scan. An older flowd answers 404: the client's `ErrUnsupported`.
   `/v1/ports/<port>/…` (any method, WebSocket upgrades included) proxies to that port on the sandbox's loopback
   (127.0.0.1, ::1 when that refuses), behind the same bearer token, only for a port the cached scan lists; any other
@@ -949,7 +963,9 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   sandbox's CPUs × 100 when the sandbox has a limit), `BACKEND_SESSION_TASKS_MAX` 4096, `MemorySwapMax=0`; never
   above the sandbox's. Session units already running keep the quota they started with until their host restarts.
   Processes: sessions, terminals and setup jobs are capped per unit by `TasksMax`, but a `docker run` from a session
-  lands in the inner `docker.service`, which has none; the instance as a whole, inner Docker included, is capped by
+  lands in the agent's user slice (`user-65532.slice`), outside every session unit's `TasksMax`, and the agent can
+  start units of its own in its user manager (`systemd-run --user`), outside its session unit's limits; the
+  instance as a whole, inner Docker and those units included, is capped by
   Incus `limits.processes` (`BACKEND_SANDBOX_PROCESSES`, default 32768: eight sessions at 4096; 0: none; a value
   below `BACKEND_SESSION_TASKS_MAX` plus 1024, or any value with sessions unbounded, refuses Flow's start), set at
   create and before every start. It also reaches a running sandbox at Flow's next bring-up of it (a Flow restart
@@ -1010,7 +1026,8 @@ in one dev sandbox). flowd's `POST /v1/janitor` removes every release under `/op
 holds: not the `/opt/flow/bin` target, not flowd's own, none a live process runs from or names on its command line
 (`/proc/*/exe`, `/proc/*/cmdline`), none a loaded `flow-*` unit's `ExecStart` names, none younger than 15 minutes;
 a keep-set it cannot read whole removes nothing. Then, when `docker info` answers, `docker image prune -af` and
-`docker builder prune -af` (both `--filter until=168h`) and `docker volume prune -f` (anonymous volumes only), and a
+`docker builder prune -af` (both `--filter until=168h`) and `docker volume prune -f` (anonymous volumes only), all
+four as the agent against its daemon (rootful on an older image), and a
 retry of every OpenCode delete left in `/var/lib/flow/opencode-drop/`. Last, each of the home volume's build caches
 (`cache/go-mod`, `cache/npm`, `cache/go-build`, `cache/golangci-lint`, nothing else below `/srv/flow-home`) larger
 than `BACKEND_JANITOR_CACHE_GB` (default 10, 0 off) is emptied on its own: every entry is moved into
@@ -1077,7 +1094,8 @@ level}` frame, its newest id and highest level (a frame per record would overflo
 and drop the other app events with them), so a viewer follows live by paging `after=` its newest id until `more` is
 false.
 `GET /api/sandbox/journal` reads the warm sandbox's journal through flowd (`unit` flowd, opencode,
-docker or `session:<id>`; newest `lines`, 500 default, up to 2000; `since`), redacted the same way; it never starts a
+docker (the agent's user unit, `_SYSTEMD_USER_UNIT=docker.service _UID=65532`; rootful `docker.service` on an
+older image) or `session:<id>`; newest `lines`, 500 default, up to 2000; `since`), redacted the same way; it never starts a
 sandbox, so a token reader cannot bring one up.
 
 **Session.** create (DB row, name, branch) → worktrees on fresh `origin/<default>` → `PUT /v1/sessions/{id}` starts the
@@ -1244,7 +1262,7 @@ minutes of the rebuild.
   delivers Flow's release (flowd, sidecar bundle), then runs every repository's `.flow/setup.sh` again (the job
   results were on the root filesystem). Checkouts, worktrees, logs and claims stay on the work volume; sessions
   resume as after a sandbox stop ("Failures"). Lost: running processes, the sandbox's Docker data (images,
-  containers, volumes under `/var/lib/docker`; compose stacks must be started again), anything else on the root
+  containers, volumes under `/home/flow/.local/share/docker`, on the root filesystem; compose stacks must be started again), anything else on the root
   filesystem. No session needs to be archived; the UI asks for confirmation because running turns end. Archived
   sessions' pending cleanups run at the bring-up as after any stop (`sessions.Service.Sweep`).
 - **Sandbox API.** Sandbox state is global: `GET /api/sandbox` plus start, stop, rebuild, setup-log and journal
@@ -1296,7 +1314,7 @@ minutes of the rebuild.
   repository's script limit plus 2 min. Each job is a root unit `flow-job-<id>` running `flowd job` (multi-call): it opens the log `layout.JobLog` with
   `O_EXCL|O_NOFOLLOW` in `layout.JobDir` (root 0700, refused when it is a link or not root's), runs the
   script with `bash` in a temporary detached worktree at that `origin/<default>` commit (removed afterwards; not the
-  main checkout, so the script sees the files of its own commit) as uid/gid 65532 with the agent's supplementary groups (docker: a bare
+  main checkout, so the script sees the files of its own commit) as uid/gid 65532 with the agent's supplementary groups (a bare
   uid/gid would drop them), its own process group, stdin `/dev/null`, a session's limits (`BACKEND_SESSION_*`,
   `MemorySwapMax=0`, `OOMPolicy=continue`) and `BACKEND_SETUP_TIMEOUT` (default 20 min; SIGTERM, 10 s, SIGKILL to the
   group; `RuntimeMaxSec` behind it). Environment (the spec says nothing about setup credentials; decided): what a
