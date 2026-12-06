@@ -48,7 +48,6 @@ import { SearchPalette } from "./SearchPalette";
 import { isSearchShortcut, shortcutKey } from "./shortcut";
 import { showsTime, statusClass, statusKey } from "./status";
 import { useFolds } from "./useFolds";
-import type { Notice } from "./useSessionActions";
 import "./sidebar.css";
 
 const sectionKeys = {
@@ -281,40 +280,6 @@ function SessionRow({
           onToggle={() => onToggleActs?.(session.id)}
         />
       )}
-    </div>
-  );
-}
-
-// NoticeBar is the line at the sidebar's foot after a row's action, with
-// its Undo while the action can be taken back; Escape on it dismisses it.
-function NoticeBar({
-  notice,
-  onDismiss,
-}: {
-  notice: Notice;
-  onDismiss?: () => void;
-}) {
-  const { t } = useTranslation("sidebar");
-  return (
-    <div className="sb-notice-slot">
-      <div
-        className={notice.error ? "sb-notice is-error" : "sb-notice"}
-        role={notice.error ? "alert" : "status"}
-        onKeyDown={(e) => {
-          if (e.key !== "Escape" || !onDismiss) return;
-          e.stopPropagation();
-          onDismiss();
-        }}
-      >
-        <span className="tx" title={notice.text}>
-          {notice.text}
-        </span>
-        {notice.undo && (
-          <button type="button" onClick={notice.undo}>
-            {t("undo")}
-          </button>
-        )}
-      </div>
     </div>
   );
 }
@@ -675,8 +640,6 @@ export function Sidebar({
   onPin,
   onSettle,
   onArchive,
-  notice = null,
-  onDismissNotice,
   sandbox,
 }: {
   sessions: SessionSummary[];
@@ -710,12 +673,10 @@ export function Sidebar({
   drawerOpen?: boolean;
   onCloseDrawer?: () => void;
   onOpenSettings?: () => void;
-  // A row's actions (all three, or none) and the notice they leave.
+  // A row's actions (all three, or none).
   onPin?: (id: string, pinned: boolean) => void;
   onSettle?: (id: string, settled: boolean) => void;
   onArchive?: (id: string) => void;
-  notice?: Notice | null;
-  onDismissNotice?: () => void;
   // sandbox: the one sandbox, as the app stream keeps it; a line at the
   // foot while it does not run or an operation runs on it (a project's
   // setup on a warm one), nothing while unknown or running idle.
@@ -849,8 +810,9 @@ export function Sidebar({
   );
 
   // After a row's action its button may be gone (the row moved or left):
-  // focus goes to the notice's Undo, the next sensible stop and inside the
-  // drawer; without one, to the row button nearest to where the row was.
+  // focus goes to the toast's Undo, the next sensible stop; without one, or
+  // in the open drawer (a modal: the toast is outside it), to the row button
+  // nearest to where the row was.
   // refocus holds that place (the row's index) until the next render.
   const refocus = useRef<number | null>(null);
   const rowButtons = () => [
@@ -868,7 +830,9 @@ export function Sidebar({
     const at = refocus.current;
     if (at === null) return;
     refocus.current = null;
-    const undo = aside.current?.querySelector<HTMLElement>(".sb-notice button");
+    const undo = modal
+      ? null
+      : document.querySelector<HTMLElement>(".sb-toast .undo");
     if (undo) {
       undo.focus();
       return;
@@ -1246,7 +1210,6 @@ export function Sidebar({
             )}
           </nav>
           {sandboxLine(false)}
-          {notice && <NoticeBar notice={notice} onDismiss={onDismissNotice} />}
           <UserMenu
             onOpenSettings={settings}
             onOpenLogs={openLogs}

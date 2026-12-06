@@ -38,6 +38,7 @@ import {
   lastUse,
   orderSessions,
   Sidebar,
+  Toast,
   useGrouping,
   useSessionActions,
   useSessions,
@@ -82,7 +83,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   );
   // The Log row's dot: a warning or error the owner has not seen.
   const logDot = useLogDot(logAlertId);
-  // A row's pin, mark done and archive, each undoable from the notice.
+  // A row's pin, mark done and archive, each undoable from the toast.
   const actions = useSessionActions({ sessions, patch, apply, hide, unhide });
   const [picked, setPicked] = useState<string | null>(null);
   // Counts archives flushed on the way to the archived page: it reads its
@@ -455,11 +456,10 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             onPin={actions.pin}
             onSettle={actions.settle}
             onArchive={actions.archive}
-            notice={actions.notice}
-            onDismissNotice={actions.dismiss}
             sandbox={sandbox}
           />
         </ErrorBoundary>
+        <Toast notice={actions.notice} onDismiss={actions.dismiss} />
         {narrow && drawerOpen && (
           <div className="scrim" aria-hidden="true" onClick={closeDrawer} />
         )}

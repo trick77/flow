@@ -14,6 +14,7 @@ import { json, routeFetch } from "../test/routeFetch";
 import { AccountContext } from "../shell/AuthGate";
 import { RECAP_CARD_DELAY } from "./RecapCard";
 import { Sidebar } from "./Sidebar";
+import { Toast } from "./Toast";
 import type { Notice } from "./useSessionActions";
 
 const en = resources.en.sidebar;
@@ -1006,33 +1007,6 @@ describe("Sidebar", () => {
     expect(screen.queryByRole("button", { name: en.pin })).toBeNull();
   });
 
-  it("shows the notice with its Undo, an error as an alert", () => {
-    const undo = vi.fn();
-    const onDismissNotice = vi.fn();
-    const { props, rerender } = renderSidebar({
-      notice: { text: "Archived: Tidy seen", undo },
-      onDismissNotice,
-    });
-    const notice = screen.getByRole("status");
-    expect(notice).toHaveClass("sb-notice");
-    expect(notice).toHaveTextContent("Archived: Tidy seen");
-    fireEvent.click(within(notice).getByRole("button", { name: en.undo }));
-    expect(undo).toHaveBeenCalled();
-    fireEvent.keyDown(notice, { key: "Escape" });
-    expect(onDismissNotice).toHaveBeenCalled();
-    rerender(
-      <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
-        <Sidebar
-          {...props}
-          notice={{ text: "That did not work.", error: true }}
-        />
-      </AccountContext.Provider>,
-    );
-    const alert = screen.getByRole("alert");
-    expect(alert).toHaveClass("is-error");
-    expect(within(alert).queryByRole("button")).toBeNull();
-  });
-
   it("never cuts the pinned sessions", () => {
     const pinned = Array.from({ length: 8 }, (_, i) =>
       s({
@@ -1075,9 +1049,15 @@ describe("Sidebar", () => {
     ).toHaveLength(1);
   });
 
-  // Live keeps the sessions and the notice as the app does: an action takes
+  // Live keeps the sessions and the toast as the app does: an action takes
   // the row out (archive) and leaves a notice, with or without an Undo.
-  function Live({ withUndo }: { withUndo: boolean }) {
+  function Live({
+    withUndo,
+    drawer = false,
+  }: {
+    withUndo: boolean;
+    drawer?: boolean;
+  }) {
     const [list, setList] = useState(sessions);
     const [notice, setNotice] = useState<Notice | null>(null);
     const leave = (id: string) => {
@@ -1099,13 +1079,15 @@ describe("Sidebar", () => {
           onPin={(id) => leave(id)}
           onSettle={(id) => leave(id)}
           onArchive={(id) => leave(id)}
-          notice={notice}
+          narrow={drawer}
+          drawerOpen={drawer}
         />
+        <Toast notice={notice} onDismiss={() => setNotice(null)} />
       </AccountContext.Provider>
     );
   }
 
-  it("moves focus to the notice's Undo after a row's action, else to the nearest row", () => {
+  it("moves focus to the toast's Undo after a row's action, else to the nearest row", () => {
     render(<Live withUndo />);
     const wrapOf = (name: RegExp) =>
       screen.getByRole("button", { name }).parentElement as HTMLElement;
@@ -1132,6 +1114,41 @@ describe("Sidebar", () => {
     const after = [...list.querySelectorAll<HTMLElement>(".srow")];
     expect(document.activeElement).not.toBe(document.body);
     expect(after[Math.min(at, after.length - 1)]).toHaveFocus();
+  });
+
+  it("keeps focus in the open drawer after a row's action, and off the body when the toast leaves", () => {
+    // The drawer is a modal: the toast's Undo is outside it.
+    render(<Live withUndo drawer />);
+    const list = screen.getByRole("navigation", { name: en.listLabel });
+    const wrap = [...list.querySelectorAll<HTMLElement>(".srow-wrap")].find(
+      (w) => w.textContent?.includes("Tidy seen"),
+    ) as HTMLElement;
+    fireEvent.click(within(wrap).getByRole("button", { name: en.rowActions }));
+    const archive = within(wrap).getByRole("button", { name: en.archiveRow });
+    archive.focus();
+    fireEvent.click(archive);
+    expect(screen.getByRole("button", { name: en.undo })).not.toHaveFocus();
+    expect(document.activeElement).toHaveClass("srow");
+    cleanup();
+
+    // Focus on the toast's button goes to a row, not the body, as it leaves.
+    render(<Live withUndo />);
+    const close = () => screen.getByRole("button", { name: en.dismiss });
+    const act = () => {
+      const row = screen
+        .getByRole("navigation", { name: en.listLabel })
+        .querySelector<HTMLElement>(".srow-wrap") as HTMLElement;
+      fireEvent.click(within(row).getByRole("button", { name: en.pin }));
+    };
+    act();
+    close().focus();
+    fireEvent.click(close());
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(document.activeElement).toHaveClass("srow");
+    act();
+    fireEvent.click(screen.getByRole("button", { name: en.undo }));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(document.activeElement).toHaveClass("srow");
   });
 
   it("leaves keys from the search palette to the palette", () => {

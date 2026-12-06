@@ -93,8 +93,9 @@ export const sidebar = {
   unsettle: "Reopen",
   archiveRow: "Archive",
   rowActions: "Session actions",
-  // The notice at the sidebar's foot after an action, undoable for a while.
+  // The toast after a row's action, undoable for a while.
   undo: "Undo",
+  dismiss: "Dismiss",
   noticePinned: "Pinned: {{title}}",
   noticeUnpinned: "Unpinned: {{title}}",
   noticeSettled: "Marked done: {{title}}",
