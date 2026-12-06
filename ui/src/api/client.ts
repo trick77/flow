@@ -388,7 +388,7 @@ export function provideSecret(
 }
 
 // replyQuestion answers a question: the chosen options per question, or the
-// text typed in the composer instead.
+// text typed in the composer instead, or declines it ({ declined: true }).
 export function replyQuestion(
   sessionId: string,
   requestId: string,

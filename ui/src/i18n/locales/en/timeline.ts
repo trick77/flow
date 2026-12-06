@@ -232,6 +232,8 @@ export const timeline = {
   answered: "Answered",
   answeredInComposer: "Answered in the composer",
   questionExpired: "Question expired",
+  declineQuestion: "Decline",
+  questionDeclined: "Question declined",
   // Plan card.
   plan: "Plan",
   awaitingApproval: "Awaiting approval",

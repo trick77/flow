@@ -170,6 +170,62 @@ describe("QuestionCard", () => {
     ).toBeEnabled();
   });
 
+  it("declines without an answer", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    render(
+      <QuestionCard
+        item={item(one)}
+        sessionId="s1"
+        onAnswerInComposer={() => {}}
+      />,
+    );
+    const decline = screen.getByRole("button", {
+      name: en.timeline.declineQuestion,
+    });
+    expect(decline).toBeEnabled();
+    fireEvent.click(decline);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1/questions/q-1");
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      declined: true,
+    });
+    await waitFor(() => expect(decline).toBeDisabled());
+    for (const r of screen.getAllByRole("radio")) expect(r).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: en.timeline.sendAnswer }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: en.timeline.answerInComposer }),
+    ).toBeDisabled();
+  });
+
+  it("says why a decline failed and lets it be tried again", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ code: "not_implemented" }), {
+        status: 501,
+      }),
+    );
+    render(
+      <QuestionCard
+        item={item(one)}
+        sessionId="s1"
+        onAnswerInComposer={() => {}}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: en.timeline.declineQuestion }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      en.errors.not_implemented,
+    );
+    expect(
+      screen.getByRole("button", { name: en.timeline.declineQuestion }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: en.timeline.answerInComposer }),
+    ).toBeEnabled();
+    for (const r of screen.getAllByRole("radio")) expect(r).toBeEnabled();
+  });
+
   it("shrinks to the answer once resolved", () => {
     const resolved = item(one, {
       open: false,
@@ -184,6 +240,22 @@ describe("QuestionCard", () => {
       `${en.timeline.answered}${sep}Key on commit SHA only, for now`,
     );
     expect(screen.queryByRole("radio")).toBeNull();
+  });
+
+  it("names a declined question", () => {
+    render(
+      <QuestionCard
+        item={item(one, {
+          open: false,
+          resolved: { requestId: "q-1", outcome: "declined" },
+        })}
+        sessionId="s1"
+      />,
+    );
+    expect(document.querySelector(".resolved.denied")).toHaveTextContent(
+      en.timeline.questionDeclined,
+    );
+    expect(screen.queryByText(en.timeline.questionExpired)).toBeNull();
   });
 
   it("names a composer answer and an expired question", () => {
@@ -208,7 +280,7 @@ describe("QuestionCard", () => {
         sessionId="s1"
       />,
     );
-    expect(document.querySelector(".resolved.denied")).toHaveTextContent(
+    expect(document.querySelector(".resolved.denied")?.textContent).toBe(
       en.timeline.questionExpired,
     );
     // A turn that ended without an answer reads as expired too.

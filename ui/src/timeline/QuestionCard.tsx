@@ -37,7 +37,11 @@ function Resolved({ item }: { item: QuestionItem }) {
     return (
       <div className="resolved denied">
         <Icon name="x" />
-        <span className="what">{t("questionExpired")}</span>
+        <span className="what">
+          {r?.outcome === "declined"
+            ? t("questionDeclined")
+            : t("questionExpired")}
+        </span>
       </div>
     );
   }
@@ -184,6 +188,18 @@ export function QuestionCard({
     );
   };
 
+  const decline = () => {
+    if (sent) return;
+    setSent(true);
+    setError(null);
+    replyQuestion(sessionId, item.request.requestId, { declined: true }).catch(
+      (err: unknown) => {
+        setSent(false);
+        setError(errorCode(err));
+      },
+    );
+  };
+
   const title =
     qs.length === 1
       ? qs[0].text
@@ -238,6 +254,14 @@ export function QuestionCard({
             {t("answerInComposer")}
           </button>
         )}
+        <button
+          className="btn ghost"
+          type="button"
+          disabled={sent}
+          onClick={decline}
+        >
+          {t("declineQuestion")}
+        </button>
       </div>
     </div>
   );
