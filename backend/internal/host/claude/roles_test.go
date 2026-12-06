@@ -27,12 +27,12 @@ func TestRole(t *testing.T) {
 	}
 	ex, im := defs["Explore"], defs["implementer"]
 	if ex.Model != "claude-sonnet-5-5" || ex.Effort != event.EffortMedium || ex.Description == "" ||
-		!strings.HasPrefix(ex.Prompt, "You are the search agent") ||
+		!strings.HasPrefix(ex.Prompt, "Read-only: no file changes") ||
 		!slices.Equal(ex.Tools, []string{"Read", "Grep", "Glob", "Bash"}) || ex.DisallowedTools != nil {
 		t.Errorf("Explore %+v", ex)
 	}
 	if im.Model != "claude-opus-5-5" || im.Effort != event.EffortHigh || im.Description == "" ||
-		!strings.HasPrefix(im.Prompt, "You are the implementer") || !strings.HasSuffix(im.Prompt, `or "none">`) ||
+		!strings.HasPrefix(im.Prompt, "You get one brief") || !strings.HasSuffix(im.Prompt, `or "none">`) ||
 		im.Tools != nil || !slices.Equal(im.DisallowedTools, []string{"Agent", "Task"}) {
 		t.Errorf("implementer %+v", im)
 	}

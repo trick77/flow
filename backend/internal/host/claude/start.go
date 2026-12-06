@@ -154,11 +154,9 @@ func worktreeLayout(cwd string, wts []event.WorktreeAdded) (outside []string, no
 // mcpNote tells the model about the flow MCP server. Claude Code defers MCP tools until the model searches for
 // them, so the model must be told they exist. It depends only on MCPCommand, so it is the same at every start of
 // every session.
-const mcpNote = "The `flow` MCP server holds tools for this Flow installation. `list_projects` lists every project " +
-	"with its GitHub repositories; use it when a task spans more repositories than this session's. Never ask the " +
-	"owner to type a password, token or other secret into the chat: call `request_secret` and use the file it returns. " +
-	"The owner cannot reach localhost or 127.0.0.1 of this sandbox: to show them a dev server or an HTML file, call " +
-	"`preview` and give them the address it returns."
+const mcpNote = "`flow` MCP: `list_projects` when a task spans other repositories. Never ask for secrets in chat: " +
+	"`request_secret`. The owner can't reach this sandbox's localhost: for a dev server or an HTML file, call " +
+	"`preview` and give them its address."
 
 // NewStartSpec builds the start line's data. The flow MCP server's env is per session (its token, the session's id
 // and project, mcp.SessionIDVar and mcp.ProjectIDVar), while the tool list and the system prompt note stay the same
