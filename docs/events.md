@@ -68,7 +68,8 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
 
 - An adapter passes every provider message it does not map through as `provider.passthrough`: `provider`, `name`
   (the provider's own name: Claude `type` or `type/subtype`, OpenCode the event `type`) and `raw`, the message as
-  received. Never dropped, never folded into a notice.
+  received. Never dropped, never folded into a notice. The host masks known secrets and token-shaped strings in it
+  (and in every other content event) before it writes or sends it, see architecture.md, session secrets.
 - A tool the adapter does not know is a plain `tool.started` with kind `other`, the provider's `name` and the whole
   `input`, and a `tool.finished` with `output` (its text) and `rawResult` (its structured result, when it has one).
   No per-tool schema is needed.
@@ -196,7 +197,7 @@ sit in a folded section below it.
 | preview card, "Dev server on port 5173", "3 files to look at" | no event of its own: the UI derives it from a finished `assistant.text` holding addresses of the session's preview hosts (`flow-<short id>-<port>`, fenced code included; port 0 = worktree files) and places it below that text. The `preview` tool call stays a normal row: OpenCode's arrives as `execute` code without its `{port, paths}` and tool results carry no text, while the agent is told to hand the owner the tool's addresses under both agents |
 | changed-files card | `files.changed` per repo at turn end; over very many files the list holds the first by path and `totalFiles`, `added`, `removed` carry the turn's totals over all of them |
 | permission card and its resolution, "capped at Plan by the parent" | `permission.requested` (`mode`, `modeCap`), `permission.resolved` (`remembered`: allowed by the session's earlier choice, no card shown waiting) |
-| secret request, value field | `permission.requested` kind `secret` (`input` `{name, purpose}`, `canAlwaysAllow` false), `permission.resolved` `allow_once` once the host moved the staged value in, or `deny`; the value goes through `provideSecret`, never into an event |
+| secret request, value field | `permission.requested` kind `secret` (`input` `{name, purpose}`, `canAlwaysAllow` false), `permission.resolved` `allow_once` once the host moved the staged value in, or `deny`; the value goes through `provideSecret`, never into an event; should an agent print it, the host masks it in content events (architecture.md, session secrets) |
 | question with options, "Answer in the composer" | `question.asked`, `question.resolved` (`answers` or `text`) |
 | plan card | `plan.proposed`, `plan.resolved` |
 | todo list | `todo.updated` (whole list) |

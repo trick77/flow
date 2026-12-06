@@ -60,7 +60,8 @@ func Open(path string) (*Writer, []event.Event, error) {
 		return nil, nil, err
 	}
 	// 0644: flowd (root) and Flow's readers only read it; the log is the conversation, not a secret beyond the
-	// sandbox.
+	// sandbox. The session host masks known secrets in content events before it appends them; the writer writes
+	// what it is given.
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644) //nolint:gosec // see above
 	if err != nil {
 		return nil, nil, err
