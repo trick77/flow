@@ -410,13 +410,27 @@ against targeted escapes.
   `security.ipv4_filtering` ([devices_nic](https://linuxcontainers.org/incus/docs/main/reference/devices_nic/)),
   so nothing else on the bridge can answer on it (measured: ARP and source spoofing blocked). The agent user is in
   no docker group: its Docker runs rootless, as itself (see "Ports"), so `/etc/flow/flowd.json` and
-  `/run/flow/session-env/*` are unreadable to it, directly and through `docker run -v` (measured). Not yet hardened:
-  flowd's root code paths on agent-owned trees (chown, chmod, create, remove by path; it also reads the
-  agent-written event log by path) and the cgroup patterns that
-  attribute ports (not anchored to the system slice, so a user unit named like a session unit could claim another
-  session's ports). Until then Flow treats everything from the sandbox as untrusted and authorizes by the sandbox
-  connection a request arrived on, never by ids inside it; rules between sessions (child tools, designed, not
-  built) are a convenience, not a boundary (6).
+  `/run/flow/session-env/*` are unreadable to it, directly and through `docker run -v` (measured). The agent owns
+  `work/<proj>`, `.sessions/<name>`, `sessions/<id>` and `cache/<x>` and can swap any of them for a link, and the
+  volumes also hold root's own directories (claims), so staying inside the volume is not enough: every create,
+  chown, chmod, write, rename and remove flowd does as root below the work and home volumes is anchored. The parent
+  directory is opened without following a symlink in any component (Linux: `openat2` with
+  `RESOLVE_NO_SYMLINKS|RESOLVE_BENEATH`), the last name is handled through that descriptor, a link is refused; this
+  covers session, log and cache directories, the spec file, worktree and clone cleanup. The agent-written event log
+  is read the same way, a regular file with one link only; the janitor opens a volume's mountpoint (reported by the
+  agent's daemon, in the agent's home) likewise and counts a link there as in use. The cgroup patterns that tell a
+  Flow unit match only units directly in `/system.slice/`, Docker only at the system unit and below the agent's user
+  manager, so a user unit named `flow-session-<id>.service` is no session. Each refusal has a test that plants the
+  link. Still no boundary: every session's processes run as the same uid 65532, so one session's agent can read
+  another's files and process environment (`/proc/<pid>/environ`: its MCP token, its credentials); `flowd.sock` is
+  0666 with no peer check beyond the pid for the notice, so every process in the sandbox, containers that mount it
+  included, gets the GitHub token (by design: the agent is meant to push); flowd dials agent-created sockets by path
+  (session host, terminals) and attributes ports from what the agent's Docker daemon reports, so an agent can
+  misattribute its own containers' ports or hide containers from the janitor, without gaining a credential;
+  flowd.service runs as full root without unit hardening. The hard boundary towards the host is the sandbox
+  (unprivileged Incus container). Flow treats everything from the sandbox as untrusted and authorizes by the
+  sandbox connection a request arrived on, never by ids inside it; rules between sessions (child tools, designed,
+  not built) are a convenience, not a boundary (6).
 - **Versioning.** `Flow-Protocol` header both ways; `Hello` reports `[minProtocol, protocol]`; outside Flow's range
   → `ErrProtocol` → Flow redeploys flowd. Within a version: additive only.
 - **Delivery and update of flowd** without a long exec: push `/opt/flow/releases/<release>/flowd.new`, the sidecar
@@ -814,8 +828,8 @@ write the address there.
   `sessions.project_id` of the session the MCP token maps to (not from the sandbox, which every project shares); the
   target was started by the caller (`sessions.parent_id`); the caller has no parent (depth 1); at most
   `BACKEND_MAX_CHILD_SESSIONS` non-archived children; the child's mode is `min(requested, caller's mode)` and stored
-  as `mode_cap`; later mode changes above the cap are `mode_above_cap`. Because flowd's root paths are not yet hardened
-  against the agent (see 3), the project rule, the mode cap and the own-sessions-only rule guard against mistakes, not
+  as `mode_cap`; later mode changes above the cap are `mode_above_cap`. Because every session's processes run as the same
+  uid and can read each other's environment and files (see 3), the project rule, the mode cap and the own-sessions-only rule guard against mistakes, not
   against a deliberately hostile agent; the hard boundary is the sandbox.
 - **Reports.** When a child's turn ends (done, failed, or waiting for the owner), Flow sends the parent
   `child.report`; the parent host queues it until the parent is between turns, then logs `child.reported` and
@@ -912,7 +926,7 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   start.
 - **Ports.** One network namespace for every project's sessions, no isolation between sessions: two that bind the
   same port get a plain "address in use". A port opened by a session's processes is attributed to the session by
-  its cgroup. Docker runs rootless as the agent: its own dockerd in a systemd user unit
+  its cgroup; a Flow unit counts only directly in `/system.slice/`. Docker runs rootless as the agent: its own dockerd in a systemd user unit
   (`/etc/systemd/user/docker.service`, `user@65532.service` through linger, sub ids 100000-165535), socket
   `/run/user/65532/docker.sock`; the rootful `docker.service`, `docker.socket` and `containerd.service` are masked,
   `/var/run/docker.sock` does not exist. flowd (root) tells a rootless image by that unit file and uses the agent's
