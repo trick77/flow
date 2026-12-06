@@ -115,9 +115,9 @@ export function SessionPickers({
   const modelContent = (
     <>
       <AgentPill provider={provider} />
-      <span className="pick-label">
+      <span className="pick-label" title={label}>
         <span className="long pick-agent">{agentName(provider)}</span>
-        {label}
+        <span className="pick-model">{label}</span>
       </span>
     </>
   );
