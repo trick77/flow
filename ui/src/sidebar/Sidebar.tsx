@@ -419,8 +419,8 @@ function ProjectHead({
 // aside; pinned ones count as open), one line each after the sections, most
 // recently used first: a project a day old and forty never used stay a short,
 // calm list under the work that runs. It shows the first QUIET_LIMIT until
-// expanded, and folds like a project head. A click on a line starts a session
-// in it, as its "+" does (the "+" is the keyboard's way).
+// expanded, and folds like a project head. Each line is a button that starts
+// a session in it; no "+" per line, a column of them reads restless.
 function IdleProjects({
   projects,
   open,
@@ -451,21 +451,24 @@ function IdleProjects({
         <>
           <ul className="sb-plist">
             {shown.map((p) => (
-              <li
-                key={p.id}
-                className={onAdd ? "sb-prow can-add" : "sb-prow"}
-                onClick={
-                  onAdd
-                    ? (e) => {
-                        if (!(e.target as HTMLElement).closest("button"))
-                          onAdd(p.id);
-                      }
-                    : undefined
-                }
-              >
-                <ProjectBadge project={p} />
-                <span className="nm">{p.name}</span>
-                {onAdd && <AddButton project={p} onAdd={onAdd} />}
+              <li key={p.id}>
+                {onAdd ? (
+                  <button
+                    type="button"
+                    className="sb-prow"
+                    aria-label={t("newSessionIn", { project: p.name })}
+                    title={t("newSessionIn", { project: p.name })}
+                    onClick={() => onAdd(p.id)}
+                  >
+                    <ProjectBadge project={p} />
+                    <span className="nm">{p.name}</span>
+                  </button>
+                ) : (
+                  <div className="sb-prow">
+                    <ProjectBadge project={p} />
+                    <span className="nm">{p.name}</span>
+                  </div>
+                )}
               </li>
             ))}
           </ul>

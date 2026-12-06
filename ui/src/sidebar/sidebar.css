@@ -437,16 +437,21 @@
   align-items: center;
   gap: 7px;
   height: 30px;
-  padding: 0 0 0 8px;
+  padding: 0 8px;
   border-radius: 6px;
   color: var(--color-ink-dim);
   font-size: 0.8125rem;
   transition: background-color 0.12s;
 }
-.sb-prow.can-add {
+button.sb-prow {
+  width: 100%;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  text-align: left;
   cursor: pointer;
 }
-.sb-prow.can-add:hover {
+button.sb-prow:hover {
   background: var(--color-raised);
 }
 .sb-prow .nm {
