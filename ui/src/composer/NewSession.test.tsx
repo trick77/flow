@@ -1333,6 +1333,39 @@ describe("NewSession", () => {
     expect(await box()).toBeInTheDocument();
   });
 
+  it("picks the project in the header while the composer does not show", async () => {
+    serve({ code: "internal" }, 500);
+    const onProject = vi.fn();
+    view({ onProject });
+    await screen.findByRole("alert");
+    expect(screen.queryByRole("form")).toBeNull();
+    const crumb = document.querySelector(".hdr .crumb") as HTMLElement;
+    fireEvent.click(
+      within(crumb).getByRole("button", { name: "Project: riptide" }),
+    );
+    fireEvent.click(
+      within(screen.getByRole("menu")).getByRole("menuitemradio", {
+        name: /harbor/,
+      }),
+    );
+    expect(
+      within(crumb).getByRole("button", { name: "Project: harbor" }),
+    ).toBeInTheDocument();
+    expect(onProject).toHaveBeenLastCalledWith("p2");
+
+    // The composer back: the crumb is text again, the chip picks.
+    serve();
+    fireEvent.click(screen.getByRole("button", { name: en.composer.retry }));
+    await box();
+    expect(within(crumb).queryByRole("button")).toBeNull();
+    expect(crumb).toHaveTextContent("harbor");
+    expect(
+      within(screen.getByRole("form")).getByRole("button", {
+        name: "Project: harbor",
+      }),
+    ).toBeInTheDocument();
+  });
+
   const withRepos = (id: string, n: number): Project => ({
     id,
     name: id,

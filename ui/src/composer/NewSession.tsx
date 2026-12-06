@@ -454,6 +454,45 @@ export function NewSession({
     .filter((a) => a in authKeys)
     .map((a) => ({ value: a, label: t(authKeys[a]) }));
 
+  // projectPicker is the project menu: the composer's chip while the
+  // composer shows, else the header crumb (a failed catalog or no agent
+  // must not leave the project fixed).
+  const projectPicker = (
+    p: Project,
+    className: string,
+    placement: "up" | "down",
+    disabled: boolean,
+    chip: boolean,
+  ) => (
+    <Picker
+      label={t("projectOf", { name: p.name })}
+      heading={t("project")}
+      value={p.id}
+      options={projectOptions}
+      onChange={(id) => {
+        setProjectId(id);
+        setError(null);
+        setLost(false);
+      }}
+      className={className}
+      placement={placement}
+      disabled={disabled}
+      search={
+        longMenu
+          ? {
+              label: t("projectSearch"),
+              placeholder: t("projectSearchPlaceholder"),
+              empty: t("projectSearchNone"),
+            }
+          : undefined
+      }
+    >
+      <ProjectBadge project={p} />
+      <span className={chip ? "t" : undefined}>{p.name}</span>
+    </Picker>
+  );
+  // The composer form shows (its chip picks the project).
+  let composing = false;
   let dock: ReactNode;
   if (!project && !projectsLoaded) {
     dock = (
@@ -505,6 +544,7 @@ export function NewSession({
       </div>
     );
   } else {
+    composing = true;
     dock = (
       <>
         {noIdentity && (
@@ -522,32 +562,7 @@ export function NewSession({
           {...drop.dropHandlers}
         >
           <div className="comp-target">
-            <Picker
-              label={t("projectOf", { name: project.name })}
-              heading={t("project")}
-              value={project.id}
-              options={projectOptions}
-              onChange={(id) => {
-                setProjectId(id);
-                setError(null);
-                setLost(false);
-              }}
-              className="picker target-pick"
-              placement="up"
-              disabled={busy}
-              search={
-                longMenu
-                  ? {
-                      label: t("projectSearch"),
-                      placeholder: t("projectSearchPlaceholder"),
-                      empty: t("projectSearchNone"),
-                    }
-                  : undefined
-              }
-            >
-              <ProjectBadge project={project} />
-              <span className="t">{project.name}</span>
-            </Picker>
+            {projectPicker(project, "picker target-pick", "up", busy, true)}
           </div>
           <label className="sr" htmlFor={inputId}>
             {t("startPlaceholder")}
@@ -721,10 +736,14 @@ export function NewSession({
         <div className="crumb">
           {project && projects.length > 0 && (
             <>
-              <span className="proj crumb-proj">
-                <ProjectBadge project={project} />
-                <span>{project.name}</span>
-              </span>
+              {composing ? (
+                <span className="proj crumb-proj">
+                  <ProjectBadge project={project} />
+                  <span>{project.name}</span>
+                </span>
+              ) : (
+                projectPicker(project, "proj crumb-pick", "down", false, false)
+              )}
               <span className="sep" aria-hidden="true">
                 {t("crumbSeparator", { ns: "shell" })}
               </span>

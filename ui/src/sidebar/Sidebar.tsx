@@ -403,12 +403,15 @@ function ProjectHead({
   open,
   onToggle,
   onAdd,
+  noCount = false,
 }: {
   project?: Project;
   rows: readonly Row[];
   open: boolean;
   onToggle: () => void;
   onAdd?: (projectId: string) => void;
+  // A section there only for the draft row: no "0" pill.
+  noCount?: boolean;
 }) {
   const { t } = useTranslation("sidebar");
   const count = countSessions(rows);
@@ -426,12 +429,14 @@ function ProjectHead({
           <Chevron open={open} />
           {project && <ProjectBadge project={project} />}
           <span className="nm">{project?.name ?? t("otherProjects")}</span>
-          <span
-            className="n"
-            title={t("sessionCount", { count, n: formatNumber(count) })}
-          >
-            {formatNumber(count)}
-          </span>
+          {!noCount && (
+            <span
+              className="n"
+              title={t("sessionCount", { count, n: formatNumber(count) })}
+            >
+              {formatNumber(count)}
+            </span>
+          )}
         </button>
       </h2>
       {!open && <FoldedHint rows={rows} />}
@@ -717,6 +722,20 @@ export function Sidebar({
 }) {
   const { t } = useTranslation("sidebar");
   const [searching, setSearching] = useState(false);
+  // New session opens the project launcher; without any project there is
+  // nothing to pick, it starts right away (the new session says why).
+  const [launching, setLaunching, launchWrap] = usePopup();
+  // The search palette takes over from the launcher.
+  const openSearch = () => {
+    setLaunching(false);
+    setSearching(true);
+  };
+  // The drawer closing takes the launcher with it.
+  const [drawerWas, setDrawerWas] = useState(drawerOpen);
+  if (drawerOpen !== drawerWas) {
+    setDrawerWas(drawerOpen);
+    if (!drawerOpen) setLaunching(false);
+  }
   const folds = useFolds();
   const used = useMemo(() => lastUse(sessions), [sessions]);
   // The cut lists the owner expanded, keyed like the folds; not kept.
@@ -742,11 +761,12 @@ export function Sidebar({
       e.stopPropagation();
       // A held key repeats keydown: only the first press toggles.
       if (e.repeat) return;
+      setLaunching(false);
       setSearching((s) => !s);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
+  }, [setLaunching]);
 
   // The drawer takes focus when it opens.
   useEffect(() => {
@@ -788,9 +808,6 @@ export function Sidebar({
         if (narrow) onCloseDrawer?.();
       }
     : undefined;
-  // New session opens the project launcher; without any project there is
-  // nothing to pick, it starts right away (the new session says why).
-  const [launching, setLaunching, launchWrap] = usePopup();
   const launchButton = useRef<HTMLButtonElement>(null);
   const canLaunch = startNew !== undefined && projects.length > 0;
   const onNewClick = () => (canLaunch ? setLaunching((o) => !o) : startNew?.());
@@ -1087,7 +1104,9 @@ export function Sidebar({
             const open = !folds.isFolded(key);
             // A folded section still shows the draft row: the view shown.
             const draftRow = draft && (
-              <DraftRow onOpen={() => startNew?.(draftProjectId)} />
+              // No project: one would count as a new pick and clear a
+              // refused start's error in the draft.
+              <DraftRow onOpen={() => startNew?.()} />
             );
             return foldable(
               key,
@@ -1096,6 +1115,7 @@ export function Sidebar({
               <ProjectHead
                 project={g.project}
                 rows={g.sessions}
+                noCount={draft && g.open === 0}
                 open={open}
                 onToggle={() => folds.toggle(key)}
                 onAdd={startNew}
@@ -1186,7 +1206,7 @@ export function Sidebar({
               aria-haspopup="dialog"
               aria-keyshortcuts="Meta+K Control+K"
               title={searchTitle}
-              onClick={() => setSearching(true)}
+              onClick={openSearch}
             >
               <Icon name="search" />
             </button>
@@ -1222,7 +1242,7 @@ export function Sidebar({
               aria-haspopup="dialog"
               aria-keyshortcuts="Meta+K Control+K"
               title={searchTitle}
-              onClick={() => setSearching(true)}
+              onClick={openSearch}
             >
               <Icon name="search" />
             </button>

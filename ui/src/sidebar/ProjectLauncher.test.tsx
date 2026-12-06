@@ -1,4 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 
 import type { Project, SessionSummary } from "../api/types.gen";
 import { resources } from "../i18n/resources";
@@ -27,8 +33,16 @@ const projects = [
   proj("pf", "foxtrot", at(6)),
   proj("pg", "golf", at(7)),
 ];
-// alpha was used last of all.
-const used = new Map([["pa", Date.parse(at(20))]]);
+// Used: alpha last of all, then golf, foxtrot, echo, delta, charlie; bravo
+// never (no session).
+const used = new Map([
+  ["pa", Date.parse(at(20))],
+  ["pg", Date.parse(at(19))],
+  ["pf", Date.parse(at(18))],
+  ["pe", Date.parse(at(17))],
+  ["pd", Date.parse(at(16))],
+  ["pc", Date.parse(at(15))],
+]);
 
 const s = (over: Partial<SessionSummary>): SessionSummary => ({
   id: "s",
@@ -68,6 +82,15 @@ function renderLauncher(
 }
 
 const input = () => screen.getByRole("combobox", { name: en.launcherLabel });
+// The groups of the listbox, by their headings.
+const groupNames = () =>
+  screen
+    .queryAllByRole("group")
+    .map(
+      (g) =>
+        document.getElementById(g.getAttribute("aria-labelledby") ?? "")
+          ?.textContent,
+    );
 const names = () =>
   screen.getAllByRole("option").map((o) => o.querySelector(".t")?.textContent);
 const activeName = () => {
@@ -85,8 +108,11 @@ describe("ProjectLauncher", () => {
     ).toBeVisible();
     expect(input()).toHaveFocus();
     expect(input()).toHaveAttribute("placeholder", en.launcherPlaceholder);
-    const heads = screen.getAllByRole("presentation").map((h) => h.textContent);
-    expect(heads).toEqual([en.launcherRecent, en.launcherAll]);
+    expect(groupNames()).toEqual([en.launcherRecent, en.launcherAll]);
+    // Each group holds its own options: listbox > group > option.
+    const [recent, all] = screen.getAllByRole("group");
+    expect(within(recent).getAllByRole("option")).toHaveLength(5);
+    expect(within(all).getAllByRole("option")).toHaveLength(7);
     expect(names()).toEqual([
       "alpha",
       "golf",
@@ -126,7 +152,7 @@ describe("ProjectLauncher", () => {
   it("filters by name in order of last use, no headings", () => {
     const props = renderLauncher({ initialProjectId: "pc" });
     fireEvent.change(input(), { target: { value: "L" } });
-    expect(screen.queryAllByRole("presentation")).toHaveLength(0);
+    expect(groupNames()).toEqual([]);
     expect(names()).toEqual(["alpha", "golf", "delta", "charlie"]);
     expect(activeName()).toBe("alpha");
     fireEvent.keyDown(input(), { key: "ArrowDown" });
@@ -179,6 +205,51 @@ describe("ProjectLauncher", () => {
     expect(outer).not.toHaveBeenCalled();
     fireEvent.keyDown(input(), { key: "Tab" });
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("lists in Recent only projects with sessions", () => {
+    renderLauncher({ used: new Map([["pb", Date.parse(at(20))]]) });
+    expect(groupNames()).toEqual([en.launcherRecent, en.launcherAll]);
+    const [recent] = screen.getAllByRole("group");
+    expect(
+      within(recent)
+        .getAllByRole("option")
+        .map((o) => o.querySelector(".t")?.textContent),
+    ).toEqual(["bravo"]);
+  });
+
+  it("leaves Recent out when no project has sessions, or there are few", () => {
+    renderLauncher({ used: new Map() });
+    expect(groupNames()).toEqual([en.launcherAll]);
+    expect(names()).toHaveLength(7);
+    cleanup();
+    renderLauncher({ projects: projects.slice(0, 5) });
+    expect(groupNames()).toEqual([en.launcherAll]);
+    expect(names()).toEqual(["alpha", "bravo", "charlie", "delta", "echo"]);
+  });
+
+  it("keeps the active project when a live update reorders Recent", () => {
+    const props = {
+      projects,
+      used,
+      sessions,
+      onPick: vi.fn(),
+      onClose: vi.fn(),
+    };
+    const { rerender } = render(<ProjectLauncher {...props} />);
+    fireEvent.keyDown(input(), { key: "ArrowDown" });
+    fireEvent.keyDown(input(), { key: "ArrowDown" });
+    expect(activeName()).toBe("foxtrot");
+    // echo was just worked in: it moves to the top of Recent.
+    const reordered = new Map(used);
+    reordered.set("pe", Date.parse(at(25)));
+    rerender(<ProjectLauncher {...props} used={reordered} />);
+    expect(screen.getAllByRole("option")[0]).toHaveTextContent("echo");
+    expect(activeName()).toBe("foxtrot");
+    expect(screen.getAllByRole("option")[3]).toHaveClass("active");
+    // A query starts on the first option again.
+    fireEvent.change(input(), { target: { value: "o" } });
+    expect(screen.getAllByRole("option")[0]).toHaveClass("active");
   });
 
   it("follows the pointer and picks on click", () => {

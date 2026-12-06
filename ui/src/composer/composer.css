@@ -112,6 +112,32 @@ button.picker:disabled:hover {
   font-size: 0.8125rem;
 }
 
+.crumb .crumb-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  margin-left: -6px;
+  padding: 0 6px;
+  border-radius: 6px;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+.crumb .crumb-pick:hover,
+.crumb .crumb-pick[aria-expanded="true"] {
+  background: var(--color-raised);
+  color: var(--color-ink-bright);
+}
+/* The header's crumb clips to truncate a title; the open project menu
+   hangs below it and must not be cut off. */
+.hdr .crumb:has(.crumb-pick[aria-expanded="true"]) {
+  overflow: visible;
+}
+.crumb .crumb-pick svg.i {
+  width: 13px;
+  height: 13px;
+}
+
 /* The new session's project in the header: plain text, the composer's
    chip picks it. */
 .crumb .crumb-proj {
