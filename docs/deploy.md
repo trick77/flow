@@ -38,7 +38,8 @@ releases, Docker's unused images and build cache, stopped containers outside a l
 Compose directory is gone or that ended 14 days ago, networks no container (stopped ones included) used for 14 days
 and named volumes no container referenced and nobody read or wrote for 14 days every
 `BACKEND_JANITOR_HOURS`, and empties a Go, lint or npm build cache grown past `BACKEND_JANITOR_CACHE_GB` while nothing
-runs in the sandbox. What stays unbounded is the work of live sessions (worktrees, logs) and running containers. Where that matters, give the pool a partition of its own with `POOL_PATH` (below), which caps it at the
+runs in the sandbox; systemd-tmpfiles ages `/tmp` and `/var/tmp` (7 and 14 days, from the image built with it and a
+sandbox rebuilt on that). What stays unbounded is the work of live sessions (worktrees, logs) and running containers. Where that matters, give the pool a partition of its own with `POOL_PATH` (below), which caps it at the
 partition's size. Watch `/` with the host's usual disk monitoring.
 
 **A partition of its own (the alternative).** On a host with spare partitions the pool can live on a btrfs

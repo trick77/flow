@@ -1032,7 +1032,8 @@ containers between passes. Not by session: two sessions of one repository share 
 volume name, a volume cannot be attributed to one. Never touched: running containers (no `container prune`, no
 `system prune`), metering. At every start Flow also lists its Incus project and logs every instance no sandbox row names
 (`janitor: orphan instance`), whatever the interval; it never deletes one, since a dev and a production Flow may
-share the project. Everything is best effort and logged.
+share the project. Everything is best effort and logged. `/tmp` and `/var/tmp` are not the janitor's: the image
+has systemd-tmpfiles age them (files untouched for 7 and 14 days, `/etc/tmpfiles.d/tmp.conf`).
 
 **Server log.** Flow keeps its own log (`internal/logstore`). `http_request` lines are written for every host but
 preview hosts (see Previews). stderr stays byte for byte what it was; a tee on the

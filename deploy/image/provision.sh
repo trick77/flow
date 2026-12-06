@@ -224,6 +224,16 @@ fi
 EOF
 install -d -m 0755 /etc/systemd/journald.conf.d
 printf '[Journal]\nSystemMaxUse=64M\n' >/etc/systemd/journald.conf.d/flow.conf
+# Temp files age out through systemd-tmpfiles-clean.timer (static, pulled in by timers.target; nothing here masks
+# it). Debian 13's systemd ships upstream's /usr/lib/tmpfiles.d/tmp.conf with exactly the two lines for /tmp and
+# /var/tmp (10d and 30d; the systemd-private-* exclusions live in systemd-tmp.conf). Lines for one path in two
+# files conflict, so this file takes the same name and replaces it whole.
+install -d -m 0755 /etc/tmpfiles.d
+cat >/etc/tmpfiles.d/tmp.conf <<'EOF'
+# The sandbox lives for weeks: temp files nothing read, wrote or changed for this long go.
+q /tmp 1777 root root 7d
+q /var/tmp 1777 root root 14d
+EOF
 
 step "inventory"
 INVENTORY="$SHARE/inventory"
