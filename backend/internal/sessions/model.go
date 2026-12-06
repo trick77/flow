@@ -32,6 +32,7 @@ type Session struct {
 	Recap          string     // consolidated recap of all entries; "": none yet
 	RecapSeq       int64      // the log is recapped up to this seq
 	RecapAt        *time.Time // when Recap was last written
+	RecapClosed    bool       // an archived session's final recap pass is done; a live one's means nothing
 	TurnStartedAt  *time.Time
 	LastActivityAt time.Time
 	ArchivedAt     *time.Time

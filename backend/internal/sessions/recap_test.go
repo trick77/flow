@@ -58,6 +58,7 @@ type recapLog struct {
 	logs   map[string][]event.Event
 	err    error
 	hang   bool
+	slow   time.Duration // before stream.caught_up
 	reads  int
 	handed int
 }
@@ -66,14 +67,14 @@ func (l *recapLog) Events(ctx context.Context, id string, after int64) iter.Seq2
 	return func(yield func(event.Event, error) bool) {
 		l.mu.Lock()
 		l.reads++
-		evs, err, hang := l.logs[id], l.err, l.hang
+		evs, err, hang, slow := l.logs[id], l.err, l.hang, l.slow
 		l.mu.Unlock()
 		if err != nil {
 			yield(event.Event{}, err)
 			return
 		}
 		for _, e := range evs {
-			if e.Seq <= after {
+			if e.Seq > 0 && e.Seq <= after { // a frame without a seq is live, handed out whatever the cursor
 				continue
 			}
 			l.mu.Lock()
@@ -87,6 +88,14 @@ func (l *recapLog) Events(ctx context.Context, id string, after int64) iter.Seq2
 			<-ctx.Done()
 			yield(event.Event{}, ctx.Err())
 			return
+		}
+		if slow > 0 {
+			select {
+			case <-ctx.Done():
+				yield(event.Event{}, ctx.Err())
+				return
+			case <-time.After(slow):
+			}
 		}
 		e, _ := event.New(id, event.KindStreamCaughtUp, time.Now(), event.StreamCaughtUp{})
 		if !yield(e, nil) {
@@ -400,7 +409,7 @@ func TestRecap_noRecapInAnswer(t *testing.T) {
 	evs := []event.Event{owner(t, 2, long(300)), turnEnd(t, 3)}
 	fresh := dueSession(t, r, lg, evs, 3, now.Add(-time.Hour))
 	old := dueSession(t, r, lg, evs, 3, now.Add(-time.Hour))
-	if ok, err := r.svc.Store.AddRecap(t.Context(), old, 0, 1, "old entry", "old recap."); err != nil || !ok {
+	if ok, err := r.svc.Store.AddRecap(t.Context(), old, false, 0, 1, "old entry", "old recap."); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
 	recapPass(t, r)
@@ -622,7 +631,7 @@ func TestRecap_failuresPerCursor(t *testing.T) {
 	if f := r.svc.recapFailures(id, 0); f.input != 2 {
 		t.Fatalf("failures %+v", f)
 	}
-	if ok, err := r.svc.Store.AddRecap(t.Context(), id, 0, ends[0], "", ""); err != nil || !ok {
+	if ok, err := r.svc.Store.AddRecap(t.Context(), id, false, 0, ends[0], "", ""); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
 	recapPass(t, r)
@@ -648,7 +657,7 @@ func TestRecap_prune(t *testing.T) {
 		t.Fatalf("failures %+v", r.svc.recapFails)
 	}
 	ctx := t.Context()
-	if ok, err := r.svc.Store.AddRecap(ctx, moved, 0, ends[0], "", ""); err != nil || !ok {
+	if ok, err := r.svc.Store.AddRecap(ctx, moved, false, 0, ends[0], "", ""); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
 	if err := r.svc.Store.ApplyMirror(ctx, idle, Mirror{LastSeq: ends[1] + 1, At: *now, TurnStarted: true}); err != nil {
@@ -675,7 +684,8 @@ func TestRecap_raced(t *testing.T) {
 	evs := []event.Event{owner(t, 1, long(300)), turnEnd(t, 2)}
 	id := dueSession(t, r, lg, evs, 2, now.Add(-time.Hour))
 	rc.before = func() {
-		if ok, err := r.svc.Store.AddRecap(context.Background(), id, 0, 2, "theirs", "their recap"); err != nil || !ok {
+		if ok, err := r.svc.Store.AddRecap(context.Background(), id, false, 0, 2, "theirs",
+			"their recap"); err != nil || !ok {
 			t.Error(ok, err)
 		}
 	}
@@ -838,7 +848,7 @@ func TestRecap_entryPublished(t *testing.T) {
 	full := long(helper.RecapBytes - 3) // no room to append the entry: the recap stays
 	evs := []event.Event{owner(t, 2, long(300)), turnEnd(t, 3)}
 	id := dueSession(t, r, lg, evs, 3, now.Add(-time.Hour))
-	if ok, err := r.svc.Store.AddRecap(t.Context(), id, 0, 1, "old entry", full); err != nil || !ok {
+	if ok, err := r.svc.Store.AddRecap(t.Context(), id, false, 0, 1, "old entry", full); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
 	// An old recap_at: stored times have millisecond precision, the pass may land in the same one.
@@ -861,20 +871,342 @@ func TestRecap_entryPublished(t *testing.T) {
 	}
 }
 
-// An archived session whose last turn a sandbox stop cut off (turn_started_at kept) gets its finished turns recapped.
+// archivedSession makes a session whose log is evs, mirrored as m, and archives it.
+func archivedSession(t *testing.T, r *rig, lg *recapLog, evs []event.Event, m Mirror) string {
+	t.Helper()
+	id := newSession(t, r)
+	lg.mu.Lock()
+	lg.logs[id] = evs
+	lg.mu.Unlock()
+	if err := r.svc.Store.ApplyMirror(t.Context(), id, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Store.Archive(t.Context(), id, false); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// entryEnds is each recap entry's to_seq.
+func entryEnds(t *testing.T, r *rig, id string) []int64 {
+	t.Helper()
+	es, err := r.svc.Store.RecapEntries(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := []int64{}
+	for _, e := range es {
+		out = append(out, e.ToSeq)
+	}
+	return out
+}
+
+// An archived session's cut-off last turn with owner text is a stage up to the last seq read; one without text is
+// dropped. Both passes close, the rows are never read again, and nothing is logged as Warn.
 func TestRecap_archivedCutOff(t *testing.T) {
 	r, now, rc, lg := recapRig(t)
-	evs := []event.Event{owner(t, 1, long(300)), turnEnd(t, 2), owner(t, 3, "cut off")}
-	id := dueSession(t, r, lg, evs, 2, *now)
+	warns := &warnings{}
+	r.svc.Log = slog.New(warns)
+	// The finished turn alone fills the budget: the cut-off turn is a stage of its own.
+	big := long(helper.RecapItemRunes)
+	var fin []event.Event
+	for i := range helper.RecapDeltaRunes/helper.RecapItemRunes + 1 {
+		fin = append(fin, owner(t, int64(i+1), big))
+	}
+	end := int64(len(fin) + 1)
+	fin = append(fin, turnEnd(t, end))
+	mirror := Mirror{LastSeq: end + 1, At: *now, TurnStarted: true}
+	text := archivedSession(t, r, lg, append(slices.Clone(fin), owner(t, end+1, long(300)),
+		agentText(t, end+2, "working"), recapEv(t, end+3, event.KindToolStarted, []byte(`{}`))), mirror)
+	bare := archivedSession(t, r, lg, append(slices.Clone(fin), recapEv(t, end+1, event.KindCommitsAdded,
+		event.CommitsAdded{Repo: "trick77/toolkit", Count: 1})), mirror)
+	if n := recapPass(t, r); n != 3 || len(rc.inputs()) != 3 {
+		t.Fatalf("stored %d, calls %d", n, len(rc.inputs()))
+	}
+	if got := entryEnds(t, r, text); !slices.Equal(got, []int64{end, end + 3}) {
+		t.Errorf("with text: entries up to %v", got)
+	}
+	if got := entryEnds(t, r, bare); !slices.Equal(got, []int64{end}) {
+		t.Errorf("without text: entries up to %v", got)
+	}
+	for _, id := range []string{text, bare} {
+		if se := row(t, r, id); !se.RecapClosed {
+			t.Errorf("%s: not closed", id)
+		}
+	}
+	reads := lg.readCount()
+	if recapPass(t, r); lg.readCount() != reads || len(rc.inputs()) != 3 || warns.count() != 0 {
+		t.Errorf("read again %d, calls %d, warnings %v", lg.readCount()-reads, len(rc.inputs()), warns.msgs)
+	}
+}
+
+// A turn.ended past turn_end_seq and last_seq, never mirrored before the archive, is recapped by the final pass; a
+// mirror landing after the archive leaves turn_end_seq.
+func TestRecap_archivedNeverMirrored(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	evs := []event.Event{owner(t, 1, long(300)), agentText(t, 2, "ok"), turnEnd(t, 3),
+		owner(t, 4, "and now this"), agentText(t, 5, long(300)), turnEnd(t, 6)}
+	id := archivedSession(t, r, lg, evs, Mirror{LastSeq: 3, At: *now, TurnEnded: true})
+	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{LastSeq: 6, At: *now, TurnEnded: true}); err != nil {
+		t.Fatal(err)
+	}
+	if se := row(t, r, id); se.TurnEndSeq != 3 || se.LastSeq != 6 {
+		t.Fatalf("late mirror: turn_end_seq %d, last_seq %d", se.TurnEndSeq, se.LastSeq)
+	}
+	if n := recapPass(t, r); n != 1 {
+		t.Fatalf("stored %d", n)
+	}
+	if in := rc.inputs(); len(in) != 1 || len(in[0].Delta) != 4 || in[0].Delta[3].Text != long(300) {
+		t.Errorf("input %+v", in)
+	}
+	if se := row(t, r, id); se.RecapSeq != 6 || !se.RecapClosed || !slices.Equal(entryEnds(t, r, id), []int64{6}) {
+		t.Errorf("cursor %d, closed %v, entries %v", se.RecapSeq, se.RecapClosed, entryEnds(t, r, id))
+	}
+}
+
+// A short stage the live pass skipped gets an entry once the session is archived without a recap: the archive moves
+// the cursor back and the first stage is recapped however short. A live session with the same exchange gets none,
+// and neither does an archived one that has a recap already; both archived rows close.
+func TestRecap_archivedShort(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
 	ctx := t.Context()
-	if err := r.svc.Store.ApplyMirror(ctx, id, Mirror{LastSeq: 3, At: *now, TurnStarted: true}); err != nil {
-		t.Fatal(err)
+	evs := []event.Event{owner(t, 2, "thanks"), agentText(t, 3, "you are welcome"), turnEnd(t, 4)}
+	live := dueSession(t, r, lg, evs, 4, now.Add(-time.Hour))
+	archived := dueSession(t, r, lg, evs, 4, now.Add(-time.Hour))
+	recapped := dueSession(t, r, lg, evs, 4, now.Add(-time.Hour))
+	if ok, err := r.svc.Store.AddRecap(ctx, recapped, false, 0, 1, "old entry", "old recap"); err != nil || !ok {
+		t.Fatal(ok, err)
 	}
-	if err := r.svc.Store.Archive(ctx, id, false); err != nil {
-		t.Fatal(err)
+	if n := recapPass(t, r); n != 0 || len(rc.inputs()) != 0 {
+		t.Fatalf("live pass: stored %d, calls %d", n, len(rc.inputs()))
 	}
-	if n := recapPass(t, r); n != 1 || len(rc.inputs()) != 1 || row(t, r, id).RecapSeq != 2 {
-		t.Errorf("stored %d, calls %d", n, len(rc.inputs()))
+	for _, id := range []string{archived, recapped} {
+		if row(t, r, id).RecapSeq != 4 {
+			t.Fatalf("live pass left %s's cursor", id)
+		}
+		if err := r.svc.Store.Archive(ctx, id, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := recapPass(t, r); n != 1 {
+		t.Fatalf("stored %d", n)
+	}
+	if in := rc.inputs(); len(in) != 1 || len(in[0].Delta) != 2 || in[0].Delta[0].Text != "thanks" {
+		t.Errorf("input %+v", in)
+	}
+	if se := row(t, r, archived); se.RecapSeq != 4 || se.Recap != "recap 1" || !se.RecapClosed ||
+		!slices.Equal(entryTexts(t, r, archived), []string{"entry 1"}) {
+		t.Errorf("archived: cursor %d recap %q closed %v", se.RecapSeq, se.Recap, se.RecapClosed)
+	}
+	if se := row(t, r, live); se.RecapSeq != 4 || se.Recap != "" || len(entryTexts(t, r, live)) != 0 {
+		t.Errorf("live: cursor %d recap %q", se.RecapSeq, se.Recap)
+	}
+	if se := row(t, r, recapped); se.RecapSeq != 4 || se.Recap != "old recap" || !se.RecapClosed ||
+		!slices.Equal(entryTexts(t, r, recapped), []string{"old entry"}) {
+		t.Errorf("recapped: cursor %d recap %q closed %v", se.RecapSeq, se.Recap, se.RecapClosed)
+	}
+}
+
+// An archived log without owner or agent text closes without a call or a Warn: a finished turn without text moves
+// the cursor alone, a cut-off one is dropped, an empty log has nothing to read.
+func TestRecap_archivedNoText(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	warns := &warnings{}
+	r.svc.Log = slog.New(warns)
+	tool := func(seq int64) event.Event {
+		return recapEv(t, seq, event.KindToolStarted, []byte(`{}`))
+	}
+	sub := agentText(t, 2, "subagent musings")
+	sub.ParentTool = "tool-1"
+	finished := archivedSession(t, r, lg, []event.Event{tool(1), turnEnd(t, 2)},
+		Mirror{LastSeq: 2, At: *now, TurnEnded: true})
+	cutOff := archivedSession(t, r, lg, []event.Event{tool(1), sub}, Mirror{LastSeq: 2, At: *now, TurnStarted: true})
+	empty := archivedSession(t, r, lg, nil, Mirror{At: *now})
+	if n := recapPass(t, r); n != 0 || len(rc.inputs()) != 0 {
+		t.Fatalf("stored %d, calls %d", n, len(rc.inputs()))
+	}
+	for id, cursor := range map[string]int64{finished: 2, cutOff: 0, empty: 0} {
+		if se := row(t, r, id); !se.RecapClosed || se.RecapSeq != cursor || len(entryTexts(t, r, id)) != 0 {
+			t.Errorf("%s: closed %v, cursor %d (want %d)", id, se.RecapClosed, se.RecapSeq, cursor)
+		}
+	}
+	if warns.count() != 0 || len(r.svc.recapFails) != 0 {
+		t.Errorf("warnings %v, failures %v", warns.msgs, r.svc.recapFails)
+	}
+	if due, err := r.svc.Store.RecapDue(t.Context(), *now); err != nil || len(due) != 0 {
+		t.Errorf("due %v %v", due, err)
+	}
+}
+
+// An archived log of more than recapMaxChunks stages stays open after the first run and closes after the last.
+func TestRecap_archivedChunkCap(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	text := long(helper.RecapItemRunes)
+	var evs []event.Event
+	seq := int64(0)
+	for range recapMaxChunks + 2 {
+		for range 5 { // 7500 runes a turn: a chunk each
+			seq++
+			evs = append(evs, owner(t, seq, text))
+		}
+		seq++
+		evs = append(evs, turnEnd(t, seq))
+	}
+	id := archivedSession(t, r, lg, evs, Mirror{LastSeq: seq, At: *now, TurnEnded: true})
+	if n := recapPass(t, r); n != recapMaxChunks || row(t, r, id).RecapClosed {
+		t.Fatalf("first run: stored %d, closed %v", n, row(t, r, id).RecapClosed)
+	}
+	if n := recapPass(t, r); n != 2 || !row(t, r, id).RecapClosed || row(t, r, id).RecapSeq != seq {
+		t.Errorf("second run: stored %d, closed %v, cursor %d", n, row(t, r, id).RecapClosed, row(t, r, id).RecapSeq)
+	}
+	if len(rc.inputs()) != recapMaxChunks+2 {
+		t.Errorf("calls %d", len(rc.inputs()))
+	}
+}
+
+// A helper failure leaves the final pass open and is counted like a live session's; the next run closes it.
+func TestRecap_archivedHelperFails(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	fail := true
+	rc.answer = func(int, helper.RecapInput) (helper.RecapResult, bool) {
+		if fail {
+			return helper.RecapResult{}, false
+		}
+		return helper.RecapResult{Entry: "entry", Recap: "recap"}, true
+	}
+	id := archivedSession(t, r, lg, []event.Event{owner(t, 1, long(300)), turnEnd(t, 2)},
+		Mirror{LastSeq: 2, At: *now, TurnEnded: true})
+	recapPass(t, r)
+	if se := row(t, r, id); se.RecapClosed || se.RecapSeq != 0 || r.svc.recapFails[id].helper != 1 {
+		t.Fatalf("closed %v, cursor %d, failures %+v", se.RecapClosed, se.RecapSeq, r.svc.recapFails[id])
+	}
+	fail = false
+	recapPass(t, r)
+	if se := row(t, r, id); !se.RecapClosed || se.RecapSeq != 2 || len(r.svc.recapFails) != 0 {
+		t.Errorf("closed %v, cursor %d, failures %v", se.RecapClosed, se.RecapSeq, r.svc.recapFails)
+	}
+}
+
+// An archived session's log flowd does not know closes the final pass with one Warn.
+func TestRecap_archivedLogNotFound(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	warns := &warnings{}
+	r.svc.Log = slog.New(warns)
+	lg.err = fmt.Errorf("events: %w", flowdproto.ErrNotFound)
+	id := archivedSession(t, r, lg, nil, Mirror{LastSeq: 7, At: *now, TurnEnded: true})
+	recapPass(t, r)
+	if se := row(t, r, id); !se.RecapClosed || len(rc.inputs()) != 0 || warns.count() != 1 ||
+		len(r.svc.recapFails) != 0 {
+		t.Errorf("closed %v, calls %d, warnings %v", se.RecapClosed, len(rc.inputs()), warns.msgs)
+	}
+}
+
+// A run that read a live row writes nothing once the owner archived it meanwhile: neither a short stage's cursor-only
+// move nor an entry. The final pass then reads from the start and recaps the short stage.
+func TestRecap_liveRunAtArchive(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	ctx := t.Context()
+	short := dueSession(t, r, lg, []event.Event{owner(t, 1, "thanks"), agentText(t, 2, "welcome"), turnEnd(t, 3)}, 3,
+		now.Add(-time.Hour))
+	big := dueSession(t, r, lg, []event.Event{owner(t, 1, long(300)), turnEnd(t, 2)}, 2, now.Add(-time.Hour))
+	seen := []Session{row(t, r, short), row(t, r, big)}
+	for _, se := range seen {
+		if err := r.svc.Store.Archive(ctx, se.ID, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, se := range seen {
+		if n := r.svc.recapOne(ctx, lg, se); n != 0 {
+			t.Errorf("%s: stored %d", se.ID, n)
+		}
+		if got := row(t, r, se.ID); got.RecapSeq != 0 || got.Recap != "" || got.RecapClosed ||
+			len(entryTexts(t, r, se.ID)) != 0 {
+			t.Errorf("%s: cursor %d, recap %q, closed %v", se.ID, got.RecapSeq, got.Recap, got.RecapClosed)
+		}
+	}
+	if len(rc.inputs()) != 1 {
+		t.Fatalf("live run calls %d", len(rc.inputs()))
+	}
+	if n := recapPass(t, r); n != 2 {
+		t.Fatalf("final pass stored %d", n)
+	}
+	if se := row(t, r, short); se.RecapSeq != 3 || !se.RecapClosed || len(entryTexts(t, r, short)) != 1 {
+		t.Errorf("short: cursor %d, closed %v, entries %v", se.RecapSeq, se.RecapClosed, entryTexts(t, r, short))
+	}
+}
+
+// A log the final pass cannot read, for another reason than not-found, closes it once the reads went through every
+// pause, with one Warn; a live row's stays paused at the last step.
+func TestRecap_archivedReadFailsForGood(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	warns := &warnings{}
+	r.svc.Log = slog.New(warns)
+	lg.err = flowdproto.ErrUnavailable
+	evs := []event.Event{owner(t, 1, long(300)), turnEnd(t, 2)}
+	live := dueSession(t, r, lg, evs, 2, now.Add(-time.Hour))
+	archived := archivedSession(t, r, lg, evs, Mirror{LastSeq: 2, At: *now, TurnEnded: true})
+	const closeMsg = "session recap: log unreadable through every pause, final pass closed"
+	closes := func() int {
+		warns.mu.Lock()
+		defer warns.mu.Unlock()
+		n := 0
+		for _, m := range warns.msgs {
+			if m == closeMsg {
+				n++
+			}
+		}
+		return n
+	}
+	for i := range recapCloseAfterReads {
+		if row(t, r, archived).RecapClosed {
+			t.Fatalf("closed after %d reads", i)
+		}
+		recapPass(t, r)
+		*now = now.Add(recapPauses[len(recapPauses)-1])
+	}
+	if se := row(t, r, archived); !se.RecapClosed || closes() != 1 || len(rc.inputs()) != 0 {
+		t.Errorf("archived: closed %v, close warnings %d, calls %d", se.RecapClosed, closes(), len(rc.inputs()))
+	}
+	if _, ok := r.svc.recapFails[archived]; ok {
+		t.Error("a closed pass kept its failure state")
+	}
+	recapPass(t, r)
+	f := r.svc.recapFails[live]
+	if se := row(t, r, live); se.RecapSeq != 0 || f.reads != recapCloseAfterReads+1 ||
+		f.until.Sub(*now) != recapPauses[len(recapPauses)-1] || closes() != 1 {
+		t.Errorf("live: cursor %d, failures %+v, close warnings %d", se.RecapSeq, f, closes())
+	}
+}
+
+// The final pass reads with recapFinalReadWait: a log that reaches stream.caught_up only after recapReadWait is still
+// read to its end, its cut-off turn recapped and the pass closed.
+func TestRecap_archivedReadBound(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	defer func(d, f time.Duration) { recapReadWait, recapFinalReadWait = d, f }(recapReadWait, recapFinalReadWait)
+	recapReadWait, recapFinalReadWait = 20*time.Millisecond, 5*time.Second
+	lg.slow = 200 * time.Millisecond
+	id := archivedSession(t, r, lg, []event.Event{owner(t, 1, long(300))}, Mirror{LastSeq: 1, At: *now})
+	if n := recapPass(t, r); n != 1 || len(rc.inputs()) != 1 {
+		t.Fatalf("stored %d, calls %d", n, len(rc.inputs()))
+	}
+	if se := row(t, r, id); !se.RecapClosed || se.RecapSeq != 1 {
+		t.Errorf("closed %v, cursor %d", se.RecapClosed, se.RecapSeq)
+	}
+}
+
+// A frame without a seq before stream.caught_up is in no stage: the cut-off turn ends at the last real seq.
+func TestRecap_seqLessFrame(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	id := archivedSession(t, r, lg, []event.Event{owner(t, 1, long(300)), agentText(t, 2, "working"),
+		agentText(t, 0, "a live frame")}, Mirror{LastSeq: 2, At: *now})
+	if n := recapPass(t, r); n != 1 {
+		t.Fatalf("stored %d", n)
+	}
+	if in := rc.inputs(); len(in) != 1 || in[0].Delta[len(in[0].Delta)-1].Text != "working" {
+		t.Errorf("input %+v", in)
+	}
+	if se := row(t, r, id); !se.RecapClosed || se.RecapSeq != 2 || !slices.Equal(entryEnds(t, r, id), []int64{2}) {
+		t.Errorf("closed %v, cursor %d, entries up to %v", se.RecapClosed, se.RecapSeq, entryEnds(t, r, id))
 	}
 }
 

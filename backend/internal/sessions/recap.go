@@ -43,6 +43,10 @@ const (
 // recapReadWait bounds one read of a session's log delta (a var: tests shorten it).
 var recapReadWait = 30 * time.Second
 
+// recapFinalReadWait bounds one read of an archived session's final pass: it must reach the log's end in one read
+// when no turn ended (a var: tests shorten it).
+var recapFinalReadWait = 2 * time.Minute
+
 // recapPauses are the pauses after recapPauseAfter failures on one cursor. A stage the model fails on through all of
 // them for its input (unusable, refused, filtered) is skipped by the next run: it would otherwise hold back every
 // later turn and repeat a paid call for good. A helper outage or an unreadable log stays at the last pause instead:
@@ -51,6 +55,10 @@ var recapPauses = []time.Duration{10 * time.Minute, time.Hour, 6 * time.Hour}
 
 // recapSkipAfter is the input fault count on one cursor at which the next run skips the first stage.
 var recapSkipAfter = recapPauseAfter + len(recapPauses)
+
+// recapCloseAfterReads is the failed read count on one cursor at which an archived session's final pass closes: a log
+// that stayed unreadable through every pause would otherwise keep the row due for good.
+var recapCloseAfterReads = recapPauseAfter + len(recapPauses)
 
 // recapFail is a session's failures on the cursor seq since its last recap, each kind counted in a row: input
 // faults shrink the next call's budget and lead to the skip, other helper failures and failed reads only pause.
@@ -282,27 +290,53 @@ func (k recapFailKind) String() string {
 }
 
 var (
-	// errRecapNoTurn: the log holds no turn.ended past the cursor up to the row's turn_end_seq.
+	// errRecapNoTurn: the log holds no turn.ended past the cursor up to the row's turn_end_seq (archived: no stage
+	// up to the log's end).
 	errRecapNoTurn = errors.New("no finished turn in the log past the recap cursor")
 	// errRecapNotUsed: the helper gave no usable recap; it logged why.
 	errRecapNotUsed = errors.New("no usable recap")
 )
 
 // recapOne recaps the session's finished turns past its cursor in up to recapMaxChunks calls; the count of entries
-// stored. Nothing is stored once ctx ended: the database closes next, and the call is redone after the restart.
+// stored. Nothing is stored once ctx ended: the database closes next, and the call is redone after the restart. An
+// archived session's run that read to the log's end and handled every stage closes its final pass; a run cut at
+// recapMaxChunks, a failure or the end of ctx leaves it open.
 func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) int {
 	fails := s.recapFailures(se.ID, se.RecapSeq)
 	budget := helper.RecapDeltaRunes / (1 << min(fails.input, recapMaxShrink))
-	chunks, err := s.recapRead(ctx, api, se, budget)
+	chunks, end, err := s.recapRead(ctx, api, se, budget)
 	if ctx.Err() != nil {
 		return 0
 	}
-	if errors.Is(err, errRecapNoTurn) || errors.Is(err, flowdproto.ErrNotFound) {
+	if se.ArchivedAt != nil {
+		switch {
+		case errors.Is(err, flowdproto.ErrNotFound):
+			s.Log.Warn("session recap: log not found, final pass closed", "session", se.ID, "err", err)
+			s.recapClose(ctx, se.ID)
+			return 0
+		case errors.Is(err, errRecapNoTurn) && end:
+			s.Log.Debug("session recap: nothing to recap, final pass closed", "session", se.ID,
+				"from", se.RecapSeq+1)
+			s.recapClose(ctx, se.ID)
+			return 0
+		case err != nil:
+			// The stream ended before the log's end, failed or ran out of time: no fault of the input, read again,
+			// until the reads went through every pause.
+			if fails.reads+1 >= recapCloseAfterReads {
+				s.Log.Warn("session recap: log unreadable through every pause, final pass closed", "session", se.ID,
+					"cursor", se.RecapSeq, "err", err)
+				s.recapClose(ctx, se.ID)
+				return 0
+			}
+			s.recapFailed(se.ID, se.RecapSeq, recapReadFailed, err)
+			return 0
+		}
+	} else if errors.Is(err, errRecapNoTurn) || errors.Is(err, flowdproto.ErrNotFound) {
 		// Nothing up to turn_end_seq can ever be read (no turn.ended there, or flowd knows no such session or log);
 		// without the move the session would be read every pass.
 		s.Log.Warn("session recap: nothing readable in the log, cursor moved", "session", se.ID,
 			"from", se.RecapSeq+1, "to", se.TurnEndSeq, "err", err)
-		if _, err := s.Store.AddRecap(ctx, se.ID, se.RecapSeq, se.TurnEndSeq, "", ""); err != nil {
+		if _, err := s.Store.AddRecap(ctx, se.ID, false, se.RecapSeq, se.TurnEndSeq, "", ""); err != nil {
 			s.recapStoreFailed(ctx, se.ID, err)
 		}
 		s.recapSucceeded(se.ID)
@@ -316,14 +350,22 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 	}
 	s.recapReadOK(se.ID, se.RecapSeq)
 	skip := fails.input >= recapSkipAfter
+	archived := se.ArchivedAt != nil
 	after, recap := se.RecapSeq, se.Recap
-	stored := 0
+	stored, handled := 0, 0
 	for _, c := range chunks {
 		if ctx.Err() != nil {
 			break
 		}
-		if skip || recapSmall(c.items) {
-			applied, err := s.Store.AddRecap(ctx, se.ID, after, c.to, "", "")
+		if c.to <= after { // nothing past the cursor: no write, AddRecap would refuse it every pass
+			handled++
+			continue
+		}
+		// An archived session without a recap gets its first stage recapped however short: it is not followed
+		// anymore, and would otherwise end with none.
+		first := archived && recap == "" && stored == 0 && recapHasText(c.items)
+		if skip || (recapSmall(c.items) && !first) {
+			applied, err := s.Store.AddRecap(ctx, se.ID, archived, after, c.to, "", "")
 			if err != nil || !applied {
 				s.recapStoreFailed(ctx, se.ID, err)
 				break
@@ -335,6 +377,7 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 				skip = false
 			}
 			after = c.to
+			handled++
 			continue
 		}
 		entries, err := s.Store.RecapEntries(ctx, se.ID)
@@ -360,8 +403,8 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 			break
 		}
 		next := nextRecap(recap, res)
-		applied, err := s.Store.AddRecap(ctx, se.ID, after, c.to, res.Entry, next)
-		if err != nil || !applied { // applied false: another run wrote this delta
+		applied, err := s.Store.AddRecap(ctx, se.ID, archived, after, c.to, res.Entry, next)
+		if err != nil || !applied { // applied false: another run wrote this delta, or the session was archived
 			s.recapStoreFailed(ctx, se.ID, err)
 			break
 		}
@@ -371,6 +414,11 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 			recap = next
 		}
 		after = c.to
+		handled++
+	}
+	// Every chunk handled up to the log's end: the archived session's final pass is done.
+	if end && handled == len(chunks) && ctx.Err() == nil {
+		s.recapClose(ctx, se.ID)
 	}
 	// Every entry stored moved recap_at, which the UI reloads the entries on. Publish reports an archived session as
 	// removed again: the sidebar has dropped it already, and the Archived page reloads its list on that frame.
@@ -378,6 +426,16 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 		s.Publish(ctx, se.ID)
 	}
 	return stored
+}
+
+// recapClose ends an archived session's final recap pass; its failure state goes with it, it is never due again.
+// A failed write leaves the pass open: the next one reads the rest of the log again, which holds nothing new.
+func (s *Service) recapClose(ctx context.Context, id string) {
+	if err := s.Store.CloseRecap(ctx, id); err != nil {
+		s.recapStoreFailed(ctx, id, err)
+		return
+	}
+	s.recapSucceeded(id)
 }
 
 // recapStoreFailed logs a store error (nil: another run wrote first, which is fine); neither counts as the model's
@@ -406,38 +464,63 @@ func nextRecap(old string, res helper.RecapResult) string {
 // held: it stops at the row's turn_end_seq (events after it belong to a turn not finished when the row was read,
 // never half a turn) or once the chunks are full. A read cut off by recapReadWait with a finished turn collected is
 // used; errRecapNoTurn when the log ended without one.
-func (s *Service) recapRead(ctx context.Context, api flowdproto.API, se Session, budget int) ([]recapChunk, error) {
-	rctx, cancel := context.WithTimeout(ctx, recapReadWait)
+//
+// Frames without a seq (live ones flowd interleaves) are passed over. An archived session's final pass reads to
+// stream.caught_up instead, within recapFinalReadWait, the log's real end, whatever was mirrored:
+// a turn.ended past turn_end_seq counts, and a cut-off last turn with owner or agent text is a stage up to the last
+// seq read. end: the read reached the log's end with every stage packed, nothing is left for a later run.
+func (s *Service) recapRead(ctx context.Context, api flowdproto.API, se Session, budget int) (chunks []recapChunk,
+	end bool, err error) {
+	archived := se.ArchivedAt != nil
+	wait := recapReadWait
+	if archived {
+		wait = recapFinalReadWait
+	}
+	rctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	f := recapFolder{pack: recapPacker{budget: budget}}
 	var readErr error
+	caughtUp := false
+	last := se.RecapSeq
 	for e, err := range api.Events(rctx, se.ID, se.RecapSeq) {
 		if err != nil {
 			readErr = err
 			break
 		}
-		if e.Kind == event.KindStreamCaughtUp || e.Seq > se.TurnEndSeq {
+		if e.Kind == event.KindStreamCaughtUp {
+			caughtUp = true
+			break
+		}
+		if e.Seq <= 0 { // a live frame without a seq: in no stage, and no end for one
+			continue
+		}
+		if !archived && e.Seq > se.TurnEndSeq {
 			break
 		}
 		f.add(e)
-		if f.pack.full || e.Seq >= se.TurnEndSeq {
+		last = max(last, e.Seq)
+		if f.pack.full || (!archived && e.Seq >= se.TurnEndSeq) {
 			break
 		}
 	}
-	if readErr == nil {
+	if readErr == nil && !caughtUp {
 		readErr = rctx.Err()
 	}
 	if readErr != nil {
 		// Only the read's own bound leaves a usable part; a failed stream or the end of ctx do not.
 		if ctx.Err() == nil && rctx.Err() != nil && f.pack.any() {
-			return f.pack.result(), nil
+			return f.pack.result(), false, nil
 		}
-		return nil, fmt.Errorf("reading the log for a recap: %w", readErr)
+		return nil, false, fmt.Errorf("reading the log for a recap: %w", readErr)
 	}
+	if archived && caughtUp && !f.pack.full {
+		f.tail(last)
+	}
+	end = archived && caughtUp && !f.pack.full
 	if !f.pack.any() {
-		return nil, errRecapNoTurn
+		return nil, end, errRecapNoTurn
 	}
-	return f.pack.result(), nil
+	return f.pack.result(), end, nil
 }
 
 // recapFolder groups events into finished turns as they are read, each ending at its turn.ended, and hands each to
@@ -454,19 +537,7 @@ type recapFolder struct {
 func (f *recapFolder) add(e event.Event) {
 	switch e.Kind {
 	case event.KindTurnEnded:
-		items := f.cur
-		if f.prs != nil {
-			for _, it := range f.prs.Items {
-				if it.Number > 0 {
-					items = append(items, recapItem(helper.RecapPullRequest,
-						fmt.Sprintf("%s #%d %s (%s)", it.Repo, it.Number, it.Title, it.State)))
-				}
-			}
-		}
-		if f.agent != "" {
-			items = append(items, recapItem(helper.RecapAgent, f.agent))
-		}
-		f.pack.add(recapTurn{items: items, to: e.Seq})
+		f.pack.add(recapTurn{items: f.items(), to: e.Seq})
 		f.cur, f.agent, f.prs = nil, "", nil
 		return
 	case event.KindAssistantText:
@@ -493,6 +564,32 @@ func (f *recapFolder) add(e event.Event) {
 	case *event.PullRequestsUpdated:
 		f.prs = p
 	}
+}
+
+// items is the current turn's items as its end closes them.
+func (f *recapFolder) items() []helper.RecapItem {
+	items := f.cur
+	if f.prs != nil {
+		for _, it := range f.prs.Items {
+			if it.Number > 0 {
+				items = append(items, recapItem(helper.RecapPullRequest,
+					fmt.Sprintf("%s #%d %s (%s)", it.Repo, it.Number, it.Title, it.State)))
+			}
+		}
+	}
+	if f.agent != "" {
+		items = append(items, recapItem(helper.RecapAgent, f.agent))
+	}
+	return items
+}
+
+// tail packs the events after the last turn.ended as a turn ending at to, when they hold owner or agent text: an
+// archived session's cut-off last turn. Without text they are dropped.
+func (f *recapFolder) tail(to int64) {
+	if items := f.items(); recapHasText(items) {
+		f.pack.add(recapTurn{items: items, to: to})
+	}
+	f.cur, f.agent, f.prs = nil, "", nil
 }
 
 func recapItem(kind, text string) helper.RecapItem {
@@ -564,4 +661,14 @@ func recapSmall(items []helper.RecapItem) bool {
 		n += utf8.RuneCountInString(strings.TrimSpace(it.Text))
 	}
 	return n < recapSmallRunes
+}
+
+// recapHasText: at least one owner or agent item with text.
+func recapHasText(items []helper.RecapItem) bool {
+	for _, it := range items {
+		if (it.Kind == helper.RecapOwner || it.Kind == helper.RecapAgent) && strings.TrimSpace(it.Text) != "" {
+			return true
+		}
+	}
+	return false
 }

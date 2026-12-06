@@ -2,9 +2,11 @@ package sessions
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -15,9 +17,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 	"unicode/utf8"
 
+	kitmigrate "github.com/trick77/ship/kit/migrate"
+	"github.com/trick77/ship/kit/sqlitex"
 	"github.com/trick77/ship/kit/sse"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -1366,6 +1371,146 @@ func TestSQL_turnEndSeq(t *testing.T) {
 	}
 }
 
+// Archive opens the final recap pass and moves the cursor back to 0 only for a row without a recap (which has no
+// entries); the row is due until CloseRecap, then never. A late mirror on the archived row leaves turn_end_seq.
+func TestSQL_archiveRecap(t *testing.T) {
+	r := newRig(t)
+	s := r.svc.Store.(SQL)
+	ctx := t.Context()
+	for _, id := range []string{"recapped", "short"} {
+		if err := s.Create(ctx, Session{ID: id, ProjectID: "p1", Name: id, Provider: "claude", Model: "m",
+			Mode: "ask", Branch: "b"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ApplyMirror(ctx, id, Mirror{LastSeq: 5, Status: "idle", TurnEnded: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ok, err := s.AddRecap(ctx, "recapped", false, 0, 5, "entry", "recap"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	// A stage too short for an entry: the cursor moved, nothing stored.
+	if ok, err := s.AddRecap(ctx, "short", false, 0, 5, "", ""); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if es, err := s.RecapEntries(ctx, "short"); err != nil || len(es) != 0 {
+		t.Fatalf("a row without a recap holds entries: %v %v", es, err)
+	}
+	for _, id := range []string{"recapped", "short"} {
+		if err := s.Archive(ctx, id, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, want := range map[string]int64{"recapped": 5, "short": 0} {
+		if se, _ := s.Get(ctx, id); se.RecapSeq != want || se.RecapClosed || se.TurnEndSeq != 5 {
+			t.Errorf("%s: cursor %d (want %d), closed %v, turn_end_seq %d", id, se.RecapSeq, want, se.RecapClosed,
+				se.TurnEndSeq)
+		}
+	}
+	dueIDs := func() []string {
+		t.Helper()
+		due, err := s.RecapDue(ctx, time.Now().Add(-time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, se := range due {
+			ids = append(ids, se.ID)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	if ids := dueIDs(); !slices.Equal(ids, []string{"recapped", "short"}) {
+		t.Errorf("due after the archive %v", ids)
+	}
+	if err := s.CloseRecap(ctx, "recapped"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ApplyMirror(ctx, "recapped", Mirror{LastSeq: 9, Status: "idle", TurnEnded: true}); err != nil {
+		t.Fatal(err)
+	}
+	if se, _ := s.Get(ctx, "recapped"); !se.RecapClosed || se.TurnEndSeq != 5 || se.LastSeq != 9 {
+		t.Errorf("closed %v, turn_end_seq %d, last_seq %d", se.RecapClosed, se.TurnEndSeq, se.LastSeq)
+	}
+	if ids := dueIDs(); !slices.Equal(ids, []string{"short"}) {
+		t.Errorf("due after the close %v", ids)
+	}
+	if err := s.CloseRecap(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("close of an unknown session: %v", err)
+	}
+	// A run that saw the row live writes nothing once it is archived; one that saw it archived does.
+	for _, entry := range []string{"", "entry"} {
+		if ok, err := s.AddRecap(ctx, "short", false, 0, 5, entry, entry); ok || err != nil {
+			t.Errorf("live run after the archive, entry %q: applied %v %v", entry, ok, err)
+		}
+	}
+	if se, _ := s.Get(ctx, "short"); se.RecapSeq != 0 || se.Recap != "" {
+		t.Errorf("live run moved the cursor to %d, recap %q", se.RecapSeq, se.Recap)
+	}
+	if ok, err := s.AddRecap(ctx, "short", true, 0, 5, "entry", "recap"); !ok || err != nil {
+		t.Errorf("final pass: applied %v %v", ok, err)
+	}
+}
+
+// Migration 0031 closes the final pass of every session archived before it with nothing left due: those are never
+// recapped. One archived while its turns were still due keeps it open, and so does a live row.
+func TestMigration0031_closesArchivedRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "flow.db")
+	db, err := sql.Open("sqlite3", sqlitex.DSN(path, "_txlock=immediate"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	names, err := fs.Glob(store.Migrations(), "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := fstest.MapFS{}
+	for _, name := range names {
+		if name < "0031" {
+			data, err := fs.ReadFile(store.Migrations(), name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before[name] = &fstest.MapFile{Data: data}
+		}
+	}
+	ctx := t.Context()
+	if _, err := kitmigrate.Up(ctx, db, before,
+		kitmigrate.Options{Dialect: kitmigrate.SQLite, Log: slog.New(slog.DiscardHandler)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := (projects.SQL{DB: db}).Create(ctx, projects.Project{ID: "p1", Name: "demo", Dir: "demo-p1"},
+		nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"live", "archived", "pending"} {
+		if err := (SQL{DB: db}).Create(ctx, Session{ID: id, ProjectID: "p1", Name: id, Provider: "claude",
+			Model: "m", Mode: "ask", Branch: "b"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE sessions SET archived_at = ?, turn_end_seq = 5, recap_seq = 5
+		WHERE id = 'archived'`, store.Format(time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE sessions SET archived_at = ?, turn_end_seq = 7, recap_seq = 5
+		WHERE id = 'pending'`, store.Format(time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	migrated, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = migrated.Close() }()
+	for id, want := range map[string]bool{"live": false, "archived": true, "pending": false} {
+		if se, err := (SQL{DB: migrated}).Get(ctx, id); err != nil || se.RecapClosed != want {
+			t.Errorf("%s: closed %v, want %v (%v)", id, se.RecapClosed, want, err)
+		}
+	}
+}
+
 func TestSQL_recapDue(t *testing.T) {
 	r := newRig(t)
 	s := r.svc.Store.(SQL)
@@ -1378,6 +1523,7 @@ func TestSQL_recapDue(t *testing.T) {
 		start   bool          // a turn runs again
 		recap   bool          // recapped up to the turn's end
 		archive bool
+		close   bool // the archived row's final pass is done
 	}{
 		{id: "quiet", at: -2 * time.Hour, end: 5},
 		{id: "edge", at: 0, end: 4},
@@ -1385,10 +1531,15 @@ func TestSQL_recapDue(t *testing.T) {
 		{id: "running", at: -3 * time.Hour, end: 5, start: true},
 		{id: "recapped", at: -time.Hour, end: 5, recap: true},
 		{id: "never", at: -5 * time.Hour},
+		// Archived: due by the open final pass, its activity not counted.
 		{id: "archived", at: time.Hour, end: 5, archive: true},
 		{id: "oldest", at: -4 * time.Hour, end: 3},
-		// A turn a sandbox stop cut off keeps turn_started_at; the archive leaves it, its finished turns are due.
+		// A turn a sandbox stop cut off keeps turn_started_at; the archive leaves it, the open final pass is due.
 		{id: "cut off", at: 2 * time.Hour, end: 5, start: true, archive: true},
+		// An archived row is due by its open final pass alone, whatever its seqs.
+		{id: "archived empty", at: 3 * time.Hour, archive: true},
+		{id: "archived recapped", at: 4 * time.Hour, end: 5, recap: true, archive: true},
+		{id: "closed", at: 5 * time.Hour, end: 5, archive: true, close: true},
 	} {
 		if err := s.Create(ctx, Session{ID: c.id, ProjectID: "p1", Name: c.id, Provider: "claude", Model: "m",
 			Mode: "ask", Branch: "b"}, nil); err != nil {
@@ -1408,12 +1559,17 @@ func TestSQL_recapDue(t *testing.T) {
 			}
 		}
 		if c.recap {
-			if ok, err := s.AddRecap(ctx, c.id, 0, c.end, "entry", "recap"); !ok || err != nil {
+			if ok, err := s.AddRecap(ctx, c.id, false, 0, c.end, "entry", "recap"); !ok || err != nil {
 				t.Fatalf("recap %s: %v %v", c.id, ok, err)
 			}
 		}
 		if c.archive {
 			if err := s.Archive(ctx, c.id, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.close {
+			if err := s.CloseRecap(ctx, c.id); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1426,7 +1582,8 @@ func TestSQL_recapDue(t *testing.T) {
 	for _, se := range due {
 		ids = append(ids, se.ID)
 	}
-	if want := []string{"oldest", "quiet", "edge", "archived", "cut off"}; !slices.Equal(ids, want) {
+	want := []string{"oldest", "quiet", "edge", "archived", "cut off", "archived empty", "archived recapped"}
+	if !slices.Equal(ids, want) {
 		t.Errorf("due %v, want %v", ids, want)
 	}
 }
@@ -1442,6 +1599,7 @@ func TestSQL_addRecap(t *testing.T) {
 	before, _ := s.Get(ctx, "s")
 	// recap_at is set to an old time before each step: stored times have millisecond precision, two steps may share one.
 	old := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	archived := false
 	for _, step := range []struct {
 		name         string
 		after, to    int64
@@ -1451,6 +1609,7 @@ func TestSQL_addRecap(t *testing.T) {
 		wantRecap    string
 		wantEntries  int
 		archive      bool
+		stale        bool // the run saw the row live
 	}{
 		{name: "entry and recap", after: 0, to: 5, entry: "first", recap: "R1", applied: true, wantSeq: 5,
 			wantRecap: "R1", wantEntries: 1},
@@ -1461,17 +1620,23 @@ func TestSQL_addRecap(t *testing.T) {
 			wantEntries: 2},
 		{name: "archived", after: 10, to: 11, entry: "third", recap: "R3", applied: true, wantSeq: 11,
 			wantRecap: "R3", wantEntries: 3, archive: true},
+		// A run that read the row before the archive: refused, entry or not.
+		{name: "live run after the archive", after: 11, to: 12, entry: "late", recap: "R4", stale: true, wantSeq: 11,
+			wantRecap: "R3", wantEntries: 3},
+		{name: "live cursor move after the archive", after: 11, to: 12, stale: true, wantSeq: 11, wantRecap: "R3",
+			wantEntries: 3},
 	} {
 		if step.archive {
 			if err := s.Archive(ctx, "s", false); err != nil {
 				t.Fatal(err)
 			}
+			archived = true
 		}
 		if _, err := s.DB.ExecContext(ctx, `UPDATE sessions SET recap_at = ? WHERE id = 's'`,
 			store.Format(old)); err != nil {
 			t.Fatal(err)
 		}
-		applied, err := s.AddRecap(ctx, "s", step.after, step.to, step.entry, step.recap)
+		applied, err := s.AddRecap(ctx, "s", archived && !step.stale, step.after, step.to, step.entry, step.recap)
 		if err != nil || applied != step.applied {
 			t.Errorf("%s: applied %v, %v; want %v", step.name, applied, err, step.applied)
 		}
@@ -1504,11 +1669,11 @@ func TestSQL_addRecap(t *testing.T) {
 		t.Errorf("entries %v, want %v", got, want)
 	}
 	for _, c := range [][2]int64{{11, 11}, {11, 9}} {
-		if applied, err := s.AddRecap(ctx, "s", c[0], c[1], "x", "y"); err == nil || applied {
+		if applied, err := s.AddRecap(ctx, "s", false, c[0], c[1], "x", "y"); err == nil || applied {
 			t.Errorf("recap %d..%d: applied %v, err %v", c[0], c[1], applied, err)
 		}
 	}
-	if applied, err := s.AddRecap(ctx, "x", 0, 1, "x", "y"); applied || err != nil {
+	if applied, err := s.AddRecap(ctx, "x", false, 0, 1, "x", "y"); applied || err != nil {
 		t.Errorf("unknown session: applied %v, err %v", applied, err)
 	}
 	if err := s.Delete(ctx, "s"); err != nil {
