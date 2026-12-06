@@ -420,11 +420,11 @@ func TestAttachNotes(t *testing.T) {
 	gh.Lost()
 	want := []notify.Note{
 		{Kind: notify.KindNeedsYou, Title: "Claude needs your approval",
-			Body: "\"Fix it\" · demo\nBash: npm run build", URL: "/?session=s1", Tag: "session-s1", Urgent: true},
+			Body: "\"Fix it\" · demo\nBash: npm run build", URL: "/session/s1", Tag: "session-s1", Urgent: true},
 		{Kind: notify.KindTurnDone, Title: "Claude is done", Body: "\"Fix the build\" · demo · 4 min\nAll 42 tests pass.",
-			URL: "/?session=s1", Tag: "session-s1"},
+			URL: "/session/s1", Tag: "session-s1"},
 		{Kind: notify.KindNeedsYou, Title: "OpenCode has a question", Body: "Untitled session\nWhich port?",
-			URL: "/?session=s2", Tag: "session-s2", Urgent: true},
+			URL: "/session/s2", Tag: "session-s2", Urgent: true},
 		notify.SandboxFailedNote(),
 		notify.SandboxStoppedNote(),
 		notify.SetupFailedNote("p1", "dev/alpha", "demo"),
