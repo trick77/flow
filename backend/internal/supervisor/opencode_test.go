@@ -509,7 +509,14 @@ func TestOpenCodeWorker(t *testing.T) {
 	if !openCodeActive(units) {
 		t.Fatal("the retry started no unit")
 	}
-	if _, err := os.Stat(s.p(layout.OpenCodeRestart)); !os.IsNotExist(err) {
+	// The worker removes the marker after the start, so it may still be there a moment after the count moved.
+	deadline := time.Now().Add(2 * time.Second)
+	_, err = os.Stat(s.p(layout.OpenCodeRestart))
+	for !os.IsNotExist(err) && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+		_, err = os.Stat(s.p(layout.OpenCodeRestart))
+	}
+	if !os.IsNotExist(err) {
 		t.Errorf("marker left after the retry: %v", err)
 	}
 }

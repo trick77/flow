@@ -166,11 +166,19 @@ func TestArchive_removesAndUnfollows(t *testing.T) {
 	case <-timeout:
 		t.Fatal("the follower of the archived session still runs")
 	}
-	r.svc.mu.Lock()
-	left := r.svc.follows[id]
-	r.svc.mu.Unlock()
-	if left != nil {
-		t.Error("the follower's place is still taken")
+	// The ending follower frees its place after the meter's Forget, so the place may still be taken a moment longer.
+	for {
+		r.svc.mu.Lock()
+		left := r.svc.follows[id]
+		r.svc.mu.Unlock()
+		if left == nil {
+			break
+		}
+		select {
+		case <-timeout:
+			t.Fatal("the follower's place is still taken")
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
 	// Nothing re-adds it: a publish for an archived row is a removal too.
 	r.svc.Publish(t.Context(), id)
