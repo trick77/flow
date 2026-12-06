@@ -232,12 +232,13 @@ describe("Sidebar", () => {
     const idle = screen.getByRole("region", { name: en.noSessionsYet });
     expect(within(idle).getAllByRole("listitem")).toHaveLength(2);
     expect(within(idle).queryByRole("img")).toBeNull();
+    // No "+" per line: the line itself is the button.
+    expect(idle.querySelector(".sb-add")).toBeNull();
     fireEvent.click(
       within(idle).getByRole("button", { name: "New session in gamma" }),
     );
     expect(props.onNewSession).toHaveBeenLastCalledWith("pc");
     expect(props.onNewSession).toHaveBeenCalledTimes(2);
-    // A click on the line itself starts one too.
     fireEvent.click(within(idle).getByText("alpha"));
     expect(props.onNewSession).toHaveBeenLastCalledWith("pa");
   });
@@ -315,8 +316,7 @@ describe("Sidebar", () => {
       grouping: "project",
       onNewSession: undefined,
     });
-    const row = screen.getByText("alpha").closest("li");
-    expect(row).not.toHaveClass("can-add");
+    expect(screen.getByText("alpha").closest("button")).toBeNull();
     expect(screen.queryByRole("button", { name: /New session in/ })).toBeNull();
   });
 
