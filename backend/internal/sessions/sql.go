@@ -19,8 +19,8 @@ var _ Store = SQL{}
 
 const cols = `id, project_id, parent_id, name, title, title_source, provider, claude_auth, provider_session_id, model,
 	effort, role, mode, mode_cap, branch, status, status_at, unseen, seen_seq, last_seq, turn_end_seq, recap, recap_seq,
-	recap_at, turn_started_at, last_activity_at, archived_at, cleanup_pending, pinned, settled_at, unsettled_at,
-	client_id, created_at, updated_at`
+	recap_at, recap_closed, turn_started_at, last_activity_at, archived_at, cleanup_pending, pinned, settled_at,
+	unsettled_at, client_id, created_at, updated_at`
 
 func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	var s Session
@@ -28,8 +28,8 @@ func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	var statusAt, activity, created, updated string
 	err := sc.Scan(&s.ID, &s.ProjectID, &parent, &s.Name, &s.Title, &s.TitleSource, &s.Provider, &s.ClaudeAuth,
 		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
-		&s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.Recap, &s.RecapSeq, &recapAt, &turn, &activity, &archived,
-		&s.CleanupPending, &s.Pinned, &settled, &unsettled, &clientID, &created, &updated)
+		&s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.Recap, &s.RecapSeq, &recapAt, &s.RecapClosed, &turn, &activity,
+		&archived, &s.CleanupPending, &s.Pinned, &settled, &unsettled, &clientID, &created, &updated)
 	if parent.Valid {
 		s.ParentID = &parent.String
 	}
@@ -265,9 +265,11 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 	}
 	if m.TurnEnded {
 		q += `, turn_started_at = NULL`
-		// A turn cut off by a stop ends with no seq: no turn.ended for the recap to cover.
+		// A turn cut off by a stop ends with no seq: no turn.ended for the recap to cover. An archived row's stays: a
+		// mirror landing between the archive and the unfollow changes nothing its final recap pass relies on.
 		if m.LastSeq > 0 {
-			q, args = q+`, turn_end_seq = max(turn_end_seq, ?)`, append(args, m.LastSeq)
+			q += `, turn_end_seq = CASE WHEN archived_at IS NULL THEN max(turn_end_seq, ?) ELSE turn_end_seq END`
+			args = append(args, m.LastSeq)
 		}
 	}
 	// A set-aside session never hides something that needs the owner: it comes back to the main list. An unseen mark
@@ -323,11 +325,12 @@ func (s SQL) SettleIdle(ctx context.Context, before, now time.Time) ([]string, e
 	return ids, rows.Err()
 }
 
-// RecapDue implements Store. An archived row is due whatever its turn_started_at: a turn a sandbox stop cut off keeps
-// it, the archive does not clear it and nothing mirrors the row again; the read stops at turn_end_seq anyway.
+// RecapDue implements Store. An archived row is due by recap_closed alone: its final pass reads the log to its end,
+// whatever was mirrored, and a turn a sandbox stop cut off keeps turn_started_at.
 func (s SQL) RecapDue(ctx context.Context, quietBefore time.Time) ([]Session, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE turn_end_seq > recap_seq
-		AND (archived_at IS NOT NULL OR (turn_started_at IS NULL AND last_activity_at <= ?))
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions
+		WHERE (archived_at IS NULL AND turn_end_seq > recap_seq AND turn_started_at IS NULL AND last_activity_at <= ?)
+		OR (archived_at IS NOT NULL AND recap_closed = 0)
 		ORDER BY last_activity_at, id`, store.Format(quietBefore))
 	if err != nil {
 		return nil, err
@@ -346,7 +349,8 @@ func (s SQL) RecapDue(ctx context.Context, quietBefore time.Time) ([]Session, er
 
 // AddRecap implements Store. updated_at and last_activity_at stay: a recap is no activity of the session. recap_at
 // moves with every stored entry, also when the recap text stays: the UI reloads the entries when it changes.
-func (s SQL) AddRecap(ctx context.Context, id string, after, to int64, entry, recap string) (bool, error) {
+func (s SQL) AddRecap(ctx context.Context, id string, archived bool, after, to int64, entry, recap string) (bool,
+	error) {
 	if to <= after {
 		return false, fmt.Errorf("sessions: recap of session %s up to %d not after %d", id, to, after)
 	}
@@ -355,11 +359,13 @@ func (s SQL) AddRecap(ctx context.Context, id string, after, to int64, entry, re
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	// The cursor is the guard: a second run on the same delta finds it moved and writes nothing.
+	// The cursor is the guard: a second run on the same delta finds it moved and writes nothing. So is the archived
+	// state: a live run in flight at the archive must not move the cursor its final pass starts from.
 	res, err := tx.ExecContext(ctx, `UPDATE sessions SET recap_seq = ?,
 		recap = CASE WHEN ? = '' THEN recap ELSE ? END,
 		recap_at = CASE WHEN ? = '' AND ? = '' THEN recap_at ELSE ? END
-		WHERE id = ? AND recap_seq = ?`, to, recap, recap, recap, entry, store.Format(time.Now()), id, after)
+		WHERE id = ? AND recap_seq = ? AND (archived_at IS NOT NULL) = ?`,
+		to, recap, recap, recap, entry, store.Format(time.Now()), id, after, archived)
 	if err != nil {
 		return false, err
 	}
@@ -409,10 +415,19 @@ func (s SQL) MarkSeen(ctx context.Context, id string, seq int64) error {
 	return affected(res, err, "session "+id)
 }
 
-// Archive implements Store.
+// Archive implements Store. A row without a recap has no entries either: its cursor goes back to 0, so the stages
+// skipped as too short while it was live count in the final pass. Accepted: a stage the live pass skipped for an
+// input fault goes to the helper again and its failure ladder restarts; rare, and bounded by the same skip.
 func (s SQL) Archive(ctx context.Context, id string, cleanupPending bool) error {
-	res, err := s.DB.ExecContext(ctx, `UPDATE sessions SET archived_at = ?, cleanup_pending = ? WHERE id = ?
-		AND archived_at IS NULL`, store.Format(time.Now()), cleanupPending, id)
+	res, err := s.DB.ExecContext(ctx, `UPDATE sessions SET archived_at = ?, cleanup_pending = ?, recap_closed = 0,
+		recap_seq = CASE WHEN recap = '' THEN 0 ELSE recap_seq END WHERE id = ? AND archived_at IS NULL`,
+		store.Format(time.Now()), cleanupPending, id)
+	return affected(res, err, "session "+id)
+}
+
+// CloseRecap implements Store.
+func (s SQL) CloseRecap(ctx context.Context, id string) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE sessions SET recap_closed = 1 WHERE id = ?`, id)
 	return affected(res, err, "session "+id)
 }
 

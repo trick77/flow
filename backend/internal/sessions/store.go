@@ -76,21 +76,26 @@ type Store interface {
 	// owner since before, and no session it started still unseen or busy in the main list. Returns their ids.
 	SettleIdle(ctx context.Context, before, now time.Time) ([]string, error)
 	// Archive marks a session archived; cleanupPending: its sandbox was stopped, so its host and worktrees are still
-	// there, to be removed at the next bring-up (CleanedUp then).
+	// there, to be removed at the next bring-up (CleanedUp then). It opens the session's final recap pass
+	// (recap_closed 0) and, for a session without a recap, moves the recap cursor back to the log's start.
 	Archive(ctx context.Context, id string, cleanupPending bool) error
+	// CloseRecap ends an archived session's final recap pass (recap_closed 1): it is never due again.
+	CloseRecap(ctx context.Context, id string) error
 	CleanedUp(ctx context.Context, id string) error
 	// Delete removes a session and its worktree rows: only for a creation that failed before the session was
 	// usable.
 	Delete(ctx context.Context, id string) error
-	// RecapDue lists the sessions with a finished turn that no recap entry covers yet (turn_end_seq > recap_seq):
-	// an archived session at once, whatever its turn_started_at (a cut-off turn keeps it), any other only with no
-	// turn running and its last activity not after quietBefore. Longest quiet first.
+	// RecapDue lists the live sessions with a finished turn that no recap entry covers yet (turn_end_seq >
+	// recap_seq), no turn running and their last activity not after quietBefore, and the archived sessions whose
+	// final recap pass is open (recap_closed 0), whatever their seqs. Longest quiet first.
 	RecapDue(ctx context.Context, quietBefore time.Time) ([]Session, error)
 	// AddRecap moves a session's recap cursor from after to to and, in the same transaction, appends an entry
 	// covering (after, to] when entry is not "" and replaces the recap when recap is not "" (recap_at = now with either). It
 	// applies only while the cursor still is after (applied false otherwise, nothing written): two runs on the same
-	// delta write once. It works on an archived session too.
-	AddRecap(ctx context.Context, id string, after, to int64, entry, recap string) (applied bool, err error)
+	// delta write once. archived is the state the run saw: it applies only while the row's archived state still is
+	// that, so a live run in flight at the archive cannot move the final pass's cursor.
+	AddRecap(ctx context.Context, id string, archived bool, after, to int64, entry, recap string) (applied bool,
+		err error)
 	// RecapEntries lists a session's recap entries, oldest first.
 	RecapEntries(ctx context.Context, sessionID string) ([]RecapEntry, error)
 	Worktrees(ctx context.Context, sessionID string) ([]Worktree, error)

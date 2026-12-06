@@ -1112,8 +1112,12 @@ recap text the model rebuilds from all entries on every call: a bad answer costs
 earlier stage. Both live in Flow's database, not in the session log: the log sits in the sandbox and is unreadable
 while that is stopped, which is when a recap is wanted, and the log has one writer, the session host. The trigger is
 state, not a timer: a session is due while `turn_end_seq > recap_seq`, read every minute, so a restart, a crash or a
-stopped sandbox only delay it; the pass never starts the sandbox. The cursor `recap_seq` moves only in the same
-transaction as the stored entry, guarded by its old value, so two runs on one stage write once; a stage too small to
+stopped sandbox only delay it; the pass never starts the sandbox. Archiving opens one final pass (`recap_closed = 0`)
+that reads the log to its end whatever was mirrored, counts a cut-off last turn with owner or agent text as a stage
+and, for a session without a recap, re-reads from the start and recaps its first stage however short, so a short
+session still gets one; sessions archived before the column existed are closed by its migration unless turns were
+still due. A log the final pass cannot read through every pause closes it too. The cursor
+`recap_seq` moves only in the same transaction as the stored entry, guarded by its old value, so two runs on one stage write once; a stage too small to
 be worth an entry moves the cursor without one. Failures never reach the owner and are counted per cursor, kept while
 the owner works on: after three of a kind in a row a session pauses (10 min, 1 h, 6 h). A stage the model fails on
 for its input (unusable, refused, filtered) is retried smaller and, after all pauses, skipped without an entry; a
