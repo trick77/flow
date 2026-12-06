@@ -50,6 +50,7 @@ import {
   type SessionPatch,
 } from "./sidebar";
 import { byActivity, isSettled } from "./sidebar/group";
+import { OpenSession } from "./timeline/SessionLink";
 
 // The app: the session sidebar and, in the centre, the selected session, the
 // start of a new one, or one of the pages the header's Projects and Settings
@@ -744,47 +745,51 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 )
               }
             >
-              <SessionView
-                key={selected.id}
-                session={selected}
-                sandbox={sandbox}
-                projectName={project?.name}
-                catalog={catalog}
-                EventSource={EventSource}
-                onStatus={onStatus}
-                onSeen={onSeen}
-                onUpdated={onUpdated}
-                onArchived={onArchived}
-                onArchiving={onArchiving}
-                onArchiveFailed={onArchiveFailed}
-                archiveFailure={
-                  archiveFailure?.sessionId === selected.id
-                    ? archiveFailure.failure
-                    : undefined
-                }
-                onArchiveFailureTaken={onArchiveFailureTaken}
-                archiveAsk={
-                  actions.asking?.sessionId === selected.id
-                    ? actions.asking.check
-                    : undefined
-                }
-                onConfirmArchive={actions.confirmArchive}
-                onCancelArchive={actions.cancelArchive}
-                nav={nav}
-                hidden={view !== "session"}
-                echo={
-                  echoFor?.sessionId === selected.id ? echoFor.echo : undefined
-                }
-                draft={drafts[selected.id]}
-                onDraftTaken={() => dropDraft(selected.id)}
-                firstPending={firstPending.has(selected.id)}
-                previewAsk={
-                  previewAsk?.sessionId === selected.id
-                    ? previewAsk.ask
-                    : undefined
-                }
-                onPreviewAskDone={onPreviewAskDone}
-              />
+              <OpenSession.Provider value={onSelect}>
+                <SessionView
+                  key={selected.id}
+                  session={selected}
+                  sandbox={sandbox}
+                  projectName={project?.name}
+                  catalog={catalog}
+                  EventSource={EventSource}
+                  onStatus={onStatus}
+                  onSeen={onSeen}
+                  onUpdated={onUpdated}
+                  onArchived={onArchived}
+                  onArchiving={onArchiving}
+                  onArchiveFailed={onArchiveFailed}
+                  archiveFailure={
+                    archiveFailure?.sessionId === selected.id
+                      ? archiveFailure.failure
+                      : undefined
+                  }
+                  onArchiveFailureTaken={onArchiveFailureTaken}
+                  archiveAsk={
+                    actions.asking?.sessionId === selected.id
+                      ? actions.asking.check
+                      : undefined
+                  }
+                  onConfirmArchive={actions.confirmArchive}
+                  onCancelArchive={actions.cancelArchive}
+                  nav={nav}
+                  hidden={view !== "session"}
+                  echo={
+                    echoFor?.sessionId === selected.id
+                      ? echoFor.echo
+                      : undefined
+                  }
+                  draft={drafts[selected.id]}
+                  onDraftTaken={() => dropDraft(selected.id)}
+                  firstPending={firstPending.has(selected.id)}
+                  previewAsk={
+                    previewAsk?.sessionId === selected.id
+                      ? previewAsk.ask
+                      : undefined
+                  }
+                  onPreviewAskDone={onPreviewAskDone}
+                />
+              </OpenSession.Provider>
             </ViewBoundary>
           ) : view !== "session" ? null : (
             <section className="view" aria-label={t("session")}>

@@ -3,7 +3,11 @@ import { useTranslation } from "react-i18next";
 
 import { errorCode, removeQueued, sendQueuedNow } from "../api";
 import type { ErrorCode } from "../api/types.gen";
-import type { Attachment } from "../contract/events.gen";
+import type {
+  Attachment,
+  MessageOrigin,
+  ReportOutcome,
+} from "../contract/events.gen";
 import { formatNumber } from "../i18n/format";
 import { Icon } from "../shell/Icon";
 import { useFormatDuration } from "../timeline/time";
@@ -12,7 +16,10 @@ import { useFormatDuration } from "../timeline/time";
 export interface Queued {
   messageId: string;
   text: string;
+  origin?: MessageOrigin;
   attachments?: Attachment[];
+  // Origin child_report: the report this message delivers.
+  report?: { session: string; title?: string; outcome: ReportOutcome };
 }
 
 // LONG_TOOL_MS: from this age on, a running foreground tool is asked about
@@ -91,75 +98,87 @@ export function QueueBar({
 
   return (
     <div className="queue" aria-label={t("queueLabel")} role="group">
-      {queue.map((q) => (
-        <Fragment key={q.messageId}>
-          <div className="queued">
-            <div className="q-bubble" title={q.text}>
-              <span className="q-txt">{q.text}</span>
-            </div>
-            <div className="q-meta">
-              <span>{t("queued")}</span>
-              {q.attachments && q.attachments.length > 0 && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    {t("queuedImages", {
-                      count: q.attachments.length,
-                      n: formatNumber(q.attachments.length),
-                    })}
-                  </span>
-                </>
-              )}
-              <button
-                className="q-act"
-                type="button"
-                disabled={busy.has(q.messageId)}
-                onClick={() => sendNow(q.messageId)}
-              >
-                {t("sendNow")}
-              </button>
-              <button
-                className="q-act q-x"
-                type="button"
-                aria-label={t("remove")}
-                title={t("remove")}
-                disabled={busy.has(q.messageId)}
-                onClick={() => act(q.messageId, removeQueued)}
-              >
-                <Icon name="x" />
-              </button>
-            </div>
-          </div>
-          {toolSince !== undefined && confirming?.messageId === q.messageId && (
-            <div
-              className="confirm queue-confirm"
-              role="alertdialog"
-              aria-label={t("interruptConfirmLabel")}
-            >
-              {t("interruptRunning", { duration: confirming.duration })}
-              <div className="row-inline">
-                <button
-                  type="button"
-                  className="btn sm danger"
-                  onClick={() => {
-                    setConfirming(null);
-                    act(q.messageId, sendQueuedNow);
-                  }}
-                >
-                  {t("interruptAction")}
-                </button>
-                <button
-                  type="button"
-                  className="btn sm ghost"
-                  onClick={() => setConfirming(null)}
-                >
-                  {t("cancel")}
-                </button>
+      {queue.map((q) => {
+        // A started session's report is the host's to deliver: no buttons.
+        const report = q.origin === "child_report";
+        return (
+          <Fragment key={q.messageId}>
+            <div className="queued">
+              <div className="q-bubble" title={q.text}>
+                {report && q.report?.title !== undefined && (
+                  <span className="q-from">{q.report.title}</span>
+                )}
+                <span className="q-txt">{q.text}</span>
+              </div>
+              <div className="q-meta">
+                <span>{report ? t("queuedReport") : t("queued")}</span>
+                {q.attachments && q.attachments.length > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {t("queuedImages", {
+                        count: q.attachments.length,
+                        n: formatNumber(q.attachments.length),
+                      })}
+                    </span>
+                  </>
+                )}
+                {!report && (
+                  <>
+                    <button
+                      className="q-act"
+                      type="button"
+                      disabled={busy.has(q.messageId)}
+                      onClick={() => sendNow(q.messageId)}
+                    >
+                      {t("sendNow")}
+                    </button>
+                    <button
+                      className="q-act q-x"
+                      type="button"
+                      aria-label={t("remove")}
+                      title={t("remove")}
+                      disabled={busy.has(q.messageId)}
+                      onClick={() => act(q.messageId, removeQueued)}
+                    >
+                      <Icon name="x" />
+                    </button>
+                  </>
+                )}
               </div>
             </div>
-          )}
-        </Fragment>
-      ))}
+            {toolSince !== undefined &&
+              confirming?.messageId === q.messageId && (
+                <div
+                  className="confirm queue-confirm"
+                  role="alertdialog"
+                  aria-label={t("interruptConfirmLabel")}
+                >
+                  {t("interruptRunning", { duration: confirming.duration })}
+                  <div className="row-inline">
+                    <button
+                      type="button"
+                      className="btn sm danger"
+                      onClick={() => {
+                        setConfirming(null);
+                        act(q.messageId, sendQueuedNow);
+                      }}
+                    >
+                      {t("interruptAction")}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn sm ghost"
+                      onClick={() => setConfirming(null)}
+                    >
+                      {t("cancel")}
+                    </button>
+                  </div>
+                </div>
+              )}
+          </Fragment>
+        );
+      })}
       {error && (
         <p className="comp-error queue-error" role="alert">
           {t(error, { ns: "errors" })}

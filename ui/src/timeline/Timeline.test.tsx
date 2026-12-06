@@ -392,7 +392,15 @@ describe("Timeline", () => {
     expect(
       screen.getByText(en.timeline.notices.context_compacted),
     ).toBeInTheDocument();
-    expect(screen.getByText(en.timeline.fromChild)).toBeInTheDocument();
+    // The report delivery folds into its card: no bubble repeats it.
+    expect(screen.queryByText(en.timeline.fromChild)).toBeNull();
+    expect(screen.getByText(en.timeline.childStarted)).toBeInTheDocument();
+    expect(screen.getByText(en.timeline.childReported)).toBeInTheDocument();
+    expect(
+      screen.getAllByRole("link", {
+        name: "Update loom to paged tool listing",
+      }),
+    ).toHaveLength(2);
     expect(screen.getByText("2 of 4")).toBeInTheDocument();
     expect(screen.getByText(/testdb.New hands every/)).toBeInTheDocument();
   });

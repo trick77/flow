@@ -102,6 +102,15 @@ export const timeline = {
   resumedAt: "Session resumed · {{when}}",
   fromParent: "From parent session",
   fromChild: "Report from a started session",
+  // Cards for sessions this one started and the reports they sent back.
+  childStarted: "Started session",
+  childReported: "Report from",
+  startedSession: "a started session",
+  reportOutcome: {
+    done: "Done",
+    failed: "Failed",
+    needs_user: "Needs you",
+  },
   // Tool rows: a verb per tool kind, done and running.
   verbs: {
     read: "Read",

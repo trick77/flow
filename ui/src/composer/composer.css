@@ -159,6 +159,13 @@ button.picker:disabled:hover .prov-cc {
   -webkit-line-clamp: 4;
   overflow: hidden;
 }
+/* A queued report's sender, above its text. */
+.q-from {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+}
 .q-meta {
   display: flex;
   align-items: center;

@@ -26,6 +26,8 @@ import { ActivityFold } from "./Activity";
 import { SandboxWarm } from "./Attachments";
 import {
   AssistantText,
+  ChildReportedCard,
+  ChildStartedCard,
   FilesCard,
   NoticeRow,
   ResumedDivider,
@@ -125,6 +127,10 @@ const Item = memo(function Item({
       return <NoticeRow item={item} />;
     case "preview":
       return <PreviewCard item={item} sessionId={sessionId} />;
+    case "child-started":
+      return <ChildStartedCard item={item} />;
+    case "child-reported":
+      return <ChildReportedCard item={item} />;
   }
 });
 

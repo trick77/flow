@@ -2,8 +2,16 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { FileChange } from "../contract/events.gen";
 import { formatNumber } from "../i18n/format";
-import { FilesCard, UserMessage } from "./Cards";
-import type { FilesItem, UserItem } from "./fold";
+import { resources } from "../i18n/resources";
+import {
+  ChildReportedCard,
+  ChildStartedCard,
+  FilesCard,
+  UserMessage,
+} from "./Cards";
+import type { ChildReportedItem, FilesItem, UserItem } from "./fold";
+
+const en = resources.en;
 
 const file = (path: string): FileChange => ({
   path,
@@ -161,5 +169,101 @@ describe("UserMessage", () => {
     );
     expect(screen.getByText("a.png")).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("links a parent's message to the parent session", () => {
+    render(
+      <UserMessage
+        item={user({ origin: "parent_session", fromSession: "p1" })}
+        sessionId="s1"
+      />,
+    );
+    expect(
+      screen.getByRole("link", { name: en.timeline.fromParent }),
+    ).toHaveAttribute("href", "/session/p1");
+  });
+
+  it("keeps the sender line plain without a sending session", () => {
+    render(
+      <UserMessage item={user({ origin: "parent_session" })} sessionId="s1" />,
+    );
+    expect(screen.getByText(en.timeline.fromParent)).toBeInTheDocument();
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+});
+
+describe("ChildStartedCard", () => {
+  it("links the started session and names its mode and repos", () => {
+    const { container } = render(
+      <ChildStartedCard
+        item={{
+          type: "child-started",
+          key: "child-started:1",
+          session: "c1",
+          title: "Update loom",
+          repos: ["dev/loom", "dev/toolkit"],
+          mode: "accept_edits",
+        }}
+      />,
+    );
+    expect(container.querySelector(".card-h")).toHaveTextContent(
+      `${en.timeline.childStarted}Update loom`,
+    );
+    const link = screen.getByRole("link", { name: "Update loom" });
+    expect(link).toHaveAttribute("href", "/session/c1");
+    expect(link).toHaveClass("card-title");
+    expect(container.querySelector(".card-sub")).toHaveTextContent(
+      `${en.composer.modeAcceptEdits} · dev/loom · dev/toolkit`,
+    );
+  });
+});
+
+describe("ChildReportedCard", () => {
+  const reported = (
+    over: Partial<ChildReportedItem> = {},
+  ): ChildReportedItem => ({
+    type: "child-reported",
+    key: "child-reported:2",
+    session: "c1",
+    outcome: "done",
+    ...over,
+  });
+
+  it("shows the outcome, links the session and renders the summary", () => {
+    const { container } = render(
+      <ChildReportedCard
+        item={reported({ title: "Update loom", summary: "All **green**." })}
+      />,
+    );
+    const badge = screen.getByText(en.timeline.reportOutcome.done);
+    expect(badge).toHaveClass("status", "st-done");
+    expect(screen.getByText(en.timeline.childReported)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Update loom" })).toHaveAttribute(
+      "href",
+      "/session/c1",
+    );
+    const body = container.querySelector(".card-b");
+    expect(body).toHaveTextContent("All green.");
+    expect(body?.querySelector("strong")).toHaveTextContent("green");
+  });
+
+  it("has no body without a summary and names an untitled session", () => {
+    const { container } = render(
+      <ChildReportedCard item={reported({ outcome: "failed" })} />,
+    );
+    expect(screen.getByText(en.timeline.reportOutcome.failed)).toHaveClass(
+      "st-failed",
+    );
+    expect(
+      screen.getByRole("link", { name: en.timeline.startedSession }),
+    ).toHaveAttribute("href", "/session/c1");
+    expect(container.querySelector(".card-b")).toBeNull();
+  });
+
+  it("marks a report that needs the owner", () => {
+    render(<ChildReportedCard item={reported({ outcome: "needs_user" })} />);
+    expect(screen.getByText(en.timeline.reportOutcome.needs_user)).toHaveClass(
+      "st-question",
+    );
   });
 });
