@@ -28,23 +28,38 @@ func exchange(t *testing.T, projectsFile string, lines ...string) []reply {
 	return exchangeWith(t, newServer(projectsFile, "", "", ""), lines...)
 }
 
-// exchangeWith feeds the lines to s and returns its replies, one per output line.
+// exchangeWith feeds the lines to s and returns its replies, one per output line. The input stays open until every
+// line that asks for an answer (a request with an id, an unreadable line) got one: its end would cancel a running
+// call.
 func exchangeWith(t *testing.T, s *server, lines ...string) []reply {
 	t.Helper()
-	var out bytes.Buffer
-	if err := s.serve(context.Background(), strings.NewReader(strings.Join(lines, "\n")+"\n"), &out); err != nil {
-		t.Fatal(err)
-	}
-	var replies []reply
-	for _, l := range strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n") {
-		if l == "" {
-			continue
+	want := 0
+	for _, l := range lines {
+		for _, part := range strings.Split(l, "\n") {
+			if strings.TrimSpace(part) == "" {
+				continue
+			}
+			if req, ok := parse([]byte(part)); !ok || len(req.ID) > 0 || len(part) > maxLine {
+				want++
+			}
 		}
+	}
+	p := servePiped(s)
+	go func() { _, _ = io.WriteString(p.in, strings.Join(lines, "\n")+"\n") }()
+	var replies []reply
+	for range want {
+		replies = append(replies, p.next(t))
+	}
+	_ = p.in.Close()
+	for p.lines.Scan() {
 		var r reply
-		if err := json.Unmarshal([]byte(l), &r); err != nil {
-			t.Fatalf("output line %q: %v", l, err)
+		if err := json.Unmarshal(p.lines.Bytes(), &r); err != nil {
+			t.Fatalf("output line %q: %v", p.lines.Text(), err)
 		}
 		replies = append(replies, r)
+	}
+	if err := <-p.served; err != nil {
+		t.Fatal(err)
 	}
 	return replies
 }
@@ -388,60 +403,109 @@ func TestServerFromEnv(t *testing.T) {
 	}
 }
 
-// A tools/call that blocks holds back no later request, and serve returns only once the call has answered.
-func TestSlowCallDoesNotBlock(t *testing.T) {
-	release := make(chan struct{})
-	s := newServer("/nonexistent", "", "", "")
-	s.tools = []tool{{name: "slow", inputSchema: map[string]any{"type": "object"},
-		call: func(context.Context, json.RawMessage, json.RawMessage) (string, bool) {
-			<-release
-			return "slow done", false
-		}}}
+// piped is a server serving on pipes: in for its input, replies for its output lines, served for serve's return.
+type piped struct {
+	in     *io.PipeWriter
+	lines  *bufio.Scanner
+	served chan error
+}
+
+func servePiped(s *server) *piped {
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	served := make(chan error, 1)
+	p := &piped{in: inW, lines: bufio.NewScanner(outR), served: make(chan error, 1)}
+	p.lines.Buffer(nil, maxLine+1)
 	go func() {
-		served <- s.serve(context.Background(), inR, outW)
+		p.served <- s.serve(context.Background(), inR, outW)
 		_ = outW.Close()
 	}()
-	lines := bufio.NewScanner(outR)
-	readReply := func() reply {
-		t.Helper()
-		if !lines.Scan() {
-			t.Fatalf("no reply: %v", lines.Err())
-		}
-		var r reply
-		if err := json.Unmarshal(lines.Bytes(), &r); err != nil {
-			t.Fatalf("output line %q: %v", lines.Text(), err)
-		}
-		return r
-	}
-	if _, err := io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}`+"\n"+
-		`{"jsonrpc":"2.0","id":2,"method":"ping"}`+"\n"); err != nil {
+	return p
+}
+
+func (p *piped) send(t *testing.T, lines ...string) {
+	t.Helper()
+	if _, err := io.WriteString(p.in, strings.Join(lines, "\n")+"\n"); err != nil {
 		t.Fatal(err)
 	}
-	if r := readReply(); string(r.ID) != "2" {
+}
+
+func (p *piped) next(t *testing.T) reply {
+	t.Helper()
+	if !p.lines.Scan() {
+		t.Fatalf("no reply: %v", p.lines.Err())
+	}
+	var r reply
+	if err := json.Unmarshal(p.lines.Bytes(), &r); err != nil {
+		t.Fatalf("output line %q: %v", p.lines.Text(), err)
+	}
+	return r
+}
+
+// end closes the input and checks serve returns with no further output.
+func (p *piped) end(t *testing.T) {
+	t.Helper()
+	_ = p.in.Close()
+	select {
+	case err := <-p.served:
+		if err != nil {
+			t.Errorf("serve: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve did not return after the input ended")
+	}
+	if p.lines.Scan() {
+		t.Errorf("extra output %q", p.lines.Text())
+	}
+}
+
+// blockingTool waits for its context's end and tells over ended that it saw it.
+func blockingTool(ended chan<- struct{}) tool {
+	return tool{name: "slow", inputSchema: map[string]any{"type": "object"},
+		call: func(ctx context.Context, _, _ json.RawMessage) (string, bool) {
+			<-ctx.Done()
+			close(ended)
+			return "slow done", false
+		}}
+}
+
+// A tools/call that blocks holds back no later request; the end of the input ends the call, and it writes no result.
+func TestSlowCallDoesNotBlock(t *testing.T) {
+	ended := make(chan struct{})
+	s := newServer("/nonexistent", "", "", "")
+	s.tools = []tool{blockingTool(ended)}
+	p := servePiped(s)
+	p.send(t, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"ping"}`)
+	if r := p.next(t); string(r.ID) != "2" {
 		t.Fatalf("first reply %+v, want the ping's", r)
 	}
-	_ = inW.Close() // input ends while the call still runs
+	p.end(t)
 	select {
-	case err := <-served:
-		t.Fatalf("serve returned (%v) before the call answered", err)
-	case <-time.After(50 * time.Millisecond):
+	case <-ended:
+	default:
+		t.Error("serve returned while the call still ran")
 	}
-	close(release)
-	r := readReply()
-	var res callResult
-	if string(r.ID) != "1" || json.Unmarshal(r.Result, &res) != nil || len(res.Content) != 1 ||
-		res.Content[0].Text != "slow done" {
-		t.Errorf("call reply %+v", r)
+}
+
+// notifications/cancelled ends the call it names, which writes no result; another call and later requests go on.
+func TestCancelledCall(t *testing.T) {
+	ended := make(chan struct{})
+	s := newServer("/nonexistent", "", "", "")
+	s.tools = []tool{blockingTool(ended)}
+	p := servePiped(s)
+	p.send(t, `{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"slow"}}`,
+		`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"b"}}`,
+		`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"a","reason":"user"}}`)
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the cancelled call still runs")
 	}
-	if err := <-served; err != nil {
-		t.Errorf("serve: %v", err)
+	p.send(t, `{"jsonrpc":"2.0","id":2,"method":"ping"}`)
+	if r := p.next(t); string(r.ID) != "2" {
+		t.Errorf("reply %+v, want only the ping's", r)
 	}
-	if lines.Scan() {
-		t.Errorf("extra output %q", lines.Text())
-	}
+	p.end(t)
 }
 
 func TestUnknownTool(t *testing.T) {

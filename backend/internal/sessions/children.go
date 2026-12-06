@@ -9,6 +9,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -21,9 +22,10 @@ import (
 
 // The child-session rules: flowd raises a session's create_session, send_message, get_status, list_sessions
 // and wait_for_sessions calls on its control stream, and Flow decides them here. A session starts sessions in its
-// own project, one level deep (a started session starts or manages none), at most MaxChildren not archived at a
-// time, never above its own permission mode; an orchestrator's started session runs on the composition's
-// implementer.
+// own project, one level deep (a started session starts or manages none), at most MaxChildren neither archived nor
+// finished (done, failed) at a time, never above its own permission mode; an orchestrator's started session runs on
+// the composition's implementer. A request flowd drops unanswered (its caller left, its hold ran out) stops being
+// decided: a child.wait lets its holds go, a child.create stops unless its session is being made.
 
 const (
 	// defaultMaxChildren is MaxChildren when 0.
@@ -52,6 +54,7 @@ func (s *Service) RunControl(ctx context.Context) {
 	maxRetry := cmp.Or(s.MaxRetry, 30*time.Second)
 	changes, unsubscribe := SandboxChanges(s.Hub)
 	defer unsubscribe()
+	runs := &controlRuns{}
 	wait := retry
 	for ctx.Err() == nil {
 		DrainChanges(changes) // only changes after this look count
@@ -68,7 +71,11 @@ func (s *Service) RunControl(ctx context.Context) {
 					break
 				}
 				got = true
-				s.dispatch(ctx, api, r)
+				if r.Dropped {
+					runs.drop(r.ID)
+					continue
+				}
+				s.dispatchIn(ctx, api, r, runs)
 			}
 		case !NotRunning(err) && ctx.Err() == nil:
 			s.Log.Warn("control: reaching the sandbox", "err", err)
@@ -85,9 +92,64 @@ func (s *Service) RunControl(ctx context.Context) {
 	}
 }
 
-// dispatch runs one request in its own goroutine and replies on the api it was read from. A request flowd sends
-// again on a new stream while its first run is still going starts nothing.
+// controlRuns holds the cancel of every request RunControl is deciding, by request id, for flowd's drops.
+type controlRuns struct {
+	mu     sync.Mutex
+	cancel map[string]context.CancelFunc
+}
+
+// start registers the run of request id under cancel; the returned func forgets it again.
+func (c *controlRuns) start(id string, cancel context.CancelFunc) (forget func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cancel == nil {
+		c.cancel = map[string]context.CancelFunc{}
+	}
+	c.cancel[id] = cancel
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		delete(c.cancel, id)
+	}
+}
+
+// drop cancels the run of request id, if one is going: flowd dropped it unanswered. An id no run has is ignored
+// (flowd tells a drop to every stream, also of requests decided already).
+func (c *controlRuns) drop(id string) {
+	c.mu.Lock()
+	cancel := c.cancel[id]
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// dropBaseKey keys the context a request's run was derived from, in the run's context (droppable).
+type dropBaseKey struct{}
+
+// droppable is a request's run context: canceled when flowd drops the request, or when ctx ends.
+func droppable(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithCancel(context.WithValue(ctx, dropBaseKey{}, ctx))
+}
+
+// undropped is the context a run context came from (droppable): it ends with Flow, not with flowd's drop. Any other
+// context is itself.
+func undropped(ctx context.Context) context.Context {
+	if base, ok := ctx.Value(dropBaseKey{}).(context.Context); ok {
+		return base
+	}
+	return ctx
+}
+
+// dispatch is dispatchIn with no drops.
 func (s *Service) dispatch(ctx context.Context, api flowdproto.API, r flowdproto.ControlRequest) {
+	s.dispatchIn(ctx, api, r, nil)
+}
+
+// dispatchIn runs one request in its own goroutine and replies on the api it was read from. A request flowd sends
+// again on a new stream while its first run is still going starts nothing. The run is registered in runs (when not
+// nil): a drop cancels its context, and a run whose request was dropped sends no reply and counts as not delivered.
+func (s *Service) dispatchIn(ctx context.Context, api flowdproto.API, r flowdproto.ControlRequest, runs *controlRuns) {
 	s.mu.Lock()
 	if s.inflight[r.ID] {
 		s.mu.Unlock()
@@ -98,13 +160,27 @@ func (s *Service) dispatch(ctx context.Context, api flowdproto.API, r flowdproto
 	}
 	s.inflight[r.ID] = true
 	s.mu.Unlock()
+	rctx, cancel := droppable(ctx)
+	forget := func() {}
+	if runs != nil {
+		forget = runs.start(r.ID, cancel)
+	}
 	s.controlling.Go(func() {
 		defer func() {
+			forget()
+			cancel()
 			s.mu.Lock()
 			delete(s.inflight, r.ID)
 			s.mu.Unlock()
 		}()
-		reply, after := s.decide(ctx, r)
+		reply, after := s.decide(rctx, r)
+		if rctx.Err() != nil && ctx.Err() == nil {
+			// Dropped by flowd: nobody takes the reply.
+			if after != nil {
+				after(false)
+			}
+			return
+		}
 		// Not pending: the caller left. Unavailable: flowd sends the request again on its next stream.
 		err := api.ReplyControl(ctx, reply)
 		if after != nil {
@@ -301,7 +377,7 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		return flowdproto.ChildInfo{}, err
 	}
 	limit := cmp.Or(s.MaxChildren, defaultMaxChildren)
-	if len(children) >= limit {
+	if unfinished(children) >= limit {
 		return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeTooManySessions,
 			fmt.Sprintf("at most %d started sessions at a time", limit))
 	}
@@ -345,6 +421,12 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
+	// From here on a drop of the request no longer stops it: the session's row comes next and the session reports to
+	// its parent as any other.
+	if err := ctx.Err(); err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	ctx = undropped(ctx)
 	created, err := s.create(ctx, create, &parentLink{ID: caller.ID, ModeCap: caller.Mode})
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
@@ -365,6 +447,18 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 			"err", err)
 	}
 	return info, nil
+}
+
+// unfinished counts the started sessions that hold a place under MaxChildren: all but done and failed ones (idle,
+// working, queued and those waiting for the owner count).
+func unfinished(children []Session) int {
+	n := 0
+	for _, c := range children {
+		if c.Status != string(event.SessionStatusDone) && c.Status != string(event.SessionStatusFailed) {
+			n++
+		}
+	}
+	return n
 }
 
 // childRepos resolves the repositories a create names, by id, full name (owner/name) or bare name, against the

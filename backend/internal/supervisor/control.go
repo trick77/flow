@@ -25,13 +25,16 @@ import (
 
 // The control stream: the flow tool server of a session asks on flowd.sock (flowdproto.SocketControl), flowd queues
 // the request, sends it to every control stream Flow holds open and hands Flow's reply back on the caller's
-// connection. In memory only: a flowd restart drops the open requests together with their callers' connections.
+// connection; a request dropped unanswered is announced on the streams, so Flow stops deciding it. In memory only: a
+// flowd restart drops the open requests together with their callers' connections.
 
 // controlHold bounds how long a caller waits for Flow's reply; controlWaitHold is child.wait's, which waits for a
-// child session by design. Variables so tests can shorten them; New takes them over (controlQueue).
+// child session by design; controlCreateHold is child.create's, which makes a session and its host before it answers.
+// Variables so tests can shorten them; New takes them over (controlQueue).
 var (
-	controlHold     = 120 * time.Second
-	controlWaitHold = 630 * time.Second
+	controlHold       = 120 * time.Second
+	controlWaitHold   = 630 * time.Second
+	controlCreateHold = 300 * time.Second
 )
 
 // controlSlots bounds the control requests waiting on flowd.sock at once, apart from the accept loop's slots, so
@@ -41,13 +44,25 @@ const controlSlots = 64
 // controlWriteTimeout bounds writing the answer line to the caller.
 const controlWriteTimeout = 5 * time.Second
 
+// controlDropsKept bounds the dropped request ids kept for the streams: a new stream gets them all again.
+const controlDropsKept = 256
+
 type controlQueue struct {
 	mu      sync.Mutex
 	pending map[string]*pendingControl // by request id
 	order   []string                   // ids, oldest first
-	wake    chan struct{}              // closed and replaced on every enqueue
-	// hold and waitHold are controlHold and controlWaitHold as they were at New.
-	hold, waitHold time.Duration
+	wake    chan struct{}              // closed and replaced on every enqueue and drop
+	// drops are the last controlDropsKept requests dropped unanswered, oldest first; dropSeq numbers them.
+	drops   []droppedControl
+	dropSeq uint64
+	// hold, waitHold and createHold are controlHold, controlWaitHold and controlCreateHold as they were at New.
+	hold, waitHold, createHold time.Duration
+}
+
+// droppedControl is a request dropped unanswered; seq counts from 1.
+type droppedControl struct {
+	seq uint64
+	id  string
 }
 
 type pendingControl struct {
@@ -57,7 +72,18 @@ type pendingControl struct {
 
 func newControlQueue() *controlQueue {
 	return &controlQueue{pending: map[string]*pendingControl{}, wake: make(chan struct{}), hold: controlHold,
-		waitHold: controlWaitHold}
+		waitHold: controlWaitHold, createHold: controlCreateHold}
+}
+
+// holdFor is how long a caller of kind waits for Flow's reply.
+func (q *controlQueue) holdFor(kind flowdproto.ControlKind) time.Duration {
+	switch kind {
+	case flowdproto.ControlChildWait:
+		return q.waitHold
+	case flowdproto.ControlChildCreate:
+		return q.createHold
+	}
+	return q.hold
 }
 
 // add queues req and wakes every stream.
@@ -85,12 +111,22 @@ func (q *controlQueue) remove(id string) (*pendingControl, bool) {
 	return p, true
 }
 
-// drop forgets an unanswered request, so no stream sends it again; false when it was not pending (answered already).
+// drop forgets an unanswered request, so no stream sends it again, and tells every stream it was dropped; false when
+// it was not pending (answered already).
 func (q *controlQueue) drop(id string) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	_, ok := q.remove(id)
-	return ok
+	if _, ok := q.remove(id); !ok {
+		return false
+	}
+	q.dropSeq++
+	q.drops = append(q.drops, droppedControl{seq: q.dropSeq, id: id})
+	if len(q.drops) > controlDropsKept {
+		q.drops = slices.Delete(q.drops, 0, len(q.drops)-controlDropsKept)
+	}
+	close(q.wake)
+	q.wake = make(chan struct{})
+	return true
 }
 
 // reply hands r to the waiting caller; false when its id is not pending. The first reply wins.
@@ -104,11 +140,23 @@ func (q *controlQueue) reply(r flowdproto.ControlReply) bool {
 	return ok
 }
 
-// open is every pending request not in sent, oldest first, and the channel the next enqueue closes. Ids in sent that
-// are no longer pending are forgotten, so a long stream's set does not grow without bound.
-func (q *controlQueue) open(sent map[string]bool) ([]flowdproto.ControlRequest, <-chan struct{}) {
+// open is every pending request not in sent, oldest first, the ids dropped after drop number after (oldest first),
+// the number of the last drop kept, and the channel the next enqueue or drop closes. Ids in sent that are no longer
+// pending are forgotten, so a long stream's set does not grow without bound.
+func (q *controlQueue) open(sent map[string]bool, after uint64) ([]flowdproto.ControlRequest, []string, uint64,
+	<-chan struct{}) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	var dropped []string
+	for _, d := range q.drops {
+		if d.seq > after {
+			dropped = append(dropped, d.id)
+		}
+	}
+	last := after
+	if n := len(q.drops); n > 0 {
+		last = max(last, q.drops[n-1].seq)
+	}
 	for id := range sent {
 		if _, ok := q.pending[id]; !ok {
 			delete(sent, id)
@@ -120,7 +168,7 @@ func (q *controlQueue) open(sent map[string]bool) ([]flowdproto.ControlRequest, 
 			reqs = append(reqs, q.pending[id].req)
 		}
 	}
-	return reqs, q.wake
+	return reqs, dropped, last, q.wake
 }
 
 // controlID is a request id: random, so it stays unique across flowd restarts (Flow keys on it).
@@ -130,8 +178,10 @@ func controlID() string {
 	return "c" + hex.EncodeToString(b)
 }
 
-// controlRoute serves flowdproto.RouteControl: every unanswered request, then new ones as they come. A new stream
-// gets every unanswered request again, whatever an earlier stream was sent.
+// controlRoute serves flowdproto.RouteControl: every unanswered request, then new ones as they come, and a
+// flowdproto.ControlEventDropped for every request dropped unanswered. A new stream gets every unanswered request
+// again, whatever an earlier stream was sent, and the last controlDropsKept drops: one while no stream was open
+// reaches Flow that way.
 func (s *Supervisor) controlRoute(w http.ResponseWriter, r *http.Request) {
 	sw, err := ssewire.Open(w)
 	if err != nil {
@@ -141,8 +191,9 @@ func (s *Supervisor) controlRoute(w http.ResponseWriter, r *http.Request) {
 	t := time.NewTicker(Heartbeat)
 	defer t.Stop()
 	sent := map[string]bool{}
+	var dropsSent uint64
 	for {
-		reqs, wake := s.ctl.open(sent)
+		reqs, dropped, last, wake := s.ctl.open(sent, dropsSent)
 		for _, req := range reqs {
 			b, err := json.Marshal(req)
 			if err != nil {
@@ -153,6 +204,16 @@ func (s *Supervisor) controlRoute(w http.ResponseWriter, r *http.Request) {
 			}
 			sent[req.ID] = true
 		}
+		for _, id := range dropped {
+			b, err := json.Marshal(flowdproto.ControlDropped{ID: id})
+			if err != nil {
+				return
+			}
+			if sw.Send(ssewire.Frame{Event: flowdproto.ControlEventDropped, Data: string(b)}) != nil {
+				return
+			}
+		}
+		dropsSent = last
 		select {
 		case <-wake:
 		case <-t.C:
@@ -187,8 +248,8 @@ func (s *Supervisor) controlReplyRoute(w http.ResponseWriter, r *http.Request) {
 
 // serveControl answers a control request on flowd.sock: the caller proves its session with the session's MCP token
 // (the env file is the record: it survives a flowd restart and goes with the session's host), the request waits for
-// Flow's reply, and the reply is the answer line. A caller that leaves, a hold that runs out or flowd stopping drops
-// the request, so no stream sends it again.
+// Flow's reply, and the reply is the answer line. A caller that leaves, a hold that runs out (holdFor) or flowd
+// stopping drops the request, so no stream sends it again, and the streams tell Flow so (ControlEventDropped).
 func (s *Supervisor) serveControl(ctx context.Context, conn net.Conn, req flowdproto.SocketControl) {
 	if !layout.ValidName(req.Session) || req.Kind == "" {
 		writeControlAnswer(conn, flowdproto.ControlReply{Error: flowdproto.CodeInvalid})
@@ -208,11 +269,7 @@ func (s *Supervisor) serveControl(ctx context.Context, conn net.Conn, req flowdp
 		_, _ = conn.Read(b[:]) // any return: the caller closed, failed or broke the protocol
 		close(gone)
 	}()
-	hold := s.ctl.hold
-	if req.Kind == flowdproto.ControlChildWait {
-		hold = s.ctl.waitHold
-	}
-	t := time.NewTimer(hold)
+	t := time.NewTimer(s.ctl.holdFor(req.Kind))
 	defer t.Stop()
 	select {
 	case a := <-p.done:

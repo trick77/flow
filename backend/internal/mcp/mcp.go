@@ -121,11 +121,14 @@ type response struct {
 }
 
 // serve answers requests until in ends; only a failed write is an error. A tools/call runs in its own goroutine, so
-// a call that blocks (wait_for_sessions) holds back no later request; everything else is answered inline. serve
-// returns once the input ended or a write failed, after every running call has answered.
+// a call that blocks (wait_for_sessions) holds back no later request; everything else is answered inline. A
+// notifications/cancelled cancels the call it names, and the end of the input cancels every running one: a canceled
+// call writes no result. serve returns once the input ended or a write failed, after every running call has ended.
 func (s *server) serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	o := &output{w: out}
-	var calls sync.WaitGroup
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	calls := &running{cancel: map[string]*runningCall{}}
 	r := bufio.NewReaderSize(in, 64<<10)
 	for {
 		line, tooLong, ended := readLine(r)
@@ -133,15 +136,54 @@ func (s *server) serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		case tooLong:
 			_ = o.write(parseError())
 		case len(bytes.TrimSpace(line)) > 0:
-			s.handleLine(ctx, line, o, &calls)
+			s.handleLine(ctx, line, o, calls)
 		}
 		if o.failed() != nil || ended {
 			break // ended: EOF or a read error, the client is gone
 		}
 	}
-	calls.Wait()
+	cancel()
+	calls.wg.Wait()
 	return o.failed()
 }
+
+// running holds the tools/calls under way, by request id, so a cancellation can reach them.
+type running struct {
+	wg     sync.WaitGroup
+	mu     sync.Mutex
+	cancel map[string]*runningCall
+}
+
+// runningCall is one call's cancel; a pointer, so a later call reusing the id does not lose its own.
+type runningCall struct{ cancel context.CancelFunc }
+
+// start registers a call under id; the returned func forgets it again.
+func (r *running) start(id string, cancel context.CancelFunc) (forget func()) {
+	c := &runningCall{cancel: cancel}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cancel[id] = c
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.cancel[id] == c {
+			delete(r.cancel, id)
+		}
+	}
+}
+
+// stop cancels the call under id, if one runs.
+func (r *running) stop(id string) {
+	r.mu.Lock()
+	c := r.cancel[id]
+	r.mu.Unlock()
+	if c != nil {
+		c.cancel()
+	}
+}
+
+// idKey is a request id as running keys it: the JSON value as sent, so 1 and "1" stay apart.
+func idKey(id json.RawMessage) string { return string(bytes.TrimSpace(id)) }
 
 // output serializes the response lines of serve and its running calls: one whole line per write. After a failed
 // write it writes nothing more.
@@ -202,29 +244,42 @@ func parse(line []byte) (req request, ok bool) {
 	return req, ok
 }
 
-// handleLine answers one request line; a tools/call is answered from its own goroutine, counted in calls. Write
-// errors stay in o.
-func (s *server) handleLine(ctx context.Context, line []byte, o *output, calls *sync.WaitGroup) {
+// handleLine answers one request line; a tools/call is answered from its own goroutine, held in calls, unless it was
+// canceled by then. Write errors stay in o.
+func (s *server) handleLine(ctx context.Context, line []byte, o *output, calls *running) {
 	req, ok := parse(line)
 	if !ok {
 		_ = o.write(parseError())
 		return
 	}
 	if len(req.ID) == 0 {
+		if req.Method == "notifications/cancelled" {
+			var p struct {
+				RequestID json.RawMessage `json:"requestId"`
+			}
+			if json.Unmarshal(req.Params, &p) == nil && len(p.RequestID) > 0 {
+				calls.stop(idKey(p.RequestID))
+			}
+		}
 		return // a notification: no answer
 	}
-	answer := func() {
+	if req.Method != "tools/call" {
 		result, rerr := s.dispatch(ctx, req)
 		_ = o.write(response{JSONRPC: "2.0", ID: req.ID, Result: result, Error: rerr})
-	}
-	if req.Method != "tools/call" {
-		answer()
 		return
 	}
-	calls.Add(1)
+	cctx, cancel := context.WithCancel(ctx)
+	forget := calls.start(idKey(req.ID), cancel)
+	calls.wg.Add(1)
 	go func() {
-		defer calls.Done()
-		answer()
+		defer calls.wg.Done()
+		defer cancel()
+		defer forget()
+		result, rerr := s.dispatch(cctx, req)
+		if cctx.Err() != nil {
+			return // canceled: the client takes no result
+		}
+		_ = o.write(response{JSONRPC: "2.0", ID: req.ID, Result: result, Error: rerr})
 	}()
 }
 

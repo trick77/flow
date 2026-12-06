@@ -443,6 +443,20 @@ type ControlRequest struct {
 	Kind    ControlKind     `json:"kind"`
 	Data    json.RawMessage `json:"data"`
 	Created time.Time       `json:"created"`
+	// Dropped is set on an item that is no request: flowd dropped request ID unanswered (its caller left or its hold
+	// ran out), so a reply to it is refused as not pending. Only ID is set then. On the wire it is a
+	// ControlEventDropped frame, never a field.
+	Dropped bool `json:"-"`
+}
+
+// ControlEventDropped is the SSE event name of a dropped request on the control stream (requests go as "control");
+// its data is ControlDropped. flowd sends every drop to every open stream and the last ones again to a new stream,
+// so an id may come more than once or name a request the stream never sent.
+const ControlEventDropped = "dropped"
+
+// ControlDropped is the data of a ControlEventDropped frame.
+type ControlDropped struct {
+	ID string `json:"id"`
 }
 
 // ControlReply answers a ControlRequest; Error is an apitypes.ErrorCode when Flow refused, and Data then a JSON
@@ -814,7 +828,8 @@ type API interface {
 	// ends or the stream fails; a failure is the last item.
 	Events(ctx context.Context, sessionID string, after int64) iter.Seq2[event.Event, error]
 	Diff(ctx context.Context, sessionID, repo string) (apitypes.Diff, error)
-	// Control yields flowd's pending requests, then new ones, until ctx ends.
+	// Control yields flowd's pending requests, then new ones, until ctx ends; an item with Dropped set names a request
+	// flowd dropped unanswered.
 	Control(ctx context.Context) iter.Seq2[ControlRequest, error]
 	ReplyControl(ctx context.Context, r ControlReply) error
 	StartJob(ctx context.Context, j JobSpec) (JobState, error)

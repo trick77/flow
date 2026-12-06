@@ -46,14 +46,18 @@ const (
 	waitMax = 600
 	// controlHold bounds a control call that does not wait.
 	controlHold = 150 * time.Second
+	// createHold bounds a create_session call: flowd holds it up to 300 s while Flow makes the session, plus the way.
+	createHold = 300*time.Second + waitSlack
 	// waitSlack is added to a wait's timeout to bound its control call: Flow answers at the timeout, plus the way.
 	waitSlack = 60 * time.Second
 	// dialTimeout bounds reaching flowd.sock.
 	dialTimeout = 5 * time.Second
 )
 
-// control sends one request to flowd and returns Flow's reply. hold bounds the whole call.
-func (s *server) control(kind flowdproto.ControlKind, data any, hold time.Duration) (flowdproto.ControlReply, error) {
+// control sends one request to flowd and returns Flow's reply. hold bounds the whole call; ctx's end closes the
+// connection at once (flowd then drops the request) and is the error.
+func (s *server) control(ctx context.Context, kind flowdproto.ControlKind, data any, hold time.Duration) (
+	flowdproto.ControlReply, error) {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return flowdproto.ControlReply{}, err
@@ -63,11 +67,24 @@ func (s *server) control(kind flowdproto.ControlKind, data any, hold time.Durati
 	if err != nil {
 		return flowdproto.ControlReply{}, err
 	}
-	conn, err := net.DialTimeout("unix", s.socket, dialTimeout)
+	dctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(dctx, "unix", s.socket)
 	if err != nil {
 		return flowdproto.ControlReply{}, err
 	}
 	defer func() { _ = conn.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	reply, err := exchangeControl(conn, line, hold)
+	if ctx.Err() != nil {
+		return flowdproto.ControlReply{}, ctx.Err()
+	}
+	return reply, err
+}
+
+// exchangeControl writes the request line on conn and reads the answer line, within hold.
+func exchangeControl(conn net.Conn, line []byte, hold time.Duration) (flowdproto.ControlReply, error) {
 	if err := conn.SetDeadline(time.Now().Add(hold)); err != nil {
 		return flowdproto.ControlReply{}, err
 	}
@@ -86,12 +103,12 @@ func (s *server) control(kind flowdproto.ControlKind, data any, hold time.Durati
 }
 
 // relay sends a control request and turns a refusal or a failure into the tool's error text; ok is false then.
-func (s *server) relay(kind flowdproto.ControlKind, data any, hold time.Duration) (reply flowdproto.ControlReply,
-	text string, ok bool) {
+func (s *server) relay(ctx context.Context, kind flowdproto.ControlKind, data any, hold time.Duration) (
+	reply flowdproto.ControlReply, text string, ok bool) {
 	if s.token == "" || s.sessionID == "" {
 		return reply, childNoSession, false
 	}
-	reply, err := s.control(kind, data, hold)
+	reply, err := s.control(ctx, kind, data, hold)
 	if err != nil {
 		return reply, childUnreachable, false
 	}
@@ -171,7 +188,7 @@ func (s *server) createSessionTool() tool {
 			},
 			"required": []string{"title", "prompt"},
 		},
-		call: func(_ context.Context, args, _ json.RawMessage) (string, bool) {
+		call: func(ctx context.Context, args, _ json.RawMessage) (string, bool) {
 			var a struct {
 				Title    *string  `json:"title"`
 				Prompt   *string  `json:"prompt"`
@@ -183,9 +200,9 @@ func (s *server) createSessionTool() tool {
 			if !decodeArgs(args, &a) || a.Title == nil || *a.Title == "" || a.Prompt == nil || *a.Prompt == "" {
 				return childCreateArgs, true
 			}
-			reply, text, ok := s.relay(flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: *a.Title,
+			reply, text, ok := s.relay(ctx, flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: *a.Title,
 				Prompt: *a.Prompt, Repos: a.Repos, Provider: event.Provider(a.Provider), Model: a.Model,
-				Mode: event.PermissionMode(a.Mode)}, controlHold)
+				Mode: event.PermissionMode(a.Mode)}, createHold)
 			if !ok {
 				return text, true
 			}
@@ -210,7 +227,7 @@ func (s *server) sendMessageTool() tool {
 			},
 			"required": []string{"session", "text"},
 		},
-		call: func(_ context.Context, args, _ json.RawMessage) (string, bool) {
+		call: func(ctx context.Context, args, _ json.RawMessage) (string, bool) {
 			var a struct {
 				Session *string `json:"session"`
 				Text    *string `json:"text"`
@@ -218,7 +235,7 @@ func (s *server) sendMessageTool() tool {
 			if !decodeArgs(args, &a) || a.Session == nil || *a.Session == "" || a.Text == nil || *a.Text == "" {
 				return childSendArgs, true
 			}
-			if _, text, ok := s.relay(flowdproto.ControlChildSend,
+			if _, text, ok := s.relay(ctx, flowdproto.ControlChildSend,
 				flowdproto.ChildSend{Session: *a.Session, Text: *a.Text}, controlHold); !ok {
 				return text, true
 			}
@@ -237,14 +254,14 @@ func (s *server) getStatusTool() tool {
 			"required":   []string{"session"},
 		},
 		annotations: map[string]any{"readOnlyHint": true},
-		call: func(_ context.Context, args, _ json.RawMessage) (string, bool) {
+		call: func(ctx context.Context, args, _ json.RawMessage) (string, bool) {
 			var a struct {
 				Session *string `json:"session"`
 			}
 			if !decodeArgs(args, &a) || a.Session == nil || *a.Session == "" {
 				return childStatusArgs, true
 			}
-			reply, text, ok := s.relay(flowdproto.ControlChildStatus, flowdproto.ChildRef{Session: *a.Session},
+			reply, text, ok := s.relay(ctx, flowdproto.ControlChildStatus, flowdproto.ChildRef{Session: *a.Session},
 				controlHold)
 			if !ok {
 				return text, true
@@ -264,8 +281,8 @@ func (s *server) listSessionsTool() tool {
 		description: "Lists the sessions you started, with their status.",
 		inputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
 		annotations: map[string]any{"readOnlyHint": true},
-		call: func(_ context.Context, _, _ json.RawMessage) (string, bool) {
-			reply, text, ok := s.relay(flowdproto.ControlChildList, struct{}{}, controlHold)
+		call: func(ctx context.Context, _, _ json.RawMessage) (string, bool) {
+			reply, text, ok := s.relay(ctx, flowdproto.ControlChildList, struct{}{}, controlHold)
 			if !ok {
 				return text, true
 			}
@@ -302,7 +319,7 @@ func (s *server) waitForSessionsTool() tool {
 			},
 			"required": []string{"sessions"},
 		},
-		call: func(_ context.Context, args, _ json.RawMessage) (string, bool) {
+		call: func(ctx context.Context, args, _ json.RawMessage) (string, bool) {
 			var a struct {
 				Sessions []string     `json:"sessions"`
 				Any      *bool        `json:"any"`
@@ -324,7 +341,7 @@ func (s *server) waitForSessionsTool() tool {
 					timeout = n
 				}
 			}
-			reply, text, ok := s.relay(flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: a.Sessions,
+			reply, text, ok := s.relay(ctx, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: a.Sessions,
 				Any: a.Any != nil && *a.Any, TimeoutSeconds: timeout},
 				time.Duration(timeout)*time.Second+waitSlack)
 			if !ok {

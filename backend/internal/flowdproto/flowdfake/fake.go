@@ -72,6 +72,7 @@ type Fake struct {
 	sessions  map[string]*host
 	control   []flowdproto.ControlRequest
 	replies   map[string]flowdproto.ControlReply
+	dropped   []string // control requests dropped unanswered (Drop), oldest first
 	terminals map[string]*terminal
 	diffs     map[string]apitypes.Diff
 	losses    map[string]flowdproto.ArchiveLoss
@@ -890,7 +891,7 @@ func (f *Fake) Events(ctx context.Context, sessionID string, after int64) iter.S
 
 // Request queues a control request as flowd would on an MCP tool call or a gate shim (the real flowd raises the
 // child kinds from MCP tool calls; the gate shim is designed, not built); it returns the reply once Flow sends one,
-// or ctx's error.
+// flowdproto.ErrNotPending once the request is dropped (Drop), or ctx's error.
 func (f *Fake) Request(ctx context.Context, r flowdproto.ControlRequest) (flowdproto.ControlReply, error) {
 	f.mu.Lock()
 	if r.Created.IsZero() {
@@ -902,10 +903,14 @@ func (f *Fake) Request(ctx context.Context, r flowdproto.ControlRequest) (flowdp
 	for {
 		f.mu.Lock()
 		rep, ok := f.replies[r.ID]
+		gone := slices.Contains(f.dropped, r.ID)
 		wait := f.changed
 		f.mu.Unlock()
 		if ok {
 			return rep, nil
+		}
+		if gone {
+			return flowdproto.ControlReply{}, flowdproto.ErrNotPending
 		}
 		select {
 		case <-ctx.Done():
@@ -915,22 +920,45 @@ func (f *Fake) Request(ctx context.Context, r flowdproto.ControlRequest) (flowdp
 	}
 }
 
-// Control implements flowdproto.API: unanswered requests first, then new ones.
+// Drop drops control request id unanswered as flowd does when its caller leaves or its hold runs out: no stream
+// sends it again, every stream yields it with Dropped set (a new stream every drop so far), a reply to it is
+// flowdproto.ErrNotPending and its Request returns that. False when it is not pending.
+func (f *Fake) Drop(id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, done := f.replies[id]; done || slices.Contains(f.dropped, id) ||
+		!slices.ContainsFunc(f.control, func(r flowdproto.ControlRequest) bool { return r.ID == id }) {
+		return false
+	}
+	f.dropped = append(f.dropped, id)
+	f.notify()
+	return true
+}
+
+// Control implements flowdproto.API: unanswered requests first, then new ones; every dropped one (Drop) as an item
+// with Dropped set.
 func (f *Fake) Control(ctx context.Context) iter.Seq2[flowdproto.ControlRequest, error] {
 	return func(yield func(flowdproto.ControlRequest, error) bool) {
 		sent := map[string]bool{}
+		drops := 0
 		for ctx.Err() == nil {
 			f.mu.Lock()
 			var batch []flowdproto.ControlRequest
 			for _, r := range f.control {
-				if _, done := f.replies[r.ID]; !done && !sent[r.ID] {
+				if _, done := f.replies[r.ID]; !done && !sent[r.ID] && !slices.Contains(f.dropped, r.ID) {
 					batch = append(batch, r)
 				}
 			}
+			for _, id := range f.dropped[drops:] {
+				batch = append(batch, flowdproto.ControlRequest{ID: id, Dropped: true})
+			}
+			drops = len(f.dropped)
 			wait := f.changed
 			f.mu.Unlock()
 			for _, r := range batch {
-				sent[r.ID] = true
+				if !r.Dropped {
+					sent[r.ID] = true
+				}
 				if !yield(r, nil) {
 					return
 				}
@@ -944,10 +972,14 @@ func (f *Fake) Control(ctx context.Context) iter.Seq2[flowdproto.ControlRequest,
 	}
 }
 
-// ReplyControl implements flowdproto.API; a second reply to the same id is ignored.
+// ReplyControl implements flowdproto.API; a second reply to the same id is ignored, one to a dropped request (Drop) is
+// flowdproto.ErrNotPending.
 func (f *Fake) ReplyControl(_ context.Context, r flowdproto.ControlReply) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if slices.Contains(f.dropped, r.ID) {
+		return flowdproto.ErrNotPending
+	}
 	if _, ok := f.replies[r.ID]; !ok {
 		f.replies[r.ID] = r
 		f.notify()

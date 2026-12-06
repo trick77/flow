@@ -128,7 +128,7 @@ type Service struct {
 	// RecapQuiet is how long a session stays quiet before its turns are recapped (0: DefaultRecapQuiet); RecapTick is
 	// how often RunRecap looks (0: DefaultRecapTick).
 	RecapQuiet, RecapTick time.Duration
-	// MaxChildren is how many sessions one session may have started and not yet archived
+	// MaxChildren is how many sessions one session may have started, neither archived nor finished
 	// (BACKEND_MAX_CHILD_SESSIONS); 0: defaultMaxChildren.
 	MaxChildren int
 	// RecordWait records a child.wait as a metering wait (metering.Recorder.RecordWait); nil: not recorded.

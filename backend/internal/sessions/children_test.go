@@ -13,6 +13,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/flowdproto/flowdfake"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/projects"
 )
@@ -177,18 +178,43 @@ func TestChildCreate(t *testing.T) {
 	}
 }
 
-// At the limit a create is too_many_sessions; an archived child frees its place.
+// statusIs waits until the session's row has status.
+func statusIs(t *testing.T, r *rig, id, status string) {
+	t.Helper()
+	eventually(t, "session "+id+" never "+status, func() bool {
+		se, err := r.svc.Store.Get(t.Context(), id)
+		return err == nil && se.Status == status
+	})
+}
+
+// The limit counts started sessions that are not finished: done and failed ones leave their place, one waiting for
+// the owner keeps it; at the limit a create is too_many_sessions; an archived child frees its place.
 func TestChildCreate_limit(t *testing.T) {
 	r, par := childRig(t, parentAuto)
 	r.svc.MaxChildren = 2
-	in := flowdproto.ChildCreate{Title: "t", Prompt: "p"}
-	first := startChild(t, r, "c1", par, in)
-	startChild(t, r, "c2", par, in)
-	refused(t, ask(t, r, "c3", par, flowdproto.ControlChildCreate, in), apitypes.ErrorCodeTooManySessions)
+	r.sb.api.Script = func(text string) []event.EventDraft {
+		if text != "ask" {
+			return flowdfake.Echo(text)
+		}
+		q, _ := json.Marshal(event.QuestionAsked{RequestID: "q1",
+			Questions: []event.Question{{ID: "x", Text: "which one?", Options: []event.QuestionOption{}}}})
+		return []event.EventDraft{{Kind: event.KindQuestionAsked, Data: q}}
+	}
+	finish := flowdproto.ChildCreate{Title: "t", Prompt: "p"}
+	pause := flowdproto.ChildCreate{Title: "t", Prompt: "ask"}
+	done := startChild(t, r, "c1", par, finish)
+	statusIs(t, r, done.ID, "done")
+	failed := startChild(t, r, "c2", par, finish)
+	statusIs(t, r, failed.ID, "done")
+	setStatus(t, r, failed.ID, "failed", false)
+	first := startChild(t, r, "c3", par, pause)
+	statusIs(t, r, first.ID, "question")
+	startChild(t, r, "c4", par, pause) // idle, working or question by now: counts either way
+	refused(t, ask(t, r, "c5", par, flowdproto.ControlChildCreate, finish), apitypes.ErrorCodeTooManySessions)
 	if err := r.svc.Store.Archive(t.Context(), first.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	startChild(t, r, "c4", par, in)
+	startChild(t, r, "c6", par, finish)
 }
 
 // A started session neither starts nor manages sessions, whatever it asks.
@@ -559,6 +585,41 @@ func TestControl_deliveredTwiceRunsOnce(t *testing.T) {
 	}
 	if got := len(w.list()); got != 1 {
 		t.Errorf("%d runs", got)
+	}
+}
+
+// A wait flowd drops (its caller left) stops at once: its holds go, nothing counts as told, and the report it held
+// goes out.
+func TestControl_droppedWait(t *testing.T) {
+	r, par := reportRig(t, "c1", "c2")
+	ch := askAsync(t, r, "w1", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1", "c2"},
+		TimeoutSeconds: 600})
+	eventually(t, "the wait never held c1's report", func() bool { return r.svc.reportHeld("c1") })
+	move(t, r, "c1", "failed", 3, "x")
+	eventually(t, "the wait never read c1 failed", func() bool {
+		se, err := r.svc.Store.Get(t.Context(), "c1")
+		return err == nil && se.Status == "failed"
+	})
+	if n := len(reportsIn(t, r, par)); n != 0 {
+		t.Fatalf("%d reports while the wait ran", n)
+	}
+	if !r.sb.api.Drop("w1") {
+		t.Fatal("w1 was not pending")
+	}
+	if rep := <-ch; rep.Error != "request" {
+		t.Errorf("dropped wait answered %+v", rep)
+	}
+	noHolds(t, r)
+	if got := waitReports(t, r, par, 1); got[0].cmd != "report-c1-3" {
+		t.Errorf("report %+v", got[0])
+	}
+	eventually(t, "the dropped wait stayed in flight", func() bool {
+		r.svc.mu.Lock()
+		defer r.svc.mu.Unlock()
+		return len(r.svc.inflight) == 0
+	})
+	if _, rep := seqs(t, r, "c2"); rep != 0 {
+		t.Errorf("c2 reported_seq %d", rep)
 	}
 }
 
