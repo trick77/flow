@@ -15,6 +15,9 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
+    // Above Testing Library's asyncUtilTimeout (src/test/setup.ts): a wait
+    // that runs out fails with its own message, not as a test timeout.
+    testTimeout: 15000,
     // Tests assert local times; CI runs in UTC.
     env: { TZ: "Europe/Zurich" },
     coverage: {
