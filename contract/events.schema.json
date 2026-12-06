@@ -224,7 +224,8 @@
         "origin": { "$ref": "#/$defs/MessageOrigin" },
         "fromSession": { "type": "string" },
         "front": { "type": "boolean", "description": "Queued at the head, not the tail: a message that interrupts the turn, or a queued one sent now (logged again under its id, which moves it to the head)." },
-        "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } }
+        "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } },
+        "report": { "$ref": "#/$defs/ChildReport", "description": "Set for origin child_report: the report this message delivers." }
       }
     },
     "DequeueReason": { "type": "string", "enum": ["sent", "removed"] },
@@ -572,7 +573,8 @@
       "properties": {
         "session": { "type": "string" },
         "outcome": { "$ref": "#/$defs/ReportOutcome" },
-        "summary": { "type": "string", "description": "The started session's last assistant text, shortened; also delivered to the agent." }
+        "summary": { "type": "string", "description": "The started session's last assistant text, shortened; also delivered to the agent." },
+        "title": { "type": "string", "description": "The started session's title." }
       }
     },
     "WorktreeAdded": {
@@ -705,7 +707,8 @@
         "origin": { "$ref": "#/$defs/MessageOrigin" },
         "fromSession": { "type": "string" },
         "whenBusy": { "$ref": "#/$defs/WhenBusy" },
-        "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } }
+        "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } },
+        "report": { "$ref": "#/$defs/ChildReport", "description": "Set for origin child_report: the report this message delivers." }
       }
     },
     "MessageSendNow": {
@@ -793,12 +796,13 @@
     },
     "ChildReport": {
       "type": "object",
-      "description": "To a parent's host: queued until the parent's turn ends, then logged as child.reported and delivered as a message with origin child_report.",
+      "description": "To a parent's host: queued until the parent is idle, then logged as child.reported and delivered as a turn with origin child_report; reports queued one behind the other go in one turn.",
       "required": ["session", "outcome"],
       "properties": {
         "session": { "type": "string" },
         "outcome": { "$ref": "#/$defs/ReportOutcome" },
-        "summary": { "type": "string" }
+        "summary": { "type": "string" },
+        "title": { "type": "string", "description": "The started session's title." }
       }
     },
     "ReportSent": {

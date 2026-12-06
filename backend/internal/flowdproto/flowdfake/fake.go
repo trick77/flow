@@ -563,6 +563,19 @@ func (f *Fake) hostCommand(h *host, c event.Command) (flowdproto.CommandResult, 
 	if r, ok := p.(*event.PermissionReply); ok && !f.replyTaken(h, r) {
 		return flowdproto.CommandResult{}, fmt.Errorf("%w: %s", flowdproto.ErrNotPending, r.RequestID)
 	}
+	// As the host: a queued report is the started session's, the owner neither removes it nor sends it now.
+	var target string
+	switch p := p.(type) {
+	case *event.MessageSendNow:
+		target = p.MessageID
+	case *event.MessageRemove:
+		target = p.MessageID
+	}
+	if target != "" && slices.ContainsFunc(h.queue, func(m event.MessageSend) bool {
+		return m.MessageID == target && m.Report != nil
+	}) {
+		return flowdproto.CommandResult{}, fmt.Errorf("%w: a report cannot be removed or sent now", flowdproto.ErrInvalid)
+	}
 	h.cmds[c.ID] = true
 	f.apply(h, c.ID, p)
 	f.notify()
@@ -582,13 +595,18 @@ func (f *Fake) replyTaken(h *host, r *event.PermissionReply) bool {
 	return !waiting || !h.waitSecret || r.Decision == event.ReplyDecisionDeny
 }
 
-// queued reports, as the real host does, whether a message.send waits in the queue.
+// queued reports, as the real host does, whether a message.send, or a child.report (under its command's id), waits
+// in the queue.
 func queued(h *host, c event.Command) bool {
-	var m event.MessageSend
-	if c.Kind != event.CmdMessageSend || json.Unmarshal(c.Data, &m) != nil {
-		return false
+	id := c.ID
+	if c.Kind != event.CmdChildReport {
+		var m event.MessageSend
+		if c.Kind != event.CmdMessageSend || json.Unmarshal(c.Data, &m) != nil {
+			return false
+		}
+		id = m.MessageID
 	}
-	return slices.ContainsFunc(h.queue, func(q event.MessageSend) bool { return q.MessageID == m.MessageID })
+	return slices.ContainsFunc(h.queue, func(q event.MessageSend) bool { return q.MessageID == id })
 }
 
 func (f *Fake) apply(h *host, cmd string, p any) {
@@ -683,7 +701,17 @@ func (f *Fake) apply(h *host, cmd string, p any) {
 	case *event.ChildStart:
 		f.append(h, event.KindChildStarted, cmd, event.ChildStarted(*p))
 	case *event.ChildReport:
-		f.append(h, event.KindChildReported, cmd, event.ChildReported(*p))
+		// As the host: queued during a turn (never an interrupt), delivered as a turn of its own when idle.
+		r := *p
+		m := event.MessageSend{MessageID: cmd, Text: r.Summary, Origin: event.MessageOriginChildReport,
+			FromSession: r.Session, Report: &r}
+		if h.turn != "" {
+			h.queue = append(h.queue, m)
+			f.append(h, event.KindMessageQueued, cmd, event.MessageQueued{MessageID: m.MessageID, Text: m.Text,
+				Origin: m.Origin, FromSession: m.FromSession, Report: m.Report})
+			return
+		}
+		f.deliverReports(h, cmd, []event.MessageSend{m}, false)
 	case *event.ReportSent:
 		f.append(h, event.KindSessionReported, cmd, event.SessionReported(*p))
 	case *event.WorktreeAdd:
@@ -708,6 +736,31 @@ func (f *Fake) startTurn(h *host, cmd string, m event.MessageSend) {
 	f.setStatus(h, event.SessionStatusWorking)
 	h.pending = f.Script(m.Text)
 	f.resume(h)
+}
+
+// deliverReports logs each report of batch as child.reported (dequeued first when fromQueue) and starts one turn
+// for them, logged as the host logs it: one report's summary, or a block per report.
+func (f *Fake) deliverReports(h *host, cmd string, batch []event.MessageSend, fromQueue bool) {
+	blocks := make([]string, 0, len(batch))
+	for _, m := range batch {
+		if fromQueue {
+			f.append(h, event.KindMessageDequeued, "", event.MessageDequeued{MessageID: m.MessageID,
+				Reason: event.DequeueReasonSent})
+		}
+		r := *m.Report
+		f.append(h, event.KindChildReported, cmd, event.ChildReported(r))
+		b := "\"" + r.Title + "\" (" + string(r.Outcome) + ")"
+		if r.Summary != "" {
+			b += "\n" + r.Summary
+		}
+		blocks = append(blocks, b)
+	}
+	msg := event.MessageSend{MessageID: batch[0].MessageID, Origin: event.MessageOriginChildReport,
+		Text: strings.Join(blocks, "\n\n")}
+	if len(batch) == 1 {
+		msg.Text, msg.FromSession = batch[0].Report.Summary, batch[0].Report.Session
+	}
+	f.startTurn(h, cmd, msg)
 }
 
 // resume plays the turn's drafts until one waits for the owner or the script ends.
@@ -780,6 +833,17 @@ func (f *Fake) endTurn(h *host, outcome event.TurnOutcome, cmd string) {
 	f.setStatus(h, status)
 	if len(h.queue) > 0 && outcome != event.TurnOutcomeLost {
 		m := h.queue[0]
+		if m.Report != nil {
+			// As the host: the report at the head goes in one turn with every report directly behind it.
+			n := 1
+			for n < len(h.queue) && h.queue[n].Report != nil {
+				n++
+			}
+			batch := slices.Clone(h.queue[:n])
+			h.queue = slices.Delete(h.queue, 0, n)
+			f.deliverReports(h, "", batch, true)
+			return
+		}
 		h.queue = h.queue[1:]
 		f.append(h, event.KindMessageDequeued, "", event.MessageDequeued{MessageID: m.MessageID,
 			Reason: event.DequeueReasonSent})

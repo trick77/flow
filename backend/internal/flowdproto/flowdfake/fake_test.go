@@ -305,7 +305,8 @@ func TestInjectedCommands(t *testing.T) {
 	}
 	got := strings.Join(kinds(t, f), " ")
 	want := "session.started worktree.added session.settings gate.queued status:queued gate.started status:working " +
-		"gate.finished child.started child.reported session.reported worktree.added pull_requests.updated"
+		"gate.finished child.started child.reported message.user turn.started assistant.text turn.ended status:done " +
+		"session.reported worktree.added pull_requests.updated"
 	if got != want {
 		t.Errorf("log:\n got %s\nwant %s", got, want)
 	}
@@ -314,6 +315,65 @@ func TestInjectedCommands(t *testing.T) {
 	}
 	if _, err := f.Command(context.Background(), event.Command{ID: "x", Session: "missing"}); !errors.Is(err, flowdproto.ErrNotFound) {
 		t.Errorf("command to a missing session: %v", err)
+	}
+}
+
+// A report during a turn waits in the queue, refuses removal and send-now, and is delivered at the turn's end
+// together with the report behind it: dequeued and reported each, then one turn.
+func TestReportDuringATurn(t *testing.T) {
+	f := newSession(t)
+	f.Script = func(text string) []event.EventDraft {
+		if text != "go" {
+			return nil
+		}
+		return []event.EventDraft{draft(t, event.KindPermissionRequested, event.PermissionRequested{RequestID: "p1"})}
+	}
+	send(t, f, cmd(t, "m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "go",
+		Origin: event.MessageOriginUser}))
+	r := send(t, f, cmd(t, "r1", event.CmdChildReport, event.ChildReport{Session: "c1", Outcome: event.ReportOutcomeDone,
+		Summary: "all green", Title: "fix it"}))
+	if !r.Queued {
+		t.Error("a report during a turn is not reported queued")
+	}
+	send(t, f, cmd(t, "r2", event.CmdChildReport, event.ChildReport{Session: "c2", Outcome: event.ReportOutcomeNeedsUser,
+		Title: "ask"}))
+	for _, c := range []event.Command{
+		cmd(t, "x1", event.CmdMessageRemove, event.MessageRemove{MessageID: "r1"}),
+		cmd(t, "x2", event.CmdMessageSendNow, event.MessageSendNow{MessageID: "r1"}),
+	} {
+		if _, err := f.Command(context.Background(), c); !errors.Is(err, flowdproto.ErrInvalid) {
+			t.Errorf("%s on a report: %v", c.Kind, err)
+		}
+	}
+	if r := send(t, f, cmd(t, "r1", event.CmdChildReport, event.ChildReport{Session: "c1"})); !r.Duplicate || !r.Queued {
+		t.Errorf("repeated report: %+v", r)
+	}
+	send(t, f, cmd(t, "p1", event.CmdPermissionReply, event.PermissionReply{RequestID: "p1",
+		Decision: event.ReplyDecisionAllowOnce}))
+	got := strings.Join(kinds(t, f), " ")
+	want := "session.started worktree.added message.user turn.started status:working permission.requested " +
+		"status:approval message.queued message.queued permission.resolved status:working turn.ended status:done " +
+		"message.dequeued child.reported message.dequeued child.reported message.user turn.started status:working " +
+		"turn.ended status:done"
+	if got != want {
+		t.Errorf("log:\n got %s\nwant %s", got, want)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for e, err := range f.Events(ctx, sid, 0) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.Kind != event.KindMessageUser {
+			continue
+		}
+		p, _ := e.Payload()
+		if u := p.(*event.UserMessage); u.Origin == event.MessageOriginChildReport {
+			if u.MessageID != "r1" || u.FromSession != "" || u.Text != "\"fix it\" (done)\nall green\n\n\"ask\" (needs_user)" {
+				t.Errorf("report turn %+v", u)
+			}
+			break
+		}
 	}
 }
 

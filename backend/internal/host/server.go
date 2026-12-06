@@ -68,10 +68,15 @@ func (h *Host) serveConn(ctx context.Context, conn net.Conn) {
 			if errors.As(err, &ce) {
 				resp.Error = ce.Code
 			}
-			if req.Command.Kind == event.CmdMessageSend && resp.Error == "" {
-				var m event.MessageSend
-				if json.Unmarshal(req.Command.Data, &m) == nil {
-					resp.Queued = h.Queued(m.MessageID)
+			if resp.Error == "" {
+				switch req.Command.Kind {
+				case event.CmdMessageSend:
+					var m event.MessageSend
+					if json.Unmarshal(req.Command.Data, &m) == nil {
+						resp.Queued = h.Queued(m.MessageID)
+					}
+				case event.CmdChildReport:
+					resp.Queued = h.Queued(req.Command.ID) // a report waits under its command's id
 				}
 			}
 			werr := enc.Encode(resp)

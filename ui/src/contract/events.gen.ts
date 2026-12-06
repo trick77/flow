@@ -161,6 +161,8 @@ export interface MessageQueued {
    */
   front?: boolean;
   attachments?: Attachment[];
+  /** Set for origin child_report: the report this message delivers. */
+  report?: ChildReport;
 }
 
 export type DequeueReason = "sent" | "removed";
@@ -566,6 +568,8 @@ export interface ChildReported {
   outcome: ReportOutcome;
   /** The started session's last assistant text, shortened; also delivered to the agent. */
   summary?: string;
+  /** The started session's title. */
+  title?: string;
 }
 
 export interface WorktreeAdded {
@@ -705,6 +709,8 @@ export interface MessageSend {
   fromSession?: string;
   whenBusy?: WhenBusy;
   attachments?: Attachment[];
+  /** Set for origin child_report: the report this message delivers. */
+  report?: ChildReport;
 }
 
 export interface MessageSendNow {
@@ -797,13 +803,15 @@ export interface ChildStart {
 }
 
 /**
- * To a parent's host: queued until the parent's turn ends, then logged as child.reported and delivered
- * as a message with origin child_report.
+ * To a parent's host: queued until the parent is idle, then logged as child.reported and delivered as
+ * a turn with origin child_report; reports queued one behind the other go in one turn.
  */
 export interface ChildReport {
   session: string;
   outcome: ReportOutcome;
   summary?: string;
+  /** The started session's title. */
+  title?: string;
 }
 
 export interface ReportSent {
