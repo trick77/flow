@@ -752,7 +752,10 @@ export interface QuestionReply {
   requestId: string;
   answers?: Answer[];
   text?: string;
-  /** The owner declines to answer: no answers, no text. The agent is told so and the turn goes on. */
+  /**
+   * The owner declines to answer: no answers, no text. Claude: the agent is told so and the turn goes
+   * on. OpenCode: the form is withdrawn and the turn ends.
+   */
   declined?: boolean;
 }
 

@@ -444,6 +444,8 @@ func (q *requests) permissionReply(ctx context.Context, p event.PermissionReply)
 // a single field takes, so the agent gets both. The text typed in the composer instead of the options answers every
 // field left empty. The owner's decline withdraws the form, whatever answers or text the command carries: the host
 // logs it as declined, so the agent must not hear an answer. A form left with nothing to answer is withdrawn too.
+// Withdrawing ends the run (the question tool ends interrupted): on OpenCode a decline ends the turn, by the owner's
+// decision.
 func (q *requests) questionReply(ctx context.Context, p event.QuestionReply) []event.EventDraft {
 	req := q.take(p.RequestID, questionRequest)
 	if req == nil {
