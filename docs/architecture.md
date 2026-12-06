@@ -410,7 +410,8 @@ against targeted escapes.
   so nothing else on the bridge can answer on it (measured: ARP and source spoofing blocked). The agent user is in
   no docker group: its Docker runs rootless, as itself (see "Ports"), so `/etc/flow/flowd.json` and
   `/run/flow/session-env/*` are unreadable to it, directly and through `docker run -v` (measured). Not yet hardened:
-  flowd's root code paths on agent-owned trees (chown, create, remove by path) and the cgroup patterns that
+  flowd's root code paths on agent-owned trees (chown, chmod, create, remove by path; it also reads the
+  agent-written event log by path) and the cgroup patterns that
   attribute ports (not anchored to the system slice, so a user unit named like a session unit could claim another
   session's ports). Until then Flow treats everything from the sandbox as untrusted and authorizes by the sandbox
   connection a request arrived on, never by ids inside it; rules between sessions (child tools, designed, not
@@ -917,7 +918,10 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   socket; an older image keeps rootful Docker until its sandbox is rebuilt. Container root is the agent's uid on
   bind mounts, other container uids are sub ids (100000+); native overlayfs with the containerd snapshotter, no
   penalty against rootful (pull 5.98 s vs 5.85 s, measured). Ports below 1024 stay publishable (the image sets
-  `net.ipv4.ip_unprivileged_port_start=0`). `--privileged` containers run inside the agent's user namespace. A
+  `net.ipv4.ip_unprivileged_port_start=0`). `--network host` and host-gateway work (measured): host-gateway goes
+  through rootlesskit's host loopback (`DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK=false`, `host-gateway-ip`
+  10.0.2.2), so a container reaches sandbox servers, also ones bound to 127.0.0.1; without both it is docker0 inside
+  rootlesskit's namespace and reaches none. `--privileged` containers run inside the agent's user namespace. A
   published port's listener is `rootlesskit` in the agent's user manager
   (`…/user@65532.service/app.slice/docker.service`), containers sit in
   `…/user@65532.service/user.slice/docker-<id>.scope`. A port Docker publishes is attributed
@@ -963,7 +967,8 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   sandbox's CPUs × 100 when the sandbox has a limit), `BACKEND_SESSION_TASKS_MAX` 4096, `MemorySwapMax=0`; never
   above the sandbox's. Session units already running keep the quota they started with until their host restarts.
   Processes: sessions, terminals and setup jobs are capped per unit by `TasksMax`, but a `docker run` from a session
-  lands in the agent's user slice (`user-65532.slice`), outside every session unit's `TasksMax`, and the agent can
+  lands in the agent's user slice (`user-65532.slice`), outside every session unit's `TasksMax` (the image lifts
+  the slice's default `TasksMax`, systemd's 33 %, measured 10'813 of 32'768), and the agent can
   start units of its own in its user manager (`systemd-run --user`), outside its session unit's limits; the
   instance as a whole, inner Docker and those units included, is capped by
   Incus `limits.processes` (`BACKEND_SANDBOX_PROCESSES`, default 32768: eight sessions at 4096; 0: none; a value
@@ -1094,7 +1099,8 @@ level}` frame, its newest id and highest level (a frame per record would overflo
 and drop the other app events with them), so a viewer follows live by paging `after=` its newest id until `more` is
 false.
 `GET /api/sandbox/journal` reads the warm sandbox's journal through flowd (`unit` flowd, opencode,
-docker (the agent's user unit, `_SYSTEMD_USER_UNIT=docker.service _UID=65532`; rootful `docker.service` on an
+docker (the agent's user unit, `_SYSTEMD_USER_UNIT=docker.service _UID=65532`, plus the user manager's lines
+about it, `USER_UNIT=docker.service`; rootful `docker.service` on an
 older image) or `session:<id>`; newest `lines`, 500 default, up to 2000; `since`), redacted the same way; it never starts a
 sandbox, so a token reader cannot bring one up.
 

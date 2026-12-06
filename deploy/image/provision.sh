@@ -121,9 +121,23 @@ install -d -o "$AGENT" -g "$AGENT" -m 0755 "$XDG_CONFIG" "$XDG_DATA" "$AGENT_CON
 
 step "rootless Docker for $AGENT"
 # All by files, no running user session: dockerd-rootless-setuptool.sh needs one (and refuses on some kernels).
-# The agent's subordinate ids for the containers' user namespaces.
-usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$AGENT"
+# The agent's subordinate ids for the containers' user namespaces. They must exist inside the instance's own id
+# map, else every container fails to start: refuse a map that does not cover them.
+SUB_FIRST=100000 SUB_LAST=165535
+for map in /proc/self/uid_map /proc/self/gid_map; do
+	if ! awk -v lo="$SUB_FIRST" -v hi="$SUB_LAST" '$1 <= lo && $1 + $3 - 1 >= hi { found = 1 } END { exit !found }' \
+		"$map"; then
+		printf 'provision: %s does not cover ids %s-%s: the host'\''s Incus id map is too small for rootless Docker, it needs at least %s ids (%s)\n' \
+			"$map" "$SUB_FIRST" "$SUB_LAST" "$((SUB_LAST + 1))" "$(tr -s ' ' <"$map" | tr '\n' ';')" >&2
+		exit 1
+	fi
+done
+usermod --add-subuids "$SUB_FIRST-$SUB_LAST" --add-subgids "$SUB_FIRST-$SUB_LAST" "$AGENT"
 # The daemon as a user unit, started by the agent's user manager. flowd tells a rootless image by this path.
+# DISABLE_HOST_LOOPBACK=false lets rootlesskit forward 10.0.2.2 to the sandbox's own loopback: with host-gateway-ip
+# below, a container's host.docker.internal (a compose service calling a dev server the session runs in the
+# sandbox) reaches sandbox servers, also ones bound to 127.0.0.1. Without it host-gateway is docker0 inside
+# rootlesskit's namespace and reaches nothing in the sandbox (measured).
 install -d -m 0755 /etc/systemd/user /etc/systemd/user/default.target.wants
 cat >/etc/systemd/user/docker.service <<'EOF'
 [Unit]
@@ -132,6 +146,7 @@ ConditionUser=flow
 
 [Service]
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK=false
 ExecStart=/usr/bin/dockerd-rootless.sh
 ExecReload=/bin/kill -s HUP $MAINPID
 TimeoutSec=0
@@ -157,6 +172,11 @@ ln -sf /etc/systemd/user/docker.service /etc/systemd/user/default.target.wants/d
 # its socket at /run/user/65532/docker.sock.
 install -d -m 0755 /var/lib/systemd/linger
 : >"/var/lib/systemd/linger/$AGENT"
+# systemd caps a user slice at TasksMax=33% (user-.slice.d/10-defaults.conf; measured 10813 of limits.processes
+# 32768), and the daemon with every container runs in it. Lifted: containers and the agent's own user units are
+# capped by the instance's limits.processes, as inner rootful Docker was.
+install -d -m 0755 "/etc/systemd/system/user-$AGENT_UID.slice.d"
+printf '[Slice]\nTasksMax=infinity\n' >"/etc/systemd/system/user-$AGENT_UID.slice.d/50-flow.conf"
 # Inside a sandbox (an unprivileged Incus container with security.nesting): containerd's snapshotter gives native
 # overlayfs on the sandbox's root filesystem (spike 4: no fuse-overlayfs or vfs fallback, no warnings; measured
 # again rootless). No IPv6: the sandbox has none. The local log driver rotates, so a chatty test container cannot
@@ -165,6 +185,7 @@ install -d -o "$AGENT" -g "$AGENT" -m 0755 "$HOME_DIR/.config" "$HOME_DIR/.confi
 cat >"$HOME_DIR/.config/docker/daemon.json" <<'EOF'
 {
   "features": { "containerd-snapshotter": true },
+  "host-gateway-ip": "10.0.2.2",
   "ipv6": false,
   "ip6tables": false,
   "log-driver": "local"
