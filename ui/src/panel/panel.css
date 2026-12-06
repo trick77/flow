@@ -74,6 +74,22 @@
   color: var(--color-muted);
   font-size: 0.75rem;
 }
+/* plan view: the plan's state, then the plan as Markdown */
+.rp-plan-meta .resolved {
+  min-width: 0;
+  align-items: flex-start;
+}
+/* the feedback of a plan kept planning is read here in full */
+.rp-plan-meta .resolved .what {
+  white-space: normal;
+}
+.rp-plan-meta .resolved svg.i {
+  margin-top: 0.25rem;
+  flex: 0 0 auto;
+}
+.rp-plan {
+  padding: 14px 16px 24px;
+}
 .rp-meta .mono {
   color: var(--color-ink-warm);
   font-size: 0.6875rem;

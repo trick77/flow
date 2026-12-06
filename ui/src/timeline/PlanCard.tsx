@@ -39,6 +39,16 @@ export function defaultContinueMode(
   return offered[0];
 }
 
+// PlanStatus is a plan's state in one line: waiting, or how it was decided.
+// The card shows it once the plan is no longer open, the plan panel always.
+export function PlanStatus({ item }: { item: PlanItem }) {
+  const { t } = useTranslation("timeline");
+  if (item.open) {
+    return <span className="label-pill pill-sun">{t("awaitingApproval")}</span>;
+  }
+  return <Resolved item={item} />;
+}
+
 function Resolved({ item }: { item: PlanItem }) {
   const { t } = useTranslation("timeline");
   const r = item.resolved;
