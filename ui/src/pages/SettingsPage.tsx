@@ -587,7 +587,8 @@ function AgentForm({
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (over) return;
+    // Enter in a text field submits even when Save is disabled.
+    if (!dirty || busy || over) return;
     setBusy(true);
     setDone(false);
     setFailure(undefined);
