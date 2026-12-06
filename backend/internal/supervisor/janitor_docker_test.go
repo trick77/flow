@@ -705,3 +705,75 @@ func TestJanitorDocker_noSocket(t *testing.T) {
 		t.Errorf("janitor state made: %v", err)
 	}
 }
+
+// treeAt makes dir with sub/f below it, everything last read and changed at at.
+func treeAt(t *testing.T, dir string, at time.Time) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "sub", "f")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{file, filepath.Join(dir, "sub"), dir} {
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A mountpoint reached through a link, in a component on the way or as the mountpoint itself, counts as in use and
+// its target is not walked: the target trees are idle, so a walk through the link would report them unused. Plain
+// volumes are judged by their files.
+func TestVolumeInUse_linksRefused(t *testing.T) {
+	now := t0
+	s, root, logs := dockerJanitor(t, nil, &now)
+	cutoff := t0.Add(-dockerStale)
+	idle := t0.Add(-30 * day)
+	vols := filepath.Join(root, dockerVolumeRoot)
+
+	oldMP := volumeDir(t, root, "old", idle)
+	freshMP := volumeDir(t, root, "fresh", idle)
+	if err := os.Chtimes(filepath.Join(root, freshMP, "sub", "f"), idle, t0.Add(-day)); err != nil {
+		t.Fatal(err)
+	}
+
+	outside := filepath.Join(root, "srv", "outside")
+	treeAt(t, filepath.Join(outside, "comp", "_data"), idle)
+	if err := os.Symlink(filepath.Join(outside, "comp"), filepath.Join(vols, "comp")); err != nil {
+		t.Fatal(err)
+	}
+	treeAt(t, filepath.Join(outside, "freshcomp", "_data"), idle)
+	if err := os.Chtimes(filepath.Join(outside, "freshcomp", "_data", "sub", "f"), idle, t0.Add(-day)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "freshcomp"), filepath.Join(vols, "freshcomp")); err != nil {
+		t.Fatal(err)
+	}
+	treeAt(t, filepath.Join(outside, "self"), idle)
+	if err := os.MkdirAll(filepath.Join(vols, "self"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "self"), filepath.Join(vols, "self", "_data")); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct {
+		name, mp string
+		want     bool
+	}{
+		{"old", oldMP, false},
+		{"fresh", freshMP, true},
+		{"component link", dockerVolumeRoot + "/comp/_data", true},
+		{"component link, fresh target", dockerVolumeRoot + "/freshcomp/_data", true},
+		{"mountpoint link", dockerVolumeRoot + "/self/_data", true},
+	} {
+		if got := s.volumeInUse(c.mp, cutoff); got != c.want {
+			t.Errorf("%s: in use %v, want %v", c.name, got, c.want)
+		}
+	}
+	if n := strings.Count(logs.String(), "mountpoint not opened"); n != 3 {
+		t.Errorf("%d refusals logged, want 3:\n%s", n, logs)
+	}
+}
