@@ -503,7 +503,7 @@ export function Composer({
         </div>
       </form>
       {provider && model && mode && (
-        <div className="comp-under">
+        <div className="comp-under" {...drop.dropHandlers}>
           <SessionPickers
             sessionId={sessionId}
             provider={provider}

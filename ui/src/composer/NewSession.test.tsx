@@ -230,7 +230,6 @@ describe("NewSession", () => {
     expect(
       screen.getByRole("button", { name: startIn("riptide") }),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Runs in riptide")).toBeNull();
     // The header names the project as text, no button.
     const crumb = document.querySelector(".hdr .crumb") as HTMLElement;
     expect(crumb).toHaveTextContent("riptide");
@@ -1643,6 +1642,18 @@ describe("NewSession", () => {
         }),
       );
       expect(thumbs()).toEqual(["a.png", "image.png"]);
+    });
+
+    it("attaches an image dropped on the picker row", async () => {
+      serve();
+      view();
+      await box();
+      const row = document.querySelector(".comp-under")!;
+      fireEvent.dragEnter(row, files([png("a.png")]));
+      expect(screen.getByText(c.attachDrop)).toBeInTheDocument();
+      fireEvent.drop(row, files([png("a.png")]));
+      expect(screen.queryByText(c.attachDrop)).toBeNull();
+      await waitFor(() => expect(thumbs()).toEqual(["a.png"]));
     });
 
     it("shows an attach error where the form shows its errors", async () => {

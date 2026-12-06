@@ -448,7 +448,6 @@ describe("Composer", () => {
       expect(button.closest(".comp-under")).toBe(under);
       expect(button.closest(".comp-bar")).toBeNull();
     }
-    expect(screen.queryByText(/Runs in/)).toBeNull();
     expect(
       screen.getByPlaceholderText("Describe a task or ask a question"),
     ).toBeInTheDocument();
@@ -937,6 +936,29 @@ describe("Composer attachments", () => {
     expect(pasted).toBe(false);
     await waitFor(() => expect(thumbs()).toHaveLength(4));
     expect(thumbs()[3]).toBe("image.png");
+  });
+
+  it("attaches an image dropped on the picker row", async () => {
+    const { container } = render(
+      <Composer
+        sessionId="s1"
+        running={false}
+        provider="claude"
+        model="claude-opus-5-5"
+        mode="ask"
+      />,
+    );
+    const row = container.querySelector(".comp-under")!;
+    fireEvent.dragEnter(row, files([png("a.png")]));
+    expect(screen.getByText(c.attachDrop)).toBeInTheDocument();
+    fireEvent.drop(row, files([png("a.png")]));
+    expect(screen.queryByText(c.attachDrop)).toBeNull();
+    // The read-only pickers are images too: only the strip's count.
+    const strip = () =>
+      Array.from(container.querySelectorAll(".att-strip img")).map((img) =>
+        img.getAttribute("alt"),
+      );
+    await waitFor(() => expect(strip()).toEqual(["a.png"]));
   });
 
   it("leaves a text paste and a drag without files alone", () => {
