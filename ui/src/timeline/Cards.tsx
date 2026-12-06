@@ -122,7 +122,7 @@ export function ChildReportedCard({ item }: { item: ChildReportedItem }) {
         </SessionLink>
       </div>
       {item.summary !== undefined && item.summary !== "" && (
-        <div className="card-b">
+        <div className="card-b answer report-body">
           <Markdown text={item.summary} />
         </div>
       )}
