@@ -7,7 +7,8 @@
 #
 # Each tool must start and report its pinned version (versions.sh beside it); Docker runs rootless, the agent's own
 # daemon (the agent is not in the docker group, no rootful socket), and must run a container that reaches the
-# internet through the nested NAT and publish a port below 1024; the agent's login shell must point at that daemon;
+# internet through the nested NAT, publish a port below 1024 and reach a sandbox server through host-gateway, and
+# its user slice must have no TasksMax of its own; the agent's login shell must point at that daemon;
 # Chromium must launch headless with its own sandbox and take a
 # screenshot, WebKit must launch; a Go program must build with the race detector; npm ci must install. Prints one
 # line per check, exits 1 if any failed. Needs the internet (Docker Hub, the npm registry, example.com).
@@ -132,6 +133,10 @@ is work-volume /srv/flow-work "/srv/flow-work is missing" [ -d /srv/flow-work ]
 
 versions
 want docker-server "$DOCKER_VERSION" docker version --format '{{.Server.Version}}'
+# The agent's user slice holds the daemon and every container: no TasksMax of its own, the instance's
+# limits.processes caps them.
+have="$(systemctl show "user-$(id -u).slice" -p TasksMax --value 2>&1)"
+is user-slice-tasks "TasksMax=$have" "TasksMax=$have, want infinity" [ "$have" = infinity ]
 is snapshotter "containerd snapshotter, overlayfs" "$(docker info --format '{{index .DriverStatus 0 1}} {{.Driver}}' 2>&1)" \
 	sh -c 'docker info --format "{{index .DriverStatus 0 1}} {{.Driver}}" | grep -qx "io.containerd.snapshotter.v1 overlayfs"'
 runs git git --version
@@ -178,6 +183,32 @@ low_port() {
 	printf '%s\n' "$body"
 }
 runs docker-low-port low_port
+# host-gateway reaches a server in the sandbox bound to 127.0.0.1 (rootlesskit's host loopback, host-gateway-ip
+# 10.0.2.2): a compose service calling the session's dev server.
+host_gateway() {
+	mkdir -p "$WORK/gateway"
+	want_body="sandbox server reached through host-gateway"
+	printf '%s\n' "$want_body" >"$WORK/gateway/index.html"
+	python3 -m http.server 18999 --bind 127.0.0.1 --directory "$WORK/gateway" >/dev/null 2>&1 &
+	pid=$!
+	i=0
+	until curl -fsS --max-time 2 -o /dev/null http://127.0.0.1:18999/ 2>/dev/null; do
+		i=$((i + 1))
+		if [ "$i" -ge 20 ]; then
+			echo "the sandbox server on 127.0.0.1:18999 did not start"
+			kill "$pid" 2>/dev/null
+			return 1
+		fi
+		sleep 0.5
+	done
+	body="$(docker run --rm --add-host host.docker.internal:host-gateway alpine:3 \
+		wget -q -T 5 -O - http://host.docker.internal:18999/ 2>&1)"
+	kill "$pid" 2>/dev/null
+	wait "$pid" 2>/dev/null
+	printf '%s\n' "$body"
+	[ "$body" = "$want_body" ]
+}
+runs docker-host-gateway host_gateway
 if [ "$had_alpine" = 0 ]; then
 	docker image rm alpine:3 >/dev/null 2>&1 || true
 fi
