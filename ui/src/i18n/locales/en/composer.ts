@@ -1,7 +1,7 @@
 // The composer: input, agent and model picker, permission modes, queue, and
 // the start of a new session. Owned by the composer area.
 export const composer = {
-  placeholder: "Message",
+  placeholder: "Describe a task or ask a question",
   send: "Send message",
   queue: "Queue message",
   stop: "Stop the running turn",
@@ -103,8 +103,6 @@ export const composer = {
   starting: "Starting…",
   // Under the first message while the server makes the session.
   startingSession: "Starting the session…",
-  // Under a session's composer: the project its agent works in.
-  runsIn: "Runs in {{project}}",
   agentUnavailable: "Not signed in",
   agentNoKey: "No key stored",
   noAgent:
