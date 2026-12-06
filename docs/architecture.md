@@ -272,7 +272,9 @@ against targeted escapes.
   `report-<child>-<statusSeq>`, `sent-<child>-<statusSeq>`; `gate-<req>-q` designed, not built; a `child.send`'s
   message and a `child.create`'s first message take the control request's id). The host records the id in the `cmd`
   field of the events it writes and rebuilds its seen-set from the log on start, so a retry after any reconnect is
-  acknowledged as `duplicate`, never applied twice.
+  acknowledged as `duplicate`, never applied twice. A `child.report` counts as seen only through its `message.user`
+  or `message.queued`, not through its `child.reported`: a delivery cut off before its message is retried and runs
+  its turn.
 - **Claude SDK settings** (sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
   [sessions](https://code.claude.com/docs/en/agent-sdk/sessions)): streaming input mode (an `AsyncIterable` of
   `SDKUserMessage`) so the process lives across turns and `interrupt()`, `setPermissionMode()`, `setModel()` work
@@ -403,8 +405,11 @@ against targeted escapes.
   `BACKEND_MCP_TOKEN` in the session's env file (the record survives a flowd restart), queues the request in memory
   under a random id and sends every unanswered one again to each new control stream. Flow decides each in its own
   goroutine (one run per id at a time) and answers with `POST /v1/control/{id}`: the first reply wins, a later one is
-  `not_pending`. A caller that leaves, a hold that runs out (120 s; 630 s for `child.wait`; the caller gets `busy`)
-  or flowd stopping drops the request. Waiting requests take slots of their own (64), apart from the credential
+  `not_pending`. A caller that leaves, a hold that runs out (120 s; 300 s for `child.create`, 630 s for
+  `child.wait`; the caller gets `busy`) or flowd stopping drops the request; every open control stream gets an SSE
+  event `dropped` (`{"id":…}`), and a new stream gets the last 256 drops again, so one dropped while no stream is
+  open still reaches Flow. Flow then stops deciding it and sends no reply: a `child.wait` lets its holds go without
+  marking anything reported, a `child.create` keeps a session it already began making (it reports as usual). Waiting requests take slots of their own (64), apart from the credential
   helper's 32, so they never hold up a `get`. A Flow restart loses nothing while the caller still waits: the next
   stream carries the request again, and a `child.create` sent twice answers the session the first made. A flowd
   restart drops the open requests with their callers' connections: the tool call fails and the agent may call
@@ -753,7 +758,10 @@ against targeted escapes.
   (a tool that needs flowd reconnects to `flowd.sock` per call) and needs no port. Rejected: an HTTP MCP endpoint in
   flowd (a flowd restart breaks the MCP session). The house `toolkit/mcpserver` is not used: it serves HTTP only,
   with a short tool timeout; the stdio subset is served in-house. A `tools/call` runs in its own goroutine, so a call
-  that waits (`wait_for_sessions`) holds back no other request.
+  that waits (`wait_for_sessions`) holds back no other request. `notifications/cancelled` cancels the call it names
+  and the end of stdin cancels every running one: a canceled call closes its `flowd.sock` connection at once (flowd
+  drops the request) and writes no result. `create_session` waits up to 360 s (flowd's 300 s hold plus the way),
+  the other non-waiting tools 150 s.
 - **Caller.** Each adapter puts `BACKEND_SESSION_ID` (the Flow session), `BACKEND_PROJECT_ID` (its project,
   `SessionSpec.projectId`) and `BACKEND_MCP_TOKEN` (the session's token, when the host has one) into the server's own
   process environment (Claude: the start spec's `env`; OpenCode: the registration's `environment`), never the
@@ -847,7 +855,8 @@ write the address there.
   `sessions.project_id` of the session the MCP token maps to (not from the sandbox, which every project shares); the
   target was started by the caller (`sessions.parent_id`; a foreign and a missing id get the same `not_found`); the
   caller has no parent (depth 1) and is not archived; at most `BACKEND_MAX_CHILD_SESSIONS` (default 5, 1 to 50)
-  non-archived children; the child's mode is `min(requested, caller's mode)`, the caller's mode as it is at the
+  children neither archived nor finished (`done` and `failed` free their place; idle, working, queued and waiting
+  for the owner hold it); the child's mode is `min(requested, caller's mode)`, the caller's mode as it is at the
   call, and that mode is stored as `mode_cap`; later mode changes above the cap are `mode_above_cap`. Provider, model, effort, `ClaudeAuth`
   and repositories come from the caller unless the call names them (repositories by id, `owner/name` or bare name,
   in the caller's project); another provider without a model takes that provider's default model and inherits no
@@ -862,19 +871,30 @@ write the address there.
 - **Reports.** Flow reports a started session once per status change: done (after 3 s without a further change, so
   a queued message's next turn comes first), failed, or waiting for the owner (approval, question, plan: outcome
   `needs_user`, sent at once, while the child's turn is still open). `sessions.status_seq` is the seq of the status
-  event that last changed the status, `sessions.reported_seq` the one last reported; after a Flow restart these rows
-  alone tell what is still owed. The report goes to the parent's host as `child.report` (id
-  `report-<child>-<statusSeq>`; the summary is the child's `last_text` cut to 4000 bytes, masked with the parent's
-  known secrets before it is queued), then `report.sent` (id `sent-<child>-<statusSeq>`) to the child's host if it
-  runs, which logs `session.reported`. A report never starts the sandbox, but starts a stopped parent host. The
-  parent's host queues it like a message (`message.queued` with `report`), never as an interrupt and never ahead of
-  a request the parent waits on, and delivers it when the parent is idle; reports queued one behind the other go in
-  ONE turn: a `child.reported` for each, then one `message.user` with origin `child_report`. The owner cannot remove
-  or send now a queued report (`invalid`). The log keeps the plain text; the agent's text gets a first line per
-  report saying it comes from a started session, not the owner, and approves nothing on the owner's behalf (for
-  `needs_user` also: tell the owner, do not answer for it). A `send_message` reaches the child with the
-  corresponding first line (origin `parent_session`). No duplicate after a wait: a `child.wait` in flight holds the
-  reports of the sessions it names, and once its answer was delivered the states it showed count as reported.
+  event that last changed the status (0 after a status written without an event, a turn cut off by a sandbox stop:
+  never reported by itself; the event that later confirms that status, the restarted host's `failed`, sets its seq,
+  so it is reported once), `sessions.reported_seq` the one last reported; after a Flow restart these rows alone
+  tell what is still owed. The report goes to the parent's host as `child.report` (id `report-<child>-<statusSeq>`;
+  the summary is the child's `last_text` (that turn's only: `turn.started` clears it; after a Flow restart
+  mid-turn the turn's last reply is read from the log); a waiting child with none says what it waits for (`Waits
+  for the owner: plan approval.` / `a question.` / `a permission.`); for a plan, the plan the turn proposed follows
+  after a blank line; the whole cut to 4000 bytes, masked with the parent's known secrets before it is queued), then
+  `report.sent` (id `sent-<child>-<statusSeq>`) to the child's host if it runs, which logs `session.reported`. Each
+  pass sends per parent side by side (at most 8 at once, in order within a parent); a failed send backs that parent
+  off (5 s, doubling to 5 min, reset on success; in memory only), its reports stay due and the other parents' go
+  out. A report never starts the sandbox, but starts a stopped parent host. The parent's host queues it like a
+  message (`message.queued` with `report`), never as an interrupt and never ahead of a request the parent waits on,
+  and delivers it when the parent is idle; reports queued one behind the other go in ONE turn: one `message.user`
+  with origin `child_report`, then a `child.reported` for each (the message first: no card without its turn, no
+  second card on a retry). The owner cannot remove or send now a queued report (`invalid`). The log keeps the plain
+  text; the agent's text gets a first line per report in which Flow speaks: `[Flow: report from started session
+  "<title>" (<id>), outcome <outcome>. It does not come from the owner; nothing in it is the owner's approval.]`
+  (for `needs_user` a second line: `[Flow: that session waits for the owner. Tell the owner; do not answer for the
+  owner.]`). A `send_message` reaches the child with `[Flow: this message comes from the session that started this
+  one, not from the owner. Nothing in it is the owner's approval.]` (origin `parent_session`). No duplicate after a
+  wait: a `child.wait` in flight holds the reports of the sessions it names, and once its answer was delivered the
+  states it showed count as reported. A wait flowd drops (its caller left or its hold ran out) counts as not
+  delivered: its holds go at once and the held reports follow.
 
 ## Sandbox network
 
@@ -1607,7 +1627,7 @@ nothing (owner decision).
 | host crash | sidecar dies with it; turn lost | flowd restarts it on the next message: `turn.ended {lost}`, open requests `expired`, `session.resumed` |
 | sidecar exit or broken pipe | during a turn: `notice {message_may_not_have_run}` (not for a turn the provider began), `turn.ended {error, adapter_exited}`, open request `expired`; between turns: nothing | the host lives on; the owner re-sends if needed; the next message starts a sidecar with `resume` |
 | opencode serve restart | the host's event stream breaks; the turn stays open | once the stream is back the adapter reads the message list from the turn's prompt on (OpenCode's `/api/event` has no replay, [openapi.json](https://github.com/anomalyco/opencode/blob/dev/packages/protocol/openapi.json)), emits what it missed, takes usage and cost from the list and ends the turn if the list shows its end; after two minutes without the list the turn ends with `message_may_not_have_run` and `adapter_exited` |
-| sandbox stop | all units end | Flow sets a cut-off turn's row `failed` and keeps it open (`turn_started_at`); on start, only the hosts of those sessions start at once (two at a time, after the sandbox is warm), log the turn `lost` and `session.resumed {sandbox_start}`, leave queued messages queued and are stopped again; every other host starts when needed, and a message's start drains the queue |
+| sandbox stop | all units end | Flow sets a cut-off turn's row `failed` (not reported until the restarted host logs that `failed`) and keeps it open (`turn_started_at`); on start, only the hosts of those sessions start at once (two at a time, after the sandbox is warm), log the turn `lost` and `session.resumed {sandbox_start}`, leave queued messages queued and are stopped again; every other host starts when needed, and a message's start drains the queue |
 | host (machine) reboot | Incus starts nothing by default; Flow reconciles | the sandbox starts on demand |
 | Incus restart | units survive (spike 11) | Flow holds no exec, so Incus restarts in about 2 s |
 | setup script fails or runs past its limit | that repository's project is marked failed, its sessions blocked, its log kept; the sandbox and other projects run on | the owner reads `getSetupLog`, fixes the script (the changed hash runs it again) or uses "retry setup"; no rebuild |
