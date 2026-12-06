@@ -1002,44 +1002,28 @@ describe("stdio loop against a stand-in SDK", () => {
         "toolu_H",
         { signal },
       );
-    // Outside auto and plan's Flow-defined types only the input is
-    // rewritten: no permission decision of the hook's own.
+    // Outside auto and plan only the input is rewritten: no permission
+    // decision of the hook's own.
     const rewritten = (updatedInput: Record<string, unknown>) => ({
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
         updatedInput,
       },
     });
-    const allowed = (updatedInput: Record<string, unknown>) => ({
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        permissionDecision: "allow",
-        updatedInput,
-      },
-    });
 
-    // In auto a rewritten call is also allowed, whatever its type: the
-    // classifier's review would not cover the changed input.
+    // In auto and plan a rewritten call is also allowed: the classifier's
+    // review would not cover the changed input.
     const input = { prompt: "p", subagent_type: "Explore" };
     const foreground = { ...input, run_in_background: false };
-    expect(await call("Agent", input, "auto")).toEqual(allowed(foreground));
-    const general = { prompt: "p", subagent_type: "general-purpose" };
-    expect(await call("Agent", general, "auto")).toEqual(
-      allowed({ ...general, run_in_background: false }),
-    );
-
-    // In plan only a type Flow defined is allowed; a session without a role
-    // defines none, so every call gets the input alone, built-in names
-    // included (a filesystem definition may take them).
-    for (const type of ["Explore", "Plan", "general-purpose"]) {
-      const typed = { prompt: "p", subagent_type: type };
-      expect(await call("Agent", typed, "plan")).toEqual(
-        rewritten({ ...typed, run_in_background: false }),
-      );
+    for (const mode of ["auto", "plan"]) {
+      expect(await call("Agent", input, mode)).toEqual({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "allow",
+          updatedInput: foreground,
+        },
+      });
     }
-    expect(await call("Agent", { prompt: "p" }, "plan")).toEqual(
-      rewritten({ prompt: "p", run_in_background: false }),
-    );
     for (const mode of [
       "default",
       "acceptEdits",
@@ -1170,18 +1154,9 @@ describe("stdio loop against a stand-in SDK", () => {
   });
 
   it("sets the model and effort of every subagent call by the policy", async () => {
-    // The first turn has no init, so the start check runs only in the
-    // second: until then plan allows nothing.
     const sdk = fakeSDK([
       async (ctx) => {
-        ctx.supportedAgents = async () => [
-          { name: "implementer", description: "Implements a briefed change" },
-          { name: "Explore", description: "Searches" },
-        ];
-        let u = await ctx.next();
-        ctx.emit(result(u));
-        u = await ctx.next();
-        ctx.emit(init());
+        const u = await ctx.next();
         ctx.emit(result(u));
         await ctx.next();
       },
@@ -1190,6 +1165,7 @@ describe("stdio loop against a stand-in SDK", () => {
     h.start(ROLE);
     h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
     await h.kind("turn.ended");
+    await h.close();
     const hook = sdk.calls[0].options.hooks?.PreToolUse?.[0].hooks[0];
     expect(hook).toBeDefined();
     const signal = new AbortController().signal;
@@ -1218,6 +1194,62 @@ describe("stdio loop against a stand-in SDK", () => {
         updatedInput,
       },
     });
+
+    // In auto and plan every type is allowed with the policy's input, a
+    // type Flow defined as much as a built-in's name; in default none gets
+    // a decision.
+    const cases: [Record<string, unknown>, Record<string, unknown>][] = [
+      [
+        { prompt: "p", subagent_type: "Explore", model: "opus" },
+        { prompt: "p", subagent_type: "Explore", run_in_background: false },
+      ],
+      [
+        { prompt: "p", subagent_type: "Plan", model: "haiku" },
+        {
+          prompt: "p",
+          subagent_type: "Plan",
+          effort: "low",
+          run_in_background: false,
+        },
+      ],
+      [
+        { prompt: "p", subagent_type: "general-purpose", model: "opus" },
+        {
+          prompt: "p",
+          subagent_type: "general-purpose",
+          model: "haiku",
+          effort: "low",
+          run_in_background: false,
+        },
+      ],
+    ];
+    for (const [input, updatedInput] of cases) {
+      for (const mode of ["auto", "plan"]) {
+        expect(await call("Agent", input, mode)).toEqual({
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "allow",
+            updatedInput,
+          },
+        });
+      }
+      expect(await call("Agent", input, "default")).toEqual(
+        rewritten(updatedInput),
+      );
+    }
+    // A fork stays refused in every mode.
+    for (const mode of ["auto", "plan", "default"]) {
+      expect(
+        await call("Agent", { prompt: "p", subagent_type: "fork" }, mode),
+      ).toEqual({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason:
+            "A fork runs on this session's model and effort, which this session's role does not allow. Use a named subagent instead.",
+        },
+      });
+    }
 
     // A defined type runs on its definition: the call's fields go.
     expect(
@@ -1275,58 +1307,6 @@ describe("stdio loop against a stand-in SDK", () => {
         run_in_background: false,
       }),
     );
-    // In plan only a type Flow defined is allowed, and only once the start
-    // check completed; before, a defined type gets the input alone.
-    const explore = { prompt: "p", subagent_type: "Explore", model: "opus" };
-    expect(await call("Agent", explore, "plan")).toEqual(
-      rewritten({
-        prompt: "p",
-        subagent_type: "Explore",
-        run_in_background: false,
-      }),
-    );
-    h.send("message.send", { messageId: "m2", text: "hi", origin: "user" });
-    await h.kind("turn.ended");
-    await new Promise((r) => setImmediate(r));
-    expect(sdk.calls[0].agentQueries).toBe(1);
-    expect(await call("Agent", explore, "plan")).toEqual({
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        permissionDecision: "allow",
-        updatedInput: {
-          prompt: "p",
-          subagent_type: "Explore",
-          run_in_background: false,
-        },
-      },
-    });
-    // An inherited or any other type gets the input alone, rewritten by the
-    // policy all the same.
-    expect(
-      await call("Agent", { prompt: "p", subagent_type: "Plan" }, "plan"),
-    ).toEqual(
-      rewritten({
-        prompt: "p",
-        subagent_type: "Plan",
-        effort: "low",
-        run_in_background: false,
-      }),
-    );
-    expect(
-      await call(
-        "Agent",
-        { prompt: "p", subagent_type: "general-purpose" },
-        "plan",
-      ),
-    ).toEqual(
-      rewritten({
-        prompt: "p",
-        subagent_type: "general-purpose",
-        model: "haiku",
-        effort: "low",
-        run_in_background: false,
-      }),
-    );
     // A fork runs on the session's model whatever the call says: refused.
     expect(
       await call("Agent", {
@@ -1347,7 +1327,6 @@ describe("stdio loop against a stand-in SDK", () => {
       await call("Bash", { command: "sleep 9", run_in_background: true }),
     ).toEqual({});
     expect(await call("TaskCreate", { subject: "s" })).toEqual({});
-    await h.close();
   });
 
   it("a policy without effort removes the call's effort, inherited types included", async () => {
@@ -1500,11 +1479,20 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(ok.sdk.calls[0].agentQueries).toBe(1);
 
     // Both lost: one notice naming both, whatever number of inits follow;
-    // a call of the lost Explore runs the built-in under the policy, and in
-    // plan it is not allowed.
+    // a call of the lost Explore runs the built-in under the policy.
+    // In auto and plan it is allowed like any other type; in default it
+    // gets no decision.
     const lost = await run([lostBoth], [3], async (sdk) => {
       const hook = sdk.calls[0].options.hooks?.PreToolUse?.[0].hooks[0];
-      for (const mode of [undefined, "plan"]) {
+      const updatedInput = {
+        prompt: "p",
+        subagent_type: "Explore",
+        model: "haiku",
+        effort: "low",
+        run_in_background: false,
+      };
+      for (const mode of [undefined, "default", "auto", "plan"]) {
+        const reviewed = mode === "auto" || mode === "plan";
         expect(
           await hook!(
             {
@@ -1525,16 +1513,12 @@ describe("stdio loop against a stand-in SDK", () => {
             "toolu_H",
             { signal: new AbortController().signal },
           ),
+          mode,
         ).toEqual({
           hookSpecificOutput: {
             hookEventName: "PreToolUse",
-            updatedInput: {
-              prompt: "p",
-              subagent_type: "Explore",
-              model: "haiku",
-              effort: "low",
-              run_in_background: false,
-            },
+            ...(reviewed && { permissionDecision: "allow" }),
+            updatedInput,
           },
         });
       }
