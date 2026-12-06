@@ -4,6 +4,7 @@ package supervisor
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path"
 	"strconv"
@@ -45,7 +46,7 @@ func removeEmptyDirNoFollow(root, rel string) error {
 }
 
 // openRootNoFollow opens the directory rel below root as an os.Root without following any link below root, rel's last
-// component included: a link anywhere on the way fails the open (ELOOP). The Root is reopened from the descriptor
+// component included: a link anywhere on the way fails the open (ELOOP, errPlantedLink). The Root is reopened from the descriptor
 // openat2 resolved, so nothing swapped in after that open is followed to it.
 func openRootNoFollow(root, rel string) (*os.Root, error) {
 	base, dir, name, err := splitBelow(root, rel)
@@ -62,7 +63,7 @@ func openRootNoFollow(root, rel string) (*os.Root, error) {
 		Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_BENEATH,
 	})
 	if err != nil {
-		return nil, err
+		return nil, linkRefused(err)
 	}
 	defer func() { _ = unix.Close(fd) }()
 	return os.OpenRoot("/proc/self/fd/" + strconv.Itoa(fd))
@@ -84,9 +85,18 @@ func openParentNoFollow(root, rel string) (fd int, name string, err error) {
 		Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_BENEATH,
 	})
 	if err != nil {
-		return -1, "", err
+		return -1, "", linkRefused(err)
 	}
 	return fd, name, nil
+}
+
+// linkRefused marks openat2's refusal of a link on the way (ELOOP under RESOLVE_NO_SYMLINKS) as errPlantedLink; the
+// errno stays in the chain.
+func linkRefused(err error) error {
+	if errors.Is(err, unix.ELOOP) {
+		return fmt.Errorf("%w: %w", errPlantedLink, err)
+	}
+	return err
 }
 
 // removeAt removes name in the directory dirfd: a directory with its entries first, anything else (a link included)

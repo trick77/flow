@@ -212,13 +212,17 @@ var (
 	cgroupTermRE     = cgroupUnitRE(strings.TrimSuffix(layout.TerminalUnit(""), ".service"))
 	cgroupJobRE      = cgroupUnitRE(strings.TrimSuffix(layout.JobUnit(""), ".service"))
 	cgroupOpenCodeRE = regexp.MustCompile(cgroupSystemUnitRE + regexp.QuoteMeta(layout.OpenCodeUnit) + `(/|$)`)
-	// cgroupDockerRE: the rootful daemon (with docker-proxy) and its containers in the system slice, the agent's
-	// rootless daemon (with rootlesskit) and its containers under the agent's user manager. Nowhere else: below a
-	// user manager the agent names its units, and another user's manager is not the agent's docker.
-	cgroupDockerRE = regexp.MustCompile(cgroupLineRE + `(/system\.slice/(docker\.service|docker-[^/]+\.scope)` +
+	// cgroupDockerRE: the rootful daemon (with docker-proxy) in the system slice and its containers in a chain of
+	// slices below the root (system.slice, or the slice of --cgroup-parent), the agent's rootless daemon (with
+	// rootlesskit) in its user manager's app.slice and its containers in a chain of slices below that manager.
+	// Nowhere else: another user's manager is not the agent's docker, and a slice chain holds no unit in between.
+	cgroupDockerRE = regexp.MustCompile(cgroupLineRE + `(/system\.slice/docker\.service|` + cgroupDockerScopeRE +
 		`|/user\.slice/user-` + strconv.Itoa(layout.AgentUID) + `\.slice/user@` + strconv.Itoa(layout.AgentUID) +
-		`\.service/(app\.slice/docker\.service|user\.slice/docker-[^/]+\.scope))(/|$)`)
+		`\.service(/app\.slice/docker\.service|` + cgroupDockerScopeRE + `))(/|$)`)
 )
+
+// cgroupDockerScopeRE is a container's scope below a chain of one or more slices.
+const cgroupDockerScopeRE = `(/[^/]+\.slice)+/docker-[^/]+\.scope`
 
 // unitOfCgroup is the unit a /proc/<pid>/cgroup puts the process in: kind session, term or job with the unit's id,
 // opencode, docker (the daemon, docker-proxy, a container's scope; on a rootless image the listener is rootlesskit in

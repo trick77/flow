@@ -373,30 +373,22 @@ func (s *Supervisor) pruneIn(root *os.Root, sessionID string) {
 	}
 }
 
-// openLogRoot opens the session's log directory as an os.Root, reached through an os.Root on layout.Logs: the
-// directory is the agent's, and a link at its name must not lead flowd off the work volume's logs. A missing one is
-// ErrNotFound.
+// openLogRoot opens the session's log directory as an os.Root without following a link below the work volume, its
+// own name included (openRootNoFollow): the directory is the agent's, and a link there is refused (errPlantedLink),
+// never followed, not even to another directory of the logs. A missing one is ErrNotFound.
 func (s *Supervisor) openLogRoot(sessionID string) (*os.Root, error) {
-	logs, err := os.OpenRoot(s.p(layout.Logs))
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, sessionID)
-		}
-		return nil, err
+	vol, rel, ok := s.volumeOf(s.p(layout.SessionLogDir(sessionID)))
+	if !ok {
+		return nil, fmt.Errorf("session log directory of %s lies below no volume", sessionID)
 	}
-	defer func() { _ = logs.Close() }()
-	name := path.Base(layout.SessionLogDir(sessionID))
-	fi, err := logs.Lstat(name)
+	r, err := openRootNoFollow(vol, rel)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, sessionID)
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("session log directory of %s: %w", sessionID, err)
 	}
-	if !fi.IsDir() {
-		return nil, fmt.Errorf("session log directory %s is not a directory", name)
-	}
-	return logs.OpenRoot(name)
+	return r, nil
 }
 
 func checkAttachmentNames(sessionID, attachmentID string) error {

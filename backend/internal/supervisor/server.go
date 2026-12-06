@@ -184,7 +184,7 @@ func (s *Supervisor) events(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	_ = s.log(id).r.Follow(ctx, after, wake, func(e event.Event) bool {
+	err = s.log(id).r.Follow(ctx, after, wake, func(e event.Event) bool {
 		return send(sw, e) == nil
 	}, func(last int64) {
 		// The read-back is over: the client shows what it has without waiting for a quiet stream.
@@ -193,6 +193,10 @@ func (s *Supervisor) events(w http.ResponseWriter, r *http.Request) {
 			cancel()
 		}
 	})
+	// A refused log ends every stream empty and the client reconnects: the journal says why, once per stream.
+	if errors.Is(err, errEventLog) || errors.Is(err, errPlantedLink) {
+		s.o.Log.Warn("event log refused", "session", id, "err", err)
+	}
 }
 
 func send(sw *ssewire.Writer, e event.Event) error {

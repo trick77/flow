@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path"
 	"path/filepath"
@@ -315,7 +317,7 @@ func TestWriteSpec_roundTrip(t *testing.T) {
 	}
 }
 
-// A link in place of the session's log directory, to a valid spec: never read, and a plain error (nothing to set
+// A link in place of the session's log directory, to a valid spec: never read, and errPlantedLink (nothing to set
 // aside), not badSpec.
 func TestReadSpec_refusesALinkOnTheWay(t *testing.T) {
 	linkTargets(t, nil, func(t *testing.T, r *anchorRig) {
@@ -335,8 +337,8 @@ func TestReadSpec_refusesALinkOnTheWay(t *testing.T) {
 		r.plant(t, layout.SessionLogDir("s1"))
 		r.seal(t)
 		sp, err := r.s.readSpec("s1")
-		if err == nil || errors.Is(err, errBadSpec) || errors.Is(err, flowdproto.ErrNotFound) {
-			t.Errorf("readSpec through a link: %+v, %v; want a plain error", sp, err)
+		if !errors.Is(err, errPlantedLink) || errors.Is(err, errBadSpec) || errors.Is(err, flowdproto.ErrNotFound) {
+			t.Errorf("readSpec through a link: %+v, %v; want errPlantedLink", sp, err)
 		}
 		r.unchanged(t)
 	})
@@ -493,5 +495,131 @@ func TestClone_replaces(t *testing.T) {
 	}
 	if _, err := os.Lstat(stale); !os.IsNotExist(err) {
 		t.Errorf("temporary clone left: %v", err)
+	}
+}
+
+// plantedLogDir is a rig whose session s1 has its log directory replaced by a link to a target holding a valid spec
+// of s1 (and the rig's sentinel), sealed.
+func plantedLogDir(t *testing.T, r *anchorRig) {
+	t.Helper()
+	if err := r.s.mkdirAgent(r.s.p(layout.SessionLogDir("s1"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.writeSpec(testSpec()); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(r.s.p(layout.SessionSpecFile("s1")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.target, "spec.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.plant(t, layout.SessionLogDir("s1"))
+	r.seal(t)
+}
+
+// A link in place of the session's log directory does not wedge the session: the archive check answers as for a
+// session without a spec, the busy poll skips it, the archive answers ErrNotFound (which Flow counts as done), and
+// the log drop removes the link itself, never its target.
+func TestPlantedLogDir_doesNotWedgeTheArchive(t *testing.T) {
+	linkTargets(t, nil, func(t *testing.T, r *anchorRig) {
+		plantedLogDir(t, r)
+		units := newUnits()
+		s := New(Options{Root: r.root, Units: listFirst{units, layout.HostUnit("s1")}, Run: &fakeRun{},
+			Log: slog.New(slog.DiscardHandler)})
+		ctx := context.Background()
+		if loss, err := s.ArchiveCheck(ctx, "s1"); err != nil || !loss.Empty() {
+			t.Errorf("archive check = %+v, %v; want nothing lost", loss, err)
+		}
+		if s.openCodeBusy(ctx) {
+			t.Error("a session behind a link counted as busy")
+		}
+		if err := s.StopSession(ctx, "s1", true); !errors.Is(err, flowdproto.ErrNotFound) {
+			t.Errorf("archive = %v, want ErrNotFound", err)
+		}
+		if err := s.DropSessionLog(ctx, "s1"); err != nil {
+			t.Errorf("log drop = %v", err)
+		}
+		if _, err := os.Lstat(r.s.p(layout.SessionLogDir("s1"))); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("link kept: %v", err)
+		}
+		r.unchanged(t)
+	})
+}
+
+// writeSpec renames a new spec over the name while readers hold no lock: a read in between never sees badSpec.
+func TestReadSpec_concurrentRewrites(t *testing.T) {
+	t.Parallel()
+	r := newAnchorRig(t, nil, false)
+	if err := r.s.mkdirAgent(r.s.p(layout.SessionLogDir("s1"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.writeSpec(testSpec()); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		for range 300 {
+			if err := r.s.writeSpec(testSpec()); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	for reads := 0; ; reads++ {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reads == 0 {
+				t.Log("no read ran during the rewrites")
+			}
+			return
+		default:
+		}
+		if _, err := r.s.readSpec("s1"); err != nil {
+			t.Fatalf("read %d during rewrites: %v", reads, err)
+		}
+	}
+}
+
+// openLogRoot refuses a link in place of the session's log directory, to a directory outside the volume or inside it.
+func TestOpenLogRoot_refusesALink(t *testing.T) {
+	linkTargets(t, nil, func(t *testing.T, r *anchorRig) {
+		r.plant(t, layout.SessionLogDir("s1"))
+		root, err := r.s.openLogRoot("s1")
+		if err == nil {
+			_ = root.Close()
+		}
+		if !errors.Is(err, errPlantedLink) {
+			t.Errorf("openLogRoot through a link = %v, want errPlantedLink", err)
+		}
+	})
+}
+
+// A refused event log ends the stream empty; the refusal is logged once with the session.
+func TestEvents_logsARefusedLog(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeSpecFile(t, root, "s1")
+	outside := filepath.Join(root, "outside")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeLog(t, filepath.Join(outside, "events.jsonl"), "s1")
+	if err := os.Symlink(filepath.Join(outside, "events.jsonl"), filepath.Join(root, layout.EventLog("s1"))); err != nil {
+		t.Fatal(err)
+	}
+	logs := &syncBuffer{}
+	s := New(Options{Root: root, Units: newUnits(), Run: &fakeRun{}, Log: slog.New(slog.NewTextHandler(logs, nil))})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.SetPathValue("id", "s1")
+	s.events(httptest.NewRecorder(), req)
+	got := logs.String()
+	if n := strings.Count(got, "event log refused"); n != 1 || !strings.Contains(got, "session=s1") {
+		t.Errorf("logged %d refusals, want 1 naming the session:\n%s", n, got)
 	}
 }

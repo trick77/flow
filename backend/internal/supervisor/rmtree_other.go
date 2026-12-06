@@ -58,10 +58,21 @@ func openRootNoFollow(root, rel string) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	if fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir() {
-		return nil, fmt.Errorf("%s: not a directory or a link", p)
+	if err := refuseNonDir(p, fi); err != nil {
+		return nil, err
 	}
 	return os.OpenRoot(p)
+}
+
+// refuseNonDir refuses p unless fi (its Lstat) is a directory: a link is errPlantedLink, as the Linux version's ELOOP.
+func refuseNonDir(p string, fi fs.FileInfo) error {
+	switch {
+	case fi.Mode()&fs.ModeSymlink != 0:
+		return fmt.Errorf("%s: %w", p, errPlantedLink)
+	case !fi.IsDir():
+		return fmt.Errorf("%s: not a directory", p)
+	}
+	return nil
 }
 
 // checkBelowNoLink is rel's path below root, refused when one of its ancestors below root is a link.
@@ -78,8 +89,8 @@ func checkBelowNoLink(root, rel string) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			if fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir() {
-				return "", fmt.Errorf("%s: not a directory or a link on the way", p)
+			if err := refuseNonDir(p, fi); err != nil {
+				return "", err
 			}
 		}
 	}
