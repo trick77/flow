@@ -22,6 +22,7 @@ import (
 // Stop-with-remove (archive) is the owner's drop: a worktree with untracked work and a branch with a commit of its own
 // go, with the session directory and its claim.
 func TestStopWithRemove_dropsADirtyWorktree(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit", "trick77/ship")); err != nil {
@@ -61,6 +62,7 @@ func TestStopWithRemove_dropsADirtyWorktree(t *testing.T) {
 
 // A session directory another session claims is never touched by an archive: not its worktree, branch or directory.
 func TestStopWithRemove_claimOfAnotherSession(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
@@ -86,6 +88,7 @@ func TestStopWithRemove_claimOfAnotherSession(t *testing.T) {
 // A spec.json the agent edited to name another directory never aims stop-with-remove at it: that directory's files
 // stay.
 func TestStopWithRemove_specDirOutsideSessions(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
@@ -123,6 +126,7 @@ func TestStopWithRemove_specDirOutsideSessions(t *testing.T) {
 // A spec.json the agent edited to name another session's branch never has archive delete it: the worktree goes, the
 // foreign branch stays.
 func TestStopWithRemove_foreignBranch(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
@@ -160,6 +164,7 @@ func TestStopWithRemove_foreignBranch(t *testing.T) {
 // Archive drops the session's Claude state (transcript, its directory, session-env) and the SDK recording; a
 // projects directory left empty goes too. The log, the spec and another session's transcript stay.
 func TestStopWithRemove_dropsClaudeState(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	const id, other = "3f2a6c1e", "9d1e4b7a" // short: the host socket's path under a temporary root has a length limit
@@ -207,6 +212,7 @@ func TestStopWithRemove_dropsClaudeState(t *testing.T) {
 // Archiving works after the base ref is gone (fetch --prune after an upstream rename): the branch is deleted all the
 // same.
 func TestStopWithRemove_baseRefGone(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
@@ -228,6 +234,7 @@ func TestStopWithRemove_baseRefGone(t *testing.T) {
 // A host that accepts on its socket but never answers costs Session no more than its caller's deadline, and is
 // reported by its unit state and its log.
 func TestSession_stalledHost(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	const id = "stall"
@@ -289,6 +296,7 @@ func writeSpecFile(t *testing.T, root, id string) {
 // Session of a session without a running host reads its log on from where the last read ended, with one reader kept
 // per session: a line before that point is never parsed again. Stop-with-remove drops the reader.
 func TestSession_readsTheLogOnFromTheLastRead(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const id = "s1"
 	writeSpecFile(t, root, id)
@@ -356,6 +364,7 @@ func (f failWorktreeRemove) Run(ctx context.Context, c Cmd) ([]byte, error) {
 
 // A worktree git cannot remove is removed by flowd itself; git forgets it and the branch goes as before.
 func TestStopWithRemove_worktreeGitCannotRemove(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {

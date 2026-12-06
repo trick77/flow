@@ -133,7 +133,7 @@ func TestSetupJob_runsOnceAndRecordsWhatRan(t *testing.T) {
 	if n := runs(t, counter); n != 1 {
 		t.Errorf("the script ran %d times", n)
 	}
-	props := strings.Join(r.units.rootProps[layout.JobUnit(setupSpec.ID)], " ")
+	props := strings.Join(r.units.rootPropsOf(layout.JobUnit(setupSpec.ID)), " ")
 	for _, p := range []string{"MemoryMax=1073741824", "CPUQuota=200%", "TasksMax=512", "RuntimeMaxSec=1250",
 		"EnvironmentFile=" + r.root + layout.JobEnvFile(setupSpec.ID)} {
 		if !strings.Contains(props, p) {
@@ -150,6 +150,7 @@ func TestSetupJob_runsOnceAndRecordsWhatRan(t *testing.T) {
 
 // A failing script and one past its time limit end the job with their status, the log telling why.
 func TestSetupJob_failureAndTimeout(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	setupSpec := specOf(r.setupRepo("echo building\nexit 3\n"))
 	if _, err := r.api.StartJob(context.Background(), setupSpec); err != nil {
@@ -188,6 +189,7 @@ func TestSetupJob_failureAndTimeout(t *testing.T) {
 // A job still running across a flowd restart is found again and reported, never started a second time; one whose
 // unit was stopped under it (no result) runs again from line 1.
 func TestSetupJob_flowdRestartAndCutOff(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	counter := filepath.Join(t.TempDir(), "count")
 	setupSpec := specOf(r.setupRepo("echo ran >> " + counter + "\nsleep 1\necho finished\n"))
@@ -235,6 +237,7 @@ func TestSetupJob_flowdRestartAndCutOff(t *testing.T) {
 // A unit stop signals every process of the unit: a script killed by it a moment before the runner's own stop
 // arrives records no result (the job is cut off and runs again), never a failure.
 func TestRunJob_stopSignalIsNoResult(t *testing.T) {
+	t.Parallel()
 	dir, out := t.TempDir(), t.TempDir()
 	pidFile := filepath.Join(out, "pid")
 	gitRun(t, dir, "init", "--quiet", "--initial-branch=master")
@@ -272,6 +275,7 @@ func TestRunJob_stopSignalIsNoResult(t *testing.T) {
 // Only a committed regular file counts: a link at .flow/setup.sh is no setup script, a wrong id or kind is refused,
 // and a link planted at a log's name is never read through.
 func TestSetupJob_refusals(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	st := r.setupRepo("echo hi\n")
 	setupSpec := specOf(st)
@@ -351,6 +355,7 @@ func TestSetupJob_refusals(t *testing.T) {
 // The log keeps whole lines, cuts long ones and stops at its bound with a closing count; the script's environment
 // has git identity and caches but no Claude credential or MCP token.
 func TestJobLog_boundsAndEnvironment(t *testing.T) {
+	t.Parallel()
 	f, err := os.Create(filepath.Join(t.TempDir(), "log"))
 	if err != nil {
 		t.Fatal(err)
@@ -396,6 +401,7 @@ func TestJobLog_boundsAndEnvironment(t *testing.T) {
 // A fetch that fails on a working checkout (the remote away) is no failure: the checkout is reported as it was,
 // its script from the last fetch, with the fetch's error.
 func TestEnsureRepo_failedFetchKeepsTheCheckout(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	st := r.setupRepo("true\n")
 	bare := filepath.Join(r.base, "trick77/setup.git")
@@ -422,6 +428,7 @@ func TestEnsureRepo_failedFetchKeepsTheCheckout(t *testing.T) {
 // A default branch the remote no longer has (renamed, pruned by the fetch) reads the script from origin/HEAD's
 // branch; with that one gone too there is no script, never a failed checkout.
 func TestEnsureRepo_prunedDefaultBranch(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	st := r.setupRepo("true\n")
 	bare := filepath.Join(r.base, "trick77/setup.git")

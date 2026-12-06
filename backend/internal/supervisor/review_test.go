@@ -39,6 +39,7 @@ func gitOut(t *testing.T, dir string, args ...string) string {
 // Finding 1: a creation that fails while its worktrees are being made can be undone by stop-with-remove, and the
 // name is free again afterwards.
 func TestFailedCreationCanBeUndone(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "same", "trick77/toolkit", "trick77/missing")); err == nil {
@@ -57,6 +58,7 @@ func TestFailedCreationCanBeUndone(t *testing.T) {
 
 // Stopping a unit that never started (a creation that failed before its host) is not an error: the undo goes on.
 func TestSystemdStop_unitNotLoaded(t *testing.T) {
+	t.Parallel()
 	// systemctl says "Failed to stop u.service: Unit u.service not loaded."; the match is on "not loaded".
 	f := &fakeRun{err: errors.New("systemctl stop u.service: exit status 5: unit u.service not loaded")}
 	if err := (Systemd{Run: f}).Stop(context.Background(), "u.service"); err != nil {
@@ -70,6 +72,7 @@ func TestSystemdStop_unitNotLoaded(t *testing.T) {
 
 // Finding 4: stop-with-remove completes when an earlier attempt already removed a worktree.
 func TestStopWithRemove_isRetryable(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit", "trick77/ship")); err != nil {
@@ -93,6 +96,7 @@ func TestStopWithRemove_isRetryable(t *testing.T) {
 // base, one with commits of its own is refused and kept. Stop-with-remove deletes a session's branch, commits of its
 // own or not.
 func TestLeftoverBranches(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit", DefaultBranch: "master"}); err != nil {
@@ -156,6 +160,7 @@ func TestLeftoverBranches(t *testing.T) {
 
 // Finding 10, through the real host: the command result says whether the message was queued.
 func TestCommand_reportsQueued(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
@@ -178,6 +183,7 @@ func TestCommand_reportsQueued(t *testing.T) {
 
 // Finding 9: an id that is not a layout name never reaches the filesystem, on any route.
 func TestInvalidSessionIDs(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	for _, path := range []string{"/v1/sessions/%2e%2e", "/v1/sessions/..%2fetc", "/v1/sessions/Bad.Name",
 		"/v1/sessions/%2e%2e/events", "/v1/sessions/Bad.Name?remove=true"} {

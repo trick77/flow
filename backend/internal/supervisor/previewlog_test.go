@@ -62,6 +62,7 @@ func samePreviewLog(a, b flowdproto.PreviewLog) bool {
 // A put through flowdclient and the handler writes the file, a second replaces it without a temp file left; a drop
 // removes it and a second drop is no error.
 func TestPreviewLog_putReplaceDrop(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	first := testPreviewLog("/first")
@@ -95,6 +96,7 @@ func TestPreviewLog_putReplaceDrop(t *testing.T) {
 
 // An unknown session or a bad id is refused and writes nothing; a body over the limit is 413.
 func TestPreviewLog_refusals(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	if err := r.api.PutPreviewLog(ctx, "nope", testPreviewLog("/")); !errors.Is(err, flowdproto.ErrNotFound) {
@@ -138,6 +140,7 @@ func TestPreviewLog_refusals(t *testing.T) {
 
 // An archive (StopSession with remove) removes the session's preview log; a plain stop keeps it.
 func TestPreviewLog_archiveRemoves(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	if err := r.api.PutPreviewLog(ctx, "s1", testPreviewLog("/")); err != nil {
@@ -160,6 +163,7 @@ func TestPreviewLog_archiveRemoves(t *testing.T) {
 
 // An archive whose spec cannot be read still removes the preview log; the archive itself may fail.
 func TestPreviewLog_archiveCorruptSpecRemoves(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	if err := r.api.PutPreviewLog(ctx, "s1", testPreviewLog("/")); err != nil {
@@ -176,6 +180,7 @@ func TestPreviewLog_archiveCorruptSpecRemoves(t *testing.T) {
 
 // dropSession (a project's cleanup) removes the session's preview log; a plain stop keeps it.
 func TestPreviewLog_dropSessionRemoves(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	if err := r.api.PutPreviewLog(ctx, "s1", testPreviewLog("/")); err != nil {

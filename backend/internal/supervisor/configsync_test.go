@@ -83,6 +83,7 @@ func readFile(t *testing.T, p string) string {
 // The first sync clones and writes the memory link; the next pulls a new commit, and starting it prunes the earlier
 // sync's result and log but no setup job's.
 func TestConfigSync_cloneThenPull(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	setupSpec := specOf(r.setupRepo("echo hi\n"))
 	ctx := context.Background()
@@ -108,7 +109,7 @@ func TestConfigSync_cloneThenPull(t *testing.T) {
 		lines[len(lines)-1] != "[flow] synced "+first.Commit[:12]+", 2 files; memory link written" {
 		t.Errorf("log %q", lines)
 	}
-	props := strings.Join(r.units.rootProps[layout.JobUnit(syncSpec("1").ID)], " ")
+	props := strings.Join(r.units.rootPropsOf(layout.JobUnit(syncSpec("1").ID)), " ")
 	if !strings.Contains(props, "EnvironmentFile="+r.root+layout.JobEnvFile(syncSpec("1").ID)) {
 		t.Errorf("unit props %q", props)
 	}
@@ -143,6 +144,7 @@ func TestConfigSync_cloneThenPull(t *testing.T) {
 // A checkout with local commits, local changes or another origin, and a directory with files but no checkout, are
 // left as they are (exit 2), the memory file too.
 func TestConfigSync_refusesWhatItCannotFastForward(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	work := configRemote(t, r.base)
 	if st := r.sync("1"); st.ExitCode != 0 {
@@ -214,6 +216,7 @@ func TestConfigSync_refusesWhatItCannotFastForward(t *testing.T) {
 
 // A memory file of the owner's (no marker) is never touched; a marked one goes when the repository drops common.md.
 func TestConfigSync_memoryLink(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	configRemote(t, r.base)
 	own := "# my own memory\n"
@@ -259,6 +262,7 @@ func TestConfigSync_memoryLink(t *testing.T) {
 
 // Ids and repositories are checked; a config sync's id is a valid job id for reading.
 func TestConfigSync_refusals(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	for _, spec := range []flowdproto.JobSpec{
@@ -279,6 +283,7 @@ func TestConfigSync_refusals(t *testing.T) {
 // A clean checkout of the previous config repository is replaced by a clone of the new one; one with a commit of its
 // own stays.
 func TestConfigSync_repositoryChange(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	configRemote(t, r.base)
 	const other = "trick77/agent-config-b"
@@ -329,6 +334,7 @@ func TestConfigSync_repositoryChange(t *testing.T) {
 
 // A sync without a repository runs no git: it removes the sync's memory file, keeps the owner's and the checkout.
 func TestConfigSync_unlink(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	configRemote(t, r.base)
 	if st := r.sync("1"); st.ExitCode != 0 {
@@ -360,7 +366,7 @@ func TestConfigSync_unlink(t *testing.T) {
 		"[flow] unlinked: memory link kept (the owner's own file)" {
 		t.Errorf("log %q", lines)
 	}
-	if props := r.units.rootProps[layout.JobUnit(syncSpec("3").ID)]; props == nil {
+	if props := r.units.rootPropsOf(layout.JobUnit(syncSpec("3").ID)); props == nil {
 		t.Error("no unit started")
 	}
 }
@@ -368,6 +374,7 @@ func TestConfigSync_unlink(t *testing.T) {
 // Starting a sync prunes the log of an earlier one that was cut off (no result), never the current one's or a setup
 // job's.
 func TestConfigSync_prunesCutOffLogs(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	configRemote(t, r.base)
 	dir := filepath.Join(r.root, layout.JobDir)

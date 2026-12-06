@@ -102,7 +102,16 @@ func (u *procUnits) Start(_ context.Context, unit string, argv, props []string) 
 	u.started = append(u.started, unit)
 	go func() {
 		defer close(done)
-		_ = host.Run(ctx, argv[2:], "test", slog.New(slog.DiscardHandler))
+		// A host here shares the test process's descriptors: a command a parallel test forks holds the previous
+		// host's event log (and its lock) from fork to exec, which a host in its own process never meets. That
+		// refusal is retried for a moment; any other end of the host is final.
+		for deadline := time.Now().Add(5 * time.Second); ; {
+			err := host.Run(ctx, argv[2:], "test", slog.New(slog.DiscardHandler))
+			if !errors.Is(err, eventlog.ErrLocked) || ctx.Err() != nil || time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 		u.mu.Lock()
 		delete(u.running, unit)
 		u.mu.Unlock()
@@ -136,6 +145,13 @@ func (u *procUnits) StartRoot(_ context.Context, unit string, argv, props []stri
 		u.mu.Unlock()
 	}()
 	return nil
+}
+
+// rootPropsOf returns the systemd properties the root unit was started with, nil if it never was.
+func (u *procUnits) rootPropsOf(unit string) []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.rootProps[unit]
 }
 
 func (u *procUnits) State(_ context.Context, unit string) (flowdproto.UnitState, error) {
@@ -314,6 +330,7 @@ func kindIs(k event.EventKind) func(event.Event) bool {
 }
 
 func TestSessionLifecycle(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	st, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit", DefaultBranch: "master"})
@@ -438,6 +455,7 @@ func TestSessionLifecycle(t *testing.T) {
 }
 
 func TestRefusals(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	for name, err := range map[string]error{
@@ -523,6 +541,7 @@ func TestRefusals(t *testing.T) {
 // A host that accepts a command and never answers (stuck holding its lock) holds Command only as long as the
 // request lives: its end closes the connection.
 func TestCommand_stuckHostEndsWithTheRequest(t *testing.T) {
+	t.Parallel()
 	root, err := os.MkdirTemp("", "sv") // unix socket paths are short
 	if err != nil {
 		t.Fatal(err)
@@ -570,6 +589,7 @@ func TestCommand_stuckHostEndsWithTheRequest(t *testing.T) {
 // The spec lies in a directory the agent owns: a link planted at its name is replaced, never written through, and
 // a spec whose name or directory flowd did not write is refused, not acted on.
 func TestSpec_plantedLinkAndTamperedFields(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	s := New(Options{Root: root})
 	path := s.p(layout.SessionSpecFile("s1"))
@@ -633,6 +653,7 @@ func TestSpec_plantedLinkAndTamperedFields(t *testing.T) {
 // Parents flowd creates for an agent directory (/run/flow/sessions after a boot cleared the tmpfs) stay traversable
 // for the agent user, or its host cannot bind its socket.
 func TestMkdirAgent_parentsTraversable(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	s := New(Options{Root: root})
 	dir := filepath.Join(root, "run", "flow", "sessions", "s1")
@@ -651,6 +672,7 @@ func TestMkdirAgent_parentsTraversable(t *testing.T) {
 
 // An interrupted clone leaves .git without a HEAD; the next EnsureRepo must clone again, not fetch forever.
 func TestEnsureRepo_recoversFromAnInterruptedClone(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	broken := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
 	_ = os.MkdirAll(broken, 0o755)
@@ -667,6 +689,7 @@ func TestEnsureRepo_recoversFromAnInterruptedClone(t *testing.T) {
 // A session directory belongs to one session id: another session with the same name never adopts its worktrees;
 // the same session after a crash (worktrees made, spec not written) does; stop-and-remove frees the name.
 func TestEnsureSession_adoptsOnlyItsOwnWorktrees(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	spec := func(id string) flowdproto.SessionSpec {
@@ -698,6 +721,7 @@ func TestEnsureSession_adoptsOnlyItsOwnWorktrees(t *testing.T) {
 // its worktree (also after a repository is added), one made with several in the session directory, and a session
 // whose spec predates the choice keeps the session directory its provider session was recorded under.
 func TestEnsureSession_agentCwd(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	spec := func(id, name string, repos ...string) flowdproto.SessionSpec {
@@ -810,6 +834,7 @@ func TestEnsureSession_agentCwd(t *testing.T) {
 // meanwhile) keeps the first, and a session whose log exists without kept ones (from before) gets the defaults
 // (attribution off, no language, no instructions), not the current ones.
 func TestEnsureSession_keepsTheFirstPreferences(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	sv := New(Options{Root: r.root})
@@ -867,6 +892,7 @@ func TestEnsureSession_keepsTheFirstPreferences(t *testing.T) {
 // Role and agents come with every start and are stored as sent: a restart with other ones has those, nothing is
 // kept from the first start.
 func TestEnsureSession_storesTheSentRoleAndAgents(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	sv := New(Options{Root: r.root})
@@ -898,6 +924,7 @@ func TestEnsureSession_storesTheSentRoleAndAgents(t *testing.T) {
 // with a new one (the defaults over its log); no spec yet, or a spec from before the preferences were kept, is no
 // such case: no warning, nothing set aside.
 func TestEnsureSession_unreadableSpec(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	logs := &lockedBuffer{}
 	r.log = slog.New(slog.NewTextHandler(logs, nil))
@@ -1097,6 +1124,7 @@ func (u *lingerUnits) Stop(ctx context.Context, unit string) error {
 // A host whose unit is still loaded while it ends (deactivating: State reads inactive) is stopped before the next
 // start: systemd-run refuses a loaded name. (A failed one is collected at once under --collect.)
 func TestEnsureSession_clearsADeactivatingUnit(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	u := &lingerUnits{procUnits: r.units, loaded: map[string]flowdproto.UnitState{}}
 	r.over = u
@@ -1123,6 +1151,7 @@ func TestEnsureSession_clearsADeactivatingUnit(t *testing.T) {
 
 // The larger of ?after and Last-Event-ID wins: a client reconnecting by itself keeps its old ?after.
 func TestPosition(t *testing.T) {
+	t.Parallel()
 	r := httptest.NewRequest("GET", "/?after=3", nil)
 	r.Header.Set("Last-Event-ID", "12")
 	if n, err := position(r); err != nil || n != 12 {
@@ -1171,6 +1200,7 @@ func survives(t *testing.T, dir string) {
 }
 
 func TestEnsureRepo_neverDeletesWork(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	spec := flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit", DefaultBranch: "master"}
 	sv := func(run Runner) *Supervisor {
@@ -1231,6 +1261,7 @@ func TestEnsureRepo_neverDeletesWork(t *testing.T) {
 }
 
 func TestRun_servesUntilStopped(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "flowd.json")
 	_ = os.WriteFile(cfg, []byte(`{"token":"tok","sandbox":"sb","listen":"127.0.0.1:0"}`), 0o600)
@@ -1269,6 +1300,7 @@ func (f *fakeRun) Run(_ context.Context, c Cmd) ([]byte, error) {
 }
 
 func TestSystemd(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := &fakeRun{}
 	s := Systemd{Run: f}
@@ -1316,6 +1348,7 @@ func TestSystemd(t *testing.T) {
 // The spec's resume reason reaches the host's session.resumed; the answer says whether this call started the host.
 // A reason outside the contract is refused.
 func TestEnsureSession_resumeReasonAndStarted(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	sp := sessionSpec("s1", "s1")
@@ -1347,6 +1380,7 @@ func TestEnsureSession_resumeReasonAndStarted(t *testing.T) {
 
 // Hello reports the agent CLIs' versions from the image's inventory, nothing without one.
 func TestHello_harnesses(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if h, err := r.api.Hello(ctx); err != nil || h.Harnesses != nil {

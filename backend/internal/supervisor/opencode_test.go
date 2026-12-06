@@ -23,6 +23,7 @@ import (
 )
 
 func TestProviderEnv(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		keys    map[string]string
@@ -71,6 +72,7 @@ func TestProviderEnv(t *testing.T) {
 // providers.env follows the set flowd holds: the plan says what the file should hold and whether it differs, and the
 // file is written or removed only when it does.
 func TestProvidersPlan(t *testing.T) {
+	t.Parallel()
 	s, _, logged := credSupervisor(t)
 	if _, err := s.rootDir(layout.Credentials, 0o711); err != nil {
 		t.Fatal(err)
@@ -168,6 +170,7 @@ func TestProvidersPlan(t *testing.T) {
 // The password is kept across calls and across a flowd restarted over the same tmpfs, and never replaced for a file that
 // cannot be read.
 func TestOpenCodeEnvPlan(t *testing.T) {
+	t.Parallel()
 	s, _, _ := credSupervisor(t)
 	if _, err := s.rootDir(layout.Credentials, 0o711); err != nil {
 		t.Fatal(err)
@@ -372,6 +375,7 @@ func (o *ocSandbox) sync(t *testing.T) {
 // The sandbox's opencode serve follows the set: started while there are provider keys, stopped without, restarted on
 // changed keys only when no OpenCode session runs a turn.
 func TestOpenCodeUnit(t *testing.T) {
+	t.Parallel()
 	o := newOCSandbox(t)
 	keys := func(v string) map[string]string { return map[string]string{"OPENROUTER_API_KEY": v} }
 
@@ -479,6 +483,7 @@ func TestOpenCodeUnit(t *testing.T) {
 // A push never waits: the worker brings the unit in line right after it, and retries a start that failed without
 // another push.
 func TestOpenCodeWorker(t *testing.T) {
+	t.Parallel()
 	root, err := os.MkdirTemp("", "oc")
 	if err != nil {
 		t.Fatal(err)
@@ -524,6 +529,7 @@ func waitOpenCodeStarts(t *testing.T, units *procUnits, n int) {
 
 // The worker's wait doubles from the base up to the cap while a sync keeps failing.
 func TestNextRetry(t *testing.T) {
+	t.Parallel()
 	const base, max = 2 * time.Second, time.Minute
 	var got []time.Duration
 	for wait := time.Duration(0); len(got) < 7; {
@@ -565,6 +571,7 @@ func (u listFirst) List(ctx context.Context, glob string) ([]string, error) {
 // A turn of an OpenCode session is what holds a restart back; a Claude session's turn never counts, and what flowd
 // cannot tell counts as busy.
 func TestOpenCodeBusy(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	discard := slog.New(slog.DiscardHandler)
@@ -691,6 +698,7 @@ func TestOpenCodeBusy(t *testing.T) {
 // An owed restart is owed in a file, not in flowd's memory: the flowd that takes over after a restart of its own finds
 // the marker and carries the restart out once the turn ended.
 func TestOpenCodeRestartOwedSurvivesFlowd(t *testing.T) {
+	t.Parallel()
 	root, err := os.MkdirTemp("", "oc")
 	if err != nil {
 		t.Fatal(err)
@@ -752,6 +760,7 @@ func TestOpenCodeRestartOwedSurvivesFlowd(t *testing.T) {
 // A changed git identity alone leaves opencode.env and the unit alone: the commands OpenCode runs read it from the
 // system config, which the push rewrote.
 func TestOpenCodeGitIdentityKeepsUnit(t *testing.T) {
+	t.Parallel()
 	o := newOCSandbox(t)
 	keys := map[string]string{"OPENROUTER_API_KEY": "sk-or-one"}
 	o.push(t, flowdproto.Env{Revision: 1, ProviderKeys: keys})
@@ -773,6 +782,7 @@ func TestOpenCodeGitIdentityKeepsUnit(t *testing.T) {
 // The marker goes before the files: a sync that fails after the keys changed leaves it behind, and the next one carries
 // the restart out without another push.
 func TestOpenCodeMarkerBeforeFiles(t *testing.T) {
+	t.Parallel()
 	o := newOCSandbox(t)
 	o.push(t, flowdproto.Env{Revision: 1, ProviderKeys: map[string]string{"OPENROUTER_API_KEY": "sk-or-one"}})
 	o.sync(t)
@@ -800,6 +810,7 @@ func TestOpenCodeMarkerBeforeFiles(t *testing.T) {
 // The last key gone is Flow switching OpenCode off: with a turn running the stop waits like a restart does, and the
 // unit keeps serving that turn.
 func TestOpenCodeStopHeldBackByTurn(t *testing.T) {
+	t.Parallel()
 	o := newOCSandbox(t)
 	o.push(t, flowdproto.Env{Revision: 1, ProviderKeys: map[string]string{"OPENROUTER_API_KEY": "sk-or-one"}})
 	o.sync(t)
@@ -832,6 +843,7 @@ func TestOpenCodeStopHeldBackByTurn(t *testing.T) {
 // A hold ends: a revoked key must not stay in use because a session sits at a prompt, so a marker older than ocHold
 // lets the unit restart over the running turn, with one Warn.
 func TestOpenCodeHoldEnds(t *testing.T) {
+	t.Parallel()
 	o := newOCSandbox(t)
 	o.ocHold = time.Hour
 	o.busy.Store(true) // the turn never ends
@@ -869,6 +881,7 @@ func TestOpenCodeHoldEnds(t *testing.T) {
 
 // A hold says so once, not once per sync: a session that sits at a prompt for hours must not fill flowd's log.
 func TestOpenCodeHoldIsQuiet(t *testing.T) {
+	t.Parallel()
 	o := newOCSandbox(t)
 	o.ocHold = time.Hour
 	o.busy.Store(true)
@@ -921,6 +934,7 @@ func (u *startOnlyUnits) started(unit string) (props []string, ok bool) {
 // anything is written, and with one it starts opencode serve first, whose password the host gets. A server that does
 // not come up is refused as provider-unavailable, since the sandbox itself is healthy.
 func TestEnsureSessionOpenCode(t *testing.T) {
+	t.Parallel()
 	root, err := os.MkdirTemp("", "oc") // unix socket paths are short
 	if err != nil {
 		t.Fatal(err)
@@ -1002,6 +1016,7 @@ func TestEnsureSessionOpenCode(t *testing.T) {
 // stored and opencode serve not running, nothing refuses it as provider-unavailable, and its environment still carries
 // a password flowd makes itself, before any sync ever wrote opencode.env.
 func TestEnsureSessionSandboxStart(t *testing.T) {
+	t.Parallel()
 	root, err := os.MkdirTemp("", "oc") // unix socket paths are short
 	if err != nil {
 		t.Fatal(err)
@@ -1062,6 +1077,7 @@ func TestEnsureSessionSandboxStart(t *testing.T) {
 // A sync holds ocMu for as long as systemctl and the hosts' hellos take: a host start that reads the password the
 // file already holds, and a push that kicks the worker, do not wait for it.
 func TestOpenCodeNoWaitBehindSync(t *testing.T) {
+	t.Parallel()
 	root, err := os.MkdirTemp("", "oc")
 	if err != nil {
 		t.Fatal(err)
@@ -1097,6 +1113,7 @@ func TestOpenCodeNoWaitBehindSync(t *testing.T) {
 // The password is flowd's own and needs no provider key: on a root where no sync wrote opencode.env yet, asking for it
 // makes the file, and the next sync keeps that password, so opencode serve and a session host agree on it.
 func TestOpenCodePasswordMade(t *testing.T) {
+	t.Parallel()
 	root, err := os.MkdirTemp("", "oc")
 	if err != nil {
 		t.Fatal(err)

@@ -60,6 +60,7 @@ func errCode(t *testing.T, resp *http.Response) string {
 }
 
 func TestPortProxyRequest(t *testing.T) {
+	t.Parallel()
 	type seen struct {
 		method, uri, host, auth, proto, fwdHost, fwdProto, body string
 	}
@@ -130,6 +131,7 @@ func TestPortProxyRequest(t *testing.T) {
 }
 
 func TestPortRoute(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{"/v1/ports/5173/": "5173", "/v1/ports/5173//x": "5173",
 		"/v1/ports//": "", "/v1/ports/abc/x": "abc"} {
 		if seg, ok := portRoute(in); !ok || seg != want {
@@ -190,6 +192,7 @@ func TestPortProxyRefusals(t *testing.T) {
 }
 
 func TestCanonicalPort(t *testing.T) {
+	t.Parallel()
 	for s, want := range map[string]int{"1": 1, "80": 80, "65535": 65535, "0": 0, "": 0, "08": 0, "-1": 0,
 		"+1": 0, "65536": 0, "999999": 0, "1e3": 0, " 1": 0} {
 		n, ok := canonicalPort(s)
@@ -200,6 +203,7 @@ func TestCanonicalPort(t *testing.T) {
 }
 
 func TestPortProxyWebSocket(t *testing.T) {
+	t.Parallel()
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/hmr" || r.Header.Get("Authorization") != "" {
 			http.Error(w, "unexpected "+r.URL.Path, http.StatusBadRequest)
@@ -245,6 +249,7 @@ func TestPortProxyWebSocket(t *testing.T) {
 }
 
 func TestPortProxySSEFlushes(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -275,6 +280,7 @@ func TestPortProxySSEFlushes(t *testing.T) {
 }
 
 func TestPortProxyBehindToken(t *testing.T) {
+	t.Parallel()
 	s := New(Options{Root: t.TempDir(), Log: slog.New(slog.DiscardHandler)})
 	srv := httptest.NewServer(s.Handler("tok"))
 	defer srv.Close()

@@ -182,6 +182,7 @@ func TestGitCredential(t *testing.T) {
 // git itself runs the helper from its config and gets the token (git credential fill: what clone, fetch and push
 // do when github.com asks for credentials). A non-GitHub host gets nothing from it.
 func TestGitCredential_throughGit(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
@@ -220,6 +221,7 @@ func TestGitCredential_throughGit(t *testing.T) {
 }
 
 func TestWriteGitHub(t *testing.T) {
+	t.Parallel()
 	s, _, _ := credSupervisor(t)
 	ctx := context.Background()
 	hosts, config := s.p(layout.GHHosts), s.p(layout.GHConfig)
@@ -316,6 +318,7 @@ func TestRaiseNotice(t *testing.T) {
 
 // A notice the host did not take (not running yet, restarting) silences nothing: the next one is sent.
 func TestRaiseNotice_notDelivered(t *testing.T) {
+	t.Parallel()
 	s, _, _ := credSupervisor(t)
 	id := "s2"
 	ctx := context.Background()
@@ -335,6 +338,7 @@ func TestRaiseNotice_notDelivered(t *testing.T) {
 // Every git this package's tests run sees no configuration but what the test gives it: none of the machine's
 // credential helpers, keychain or global settings. The listing itself is never printed.
 func TestGitIsolated(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
@@ -377,6 +381,7 @@ func noticeHost(t *testing.T, s *Supervisor, id string) chan hostproto.Request {
 }
 
 func TestSessionFromCgroup(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"0::/system.slice/flow-session-0193a8f2-9000-7000-8000-0000000000d1.service\n": "0193a8f2-9000-7000-8000-0000000000d1",
 		"0::/system.slice/flow-session-abc.service/sub\n":                              "abc",
@@ -396,6 +401,7 @@ func TestSessionFromCgroup(t *testing.T) {
 // branch tracks the default branch, and never move the default branch; a branch made as flowd makes worktrees
 // (--no-track) gets its upstream on that first push.
 func TestGitConfig_push(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
@@ -468,6 +474,7 @@ func TestGitConfig_push(t *testing.T) {
 // git in the sandbox (running sessions included) answers it; an empty identity removes both, an older push changes
 // nothing, and flowd's own keys stay throughout.
 func TestGitIdentity_systemConfig(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
@@ -556,6 +563,7 @@ func gitGet(t *testing.T, file, key string) string {
 // An identity an agent wrote with `git config --global` (into ~/.gitconfig or the XDG one) would outrank the system
 // config: a push with an identity removes user.* there and keeps every other key; one without leaves them alone.
 func TestGitIdentity_clearsAgentGlobals(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
@@ -643,6 +651,7 @@ func (f *failFirst) count() int {
 // A write that failed stays owed: the next push retries it even with the same revision; once written, a repeat of
 // that revision runs no git.
 func TestGitIdentity_owedRetried(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
@@ -672,6 +681,7 @@ func TestGitIdentity_owedRetried(t *testing.T) {
 
 // A cancelled request does not cut the identity's git runs short.
 func TestGitIdentity_requestCancelled(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}

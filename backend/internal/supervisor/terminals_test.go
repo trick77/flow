@@ -98,6 +98,20 @@ func (u *termUnits) Start(_ context.Context, unit string, argv, props []string) 
 	return nil
 }
 
+// propsOf returns the systemd properties the unit was last started with.
+func (u *termUnits) propsOf(unit string) []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.props[unit]
+}
+
+// argvOf returns the command line the unit was last started with.
+func (u *termUnits) argvOf(unit string) []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.argv[unit]
+}
+
 func (u *termUnits) State(_ context.Context, unit string) (flowdproto.UnitState, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -242,13 +256,13 @@ func TestTerminalLifecycle(t *testing.T) {
 	}
 	unit := layout.TerminalUnit("t1")
 	envFile := filepath.Join(r.root, layout.SessionEnvFile("t1"))
-	props := strings.Join(r.units.props[unit], "\n")
+	props := strings.Join(r.units.propsOf(unit), "\n")
 	for _, want := range []string{"MemoryMax=4294967296", "CPUQuota=200%", "TasksMax=2048", "EnvironmentFile=" + envFile} {
 		if !strings.Contains(props, want) {
 			t.Errorf("props lack %q:\n%s", want, props)
 		}
 	}
-	argv := strings.Join(r.units.argv[unit], " ")
+	argv := strings.Join(r.units.argvOf(unit), " ")
 	for _, secret := range []string{"oauth-secret", "key-secret"} {
 		if strings.Contains(props, secret) || strings.Contains(argv, secret) {
 			t.Errorf("a credential on the command line:\n%s\n%s", props, argv)
@@ -271,7 +285,7 @@ func TestTerminalLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(r.root, layout.SessionEnvFile("s-oc-1"))); strings.Contains(string(b), "secret") ||
-		!strings.Contains(strings.Join(r.units.argv[layout.TerminalUnit("s-oc-1")], " "), "--claude-auth subscription_login") {
+		!strings.Contains(strings.Join(r.units.argvOf(layout.TerminalUnit("s-oc-1")), " "), "--claude-auth subscription_login") {
 		t.Errorf("other provider's terminal env = %q", b)
 	}
 	if err := r.api.CloseTerminal(ctx, "s-oc-1"); err != nil {
@@ -519,6 +533,7 @@ func TestTerminalRefusals(t *testing.T) {
 }
 
 func TestTermDirAndUnrooted(t *testing.T) {
+	t.Parallel()
 	for dir, want := range map[string]bool{layout.Home: false, layout.SessionDir(testPD, "a-b"): true, "/etc": false,
 		layout.SessionDir(testPD, ".x"): false, layout.SessionDir(testPD, "a") + "/b": false,
 		layout.Work: false, layout.ProjectWork(testPD): false, layout.SessionsRoot(testPD): false,

@@ -20,6 +20,7 @@ import (
 // The files route serves a worktree's files read-only and nothing outside it: no .git, no escape by .. or a link,
 // no directory listing, no FIFO.
 func TestFiles(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {

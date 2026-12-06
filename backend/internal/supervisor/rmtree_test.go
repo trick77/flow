@@ -18,6 +18,7 @@ func mustWrite(t *testing.T, p string) {
 
 // A link inside the tree is removed as itself: the tree goes, what the link points at stays.
 func TestRemoveTreeNoFollow_linkInside(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	outside := filepath.Join(root, "outside", "keep.txt")
 	mustWrite(t, outside)
@@ -45,6 +46,7 @@ func TestRemoveTreeNoFollow_linkInside(t *testing.T) {
 
 // A link among the ancestors refuses the removal: nothing behind it goes.
 func TestRemoveTreeNoFollow_linkedAncestor(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	victim := filepath.Join(root, "real", "victim", "keep.txt")
 	mustWrite(t, victim)
