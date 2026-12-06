@@ -47,6 +47,23 @@ func removeEmptyDirNoFollow(root, rel string) error {
 	return os.Remove(p)
 }
 
+// openRootNoFollow is the test fallback of the Linux version: every component of rel below root, the last included,
+// is Lstat-checked and a link refuses the open. Not race-free, which only the Linux version must be.
+func openRootNoFollow(root, rel string) (*os.Root, error) {
+	p, err := checkBelowNoLink(root, rel)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := os.Lstat(p) //nolint:gosec // G703: test-only fallback, path checked below root
+	if err != nil {
+		return nil, err
+	}
+	if fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir() {
+		return nil, fmt.Errorf("%s: not a directory or a link", p)
+	}
+	return os.OpenRoot(p)
+}
+
 // checkBelowNoLink is rel's path below root, refused when one of its ancestors below root is a link.
 func checkBelowNoLink(root, rel string) (string, error) {
 	base, dir, name, err := splitBelow(root, rel)

@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"time"
 
@@ -374,13 +373,23 @@ var errVolumeInUse = errors.New("volume in use")
 // (the mountpoint itself included) with a newer mtime, or a newer atime for anything but a directory, ends the walk.
 // A directory's atime does not count: listing it, this walk included, moves it. Links are never followed. Only a
 // mountpoint below the volume root of the daemon in use (dockerVolumes) is walked; any other (another driver) and one
-// that cannot be read count as in use.
+// that cannot be read count as in use. The walk runs as root in a tree the agent may control: the mountpoint is opened
+// without following a link in any component (one there counts as in use) and walked from that directory, never by its
+// path.
 func (s *Supervisor) volumeInUse(mountpoint string, cutoff time.Time) bool {
 	mp, root := path.Clean(mountpoint), s.dockerVolumes()
 	if !path.IsAbs(mountpoint) || mp == root || !pathAtOrBelow(mp, root) {
 		return true
 	}
-	err := filepath.WalkDir(s.p(mp), func(_ string, d fs.DirEntry, err error) error {
+	r, err := openRootNoFollow(s.p("/"), mp)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			s.o.Log.Warn("janitor: docker volume mountpoint not opened, kept", "mountpoint", mp, "err", err)
+		}
+		return true
+	}
+	defer func() { _ = r.Close() }()
+	err = fs.WalkDir(r.FS(), ".", func(_ string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

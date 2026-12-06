@@ -5,6 +5,8 @@ package supervisor
 import (
 	"errors"
 	"os"
+	"path"
+	"strconv"
 
 	"golang.org/x/sys/unix"
 )
@@ -40,6 +42,30 @@ func removeEmptyDirNoFollow(root, rel string) error {
 		return err
 	}
 	return nil
+}
+
+// openRootNoFollow opens the directory rel below root as an os.Root without following any link below root, rel's last
+// component included: a link anywhere on the way fails the open (ELOOP). The Root is reopened from the descriptor
+// openat2 resolved, so nothing swapped in after that open is followed to it.
+func openRootNoFollow(root, rel string) (*os.Root, error) {
+	base, dir, name, err := splitBelow(root, rel)
+	if err != nil {
+		return nil, err
+	}
+	rootFD, err := unix.Open(base, unix.O_DIRECTORY|unix.O_PATH|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = unix.Close(rootFD) }()
+	fd, err := unix.Openat2(rootFD, path.Join(dir, name), &unix.OpenHow{
+		Flags:   unix.O_DIRECTORY | unix.O_PATH | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_BENEATH,
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	return os.OpenRoot("/proc/self/fd/" + strconv.Itoa(fd))
 }
 
 // openParentNoFollow opens rel's parent below root (an O_PATH descriptor) without following any link below root.
