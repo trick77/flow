@@ -1,6 +1,6 @@
 // Package flowdclient is Flow's HTTP implementation of flowdproto.API and flowdproto.Dialer (bearer token,
 // Flow-Protocol header, SSE with Last-Event-ID, terminals over WebSocket, diffs, jobs, port previews and the port
-// list). Control is not built yet and answers ErrUnsupported. Owner: flowd runtime area (docs/ownership.md).
+// list, the control stream). Owner: flowd runtime area (docs/ownership.md).
 package flowdclient
 
 import (
@@ -30,7 +30,7 @@ import (
 	"github.com/trick77/flow/internal/terminals/wsterm"
 )
 
-// ErrUnsupported is a protocol call this build of the client does not make yet.
+// ErrUnsupported is a protocol call the flowd at the other end does not serve (it predates the route).
 var ErrUnsupported = errors.New("flowdclient: not supported yet")
 
 // Dialer implements flowdproto.Dialer over one pooled HTTP client.
@@ -371,15 +371,55 @@ func (c *Client) Diff(ctx context.Context, sessionID, repo string) (apitypes.Dif
 		nil, &d)
 }
 
-// Control implements flowdproto.API.
-func (c *Client) Control(context.Context) iter.Seq2[flowdproto.ControlRequest, error] {
+// Control implements flowdproto.API: one stream of flowd's unanswered requests, then new ones; a failure is the last
+// item (the caller re-dials, flowd sends every unanswered request again). A flowd that predates the route (404) is
+// ErrUnsupported.
+func (c *Client) Control(ctx context.Context) iter.Seq2[flowdproto.ControlRequest, error] {
 	return func(yield func(flowdproto.ControlRequest, error) bool) {
-		yield(flowdproto.ControlRequest{}, ErrUnsupported)
+		req, err := c.request(ctx, http.MethodGet, "/v1/control", nil)
+		if err != nil {
+			yield(flowdproto.ControlRequest{}, err)
+			return
+		}
+		req.Header.Set("Accept", "text/event-stream")
+		resp, err := c.http.Do(req)
+		if err != nil {
+			yield(flowdproto.ControlRequest{}, fmt.Errorf("%w: %w", flowdproto.ErrUnavailable, err))
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusOK {
+			yield(flowdproto.ControlRequest{}, previewLogErr(decodeError(resp), flowdproto.RouteControl))
+			return
+		}
+		stopped := false
+		err = ssewire.Parse(resp.Body, func(f ssewire.Frame) bool {
+			var r flowdproto.ControlRequest
+			if json.Unmarshal([]byte(f.Data), &r) != nil || r.ID == "" {
+				return true // not a request: skip
+			}
+			if !yield(r, nil) {
+				stopped = true
+				return false
+			}
+			return true
+		})
+		if stopped || ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			err = io.ErrUnexpectedEOF
+		}
+		yield(flowdproto.ControlRequest{}, fmt.Errorf("%w: stream ended: %w", flowdproto.ErrUnavailable, err))
 	}
 }
 
-// ReplyControl implements flowdproto.API.
-func (c *Client) ReplyControl(context.Context, flowdproto.ControlReply) error { return ErrUnsupported }
+// ReplyControl implements flowdproto.API: a request no longer open is flowdproto.ErrNotPending; a flowd that predates
+// the route (404) is ErrUnsupported.
+func (c *Client) ReplyControl(ctx context.Context, r flowdproto.ControlReply) error {
+	return previewLogErr(c.call(ctx, http.MethodPost, "/v1/control/"+url.PathEscape(r.ID), r, nil),
+		flowdproto.RouteControlReply)
+}
 
 // StartJob implements flowdproto.API: it returns once the job's unit runs (or the job is known), never waiting for
 // its end, so no job outlasts callTimeout; Job tells when it ended.

@@ -112,6 +112,8 @@ type Supervisor struct {
 	// logs holds one reader per session whose log was read (guarded by mu), so its seq index and the status read
 	// last are kept: a stream open or a status read seeks instead of parsing the log from its start.
 	logs map[string]*sessionLog
+	// ctl holds the control requests raised on flowd.sock until Flow answers them (control.go).
+	ctl *controlQueue
 }
 
 // sessionLog is one session's log reader and what Session read from it last (guarded by its own mu).
@@ -176,7 +178,8 @@ func New(o Options) *Supervisor {
 	if o.HelperWait == 0 {
 		o.HelperWait = 10 * time.Second
 	}
-	s := &Supervisor{o: o, envWake: make(chan struct{}), notices: map[string]time.Time{}, ocKick: make(chan struct{}, 1)}
+	s := &Supervisor{o: o, envWake: make(chan struct{}), notices: map[string]time.Time{}, ocKick: make(chan struct{}, 1),
+		ctl: newControlQueue()}
 	s.ocBusy, s.ocRetry = s.openCodeBusy, 2*time.Second
 	s.ocRetryMax, s.ocSyncTimeout = time.Minute, 2*time.Minute
 	s.ocHold = 10 * time.Minute

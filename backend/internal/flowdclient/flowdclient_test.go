@@ -27,6 +27,8 @@ func TestUnsupportedAndErrors(t *testing.T) {
 			_, _ = w.Write([]byte(`{"code":"busy"}`))
 		case "/v1/sessions/s/events":
 			_, _ = w.Write([]byte("data: not json\n\nid: 1\ndata: {\"v\":1,\"seq\":1,\"kind\":\"notice\"}\n\n"))
+		case "/v1/control", "/v1/control/x":
+			http.NotFound(w, r) // a flowd without the control routes
 		default:
 			w.WriteHeader(500)
 			_, _ = w.Write([]byte(`garbage`))
@@ -81,8 +83,9 @@ func TestUnsupportedAndErrors(t *testing.T) {
 			t.Errorf("unreachable stream: %v", err)
 		}
 	}
+	// A flowd without the control routes (a plain 404) is ErrUnsupported.
 	unsupported := []error{
-		c.ReplyControl(ctx, flowdproto.ControlReply{}),
+		c.ReplyControl(ctx, flowdproto.ControlReply{ID: "x"}),
 	}
 	for _, err := range c.Control(ctx) {
 		unsupported = append(unsupported, err)
@@ -362,5 +365,62 @@ func TestAttachment(t *testing.T) {
 	if _, err := c.Attachment(ctx, "gone", "a1"); !errors.Is(err, flowdproto.ErrNotFound) ||
 		errors.Is(err, ErrUnsupported) {
 		t.Errorf("get of an unknown attachment: %v", err)
+	}
+}
+
+func TestControl(t *testing.T) {
+	var gotPath, gotAccept string
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/control":
+			gotAccept = r.Header.Get("Accept")
+			_, _ = w.Write([]byte("id: c1\nevent: control\ndata: {\"id\":\"c1\",\"session\":\"s\",\"kind\":\"child.list\"}\n\n" +
+				"event: control\ndata: not json\n\n" +
+				"id: c2\nevent: control\ndata: {\"id\":\"c2\",\"session\":\"s\",\"kind\":\"child.wait\",\"data\":{\"a\":1}}\n\n"))
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/control/gone":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"code":"not_pending"}`))
+		case r.Method == http.MethodPost:
+			gotPath = r.URL.EscapedPath()
+			gotBody, _ = io.ReadAll(r.Body)
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+	ctx := t.Context()
+	c := NewDialer().Dial(flowdproto.Endpoint{Address: strings.TrimPrefix(srv.URL, "http://"), Token: "t"})
+	var got []flowdproto.ControlRequest
+	var last error
+	for r, err := range c.Control(ctx) {
+		if err != nil {
+			last = err
+			break
+		}
+		got = append(got, r)
+	}
+	if len(got) != 2 || got[0].ID != "c1" || got[0].Kind != flowdproto.ControlChildList || got[1].ID != "c2" ||
+		string(got[1].Data) != `{"a":1}` {
+		t.Errorf("requests: %+v", got)
+	}
+	if !errors.Is(last, flowdproto.ErrUnavailable) {
+		t.Errorf("stream end: %v", last)
+	}
+	if gotAccept != "text/event-stream" {
+		t.Errorf("accept: %q", gotAccept)
+	}
+	r := flowdproto.ControlReply{ID: "c 1", Data: json.RawMessage(`{"ok":true}`)}
+	if err := c.ReplyControl(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	var sent flowdproto.ControlReply
+	if gotPath != "/v1/control/c%201" || json.Unmarshal(gotBody, &sent) != nil || sent.ID != "c 1" ||
+		string(sent.Data) != `{"ok":true}` {
+		t.Errorf("reply: %s %s", gotPath, gotBody)
+	}
+	if err := c.ReplyControl(ctx, flowdproto.ControlReply{ID: "gone"}); !errors.Is(err, flowdproto.ErrNotPending) {
+		t.Errorf("not pending: %v", err)
 	}
 }
