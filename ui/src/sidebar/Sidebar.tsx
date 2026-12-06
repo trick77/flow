@@ -24,7 +24,9 @@ import { shortBranch } from "../shell/branch";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { SIDEBAR_ID } from "../shell/drawer";
 import { Icon, type IconName } from "../shell/Icon";
+import { useMediaQuery } from "../shell/useMediaQuery";
 import { UserMenu } from "../shell/UserMenu";
+import { useRecapCard } from "./RecapCard";
 import { SandboxLine } from "./SandboxLine";
 import {
   byLastUse,
@@ -157,6 +159,9 @@ function SessionRow({
   handlers,
   actsOpen = false,
   onToggleActs,
+  onHover,
+  onLeave,
+  describedBy,
 }: {
   session: SessionSummary;
   project?: Project;
@@ -168,6 +173,10 @@ function SessionRow({
   handlers?: RowActionHandlers;
   actsOpen?: boolean;
   onToggleActs?: (id: string) => void;
+  // The recap card: armed while the pointer or the focus rests on the row.
+  onHover?: (s: SessionSummary, el: HTMLElement) => void;
+  onLeave?: () => void;
+  describedBy?: string;
 }) {
   const { t } = useTranslation("sidebar");
   const name = project?.name ?? "";
@@ -202,7 +211,12 @@ function SessionRow({
         type="button"
         aria-current={selected ? "true" : undefined}
         aria-description={unseen ? t("unseen") : undefined}
+        aria-describedby={describedBy}
         onClick={() => onSelect(session.id)}
+        onMouseEnter={(e) => onHover?.(session, e.currentTarget)}
+        onFocus={(e) => onHover?.(session, e.currentTarget)}
+        onMouseLeave={() => onLeave?.()}
+        onBlur={() => onLeave?.()}
       >
         {twoLine ? (
           <>
@@ -560,11 +574,15 @@ function RailList({
   projects,
   selectedId,
   onSelect,
+  card,
 }: {
   sessions: SessionSummary[];
   projects: Map<string, Project>;
   selectedId?: string;
   onSelect: (id: string) => void;
+  // The recap card, in place of a native title: the project and title, and
+  // the recap when there is one.
+  card: ReturnType<typeof useRecapCard>;
 }) {
   const { t } = useTranslation("sidebar");
   // The selected session shows when it is set aside too, after the others.
@@ -591,8 +609,12 @@ function RailList({
                     status: t(statusKey(s.status)),
                   })
             }
-            title={s.title}
+            aria-describedby={card.describedBy(s.id)}
             onClick={() => onSelect(s.id)}
+            onMouseEnter={(e) => card.show(s, e.currentTarget, name)}
+            onFocus={(e) => card.show(s, e.currentTarget, name)}
+            onMouseLeave={card.hide}
+            onBlur={card.hide}
           >
             <ProjectBadge project={projects.get(s.projectId)} name={name} />
             {!idle && (
@@ -702,6 +724,8 @@ export function Sidebar({
   const compact = rail && !narrow;
   const modal = narrow && drawerOpen;
   const aside = useRef<HTMLElement>(null);
+  // Touch screens and the narrow drawer have no hover: no card.
+  const card = useRecapCard(useMediaQuery("(hover: hover)") && !narrow);
 
   // Capture phase on window: the terminal and the composer must not swallow
   // the shortcut before it gets here.
@@ -748,6 +772,7 @@ export function Sidebar({
   };
 
   const select = (id: string) => {
+    card.hide();
     onSelect(id);
     if (narrow) onCloseDrawer?.();
   };
@@ -873,6 +898,10 @@ export function Sidebar({
       handlers={handlers}
       actsOpen={actsFor === s.id}
       onToggleActs={toggleActs}
+      // The row shows the title already: a card only for a recap.
+      onHover={s.recap ? card.show : undefined}
+      onLeave={card.hide}
+      describedBy={card.describedBy(s.id)}
       {...over}
     />
   );
@@ -1146,6 +1175,7 @@ export function Sidebar({
               projects={projectOf}
               selectedId={selectedId}
               onSelect={select}
+              card={card}
             />
           )}
           <span className="rail-grow" />
@@ -1224,6 +1254,7 @@ export function Sidebar({
           />,
           document.body,
         )}
+      {card.card}
     </aside>
   );
 }

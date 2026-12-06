@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -11,6 +12,7 @@ import type { Project, SessionSummary } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import { json, routeFetch } from "../test/routeFetch";
 import { AccountContext } from "../shell/AuthGate";
+import { RECAP_CARD_DELAY } from "./RecapCard";
 import { Sidebar } from "./Sidebar";
 import type { Notice } from "./useSessionActions";
 
@@ -1058,12 +1060,12 @@ describe("Sidebar", () => {
     renderSidebar({ sessions: list, rail: true, selectedId: "aside" });
     const rail = screen.getByRole("navigation", { name: en.railLabel });
     const titles = [...rail.querySelectorAll(".rail-sess")].map((b) =>
-      b.getAttribute("title"),
+      b.getAttribute("aria-label"),
     );
-    expect(titles).toEqual(["Open one", "Aside one"]);
+    expect(titles).toEqual(["alpha: Open one", "alpha: Aside one"]);
     expect(
       rail.querySelector('.rail-sess[aria-current="true"]'),
-    ).toHaveAttribute("title", "Aside one");
+    ).toHaveAttribute("aria-label", "alpha: Aside one");
     cleanup();
     renderSidebar({ sessions: list, rail: true, selectedId: "open" });
     expect(
@@ -1215,5 +1217,113 @@ describe("Sidebar", () => {
     expect(btn).toHaveClass("tone-down");
     fireEvent.click(btn);
     expect(props.onOpenSettings).toHaveBeenCalled();
+  });
+});
+
+describe("Sidebar recap card", () => {
+  const withRecap = sessions.map((x) =>
+    x.id === "seen"
+      ? {
+          ...x,
+          recap: "Tidied the seen list.",
+          recapAt: "2026-11-27T12:00:00Z",
+        }
+      : x,
+  );
+  const hover = (matches: boolean) =>
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: matches && query === "(hover: hover)",
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+  const card = () => document.querySelector<HTMLElement>(".recap-card");
+  const rest = () => act(() => vi.advanceTimersByTime(RECAP_CARD_DELAY));
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    hover(true);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    window.localStorage.clear();
+  });
+
+  it("shows a row's recap at rest, only for a row with one, until the pointer leaves", () => {
+    renderSidebar({ sessions: withRecap });
+    const seen = screen.getByRole("button", { name: /Tidy seen/ });
+    fireEvent.mouseEnter(seen);
+    rest();
+    expect(card()).toHaveTextContent("Tidy seen");
+    expect(card()).toHaveTextContent("Tidied the seen list.");
+    expect(card()).toHaveTextContent("Updated 27.11.2026, 13:00");
+    expect(seen).toHaveAttribute("aria-describedby", card()!.id);
+    fireEvent.mouseLeave(seen);
+    expect(card()).toBeNull();
+    expect(seen).not.toHaveAttribute("aria-describedby");
+
+    // The focus arms it too.
+    fireEvent.focus(seen);
+    rest();
+    expect(card()).not.toBeNull();
+    fireEvent.blur(seen);
+    expect(card()).toBeNull();
+
+    const other = screen.getByRole("button", { name: /Beta work/ });
+    fireEvent.mouseEnter(other);
+    rest();
+    expect(card()).toBeNull();
+    fireEvent.mouseLeave(other);
+  });
+
+  it("hides the card when a session is selected", () => {
+    const { props } = renderSidebar({ sessions: withRecap });
+    const seen = screen.getByRole("button", { name: /Tidy seen/ });
+    fireEvent.mouseEnter(seen);
+    rest();
+    expect(card()).not.toBeNull();
+    fireEvent.click(seen);
+    expect(props.onSelect).toHaveBeenCalledWith("seen");
+    expect(card()).toBeNull();
+  });
+
+  it("shows the card on a rail tile in place of its title", () => {
+    renderSidebar({ sessions: withRecap, rail: true });
+    const rail = screen.getByRole("navigation", { name: en.railLabel });
+    const tile = within(rail).getByRole("button", { name: "alpha: Tidy seen" });
+    expect(tile).not.toHaveAttribute("title");
+    fireEvent.mouseEnter(tile);
+    rest();
+    expect(card()!.querySelector(".rc-title")).toHaveTextContent(
+      "alpha: Tidy seen",
+    );
+    expect(card()).toHaveTextContent("Tidied the seen list.");
+    expect(tile).toHaveAttribute("aria-describedby", card()!.id);
+    fireEvent.mouseLeave(tile);
+    expect(card()).toBeNull();
+
+    // Without a recap: the project and title only.
+    const beta = within(rail).getByRole("button", { name: /Beta work/ });
+    fireEvent.focus(beta);
+    rest();
+    expect(card()).toHaveTextContent(/^beta: Beta work$/);
+    fireEvent.blur(beta);
+    expect(card()).toBeNull();
+  });
+
+  it("shows nothing without hover or in the narrow drawer", () => {
+    hover(false);
+    const { unmount } = renderSidebar({ sessions: withRecap });
+    fireEvent.mouseEnter(screen.getByRole("button", { name: /Tidy seen/ }));
+    rest();
+    expect(card()).toBeNull();
+    unmount();
+
+    hover(true);
+    renderSidebar({ sessions: withRecap, narrow: true, drawerOpen: true });
+    fireEvent.mouseEnter(screen.getByRole("button", { name: /Tidy seen/ }));
+    rest();
+    expect(card()).toBeNull();
   });
 });

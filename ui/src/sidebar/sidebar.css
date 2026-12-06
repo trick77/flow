@@ -844,3 +844,39 @@
     display: none;
   }
 }
+
+/* The recap card beside a resting row or rail tile (RecapCard.tsx, mock:
+   .hovercard). On the body, fixed: the sidebar clips its overflow. It takes
+   no pointer: the row's actions stay under the pointer. */
+.recap-card {
+  position: fixed;
+  z-index: 55;
+  width: 360px;
+  box-sizing: border-box;
+  padding: 12px 14px 10px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 10px;
+  background: var(--color-popover);
+  box-shadow: 0 18px 32px rgba(0, 0, 0, 0.38);
+  color: var(--color-ink-warm);
+  font-size: 0.8125rem;
+  line-height: 1.3rem;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+.rc-title {
+  margin: 0 0 4px;
+  color: var(--color-ink-bright);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.rc-text {
+  margin: 0;
+  color: var(--color-ink-warm);
+}
+.rc-meta {
+  margin: 8px 0 0;
+  color: var(--color-faint);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
