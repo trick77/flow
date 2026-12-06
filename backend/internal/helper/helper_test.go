@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -22,14 +23,17 @@ import (
 )
 
 // fakeChat answers every call with content (finish its finish reason, default stop) or err; block holds a call until
-// its context ends.
+// its context ends. usage, when set, replaces the default usage (every lane reported); warnings come back with an
+// answer.
 type fakeChat struct {
-	content string
-	finish  string
-	err     error
-	block   bool
-	mu      sync.Mutex
-	reqs    []llmwire.ChatRequest
+	content  string
+	finish   string
+	err      error
+	block    bool
+	usage    *llmwire.Usage
+	warnings []llmwire.Warning
+	mu       sync.Mutex
+	reqs     []llmwire.ChatRequest
 }
 
 func (f *fakeChat) Chat(ctx context.Context, req llmwire.ChatRequest) (*llmwire.ChatResponse, []llmwire.Warning, error) {
@@ -43,13 +47,19 @@ func (f *fakeChat) Chat(ctx context.Context, req llmwire.ChatRequest) (*llmwire.
 	if f.err != nil {
 		return nil, nil, f.err
 	}
-	in, out := int64(120), int64(1100)
+	in, noCache, read, write := int64(120), int64(100), int64(15), int64(5)
+	out, reasoning := int64(1100), int64(300)
 	finish := f.finish
 	if finish == "" {
 		finish = "stop"
 	}
-	return &llmwire.ChatResponse{Content: f.content, FinishReason: finish, Usage: llmwire.Usage{
-		Input: llmwire.InputTokens{Total: &in}, Output: llmwire.OutputTokens{Total: &out}}}, nil, nil
+	usage := llmwire.Usage{
+		Input:  llmwire.InputTokens{Total: &in, NoCache: &noCache, CacheRead: &read, CacheWrite: &write},
+		Output: llmwire.OutputTokens{Total: &out, Reasoning: &reasoning}}
+	if f.usage != nil {
+		usage = *f.usage
+	}
+	return &llmwire.ChatResponse{Content: f.content, FinishReason: finish, Usage: usage}, f.warnings, nil
 }
 
 type fakeMeter struct {
@@ -91,8 +101,11 @@ func TestTitle_normalisedAndMetered(t *testing.T) {
 	}
 	row := m.only(t)
 	if row.Task != TaskTitle || row.Provider != "zai" || row.Model != "glm-5.3-flash" || row.ProjectID != "p1" ||
-		row.SessionID == nil || *row.SessionID != "s1" || row.Outcome != metering.HelperOK || row.InputTokens != 120 ||
-		row.OutputTokens != 1100 || row.CostUSD != nil || row.StartedAt.IsZero() {
+		row.SessionID == nil || *row.SessionID != "s1" || row.Outcome != metering.HelperOK || row.InputTokens != 100 ||
+		row.PromptTokens == nil || *row.PromptTokens != 120 ||
+		row.OutputTokens != 1100 || row.CostUSD != nil || row.StartedAt.IsZero() ||
+		row.CacheReadTokens == nil || *row.CacheReadTokens != 15 || row.CacheWriteTokens == nil ||
+		*row.CacheWriteTokens != 5 || row.ReasoningTokens == nil || *row.ReasoningTokens != 300 {
 		t.Errorf("row %+v", row)
 	}
 	// Only the message's first 2000 characters leave the server.
@@ -262,6 +275,9 @@ func TestTitle_request(t *testing.T) {
 	if row := m.only(t); row.CostUSD == nil || *row.CostUSD <= 0 || row.InputTokens != 10 || row.OutputTokens != 5 {
 		t.Errorf("row %+v", row)
 	}
+	if row := m.only(t); row.PromptTokens == nil || *row.PromptTokens != 10 {
+		t.Errorf("prompt tokens %v", row.PromptTokens)
+	}
 
 	// glm-5.3-flash cannot switch thinking off: its lowest level, and 1024 tokens for it on top of the answer.
 	glm := llmwire.New(llmwire.Config{BaseURL: srv.URL, Logger: discard()})
@@ -271,6 +287,68 @@ func TestTitle_request(t *testing.T) {
 	}
 	if n, _ := srv.Last().MaxTokens(); n != titleAnswerTokens+1024 || srv.Last().Reasoning() != "low" {
 		t.Errorf("glm cap %d, reasoning %q", n, srv.Last().Reasoning())
+	}
+}
+
+// The helper logs only the usage shapes llmwire does not log itself: one total missing, cache lanes beyond the
+// prompt. No usage at all and llmwire's warnings are llmwire's own lines.
+func TestTitle_usageLogged(t *testing.T) {
+	zero, five, ten, hundred, overflow := int64(0), int64(5), int64(10), int64(100), int64(150)
+	warning := llmwire.Warning{Kind: llmwire.WarnCompatibility, Feature: "usage", Details: "cache lanes clamped"}
+	plain := llmwire.Usage{Input: llmwire.InputTokens{Total: &ten, NoCache: &ten},
+		Output: llmwire.OutputTokens{Total: &five}}
+	for _, tc := range []struct {
+		name     string
+		usage    llmwire.Usage
+		warnings []llmwire.Warning
+		row      string // prompt input output cache_read cache_write reasoning
+		logged   []string
+	}{
+		{name: "no usage", row: "nil 0 0 nil nil nil"},
+		{name: "no breakdown", usage: plain, row: "10 10 5 nil nil nil"},
+		{name: "llmwire warning", usage: plain, warnings: []llmwire.Warning{warning}, row: "10 10 5 nil nil nil"},
+		{name: "prompt only", usage: llmwire.Usage{Input: llmwire.InputTokens{Total: &ten, NoCache: &ten}},
+			row: "10 10 0 nil nil nil", logged: []string{`level=WARN msg="helper call usage incomplete" task=title ` +
+				`prompt_reported=true completion_reported=false`}},
+		{name: "cache overflow", usage: llmwire.Usage{
+			Input:  llmwire.InputTokens{Total: &hundred, NoCache: &zero, CacheRead: &overflow},
+			Output: llmwire.OutputTokens{Total: &five}}, row: "100 0 5 150 nil nil",
+			logged: []string{`level=WARN msg="helper call cache lanes exceed the prompt total" task=title ` +
+				`prompt=100 cache_read=150 cache_write=0`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			m := &fakeMeter{}
+			s := service(&fakeChat{content: "Rename the project", usage: &tc.usage, warnings: tc.warnings}, m)
+			s.Log = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{
+				ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+					if a.Key == slog.TimeKey {
+						return slog.Attr{}
+					}
+					return a
+				}}))
+			if _, ok := s.Title(t.Context(), "s1", "p1", "rename"); !ok {
+				t.Fatal("no title")
+			}
+			row := m.only(t)
+			lane := func(n *int64) string {
+				if n == nil {
+					return "nil"
+				}
+				return fmt.Sprint(*n)
+			}
+			if got := fmt.Sprintf("%s %d %d %s %s %s", lane(row.PromptTokens), row.InputTokens, row.OutputTokens,
+				lane(row.CacheReadTokens), lane(row.CacheWriteTokens), lane(row.ReasoningTokens)); got != tc.row {
+				t.Errorf("row %q, want %q", got, tc.row)
+			}
+			var logged []string
+			for line := range strings.Lines(buf.String()) {
+				logged = append(logged, strings.TrimSuffix(line, "\n"))
+			}
+			if !slices.Equal(logged, tc.logged) {
+				t.Errorf("logged %q, want %q", logged, tc.logged)
+			}
+		})
 	}
 }
 
@@ -292,7 +370,8 @@ func TestTitle_meteredInTheLedger(t *testing.T) {
 		t.Fatal("title from a failed call")
 	}
 	rows, err := db.QueryContext(t.Context(), `SELECT task, session_id IS NULL, outcome, error_class, cost_usd IS NULL,
-		input_tokens FROM metering_helper_calls ORDER BY outcome DESC`)
+		COALESCE(prompt_tokens, -1), input_tokens, COALESCE(cache_read_tokens, -1), COALESCE(cache_write_tokens, -1),
+		COALESCE(reasoning_tokens, -1) FROM metering_helper_calls ORDER BY outcome DESC`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,13 +380,16 @@ func TestTitle_meteredInTheLedger(t *testing.T) {
 	for rows.Next() {
 		var task, outcome, class string
 		var noSession, noCost bool
-		var in int64
-		if err := rows.Scan(&task, &noSession, &outcome, &class, &noCost, &in); err != nil {
+		var prompt, in, read, write, reasoning int64
+		if err := rows.Scan(&task, &noSession, &outcome, &class, &noCost, &prompt, &in, &read, &write,
+			&reasoning); err != nil {
 			t.Fatal(err)
 		}
-		got = append(got, fmt.Sprintf("%s %v %s %s %v %d", task, noSession, outcome, class, noCost, in))
+		got = append(got, fmt.Sprintf("%s %v %s %s %v %d %d %d %d %d", task, noSession, outcome, class, noCost, prompt,
+			in, read, write, reasoning))
 	}
-	if want := []string{"title false ok  true 120", "title true error error true 0"}; !slices.Equal(got, want) {
+	want := []string{"title false ok  true 120 100 15 5 300", "title true error error true -1 0 -1 -1 -1"}
+	if !slices.Equal(got, want) {
 		t.Errorf("rows %q, want %q", got, want)
 	}
 }

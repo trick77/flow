@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -237,6 +238,45 @@ func TestOpen_refusesLegacySandboxRows(t *testing.T) {
 	var n int
 	if err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM legacy_sandboxes`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("legacy_sandboxes rows = %d, %v; want the row kept", n, err)
+	}
+}
+
+// 0032 backfills prompt_tokens from input_tokens for answered calls, which held llmwire's prompt total until then; a
+// failed call keeps NULL.
+func TestMigration0032_backfillsPromptTokens(t *testing.T) {
+	path := open(t)
+	db := migrateBefore(t, path, "0032")
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO metering_helper_calls (id, task, provider, model, started_at,
+		duration_ms, input_tokens, output_tokens, outcome, error_class) VALUES
+		('h1', 'title', 'zai', 'glm-5.3-flash', '2026-12-01T10:00:00Z', 800, 120, 1100, 'ok', ''),
+		('h2', 'title', 'zai', 'glm-5.3-flash', '2026-12-01T10:01:00Z', 300, 0, 0, 'error', 'timeout')`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	db, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	got := map[string]sql.NullInt64{}
+	rows, err := db.QueryContext(t.Context(), `SELECT id, prompt_tokens FROM metering_helper_calls`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		var prompt sql.NullInt64
+		if err := rows.Scan(&id, &prompt); err != nil {
+			t.Fatal(err)
+		}
+		got[id] = prompt
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]sql.NullInt64{"h1": {Int64: 120, Valid: true}, "h2": {}}; !maps.Equal(got, want) {
+		t.Errorf("prompt_tokens %v, want %v", got, want)
 	}
 }
 
