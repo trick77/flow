@@ -6,8 +6,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1161,6 +1163,7 @@ func TestRecordAPI(t *testing.T) {
 	pos := int64(2)
 	exit := int64(1)
 	cost := 0.0004
+	prompt, cacheRead, cacheWrite, reasoning := int64(120), int64(15), int64(5), int64(300)
 
 	ok := []func() error{
 		func() error {
@@ -1178,9 +1181,15 @@ func TestRecordAPI(t *testing.T) {
 				FailingStep: "go test"})
 		},
 		func() error {
-			return rec.RecordHelperCall(ctx, HelperCall{Task: "title", ProjectID: "p1", Provider: "zai",
-				Model: "glm-5.3-flash", StartedAt: now, DurationMs: 800, InputTokens: 120, OutputTokens: 1100,
+			return rec.RecordHelperCall(ctx, HelperCall{ID: "h1", Task: "title", ProjectID: "p1", Provider: "zai",
+				Model: "glm-5.3-flash", StartedAt: now, DurationMs: 800, PromptTokens: &prompt, InputTokens: 100,
+				OutputTokens: 1100, CacheReadTokens: &cacheRead, CacheWriteTokens: &cacheWrite, ReasoningTokens: &reasoning,
 				CostUSD: &cost, Outcome: HelperOK})
+		},
+		func() error {
+			return rec.RecordHelperCall(ctx, HelperCall{ID: "h2", Task: "title", ProjectID: "p1", Provider: "zai",
+				Model: "glm-5.3-flash", StartedAt: now, DurationMs: 600, InputTokens: 10, OutputTokens: 5,
+				Outcome: HelperOK}) // no lane reported
 		},
 		func() error {
 			return rec.RecordPullRequest(ctx, PullRequest{ID: "pr1", SessionID: sid, ProjectID: "p1", Repo: "dev/scener",
@@ -1220,12 +1229,35 @@ func TestRecordAPI(t *testing.T) {
 			t.Errorf("bad call %d: %v, want ErrInvalid", i, err)
 		}
 	}
-	want := map[string]int{"metering_waits": 2, "metering_check_runs": 1, "metering_helper_calls": 1,
+	want := map[string]int{"metering_waits": 2, "metering_check_runs": 1, "metering_helper_calls": 2,
 		"metering_pull_requests": 1, "metering_counters": 2}
 	for tb, n := range want {
 		if got := r.count(t, tb); got != n {
 			t.Errorf("%s: %d rows, want %d", tb, got, n)
 		}
+	}
+	lanes := map[string]string{}
+	rows, err := r.db.QueryContext(ctx, `SELECT id, prompt_tokens, input_tokens, output_tokens, cache_read_tokens,
+		cache_write_tokens, reasoning_tokens FROM metering_helper_calls`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		var in, out int64
+		var prompt, read, write, think sql.NullInt64
+		if err := rows.Scan(&id, &prompt, &in, &out, &read, &write, &think); err != nil {
+			t.Fatal(err)
+		}
+		lanes[id] = fmt.Sprintf("%v %d %d %v %v %v", prompt, in, out, read, write, think)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"h1": "{120 true} 100 1100 {15 true} {5 true} {300 true}",
+		"h2": "{0 false} 10 5 {0 false} {0 false} {0 false}"}; !maps.Equal(lanes, want) {
+		t.Errorf("helper lanes %q, want %q", lanes, want)
 	}
 	var dur int64
 	if err := r.db.QueryRowContext(ctx, `SELECT duration_ms FROM metering_waits WHERE id = 'w1'`).Scan(&dur); err != nil || dur != 90000 {

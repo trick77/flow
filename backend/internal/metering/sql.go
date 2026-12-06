@@ -163,10 +163,12 @@ func (s SQL) RecordCheckRun(ctx context.Context, r CheckRun) error {
 // RecordHelperCall implements Store.
 func (s SQL) RecordHelperCall(ctx context.Context, c HelperCall) error {
 	return s.insert(ctx, `INSERT INTO metering_helper_calls (id, task, session_id, project_id, provider, model,
-		started_at, duration_ms, input_tokens, output_tokens, cost_usd, outcome, error_class)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		started_at, duration_ms, prompt_tokens, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+		reasoning_tokens, cost_usd, outcome, error_class)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, c.Task, c.SessionID, c.ProjectID, c.Provider, c.Model, store.Format(c.StartedAt), c.DurationMs,
-		c.InputTokens, c.OutputTokens, c.CostUSD, c.Outcome, c.ErrorClass)
+		c.PromptTokens, c.InputTokens, c.OutputTokens, c.CacheReadTokens, c.CacheWriteTokens, c.ReasoningTokens,
+		c.CostUSD, c.Outcome, c.ErrorClass)
 }
 
 // RecordPermissionRequest implements Store.

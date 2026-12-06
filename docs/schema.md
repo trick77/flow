@@ -200,6 +200,10 @@ Go types:
 | `outcome` | TEXT | no |  |  |
 | `error_class` | TEXT | no | `''` |  |
 | `recorded_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+| `prompt_tokens` | INTEGER | yes |  |  |
+| `cache_read_tokens` | INTEGER | yes |  |  |
+| `cache_write_tokens` | INTEGER | yes |  |  |
+| `reasoning_tokens` | INTEGER | yes |  |  |
 
 Checks:
 
@@ -891,6 +895,10 @@ erDiagram
         TEXT outcome
         TEXT error_class
         TEXT recorded_at
+        INTEGER prompt_tokens
+        INTEGER cache_read_tokens
+        INTEGER cache_write_tokens
+        INTEGER reasoning_tokens
     }
     metering_permission_decisions {
         TEXT id PK

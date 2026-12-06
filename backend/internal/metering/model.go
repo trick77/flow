@@ -150,17 +150,29 @@ type CheckRun struct {
 //
 // Table: metering_helper_calls
 type HelperCall struct {
-	ID           string
-	Task         string
-	SessionID    *string
-	ProjectID    string
-	Provider     string
-	Model        string
-	StartedAt    time.Time
-	DurationMs   int64
+	ID         string
+	Task       string
+	SessionID  *string
+	ProjectID  string
+	Provider   string
+	Model      string
+	StartedAt  time.Time
+	DurationMs int64
+	// PromptTokens is llmwire's prompt total (Usage.Input.Total), cache included: reported by the endpoint on the
+	// OpenAI shape, the sum of the three input lanes on Messages. Nil = no prompt count reported.
+	PromptTokens *int64
+	// InputTokens is the prompt's uncached remainder as llmwire derives it. Where the endpoint counts the cache
+	// inside its prompt total, it adds up to that total with CacheReadTokens and CacheWriteTokens. With NULL cache
+	// lanes it holds the whole reported prompt: every row from before migration 0032, and endpoints that report no
+	// breakdown. 0 with a nil PromptTokens is unknown, not free.
 	InputTokens  int64
 	OutputTokens int64
-	CostUSD      *float64
+	// Cache and reasoning lanes: nil = the endpoint did not report the lane.
+	CacheReadTokens  *int64
+	CacheWriteTokens *int64
+	// ReasoningTokens is as the endpoint reports it, normally part of OutputTokens; not clamped.
+	ReasoningTokens *int64
+	CostUSD         *float64
 	// Outcome is ok or error; ErrorClass a code for the error.
 	Outcome    string
 	ErrorClass string
