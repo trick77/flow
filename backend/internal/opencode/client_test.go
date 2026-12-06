@@ -199,17 +199,17 @@ func TestSetInstruction(t *testing.T) {
 		got = record(t, r)
 		w.WriteHeader(http.StatusNoContent)
 	})
-	value := "The owner is the person.\n\nTalk to the owner in German."
-	if err := c.SetInstruction(t.Context(), "ses_1", "flow-owner", value); err != nil {
+	value := "# Preferences\n\nAnswer in German."
+	if err := c.SetInstruction(t.Context(), "ses_1", "flow-preferences", value); err != nil {
 		t.Fatal(err)
 	}
-	if got.Method != http.MethodPut || got.URI != "/api/experimental/session/ses_1/instructions/entries/flow-owner" {
+	if got.Method != http.MethodPut || got.URI != "/api/experimental/session/ses_1/instructions/entries/flow-preferences" {
 		t.Errorf("%s %s", got.Method, got.URI)
 	}
 	if got.User != "opencode" || got.Password != "s3cret" {
 		t.Errorf("auth %q/%q", got.User, got.Password)
 	}
-	wantBody(t, got.Body, `{"value":"The owner is the person.\n\nTalk to the owner in German."}`)
+	wantBody(t, got.Body, `{"value":"# Preferences\n\nAnswer in German."}`)
 }
 
 // The registration names its directory in the query; without one the query is left out. The environment goes into
@@ -255,11 +255,11 @@ func TestRemoveInstruction(t *testing.T) {
 		got = record(t, r)
 		w.WriteHeader(http.StatusNoContent)
 	})
-	if err := c.RemoveInstruction(t.Context(), "ses_1", "flow-owner"); err != nil {
+	if err := c.RemoveInstruction(t.Context(), "ses_1", "flow-preferences"); err != nil {
 		t.Fatal(err)
 	}
 	if got.Method != http.MethodDelete ||
-		got.URI != "/api/experimental/session/ses_1/instructions/entries/flow-owner" {
+		got.URI != "/api/experimental/session/ses_1/instructions/entries/flow-preferences" {
 		t.Errorf("%s %s", got.Method, got.URI)
 	}
 	if got.User != "opencode" || got.Password != "s3cret" {
@@ -272,7 +272,7 @@ func TestRemoveInstruction(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `{"_tag":"NotFound"}`)
 	})
-	if err := c.RemoveInstruction(t.Context(), "ses_1", "flow-owner"); err != nil {
+	if err := c.RemoveInstruction(t.Context(), "ses_1", "flow-preferences"); err != nil {
 		t.Errorf("an entry already gone: %v", err)
 	}
 }

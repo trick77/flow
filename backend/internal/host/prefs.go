@@ -17,21 +17,24 @@ var languageInstructions = map[string]string{
 		"Use du, never Sie.",
 }
 
-// languageScope keeps the language to the conversation: an owner who writes German still works in repositories
-// that are English, and a subagent's draft (written in English between agents) reaches the owner in their language.
-const languageScope = "This language covers what you say to the owner: answers, questions, explanations, plans, " +
-	"including a subagent's draft: translate it into this language before presenting. Between agents, sessions and " +
-	"harnesses: English. Repository and GitHub content keeps the repository's language and conventions: code, " +
-	"comments, docs, commits, branches, PRs, issues, reviews."
+// languageScope keeps the language to the conversation: a person who writes German still works in repositories
+// that are English, and a subagent's draft (written in English between agents) reaches them in their language. The
+// plan file and the presented plan are named because a plan the main agent wrote itself reached the person in
+// English. Only briefs and messages to other agents stay English.
+const languageScope = "This covers everything you write in the conversation: answers, questions, explanations and " +
+	"plans, the plan file and the plan you present included. A subagent's draft: translate it before presenting. " +
+	"Briefs and messages to other agents: English. Repository and GitHub content keeps the repository's language " +
+	"and conventions: code, comments, docs, commits, branches, PRs, issues, reviews."
 
-// OwnerPrompt is the owner's part of the text appended to the agent's system prompt, from the preferences the
+// OwnerPrompt is the preferences part of the text appended to the agent's system prompt, from the preferences the
 // session keeps: the language, then the standing instructions, each only when set, empty when nothing is. It holds
 // nothing about the environment (that is the adapter's own note) and depends on the preferences alone, so it is
-// the same at every start of a session. Every adapter appends it after its own note.
+// the same at every start of a session. Every adapter appends it after its own note. The text names no person on
+// purpose, so it says nothing about one when no name is configured.
 func OwnerPrompt(p flowdproto.Preferences) string {
 	var sections []string
 	if lang, ok := languageInstructions[p.Language]; ok {
-		sections = append(sections, "Talk to the owner in "+lang+" "+languageScope)
+		sections = append(sections, "Answer in "+lang+" "+languageScope)
 	}
 	if text := strings.TrimSpace(p.Instructions); text != "" {
 		sections = append(sections, "Standing instructions:\n\n"+text)
@@ -39,5 +42,5 @@ func OwnerPrompt(p flowdproto.Preferences) string {
 	if len(sections) == 0 {
 		return ""
 	}
-	return "# The owner's preferences\n\n" + strings.Join(sections, "\n\n")
+	return "# Preferences\n\n" + strings.Join(sections, "\n\n")
 }

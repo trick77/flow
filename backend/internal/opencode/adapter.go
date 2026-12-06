@@ -3970,6 +3970,11 @@ func (r *run) adopt() error {
 			return err
 		}
 	}
+	// Sessions created before the key changed still hold the entry under the legacy key: it goes on every adopt. A
+	// removal that fails leaves the turn going, like the one below.
+	if err := r.a.cfg.Client.RemoveInstruction(r.ctx, r.sid, legacyOwnerInstructionKey); err != nil {
+		r.a.cfg.Log.Warn("opencode legacy owner instruction not removed", "err", err)
+	}
 	// A session found again must not keep the owner text of an earlier life: with no preferences here, the entry goes.
 	// Nothing asked for that entry to be there, so a removal that fails leaves the turn going: there was nothing to set.
 	if r.a.cfg.OwnerPrompt == "" {
@@ -3977,7 +3982,7 @@ func (r *run) adopt() error {
 			r.a.cfg.Log.Warn("opencode owner instruction not removed", "err", err)
 		}
 	} else if err := r.a.cfg.Client.SetInstruction(r.ctx, r.sid, ownerInstructionKey,
-		ownerInstruction(r.a.cfg.OwnerPrompt)); err != nil {
+		r.a.cfg.OwnerPrompt); err != nil {
 		return err
 	}
 	// The same for the tool server's entry: a session without the server registered must not be told of it (syncMCP).
@@ -3994,8 +3999,12 @@ func (r *run) adopt() error {
 	return nil
 }
 
-// ownerInstructionKey is the key of the session instruction entry carrying the owner's preferences.
-const ownerInstructionKey = "flow-owner"
+// ownerInstructionKey is the key of the session instruction entry carrying the owner's preferences. The key reaches
+// the model as "api/<key>" (SetInstruction), so it names the preferences, not the person.
+const ownerInstructionKey = "flow-preferences"
+
+// legacyOwnerInstructionKey is the key that entry had before: sessions created then still hold it.
+const legacyOwnerInstructionKey = "flow-owner"
 
 // toolsInstructionKey is the key of the session instruction entry telling the model of the flow tool server.
 const toolsInstructionKey = "flow-tools"
@@ -4009,14 +4018,6 @@ const toolsInstruction = "`flow` MCP: `list_projects` when a task spans other re
 // sandbox's loopback, so a dev server or a written file reaches them only through the address preview returns.
 const previewSentence = "The owner can't reach this sandbox's localhost: for a dev server or an HTML file, call " +
 	"`preview` and give them its address."
-
-// ownerInstruction is the owner's preferences as the text of the session's instruction entry. The sentence in front
-// says who the owner is: measured against deepseek-flash, "Talk to the owner in German …" changed nothing until the text
-// first named that person; with it, the model answered in German. What follows that sentence is exactly what a Claude
-// session gets (host.OwnerPrompt).
-func ownerInstruction(prompt string) string {
-	return "The owner is the person whose messages you answer in this session.\n\n" + prompt
-}
 
 // applyMode switches the session's agent and rules; before the first create the create carries both, so there is
 // nothing to do. Each call leaves the session holding the old and the new side for a moment, so the state in between

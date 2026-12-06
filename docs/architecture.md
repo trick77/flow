@@ -187,11 +187,12 @@ against targeted escapes.
   attribution-off key (owner's decision: nobody wants the attribution, so it goes for those sessions too), and with it
   Claude Code's own commit and PR instructions lose the attribution texts. What does not: language and standing
   instructions stay unset, so Flow appends no owner text to its prompt, and the rest of the layer is the same.
-  An OpenCode session gets the same text as its instruction entry `flow-owner`, set when the adapter first makes or
-  finds the session (one with no preferences gets the entry removed, so a session found again holds none of an
-  earlier life's). One sentence goes in front of the text, saying who the owner is: deepseek-flash ignored the
-  language instruction until the text named that person. Like Claude, an OpenCode session keeps the preferences it
-  started with.
+  An OpenCode session gets the same text, as it is, as its instruction entry `flow-preferences`, set when the adapter
+  first makes or finds the session (one with no preferences gets the entry removed, so a session found again holds
+  none of an earlier life's). The key reaches the model as `api/<key>`, so it names no person either. Sessions from
+  before the key changed hold the entry under `flow-owner`: the adapter removes that key every time it makes or finds
+  a session (best effort, a failed removal is logged and the turn goes on). Like Claude, an OpenCode session keeps
+  the preferences it started with.
   A spec that was read but cannot be used (not JSON, not flowd's, a link, FIFO or hard link at its name, over 1 MiB;
   read without following a link or waiting on a FIFO, it lies in the agent's directory) is
   renamed to `spec.json.unreadable-<time>` beside it, with a warning naming the session, and the start goes on as for
@@ -212,8 +213,9 @@ against targeted escapes.
   model writes a trailer on its own when not told to is not verified.
 - **System prompt append, three layers kept apart.** (a) Flow's note on the environment (`appendSystemPrompt`, the
   worktree note above; nothing about the agent's behaviour), (b) the owner's preferences (`ownerPrompt`,
-  `host.OwnerPrompt`: a `# The owner's preferences` section with the language instruction, then the owner's
-  standing instructions, `agentInstructions`, as written), (c) the session role's text (`rolePrompt`, "Session
+  `host.OwnerPrompt`: a `# Preferences` section with the language instruction, then the owner's standing
+  instructions, `agentInstructions`, as written; the text holds no word for the person, so nothing in it depends on
+  a name being configured), (c) the session role's text (`rolePrompt`, "Session
   role" above; only for a session with a role). Separate fields on the start line; the sidecar joins the non-empty
   ones in that order with a blank line, so the role's text comes after the owner's. None set: the plain preset,
   exactly as before (recorded, no `snapshot: false`). (b) depends only on the kept preferences, so it is the same at
@@ -224,10 +226,12 @@ against targeted escapes.
 - **Agent language** (`agentLanguage`: `auto` = no preference, the agent answers in the request's language; `en`,
   `de`, `de-CH`), independent of the UI language and stored in Flow, not in a Claude Code file, so another agent type
   can take it from the same `Preferences`. One carrier: Flow's own instruction in (b), complete on its own: the
-  language to talk to the owner in (`en` plain; `de` keeps umlauts, uses du; `de-CH` also `ss` never the sharp s,
-  Swiss Standard German, not dialect), and the scope: what is said to the owner, a subagent's draft included
-  (translated before presenting); English between agents, sessions and harnesses; repository and GitHub content
-  (code, comments, docs, commits, branches, PRs, issues, reviews) keeps the repository's language. Claude
+  language to answer in ("Answer in …"; `en` plain; `de` keeps umlauts, uses du; `de-CH` also `ss` never the sharp
+  s, Swiss Standard German, not dialect), and the scope: everything written in the conversation (answers,
+  questions, explanations, plans), the plan file and the presented plan named explicitly (a plan the main agent
+  wrote itself reached the owner in English), a subagent's draft translated before presenting; English only for
+  briefs and messages to other agents; repository and GitHub content (code, comments, docs, commits, branches, PRs,
+  issues, reviews) keeps the repository's language. Claude
   Code's `language` setting is not set (owner's decision): 2.1.332 renders it as a `# Language` instruction, "Always
   respond in X. Use X for all explanations, comments, and communications", which pulls code comments into the
   language and contradicts the scope in the same prompt.

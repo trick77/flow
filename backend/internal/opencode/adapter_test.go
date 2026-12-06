@@ -2380,16 +2380,11 @@ func TestFirstEnsureAppliesSettingsOnce(t *testing.T) {
 	}
 }
 
-// ownerPromptText is the owner's preferences as text, in the shape host.OwnerPrompt hands them over.
-const ownerPromptText = "# The owner's preferences\n\nTalk to the owner in German. Keep umlauts. Use du, never Sie."
+// ownerPromptText is the preferences as text, in the shape host.OwnerPrompt hands them over.
+const ownerPromptText = "# Preferences\n\nAnswer in German. Keep umlauts. Use du, never Sie."
 
-// ownerInstructionText is what the entry carries: the sentence naming the owner, then the text as it came.
-func ownerInstructionText(prompt string) string {
-	return "The owner is the person whose messages you answer in this session.\n\n" + prompt
-}
-
-// The owner's preferences reach the session as one instruction entry at the first ensure, with the sentence in front
-// that says who the owner is; a second turn sets nothing.
+// The preferences reach the session as one instruction entry at the first ensure, the text as it came; a second turn
+// sets nothing. The entry under the legacy key goes at the ensure, the current one never with a prompt.
 func TestOwnerInstruction(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
@@ -2403,22 +2398,22 @@ func TestOwnerInstruction(t *testing.T) {
 	r.send("m1", "one")
 	r.waitKind(event.KindTurnEnded, 1)
 	got := f.instructionSets()
-	if len(got) != 1 || got[0].key != "flow-owner" {
-		t.Fatalf("instruction sets %+v, want flow-owner once", got)
+	if len(got) != 1 || got[0].key != "flow-preferences" {
+		t.Fatalf("instruction sets %+v, want flow-preferences once", got)
 	}
-	if want := ownerInstructionText(ownerPromptText); got[0].value != want {
-		t.Errorf("instruction %q, want %q", got[0].value, want)
+	if got[0].value != ownerPromptText {
+		t.Errorf("instruction %q, want %q", got[0].value, ownerPromptText)
 	}
-	if got := f.instructionDeleteKeys(); slices.Contains(got, "flow-owner") {
-		t.Errorf("removals %v, want no flow-owner with a prompt", got)
+	if got := f.instructionDeleteKeys(); !slices.Equal(got, []string{"flow-owner", "flow-tools"}) {
+		t.Errorf("removals %v, want flow-owner and flow-tools, no flow-preferences with a prompt", got)
 	}
 	r.send("m2", "two")
 	r.waitKind(event.KindTurnEnded, 2)
 	if n := len(f.instructionSets()); n != 1 {
 		t.Errorf("%d instruction sets after the second turn, want one", n)
 	}
-	if got := f.instructionDeleteKeys(); slices.Contains(got, "flow-owner") {
-		t.Errorf("removals %v after the second turn, want no flow-owner", got)
+	if got := f.instructionDeleteKeys(); slices.Contains(got, "flow-preferences") {
+		t.Errorf("removals %v after the second turn, want no flow-preferences", got)
 	}
 }
 
@@ -2429,11 +2424,37 @@ func TestOwnerInstructionRemoved(t *testing.T) {
 	r := newRig(t, opts{serve: f})
 	r.send("m1", "one")
 	r.waitKind(event.KindTurnEnded, 1)
-	if got := f.instructionDeleteKeys(); !slices.Equal(got, []string{"flow-owner", "flow-tools"}) {
-		t.Errorf("removals %v, want flow-owner and flow-tools once", got)
+	if got := f.instructionDeleteKeys(); !slices.Equal(got, []string{"flow-owner", "flow-preferences", "flow-tools"}) {
+		t.Errorf("removals %v, want flow-owner, flow-preferences and flow-tools once", got)
 	}
 	if n := len(f.instructionSets()); n != 0 {
 		t.Errorf("%d instruction sets, want none without a prompt", n)
+	}
+}
+
+// A refused removal of the legacy entry is logged and leaves the turn going: the preferences are still set.
+func TestLegacyOwnerInstructionRemovalFailure(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.instructionStatusFor = func(n int) int {
+		if n == 0 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	r := newRig(t, opts{serve: f, ownerPrompt: ownerPromptText})
+	r.send("m1", "hello")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v", te)
+	}
+	if n := f.promptCount(); n != 1 {
+		t.Errorf("%d prompts, want the turn's one", n)
+	}
+	if got := f.instructionSets(); len(got) != 1 || got[0].key != "flow-preferences" {
+		t.Errorf("instruction sets %+v, want flow-preferences once", got)
+	}
+	if !strings.Contains(r.journal.String(), "opencode legacy owner instruction not removed") {
+		t.Errorf("no warning for the refused removal: %s", r.journal.String())
 	}
 }
 
@@ -3108,8 +3129,8 @@ func TestPromptNotFoundRecreates(t *testing.T) {
 		t.Errorf("%d creates, want the first and the one after the 404", n)
 	}
 	got := f.instructionSets()
-	if len(got) != 2 || got[0].key != "flow-owner" || got[0] != got[1] {
-		t.Errorf("instruction sets %+v, want flow-owner once per create", got)
+	if len(got) != 2 || got[0].key != "flow-preferences" || got[0] != got[1] {
+		t.Errorf("instruction sets %+v, want flow-preferences once per create", got)
 	}
 }
 

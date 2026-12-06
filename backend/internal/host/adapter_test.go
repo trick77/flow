@@ -197,7 +197,7 @@ func TestNewAdapter_languageOnlyInTheOwnersText(t *testing.T) {
 		layer["crossSessionInbound"] != "refuse" || layer["remoteControlAtStartup"] != false {
 		t.Errorf("settings %s, want the base keys and the attribution-off object only", st.Settings)
 	}
-	if !strings.Contains(st.OwnerPrompt, "Talk to the owner in Swiss Standard German") ||
+	if !strings.Contains(st.OwnerPrompt, "Answer in Swiss Standard German") ||
 		!strings.Contains(st.OwnerPrompt, "keeps the repository's language") {
 		t.Errorf("owner text %q", st.OwnerPrompt)
 	}
