@@ -185,8 +185,13 @@ describe("NewSession", () => {
   }
 
   const box = () => screen.findByLabelText(en.composer.startPlaceholder);
+  // The send button names the project: "Start in <project>".
+  const startIn = (project: string) =>
+    en.composer.startIn.replace("{{project}}", project);
   const startButton = () =>
-    screen.getByRole("button", { name: en.composer.start });
+    screen.getByRole("button", {
+      name: (n) => n.startsWith(startIn("")),
+    });
   const posted = () => {
     const call = fetchMock.mock.calls.find(
       ([url, init]) => url === "/api/sessions" && init?.method === "POST",
@@ -216,7 +221,14 @@ describe("NewSession", () => {
     expect(
       screen.getByRole("button", { name: "Permission mode: Plan" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Runs in riptide")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: startIn("riptide") }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Runs in riptide")).toBeNull();
+    // The header names the project as text, no button.
+    const crumb = document.querySelector(".hdr .crumb") as HTMLElement;
+    expect(crumb).toHaveTextContent("riptide");
+    expect(within(crumb).queryByRole("button")).toBeNull();
 
     fireEvent.keyDown(await box(), { key: "Enter" });
     await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
@@ -247,6 +259,12 @@ describe("NewSession", () => {
     await box();
     // The session on screen gives the project when nothing is remembered.
     expect(screen.getByText(startQuestion("harbor"))).toBeInTheDocument();
+    expect(startButton()).toHaveTextContent(startIn("harbor"));
+    // The project picker is the chip in the composer, not the crumb.
+    const form = screen.getByRole("form", { name: en.composer.newTitle });
+    expect(
+      within(form).getByRole("button", { name: "Project: harbor" }),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Project: harbor" }));
     const projectMenu = screen.getByRole("menu", { name: "Project: harbor" });
@@ -260,6 +278,9 @@ describe("NewSession", () => {
     expect(
       screen.getByRole("button", { name: "Project: riptide" }),
     ).toHaveFocus();
+    // The send button follows the switch.
+    expect(startButton()).toHaveTextContent(startIn("riptide"));
+    expect(document.querySelector(".hdr .crumb")).toHaveTextContent("riptide");
 
     fireEvent.click(screen.getByRole("checkbox", { name: "dev/riptide-docs" }));
     fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));

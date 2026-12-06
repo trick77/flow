@@ -424,7 +424,9 @@ describe("App", () => {
     // A start waits for the profile read of this showing.
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: en.composer.start }),
+        screen.getByRole("button", {
+          name: en.composer.startIn.replace("{{project}}", "scener"),
+        }),
       ).toBeEnabled(),
     );
     fireEvent.keyDown(box, { key: "Enter" });
@@ -480,7 +482,9 @@ describe("App", () => {
     fireEvent.change(box, { target: { value: "Reply with ok" } });
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: en.composer.start }),
+        screen.getByRole("button", {
+          name: en.composer.startIn.replace("{{project}}", "scener"),
+        }),
       ).toBeEnabled(),
     );
     fireEvent.keyDown(box, { key: "Enter" });
@@ -557,7 +561,9 @@ describe("App", () => {
     fireEvent.change(box, { target: { value: "Reply with ok" } });
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: en.composer.start }),
+        screen.getByRole("button", {
+          name: en.composer.startIn.replace("{{project}}", "scener"),
+        }),
       ).toBeEnabled(),
     );
     fireEvent.keyDown(box, { key: "Enter" });
@@ -2622,7 +2628,9 @@ describe("App: a first message with images", () => {
     fireEvent.change(box, { target: { value: "What is this?" } });
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: en.composer.start }),
+        screen.getByRole("button", {
+          name: en.composer.startIn.replace("{{project}}", "scener"),
+        }),
       ).toBeEnabled(),
     );
     fireEvent.keyDown(box, { key: "Enter" });

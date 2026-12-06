@@ -104,11 +104,12 @@ export const composer = {
   projectSearchPlaceholder: "Search projects",
   projectSearchNone: "No project matches.",
   startPlaceholder: "Describe the task",
-  start: "Start session",
+  // The new session's send button, naming where it starts.
+  startIn: "Start in {{project}}",
   starting: "Starting…",
   // Under the first message while the server makes the session.
   startingSession: "Starting the session…",
-  // Under the composer: the project the session's agent works in.
+  // Under a session's composer: the project its agent works in.
   runsIn: "Runs in {{project}}",
   agentUnavailable: "Not signed in",
   agentNoKey: "No key stored",

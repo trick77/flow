@@ -500,6 +500,34 @@ export function NewSession({
           aria-label={t("newTitle")}
           {...drop.dropHandlers}
         >
+          <div className="comp-target">
+            <Picker
+              label={t("projectOf", { name: project.name })}
+              heading={t("project")}
+              value={project.id}
+              options={projectOptions}
+              onChange={(id) => {
+                setProjectId(id);
+                setError(null);
+                setLost(false);
+              }}
+              className="picker target-pick"
+              placement="up"
+              disabled={busy}
+              search={
+                longMenu
+                  ? {
+                      label: t("projectSearch"),
+                      placeholder: t("projectSearchPlaceholder"),
+                      empty: t("projectSearchNone"),
+                    }
+                  : undefined
+              }
+            >
+              <ProjectBadge project={project} />
+              <span className="t">{project.name}</span>
+            </Picker>
+          </div>
           <label className="sr" htmlFor={inputId}>
             {t("startPlaceholder")}
           </label>
@@ -638,11 +666,13 @@ export function NewSession({
             />
             <span className="grow" />
             <button
-              className="send"
+              className="send labeled"
               type="submit"
-              aria-label={busy ? t("starting") : t("start")}
               disabled={!ready || text.trim() === ""}
             >
+              <span className="send-t">
+                {busy ? t("starting") : t("startIn", { project: project.name })}
+              </span>
               <Icon name="arrowUp" />
             </button>
           </div>
@@ -658,7 +688,6 @@ export function NewSession({
             {lost && <> {checking ? t("startLostChecking") : t("startLost")}</>}
           </p>
         )}
-        <p className="comp-note">{t("runsIn", { project: project.name })}</p>
       </>
     );
   }
@@ -670,31 +699,10 @@ export function NewSession({
         <div className="crumb">
           {project && projects.length > 0 && (
             <>
-              <Picker
-                label={t("projectOf", { name: project.name })}
-                heading={t("project")}
-                value={project.id}
-                options={projectOptions}
-                onChange={(id) => {
-                  setProjectId(id);
-                  setError(null);
-                  setLost(false);
-                }}
-                className="proj crumb-pick"
-                placement="down"
-                search={
-                  longMenu
-                    ? {
-                        label: t("projectSearch"),
-                        placeholder: t("projectSearchPlaceholder"),
-                        empty: t("projectSearchNone"),
-                      }
-                    : undefined
-                }
-              >
+              <span className="proj crumb-proj">
                 <ProjectBadge project={project} />
                 <span>{project.name}</span>
-              </Picker>
+              </span>
               <span className="sep" aria-hidden="true">
                 {t("crumbSeparator", { ns: "shell" })}
               </span>
