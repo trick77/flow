@@ -1,80 +1,14 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
-import { errorCode, getSessionRecap } from "../api";
-import type { ErrorCode, SessionRecap, SessionSummary } from "../api/types.gen";
-import { formatDateTime, formatNumber } from "../i18n/format";
+import type { SessionSummary } from "../api/types.gen";
+import { formatDateTime } from "../i18n/format";
 import { Icon } from "./Icon";
 
-// RecapEntries loads and lists a session's recap entries, oldest first. rev:
-// reload when it changes (the summary's recapAt).
-export function RecapEntries({
-  sessionId,
-  rev,
-}: {
-  sessionId: string;
-  rev?: string;
-}) {
-  const { t } = useTranslation("shell");
-  const [recap, setRecap] = useState<SessionRecap | null>(null);
-  const [error, setError] = useState<ErrorCode | null>(null);
-
-  useEffect(() => {
-    // A reload keeps the entries shown until its answer; only the newest
-    // answer counts.
-    let live = true;
-    getSessionRecap(sessionId).then(
-      (r) => {
-        if (!live) return;
-        setError(null);
-        setRecap(r);
-      },
-      (err: unknown) => {
-        if (live) setError(errorCode(err));
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [sessionId, rev]);
-
-  if (error) {
-    return (
-      <p className="recap-note" role="alert">
-        {t(error, { ns: "errors" })}
-      </p>
-    );
-  }
-  if (recap === null) {
-    return <p className="recap-note">{t("recapLoading")}</p>;
-  }
-  if (recap.entries.length === 0) return null;
-  return (
-    <>
-      <h3 className="recap-h">
-        {t("recapEntries", {
-          count: recap.entries.length,
-          n: formatNumber(recap.entries.length),
-        })}
-      </h3>
-      <ol className="recap-entries">
-        {recap.entries.map((e) => (
-          <li key={`${e.fromSeq}-${e.toSeq}`} className="recap-entry">
-            <time dateTime={e.createdAt}>
-              {formatDateTime(new Date(e.createdAt))}
-            </time>
-            <span>{e.text}</span>
-          </li>
-        ))}
-      </ol>
-    </>
-  );
-}
-
 // RecapBar is the session's recap under the header: one line, opening a
-// panel with the whole recap and its entries. pinned: the sandbox is down,
-// the timeline cannot be read, so the panel starts open and stands in the
-// page instead of floating over it.
+// panel with the whole recap. pinned: the sandbox is down, the timeline
+// cannot be read, so the panel starts open and stands in the page instead of
+// floating over it.
 export function RecapBar({
   session,
   pinned = false,
@@ -149,7 +83,6 @@ export function RecapBar({
                 })}
               </p>
             )}
-            <RecapEntries sessionId={session.id} rev={session.recapAt} />
           </div>
         )}
       </div>

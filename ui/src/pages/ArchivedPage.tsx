@@ -1,4 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, listArchivedSessions } from "../api";
@@ -7,7 +14,6 @@ import { formatDateTime, formatNumber } from "../i18n/format";
 import { shortBranch } from "../shell/branch";
 import { Icon } from "../shell/Icon";
 import { ProjectBadge } from "../shell/ProjectBadge";
-import { RecapEntries } from "../shell/Recap";
 import { contains, highlight, terms } from "../sidebar/search";
 import { Marked } from "../sidebar/SearchPalette";
 import { Page } from "./Page";
@@ -17,6 +23,61 @@ const archivedMs = (s: SessionSummary) => {
   const at = s.archivedAt ? Date.parse(s.archivedAt) : NaN;
   return Number.isNaN(at) ? -Infinity : at;
 };
+
+// ArchivedRecap is a row's recap, clamped to two lines; the fold opens it in
+// full and shows only while the clamp cuts something off or it is open.
+// Open, the clamp is off and nothing can be measured: the last closed
+// measurement stands.
+function ArchivedRecap({
+  text,
+  open,
+  onToggle,
+  children,
+}: {
+  // The recap itself: measured again when it changes.
+  text: string;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation("projects");
+  const id = useId();
+  const ref = useRef<HTMLParagraphElement>(null);
+  const [clipped, setClipped] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || open) return;
+    const measure = () => setClipped(el.scrollHeight > el.clientHeight);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [open, text]);
+
+  return (
+    <>
+      <p id={id} ref={ref} className="arch-recap">
+        {children}
+      </p>
+      {(clipped || open) && (
+        <div className="arch-fold fold">
+          <button
+            type="button"
+            className="fold-btn"
+            aria-expanded={open}
+            aria-controls={id}
+            onClick={onToggle}
+          >
+            {t(open ? "archivedLess" : "archivedMore")}
+            <span className="chev" />
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
 
 // ArchivedPage lists the archived sessions, newest archive first. A list
 // only: an archived session does not open (its view is not made for one).
@@ -38,7 +99,7 @@ export function ArchivedPage({
   const [items, setItems] = useState<SessionSummary[] | null>(null);
   const [error, setError] = useState<ErrorCode | null>(null);
   const [query, setQuery] = useState("");
-  // The rows whose entries are open, by session id: kept across filtering
+  // The rows whose recap is open in full, by session id: kept across filtering
   // and reloads.
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const toggle = (id: string) =>
@@ -155,25 +216,13 @@ export function ArchivedPage({
                         : null}
                     </span>
                     {s.recap && (
-                      <>
-                        <p className="arch-recap">{mark(s.recap)}</p>
-                        <div className="arch-fold fold">
-                          <button
-                            type="button"
-                            className="fold-btn"
-                            aria-expanded={isOpen}
-                            onClick={() => toggle(s.id)}
-                          >
-                            {t("archivedEntries")}
-                            <span className="chev" />
-                          </button>
-                        </div>
-                        {isOpen && (
-                          <div className="arch-entries">
-                            <RecapEntries sessionId={s.id} rev={s.recapAt} />
-                          </div>
-                        )}
-                      </>
+                      <ArchivedRecap
+                        text={s.recap}
+                        open={isOpen}
+                        onToggle={() => toggle(s.id)}
+                      >
+                        {mark(s.recap)}
+                      </ArchivedRecap>
                     )}
                   </li>
                 );

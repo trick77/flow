@@ -1178,7 +1178,7 @@ textarea.input.prose {
   background: none;
   color: var(--color-accent-strong);
 }
-/* A row's recap: two lines, in full while its entries are open. */
+/* A row's recap: two lines, in full while open. */
 .arch-recap {
   grid-column: 1 / -1;
   margin: 6px 0 0;
@@ -1200,10 +1200,4 @@ textarea.input.prose {
 }
 .arch-fold .fold-btn {
   font-size: 0.75rem;
-}
-.arch-entries {
-  grid-column: 1 / -1;
-}
-.arch-entries .recap-h {
-  margin-top: 6px;
 }
