@@ -14,8 +14,7 @@ import { json, routeFetch } from "../test/routeFetch";
 import { AccountContext } from "../shell/AuthGate";
 import { RECAP_CARD_DELAY } from "./RecapCard";
 import { Sidebar } from "./Sidebar";
-import { Toast } from "./Toast";
-import type { Notice } from "./useSessionActions";
+import { Notifications, resetNotices, type Notice } from "../notify";
 
 const en = resources.en.sidebar;
 const enShell = resources.en.shell;
@@ -106,6 +105,7 @@ describe("Sidebar", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     window.localStorage.clear();
+    resetNotices();
   });
 
   it("groups by status: done only while unseen, idle rows with their time", () => {
@@ -1186,7 +1186,13 @@ describe("Sidebar", () => {
           narrow={drawer}
           drawerOpen={drawer}
         />
-        <Toast notice={notice} onDismiss={() => setNotice(null)} />
+        <Notifications
+          channel={{
+            id: "session-actions",
+            notice,
+            onDismiss: () => setNotice(null),
+          }}
+        />
       </AccountContext.Provider>
     );
   }

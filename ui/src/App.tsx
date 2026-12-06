@@ -17,6 +17,7 @@ import {
   usePresence,
   usePushSync,
 } from "./notifications";
+import { Notifications } from "./notify";
 import { ArchivedPage, ProjectsPage, SettingsPage } from "./pages";
 import { parseLabel, shortId, type PreviewAsk } from "./preview";
 import {
@@ -43,7 +44,6 @@ import {
 import {
   orderSessions,
   Sidebar,
-  Toast,
   useGrouping,
   useSessionActions,
   useSessions,
@@ -648,7 +648,15 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             sandbox={sandbox}
           />
         </ErrorBoundary>
-        <Toast notice={actions.notice} onDismiss={actions.dismiss} />
+        {/* The row actions' notice is one slot of the app's stack; the
+          hook keeps its own timer, queue and undo. */}
+        <Notifications
+          channel={{
+            id: "session-actions",
+            notice: actions.notice,
+            onDismiss: actions.dismiss,
+          }}
+        />
         {narrow && drawerOpen && (
           <div className="scrim" aria-hidden="true" onClick={closeDrawer} />
         )}

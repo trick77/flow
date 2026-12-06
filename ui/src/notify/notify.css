@@ -1,0 +1,127 @@
+/* The notice stack: floating bottom right, newest at the bottom; on narrow
+   screens at the top below the header, over the drawer (50) and its scrim,
+   under the search palette (60). The gaps between toasts take no pointer. */
+.notify-stack {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 58;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 360px;
+  max-width: calc(100vw - 40px);
+  pointer-events: none;
+}
+@media (max-width: 900px) {
+  .notify-stack {
+    top: 56px;
+    right: 12px;
+    bottom: auto;
+    left: 12px;
+    width: auto;
+    max-width: none;
+  }
+}
+
+/* A toast: the icon in a tile (red for an error), a title line, the full
+   text below it wrapped (never cut), the Undo and other actions under the
+   text and the close button at the right. */
+.sb-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid #454540;
+  border-radius: 12px;
+  background: #363632;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  font-size: 0.875rem;
+  pointer-events: auto;
+  animation: sb-toast-in 0.18s ease-out;
+}
+@keyframes sb-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sb-toast {
+    animation: none;
+  }
+}
+.sb-toast .tile {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: #2c2c29;
+  color: #d8d5cc;
+}
+.sb-toast .tile svg {
+  width: 17px;
+  height: 17px;
+}
+.sb-toast.is-error .tile {
+  background: rgba(217, 83, 79, 0.16);
+  color: #ec8f8b;
+}
+.sb-toast .text {
+  flex: 1;
+  min-width: 0;
+}
+.sb-toast .tt {
+  font-weight: 500;
+  line-height: 19px;
+  color: #ecece6;
+  overflow-wrap: anywhere;
+}
+.sb-toast .tx {
+  margin-top: 2px;
+  font-size: 0.8125rem;
+  line-height: 18px;
+  color: #a29f96;
+  overflow-wrap: anywhere;
+  /* A very long text scrolls, it is never cut. */
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.sb-toast .acts {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.sb-toast .undo {
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: #fff;
+  color: #1d1d1b;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.sb-toast .undo:hover {
+  background: #e8e6dc;
+}
+/* The close button's target is 28px; the negative margin keeps its 15px
+   icon where it sits. */
+.sb-toast .close {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: -6px -6px 0 0;
+  border-radius: 8px;
+  color: #8f8b82;
+}
+.sb-toast .close:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+.sb-toast .close svg {
+  width: 15px;
+  height: 15px;
+}
