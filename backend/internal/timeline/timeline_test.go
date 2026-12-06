@@ -1007,3 +1007,42 @@ func TestReadAttachment_stoppedSandbox(t *testing.T) {
 		t.Error("the sandbox was started for a read")
 	}
 }
+
+// A log flowd does not know ends the stream of an archived session (its log was dropped); a live session's stream
+// keeps dialling.
+func TestStream_droppedLogEnds(t *testing.T) {
+	for _, archived := range []bool{true, false} {
+		r := newRig(t)
+		ctx := t.Context()
+		if err := r.fake.StopSession(ctx, r.id, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.fake.DropSessionLog(ctx, r.id); err != nil {
+			t.Fatal(err)
+		}
+		if archived {
+			if err := r.api.Sessions.Store.Archive(ctx, r.id, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		req, _ := http.NewRequestWithContext(rctx, "GET", r.srv.URL+"/s/"+r.id+"/events", nil)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		_, err = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		cancel()
+		r.fake.mu.Lock()
+		dials := len(r.fake.dials)
+		r.fake.mu.Unlock()
+		if archived && (err != nil || dials != 1) {
+			t.Errorf("archived: stream ended with %v after %d dials, want EOF after one", err, dials)
+		}
+		if !archived && (err == nil || dials < 2) {
+			t.Errorf("live: stream ended with %v after %d dials, want it dialling until the client left", err, dials)
+		}
+	}
+}

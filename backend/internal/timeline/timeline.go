@@ -82,7 +82,8 @@ func position(r *http.Request) (int64, bool) {
 // StreamSessionEvents implements httpapi.Timeline: the durable events after the position, then live, as SSE
 // events named "flow" with the seq as id. When the stream from flowd breaks (flowd restart, sandbox restart) it is
 // dialled again from the last seq sent, so the browser sees neither a gap nor a repeat. flowd's stream.caught_up
-// passes through like any ephemeral event, again after every redial.
+// passes through like any ephemeral event, again after every redial. A log flowd does not know ends the stream once
+// the session is archived or gone (logGone); a live session's is dialled again.
 func (a *API) StreamSessionEvents(w http.ResponseWriter, r *http.Request) {
 	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
@@ -134,6 +135,9 @@ func (a *API) StreamSessionEvents(w http.ResponseWriter, r *http.Request) {
 		wait = a.retry()
 		for e, err := range api.Events(ctx, se.ID, last) {
 			if err != nil {
+				if errors.Is(err, flowdproto.ErrNotFound) && a.logGone(ctx, se.ID) {
+					return
+				}
 				a.Sessions.Log.Debug("session stream broke", "session", se.ID, "after", last, "err", err)
 				break
 			}
@@ -152,6 +156,17 @@ func (a *API) StreamSessionEvents(w http.ResponseWriter, r *http.Request) {
 		case <-time.After(a.retry()):
 		}
 	}
+}
+
+// logGone: flowd knows no log of the session and its row, read now, is archived or gone, so none will come back (an
+// archived session's log is dropped once its final recap is done). A live session's missing log is a stream to
+// dial again, as is a row that cannot be read now.
+func (a *API) logGone(ctx context.Context, id string) bool {
+	se, err := a.Sessions.Store.Get(ctx, id)
+	if errors.Is(err, sessions.ErrNotFound) {
+		return true
+	}
+	return err == nil && se.ArchivedAt != nil
 }
 
 // Log page bounds: events per page (default and most), and the encoded bytes one page carries at most (events are

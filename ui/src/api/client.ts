@@ -459,9 +459,10 @@ export function archiveSessionPath(sessionId: string, drop: boolean): string {
 }
 
 // archiveSession stops the session's host and drops its work (worktrees,
-// branches, agent state); its log stays readable. Without drop the server
-// refuses one that would lose work (work_would_be_lost, the error's
-// archiveCheck saying what).
+// branches, agent state). Its log and attachments go too, once its final
+// recap pass is done; only the recap stays. Without drop the server refuses
+// one that would lose work (work_would_be_lost, the error's archiveCheck
+// saying what).
 export function archiveSession(sessionId: string, drop = false): Promise<void> {
   return request<void>("DELETE", archiveSessionPath(sessionId, drop));
 }

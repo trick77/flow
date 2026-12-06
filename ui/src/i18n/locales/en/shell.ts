@@ -70,7 +70,7 @@ export const shell = {
   // Archiving the open session from its header.
   archive: "Archive session",
   confirmArchive:
-    "Archive “{{title}}”? Its worktrees, branches and agent state are deleted, uncommitted, unpushed and ignored files included. Its log is kept.",
+    "Archive “{{title}}”? Its worktrees, branches and agent state are deleted, uncommitted, unpushed and ignored files included. The conversation and its attachments are deleted too; only its recap, if it has one, stays in Archived sessions.",
   confirmArchiveAction: "Archive",
   archiving: "Archiving…",
   checkingArchive: "Checking for unsaved work…",

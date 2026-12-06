@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -70,12 +71,13 @@ func TestArchive_closesTheTerminal(t *testing.T) {
 	if ts := r.sb.api.TerminalStates(); len(ts) != 0 || len(closed) != 1 {
 		t.Errorf("terminal left: %+v (closed %v)", ts, closed)
 	}
-	st, _ := r.sb.api.Session(ctx, id)
-	if st.Unit != flowdproto.UnitInactive || len(st.Worktrees) != 0 {
-		t.Errorf("host %+v", st)
+	// Recaps are off: the log went with the archive, which flowd refuses while the host runs or the cleanup is left.
+	if st, err := r.sb.api.Session(ctx, id); !errors.Is(err, flowdproto.ErrNotFound) ||
+		!slices.Equal(r.sb.api.SessionLogDrops(), []string{id}) {
+		t.Errorf("host %+v %v, log drops %v", st, err, r.sb.api.SessionLogDrops())
 	}
-	if se, _ := r.svc.Store.Get(ctx, id); se.ArchivedAt == nil {
-		t.Error("row not archived")
+	if se, _ := r.svc.Store.Get(ctx, id); se.ArchivedAt == nil || !se.LogDropped {
+		t.Errorf("row archived %v, log dropped %v", se.ArchivedAt != nil, se.LogDropped)
 	}
 	if c := archive(id); c != http.StatusNoContent || len(closed) != 1 {
 		t.Errorf("second archive: %d, closed %v", c, closed)
@@ -229,17 +231,18 @@ func TestArchive_stoppedSandbox(t *testing.T) {
 		t.Errorf("archive started the sandbox (%d ensures)", n-ensures)
 	}
 	se, _ := r.svc.Store.Get(ctx, id)
-	if se.ArchivedAt == nil || !se.CleanupPending {
-		t.Fatalf("row %+v", se)
+	if se.ArchivedAt == nil || !se.CleanupPending || se.LogDropped || len(r.sb.api.SessionLogDrops()) != 0 {
+		t.Fatalf("row %+v, log drops %v", se, r.sb.api.SessionLogDrops())
 	}
-	// The sandbox is up again.
+	// The sandbox is up again: the sweep finishes the cleanup, then drops the log (recaps are off).
 	r.sb.warmErr = nil
 	r.svc.Sweep(ctx, r.sb.api)
-	if st, _ := r.sb.api.Session(ctx, id); st.Unit != flowdproto.UnitInactive || len(st.Worktrees) != 0 {
-		t.Errorf("host after the sweep %+v", st)
+	if st, err := r.sb.api.Session(ctx, id); !errors.Is(err, flowdproto.ErrNotFound) ||
+		!slices.Equal(r.sb.api.SessionLogDrops(), []string{id}) {
+		t.Errorf("host after the sweep %+v %v, log drops %v", st, err, r.sb.api.SessionLogDrops())
 	}
-	if se, _ := r.svc.Store.Get(ctx, id); se.CleanupPending {
-		t.Error("still pending after the sweep")
+	if se, _ := r.svc.Store.Get(ctx, id); se.CleanupPending || !se.LogDropped {
+		t.Errorf("after the sweep: pending %v, log dropped %v", se.CleanupPending, se.LogDropped)
 	}
 }
 

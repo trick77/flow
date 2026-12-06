@@ -82,6 +82,14 @@ type Store interface {
 	// CloseRecap ends an archived session's final recap pass (recap_closed 1): it is never due again.
 	CloseRecap(ctx context.Context, id string) error
 	CleanedUp(ctx context.Context, id string) error
+	// CleanupAgain sets an archived session's cleanup pending again: the sandbox found its archive not finished
+	// though the row said so. A live session is ErrNotFound.
+	CleanupAgain(ctx context.Context, id string) error
+	// LogsDue lists up to limit archived sessions whose log directory is due to go, longest archived first: cleanup
+	// done, log not dropped yet, and the final recap pass closed.
+	LogsDue(ctx context.Context, limit int) ([]Session, error)
+	// LogDropped marks an archived session's log directory removed (log_dropped 1).
+	LogDropped(ctx context.Context, id string) error
 	// Delete removes a session and its worktree rows: only for a creation that failed before the session was
 	// usable.
 	Delete(ctx context.Context, id string) error

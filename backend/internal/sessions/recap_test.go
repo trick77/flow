@@ -871,7 +871,8 @@ func TestRecap_entryPublished(t *testing.T) {
 	}
 }
 
-// archivedSession makes a session whose log is evs, mirrored as m, and archives it.
+// archivedSession makes a session whose log is evs, mirrored as m, and archives it: its host is stopped and removed,
+// as an archive does, and the row marked archived.
 func archivedSession(t *testing.T, r *rig, lg *recapLog, evs []event.Event, m Mirror) string {
 	t.Helper()
 	id := newSession(t, r)
@@ -879,6 +880,9 @@ func archivedSession(t *testing.T, r *rig, lg *recapLog, evs []event.Event, m Mi
 	lg.logs[id] = evs
 	lg.mu.Unlock()
 	if err := r.svc.Store.ApplyMirror(t.Context(), id, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.sb.api.StopSession(t.Context(), id, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.svc.Store.Archive(t.Context(), id, false); err != nil {

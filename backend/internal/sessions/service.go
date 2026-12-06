@@ -20,6 +20,7 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/layout"
@@ -1023,12 +1024,12 @@ func scheduleChange(e event.Event) (pending, ok bool) {
 	return false, false
 }
 
-// SweepEvery is how often RunIdle retries the pending cleanups of archived sessions while the sandbox is warm: a
-// container an archive could not remove would otherwise run until the next bring-up.
+// SweepEvery is how often RunIdle retries the pending cleanups of archived sessions, and the drops of their logs,
+// while the sandbox is warm: a container an archive could not remove would otherwise run until the next bring-up.
 const SweepEvery = 10 * time.Minute
 
 // RunIdle applies the idle stop (a no-op while IdleStopAfter is 0) at once and then every IdleTick until ctx ends,
-// and retries pending cleanups at most every SweepEvery (sweepPending).
+// and retries pending cleanups and due log drops at most every SweepEvery (sweepPending).
 func (s *Service) RunIdle(ctx context.Context) {
 	t := time.NewTicker(cmp.Or(s.IdleTick, DefaultIdleTick))
 	defer t.Stop()
@@ -1045,8 +1046,9 @@ func (s *Service) RunIdle(ctx context.Context) {
 	}
 }
 
-// sweepPending runs Sweep when SweepEvery passed since its last look, an archived session's cleanup is pending and
-// the sandbox is warm; it never starts the sandbox. The first call only starts the clock: the bring-up swept.
+// sweepPending runs Sweep when SweepEvery passed since its last look, an archived session's cleanup is pending or
+// its log due (Store.LogsDue), and the sandbox is warm; it never starts the sandbox. The first call only starts the
+// clock: the bring-up swept.
 func (s *Service) sweepPending(ctx context.Context) {
 	now := s.now()
 	if s.sweptAt.IsZero() {
@@ -1063,7 +1065,14 @@ func (s *Service) sweepPending(ctx context.Context) {
 		return
 	}
 	if len(list) == 0 {
-		return
+		logs, err := s.Store.LogsDue(ctx, 1)
+		if err != nil {
+			s.Log.Warn("archived sessions whose log is due", "err", err)
+			return
+		}
+		if len(logs) == 0 {
+			return
+		}
 	}
 	api, err := s.Sandboxes.Warm(ctx)
 	if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound) ||
@@ -1622,9 +1631,11 @@ func cleanupIncomplete(err error) bool {
 
 // Archive closes a session's terminals, stops its host and drops its work (the owner's drop: worktrees dirty or not,
 // branches with commits of their own or not, the agent's session state), then marks it archived and ends its
-// follower; its log stays readable. A stopped sandbox is not started for it: nothing of the session runs there, so
-// the session is marked archived with its cleanup pending, which the sandbox's next bring-up does (Sweep). One that
-// is not warm while its instance may run fails the archive. A remove that stopped the host but left leftovers
+// follower. Its log stays only as long as something reads it: the close of its final recap pass drops it
+// (dropLogOf), and with recaps off the archive closes that pass itself and drops it at once; its row and recap stay.
+// A stopped sandbox is not started for it: nothing of the session runs there, so the session is marked archived with
+// its cleanup pending, which the sandbox's next bring-up does (Sweep), its log drop after it. One that is not warm
+// while its instance may run fails the archive. A remove that stopped the host but left leftovers
 // (flowdproto.ErrCleanupIncomplete, and no other failure) archives the session with its cleanup pending too.
 // Archiving an archived session again changes nothing.
 func (s *Service) Archive(ctx context.Context, id string) error {
@@ -1697,11 +1708,27 @@ func (s *Service) archive(ctx context.Context, id string, drop bool) error {
 				"err", err)
 		}
 	}
-	if err := s.Store.Archive(ctx, id, pending); err != nil && !errors.Is(err, ErrNotFound) {
+	err = s.Store.Archive(ctx, id, pending)
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
+	// ErrNotFound: archived meanwhile by another call.
+	archived := err == nil
 	s.setWorktreesUnsure(id, false) // archived: never started again
+	if s.Recaps == nil && archived {
+		// No final pass runs for it now: closed here, so its log is due and a later switch to recaps finds nothing
+		// open. Rows an earlier run left open stay as they are.
+		if err := s.Store.CloseRecap(ctx, id); err != nil {
+			s.Log.Warn("closing an archived session's recap", "session", id, "err", err)
+		}
+	}
+	// The follower goes first: it must never be attached to a log being removed.
 	s.unfollow(id)
+	if !pending {
+		// Due at once only when the pass is closed; with recaps on, the final pass reads the log first and its close
+		// drops it.
+		s.dropLogOf(ctx, api, id)
+	}
 	s.Publish(ctx, id)
 	if s.Archived != nil {
 		s.Archived(id)
@@ -1764,14 +1791,14 @@ func losesWork(c apitypes.ArchiveCheck) bool {
 
 // Sweep finishes the archives of every project made while the sandbox was stopped (terminals, host, worktrees), now
 // that api reaches its flowd, and those whose cleanup failed: called after every bring-up and by RunIdle every
-// SweepEvery while the sandbox is warm. A failure is logged once per session and try, and stays pending.
+// SweepEvery while the sandbox is warm. A failure is logged once per session and try, and stays pending. Then it
+// drops the logs that are due (dropLogs), those of the archives it just finished among them.
 func (s *Service) Sweep(ctx context.Context, api flowdproto.API) {
 	s.sweeping.Lock()
 	defer s.sweeping.Unlock()
 	list, err := s.Store.List(ctx, ListFilter{Archived: true, CleanupPending: true})
 	if err != nil {
 		s.Log.Warn("archived sessions to clean up", "err", err)
-		return
 	}
 	for _, se := range list {
 		if err := s.stop(ctx, api, se.ID, true); err != nil {
@@ -1784,6 +1811,95 @@ func (s *Service) Sweep(ctx context.Context, api flowdproto.API) {
 		}
 		s.Log.Info("archived session cleaned up", "session", se.ID)
 	}
+	s.dropLogs(ctx, api)
+}
+
+// logDropBatch bounds the log drops of one Sweep: a backlog (rows archived before the drop existed) is worked off a
+// batch per sweep, not in one long call while the sandbox serves sessions.
+const logDropBatch = 50
+
+// logDue: the archived session's log directory may go. Its cleanup is done (flowd refuses before) and its final
+// recap pass is closed: nothing reads the log any more. A pass left open keeps its log until a recap pass closes it,
+// also while recaps are off (an archive made then closes its pass itself). LogsDue is the same rule.
+func logDue(se Session) bool {
+	return se.ArchivedAt != nil && !se.CleanupPending && !se.LogDropped && se.RecapClosed
+}
+
+// dropLogs drops the log directory of up to logDropBatch archived sessions that are due (logDue), longest archived
+// first, through api; the next Sweep takes the rest. It stops at the first failure that is not an unfinished
+// archive (flowd unreachable, a flowd without the route, a removal error) with one Warn: the rows stay due.
+func (s *Service) dropLogs(ctx context.Context, api flowdproto.API) {
+	list, err := s.Store.LogsDue(ctx, logDropBatch)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.Log.Warn("archived sessions whose log is due", "err", err)
+		}
+		return
+	}
+	for i, se := range list {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := s.dropLog(ctx, api, se.ID); err != nil {
+			if ctx.Err() == nil {
+				s.Log.Warn("dropping archived sessions' logs, the rest waits for the next sweep", "session", se.ID,
+					"left", len(list)-i, "err", err)
+			}
+			return
+		}
+	}
+}
+
+// dropLogOf drops the archived session's log directory through api when the row, read now, says it is due
+// (logDue): a caller can never drop a log a final recap pass may still read. A failure is logged, nothing else; a
+// flowd without the route only at Debug, the sweep reports it.
+func (s *Service) dropLogOf(ctx context.Context, api flowdproto.API, id string) {
+	if ctx.Err() != nil {
+		return
+	}
+	se, err := s.Store.Get(ctx, id)
+	if err != nil {
+		if !errors.Is(err, ErrNotFound) && ctx.Err() == nil {
+			s.Log.Warn("dropping an archived session's log", "session", id, "err", err)
+		}
+		return
+	}
+	if !logDue(se) {
+		return
+	}
+	switch err := s.dropLog(ctx, api, id); {
+	case err == nil || ctx.Err() != nil:
+	case errors.Is(err, flowdclient.ErrUnsupported):
+		s.Log.Debug("dropping an archived session's log", "session", id, "err", err)
+	default:
+		s.Log.Warn("dropping an archived session's log", "session", id, "err", err)
+	}
+}
+
+// dropLog asks flowd to remove the session's log directory and records the outcome: done (or nothing there) marks
+// the row; flowd finding the archive not finished sets its cleanup pending again (one Warn), so the next Sweep
+// retries the cleanup and then the log. Any other failure is returned unlogged and leaves the row due.
+func (s *Service) dropLog(ctx context.Context, api flowdproto.API, id string) error {
+	err := api.DropSessionLog(ctx, id)
+	switch {
+	case err == nil || errors.Is(err, flowdproto.ErrNotFound):
+		if err := s.Store.LogDropped(ctx, id); err != nil {
+			if ctx.Err() == nil {
+				s.Log.Warn("dropping an archived session's log", "session", id, "err", err)
+			}
+			return nil
+		}
+		s.Log.Debug("archived session's log dropped", "session", id)
+		return nil
+	case errors.Is(err, flowdproto.ErrCleanupIncomplete):
+		s.Log.Warn("archived session's cleanup not finished, retried before its log is dropped", "session", id,
+			"err", err)
+		if err := s.Store.CleanupAgain(ctx, id); err != nil && ctx.Err() == nil {
+			s.Log.Warn("dropping an archived session's log", "session", id, "err", err)
+		}
+		return nil
+	}
+	return err
 }
 
 // lostTurnHosts bounds the hosts CloseLostTurns starts at once, and lostTurnWait each start: a sandbox with many

@@ -19,7 +19,7 @@ var _ Store = SQL{}
 
 const cols = `id, project_id, parent_id, name, title, title_source, provider, claude_auth, provider_session_id, model,
 	effort, role, mode, mode_cap, branch, status, status_at, unseen, seen_seq, last_seq, turn_end_seq, recap, recap_seq,
-	recap_at, recap_closed, turn_started_at, last_activity_at, archived_at, cleanup_pending, pinned, settled_at,
+	recap_at, recap_closed, turn_started_at, last_activity_at, archived_at, cleanup_pending, log_dropped, pinned, settled_at,
 	unsettled_at, client_id, created_at, updated_at`
 
 func scan(sc interface{ Scan(...any) error }) (Session, error) {
@@ -29,7 +29,7 @@ func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	err := sc.Scan(&s.ID, &s.ProjectID, &parent, &s.Name, &s.Title, &s.TitleSource, &s.Provider, &s.ClaudeAuth,
 		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
 		&s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.Recap, &s.RecapSeq, &recapAt, &s.RecapClosed, &turn, &activity,
-		&archived, &s.CleanupPending, &s.Pinned, &settled, &unsettled, &clientID, &created, &updated)
+		&archived, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &created, &updated)
 	if parent.Valid {
 		s.ParentID = &parent.String
 	}
@@ -435,6 +435,40 @@ func (s SQL) CloseRecap(ctx context.Context, id string) error {
 func (s SQL) CleanedUp(ctx context.Context, id string) error {
 	res, err := s.DB.ExecContext(ctx, `UPDATE sessions SET cleanup_pending = 0 WHERE id = ?`, id)
 	return affected(res, err, "session "+id)
+}
+
+// CleanupAgain implements Store.
+func (s SQL) CleanupAgain(ctx context.Context, id string) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE sessions SET cleanup_pending = 1 WHERE id = ? AND archived_at IS NOT NULL`,
+		id)
+	return affected(res, err, "archived session "+id)
+}
+
+// LogsDue implements Store, longest archived first. A live session is never due: its log is the session.
+func (s SQL) LogsDue(ctx context.Context, limit int) ([]Session, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions
+		WHERE archived_at IS NOT NULL AND cleanup_pending = 0 AND log_dropped = 0 AND recap_closed = 1
+		ORDER BY archived_at, id LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Session
+	for rows.Next() {
+		se, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, se)
+	}
+	return out, rows.Err()
+}
+
+// LogDropped implements Store.
+func (s SQL) LogDropped(ctx context.Context, id string) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE sessions SET log_dropped = 1 WHERE id = ? AND archived_at IS NOT NULL`,
+		id)
+	return affected(res, err, "archived session "+id)
 }
 
 // Delete implements Store; the worktree rows go with the session (ON DELETE CASCADE).

@@ -37,6 +37,9 @@ type Session struct {
 	LastActivityAt time.Time
 	ArchivedAt     *time.Time
 	CleanupPending bool
+	// LogDropped: the archived session's log directory in the sandbox is removed (or was not there); a live one's
+	// means nothing.
+	LogDropped bool
 	// Pinned: the owner put the session at the top of the sidebar.
 	Pinned bool
 	// SettledAt is when the session was set aside (nil: it is not): out of the sidebar's main list, not archived.
