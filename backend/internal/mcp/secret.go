@@ -8,7 +8,7 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
-const requestSecretDescription = "Ask the owner for a secret only they know (a password, token, key or PIN). The " +
+const requestSecretDescription = "Ask the owner for a secret (password, token, key, PIN). The " +
 	"owner types it into a field in Flow; it never appears in the chat. On success you get the path of a file " +
 	"holding the value. White space around the value is dropped; a value of several lines ends in one newline. " +
 	"Use it by reference only, e.g. `\"$(cat <path>)\"` inside a command or the path as a " +

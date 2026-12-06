@@ -10,10 +10,9 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
-const listProjectsDescription = "List every project of this Flow installation with its GitHub repositories " +
-	"(`owner/name`, default branch). The project marked `current` is the one this session works in. Use it when a " +
-	"task spans the repositories Flow knows, not just this session's. The session's GitHub credentials reach these " +
-	"repositories through `gh` and `git`; the tool reaches no other session."
+const listProjectsDescription = "Projects of this Flow installation with their GitHub repositories " +
+	"(`owner/name`, default branch); `current` marks this session's. The session's `gh`/`git` credentials reach " +
+	"them; the tool reaches no other session."
 
 const projectsNotDelivered = "The project list has not been delivered yet. Try again in a moment."
 

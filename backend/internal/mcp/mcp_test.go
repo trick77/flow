@@ -155,7 +155,7 @@ func TestToolsList(t *testing.T) {
 	if string(tl["name"]) != `"list_projects"` || string(tl["inputSchema"]) != `{"properties":{},"type":"object"}` {
 		t.Errorf("tool %s", r.Result)
 	}
-	if !strings.Contains(string(tl["description"]), "marked `current`") {
+	if !strings.Contains(string(tl["description"]), "`current` marks") {
 		t.Errorf("description %s", tl["description"])
 	}
 
