@@ -137,6 +137,22 @@ want docker-server "$DOCKER_VERSION" docker version --format '{{.Server.Version}
 # limits.processes caps them.
 have="$(systemctl show "user-$(id -u).slice" -p TasksMax --value 2>&1)"
 is user-slice-tasks "TasksMax=$have" "TasksMax=$have, want infinity" [ "$have" = infinity ]
+# The user manager delegates cpuset and io too: without them docker info warns and --cpuset-cpus, blkio limits
+# do not apply.
+cgroup_controllers() {
+	info="$(docker info 2>&1)" || {
+		printf '%s\n' "$info"
+		return 1
+	}
+	warn="$(printf '%s\n' "$info" | grep -E '^WARNING: No (cpuset|io)')"
+	if [ -n "$warn" ]; then
+		# One line: runs shows only the last three.
+		printf '%s\n' "$warn" | paste -sd ';' -
+		return 1
+	fi
+	echo "cpuset and io delegated: $(cat "/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers" 2>&1)"
+}
+runs docker-cgroup-controllers cgroup_controllers
 is snapshotter "containerd snapshotter, overlayfs" "$(docker info --format '{{index .DriverStatus 0 1}} {{.Driver}}' 2>&1)" \
 	sh -c 'docker info --format "{{index .DriverStatus 0 1}} {{.Driver}}" | grep -qx "io.containerd.snapshotter.v1 overlayfs"'
 runs git git --version
