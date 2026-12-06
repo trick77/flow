@@ -24,6 +24,8 @@ Self-hosted: runs Claude Code and OpenCode sessions in sandboxes on a Linux serv
 ## Working conventions
 - Commit subjects + PR titles: Go style `area: what` (`server: …`, `flowd: …`, `ui: …`, `sidecar: …`), gated by ship; release notes list them by area.
 - Fresh clone: `ship hooks` before the first push (check, conform and init install it too); without the pre-push hook a push skips the gate.
+- `ship` is no binary on PATH: `make hooks` runs it with `go run` (ship conform demands the line above verbatim).
+  No hook → no gate at all: CI skips own PRs. Flow sandboxes get the hook from `.flow/setup.sh`.
 - Env vars: `BACKEND_*`, never the project name (a rename then touches no config). Host-only names Flow never reads (`PROXY_NETWORK`, `DOCKER_NETWORK`, `INCUS_CERT_DIR`, `CONTAINER_ADDRESS`, host-setup's) stay unprefixed. llmwire's `LLMWIRE_*` (helper model's key) too: llmwire reads them, same names in every app on it.
 - UI strings only through i18next, one namespace per UI area (`ui/src/i18n/locales/en/<area>.ts`), English only.
   Locale `en-CH`: numbers, dates, times via `ui/src/i18n/format.ts` (1'234.5, 26.11.2026, 14:05).
