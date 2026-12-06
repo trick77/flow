@@ -152,6 +152,55 @@ describe("SearchPalette", () => {
     expect(input()).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("finds a session by its recap and shows the matching part", () => {
+    palette({
+      sessions: [
+        ...sessions,
+        s("d", "Session tiles", "2026-11-25T10:00:00Z", {
+          recap: "The rail tile shows the model but drops the effort level.",
+        }),
+      ],
+    });
+    // Nothing in a recap: no third line.
+    fireEvent.change(input(), { target: { value: "migration" } });
+    expect(document.querySelector(".pal-recap")).toBeNull();
+
+    fireEvent.change(input(), { target: { value: "tiles effort" } });
+    const [opt] = options();
+    expect(options()).toHaveLength(1);
+    const line = opt.querySelector(".pal-recap")!;
+    expect(line).toHaveTextContent(
+      "The rail tile shows the model but drops the effort level.",
+    );
+    expect(
+      Array.from(line.querySelectorAll("mark"), (m) => m.textContent),
+    ).toEqual(["effort"]);
+
+    // Matched by its title only: no third line.
+    fireEvent.change(input(), { target: { value: "tiles" } });
+    expect(options()[0].querySelector(".pal-recap")).toBeNull();
+  });
+
+  it("shortens the recap line on a narrow screen", () => {
+    const recap =
+      "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega one two three four five six seven eight nine ten eleven twelve";
+    const list = [s("g", "Greek", "2026-11-25T10:00:00Z", { recap })];
+    const line = () => document.querySelector(".pal-recap")?.textContent ?? "";
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: q === "(max-width: 900px)",
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      palette({ sessions: list });
+      fireEvent.change(input(), { target: { value: "omega" } });
+      expect(line().length).toBeLessThanOrEqual(80 + 4);
+      expect(line()).toContain("omega");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("finds projects to start a session in, ones without sessions too", () => {
     const onNewSession = vi.fn();
     const withEmpty = [

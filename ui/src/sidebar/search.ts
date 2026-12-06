@@ -13,6 +13,8 @@ export interface SearchResult {
   title: Part[];
   project: Part[];
   branch: Part[];
+  // The recap around its first hit; only when a term occurs in it.
+  recap?: Part[];
 }
 
 // How many sessions the palette lists for an empty query, most recent first.
@@ -69,6 +71,64 @@ export function highlight(text: string, words: readonly string[]): Part[] {
   return parts;
 }
 
+const isSpace = (c: string) => /\s/.test(c);
+const isHigh = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const isLow = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+
+// snippet is the part of text around the first occurrence of any of the
+// words: at most width characters, starting about a third of the width
+// before it, cut at word boundaries, with an ellipsis where text goes on.
+// undefined when no word occurs.
+export function snippet(
+  text: string,
+  words: readonly string[],
+  width = 140,
+): Part[] | undefined {
+  let first = -1;
+  let firstEnd = -1;
+  for (const w of words) {
+    const m = matcher(w).exec(text);
+    if (m && (first < 0 || m.index < first)) {
+      first = m.index;
+      firstEnd = m.index + m[0].length;
+    }
+  }
+  if (first < 0) return undefined;
+
+  let start = Math.max(0, first - Math.floor(width / 3));
+  const end0 = Math.min(text.length, start + width);
+  // Near the end: the window takes more of what comes before.
+  start = Math.max(0, Math.min(start, end0 - width));
+  // A hit longer than the window is shown whole.
+  let end = Math.max(end0, firstEnd);
+  // Word boundaries: start after a space before the hit, end at a space
+  // after it; a word longer than that is cut where it is.
+  if (start > 0 && !isSpace(text[start - 1])) {
+    const ws = text.slice(start, first).search(/\s/);
+    if (ws >= 0) start += ws + 1;
+  }
+  if (end < text.length && !isSpace(text[end])) {
+    const tail = text.slice(firstEnd, end);
+    const ws = tail.search(/\s\S*$/);
+    if (ws >= 0) end = firstEnd + ws;
+  }
+  // Never half a surrogate pair at either edge.
+  if (start > 0 && isLow(text.charCodeAt(start))) start++;
+  if (end < text.length && isHigh(text.charCodeAt(end - 1))) end--;
+
+  const parts = highlight(text.slice(start, end).trim(), words);
+  if (start > 0) parts.unshift({ text: "… ", hit: false });
+  if (end < text.length) parts.push({ text: " …", hit: false });
+  // An ellipsis joins its plain neighbour.
+  const merged: Part[] = [];
+  for (const p of parts) {
+    const last = merged[merged.length - 1];
+    if (last && !last.hit && !p.hit) last.text += p.text;
+    else merged.push({ ...p });
+  }
+  return merged;
+}
+
 // How many projects the palette lists at most.
 export const PROJECT_LIMIT = 8;
 
@@ -103,22 +163,29 @@ export interface SearchResults {
 
 // searchSessions is the palette's list. Without terms: the most recently
 // active sessions. With terms: the sessions where every term occurs in the
-// title, the project name or the branch (case-insensitive); those with more
-// of the terms in the title first, then by recency.
+// title, the project name, the branch or the recap (case-insensitive); those
+// with more of the terms in the title first, then those that match without
+// their recap, then by recency. Without terms no result carries a recap.
+// recapWidth: the recap snippet's width (snippet).
 export function searchSessions(
   sessions: readonly SessionSummary[],
   projectName: (projectId: string) => string,
   query: string,
+  recapWidth?: number,
 ): SearchResults {
   const words = terms(query);
-  const result = (s: SessionSummary): SearchResult => ({
-    session: s,
-    title: highlight(s.title, words),
-    project: highlight(projectName(s.projectId), words),
-    // Shown without Flow's prefix; the match below still runs on the full
-    // branch, so "flow/x" finds it.
-    branch: highlight(shortBranch(s.branch), words),
-  });
+  const result = (s: SessionSummary): SearchResult => {
+    const recap = snippet(s.recap ?? "", words, recapWidth);
+    return {
+      session: s,
+      title: highlight(s.title, words),
+      project: highlight(projectName(s.projectId), words),
+      // Shown without Flow's prefix; the match below still runs on the full
+      // branch, so "flow/x" finds it.
+      branch: highlight(shortBranch(s.branch), words),
+      ...(recap && { recap }),
+    };
+  };
   if (words.length === 0) {
     const items = [...sessions]
       .sort(byActivity)
@@ -126,21 +193,23 @@ export function searchSessions(
       .map(result);
     return { items, total: items.length };
   }
-  const scored: { s: SessionSummary; inTitle: number }[] = [];
+  const scored: { s: SessionSummary; inTitle: number; byRecap: number }[] = [];
   for (const s of sessions) {
     const project = projectName(s.projectId);
+    const recap = s.recap ?? "";
     const inTitle = words.filter((w) => contains(s.title, w)).length;
-    if (
-      words.every(
-        (w) =>
-          contains(s.title, w) || contains(project, w) || contains(s.branch, w),
-      )
-    ) {
-      scored.push({ s, inTitle });
+    const shown = (w: string) =>
+      contains(s.title, w) || contains(project, w) || contains(s.branch, w);
+    if (words.every((w) => shown(w) || contains(recap, w))) {
+      scored.push({ s, inTitle, byRecap: words.every(shown) ? 0 : 1 });
     }
   }
-  // More of the terms in the title ranks higher; ties go by recency.
-  scored.sort((a, b) => b.inTitle - a.inTitle || byActivity(a.s, b.s));
+  // More of the terms in the title ranks higher; then the sessions that
+  // match without their recap; ties go by recency.
+  scored.sort(
+    (a, b) =>
+      b.inTitle - a.inTitle || a.byRecap - b.byRecap || byActivity(a.s, b.s),
+  );
   return {
     items: scored.slice(0, MATCH_LIMIT).map(({ s }) => result(s)),
     total: scored.length,

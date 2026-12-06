@@ -9,7 +9,7 @@ export const sidebar = {
   searchTitle: "Search sessions ({{shortcut}})",
   shortcutMac: "⌘K",
   shortcutOther: "Ctrl+K",
-  searchPlaceholder: "Search by title, project or branch",
+  searchPlaceholder: "Search by title, project, branch or recap",
   searchEsc: "Esc",
   searchRecent: "Recent sessions",
   searchMatches_one: "{{n}} match",
