@@ -14,7 +14,11 @@ import { formatNumber } from "../i18n/format";
 import { AgentPill } from "../shell/AgentPill";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { Icon } from "../shell/Icon";
+import { NARROW, useMediaQuery } from "../shell/useMediaQuery";
 import { searchProjects, searchSessions, type Part } from "./search";
+
+// The recap snippet's width on a narrow screen (search.ts snippet).
+const NARROW_RECAP = 80;
 import { statusClass, statusKey } from "./status";
 
 // The list grows and shrinks with its content up to this share of the
@@ -78,9 +82,18 @@ export function SearchPalette({
     () => new Map(projects.map((p) => [p.id, p])),
     [projects],
   );
+  // A narrow palette shows a short recap line: a shorter snippet keeps its
+  // hit in view.
+  const narrow = useMediaQuery(NARROW);
   const { items: results, total } = useMemo(
-    () => searchSessions(sessions, (pid) => names.get(pid) ?? "", query),
-    [sessions, names, query],
+    () =>
+      searchSessions(
+        sessions,
+        (pid) => names.get(pid) ?? "",
+        query,
+        narrow ? NARROW_RECAP : undefined,
+      ),
+    [sessions, names, query, narrow],
   );
   // Projects to start a session in, after the sessions: the matching ones,
   // or every one while there is no session to list.
@@ -271,6 +284,11 @@ export function SearchPalette({
                         <Marked parts={r.branch} />
                       </span>
                     </span>
+                    {r.recap && (
+                      <span className="pal-recap">
+                        <Marked parts={r.recap} />
+                      </span>
+                    )}
                   </span>
                   <span className="pal-right">
                     <span className={`status ${statusClass(r.session.status)}`}>

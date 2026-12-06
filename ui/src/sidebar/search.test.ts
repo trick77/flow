@@ -5,7 +5,9 @@ import {
   MATCH_LIMIT,
   RECENT_LIMIT,
   searchSessions,
+  snippet,
   terms,
+  type Part,
 } from "./search";
 
 function s(
@@ -172,5 +174,147 @@ describe("searchSessions", () => {
     const out = searchSessions(many, projectName, "same");
     expect(out.items).toHaveLength(MATCH_LIMIT);
     expect(out.total).toBe(MATCH_LIMIT + 5);
+  });
+});
+
+// show writes parts as text, hits in brackets, parts split by "|".
+const show = (parts: Part[] | undefined) =>
+  parts?.map((p) => (p.hit ? `[${p.text}]` : p.text)).join("|");
+
+describe("snippet", () => {
+  const greek =
+    "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon";
+
+  it("starts at the text's start without a leading ellipsis", () => {
+    expect(show(snippet(greek, ["alpha"], 40))).toBe(
+      "[alpha]| beta gamma delta epsilon zeta eta …",
+    );
+  });
+
+  it("cuts both sides at word boundaries in the middle", () => {
+    expect(show(snippet(greek, ["kappa"], 40))).toBe(
+      "… theta iota |[kappa]| lambda mu nu xi …",
+    );
+  });
+
+  it("takes more of what comes before at the end", () => {
+    expect(show(snippet(greek, ["upsilon"], 40))).toBe(
+      "… nu xi omicron pi rho sigma tau |[upsilon]",
+    );
+  });
+
+  it("marks every hit in the window, around the first", () => {
+    expect(show(snippet(greek, ["lambda", "iota"], 40))).toBe(
+      "… eta theta |[iota]| kappa |[lambda]| mu nu xi …",
+    );
+  });
+
+  it("is the whole text when it fits, and undefined without a hit", () => {
+    expect(show(snippet("short text here", ["text"]))).toBe(
+      "short |[text]| here",
+    );
+    expect(snippet(greek, ["nothing"])).toBeUndefined();
+    expect(snippet("", ["a"])).toBeUndefined();
+  });
+
+  it("keeps an ellipsis apart from a hit at the window's edge", () => {
+    expect(snippet("one two three four five", ["three"], 7)).toEqual([
+      { text: "… ", hit: false },
+      { text: "three", hit: true },
+      { text: " …", hit: false },
+    ]);
+  });
+
+  it("shows a hit longer than the window whole", () => {
+    expect(show(snippet("aa verylongword bb", ["verylongword"], 4))).toBe(
+      "… |[verylongword]| …",
+    );
+  });
+
+  it("cuts a word without spaces where it is", () => {
+    const long = "x".repeat(60) + "HIT" + "y".repeat(60);
+    expect(show(snippet(long, ["hit"], 30))).toBe(
+      `… ${"x".repeat(10)}|[HIT]|${"y".repeat(17)} …`,
+    );
+  });
+
+  it("cuts multi-byte text at characters, never inside a surrogate pair", () => {
+    expect(
+      show(snippet("Zürich straße café über alles naïve", ["CAFÉ"], 20)),
+    ).toBe("… |[café]| über …");
+    const e = "😀".repeat(20) + "X" + "😀".repeat(20);
+    expect(show(snippet(e, ["x"], 21))).toBe(
+      `… ${"😀".repeat(3)}|[X]|${"😀".repeat(6)} …`,
+    );
+    expect(show(snippet(e, ["x"], 20))).toBe(
+      `… ${"😀".repeat(3)}|[X]|${"😀".repeat(6)} …`,
+    );
+  });
+});
+
+describe("searchSessions with recaps", () => {
+  const list = [
+    s("t", "Effort in the model picker", "2026-11-20T10:00:00Z"),
+    s("r", "Session tiles", "2026-11-27T10:00:00Z", {
+      recap: "The rail tile shows the model but drops the effort level.",
+    }),
+    s("both", "Effort labels", "2026-11-10T10:00:00Z", {
+      recap: "Not yet shown in the rail.",
+    }),
+    s("plain", "Unrelated", "2026-11-26T10:00:00Z"),
+  ];
+
+  it("finds a session by a term only in its recap, with the snippet", () => {
+    const out = searchSessions(list, projectName, "rail");
+    expect(out.items.map((r) => r.session.id)).toEqual(["r", "both"]);
+    expect(out.items[0].recap).toEqual([
+      { text: "The ", hit: false },
+      { text: "rail", hit: true },
+      {
+        text: " tile shows the model but drops the effort level.",
+        hit: false,
+      },
+    ]);
+    expect(out.items[0].title).toEqual([{ text: "Session tiles", hit: false }]);
+  });
+
+  it("matches terms spread over title and recap", () => {
+    expect(ids("labels rail", list)).toEqual(["both"]);
+    expect(ids("labels nowhere", list)).toEqual([]);
+  });
+
+  it("ranks title matches first, then those that need no recap", () => {
+    // "effort": t and both in the title, r only in its recap.
+    expect(ids("effort", list)).toEqual(["t", "both", "r"]);
+    // "model": t has it in the title, r only in its recap.
+    expect(ids("model", list)).toEqual(["t", "r"]);
+    // Equal title count: the one that matches without its recap (here by
+    // its branch) first, though the other is more recent.
+    const tie = [
+      s("new", "Tiles", "2026-11-27T10:00:00Z", { recap: "about harbor" }),
+      s("old", "Tiles", "2026-11-01T10:00:00Z", { branch: "harbor-fix" }),
+    ];
+    expect(ids("tiles harbor", tie)).toEqual(["old", "new"]);
+  });
+
+  it("carries a recap only when a term hits it", () => {
+    const out = searchSessions(list, projectName, "effort");
+    const byId = new Map(out.items.map((r) => [r.session.id, r]));
+    expect(byId.get("t")).not.toHaveProperty("recap");
+    expect(byId.get("both")).not.toHaveProperty("recap");
+    expect(show(byId.get("r")!.recap)).toBe(
+      "The rail tile shows the model but drops the |[effort]| level.",
+    );
+  });
+
+  it("cuts the recap snippet to the width asked", () => {
+    const r = searchSessions(list, projectName, "drops", 20).items[0];
+    expect(show(r.recap)).toBe("… but |[drops]| the …");
+  });
+
+  it("lists recent sessions without recaps for an empty query", () => {
+    const out = searchSessions(list, projectName, " ");
+    expect(out.items).toHaveLength(4);
+    for (const r of out.items) expect(r).not.toHaveProperty("recap");
   });
 });

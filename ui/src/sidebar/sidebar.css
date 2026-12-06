@@ -769,9 +769,12 @@
   padding: 0 6px;
   list-style: none;
 }
+/* Top-aligned: a result with a recap line keeps its badge and status beside
+   the title and its line under it. The offsets centre them on those two
+   lines (1.25rem + 1rem), as a two-line result has always looked. */
 .pal-opt {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   min-width: 0;
   padding: 7px 10px;
@@ -782,6 +785,7 @@
   background: var(--color-active);
 }
 .pal-opt .mono-badge {
+  margin-top: calc((2.25rem - 24px) / 2);
   width: 24px;
   height: 24px;
   border-radius: 6px;
@@ -818,6 +822,15 @@
 .pal-proj {
   flex: 0 0 auto;
 }
+.pal-recap {
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
 .pal-branch {
   min-width: 0;
   overflow: hidden;
@@ -830,6 +843,7 @@
   align-items: center;
   gap: 8px;
   flex: 0 0 auto;
+  min-height: 2.25rem;
   font-size: 0.75rem;
 }
 .pal mark {
