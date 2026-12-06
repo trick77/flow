@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
 )
 
 // The reports: a started session that is done, failed or waits for the owner tells its parent once per status
@@ -22,9 +24,23 @@ const (
 	reportTick = 5 * time.Second
 	// reportSummaryMax bounds a report's summary in bytes, cut at a rune boundary.
 	reportSummaryMax = 4000
-	// reportSendTimeout bounds one report's send: a slow parent must not hold up the others for long.
+	// reportSendTimeout bounds one report's send.
 	reportSendTimeout = 30 * time.Second
+	// reportBackoffMin and reportBackoffMax bound how long a parent whose send failed is skipped: from the first,
+	// doubling per failure up to the second, gone with the next success.
+	reportBackoffMin = 5 * time.Second
+	reportBackoffMax = 5 * time.Minute
+	// reportParents bounds the parents a pass sends to at once: each parent's reports go out in order on their own,
+	// so a slow parent holds up only its own.
+	reportParents = 8
 )
+
+// reportBackoff is a parent's back-off after a failed send: its reports are skipped until until; delay is the one
+// that set until, the next failure doubles it.
+type reportBackoff struct {
+	until time.Time
+	delay time.Duration
+}
 
 // GoReports runs RunReports in the background, held for WaitReports.
 func (s *Service) GoReports(ctx context.Context) { s.reporting.Go(func() { s.RunReports(ctx) }) }
@@ -56,8 +72,10 @@ func (s *Service) RunReports(ctx context.Context) {
 		return
 	case <-tick.C:
 	}
+	// The back-offs live as long as this loop: a Flow restart sends to every parent at once again.
+	backoff := map[string]reportBackoff{}
 	for {
-		if next := s.reportPass(ctx); next > 0 {
+		if next := s.reportPass(ctx, backoff); next > 0 {
 			due.Reset(next)
 		} else {
 			due.Stop()
@@ -111,10 +129,15 @@ func (s *Service) kickReports() {
 	}
 }
 
-// reportPass sends the reports due. It returns how long until the earliest done held for its quiet time is due (0:
-// none). A report never starts the sandbox: not warm, the pass sends nothing and the rows stay due.
-func (s *Service) reportPass(ctx context.Context) time.Duration {
-	if _, err := s.Sandboxes.Warm(ctx); err != nil {
+// reportPass sends the reports due. It returns how long until the earliest done held for its quiet time or the
+// earliest back-off of a parent with reports due ends (0: none). A report never starts the sandbox: not warm, the
+// pass sends nothing and the rows stay due. Each parent's reports go out in order, the parents' side by side (at most
+// reportParents at once); a parent whose send failed is backed off (backoff, by parent id) and skipped until its
+// back-off ends, the others are not held up. A back-off goes with a success and once its parent has nothing due (also
+// when the parent or its children were archived or deleted).
+func (s *Service) reportPass(ctx context.Context, backoff map[string]reportBackoff) time.Duration {
+	api, err := s.Sandboxes.Warm(ctx)
+	if err != nil {
 		if !NotRunning(err) && ctx.Err() == nil {
 			s.Log.Debug("reports: reaching the sandbox", "err", err)
 		}
@@ -130,23 +153,78 @@ func (s *Service) reportPass(ctx context.Context) time.Duration {
 	quiet := cmp.Or(s.doneQuiet, doneQuiet)
 	now := s.now()
 	var next time.Duration
-	for _, child := range list {
-		if ctx.Err() != nil {
-			return 0
+	sooner := func(d time.Duration) {
+		if d > 0 && (next == 0 || d < next) {
+			next = d
 		}
+	}
+	due := map[string]bool{}
+	var parents []string
+	send := map[string][]Session{}
+	for _, child := range list {
+		par := ""
+		if child.ParentID != nil {
+			par = *child.ParentID
+		}
+		due[par] = true
 		// A queued message starts the next turn within the quiet time: a done younger than that is not final.
 		if child.Status == string(event.SessionStatusDone) {
 			if wait := child.StatusAt.Add(quiet).Sub(now); wait > 0 {
-				if next == 0 || wait < next {
-					next = wait
-				}
+				sooner(wait)
 				continue
 			}
 		}
 		if s.reportHeld(child.ID) {
 			continue
 		}
-		s.report(ctx, child)
+		if b, ok := backoff[par]; ok && now.Before(b.until) {
+			sooner(b.until.Sub(now))
+			continue
+		}
+		if _, ok := send[par]; !ok {
+			parents = append(parents, par)
+		}
+		send[par] = append(send[par], child)
+	}
+	for par := range backoff {
+		if !due[par] {
+			delete(backoff, par)
+		}
+	}
+	failed := make([]bool, len(parents))
+	sem := make(chan struct{}, reportParents)
+	var wg sync.WaitGroup
+	for i, par := range parents {
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			for _, child := range send[par] {
+				if ctx.Err() != nil {
+					return
+				}
+				if !s.report(ctx, api, child) {
+					failed[i] = true // the rest waits for the back-off: a send to that parent is likely to fail too
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return 0
+	}
+	now = s.now()
+	for i, par := range parents {
+		if !failed[i] {
+			delete(backoff, par)
+			continue
+		}
+		d := reportBackoffMin
+		if b, ok := backoff[par]; ok {
+			d = min(b.delay*2, reportBackoffMax)
+		}
+		backoff[par] = reportBackoff{until: now.Add(d), delay: d}
+		sooner(d)
 	}
 	return next
 }
@@ -171,51 +249,52 @@ func reportOutcome(status string) event.ReportOutcome {
 
 // report tells child's parent the child's status, read again under the report's lock: still due, the same status,
 // no wait holding it. A parent gone or archived is told nothing, and the status counts as told. A failed send leaves
-// the row due: the next pass sends the same command again.
-func (s *Service) report(ctx context.Context, child Session) {
+// the row due: the next pass sends the same command again. False only for a failed send.
+func (s *Service) report(ctx context.Context, api flowdproto.API, child Session) bool {
 	defer s.Lock("report-" + child.ID)()
 	if s.reportHeld(child.ID) {
-		return
+		return true
 	}
 	cur, err := s.Store.Get(ctx, child.ID)
 	if err != nil || cur.ArchivedAt != nil || cur.StatusSeq != child.StatusSeq || cur.ReportedSeq >= cur.StatusSeq {
-		return
+		return true
 	}
 	child = cur
 	if child.ParentID == nil {
-		return
+		return true
 	}
 	parent, err := s.Store.Get(ctx, *child.ParentID)
 	switch {
 	case errors.Is(err, ErrNotFound) || err == nil && parent.ArchivedAt != nil:
 		s.markReported(ctx, child)
-		return
+		return true
 	case err != nil:
 		if ctx.Err() == nil {
 			s.Log.Warn("reports: reading the parent", "session", child.ID, "parent", *child.ParentID, "err", err)
 		}
-		return
+		return true
 	}
 	outcome := reportOutcome(child.Status)
+	summary := s.reportSummary(ctx, api, child)
 	sendCtx, cancel := context.WithTimeout(ctx, reportSendTimeout)
 	defer cancel()
 	_, err = s.Command(sendCtx, parent.ID, fmt.Sprintf("report-%s-%d", child.ID, child.StatusSeq),
 		event.CmdChildReport, event.ChildReport{Session: child.ID, Title: child.Title, Outcome: outcome,
-			Summary: apitypes.CutBytes(child.LastText, reportSummaryMax)})
+			Summary: summary})
 	var ae *apitypes.Error
 	switch {
 	case err == nil:
 	case errors.As(err, &ae) && ae.Code == apitypes.ErrorCodeSessionArchived:
 		s.markReported(ctx, child)
-		return
+		return true
 	default:
 		if ctx.Err() == nil {
 			s.Log.Warn("reports: sending", "session", child.ID, "parent", parent.ID, "err", err)
 		}
-		return
+		return false
 	}
 	if !s.markReported(ctx, child) {
-		return
+		return true
 	}
 	// The child's log tells the owner it reported; the report stands without it.
 	if _, _, err := s.CommandIfRunning(sendCtx, child.ID, fmt.Sprintf("sent-%s-%d", child.ID, child.StatusSeq),
@@ -223,6 +302,52 @@ func (s *Service) report(ctx context.Context, child Session) {
 		ctx.Err() == nil {
 		s.Log.Warn("reports: telling the session it reported", "session", child.ID, "err", err)
 	}
+	return true
+}
+
+// reportSummary is a report's summary: the child's last_text; for a session waiting for the owner with none, what
+// it waits for; for a plan, the plan the turn proposed after it (a blank line between). Cut to reportSummaryMax.
+func (s *Service) reportSummary(ctx context.Context, api flowdproto.API, child Session) string {
+	sum := child.LastText
+	if sum == "" {
+		switch event.SessionStatus(child.Status) {
+		case event.SessionStatusPlan:
+			sum = "Waits for the owner: plan approval."
+		case event.SessionStatusQuestion:
+			sum = "Waits for the owner: a question."
+		case event.SessionStatusApproval:
+			sum = "Waits for the owner: a permission."
+		}
+	}
+	if child.Status == string(event.SessionStatusPlan) {
+		if plan := s.turnPlan(ctx, api, child); plan != "" {
+			sum += "\n\n" + plan
+		}
+	}
+	return apitypes.CutBytes(sum, reportSummaryMax)
+}
+
+// turnPlan is the plan of the last plan.proposed in child's open turn up to its status event, "" for none or a log
+// that cannot be read (logged).
+func (s *Service) turnPlan(ctx context.Context, api flowdproto.API, child Session) string {
+	plan := ""
+	err := readTurn(ctx, api, child.ID, child.TurnEndSeq, child.StatusSeq, func(e event.Event) {
+		switch e.Kind {
+		case event.KindTurnStarted:
+			plan = ""
+		case event.KindPlanProposed:
+			if p, err := e.Payload(); err == nil {
+				plan = p.(*event.PlanProposed).Plan
+			}
+		}
+	})
+	if err != nil {
+		if ctx.Err() == nil {
+			s.Log.Warn("reports: reading the plan from the log", "session", child.ID, "err", err)
+		}
+		return ""
+	}
+	return plan
 }
 
 // markReported records child's status as told its parent; false (logged) when the write failed.

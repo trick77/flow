@@ -2395,20 +2395,23 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			if p, err := e.Payload(); err == nil {
 				m.Status = string(p.(*event.SessionStatusChanged).Status)
 				publish = true
-				// The open turn stopped to wait for the owner: what it said so far is what its parent is told.
-				if m.Status != status && ns.lastText != "" && waitsForOwner(m.Status) {
-					m.LastText, m.SetLastText = cut(ns.lastText), true
+				// The open turn stopped to wait for the owner: what it said so far is what its parent is told, also
+				// nothing yet (the report then says what it waits for).
+				if m.Status != status && waitsForOwner(m.Status) {
+					m.LastText, m.SetLastText = s.turnText(ctx, api, se.ID, ns, e.Seq)
 				}
 			}
 		case event.KindTurnStarted:
 			m.TurnStarted, publish = true, true
-			ns.lost = false
+			// A report never carries an earlier turn's text.
+			m.LastText, m.SetLastText = "", true
+			ns.lost, ns.turnKnown = false, true
 			ns.lastText, ns.durationMs, ns.errorCode = "", 0, ""
 			ns.dropDone() // the next queued turn: the session is not finished
 		case event.KindTurnEnded:
 			m.TurnEnded, m.Unseen, publish = true, true, true
 			// The turn's text is still there: note clears it only at the done or failed status after this event.
-			m.LastText, m.SetLastText = cut(ns.lastText), true
+			m.LastText, m.SetLastText = s.turnText(ctx, api, se.ID, ns, e.Seq)
 			if p, err := e.Payload(); err == nil {
 				te := p.(*event.TurnEnded)
 				ns.lost = te.Outcome == event.TurnOutcomeLost
@@ -2497,6 +2500,9 @@ type noteState struct {
 	lastText   string
 	durationMs int64
 	errorCode  string
+	// turnKnown: lastText covers the open turn from its turn.started on (this follower saw it, or turnText recovered
+	// the turn). False for a follower that joined mid-turn (a Flow restart): its lastText misses the turn's start.
+	turnKnown bool
 	// permission, question and plan are the last permission.requested's, question.asked's and plan.proposed's
 	// excerpts (permissionExcerpt, the first question, the plan's first line).
 	permission, question, plan string
@@ -2655,6 +2661,75 @@ const lastTextMax = 16 << 10
 
 // cut is a last text as stored: at most lastTextMax bytes, cut at a rune boundary.
 func cut(s string) string { return apitypes.CutBytes(s, lastTextMax) }
+
+// turnLogWait bounds a read of the open turn from the log (turnText, a plan report).
+const turnLogWait = 10 * time.Second
+
+// turnText is the last_text to store for the open turn at the event at seq upTo (a turn.ended, a waiting status),
+// and whether to store it. A follower that joined mid-turn (a Flow restart) with no text of the turn yet does not
+// blank what the turn stored already (turn.started clears last_text, so a stored one is this turn's); with none
+// stored, it takes the turn's last reply from the log. A row or log that cannot be read leaves last_text as it is.
+func (s *Service) turnText(ctx context.Context, api flowdproto.API, id string, ns *noteState, upTo int64) (string,
+	bool) {
+	if ns.lastText != "" || ns.turnKnown {
+		return cut(ns.lastText), true
+	}
+	cur, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return "", false
+	}
+	if cur.LastText != "" {
+		ns.lastText, ns.turnKnown = cur.LastText, true
+		return "", false
+	}
+	text := ""
+	err = readTurn(ctx, api, id, cur.TurnEndSeq, upTo, func(e event.Event) {
+		switch e.Kind {
+		case event.KindTurnStarted:
+			text = ""
+		case event.KindAssistantText:
+			if e.ParentTool == "" {
+				if p, err := e.Payload(); err == nil {
+					text = p.(*event.AssistantText).Text
+				}
+			}
+		}
+	})
+	if err != nil {
+		if ctx.Err() == nil {
+			s.Log.Debug("follow: reading the open turn's text from the log", "session", id, "err", err)
+		}
+		return "", false
+	}
+	ns.lastText, ns.turnKnown = text, true
+	return cut(text), true
+}
+
+// readTurn hands fn each event of id's log after seq after and before seq upTo, within turnLogWait: the open turn
+// when after is the row's turn_end_seq (fn resets at a turn.started it meets). It ends at upTo or the log's end.
+func readTurn(ctx context.Context, api flowdproto.API, id string, after, upTo int64, fn func(event.Event)) error {
+	if upTo <= after+1 {
+		return nil
+	}
+	rctx, cancel := context.WithTimeout(ctx, turnLogWait)
+	defer cancel()
+	for e, err := range api.Events(rctx, id, after) {
+		if err != nil {
+			return err
+		}
+		if e.Kind == event.KindStreamCaughtUp {
+			return nil
+		}
+		if e.Seq <= after { // a live frame without a seq, or one the read starts after
+			continue
+		}
+		if e.Seq >= upTo {
+			return nil
+		}
+		fn(e)
+	}
+	return rctx.Err()
+}
 
 // waitsForOwner reports whether a status is one that waits for the owner: approval, question or plan.
 func waitsForOwner(status string) bool {
