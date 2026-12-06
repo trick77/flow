@@ -100,9 +100,8 @@ export function SessionPickers({
     label: t(effortKeys[e]),
     description: e === "default" ? t("effortDefaultHint") : undefined,
   }));
-  const effortName = t("effortOf", {
-    effort: t(effortKeys[shownEffort] ?? effortKeys.default),
-  });
+  const effortLabel = t(effortKeys[shownEffort] ?? effortKeys.default);
+  const effortName = t("effortOf", { effort: effortLabel });
   const modes = (catalog?.modes ?? []).filter((m) => m in modeKeys);
   const capped = modes.some((m) => aboveCap(m, modeCap));
   const modeOptions: PickerOption<PermissionMode>[] = modes.map((m) => ({
@@ -127,6 +126,10 @@ export function SessionPickers({
   const modelName = t("modelOf", { agent: agentName(provider), model: label });
   const known = shownMode in modeKeys;
   const orchestrated = role === "orchestrator";
+  const withEffort = !orchestrated && effortOptions.length > 0;
+  // The effort is a section of the model's menu; only next to a read-only
+  // model is it a picker of its own.
+  const effortInModel = withEffort && modelOptions.length > 0;
   const orchestratedName = t("agentOrchestrated", { ns: "common" });
 
   return (
@@ -147,7 +150,11 @@ export function SessionPickers({
         </span>
       ) : modelOptions.length > 0 ? (
         <Picker
-          label={modelName}
+          label={
+            effortInModel
+              ? t("modelEffortOf", { name: modelName, effort: effortLabel })
+              : modelName
+          }
           heading={agentName(provider)}
           value={shownModel}
           options={modelOptions}
@@ -155,15 +162,33 @@ export function SessionPickers({
           disabled={busy}
           note={turnRunning ? t("modelNextTurn") : undefined}
           title={turnRunning ? t("modelNextTurn") : undefined}
+          sections={
+            effortInModel
+              ? [
+                  {
+                    key: "effort",
+                    heading: t("effort"),
+                    note: t("effortLowered"),
+                    value: shownEffort,
+                    options: effortOptions,
+                    onChange: (e) =>
+                      e !== shownEffort && change({ effort: e as Effort }),
+                  },
+                ]
+              : undefined
+          }
         >
           {modelContent}
+          {effortInModel && shownEffort !== "default" && (
+            <span className="pick-sub">{effortLabel}</span>
+          )}
         </Picker>
       ) : (
         <span className="picker picker-ro" role="img" aria-label={modelName}>
           <span aria-hidden="true">{modelContent}</span>
         </span>
       )}
-      {!orchestrated && effortOptions.length > 0 && (
+      {withEffort && !effortInModel && (
         <Picker
           label={effortName}
           heading={t("effort")}
@@ -190,7 +215,7 @@ export function SessionPickers({
             disabled={busy}
           >
             <Icon name="shield" />
-            <span>{t(modeKeys[shownMode].label)}</span>
+            <span className="mode-t">{t(modeKeys[shownMode].label)}</span>
           </Picker>
         ) : (
           <span
@@ -199,7 +224,9 @@ export function SessionPickers({
             aria-label={t("modeOf", { mode: t(modeKeys[shownMode].label) })}
           >
             <Icon name="shield" />
-            <span aria-hidden="true">{t(modeKeys[shownMode].label)}</span>
+            <span className="mode-t" aria-hidden="true">
+              {t(modeKeys[shownMode].label)}
+            </span>
           </span>
         ))}
     </>

@@ -281,6 +281,71 @@ describe("Picker", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mode" }));
     expect(screen.getByText("Capped")).toBeInTheDocument();
   });
+
+  function sectioned(onChange = vi.fn(), onSize = vi.fn()) {
+    render(
+      <Picker
+        label="Fruit"
+        value="b"
+        onChange={onChange}
+        options={[
+          { value: "a", label: "Apple" },
+          { value: "b", label: "Berry" },
+        ]}
+        sections={[
+          {
+            key: "size",
+            heading: "Size",
+            note: "Next basket",
+            value: "l",
+            onChange: onSize,
+            options: [
+              { value: "s", label: "Small" },
+              { value: "l", label: "Large" },
+            ],
+          },
+        ]}
+      >
+        Berry
+      </Picker>,
+    );
+    return { onChange, onSize };
+  }
+
+  it("renders a section with its heading, note and own checked option", () => {
+    sectioned();
+    fireEvent.click(button());
+    expect(screen.getByText("Size")).toBeInTheDocument();
+    expect(screen.getByText("Next basket")).toBeInTheDocument();
+    expect(screen.getAllByRole("separator")).toHaveLength(1);
+    expect(item(/Berry/)).toHaveAttribute("aria-checked", "true");
+    expect(item(/Berry/)).toHaveFocus();
+    expect(item(/Large/)).toHaveAttribute("aria-checked", "true");
+    expect(item(/Small/)).toHaveAttribute("aria-checked", "false");
+    expect(item(/Apple/)).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("picks a section option with the section's onChange only and closes", () => {
+    const { onChange, onSize } = sectioned();
+    fireEvent.click(button());
+    fireEvent.click(item(/Small/));
+    expect(onSize).toHaveBeenCalledWith("s");
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(button()).toHaveFocus();
+  });
+
+  it("moves from the last option into the section", () => {
+    sectioned();
+    fireEvent.click(button());
+    expect(item(/Berry/)).toHaveFocus();
+    fireEvent.keyDown(item(/Berry/), { key: "ArrowDown" });
+    expect(item(/Small/)).toHaveFocus();
+    fireEvent.keyDown(item(/Small/), { key: "End" });
+    expect(item(/Large/)).toHaveFocus();
+    fireEvent.keyDown(item(/Large/), { key: "ArrowDown" });
+    expect(item(/Apple/)).toHaveFocus();
+  });
 });
 
 describe("fitPopup", () => {

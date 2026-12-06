@@ -425,6 +425,12 @@ export function NewSession({
     label: t(effortKeys[e]),
     description: e === "default" ? t("effortDefaultHint") : undefined,
   }));
+  const modelName = choice
+    ? t("modelOf", {
+        agent: agentName(choice.provider.provider),
+        model: composition ? orchestratedName : choice.model.label,
+      })
+    : "";
   const authOptions: PickerOption<ClaudeAuth>[] = auths
     .filter((a) => a in authKeys)
     .map((a) => ({ value: a, label: t(authKeys[a]) }));
@@ -528,13 +534,31 @@ export function NewSession({
           {drop.dragging && <DropOverlay />}
           <div className="comp-bar">
             <Picker
-              label={t("modelOf", {
-                agent: agentName(choice.provider.provider),
-                model: composition ? orchestratedName : choice.model.label,
-              })}
+              label={
+                chosenEffort
+                  ? t("modelEffortOf", {
+                      name: modelName,
+                      effort: t(effortKeys[chosenEffort]),
+                    })
+                  : modelName
+              }
               value={choiceKey(choice.provider.provider, choice.model.id)}
               options={modelOptions}
               onChange={setModel}
+              sections={
+                chosenEffort
+                  ? [
+                      {
+                        key: "effort",
+                        heading: t("effort"),
+                        note: t("effortLowered"),
+                        value: chosenEffort,
+                        options: effortOptions,
+                        onChange: (e) => setEffort(e as Effort),
+                      },
+                    ]
+                  : undefined
+              }
             >
               {composition ? (
                 <>
@@ -557,20 +581,10 @@ export function NewSession({
                   </span>
                 </>
               )}
+              {chosenEffort && chosenEffort !== "default" && (
+                <span className="pick-sub">{t(effortKeys[chosenEffort])}</span>
+              )}
             </Picker>
-            {chosenEffort && (
-              <Picker
-                label={t("effortOf", { effort: t(effortKeys[chosenEffort]) })}
-                heading={t("effort")}
-                note={t("effortLowered")}
-                value={chosenEffort}
-                options={effortOptions}
-                onChange={setEffort}
-              >
-                <Icon name="gauge" />
-                <span>{t(effortKeys[chosenEffort])}</span>
-              </Picker>
-            )}
             {sentMode &&
               (composition ? (
                 // Fixed, not a disabled picker: its reason must be
@@ -584,7 +598,9 @@ export function NewSession({
                   title={t("orchestratedPlans")}
                 >
                   <Icon name="shield" />
-                  <span aria-hidden="true">{t(modeKeys[sentMode].label)}</span>
+                  <span className="mode-t" aria-hidden="true">
+                    {t(modeKeys[sentMode].label)}
+                  </span>
                 </span>
               ) : (
                 <Picker
@@ -595,7 +611,7 @@ export function NewSession({
                   onChange={setMode}
                 >
                   <Icon name="shield" />
-                  <span>{t(modeKeys[sentMode].label)}</span>
+                  <span className="mode-t">{t(modeKeys[sentMode].label)}</span>
                 </Picker>
               ))}
             {authOptions.length > 1 && chosenAuth && (

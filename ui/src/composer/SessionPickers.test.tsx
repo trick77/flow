@@ -201,17 +201,28 @@ describe("SessionPickers", () => {
     ),
   };
 
-  it("changes the effort, and back to the agent's own", async () => {
+  it("changes the effort in the model's menu, and back to the agent's own", async () => {
     fetchMock.mockResolvedValueOnce(
       json(200, { summary: { model: "claude-opus-5-5", effort: "max" } }),
     );
     const props = view({ catalog: withEfforts });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Effort: Agent default" }),
+    const model = screen.getByRole("button", {
+      name: "Model: Claude Code, Opus 5.5, effort: Agent default",
+    });
+    // The agent's own effort shows no suffix.
+    expect(model.querySelector(".pick-sub")).toBeNull();
+    fireEvent.click(model);
+    expect(screen.getByRole("menu")).toHaveTextContent(en.composer.effort);
+    expect(screen.getByRole("menu")).toHaveTextContent(
+      en.composer.effortLowered,
     );
-    // The agent's own first, then the catalog's levels in order.
+    // After the models: the agent's own first, then the catalog's levels in
+    // order.
     expect(
-      screen.getAllByRole("menuitemradio").map((o) => o.textContent),
+      screen
+        .getAllByRole("menuitemradio")
+        .slice(-6)
+        .map((o) => o.textContent),
     ).toEqual([
       expect.stringContaining("Agent default"),
       "Low",
@@ -220,10 +231,19 @@ describe("SessionPickers", () => {
       "Extra high",
       "Max",
     ]);
+    expect(
+      screen.getByRole("menuitemradio", { name: /Agent default/ }),
+    ).toHaveAttribute("aria-checked", "true");
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Max" }));
     // Pending: every picker waits for the answer.
-    expect(screen.getByRole("button", { name: "Effort: Max" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /^Model:/ })).toBeDisabled();
+    const pending = screen.getByRole("button", {
+      name: "Model: Claude Code, Opus 5.5, effort: Max",
+    });
+    expect(pending).toBeDisabled();
+    expect(pending.querySelector(".pick-sub")).toHaveTextContent(/^Max$/);
+    expect(
+      screen.getByRole("button", { name: /^Permission mode/ }),
+    ).toBeDisabled();
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
       effort: "max",
     });
@@ -235,7 +255,15 @@ describe("SessionPickers", () => {
   it("sends default to go back to the agent's own effort", () => {
     fetchMock.mockReturnValueOnce(new Promise(() => {}));
     view({ catalog: withEfforts, effort: "high" });
-    fireEvent.click(screen.getByRole("button", { name: "Effort: High" }));
+    const model = screen.getByRole("button", {
+      name: "Model: Claude Code, Opus 5.5, effort: High",
+    });
+    expect(model.querySelector(".pick-sub")).toHaveTextContent(/^High$/);
+    fireEvent.click(model);
+    expect(screen.getByRole("menuitemradio", { name: "High" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
     fireEvent.click(
       screen.getByRole("menuitemradio", { name: /Agent default/ }),
     );
@@ -246,18 +274,30 @@ describe("SessionPickers", () => {
 
   it("takes an effort while a turn runs, for the next turn, and says so", () => {
     view({ catalog: withEfforts, turnRunning: true });
-    const effort = screen.getByRole("button", { name: /^Effort:/ });
-    expect(effort).toBeEnabled();
-    expect(effort).toHaveAttribute("title", en.composer.modelNextTurn);
-    fireEvent.click(effort);
-    expect(screen.getByRole("menu")).toHaveTextContent(
-      en.composer.modelNextTurn,
-    );
+    const model = screen.getByRole("button", { name: /effort: / });
+    expect(model).toBeEnabled();
+    expect(model).toHaveAttribute("title", en.composer.modelNextTurn);
+    fireEvent.click(model);
+    const menu = screen.getByRole("menu");
+    expect(menu).toHaveTextContent(en.composer.effort);
+    // The next-turn note once on top; the effort section keeps its own.
+    expect(
+      [...menu.querySelectorAll(".pop-note")].map((n) => n.textContent),
+    ).toEqual([en.composer.modelNextTurn, en.composer.effortLowered]);
   });
 
   it("shows no effort for an agent that takes none", () => {
     view();
-    expect(screen.queryByRole("button", { name: /^Effort:/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /effort/i })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Model: Claude Code, Opus 5.5" }),
+    );
+    expect(screen.getByRole("menu")).not.toHaveTextContent(
+      en.composer.effortLowered,
+    );
+    expect(
+      screen.queryByRole("menuitemradio", { name: /Agent default/ }),
+    ).toBeNull();
   });
 
   it("fixes an orchestrated session's model and effort, the mode still changes", async () => {
@@ -266,7 +306,7 @@ describe("SessionPickers", () => {
     );
     const props = view({ catalog: withEfforts, role: "orchestrator" });
     expect(screen.queryByRole("button", { name: /^Model:/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Effort:/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /effort/i })).toBeNull();
     const model = screen.getByRole("img", {
       name: "Model: Claude Code, Orchestrated",
     });
@@ -286,11 +326,13 @@ describe("SessionPickers", () => {
 
   it("offers model and effort to a standard session", () => {
     view({ catalog: withEfforts, role: "standard" });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Model: Claude Code, Opus 5.5, effort: Agent default",
+      }),
+    );
     expect(
-      screen.getByRole("button", { name: "Model: Claude Code, Opus 5.5" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Effort: Agent default" }),
+      screen.getByRole("menuitemradio", { name: "Medium" }),
     ).toBeInTheDocument();
   });
 

@@ -388,7 +388,7 @@ describe("Composer", () => {
     expect(
       screen.getByRole("img", { name: "Model: Claude Code, Orchestrated" }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Effort:/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /effort/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Model:/ })).toBeNull();
   });
 
@@ -415,8 +415,10 @@ describe("Composer", () => {
       />,
     );
     expect(
-      screen.getByRole("button", { name: "Effort: Extra high" }),
-    ).toBeInTheDocument();
+      screen.getByRole("button", {
+        name: "Model: Claude Code, Opus 5.5, effort: Extra high",
+      }),
+    ).toHaveTextContent("Opus 5.5Extra high");
   });
 
   it("answers the waiting question instead of sending a message", async () => {

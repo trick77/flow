@@ -22,6 +22,13 @@ const startQuestion = (project: string) => (_: string, el: Element | null) =>
 
 const en = resources.en;
 
+// claudeModel matches the Claude model button's name, with or without the
+// effort its menu offers.
+const claudeModel = (label: string) =>
+  new RegExp(
+    `^Model: Claude Code, ${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(, effort: .+)?$`,
+  );
+
 // pngBytes: size bytes that start as a PNG's do.
 function pngBytes(size: number): Uint8Array<ArrayBuffer> {
   const b = new Uint8Array(Math.max(size, 8));
@@ -317,7 +324,7 @@ describe("NewSession", () => {
   });
 
   const modelButton = (label: string) =>
-    screen.findByRole("button", { name: `Model: Claude Code, ${label}` });
+    screen.findByRole("button", { name: claudeModel(label) });
   const profileRead = () =>
     waitFor(() =>
       expect(
@@ -410,9 +417,7 @@ describe("NewSession", () => {
   // pickModel opens the model picker showing from and picks the option
   // named to.
   const pickModel = (from: string, to: RegExp) => {
-    fireEvent.click(
-      screen.getByRole("button", { name: `Model: Claude Code, ${from}` }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: claudeModel(from) }));
     fireEvent.click(
       within(screen.getByRole("menu")).getByRole("menuitemradio", {
         name: to,
@@ -442,7 +447,7 @@ describe("NewSession", () => {
     expect(await modelButton(en.common.agentOrchestrated)).toBeInTheDocument();
     await profileRead();
     await act(async () => {});
-    expect(screen.queryByRole("button", { name: /^Effort:/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /effort/i })).toBeNull();
     expect(fixedPlan()).toHaveAttribute("title", en.composer.orchestratedPlans);
     expect(fixedPlan()).toHaveTextContent("Plan");
     expect(
@@ -668,10 +673,12 @@ describe("NewSession", () => {
     });
     const props = view({ projects: withDefaults("qwen") });
     expect(
-      await screen.findByRole("button", {
-        name: "Model: OpenCode, Qwen3 Coder",
-      }),
-    ).toBeInTheDocument();
+      (
+        await screen.findByRole("button", {
+          name: "Model: OpenCode, Qwen3 Coder, effort: Low",
+        })
+      ).querySelector(".pick-sub"),
+    ).toHaveTextContent(/^Low$/);
     fireEvent.change(await box(), { target: { value: "Go" } });
     fireEvent.click(startButton());
     await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
@@ -1014,13 +1021,26 @@ describe("NewSession", () => {
     serve(withEfforts);
     const props = view();
     await box();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Effort: Agent default" }),
-    );
+    const model = screen.getByRole("button", {
+      name: "Model: Claude Code, Opus 5.5, effort: Agent default",
+    });
+    expect(model.querySelector(".pick-sub")).toBeNull();
+    fireEvent.click(model);
+    expect(screen.getByRole("menu")).toHaveTextContent(en.composer.effort);
     expect(screen.getByRole("menu")).toHaveTextContent(
       en.composer.effortLowered,
     );
+    expect(
+      screen.getByRole("menuitemradio", { name: /Agent default/ }),
+    ).toHaveAttribute("aria-checked", "true");
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Extra high" }));
+    expect(
+      screen
+        .getByRole("button", {
+          name: "Model: Claude Code, Opus 5.5, effort: Extra high",
+        })
+        .querySelector(".pick-sub"),
+    ).toHaveTextContent(/^Extra high$/);
     fireEvent.change(await box(), { target: { value: "Go" } });
     fireEvent.click(startButton());
     await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
@@ -1040,7 +1060,14 @@ describe("NewSession", () => {
     fetchMock.mockClear();
     const next = view();
     await box();
-    fireEvent.click(screen.getByRole("button", { name: "Effort: Extra high" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Model: Claude Code, Opus 5.5, effort: Extra high",
+      }),
+    );
+    expect(
+      screen.getByRole("menuitemradio", { name: "Extra high" }),
+    ).toHaveAttribute("aria-checked", "true");
     fireEvent.click(
       screen.getByRole("menuitemradio", { name: /Agent default/ }),
     );
@@ -1058,7 +1085,14 @@ describe("NewSession", () => {
     serve();
     const props = view();
     await box();
-    expect(screen.queryByRole("button", { name: /^Effort:/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /effort/i })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
+    expect(screen.getByRole("menu")).not.toHaveTextContent(
+      en.composer.effortLowered,
+    );
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
     fireEvent.change(await box(), { target: { value: "Go" } });
     fireEvent.click(startButton());
     await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
@@ -1122,15 +1156,23 @@ describe("NewSession", () => {
     });
     const props = view();
     await box();
-    // Before the switch Claude, which takes an effort, offers the control.
-    expect(
-      screen.getByRole("button", { name: /^Effort:/ }),
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
+    // Before the switch Claude, which takes an effort, offers the section.
+    fireEvent.click(screen.getByRole("button", { name: /effort: High$/ }));
+    expect(screen.getByRole("menuitemradio", { name: "High" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
     fireEvent.click(
       screen.getByRole("menuitemradio", { name: /DeepSeek Flash/ }),
     );
-    expect(screen.queryByRole("button", { name: /^Effort:/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /effort/i })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
+    expect(
+      screen.queryByRole("menuitemradio", { name: /Agent default/ }),
+    ).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
     fireEvent.change(await box(), { target: { value: "Go" } });
     fireEvent.click(startButton());
     await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
