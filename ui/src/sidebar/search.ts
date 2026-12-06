@@ -75,10 +75,11 @@ const isSpace = (c: string) => /\s/.test(c);
 const isHigh = (code: number) => code >= 0xd800 && code <= 0xdbff;
 const isLow = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 
-// snippet is the part of text around the first occurrence of any of the
-// words: at most width characters, starting about a third of the width
-// before it, cut at word boundaries, with an ellipsis where text goes on.
-// undefined when no word occurs.
+// snippet is the part of text around the first occurrence of the first of
+// the words (in their order) that occurs: at most width characters, starting
+// about a third of the width before it, cut at word boundaries, with an
+// ellipsis where text goes on; every word in it marked. undefined when no
+// word occurs.
 export function snippet(
   text: string,
   words: readonly string[],
@@ -88,17 +89,18 @@ export function snippet(
   let firstEnd = -1;
   for (const w of words) {
     const m = matcher(w).exec(text);
-    if (m && (first < 0 || m.index < first)) {
+    if (m) {
       first = m.index;
       firstEnd = m.index + m[0].length;
+      break;
     }
   }
   if (first < 0) return undefined;
 
+  // The hit stays in the window's first third, near the end of the text too:
+  // the line it shows in cuts its end.
   let start = Math.max(0, first - Math.floor(width / 3));
   const end0 = Math.min(text.length, start + width);
-  // Near the end: the window takes more of what comes before.
-  start = Math.max(0, Math.min(start, end0 - width));
   // A hit longer than the window is shown whole.
   let end = Math.max(end0, firstEnd);
   // Word boundaries: start after a space before the hit, end at a space
@@ -174,12 +176,20 @@ export function searchSessions(
   recapWidth?: number,
 ): SearchResults {
   const words = terms(query);
+  // A term the row shows already: in its title, project name or branch.
+  const showsTerm = (s: SessionSummary, project: string) => (w: string) =>
+    contains(s.title, w) || contains(project, w) || contains(s.branch, w);
   const result = (s: SessionSummary): SearchResult => {
-    const recap = snippet(s.recap ?? "", words, recapWidth);
+    const project = projectName(s.projectId);
+    // The snippet centres on what the recap adds: the terms the row does
+    // not show come first.
+    const shown = showsTerm(s, project);
+    const order = [...words.filter((w) => !shown(w)), ...words.filter(shown)];
+    const recap = snippet(s.recap ?? "", order, recapWidth);
     return {
       session: s,
       title: highlight(s.title, words),
-      project: highlight(projectName(s.projectId), words),
+      project: highlight(project, words),
       // Shown without Flow's prefix; the match below still runs on the full
       // branch, so "flow/x" finds it.
       branch: highlight(shortBranch(s.branch), words),
@@ -195,11 +205,9 @@ export function searchSessions(
   }
   const scored: { s: SessionSummary; inTitle: number; byRecap: number }[] = [];
   for (const s of sessions) {
-    const project = projectName(s.projectId);
     const recap = s.recap ?? "";
     const inTitle = words.filter((w) => contains(s.title, w)).length;
-    const shown = (w: string) =>
-      contains(s.title, w) || contains(project, w) || contains(s.branch, w);
+    const shown = showsTerm(s, projectName(s.projectId));
     if (words.every((w) => shown(w) || contains(recap, w))) {
       scored.push({ s, inTitle, byRecap: words.every(shown) ? 0 : 1 });
     }

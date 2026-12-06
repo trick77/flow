@@ -334,7 +334,10 @@
 .recap-pop.inline {
   position: static;
   margin: 0 0 14px;
-  max-height: none;
+  /* Many entries scroll in the panel: the sandbox notice and the composer
+     below stay in view. */
+  max-height: min(46vh, 420px);
+  overflow-y: auto;
   border-color: var(--color-border);
   background: var(--color-card);
   box-shadow: none;

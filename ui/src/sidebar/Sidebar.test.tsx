@@ -1238,6 +1238,14 @@ describe("Sidebar recap card", () => {
     }));
   const card = () => document.querySelector<HTMLElement>(".recap-card");
   const rest = () => act(() => vi.advanceTimersByTime(RECAP_CARD_DELAY));
+  // focus: a focus the keyboard moved (visible) or one the browser gave
+  // back; jsdom has no :focus-visible of its own.
+  const focus = (el: HTMLElement, visible: boolean) => {
+    vi.spyOn(el, "matches").mockImplementation(
+      (q) => visible && q === ":focus-visible",
+    );
+    fireEvent.focus(el);
+  };
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -1263,8 +1271,13 @@ describe("Sidebar recap card", () => {
     expect(card()).toBeNull();
     expect(seen).not.toHaveAttribute("aria-describedby");
 
-    // The focus arms it too.
-    fireEvent.focus(seen);
+    // A focus the browser gives back (window switch, a click) arms nothing.
+    focus(seen, false);
+    rest();
+    expect(card()).toBeNull();
+    fireEvent.blur(seen);
+    // A keyboard focus arms it.
+    focus(seen, true);
     rest();
     expect(card()).not.toBeNull();
     fireEvent.blur(seen);
@@ -1305,7 +1318,11 @@ describe("Sidebar recap card", () => {
 
     // Without a recap: the project and title only.
     const beta = within(rail).getByRole("button", { name: /Beta work/ });
-    fireEvent.focus(beta);
+    focus(beta, false);
+    rest();
+    expect(card()).toBeNull();
+    fireEvent.blur(beta);
+    focus(beta, true);
     rest();
     expect(card()).toHaveTextContent(/^beta: Beta work$/);
     fireEvent.blur(beta);
