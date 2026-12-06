@@ -1447,6 +1447,49 @@ describe("NewSession", () => {
     expect(await box()).toHaveValue("Draft");
   });
 
+  it("puts the focus in the textarea on a pick", async () => {
+    serve();
+    const { props, rerender } = viewWithRerender();
+    const textarea = await box();
+    // Focus elsewhere (the sidebar's launcher), then a pick.
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    outside.focus();
+    expect(textarea).not.toHaveFocus();
+    rerender({ ...props, pick: { projectId: "p2", seq: 1 } });
+    expect(textarea).toHaveFocus();
+    // The same pick again moves nothing.
+    outside.focus();
+    rerender({ ...props, pick: { projectId: "p2", seq: 1 } });
+    expect(outside).toHaveFocus();
+    outside.remove();
+  });
+
+  it("reports the project it would start in, and none once gone", async () => {
+    serve();
+    const onProject = vi.fn();
+    const { unmount } = render(
+      <NewSession
+        projects={projects}
+        onCreated={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onOpenProjects={vi.fn()}
+        onProject={onProject}
+      />,
+    );
+    await box();
+    expect(onProject).toHaveBeenLastCalledWith("p1");
+    fireEvent.click(screen.getByRole("button", { name: "Project: riptide" }));
+    fireEvent.click(
+      within(screen.getByRole("menu")).getByRole("menuitemradio", {
+        name: /harbor/,
+      }),
+    );
+    expect(onProject).toHaveBeenLastCalledWith("p2");
+    unmount();
+    expect(onProject).toHaveBeenLastCalledWith(undefined);
+  });
+
   it("does not switch the project while a start runs", async () => {
     let answer: (r: Response) => void = () => {};
     fetchMock.mockImplementation(async (input, init) => {

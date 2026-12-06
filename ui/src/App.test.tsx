@@ -1757,6 +1757,56 @@ describe("App", () => {
     );
   });
 
+  it("shows the draft row in the picked project's section while New session shows", async () => {
+    window.localStorage.clear();
+    const idleProject: Project = { ...withRepo, id: "p2", name: "harbor" };
+    serve({
+      sessions: [summary({})],
+      projects: [withRepo, idleProject],
+      calls: [],
+      extra: (url, init) =>
+        url === "/api/profile" && (init?.method ?? "GET") === "GET"
+          ? new Response(
+              JSON.stringify({
+                gitName: "",
+                gitEmail: "",
+                language: "en",
+                formatLocale: "en-CH",
+                timeZone: "Europe/Zurich",
+                sidebarGrouping: "project",
+                configSync: { state: "never" },
+              }),
+            )
+          : undefined,
+    });
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", { level: 2, name: summary({}).title });
+    await screen.findByRole("region", { name: en.sidebar.noSessionsYet });
+    const draft = () => document.querySelector(".srow.draft");
+    expect(draft()).toBeNull();
+
+    newSessionIn("harbor");
+    await screen.findByLabelText(en.composer.startPlaceholder);
+    const harbor = await screen.findByRole("region", { name: "harbor" });
+    await waitFor(() =>
+      expect(harbor.querySelector(".srow.draft")).not.toBeNull(),
+    );
+    expect(
+      screen.queryByRole("region", { name: en.sidebar.noSessionsYet }),
+    ).toBeNull();
+
+    // A session's view: no draft row, harbor idle again.
+    const list = screen.getByRole("navigation", { name: en.sidebar.listLabel });
+    fireEvent.click(within(list).getByText(summary({}).title));
+    await waitFor(() => expect(draft()).toBeNull());
+    expect(screen.queryByRole("region", { name: "harbor" })).toBeNull();
+    expect(
+      within(
+        screen.getByRole("region", { name: en.sidebar.noSessionsYet }),
+      ).getByText("harbor"),
+    ).toBeInTheDocument();
+  });
+
   it("lists a session started from a hidden New session without switching to it", async () => {
     window.localStorage.clear();
     let open!: () => void;
