@@ -198,7 +198,7 @@ func TestNewAdapter_languageOnlyInTheOwnersText(t *testing.T) {
 		t.Errorf("settings %s, want the base keys and the attribution-off object only", st.Settings)
 	}
 	if !strings.Contains(st.OwnerPrompt, "Talk to the owner in Swiss Standard German") ||
-		!strings.Contains(st.OwnerPrompt, "keep the repository's language") {
+		!strings.Contains(st.OwnerPrompt, "keeps the repository's language") {
 		t.Errorf("owner text %q", st.OwnerPrompt)
 	}
 }
