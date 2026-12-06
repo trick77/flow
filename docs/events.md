@@ -305,7 +305,7 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 | `canUseTool("mcp__flow__request_secret", {name, purpose})` | `permission.requested` kind `secret`, `input` `{name, purpose}`, `canAlwaysAllow` false (never "always"); the value is in no event; the callback fires in every mode Flow maps, `bypassPermissions` (full access) included (measured on Claude Code 2.1.336 / SDK 0.3.336, with the tool's `anthropic/requiresUserInteraction`), although the SDK warns there that `canUseTool` is not invoked for ordinary calls; a call whose `name` is no valid name (`layout.ValidName`) or whose `purpose` is empty or over 1000 characters (a model calling the deferred tool before loading its schema sends `{}`) is denied at once with a note telling the agent to load the schema and call again, no `permission.requested`, its `tool.finished` status `denied`; the owner's deny carries the default guidance (continue without it or stop, do not ask in chat), after the owner's note if there is one |
 | `canUseTool("AskUserQuestion", {questions})` | `question.asked`; reply = allow with `updatedInput.answers` keyed by question text; a declined reply = `{behavior: "deny", message}` without `interrupt`, so the turn goes on |
 | `canUseTool("ExitPlanMode", {plan?})` | `plan.proposed` (**provisional**: approval path not documented; allow = approve, deny + message = keep planning); an orchestrator session is created in `plan`; an approval without `mode` continues it in `auto` while it is still in plan mode, held to the cap, not when the cap is `plan` |
-| hook `PreToolUse`, matcher `Agent\|Task`, `onFailure: "block"` | no event: the sidecar returns `updatedInput` = the call's input plus `run_in_background: false`, in a session with a role also with the model and effort rewritten, and, only when the call's permission mode is `auto`, the permission decision allow, for the launch only (in a session with a role a `fork` call is denied instead; below, "Subagents in the foreground") |
+| hook `PreToolUse`, matcher `Agent\|Task`, `onFailure: "block"` | no event: the sidecar returns `updatedInput` = the call's input plus `run_in_background: false`, in a session with a role also with the model and effort rewritten, and, only when the call's permission mode is `auto` or `plan`, the permission decision allow, for the launch only (in a session with a role a `fork` call is denied instead; below, "Subagents in the foreground") |
 | `permission.reply` allow_once / allow_always / deny | `{behavior:"allow"}` / allow + `updatedPermissions` = suggestions with `destination: "session"` (the UI's "Allow for this session"; the SDK's own destination, often `localSettings`, would write a settings file into the worktree) / `{behavior:"deny", message}`. For a request without suggestions (`canAlwaysAllow` false) the host remembers the exact request itself and passes allow_once on (docs/architecture.md, "Session allow list"); a later identical request is answered by the host, `permission.resolved {allow_always, remembered: true}` |
 | `system`/`status` `requesting` that names no `user_message_uuids`, after a `system/init` since the last `result`, on a CLI that stamps its frames, with no turn running | `turn.started {origin: provider}` draft, before any draft of that turn (below, "Turns Claude Code begins by itself") |
 | `result` `success` | `turn.ended {completed}` with `usage`, `duration_ms`, `costUsd` = this turn's share of the cumulative `total_cost_usd`; `model` from `modelUsage` (largest `costUSD` growth; with no baseline, the first result after a resume, largest cumulative `costUSD`), `models` from each entry's growth, `provider` claude, `context` = the last reported value |
@@ -351,14 +351,15 @@ its `tool.finished` would say only that the launch worked, a stop of that turn w
 the subagent's start and end would fall into different turns, which metering does not join (it closes a subagent call
 only with a finish in the call's own turn). So the sidecar registers a `PreToolUse` hook for
 every Claude session; for a call whose tool is of kind subagent (`Agent`, `Task`) it returns the input rewritten to
-`run_in_background: false`; when the call's permission mode is `auto` it answers allow together with it, in every
-other mode it returns the rewritten input alone. Why allow in `auto`: the classifier reviews the call before the
-hook runs, so a hook that then changes the input leaves that review not covering what would run; Claude Code refuses
-the call once and the model repeats it. The allow covers the launch only: every tool call the subagent makes goes
-through the permission mode on its own, and in the other modes a subagent launch is not asked for at all. Given up:
-`auto` mode's review of a launch's prompt. `onFailure: "block"` makes a hook that fails block the call, where the
-default would let it go ahead in the background. Several calls in one message still run side by side, in the
-foreground. A hook, because `canUseTool` is not asked for the Agent tool, and `background: false` on an agent definition has no effect. Not covered, and reported
+`run_in_background: false`; when the call's permission mode is `auto` or `plan` it answers allow together with it, in
+every other mode it returns the rewritten input alone. Why allow in `auto` and `plan`: the classifier reviews the call
+before the hook runs, in plan mode too (measured on SDK 0.3.337, 2026-12-06), so a hook that then changes the input
+leaves that review not covering what would run; Claude Code refuses the call once and the model repeats it. The allow
+covers the launch only: every tool call the subagent makes goes through the permission mode on its own, and in the other
+modes a subagent launch is not asked for at all. Given up: the classifier's review of a launch's prompt.
+`onFailure: "block"` makes a hook that fails block the call, where the default would let it go ahead in the background.
+Several calls in one message still run side by side, in the foreground. A hook, because `canUseTool` is not asked for
+the Agent tool, and `background: false` on an agent definition has no effect. Not covered, and reported
 as before (pass-through, the task rows described under the pass-through exceptions): a subagent whose definition says
 `background: true` (a file under `.claude/agents` of the user or the repository), which runs in the background
 whatever the call says: `task_started` reports it (`is_backgrounded: true`), `tool.started` carries no `background`,
