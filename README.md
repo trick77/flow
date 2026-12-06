@@ -31,7 +31,7 @@ Flow is built to spec for my needs: one owner, my server, my workflow. Other peo
 - Unknown events and tools show up as generic rows.
 
 **Projects and git**
-- A project is a group of repositories. Each session gets a worktree per repository on a fresh `origin/master`, same branch name in all of them.
+- A project is a group of repositories. Each session gets a worktree per repository on its freshly fetched default branch, same branch name in all of them.
 - Per-repository `.flow/setup.sh`, setup steps visible and retryable.
 - Own GitHub App: the sandbox only ever holds an 8-hour token, renewed through the supervisor.
 - Diff panel per repository and the session's pull requests.
@@ -42,7 +42,7 @@ Flow is built to spec for my needs: one owner, my server, my workflow. Other peo
 - MCP tools for the agents: list projects, ask me for a secret (masked in the log, gone when the session stops), read the preview.
 
 **Anywhere**
-- Installable PWA, mobile layout, Web Push per event kind (needs me, turn done, turn failed).
+- Installable PWA, mobile layout, Web Push per event kind (needs me, turn done, turn failed, something outside a session broke).
 - Sidebar grouped by state or project, search over titles, branches and recaps.
 - OIDC login for exactly one account, read-only API tokens.
 - Sandbox controls (start, stop, rebuild, setup log, journal), agent versions with an outdated marker, server log.
@@ -62,7 +62,8 @@ browser ── HTTPS/SSE ──► flow (Go, embedded React UI, SQLite)
 ```
 
 - **One sandbox for all projects.** One owner on a dedicated host; a shared home with logins, transcripts and hooks already made per-project isolation void. The boundary that matters is sandbox versus host and Flow. A work volume makes a rebuild a restart.
-- **Incus system container, not plain Docker.** Docker inside, root mapped to an unprivileged host uid, systemd inside, all at once. Plain Docker gets that only with `--privileged` or the host's Docker socket, both root on the host.- **Every long-lived process is a transient systemd unit; one Go session host per session is the only writer of its event log.** Flow, flowd and browser restarts do not kill a turn, and an oversized build kills only itself, not the session.
+- **Incus system container, not plain Docker.** Docker inside, root mapped to an unprivileged host uid, systemd inside, all at once. Plain Docker gets that only with `--privileged` or the host's Docker socket, both root on the host.
+- **Every long-lived process is a transient systemd unit; one Go session host per session is the only writer of its event log.** Flow, flowd and browser restarts do not kill a turn, and an oversized build kills only itself, not the session.
 - **The sidecar only translates.** Sequence numbers, queue and idempotency live in tested Go; the UI knows one event model, whatever the provider.
 - **HTTP + SSE between Flow and flowd, WebSocket only for terminal bytes, Flow always dials.** Ordered, resumable streams on the standard library.
 - **MCP over stdio (`flowd mcp`).** Survives flowd restarts, needs no port, and the same tool list in every session keeps the prompt cache stable.
