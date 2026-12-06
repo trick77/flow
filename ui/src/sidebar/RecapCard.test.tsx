@@ -151,11 +151,15 @@ describe("useRecapCard", () => {
     expect(card()!.querySelector(".rc-text")).toHaveTextContent(
       "Now it did more.",
     );
-    // The recap emptied: a full row shows no card.
+    // The recap emptied: a full row shows no card, and it stays gone when
+    // the recap is back.
     rerender(<Harness sessions={[{ ...first, recap: "" }, second]} />);
     expect(card()).toBeNull();
     expect(api.describedBy("a")).toBeUndefined();
     rerender(<Harness />);
+    expect(card()).toBeNull();
+    act(() => api.show(first, row("a")));
+    wait();
     expect(card()).not.toBeNull();
     // Gone from the list: no card, and its listeners went with it.
     remove.mockClear();
@@ -269,6 +273,58 @@ describe("useRecapCard", () => {
     rerender(<Harness rows={[]} />);
     await act(async () => {});
     expect(card()).toBeNull();
+  });
+
+  it("stays gone when a shown session is back in the list", () => {
+    const { rerender } = render(<Harness />);
+    act(() => api.show(first, row("a")));
+    wait();
+    expect(card()).not.toBeNull();
+    rerender(<Harness sessions={[second]} />);
+    expect(card()).toBeNull();
+    rerender(<Harness />);
+    expect(card()).toBeNull();
+    expect(api.describedBy("a")).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+    wait(RECAP_CARD_DELAY * 2);
+    expect(card()).toBeNull();
+    // A new show for it starts over.
+    act(() => api.show(first, row("a")));
+    wait(RECAP_CARD_DELAY - 1);
+    expect(card()).toBeNull();
+    wait(1);
+    expect(card()).toHaveTextContent("What the first did.");
+    expect(api.describedBy("a")).toBe(card()!.id);
+  });
+
+  it("drops an armed session that leaves the list", () => {
+    const { rerender } = render(<Harness />);
+    act(() => api.show(first, row("a")));
+    wait(RECAP_CARD_DELAY / 2);
+    rerender(<Harness sessions={[second]} />);
+    expect(vi.getTimerCount()).toBe(0);
+    rerender(<Harness />);
+    expect(vi.getTimerCount()).toBe(0);
+    wait(RECAP_CARD_DELAY * 2);
+    expect(card()).toBeNull();
+    act(() => api.show(first, row("a")));
+    wait(RECAP_CARD_DELAY - 1);
+    expect(card()).toBeNull();
+    wait(1);
+    expect(card()).toHaveTextContent("What the first did.");
+  });
+
+  it("drops an armed rail session that leaves the list", () => {
+    const { rerender } = render(<Harness />);
+    act(() => api.show(second, row("b"), "alpha"));
+    rerender(<Harness sessions={[first]} />);
+    expect(vi.getTimerCount()).toBe(0);
+    rerender(<Harness />);
+    wait(RECAP_CARD_DELAY * 2);
+    expect(card()).toBeNull();
+    act(() => api.show(second, row("b"), "alpha"));
+    wait();
+    expect(card()).toHaveTextContent(/^alpha: Second$/);
   });
 
   it("clears its timer and listeners on unmount", () => {
