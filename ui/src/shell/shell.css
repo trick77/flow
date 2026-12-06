@@ -338,7 +338,7 @@
 .recap-pop.inline {
   position: static;
   margin: 0 0 14px;
-  /* Many entries scroll in the panel: the sandbox notice and the composer
+  /* A long recap scrolls in the panel: the sandbox notice and the composer
      below stay in view. */
   max-height: min(46vh, 420px);
   overflow-y: auto;
@@ -352,53 +352,15 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.recap-meta,
-.recap-note {
+.recap-meta {
   margin: 8px 0 0;
   color: var(--color-faint);
   font-size: 0.75rem;
   line-height: 1rem;
 }
-.recap-h {
-  margin: 16px 0 4px;
-  color: var(--color-muted-2);
-  font-size: 0.6875rem;
-  letter-spacing: 0.02em;
-  font-weight: 400;
-}
-.recap-entries {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.recap-entry {
-  display: grid;
-  grid-template-columns: 112px minmax(0, 1fr);
-  column-gap: 14px;
-  padding: 8px 0;
-  border-top: 1px solid var(--color-border);
-  color: var(--color-ink-warm);
-  font-size: 0.8125rem;
-  line-height: 1.3rem;
-}
-.recap-entry time {
-  color: var(--color-faint);
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.recap-entry span {
-  overflow-wrap: anywhere;
-}
 @media (max-width: 900px) {
   .recap-pop {
     left: 0;
     right: 0;
-  }
-}
-/* Phones: the time goes above its entry, the text needs the width. */
-@media (max-width: 600px) {
-  .recap-entry {
-    grid-template-columns: minmax(0, 1fr);
   }
 }

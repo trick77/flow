@@ -151,23 +151,6 @@ describe("ArchivedPage", () => {
     { ...s("old", "gone", "2026-11-20T09:00:00Z"), title: "Thumbnail cache" },
   ];
   const twoProjects = [proj("pa", "alpha"), proj("pb", "beta")];
-  const entries = {
-    recap: "x",
-    entries: [
-      {
-        fromSeq: 1,
-        toSeq: 4,
-        text: "Looked at the picker.",
-        createdAt: "2026-11-25T09:12:00Z",
-      },
-      {
-        fromSeq: 5,
-        toSeq: 9,
-        text: "Merged.",
-        createdAt: "2026-11-26T13:20:00Z",
-      },
-    ],
-  };
   const rows = () =>
     within(screen.getByRole("list", { name: en.archived })).getAllByRole(
       "listitem",
@@ -182,11 +165,20 @@ describe("ArchivedPage", () => {
   const renderMany = (rev = 0) => (
     <ArchivedPage projects={twoProjects} nav={<span>nav</span>} rev={rev} />
   );
+  // jsdom lays nothing out: a recap overflows its clamp unless it says it
+  // fits.
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.textContent?.includes("fits") ? 0 : 60;
+      },
+    );
+  });
+  afterEach(() => vi.restoreAllMocks());
 
-  it("shows a recap and opens its entries; a row without one stays plain", async () => {
+  it("shows a recap and opens it in full; a row without one stays plain", async () => {
     const calls = routeFetch({
       "GET /api/sessions": json(200, { items: recapped() }),
-      "GET /api/sessions/new/recap": json(200, entries),
     });
     render(renderMany());
     await screen.findByRole("list", { name: en.archived });
@@ -195,33 +187,43 @@ describe("ArchivedPage", () => {
       "The rail tile drops the effort level.",
     );
     expect(first).not.toHaveClass("open");
-    const btn = within(first).getByRole("button", { name: en.archivedEntries });
+    const btn = within(first).getByRole("button", { name: en.archivedMore });
     expect(btn).toHaveAttribute("aria-expanded", "false");
-    expect(calls).toHaveLength(1);
+    expect(btn).toHaveAttribute(
+      "aria-controls",
+      first.querySelector(".arch-recap")?.id,
+    );
 
     fireEvent.click(btn);
     expect(first).toHaveClass("open");
     expect(btn).toHaveAttribute("aria-expanded", "true");
-    expect(await within(first).findByText("Merged.")).toBeInTheDocument();
-    expect(
-      within(first)
-        .getAllByRole("listitem")
-        .map((li) => li.querySelector("span")?.textContent),
-    ).toEqual(["Looked at the picker.", "Merged."]);
-    expect(calls.map((c) => c.url)).toEqual([
-      "/api/sessions?archived=true",
-      "/api/sessions/new/recap",
-    ]);
+    expect(btn).toHaveAccessibleName(en.archivedLess);
+    // Nothing more to load: the row only shows its whole recap.
+    expect(calls).toHaveLength(1);
 
     fireEvent.click(btn);
     expect(first).not.toHaveClass("open");
-    expect(within(first).queryByText("Merged.")).toBeNull();
+    expect(btn).toHaveAccessibleName(en.archivedMore);
 
     // No recap: no line, no button.
     expect(last.querySelector(".arch-recap")).toBeNull();
     expect(within(last).queryByRole("button")).toBeNull();
     // No filter yet: no count.
     expect(count()).toBe("");
+  });
+
+  it("has no fold for a recap that fits its two lines", async () => {
+    routeFetch({
+      "GET /api/sessions": json(200, {
+        items: [{ ...recapped()[0], recap: "Short, it fits." }],
+      }),
+    });
+    render(renderMany());
+    await screen.findByRole("list", { name: en.archived });
+    expect(rows()[0].querySelector(".arch-recap")).toHaveTextContent(
+      "Short, it fits.",
+    );
+    expect(within(rows()[0]).queryByRole("button")).toBeNull();
   });
 
   it("filters by title, project, branch and recap, every term, and marks them", async () => {
@@ -276,21 +278,25 @@ describe("ArchivedPage", () => {
   });
 
   it("keeps an open row open through filtering and reloads", async () => {
+    const reloaded = recapped();
+    reloaded[0].title = "Effort, reloaded";
     routeFetch({
-      "GET /api/sessions": json(200, { items: recapped() }),
-      "GET /api/sessions/mid/recap": json(200, entries),
+      "GET /api/sessions": [
+        () => json(200, { items: recapped() }),
+        () => json(200, { items: reloaded }),
+      ],
     });
     const { rerender } = render(renderMany(1));
     await screen.findByRole("list", { name: en.archived });
     fireEvent.click(
-      within(rows()[1]).getByRole("button", { name: en.archivedEntries }),
+      within(rows()[1]).getByRole("button", { name: en.archivedMore }),
     );
     type("nothing");
     type("keyset");
     expect(rows()[0]).toHaveClass("open");
     type("");
     rerender(renderMany(2));
-    await screen.findAllByText("Merged.");
+    expect(await screen.findByText("Effort, reloaded")).toBeInTheDocument();
     expect(rows()[1]).toHaveClass("open");
     expect(rows()[0]).not.toHaveClass("open");
   });
