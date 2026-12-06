@@ -74,7 +74,6 @@
 .sbx-chip.tone-warm {
   color: var(--color-ink-warm);
 }
-/* The tones also colour the sidebar's sandbox line (.sb-sandbox). */
 .tone-warm > .chip-dot {
   background: var(--color-success);
 }

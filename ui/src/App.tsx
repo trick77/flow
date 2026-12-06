@@ -17,7 +17,7 @@ import {
   usePresence,
   usePushSync,
 } from "./notifications";
-import { Notifications } from "./notify";
+import { Notifications, useSandboxNotice } from "./notify";
 import { ArchivedPage, ProjectsPage, SettingsPage } from "./pages";
 import { parseLabel, shortId, type PreviewAsk } from "./preview";
 import {
@@ -343,6 +343,8 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     cancelTarget.current();
     setView(v);
   }, []);
+  // The one sandbox's state: a notice in the stack.
+  useSandboxNotice(sandbox, () => navigate("settings"));
   // A launcher pick or a project's "+" (projectId) switches New session to
   // that project; plain New session keeps what it shows.
   const startNew = useCallback((projectId?: string) => {
@@ -645,7 +647,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             onPin={actions.pin}
             onSettle={actions.settle}
             onArchive={actions.archive}
-            sandbox={sandbox}
           />
         </ErrorBoundary>
         {/* The row actions' notice is one slot of the app's stack; the

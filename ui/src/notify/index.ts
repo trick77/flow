@@ -12,3 +12,4 @@ export {
   type NoticeAction,
   type NoticeView,
 } from "./store";
+export { useSandboxNotice } from "./useSandboxNotice";

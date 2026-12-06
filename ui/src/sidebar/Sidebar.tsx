@@ -13,11 +13,9 @@ import { useTranslation } from "react-i18next";
 import type {
   ErrorCode,
   Project,
-  Sandbox,
   SessionSummary,
   SidebarGrouping,
 } from "../api/types.gen";
-import { sandboxDot } from "../api";
 import { formatNumber } from "../i18n/format";
 import { AgentPill } from "../shell/AgentPill";
 import { shortBranch } from "../shell/branch";
@@ -28,7 +26,6 @@ import { useMediaQuery } from "../shell/useMediaQuery";
 import { usePopup } from "../shell/useMenu";
 import { UserMenu } from "../shell/UserMenu";
 import { useRecapCard } from "./RecapCard";
-import { SandboxLine } from "./SandboxLine";
 import {
   byLastUse,
   countSessions,
@@ -645,7 +642,6 @@ export function Sidebar({
   onPin,
   onSettle,
   onArchive,
-  sandbox,
 }: {
   sessions: SessionSummary[];
   projects: Project[];
@@ -683,10 +679,6 @@ export function Sidebar({
   onPin?: (id: string, pinned: boolean) => void;
   onSettle?: (id: string, settled: boolean) => void;
   onArchive?: (id: string) => void;
-  // sandbox: the one sandbox, as the app stream keeps it; a line at the
-  // foot while it does not run or an operation runs on it (a project's
-  // setup on a warm one), nothing while unknown or running idle.
-  sandbox?: Sandbox;
 }) {
   const { t } = useTranslation("sidebar");
   const [searching, setSearching] = useState(false);
@@ -825,16 +817,6 @@ export function Sidebar({
         if (narrow) onCloseDrawer?.();
       }
     : undefined;
-
-  const sandboxLine = (railed: boolean) =>
-    sandbox && sandboxDot(sandbox) !== "warm" ? (
-      <SandboxLine
-        key={`${sandbox.state}:${sandbox.busy === true}`}
-        sandbox={sandbox}
-        compact={railed}
-        onOpenSettings={settings}
-      />
-    ) : null;
 
   const collapse = (
     <button
@@ -1199,7 +1181,6 @@ export function Sidebar({
             />
           )}
           <span className="rail-grow" />
-          {sandboxLine(true)}
           {openLogs && (
             <div className="rail-col rail-log">
               <button
@@ -1258,7 +1239,6 @@ export function Sidebar({
               </button>
             )}
           </nav>
-          {sandboxLine(false)}
           <UserMenu
             onOpenSettings={settings}
             onOpenLogs={openLogs}

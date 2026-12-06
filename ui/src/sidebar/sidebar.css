@@ -491,68 +491,6 @@ button.sb-prow:hover {
   border-top: 1px solid var(--color-border-side);
 }
 
-/* The sandbox while it does not run, above the account; its dot takes the
-   chip's tone colours (shell.css). */
-.sb-sandbox {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 8px;
-  margin: 0 10px 8px;
-  padding: 6px 6px 6px 10px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-card);
-  color: var(--color-ink-warm);
-  font-size: 0.8125rem;
-}
-.sb-sandbox.tone-failed {
-  border-color: color-mix(in srgb, var(--color-danger) 45%, transparent);
-  color: var(--color-danger);
-}
-.sb-sandbox .tx {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-}
-.sb-sandbox .tx > * {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sb-sandbox-err {
-  color: var(--color-danger);
-  font-size: 0.75rem;
-}
-.sb-sandbox .tx small {
-  color: var(--color-muted-2);
-  font-size: 0.75rem;
-}
-.sb-sandbox button {
-  flex: 0 0 auto;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 6px;
-  color: var(--color-accent-strong);
-  font-weight: 500;
-}
-.sb-sandbox button:hover {
-  background: var(--color-active);
-}
-.sb-sandbox-rail {
-  position: relative;
-}
-.sb-sandbox-rail .chip-dot {
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 7px;
-  height: 7px;
-  box-sizing: content-box;
-  border: 2px solid var(--color-panel);
-}
-
 /* The account at the sidebar's foot (mock: .sb-foot, .user-btn). */
 .sb-foot {
   position: relative;
