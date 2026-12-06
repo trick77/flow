@@ -259,6 +259,9 @@ export interface QueryState {
   // lostAgents: the defined subagents the start check found missing, read at
   // every subagent call (see subagentHook).
   lostAgents: () => ReadonlySet<string>;
+  // agentsChecked: true once the start check of this query completed; until
+  // then lostAgents is empty and says nothing (see subagentHook).
+  agentsChecked: () => boolean;
   // sessionCrons gets the Stop hook's session_crons at the end of every
   // turn: everything scheduled in the session (see stopHook).
   sessionCrons: (crons: unknown[]) => Promise<void>;
@@ -300,20 +303,31 @@ const FORK_REFUSED =
 // runs in the background whatever the call's input says; Claude Code reports
 // it in task_started.is_backgrounded).
 //
-// In permission modes auto and plan a rewritten call is also allowed: Claude
-// Code's classifier reviews the call before the hook runs; a hook that then
-// changes the input leaves the review not covering what would run, and the
-// call is refused once ("a hook changed this call's input") and repeated by
-// the model (measured on Claude Code 2.1.332). The classifier reviews calls
-// in plan mode too (measured on prod 2026-12-06, SDK 0.3.337: every Agent
-// call in a plan-mode session was refused once with "Classifier unavailable
-// ... a hook changed this call's input", then repeated by the model); in
-// plan mode without the classifier the allow changes nothing, since a
-// subagent launch is not asked for there. The allow answers for the launch
-// only: every tool call the subagent makes goes through the permission mode
-// on its own. Given
-// up: the classifier's review of a subagent launch's prompt. Every other mode
-// gets the input alone, so ask rules and the mode's own checks stay.
+// In permission mode auto a rewritten call is also allowed, whatever its
+// type: Claude Code's classifier reviews the call before the hook runs; a
+// hook that then changes the input leaves the review not covering what would
+// run, and the call is refused once ("a hook changed this call's input") and
+// repeated by the model (measured on Claude Code 2.1.332). The classifier
+// reviews calls in plan mode too (measured on prod 2026-12-06, SDK 0.3.337:
+// every Agent call in a plan-mode session was refused once with "Classifier
+// unavailable ... a hook changed this call's input", then repeated by the
+// model). In plan mode the allow goes only to a type Flow defined that the
+// start check did not find lost: plan is the owner's read-only mode, and a
+// filesystem definition (repo or user .claude/agents) may take a built-in's
+// name and set its own tools and permissionMode; a name alone cannot tell it
+// from the built-in. Flow's definitions take precedence over those of the
+// same name. Before this query's start check completed (pending, failed, or
+// a new query) lost says nothing, so plan gets no allow. Every other
+// plan-mode call, every call in a session without a role included (it
+// defines no types), gets the input alone and is refused by the classifier:
+// the refusal quotes the rewritten input and tells the model to repeat the
+// call with exactly it; Claude Code allows no second repeat. A cost
+// accepted. In plan mode without the classifier the allow changes nothing,
+// since a subagent launch is not asked for there. The allow answers for the
+// launch only: every tool call the subagent makes goes through the
+// permission mode on its own. Given up: the classifier's review of an
+// allowed launch's prompt. Every other mode gets the input alone, so ask
+// rules and the mode's own checks stay.
 //
 // Second, with a subagentPolicy, it sets the model and effort Flow chose: the
 // session role's composition is fixed, not the main model's to pick. The
@@ -328,10 +342,12 @@ const FORK_REFUSED =
 // lost names the defined subagents the start check found missing. Claude
 // Code has built-ins of some of the same names (Explore): with Flow's
 // definition gone, a call of that name runs the built-in, which must not run
-// on its own model, so it is treated as a type Flow did not define.
+// on its own model, so it is treated as a type Flow did not define. checked
+// says whether the start check completed, so lost can be trusted.
 export function subagentHook(
   spec: StartSpec,
   lost: () => ReadonlySet<string>,
+  checked: () => boolean,
 ): HookCallback {
   return async (input) => {
     if (input.hook_event_name !== "PreToolUse") return {};
@@ -343,9 +359,14 @@ export function subagentHook(
       ...(ti as Record<string, unknown>),
       run_in_background: false,
     };
+    const type = updated.subagent_type;
+    const defined =
+      typeof type === "string" &&
+      spec.agents !== undefined &&
+      Object.hasOwn(spec.agents, type) &&
+      !lost().has(type);
     const policy = spec.subagentPolicy;
     if (policy !== undefined) {
-      const type = updated.subagent_type;
       // The Agent tool ignores model and effort for a fork (sdk-tools.d.ts):
       // it always runs on the session's, so the policy cannot steer it.
       if (type === "fork") {
@@ -357,12 +378,7 @@ export function subagentHook(
           },
         };
       }
-      if (
-        typeof type === "string" &&
-        spec.agents !== undefined &&
-        Object.hasOwn(spec.agents, type) &&
-        !lost().has(type)
-      ) {
+      if (defined) {
         delete updated.model;
         delete updated.effort;
       } else if (typeof type === "string" && policy.inherit.includes(type)) {
@@ -375,12 +391,13 @@ export function subagentHook(
         else delete updated.effort;
       }
     }
-    const reviewed =
-      pre.permission_mode === "auto" || pre.permission_mode === "plan";
+    const allow =
+      pre.permission_mode === "auto" ||
+      (pre.permission_mode === "plan" && defined && checked());
     return {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
-        ...(reviewed && {
+        ...(allow && {
           permissionDecision: "allow" as const,
         }),
         updatedInput: updated,
@@ -395,10 +412,11 @@ export function subagentHook(
 function subagentMatcher(
   spec: StartSpec,
   lost: () => ReadonlySet<string>,
+  checked: () => boolean,
 ): HookCallbackMatcher {
   return {
     matcher: "Agent|Task",
-    hooks: [subagentHook(spec, lost)],
+    hooks: [subagentHook(spec, lost, checked)],
     onFailure: "block",
   };
 }
@@ -440,7 +458,7 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
     // Both names of the subagent tool: Agent, and Task from older Claude
     // Code versions (subagentHook above says why).
     hooks: {
-      PreToolUse: [subagentMatcher(spec, st.lostAgents)],
+      PreToolUse: [subagentMatcher(spec, st.lostAgents, st.agentsChecked)],
       Stop: [{ hooks: [stopHook(st.sessionCrons)] }],
     },
     // A turn's interrupt spares the background tasks (workflows, background

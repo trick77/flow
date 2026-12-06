@@ -531,6 +531,7 @@ export class Session {
       effort: this.effort,
       canUseTool,
       lostAgents: () => this.lostAgents,
+      agentsChecked: () => this.agentsChecked,
       sessionCrons: (crons) => this.sessionCrons(crons),
       env: this.deps.env,
       stderr: this.deps.stderr,
