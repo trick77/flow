@@ -876,10 +876,15 @@ func TestSetupProject_cold(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
 	r.twoRepoProject(t)
+	// The bring-up waits in its repositories until the state right after is read: against the fakes it can be warm
+	// before the next line runs on a loaded machine.
+	gate := repoGate{entered: make(chan struct{}), once: &sync.Once{}, release: make(chan struct{})}
+	r.m.Dialer = gateDialer{d: r.d, gate: gate}
 	r.m.SetupProject(pidTwo)
 	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateSetup || !d.Busy {
 		t.Errorf("right after: %+v", d)
 	}
+	close(gate.release)
 	waitIdle(t, r.m)
 	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateWarm {
 		t.Errorf("after: %+v", d)
