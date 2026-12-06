@@ -437,7 +437,7 @@ against targeted escapes.
 | work volume `/srv/flow-work/sessions/<id>/spec.json`, `/srv/flow-work/session-dirs/<project-dir>/<name>` | host spec; which session id owns a session directory | the log is served with no host running; no session adopts another's worktrees; a session resumes after a rebuild |
 | work volume `/srv/flow-work/sessions/<id>/attachments/<att>`, `attachments/.pending/<att>` | a session's image attachments (agent 0640 in agent 0750) | beside the log they belong to; kept on archive like it, removed with it (`DELETE /v1/sessions/{id}/log`) |
 | root fs `/var/lib/flow/jobs/<id>.{log,json}` (root 0700) | setup scripts' logs and results | the result is the marker that a script ran; root's, so no planted link is followed |
-| root fs `/var/lib/flow/janitor/volumes.json` (root 0600 in root 0700) | when the janitor first saw each named Docker volume unreferenced | Docker keeps no last use of a volume; on the root filesystem like the volumes, so a rebuild loses both together |
+| root fs `/var/lib/flow/janitor/docker.json` (root 0600 in root 0700) | per named Docker volume since when no container references it and the live session directory a referencing container belonged to; per network since when no container is attached | Docker keeps no last use of either; on the root filesystem like Docker's objects, so a rebuild loses both together |
 | root fs `/opt/flow/releases/<v>/`, `/etc/flow/` | flowd, sidecar, config, Claude settings layer | versioned, root-owned |
 | home volume `/srv/flow-home/` | `claude/` (`CLAUDE_CONFIG_DIR`), `config/` + `data/` (XDG for OpenCode), `agent-config/` (config sync), `cache/{go-mod,go-build,golangci-lint,npm}` | one volume, kept apart from the root filesystem so it outlives a rebuild; the build and lint caches live there so a gate in a rebuilt sandbox starts warm (measured: a per-container GOCACHE left every new sandbox compiling ship, the project and the lint analysis cold), both are safe for concurrent use and Go trims unused build-cache entries itself |
 | image `/opt/ms-playwright` | Playwright's browsers | the volume is not mounted when the image is built |
@@ -1006,10 +1006,18 @@ a keep-set it cannot read whole removes nothing. Then, when `docker info` answer
 `docker builder prune -af` (both `--filter until=168h`) and `docker volume prune -f` (anonymous volumes only), and a
 retry of every OpenCode delete left in `/var/lib/flow/opencode-drop/`. Last, each of the home volume's build caches
 (`cache/go-mod`, `cache/npm`, `cache/go-build`, `cache/golangci-lint`, nothing else below `/srv/flow-home`) larger
-than `BACKEND_JANITOR_CACHE_GB` (default 10, 0 off) is emptied on its own: every entry goes, never through a link,
-the directory with its owner and mode stays. Only while the sandbox is quiet: no session host, no job and no terminal
-unit active or activating (an OpenCode agent's processes left in `flow-opencode.service` do not count, they outlive
-an idle stop); a question that fails counts as busy. A cache left for that reason is reported deferred. Flow runs it
+than `BACKEND_JANITOR_CACHE_GB` (default 10, 0 off) is emptied on its own: every entry is moved into
+`cache/.janitor-trash/` (root 0700, refused when a link or not root's) and deleted there, never through a link, so a
+build that starts meanwhile finds an empty cache, never a half-deleted one; the directory with its owner and mode
+stays. What a pass leaves in the trash the next one finishes, whatever the sizes and whether or not the sandbox is
+quiet; that trash goes first, the sizing after. A cache is emptied only while the sandbox is quiet: no session host,
+no job and no terminal unit active or activating, and no process of `flow-opencode.service` working in a session
+directory (an OpenCode agent's `go test` or `npm ci` is a build like any other; serve itself does not count); a
+question that fails counts as busy. The sandbox is asked again right before each cache is moved. A cache left for
+that reason, or not wholly moved or deleted, is reported deferred. flowd keeps in memory which caches its last sizing
+found over the limit: while any is left and the sandbox is busy, a pass reports them deferred without sizing again
+(the hourly retry stays cheap); a cache emptied or measured under the limit leaves the set, and after a flowd restart
+the next pass sizes. Flow runs it
 every `BACKEND_JANITOR_HOURS` (default 24, 0 off; first pass 5 minutes after start) on the sandbox while warm and
 running (a stopped one is never started for it) as two calls: releases and OpenCode retries under the sandbox's lock,
 the one its delivery of a release holds, then Docker and the caches without it (a prune may take minutes and must
@@ -1022,15 +1030,19 @@ bind mount lies in a session directory that still exists (it goes with the sessi
 that cannot be read protect every container); of the others, one whose Compose directory is gone at once, any other
 14 days after it ended (never started: after its creation); each with its anonymous volumes and without force, so one
 started since the listing stays (Docker refuses it). Containers are matched by directory only, never by Compose
-project name. A network goes 14 days after its creation once no container, stopped ones included, is attached: not
-`network prune`, which counts only running ones and would leave a stopped stack unable to start; Docker's own
+project name. Docker keeps no last use of a network or a volume, so flowd records what it sees per pass in
+`/var/lib/flow/janitor/docker.json` (an entry lives only as long as its network or volume; a file of another format
+starts empty). A network goes once passes spanning 14 days saw no container, stopped ones included, attached (one
+attached again starts over: a network used now and then, `external` or `docker run --network`, survives the gaps):
+not `network prune`, which counts only running ones and would leave a stopped stack unable to start; Docker's own
 `bridge`, `host`, `none` never. A named volume goes after 14 days without any container referencing it and without
-any of its files read or changed in that time (a local volume's mountpoint only; any other counts as in use): Docker
-keeps no last use, so flowd records when it first saw each one unreferenced in `/var/lib/flow/janitor/volumes.json`
-(a volume referenced again, or whose files were used, starts over), and the file times catch use by short-lived
-containers between passes. Not by session: two sessions of one repository share a Compose project name and so a
-volume name, a volume cannot be attributed to one. Never touched: running containers (no `container prune`, no
-`system prune`), metering. At every start Flow also lists its Incus project and logs every instance no sandbox row names
+any of its files read or changed in that time (a local volume's mountpoint only; any other counts as in use; the file
+times catch use by short-lived containers between passes; a volume referenced again, or whose files were used,
+starts over). A volume a container of a live session referenced (by its Compose directory or a bind mount, never by
+name: two sessions of one repository share a Compose project name and so a volume name) remembers that session
+directory: while it exists the volume stays and its 14 days do not run, so a session's database survives `docker
+compose down`; once the directory is gone (archived) they start. A directory re-created under the same name protects
+again. Never touched: running containers (no `container prune`, no `system prune`), metering. At every start Flow also lists its Incus project and logs every instance no sandbox row names
 (`janitor: orphan instance`), whatever the interval; it never deletes one, since a dev and a production Flow may
 share the project. Everything is best effort and logged. `/tmp` and `/var/tmp` are not the janitor's: the image
 has systemd-tmpfiles age them (files untouched for 7 and 14 days, `/etc/tmpfiles.d/tmp.conf`).

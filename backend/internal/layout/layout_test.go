@@ -294,3 +294,12 @@ func TestAgentFileUID(t *testing.T) {
 		t.Errorf("AgentFileUID = %d, want %d", got, want)
 	}
 }
+
+// The trash lies beside the caches, so moving a cache's entries into it never crosses filesystems.
+func TestCacheTrash_besideTheCaches(t *testing.T) {
+	for _, c := range []string{GoModCache, NPMCache, GoBuildCache, LintCache} {
+		if path.Dir(c) != path.Dir(CacheTrash) {
+			t.Errorf("%s is not beside %s", c, CacheTrash)
+		}
+	}
+}

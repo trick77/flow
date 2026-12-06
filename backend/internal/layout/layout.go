@@ -69,6 +69,9 @@ const (
 	NPMCache     = HomeVolume + "/cache/npm"           // npm_config_cache
 	GoBuildCache = HomeVolume + "/cache/go-build"      // GOCACHE
 	LintCache    = HomeVolume + "/cache/golangci-lint" // GOLANGCI_LINT_CACHE
+	// CacheTrash is where the janitor moves a cache's entries before it deletes them: beside the caches, so a move
+	// never crosses filesystems; root 0700, so the agent can plant nothing there.
+	CacheTrash = HomeVolume + "/cache/.janitor-trash"
 	// ClaudeMemory is Claude Code's user memory under CLAUDE_CONFIG_DIR: the config sync points it at
 	// AgentConfigEntry through an import line, unless the owner keeps a file of their own there.
 	ClaudeMemory = ClaudeConfig + "/CLAUDE.md"
