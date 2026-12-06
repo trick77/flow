@@ -300,15 +300,20 @@ const FORK_REFUSED =
 // runs in the background whatever the call's input says; Claude Code reports
 // it in task_started.is_backgrounded).
 //
-// In permission mode auto a rewritten call is also allowed: Claude Code's
-// classifier reviews the call before the hook runs; a hook that then changes
-// the input leaves the review not covering what would run, and the call is
-// refused once ("a hook changed this call's input") and repeated by the
-// model (measured on Claude Code 2.1.332). The allow answers for the launch
+// In permission modes auto and plan a rewritten call is also allowed: Claude
+// Code's classifier reviews the call before the hook runs; a hook that then
+// changes the input leaves the review not covering what would run, and the
+// call is refused once ("a hook changed this call's input") and repeated by
+// the model (measured on Claude Code 2.1.332). The classifier reviews calls
+// in plan mode too (measured on prod 2026-12-06, SDK 0.3.337: every Agent
+// call in a plan-mode session was refused once with "Classifier unavailable
+// ... a hook changed this call's input", then repeated by the model); in
+// plan mode without the classifier the allow changes nothing, since a
+// subagent launch is not asked for there. The allow answers for the launch
 // only: every tool call the subagent makes goes through the permission mode
-// on its own. Given up: auto mode's review of a subagent launch's prompt. The
-// reason exists in auto only: in every other mode the output carries the
-// input alone, so ask rules and the mode's own checks stay.
+// on its own. Given
+// up: the classifier's review of a subagent launch's prompt. Every other mode
+// gets the input alone, so ask rules and the mode's own checks stay.
 //
 // Second, with a subagentPolicy, it sets the model and effort Flow chose: the
 // session role's composition is fixed, not the main model's to pick. The
@@ -370,10 +375,12 @@ export function subagentHook(
         else delete updated.effort;
       }
     }
+    const reviewed =
+      pre.permission_mode === "auto" || pre.permission_mode === "plan";
     return {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
-        ...(pre.permission_mode === "auto" && {
+        ...(reviewed && {
           permissionDecision: "allow" as const,
         }),
         updatedInput: updated,

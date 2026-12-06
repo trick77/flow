@@ -1002,8 +1002,8 @@ describe("stdio loop against a stand-in SDK", () => {
         "toolu_H",
         { signal },
       );
-    // Outside auto only the input is rewritten: no permission decision of
-    // the hook's own.
+    // Outside auto and plan only the input is rewritten: no permission
+    // decision of the hook's own.
     const rewritten = (updatedInput: Record<string, unknown>) => ({
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
@@ -1011,18 +1011,26 @@ describe("stdio loop against a stand-in SDK", () => {
       },
     });
 
-    // In auto a rewritten call is also allowed: the classifier's review
-    // would not cover the changed input.
+    // In auto and plan a rewritten call is also allowed: the classifier's
+    // review would not cover the changed input.
     const input = { prompt: "p", subagent_type: "Explore" };
     const foreground = { ...input, run_in_background: false };
-    expect(await call("Agent", input, "auto")).toEqual({
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        permissionDecision: "allow",
-        updatedInput: foreground,
-      },
-    });
-    for (const mode of ["default", "acceptEdits", undefined]) {
+    for (const mode of ["auto", "plan"]) {
+      expect(await call("Agent", input, mode)).toEqual({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "allow",
+          updatedInput: foreground,
+        },
+      });
+    }
+    for (const mode of [
+      "default",
+      "acceptEdits",
+      "bypassPermissions",
+      "dontAsk",
+      undefined,
+    ]) {
       expect(await call("Agent", input, mode)).toEqual(rewritten(foreground));
     }
     expect(await call("Bash", { command: "ls" }, "auto")).toEqual({});
