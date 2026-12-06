@@ -564,7 +564,8 @@ func dirSize(dir string) int64 {
 	return n
 }
 
-// pruneDocker cleans Docker up as root; the summary line of each step, "" when Docker is not there. First, through
+// pruneDocker cleans Docker up, as root or, on an image with the rootless daemon, its CLI steps as the agent against
+// the agent's daemon; the summary line of each step, "" when Docker is not there. First, through
 // the Engine API (pruneDockerObjects): a stopped container tied to a live session's directory (its Compose directory
 // or a bind mount lies there, the Compose directory gone or not) is never touched, it goes with the session's
 // archive; any other stopped container goes when its Compose directory is gone, or else once it ended more than
@@ -577,7 +578,14 @@ func (s *Supervisor) pruneDocker(ctx context.Context) string {
 	if s.o.Run == nil {
 		return ""
 	}
-	if _, err := s.o.Run.Run(ctx, Cmd{Name: "docker", Args: []string{"info"}}); err != nil {
+	docker := func(args ...string) Cmd {
+		c := Cmd{Name: "docker", Args: args}
+		if s.rootlessDocker() {
+			c.AsAgent, c.Env = true, s.agentDockerEnv()
+		}
+		return c
+	}
+	if _, err := s.o.Run.Run(ctx, docker("info")); err != nil {
 		return ""
 	}
 	var lines []string
@@ -596,7 +604,7 @@ func (s *Supervisor) pruneDocker(ctx context.Context) string {
 		{"volume", "prune", "-f"},
 	} {
 		what := args[0] + " prune"
-		out, err := s.o.Run.Run(ctx, Cmd{Name: "docker", Args: args})
+		out, err := s.o.Run.Run(ctx, docker(args...))
 		if err != nil {
 			s.o.Log.Warn("janitor: docker "+what, "err", err)
 			lines = append(lines, what+": failed")

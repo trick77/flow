@@ -59,12 +59,14 @@ type janitorRunner struct {
 	dockerErr error
 	dockerOut map[string]string
 	cmds      [][]string
+	full      []Cmd
 }
 
 func (r *janitorRunner) Run(_ context.Context, c Cmd) ([]byte, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.cmds = append(r.cmds, append([]string{c.Name}, c.Args...))
+	r.full = append(r.full, c)
 	switch c.Name {
 	case "systemctl":
 		return []byte(r.execStart), nil
@@ -258,6 +260,46 @@ func TestJanitor_prunesDocker(t *testing.T) {
 	}
 	if got := absent.commands("docker"); !slices.Equal(got, []string{"info"}) {
 		t.Errorf("no docker ran %q", got)
+	}
+}
+
+// With the rootless daemon's user unit, every docker CLI call runs as the agent with the agent's daemon in its
+// environment; without it, as root in flowd's own.
+func TestJanitor_prunesDockerAsTheAgentWhenRootless(t *testing.T) {
+	root := t.TempDir()
+	fakeProc(t, nil)
+	linkBin(t, root, "bin")
+	pass := func() []Cmd {
+		t.Helper()
+		run := &janitorRunner{}
+		s := New(Options{Root: root, Units: janitorUnits{}, Run: run, Log: slog.New(slog.DiscardHandler)})
+		if _, err := s.Janitor(context.Background(), flowdproto.JanitorOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		run.mu.Lock()
+		defer run.mu.Unlock()
+		var out []Cmd
+		for _, c := range run.full {
+			if c.Name == "docker" {
+				out = append(out, c)
+			}
+		}
+		if len(out) != 4 {
+			t.Fatalf("docker ran %d times, want 4", len(out))
+		}
+		return out
+	}
+	for _, c := range pass() {
+		if c.AsAgent || len(c.Env) != 0 {
+			t.Errorf("rootful: docker %q as agent %v, env %q", c.Args, c.AsAgent, c.Env)
+		}
+	}
+	writeDockerUserUnit(t, root)
+	want := []string{"XDG_RUNTIME_DIR=" + layout.AgentRuntimeDir, "DOCKER_HOST=unix://" + layout.AgentDockerSock}
+	for _, c := range pass() {
+		if !c.AsAgent || !slices.Equal(c.Env, want) {
+			t.Errorf("rootless: docker %q as agent %v, env %q", c.Args, c.AsAgent, c.Env)
+		}
 	}
 }
 
