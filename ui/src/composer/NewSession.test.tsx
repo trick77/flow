@@ -1532,8 +1532,8 @@ describe("NewSession", () => {
     view({
       projects: many,
       lastUse: new Map([
-        ["proj5", 3000],
-        ["proj2", 2000],
+        ["proj5", Date.parse("2026-11-20T00:00:00Z")],
+        ["proj2", Date.parse("2026-11-10T00:00:00Z")],
       ]),
     });
     await box();

@@ -24,6 +24,7 @@ import { ProjectBadge } from "../shell/ProjectBadge";
 import { MenuButton } from "../shell/drawer";
 import { Icon } from "../shell/Icon";
 import type { Echo } from "../shell/SessionView";
+import { byLastUse } from "../sidebar/group";
 import { UserMessage } from "../timeline/Cards";
 import {
   choiceKey,
@@ -374,15 +375,10 @@ export function NewSession({
     }
   };
 
-  // A long project menu searches and lists the most recently used first
-  // (the list's order breaks ties); a short one keeps the list's order.
+  // A long project menu searches and lists the most recently used first, as
+  // the sidebar's idle projects; a short one keeps the list's order.
   const longMenu = projects.length >= PROJECT_SEARCH_FROM;
-  const byUse = longMenu
-    ? projects
-        .map((p, i) => ({ p, i, at: lastUse?.get(p.id) ?? -Infinity }))
-        .sort((a, b) => b.at - a.at || a.i - b.i)
-        .map((x) => x.p)
-    : projects;
+  const byUse = longMenu ? byLastUse(projects, lastUse ?? new Map()) : projects;
   const projectOptions: PickerOption<string>[] = byUse.map((p) => ({
     value: p.id,
     label: p.name,

@@ -248,6 +248,25 @@ export function lastUse(
   return out;
 }
 
+// byLastUse orders projects most recently used first: their latest session
+// activity (lastUse), else their creation (no session left: all archived,
+// or none yet); the list's order breaks ties.
+export function byLastUse(
+  projects: readonly Project[],
+  used: ReadonlyMap<string, number>,
+): Project[] {
+  const at = (p: Project) => {
+    const u = used.get(p.id);
+    if (u !== undefined) return u;
+    const c = Date.parse(p.createdAt);
+    return Number.isNaN(c) ? -Infinity : c;
+  };
+  return projects
+    .map((p, i) => ({ p, i, at: at(p) }))
+    .sort((a, b) => b.at - a.at || a.i - b.i)
+    .map((x) => x.p);
+}
+
 // isGrouping guards a stored or received value.
 export function isGrouping(v: unknown): v is SidebarGrouping {
   return v === "status" || v === "project";
