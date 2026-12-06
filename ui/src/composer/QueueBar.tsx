@@ -5,6 +5,7 @@ import { errorCode, removeQueued, sendQueuedNow } from "../api";
 import type { ErrorCode } from "../api/types.gen";
 import type { Attachment } from "../contract/events.gen";
 import { formatNumber } from "../i18n/format";
+import { Icon } from "../shell/Icon";
 import { useFormatDuration } from "../timeline/time";
 
 // What the bar shows of a queued message (the timeline's QueuedMessage).
@@ -23,8 +24,9 @@ function toolAge(since?: string): number {
   return since ? Date.now() - Date.parse(since) : NaN;
 }
 
-// QueueBar lists the messages waiting while a turn runs, above the composer:
-// Interrupt & send interrupts the turn and sends one at once, Remove drops it.
+// QueueBar lists the messages waiting while a turn runs, above the composer,
+// as muted bubbles on the user's side: Interrupt & send interrupts the turn
+// and sends one at once, × drops it.
 // When a foreground tool of the turn has run for LONG_TOOL_MS or more, the
 // interrupt is confirmed inline first. A message leaves the bar when the
 // stream says it was dequeued; until then its buttons stay disabled after a
@@ -92,21 +94,24 @@ export function QueueBar({
       {queue.map((q) => (
         <Fragment key={q.messageId}>
           <div className="queued">
-            <span className="lbl">{t("queued")}</span>
-            {q.attachments && q.attachments.length > 0 && (
-              <span className="lbl">
-                {t("queuedImages", {
-                  count: q.attachments.length,
-                  n: formatNumber(q.attachments.length),
-                })}
-              </span>
-            )}
-            <span className="txt" title={q.text}>
-              {q.text}
-            </span>
-            <span className="acts">
+            <div className="q-bubble" title={q.text}>
+              <span className="q-txt">{q.text}</span>
+            </div>
+            <div className="q-meta">
+              <span>{t("queued")}</span>
+              {q.attachments && q.attachments.length > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {t("queuedImages", {
+                      count: q.attachments.length,
+                      n: formatNumber(q.attachments.length),
+                    })}
+                  </span>
+                </>
+              )}
               <button
-                className="btn sm"
+                className="q-act"
                 type="button"
                 disabled={busy.has(q.messageId)}
                 onClick={() => sendNow(q.messageId)}
@@ -114,14 +119,16 @@ export function QueueBar({
                 {t("sendNow")}
               </button>
               <button
-                className="btn sm ghost"
+                className="q-act q-x"
                 type="button"
+                aria-label={t("remove")}
+                title={t("remove")}
                 disabled={busy.has(q.messageId)}
                 onClick={() => act(q.messageId, removeQueued)}
               >
-                {t("remove")}
+                <Icon name="x" />
               </button>
-            </span>
+            </div>
           </div>
           {toolSince !== undefined && confirming?.messageId === q.messageId && (
             <div

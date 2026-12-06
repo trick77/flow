@@ -67,49 +67,94 @@ button.picker:disabled:hover {
   color: var(--color-sun);
 }
 
-/* The queued messages above the composer (mock: .queued). */
+/* The queued messages above the composer: muted, dashed user bubbles.
+   Long text is clamped (the full text in the title), a long queue scrolls:
+   the sticky dock must not cover the timeline. */
 .queue {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 0 8px 8px;
+  gap: 8px;
+  max-height: 40vh;
+  margin: 0 0 10px;
+  overflow-y: auto;
 }
 .queued {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 8px 7px 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-ui);
-  background: var(--color-card);
-  font-size: 0.8125rem;
+  flex-direction: column;
+  align-items: flex-end;
   min-width: 0;
 }
-.queued .lbl {
-  flex: 0 0 auto;
+.q-bubble {
+  max-width: min(85%, 600px);
+  padding: 10px 14px;
+  border: 1px dashed color-mix(in srgb, var(--color-muted) 60%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-bubble) 60%, transparent);
+  color: var(--color-muted);
+  font-size: 0.875rem;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Clamped on the inner span: on the padded bubble the cut line would
+   show through the bottom padding. */
+.q-txt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+.q-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
   color: var(--color-muted-2);
   font-size: 0.75rem;
 }
-.queued .txt {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-ink-warm);
+/* Text buttons with a 24px hit area: touch must not hit Interrupt & send
+   for the × next to it. */
+.q-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
-.queued .acts {
-  display: flex;
-  gap: 4px;
-  flex: 0 0 auto;
+.q-act:hover:not(:disabled) {
+  background: var(--color-track);
+  color: var(--color-ink);
+}
+.q-act:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.q-x {
+  padding: 0;
+}
+.q-x svg.i {
+  width: 12px;
+  height: 12px;
 }
 .queue .queue-error {
   margin: 0;
 }
-/* Interrupt & send asks first under its row; the .queue gap spaces it. */
+/* Interrupt & send asks first under its bubble; the .queue gap spaces it. */
 .queue .confirm.queue-confirm {
+  align-self: flex-end;
+  max-width: min(85%, 600px);
   margin: 0;
   font-size: 0.8125rem;
+}
+.queue .queue-confirm .row-inline {
+  justify-content: flex-end;
 }
 
 /* The new session's project in the header: plain text, the sidebar's
@@ -551,12 +596,6 @@ button.picker:disabled:hover {
 }
 
 @media (max-width: 760px) {
-  .queued {
-    flex-wrap: wrap;
-  }
-  .queued .txt {
-    flex-basis: 60%;
-  }
   /* The stacked sidebar leaves little height: the question moves up. */
   .tl > .empty-start {
     margin-top: 4vh;
