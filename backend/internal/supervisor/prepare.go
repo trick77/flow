@@ -119,30 +119,53 @@ func (s *Supervisor) homeDir(p string, mode fs.FileMode) error {
 }
 
 // ownedDir makes p a directory owned by uid:gid (when flowd is root), never recursively; a missing one gets mode.
+// p's parent may be the agent's (cache/<x>): the chmod and the chown go through a descriptor of p opened without
+// following a link (fixDir), so a link swapped in after the mkdir is refused, never followed.
 func (s *Supervisor) ownedDir(p string, mode fs.FileMode, uid, gid int) error {
 	fi, err := os.Lstat(p)
-	if errors.Is(err, os.ErrNotExist) {
+	made := false
+	switch {
+	case errors.Is(err, os.ErrNotExist):
 		if err := os.Mkdir(p, mode); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
 		}
-		if err := os.Chmod(p, mode); err != nil { // umask-proof
+		made = true
+	case err != nil:
+		return err
+	case !fi.IsDir():
+		return fmt.Errorf("not a directory (%s), left as it is", fi.Mode().Type())
+	}
+	return fixDir(p, mode, made, uid, gid)
+}
+
+// fixDir opens the directory p without following a link and, through that descriptor, sets mode (when chmod: a
+// directory just made, umask-proof) and, when flowd is root, the owner uid:gid unless it already has it. A link or
+// anything but a directory at p is refused.
+func fixDir(p string, mode fs.FileMode, chmod bool, uid, gid int) error {
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0) //nolint:gosec // flowd's own path
+	if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR) {
+		return fmt.Errorf("not a directory (a link or another file), left as it is: %w", err)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	if chmod {
+		if err := f.Chmod(mode); err != nil {
 			return err
 		}
-		fi, err = os.Lstat(p)
 	}
+	fi, err := f.Stat()
 	if err != nil {
 		return err
 	}
 	if !fi.IsDir() {
 		return fmt.Errorf("not a directory (%s), left as it is", fi.Mode().Type())
 	}
-	if !asRoot() {
+	if !asRoot() || owner(fi) == uid {
 		return nil
 	}
-	if owner(fi) == uid {
-		return nil
-	}
-	return os.Lchown(p, uid, gid)
+	return f.Chown(uid, gid)
 }
 
 // owner is a file's uid, -1 when the platform does not say.
