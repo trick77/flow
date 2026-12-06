@@ -364,12 +364,16 @@ func TestOtherCommandsAndDrafts(t *testing.T) {
 	if _, err := r.h.Command(event.Command{V: 1, ID: "x", Session: "other", Kind: event.CmdTurnInterrupt}); err == nil {
 		t.Error("command for another session accepted")
 	}
+	// The report found the host idle: its turn runs, and the message waits behind it.
 	_, _ = r.h.Command(send(t, "m1", "hi"))
 	if c := <-f.got; c.Kind != event.CmdSettingsSet {
 		t.Errorf("adapter got %+v first", c)
 	}
-	if c := <-f.got; c.Kind != event.CmdMessageSend || c.ID != "m1" {
+	if c := <-f.got; c.Kind != event.CmdMessageSend || c.ID != "c2" {
 		t.Errorf("adapter got %+v", c)
+	}
+	if !r.h.Queued("m1") {
+		t.Error("the message did not wait behind the report's turn")
 	}
 	frames, cancel := r.h.Subscribe()
 	defer cancel()
@@ -1540,5 +1544,303 @@ func TestMask_streamsEndWithTheirBlock(t *testing.T) {
 	}
 	if got := snapshotText(t, r.h, "b"); got != "fresh " {
 		t.Errorf("new block's snapshot %q", got)
+	}
+}
+
+func report(t *testing.T, id, session string, outcome event.ReportOutcome, title, summary string) event.Command {
+	return cmd(t, id, event.CmdChildReport, event.ChildReport{Session: session, Outcome: outcome, Title: title,
+		Summary: summary})
+}
+
+// reportHeader is the first line the agent gets for a report.
+func reportHeader(title, session string, outcome event.ReportOutcome) string {
+	return "[Report from started session \"" + title + "\" (" + session + "): " + string(outcome) + ", " + notOwner + "]"
+}
+
+// durable is the kinds of evs without session.status, from index from on.
+func durable(evs []event.Event, from int) []event.EventKind {
+	var out []event.EventKind
+	for _, e := range evs[from:] {
+		if e.Kind != event.KindSessionStatus {
+			out = append(out, e.Kind)
+		}
+	}
+	return out
+}
+
+func userMessage(t *testing.T, e event.Event) event.UserMessage {
+	t.Helper()
+	var u event.UserMessage
+	if err := json.Unmarshal(e.Data, &u); err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
+// openTurn starts the owner's turn m1 and waits until the adapter has it.
+func openTurn(t *testing.T, r *rig, f *fakeAdapter) {
+	t.Helper()
+	if _, err := r.h.Command(send(t, "m1", "go")); err != nil {
+		t.Fatal(err)
+	}
+	nextSend(t, f)
+}
+
+// A report while a turn runs waits in the queue until the turn ends; then it is dequeued, reported and delivered as
+// a turn of its own. The adapter reads who speaks; the log keeps the plain summary.
+func TestReport_waitsForTheTurn(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	openTurn(t, r, f)
+	before := len(r.events())
+	if _, err := r.h.Command(report(t, "r1", "c1", event.ReportOutcomeDone, "fix it", "all green")); err != nil {
+		t.Fatal(err)
+	}
+	if !r.h.Queued("r1") {
+		t.Error("the report is not queued")
+	}
+	time.Sleep(30 * time.Millisecond)
+	evs := r.events()
+	if got := durable(evs, before); !slices.Equal(got, []event.EventKind{event.KindMessageQueued}) {
+		t.Fatalf("during the turn: %v", got)
+	}
+	var q event.MessageQueued
+	_ = json.Unmarshal(evs[before].Data, &q)
+	if q.Report == nil || q.Report.Title != "fix it" || q.Origin != event.MessageOriginChildReport || q.Text != "all green" {
+		t.Errorf("message.queued %s", evs[before].Data)
+	}
+	select {
+	case c := <-f.got:
+		t.Fatalf("the adapter got %s during the turn", c.Kind)
+	default:
+	}
+	endTurn(f, event.TurnOutcomeCompleted)
+	evs = r.waitKind(event.KindTurnStarted, 2)
+	ended := slices.IndexFunc(evs, func(e event.Event) bool { return e.Kind == event.KindTurnEnded })
+	want := []event.EventKind{event.KindTurnEnded, event.KindMessageDequeued, event.KindChildReported,
+		event.KindMessageUser, event.KindTurnStarted}
+	if got := durable(evs, ended); !slices.Equal(got, want) {
+		t.Fatalf("after the turn: %v", got)
+	}
+	u := userMessage(t, last(t, evs, event.KindMessageUser))
+	if u.Text != "all green" || u.Origin != event.MessageOriginChildReport || u.FromSession != "c1" || u.MessageID != "r1" {
+		t.Errorf("message.user %+v", u)
+	}
+	var cr event.ChildReported
+	_ = json.Unmarshal(last(t, evs, event.KindChildReported).Data, &cr)
+	if cr != (event.ChildReported{Session: "c1", Outcome: event.ReportOutcomeDone, Summary: "all green", Title: "fix it"}) {
+		t.Errorf("child.reported %+v", cr)
+	}
+	m := nextSend(t, f)
+	if want := reportHeader("fix it", "c1", event.ReportOutcomeDone) + "\nall green"; m.Text != want {
+		t.Errorf("adapter text %q", m.Text)
+	}
+	if m.Report != nil || m.Origin != event.MessageOriginChildReport {
+		t.Errorf("adapter message %+v", m)
+	}
+}
+
+// An idle host delivers a report at once, without queueing it; needs_user adds the line about the owner, and an
+// empty summary leaves just the header.
+func TestReport_idleStartsATurn(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	before := len(r.events())
+	if _, err := r.h.Command(report(t, "r1", "c1", event.ReportOutcomeNeedsUser, "ask", "")); err != nil {
+		t.Fatal(err)
+	}
+	if r.h.Queued("r1") {
+		t.Error("an idle host queued the report")
+	}
+	evs := r.waitKind(event.KindTurnStarted, 1)
+	want := []event.EventKind{event.KindChildReported, event.KindMessageUser, event.KindTurnStarted}
+	if got := durable(evs, before); !slices.Equal(got, want) {
+		t.Fatalf("log: %v", got)
+	}
+	if e := last(t, evs, event.KindChildReported); e.Cmd != "r1" {
+		t.Errorf("child.reported cmd %q", e.Cmd)
+	}
+	m := nextSend(t, f)
+	if want := reportHeader("ask", "c1", event.ReportOutcomeNeedsUser) + "\n" + waitsForOwner; m.Text != want {
+		t.Errorf("adapter text %q", m.Text)
+	}
+}
+
+// Reports queued one behind the other go in one turn: each is dequeued and reported, the logged text holds a block
+// per report, and the adapter a header per report.
+func TestReport_consecutiveShareATurn(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	openTurn(t, r, f)
+	for _, c := range []event.Command{
+		report(t, "r1", "c1", event.ReportOutcomeDone, "one", "a"),
+		report(t, "r2", "c2", event.ReportOutcomeNeedsUser, "two", "b"),
+	} {
+		if _, err := r.h.Command(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	endTurn(f, event.TurnOutcomeCompleted)
+	r.waitKind(event.KindTurnStarted, 2)
+	time.Sleep(30 * time.Millisecond)
+	evs := r.events()
+	if n := count(evs, event.KindTurnStarted); n != 2 {
+		t.Errorf("%d turns", n)
+	}
+	if n := count(evs, event.KindChildReported); n != 2 {
+		t.Errorf("%d child.reported", n)
+	}
+	u := userMessage(t, last(t, evs, event.KindMessageUser))
+	if u.Text != "\"one\" (done)\na\n\n\"two\" (needs_user)\nb" || u.FromSession != "" || u.MessageID != "r1" {
+		t.Errorf("message.user %+v", u)
+	}
+	m := nextSend(t, f)
+	want := reportHeader("one", "c1", event.ReportOutcomeDone) + "\na\n\n" +
+		reportHeader("two", "c2", event.ReportOutcomeNeedsUser) + "\n" + waitsForOwner + "\nb"
+	if m.Text != want {
+		t.Errorf("adapter text %q", m.Text)
+	}
+}
+
+// A report queued before a restart is delivered after it, outcome and title intact.
+func TestReport_survivesARestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	f := newFake()
+	r := start(t, path, f)
+	openTurn(t, r, f)
+	if _, err := r.h.Command(report(t, "r1", "c1", event.ReportOutcomeFailed, "fix it", "red")); err != nil {
+		t.Fatal(err)
+	}
+	r.stop()
+
+	f2 := newFake()
+	r = start(t, path, f2)
+	m := nextSend(t, f2)
+	if want := reportHeader("fix it", "c1", event.ReportOutcomeFailed) + "\nred"; m.Text != want {
+		t.Errorf("adapter text after the restart %q", m.Text)
+	}
+	var cr event.ChildReported
+	_ = json.Unmarshal(last(t, r.waitKind(event.KindChildReported, 1), event.KindChildReported).Data, &cr)
+	if cr.Outcome != event.ReportOutcomeFailed || cr.Title != "fix it" || cr.Summary != "red" {
+		t.Errorf("child.reported %+v", cr)
+	}
+	if r.h.Queued("r1") {
+		t.Error("the report is still queued")
+	}
+}
+
+// A report leaves a request the parent waits on alone: it stays pending and the report waits behind the turn.
+func TestReport_leavesAPendingRequest(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	openTurn(t, r, f)
+	f.out <- bash("p1", "ls", nil)
+	r.waitKind(event.KindPermissionRequested, 1)
+	if _, err := r.h.Command(report(t, "r1", "c1", event.ReportOutcomeDone, "t", "s")); err != nil {
+		t.Fatal(err)
+	}
+	if r.h.Hello(0).Status != event.SessionStatusApproval {
+		t.Errorf("status %s", r.h.Hello(0).Status)
+	}
+	if n := count(r.events(), event.KindPermissionResolved); n != 0 {
+		t.Errorf("%d permission.resolved", n)
+	}
+	if _, err := r.h.Command(cmd(t, "a1", event.CmdPermissionReply, event.PermissionReply{RequestID: "p1",
+		Decision: event.ReplyDecisionAllowOnce})); err != nil {
+		t.Fatalf("the request did not stay pending: %v", err)
+	}
+	if !r.h.Queued("r1") {
+		t.Error("the report did not wait")
+	}
+}
+
+// The owner neither removes a report nor sends it now: both are invalid and the report stays queued.
+func TestReport_cannotBeRemovedOrSentNow(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	openTurn(t, r, f)
+	if _, err := r.h.Command(report(t, "r1", "c1", event.ReportOutcomeDone, "t", "s")); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []event.Command{
+		cmd(t, "x1", event.CmdMessageRemove, event.MessageRemove{MessageID: "r1"}),
+		cmd(t, "x2", event.CmdMessageSendNow, event.MessageSendNow{MessageID: "r1"}),
+	} {
+		_, err := r.h.Command(c)
+		var ce *CommandError
+		if !errors.As(err, &ce) || ce.Code != hostproto.CodeInvalid {
+			t.Errorf("%s: %v", c.Kind, err)
+		}
+	}
+	if !r.h.Queued("r1") {
+		t.Error("the report left the queue")
+	}
+	if n := count(r.events(), event.KindMessageDequeued); n != 0 {
+		t.Errorf("%d message.dequeued", n)
+	}
+}
+
+// A parent session's message reaches the adapter with a header; the log keeps it as sent. The owner's own message
+// is untouched.
+func TestMessageHeaders(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	if _, err := r.h.Command(cmd(t, "p1", event.CmdMessageSend, event.MessageSend{MessageID: "p1", Text: "do x",
+		Origin: event.MessageOriginParentSession, FromSession: "par"})); err != nil {
+		t.Fatal(err)
+	}
+	m := nextSend(t, f)
+	if want := "[From the session that started this one, " + notOwner + "]\ndo x"; m.Text != want {
+		t.Errorf("adapter text %q", m.Text)
+	}
+	evs := r.waitKind(event.KindMessageUser, 1)
+	if got := string(last(t, evs, event.KindMessageUser).Data); got !=
+		`{"messageId":"p1","text":"do x","origin":"parent_session","fromSession":"par"}` {
+		t.Errorf("message.user %s", got)
+	}
+	endTurn(f, event.TurnOutcomeCompleted)
+	r.waitKind(event.KindTurnEnded, 1)
+	if _, err := r.h.Command(send(t, "m1", "plain")); err != nil {
+		t.Fatal(err)
+	}
+	if m := nextSend(t, f); m.Text != "plain" || m.Origin != event.MessageOriginUser {
+		t.Errorf("owner's message %+v", m)
+	}
+}
+
+// A report's summary and title are masked before the report is queued: in message.queued, child.reported,
+// message.user and what the adapter gets.
+func TestReport_masked(t *testing.T) {
+	f := newFake()
+	r := startCfg(t, Config{LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
+		Secrets: [][]byte{[]byte(secretValue)}})
+	openTurn(t, r, f)
+	if _, err := r.h.Command(report(t, "r1", "c1", event.ReportOutcomeDone, "t "+secretValue,
+		"key "+secretValue)); err != nil {
+		t.Fatal(err)
+	}
+	isMasked(t, last(t, r.waitKind(event.KindMessageQueued, 1), event.KindMessageQueued), secretValue)
+	endTurn(f, event.TurnOutcomeCompleted)
+	evs := r.waitKind(event.KindTurnStarted, 2)
+	isMasked(t, last(t, evs, event.KindChildReported), secretValue)
+	isMasked(t, last(t, evs, event.KindMessageUser), secretValue)
+	if m := nextSend(t, f); strings.Contains(m.Text, secretValue) || !strings.Contains(m.Text, "[redacted]") {
+		t.Errorf("adapter text not masked (%d bytes)", len(m.Text))
+	}
+}
+
+// A repeated report command is a duplicate and delivers once.
+func TestReport_duplicate(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	if _, err := r.h.Command(report(t, "r1", "c1", event.ReportOutcomeDone, "t", "s")); err != nil {
+		t.Fatal(err)
+	}
+	if dup, err := r.h.Command(report(t, "r1", "c1", event.ReportOutcomeDone, "t", "s")); !dup || err != nil {
+		t.Errorf("repeat: duplicate %v, %v", dup, err)
+	}
+	evs := r.waitKind(event.KindTurnStarted, 1)
+	if count(evs, event.KindChildReported) != 1 || count(evs, event.KindMessageUser) != 1 {
+		t.Errorf("log %v", kinds(evs))
 	}
 }

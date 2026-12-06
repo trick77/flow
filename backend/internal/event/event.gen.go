@@ -244,6 +244,8 @@ type MessageQueued struct {
 	// under its id, which moves it to the head).
 	Front       bool         `json:"front,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
+	// Set for origin child_report: the report this message delivers.
+	Report *ChildReport `json:"report,omitempty"`
 }
 
 // DequeueReason is part of the contract.
@@ -746,6 +748,8 @@ type ChildReported struct {
 	Outcome ReportOutcome `json:"outcome"`
 	// The started session's last assistant text, shortened; also delivered to the agent.
 	Summary string `json:"summary,omitempty"`
+	// The started session's title.
+	Title string `json:"title,omitempty"`
 }
 
 // WorktreeAdded is part of the contract.
@@ -922,6 +926,8 @@ type MessageSend struct {
 	FromSession string        `json:"fromSession,omitempty"`
 	WhenBusy    WhenBusy      `json:"whenBusy,omitempty"`
 	Attachments []Attachment  `json:"attachments,omitempty"`
+	// Set for origin child_report: the report this message delivers.
+	Report *ChildReport `json:"report,omitempty"`
 }
 
 // MessageSendNow is part of the contract.
@@ -1041,12 +1047,14 @@ type ChildStart struct {
 	Mode    PermissionMode `json:"mode"`
 }
 
-// ChildReport: To a parent's host: queued until the parent's turn ends, then logged as child.reported and
-// delivered as a message with origin child_report.
+// ChildReport: To a parent's host: queued until the parent is idle, then logged as child.reported and delivered
+// as a turn with origin child_report; reports queued one behind the other go in one turn.
 type ChildReport struct {
 	Session string        `json:"session"`
 	Outcome ReportOutcome `json:"outcome"`
 	Summary string        `json:"summary,omitempty"`
+	// The started session's title.
+	Title string `json:"title,omitempty"`
 }
 
 // ReportSent is part of the contract.
