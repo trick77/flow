@@ -589,7 +589,7 @@ button.picker:disabled:hover {
 }
 
 /* Images attached to the next message: the thumbnails between the input and
-   the bar, the attach button in the bar, the overlay while files are dragged
+   the bar, the actions button in the bar, the overlay while files are dragged
    over the composer. */
 .att-strip {
   display: flex;
@@ -645,7 +645,7 @@ button.picker:disabled:hover {
 .att-x:focus-visible {
   outline-offset: 0;
 }
-.comp-attach {
+.comp-actions {
   display: grid;
   place-items: center;
   width: 28px;
@@ -655,16 +655,28 @@ button.picker:disabled:hover {
   color: var(--color-muted);
   transition: background-color 0.12s;
 }
-.comp-attach:not(:disabled):hover {
+.comp-actions:not(:disabled):hover,
+.comp-actions[aria-expanded="true"] {
   background: var(--color-track);
   color: var(--color-ink);
 }
-.comp-attach:disabled {
+.comp-actions:disabled {
   opacity: 0.5;
 }
-.comp-attach svg.i {
+.comp-actions svg.i {
   width: 15px;
   height: 15px;
+}
+.pop.comp-actions-pop {
+  width: auto;
+  min-width: 200px;
+}
+.comp-actions-pop .opt {
+  align-items: center;
+  white-space: nowrap;
+}
+.comp-actions-pop .opt svg.i {
+  color: var(--color-muted);
 }
 .comp-drop {
   position: absolute;

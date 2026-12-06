@@ -1,11 +1,18 @@
-import { useRef, useState, type ClipboardEvent, type DragEvent } from "react";
+import {
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { Icon } from "../shell/Icon";
 import { ACCEPTED_TYPES } from "./attachments";
 
 // The ways images reach a composer: dropped on its form, pasted into its
-// box, picked with its attach button. Both composers use them alike.
+// box, picked with the file dialog its actions menu opens. Both composers
+// use them alike.
 
 const carriesFiles = (e: DragEvent) =>
   Array.from(e.dataTransfer?.types ?? []).includes("Files");
@@ -79,41 +86,29 @@ export function DropOverlay() {
   );
 }
 
-// AttachButton opens the file picker; the files picked go to onFiles.
-export function AttachButton({
-  disabled,
-  onFiles,
-}: {
-  disabled: boolean;
-  onFiles: (files: File[]) => void;
-}) {
-  const { t } = useTranslation("composer");
-  const fileInput = useRef<HTMLInputElement>(null);
-  return (
-    <>
-      <button
-        className="comp-attach"
-        type="button"
-        aria-label={t("attach")}
-        title={t("attach")}
-        disabled={disabled}
-        onClick={() => fileInput.current?.click()}
-      >
-        <Icon name="image" />
-      </button>
-      <input
-        ref={fileInput}
-        type="file"
-        multiple
-        accept={ACCEPTED_TYPES.join(",")}
-        hidden
-        tabIndex={-1}
-        onChange={(e) => {
-          const files = Array.from(e.target.files ?? []);
-          e.target.value = "";
-          onFiles(files);
-        }}
-      />
-    </>
+// useAttachPicker is the file dialog for images: input is its hidden file
+// input, to be rendered where it stays mounted (a closed menu must not take
+// it away), open shows the dialog. It needs a user gesture: call open inside
+// a click handler. The files picked go to onFiles.
+export function useAttachPicker(onFiles: (files: File[]) => void): {
+  open: () => void;
+  input: ReactNode;
+} {
+  const ref = useRef<HTMLInputElement>(null);
+  const input = (
+    <input
+      ref={ref}
+      type="file"
+      multiple
+      accept={ACCEPTED_TYPES.join(",")}
+      hidden
+      tabIndex={-1}
+      onChange={(e) => {
+        const files = Array.from(e.target.files ?? []);
+        e.target.value = "";
+        onFiles(files);
+      }}
+    />
   );
+  return { open: () => ref.current?.click(), input };
 }

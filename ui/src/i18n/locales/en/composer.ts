@@ -28,6 +28,8 @@ export const composer = {
   runShell: "Run shell command",
   runLabel: "Run",
   stopShell: "Stop the shell command",
+  // The "+" button's menu of what can be added to the message.
+  actions: "Add to message",
   // Images attached to the next message.
   attach: "Attach images",
   attachDrop: "Drop images to attach",

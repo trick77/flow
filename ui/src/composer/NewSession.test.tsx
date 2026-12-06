@@ -1622,9 +1622,18 @@ describe("NewSession", () => {
       view();
       const input = await box();
       const form = screen.getByRole("form", { name: c.newTitle });
-      expect(
-        screen.getByRole("button", { name: c.attach }),
-      ).toBeInTheDocument();
+      // The actions menu's item opens the file dialog and closes the menu.
+      const click = vi
+        .spyOn(HTMLInputElement.prototype, "click")
+        .mockImplementation(() => {});
+      fireEvent.click(screen.getByRole("button", { name: c.actions }));
+      fireEvent.click(screen.getByRole("menuitem", { name: c.attach }));
+      expect(click).toHaveBeenCalledTimes(1);
+      expect(click.mock.contexts[0]).toBe(
+        document.querySelector('input[type="file"]'),
+      );
+      expect(screen.queryByRole("menu")).toBeNull();
+      click.mockRestore();
 
       pick([png("a.png")]);
       await waitFor(() => expect(thumbs()).toEqual(["a.png"]));
@@ -1692,7 +1701,7 @@ describe("NewSession", () => {
         ),
       ).toEqual(["a.png", "b c.png"]);
       expect(screen.getByRole("status")).toHaveTextContent(c.startingSession);
-      expect(screen.getByRole("button", { name: c.attach })).toBeDisabled();
+      expect(screen.getByRole("button", { name: c.actions })).toBeDisabled();
 
       await waitFor(() => expect(posted()).toBeDefined());
       expect(posted()).toEqual({
@@ -1759,7 +1768,7 @@ describe("NewSession", () => {
       expect(thumbs()).toEqual(["a.png", "b.png"]);
       expect(revoke).not.toHaveBeenCalled();
       expect(props.onCreated).not.toHaveBeenCalled();
-      expect(screen.getByRole("button", { name: c.attach })).toBeEnabled();
+      expect(screen.getByRole("button", { name: c.actions })).toBeEnabled();
     });
   });
 });

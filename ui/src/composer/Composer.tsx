@@ -22,10 +22,11 @@ import type {
 import type { ContextUsage } from "../contract/events.gen";
 import { formatCompact, formatNumber } from "../i18n/format";
 import { Icon } from "../shell/Icon";
-import { AttachButton, DropOverlay, useAttachDrop } from "./attachInput";
+import { DropOverlay, useAttachDrop, useAttachPicker } from "./attachInput";
 import { AttachmentStrip } from "./AttachmentStrip";
 import { uploadAll, useAttachments, type FailedDraft } from "./attachments";
 import "./composer.css";
+import { ComposerActions } from "./ComposerActions";
 import { contextMeter } from "./contextMeter";
 import { QueueBar, type Queued } from "./QueueBar";
 import { SessionPickers, type SettingsPatch } from "./SessionPickers";
@@ -308,6 +309,7 @@ export function Composer({
   };
 
   const drop = useAttachDrop(canAttach, addFiles);
+  const attachPicker = useAttachPicker(addFiles);
 
   // A first message that failed is loaded once per draft, at mount or when
   // it arrives later, however often the effect runs (StrictMode): from then
@@ -449,7 +451,22 @@ export function Composer({
               onError={setSettingsError}
             />
           )}
-          {attachOn && <AttachButton disabled={busy} onFiles={addFiles} />}
+          {attachPicker.input}
+          <ComposerActions
+            disabled={busy}
+            actions={
+              attachOn
+                ? [
+                    {
+                      key: "attach",
+                      icon: "image",
+                      label: t("attach"),
+                      onSelect: attachPicker.open,
+                    },
+                  ]
+                : []
+            }
+          />
           <span className="grow" />
           {meter && (
             <span

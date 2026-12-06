@@ -8,8 +8,9 @@ import {
   type SetStateAction,
 } from "react";
 
-// The items of a menu: menuitem, menuitemcheckbox and menuitemradio.
-const ITEM = '[role^="menuitem"]';
+// The items of a menu: menuitem, menuitemcheckbox and menuitemradio. A
+// disabled one takes no focus.
+const ITEM = '[role^="menuitem"]:not(:disabled)';
 
 // usePopup is a popup's open state: a mousedown outside wrap closes it.
 export function usePopup(): [
