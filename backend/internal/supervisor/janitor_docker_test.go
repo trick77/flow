@@ -723,6 +723,44 @@ func treeAt(t *testing.T, dir string, at time.Time) {
 	}
 }
 
+// A directory whose name is not UTF-8 is walked like any other: an idle one leaves the volume unused, a fresh file in
+// it counts.
+func TestVolumeInUse_nameNotUTF8(t *testing.T) {
+	now := t0
+	s, root, _ := dockerJanitor(t, nil, &now)
+	cutoff := t0.Add(-dockerStale)
+	idle := t0.Add(-30 * day)
+	for _, c := range []struct {
+		name  string
+		fresh bool
+	}{{"idle", false}, {"fresh", true}} {
+		mp := volumeDir(t, root, c.name, idle)
+		dir := filepath.Join(root, mp, "bad-\xff\xfe")
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Skipf("the filesystem refuses a name that is not UTF-8: %v", err)
+		}
+		file := filepath.Join(dir, "f")
+		if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		at := idle
+		if c.fresh {
+			at = t0.Add(-day)
+		}
+		for _, p := range []string{file, dir, filepath.Join(root, mp)} {
+			if err := os.Chtimes(p, idle, idle); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chtimes(file, at, idle); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.volumeInUse(mp, cutoff); got != c.fresh {
+			t.Errorf("%s: in use %v, want %v", c.name, got, c.fresh)
+		}
+	}
+}
+
 // A mountpoint reached through a link, in a component on the way or as the mountpoint itself, counts as in use and
 // its target is not walked: the target trees are idle, so a walk through the link would report them unused. Plain
 // volumes are judged by their files.

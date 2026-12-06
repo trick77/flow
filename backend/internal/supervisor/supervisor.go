@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -662,7 +661,8 @@ func (s *Supervisor) readSpec(id string) (host.Spec, error) {
 	if !layout.ValidName(id) {
 		return sp, invalid("session id %q", id)
 	}
-	// A link among the spec's parents is a plain error, never badSpec: nothing is set aside through it.
+	// A link among the spec's parents is errPlantedLink, never badSpec: nothing is set aside through it. A start fails
+	// on it; an archive, a log drop, an archive check and the busy poll treat it as no spec.
 	root, name, err := s.mustAnchor(s.p(layout.SessionSpecFile(id)))
 	if errors.Is(err, os.ErrNotExist) {
 		return sp, fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, id)
@@ -692,22 +692,14 @@ func (s *Supervisor) readSpec(id string) (host.Spec, error) {
 const maxSpecSize = 1 << 20
 
 // readSpecFile reads the spec name in root (its directory, opened without following a link) as root, in a directory
-// the agent owns: a link at its name is not followed (the name is Lstat-checked and the opened file must be what
-// that found: writeSpec replaces a link, never writes through it), a FIFO does not block the start under the unit
-// lock (O_NONBLOCK), and only a regular file with one name and at most maxSpecSize is read. Anything else planted
+// the agent owns: a link at its name is not followed (openLeafNoFollow fails the open; writeSpec replaces a link,
+// never writes through it), a FIFO does not block the start under the unit lock (O_NONBLOCK), and only a regular file
+// with no second name and at most maxSpecSize is read, all judged on the opened descriptor: writeSpec renames a new spec over the
+// name while readers hold no lock, so the name alone may name another file a moment later. Anything else planted
 // there is badSpec, so EnsureSession sets it aside (a rename, which moves the link or FIFO itself) and writes a new
 // spec, as writeSpec would replace it anyway.
 func readSpecFile(id string, root *os.Root, rel string) ([]byte, error) {
-	lfi, err := root.Lstat(rel)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return nil, fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, id)
-	case err != nil:
-		return nil, err
-	case lfi.Mode()&fs.ModeSymlink != 0:
-		return nil, badSpec(id, "a link")
-	}
-	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openLeafNoFollow(root, rel, os.O_RDONLY|syscall.O_NONBLOCK)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return nil, fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, id)
@@ -721,13 +713,11 @@ func readSpecFile(id string, root *os.Root, rel string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !os.SameFile(lfi, fi) {
-		return nil, badSpec(id, "a link")
-	}
 	if !fi.Mode().IsRegular() {
 		return nil, badSpec(id, "not a regular file")
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink != 1 {
+	// No name left (Nlink 0) is a spec writeSpec renamed over since the open: what it held is read.
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
 		return nil, badSpec(id, "a hard link")
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxSpecSize+1))
@@ -1085,6 +1075,11 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 		}
 		return nil
 	}
+	if errors.Is(err, errPlantedLink) {
+		// A link the agent put on the spec's way holds nothing flowd made: as no spec (DropSessionLog removes the
+		// link itself).
+		return fmt.Errorf("%w: session %s: %w", flowdproto.ErrNotFound, id, err)
+	}
 	if err != nil {
 		return err
 	}
@@ -1174,7 +1169,7 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 // DropSessionLog implements flowdproto.API: the session's log directory goes whole (dropLogDir). Refused with
 // ErrCleanupIncomplete, nothing removed, while the host unit is active or activating, or while the claim of the
 // directory the spec names still holds this id: the archive has not finished, and its retry reads spec.json. A spec
-// gone, not flowd's (errBadSpec), or naming a directory flowd did not make or another session claims holds nothing
+// gone, behind a link (errPlantedLink: dropLogDir removes the link itself), not flowd's (errBadSpec), or naming a directory flowd did not make or another session claims holds nothing
 // back: no archive retry works from it. A log directory that is not there is ErrNotFound. Under the unit's lock,
 // as StopSession.
 func (s *Supervisor) DropSessionLog(ctx context.Context, id string) error {
@@ -1204,7 +1199,7 @@ func (s *Supervisor) DropSessionLog(ctx context.Context, id string) error {
 				return cleanupIncomplete(fmt.Errorf("session log of %s: claim: %w", id, err))
 			}
 		}
-	case errors.Is(err, flowdproto.ErrNotFound), errors.Is(err, errBadSpec):
+	case errors.Is(err, flowdproto.ErrNotFound), errors.Is(err, errBadSpec), errors.Is(err, errPlantedLink):
 	default:
 		return err
 	}

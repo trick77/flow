@@ -389,20 +389,55 @@ func (s *Supervisor) volumeInUse(mountpoint string, cutoff time.Time) bool {
 		return true
 	}
 	defer func() { _ = r.Close() }()
-	err = fs.WalkDir(r.FS(), ".", func(_ string, d fs.DirEntry, err error) error {
+	info, err := r.Stat(".")
+	if err != nil || info.ModTime().After(cutoff) {
+		return true
+	}
+	return walkInUse(r, cutoff) != nil
+}
+
+// walkInUse is volumeInUse's walk below the directory dir: every entry is judged by its Lstat through dir, and a
+// directory is entered through dir (OpenRoot) only when what was opened is the directory judged, so a link swapped in
+// is never walked. Names are used as the bytes they are (fs.FS would refuse one that is not UTF-8). The first entry
+// used after cutoff, or one that cannot be read, ends the walk with an error.
+func walkInUse(dir *os.Root, cutoff time.Time) error {
+	f, err := dir.Open(".")
+	if err != nil {
+		return err
+	}
+	names, err := f.Readdirnames(-1)
+	_ = f.Close()
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		info, err := dir.Lstat(n)
 		if err != nil {
 			return err
 		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		if info.ModTime().After(cutoff) || !d.IsDir() && accessTime(info).After(cutoff) {
+		if info.ModTime().After(cutoff) || !info.IsDir() && accessTime(info).After(cutoff) {
 			return errVolumeInUse
 		}
-		return nil
-	})
-	return err != nil
+		if !info.IsDir() {
+			continue
+		}
+		sub, err := dir.OpenRoot(n)
+		if err != nil {
+			return err
+		}
+		got, err := sub.Stat(".")
+		if err == nil && !os.SameFile(info, got) {
+			err = fmt.Errorf("%w: a directory replaced while walked", errVolumeInUse)
+		}
+		if err == nil {
+			err = walkInUse(sub, cutoff)
+		}
+		_ = sub.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // predefinedNetworks are Docker's own networks, never removed.

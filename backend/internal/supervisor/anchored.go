@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/layout"
 )
@@ -22,6 +24,11 @@ import (
 // Staying inside the volume is not enough: the volumes hold root's own directories too (the session claims in
 // session-dirs, the janitor's trash), and a link work/<proj> -> ../session-dirs would have root create or write
 // agent-owned entries there. No path flowd builds there legitimately holds a link.
+
+// errPlantedLink marks a path the no-follow openers refuse because a link sits on the way (openRootNoFollow,
+// removeTreeNoFollow, anchor): flowd made none there, so the path holds nothing of flowd's. A caller that only reads
+// or removes treats it like a path that is not there; one that starts or ensures a session fails on it.
+var errPlantedLink = errors.New("a link on the way")
 
 // anchoredVolumes are the root-owned volumes an agent-owned path is anchored at.
 var anchoredVolumes = []string{layout.WorkVolume, layout.HomeVolume}
@@ -42,7 +49,7 @@ func (s *Supervisor) volumeOf(p string) (vol, rel string, ok bool) {
 
 // anchor opens the directory holding p as an *os.Root, no link followed below p's volume, and returns p's last name
 // in it; ok is false (no root, no error) for a path below no volume, or the volume itself. The caller closes root.
-// A link among p's parents fails with an error naming the parent.
+// A link among p's parents fails with an error naming the parent (errPlantedLink).
 func (s *Supervisor) anchor(p string) (root *os.Root, name string, ok bool, err error) {
 	vol, rel, ok := s.volumeOf(p)
 	if !ok {
@@ -140,6 +147,30 @@ func (s *Supervisor) writeAnchored(p, content string, mode fs.FileMode, uid, gid
 	return err
 }
 
+// openLeafNoFollow opens name, one component, in the directory dir with flag and O_NOFOLLOW, relative to dir's
+// descriptor: a link at name fails the open (ELOOP). os.Root.OpenFile would follow such a link inside dir.
+func openLeafNoFollow(dir *os.Root, name string, flag int) (*os.File, error) {
+	d, err := dir.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = d.Close() }()
+	rc, err := d.SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	fd, oerr := -1, error(nil)
+	if err := rc.Control(func(dfd uintptr) {
+		fd, oerr = unix.Openat(int(dfd), name, flag|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	}); err != nil {
+		return nil, err
+	}
+	if oerr != nil {
+		return nil, &os.PathError{Op: "openat", Path: name, Err: oerr}
+	}
+	return os.NewFile(uintptr(fd), name), nil
+}
+
 // mkdirNoFollow makes the directory rel (slash form) below the volume vol, one component at a time: each missing
 // one is made in the directory reached so far (parents with parentMode, the last with mode), and each is checked to
 // be a directory, not a link, before it is entered; the descriptor entered must be the directory checked, so a link
@@ -216,7 +247,7 @@ func (s *Supervisor) openEventLog(id, p string) (*os.File, error) {
 	if lfi.Mode()&fs.ModeSymlink != 0 {
 		return nil, fmt.Errorf("event log of session %s: %w: a link", id, errEventLog)
 	}
-	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openLeafNoFollow(root, name, os.O_RDONLY|syscall.O_NONBLOCK)
 	if errors.Is(err, syscall.ELOOP) {
 		return nil, fmt.Errorf("event log of session %s: %w: a link", id, errEventLog)
 	}
