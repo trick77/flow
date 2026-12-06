@@ -339,7 +339,7 @@ describe("Timeline", () => {
     expect(within(body).getByText(/It sits in db\.go\./)).toBeVisible();
   });
 
-  it("shows thinking estimates as one Thinking indicator, not as rows", () => {
+  it("shows thinking messages as one Thinking indicator, no number, not as rows", () => {
     const pt = (raw: unknown, seq: number) =>
       mk(
         "provider.passthrough",
@@ -357,13 +357,9 @@ describe("Timeline", () => {
       true,
     );
     expect(container.querySelector(".working")).toHaveTextContent(
-      /^Working for [^·]+ · Thinking… · ↓ 1\.8K tokens$/,
+      /^Working for [^·]+ · Thinking…$/,
     );
-    const tokens = container.querySelector(".working .thinking-tokens");
-    expect(tokens).toHaveAttribute(
-      "title",
-      expect.stringMatching(/^about 1['’]834 tokens received \(estimate\)$/),
-    );
+    expect(container.querySelector(".thinking-tokens")).toBeNull();
     expect(screen.queryByText(en.timeline.passthrough)).toBeNull();
     // No step yet: no group, the indicator alone.
     expect(screen.queryByRole("button", { name: /^Working for / })).toBeNull();
@@ -846,11 +842,8 @@ describe("Timeline while a turn runs", () => {
       ]),
       true,
     );
-    expect(head()).toHaveTextContent(/ · Thinking… ↓ 300 tokens$/);
-    expect(head().querySelector(".thinking-tokens")).toHaveAttribute(
-      "title",
-      "about 300 tokens received (estimate)",
-    );
+    expect(head()).toHaveTextContent(/ · Thinking…$/);
+    expect(head().querySelector(".thinking-tokens")).toBeNull();
   });
 
   it("shows a secret request as its own card", () => {

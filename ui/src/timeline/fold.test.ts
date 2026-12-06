@@ -715,7 +715,7 @@ describe("provider messages the timeline does not show", () => {
     ];
     const f = foldRaw(thinking);
     expect(rows(f)).toEqual([]);
-    expect(f.thinking).toEqual({ tokens: 1834 });
+    expect(f.thinking).toEqual({});
 
     // Over once the agent does something else, or the turn ends.
     const tool = mk(
@@ -733,8 +733,8 @@ describe("provider messages the timeline does not show", () => {
     // A hidden message in between does not end it.
     expect(
       foldRaw([...thinking, pt("command_lifecycle", {}, 4)]).thinking,
-    ).toEqual({ tokens: 1834 });
-    // Without a readable estimate: the indicator alone.
+    ).toEqual({});
+    // Without a readable estimate: the indicator all the same.
     expect(foldRaw([started, pt(THINKING, { x: 1 }, 2)]).thinking).toEqual({});
     // Not while the answer streams already.
     expect(
@@ -1143,7 +1143,7 @@ describe("provider messages the timeline does not show", () => {
       ).toBeUndefined();
       expect(
         foldRaw([started, thinking, lone("m", 3, { ambient: true })]).thinking,
-      ).toEqual({ tokens: 1200 });
+      ).toEqual({});
     });
 
     it("marks ambient tasks, on a call's row and on their own", () => {

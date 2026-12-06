@@ -347,11 +347,9 @@ export type TimelineItem =
   | NoticeItem;
 
 // The agent thinks right now: the open turn's latest activity is a thinking
-// estimate (Claude's system/thinking_tokens). tokens: its running estimate
-// for the current thinking block, when the message carried one.
-export interface Thinking {
-  tokens?: number;
-}
+// estimate (Claude's system/thinking_tokens). A marker only: the estimate's
+// number is not shown.
+export type Thinking = Record<string, never>;
 
 export interface Folded {
   items: TimelineItem[];
@@ -463,17 +461,6 @@ function hiddenPassthrough(
 // THINKING_TOKENS is Claude's live thinking estimate: one indicator for the
 // running turn, not a row per message.
 export const THINKING_TOKENS = "system/thinking_tokens";
-
-// thinkingTokens is the message's running estimate, when it has a sane one.
-function thinkingTokens(raw: unknown): number | undefined {
-  const n =
-    raw !== null && typeof raw === "object"
-      ? (raw as { estimated_tokens?: unknown }).estimated_tokens
-      : undefined;
-  return typeof n === "number" && Number.isFinite(n) && n >= 0
-    ? Math.round(n)
-    : undefined;
-}
 
 // Claude's task messages: the bookends of a subagent or background task and
 // the patches in between. The sidecar passes them through with parentTool set
@@ -764,8 +751,8 @@ function createFolder(): Folder {
   // The group a turn without a turn id started; its end ends that group,
   // wherever later items put it.
   let turnlessFold: FoldItem | undefined;
-  // The latest thinking estimate, until the agent does something else.
-  let thinking: { turn?: string; tokens?: number } | undefined;
+  // The latest thinking estimate's turn, until the agent does something else.
+  let thinking: { turn?: string } | undefined;
   // The last schedule.updated snapshot.
   let schedule: readonly ScheduleItem[] | undefined;
   // The main conversation's context window: the last report wins.
@@ -1395,7 +1382,7 @@ function createFolder(): Folder {
           d.name === THINKING_TOKENS &&
           d.rawTruncated !== true
         ) {
-          thinking = { turn: e.turn, tokens: thinkingTokens(d.raw) };
+          thinking = { turn: e.turn };
           break;
         }
         // Checked before a group is found: a hidden message makes no empty
@@ -1675,8 +1662,7 @@ function createFolder(): Folder {
       turns.get(thinking.turn)?.running === true &&
       live.length === 0
     ) {
-      out.thinking =
-        thinking.tokens === undefined ? {} : { tokens: thinking.tokens };
+      out.thinking = {};
     }
     const runningTools: ToolRow[] = [];
     for (const row of openTools) {

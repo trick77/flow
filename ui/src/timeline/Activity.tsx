@@ -1346,33 +1346,9 @@ function Clock({ fold }: { fold: FoldItem }) {
   return <>{outcome ? label + t("separator") + outcome : label}</>;
 }
 
-// ThinkingTokens is the running turn's thinking estimate, compact ("↓ 1.8K
-// tokens"); the exact count is on hover.
-export function ThinkingTokens({
-  tokens,
-  className,
-}: {
-  tokens: number;
-  className?: string;
-}) {
-  const { t } = useTranslation("timeline");
-  const full = t("thinkingTokensTitle", {
-    count: tokens,
-    n: formatNumber(tokens),
-  });
-  return (
-    <span
-      className={className ? `thinking-tokens ${className}` : "thinking-tokens"}
-      title={full}
-    >
-      {t("thinkingTokens", { count: tokens, n: formatCompact(tokens) })}
-    </span>
-  );
-}
-
 // FoldLine is a group's one line. live: the group is the running turn's
 // last item, the one live indication of the turn, with the clock and the
-// current step (or the thinking estimate), one line whatever arrives. Any
+// current step (or "Thinking…"), one line whatever arrives. Any
 // other group reads as finished, its size, and quietly says how many of its
 // steps still run, after its turn too (late); an ended turn's latest group
 // has the clock and its size. Failures are counted among its steps only.
@@ -1417,15 +1393,7 @@ function FoldLine({
         <span className="fold-step">
           {t("separator")}
           {showThinking ? (
-            <>
-              <Verb
-                text={t("thinkingNow")}
-                followed={thinking.tokens !== undefined}
-              />
-              {thinking.tokens !== undefined && (
-                <ThinkingTokens tokens={thinking.tokens} />
-              )}
-            </>
+            <Verb text={t("thinkingNow")} followed={false} />
           ) : (
             step && <StepHead row={step} />
           )}
