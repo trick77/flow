@@ -18,21 +18,23 @@ type SQL struct{ DB *sql.DB }
 var _ Store = SQL{}
 
 const cols = `id, project_id, parent_id, name, title, title_source, provider, claude_auth, provider_session_id, model,
-	effort, role, mode, mode_cap, branch, status, status_at, unseen, seen_seq, last_seq, turn_started_at,
-	last_activity_at, archived_at, cleanup_pending, pinned, settled_at, unsettled_at, client_id, created_at, updated_at`
+	effort, role, mode, mode_cap, branch, status, status_at, unseen, seen_seq, last_seq, turn_end_seq, recap, recap_seq,
+	recap_at, turn_started_at, last_activity_at, archived_at, cleanup_pending, pinned, settled_at, unsettled_at,
+	client_id, created_at, updated_at`
 
 func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	var s Session
-	var parent, turn, archived, settled, unsettled, clientID sql.NullString
+	var parent, recapAt, turn, archived, settled, unsettled, clientID sql.NullString
 	var statusAt, activity, created, updated string
 	err := sc.Scan(&s.ID, &s.ProjectID, &parent, &s.Name, &s.Title, &s.TitleSource, &s.Provider, &s.ClaudeAuth,
 		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
-		&s.Unseen, &s.SeenSeq, &s.LastSeq, &turn, &activity, &archived, &s.CleanupPending, &s.Pinned, &settled,
-		&unsettled, &clientID, &created, &updated)
+		&s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.Recap, &s.RecapSeq, &recapAt, &turn, &activity, &archived,
+		&s.CleanupPending, &s.Pinned, &settled, &unsettled, &clientID, &created, &updated)
 	if parent.Valid {
 		s.ParentID = &parent.String
 	}
 	s.ClientID = clientID.String
+	s.RecapAt = store.ParseNull(recapAt)
 	s.TurnStartedAt, s.ArchivedAt = store.ParseNull(turn), store.ParseNull(archived)
 	s.SettledAt, s.UnsettledAt = store.ParseNull(settled), store.ParseNull(unsettled)
 	s.StatusAt, s.LastActivityAt = store.Parse(statusAt), store.Parse(activity)
@@ -263,6 +265,10 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 	}
 	if m.TurnEnded {
 		q += `, turn_started_at = NULL`
+		// A turn cut off by a stop ends with no seq: no turn.ended for the recap to cover.
+		if m.LastSeq > 0 {
+			q, args = q+`, turn_end_seq = max(turn_end_seq, ?)`, append(args, m.LastSeq)
+		}
 	}
 	// A set-aside session never hides something that needs the owner: it comes back to the main list. An unseen mark
 	// brings it back only where it marks the row unseen (the owner has not seen that seq yet); SET reads the row as it
@@ -315,6 +321,79 @@ func (s SQL) SettleIdle(ctx context.Context, before, now time.Time) ([]string, e
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
+}
+
+// RecapDue implements Store.
+func (s SQL) RecapDue(ctx context.Context, quietBefore time.Time) ([]Session, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE turn_end_seq > recap_seq
+		AND turn_started_at IS NULL AND (archived_at IS NOT NULL OR last_activity_at <= ?)
+		ORDER BY last_activity_at, id`, store.Format(quietBefore))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Session
+	for rows.Next() {
+		se, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, se)
+	}
+	return out, rows.Err()
+}
+
+// AddRecap implements Store. updated_at and last_activity_at stay: a recap is no activity of the session.
+func (s SQL) AddRecap(ctx context.Context, id string, after, to int64, entry, recap string) (bool, error) {
+	if to <= after {
+		return false, fmt.Errorf("sessions: recap of session %s up to %d not after %d", id, to, after)
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// The cursor is the guard: a second run on the same delta finds it moved and writes nothing.
+	res, err := tx.ExecContext(ctx, `UPDATE sessions SET recap_seq = ?,
+		recap = CASE WHEN ? = '' THEN recap ELSE ? END, recap_at = CASE WHEN ? = '' THEN recap_at ELSE ? END
+		WHERE id = ? AND recap_seq = ?`, to, recap, recap, recap, store.Format(time.Now()), id, after)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return false, err
+	}
+	if entry != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO session_recap_entries (session_id, from_seq, to_seq, text,
+			created_at) VALUES (?, ?, ?, ?, ?)`, id, after+1, to, entry, store.Format(time.Now())); err != nil {
+			return false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// RecapEntries implements Store.
+func (s SQL) RecapEntries(ctx context.Context, sessionID string) ([]RecapEntry, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, session_id, from_seq, to_seq, text, created_at
+		FROM session_recap_entries WHERE session_id = ? ORDER BY to_seq, id`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []RecapEntry{}
+	for rows.Next() {
+		var e RecapEntry
+		var created string
+		if err := rows.Scan(&e.ID, &e.SessionID, &e.FromSeq, &e.ToSeq, &e.Text, &created); err != nil {
+			return nil, err
+		}
+		e.CreatedAt = store.Parse(created)
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
 
 // MarkSeen implements Store.
