@@ -299,7 +299,7 @@ type dockerVolume struct {
 	Mountpoint string            `json:"Mountpoint"`
 }
 
-// dockerVolumeRoot is where Docker's local driver keeps its volumes.
+// dockerVolumeRoot is where the rootful daemon's local driver keeps its volumes (rootless: layout.AgentVolumeRoot).
 const dockerVolumeRoot = "/var/lib/docker/volumes"
 
 // dockerNetwork is the part of an entry of GET /networks and of GET /networks/<id> the janitor reads; Containers is
@@ -332,7 +332,7 @@ type portScan struct {
 	terminalSession func(ctx context.Context, id string) string
 	// claim is the session id owning a session directory (layout.SessionClaim), "" for none.
 	claim func(projectDir, name string) string
-	// containers lists Docker's running containers.
+	// containers lists the running containers of the Docker daemon in use.
 	containers func(ctx context.Context) ([]container, error)
 	// work is layout.Work as the processes see it.
 	work string
@@ -358,7 +358,7 @@ func (s *Supervisor) newPortScan() portScan {
 			}
 			return strings.TrimSpace(string(b))
 		},
-		containers: func(ctx context.Context) ([]container, error) { return dockerContainers(ctx, dockerSocket) },
+		containers: func(ctx context.Context) ([]container, error) { return dockerContainers(ctx, s.activeDockerSock()) },
 		work:       s.p(layout.Work),
 		log:        s.o.Log,
 	}
@@ -482,7 +482,7 @@ func (p portScan) sessionOfDir(dir string) string {
 	return ""
 }
 
-// dockerSocket is the Docker Engine API inside the sandbox.
+// dockerSocket is the rootful daemon's Docker Engine API inside the sandbox (rootless: layout.AgentDockerSock).
 const dockerSocket = "/var/run/docker.sock"
 
 // dockerContainers asks the Docker Engine at the unix socket sock for its running containers.

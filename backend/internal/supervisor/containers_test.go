@@ -331,6 +331,60 @@ func TestStopWithRemove_lockedWorktreeAlreadyGone(t *testing.T) {
 	}
 }
 
+// writeDockerUserUnit puts the rootless daemon's user unit below root: the image runs Docker rootless.
+func writeDockerUserUnit(t *testing.T, root string) {
+	t.Helper()
+	p := filepath.Join(root, layout.DockerUserUnit)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("[Service]\n"), 0o644); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+}
+
+// The user unit below Root, not a socket, picks the rootless daemon: its socket, volume root and agent environment.
+func TestDockerDaemonChoice(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	s := New(Options{Root: root, Log: slog.New(slog.DiscardHandler)})
+	if s.rootlessDocker() || s.activeDockerSock() != filepath.Join(root, dockerSocket) ||
+		s.dockerVolumes() != dockerVolumeRoot || s.agentDockerEnv() != nil {
+		t.Errorf("no unit: rootless %v, socket %q, volumes %q, env %q", s.rootlessDocker(), s.activeDockerSock(),
+			s.dockerVolumes(), s.agentDockerEnv())
+	}
+	writeDockerUserUnit(t, root)
+	want := []string{"XDG_RUNTIME_DIR=/run/user/65532", "DOCKER_HOST=unix:///run/user/65532/docker.sock"}
+	if !s.rootlessDocker() || s.activeDockerSock() != filepath.Join(root, layout.AgentDockerSock) ||
+		s.dockerVolumes() != layout.AgentVolumeRoot || !slices.Equal(s.agentDockerEnv(), want) {
+		t.Errorf("unit: rootless %v, socket %q, volumes %q, env %q", s.rootlessDocker(), s.activeDockerSock(),
+			s.dockerVolumes(), s.agentDockerEnv())
+	}
+}
+
+// With the user unit, an archive removes the session's containers through the rootless daemon; its socket missing
+// (right after a boot) is Docker unreachable, never the rootful daemon.
+func TestRemoveSessionContainers_rootless(t *testing.T) {
+	t.Parallel()
+	dirs := []string{layout.SessionDir(testPD, "demo")}
+	root := t.TempDir()
+	writeDockerUserUnit(t, root)
+	rootless := newFakeDocker(t, composeContainer("web", layout.Worktree(testPD, "demo", "toolkit")))
+	rootful := newFakeDocker(t, composeContainer("web", layout.Worktree(testPD, "demo", "toolkit")))
+	s := New(Options{Root: root, Log: slog.New(slog.DiscardHandler)})
+	s.dockerSock, s.rootlessSock = rootful.sock, rootless.sock
+	if err := s.removeSessionContainers(context.Background(), dirs); err != nil {
+		t.Fatal(err)
+	}
+	if got := rootless.removed(); !slices.Equal(got, []string{"web"}) || len(rootful.removed()) != 0 {
+		t.Errorf("rootless removed %v, rootful %v", got, rootful.removed())
+	}
+	s.rootlessSock = filepath.Join(root, "missing.sock")
+	if err := s.removeSessionContainers(context.Background(), dirs); err != nil || len(rootful.removed()) != 0 {
+		t.Errorf("socket missing: %v, rootful removed %v", err, rootful.removed())
+	}
+}
+
 // No Docker socket (no Docker in the sandbox) is nothing to remove.
 func TestRemoveSessionContainers_noSocket(t *testing.T) {
 	t.Parallel()
