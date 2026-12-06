@@ -622,7 +622,7 @@ func (f *Fake) apply(h *host, cmd string, p any) {
 		if h.turn != "" {
 			f.endTurn(h, event.TurnOutcomeInterrupted, "")
 		}
-		f.startTurn(h, cmd, *p)
+		f.startTurn(h, cmd, *p, nil)
 	case *event.MessageSendNow:
 		i := slices.IndexFunc(h.queue, func(m event.MessageSend) bool { return m.MessageID == p.MessageID })
 		if i < 0 {
@@ -635,7 +635,7 @@ func (f *Fake) apply(h *host, cmd string, p any) {
 		}
 		f.append(h, event.KindMessageDequeued, cmd, event.MessageDequeued{MessageID: m.MessageID,
 			Reason: event.DequeueReasonSent})
-		f.startTurn(h, cmd, m)
+		f.startTurn(h, cmd, m, nil)
 	case *event.MessageRemove:
 		i := slices.IndexFunc(h.queue, func(m event.MessageSend) bool { return m.MessageID == p.MessageID })
 		if i >= 0 {
@@ -726,12 +726,20 @@ func (f *Fake) apply(h *host, cmd string, p any) {
 	}
 }
 
-func (f *Fake) startTurn(h *host, cmd string, m event.MessageSend) {
+// startTurn logs the message and starts its turn; reports, as the host, are logged as child.reported right behind
+// the message, outside the turn.
+func (f *Fake) startTurn(h *host, cmd string, m event.MessageSend, reports []event.ChildReport) {
 	h.turns++
-	h.turn = "t-" + strconv.Itoa(h.turns)
+	turn := "t-" + strconv.Itoa(h.turns)
+	h.turn = turn
 	h.started = f.Now()
 	f.append(h, event.KindMessageUser, cmd, event.UserMessage{MessageID: m.MessageID, Text: m.Text,
 		Origin: m.Origin, FromSession: m.FromSession, Attachments: m.Attachments})
+	h.turn = ""
+	for _, r := range reports {
+		f.append(h, event.KindChildReported, cmd, event.ChildReported(r))
+	}
+	h.turn = turn
 	f.append(h, event.KindTurnStarted, cmd, event.TurnStarted{MessageID: m.MessageID, Provider: h.spec.Provider,
 		Model: h.spec.Model, Effort: h.spec.Effort})
 	f.setStatus(h, event.SessionStatusWorking)
@@ -739,17 +747,19 @@ func (f *Fake) startTurn(h *host, cmd string, m event.MessageSend) {
 	f.resume(h)
 }
 
-// deliverReports logs each report of batch as child.reported (dequeued first when fromQueue) and starts one turn
-// for them, logged as the host logs it: one report's summary, or a block per report.
+// deliverReports starts one turn for the reports of batch (dequeued first when fromQueue), each logged as
+// child.reported behind the message, and the message logged as the host logs it: one report's summary, or a block
+// per report.
 func (f *Fake) deliverReports(h *host, cmd string, batch []event.MessageSend, fromQueue bool) {
 	blocks := make([]string, 0, len(batch))
+	reports := make([]event.ChildReport, 0, len(batch))
 	for _, m := range batch {
 		if fromQueue {
 			f.append(h, event.KindMessageDequeued, "", event.MessageDequeued{MessageID: m.MessageID,
 				Reason: event.DequeueReasonSent})
 		}
 		r := *m.Report
-		f.append(h, event.KindChildReported, cmd, event.ChildReported(r))
+		reports = append(reports, r)
 		b := "\"" + r.Title + "\" (" + string(r.Outcome) + ")"
 		if r.Summary != "" {
 			b += "\n" + r.Summary
@@ -761,7 +771,7 @@ func (f *Fake) deliverReports(h *host, cmd string, batch []event.MessageSend, fr
 	if len(batch) == 1 {
 		msg.Text, msg.FromSession = batch[0].Report.Summary, batch[0].Report.Session
 	}
-	f.startTurn(h, cmd, msg)
+	f.startTurn(h, cmd, msg, reports)
 }
 
 // resume plays the turn's drafts until one waits for the owner or the script ends.
@@ -848,7 +858,7 @@ func (f *Fake) endTurn(h *host, outcome event.TurnOutcome, cmd string) {
 		h.queue = h.queue[1:]
 		f.append(h, event.KindMessageDequeued, "", event.MessageDequeued{MessageID: m.MessageID,
 			Reason: event.DequeueReasonSent})
-		f.startTurn(h, "", m)
+		f.startTurn(h, "", m, nil)
 	}
 }
 
