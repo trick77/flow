@@ -147,4 +147,10 @@ export const projects = {
   archivedEmpty: "No archived sessions.",
   archivedAt: "Archived {{at}}",
   archivedLoading: "Loading archived sessions…",
+  // The filter over the list and a session's recap entries.
+  archivedFilter: "Filter by title, project, branch or recap",
+  archivedFilterLabel: "Filter archived sessions",
+  archivedShown: "{{shown}} of {{n}}",
+  archivedNoMatch: "No archived session matches.",
+  archivedEntries: "Entries",
 };

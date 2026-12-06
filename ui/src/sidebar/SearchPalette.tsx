@@ -30,7 +30,7 @@ const FOCUSABLE =
 
 const contentHeight = (el: HTMLElement) => el.scrollHeight;
 
-function Marked({ parts }: { parts: Part[] }) {
+export function Marked({ parts }: { parts: Part[] }) {
   return (
     <>
       {parts.map((p, i) =>

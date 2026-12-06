@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { Project, SessionSummary } from "../api/types.gen";
 import { formatDateTime } from "../i18n/format";
@@ -119,6 +119,7 @@ describe("ArchivedPage", () => {
     routeFetch({ "GET /api/sessions": json(200, { items: [] }) });
     renderPage();
     expect(await screen.findByText(en.archivedEmpty)).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 
   it("says why the list failed", async () => {
@@ -129,5 +130,168 @@ describe("ArchivedPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       resources.en.errors.sandbox_unavailable,
     );
+  });
+
+  // Three archived sessions over two projects and a gone one; two with a
+  // recap.
+  const recapped = () => [
+    {
+      ...s("new", "pa", "2026-11-26T14:05:00Z"),
+      title: "Effort in the model picker",
+      recap: "The rail tile drops the effort level.",
+      recapAt: "2026-11-26T14:00:00Z",
+    },
+    {
+      ...s("mid", "pb", "2026-11-24T08:00:00Z"),
+      title: "Keyset paging",
+      branch: "flow/metering-pages",
+      recap: "Settled on keyset pagination over the metering tables.",
+      recapAt: "2026-11-24T07:00:00Z",
+    },
+    { ...s("old", "gone", "2026-11-20T09:00:00Z"), title: "Thumbnail cache" },
+  ];
+  const twoProjects = [proj("pa", "alpha"), proj("pb", "beta")];
+  const entries = {
+    recap: "x",
+    entries: [
+      {
+        fromSeq: 1,
+        toSeq: 4,
+        text: "Looked at the picker.",
+        createdAt: "2026-11-25T09:12:00Z",
+      },
+      {
+        fromSeq: 5,
+        toSeq: 9,
+        text: "Merged.",
+        createdAt: "2026-11-26T13:20:00Z",
+      },
+    ],
+  };
+  const rows = () =>
+    within(screen.getByRole("list", { name: en.archived })).getAllByRole(
+      "listitem",
+    );
+  const titles = () =>
+    rows().map((r) => r.querySelector(".arch-title")?.textContent);
+  const filter = () =>
+    screen.getByRole("textbox", { name: en.archivedFilterLabel });
+  const type = (value: string) =>
+    fireEvent.change(filter(), { target: { value } });
+  const count = () => document.querySelector(".arch-count")?.textContent;
+  const renderMany = (rev = 0) => (
+    <ArchivedPage projects={twoProjects} nav={<span>nav</span>} rev={rev} />
+  );
+
+  it("shows a recap and opens its entries; a row without one stays plain", async () => {
+    const calls = routeFetch({
+      "GET /api/sessions": json(200, { items: recapped() }),
+      "GET /api/sessions/new/recap": json(200, entries),
+    });
+    render(renderMany());
+    await screen.findByRole("list", { name: en.archived });
+    const [first, , last] = rows();
+    expect(first.querySelector(".arch-recap")).toHaveTextContent(
+      "The rail tile drops the effort level.",
+    );
+    expect(first).not.toHaveClass("open");
+    const btn = within(first).getByRole("button", { name: en.archivedEntries });
+    expect(btn).toHaveAttribute("aria-expanded", "false");
+    expect(calls).toHaveLength(1);
+
+    fireEvent.click(btn);
+    expect(first).toHaveClass("open");
+    expect(btn).toHaveAttribute("aria-expanded", "true");
+    expect(await within(first).findByText("Merged.")).toBeInTheDocument();
+    expect(
+      within(first)
+        .getAllByRole("listitem")
+        .map((li) => li.querySelector("span")?.textContent),
+    ).toEqual(["Looked at the picker.", "Merged."]);
+    expect(calls.map((c) => c.url)).toEqual([
+      "/api/sessions?archived=true",
+      "/api/sessions/new/recap",
+    ]);
+
+    fireEvent.click(btn);
+    expect(first).not.toHaveClass("open");
+    expect(within(first).queryByText("Merged.")).toBeNull();
+
+    // No recap: no line, no button.
+    expect(last.querySelector(".arch-recap")).toBeNull();
+    expect(within(last).queryByRole("button")).toBeNull();
+    // No filter yet: no count.
+    expect(count()).toBe("");
+  });
+
+  it("filters by title, project, branch and recap, every term, and marks them", async () => {
+    routeFetch({ "GET /api/sessions": json(200, { items: recapped() }) });
+    render(renderMany());
+    await screen.findByRole("list", { name: en.archived });
+    expect(filter()).toHaveAttribute("placeholder", en.archivedFilter);
+
+    type("KEYSET");
+    expect(titles()).toEqual(["Keyset paging"]);
+    expect(count()).toBe("1 of 3");
+    expect(rows()[0].querySelector(".arch-title mark")).toHaveTextContent(
+      "Keyset",
+    );
+    type("beta");
+    expect(titles()).toEqual(["Keyset paging"]);
+    expect(rows()[0].querySelector(".arch-proj mark")).toHaveTextContent(
+      "beta",
+    );
+    // The full branch is searched, the short one is shown and marked.
+    type("flow/metering");
+    expect(titles()).toEqual(["Keyset paging"]);
+    type("metering-pages");
+    expect(rows()[0].querySelector(".arch-branch mark")).toHaveTextContent(
+      "metering-pages",
+    );
+    type("rail");
+    expect(titles()).toEqual(["Effort in the model picker"]);
+    expect(rows()[0].querySelector(".arch-recap mark")).toHaveTextContent(
+      "rail",
+    );
+    // A gone project is searched by what the row shows.
+    type(en.otherProjects);
+    expect(titles()).toEqual(["Thumbnail cache"]);
+    // Every term, across fields.
+    type("effort alpha rail");
+    expect(titles()).toEqual(["Effort in the model picker"]);
+    type("effort beta");
+    expect(screen.getByText(en.archivedNoMatch)).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: en.archived })).toBeNull();
+    expect(filter()).toHaveValue("effort beta");
+    expect(count()).toBe("0 of 3");
+
+    type("  ");
+    expect(titles()).toEqual([
+      "Effort in the model picker",
+      "Keyset paging",
+      "Thumbnail cache",
+    ]);
+    expect(document.querySelector(".arch-list mark")).toBeNull();
+    expect(count()).toBe("");
+  });
+
+  it("keeps an open row open through filtering and reloads", async () => {
+    routeFetch({
+      "GET /api/sessions": json(200, { items: recapped() }),
+      "GET /api/sessions/mid/recap": json(200, entries),
+    });
+    const { rerender } = render(renderMany(1));
+    await screen.findByRole("list", { name: en.archived });
+    fireEvent.click(
+      within(rows()[1]).getByRole("button", { name: en.archivedEntries }),
+    );
+    type("nothing");
+    type("keyset");
+    expect(rows()[0]).toHaveClass("open");
+    type("");
+    rerender(renderMany(2));
+    await screen.findAllByText("Merged.");
+    expect(rows()[1]).toHaveClass("open");
+    expect(rows()[0]).not.toHaveClass("open");
   });
 });

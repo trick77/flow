@@ -3,10 +3,13 @@ import { useTranslation } from "react-i18next";
 
 import { errorCode, listArchivedSessions } from "../api";
 import type { ErrorCode, Project, SessionSummary } from "../api/types.gen";
-import { formatDateTime } from "../i18n/format";
+import { formatDateTime, formatNumber } from "../i18n/format";
 import { shortBranch } from "../shell/branch";
 import { Icon } from "../shell/Icon";
 import { ProjectBadge } from "../shell/ProjectBadge";
+import { RecapEntries } from "../shell/Recap";
+import { contains, highlight, terms } from "../sidebar/search";
+import { Marked } from "../sidebar/SearchPalette";
 import { Page } from "./Page";
 
 // A row's archive time, in milliseconds; none (an older server) sorts last.
@@ -34,6 +37,16 @@ export function ArchivedPage({
   const { t } = useTranslation("projects");
   const [items, setItems] = useState<SessionSummary[] | null>(null);
   const [error, setError] = useState<ErrorCode | null>(null);
+  const [query, setQuery] = useState("");
+  // The rows whose entries are open, by session id: kept across filtering
+  // and reloads.
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (id: string) =>
+    setOpen((cur) => {
+      const next = new Set(cur);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
 
   useEffect(() => {
     // A reload keeps the list shown until its answer; only the newest
@@ -59,6 +72,23 @@ export function ArchivedPage({
   }, [rev]);
 
   const byId = new Map(projects.map((p) => [p.id, p]));
+  const words = terms(query);
+  // What a row shows of its project: the name, "Other" for a gone one; the
+  // filter looks at the same text.
+  const projectName = (s: SessionSummary) =>
+    byId.get(s.projectId)?.name ?? t("otherProjects", { ns: "sidebar" });
+  // A row stays when every term is in its title, project, full branch or
+  // recap; the order stays (newest archive first).
+  const shown = (items ?? []).filter((s) =>
+    words.every((w) =>
+      [s.title, projectName(s), s.branch, s.recap ?? ""].some((f) =>
+        contains(f, w),
+      ),
+    ),
+  );
+  // The terms marked; without any, the plain text.
+  const mark = (text: string) =>
+    words.length > 0 ? <Marked parts={highlight(text, words)} /> : text;
   return (
     <Page
       title={t("archivedTitle")}
@@ -75,35 +105,82 @@ export function ArchivedPage({
       ) : items.length === 0 ? (
         <p className="page-note">{t("archivedEmpty")}</p>
       ) : (
-        <ul className="arch-list" aria-label={t("archivedTitle")}>
-          {items.map((s) => {
-            const project = byId.get(s.projectId);
-            return (
-              <li key={s.id} className="arch-row">
-                <span className="arch-proj">
-                  <ProjectBadge project={project} />
-                  <span className="nm">
-                    {project?.name ?? t("otherProjects", { ns: "sidebar" })}
-                  </span>
-                </span>
-                <span className="arch-title">{s.title}</span>
-                <span className="arch-branch">
-                  <Icon name="branch" />
-                  <span className="mono" title={s.branch}>
-                    {shortBranch(s.branch)}
-                  </span>
-                </span>
-                <span className="arch-at">
-                  {s.archivedAt
-                    ? t("archivedAt", {
-                        at: formatDateTime(new Date(s.archivedAt)),
-                      })
-                    : null}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
+        <>
+          <label className="arch-filter">
+            <Icon name="search" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t("archivedFilter")}
+              aria-label={t("archivedFilterLabel")}
+              autoComplete="off"
+            />
+            <span className="arch-count">
+              {words.length > 0
+                ? t("archivedShown", {
+                    shown: formatNumber(shown.length),
+                    n: formatNumber(items.length),
+                  })
+                : null}
+            </span>
+          </label>
+          {shown.length === 0 ? (
+            <p className="page-note">{t("archivedNoMatch")}</p>
+          ) : (
+            <ul className="arch-list" aria-label={t("archivedTitle")}>
+              {shown.map((s) => {
+                const isOpen = open.has(s.id);
+                return (
+                  <li
+                    key={s.id}
+                    className={isOpen ? "arch-row open" : "arch-row"}
+                  >
+                    <span className="arch-proj">
+                      <ProjectBadge project={byId.get(s.projectId)} />
+                      <span className="nm">{mark(projectName(s))}</span>
+                    </span>
+                    <span className="arch-title">{mark(s.title)}</span>
+                    <span className="arch-branch">
+                      <Icon name="branch" />
+                      <span className="mono" title={s.branch}>
+                        {mark(shortBranch(s.branch))}
+                      </span>
+                    </span>
+                    <span className="arch-at">
+                      {s.archivedAt
+                        ? t("archivedAt", {
+                            at: formatDateTime(new Date(s.archivedAt)),
+                          })
+                        : null}
+                    </span>
+                    {s.recap && (
+                      <>
+                        <p className="arch-recap">{mark(s.recap)}</p>
+                        <div className="arch-fold fold">
+                          <button
+                            type="button"
+                            className="fold-btn"
+                            aria-expanded={isOpen}
+                            onClick={() => toggle(s.id)}
+                          >
+                            {t("archivedEntries")}
+                            <span className="chev" />
+                          </button>
+                        </div>
+                        {isOpen && (
+                          <div className="arch-entries">
+                            <RecapEntries sessionId={s.id} rev={s.recapAt} />
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
       )}
     </Page>
   );
