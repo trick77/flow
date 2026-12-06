@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -29,6 +30,7 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/hostproto"
 	"github.com/trick77/flow/internal/layout"
+	"github.com/trick77/flow/internal/redact"
 	"github.com/trick77/flow/internal/turnfacts"
 )
 
@@ -98,6 +100,8 @@ type Config struct {
 	// Root is the file system root layout's paths are below (the secrets the host moves in): "" is /, tests point it
 	// at a directory of their own.
 	Root string
+	// Secrets are the secret values this process holds (its credentials), masked in content events.
+	Secrets [][]byte
 }
 
 // Host is one session's host.
@@ -106,6 +110,9 @@ type Host struct {
 	w    *eventlog.Writer
 	mu   sync.Mutex
 	seen map[string]bool
+	// secrets are the values masked in content events (maskedKind): Config.Secrets, the session's secrets moved in,
+	// and those the owner provides while the host runs.
+	secrets redact.Values
 
 	status event.SessionStatus
 	// model is what the session is set to: the spec's, then the log's last settings change; each turn.started
@@ -159,11 +166,15 @@ type Host struct {
 	// the command, not the agent. Not rebuilt from the log: a run dies with the host that started it. detached are
 	// the runs whose command exited while processes it started still run (tool.finished with detached); their
 	// userTools entry stays until the final tool.finished says those are gone.
-	shells       map[string]bool
-	detached     map[string]bool
-	userTools    map[string]string
-	blocks       map[string]string
-	blockOrder   []string
+	shells     map[string]bool
+	detached   map[string]bool
+	userTools  map[string]string
+	blocks     map[string]string
+	blockOrder []string
+	// streams mask the open blocks' deltas as one text each (streamKey), so a secret split across deltas is masked
+	// too; shown is what the live frames of a main-conversation block carried so far, the snapshot's text.
+	streams      map[string]*redact.Stream
+	shown        map[string]string
 	subs         map[chan hostproto.Frame]struct{}
 	shutdownIdle bool
 	// gateFailed: the open turn's last check run (gate.finished) had a non-zero exit, so the turn ends failed.
@@ -220,7 +231,7 @@ func New(cfg Config) (*Host, error) {
 		return nil, err
 	}
 	h := &Host{cfg: cfg, w: w, seen: map[string]bool{}, allowed: map[string]bool{}, status: event.SessionStatusIdle,
-		blocks: map[string]string{}, shells: map[string]bool{}, detached: map[string]bool{}, userTools: map[string]string{}, subs: map[chan hostproto.Frame]struct{}{}, stop: make(chan struct{}),
+		blocks: map[string]string{}, streams: map[string]*redact.Stream{}, shown: map[string]string{}, shells: map[string]bool{}, detached: map[string]bool{}, userTools: map[string]string{}, subs: map[chan hostproto.Frame]struct{}{}, stop: make(chan struct{}),
 		jobsWake: make(chan struct{}, 1), jobsEnd: make(chan struct{}), jobsDone: make(chan struct{}),
 		model: cfg.Spec.Session.Model, effort: cfg.Spec.Session.Effort,
 		mode: cfg.Spec.Session.Mode, modeCap: cfg.Spec.Session.ModeCap, factsOff: map[string]bool{}}
@@ -231,6 +242,7 @@ func New(cfg Config) (*Host, error) {
 	if h.effort == "" {
 		h.effort = event.EffortDefault // a spec from a Flow before efforts
 	}
+	h.loadSecrets()
 	h.recover(events)
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -253,6 +265,61 @@ func New(cfg Config) (*Host, error) {
 			ProviderSessionID: s.Session.ID})
 	}
 	return h, nil
+}
+
+// loadSecrets fills the masked set: the process's own credentials and every secret moved into the session's
+// directory. Its subdirectories are skipped, so a value only staged (.pending) is not masked.
+func (h *Host) loadSecrets() {
+	for _, s := range h.cfg.Secrets {
+		h.secrets.Add(s)
+	}
+	dir := h.path(path.Dir(layout.SecretFile(h.cfg.Spec.Session.ID, "x")))
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			h.cfg.Log.Warn("secrets not read", "path", dir, "err", err)
+		}
+		return
+	}
+	for _, de := range entries {
+		if !de.Type().IsRegular() {
+			continue
+		}
+		p := filepath.Join(dir, de.Name())
+		b, err := os.ReadFile(p) //nolint:gosec // the session's own secrets directory, names from ReadDir
+		if err != nil {
+			h.cfg.Log.Warn("secret not read", "path", p, "err", err)
+			continue
+		}
+		h.secrets.Add(b)
+	}
+}
+
+// maskedKind reports whether the host masks secrets in events of kind k. The host rebuilds its queue, settings and
+// worktrees from the log (recover, observe), and a queued message is delivered from it after a restart: those kinds
+// stay as written. Masked are the kinds that carry agent, tool or free text (a provider's error in a notice, the
+// owner's answer, plan feedback, a deny message, a child's title) and from which the host reads back only codes,
+// decisions and modes, which no secret or token shape matches. permission.requested is read back, but a pending
+// request does not survive a restart, and an allow-always rebuilt from a masked request merely asks again.
+func maskedKind(k event.EventKind) bool {
+	switch k {
+	case event.KindAssistantText, event.KindAssistantThinking, event.KindAssistantTextDelta,
+		event.KindToolStarted, event.KindToolFinished, event.KindProviderPassthrough,
+		event.KindPermissionRequested, event.KindQuestionAsked, event.KindPlanProposed,
+		event.KindTodoUpdated, event.KindScheduleUpdated, event.KindChildReported,
+		event.KindPullRequestsUpdated, event.KindLiveSnapshot,
+		event.KindNotice, event.KindQuestionResolved, event.KindPlanResolved, event.KindPermissionResolved,
+		event.KindChildStarted:
+		return true
+	}
+	return false
+}
+
+// idKey reports whether a payload key holds an id, whose value masking leaves alone: replies name requests,
+// questions and options by id (OpenCode's option id is the option's value), and the host compares them against the
+// unmasked request it holds.
+func idKey(key string) bool {
+	return key == "id" || strings.HasSuffix(key, "Id") || strings.HasSuffix(key, "Ids") || strings.HasSuffix(key, "ID")
 }
 
 // recover replays the log into the host's state: the seen command ids, status, the open turn and request, the queue.
@@ -369,11 +436,18 @@ func (h *Host) write(e event.Event) {
 }
 
 func (h *Host) tryWrite(e event.Event) error {
+	orig := e.Data
+	if maskedKind(e.Kind) {
+		e.Data = h.secrets.MaskFields(e.Data, idKey)
+	}
 	e, err := h.w.Append(e)
 	if err != nil {
 		return err
 	}
-	if p, err := e.Payload(); err == nil {
+	// The host's own state follows what happened, not what was written.
+	o := e
+	o.Data = orig
+	if p, err := o.Payload(); err == nil {
 		h.observe(e.Turn, p)
 	}
 	h.broadcast(hostproto.Frame{Appended: e.Seq})
@@ -478,10 +552,11 @@ func (h *Host) Subscribe() (<-chan hostproto.Frame, func()) {
 	c := make(chan hostproto.Frame, 512)
 	snap := event.LiveSnapshot{Blocks: []event.OpenBlock{}}
 	for _, id := range h.blockOrder {
-		snap.Blocks = append(snap.Blocks, event.OpenBlock{BlockID: id, Text: h.blocks[id]})
+		snap.Blocks = append(snap.Blocks, event.OpenBlock{BlockID: id, Text: h.shown[id]})
 	}
 	if e, err := event.New(h.cfg.Spec.Session.ID, event.KindLiveSnapshot, h.cfg.Now(), snap); err == nil {
 		e.Turn = h.turn
+		e.Data = h.secrets.MaskFields(e.Data, idKey)
 		c <- hostproto.Frame{Live: &e}
 	}
 	h.subs[c] = struct{}{}
@@ -834,6 +909,7 @@ func (h *Host) endRequest() {
 // allow renames layout.SecretPendingFile (the request's layout.SecretKey) to layout.SecretFile of the request's name,
 // atomically in the session's directory, replacing an earlier secret of that name only now; no staged value or a
 // name that is not a layout.ValidName is refused too. The host runs as the agent user, whose directories these are.
+// The host reads the value once to mask it in the session's events.
 func (h *Host) secretReply(r *event.PermissionRequested, p *event.PermissionReply) error {
 	secret := r != nil && r.Kind == event.PermissionKindSecret
 	switch {
@@ -854,11 +930,19 @@ func (h *Host) secretReply(r *event.PermissionRequested, p *event.PermissionRepl
 	}
 	id := h.cfg.Spec.Session.ID
 	from := h.path(layout.SecretPendingFile(id, layout.SecretKey(r.RequestID)))
-	if err := os.Rename(from, h.path(layout.SecretFile(id, in.Name))); err != nil {
+	to := h.path(layout.SecretFile(id, in.Name))
+	if err := os.Rename(from, to); err != nil {
 		// The error names paths only, never a value.
 		h.cfg.Log.Warn("secret not moved in", "request", r.RequestID, "secret", in.Name, "err", err)
 		return &CommandError{Code: hostproto.CodeNotPending, Detail: "no value staged for " + r.RequestID}
 	}
+	// Read where it ended up: the value moved in is the one masked. The secret is granted either way.
+	b, err := os.ReadFile(to) //nolint:gosec // layout path of a validated secret name
+	if err != nil {
+		h.cfg.Log.Warn("secret not read for masking", "request", r.RequestID, "secret", in.Name, "err", err)
+		return nil
+	}
+	h.secrets.Add(b)
 	return nil
 }
 
@@ -1122,6 +1206,7 @@ func (h *Host) endTurn(t event.TurnEnded, cmd string) {
 	h.snaps, h.snapTurn = nil, ""
 	h.lastSnaps = nil
 	h.blocks, h.blockOrder = map[string]string{}, nil
+	h.streams, h.shown = map[string]*redact.Stream{}, map[string]string{}
 	status := event.SessionStatusDone
 	if t.Outcome == event.TurnOutcomeError || t.Outcome == event.TurnOutcomeLost || h.gateFailed {
 		status = event.SessionStatusFailed
@@ -1177,14 +1262,18 @@ func (h *Host) draft(d event.EventDraft) {
 	switch d.Kind {
 	case event.KindAssistantTextDelta:
 		var p event.AssistantTextDelta
+		if json.Unmarshal(d.Data, &p) != nil {
+			h.live(d)
+			return
+		}
 		// A subagent's text is not the agent's: the browser shows it once written, so no snapshot carries it.
-		if d.ParentTool == "" && json.Unmarshal(d.Data, &p) == nil {
+		if d.ParentTool == "" {
 			if _, ok := h.blocks[p.BlockID]; !ok {
 				h.blockOrder = append(h.blockOrder, p.BlockID)
 			}
 			h.blocks[p.BlockID] += p.Text
 		}
-		h.live(d)
+		h.liveDelta(d, p)
 		return
 	case event.KindToolProgress:
 		h.live(d)
@@ -1229,6 +1318,11 @@ func (h *Host) draft(d event.EventDraft) {
 		if json.Unmarshal(d.Data, &p) == nil {
 			delete(h.blocks, p.BlockID)
 			h.blockOrder = slices.DeleteFunc(h.blockOrder, func(id string) bool { return id == p.BlockID })
+			// The durable text, masked whole, replaces the deltas: what the stream still holds back is not lost.
+			delete(h.streams, streamKey(d.ParentTool, p.BlockID))
+			if d.ParentTool == "" {
+				delete(h.shown, p.BlockID)
+			}
 		}
 	case event.KindPermissionResolved, event.KindQuestionResolved, event.KindPlanResolved:
 		if !h.withdraw(d) {
@@ -1386,9 +1480,51 @@ func (h *Host) withdraw(d event.EventDraft) bool {
 }
 
 func (h *Host) live(d event.EventDraft) {
+	if maskedKind(d.Kind) {
+		d.Data = h.secrets.MaskFields(d.Data, idKey)
+	}
+	h.liveAs(d)
+}
+
+// liveAs broadcasts d as a live event as it is.
+func (h *Host) liveAs(d event.EventDraft) {
 	e := event.Event{V: event.Version, TS: h.cfg.Now().UTC(), Session: h.cfg.Spec.Session.ID, Kind: d.Kind,
 		Turn: h.turn, ParentTool: d.ParentTool, Data: d.Data}
 	h.broadcast(hostproto.Frame{Live: &e})
+}
+
+// liveDelta broadcasts a text delta masked through its block's stream: what may still become a secret is held
+// back, and a delta with nothing to show yet sends no frame. p is d's payload.
+func (h *Host) liveDelta(d event.EventDraft, p event.AssistantTextDelta) {
+	key := streamKey(d.ParentTool, p.BlockID)
+	s := h.streams[key]
+	if s == nil {
+		s = h.secrets.Stream()
+		h.streams[key] = s
+	}
+	out := s.Write(p.Text)
+	if d.ParentTool == "" {
+		h.shown[p.BlockID] += out
+	}
+	if out == "" {
+		return
+	}
+	p.Text = out
+	b, err := json.Marshal(p)
+	if err != nil {
+		return
+	}
+	d.Data = b
+	h.liveAs(d)
+}
+
+// streamKey names a block's stream: a subagent's blocks are keyed below their tool, as they share no id space with
+// the agent's own.
+func streamKey(parentTool, blockID string) string {
+	if parentTool == "" {
+		return blockID
+	}
+	return parentTool + "/" + blockID
 }
 
 // Pump feeds the adapter's drafts into the host until ctx ends or the adapter stops; an adapter that stops on its
