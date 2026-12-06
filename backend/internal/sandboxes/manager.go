@@ -134,6 +134,11 @@ type Manager struct {
 	// JanitorEvery is the interval of RunJanitor's passes while the sandbox runs (0: off); JanitorDelay the wait
 	// before the first (0: DefaultJanitorDelay).
 	JanitorEvery, JanitorDelay time.Duration
+	// JanitorCacheLimit is the size in bytes above which the janitor empties one of the home volume's build caches
+	// (0: never); JanitorRetry the interval of the cache-only retries while one was left for later (0:
+	// DefaultJanitorRetry).
+	JanitorCacheLimit int64
+	JanitorRetry      time.Duration
 	// janitoring holds the RunJanitor GoJanitor started.
 	janitoring sync.WaitGroup
 

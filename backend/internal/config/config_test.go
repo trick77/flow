@@ -185,6 +185,21 @@ func TestLoad_janitorHours(t *testing.T) {
 	}
 }
 
+func TestLoad_janitorCacheGB(t *testing.T) {
+	for value, want := range map[string]int{"": 10, "0": 0, "25": 25, "1024": 1024} {
+		cfg, err := Load(lookup(oidcVars(map[string]string{"BACKEND_JANITOR_CACHE_GB": value})))
+		if err != nil || cfg.JanitorCacheGB != want {
+			t.Errorf("%q: %d, %v, want %d", value, cfg.JanitorCacheGB, err, want)
+		}
+	}
+	for _, value := range []string{"-1", "big", "1.5", "10GB", "1025"} {
+		if _, err := Load(lookup(oidcVars(map[string]string{"BACKEND_JANITOR_CACHE_GB": value}))); err == nil ||
+			!strings.Contains(err.Error(), "BACKEND_JANITOR_CACHE_GB") {
+			t.Errorf("%q: %v", value, err)
+		}
+	}
+}
+
 func TestLoad_defaults(t *testing.T) {
 	cfg, err := Load(lookup(oidcVars(nil)))
 	if err != nil {

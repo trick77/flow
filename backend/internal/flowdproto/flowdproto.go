@@ -675,6 +675,10 @@ type JanitorOptions struct {
 	// SkipReleases leaves the releases and the OpenCode retries alone: the Docker-only call Flow makes without its
 	// sandbox lock, since a prune may take minutes and must not hold up a session's start.
 	SkipReleases bool `json:"skipReleases,omitempty"`
+	// SkipDisk leaves the home volume's caches alone.
+	SkipDisk bool `json:"skipDisk,omitempty"`
+	// CacheLimitBytes is the size above which a cache is emptied; 0 empties none.
+	CacheLimitBytes int64 `json:"cacheLimitBytes,omitempty"`
 }
 
 // JanitorReport is what one Janitor pass removed. Docker holds the prune commands' summary lines (empty: Docker
@@ -684,6 +688,10 @@ type JanitorReport struct {
 	FreedBytes      int64    `json:"freedBytes"`
 	Docker          string   `json:"docker,omitempty"`
 	OpenCodeDropped int      `json:"openCodeDropped"`
+	// CachesEmptied names the caches emptied in this pass, CachesDeferred those over the limit left for a later
+	// pass because something ran in the sandbox.
+	CachesEmptied  []string `json:"cachesEmptied,omitempty"`
+	CachesDeferred []string `json:"cachesDeferred,omitempty"`
 }
 
 // Listener is a TCP port listening inside the sandbox that a preview may reach.

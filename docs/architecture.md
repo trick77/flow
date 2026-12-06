@@ -1003,14 +1003,21 @@ holds: not the `/opt/flow/bin` target, not flowd's own, none a live process runs
 (`/proc/*/exe`, `/proc/*/cmdline`), none a loaded `flow-*` unit's `ExecStart` names, none younger than 15 minutes;
 a keep-set it cannot read whole removes nothing. Then, when `docker info` answers, `docker image prune -af` and
 `docker builder prune -af` (both `--filter until=168h`) and `docker volume prune -f` (anonymous volumes only), and a
-retry of every OpenCode delete left in `/var/lib/flow/opencode-drop/`. Flow runs it every `BACKEND_JANITOR_HOURS`
-(default 24, 0 off; first pass 5 minutes after start) on the sandbox while warm and running (a stopped one is never
-started for it) as two calls: releases and OpenCode retries under the sandbox's lock, the one its delivery of a release
-holds, then Docker without it (a prune may take minutes and must not hold up a session's start). After every
-bring-up it makes only the first (right after a start every container without a restart policy is exited, so its
-image would look unused). One `janitor` log record per sandbox and run. Never touched by it: containers (no `container
-prune`, no `system prune`: a stopped compose stack and its volumes survive; an archive removes its session's own), named volumes, the home volume's
-caches, metering. At every start Flow also lists its Incus project and logs every instance no sandbox row names
+retry of every OpenCode delete left in `/var/lib/flow/opencode-drop/`. Last, each of the home volume's build caches
+(`cache/go-mod`, `cache/npm`, `cache/go-build`, `cache/golangci-lint`, nothing else below `/srv/flow-home`) larger
+than `BACKEND_JANITOR_CACHE_GB` (default 10, 0 off) is emptied on its own: every entry goes, never through a link,
+the directory with its owner and mode stays. Only while the sandbox is quiet: no session host, no job and no terminal
+unit active or activating (an OpenCode agent's processes left in `flow-opencode.service` do not count, they outlive
+an idle stop); a question that fails counts as busy. A cache left for that reason is reported deferred. Flow runs it
+every `BACKEND_JANITOR_HOURS` (default 24, 0 off; first pass 5 minutes after start) on the sandbox while warm and
+running (a stopped one is never started for it) as two calls: releases and OpenCode retries under the sandbox's lock,
+the one its delivery of a release holds, then Docker and the caches without it (a prune may take minutes and must
+not hold up a session's start). While the last pass deferred a cache, a cache-only call follows every hour until one
+defers none; that state is in memory only, a Flow restart starts over with the first pass. After every bring-up it
+makes only the first call (right after a start every container without a restart policy is exited, so its image
+would look unused). One `janitor` log record per sandbox and run. Never touched by it: containers (no `container
+prune`, no `system prune`: a stopped compose stack and its volumes survive; an archive removes its session's own), named volumes,
+metering. At every start Flow also lists its Incus project and logs every instance no sandbox row names
 (`janitor: orphan instance`), whatever the interval; it never deletes one, since a dev and a production Flow may
 share the project. Everything is best effort and logged.
 
