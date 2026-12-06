@@ -19,7 +19,7 @@ import type {
   Project,
   Session,
 } from "../api/types.gen";
-import { AgentIcon, useAgentName } from "../shell/AgentIcon";
+import { AgentPill, useAgentName } from "../shell/AgentPill";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { MenuButton } from "../shell/drawer";
 import { Icon } from "../shell/Icon";
@@ -383,7 +383,6 @@ export function NewSession({
       p.provider === "claude" ? "agentUnavailable" : "agentNoKey",
     );
     const group = agentName(p.provider);
-    const groupIcon = <AgentIcon provider={p.provider} decorative />;
     return [
       ...p.models.map((m) => ({
         value: choiceKey(p.provider, m.id),
@@ -391,7 +390,6 @@ export function NewSession({
         description: p.available ? (m.via ?? undefined) : unavailable,
         disabled: !p.available,
         group,
-        groupIcon,
       })),
       ...(p.compositions ?? []).map((c) => ({
         value: choiceKey(p.provider, c.id),
@@ -401,7 +399,6 @@ export function NewSession({
           : unavailable,
         disabled: !p.available || !c.available,
         group,
-        groupIcon,
       })),
     ];
   });
@@ -580,7 +577,7 @@ export function NewSession({
           >
             {composition ? (
               <>
-                <AgentIcon
+                <AgentPill
                   provider={choice.provider.provider}
                   role="orchestrator"
                 />
@@ -588,8 +585,15 @@ export function NewSession({
               </>
             ) : (
               <>
-                <AgentIcon provider={choice.provider.provider} />
-                <span>{choice.model.label}</span>
+                <AgentPill provider={choice.provider.provider} />
+                <span>
+                  <span className="long">
+                    {t("agentPrefix", {
+                      agent: agentName(choice.provider.provider),
+                    })}
+                  </span>
+                  {choice.model.label}
+                </span>
               </>
             )}
             {chosenEffort && chosenEffort !== "default" && (
