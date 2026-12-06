@@ -4,6 +4,14 @@ export const sidebar = {
   label: "Sessions",
   listLabel: "Session list",
   newSession: "New session",
+  // New session's popup: the project to start it in.
+  launcherLabel: "New session in project",
+  launcherPlaceholder: "New session in…",
+  launcherRecent: "Recent",
+  launcherAll: "All projects",
+  launcherNone: "No project matches.",
+  launcherOpen_one: "{{n}} open session",
+  launcherOpen_other: "{{n}} open sessions",
   search: "Search sessions",
   // The search button's tooltip, with the platform's shortcut.
   searchTitle: "Search sessions ({{shortcut}})",

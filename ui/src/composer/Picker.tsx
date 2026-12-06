@@ -100,7 +100,7 @@ function revealIn(box: HTMLElement, el: HTMLElement) {
 
 // matches: every word of the query occurs in the option's label or
 // description, ignoring case.
-function matches(o: PickerOption<string>, query: string): boolean {
+export function matches(o: PickerOption<string>, query: string): boolean {
   const text = `${o.label} ${o.description ?? ""}`.toLocaleLowerCase();
   return query
     .toLocaleLowerCase()

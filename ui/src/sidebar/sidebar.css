@@ -4,8 +4,37 @@
   justify-content: space-between;
 }
 .sb-tools {
+  position: relative;
   flex: 0 0 auto;
   padding: 2px 10px 4px;
+}
+/* New session opens the project launcher (ProjectLauncher.tsx, the
+   composer's .pop surface): below the button, as wide as the sidebar's
+   tools; in the rail beside its button, out over the main area (the
+   sidebar clips its overflow only while none is open). */
+.nav-row svg.new-chev {
+  width: 13px;
+  height: 13px;
+  color: var(--color-faint);
+}
+.launcher.tools-launcher {
+  top: calc(100% + 4px);
+  left: 10px;
+  right: 10px;
+  width: auto;
+  max-height: min(70vh, 560px);
+}
+.launch-wrap {
+  position: relative;
+}
+.launcher.rail-launcher {
+  top: 0;
+  left: calc(100% + 6px);
+  width: 300px;
+  max-height: min(70vh, 560px);
+}
+.sidebar:has(.rail-launcher) {
+  overflow: visible;
 }
 .nav-row {
   display: flex;

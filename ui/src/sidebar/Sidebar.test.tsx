@@ -369,11 +369,61 @@ describe("Sidebar", () => {
     expect(screen.getByText(en.empty)).toBeInTheDocument();
   });
 
-  it("starts a plain new session from New session, no project given", () => {
-    const { props } = renderSidebar({ sessions: [] });
-    expect(screen.getAllByText(en.empty)).toHaveLength(4);
-    fireEvent.click(screen.getByRole("button", { name: en.newSession }));
+  it("opens the project launcher from New session, a pick starts there", () => {
+    const { props } = renderSidebar({ selectedId: "b1" });
+    const btn = screen.getByRole("button", { name: en.newSession });
+    expect(btn).toHaveAttribute("aria-haspopup", "dialog");
+    expect(btn).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(btn);
+    expect(btn).toHaveAttribute("aria-expanded", "true");
+    expect(props.onNewSession).not.toHaveBeenCalled();
+    const launcher = screen.getByRole("dialog", { name: en.launcherLabel });
+    const input = within(launcher).getByRole("combobox");
+    expect(input).toHaveFocus();
+    // The selected session's project is active.
+    const active = input.getAttribute("aria-activedescendant") as string;
+    expect(document.getElementById(active)).toHaveTextContent("beta");
+
+    // Escape closes it, focus back on the button.
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: en.launcherLabel })).toBeNull();
+    expect(btn).toHaveFocus();
+
+    // A click on the button again closes it too.
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    expect(screen.queryByRole("dialog", { name: en.launcherLabel })).toBeNull();
+
+    // A mousedown outside closes it.
+    fireEvent.click(btn);
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("dialog", { name: en.launcherLabel })).toBeNull();
+
+    fireEvent.click(btn);
+    fireEvent.click(screen.getAllByRole("option", { name: /alpha/ })[0]);
+    expect(props.onNewSession).toHaveBeenCalledWith("pa");
+    expect(screen.queryByRole("dialog", { name: en.launcherLabel })).toBeNull();
+  });
+
+  it("opens the project launcher from the rail's New session", () => {
+    const { props } = renderSidebar({ rail: true });
+    const btn = screen.getByRole("button", { name: en.newSession });
+    expect(btn).toHaveAttribute("aria-haspopup", "dialog");
+    fireEvent.click(btn);
+    const launcher = screen.getByRole("dialog", { name: en.launcherLabel });
+    fireEvent.click(
+      within(launcher).getAllByRole("option", { name: /beta/ })[0],
+    );
+    expect(props.onNewSession).toHaveBeenCalledWith("pb");
+  });
+
+  it("starts a plain new session from New session without any project", () => {
+    const { props } = renderSidebar({ sessions: [], projects: [] });
+    const btn = screen.getByRole("button", { name: en.newSession });
+    expect(btn).not.toHaveAttribute("aria-haspopup");
+    fireEvent.click(btn);
     expect(props.onNewSession).toHaveBeenCalledWith(undefined);
+    expect(screen.queryByRole("dialog", { name: en.launcherLabel })).toBeNull();
   });
 
   it("collapses to the rail: icons, sessions with status dots, the account", () => {
@@ -408,7 +458,8 @@ describe("Sidebar", () => {
     const newBtn = screen.getByRole("button", { name: en.newSession });
     expect(newBtn).toHaveAttribute("aria-current", "page");
     fireEvent.click(newBtn);
-    expect(props.onNewSession).toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole("option", { name: /alpha/ })[0]);
+    expect(props.onNewSession).toHaveBeenCalledWith("pa");
     fireEvent.click(screen.getByRole("button", { name: "Account: owner" }));
     expect(props.onOpenSettings).toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: en.search }));
@@ -459,6 +510,8 @@ describe("Sidebar", () => {
     expect(props.onSelect).toHaveBeenCalledWith("b1");
     expect(props.onCloseDrawer).toHaveBeenCalledTimes(3);
     fireEvent.click(screen.getByRole("button", { name: en.newSession }));
+    fireEvent.click(screen.getAllByRole("option", { name: /alpha/ })[0]);
+    expect(props.onNewSession).toHaveBeenCalledWith("pa");
     expect(props.onCloseDrawer).toHaveBeenCalledTimes(4);
     fireEvent.click(account);
     fireEvent.click(
