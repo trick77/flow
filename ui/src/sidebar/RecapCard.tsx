@@ -31,6 +31,17 @@ interface Shown {
   top: number;
 }
 
+// The session the timer runs for or the card shows (a second show for it,
+// focus after mouseenter, changes nothing), its project, and the card once
+// it is placed.
+interface State {
+  armed: string | null;
+  project?: string;
+  shown: Shown | null;
+}
+
+const EMPTY: State = { armed: null, shown: null };
+
 // useRecapCard is the sidebar's one hover card: show(session, el) arms it for
 // a row or rail tile, hide() drops it. The card appears after
 // RECAP_CARD_DELAY at rest beside the sidebar and goes with the pointer, on
@@ -51,11 +62,9 @@ export function useRecapCard(
 } {
   const { t } = useTranslation("sidebar");
   const id = useId();
-  const [shown, setShown] = useState<Shown | null>(null);
+  const [state, setState] = useState<State>(EMPTY);
+  const { armed, shown } = state;
   const timer = useRef<number | undefined>(undefined);
-  // The session the timer runs for or the card shows: a second show for it
-  // (focus after mouseenter) changes nothing.
-  const armed = useRef<string | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
 
   const clear = useCallback(() => {
@@ -65,43 +74,55 @@ export function useRecapCard(
 
   const hide = useCallback(() => {
     clear();
-    armed.current = null;
-    setShown(null);
+    setState(EMPTY);
   }, [clear]);
 
   const show = useCallback(
     (session: SessionSummary, el: HTMLElement, project?: string) => {
-      if (!enabled || armed.current === session.id) return;
+      if (!enabled || armed === session.id) return;
       clear();
-      armed.current = session.id;
-      setShown(null);
+      setState({ armed: session.id, project, shown: null });
       timer.current = window.setTimeout(() => {
         timer.current = undefined;
         // The row left the list while the timer ran.
         if (!el.isConnected) {
-          armed.current = null;
+          setState(EMPTY);
           return;
         }
         // Beside the sidebar, not the row: a row beside the list's
         // scrollbar ends short of the sidebar's edge.
         const side = (el.closest(".sidebar") ?? el).getBoundingClientRect();
         const top = el.getBoundingClientRect().top;
-        setShown({ id: session.id, project, el, left: side.right + GAP, top });
+        const placed = {
+          id: session.id,
+          project,
+          el,
+          left: side.right + GAP,
+          top,
+        };
+        setState((s) => (s.armed === session.id ? { ...s, shown: placed } : s));
       }, RECAP_CARD_DELAY);
     },
-    [enabled, clear],
+    [enabled, armed, clear],
   );
 
-  // The timer goes with the sidebar.
+  // The current summary: a card shows what the list says now. A session gone
+  // from the list, or a full row's session without a recap, shows none, and
+  // is dropped for good: armed or shown, it does not come back by itself
+  // when the list has it again, and a new show for it starts over.
+  const live =
+    armed !== null ? sessions.find((s) => s.id === armed) : undefined;
+  const qualifies = !!live && (state.project !== undefined || !!live.recap);
+  if (armed !== null && !qualifies) setState(EMPTY);
+
+  // The timer goes with the armed session and with the sidebar.
+  useEffect(() => {
+    if (armed === null) clear();
+  }, [armed, clear]);
   useEffect(() => clear, [clear]);
 
-  // The current summary: a card shows what the list says now. A session gone
-  // from the list, or a full row's session without a recap, shows none.
-  const live = shown ? sessions.find((s) => s.id === shown.id) : undefined;
   const visible =
-    shown && live && (shown.project !== undefined || live.recap)
-      ? { ...shown, session: live }
-      : null;
+    shown && live && qualifies ? { ...shown, session: live } : null;
 
   // Kept inside the viewport: measured once it is laid out, before paint.
   useLayoutEffect(() => {

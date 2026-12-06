@@ -16,10 +16,10 @@ import { ProjectBadge } from "../shell/ProjectBadge";
 import { Icon } from "../shell/Icon";
 import { NARROW, useMediaQuery } from "../shell/useMediaQuery";
 import { searchProjects, searchSessions, type Part } from "./search";
+import { statusClass, statusKey } from "./status";
 
 // The recap snippet's width on a narrow screen (search.ts snippet).
 const NARROW_RECAP = 80;
-import { statusClass, statusKey } from "./status";
 
 // The list grows and shrinks with its content up to this share of the
 // viewport, then scrolls.
