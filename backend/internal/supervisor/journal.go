@@ -37,9 +37,11 @@ func (s *Supervisor) Journal(ctx context.Context, q flowdproto.JournalQuery) ([]
 	if q.Unit == "docker" && s.rootlessDocker() {
 		// The rootless daemon is the agent's user unit: root reads it by these fields; -u shows only the masked
 		// system unit's old lines, --user-unit nothing. The daemon's own lines carry _SYSTEMD_USER_UNIT, the user
-		// manager's about the unit (start, failure, start limit) USER_UNIT: "+" ORs the two groups.
+		// manager's about the unit (start, failure, start limit) USER_UNIT: "+" ORs the two groups. USER_UNIT is a
+		// field any process may set: only the user manager's own (its init.scope) counts.
 		uid := "_UID=" + strconv.Itoa(layout.AgentUID)
-		args = []string{"_SYSTEMD_USER_UNIT=" + unit, uid, "+", "USER_UNIT=" + unit, uid}
+		args = []string{"_SYSTEMD_USER_UNIT=" + unit, uid, "+", "USER_UNIT=" + unit, "_SYSTEMD_USER_UNIT=init.scope",
+			uid}
 	}
 	args = append(args, "-o", "short-iso", "-n", strconv.Itoa(journalCount(q.Lines)), "--no-pager", "-q")
 	if !q.Since.IsZero() {

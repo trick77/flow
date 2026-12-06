@@ -393,6 +393,100 @@ func TestRemoveSessionContainers_rootless(t *testing.T) {
 	}
 }
 
+// systemctlRunner answers the rootless daemon's state query with out (or err) and records what ran.
+type systemctlRunner struct {
+	mu   sync.Mutex
+	out  string
+	err  error
+	cmds []Cmd
+}
+
+func (r *systemctlRunner) Run(_ context.Context, c Cmd) ([]byte, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cmds = append(r.cmds, c)
+	if c.Name != "systemctl" {
+		return nil, errors.New("unexpected command " + c.Name)
+	}
+	return []byte(r.out), r.err
+}
+
+func (r *systemctlRunner) ran() []Cmd {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.cmds)
+}
+
+// The rootless daemon unreachable (socket missing, or a stale one nothing listens on) asks its user unit as root:
+// down with nothing starting it is nothing to remove, any other answer is an error the archive retries.
+func TestRemoveSessionContainers_rootlessDown(t *testing.T) {
+	t.Parallel()
+	dirs := []string{layout.SessionDir(testPD, "demo")}
+	wantArgs := []string{"--machine=flow@.host", "--user", "show", "docker.service", "-p", "ActiveState", "-p", "Job"}
+	for _, tc := range []struct {
+		name    string
+		stale   bool
+		out     string
+		runErr  error
+		wantErr bool
+	}{
+		{name: "missing inactive", out: "ActiveState=inactive\nJob=\n"},
+		{name: "missing failed", out: "ActiveState=failed\nJob=\n"},
+		{name: "missing active", out: "ActiveState=active\nJob=\n", wantErr: true},
+		{name: "missing inactive job queued", out: "ActiveState=inactive\nJob=123\n", wantErr: true},
+		{name: "missing systemctl fails", runErr: errors.New("Failed to connect to bus"), wantErr: true},
+		{name: "stale inactive", stale: true, out: "ActiveState=inactive\nJob=\n"},
+		{name: "stale active", stale: true, out: "ActiveState=active\nJob=\n", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeDockerUserUnit(t, root)
+			run := &systemctlRunner{out: tc.out, err: tc.runErr}
+			s := New(Options{Root: root, Run: run, Log: slog.New(slog.DiscardHandler)})
+			s.rootlessSock = filepath.Join(root, "missing.sock")
+			if tc.stale {
+				s.rootlessSock = staleSocket(t)
+			}
+			err := s.removeSessionContainers(context.Background(), dirs)
+			if (err != nil) != tc.wantErr {
+				t.Errorf("err %v, want error %v", err, tc.wantErr)
+			}
+			cmds := run.ran()
+			if len(cmds) != 1 || cmds[0].AsAgent || !slices.Equal(cmds[0].Args, wantArgs) {
+				t.Errorf("ran %+v, want one systemctl %q as root", cmds, wantArgs)
+			}
+		})
+	}
+	// Rootful: a missing socket is no Docker in the sandbox, without asking any unit.
+	run := &systemctlRunner{out: "ActiveState=active\nJob=\n"}
+	s := New(Options{Root: t.TempDir(), Run: run, Log: slog.New(slog.DiscardHandler)})
+	s.dockerSock = filepath.Join(t.TempDir(), "missing.sock")
+	if err := s.removeSessionContainers(context.Background(), dirs); err != nil || len(run.ran()) != 0 {
+		t.Errorf("rootful socket missing: %v, ran %+v", err, run.ran())
+	}
+}
+
+// staleSocket is a unix socket file nothing listens on, as a crashed daemon leaves it.
+func staleSocket(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "dk") // unix socket paths are short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "docker.sock")
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
+	if err != nil {
+		t.Skipf("unix socket: %v", err)
+	}
+	ln.SetUnlinkOnClose(false)
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return sock
+}
+
 // No Docker socket (no Docker in the sandbox) is nothing to remove.
 func TestRemoveSessionContainers_noSocket(t *testing.T) {
 	t.Parallel()
