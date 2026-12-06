@@ -25,8 +25,6 @@ const (
 )
 
 const (
-	// recapReadWait bounds one read of a session's log delta.
-	recapReadWait = 30 * time.Second
 	// recapParallel is how many sessions one pass recaps at a time: each holds a helper call.
 	recapParallel = 2
 	// recapMaxChunks bounds the calls of one run; the rest of a long delta waits for the next pass.
@@ -36,16 +34,27 @@ const (
 	recapSmallRunes = 200
 	// recapMaxShrink is the highest power of two the budget is divided by after failures.
 	recapMaxShrink = 3
-	// recapPauseAfter consecutive failures pause a session, for recapPauses in turn (the last one repeats).
+	// recapPauseAfter consecutive failures pause a session, for recapPauses in turn.
 	recapPauseAfter = 3
 )
 
+// recapReadWait bounds one read of a session's log delta (a var: tests shorten it).
+var recapReadWait = 30 * time.Second
+
+// recapPauses are the pauses after recapPauseAfter failures on one cursor. A session that failed through all of them
+// has its first stage skipped by the next run: a stage the model never answers (a content filter) would otherwise
+// hold back every later turn and repeat a paid call for good.
 var recapPauses = []time.Duration{10 * time.Minute, time.Hour, 6 * time.Hour}
 
-// recapFail is a session's failures since its last recap: n shrinks the next call's budget, until pauses it.
+// recapSkipAfter is the failure count on one cursor at which the next run skips the first stage.
+var recapSkipAfter = recapPauseAfter + len(recapPauses)
+
+// recapFail is a session's model failures on the cursor seq since its last recap: n shrinks the next call's budget,
+// until pauses it. Counts on another cursor do not apply.
 type recapFail struct {
 	n     int
 	until time.Time
+	seq   int64
 }
 
 // recapTurn is one finished turn's items; to is the seq of its turn.ended.
@@ -139,22 +148,23 @@ func (s *Service) RecapPass(ctx context.Context) (int, error) {
 }
 
 // recapPick prunes the failure and busy state to the due list (an archived or deleted session leaves nothing
-// behind) and marks busy the due sessions neither busy nor paused, which it returns.
+// behind) and failures counted on another cursor, and marks busy the due sessions neither busy nor paused, which it
+// returns.
 func (s *Service) recapPick(due []Session) []Session {
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ids := make(map[string]bool, len(due))
+	cursor := make(map[string]int64, len(due))
 	for _, se := range due {
-		ids[se.ID] = true
+		cursor[se.ID] = se.RecapSeq
 	}
-	for id := range s.recapFails {
-		if !ids[id] {
+	for id, f := range s.recapFails {
+		if seq, ok := cursor[id]; !ok || seq != f.seq {
 			delete(s.recapFails, id)
 		}
 	}
 	for id := range s.recapBusy {
-		if !ids[id] {
+		if _, ok := cursor[id]; !ok {
 			delete(s.recapBusy, id)
 		}
 	}
@@ -178,32 +188,39 @@ func (s *Service) recapDone(id string) {
 	delete(s.recapBusy, id)
 }
 
-// recapDivisor is what the delta budget is divided by after the session's failures: an input the model keeps
-// choking on shrinks.
-func (s *Service) recapDivisor(id string) int {
+// recapFailures is the session's model failures on cursor seq.
+func (s *Service) recapFailures(id string, seq int64) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return 1 << min(s.recapFails[id].n, recapMaxShrink)
+	if f, ok := s.recapFails[id]; ok && f.seq == seq {
+		return f.n
+	}
+	return 0
 }
 
-// recapFailed counts a failure; from the recapPauseAfter-th on in a row the session pauses. Nothing reaches the owner.
-func (s *Service) recapFailed(id string, why error) {
+// recapFailed counts a model failure on cursor seq; from the recapPauseAfter-th on in a row the session pauses, and
+// once it went through every pause the next run skips the stage instead. Nothing reaches the owner.
+func (s *Service) recapFailed(id string, seq int64) {
 	s.mu.Lock()
 	if s.recapFails == nil {
 		s.recapFails = map[string]recapFail{}
 	}
 	f := s.recapFails[id]
+	if f.seq != seq {
+		f = recapFail{seq: seq}
+	}
 	f.n++
-	if f.n >= recapPauseAfter {
-		f.until = s.now().Add(recapPauses[min(f.n-recapPauseAfter, len(recapPauses)-1)])
+	f.until = time.Time{}
+	if f.n >= recapPauseAfter && f.n < recapSkipAfter {
+		f.until = s.now().Add(recapPauses[f.n-recapPauseAfter])
 	}
 	s.recapFails[id] = f
 	s.mu.Unlock()
-	if f.n >= recapPauseAfter {
-		s.Log.Warn("session recap paused", "session", id, "failures", f.n, "until", f.until, "err", why)
+	if !f.until.IsZero() {
+		s.Log.Warn("session recap paused", "session", id, "failures", f.n, "until", f.until)
 		return
 	}
-	s.Log.Debug("session recap failed", "session", id, "failures", f.n, "err", why)
+	s.Log.Debug("session recap failed", "session", id, "failures", f.n)
 }
 
 func (s *Service) recapSucceeded(id string) {
@@ -212,38 +229,51 @@ func (s *Service) recapSucceeded(id string) {
 	delete(s.recapFails, id)
 }
 
-var (
-	errRecapUnusable = errors.New("no usable recap")
-	errRecapNoTurn   = errors.New("no finished turn in the log past the recap cursor")
-)
+// errRecapNoTurn: the log holds no turn.ended past the cursor up to the row's turn_end_seq.
+var errRecapNoTurn = errors.New("no finished turn in the log past the recap cursor")
 
 // recapOne recaps the session's finished turns past its cursor in up to recapMaxChunks calls; the count of entries
 // stored. Nothing is stored once ctx ended: the database closes next, and the call is redone after the restart.
 func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) int {
-	evs, err := s.recapRead(ctx, api, se)
-	if err != nil {
+	fails := s.recapFailures(se.ID, se.RecapSeq)
+	budget := helper.RecapDeltaRunes / (1 << min(fails, recapMaxShrink))
+	chunks, err := s.recapRead(ctx, api, se, budget)
+	if errors.Is(err, errRecapNoTurn) {
+		// Nothing up to turn_end_seq can be recapped; without the move the session would be read every pass.
 		if ctx.Err() == nil {
-			s.recapFailed(se.ID, err)
+			s.Log.Warn("session recap: no finished turn in the log, cursor moved", "session", se.ID,
+				"from", se.RecapSeq+1, "to", se.TurnEndSeq)
+			if _, err := s.Store.AddRecap(ctx, se.ID, se.RecapSeq, se.TurnEndSeq, "", ""); err != nil {
+				s.recapStoreFailed(ctx, se.ID, err)
+			}
 		}
 		return 0
 	}
-	budget := helper.RecapDeltaRunes / s.recapDivisor(se.ID)
-	chunks := recapChunks(recapTurns(evs), budget)
-	if len(chunks) == 0 { // the log holds no turn.ended up to the row's: counted, so the session pauses
-		s.recapFailed(se.ID, errRecapNoTurn)
+	if err != nil {
+		// flowd unreachable, the sandbox stopping, the read bound: no fault of the input, the next pass reads again.
+		if ctx.Err() == nil {
+			s.Log.Debug("session recap: reading the log", "session", se.ID, "err", err)
+		}
 		return 0
 	}
+	skip := fails >= recapSkipAfter
 	after, recap := se.RecapSeq, se.Recap
-	stored, published := 0, false
+	stored := 0
 	for _, c := range chunks {
 		if ctx.Err() != nil {
 			break
 		}
-		if recapSmall(c.items) {
+		if skip || recapSmall(c.items) {
 			applied, err := s.Store.AddRecap(ctx, se.ID, after, c.to, "", "")
 			if err != nil || !applied {
 				s.recapStoreFailed(ctx, se.ID, err)
 				break
+			}
+			if skip {
+				s.Log.Warn("session recap: stage skipped after failing through every pause", "session", se.ID,
+					"from", after+1, "to", c.to)
+				s.recapSucceeded(se.ID)
+				skip = false
 			}
 			after = c.to
 			continue
@@ -258,12 +288,12 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 			texts[i] = e.Text
 		}
 		res, ok := s.Recaps.Recap(ctx, se.ID, se.ProjectID, helper.RecapInput{Title: se.Title, Entries: texts,
-			Delta: c.items})
+			Delta: c.items, Recap: recap})
 		if ctx.Err() != nil {
 			break
 		}
 		if !ok {
-			s.recapFailed(se.ID, errRecapUnusable)
+			s.recapFailed(se.ID, after)
 			break
 		}
 		next := nextRecap(recap, res)
@@ -275,11 +305,13 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 		s.recapSucceeded(se.ID)
 		stored++
 		if next != "" {
-			recap, published = next, true
+			recap = next
 		}
 		after = c.to
 	}
-	if published && se.ArchivedAt == nil { // Publish reports an archived session as removed
+	// Every entry stored moved recap_at, which the UI reloads the entries on. Publish reports an archived session as
+	// removed.
+	if stored > 0 && se.ArchivedAt == nil {
 		s.Publish(ctx, se.ID)
 	}
 	return stored
@@ -307,113 +339,155 @@ func nextRecap(old string, res helper.RecapResult) string {
 	return ""
 }
 
-// recapRead reads the session's log past its cursor up to its last finished turn, in the pattern of readSchedule.
-// Events after TurnEndSeq belong to a turn not finished when the row was read: never half a turn.
-func (s *Service) recapRead(ctx context.Context, api flowdproto.API, se Session) ([]event.Event, error) {
+// recapRead reads the session's log past its cursor and folds it into chunks as it arrives, so a long log is never
+// held: it stops at the row's turn_end_seq (events after it belong to a turn not finished when the row was read,
+// never half a turn) or once the chunks are full. A read cut off by recapReadWait with a finished turn collected is
+// used; errRecapNoTurn when the log ended without one.
+func (s *Service) recapRead(ctx context.Context, api flowdproto.API, se Session, budget int) ([]recapChunk, error) {
 	rctx, cancel := context.WithTimeout(ctx, recapReadWait)
 	defer cancel()
-	var out []event.Event
+	f := recapFolder{pack: recapPacker{budget: budget}}
+	var readErr error
 	for e, err := range api.Events(rctx, se.ID, se.RecapSeq) {
 		if err != nil {
-			return nil, fmt.Errorf("reading the log for a recap: %w", err)
+			readErr = err
+			break
 		}
 		if e.Kind == event.KindStreamCaughtUp || e.Seq > se.TurnEndSeq {
 			break
 		}
-		out = append(out, e)
-		if e.Seq >= se.TurnEndSeq {
+		f.add(e)
+		if f.pack.full || e.Seq >= se.TurnEndSeq {
 			break
 		}
 	}
-	if rctx.Err() != nil {
-		return nil, fmt.Errorf("reading the log for a recap: %w", rctx.Err())
+	if readErr == nil {
+		readErr = rctx.Err()
 	}
-	return out, nil
+	if readErr != nil {
+		// Only the read's own bound leaves a usable part; a failed stream or the end of ctx do not.
+		if ctx.Err() == nil && rctx.Err() != nil && f.pack.any() {
+			return f.pack.result(), nil
+		}
+		return nil, fmt.Errorf("reading the log for a recap: %w", readErr)
+	}
+	if !f.pack.any() {
+		return nil, errRecapNoTurn
+	}
+	return f.pack.result(), nil
 }
 
-// recapTurns groups the events into finished turns, each ending at its turn.ended; an unfinished turn's events are
-// dropped. Owner messages and commits keep their place, the last pull request snapshot and the agent's last top-level
-// reply close the turn. A subagent's text and a child's report are left out.
-func recapTurns(evs []event.Event) []recapTurn {
-	var (
-		turns []recapTurn
-		cur   []helper.RecapItem
-		agent string
-		prs   *event.PullRequestsUpdated
-	)
-	for _, e := range evs {
-		if e.Kind == event.KindTurnEnded {
-			if prs != nil {
-				for _, it := range prs.Items {
-					if it.Number > 0 {
-						cur = append(cur, helper.RecapItem{Kind: helper.RecapPullRequest,
-							Text: fmt.Sprintf("%s #%d %s (%s)", it.Repo, it.Number, it.Title, it.State)})
-					}
+// recapFolder groups events into finished turns as they are read, each ending at its turn.ended, and hands each to
+// the packer; an unfinished turn's events are dropped. Owner messages and commits keep their place, the last pull
+// request snapshot and the agent's last top-level reply close the turn. A subagent's text and a child's report are
+// left out, and every text is kept only up to helper.RecapItemRunes, as the helper cuts it anyway.
+type recapFolder struct {
+	pack  recapPacker
+	cur   []helper.RecapItem
+	agent string
+	prs   *event.PullRequestsUpdated
+}
+
+func (f *recapFolder) add(e event.Event) {
+	switch e.Kind {
+	case event.KindTurnEnded:
+		items := f.cur
+		if f.prs != nil {
+			for _, it := range f.prs.Items {
+				if it.Number > 0 {
+					items = append(items, recapItem(helper.RecapPullRequest,
+						fmt.Sprintf("%s #%d %s (%s)", it.Repo, it.Number, it.Title, it.State)))
 				}
 			}
-			if agent != "" {
-				cur = append(cur, helper.RecapItem{Kind: helper.RecapAgent, Text: agent})
-			}
-			turns = append(turns, recapTurn{items: cur, to: e.Seq})
-			cur, agent, prs = nil, "", nil
-			continue
 		}
-		switch e.Kind {
-		case event.KindMessageUser, event.KindAssistantText, event.KindCommitsAdded, event.KindPullRequestsUpdated:
-		default:
-			continue
+		if f.agent != "" {
+			items = append(items, recapItem(helper.RecapAgent, f.agent))
 		}
-		p, err := e.Payload()
-		if err != nil {
-			continue
+		f.pack.add(recapTurn{items: items, to: e.Seq})
+		f.cur, f.agent, f.prs = nil, "", nil
+		return
+	case event.KindAssistantText:
+		if e.ParentTool != "" {
+			return
 		}
-		switch p := p.(type) {
-		case *event.UserMessage:
-			if p.Origin == event.MessageOriginUser || p.Origin == event.MessageOriginParentSession {
-				cur = append(cur, helper.RecapItem{Kind: helper.RecapOwner, Text: p.Text})
-			}
-		case *event.AssistantText:
-			if e.ParentTool == "" {
-				agent = p.Text
-			}
-		case *event.CommitsAdded:
-			cur = append(cur, helper.RecapItem{Kind: helper.RecapCommit,
-				Text: fmt.Sprintf("%d commit(s) in %s", p.Count, p.Repo)})
-		case *event.PullRequestsUpdated:
-			prs = p
-		}
+	case event.KindMessageUser, event.KindCommitsAdded, event.KindPullRequestsUpdated:
+	default:
+		return
 	}
-	return turns
+	p, err := e.Payload()
+	if err != nil {
+		return
+	}
+	switch p := p.(type) {
+	case *event.UserMessage:
+		if p.Origin == event.MessageOriginUser || p.Origin == event.MessageOriginParentSession {
+			f.cur = append(f.cur, recapItem(helper.RecapOwner, p.Text))
+		}
+	case *event.AssistantText:
+		f.agent = firstRunes(p.Text, helper.RecapItemRunes)
+	case *event.CommitsAdded:
+		f.cur = append(f.cur, recapItem(helper.RecapCommit, fmt.Sprintf("%d commit(s) in %s", p.Count, p.Repo)))
+	case *event.PullRequestsUpdated:
+		f.prs = p
+	}
 }
 
-// recapChunks packs consecutive turns into at most recapMaxChunks chunks whose items stay within budget runes (each
-// item counted up to helper.RecapItemRunes, as the helper cuts it); a turn larger than budget is a chunk of its own.
-func recapChunks(turns []recapTurn, budget int) []recapChunk {
-	var (
-		out  []recapChunk
-		cur  recapChunk
-		size int
-		open bool
-	)
-	for _, t := range turns {
-		n := 0
-		for _, it := range t.items {
-			n += min(utf8.RuneCountInString(it.Text), helper.RecapItemRunes)
+func recapItem(kind, text string) helper.RecapItem {
+	return helper.RecapItem{Kind: kind, Text: firstRunes(text, helper.RecapItemRunes)}
+}
+
+// firstRunes is s cut to at most n runes.
+func firstRunes(s string, n int) string {
+	i := 0
+	for j := range s {
+		if i == n {
+			return s[:j]
 		}
-		if open && size+n > budget {
-			out = append(out, cur)
-			if len(out) == recapMaxChunks {
-				return out
-			}
-			cur, size = recapChunk{}, 0
+		i++
+	}
+	return s
+}
+
+// recapPacker packs consecutive turns into at most recapMaxChunks chunks whose items stay within budget runes (each
+// item counted up to helper.RecapItemRunes); a turn larger than budget is a chunk of its own. full: a turn overflowed
+// the last chunk, nothing more fits this run.
+type recapPacker struct {
+	budget int
+	chunks []recapChunk
+	cur    recapChunk
+	size   int
+	open   bool
+	full   bool
+}
+
+func (p *recapPacker) add(t recapTurn) {
+	if p.full {
+		return
+	}
+	n := 0
+	for _, it := range t.items {
+		n += min(utf8.RuneCountInString(it.Text), helper.RecapItemRunes)
+	}
+	if p.open && p.size+n > p.budget {
+		p.chunks = append(p.chunks, p.cur)
+		p.cur, p.size, p.open = recapChunk{}, 0, false
+		if len(p.chunks) == recapMaxChunks {
+			p.full = true
+			return
 		}
-		cur.items = append(cur.items, t.items...)
-		cur.to, size, open = t.to, size+n, true
 	}
-	if open {
-		out = append(out, cur)
+	p.cur.items = append(p.cur.items, t.items...)
+	p.cur.to, p.size, p.open = t.to, p.size+n, true
+}
+
+// any: at least one finished turn was packed.
+func (p *recapPacker) any() bool { return p.open || len(p.chunks) > 0 }
+
+func (p *recapPacker) result() []recapChunk {
+	if p.open {
+		return append(p.chunks, p.cur)
 	}
-	return out
+	return p.chunks
 }
 
 // recapSmall: under recapSmallRunes of owner and agent text and no commit or pull request.

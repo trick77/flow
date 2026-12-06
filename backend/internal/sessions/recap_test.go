@@ -14,6 +14,7 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/sandboxes"
+	"github.com/trick77/flow/internal/store"
 )
 
 // fakeRecapper records each call's input; answer, when set, is its reply, else entry n and recap n for the n-th call.
@@ -47,20 +48,23 @@ func (f *fakeRecapper) inputs() []helper.RecapInput {
 }
 
 // recapLog scripts each session's log: the events past the cursor, then stream.caught_up, and the stream stays open
-// like flowd's. err, when set, is the stream's only answer.
+// like flowd's. err, when set, is the stream's only answer; hang leaves out stream.caught_up (a slow log). handed
+// counts the events handed out.
 type recapLog struct {
 	flowdproto.API
-	mu    sync.Mutex
-	logs  map[string][]event.Event
-	err   error
-	reads int
+	mu     sync.Mutex
+	logs   map[string][]event.Event
+	err    error
+	hang   bool
+	reads  int
+	handed int
 }
 
 func (l *recapLog) Events(ctx context.Context, id string, after int64) iter.Seq2[event.Event, error] {
 	return func(yield func(event.Event, error) bool) {
 		l.mu.Lock()
 		l.reads++
-		evs, err := l.logs[id], l.err
+		evs, err, hang := l.logs[id], l.err, l.hang
 		l.mu.Unlock()
 		if err != nil {
 			yield(event.Event{}, err)
@@ -70,9 +74,17 @@ func (l *recapLog) Events(ctx context.Context, id string, after int64) iter.Seq2
 			if e.Seq <= after {
 				continue
 			}
+			l.mu.Lock()
+			l.handed++
+			l.mu.Unlock()
 			if !yield(e, nil) {
 				return
 			}
+		}
+		if hang {
+			<-ctx.Done()
+			yield(event.Event{}, ctx.Err())
+			return
 		}
 		e, _ := event.New(id, event.KindStreamCaughtUp, time.Now(), event.StreamCaughtUp{})
 		if !yield(e, nil) {
@@ -386,6 +398,14 @@ func TestRecap_noRecapInAnswer(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	recapPass(t, r)
+	var sent []string
+	for _, in := range rc.inputs() {
+		sent = append(sent, in.Recap)
+	}
+	slices.Sort(sent)
+	if !slices.Equal(sent, []string{"", "old recap."}) {
+		t.Errorf("recaps sent %q", sent)
+	}
 	if got := row(t, r, fresh).Recap; got != "the entry" {
 		t.Errorf("fresh recap %q", got)
 	}
@@ -402,7 +422,7 @@ func TestRecap_noRecapInAnswer(t *testing.T) {
 func TestRecap_failures(t *testing.T) {
 	r, now, rc, lg := recapRig(t)
 	fail := true
-	rc.answer = func(n int, _ helper.RecapInput) (helper.RecapResult, bool) {
+	rc.answer = func(_ int, _ helper.RecapInput) (helper.RecapResult, bool) {
 		if fail {
 			return helper.RecapResult{}, false
 		}
@@ -445,19 +465,93 @@ func TestRecap_failures(t *testing.T) {
 	}
 }
 
-// The pauses grow from ten minutes to six hours and stay there.
+// The pauses grow from ten minutes to six hours; the failure after the last pause pauses no more (the next run skips).
+// A failure on another cursor counts from one.
 func TestRecap_pauseSteps(t *testing.T) {
 	r, now, _, _ := recapRig(t)
-	want := []time.Duration{0, 0, 10 * time.Minute, time.Hour, 6 * time.Hour, 6 * time.Hour}
+	want := []time.Duration{0, 0, 10 * time.Minute, time.Hour, 6 * time.Hour, 0}
 	for i, w := range want {
-		r.svc.recapFailed("s1", errRecapUnusable)
+		r.svc.recapFailed("s1", 4)
 		f := r.svc.recapFails["s1"]
 		if got := f.until.Sub(*now); (w == 0 && !f.until.IsZero()) || (w != 0 && got != w) {
 			t.Errorf("failure %d: pause %v, want %v", i+1, got, w)
 		}
 	}
-	if d := r.svc.recapDivisor("s1"); d != 8 {
-		t.Errorf("divisor %d", d)
+	if n := r.svc.recapFailures("s1", 4); n != recapSkipAfter {
+		t.Errorf("failures %d", n)
+	}
+	if n := r.svc.recapFailures("s1", 9); n != 0 {
+		t.Errorf("failures on another cursor %d", n)
+	}
+	r.svc.recapFailed("s1", 9)
+	if f := r.svc.recapFails["s1"]; f.n != 1 || f.seq != 9 || !f.until.IsZero() {
+		t.Errorf("another cursor: %+v", f)
+	}
+}
+
+// A stage the model fails on through every pause is skipped without an entry, and the next one is recapped in the
+// same run.
+func TestRecap_skipStuckStage(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	rc.answer = func(_ int, in helper.RecapInput) (helper.RecapResult, bool) {
+		for _, it := range in.Delta {
+			if strings.HasPrefix(it.Text, "bad") {
+				return helper.RecapResult{}, false
+			}
+		}
+		return helper.RecapResult{Entry: "good entry", Recap: "good recap"}, true
+	}
+	// 1000 runes a turn: one chunk down to a quarter of the budget, a chunk each at an eighth.
+	evs := []event.Event{owner(t, 1, "bad"+long(997)), turnEnd(t, 2), owner(t, 3, long(1000)), turnEnd(t, 4)}
+	id := dueSession(t, r, lg, evs, 4, now.Add(-time.Hour))
+	for i := range recapSkipAfter {
+		recapPass(t, r)
+		if len(rc.inputs()) != i+1 {
+			t.Fatalf("failure %d: calls %d", i+1, len(rc.inputs()))
+		}
+		*now = now.Add(7 * time.Hour) // past any pause
+	}
+	if se := row(t, r, id); se.RecapSeq != 0 || len(entryTexts(t, r, id)) != 0 {
+		t.Fatalf("stored while failing: %d", se.RecapSeq)
+	}
+	if n := recapPass(t, r); n != 1 {
+		t.Fatalf("stored %d after the skip", n)
+	}
+	in := rc.inputs()
+	if len(in) != recapSkipAfter+1 || len(in[recapSkipAfter].Delta) != 1 || in[recapSkipAfter].Delta[0].Text != long(1000) {
+		t.Fatalf("calls %d, last %+v", len(in), in[len(in)-1])
+	}
+	es, err := r.svc.Store.RecapEntries(t.Context(), id)
+	if err != nil || len(es) != 1 || es[0].FromSeq != 3 || es[0].ToSeq != 4 || row(t, r, id).RecapSeq != 4 {
+		t.Errorf("entries %+v %v", es, err)
+	}
+	if _, failing := r.svc.recapFails[id]; failing {
+		t.Error("failures kept after the skip")
+	}
+}
+
+// Failures counted on one cursor do not carry to another: a cursor moved meanwhile asks with the full budget.
+func TestRecap_failuresPerCursor(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	rc.answer = func(int, helper.RecapInput) (helper.RecapResult, bool) { return helper.RecapResult{}, false }
+	text := long(helper.RecapItemRunes)
+	evs, ends := turns(t, 3, text, text) // 3004 runes a turn
+	id := dueSession(t, r, lg, evs, ends[2], now.Add(-time.Hour))
+	recapPass(t, r)
+	recapPass(t, r)
+	if n := r.svc.recapFailures(id, 0); n != 2 {
+		t.Fatalf("failures %d", n)
+	}
+	if ok, err := r.svc.Store.AddRecap(t.Context(), id, 0, ends[0], "", ""); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	recapPass(t, r)
+	in := rc.inputs()
+	if len(in) != 3 || len(in[2].Delta) != 6 { // both remaining turns: the full budget
+		t.Fatalf("calls %d, delta %d", len(in), len(in[2].Delta))
+	}
+	if f := r.svc.recapFails[id]; f.n != 1 || f.seq != ends[0] {
+		t.Errorf("failures %+v", f)
 	}
 }
 
@@ -485,14 +579,148 @@ func TestRecap_raced(t *testing.T) {
 	}
 }
 
-// A log flowd cannot read is a failure; nothing is stored.
+// A log flowd cannot read stores nothing and counts as nothing: three failed reads leave no pause and no smaller
+// budget, and the next pass that reads asks with the full budget.
 func TestRecap_streamError(t *testing.T) {
 	r, now, rc, lg := recapRig(t)
 	lg.err = errors.New("flowd: unknown session")
-	id := dueSession(t, r, lg, nil, 2, now.Add(-time.Hour))
+	text := long(helper.RecapItemRunes)
+	evs, ends := turns(t, 2, text, text, text) // 4504 runes a turn: one chunk at the full budget only
+	id := dueSession(t, r, lg, evs, ends[1], now.Add(-time.Hour))
+	for range 3 {
+		recapPass(t, r)
+	}
+	if len(rc.inputs()) != 0 || row(t, r, id).RecapSeq != 0 || len(r.svc.recapFails) != 0 || lg.readCount() != 3 {
+		t.Fatalf("calls %d, failures %+v, reads %d", len(rc.inputs()), r.svc.recapFails, lg.readCount())
+	}
+	lg.mu.Lock()
+	lg.err = nil
+	lg.mu.Unlock()
 	recapPass(t, r)
-	if len(rc.inputs()) != 0 || row(t, r, id).RecapSeq != 0 || r.svc.recapFails[id].n != 1 {
-		t.Errorf("calls %d, failures %+v", len(rc.inputs()), r.svc.recapFails[id])
+	if in := rc.inputs(); len(in) != 1 || len(in[0].Delta) != 8 || row(t, r, id).RecapSeq != ends[1] {
+		t.Errorf("after the reads recovered: %+v", in)
+	}
+}
+
+// A log with no turn.ended up to the row's turn end can never be recapped: the cursor moves there without an entry,
+// no call and no failure.
+func TestRecap_noTurnInLog(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	id := dueSession(t, r, lg, []event.Event{owner(t, 1, long(300))}, 2, now.Add(-time.Hour))
+	if n := recapPass(t, r); n != 0 {
+		t.Fatalf("stored %d", n)
+	}
+	if se := row(t, r, id); se.RecapSeq != 2 || len(rc.inputs()) != 0 || len(entryTexts(t, r, id)) != 0 ||
+		len(r.svc.recapFails) != 0 {
+		t.Errorf("cursor %d, calls %d, failures %v", se.RecapSeq, len(rc.inputs()), r.svc.recapFails)
+	}
+}
+
+// A long log is folded as it is read and the read stops once the run's chunks are full: thousands of events no recap
+// uses are passed over, and the turns past the fifth chunk's overflow are not even handed out.
+func TestRecap_longLogReadsOnlyWhatFits(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	text := long(helper.RecapItemRunes)
+	var evs []event.Event
+	var ends []int64
+	seq := int64(0)
+	for range 9 {
+		for range 5 { // 7500 runes a turn: a chunk each
+			seq++
+			evs = append(evs, owner(t, seq, text))
+		}
+		for range 2000 {
+			seq++
+			evs = append(evs, event.Event{V: event.Version, Seq: seq, Kind: event.KindToolStarted, Data: []byte(`{}`)})
+		}
+		seq++
+		evs = append(evs, turnEnd(t, seq))
+		ends = append(ends, seq)
+	}
+	id := dueSession(t, r, lg, evs, seq, now.Add(-time.Hour))
+	if n := recapPass(t, r); n != 5 {
+		t.Fatalf("stored %d", n)
+	}
+	// Six turns are read: the sixth overflows the fifth chunk and ends the read.
+	if lg.handed != int(ends[5]) {
+		t.Errorf("handed out %d events, want %d of %d", lg.handed, ends[5], len(evs))
+	}
+	for i, in := range rc.inputs() {
+		if len(in.Delta) != 5 {
+			t.Errorf("call %d: %d items", i, len(in.Delta))
+		}
+	}
+	if se := row(t, r, id); se.RecapSeq != ends[4] {
+		t.Errorf("cursor %d, want %d", se.RecapSeq, ends[4])
+	}
+}
+
+// A read cut off by its bound uses the finished turns it got; one that got none stores nothing and counts as nothing.
+func TestRecap_readBound(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	defer func(d time.Duration) { recapReadWait = d }(recapReadWait)
+	recapReadWait = 50 * time.Millisecond
+	lg.hang = true
+	part := dueSession(t, r, lg, []event.Event{owner(t, 1, long(300)), turnEnd(t, 2), owner(t, 3, "more")}, 9,
+		now.Add(-time.Hour))
+	none := dueSession(t, r, lg, []event.Event{owner(t, 1, long(300))}, 9, now.Add(-time.Hour))
+	if n := recapPass(t, r); n != 1 || len(rc.inputs()) != 1 {
+		t.Fatalf("stored %d, calls %d", n, len(rc.inputs()))
+	}
+	if got := row(t, r, part).RecapSeq; got != 2 {
+		t.Errorf("cursor %d", got)
+	}
+	if got := row(t, r, none).RecapSeq; got != 0 || len(r.svc.recapFails) != 0 {
+		t.Errorf("nothing read: cursor %d, failures %v", got, r.svc.recapFails)
+	}
+}
+
+// An entry stored with the recap text kept still moves recap_at and is published: the UI reloads the entries on it.
+func TestRecap_entryPublished(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	rc.answer = func(int, helper.RecapInput) (helper.RecapResult, bool) {
+		return helper.RecapResult{Entry: "the entry"}, true
+	}
+	full := long(helper.RecapBytes - 3) // no room to append the entry: the recap stays
+	evs := []event.Event{owner(t, 2, long(300)), turnEnd(t, 3)}
+	id := dueSession(t, r, lg, evs, 3, now.Add(-time.Hour))
+	if ok, err := r.svc.Store.AddRecap(t.Context(), id, 0, 1, "old entry", full); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	// An old recap_at: stored times have millisecond precision, the pass may land in the same one.
+	before := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := r.svc.Store.(SQL).DB.ExecContext(t.Context(), `UPDATE sessions SET recap_at = ? WHERE id = ?`,
+		store.Format(before), id); err != nil {
+		t.Fatal(err)
+	}
+	updates, unsub, _ := r.hub.Subscribe("")
+	defer unsub()
+	if n := recapPass(t, r); n != 1 {
+		t.Fatalf("stored %d", n)
+	}
+	se := row(t, r, id)
+	if se.Recap != full || se.RecapAt == nil || se.RecapAt.Equal(before) {
+		t.Errorf("recap kept %v, recap_at %v (was %v)", se.Recap == full, se.RecapAt, before)
+	}
+	if sum, ok := nextUpdate(t, updates, id, time.Second); !ok || sum.RecapAt == nil || !sum.RecapAt.Equal(*se.RecapAt) {
+		t.Errorf("published %v %+v", ok, sum)
+	}
+}
+
+// An archived session whose last turn a sandbox stop cut off (turn_started_at kept) gets its finished turns recapped.
+func TestRecap_archivedCutOff(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	evs := []event.Event{owner(t, 1, long(300)), turnEnd(t, 2), owner(t, 3, "cut off")}
+	id := dueSession(t, r, lg, evs, 2, *now)
+	ctx := t.Context()
+	if err := r.svc.Store.ApplyMirror(ctx, id, Mirror{LastSeq: 3, At: *now, TurnStarted: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Store.Archive(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	if n := recapPass(t, r); n != 1 || len(rc.inputs()) != 1 || row(t, r, id).RecapSeq != 2 {
+		t.Errorf("stored %d, calls %d", n, len(rc.inputs()))
 	}
 }
 

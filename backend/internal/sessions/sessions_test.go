@@ -1387,6 +1387,8 @@ func TestSQL_recapDue(t *testing.T) {
 		{id: "never", at: -5 * time.Hour},
 		{id: "archived", at: time.Hour, end: 5, archive: true},
 		{id: "oldest", at: -4 * time.Hour, end: 3},
+		// A turn a sandbox stop cut off keeps turn_started_at; the archive leaves it, its finished turns are due.
+		{id: "cut off", at: 2 * time.Hour, end: 5, start: true, archive: true},
 	} {
 		if err := s.Create(ctx, Session{ID: c.id, ProjectID: "p1", Name: c.id, Provider: "claude", Model: "m",
 			Mode: "ask", Branch: "b"}, nil); err != nil {
@@ -1424,7 +1426,7 @@ func TestSQL_recapDue(t *testing.T) {
 	for _, se := range due {
 		ids = append(ids, se.ID)
 	}
-	if want := []string{"oldest", "quiet", "edge", "archived"}; !slices.Equal(ids, want) {
+	if want := []string{"oldest", "quiet", "edge", "archived", "cut off"}; !slices.Equal(ids, want) {
 		t.Errorf("due %v, want %v", ids, want)
 	}
 }
@@ -1438,7 +1440,8 @@ func TestSQL_addRecap(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := s.Get(ctx, "s")
-	var firstAt time.Time
+	// recap_at is set to an old time before each step: stored times have millisecond precision, two steps may share one.
+	old := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, step := range []struct {
 		name         string
 		after, to    int64
@@ -1464,6 +1467,10 @@ func TestSQL_addRecap(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		if _, err := s.DB.ExecContext(ctx, `UPDATE sessions SET recap_at = ? WHERE id = 's'`,
+			store.Format(old)); err != nil {
+			t.Fatal(err)
+		}
 		applied, err := s.AddRecap(ctx, "s", step.after, step.to, step.entry, step.recap)
 		if err != nil || applied != step.applied {
 			t.Errorf("%s: applied %v, %v; want %v", step.name, applied, err, step.applied)
@@ -1476,13 +1483,10 @@ func TestSQL_addRecap(t *testing.T) {
 		if se.RecapAt == nil {
 			t.Fatalf("%s: no recap_at", step.name)
 		}
-		switch {
-		case firstAt.IsZero():
-			firstAt = *se.RecapAt
-		case step.recap == "" || !step.applied:
-			if !se.RecapAt.Equal(firstAt) {
-				t.Errorf("%s: recap_at moved without a recap", step.name)
-			}
+		// recap_at moves with every stored entry or recap (the UI reloads the entries on it), never for the cursor alone.
+		moves := step.applied && (step.entry != "" || step.recap != "")
+		if moved := !se.RecapAt.Equal(old); moved != moves {
+			t.Errorf("%s: recap_at moved %v, want %v", step.name, moved, moves)
 		}
 		if !se.UpdatedAt.Equal(before.UpdatedAt) || !se.LastActivityAt.Equal(before.LastActivityAt) {
 			t.Errorf("%s: a recap touched updated_at or last_activity_at", step.name)

@@ -323,10 +323,11 @@ func (s SQL) SettleIdle(ctx context.Context, before, now time.Time) ([]string, e
 	return ids, rows.Err()
 }
 
-// RecapDue implements Store.
+// RecapDue implements Store. An archived row is due whatever its turn_started_at: a turn a sandbox stop cut off keeps
+// it, the archive does not clear it and nothing mirrors the row again; the read stops at turn_end_seq anyway.
 func (s SQL) RecapDue(ctx context.Context, quietBefore time.Time) ([]Session, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE turn_end_seq > recap_seq
-		AND turn_started_at IS NULL AND (archived_at IS NOT NULL OR last_activity_at <= ?)
+		AND (archived_at IS NOT NULL OR (turn_started_at IS NULL AND last_activity_at <= ?))
 		ORDER BY last_activity_at, id`, store.Format(quietBefore))
 	if err != nil {
 		return nil, err
@@ -343,7 +344,8 @@ func (s SQL) RecapDue(ctx context.Context, quietBefore time.Time) ([]Session, er
 	return out, rows.Err()
 }
 
-// AddRecap implements Store. updated_at and last_activity_at stay: a recap is no activity of the session.
+// AddRecap implements Store. updated_at and last_activity_at stay: a recap is no activity of the session. recap_at
+// moves with every stored entry, also when the recap text stays: the UI reloads the entries when it changes.
 func (s SQL) AddRecap(ctx context.Context, id string, after, to int64, entry, recap string) (bool, error) {
 	if to <= after {
 		return false, fmt.Errorf("sessions: recap of session %s up to %d not after %d", id, to, after)
@@ -355,8 +357,9 @@ func (s SQL) AddRecap(ctx context.Context, id string, after, to int64, entry, re
 	defer func() { _ = tx.Rollback() }()
 	// The cursor is the guard: a second run on the same delta finds it moved and writes nothing.
 	res, err := tx.ExecContext(ctx, `UPDATE sessions SET recap_seq = ?,
-		recap = CASE WHEN ? = '' THEN recap ELSE ? END, recap_at = CASE WHEN ? = '' THEN recap_at ELSE ? END
-		WHERE id = ? AND recap_seq = ?`, to, recap, recap, recap, store.Format(time.Now()), id, after)
+		recap = CASE WHEN ? = '' THEN recap ELSE ? END,
+		recap_at = CASE WHEN ? = '' AND ? = '' THEN recap_at ELSE ? END
+		WHERE id = ? AND recap_seq = ?`, to, recap, recap, recap, entry, store.Format(time.Now()), id, after)
 	if err != nil {
 		return false, err
 	}
